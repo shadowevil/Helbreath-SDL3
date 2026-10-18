@@ -245,7 +245,7 @@ namespace hb::shared::schema::models
 				// game::item_effect and game::effect_trigger (shared/game/item.h); widen the range when one is appended,
 				// retiring the old range so the database drops it.
 				t.integer("kind").check(std::format("kind BETWEEN {} AND {}", static_cast<int>(game::item_effect::heal),
-				                                    static_cast<int>(game::item_effect::dye_item)));
+				                                    static_cast<int>(game::item_effect::cast_on_attack)));
 				// The 0017 range, before magic_damage_penalty (HB-0388), and the one before summon_pet (HB-0436).
 				t.retire_check(std::format("kind BETWEEN {} AND {}", static_cast<int>(game::item_effect::heal),
 				                           static_cast<int>(game::item_effect::mana_save)));
@@ -263,11 +263,18 @@ namespace hb::shared::schema::models
 				// The range before dye_item (HB-0597).
 				t.retire_check(std::format("kind BETWEEN {} AND {}", static_cast<int>(game::item_effect::heal),
 				                           static_cast<int>(game::item_effect::cast_on_self)));
+				// The range before cast_on_attack (HB-0630).
+				t.retire_check(std::format("kind BETWEEN {} AND {}", static_cast<int>(game::item_effect::heal),
+				                           static_cast<int>(game::item_effect::dye_item)));
 				// `trigger` is a MySQL reserved word.
 				t.integer("trigger_type")
 					.check(std::format("trigger_type BETWEEN {} AND {}",
 				                       static_cast<int>(game::effect_trigger::on_item_use),
-				                       static_cast<int>(game::effect_trigger::on_equip)));
+				                       static_cast<int>(game::effect_trigger::on_attack)));
+				// The range before on_attack (HB-0630).
+				t.retire_check(std::format("trigger_type BETWEEN {} AND {}",
+				                           static_cast<int>(game::effect_trigger::on_item_use),
+				                           static_cast<int>(game::effect_trigger::on_equip)));
 				// The range before on_equip (HB-0436).
 				t.retire_check(std::format("trigger_type BETWEEN {} AND {}",
 				                           static_cast<int>(game::effect_trigger::on_item_use),
@@ -275,6 +282,10 @@ namespace hb::shared::schema::models
 				t.integer("value_min").defaults("0");
 				t.integer("value_max").defaults("0");
 				t.integer("cooldown_ms").defaults("0");
+				// Mana a cast_on_attack proc spends; 0 is free, and no other kind spends any (HB-0630).
+				t.integer("mana_cost").defaults("0").check("mana_cost >= 0");
+				t.table_check("ck_item_effects_mana_cost_cast_on_attack",
+				              std::format("mana_cost = 0 OR kind = {}", static_cast<int>(game::item_effect::cast_on_attack)));
 				// summon_pet stores pet_id in value_min and tier in value_max, not a range, so only the other kinds keep max >= min
 				// (HB-0436); this replaces ck_item_effects_value_range, retired by name.
 				t.retire_check("ck_item_effects_value_range");

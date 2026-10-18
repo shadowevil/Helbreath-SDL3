@@ -1,0 +1,12 @@
+-- release: 0.4.0-alpha
+-- content sha256: d42af0246df6beee0b84449f5383ad47c96402f2e9fb47c2547613fa184790b5
+-- content sha256 (name form): 0a293a441a585a9bc696fac12e7200054ffc9d23863d4365caecea134c5681e3
+-- (the world content after this file runs: extract_world_seed.py --hash / --hash-names of a fresh
+-- baseline + every file up to this one)
+-- HB-0630 (user, 2026-10-18: cast-on-attack needs its own mana cost, adjustable per staff and per spell): the model adds
+-- `item_effects.mana_cost` (0 = free; non-zero only on kind 12 cast_on_attack, ck_item_effects_mana_cost_cast_on_attack),
+-- which the schema pass fills with its default 0 on every row. That changes the world content hash 0099's header states,
+-- and 0099 is applied, so the new hash lives here (the 0028 precedent). The one statement states the Primitive Battle
+-- Staff's cast_on_attack effect (row 69, item 133) at 0, which it already holds (user: it "does not cost mana" for now),
+-- so a run changes nothing and a second one changes nothing.
+UPDATE `item_effects` SET `mana_cost` = 0 WHERE `id` = 69;

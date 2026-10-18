@@ -558,9 +558,6 @@ namespace hb::client
 		// the player-end ghost's share of the (launch-end) peak
 		static constexpr double ghost_min_alpha_fraction = 0.15;
 		static constexpr double ghost_collapse_interval_seconds = 0.01;
-		// the damage number lands at this fraction of the attacker's swing, so it reads as the blow connecting
-		// (the strike is partway through the wind-up/recover arc) rather than popping at the swing's first frame
-		static constexpr double attack_impact_fraction = 0.45;
 		// --- ranged combat (HB-0375, .claude/design/plans/bows_and_arrows.md) ---
 		// The arrow in flight (HB-0375): one dense sprite (72x10, head east), resampled sharp to its drawn size.
 		static constexpr std::string_view arrow_sprite_path = "sprites/effects/arrow_projectile";

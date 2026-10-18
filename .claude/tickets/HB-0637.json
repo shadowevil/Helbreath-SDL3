@@ -1,0 +1,20 @@
+{
+  "id": "HB-0637",
+  "summary": "Melee swings land at the impact frame and can be cancelled",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-18T18:43:57Z",
+  "updated": "2026-10-18T18:43:57Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0630"
+    ]
+  },
+  "body": "User 2026-10-18: \"A canceled swing should also deal no damage\" -> scope: ALL melee weapons (user pick).\nToday a swing's damage, wear and mastery apply the instant the request arrives. Change: every melee swing becomes a pending swing that resolves at its impact frame (a fraction of combat.attack_swing_ms, capped at the swing floor so back-to-back swings each land). Anything that cancels a cast (a blow on the attacker, a step, death, a warp, an item use) cancels the pending swing: no damage, no wear, no mastery. At impact, re-check the target alive, in reach, the damage-allowed tiles and permission.\nFold HB-0630's pending bolt into the same pending swing (one mechanism): at impact, a bolt weapon fires its bolt, otherwise melee.\nContract: the server and client agree on when attack_event is sent (at the request for the animation, or at impact) and how the client draws a cancelled swing; agree before either writes. Bows/ranged are out of scope unless the design says otherwise.\nNeeds a full combat regression pass (PvE, PvP, criticals, dash, crit reach, NPC retaliation, evade).\n"
+}

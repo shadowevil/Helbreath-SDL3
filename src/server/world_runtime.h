@@ -946,6 +946,9 @@ namespace hb::server
 			// mode lives on the client. Defaults to safe, so a cast with no release cannot hurt its caster.
 			bool cast_safe_attack = true;
 			bool cast_force_held = false; // the release's Ctrl bit, carried beside the safe mode (HB-0427)
+			// The safe mode and Ctrl bits of the newest attack or release request: the player's current choice as the
+			// server last heard it, read by a staff's waiting bolt when it fires (HB-0630).
+			std::uint8_t last_attack_modes = hb::shared::net::attack_mode_safe;
 			// The mana this cast costs, worked out once at the arm and charged from here at the resolve (HB-0395).
 			int cast_mana_cost = 0;
 			// Per-spell cooldown: spell id -> earliest monotonic cast time; keyed by spell, unlike the item gate.
@@ -1363,6 +1366,18 @@ namespace hb::server
 			int raw_damage = 0;           // after the shooter's output scale; armour and wards apply at impact
 			int mastery_id = 0;           // the bow's items.mastery_id, trained at impact (HB-0490)
 			double impact_at_seconds = 0.0;
+		};
+
+		// AN ON-ATTACK BOLT WAITING FOR ITS SWING TO FINISH (HB-0630): chosen at the swing, re-judged and paid when it
+		// fires. Ids only, since the wielder or the target may be gone by then; one per wielder.
+		struct pending_on_attack_bolt
+		{
+			std::uint32_t target_id = 0;
+			std::uint64_t staff_guid = 0; // the swung staff: another weapon, or this one broken, fires nothing
+			int spell_id = 0;
+			int mana_cost = 0;            // priced at the choice, paid at the fire
+			int reach_tiles = 0;          // the swing's reach: a target that left it is not struck
+			double fire_at_seconds = 0.0;
 		};
 
 		// ONE OUTCOME LANDING ON ONE TILE, waiting for its beat. A cast's footprint is decomposed into these at
@@ -1793,6 +1808,11 @@ namespace hb::server
 		// Every item definition's mastery_id (HB-0489) names a row of the loaded mastery roster; false names the first
 		// that does not. The boot refuses to serve on false.
 		[[nodiscard]] bool item_masteries_resolve(std::string& fault) const;
+		// Every item's effect slots (HB-0630): each non-zero slot names an item_effects row; on_attack and cast_on_attack
+		// pair only with each other, on a melee weapon slot; a cast_on_self / cast_on_attack spell is castable. False names
+		// the first fault. The boot refuses to serve on false. Static over the two catalogs for the self-test.
+		[[nodiscard]] static bool item_effects_resolve(const item_service& items, const spell_service& spells,
+		                                               std::string& fault);
 		// Streams the player's private SP and hunger (vitals_update) after running or eating changes them; HP has
 		// its own entity_hp channel.
 		void send_player_vitals(client_session& session);
@@ -1996,6 +2016,8 @@ namespace hb::server
 		// its authored castable_in_no_damage_zone exempts it. It asks what the spell is for, not what it does.
 		[[nodiscard]] static bool zone_refuses_spell(int category, bool zone_forbids,
 		                                             bool castable_in_no_damage_zone);
+		// zone_refuses_spell at the caster's own tile and map: the item-cast paths' one zone rule (HB-0630).
+		[[nodiscard]] bool zone_refuses_cast_here(const client_session& session, const spell_definition& spell) const;
 
 		// Who a field tick may strike (user rule, 2026-09-07): its own caster always, safe mode or not; anyone
 		// else by `permission`, which callers pass as allowed for the caster (decided by character id).
@@ -2550,6 +2572,10 @@ namespace hb::server
 		                 double now);
 		// Lands every arrow whose time has come; called on the resolver poll, as casts are.
 		void resolve_pending_arrows(double now);
+		// Fires each on-attack bolt whose swing reached its fire point and still lands (HB-0630); drops the rest unpaid.
+		void resolve_pending_bolts(double now);
+		// The world tick's half of one bolt: every swing-time check asked again, then paid and scheduled. True if fired.
+		bool fire_pending_bolt(client_session& session, const pending_on_attack_bolt& pending, double now);
 		// One arrow lands: on its target wherever it now stands, if it is alive on the shot's map, the shooter is
 		// still here and no no-damage zone covers either of them; else wasted.
 		void land_arrow(const pending_arrow& arrow, double now);
@@ -2927,6 +2953,85 @@ namespace hb::server
 		// A player's resolution: the aim tolerance, the mana fixed at the arm and the cooldown, spent once, then the
 		// caster snapshot handed to schedule_spell_cast.
 		void resolve_spell_cast(client_session& session, const spell_definition& spell, double now);
+		// A player as the spell core reads it (resolve_spell_cast and the on-attack cast, HB-0630): stats are MAG,
+		// and apply_worn_gear folds the worn on_cast gear and a complete set's magic bonus into the damage factor.
+		[[nodiscard]] cast_caster player_cast_caster(const client_session& session, bool safe_attack, bool force_held,
+		                                             bool apply_worn_gear) const;
+		// The stat gate a player's cast must pass (INT, level, SPI, in stat_gate_notice's order): the unmet code, or
+		// nullopt. Shared by a released cast and the on-attack cast (HB-0630).
+		[[nodiscard]] std::optional<hb::shared::net::notice_code> cast_stat_gate(const client_session& session,
+		                                                                        const spell_definition& spell) const;
+		// A release's gates on its aim (7b-8e): safe-mode fields, the named target's permission, the bag for grants,
+		// one ward at a time, summon room and a teleport's tile. The refusal code, or nullopt. Shared with the
+		// on-attack bolt (HB-0630) so the swing and the cast it fires judge a target alike.
+		[[nodiscard]] std::optional<hb::shared::net::notice_code> release_target_refusal(
+			client_session& session, const spell_definition& spell, const client_session* target_player,
+			const npc* target_npc, bool entity_aimed, int aim_x, int aim_y, bool safe_attack, bool force_held, double now);
+		// HB-0630: the castable spell of the swung weapon's cast_on_attack effect (worn, unbroken, in a melee weapon
+		// slot), or nullptr.
+		[[nodiscard]] const spell_definition* on_attack_spell_of(const client_session& session) const;
+		// The swung weapon's cast_on_attack effect row (worn, unbroken, melee weapon slot), or nullptr.
+		[[nodiscard]] const effect_definition* on_attack_effect_of(const client_session& session) const;
+		// The worn row of that weapon (equipped, unbroken, melee weapon slot, carrying cast_on_attack), or nullptr.
+		[[nodiscard]] const hb::shared::net::inventory_item* on_attack_staff_of(const client_session& session) const;
+		// The mana one bolt swing costs this wielder: the effect's mana_cost less the worn mana save; 0 with no effect.
+		[[nodiscard]] int on_attack_bolt_mana(const client_session& session) const;
+		// The bolt a swing chose (HB-0630): the spell, the mana it will pay when it fires, and the staff that swung.
+		struct on_attack_bolt
+		{
+			const spell_definition* spell = nullptr;
+			int mana_cost = 0;
+			std::uint64_t staff_guid = 0;
+		};
+		// HB-0630 (user, 2026-10-18): melee counts only when the spell cannot be cast. The bolt replaces the blow when
+		// every cast gate passes - the stat gate, silence, the zone rule, mana, the target gates and the chance;
+		// otherwise the swing is a plain melee hit (nullopt). Draws the roll, if any.
+		[[nodiscard]] std::optional<on_attack_bolt> choose_on_attack_bolt(client_session& session,
+		                                                                  const client_session* target_player,
+		                                                                  const npc* target_npc, bool safe_attack,
+		                                                                  bool force_held, double now);
+		// The swing's one bolt decision: none for a harmless swing (peace, a no-damage zone), else the chooser's.
+		[[nodiscard]] std::optional<on_attack_bolt> bolt_for_swing(client_session& session, bool peace_attack,
+		                                                           client_session* target_player, npc* target_npc,
+		                                                           const hb::shared::game::entity& target,
+		                                                           bool safe_attack, bool force_held, double now);
+		// The mana a cast actually pays: never negative, and nothing under unlimited_mana (HB-0568). Released and
+		// on-attack casts alike.
+		[[nodiscard]] int payable_mana(int cost) const;
+		// The cast and mana gates a bolt must pass at the struck target (no roll): shared by the choice at the swing and
+		// the re-check when it fires, so the two never disagree.
+		[[nodiscard]] bool bolt_gates_pass(client_session& session, const spell_definition& spell, int mana_cost,
+		                                   const client_session* target_player, const npc* target_npc, bool safe_attack,
+		                                   bool force_held, double now);
+		// A new swing's backstop (user, 2026-10-18: a bolt every swing): a bolt still waiting fires now if its gates pass,
+		// else it is dropped unpaid, so the swing chooses its own.
+		void flush_due_bolt(client_session& session, double now);
+		// Pays the bolt's mana and schedules it from the wielder at the target's tile, every gate already passed. No
+		// wind-up or cooldown; trains Magic and earns a kill's exp like any cast.
+		void fire_on_attack_cast(client_session& session, const spell_definition& spell, int mana_cost,
+		                         const hb::shared::game::entity& target, bool safe_attack, bool force_held, double now);
+		// When the bolt leaves the staff, as a fraction of the swing (combat.attack_swing_ms, the length the client times
+		// its attack animation to): 1.0 = the final frame (user, 2026-10-18: "closer to the last frame"). Tunable; the
+		// blow's impact sits at hb::shared::game::attack_impact_fraction (0.45).
+		static constexpr double on_attack_bolt_swing_fraction = 1.0;
+		// The ms a spell's beat takes to reach a tile reach_tiles (Chebyshev) from its caster: reach x beat_step_ms, the
+		// offset its wire beat carries and the client draws the bolt by. The schedule and the on-attack bolt both use it.
+		[[nodiscard]] static int spell_travel_ms(const spell_definition& spell, int reach_tiles);
+		// When a staff's bolt leaves after the swing starts (HB-0630): early enough to land by the swing's end (its end
+		// point less the bolt's travel to the target), never before the blow connects (attack_impact_fraction), never
+		// after the end point (the fraction above, capped at the swing floor). Seconds.
+		[[nodiscard]] double on_attack_bolt_delay_seconds(const spell_definition& spell, int reach_tiles,
+		                                                  double swing_floor_seconds) const;
+		// The on-attack cast's chance: the spell's casting chance once one exists; every cast succeeds today.
+		static constexpr int on_attack_cast_chance_percent = 100;
+		// The user's rule (2026-10-18): a battle staff's critical reaches this far and adds no damage. It overrides the
+		// bolt spell's own cast range, which the on-attack bolt never checks.
+		static constexpr int battle_staff_critical_reach_tiles = 5;
+		// PM default pending the user (2026-10-18): the staff's reach needs the bolt; a critical that falls back to
+		// melee takes crit_attack_range. false = every staff critical reaches battle_staff_critical_reach_tiles.
+		static constexpr bool battle_staff_reach_needs_bolt = true;
+		// The user's switch (2026-10-18): does the on-attack cast take the wielder's worn magic gear and set bonus?
+		static constexpr bool on_attack_cast_applies_worn_gear = true;
 		// THE CASTER-FREE SPELL CORE (HB-0395): turns the outcome set into a beat SCHEDULE and sends one
 		// spell_cast_resolved. Nothing is applied here (4.4a) but retarget_each_tick = 0 casts, drained at once.
 		// `placing_player` is the player a place_field outcome needs; a creature's cast passes nullptr and places none.
@@ -3291,6 +3396,10 @@ namespace hb::server
 			const std::vector<hb::shared::net::inventory_item>& inventory, const item_service& items);
 		// The mana this cast costs its caster: spells.mana_cost less the worn mana save (1999 rounding).
 		[[nodiscard]] int cast_mana_cost(const client_session& session, const spell_definition& spell) const;
+		// A base mana cost less the worn mana save (1999 rounding): a spell's, or an on-attack bolt's (HB-0630).
+		[[nodiscard]] int mana_cost_after_worn_save(const client_session& session, int base_cost) const;
+		// Pays a cast's mana, never below 0, and streams the new pool: a released cast and an on-attack bolt alike.
+		void spend_cast_mana(client_session& session, int cost);
 		// Everything the magic shop's learn gate decides on, gathered by handle_spell_learn so the decision
 		// itself needs no session, no shop and no world.
 		struct spell_learn_gate_input
@@ -3542,6 +3651,8 @@ namespace hb::server
 		// HB-0597: dyes - the use_item_on_item_request wire, a dyed bag and worn item (unit + broadcast), the refusals
 		// spending nothing, a plain use ignored, Clear back to 0 and the colour read back by the character load.
 		[[nodiscard]] static bool self_test_dyes(hb::shared::db::database& world, map_service& maps);
+		// HB-0630: a hit casts the weapon's spell; no target, a kill or a peace swing does not; Magic and exp are earned.
+		[[nodiscard]] static bool self_test_cast_on_attack(hb::shared::db::database& world, map_service& maps);
 		// HB-0562: the five whisper messages, delivery with its echo (the dead may whisper), to_self, an invalid
 		// name, the text gates, channel 2 refused on chat, presence and its bucket, and the chat log queue.
 		[[nodiscard]] static bool self_test_whispers(hb::shared::db::database& world, map_service& maps);
@@ -5001,6 +5112,8 @@ namespace hb::server
 		bool m_advancing_casts = false; // advance_pending_casts is running: a nested call leaves the work to it (HB-0407)
 		// Bow shots still in the air (HB-0375); retired by resolve_pending_arrows as each lands.
 		std::vector<pending_arrow> m_pending_arrows;
+		// On-attack bolts waiting for their swing's mid-point, by wielder entity id: at most one each (HB-0630).
+		std::unordered_map<std::uint32_t, pending_on_attack_bolt> m_pending_bolts;
 #ifdef DEF_CLAUDE_TESTING
 		// What the HB-0395 funnels last saw, for their self-tests only.
 		struct funnel_record

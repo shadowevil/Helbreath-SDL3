@@ -27,6 +27,13 @@ namespace hb::shared::game
 	                                                        int item_sub_type_code)
 	{
 		const auto position = static_cast<equip_position>(equip_position_code);
+		const bool wand_family = item_sub_type_code == static_cast<int>(item_sub_type::wand);
+		// A battle staff (a wand-family two-hander, HB-0630) is the wand in hand: it casts like one. Every other
+		// two-hander or bow still ties up the hands.
+		if (position == equip_position::two_hand && wand_family)
+		{
+			return hands;
+		}
 		if (occupies_both_hands(position))
 		{
 			hands.two_hand_held = true;
@@ -39,7 +46,7 @@ namespace hb::shared::game
 			break;
 		case equip_position::right_hand:
 			hands.right_held_non_wand =
-				hands.right_held_non_wand || item_sub_type_code != static_cast<int>(item_sub_type::wand);
+				hands.right_held_non_wand || !wand_family;
 			break;
 		default:
 			break; // armour, jewellery and the rest leave the hands free

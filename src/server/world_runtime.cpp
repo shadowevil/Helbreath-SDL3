@@ -196,6 +196,12 @@ namespace hb::server
 		{
 			throw std::runtime_error(mastery_fault);
 		}
+		// An item casting a spell the catalog cannot cast would swing or read for nothing (HB-0630).
+		std::string cast_fault;
+		if (!item_effects_resolve(m_items, m_spells, cast_fault))
+		{
+			throw std::runtime_error(cast_fault);
+		}
 
 		// The creature save cycle walks the loaded maps in id order; the tick reaches a map's tiles by its id.
 		std::vector<map_identity> loaded = m_maps.loaded_maps();
@@ -792,6 +798,8 @@ namespace hb::server
 			resolve_pending_casts(now);
 			// Arrows land on the same poll, so the number shows as the drawn arrow arrives (HB-0375).
 			resolve_pending_arrows(now);
+			// On-attack bolts leave the staff mid-swing, on the same poll (HB-0630).
+			resolve_pending_bolts(now);
 			m_phase_resolver_seconds = monotonic_seconds() - resolvers_started;
 
 			// The one hand-over per pass to each worker: what was queued since the last pass goes over, and the

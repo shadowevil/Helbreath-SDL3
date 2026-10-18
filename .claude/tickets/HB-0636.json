@@ -1,0 +1,20 @@
+{
+  "id": "HB-0636",
+  "summary": "Interaction cursor + animated interaction indicator above NPCs",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-18T16:46:26Z",
+  "updated": "2026-10-18T16:50:42Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0629"
+    ]
+  },
+  "body": "User art 2026-10-18:\n- working/02.png: updated cursor sheet with a new interaction cursor (speech bubble with dots, bottom right). Shown when hovering any NPC that has a chat script or a shop.\n- working/effects/interaction_indication.png: 4-frame indicator (empty bubble -> 1 -> 2 -> 3 dots), drawn above NPCs the player should interact with (first user: the path NPC, HB-0629, whose name and art are still to come). Earlier note: it gently bobs.\nServer must flag which NPCs are interactable (chat script or shop) and which carry the indicator; agree that with the server agent first if it needs a wire field.\nOpen: frame timing, and whether the indicator hides once the player has interacted (the path NPC: after choosing).\n\n## PM defaults (user 2026-10-18: \"You can choose\")\n250 ms a frame (1 s cycle), gentle bob, hidden once the character's `class_items_given` is true (for the path NPC; a general \"has interaction for you\" rule comes with quests).\n"
+}

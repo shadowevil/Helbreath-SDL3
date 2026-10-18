@@ -1,5 +1,6 @@
 #include "world_runtime.h"
 
+#include "shared/game/entity_action.h"
 #include "shared/game/item.h"
 #include "shared/game/ranged_attack.h"
 #include "shared/game/relationship.h"
@@ -10,6 +11,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -620,6 +622,7 @@ namespace hb::server
 		// The Ctrl gate (HB-0378), swings and shots alike: a non-hostile target needs safe mode OFF and Ctrl held.
 		const bool safe_mode = hb::shared::net::attack_modes_safe(request.attack_modes);
 		const bool force_held = hb::shared::net::attack_modes_force(request.attack_modes);
+		session.last_attack_modes = request.attack_modes;
 		if (!game::may_strike(permission, safe_mode, force_held))
 		{
 			log::debug("attack refused: player {} may not strike target {} (permission={}, safe {}, ctrl {})",
@@ -645,9 +648,23 @@ namespace hb::server
 		{
 			attack_type = attack_type_basic;
 		}
+		// HB-0630 (user, 2026-10-18): a battle staff's critical is reach, not damage - see the reach and the roll below.
+		// The last swing's bolt goes first: fired now if it still lands, else dropped, so this swing gets its own.
+		flush_due_bolt(session, now);
+		const bool battle_staff = bow == nullptr && on_attack_spell_of(session) != nullptr;
+		// A staff critical's reach hangs on the bolt, so a critical decides it here, once; any other swing below.
+		const bool bolt_decided_early = battle_staff && attack_type == attack_type_critical;
+		std::optional<on_attack_bolt> bolt;
+		if (bolt_decided_early)
+		{
+			bolt = bolt_for_swing(session, peace_attack, target_player, target_npc, target_entity, safe_mode, force_held,
+			                      now);
+		}
 		const int shot_dx = target_entity.tile_x() - session.entity.tile_x();
 		const int shot_dy = target_entity.tile_y() - session.entity.tile_y();
 
+		const bool staff_reach = battle_staff && (!battle_staff_reach_needs_bolt || bolt.has_value());
+		const int critical_reach = staff_reach ? battle_staff_critical_reach_tiles : m_combat.crit_attack_range;
 		// Reach by attack type (no skill-mastery gate yet): a dash lunges one tile from exactly the dash distance
 		// then strikes (1999's DEF_OBJECTATTACKMOVE); a critical reaches crit_attack_range; a basic is adjacent.
 		int reach = game::chebyshev_distance(session.entity.tile_x(), session.entity.tile_y(),
@@ -702,8 +719,7 @@ namespace hb::server
 		}
 		else
 		{
-			const int max_reach = (attack_type == attack_type_critical) ? m_combat.crit_attack_range
-			                                                             : hand_melee_reach_tiles;
+			const int max_reach = (attack_type == attack_type_critical) ? critical_reach : hand_melee_reach_tiles;
 			if (reach < hand_melee_reach_tiles || reach > max_reach)
 			{
 				return;
@@ -762,7 +778,21 @@ namespace hb::server
 			return;
 		}
 
-		// The attack is accepted: a critical spends the one it holds, and the owner's count moves at once.
+		// A peace-stance attack of any type is animation-only (combat_design.md); it still costs the cooldown.
+		// Zone gate: no damage on a no-damage map or when either tile is a no-damage pad; the swing still plays.
+		const bool zone_blocks =
+			!damage_allowed_between(session, session.map_id, target_entity.tile_x(), target_entity.tile_y());
+		const bool no_damage = peace_attack || zone_blocks;
+		// HB-0630: a wielder whose weapon's spell can be cast strikes with the bolt alone; the blow lands for nothing.
+		// A 0 blow fires no on-hit scripts, flinch or retaliation; the bolt's own damage does, a tick later (intended).
+		if (!bolt_decided_early && bow == nullptr)
+		{
+			bolt = bolt_for_swing(session, peace_attack, target_player, target_npc, target_entity, safe_mode, force_held,
+			                      now);
+		}
+
+		// The attack is accepted: a critical spends the one it holds, and the owner's count moves at once - a bolt
+		// swing too, or critical reach would be a free, endless bolt.
 		if (attack_type == attack_type_critical)
 		{
 			if (!m_combat.critical_strikes_unlimited)
@@ -771,12 +801,6 @@ namespace hb::server
 				send_player_vitals(session);
 			}
 		}
-
-		// A peace-stance attack of any type is animation-only (combat_design.md); it still costs the cooldown.
-		// Zone gate: no damage on a no-damage map or when either tile is a no-damage pad; the swing still plays.
-		const bool zone_blocks =
-			!damage_allowed_between(session, session.map_id, target_entity.tile_x(), target_entity.tile_y());
-		const bool no_damage = peace_attack || zone_blocks;
 
 		if (bow != nullptr)
 		{
@@ -797,7 +821,10 @@ namespace hb::server
 		int damage = 0;
 		if (!no_damage)
 		{
-			damage = roll_swing_damage(session, attack_type, attacker_output_scale, target_defense);
+			// A battle staff's critical adds no damage, on the melee fallback too: it rolls as a basic swing.
+			const std::uint8_t rolled_type =
+				battle_staff && attack_type == attack_type_critical ? attack_type_basic : attack_type;
+			damage = bolt.has_value() ? 0 : roll_swing_damage(session, rolled_type, attacker_output_scale, target_defense);
 			// Wear on both sides, outside apply_health_delta: metal met metal, which a spell must not inherit.
 			if (target_is_player)
 			{
@@ -823,6 +850,248 @@ namespace hb::server
 			static_cast<void>(raise_mastery(session, melee_mastery_of(session),
 			                                outcome.evaded ? mastery_units_attempt : mastery_units_success));
 		}
+		// HB-0630: the bolt flies on every bolt swing; the spell path judges its own evade and permission.
+		if (bolt.has_value())
+		{
+			// Fired at the end of the swing (user, 2026-10-18), re-judged and paid then: never faster than the blow.
+			m_pending_bolts.insert_or_assign(
+				session.entity.id(),
+				pending_on_attack_bolt{
+					.target_id = target_entity.id(),
+					.staff_guid = bolt->staff_guid,
+					.spell_id = bolt->spell->id,
+					.mana_cost = bolt->mana_cost,
+					.reach_tiles = attack_type == attack_type_critical ? critical_reach : hand_melee_reach_tiles,
+					.fire_at_seconds =
+						now + on_attack_bolt_delay_seconds(
+								  *bolt->spell,
+								  game::chebyshev_distance(session.entity.tile_x(), session.entity.tile_y(),
+						                                   target_entity.tile_x(), target_entity.tile_y()),
+								  swing_floor_seconds)});
+		}
+	}
+
+	const hb::shared::net::inventory_item* world_runtime::on_attack_staff_of(const client_session& session) const
+	{
+		namespace game = hb::shared::game;
+		for (const hb::shared::net::inventory_item& worn : session.inventory)
+		{
+			// A broken weapon swings bare-handed, so it casts nothing either.
+			if (worn.location != location_equipped || (worn.max_durability > 0 && worn.current_durability == 0))
+			{
+				continue;
+			}
+			// Only the swung weapon casts: a ring or an amulet carrying the effect never does.
+			const item_definition* def = m_items.definition_of(static_cast<int>(worn.item_id));
+			if (def == nullptr || !game::is_melee_weapon_slot(static_cast<game::equip_position>(def->equip_position)))
+			{
+				continue;
+			}
+			const effect_definition* fired = m_items.effect_fired_on(*def, game::effect_trigger::on_attack);
+			if (fired != nullptr && fired->kind == static_cast<int>(game::item_effect::cast_on_attack))
+			{
+				return &worn;
+			}
+		}
+		return nullptr;
+	}
+
+	const effect_definition* world_runtime::on_attack_effect_of(const client_session& session) const
+	{
+		const hb::shared::net::inventory_item* staff = on_attack_staff_of(session);
+		const item_definition* def = staff != nullptr ? m_items.definition_of(static_cast<int>(staff->item_id)) : nullptr;
+		return def != nullptr ? m_items.effect_fired_on(*def, hb::shared::game::effect_trigger::on_attack) : nullptr;
+	}
+
+	const spell_definition* world_runtime::on_attack_spell_of(const client_session& session) const
+	{
+		namespace game = hb::shared::game;
+		const effect_definition* effect = on_attack_effect_of(session);
+		if (effect == nullptr)
+		{
+			return nullptr;
+		}
+		// The boot refuses an uncastable one (item_effects_resolve); a live content push could still race it.
+		const spell_definition* spell = m_spells.definition_of(effect->value_min);
+		return spell != nullptr && spell->behaviour != static_cast<int>(game::spell_behaviour::unimplemented) ? spell
+		                                                                                                    : nullptr;
+	}
+
+	int world_runtime::on_attack_bolt_mana(const client_session& session) const
+	{
+		const effect_definition* effect = on_attack_effect_of(session);
+		return effect != nullptr ? mana_cost_after_worn_save(session, effect->mana_cost) : 0;
+	}
+
+	std::optional<world_runtime::on_attack_bolt> world_runtime::bolt_for_swing(
+		client_session& session, bool peace_attack, client_session* target_player, npc* target_npc,
+		const hb::shared::game::entity& target, bool safe_attack, bool force_held, double now)
+	{
+		const bool harmless =
+			peace_attack || !damage_allowed_between(session, session.map_id, target.tile_x(), target.tile_y());
+		return harmless ? std::nullopt
+		                : choose_on_attack_bolt(session, target_player, target_npc, safe_attack, force_held, now);
+	}
+
+	bool world_runtime::bolt_gates_pass(client_session& session, const spell_definition& spell, int mana_cost,
+	                                    const client_session* target_player, const npc* target_npc, bool safe_attack,
+	                                    bool force_held, double now)
+	{
+		namespace game = hb::shared::game;
+		if (cast_stat_gate(session, spell).has_value() || gates_of(session.statuses).blocks_cast ||
+		    zone_refuses_cast_here(session, spell) || session.current_mp < mana_cost)
+		{
+			return false;
+		}
+		// The release's own target gates, at the struck target's tile, so the bolt is never chosen and then refused.
+		const game::entity& target = target_player != nullptr ? static_cast<const game::entity&>(target_player->entity)
+		                                                      : target_npc->entity;
+		const bool entity_aimed = spell.target_kind == static_cast<int>(game::spell_target::entity);
+		return !release_target_refusal(session, spell, target_player, target_npc, entity_aimed, target.tile_x(),
+		                               target.tile_y(), safe_attack, force_held, now)
+		            .has_value();
+	}
+
+	std::optional<world_runtime::on_attack_bolt> world_runtime::choose_on_attack_bolt(
+		client_session& session, const client_session* target_player, const npc* target_npc, bool safe_attack,
+		bool force_held, double now)
+	{
+		const spell_definition* spell = on_attack_spell_of(session);
+		// One bolt in flight per wielder (flush_due_bolt has cleared the last swing's), so bolts never stack.
+		if (spell == nullptr || m_pending_bolts.contains(session.entity.id()))
+		{
+			return std::nullopt;
+		}
+		// Priced once, here; paid when the bolt fires mid-swing (HB-0630).
+		const int mana_cost = payable_mana(on_attack_bolt_mana(session));
+		if (!bolt_gates_pass(session, *spell, mana_cost, target_player, target_npc, safe_attack, force_held, now))
+		{
+			return std::nullopt;
+		}
+		// PLACEHOLDER (untested while the chance is 100): the spell's own casting chance replaces the constant.
+		// A certain cast draws no roll.
+		if constexpr (on_attack_cast_chance_percent < spell_success_max_pct)
+		{
+			if (m_roll.range(1, spell_success_max_pct) > on_attack_cast_chance_percent)
+			{
+				return std::nullopt;
+			}
+		}
+		return on_attack_bolt{.spell = spell, .mana_cost = mana_cost, .staff_guid = on_attack_staff_of(session)->guid};
+	}
+
+	void world_runtime::resolve_pending_bolts(double now)
+	{
+		if (m_pending_bolts.empty())
+		{
+			return;
+		}
+		// Taken out first: a bolt's beats may kill and save, and nothing they reach may see a half-walked map.
+		std::vector<std::pair<std::uint32_t, pending_on_attack_bolt>> due;
+		std::erase_if(m_pending_bolts, [&due, now](const auto& entry)
+		{
+			if (entry.second.fire_at_seconds > now)
+			{
+				return false;
+			}
+			due.emplace_back(entry.first, entry.second);
+			return true;
+		});
+		for (const auto& [wielder_id, pending] : due)
+		{
+			// A wielder gone, or a swing that no longer lands, fires nothing and pays nothing.
+			if (client_session* session = find_session(wielder_id))
+			{
+				static_cast<void>(fire_pending_bolt(*session, pending, now));
+			}
+		}
+	}
+
+	double world_runtime::on_attack_bolt_delay_seconds(const spell_definition& spell, int reach_tiles,
+	                                                    double swing_floor_seconds) const
+	{
+		const double swing_seconds = static_cast<double>(m_combat.attack_swing_ms) / units::milliseconds_per_second;
+		// Due before the next swing can start, so every swing bolts (user, 2026-10-18).
+		const double end_point = std::min(on_attack_bolt_swing_fraction * swing_seconds, swing_floor_seconds);
+		const double impact_point = std::min(hb::shared::game::attack_impact_fraction * swing_seconds, end_point);
+		const double travel = static_cast<double>(spell_travel_ms(spell, reach_tiles)) / units::milliseconds_per_second;
+		return std::clamp(end_point - travel, impact_point, end_point);
+	}
+
+	void world_runtime::flush_due_bolt(client_session& session, double now)
+	{
+		const auto waiting = m_pending_bolts.find(session.entity.id());
+		if (waiting == m_pending_bolts.end())
+		{
+			return;
+		}
+		const pending_on_attack_bolt pending = waiting->second;
+		m_pending_bolts.erase(waiting);
+		static_cast<void>(fire_pending_bolt(session, pending, now));
+	}
+
+	bool world_runtime::fire_pending_bolt(client_session& session, const pending_on_attack_bolt& pending, double now)
+	{
+		namespace game = hb::shared::game;
+		// The wielder: alive, still swinging the same unbroken staff.
+		const hb::shared::net::inventory_item* staff = on_attack_staff_of(session);
+		const spell_definition* spell = m_spells.definition_of(pending.spell_id);
+		if (!session.entered || session.dead || staff == nullptr || staff->guid != pending.staff_guid ||
+		    spell == nullptr || on_attack_spell_of(session) != spell)
+		{
+			return false;
+		}
+		// The target: alive, on the wielder's map and still within the swing's reach.
+		npc* target_npc = find_npc(pending.target_id);
+		client_session* target_player = target_npc == nullptr ? find_session(pending.target_id) : nullptr;
+		const bool target_alive = target_npc != nullptr ? !target_npc->dead && target_npc->map_id == session.map_id
+		                          : target_player != nullptr
+		                              ? target_player->entered && !target_player->dead && target_player->map_id == session.map_id
+		                              : false;
+		if (!target_alive)
+		{
+			return false;
+		}
+		const game::entity& target = target_npc != nullptr ? target_npc->entity
+		                                                   : static_cast<const game::entity&>(target_player->entity);
+		if (game::chebyshev_distance(session.entity.tile_x(), session.entity.tile_y(), target.tile_x(), target.tile_y()) >
+		    pending.reach_tiles)
+		{
+			return false;
+		}
+		// The zone again: a target that stepped onto a no-damage pad is spared, as the swing would have spared it.
+		if (!damage_allowed_between(session, session.map_id, target.tile_x(), target.tile_y()))
+		{
+			return false;
+		}
+		// Every cast gate again, the mana still there, under the safe mode and Ctrl the player holds NOW.
+		const bool safe_attack = hb::shared::net::attack_modes_safe(session.last_attack_modes);
+		const bool force_held = hb::shared::net::attack_modes_force(session.last_attack_modes);
+		if (!bolt_gates_pass(session, *spell, pending.mana_cost, target_player, target_npc, safe_attack, force_held,
+		                     now))
+		{
+			return false;
+		}
+		fire_on_attack_cast(session, *spell, pending.mana_cost, target, safe_attack, force_held, now);
+		return true;
+	}
+
+	void world_runtime::fire_on_attack_cast(client_session& session, const spell_definition& spell, int mana_cost,
+	                                        const hb::shared::game::entity& target, bool safe_attack, bool force_held,
+	                                        double now)
+	{
+		// No arm is touched, no wind-up or cooldown; the mana priced at the choice is paid as a released cast pays.
+		// The bolt deliberately skips hook_player_on_cast: it is the weapon's effect, not a cast the player made.
+		if (mana_cost > 0)
+		{
+			spend_cast_mana(session, mana_cost); // a free bolt sends no vitals
+		}
+		const cast_caster caster =
+			player_cast_caster(session, safe_attack, force_held, on_attack_cast_applies_worn_gear);
+		schedule_spell_cast(caster, &session, spell, target.tile_x(), target.tile_y(), m_next_cast_id++,
+		                    std::string_view(), now);
+		log::debug("on-attack cast: player {} cast '{}' at target {}", session.entity.id(), spell.spell_name,
+		           target.id());
 	}
 
 	int world_runtime::roll_swing_damage(const client_session& session, std::uint8_t attack_type,

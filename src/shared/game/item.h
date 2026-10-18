@@ -74,6 +74,12 @@ namespace hb::shared::game
 		       occupies_both_hands(position);
 	}
 
+	// True for the slot a swung melee weapon sits in: the right hand, or both hands for a two-hander (HB-0630).
+	[[nodiscard]] constexpr bool is_melee_weapon_slot(equip_position position)
+	{
+		return position == equip_position::right_hand || position == equip_position::two_hand;
+	}
+
 	// May two items be worn together? Not in the same slot, and a both-hands piece shares the hands with nothing.
 	[[nodiscard]] constexpr bool equip_positions_clash(equip_position first, equip_position second)
 	{
@@ -142,7 +148,7 @@ namespace hb::shared::game
 		hat = 9,      // headgear (wizard hat, ...; armor, head slot)
 		bow = 10,     // ranged weapon that consumes ammunition (weapon, two-hand slot)
 		arrow = 11,   // bow ammunition (ammunition)
-		wand = 12,    // a caster's weapon: swings like a light melee weapon, saves mana (weapon, right-hand slot)
+		wand = 12,    // the wand and staff family: right-hand wands, two-handed battle staffs; casts with hands busy (weapon)
 		short_sword = 13,    // weapon, right-hand slot
 		long_sword = 14,     // weapon
 		one_handed_axe = 15, // weapon, right-hand slot
@@ -277,6 +283,7 @@ namespace hb::shared::game
 		on_cast = 2,         // each spell the wearer casts while the item is EQUIPPED (a wand's mana save, its bonus)
 		on_equipped_use = 3, // using the item while it is EQUIPPED; no item carries one and no use path reads it yet
 		on_equip = 4,        // the item being EQUIPPED: active while worn, undone when it comes off (a pendant's pet)
+		on_attack = 5,       // each melee swing that hits a target while the item is EQUIPPED (HB-0630)
 	};
 
 	// WHAT a configured item effect does (item_effects.kind), STABLE; 0 = nothing. Not the item_effects row id: a row
@@ -295,6 +302,7 @@ namespace hb::shared::game
 		cure_poison = 9,        // on_item_use: removes the poison status (HB-0466)
 		cast_on_self = 10,      // on_item_use: casts spell value_min on the user, free of mana and wind-up (HB-0524)
 		dye_item = 11,          // on_item_use: sets a held is_dyable item's color_id to value_min (usage 6 id; 0 = normal) (HB-0597)
+		cast_on_attack = 12,    // on_attack: casts spell value_min at the struck target for item_effects.mana_cost, no wind-up or cooldown (HB-0630)
 	};
 
 	// An item's effect slots (items.effect_id1..effect_id4), each an item_effects row id; 0 = an empty slot.
@@ -305,7 +313,8 @@ namespace hb::shared::game
 	inline constexpr std::array item_effect_kinds = {
 		item_effect::heal, item_effect::satiate_hunger, item_effect::magic_damage_bonus, item_effect::mana_save,
 		item_effect::magic_damage_penalty, item_effect::summon_pet, item_effect::restore_mana,
-		item_effect::restore_stamina, item_effect::cure_poison, item_effect::cast_on_self, item_effect::dye_item};
+		item_effect::restore_stamina, item_effect::cure_poison, item_effect::cast_on_self, item_effect::dye_item,
+		item_effect::cast_on_attack};
 
 	// The kind's localization key segment: 'effect.<key>.description'. Empty for none or an unknown code.
 	[[nodiscard]] constexpr std::string_view item_effect_key(item_effect kind)
@@ -334,6 +343,8 @@ namespace hb::shared::game
 			return "cast_on_self";
 		case item_effect::dye_item:
 			return "dye_item";
+		case item_effect::cast_on_attack:
+			return "cast_on_attack";
 		case item_effect::none:
 			break;
 		}

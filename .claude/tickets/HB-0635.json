@@ -1,0 +1,20 @@
+{
+  "id": "HB-0635",
+  "summary": "Vendor Schemata rc.24 (R49 joins) and replace the social-list IN read with a join",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "sql",
+  "target_patch": "dev-24-beginning-gameplay-enhancements",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-18T16:22:05Z",
+  "updated": "2026-10-18T16:24:33Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0624"
+    ]
+  },
+  "body": "Schemata v0.1.0-rc.24 (tag, peeled ea70255a28e2700928531eeb2bcfd4caab05e488) ships SCH-0051 / R49: name-based, schema-targeted joins (JoinSpec / JoinTable{TableTarget, table, columns} / JoinOn, inner or left), from an information_schema session; ABI change additive only.\nWork: sql vendors rc.24 (refresh.md hashes) and exposes a join in the database facade; server replaces read_social_list's padded IN read (HB-0624 interim) with one character_friends/character_ignores x characters join per list. Mark R49 shipped in schemata_requirements.md.\nNote: on a left join, a right-side condition in the filter acts as WHERE; use spec.on_filter to keep unmatched rows.\n\nUser 2026-10-18: added to this branch's workload. Starts after the HB-0630 sql/server waves land, so swapping the vendored libs never happens under an in-flight build.\n"
+}

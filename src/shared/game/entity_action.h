@@ -36,4 +36,8 @@ namespace hb::shared::game
 	// inside it, so one edit and a rebuild retune both.
 	constexpr double post_action_move_hold_seconds = 0.10;
 
+	// Where a melee blow connects, as a fraction of the attacker's swing (combat.attack_swing_ms): the damage number
+	// lands here, and a staff's bolt never leaves before it (HB-0630). One value for client and server.
+	constexpr double attack_impact_fraction = 0.45;
+
 } // namespace hb::shared::game

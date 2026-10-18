@@ -205,6 +205,9 @@
     <ClCompile Include="world_runtime_self_test_item_commands.cpp">
       <Filter>helbreath\self_test</Filter>
     </ClCompile>
+    <ClCompile Include="world_runtime_self_test_cast_on_attack.cpp">
+      <Filter>helbreath\self_test</Filter>
+    </ClCompile>
     <ClCompile Include="world_runtime_self_test_dyes.cpp">
       <Filter>helbreath\self_test</Filter>
     </ClCompile>

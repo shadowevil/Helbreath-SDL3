@@ -6,6 +6,7 @@
 
 #include "shared/game/item.h"
 #include "shared/game/ranged_attack.h"
+#include "shared/game/spell.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -44,6 +45,57 @@ namespace hb::server
 				fault = std::format("items: '{}' (id {}) names mastery_id {}, which masteries has no row for",
 				                    item.item_name, item.id, item.mastery_id);
 				return false;
+			}
+		}
+		return true;
+	}
+
+	bool world_runtime::item_effects_resolve(const item_service& items, const spell_service& spells, std::string& fault)
+	{
+		namespace game = hb::shared::game;
+		const int cast_on_attack = static_cast<int>(game::item_effect::cast_on_attack);
+		const int on_attack = static_cast<int>(game::effect_trigger::on_attack);
+		for (const auto& [id, item] : items.definitions())
+		{
+			for (const int effect_id : item.effect_ids)
+			{
+				if (effect_id == game::no_item_effect)
+				{
+					continue;
+				}
+				const effect_definition* effect = items.effect_of(effect_id);
+				if (effect == nullptr)
+				{
+					fault = std::format("items: '{}' (id {}) names effect {}, which item_effects has no row for",
+					                    item.item_name, item.id, effect_id);
+					return false;
+				}
+				if ((effect->kind == cast_on_attack) != (effect->trigger == on_attack))
+				{
+					fault = std::format("items: '{}' (id {}) effect {} pairs kind {} with trigger {}; cast_on_attack and "
+					                    "on_attack go only together",
+					                    item.item_name, item.id, effect->id, effect->kind, effect->trigger);
+					return false;
+				}
+				if (effect->kind == cast_on_attack &&
+				    !game::is_melee_weapon_slot(static_cast<game::equip_position>(item.equip_position)))
+				{
+					fault = std::format("items: '{}' (id {}) casts on attack from equip position {}, not a melee weapon "
+					                    "slot",
+					                    item.item_name, item.id, item.equip_position);
+					return false;
+				}
+				if (effect->kind != cast_on_attack && effect->kind != static_cast<int>(game::item_effect::cast_on_self))
+				{
+					continue;
+				}
+				const spell_definition* spell = spells.definition_of(effect->value_min);
+				if (spell == nullptr || spell->behaviour == static_cast<int>(game::spell_behaviour::unimplemented))
+				{
+					fault = std::format("items: '{}' (id {}) effect {} casts spell {}, which is not castable",
+					                    item.item_name, item.id, effect->id, effect->value_min);
+					return false;
+				}
 			}
 		}
 		return true;

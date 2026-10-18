@@ -8,6 +8,8 @@
 #include "shared/util/self_test.h"
 
 #include <algorithm>
+#include <cstdint>
+#include <limits>
 #include <array>
 #include <cmath>
 #include <initializer_list>
@@ -101,6 +103,9 @@ namespace hb::server
 			eff.value_min = static_cast<int>(item_effects_columns.integer(row, "value_min"));
 			eff.value_max = static_cast<int>(item_effects_columns.integer(row, "value_max"));
 			eff.cooldown_ms = static_cast<int>(item_effects_columns.integer(row, "cooldown_ms"));
+			// A BIGINT checked >= 0; clamped into int so the mana math never overflows.
+			eff.mana_cost = static_cast<int>(std::clamp<std::int64_t>(item_effects_columns.integer(row, "mana_cost"), 0,
+			                                                          std::numeric_limits<int>::max()));
 			if (value_band_inverted(eff))
 			{
 				m_report.fault("items: effect '{}' (id {}) has value_max {} below value_min {} - read as the fixed {}",

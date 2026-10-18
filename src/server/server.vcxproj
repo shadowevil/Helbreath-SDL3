@@ -50,6 +50,7 @@
   <ItemGroup>
     <ClCompile Include="world_runtime_self_test_chat_commands.cpp" />
     <ClCompile Include="world_runtime_self_test_item_commands.cpp" />
+    <ClCompile Include="world_runtime_self_test_cast_on_attack.cpp" />
     <ClCompile Include="world_runtime_self_test_dyes.cpp" />
     <ClCompile Include="world_runtime_self_test_whispers.cpp" />
     <ClCompile Include="world_runtime_self_test_social.cpp" />

@@ -141,8 +141,24 @@ namespace hb::server
 
 	int world_runtime::cast_mana_cost(const client_session& session, const spell_definition& spell) const
 	{
-		return hb::shared::game::mana_cost_after_save(spell.mana_cost,
+		return mana_cost_after_worn_save(session, spell.mana_cost);
+	}
+
+	int world_runtime::mana_cost_after_worn_save(const client_session& session, int base_cost) const
+	{
+		return hb::shared::game::mana_cost_after_save(base_cost,
 		                                              worn_cast_gear_of(session.inventory, m_items).mana_save_pct);
+	}
+
+	int world_runtime::payable_mana(int cost) const
+	{
+		return m_combat.spells.unlimited_mana ? 0 : std::max(0, cost); // HB-0568: unlimited casting spends nothing
+	}
+
+	void world_runtime::spend_cast_mana(client_session& session, int cost)
+	{
+		session.current_mp = std::max(0, session.current_mp - cost);
+		send_player_vitals(session);
 	}
 
 	bool world_runtime::knows_spell(const client_session& session, int spell_id) const
@@ -249,10 +265,7 @@ namespace hb::server
 
 		// 4. INT, level, SPI: defence in depth behind the learn gate. Three codes since 2026-09-09; the first
 		//    unmet wins, in the order stat_gate_notice pins (see decisions/world-self-test.md).
-		const std::optional<hb::shared::net::notice_code> unmet =
-		    stat_gate_notice(session.stats.intelligence, session.stats.level, session.stats.spirit,
-		                     m_combat.spells.ignore_int_requirement ? 0 : spell->required_int, spell->required_level,
-		                     spell->required_spirit);
+		const std::optional<hb::shared::net::notice_code> unmet = cast_stat_gate(session, *spell);
 		if (unmet.has_value())
 		{
 			log::debug("cast refused: player {} fails a stat requirement for '{}' (notice {}) - "
@@ -296,11 +309,7 @@ namespace hb::server
 				                                    .base_mana_cost = base_cost,
 				                                    .mana_cost = mana_cost};
 			}));
-		mana_cost = std::max(0, mana_cost);
-		if (m_combat.spells.unlimited_mana)
-		{
-			mana_cost = 0; // HB-0568: casting spends nothing
-		}
+		mana_cost = payable_mana(mana_cost);
 		if (session.current_mp < mana_cost)
 		{
 			send_action_notice(session, hb::shared::net::notice_code::not_enough_mana);
@@ -572,6 +581,7 @@ namespace hb::server
 		// Safe attack mode, sampled at the release (the cast's swing; spells.md 4.58) and snapshot onto the cast.
 		const bool safe_attack = hb::shared::net::attack_modes_safe(request.attack_modes);
 		const bool force_held = hb::shared::net::attack_modes_force(request.attack_modes);
+		session.last_attack_modes = request.attack_modes;
 
 		// 6. The aim: an in-bounds tile within range - deliberately not walkable (user, 2026-09-06): a spell may
 		//    land on water or a wall.
@@ -680,101 +690,10 @@ namespace hb::server
 			}
 		}
 
-		// 7b. A field spell is not castable in safe attack mode (user rule, 2026-09-07): a placed field burns
-		//     everyone, its caster included, so it cannot keep safe mode's promise. Keyed on the outcome kind.
-		if (safe_attack && spell_places_a_field(*spell))
+		if (const std::optional<hb::shared::net::notice_code> refused = release_target_refusal(
+		        session, *spell, target_player, target_npc, entity_aimed, aim_x, aim_y, safe_attack, force_held, now))
 		{
-			log::debug("release refused: player {} cannot cast '{}' - it places a ground field and safe attack "
-			           "mode is on",
-			           session.entity.id(), spell->spell_name);
-			send_action_notice(session, hb::shared::net::notice_code::safe_mode_forbids);
-			return;
-		}
-
-		// 8. Permission, for an entity-aimed spell's named target only (melee's pair); a ground spell's aim names
-		//    a tile, and its victims are judged at the beat.
-		if (entity_aimed && spell->category == static_cast<int>(game::spell_category::offensive) &&
-		    (target_player != nullptr || target_npc != nullptr))
-		{
-			const game::attack_permission permission = game::attack_permission_of(
-				game::identity_of_player(session.entity),
-				target_player != nullptr ? game::identity_of_player(target_player->entity)
-				                         : game::identity_of_creature(target_npc->entity),
-				m_combat.pvp);
-			// Refused when either the player's safe mode or the spell's can_target_friendly protects the
-			// target (spells.md 4.58), outright like melee, holding the arm.
-			if (!spell_may_strike(permission, safe_attack, force_held, spell->can_target_friendly))
-			{
-				log::debug("release refused: player {} may not aim '{}' at {} {} - permission={} "
-				           "(safe_attack {}, ctrl {}, can_target_friendly {})",
-				           session.entity.id(), spell->spell_name, target_player != nullptr ? "player" : "npc",
-				           request.target_id, attack_permission_name(permission), safe_attack ? 1 : 0,
-				           force_held ? 1 : 0, spell->can_target_friendly ? 1 : 0);
-				send_action_notice(session, hb::shared::net::notice_code::no_valid_target);
-				return;
-			}
-		}
-
-		// 8b. The bag for grants to the caster, judged before the cost as the resolve judges it: every item whole
-		//     (one stack per id) and the new slots; a roll group counts its worst member. apply_spell_beat
-		//     re-checks what this cannot see.
-		{
-			const self_grant_need need = self_grant_need_of(session, *spell);
-			const int slots_used = bag_slots_used(session);
-			if (!need.fits_whole || need.slots_wanted > std::max(0, m_ground.inventory_item_max - slots_used))
-			{
-				log::debug("release refused: player {} cannot cast '{}' - bag holds {}/{} slot(s), the cast would "
-				           "take {} more, every grant fits whole: {}",
-				           session.entity.id(), spell->spell_name, slots_used, m_ground.inventory_item_max,
-				           need.slots_wanted, need.fits_whole ? 1 : 0);
-				send_action_notice(session, hb::shared::net::notice_code::inventory_full);
-				return;
-			}
-		}
-
-		// 8c. One ward at a time (spells.md 4.46): refused, not replaced, before anything is spent (1999 charged
-		//     the mana first, Game.cpp:19327).
-		{
-			std::string blocked_by;
-			if (exclusive_ward_blocked(session, *spell, aim_x, aim_y, safe_attack, force_held, now, blocked_by))
-			{
-				log::debug("release refused: player {} cannot cast '{}' - {}", session.entity.id(),
-				           spell->spell_name, blocked_by);
-				send_action_notice(session, hb::shared::net::notice_code::already_protected);
-				return;
-			}
-		}
-
-		// 8c2. A map at its creature limit (HB-0416): every creature counts, so a summon is refused before the cost.
-		//      no_valid_target is the nearest existing code; the player sees the same walk-back as a boxed-in cast.
-		if (summon_map_full(session, *spell))
-		{
-			log::debug("release refused: player {} cannot cast '{}' - map {} holds its creature limit of {}",
-			           session.entity.id(), spell->spell_name, m_maps.label_of(session.map_id),
-			           m_creatures.creature_limit_of(session.map_id));
-			send_action_notice(session, hb::shared::net::notice_code::no_valid_target);
-			return;
-		}
-
-		// 8d. No free tile for a summon (user, 2026-09-08): refused before the cost; summon_creature re-checks.
-		//     no_valid_target is the nearest existing code (a dedicated one is a wire change).
-		if (summon_placement_blocked(session, *spell))
-		{
-			log::debug("release refused: player {} cannot cast '{}' - no free tile within {} of ({}, {})",
-			           session.entity.id(), spell->spell_name, m_combat.spells.summon_placement_radius_tiles,
-			           session.entity.tile_x(), session.entity.tile_y());
-			send_action_notice(session, hb::shared::net::notice_code::no_valid_target);
-			return;
-		}
-
-		// 8e. Teleport (HB-0411): the aimed tile must be one the caster can stand on - their own tile, a wall, water or a
-		//     living body refuses the click, holding the arm. no_valid_target is the code that walks the client back.
-		if (spell->target_kind == static_cast<int>(game::spell_target::destination) &&
-		    !destination_open(session, *spell, aim_x, aim_y))
-		{
-			log::debug("release refused: player {} aimed '{}' at ({}, {}) - not a free tile to stand on",
-			           session.entity.id(), spell->spell_name, aim_x, aim_y);
-			send_action_notice(session, hb::shared::net::notice_code::no_valid_target);
+			send_action_notice(session, *refused);
 			return;
 		}
 
@@ -807,6 +726,106 @@ namespace hb::server
 		}
 	}
 
+	std::optional<hb::shared::net::notice_code> world_runtime::release_target_refusal(
+		client_session& session, const spell_definition& spell, const client_session* target_player, const npc* target_npc,
+		bool entity_aimed, int aim_x, int aim_y, bool safe_attack, bool force_held, double now)
+	{
+		namespace game = hb::shared::game;
+
+		// 7b. A field spell is not castable in safe attack mode (user rule, 2026-09-07): a placed field burns
+		//     everyone, its caster included, so it cannot keep safe mode's promise. Keyed on the outcome kind.
+		if (safe_attack && spell_places_a_field(spell))
+		{
+			log::debug("release refused: player {} cannot cast '{}' - it places a ground field and safe attack "
+			           "mode is on",
+			           session.entity.id(), spell.spell_name);
+			return hb::shared::net::notice_code::safe_mode_forbids;
+		}
+
+		// 8. Permission, for an entity-aimed spell's named target only (melee's pair); a ground spell's aim names
+		//    a tile, and its victims are judged at the beat.
+		if (entity_aimed && spell.category == static_cast<int>(game::spell_category::offensive) &&
+		    (target_player != nullptr || target_npc != nullptr))
+		{
+			const game::attack_permission permission = game::attack_permission_of(
+				game::identity_of_player(session.entity),
+				target_player != nullptr ? game::identity_of_player(target_player->entity)
+				                         : game::identity_of_creature(target_npc->entity),
+				m_combat.pvp);
+			// Refused when either the player's safe mode or the spell's can_target_friendly protects the
+			// target (spells.md 4.58), outright like melee, holding the arm.
+			if (!spell_may_strike(permission, safe_attack, force_held, spell.can_target_friendly))
+			{
+				log::debug("release refused: player {} may not aim '{}' at {} {} - permission={} "
+				           "(safe_attack {}, ctrl {}, can_target_friendly {})",
+				           session.entity.id(), spell.spell_name, target_player != nullptr ? "player" : "npc",
+				           target_player != nullptr ? target_player->entity.id() : target_npc->entity.id(),
+				           attack_permission_name(permission), safe_attack ? 1 : 0,
+				           force_held ? 1 : 0, spell.can_target_friendly ? 1 : 0);
+				return hb::shared::net::notice_code::no_valid_target;
+			}
+		}
+
+		// 8b. The bag for grants to the caster, judged before the cost as the resolve judges it: every item whole
+		//     (one stack per id) and the new slots; a roll group counts its worst member. apply_spell_beat
+		//     re-checks what this cannot see.
+		{
+			const self_grant_need need = self_grant_need_of(session, spell);
+			const int slots_used = bag_slots_used(session);
+			if (!need.fits_whole || need.slots_wanted > std::max(0, m_ground.inventory_item_max - slots_used))
+			{
+				log::debug("release refused: player {} cannot cast '{}' - bag holds {}/{} slot(s), the cast would "
+				           "take {} more, every grant fits whole: {}",
+				           session.entity.id(), spell.spell_name, slots_used, m_ground.inventory_item_max,
+				           need.slots_wanted, need.fits_whole ? 1 : 0);
+				return hb::shared::net::notice_code::inventory_full;
+			}
+		}
+
+		// 8c. One ward at a time (spells.md 4.46): refused, not replaced, before anything is spent (1999 charged
+		//     the mana first, Game.cpp:19327).
+		{
+			std::string blocked_by;
+			if (exclusive_ward_blocked(session, spell, aim_x, aim_y, safe_attack, force_held, now, blocked_by))
+			{
+				log::debug("release refused: player {} cannot cast '{}' - {}", session.entity.id(),
+				           spell.spell_name, blocked_by);
+				return hb::shared::net::notice_code::already_protected;
+			}
+		}
+
+		// 8c2. A map at its creature limit (HB-0416): every creature counts, so a summon is refused before the cost.
+		//      no_valid_target is the nearest existing code; the player sees the same walk-back as a boxed-in cast.
+		if (summon_map_full(session, spell))
+		{
+			log::debug("release refused: player {} cannot cast '{}' - map {} holds its creature limit of {}",
+			           session.entity.id(), spell.spell_name, m_maps.label_of(session.map_id),
+			           m_creatures.creature_limit_of(session.map_id));
+			return hb::shared::net::notice_code::no_valid_target;
+		}
+
+		// 8d. No free tile for a summon (user, 2026-09-08): refused before the cost; summon_creature re-checks.
+		//     no_valid_target is the nearest existing code (a dedicated one is a wire change).
+		if (summon_placement_blocked(session, spell))
+		{
+			log::debug("release refused: player {} cannot cast '{}' - no free tile within {} of ({}, {})",
+			           session.entity.id(), spell.spell_name, m_combat.spells.summon_placement_radius_tiles,
+			           session.entity.tile_x(), session.entity.tile_y());
+			return hb::shared::net::notice_code::no_valid_target;
+		}
+
+		// 8e. Teleport (HB-0411): the aimed tile must be one the caster can stand on - their own tile, a wall, water or a
+		//     living body refuses the click, holding the arm. no_valid_target is the code that walks the client back.
+		if (spell.target_kind == static_cast<int>(game::spell_target::destination) &&
+		    !destination_open(session, spell, aim_x, aim_y))
+		{
+			log::debug("release refused: player {} aimed '{}' at ({}, {}) - not a free tile to stand on",
+			           session.entity.id(), spell.spell_name, aim_x, aim_y);
+			return hb::shared::net::notice_code::no_valid_target;
+		}
+		return std::nullopt;
+	}
+
 	bool world_runtime::cast_from_item(client_session& session, int spell_id, double now)
 	{
 		namespace game = hb::shared::game;
@@ -829,10 +848,7 @@ namespace hb::server
 		{
 			return false; // a server-side state fault; nothing the player did
 		}
-		const int x = session.entity.tile_x();
-		const int y = session.entity.tile_y();
-		const bool zone_forbids = !m_maps.damage_allowed(session.map_id) || map->is_nodamage(x, y);
-		if (zone_refuses_spell(spell->category, zone_forbids, spell->castable_in_no_damage_zone))
+		if (zone_refuses_cast_here(session, *spell))
 		{
 			send_action_notice(session, notice_code::magic_forbidden);
 			return false;
@@ -843,8 +859,8 @@ namespace hb::server
 		session.cast_spell_id = spell->id;
 		session.cast_mana_cost = 0;
 		session.cast_target_id = session.entity.id();
-		session.cast_tile_x = x;
-		session.cast_tile_y = y;
+		session.cast_tile_x = session.entity.tile_x();
+		session.cast_tile_y = session.entity.tile_y();
 		session.cast_safe_attack = true;
 		session.cast_force_held = false;
 		resolve_spell_cast(session, *spell, now);
@@ -852,6 +868,22 @@ namespace hb::server
 		log::info("item cast: player {} ('{}') cast '{}' from an item", session.entity.id(), session.name,
 		          spell->spell_name);
 		return true;
+	}
+
+	std::optional<hb::shared::net::notice_code> world_runtime::cast_stat_gate(const client_session& session,
+	                                                                         const spell_definition& spell) const
+	{
+		return stat_gate_notice(session.stats.intelligence, session.stats.level, session.stats.spirit,
+		                        m_combat.spells.ignore_int_requirement ? 0 : spell.required_int, spell.required_level,
+		                        spell.required_spirit);
+	}
+
+	bool world_runtime::zone_refuses_cast_here(const client_session& session, const spell_definition& spell) const
+	{
+		const hb::shared::game::map_data* map = m_maps.map_of(session.map_id);
+		const bool zone_forbids = !m_maps.damage_allowed(session.map_id) ||
+		                          (map != nullptr && map->is_nodamage(session.entity.tile_x(), session.entity.tile_y()));
+		return zone_refuses_spell(spell.category, zone_forbids, spell.castable_in_no_damage_zone);
 	}
 
 	void world_runtime::handle_spell_cancel(client_session& session, const hb::shared::net::spell_cancel_request&,
@@ -880,6 +912,9 @@ namespace hb::server
 	void world_runtime::cancel_cast(client_session& session,
 	                                std::optional<hb::shared::net::notice_code> reason, double now)
 	{
+		// Whatever breaks a wind-up (a blow, a step, death, a warp) breaks a staff's waiting bolt too: unfired and
+		// unpaid (user, 2026-10-18; HB-0630). Silent: the swing already played, so there is nothing to retract.
+		m_pending_bolts.erase(session.entity.id());
 		if (!end_cast(session, now))
 		{
 			return;

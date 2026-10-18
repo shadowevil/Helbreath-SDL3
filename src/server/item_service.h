@@ -78,6 +78,8 @@ namespace hb::server
 		int value_max = 0;
 		// Minimum ms between two activations of this KIND by one player (0 = none): every item of the kind shares it.
 		int cooldown_ms = 0;
+		// Mana a cast_on_attack bolt costs its wielder (HB-0630; 0 = free), before worn mana save. Non-negative.
+		int mana_cost = 0;
 		std::unordered_map<std::string, std::string> descriptions; // locale -> template ({value_min} / {value_max})
 	};
 

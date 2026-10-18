@@ -34,7 +34,7 @@ COLUMNS = ("display_id", "color_id", "equip_position", "material_type", "item_ty
 	"faction_restriction", "is_dyable")
 EFFECT_SLOTS = ("effect_id1", "effect_id2", "effect_id3", "effect_id4")
 EFFECT_FIELDS = (("kind", "kind"), ("trigger", "trigger_type"), ("value_min", "value_min"),
-	("value_max", "value_max"), ("cooldown_ms", "cooldown_ms"))
+	("value_max", "value_max"), ("cooldown_ms", "cooldown_ms"), ("mana_cost", "mana_cost"))
 EXIT_DRIFT = 1
 
 

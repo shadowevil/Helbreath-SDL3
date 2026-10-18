@@ -515,6 +515,8 @@ namespace hb::server
 			      "item commands: chat_value wire, /createitem limit and force, /removeitem over-ask, query gate, audit");
 			check(world_runtime::self_test_dyes(world, maps),
 			      "dyes: use_item_on_item wire, bag and worn dye persisted and broadcast, refusals free, Clear, relog");
+			check(world_runtime::self_test_cast_on_attack(world, maps),
+			      "cast on attack: INT met -> bolt only, short -> melee only; refusals, hand rule, boot checks, Magic and exp");
 			check(world_runtime::self_test_whispers(world, maps),
 			      "whispers: wire, delivery and echo, to_self, unknown name, text gates, presence, chat log queue");
 			check(world_runtime::self_test_social(world, maps),

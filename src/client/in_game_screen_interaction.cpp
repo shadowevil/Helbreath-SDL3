@@ -720,19 +720,19 @@ namespace hb::client
 		if (event.hit == hb::shared::net::attack_hit_landed && event.damage > 0 && target != nullptr)
 		{
 			m_pending_impacts.push_back(
-				{event.target_id, event.damage, attack_impact_fraction * swing_duration, local_is_involved});
+				{event.target_id, event.damage, hb::shared::game::attack_impact_fraction * swing_duration, local_is_involved});
 		}
 		else if (event.hit == hb::shared::net::attack_hit_evaded && target != nullptr)
 		{
 			// The word lands where the blow would have; no flinch and no impact or pain sound.
 			pending_impact impact;
 			impact.target_id = event.target_id;
-			impact.remaining_seconds = attack_impact_fraction * swing_duration;
+			impact.remaining_seconds = hb::shared::game::attack_impact_fraction * swing_duration;
 			mark_evaded(impact, evade_source::melee, local_is_involved);
 			m_pending_impacts.push_back(impact);
 		}
 		// HB-0365: a critical swing crackles along its path from the same impact, whatever it did
-		start_critical_static(event, attack_impact_fraction * swing_duration);
+		start_critical_static(event, hb::shared::game::attack_impact_fraction * swing_duration);
 
 		// Killed: the target plays and holds its dying pose; the local player's death opens the revive flow.
 		if (event.killed != 0 && target != nullptr)
