@@ -41,7 +41,7 @@ flow_keys = {
 	"select": ("name",),
 	"enter": ("name",),
 	"switch": ("proof_file", "name", "save_timeout"),
-	"logout": ("proof_file", "name", "save_timeout"),
+	"logout": ("proof_file", "name", "save_timeout", "to"),
 	"delete_character": ("identity_file", "name"),
 	"player_tile": ("recalibrate",),
 	"step": ("direction", "walk_fallback", "recalibrate"),
@@ -63,7 +63,7 @@ flow_required = {
 # Where a model tends to put an argument that belongs elsewhere.
 key_hints = {
 	"args": "arguments go top-level (e.g. {flow:'click_tile', x:1, y:2}), not inside an 'args' object",
-	"identity": "the key is identity_file (an absolute path under working/)",
+	"identity": "the key is identity_file (a path under working/; relative = from the repo root)",
 	"dir": "the key is direction (n ne e se s sw w nw)",
 	"proof": "the key is proof_file (a path under working/); only the logout and switch flows write one",
 }
@@ -102,7 +102,7 @@ def check_arguments(arguments):
 def _ident(arguments):
 	path = arguments.get("identity_file")
 	if not path:
-		raise common.flow_error("this flow needs identity_file (an absolute path under working/)")
+		raise common.flow_error("this flow needs identity_file (a path under working/; relative = from the repo root)")
 	return identity.load_identity(str(path))
 
 
@@ -161,7 +161,7 @@ def run_flow(flow, arguments, sess):
 		return flows.enter_world(sess, _name(arguments, False))
 	if flow in ("switch", "logout"):
 		return _with_proof(sess, arguments, lambda: flows.switch_character(sess, timeout_s) if flow == "switch"
-		                   else flows.log_out(sess, timeout_s))
+		                   else flows.log_out(sess, timeout_s, str(arguments.get("to") or "main_menu")))
 	if flow == "delete_character":
 		return flows.delete_character(sess, _ident(arguments), _name(arguments), timeout_s=timeout_s)
 	if flow == "player_tile":

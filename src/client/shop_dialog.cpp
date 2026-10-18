@@ -172,6 +172,7 @@ namespace hb::client
 		: closable_dialog(id, std::string(lang::get("shop.title")), dialog_tier::normal)
 	{
 		set_size(panel_width, panel_height);
+		allow_fit_down_to(fit_min_panel_height); // HB-0626: the card list scrolls what a short panel cannot show
 	}
 
 	shop_dialog::~shop_dialog() = default;

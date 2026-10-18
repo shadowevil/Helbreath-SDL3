@@ -2,6 +2,7 @@
 
 #include "renderer.h"
 #include "teleport_smoke.h"
+#include "world_colors.h"
 
 #include "shared/game/pathfinding.h" // tile_coord
 
@@ -103,14 +104,14 @@ namespace hb::client
 
 	private:
 		static constexpr double default_fade_seconds = 1.5;     // user ruling 2026-10-08
-		static constexpr color default_invalid_tint{255, 64, 56, 255};
+		static constexpr color default_invalid_tint = world_colors::destination_invalid_tint;
 		static constexpr double min_fade_seconds = 0.05;
 
 		void show(renderer& target, hb::shared::game::tile_coord tile, const color& tint);
 		void hide();
 
 		teleport_smoke m_smoke;
-		color m_valid_tint{159, 208, 255, 255}; // the smoke's own colour, read back after the load
+		color m_valid_tint = world_colors::teleport_smoke_default; // the smoke's own colour, read back after the load
 		color m_invalid_tint = default_invalid_tint;
 		double m_fade_seconds = default_fade_seconds;
 		bool m_warm = false;   // the field is baked (parked or shown)

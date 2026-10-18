@@ -2,6 +2,7 @@
 
 #include "renderer.h"           // color
 #include "static_electricity.h" // static_spec - a record's "static" block
+#include "world_colors.h"
 
 #include <cmath>
 #include <cstddef>
@@ -98,7 +99,7 @@ namespace hb::client
 		// the draw model, and its colour: a flat colour (alpha/additive), a per-channel multiplier with alpha
 		// as intensity (composite), or unused but for alpha (replace, translucent). Alpha 0 = no colour laid on.
 		status_tint_model model = status_tint_model::alpha;
-		color overlay{0, 0, 0, 0};
+		color overlay = world_colors::no_tint;
 
 		// the `replace` model's signed per-channel offset, scaled by overlay.a and the fade: 1999's
 		// PutSpriteRGB triple (see decisions/status-display.md)

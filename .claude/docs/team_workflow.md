@@ -180,6 +180,10 @@ The PM does not implement inside an agent's area just because it would be quicke
 change still goes to its owner - the ownership map is what keeps the areas honest, and the
 exception becomes the habit.
 
+Retiring what nothing uses is normal work (user, 2026-09-30, HB-0227: "not just for this", "especially if it's a
+planned removal"): verify no reader is left (grep, scripts, tools), then retire it without asking; destructive
+steps still follow their own rules (backup, archive, absolute-path deletes).
+
 ## How the agents talk to each other
 
 Two pairs coordinate; the third pair does not.
@@ -299,10 +303,14 @@ entry itself. Format and rules: `.claude/docs/changelog_format.md`.
    (`stage/server/db/**`, `src/schema/**`) is read by a separate `review` agent BEFORE it is built for the live
    pair, booted, or committed. The reviewer is read-only and is never the author. It gets the diff (or file list)
    and the ticket, and returns `pass` or `changes requested` with file:line findings. A `changes requested` goes
-   back to the authoring agent, and the fix is reviewed again. The PM records the verdict on the ticket. Default
+   back to the authoring agent, and the fix is reviewed again. Exception (user, 2026-10-14: "Simple fixes do not need a review"): a
+   few lines in one place with obvious intent; protocol, economy, permissions, persistence, security, concurrency and
+   migrations are never simple. The PM records the verdict on the ticket. Default
    model Sonnet; use Opus for wire protocol, economy, permissions, concurrency and destructive migrations.
    Migrations are reviewed before any dev boot applies them, since an applied migration can never be edited.
    An agent's own verify build or self-test may run before review; deploying, booting live, and committing wait for it.
+   If the `review` agent type does not load mid-session, dispatch general-purpose with `.claude/agents/review.md` as
+   the brief.
 5. PM checks `git status --short` for strays, builds, and verifies in the running game where the change is visible.
 6. PM writes `user-changelog.md` and `dev-changelog.md` - MERGING into the branch's living entry
    when one is already there, which after the first change on a branch it always is.

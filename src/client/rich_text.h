@@ -2,6 +2,7 @@
 
 #include "font.h"
 #include "renderer.h"
+#include "ui_colors.h"
 
 #include "shared/game/rich_text_parse.h"
 #include "shared/util/claude_testing.h"
@@ -52,8 +53,6 @@ namespace hb::client::rich_text
 		int line_gap = 0;   // extra px between rows (a dialog's paragraph spacing)
 	};
 
-	// for text drawn without a shadow
-	inline constexpr color no_shadow{0, 0, 0, 0};
 	// the markup that closes a colour run
 	inline constexpr std::string_view ink_close = "[/]";
 	// the markup that opens a run in exactly `ink` ("[#rrggbb]"), so code can colour a slot in a kit colour without
@@ -136,11 +135,11 @@ namespace hb::client::rich_text
 	// [left, left + width) from `top`. Returns the height drawn (rows x (line height + line_gap)).
 	int draw_centred(renderer& target, paragraph& cache, std::string_view text, std::span<const std::string> arguments,
 	                 allowed_syntax allowed, font& face, int line_gap, int left, int width, int top, const color& ink,
-	                 const color& shadow = no_shadow);
+	                 const color& shadow = ui_colors::no_shadow);
 	// HB-0618: a hint in the middle of `box` (an empty list's line): `text` laid out once through `cache` to the box's
 	// width less `inset` either side, each row centred, the block centred top to bottom.
 	void draw_centred_in(renderer& target, paragraph& cache, std::string_view text, allowed_syntax allowed, font& face,
-	                     const rect& box, int inset, const color& ink, const color& shadow = no_shadow);
+	                     const rect& box, int inset, const color& ink, const color& shadow = ui_colors::no_shadow);
 
 	// The shared parse with the client's tables: text_colors.json names and the emoji set.
 	[[nodiscard]] std::vector<span> parse(std::string_view text, std::span<const std::string> arguments,

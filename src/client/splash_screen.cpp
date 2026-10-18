@@ -1,4 +1,5 @@
 #include "splash_screen.h"
+#include "ui_colors.h"
 
 #include "asset_ids.h"
 #include "loading_screen.h"
@@ -42,7 +43,7 @@ namespace hb::client
 	{
 		target.clear(background_color);
 		m_context.ui_screens[ui_screens::splash].draw_tinted(target, 0, 0, 0,
-		                                                     color{255, 255, 255, logo_alpha(m_elapsed)});
+		                                                     ui_colors::at_alpha(untinted_color, logo_alpha(m_elapsed)));
 	}
 
 } // namespace hb::client

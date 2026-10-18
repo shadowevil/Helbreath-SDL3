@@ -1,4 +1,5 @@
 #include "in_game_screen.h"
+#include "world_colors.h"
 
 #include "angles.h"
 #include "asset_ids.h"
@@ -85,8 +86,8 @@ namespace hb::client
 
 	void in_game_screen::draw_tile_grid(renderer& target)
 	{
-		constexpr color grid_color{255, 255, 255, 64};         // faint white lattice on tile seams
-		constexpr color player_tile_color{255, 80, 80, 170};   // the exact tile the player stands on
+		constexpr color grid_color = world_colors::debug_grid;
+		constexpr color player_tile_color = world_colors::debug_player_tile;
 
 		const int player_x = m_player.tile_x();
 		const int player_y = m_player.tile_y();
@@ -217,7 +218,7 @@ namespace hb::client
 		target.set_render_scale(1.0f, 1.0f);
 
 		// a marker at the player's place on the overview (drawn at native scale)
-		constexpr color marker_color{255, 80, 80, 255};
+		constexpr color marker_color = world_colors::debug_light_marker;
 		constexpr int marker_half = 2;
 		const int marker_x =
 			static_cast<int>((origin_x + (static_cast<float>(m_player.tile_x()) + 0.5f) * tile_pixels) * scale);
@@ -227,8 +228,8 @@ namespace hb::client
 		                 marker_color);
 
 		// The sun marker, clamped to the overview's edge when it sits outside the map.
-		constexpr color sun_color{255, 216, 64, 255};
-		constexpr color sun_core_color{255, 250, 210, 255};
+		constexpr color sun_color = world_colors::debug_sun;
+		constexpr color sun_core_color = world_colors::debug_sun_core;
 		constexpr int sun_half = 4;
 		constexpr int sun_core_half = 1;
 		const int sun_true_x = static_cast<int>((origin_x + m_light.world_x_pixels()) * scale);
@@ -290,8 +291,8 @@ namespace hb::client
 
 	void in_game_screen::draw_light_overlay_world(renderer& target)
 	{
-		constexpr color bearing_color{255, 216, 64, 210};      // dotted ray: player toward the lamp
-		constexpr color shadow_ray_color{110, 90, 255, 230};   // solid ray: the player's shadow direction
+		constexpr color bearing_color = world_colors::debug_lamp_bearing;
+		constexpr color shadow_ray_color = world_colors::debug_shadow_ray;
 		constexpr int ray_dot = 2;                             // dot size (and the dotted ray's on/off unit)
 		constexpr int bearing_reach = 480;                     // how far the bearing ray extends, in view px
 		constexpr int shadow_reference_height = 56;            // a body-height pole, so the ray length IS the cast
@@ -353,8 +354,8 @@ namespace hb::client
 	void in_game_screen::draw_light_overlay_readout(renderer& target)
 	{
 		font& body = m_context.font_regular;
-		constexpr color text_color{255, 220, 120, 255};
-		constexpr color shadow_color{24, 16, 4, 255};
+		constexpr color text_color = world_colors::debug_light_text;
+		constexpr color shadow_color = world_colors::debug_light_text_shadow;
 		// The block's rows below the elevation line, by readout slot.
 		constexpr int sky_line = 2;
 		constexpr int legacy_line = 3;

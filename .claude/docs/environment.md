@@ -38,6 +38,14 @@ Two shells are available and they are not interchangeable.
 - Write temp scripts to `working/.claude-working/<role>/` (the PM's: `working/.claude-working/pm/`), never
   the system temp scratchpad. PowerShell quoting mangles inline Python
   with braces or quotes - put it in a file and run the file.
+- **Backups** (rule in CLAUDE.md): `src/tools/scripts/backup.ps1 save -Label <task> -Files <paths...>` (track
+  created files with `-NewFiles`) writes a change set to `.claude/.backups/` (gitignored). `list` shows the set names;
+  `purge -Set <name|all>` removes one (bare `purge` throws). `restore -Set <name>` rolls back and stamps restored
+  files with the current time, so a restore that touches a header still needs a full rebuild of its consumers
+  (HB-0232). At checkpoints, `list` and purge each set older than 48 hours by name.
+- **Leftover databases** (rule in CLAUDE.md): a destructive boot's `hb_*__pd_<stamp>z` copy is kept only until its
+  change is confirmed; the verify scripts' sweep (`db_schemas.ps1` `Remove-StaleLiveCopies`) drops copies older than
+  48 h, and stray `hb_verify_*` schemas go after 24 h. One spotted by hand goes the same way.
 - **Delete by fully qualified path only** (user rule, 2026-09-28): "when we do `rm` commands we do fully
   qualified paths not static-unresolvable targets." Every target of a delete command you type - `rm`,
   `rmdir`, `del`, `rd`, `Remove-Item`, `rm -rf` - is a literal absolute path, readable as-is from the
@@ -156,6 +164,11 @@ an asset change always needs a client restart.
 
 After deploying, confirm the bytes actually moved - compare a hash of the `stage/` and `bin/client` copy
 rather than trusting the build log.
+
+**Check for a running client yourself, never ask blind** (user rule, 2026-10-14: "You keep asking me to close my
+client, you can fully check if my client is open."): before a deploy that needs `bin/client` free, run
+`Get-Process client -ErrorAction SilentlyContinue | Select-Object Id,Path` and ask the user only if one is running from
+`bin\client`. Clients you launched are yours to stop, by PID.
 
 ## 3. Running the game
 
@@ -357,6 +370,11 @@ processes.**
 under bare `hp`/`mp`/`sp` labels, which produced one confident wrong reading of a live session's mana
 (2026-09-06) and is why the labels were changed on 2026-09-08. So the line now DOES answer whether a
 character has the mana to cast something - read the first number.
+
+**Check whether a character is online yourself before asking** (user rule, 2026-10-11: "you can also check instead of
+asking me"): the world log writes a DEBUG `traffic: '<name>' on '<map>' ...` line every 10 s while a character is
+online; if the last one is minutes old, it is out. `hb_player` has no online column (only `last_login_at`). Still
+snapshot `hb_player` (`db_snapshot.ps1`) before the write.
 
 ## 6. MCP servers
 

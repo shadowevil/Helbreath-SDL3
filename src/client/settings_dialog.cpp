@@ -199,7 +199,7 @@ namespace hb::client
 				m_categories.state_of(item) == row_state::selected ? ui_colors::gold_title : ui_colors::panel_body;
 			rich_text::draw(target, m_category_labels[index], label_faces, row.x + list_text_pad_x,
 			                row.width - 2 * list_text_pad_x, static_cast<float>(row.y + list_row_pad_y),
-			                rich_text::align::left, ink, rich_text::no_shadow, 1.0);
+			                rich_text::align::left, ink, ui_colors::no_shadow, 1.0);
 		}
 	}
 
@@ -307,7 +307,8 @@ namespace hb::client
 		if (which == settings_catalog::category::sound)
 		{
 			// the generated volume rows: label, slider, then the enabled tick's column
-			const int controls = label_control_gap + m_control_w + mute_column_width();
+			const int controls =
+				hint_marker_width(ctx.dialog_font_icon) + label_control_gap + m_control_w + mute_column_width();
 			need = std::max(need, body.measure_text(lang::get("settings.sound_master")) + controls);
 			for (const std::string_view label_id : channel_label_ids)
 			{
@@ -331,12 +332,12 @@ namespace hb::client
 	{
 		// the SAME walk layout_rows and render_rows run; the Sound page's catalog rows start under its volume rows
 		const int table_top = which == settings_catalog::category::sound ? sound_volume_rows_height() : 0;
-		section_band_walk walk{dialog_sections, table_top + row_pad, row_h};
+		section_band_walk walk = m_rows.walk(table_top);
 		for (const bound_setting& row : m_controls.rows_of(which))
 		{
 			walk.next(row.def->section);
 		}
-		return walk.end_y() + row_pad;
+		return m_rows.height(walk);
 	}
 
 	int settings_dialog::page_need_height(settings_catalog::category which) const
@@ -352,17 +353,17 @@ namespace hb::client
 		m_footer_band_h = std::max({m_apply.frame_size(buttons).height, m_switch.frame_size(buttons).height,
 		                            m_logout.frame_size(buttons).height}) + 2 * footer_pad;
 		m_control_w = measure_control_width(ctx);
-		// the release categories set the page size, so a test build's Debug page never widens or heightens it (only
-		// the list's own Debug entry counts, below, since the list never scrolls)
+		// every page seats its rows across, so a test build's Debug page may widen the window (its segmented rows
+		// would clip otherwise); only the release categories set the height, the Debug page scrolls
 		int page_w = footer_need_width(ctx);
 		int need_h = 0;
 		for (const settings_catalog::category which : settings_catalog::active_categories())
 		{
+			page_w = std::max(page_w, page_need_width(which, ctx));
 			if (which == settings_catalog::category::debug)
 			{
 				continue;
 			}
-			page_w = std::max(page_w, page_need_width(which, ctx));
 			need_h = std::max(need_h, page_need_height(which));
 		}
 		// the page pane: the rows, their side padding, the scrollbar's column and the pane's own inset
@@ -458,74 +459,72 @@ namespace hb::client
 		m_rows_top = m_top_y;
 		if (which == settings_catalog::category::sound)
 		{
-			layout_sound(); // per-channel rows, generated rather than declared
+			layout_sound(ctx); // per-channel rows, generated rather than declared
 			m_rows_top = m_top_y + sound_volume_rows_height();
 		}
 		layout_rows(active_rows(), ctx); // System's read-outs have no controls, so this no-ops for them
 	}
 
+	settings_row_view settings_dialog::view_of(const bound_setting& row)
+	{
+		return settings_row_view{.label = lang::get(row.def->label), .section = row.def->section,
+		                         .hint = row.def->hint, .tog = row.tog, .drop = row.drop, .sld = row.sld,
+		                         .seg = row.seg, .info = row.def->control == settings_catalog::kind::info};
+	}
+
+	settings_row_fonts settings_dialog::row_fonts(screen_context& ctx) const
+	{
+		return settings_row_fonts{.label = ctx.dialog_font_regular, .icon = ctx.dialog_font_icon,
+		                          .segment = ctx.dialog_font_label,
+		                          .box = checkbox_font(ctx.fonts, window_scale(ctx))};
+	}
+
 	void settings_dialog::layout_rows(const std::vector<bound_setting>& rows, screen_context& ctx)
 	{
-		const rect& area = m_page_area;
-		section_band_walk walk{dialog_sections, m_rows_top + row_pad, row_h};
-		for (const bound_setting& row : rows)
+		const settings_row_fonts fonts = row_fonts(ctx);
+		m_rows.bind_rows(&rows, rows.size());
+		section_band_walk walk = m_rows.walk(m_rows_top);
+		for (std::size_t index = 0; index < rows.size(); ++index)
 		{
-			const section_band_walk::placement at = walk.next(row.def->section);
-			// controls RIGHT-align to one margin while labels stay left, as on the front-end page
-			const int control_x = area.x + area.width - m_control_w;
-			const int control_y = at.row_y + (row_h - control_h) / 2;
-			if (row.tog != nullptr)
-			{
-				// the box in the right-edge column, label left; the whole row stays clickable
-				row.tog->set_box_on_right(true);
-				row.tog->set_bounds(rect{area.x + at.indent, at.row_y, area.width - at.indent, row_h});
-			}
-			else if (row.drop != nullptr)
-			{
-				row.drop->set_bounds(rect{control_x, control_y, m_control_w, control_h});
-			}
-			else if (row.sld != nullptr)
-			{
-				row.sld->set_bounds(rect{control_x, control_y, m_control_w, control_h});
-			}
-			else if (row.seg != nullptr)
-			{
-				font& body = ctx.dialog_font_regular;
-				const int label_end = area.x + at.indent + body.measure_text(lang::get(row.def->label)) +
-				                      hint_marker_width(ctx.dialog_font_icon);
-				// segments are buttons, so they measure and draw in the kit button label face
-				row.seg->set_bounds(place_segmented(*row.seg, ctx.dialog_font_label, label_end, area.x + area.width,
-				                                    m_control_w, control_y, control_h));
-			}
+			const section_band_walk::placement at = walk.next(rows[index].def->section);
+			m_rows.layout_row(index, view_of(rows[index]), fonts, m_page_area, at, m_control_w);
 		}
 	}
 
-	void settings_dialog::layout_sound()
+	settings_row_view settings_dialog::sound_view(std::size_t index)
 	{
-		// [label] at the left edge, [slider][box] right-aligned; the box is an ENABLED tick (checked = plays)
-		const rect& area = m_page_area;
-		int y = m_top_y + row_pad;
-		const int box_col = mute_column_width();
-		const auto place_row = [&](slider& control, toggle& box) {
-			const int control_y = y + (row_h - control_h) / 2;
-			control.set_bounds(rect{area.x + area.width - box_col - m_control_w, control_y, m_control_w, control_h});
-			// the tick owns only the rightmost column, so the slider keeps its own hit area intact
-			box.set_box_on_right(true);
-			box.set_bounds(rect{area.x + area.width - box_col, y, box_col, row_h});
-		};
-		// the master row's box is the GLOBAL gate, in the same column as the channels'
-		place_row(m_master_volume, m_master_enabled);
-		y += row_h;
-		for (int channel = 0; channel < sound_channel_count; ++channel)
+		// row 0 is master (its tick is the GLOBAL gate), then one row per channel; the box is an ENABLED tick
+		if (index < master_rows)
 		{
-			place_row(m_channel_volume[channel], m_channel_enabled[channel]);
-			y += row_h;
+			return settings_row_view{.label = lang::get("settings.sound_master"), .hint = master_hint_id,
+			                         .sld = &m_master_volume, .mute = &m_master_enabled};
+		}
+		const std::size_t channel = index - master_rows;
+		return settings_row_view{.label = lang::get(channel_label_ids[channel]), .hint = channel_hint_ids[channel],
+		                         .sld = &m_channel_volume[channel], .mute = &m_channel_enabled[channel]};
+	}
+
+	void settings_dialog::layout_sound(screen_context& ctx)
+	{
+		// [label] at the left edge, [slider][box] right-aligned: the shared painter, with the tick's column added to
+		// the shared control width so the slider keeps exactly m_control_w
+		const settings_row_fonts fonts = row_fonts(ctx);
+		// the volume rows never change, so any member address unique to them names the set (master's slider)
+		m_sound_rows.bind_rows(&m_master_volume, sound_rows);
+		section_band_walk walk = m_sound_rows.walk(m_top_y);
+		for (std::size_t index = 0; index < sound_rows; ++index)
+		{
+			m_sound_rows.layout_row(index, sound_view(index), fonts, m_page_area, walk.next({}),
+			                        m_control_w + mute_column_width());
 		}
 	}
 
-	int settings_dialog::sound_volume_rows_height()
+	int settings_dialog::sound_volume_rows_height() const
 	{
-		return (master_rows + sound_channel_count) * row_h;
+		// plus the air above a heading when the catalog rows (walked fresh from here) open with one
+		const std::vector<bound_setting>& catalog = m_controls.rows_of(settings_catalog::category::sound);
+		const bool opens_heading = !catalog.empty() && !catalog.front().def->section.empty();
+		return static_cast<int>(sound_rows) * row_h + (opens_heading ? dialog_sections.gap_above : 0);
 	}
 
 	//========================================================================
@@ -569,64 +568,26 @@ namespace hb::client
 
 	void settings_dialog::render_rows(renderer& target, const std::vector<bound_setting>& rows, screen_context& ctx)
 	{
-		const rect& area = m_page_area;
 		sprite& kit = ctx.ui_widgets[ui_widgets::content_box];
-		font& body = ctx.dialog_font_regular;
+		const settings_row_fonts fonts = row_fonts(ctx);
+		m_rows.bind_rows(&rows, rows.size());
 		// layout_rows' walk from the same origin, so headings land in its bands (toggles expose no bounds)
-		section_band_walk walk{dialog_sections, m_rows_top + row_pad, row_h};
+		section_band_walk walk = m_rows.walk(m_rows_top);
 		// the hover hint resolves here: only the render pass knows the cursor in this window's space
 		int cursor_x = 0;
 		int cursor_y = 0;
 		cursor_local_point(ctx, cursor_x, cursor_y);
 		const bool cursor_on_page = m_panes.scroll(pane_side::right).viewport().contains(cursor_x, cursor_y);
 		m_hover.set_candidate({});
-		for (const bound_setting& row : rows)
+		for (std::size_t index = 0; index < rows.size(); ++index)
 		{
-			const section_band_walk::placement at = walk.next(row.def->section);
-			if (at.opens_section)
+			const settings_row_view view = view_of(rows[index]);
+			const section_band_walk::placement at = walk.next(view.section);
+			m_rows.draw_row(target, kit, index, view, fonts, m_page_area, at);
+			// only inside the visible page: a row scrolled out of view keeps its y and would otherwise claim the hover
+			if (cursor_on_page && m_rows.hint_area(index, view, fonts, m_page_area, at).contains(cursor_x, cursor_y))
 			{
-				// set apart as on the front-end page: a different ink, a rule, and the rows indented under it
-				draw_section_header(target, body, lang::get(row.def->section), area.x, at.heading_y, area.width,
-				                    dialog_sections, section_ink::plain);
-			}
-			const int indent = at.indent;
-			const int y = at.row_y;
-			const std::string_view label = lang::get(row.def->label);
-			const int label_y = y + (row_h - body.get_line_height()) / 2;
-			const int badge_x = area.x + indent + body.measure_text(label); // the info badge, after the label
-			if (row.tog != nullptr)
-			{
-				row.tog->render(target, checkbox_font(ctx.fonts, window_scale(ctx)), body, label, ui_colors::gold_label);
-			}
-			else
-			{
-				body.draw_text(target, label, area.x + indent, label_y, ui_colors::gold_label);
-				if (row.drop != nullptr)
-				{
-					row.drop->render_closed(target, kit, body);
-				}
-				else if (row.seg != nullptr)
-				{
-					row.seg->render(target, ctx.dialog_font_label);
-				}
-				else if (row.sld != nullptr)
-				{
-					row.sld->render(target, kit, body);
-				}
-			}
-			if (row.def->hint.empty())
-			{
-				continue;
-			}
-			// a label carrying a hint gets a small circled "i", so the hint is discoverable
-			draw_hint_marker(target, ctx.dialog_font_icon, badge_x, label_y, ui_colors::panel_hint);
-			// the LABEL column only (never over a control being adjusted), and only inside the visible page: a row
-			// scrolled out of view keeps its y and would otherwise claim the hover
-			const int label_x = area.x + indent;
-			const rect label_area{label_x, y, badge_x - label_x + hint_marker_width(ctx.dialog_font_icon), row_h};
-			if (cursor_on_page && label_area.contains(cursor_x, cursor_y))
-			{
-				m_hover.set_candidate(row.def->hint);
+				m_hover.set_candidate(view.hint);
 			}
 		}
 	}
@@ -707,22 +668,26 @@ namespace hb::client
 
 	void settings_dialog::render_sound_page(renderer& target, screen_context& ctx)
 	{
-		sprite& kit = ctx.ui_widgets[ui_widgets::content_box];
-		font& body = ctx.dialog_font_regular;
-		font& box_font = checkbox_font(ctx.fonts, window_scale(ctx));
-		const auto volume_row = [&](slider& control, toggle& box, std::string_view label) {
-			const rect bounds = control.bounds();
-			const int label_y = bounds.y + (control_h - body.get_line_height()) / 2;
-			body.draw_text(target, label, m_page_area.x, label_y, ui_colors::gold_label);
-			control.render(target, kit, body);
-			box.render(target, box_font, body, {}); // the bare tick; the row's own label names it
-		};
-		volume_row(m_master_volume, m_master_enabled, lang::get("settings.sound_master"));
-		for (int channel = 0; channel < sound_channel_count; ++channel)
-		{
-			volume_row(m_channel_volume[channel], m_channel_enabled[channel], lang::get(channel_label_ids[channel]));
-		}
+		// the catalog rows first: render_rows starts the hover hint over, and the volume rows may claim it after
 		render_rows(target, active_rows(), ctx);
+		sprite& kit = ctx.ui_widgets[ui_widgets::content_box];
+		const settings_row_fonts fonts = row_fonts(ctx);
+		int cursor_x = 0;
+		int cursor_y = 0;
+		cursor_local_point(ctx, cursor_x, cursor_y);
+		const bool cursor_on_page = m_panes.scroll(pane_side::right).viewport().contains(cursor_x, cursor_y);
+		section_band_walk walk = m_sound_rows.walk(m_top_y);
+		for (std::size_t index = 0; index < sound_rows; ++index)
+		{
+			const settings_row_view view = sound_view(index);
+			const section_band_walk::placement at = walk.next({});
+			m_sound_rows.draw_row(target, kit, index, view, fonts, m_page_area, at);
+			if (cursor_on_page &&
+			    m_sound_rows.hint_area(index, view, fonts, m_page_area, at).contains(cursor_x, cursor_y))
+			{
+				m_hover.set_candidate(view.hint);
+			}
+		}
 	}
 
 #ifdef DEF_CLAUDE_TESTING

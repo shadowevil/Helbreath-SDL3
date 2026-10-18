@@ -786,3 +786,9 @@ _From the comments cut out of `shared/game/spell.h` and `spell_magnitude.h`._
   both resolvers gating on it; a magnitude that scales to 0 is skipped by the sweep). **Periodicity is not in the
   band**: a band for a status that never ticks is zeroed by whoever builds it (`cache_service`), because the
   function cannot see a tick interval. Wire and tooltip meaning: `decisions/wire-protocol.md` sect. 4.
+
+## wind-up is uniform - user rule, 2026-10-08
+
+"The windup is the same for all spells, and the cast/windup art is the same for all spells - so going forward make
+sure that is your understanding" (user, 2026-10-08). A new spell's spec never lists wind-up time or cast art as a
+choice; only its own effect, stats and outcome differ. A spell row's cast time column matches every other spell's.

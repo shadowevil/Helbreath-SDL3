@@ -1,6 +1,9 @@
 ## Socials: a resizable chat window with saved history, private messages, friends and ignore lists, mail, a regrouped Settings window, and trees that sway in the wind
 
 **Fixed**
+- At large UI scales, tall windows like the shop, character sheet, spell book, skills and mailbox shrink to fit the screen so every tab and button stays reachable.
+- The in-game Sound settings now show their help hints like the rest.
+- An emoji search with no match now says "No emoji match".
 - The shop's title is no longer cut off at the top of the screen at large UI scales.
 - Shop item tooltips follow the item under the mouse after scrolling, and clear while you drag an item.
 - Stamina and hunger tooltips show above open windows, and no longer pop up while a popup is open or you drag an item.

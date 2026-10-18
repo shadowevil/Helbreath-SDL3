@@ -154,6 +154,46 @@ namespace hb::client
 		return masked ? std::string(text.size(), masked_field_char) : std::string(text);
 	}
 
+	// Kit controls record themselves while a window draws (HB-0625), so a control nobody listed by hand still
+	// reaches `widgets`. The window that draws opens a capture; draws outside one record nothing. Main thread only.
+	struct agent_kit_capture
+	{
+		std::vector<agent_widget> drawn; // in the drawing window's local space, in draw order
+	};
+
+	[[nodiscard]] inline agent_kit_capture*& agent_kit_sink()
+	{
+		static agent_kit_capture* sink = nullptr;
+		return sink;
+	}
+
+	// Opens a capture for one window's draw and restores the outer one on exit (a window may draw inside another).
+	class agent_kit_scope
+	{
+	public:
+		explicit agent_kit_scope(agent_kit_capture& capture) : m_outer(agent_kit_sink())
+		{
+			agent_kit_sink() = &capture;
+		}
+		~agent_kit_scope() { agent_kit_sink() = m_outer; }
+		agent_kit_scope(const agent_kit_scope&) = delete;
+		agent_kit_scope& operator=(const agent_kit_scope&) = delete;
+
+	private:
+		agent_kit_capture* m_outer = nullptr;
+	};
+
+	// Called by a kit control as it draws; a no-op with no capture open.
+	inline void agent_kit_record(widget_kind kind, std::string_view label, const rect& bounds, bool enabled)
+	{
+		agent_kit_capture* sink = agent_kit_sink();
+		if (sink == nullptr || bounds.width <= 0 || bounds.height <= 0)
+		{
+			return;
+		}
+		add_widget(sink->drawn, {}, kind, label, bounds, enabled);
+	}
+
 	// One spelling for every surface's checkbox / toggle value.
 	[[nodiscard]] inline std::string_view checkbox_value(bool on)
 	{

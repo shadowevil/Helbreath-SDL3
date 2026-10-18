@@ -3,6 +3,7 @@
 #include "angles.h" // two_pi - the lightning scatter's bearing range
 #include "camera.h" // world_point: the strike's channel is a world-space polyline
 #include "renderer.h"
+#include "world_colors.h"
 
 #include "shared/util/rng.h"
 
@@ -247,9 +248,9 @@ namespace hb::client
 		static constexpr double initial_fill_min_fraction = 0.05; // an initial fill staggers its arrivals
 
 		// The splashes.
-		static constexpr color rain_streak_color{188, 205, 224, 132}; // pale blue-gray, translucent
-		static constexpr color ripple_color{205, 220, 236, 0};        // alpha set per ripple as it fades
-		static constexpr color speck_color{212, 226, 240, 0};
+		static constexpr color rain_streak_color = world_colors::rain_streak;
+		static constexpr color ripple_color = world_colors::rain_ripple;
+		static constexpr color speck_color = world_colors::rain_speck;
 		static constexpr int ripple_texture_size = 64;
 		static constexpr double ripple_lifetime_seconds = 0.45;
 		static constexpr float ripple_squash = 0.45f; // ground ellipse: height = width * squash (the oblique view)
@@ -290,9 +291,9 @@ namespace hb::client
 		static constexpr float cloud_fade_band = 0.06f;
 		static constexpr float cloud_min_scale = 0.55f;
 		// The shade tints carry a LITTLE colour for depth (user spec, subtle); the occluder carries none.
-		static constexpr color cloud_shadow_day{64, 58, 32, 0};
-		static constexpr color cloud_shadow_night{34, 42, 66, 0};
-		static constexpr color occluder_tint{0, 0, 0, 0};
+		static constexpr color cloud_shadow_day = world_colors::cloud_shadow_day;
+		static constexpr color cloud_shadow_night = world_colors::cloud_shadow_night;
+		static constexpr color occluder_tint = world_colors::cloud_occluder;
 		// ~44 tiles up, in world px so this file needs no game constants.
 		static constexpr double cloud_deck_altitude_pixels = 1408.0;
 
@@ -312,8 +313,8 @@ namespace hb::client
 		static constexpr double shaft_breath_speed = 0.55;
 		static constexpr double shaft_breath_depth = 0.18;
 		// ADDITIVE tints, so the colour lives in the channel RATIO: the night blue is deliberately saturated.
-		static constexpr color shaft_day{255, 226, 158, 0};
-		static constexpr color shaft_night{58, 108, 235, 0};
+		static constexpr color shaft_day = world_colors::shaft_day;
+		static constexpr color shaft_night = world_colors::shaft_night;
 		static constexpr double moon_shaft_strength = 0.70; // against a noon sun; see moon_shaft_share
 
 		// Lightning belongs to the thunderstorm band, born where two clouds COLLIDE and spanning double the

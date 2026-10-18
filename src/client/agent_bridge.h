@@ -143,6 +143,8 @@ namespace hb::client
 
 		// A request "space" naming OUTPUT pixels read off a screenshot (mapped through output_to_logical).
 		static constexpr std::array<std::string_view, 3> output_space_names{"window", "output", "screenshot"};
+		// The `button` argument's values, in mouse_button order (left, right, middle).
+		static constexpr std::array<std::string_view, 3> button_names{"left", "right", "middle"};
 
 		// The bridge is a local test surface: loopback only, so it never listens off-box or trips the firewall.
 		static constexpr std::string_view loopback_bind_address = "127.0.0.1";
@@ -247,9 +249,12 @@ namespace hb::client
 		// Reads x / y / space for every pointer command; screenshot spaces map through output_to_logical.
 		[[nodiscard]] static bool resolve_xy(const json& args, renderer& target, int& out_x, int& out_y,
 		                                     std::string& error);
-		// The shift / ctrl / right flags every click-shaped command shares.
-		[[nodiscard]] static bool read_click_modifiers(const json& args, bool& shift, bool& ctrl, bool& right,
+		// The shift / ctrl flags and the button every click-shaped command shares: `button` left|right|middle,
+		// or the older `right` bool (both given and disagreeing is refused).
+		[[nodiscard]] static bool read_click_modifiers(const json& args, bool& shift, bool& ctrl, mouse_button& button,
 		                                               std::string& error);
+		// The wire name of a pressable button ("left", "right", "middle").
+		[[nodiscard]] static std::string_view button_name(mouse_button button);
 		// A requested event max, clamped to [1, the ring capacity].
 		[[nodiscard]] static std::size_t clamp_event_max(std::int64_t requested);
 

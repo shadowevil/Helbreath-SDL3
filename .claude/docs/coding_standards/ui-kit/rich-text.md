@@ -40,7 +40,9 @@ text and never errors.
 
 - Any dialog body, tooltip row, status line, bubble or label with styles, colours, emoji or wrapping: go through
   `rich_text`. **Anything `rich_text` can express goes through it; no hand-rolled formatting** (user rule,
-  2026-10-12).
+  2026-10-12: "If the preprocessor can do it, then it should be using the preprocessor. One source is better than
+  30 different sources."). Touching old text code converts it; what `rich_text` cannot express stays separate with
+  the reason stated.
 - Server-authored content (item / creature / map names, descriptions) is passed as an ARGUMENT or with `no_syntax`
   and is never parsed.
 - A one-line label with no formatting can use `font::draw_text` directly.

@@ -1,4 +1,4 @@
-# toggles, sliders and choices: toggle, slider, segmented control, dropdown, tab strip, field box
+# toggles, sliders and choices: toggle, slider, segmented control, dropdown, tab strip, field box, settings row painter
 
 _Entry of the UI kit index (`../ui-kit.md`, sect. 14). Read before adding a settings row, a checkbox, or any control where the user sets a value or picks one of a few._
 
@@ -61,6 +61,42 @@ m_dont_ask.cancel_press();
 
 In Settings you do not construct these by hand: add a `settings_catalog` row with `kind::segmented` and an options
 list, and both Settings surfaces build, lay out and draw it (`settings_controls.cpp`).
+
+## The settings row painter (`settings_controls.h`)
+
+Both Settings surfaces (the in-game window `settings_dialog` and the front-end page `settings_screen`) draw their rows
+through ONE `settings_row_painter` (HB-0619): the heading walk, each row's label, hint marker and control, the
+controls' layout, the hint's hover area and the scroll height. A surface keeps only its own extras (the front-end
+Preview buttons, the in-game Sound volume rows and System read-outs page) and its metrics.
+
+- `settings_row_style{sections, row_h, control_h, row_pad, heading_ink, shadowed_labels}`: the surface's fixed
+  metrics and ink, passed to the painter's constructor.
+- `settings_row_fonts{label, icon, segment, box}`: the faces, built per frame (a window's checkbox face follows its
+  scale).
+- `settings_row_view{label, section, hint, tog, drop, sld, seg, mute, info}`: one row in the painter's shape; each
+  surface maps its own row type to it (`view_of`).
+- `walk(top_y)` and `height(walk)`: the one walk layout, render and the scroll extent all run, so they agree.
+- `layout_row(index, row, fonts, area, at, control_w)` seats the control(s); `hint_area(index, row, fonts, area, at)`
+  is the label plus marker (empty without a hint); `draw_row(target, kit, index, row, fonts, area, at, info_value =
+  {})` draws the heading the row opens, then its label, control and marker (a row with no control and no `info`
+  draws only its heading; `info_value` is a read-out's value, right-aligned).
+- `bind_rows(identity, count)` / `reset_labels(count)` and `label_width(index, label, face)`: label widths are
+  measured once per face bake (`face_stamp`, `ui_text_memo.h`) and re-measured when the text changes.
+
+```cpp
+// layout (settings_dialog::layout_rows)
+m_rows.bind_rows(&rows, rows.size());
+section_band_walk walk = m_rows.walk(m_rows_top);
+for (std::size_t index = 0; index < rows.size(); ++index)
+{
+	const section_band_walk::placement at = walk.next(rows[index].def->section);
+	m_rows.layout_row(index, view_of(rows[index]), fonts, m_page_area, at, m_control_w);
+}
+// render: the same walk, then m_rows.draw_row(...) per row and m_rows.hint_area(...) for the hover hint
+```
+
+A new Settings row needs no painter change: declare it in `settings_catalog`. A new row LOOK is a property on the
+style or the view, never a second painter.
 
 ## Properties and variants
 

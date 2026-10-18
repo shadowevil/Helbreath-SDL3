@@ -3,6 +3,7 @@
 #include "angles.h"
 #include "cover_fit.h" // cover_fit (backdrop-anchored flame glows map through it)
 #include "renderer.h"  // renderer, texture
+#include "ui_colors.h"
 
 #include <algorithm>
 #include <cmath>
@@ -104,7 +105,7 @@ namespace hb::client
 	// How bright and large that glow reads; the defaults are the main menu's torches.
 	struct backdrop_flame_style
 	{
-		color tint{255, 240, 180, 255}; // white-yellow
+		color tint = ui_colors::backdrop_flame_tint;
 		double min_intensity = 0.5;
 		double max_intensity = 1.0;
 		double image_radius = 200.0; // glow radius in SOURCE-IMAGE pixels; the cover fit scales it to output

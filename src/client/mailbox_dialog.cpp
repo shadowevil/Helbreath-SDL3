@@ -122,6 +122,7 @@ namespace hb::client
 	void mailbox_dialog::on_open(screen_context& ctx)
 	{
 		set_content_size(content_width, content_height, ctx);
+		allow_fit_down_to(panel().height - (content_height - fit_min_content_height)); // HB-0626: the body flexes
 		center_in(ctx.target.ui_width(), dialog_view_height);
 		build_fields(ctx);
 		load_draft();
@@ -216,7 +217,7 @@ namespace hb::client
 
 	int mailbox_dialog::page_content_height(int /*page*/) const
 	{
-		return content_height; // both pages fit the window; their lists scroll inside it
+		return 0; // both pages flex to the window (HB-0626 may cut it); their lists and the body scroll inside it
 	}
 
 	//========================================================================
@@ -591,8 +592,10 @@ namespace hb::client
 		m_subject->set_bounds(rect{field_x, y, std::max(1, right - field_x), field_height});
 		y += field_height + 2 * small_gap;
 
-		m_body->set_bounds(rect{left, y, std::max(1, right - left), body_height});
-		y += body_height + 2 * small_gap;
+		// the body gives up what a view-fitted (shorter) window lacks, so the buttons keep their place at the foot
+		const int body_h = std::clamp(body_height - (content_height - area.height), min_body_height, body_height);
+		m_body->set_bounds(rect{left, y, std::max(1, right - left), body_h});
+		y += body_h + 2 * small_gap;
 
 		// the attachments: the heading line, then the slots, with the gold on the right
 		m_attach_label = rect{left, y, std::max(1, right - left), label.get_line_height()};
@@ -660,7 +663,7 @@ namespace hb::client
 				m_pane_hint.layout(hint, {}, rich_text::all_syntax, faces, std::max(1, list.width - 2 * pad));
 			rich_text::draw(target, laid, faces, list.x + pad, std::max(1, list.width - 2 * pad),
 			                static_cast<float>(list.y + pad), rich_text::align::centre, ui_colors::input_placeholder,
-			                rich_text::no_shadow, 1.0);
+			                ui_colors::no_shadow, 1.0);
 		}
 		else
 		{
@@ -731,7 +734,7 @@ namespace hb::client
 			rich_text::draw(target, row.subject,
 			                rich_text::faces{row.unread ? bold : regular, nullptr, nullptr, &emoji}, text_x,
 			                std::max(1, row.subject.wrap_width), static_cast<float>(line2), rich_text::align::left,
-			                row.unread ? ui_colors::panel_body : ui_colors::bubble_time, rich_text::no_shadow, 1.0);
+			                row.unread ? ui_colors::panel_body : ui_colors::bubble_time, ui_colors::no_shadow, 1.0);
 			target.pop_clip();
 		}
 	}
@@ -766,7 +769,7 @@ namespace hb::client
 		int y = m_letter_box.y + header_h + small_gap;
 		rich_text::draw(target, m_letter_subject, rich_text::faces{bold, nullptr, nullptr, &emoji_face(ctx)},
 		                m_letter_box.x, m_letter_box.width, static_cast<float>(y), rich_text::align::left,
-		                ui_colors::panel_body, rich_text::no_shadow, 1.0);
+		                ui_colors::panel_body, ui_colors::no_shadow, 1.0);
 		y += m_letter_subject.height;
 		if (!m_letter_expiry.empty())
 		{
@@ -782,7 +785,7 @@ namespace hb::client
 			const rich_text::block& laid =
 				m_pane_hint.layout(lang::get(id_opening), {}, rich_text::all_syntax, hint_faces, m_body_view.width);
 			rich_text::draw(target, laid, hint_faces, m_body_view.x, m_body_view.width, static_cast<float>(m_body_view.y),
-			                rich_text::align::left, ui_colors::input_placeholder, rich_text::no_shadow, 1.0);
+			                rich_text::align::left, ui_colors::input_placeholder, ui_colors::no_shadow, 1.0);
 		}
 		else
 		{
@@ -796,7 +799,7 @@ namespace hb::client
 					rich_text::draw(target, paragraph, body_faces, m_body_view.x,
 					                std::max(1, m_body_view.width - scroll_view::scrollbar_width),
 					                static_cast<float>(top), rich_text::align::left, ui_colors::panel_body,
-					                rich_text::no_shadow, 1.0);
+					                ui_colors::no_shadow, 1.0);
 				}
 				top += paragraph.height + paragraph_gap;
 			}
@@ -968,7 +971,7 @@ namespace hb::client
 		target.push_clip(line);
 		rich_text::draw(target, laid, answer_faces, line.x, line.width,
 		                static_cast<float>(line.y), rich_text::align::left,
-		                m_answer_refused ? ui_colors::dialog_bad : ui_colors::dialog_good, rich_text::no_shadow, 1.0);
+		                m_answer_refused ? ui_colors::dialog_bad : ui_colors::dialog_good, ui_colors::no_shadow, 1.0);
 		target.pop_clip();
 	}
 

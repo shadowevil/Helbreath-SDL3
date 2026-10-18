@@ -22,13 +22,14 @@ messages, rule ids and `ENFORCE`; replay counts, self-test total and deny output
                           shell.py       command segmentation, tokenizing, every delete's targets
                           cpp_source.py  C++ lexer, Source, the rule registry, evaluate()
                           py_source.py   Python lexer-light helpers: masking, call arguments (A1)
-                          waiver.py      the one waiver parser, its WAIVER_COMMENT_LINES and its own self-test: P1 popup-ok, P2 centre-ok, A1 scale-ok (sect. 28-30)
+                          lang_keys.py   lang.json ids read from general.hba through hbacli, cached (LK1, sect. 35)
+                          waiver.py      the one waiver parser, its WAIVER_COMMENT_LINES and its own self-test: P1 popup-ok, P2 centre-ok, A1 scale-ok, LK1 lang-ok (sect. 28-30, 35)
                           runner.py      the PreToolUse flow every entry point shares
                           fixtures.py, selftest.py   the `--self-test` collector
       rules/write/        w3_outside_root.py (W3); s1_schemata_gap.py (S1q, S1n); a1_sharp_scaling.py (A1c,
                           A1b, A1d); p1_popup_buttons.py (P1d, P1k); p2_popup_centre.py (P2h,
                           P2m, P2p, P2o); f1_vs_filters.py (F1f, F1p, F1s, F1r, F1u, F1e, F1d);
-                          wk1_database_values.py (WK1e, WK1l, WK1c); pt1_player_text.py (PT1); cpp/ - one module per
+                          wk1_database_values.py (WK1e, WK1l, WK1c); pt1_player_text.py (PT1); lk1_lang_keys.py (LK1c, LK1k); cpp/ - one module per
                           C++ rule section below,
                           cpp/__init__.py the aggregate that runs them over one shared Source
       rules/delete/       w2_literal_delete_paths.py (W2)
@@ -64,6 +65,7 @@ messages, rule ids and `ENFORCE`; replay counts, self-test total and deny output
 | 32 | F1f, F1p, F1s, F1r, F1u, F1e, F1d | `rules/write/f1_vs_filters.py` |
 | 33 | WK1e, WK1l, WK1c | `rules/write/wk1_database_values.py` |
 | 34 | PT1 | `rules/write/pt1_player_text.py` |
+| 35 | LK1c, LK1k | `rules/write/lk1_lang_keys.py` |
 
 - Entry points: each is wired in `.claude/settings.json` as
   `python -I -S "$CLAUDE_PROJECT_DIR/.claude/hooks/<entry>.py"`, so a git worktree runs its own copy,
@@ -117,7 +119,7 @@ messages, rule ids and `ENFORCE`; replay counts, self-test total and deny output
   cases and sect. 34's PT1 module 147 (2058 -> 2304 on the round-6 stage, 0 failures; 2026-10-14).
 - `replay.py`: runs the same rule modules over past transcripts (`--pre-move` adds the
   `repos4-Helbreath` history; `--show <id> --sample N` prints hits, including `--show W1`,
-  `--show W2`, `--show W3`, `--show W5`, `--show S1q`, `--show S1n`, `--show A1c`, `--show A1b`, `--show A1d`, `--show P1d`, `--show P1k`, `--show P2h`, `--show P2m`, `--show P2p`, `--show P2o`, `--show WK1e` (also WK1l, WK1c), `--show PT1` and `--show G1`; G1 reads paths against the recorded cwd and takes `--project-root`).
+  `--show W2`, `--show W3`, `--show W5`, `--show S1q`, `--show S1n`, `--show A1c`, `--show A1b`, `--show A1d`, `--show P1d`, `--show P1k`, `--show P2h`, `--show P2m`, `--show P2p`, `--show P2o`, `--show WK1e` (also WK1l, WK1c), `--show PT1`, `--show LK1c` / `--show LK1k` (all key uses; `-missing` for those whose id is absent from lang.json today) and `--show G1`; G1 reads paths against the recorded cwd and takes `--project-root`).
 - **`output.excerpt(s)`** (HB-0353, 2026-10-06) is the text of every logged sample and every deny's command excerpt:
   the first `EXCERPT_MAX` (160) characters of `s` with each whitespace run collapsed to one space. It used to
   normalise the WHOLE string per hit, so a 200 KB one-line command with thousands of hits (every A1 hit on a line
@@ -2256,6 +2258,52 @@ spaces x10,000, ...) 0.22 s. Reverting the bound fails the new cases (3.2 s on `
 and English wording drifts, so a miss is silent while an over-reach would block a legitimate in-world line. It is a
 reminder at the moment of writing. Keep it log-only; `ENFORCE` is untouched and the self-test asserts it. The user's call
 if hits over time earn more.
+
+## 35. no raw keys: a lang key gets its lang.json entry in the change that first uses it - LK1c, LK1k (class c, log-only)
+
+User, 2026-10-17: "no raw keys, it should have been part of the process when you created the raw key". Recorded in
+`CLAUDE.md` ("code (binding)", the localization bullet, "No raw keys"): a new lang key gets its `lang.json` entry in the
+same change that first uses it; a change that shows a raw key is not done.
+
+- **Classification: (c) partly checkable.** Not covered by an existing id (P1k looks at key NAMES only; PT1 judges SQL
+  text; the "strings have one owner" rule, sect. 20, is class d). `lang.json` is an entry inside
+  `stage/client/data/general.hba`, so a write hook cannot read it as a file; `hooklib/lang_keys.py` reads it with
+  `hbacli extract` on a copy of the archive (74 ms for the copy and extract), caches the ids in
+  `build/hooks/lang_keys.json` keyed by the archive's size and mtime, and fails open (no archive, no hbacli, a timeout,
+  bad JSON: the rule is silent).
+  - **Checkable.** LK1c: a changed `src/client` C++ line calls `lang::get` / `format` / `localized` with a literal id that
+    is not in `lang.json`. LK1k: a changed line carries a key-shaped literal (`"group.name"`) whose first segment is a
+    `lang.json` group and which is not a key. Skipped: a literal ending `_` (a prefix a key is built from), file names,
+    `#include` lines (other preprocessor lines, `#define` included, are read by the hook and the build check alike), comments, the id of an `add_widget*` agent-bridge widget.
+  - **Not checkable by a tool-call hook (d part).** (1) **Order.** The entry lands through the Workbench, so code written
+    BEFORE its entry fires and is not yet a violation; only the end of the change can say it is done. (2) An id built at
+    run time (`"settings.tab_" + name`) is invisible, and so is a call whose literal sits on a later line than
+    `lang::get(` (the patterns read one line). (3) A Workbench `set_entry_text` is not a file write.
+- **A build-time check fits better, and is staged: `check_lang_keys.py`** (install target
+  `src/tools/scripts/check_lang_keys.py`; staged in `working/.claude-working/hooks/`). It reads every id `src/client`
+  names with the same two patterns, extracts `lang.json` with `hbacli` and exits 0 / 1 (a raw key would show) / 2 (could
+  not run). Run it before a commit, after a build, or from `world_self_test_verify.ps1`-style verify scripts; a git
+  pre-commit hook would call the same script (blocking a commit is the user's call, and a hook that runs hbacli at commit
+  time needs hba-lib built). First run on the live tree, 2026-10-17: 893 ids, 3 unresolved (`chat.message`, an agent
+  event name; `chatcmd.tell.param.who` / `.text`, `name_key`s the server-cache chat-command list carries), 3 prefix
+  literals unchecked. Each takes `// lang-ok: <why>` or an entry.
+- Waiver: `// lang-ok: <why>` (non-blank reason) on the line or in the unbroken run of comment lines above it, through the
+  shared `waiver.py` parser, for an id that is not a `lang.json` key.
+- Scope: `src/client/**.cpp|.h` Write / Edit / MultiEdit, never `working/`. Project hook, not global: it names this repo's
+  `general.hba` path, `hba-lib` sibling checkout and the `lang::` API.
+- Replay (2026-10-17, 8,650 Write/Edit calls, 3,974 on C++ under `src/`): every key use written, judged against an empty
+  `lang.json` then split by today's: LK1c 37 calls / 247 lines, 240 of them resolve today and 7 do not (all in the
+  retired skills screen and the mailbox, 7 of 7 sampled real); LK1k 50 calls / 362 lines, 317 resolve today and 45 do not
+  (45 of 45 hand-read: all lang ids, 38 in the retired `skills_placeholder.h` / `skills_dialog.cpp`, the rest renamed
+  keys). Live, against the lang.json of the moment, only the ids absent AT THE TIME fire, which is the code-first order
+  and cannot be told from a forgotten entry. The replay's first run counted agent-bridge widget ids (`"login.login"`) as
+  unresolved keys; excluded now, and the build check has the same exclusion.
+- Cost: the first live call after the archive changes 97 ms in the rule (copy + extract), 22 ms with the cache; a call
+  with no `"` or no key-shaped literal never reads the cache.
+- Self-test: 49 cases (`lk1_lang_keys` 44, `lang_keys` 5), 0 failures; the collector total 2304 -> 2351.
+- **Ready to enforce? No.** The order problem is intrinsic: a deny at the edit that adds the call would block the correct
+  sequence (call first, entry through the Workbench next). It is a reminder at the moment of writing, log-only; `ENFORCE`
+  is untouched. The enforcing candidate is `check_lang_keys.py` at the end of a change.
 
 ## install, 2026-09-28
 

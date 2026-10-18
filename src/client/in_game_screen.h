@@ -47,6 +47,8 @@
 #include "tile_variant.h"
 #include "weather.h"
 #include "world_connection.h"
+#include "ui_colors.h"
+#include "world_colors.h"
 
 #include "shared/game/caster_gear.h" // casting_hands - the hand rule the book greys requires_wand spells by
 #include "shared/game/dialogue.h" // offering_kind (the talk-vs-shop offering click routing)
@@ -127,7 +129,7 @@ namespace hb::client
 	{
 		// The colour being painted, HELD AFTER THE STATUS IS GONE so the ebb has something to draw. Alpha 0
 		// with level 0 is "this entity has never had one", which is every entity most of the time.
-		color overlay{0, 0, 0, 0};
+		color overlay = world_colors::no_tint;
 		// How the colour is laid on, copied so the ebb keeps its model after the status is gone.
 		status_tint_model model = status_tint_model::alpha;
 		// The `replace` model's signed per-channel offset at full strength, copied for the ebb.
@@ -300,20 +302,20 @@ namespace hb::client
 	private:
 		// 640x480 view. The world is black where no ground is drawn (map edge); the connecting/failed
 		// status screens use a plain dusk fill instead.
-		static constexpr color world_void_color{0, 0, 0, 255};
+		static constexpr color world_void_color = world_colors::world_void;
 		// HB-0591: an unanswered stance ask counts as in flight this long - past any sane round trip, then the
 		// server's (silent) refusal is assumed and Tab toggles from the shown pose again.
 		static constexpr std::chrono::milliseconds stance_request_window{1000};
-		static constexpr color background_color{40, 44, 54, 255};
-		static constexpr color title_color{236, 232, 220, 255};
-		static constexpr color label_color{214, 214, 222, 255};
-		static constexpr color label_shadow{10, 10, 14, 255};
+		static constexpr color background_color = ui_colors::status_screen_fill;
+		static constexpr color title_color = ui_colors::status_screen_title;
+		static constexpr color label_color = ui_colors::status_screen_label;
+		static constexpr color label_shadow = ui_colors::status_screen_label_shadow;
 		// An 8-bit colour channel and alpha at full, in each type the arithmetic runs in.
 		static constexpr int channel_max = 255;
 		static constexpr float channel_max_float = 255.0f;
 		static constexpr double channel_max_double = 255.0;
 		static constexpr std::uint8_t opaque_alpha = 255;
-		static constexpr color unlit_color{0, 0, 0, opaque_alpha}; // black at full alpha: no light at all
+		static constexpr color unlit_color = world_colors::unlit;
 		// Whole-number percentages, for the readouts that show one.
 		static constexpr int percent_full = 100;
 		static constexpr double percent_scale = 100.0;
@@ -321,20 +323,20 @@ namespace hb::client
 
 		// creature name labels + floating damage numbers (combat feedback overlay)
 		// near-opaque black so the label reads over any background
-		static constexpr color creature_name_shadow{0, 0, 0, 240};
+		static constexpr color creature_name_shadow = ui_colors::nameplate_shadow;
 		// gap from the feet down to the nameplate (drawn below the entity)
 		static constexpr int creature_name_gap_pixels = 12;
 		// Faction-line colour by relationship, as the original's DrawObjectName: foe red, neutral blue, friend green.
-		static constexpr color name_color_enemy{255, 0, 0, 255};
-		static constexpr color name_color_friendly{30, 200, 30, 255};
+		static constexpr color name_color_enemy = ui_colors::nameplate_enemy;
+		static constexpr color name_color_friendly = ui_colors::nameplate_friendly;
 		// The original neutral blue (50,50,255), brightened toward azure so it reads on dark or blue ground.
-		static constexpr color name_color_neutral{96, 156, 255, 255};
+		static constexpr color name_color_neutral = ui_colors::nameplate_neutral;
 		// The "(Unknown)" line under Confusion or Illusion: the original's own grey (Game.cpp:29127), read as no side.
-		static constexpr color name_color_unknown{150, 150, 150, 255};
+		static constexpr color name_color_unknown = ui_colors::nameplate_unknown;
 		// the NAME line (line 1): white, or red when the entity is a flagged criminal player (the original keeps the
 		// name white and shows the "Criminal" status on the faction line; we additionally redden the name itself).
-		static constexpr color name_line_color{255, 255, 255, 255};
-		static constexpr color name_line_criminal{255, 0, 0, 255};
+		static constexpr color name_line_color = ui_colors::nameplate_name;
+		static constexpr color name_line_criminal = ui_colors::nameplate_criminal;
 		// vertical gap between the name and faction lines
 		static constexpr int nameplate_line_gap_pixels = 1;
 
@@ -435,13 +437,13 @@ namespace hb::client
 		static constexpr int ground_label_pad_y = 1;
 		static constexpr int ground_label_spacing = 1; // clear space between two nudged plates
 		// The FPS counter and the dev perf lines beneath it share one green ink.
-		static constexpr color readout_text_color{120, 255, 140, 255};
-		static constexpr color readout_shadow_color{6, 12, 6, 255};
+		static constexpr color readout_text_color = ui_colors::fps_readout_ink;
+		static constexpr color readout_shadow_color = ui_colors::fps_readout_shadow;
 #ifdef DEF_CLAUDE_TESTING
 		// Debug object-id overlay: label/probe plate style, middle-click target outline, cursor probe offset.
-		static constexpr color object_id_plate_color{8, 8, 8, 200};
-		static constexpr color object_id_text_color{255, 232, 128, 255};
-		static constexpr color object_target_outline_color{140, 235, 255, 255};
+		static constexpr color object_id_plate_color = world_colors::debug_object_id_plate;
+		static constexpr color object_id_text_color = world_colors::debug_object_id_ink;
+		static constexpr color object_target_outline_color = world_colors::debug_target_outline;
 		static constexpr int object_id_label_padding = 2;
 		// the probe readout sits BELOW the cursor sprite (which draws over everything in a final overlay
 		// pass): a nudge right of the cursor's left edge, and a gap beneath the sprite's scaled bottom
@@ -492,9 +494,9 @@ namespace hb::client
 		void apply_cache_updates(std::span<const hb::shared::net::cache_update> updates);
 
 		// The original's damage yellow: RGB(85,85,8) at x2 brightness in RGB565 space -> (165,170,16).
-		static constexpr color damage_number_color{165, 170, 16, 255};
+		static constexpr color damage_number_color = ui_colors::damage_number;
 		// green "+N" for an HP gain (regen / potion), same style
-		static constexpr color heal_number_color{86, 222, 96, 255};
+		static constexpr color heal_number_color = ui_colors::heal_number;
 		// Resisted and Immune draw in the neutral melee ochre whatever the element (spells.md 4.75).
 		static constexpr color spell_word_color = damage_number_color;
 		// The one word for an evaded blow, melee or spell (lang.json, beside its resisted / immune siblings).
@@ -694,7 +696,7 @@ namespace hb::client
 		// HUD value-text shared across the HP/MP + exp read-outs (drawn additively as a soft highlight over the bar)
 		// HP/MP + exp value text height, in HUD-local pixels
 		static constexpr float bar_number_px = 12.0f;
-		static constexpr color bar_number_color{205, 220, 235, 255}; // a cool near-white glow under ADD blend
+		static constexpr color bar_number_color = ui_colors::hud_bar_number;
 		static constexpr int bar_number_right_margin = 4;            // gap from the HP/MP value to the bar's right end
 		// the HP bar's status label (HB-0408) sits at the bar's left end, opposite the value
 		static constexpr int bar_label_left_margin = 4;
@@ -712,7 +714,7 @@ namespace hb::client
 			burning
 		};
 		// the map-name band is the one non-additive HUD label: a flat draw under a 1px drop shadow
-		static constexpr color hud_number_shadow_color{0, 0, 0, 200};
+		static constexpr color hud_number_shadow_color = ui_colors::hud_map_name_shadow;
 		static constexpr float hud_number_shadow_offset = 1.0f;
 		// HUD number atlases snap to this quantum of the action-bar scale so a slider drag cannot thrash the cache.
 		static constexpr float hud_number_atlas_scale_quantum = 0.25f;
@@ -899,7 +901,7 @@ namespace hb::client
 		static constexpr double lightning_channel_core_gain = 9.0;
 		static constexpr float lightning_channel_glow_half_width = 96.0f; // px either side of the channel
 		static constexpr float lightning_channel_core_half_width = 11.0f;
-		static constexpr color lightning_strike_tint{206, 224, 255, 255}; // cold blue-white, the channel's glow
+		static constexpr color lightning_strike_tint = world_colors::lightning_strike_tint;
 
 		// The depth stamp encodes (tile_y, tile_x) relative to the view in two 8-bit channels, biased for the margin.
 		static constexpr int depth_tile_bias = 8;      // tiles of headroom before the view origin
@@ -1066,8 +1068,8 @@ namespace hb::client
 		static constexpr int firefly_trail_samples = 2;
 		static constexpr double firefly_trail_step_seconds = 0.09;
 		static constexpr float firefly_trail_falloff = 0.45f;         // alpha multiplier per trail step
-		static constexpr color firefly_night_color{206, 255, 140, 235}; // warm green-gold, the classic firefly
-		static constexpr color firefly_day_color{84, 104, 66, 140};     // a faint dark mote in daylight
+		static constexpr color firefly_night_color = world_colors::firefly_night;
+		static constexpr color firefly_day_color = world_colors::firefly_day;
 		// The light a bug throws. Small and weak on purpose - a firefly lights the leaf it is next to, and a
 		// swarm should read as specks that touch what they pass rather than as a row of little lamps.
 		static constexpr float firefly_light_radius = 30.0f;
@@ -1106,17 +1108,17 @@ namespace hb::client
 		// how far one arrow-key press nudges the debug free-cam (two tiles per press)
 		static constexpr double free_cam_pan_pixels = tile_pixels * 2.0;
 		// debug path overlay: planned path light green, the tile being stepped into darker green
-		static constexpr color path_planned_color{120, 230, 120, 110};
-		static constexpr color path_entering_color{40, 150, 40, 160};
+		static constexpr color path_planned_color = world_colors::debug_path_planned;
+		static constexpr color path_entering_color = world_colors::debug_path_entering;
 		// debug tile tints (key 'h'), low alpha so the ground reads through. Per-tile precedence (one fill):
 		// teleport > gameobject > non-walkable.
-		static constexpr color tint_teleport_color{120, 200, 255, 90};
-		static constexpr color tint_object_color{120, 255, 140, 90};
-		static constexpr color tint_blocked_color{255, 110, 110, 90};
+		static constexpr color tint_teleport_color = world_colors::debug_tint_teleport;
+		static constexpr color tint_object_color = world_colors::debug_tint_object;
+		static constexpr color tint_blocked_color = world_colors::debug_tint_blocked;
 		// creature spawn overlay (key 'h'): the home anchor tile tinted, the spawn rectangle outlined (opaque
 		// edges, not a fill, so the area inside reads through).
-		static constexpr color tint_spawn_anchor_color{210, 120, 255, 120};
-		static constexpr color spawn_outline_color{255, 220, 90, 200};
+		static constexpr color tint_spawn_anchor_color = world_colors::debug_spawn_anchor;
+		static constexpr color spawn_outline_color = world_colors::debug_spawn_outline;
 #endif
 
 		// Pathfinder walkability: in bounds, not blocked, not water (our deviation) and not occupied.
@@ -1306,7 +1308,7 @@ namespace hb::client
 			// item and a rain streak never resolve a caster point, so they never get a projection
 			shadow_projection shadow_cast{0.0f, 0.0f, 0.0f};
 			// The status overlay colour, resolved once (spells.md 4.47); alpha 0 is none.
-			color status_tint{0, 0, 0, 0};
+			color status_tint = world_colors::no_tint;
 			// The draw model; per item, since entities can be under different statuses.
 			status_tint_model status_tint_mode = status_tint_model::alpha;
 			// The `replace` model's signed offset, already scaled through strength and fade.

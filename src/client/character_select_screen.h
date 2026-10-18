@@ -66,7 +66,7 @@ namespace hb::client
 			button_count,
 		};
 
-		static constexpr color background_color{0, 0, 0, 255};
+		static constexpr color background_color = ui_colors::screen_backdrop;
 		static constexpr int no_slot = -1;
 
 		// The character grid: 3 x 2 cards in a plain translucent panel with a title plate above. Each card is a
@@ -132,8 +132,8 @@ namespace hb::client
 		static constexpr std::uint8_t hover_glow_alpha = 60; // just a hint of the selection glow on hover
 		static constexpr double double_click_seconds = 0.35;
 		static constexpr double never_clicked_at = -10.0;    // far enough back that no first click is a double
-		static constexpr color name_color{255, 255, 255, 255};     // bold white character name
-		static constexpr color subtext_color{176, 168, 152, 255};  // the smaller gray level + map lines
+		static constexpr color name_color = ui_colors::charselect_name; // bold white character name
+		static constexpr color subtext_color = ui_colors::charselect_subtext; // the smaller gray level + map lines
 
 		// The two dialogs: centred content-box panels (header 2 label, no ornament) sharing a button margin; each
 		// answers with a pair of kit L buttons.
@@ -142,7 +142,7 @@ namespace hb::client
 		static constexpr color dialog_value = ui_colors::panel_body;
 		static constexpr color dialog_good = ui_colors::dialog_good;
 		static constexpr color dialog_bad = ui_colors::dialog_bad;
-		static constexpr color dialog_veil{0, 0, 0, 140}; // dims the page behind a modal dialog (matches the overlay)
+		static constexpr color dialog_veil = ui_colors::modal_veil; // dims the page behind a modal dialog (matches the overlay)
 		static constexpr int dialog_content_top = 44;          // first content row below the panel top edge
 		static constexpr int dialog_button_gap = 24;           // gap inside a pair of dialog buttons
 		static constexpr int dialog_button_bottom_margin = 22; // button bottom edge to the panel bottom

@@ -82,7 +82,7 @@ namespace hb::client
 
 		static constexpr std::uint8_t opaque_alpha = 255;
 		static constexpr double channel_max = 255.0;                  // an 8-bit colour channel at full
-		static constexpr color untinted{255, 255, 255, opaque_alpha}; // a colour-mod that changes nothing
+		static constexpr color untinted = untinted_color; // a colour-mod that changes nothing
 		static constexpr double default_frame_ms = 70.0; // an effect or layer that authors no frame_ms
 		static constexpr double min_frame_ms = 1.0;      // a frame delay is a divisor, so never zero
 		static constexpr std::size_t rgb_channel_count = 3; // an authored [r, g, b] colour

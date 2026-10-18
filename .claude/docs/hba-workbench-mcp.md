@@ -16,8 +16,8 @@ documented, and it is the part most likely to be skipped):
 2. **Permission modes** - what the app will and will not allow unattended.
 3. **Tools** - the full tool surface with arguments.
 4. **How to work (the loop)** - open -> read -> write -> save -> re-read to verify.
-5. **Notes & gotchas** - one archive at a time, `save_archive` needs an explicit `archive`, quit with
-   the `quit` tool, and a success message is not proof the bytes changed.
+5. **Notes & gotchas** - one archive at a time, the app stays open between archives, `save_archive` needs
+   an explicit `archive`, and a success message is not proof the bytes changed.
 
 The asset-side view - which archive holds which data file, and the edit loop in project terms - is
 `.claude/docs/assets.md`.
@@ -220,8 +220,12 @@ that worked (energy_ball_3, 2026-07-25):
   edits stayed unsaved in memory while an untouched 96 MB archive was rewritten). Two habits prevent
   it: `close_archive` the moment an archive is no longer needed, and always pass `archive` explicitly
   to `save_archive`. `get_state` lists what is open and which are dirty - check it before saving.
-- **Never `taskkill` the app - use the `quit` tool.** It refuses mid-save and on unsaved changes
-  (unless `force`), which is exactly the protection a hard kill bypasses.
+- **The Workbench stays open** (user rule, 2026-10-14: "once the workshop is open, do not close the workshop.
+  Leave it open, open the hba files in the same workshop."). Check `get_state` / `ping` first and reuse the
+  running instance: `close_archive` the finished archive, `open_archive` the next. Launch it only when it is not
+  running, and never call `quit` after an edit.
+- **Never `taskkill` the app.** If it ever must close (the user asks), use the `quit` tool: it refuses mid-save
+  and on unsaved changes (unless `force`), which is exactly the protection a hard kill bypasses.
 - **`extract_entry` / `get_frames` read the app's MEMORY, not the disk.** That is what you want while
   editing, but it means they confirm an edit was *applied*, not that it was *saved*; the save proof is
   the sha256 above.

@@ -58,9 +58,8 @@ namespace hb::client
 		if (!section.empty() && section != m_section)
 		{
 			m_section = section;
-			// air above a heading that is not the first on the page, then the band the heading occupies
+			// air above a heading that is not the first thing on the page, then the band the heading occupies
 			m_y += m_first_section ? 0 : m_bands.gap_above;
-			m_first_section = false;
 			where.opens_section = true;
 			where.heading_y = m_y;
 			m_y += m_bands.heading_h;
@@ -69,6 +68,7 @@ namespace hb::client
 		where.indent = m_section.empty() ? 0 : m_bands.indent;
 		where.row_y = m_y;
 		m_y += m_row_h;
+		m_first_section = false; // a heading after rows gets its air (front-end Sound: volume rows, then a heading)
 		return where;
 	}
 

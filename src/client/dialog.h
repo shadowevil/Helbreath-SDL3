@@ -9,6 +9,7 @@
 #include "rich_text.h" // dialog bodies are rich text, laid out once (HB-0481)
 #include "ui_controls.h"
 #include "ui_resize_grip.h"
+#include "ui_colors.h"
 
 #include <cstdint>
 #include <functional>
@@ -114,6 +115,10 @@ namespace hb::client
 		// the grip's hit rect in the window's own unscaled space (empty when fixed or not yet laid out)
 		[[nodiscard]] const rect& resize_grip() const { return m_grip; }
 		[[nodiscard]] bool resizing() const { return m_resize.active(); }
+		// HB-0626: the shortest panel the window still works at, its pages or lists scrolling the rest. The manager
+		// shrinks the panel toward it when the window drawn at the UI scale is taller than the view above the action
+		// bar, and grows it back once there is room. Resizable windows: their minimum; fixed ones: opt-in, else none.
+		[[nodiscard]] std::optional<int> min_fit_height() const;
 
 		[[nodiscard]] const rect& panel() const { return m_panel; }
 		// the window's transform: scaled about its panel centre by the user's UI scale (1.0 when it opts out); a
@@ -180,6 +185,9 @@ namespace hb::client
 		// Whether the close-button chrome is drawn at all; a non-closable window still shows a disabled socket
 		// unless it overrides this to false (the "You have died" prompt).
 		[[nodiscard]] virtual bool shows_close_button() const { return true; }
+
+		// Opts a fixed window into the fit to the view (min_fit_height): call once its panel is sized.
+		void allow_fit_down_to(int panel_height) { m_min_fit_height = panel_height; }
 
 		// A modal's own backdrop over everything behind it; empty = the manager's standard modal veil.
 		[[nodiscard]] virtual std::optional<color> modal_backdrop() const { return std::nullopt; }
@@ -376,6 +384,8 @@ namespace hb::client
 		int m_resize_floor_y = dialog_view_height; // the action bar top: a resize never grows the panel past it
 		bool m_geometry_dirty = false; // a drag or resize ended: the manager writes the geometry out
 		std::optional<size_px> m_uncorrected_size; // set while the floor correction holds the window smaller than chosen
+		std::optional<int> m_min_fit_height; // a fixed window's allow_fit_down_to floor (none = it never shrinks)
+		bool m_fit_covers_bar = false; // fit_frame_to_view fell back to the whole view: the window draws over the bar
 		int m_drag_dx = 0;
 		int m_drag_dy = 0;
 		bool m_handling = false;
@@ -402,6 +412,12 @@ namespace hb::client
 		bool m_opened = false;           // the manager has run on_open() (+ position restore) once - see prime()
 #ifdef DEF_CLAUDE_TESTING
 		bool m_closed_by_escape = false; // Escape was routed here and it closed: window_closed says via "esc"
+		// the kit controls the last draw recorded (HB-0625); agent_widgets adds any the window did not list itself
+		agent_kit_capture m_agent_drawn;
+		static constexpr std::string_view agent_drawn_prefix = "auto.";   // an id no window lists by hand
+		static constexpr std::string_view agent_drawn_unnamed = "button"; // a drawn control with no label
+		// appends the drawn kit controls whose rect no listed widget already has, as `auto.<label>`
+		void agent_add_drawn(std::vector<agent_widget>& out, std::size_t page_first) const;
 #endif
 		friend class dialog_manager;     // so install()/prime() reach m_broker / m_opened without public mutators
 	};
@@ -592,8 +608,8 @@ namespace hb::client
 
 	private:
 		static constexpr int min_restored_visible = 48;          // keep at least this much of a restored window on-screen
-		static constexpr color modal_veil{0, 0, 0, 140};         // the modal dim, matching the overlay veil
-		static constexpr color world_block_veil{0, 0, 0, 120};   // dims the world behind a full-screen window (the big map)
+		static constexpr color modal_veil = ui_colors::modal_veil; // the modal dim, matching the overlay veil
+		static constexpr color world_block_veil = ui_colors::world_block_veil; // dims the world behind a full-screen window (the big map)
 		// the sentinel m_drag_floor keeps until set_drag_floor installs one (the menus never do)
 		static constexpr int no_drag_floor = std::numeric_limits<int>::max();
 
@@ -624,12 +640,11 @@ namespace hb::client
 		// Lift one settled window until its title band clears m_drag_floor (see set_drag_floor). No-op while
 		// the window is being dragged, so the snap lands on release rather than fighting the cursor.
 		void keep_grip_reachable(dialog& window, screen_context& ctx) const;
-		// A resizable window's whole frame - the tab strip hanging under the panel included - stays above the floor:
-		// it shrinks toward its minimum first, then slides up.
-		void keep_frame_above_floor(dialog& window, screen_context& ctx) const;
-		// A window with title art above its panel, drawn above 1.0 UI scale, never has that art above the screen: a
-		// window the scale made taller than the view keeps its title whole and lets its foot run low. Windows at 1.0
-		// or with their own art (the big map) are left as placed. true = it moved the window.
+		// HB-0626: a window with a min_fit_height fits the view above the floor at the live UI scale - its panel is cut
+		// toward that minimum (grown back once there is room), and a resizable or cut window is slid wholly into view.
+		void fit_frame_to_view(dialog& window, screen_context& ctx) const;
+		// The fallback for a window that cannot fit (a fixed layout, or already at its minimum): drawn above 1.0 UI
+		// scale, its title art never sits above the screen, and its foot runs low instead. true = it moved the window.
 		bool keep_title_on_screen(dialog& window, screen_context& ctx) const;
 		// Every frame, not only on a mouse move: a window behind the one under the cursor drops its hover (a window
 		// opened or moved over a hovered card covers it without a move).

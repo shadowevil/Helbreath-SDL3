@@ -1,4 +1,6 @@
 #include "in_game_screen.h"
+#include "ui_colors.h"
+#include "world_colors.h"
 
 #include "agent_journal.h" // gated internally by DEF_CLAUDE_TESTING
 #include "angles.h" // degrees_per_radian (the arrow's turn)
@@ -1096,7 +1098,7 @@ namespace hb::client
 		const hb::shared::sprite_sheet::sprite_frame frame = m_arrow_sprite->get_frame(0);
 		// scale-ok: a shadow silhouette sampled NEAREST from the dense sheet, the arrow's own turn filter
 		target.draw_quad(*m_arrow_shadow_sheet, rect{frame.x, frame.y, frame.width, frame.height}, xs, ys,
-		                 color{0, 0, 0, alpha});
+		                 ui_colors::at_alpha(world_colors::silhouette_black, alpha));
 	}
 
 	in_game_screen::arrow_point in_game_screen::arrow_position(const arrow_shot& shot)

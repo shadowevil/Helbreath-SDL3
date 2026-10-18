@@ -254,6 +254,7 @@ namespace hb::client
 		measure_metrics(ctx);
 		build_lists();
 		set_content_size(content_width, panes_height + m_footer_height, ctx);
+		allow_fit_down_to(panel().height - (panes_height - fit_min_panes_height)); // HB-0626: the list pane scrolls
 		center_in(ctx.target.ui_width(), dialog_view_height);
 	}
 
@@ -485,7 +486,7 @@ namespace hb::client
 		const rich_text::block& described =
 			m_detail_paragraph.layout(text.description, {}, rich_text::all_syntax, body, width);
 		rich_text::draw(target, described, body, x, width, static_cast<float>(y), rich_text::align::left,
-		                ui_colors::panel_body, rich_text::no_shadow, full_opacity);
+		                ui_colors::panel_body, ui_colors::no_shadow, full_opacity);
 		y += described.height + detail_gap;
 		if (text.raised_by.empty())
 		{
@@ -495,7 +496,7 @@ namespace hb::client
 		const rich_text::block& laid =
 			m_raised_by_paragraph.layout(text.raised_by, {}, rich_text::all_syntax, hint, width);
 		rich_text::draw(target, laid, hint, x, width, static_cast<float>(y), rich_text::align::left,
-		                ui_colors::panel_hint, rich_text::no_shadow, full_opacity);
+		                ui_colors::panel_hint, ui_colors::no_shadow, full_opacity);
 	}
 
 	int skills_dialog::draw_rank_bonuses(renderer& target, const mastery_text& text, int x, int y, int width,
@@ -535,7 +536,7 @@ namespace hb::client
 		const rich_text::faces faces{ctx.dialog_font_regular, &ctx.dialog_font_bold};
 		const rich_text::block& laid = m_detail_paragraph.layout(m_draft_line, {}, rich_text::all_syntax, faces, width);
 		rich_text::draw(target, laid, faces, x, width, static_cast<float>(y), rich_text::align::left,
-		                ui_colors::panel_hint, rich_text::no_shadow, full_opacity);
+		                ui_colors::panel_hint, ui_colors::no_shadow, full_opacity);
 		return y + laid.height;
 	}
 

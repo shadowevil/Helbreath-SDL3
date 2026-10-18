@@ -1,4 +1,5 @@
 #include "in_game_screen.h"
+#include "world_colors.h"
 
 #include "agent_journal.h" // gated internally by DEF_CLAUDE_TESTING
 #include "content_cache.h"
@@ -579,7 +580,7 @@ namespace hb::client
 		                       {"pixel", {view_x, view_y}},
 		                       {"player_row", player_row}};
 		// THE GPU's answer: the occluder stamp read back at this pixel, decoded as the test shader decodes it
-		color stamped{0, 0, 0, 0};
+		color stamped = world_colors::no_tint;
 		// only a stamp drawn this frame: an older one describes a view long gone, and the readback stalls the GPU for
 		// ~20 ms in Debug on every probe (HB-0349)
 		if (m_walk_behind_live && m_context.target.debug_read_occluder(view_x, view_y, stamped) && stamped.a > 0)

@@ -176,6 +176,7 @@ namespace hb::client
 		static constexpr int element_indent = 12; // the element line sits in from the name, as a subordinate of it
 		// Rows shown before the page scrolls: the deepest circle of the 64-spell catalogue (spells.md 4.25).
 		static constexpr int visible_rows = 8;
+		static constexpr int fit_min_rows = 4; // the fewest rows the view fit leaves on show at a large UI scale
 
 		// The faces beyond the pinned dialog label: black_chancery for names, the digit face for the mana
 		// costs - black_chancery's old-style figures wander off a shared baseline (4.26). The circle numerals

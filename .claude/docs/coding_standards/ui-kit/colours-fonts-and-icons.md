@@ -10,6 +10,9 @@ _Entry of the UI kit index (`../ui-kit.md`, sect. 14). Read before using a colou
 - **Colors live in `ui_colors.h`** - `button_label`, `button_label_shadow`, `title_on_label`,
   `dialog_good`, `dialog_bad`, the panel inks, and so on. Reference them; never redeclare a
   color literal inside a screen `.cpp`. A new shared shade goes in `ui_colors.h`, once.
+  World-render colours (weather, smoke, fireflies, lightning, light layer, debug overlays) live in
+  `world_colors.h` instead; pure blacks in both alias `ui_colors::opaque_black` / `transparent_black`
+  (HB-0622). Defaults that a data file overrides (effect structs) stay with their struct.
 - **Fonts come from `screen_context`** - `font_regular`, `font_bold`, `font_title`, `font_combat`,
   `font_label`, `font_icon` (and the `dialog_font_*` set at dialog density). They are pinned
   `font_cache` entries, baked once per process and rebaked in place on rescale. Never load a

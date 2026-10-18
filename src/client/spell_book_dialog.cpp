@@ -86,6 +86,7 @@ namespace hb::client
 	{
 		measure_metrics(ctx);
 		set_content_size(m_content_width, visible_rows * m_row_height + strip_height(), ctx);
+		allow_fit_down_to(panel().height - (visible_rows - fit_min_rows) * m_row_height); // HB-0626: the page scrolls
 		center_in(ctx.target.ui_width(), dialog_view_height);
 	}
 
@@ -472,7 +473,7 @@ namespace hb::client
 			                                          rich_text::unwrapped_width);
 		const int width = laid.rows.empty() ? 0 : laid.rows.front().width;
 		rich_text::draw(target, laid, face_set, right - width, width, static_cast<float>(sub_y), rich_text::align::left,
-		                dimmed ? ui_colors::spell_disabled : ui_colors::panel_body, rich_text::no_shadow, 1.0);
+		                dimmed ? ui_colors::spell_disabled : ui_colors::panel_body, ui_colors::no_shadow, 1.0);
 	}
 
 	void spell_book_dialog::open_learn_confirm(const spell_book_entry& entry, screen_context& ctx)
@@ -974,7 +975,7 @@ namespace hb::client
 			ts::draw_divider(target, text_x, y, divider_w);
 			y += ts::divider_thickness + ts::section_gap;
 			rich_text::draw(target, desc, desc_faces, text_x, desc.wrap_width, static_cast<float>(y),
-			                rich_text::align::left, ui_colors::tooltip_desc, rich_text::no_shadow, 1.0);
+			                rich_text::align::left, ui_colors::tooltip_desc, ui_colors::no_shadow, 1.0);
 			y += desc.height;
 		}
 		if (has_footer)

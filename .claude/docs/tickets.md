@@ -200,7 +200,12 @@ python src/tools/tickets/serve.py --foreground run in this console, Ctrl+C to st
 - **Only live work is in progress** (user rule, 2026-10-04: "any tickets not being actively worked on should be
   set back to TODO"). A ticket nobody is working on right now goes back to `open` (TODO), even if it was
   `in_review`, `blocked` or part-built; say why in the body (waiting on art, a user decision, the remaining
-  phase). `in_progress` means an agent or the PM is on it in this session.
+  phase). `in_progress` means an agent or the PM is on it in this session. Exception (user, 2026-10-05, HB-0344):
+  a theoretical, cosmetic fault nobody has seen is `blocked` "by when it happens or is found to happen"; unblock it
+  when it is observed. Sweep `list --status in_progress,in_review,blocked` at the end of each wave.
+- **Close at commit, do not park in review** (user, 2026-10-16: "are they not done?" ... "We can close it I
+  tested."): committed, evidenced work is set `done` then; anything left for the user's hands goes on the wrap-up's
+  hand-test checklist, never as a parked `in_review`.
 - **Close with evidence**: `set <id> --status done --link-commit <hash>`, and add a line to the body saying
   what verified it (the check and its result). Reviewed work is `done` only after the review passes. `wont_do`
   needs a line saying why.

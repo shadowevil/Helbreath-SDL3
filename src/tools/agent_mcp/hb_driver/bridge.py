@@ -193,10 +193,12 @@ class session:
 	def widget(self, widget_id, listing=None):
 		return self.widget_map(listing).get(widget_id)
 
-	def click_widget(self, widget_id, right=False, shift=False, ctrl=False):
-		"""Click a widget by id; the client refuses an unknown or DISABLED one (no silent no-op)."""
+	def click_widget(self, widget_id, right=False, shift=False, ctrl=False, button=None):
+		"""Click a widget by id; the client refuses an unknown or DISABLED one (no silent no-op).
+		`button` left|right|middle overrides `right`."""
 		try:
-			return self.call("widget_click", {"id": widget_id, "right": right, "shift": shift, "ctrl": ctrl})
+			return self.call("widget_click", {"id": widget_id, "button": button or ("right" if right else "left"),
+			                                  "shift": shift, "ctrl": ctrl})
 		except bridge_error as error:
 			hinted = agent_mcp.with_scroll_hint(str(error))
 			if hinted != str(error):
@@ -220,11 +222,26 @@ class session:
 		if the world socket read them. Returns {type, queued}."""
 		return self.call("inject_message", {key: value for key, value in args.items() if value is not None})
 
-	def click(self, x, y, space=None, right=False, shift=False, ctrl=False):
-		args = {"x": int(x), "y": int(y), "right": right, "shift": shift, "ctrl": ctrl}
+	def click(self, x, y, space=None, right=False, shift=False, ctrl=False, button=None):
+		"""`button` left|right|middle overrides `right`."""
+		args = {"x": int(x), "y": int(y), "button": button or ("right" if right else "left"), "shift": shift,
+		        "ctrl": ctrl}
 		if space:
 			args["space"] = space
 		return self.call("click", args)
+
+	def mouse_down(self, x, y, space=None, button="left", shift=False, ctrl=False):
+		"""Press and hold `button` (left|right|middle); pair with mouse_up."""
+		args = {"x": int(x), "y": int(y), "button": button, "shift": shift, "ctrl": ctrl}
+		if space:
+			args["space"] = space
+		return self.call("mouse_down", args)
+
+	def mouse_up(self, x, y, space=None, button="left", shift=False, ctrl=False):
+		args = {"x": int(x), "y": int(y), "button": button, "shift": shift, "ctrl": ctrl}
+		if space:
+			args["space"] = space
+		return self.call("mouse_up", args)
 
 	def mouse_move(self, x, y, space=None):
 		args = {"x": int(x), "y": int(y)}

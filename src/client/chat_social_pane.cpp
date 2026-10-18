@@ -543,14 +543,14 @@ namespace hb::client
 		sprite& kit = ctx.ui_widgets[ui_widgets::content_box];
 		m_panes.begin(target, pane_side::right);
 		rich_text::draw(target, m_intro, small_faces, left, m_privacy_width, static_cast<float>(top + view_pad),
-		                rich_text::align::left, ui_colors::input_placeholder, rich_text::no_shadow, 1.0);
+		                rich_text::align::left, ui_colors::input_placeholder, ui_colors::no_shadow, 1.0);
 		for (const privacy_row& row : m_privacy)
 		{
 			ctx.dialog_font_regular.draw_text_shadowed(target, row.label, left, top + row.label_y, ui_colors::panel_body,
 			                                           ui_colors::text_shadow);
 			row.choice.render_closed(target, kit, ctx.dialog_font_regular);
 			rich_text::draw(target, row.explain, small_faces, left, m_privacy_width, static_cast<float>(top + row.explain_y),
-			                rich_text::align::left, ui_colors::bubble_time, rich_text::no_shadow, 1.0);
+			                rich_text::align::left, ui_colors::bubble_time, ui_colors::no_shadow, 1.0);
 		}
 		m_panes.end(target, pane_side::right, kit);
 	}
@@ -581,7 +581,7 @@ namespace hb::client
 		target.push_clip(rect{footer.x, footer.y, footer.width, std::max(0, line_bottom - footer.y)});
 		rich_text::draw(target, m_strip.laid(), rich_text::faces{ctx.dialog_font_label}, footer.x + pane_input::band_pad,
 		                m_strip_width, static_cast<float>(footer.y + pane_input::band_pad), rich_text::align::left,
-		                m_strip_ink, rich_text::no_shadow, 1.0);
+		                m_strip_ink, ui_colors::no_shadow, 1.0);
 		target.pop_clip();
 		typed->render(target, icon_button_dialog_font(ctx.fonts));
 	}

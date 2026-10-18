@@ -107,7 +107,7 @@ namespace hb::client::tooltip_style
 	{
 		const rich_text::faces face_set{face, nullptr, nullptr, nullptr, scale};
 		rich_text::draw(target, template_row(face, text, scale), face_set, x, rich_text::unwrapped_width,
-		                static_cast<float>(y), rich_text::align::left, ink, rich_text::no_shadow, opaque_alpha);
+		                static_cast<float>(y), rich_text::align::left, ink, ui_colors::no_shadow, opaque_alpha);
 	}
 
 	int scaled_height(font& face, float scale)

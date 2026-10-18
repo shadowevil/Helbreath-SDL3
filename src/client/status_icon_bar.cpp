@@ -438,7 +438,7 @@ namespace hb::client
 			ts::draw_divider(target, text_x, y, box_w - 2 * ts::pad_x);
 			y += ts::divider_thickness + ts::section_gap;
 			rich_text::draw(target, desc, desc_faces, text_x, desc.wrap_width, static_cast<float>(y),
-			                rich_text::align::left, ui_colors::tooltip_desc, rich_text::no_shadow, 1.0);
+			                rich_text::align::left, ui_colors::tooltip_desc, ui_colors::no_shadow, 1.0);
 		}
 	}
 

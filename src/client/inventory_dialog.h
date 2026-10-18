@@ -5,6 +5,7 @@
 #include "item_drop_target.h" // the bag opts INTO receiving drops (an unequipped worn item lands here)
 #include "item_hitmask.h"
 #include "shared/net/protocol.h" // net::inventory_pos_z_max
+#include "ui_colors.h"
 
 #include <cstdint>
 #include <functional>
@@ -93,7 +94,7 @@ namespace hb::client
 
 		// placeholder for an item whose display_id the catalog cannot resolve: a small magenta square in its place.
 		static constexpr int missing_icon_size = 8;
-		static constexpr color missing_icon_color{255, 0, 255, 255};
+		static constexpr color missing_icon_color = ui_colors::missing_icon_magenta;
 
 		// hover/grab reach this many px (Chebyshev) past the icon's silhouette, so small items are easier to grab
 		static constexpr int item_hit_margin = 4;

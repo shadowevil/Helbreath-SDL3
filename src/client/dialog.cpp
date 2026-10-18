@@ -19,7 +19,9 @@
 #include "agent_journal.h" // gated internally by DEF_CLAUDE_TESTING
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
+#include <cstddef>
 #include <format>
 #include <initializer_list>
 #include <iterator>
@@ -194,6 +196,15 @@ namespace hb::client
 			bottom = std::max(bottom, m_tab_band.y + m_tab_band.height);
 		}
 		return rect{m_panel.x, top, m_panel.width, bottom - top};
+	}
+
+	std::optional<int> dialog::min_fit_height() const
+	{
+		if (const std::optional<size_px> floor = min_size(); floor.has_value())
+		{
+			return floor->height;
+		}
+		return m_min_fit_height;
 	}
 
 	float dialog::window_scale(const screen_context& ctx) const
@@ -952,6 +963,7 @@ namespace hb::client
 		// the derived window's own controls, in ITS local space...
 		const std::size_t page_first = out.size();
 		agent_page_widgets(out, ctx);
+		agent_add_drawn(out, page_first);
 		for (std::size_t i = page_first; i < out.size(); ++i)
 		{
 			out[i].id.insert(0, prefix);
@@ -977,6 +989,55 @@ namespace hb::client
 		}
 		set_widget_owner(out, 0, agent_owner());
 		return out;
+	}
+
+	void dialog::agent_add_drawn(std::vector<agent_widget>& out, std::size_t page_first) const
+	{
+		const auto listed = [&out, page_first](const rect& box)
+		{
+			return std::any_of(out.begin() + static_cast<std::ptrdiff_t>(page_first), out.end(),
+			                   [&box](const agent_widget& widget)
+			{
+				return widget.bounds.x == box.x && widget.bounds.y == box.y && widget.bounds.width == box.width &&
+				       widget.bounds.height == box.height;
+			});
+		};
+		for (const agent_widget& drawn : m_agent_drawn.drawn)
+		{
+			if (listed(drawn.bounds))
+			{
+				continue;
+			}
+			// the label as a slug; a repeat takes the next free index, so two "OK"s stay two ids
+			std::string slug;
+			for (const char letter : drawn.label)
+			{
+				const auto byte = static_cast<unsigned char>(letter);
+				if (std::isalnum(byte) != 0)
+				{
+					slug.push_back(static_cast<char>(std::tolower(byte)));
+				}
+				else if (!slug.empty() && slug.back() != '_')
+				{
+					slug.push_back('_');
+				}
+			}
+			while (!slug.empty() && slug.back() == '_')
+			{
+				slug.pop_back();
+			}
+			std::string id = std::string(agent_drawn_prefix) + (slug.empty() ? std::string(agent_drawn_unnamed) : slug);
+			const std::string stem = id;
+			for (int repeat = 2; std::ranges::any_of(out.begin() + static_cast<std::ptrdiff_t>(page_first), out.end(),
+			                                         [&id](const agent_widget& widget) { return widget.id == id; });
+			     ++repeat)
+			{
+				id = stem + std::to_string(repeat);
+			}
+			agent_widget widget = drawn;
+			widget.id = std::move(id);
+			out.push_back(std::move(widget));
+		}
 	}
 
 	std::string dialog::agent_owner() const
@@ -1392,42 +1453,69 @@ namespace hb::client
 		}
 	}
 
-	void dialog_manager::keep_frame_above_floor(dialog& window, screen_context& ctx) const
+	void dialog_manager::fit_frame_to_view(dialog& window, screen_context& ctx) const
 	{
-		if (!window.resizable() || m_drag_floor == no_drag_floor || window.is_capturing()
-		    || window.title_band().height <= 0)
+		const std::optional<int> min_height = window.min_fit_height();
+		if (!min_height.has_value() || window.is_capturing() || window.title_band().height <= 0)
 		{
-			return; // a fixed window, no floor, mid-drag, or not laid out yet
+			return; // a window that never shrinks, mid-drag, or not laid out yet
 		}
+		const int view_bottom = ctx.target.ui_height();
+		int floor_y = m_drag_floor == no_drag_floor ? view_bottom : m_drag_floor;
 		const float scale = window.window_scale(ctx);
-		const auto drawn_frame = [&]() { return window.local_to_screen(scale, window.frame_extent()); };
-		int overshoot = drawn_frame().y + drawn_frame().height - m_drag_floor;
-		if (overshoot <= 0)
+		const auto relayout = [&]()
+		{
+			rect content{};
+			int tabs_top = 0;
+			window.compute_layout(ctx, content, tabs_top); // the title and tab bands follow the panel
+		};
+
+		// the height: the chosen one, capped so the whole drawn frame (title and tab bands too) fits above the floor;
+		// a window scales uniformly, so the frame's drawn height is its local height times the scale
+		const int chosen = window.remembered_size().height;
+		const int bands = window.frame_extent().height - window.panel().height;
+		const auto fitting_above = [&](int bottom_y)
+		{
+			return static_cast<int>(std::floor(static_cast<float>(bottom_y) / scale)) - bands;
+		};
+		int fitting = fitting_above(floor_y);
+		window.m_fit_covers_bar = *min_height > fitting && m_drag_floor != no_drag_floor;
+		if (*min_height > fitting)
+		{
+			// even the minimum cannot clear the action bar: fit the whole view instead, the window drawing over the bar
+			// and taking its presses there (windows_cover_bar)
+			floor_y = view_bottom;
+			fitting = fitting_above(floor_y);
+		}
+		const int target = std::max(*min_height, std::min(chosen, fitting));
+		if (target < chosen && !window.m_uncorrected_size.has_value())
+		{
+			window.m_uncorrected_size = size_px{window.panel().width, chosen}; // not what the user chose
+		}
+		else if (target >= chosen)
+		{
+			window.m_uncorrected_size.reset(); // room again: back at the chosen size
+		}
+		if (target != window.panel().height)
+		{
+			window.set_size(window.panel().width, target);
+			window.on_resized(ctx);
+			relayout();
+		}
+
+		// the place: a window that fits on its own stays where the player left it; a resizable or cut one sits wholly
+		// between the view's top and the floor (the title wins when even the minimum cannot fit)
+		if (!window.resizable() && !window.m_uncorrected_size.has_value())
 		{
 			return;
 		}
-		// slide up first, as far as the screen's top edge allows
-		const int slide = std::min(overshoot, std::max(0, drawn_frame().y));
-		if (slide > 0)
+		const rect drawn = window.local_to_screen(scale, window.frame_extent());
+		int shift = std::min(0, floor_y - (drawn.y + drawn.height));
+		shift = std::max(shift, -drawn.y); // a move shifts the drawn frame 1:1
+		if (shift != 0)
 		{
-			window.set_position(window.panel().x, window.panel().y - slide);
-			overshoot -= slide;
-		}
-		const int shrinkable = window.panel().height - window.min_size()->height;
-		if (overshoot > 0 && shrinkable > 0)
-		{
-			// a window scales about its panel centre, so a cut of d moves the drawn bottom by d x (1 + scale) / 2
-			const int cut = std::min(shrinkable, static_cast<int>(std::ceil(static_cast<float>(overshoot) * pivot_halves
-			                                                                 / (unit_scale + scale))));
-			if (!window.m_uncorrected_size.has_value())
-			{
-				window.m_uncorrected_size = size_px{window.panel().width, window.panel().height}; // not what the user chose
-			}
-			window.set_size(window.panel().width, window.panel().height - cut);
-			window.on_resized(ctx);
-			rect content{};
-			int tabs_top = 0;
-			window.compute_layout(ctx, content, tabs_top); // the tab band follows the new panel
+			window.set_position(window.panel().x, window.panel().y + shift);
+			relayout();
 		}
 	}
 
@@ -1742,9 +1830,8 @@ namespace hb::client
 			}
 			window->set_dock_floor(m_drag_floor == no_drag_floor ? dialog_view_height : m_drag_floor);
 			keep_grip_reachable(*window, ctx); // no window may settle with its grip under the action bar
-			keep_frame_above_floor(*window, ctx); // ...nor a resizable one with its tab strip under it
-			// LAST, so on a window too tall for both its title wins: the two above lift a foot off the floor, this one
-			// then pulls the title back on screen (at a UI scale above 1.0 only)
+			fit_frame_to_view(*window, ctx);   // HB-0626: a window that can shrink fits the view, tabs and footer too
+			// LAST, the fallback for a window that cannot fit: its title wins over its foot (above 1.0 UI scale only)
 			if (keep_title_on_screen(*window, ctx))
 			{
 				persist_geometry(*window, ctx); // the corrected place is the one saved, not the clipped one
@@ -1779,6 +1866,10 @@ namespace hb::client
 		int pivot_y = 0;
 		window.panel_pivot(pivot_x, pivot_y);
 		target.push_scale_about(window.window_scale(ctx), pivot_x, pivot_y);
+#ifdef DEF_CLAUDE_TESTING
+		window.m_agent_drawn.drawn.clear();
+		const agent_kit_scope capture(window.m_agent_drawn);
+#endif
 		window.render(target, ctx);
 		target.pop_scale();
 	}
@@ -1805,7 +1896,8 @@ namespace hb::client
 			}
 			// the space above the bar runs from the view's top to the drag floor
 			const rect drawn = window->local_to_screen(window->window_scale(ctx), window->frame_extent());
-			if (drawn.height > m_drag_floor)
+			// the fit fallback's choice is read, not re-derived: a frame sized to the whole view can round to the floor
+			if (window->m_fit_covers_bar || drawn.height > m_drag_floor)
 			{
 				return true;
 			}

@@ -53,7 +53,7 @@ namespace hb::client
 			stat_agility,
 		};
 
-		static constexpr color background_color{0, 0, 0, 255};
+		static constexpr color background_color = ui_colors::screen_backdrop;
 
 		// Three translucent panels (form, preview, hint + actions) under a title plate like character select;
 		// the form content keeps the original page positions (Game.cpp:23489-23656).
@@ -155,8 +155,8 @@ namespace hb::client
 		static constexpr int derived_box_h = 16;
 		static constexpr int derived_box_inset_x = 6;
 		static constexpr int derived_box_inset_y = 2;
-		static constexpr color derived_box_fill{0, 0, 0, 170};
-		static constexpr color derived_box_border{110, 104, 96, 255};
+		static constexpr color derived_box_fill = ui_colors::text_field_fill;
+		static constexpr color derived_box_border = ui_colors::text_field_border;
 		static constexpr int derived_label_x = 445;
 		static constexpr int derived_value_x = 550;
 		static constexpr int derived_hover_width = 40; // past the value's x, the hover band's reach

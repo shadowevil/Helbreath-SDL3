@@ -1,7 +1,7 @@
 {
   "id": "HB-0622",
   "summary": "Move the remaining ~140 local colour literals into named colour headers",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "client",
   "target_patch": "next",
@@ -10,7 +10,7 @@
   ],
   "author": "pm",
   "created": "2026-10-16T21:00:47Z",
-  "updated": "2026-10-16T21:00:47Z",
+  "updated": "2026-10-18T04:44:19Z",
   "links": {
     "commits": [],
     "files": [],

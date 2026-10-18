@@ -1,11 +1,11 @@
 #pragma once
 
-#include "ui_text_memo.h" // face_stamp - the row label widths, measured once per bake
 #include "content_box.h"       // kit_button
 #include "screen.h"
 #include "settings_catalog.h"  // the shared declaration of what settings exist, in what order
 #include "settings_controls.h" // the shared control bank: one control per catalog row, bound to the config
 #include "sound_settings.h"    // sound_channel_count (the per-channel volume/mute control arrays)
+#include "ui_colors.h"
 #include "ui_controls.h"
 #include "ui_effects.h"
 
@@ -75,10 +75,9 @@ namespace hb::client
 			}
 		};
 
-		static constexpr color background_color{0, 0, 0, 255};
+		static constexpr color background_color = ui_colors::screen_backdrop;
 		static constexpr float round_to_nearest = 0.5f;
-		static constexpr std::uint8_t scrim_opacity = 150; // a dim veil so the panels read over the busy backdrop
-		static constexpr color scrim_color{6, 8, 12, scrim_opacity};
+		static constexpr color scrim_color = ui_colors::settings_scrim;
 		static constexpr int no_sound_channel = -1;
 
 		// Chrome bands within the 480-tall UI view (horizontal placement anchors to ui_width()).
@@ -91,9 +90,9 @@ namespace hb::client
 		static constexpr int sidebar_item_gap = 2;
 		static constexpr int sidebar_edge_w = 3;       // the gold edge on the selected entry
 		static constexpr int sidebar_text_inset = 12;
-		static constexpr color sidebar_selected_fill{60, 52, 40, 220};
-		static constexpr color sidebar_fill{24, 22, 28, 170};
-		static constexpr color sidebar_edge{50, 46, 54, 180};
+		static constexpr color sidebar_selected_fill = ui_colors::settings_sidebar_selected_fill;
+		static constexpr color sidebar_fill = ui_colors::settings_sidebar_fill;
+		static constexpr color sidebar_edge = ui_colors::settings_sidebar_edge;
 		static constexpr int back_button_gap = 16; // below the content band
 #ifdef DEF_CLAUDE_TESTING
 		static constexpr int emoji_probe_gap = 8; // spacing inside the dev-only emoji/icon probe strip
@@ -137,7 +136,7 @@ namespace hb::client
 		}};
 		static constexpr int glow_texture_size = 128;
 		static constexpr backdrop_flame_style lantern_style{
-			.tint = color{255, 240, 180, 255}, .min_intensity = 0.35, .max_intensity = 0.7, .image_radius = 210.0};
+			.tint = ui_colors::backdrop_flame_tint, .min_intensity = 0.35, .max_intensity = 0.7, .image_radius = 210.0};
 
 		// This page's dust at the 640x480 reference; build_effects scales it to the output.
 		static constexpr float dust_count_at_view = 40.0f;
@@ -161,7 +160,7 @@ namespace hb::client
 		static constexpr int preview_sample_field_lift = 3; // the field box sits this far above its text row
 		static constexpr int preview_sample_field_w = 130;
 		static constexpr int preview_sample_field_h = 20;
-		static constexpr color preview_sample_field_fill{30, 28, 34, 235};
+		static constexpr color preview_sample_field_fill = ui_colors::settings_preview_field_fill;
 		static constexpr int hud_authored_width = 640;  // the HUD art's native width (the fallback when absent)
 		static constexpr int hud_authored_height = 82;
 		static constexpr int hud_portrait_x = 29;      // the inset pieces' HUD-local positions
@@ -180,7 +179,7 @@ namespace hb::client
 		static constexpr int preview_track_y_offset = 28; // below title_y
 		static constexpr int preview_strip_y_offset = 22; // the dim strip behind the track bars, below title_y
 		static constexpr int preview_strip_padding = 12;
-		static constexpr color preview_strip_color{14, 16, 22, 210};
+		static constexpr color preview_strip_color = ui_colors::settings_preview_strip;
 		static constexpr int preview_done_y_offset = 2;
 		static constexpr int preview_bar_track = 0; // preview_slider_rect's index for each track bar
 		static constexpr int preview_ui_track = 1;
@@ -213,7 +212,10 @@ namespace hb::client
 		void place_chrome_buttons(); // Back and the preview's Done, against the current ui width
 		void open_preview();
 		void layout_rows(const rect& area, const std::vector<setting_row>& rows);
-		[[nodiscard]] static int rows_height(const std::vector<setting_row>& rows); // the scroll extent
+		[[nodiscard]] int rows_height(const std::vector<setting_row>& rows) const; // the scroll extent
+		// a row in the shared painter's shape, and the faces this page draws rows in
+		[[nodiscard]] static settings_row_view view_of(const setting_row& row);
+		[[nodiscard]] settings_row_fonts row_fonts() const;
 		[[nodiscard]] rect panel_inner_rect() const; // the panel minus its border inset, scrollbar included
 
 		// Rendering.
@@ -287,15 +289,12 @@ namespace hb::client
 		// the scale rows' inline Preview buttons, parallel to the selected category's rows (placed only where a row
 		// has one)
 		std::vector<kit_button> m_row_previews;
-		// each row's label width, parallel to the selected category's rows, measured once per face bake
-		struct row_label
-		{
-			face_stamp stamp;
-			int width = 0;
-		};
-		std::vector<row_label> m_row_labels;
-		std::optional<category> m_rows_category; // the category the two vectors above were minted for
-		[[nodiscard]] int label_width(std::size_t index, const setting_row& row, font& face);
+		// the shared row painter (label widths measured once per face bake, re-bound per category)
+		settings_row_painter m_rows{settings_row_style{.sections = screen_sections, .row_h = row_h,
+		                                               .control_h = control_h, .row_pad = row_pad,
+		                                               .heading_ink = section_ink::shadowed,
+		                                               .shadowed_labels = true}};
+		std::optional<category> m_rows_category; // the category the previews and painter were minted for
 		// the hint under the cursor and its dwell: resolved in layout, timed in update, drawn by render_hint
 		hover_dwell m_hover;
 	};

@@ -15,6 +15,9 @@ glyph in a small well), and `press_state`, the pointer core both share.
 - Don't use a button for a choice: a tab, a segmented option or a list row picks on the PRESS, not the release
   (see `toggles-sliders-and-choices.md` and `layout-pieces.md`). Don't use `draw_kit_button` straight from a
   screen for a new control: wrap it in a `kit_button` so the activation rule comes with it.
+- In Debug builds (`DEF_CLAUDE_TESTING`) a `kit_button` registers itself with the agent bridge as it draws: one
+  no window lists in `agent_page_widgets` still reaches `hb_widgets` as `<window>.auto.<label>` (HB-0625). Give a
+  real control a stable id anyway; `auto.` follows the localized label.
 
 ## API (`content_box.h`, `ui_icon_button.h`, `ui_press_state.h`)
 

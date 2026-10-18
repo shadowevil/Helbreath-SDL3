@@ -492,3 +492,16 @@ Chill-rider fault (damage strikes eating the budget ahead of the rider).
 ### two config bounds and one derived cap, with their reasons (server batch G4, 2026-09-28)
 
 `resurrect_hp_fraction` is bounded to (0, 1]: above 1.0 stands a player up past their own maximum, which no other path in the server can do; at or below 0 the floor of 1 hp makes the spell raise people at one hit point, which reads in play as a bug and not as a hard setting. `stat_cap_total` = 560 is derived, not chosen: 7 stats x base 10 + creation 10 + max_level 160 x 3 per level (70 + 10 + 480). (`creatures-and-npcs/melee-combat-core.md` still says "200/610 stat caps" from phase 4a; 560 is the current value in `combat_config.h`.)
+
+## map population band - user rule, 2026-10-08 (HB-0416)
+
+"50% is the target, 75% is the limit. If a map falls below 50%, we increase random spawns until we are at or above
+50%. If it's above 80% we drop the random spawns or reduce spawners limits until we hit 75%" - "That's the concrete
+rule for all maps" (user, 2026-10-08). Towns and farms included.
+
+- Map limit (`map_creature_limits`) = clamp(ceil(target / 0.75), 100, 1000), target = walkable / density, curve C
+  (70 tiles per creature at 15k-40k walkable, down to 55 for tiny maps, up to 130 at 80k+). The 100 floor exists "so
+  that tiny maps never hit their cap with the curve".
+- Fixed spawns have priority: over 80% cuts random spawns first, then scales fixed spawners proportionally.
+- Every non-player creature counts, summons included; at the limit summons are refused.
+- Any spawn data change is checked against the band; full rulings are in the HB-0416 ticket body.

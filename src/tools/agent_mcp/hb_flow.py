@@ -191,7 +191,7 @@ def run_switch(args):
 
 
 def run_logout(args):
-	return _proof_around(args, flows.log_out)
+	return _proof_around(args, lambda sess: flows.log_out(sess, to=args.to))
 
 
 def run_quit(args):
@@ -272,6 +272,7 @@ def build_parser():
 		sub.add_argument("--name", help="the character that is logging out (for --proof-file)")
 		sub.add_argument("--save-timeout", type=float, default=server_logs.logout_save_wait_s)
 		sub.add_argument("--db-config", default=None, help="json with the database block (default worldserver.json)")
+		return sub
 
 	sub = add("launch", run_launch, "launch a debug client (existing exe path), wait for its bridge, mute it")
 	sub.add_argument("--pid-file", required=True, type=repo_path,
@@ -337,9 +338,12 @@ def build_parser():
 	add("select", run_select, "select a character by name").add_argument("--name", required=True)
 	add("enter", run_enter, "enter the world (optionally selecting --name first)").add_argument("--name")
 	for name, handler, text in (("switch", run_switch, "in-world -> character select"),
-	                            ("logout", run_logout, "-> main menu"),
+	                            ("logout", run_logout, "-> main menu (--to login: on to the login screen)"),
 	                            ("quit", run_quit, "main menu > Exit")):
-		add_proof(add(name, handler, text))
+		sub = add_proof(add(name, handler, text))
+		if name == "logout":
+			sub.add_argument("--to", choices=flows.log_out_targets, default="main_menu",
+			                 help="where to end: main_menu (default) or login")
 	sub = add("delete-character", run_delete_character, "delete a character this tooling created")
 	sub.add_argument("--identity", required=True, type=repo_path)
 	sub.add_argument("--name", required=True)

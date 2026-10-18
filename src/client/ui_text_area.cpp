@@ -907,7 +907,7 @@ namespace hb::client
 			}
 			rich_text::draw_span(target, run.style, run.style.text, face_set, static_cast<float>(text_x + run.x),
 			                     static_cast<float>(y), run.marker ? marker_ink : ui_colors::text_field_ink,
-			                     rich_text::no_shadow);
+			                     ui_colors::no_shadow);
 		}
 	}
 

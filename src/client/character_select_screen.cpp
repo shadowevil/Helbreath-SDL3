@@ -1,4 +1,5 @@
 #include "character_select_screen.h"
+#include "ui_colors.h"
 
 #include "asset_ids.h"
 #include "character_create_screen.h"
@@ -793,7 +794,7 @@ namespace hb::client
 		{
 			// the shared 8-slice, every piece modulated by the glow alpha
 			draw_eight_slice(target, glow, ui_widgets::select_glow_frames, entry_rect(hover_slot),
-			                 color{255, 255, 255, hover_glow_alpha});
+			                 ui_colors::at_alpha(untinted_color, hover_glow_alpha));
 		}
 
 		// the selected card's pulsing glow, under the doll and text
@@ -802,7 +803,7 @@ namespace hb::client
 			const double pulse = glow_pulse_base + glow_pulse_depth * std::sin(m_anim_elapsed * glow_pulse_speed);
 			const auto alpha = static_cast<std::uint8_t>(std::clamp(pulse, 0.0, 1.0) * full_alpha + round_to_nearest);
 			draw_eight_slice(target, glow, ui_widgets::select_glow_frames, entry_rect(m_selected_slot),
-			                 color{255, 255, 255, alpha});
+			                 ui_colors::at_alpha(untinted_color, alpha));
 		}
 
 		render_character_cards(target);

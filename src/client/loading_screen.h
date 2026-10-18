@@ -1,6 +1,7 @@
 #pragma once
 
 #include "screen.h"
+#include "ui_colors.h"
 
 #include <cstddef>
 #include <string_view>
@@ -30,7 +31,7 @@ namespace hb::client
 		}
 
 	private:
-		static constexpr color background_color{0, 0, 0, 255};
+		static constexpr color background_color = ui_colors::screen_backdrop;
 		static constexpr float round_to_nearest = 0.5f;
 
 		// The progress bar: drawn at its true pixel size (never scaled), centred, a fixed margin off the bottom.
@@ -44,8 +45,8 @@ namespace hb::client
 		// a phase's label stays up at least this long before its blocking load runs, so a fast phase is readable
 		static constexpr double min_label_seconds = 0.15;
 
-		static constexpr color loading_text_color{236, 226, 206, 255};
-		static constexpr color loading_text_shadow{12, 10, 8, 255};
+		static constexpr color loading_text_color = ui_colors::loading_text;
+		static constexpr color loading_text_shadow = ui_colors::front_end_text_shadow;
 
 		// the bar's label when there are no phases to run (a context that built no load list)
 		static constexpr std::string_view fallback_label = "loading.step_ready";

@@ -201,6 +201,7 @@ namespace hb::client
 		  m_doll("sheet_doll")
 	{
 		set_size(panel_width, panel_height);
+		allow_fit_down_to(fit_min_panel_height); // HB-0626: the stat columns scroll what a short panel cannot show
 		m_stat_panes.set_style(stats_split);
 		m_stat_panes.set_scrollable(pane_side::left, true);
 		m_stat_panes.set_scrollable(pane_side::right, true);
@@ -1024,6 +1025,10 @@ namespace hb::client
 				widget.quantity = worn->quantity;
 			}
 		}
+		// the footer's Level-Up button (HB-0625), placed as the footer pass places it; `value` is the unspent points
+		place_level_up(agent_footer_rect(ctx), ctx.ui_widgets[ui_widgets::buttons]);
+		add_widget_value(out, "level_up", widget_kind::button, lang::get("charsheet.level_up"), m_level_up.bounds(),
+		                 std::to_string(m_stats.unspent_points), m_level_up.enabled());
 	}
 #endif
 

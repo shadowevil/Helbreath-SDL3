@@ -70,8 +70,11 @@ Messages are a working channel, never a record: anything that must survive the t
 - Drive the client through the tracked flows (`src/tools/agent_mcp/hb_driver`, CLI `hb_flow.py`;
   playbook sect. 2b), never a scratch driver script.
 - **Never blanket-kill `client.exe`** - a running one may be the user testing. Stop only PIDs you
-  launched. One `.hba` open at a time in the Workbench; close it with the `quit` tool.
-- ASCII only, tabs, Allman braces, `std::unique_ptr` only, all output through `hb::log`.
+  launched. One `.hba` open at a time in the Workbench, and the Workbench
+  stays open (user rule, 2026-10-14): reuse the running one, never `quit` or `taskkill` it.
+- **Taxes are invisible** (user rule, 2026-10-14): no client text names the tax and the client never computes one
+  (`server.md` binding rules).
+- Coding standards: the CLAUDE.md code rules, mechanism in `.claude/docs/coding_standards.md` quick reference.
 - **The dev servers are the PM's** (user rule, 2026-09-28): "They should request a restart - unless
   it's because they are in their own worktree to which fair." Never start, stop or restart the dev
   pair or `dev_servers.ps1` (12100 / 12201 / 12301, `bin/server/`): when you need them restarted, up or on
@@ -81,9 +84,7 @@ Messages are a working channel, never a record: anything that must survive the t
 - **Scratch lives in `working/.claude-working/client/` and is gone before you report** (user
   rule, 2026-09-10). Probe scripts, fixture copies, logs and extracted files go there - it is
   gitignored - and never at the repo root or in a tracked path. That includes the WORKING DIRECTORY of
-  anything you launch: a server or tool started from the repo root can leave files there (under SQLite
-  it left stub `data/*.db` files that were committed at the root twice; the servers now hold no local
-  database file). The databases are MySQL schemas (2026-09-29): a schema you need is an `hb_verify_*`
+  anything you launch. The databases are MySQL schemas (2026-09-29): a schema you need is an `hb_verify_*`
   one, made and dropped by a verify script or the `db_schemas.ps1` helpers - never create, alter or drop
   `hb_world`, `hb_player` or `hb_gamedata`. Before your report, delete everything you made that is not a
   deliverable, drop your `hb_verify_*` schemas, stop only the processes you launched, and confirm

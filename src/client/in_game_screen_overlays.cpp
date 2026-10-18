@@ -494,7 +494,7 @@ namespace hb::client
 				                                        : (number.from_spell ? ui_colors::element_color(number.element)
 				                                                             : damage_number_color));
 			const color fill{base_col.r, base_col.g, base_col.b, alpha};
-			const color shadow{0, 0, 0, static_cast<std::uint8_t>(alpha / 2)};
+			const color shadow = ui_colors::at_alpha(ui_colors::floating_number_shadow, static_cast<std::uint8_t>(alpha / 2));
 			draw_font.draw_text_scaled(target, text, draw_x + 1.0f, draw_y + 1.0f, draw_scale, shadow);
 			draw_font.draw_text_scaled(target, text, draw_x, draw_y, draw_scale, fill);
 		}

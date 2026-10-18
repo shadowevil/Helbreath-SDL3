@@ -93,6 +93,9 @@ namespace hb::client
 		void layout_rows(const std::vector<bound_setting>& rows, screen_context& ctx);
 		// Draws them: the section headings, each row's label, and its control.
 		void render_rows(renderer& target, const std::vector<bound_setting>& rows, screen_context& ctx);
+		// a row in the shared painter's shape, and the faces this window draws rows in
+		[[nodiscard]] static settings_row_view view_of(const bound_setting& row);
+		[[nodiscard]] settings_row_fonts row_fonts(screen_context& ctx) const;
 		// the live settings plus this window's display lists (resolution and refresh-rate rows)
 		[[nodiscard]] settings_catalog::settings_bundle values(screen_context& ctx) const;
 		// re-seed rows from the live config, for the fields ALSO changed from outside this window
@@ -104,9 +107,11 @@ namespace hb::client
 		[[nodiscard]] static bool is_staged(settings_catalog::setting_id which); // one of staged_display_ids
 
 		// --- the Sound page and the per-page renderers ---
-		void layout_sound();
+		void layout_sound(screen_context& ctx);
+		// one generated Sound row in the painter's shape: 0 = master, then the channels in sound_channel order
+		[[nodiscard]] settings_row_view sound_view(std::size_t index);
 		// the Sound page's generated volume rows' height: its catalog toggles start below it
-		[[nodiscard]] static int sound_volume_rows_height();
+		[[nodiscard]] int sound_volume_rows_height() const;
 		// the sound rows' rightmost column for the enabled tick: the checkbox + gap
 		[[nodiscard]] static int mute_column_width();
 		// push the mixer into the sound engine + persist (the generated Sound page names its own applies)
@@ -197,7 +202,7 @@ namespace hb::client
 		void report_footer(std::vector<agent_widget>& out) const;
 #endif
 
-		static constexpr int master_rows = 1;             // the Sound page's master row, above the channels
+		static constexpr std::size_t master_rows = 1;             // the Sound page's master row, above the channels
 		// the volume sliders run 0..100% in 5% steps (the percent mapping lives in sound_settings.h)
 		static constexpr float volume_slider_min = 0.0f;
 		static constexpr float volume_slider_max = 1.0f;
@@ -205,6 +210,12 @@ namespace hb::client
 		// per-channel label ids (lang.json), indexed by sound_channel
 		static constexpr std::array<std::string_view, sound_channel_count> channel_label_ids = {
 			"settings.sound_ambiance", "settings.sound_effect", "settings.sound_music", "settings.sound_ui"};
+		// their hover hints, as on the front-end page
+		static constexpr std::string_view master_hint_id = "settings.hint_sound_master";
+		static constexpr std::array<std::string_view, sound_channel_count> channel_hint_ids = {
+			"settings.hint_sound_ambiance", "settings.hint_sound_effect", "settings.hint_sound_music",
+			"settings.hint_sound_ui"};
+		static constexpr std::size_t sound_rows = master_rows + sound_channel_count;
 
 		// a staged display change auto-reverts after this long without a Keep, so it can never lock the player out
 		static constexpr double resolution_confirm_timeout_seconds = 15.0;
@@ -257,6 +268,13 @@ namespace hb::client
 		int m_rows_top = 0; // where the catalog rows start: the page top, or under the Sound page's volume rows
 		// the hint under the cursor: resolved in render_rows, timed in update, drawn once the dwell passes
 		hover_dwell m_hover;
+		// the shared row painter: headings, labels, hint markers, controls; label widths measured once per bake
+		settings_row_painter m_rows{settings_row_style{.sections = dialog_sections, .row_h = row_h,
+		                                               .control_h = control_h, .row_pad = row_pad,
+		                                               .heading_ink = section_ink::plain,
+		                                               .shadowed_labels = false}};
+		// the Sound page's generated volume rows: the same painter style, its own label cache
+		settings_row_painter m_sound_rows{m_rows.style()};
 	};
 
 } // namespace hb::client

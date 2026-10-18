@@ -129,6 +129,10 @@ def new_identity(path, account_prefix=default_account_prefix, character_prefix=d
 
 
 def load_identity(path):
+	"""`path` may be relative: it resolves against the repo root (HB-0625), as the CLI's --identity does."""
+	path = str(path)
+	if not os.path.isabs(path):
+		path = os.path.normpath(os.path.join(common.repo_root, path))
 	common.require_scratch_path(path, "identity file")
 	if not os.path.isfile(path):
 		raise common.flow_error("no identity file at {}".format(path))

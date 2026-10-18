@@ -1,0 +1,20 @@
+{
+  "id": "HB-0628",
+  "summary": "Agent bridge: key names, backspace repeat, off-screen widgets, time-of-day arg",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "test",
+  "created": "2026-10-18T04:31:10Z",
+  "updated": "2026-10-18T04:31:10Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0625"
+    ]
+  },
+  "body": "More agent bridge gaps from the 2026-10-17 test pass (follow-up to HB-0625): hb_key rejects 'Enter'/'Return' (lowercase only) and its key list lacks 'i'; escape did not close the chat input; hb_key backspace repeat:6 deleted one char; hb_set_time_of_day takes t01 (document or accept 'value'); hb_widgets reports widgets outside the logical view at 150% scale (tabs at y=571 vs 480) with no off-screen / covered_by flag, and hb_click_widget clicks a target outside the window - it should refuse it. Note: HB-0625's button/identity changes only load in sessions started after them.\n"
+}

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "screen.h"
+#include "ui_colors.h"
 
 #include <cstdint>
 
@@ -33,7 +34,7 @@ namespace hb::client
 		}
 
 	private:
-		static constexpr color background_color{0, 0, 0, 255};
+		static constexpr color background_color = ui_colors::screen_backdrop;
 
 		// The logo's timing (user spec; a specified exception to the standard screen fade).
 		static constexpr double fade_in_seconds = 0.45;
