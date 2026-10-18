@@ -13,33 +13,33 @@ refresh these archives, update the pinned commit below in the same change set.
 | | |
 |---|---|
 | Source | `https://github.com/shadowevil/schemata` (locally `source/entityframeworkcpp`) |
-| Tag | `v0.1.0-rc.20` |
-| Commit | `a57b643036eec0c8f96a808ea7306977cf9ff7b4` (committed 2026-10-13T20:49:40-05:00) |
-| Vendored | 2026-10-13 (from rc.19, vendored the same day for HB-0489; HB-0521) |
+| Tag | `v0.1.0-rc.23` |
+| Commit | `3e898d7cb466fd830db876e7433b9d447d90e23d` |
+| Vendored | 2026-10-18 (straight from rc.20: rc.21 and rc.22 were never vendored; HB-0624) |
 | Version | Schemata 0.1.0 (CMake reports the release without its `-rc` suffix) |
 | Backends | `sch_mysql` only (MySQL client from `external/mysql`). `sch_sqlite` was vendored until MySQL plan P6 removed it, 2026-09-30 |
 | Built with | MSVC 19.51.36260.0, Windows SDK 10.0.26100.0, x64, CMake generator "Visual Studio 18 2026" |
-| Previously | `v0.1.0-rc.19` (`9abe4264`, 2026-10-13, HB-0489), `v0.1.0-rc.18` (`48f4e40c`, 2026-10-12), `v0.1.0-rc.17` (`1fea276d`, 2026-10-11, HB-0451), `v0.1.0-rc.16` (`eb0a1b8a`, 2026-10-01, HB-0257), `v0.1.0-rc.15` (`c008a826`, 2026-10-01, HB-0250), `v0.1.0-rc.14` (`dd9de4c6`, 2026-09-30, HB-0183, straight from rc.11: rc.12 `18797b3e` and rc.13 `dd561117` were never vendored), `v0.1.0-rc.11` (`fed066f9`, 2026-09-29), `v0.1.0-rc.10` (`1da362e9`, 2026-09-29), `v0.1.0-rc.8` (`8f169a9c`, 2026-09-29), `v0.1.0-rc.7` (`2f62d209`, 2026-09-29), `v0.1.0-rc.5` (`3419710f`), `v0.1.0-rc.4` (`a0c07d0`) and `v0.1.0-rc.3` (`fbbbb1a`), 2026-09-16; `v0.1.0-rc.1` (`09900071`), 2026-09-15 |
+| Previously | `v0.1.0-rc.20` (`a57b6430`, 2026-10-13, HB-0521), `v0.1.0-rc.19` (`9abe4264`, 2026-10-13, HB-0489), `v0.1.0-rc.18` (`48f4e40c`, 2026-10-12), `v0.1.0-rc.17` (`1fea276d`, 2026-10-11, HB-0451), `v0.1.0-rc.16` (`eb0a1b8a`, 2026-10-01, HB-0257), `v0.1.0-rc.15` (`c008a826`, 2026-10-01, HB-0250), `v0.1.0-rc.14` (`dd9de4c6`, 2026-09-30, HB-0183, straight from rc.11: rc.12 `18797b3e` and rc.13 `dd561117` were never vendored), `v0.1.0-rc.11` (`fed066f9`, 2026-09-29), `v0.1.0-rc.10` (`1da362e9`, 2026-09-29), `v0.1.0-rc.8` (`8f169a9c`, 2026-09-29), `v0.1.0-rc.7` (`2f62d209`, 2026-09-29), `v0.1.0-rc.5` (`3419710f`), `v0.1.0-rc.4` (`a0c07d0`) and `v0.1.0-rc.3` (`fbbbb1a`), 2026-09-16; `v0.1.0-rc.1` (`09900071`), 2026-09-15 |
 
 The archives vendored now (sha256; configure printed `sch_sqlite : disabled`, `sch_mysql : enabled`,
 `sch_mariadb : disabled`, and both configurations built with 0 warnings):
 
 | file | sha256 |
 |---|---|
-| `lib/x64/debug/sch_cored.lib` | `e3c3f0a20caae75c9c33d520936dea41da55295d595d8ef6dc544cbdc7cf1745` |
-| `lib/x64/debug/sch_cored.pdb` | `2bc4727b0fb46b2b93c4abd184aad5e341ce001fe9e2163630fa9099533734ed` |
-| `lib/x64/debug/sch_mysqld.lib` | `3d6db64790e9d48d557569f5b7f5d20c6e413a7a8f5c5f1186c214b053f59a2b` |
-| `lib/x64/debug/sch_mysqld.pdb` | `3804fe35ad12291b5bd40fb4564baa59577946d1dcc15fc5982b981a638d6b36` |
-| `lib/x64/release/sch_core.lib` | `4cf7defed7e39024d62487ed3a6ac0ea87e7a199e9a3a4b9121391eb06c77a7f` |
-| `lib/x64/release/sch_core.pdb` | `84cb2abd595168433120109a03330d398354fb3634e69200b14b8653f717a05b` |
-| `lib/x64/release/sch_mysql.lib` | `d3e1a3a0e0c729261e0dc9399b951e3abb87defcd509c70b52b7b37700361c9a` |
-| `lib/x64/release/sch_mysql.pdb` | `849c9aedcf574bffd9c12b444912626aaf715a281b391ce4ef80ef0a8056b759` |
+| `lib/x64/debug/sch_cored.lib` | `63d90d4ff38791cc24ca10f4d84dd509d76758a9511041fa690ee488342d082e` |
+| `lib/x64/debug/sch_cored.pdb` | `d707cbc9a36a76cc3714183f626341c466e65b2d90f630c3c201483df69ba9d5` |
+| `lib/x64/debug/sch_mysqld.lib` | `b7d0c1a47032490db69ab9b946bfcc8989df59e20d71f7c8ab6ef6c0626cfb4f` |
+| `lib/x64/debug/sch_mysqld.pdb` | `39e42cf2aa1a5bbad0c71332b7e95d54e78b1d6d8038252fc26783d05d26828a` |
+| `lib/x64/release/sch_core.lib` | `a580623a9c3e106195efae3518a28a1d7fe669a5f9e4d3986a3fd19a6cb49932` |
+| `lib/x64/release/sch_core.pdb` | `bd81c5adba199fa5a59dea15a460ad0d276e4d3be978321e26d7e707bf89f084` |
+| `lib/x64/release/sch_mysql.lib` | `60174d8d27e744bc7da7f1621d2e8928d4f6fc4071741ed42add0dc73802d8cd` |
+| `lib/x64/release/sch_mysql.pdb` | `b484f2f6ee5f28e8ebb3eabb2ec17bed42f060c3a81afc3ab7d6a4d79a0fceb1` |
 
 The tags are annotated, so a tag object's own SHA is not the commit's. Pin the TAG when
 re-fetching, never a branch, and confirm what it peels to before building:
 
 ```bash
-git -C <schemata> rev-parse "v0.1.0-rc.20^{commit}"   # expect a57b643036eec0c8f96a808ea7306977cf9ff7b4
+git -C <schemata> rev-parse "v0.1.0-rc.23^{commit}"   # expect 3e898d7cb466fd830db876e7433b9d447d90e23d
 ```
 
 Run that in Git Bash, not PowerShell - PowerShell mangles `^{commit}` and will hand you the
@@ -47,13 +47,14 @@ WRONG commit without erroring.
 
 Build from an export of the tag, not from the checkout, so a checkout that has moved on (the
 upstream repo is usually mid-work) cannot leak into the archives. The build tree lives inside this
-repo - writes outside the project are refused (CLAUDE.md), so not `$TEMP`. rc.20 was built in the sql
-agent's scratch, `working/.claude-working/sql/sv20` (rc.19 in `.../sv19`, rc.18 in `.../sv18`, rc.17 in `.../sv17`, rc.16 in `.../sv16`, rc.15 in `.../sv15`, rc.14 in `.../sv14`; earlier refreshes used
+repo - writes outside the project are refused (CLAUDE.md), and system temp writes are blocked by a global hook
+(2026-10-18), so never `$TEMP`. rc.23 was built in the sql
+agent's scratch, `working/.claude-working/sql/sv23` (rc.20 in `.../sv20`, rc.19 in `.../sv19`, rc.18 in `.../sv18`, rc.17 in `.../sv17`, rc.16 in `.../sv16`, rc.15 in `.../sv15`, rc.14 in `.../sv14`; earlier refreshes used
 `build/sv<NN>`; all are gitignored):
 
 ```bash
-mkdir -p working/.claude-working/sql/sv20/src   # a fresh directory per refresh (sv<NN> for rc.<NN>): deletes are never recursive
-git -C <schemata> archive "v0.1.0-rc.20" | tar -x -m -C working/.claude-working/sql/sv20/src
+mkdir -p working/.claude-working/sql/sv23/src   # a fresh directory per refresh (sv<NN> for rc.<NN>): deletes are never recursive
+git -C <schemata> archive "v0.1.0-rc.23" | tar -x -m -C working/.claude-working/sql/sv23/src
 ```
 
 and pass that `src` directory as `<schemata>` below.
@@ -80,7 +81,7 @@ Release, from PowerShell (rc.15's, with `sv16`):
 ```powershell
 $env:MSBUILDDISABLENODEREUSE = '1'   # what actually keeps MSBuild nodes from lingering: see the note below
 $repo = "<repo>"            # absolute: the cmake -D paths below must be absolute
-$sv = "$repo\working\.claude-working\sql\sv20"   # the same directory the archive was extracted under
+$sv = "$repo\working\.claude-working\sql\sv23"   # the same directory the archive was extracted under
 cmake -S "$sv\src" -B "$sv\b" -G "Visual Studio 18 2026" -A x64 `
   -D SCHEMATA_BUILD_MYSQL=ON -D SCHEMATA_BUILD_MARIADB=OFF -D SCHEMATA_BUILD_SQLITE=OFF `
   -D SCHEMATA_BUILD_TESTS=OFF -D SCHEMATA_BUILD_SCAFFOLD=OFF -D SCHEMATA_BUILD_EXAMPLES=OFF `
@@ -103,7 +104,7 @@ length before writing its `.tlog` files, so a build directory nested deep under 
 `working\.claude-working\sql\sv14\b` (rc.14, 2026-09-30) and `...\sv15\b` / `...\sv16\b` (rc.15 and rc.16, 2026-10-01); a session
 scratch directory under `%TEMP%` was not (2026-09-16).
 
-Configure must print these three lines (measured on rc.16, 2026-10-01 (rc.18, rc.19 and rc.20 printed the same), after `-- Schemata 0.1.0` and
+Configure must print these three lines (measured on rc.16, 2026-10-01 (rc.18, rc.19, rc.20 and rc.23 printed the same; rc.23 with `Compiler : MSVC 19.51.36260.0`), after `-- Schemata 0.1.0` and
 `Compiler : MSVC 19.51.36257.0`; both configurations then built with no warning line in either log). Read them rather than assuming - a `skipped` line means
 the archive was never built and the link failure later will not say so:
 
@@ -142,7 +143,11 @@ backend, so nothing here can include it. rc.14 copied with
 `schema/migration_files.h`, `schema/snapshot.h`. rc.16 added and removed none and changed two: `driver/driver.h`
 (`StatementCacheOptions::max_partial_bulk_statements`) and `query/bulk.h`. rc.17 added and removed none and changed
 four: `model/model.h`, `schema/differ.h`, `schema/snapshot.h` (`SnapshotTable::canonical_checks`) and `sql/ddl.h`
-(`replace_check_sql()`). rc.18 added and removed none and changed two: `schema/differ.h` (`OperationKind::reorder_columns`, `DiffOptions::reorder_columns`, `SchemaOperation::column_moves` / `notice_if_refused`, `SchemaDiff::notices`) and `sql/ddl.h` (`add_column_sql(..., after)`, `reorder_columns_sql()`). rc.19 added and removed none and changed four: `model/model.h`, `schema/differ.h` (`DiffOptions`/`SchemaOperation` for deferred keys), `schema/manage.h` (`DeferredForeignKey`, `EnsureResult::deferred_foreign_keys`, `StartupResult`, `migrate_and_ensure()`) and `schema/migrate.h`. rc.20 added and removed none and changed five: `model/entity.h` (`ColumnBuilder::renamed_from`), `model/model.h` (`Column::renamed_from`), `schema/differ.h`, `schema/migrate.h` (expand/contract docs) and `sql/ddl.h`.
+(`replace_check_sql()`). rc.18 added and removed none and changed two: `schema/differ.h` (`OperationKind::reorder_columns`, `DiffOptions::reorder_columns`, `SchemaOperation::column_moves` / `notice_if_refused`, `SchemaDiff::notices`) and `sql/ddl.h` (`add_column_sql(..., after)`, `reorder_columns_sql()`). rc.19 added and removed none and changed four: `model/model.h`, `schema/differ.h` (`DiffOptions`/`SchemaOperation` for deferred keys), `schema/manage.h` (`DeferredForeignKey`, `EnsureResult::deferred_foreign_keys`, `StartupResult`, `migrate_and_ensure()`) and `schema/migrate.h`. rc.20 added and removed none and changed five: `model/entity.h` (`ColumnBuilder::renamed_from`), `model/model.h` (`Column::renamed_from`), `schema/differ.h`, `schema/migrate.h` (expand/contract docs) and `sql/ddl.h`. rc.23 (from rc.20) added one, `query/join.h`, removed none and
+changed eight: `context/context.h`, `query/materialise.h` (`materialise_at`), `query/rows.h` (`DeleteLimit`, the limited
+`delete_rows()`), `schema/differ.h` (`DiffOptions::hold_back_for_backfill`), `schema/manage.h` (`StartupOptions`,
+`before_seed`, `DeferredCheck`), `schema/migrate.h` (`MigrationPhase::after_columns`), `schema/migration_files.h` and
+`schemata.h`. Both configurations built with 0 warnings.
 
 No licence file ships here. Schemata is our own code, and the MySQL client is `external/mysql`, which
 carries its own `LICENSE`. The vendored headers still mention SQLite as upstream documentation; they are
@@ -180,6 +185,19 @@ their "Upgrading from" notes against these numbers on every refresh:
   proposed `--reorder-columns` boot option).
 - The session already needs CREATE TEMPORARY TABLES (rc.17 note below); rc.18 adds no new privilege.
 
+## what rc.23 changes for us (SCH-0044, SCH-0046, SCH-0048, SCH-0049; HB-0624)
+
+- **Startup is one `migrate_and_ensure()` call** (R46): `src/schema/ensure.cpp` passes `StartupOptions` and writes the
+  environment stamp in `before_seed`, which runs after the schema and `after_columns` passes, before `after_schema`,
+  outside a transaction. Our own phased order and post-seed pass are gone.
+- **`-- phase: after_columns`** is a phase line (SCH-0044): a backfill between a new column and the CHECK or key it
+  must satisfy. Our loader accepts it; a hot apply (`apply_pending_data_migrations`) leaves it to a restart.
+- **Limited delete** (R47): `delete_rows(..., DeleteLimit{n, order})`, our `database::remove(table, where, less_than,
+  delete_batch)`.
+- **Joins** (R48) are typed-entity only and name tables unqualified, so our run-time models cannot use them (R49 filed).
+- **ABI**: `EnsureResult`, `StartupResult`, `SchemaOperation` changed layout - rebuild everything linking Schemata.
+- The model fingerprint is unchanged (`hb_world` `b2375515efae888a` before and after).
+
 ## what rc.20 changes for us (SCH-0041, SCH-0042)
 
 - **A column rename is declared in the model** (`renamed_from`, our `table_builder::renamed_from`): `ensure_schema()` runs
@@ -190,9 +208,9 @@ their "Upgrading from" notes against these numbers on every refresh:
 ## what rc.19 changes for us (SCH-0039)
 
 - **A new foreign key into a table the same run creates is deferred** past the after_schema seed
-  (`EnsureResult::deferred_foreign_keys`); one still orphaned after the seed is refused. `src/schema/ensure.cpp`
-  keeps its own phased order (the environment stamp sits between the schema pass and the seed) and runs
-  `ensure_schema()` a second time after the seed only when that list is not empty.
+  (`EnsureResult::deferred_foreign_keys`); one still orphaned after the seed is refused. Until rc.23
+  `src/schema/ensure.cpp` ran the phases by hand around the stamp; since rc.23 `migrate_and_ensure()` runs the
+  post-seed pass.
 - **ABI**: `EnsureResult` and `SchemaOperation` changed layout - rebuild everything linking Schemata.
 
 ## the PDBs ship beside the archives (rc.17 on)

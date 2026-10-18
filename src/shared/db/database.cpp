@@ -186,6 +186,22 @@ namespace hb::shared::db
 			return matching(condition) && schemata::where::lt(range.column, range.bound);
 		}
 
+		// The equalities and the IN list, as one filter; an empty list matches no row rather than reaching Schemata.
+		schemata::RowFilter matching(const where& condition, const one_of& list)
+		{
+			if (list.values.empty())
+			{
+				return !schemata::where::all();
+			}
+			std::vector<schemata::Value> bound;
+			bound.reserve(list.values.size());
+			for (const value& held : list.values)
+			{
+				bound.push_back(to_schemata_value(held));
+			}
+			return matching(condition) && schemata::where::in(list.column, std::move(bound));
+		}
+
 		// The one ASCII case rule for column names, as the live RowView lookup applies it.
 		bool equal_ignoring_ascii_case(std::string_view left, std::string_view right)
 		{
@@ -210,6 +226,32 @@ namespace hb::shared::db
 			options aimed;
 			aimed.schema = schema;
 			return aimed;
+		}
+
+		// True when the last columns of `order` are exactly the modelled table's primary key, so a batch's rows are
+		// decided. An unmodelled table has no key to check against and is refused.
+		bool ends_on_primary_key(const schemata::Table* modelled, const std::vector<std::string>& order)
+		{
+			if (modelled == nullptr)
+			{
+				return false;
+			}
+			std::vector<std::string> key;
+			for (const schemata::Column& column : modelled->columns)
+			{
+				if (column.primary_key)
+				{
+					key.push_back(column.name);
+				}
+			}
+			if (key.empty() || order.size() < key.size())
+			{
+				return false;
+			}
+			std::vector<std::string> tail(order.end() - static_cast<std::ptrdiff_t>(key.size()), order.end());
+			std::ranges::sort(tail);
+			std::ranges::sort(key);
+			return tail == key;
 		}
 	} // namespace
 
@@ -399,6 +441,29 @@ namespace hb::shared::db
 		});
 	}
 
+	std::int64_t database::remove(const std::string& table, const where& condition, const less_than& range,
+	                             const delete_batch& batch)
+	{
+		if (!batch.order.empty() && !ends_on_primary_key(m_model.find_table(table), batch.order))
+		{
+			log::error("{}: bounded delete from {} refused: its order must end on the primary key", schema_name(),
+			           table);
+			return failed_call;
+		}
+		return attempt("bounded delete from", table, true, failed_call, [&](schemata::driver::Connection& live)
+		{
+			std::vector<schemata::OrderBy> order;
+			order.reserve(batch.order.size());
+			for (const std::string& column : batch.order)
+			{
+				order.push_back(schemata::OrderBy::asc(column));
+			}
+			const schemata::DeleteLimit limit{batch.limit, std::move(order)};
+			return schemata::delete_rows(live, m_model, table, matching(condition, range), limit,
+			                             aimed_at<schemata::TableTarget>(schema_name()));
+		});
+	}
+
 	std::int64_t database::insert_many(const std::string& table, const std::vector<std::string>& columns,
 	                                   std::vector<value_row> rows)
 	{
@@ -517,6 +582,19 @@ namespace hb::shared::db
 	                                    int limit)
 	{
 		return for_each_filtered(table, columns, matching(condition, range), visit, limit);
+	}
+
+	row_set database::select_rows(const std::string& table, const std::vector<std::string>& columns,
+	                              const where& condition, const one_of& list, int limit)
+	{
+		return select_filtered(table, columns, matching(condition, list), limit);
+	}
+
+	std::int64_t database::for_each_row(const std::string& table, const std::vector<std::string>& columns,
+	                                    const where& condition, const one_of& list, const row_visitor& visit,
+	                                    int limit)
+	{
+		return for_each_filtered(table, columns, matching(condition, list), visit, limit);
 	}
 
 	std::int64_t database::count(const std::string& table, const where& condition)

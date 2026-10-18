@@ -114,7 +114,35 @@ namespace hb::shared::schema
 			});
 			check(visited == 1 && seen == id, "facade: for_each_row with less_than visits the rows below the bound");
 
-			check(world.remove(table, row) == 1 && world.count(table, row) == 0, "facade: remove deletes by key");
+			// The IN list (HB-0624): the probe and the smallest id in one read, key-ordered; an empty list reads nothing.
+			const std::int64_t smallest = first[0].int64(0);
+			const row_set listed = world.select_rows(table, {"id"}, {}, hb::shared::db::one_of{"id", {id, smallest}});
+			check(listed.size() == 2 && listed[0].int64(0) == smallest && listed[1].int64(0) == id &&
+			          world.select_rows(table, {"id"}, {}, hb::shared::db::one_of{"id", {}}).empty(),
+			      "facade: select_rows with one_of reads exactly the listed rows");
+
+			// The bounded delete (R47), held to the probe row: a range that excludes it deletes nothing, a 0 limit is
+			// refused, one batch takes it, the next finds nothing.
+			const hb::shared::db::delete_batch one_row{1, {"id"}};
+			check(world.remove(table, probe, hb::shared::db::less_than{"id", id}, one_row) == 0 &&
+			          world.remove(table, probe, hb::shared::db::less_than{"id", id + 1},
+			                       hb::shared::db::delete_batch{0, {"id"}}) < 0,
+			      "facade: a bounded delete honours its range and refuses a 0 limit");
+			check(world.remove(table, probe, hb::shared::db::less_than{"id", id + 1}, one_row) == 1 &&
+			          world.remove(table, probe, hb::shared::db::less_than{"id", id + 1}, one_row) == 0 &&
+			          world.count(table, row) == 0,
+			      "facade: a bounded delete removes its batch, then 0 once nothing matches");
+
+			// A second probe row: an order not ending on the key is refused, then the plain remove deletes it.
+			const std::int64_t second = world.insert(table, {{"internal_name", std::string(facade_probe_map)}});
+			const hb::shared::db::where second_row{{"id", second}};
+			check(second > id &&
+			          world.remove(table, probe, hb::shared::db::less_than{"id", second + 1},
+			                       hb::shared::db::delete_batch{1, {"internal_name"}}) < 0 &&
+			          world.count(table, second_row) == 1,
+			      "facade: a bounded delete whose order does not end on the primary key is refused");
+			check(world.remove(table, second_row) == 1 && world.count(table, second_row) == 0,
+			      "facade: remove deletes the row its condition matches");
 		}
 
 		// insert_many / upsert_many / upsert / for_each_row on composite-key text rows (HB-0221, HB-0222).

@@ -177,32 +177,64 @@ namespace hb::shared::schema
 			}
 		}
 
-		// One migrate() pass of `phase`; a recorded migration no file names is refused first (HB-0143). Throws what
-		// schemata throws.
-		void run_migrations(schemata::driver::Connection& native, const std::string& schema,
-		                    const schemata::DirectoryListing& listing, schemata::MigrationPhase phase)
+		// The migrate() options every startup pass shares; migrate_and_ensure() sets each pass's phase.
+		schemata::MigrateOptions migrate_options(const std::string& schema, const schemata::DirectoryListing& listing)
 		{
-			const std::vector<schemata::Migration>& migrations = listing.migrations;
-			// The missing check is of the list, not the pass: an empty list is checked once, before the schema pass.
-			if (migrations.empty() && phase != schemata::MigrationPhase::before_schema)
-			{
-				return;
-			}
 			schemata::MigrateOptions options;
 			options.refuse_missing = true;
 			options.known_ids = listing.superseded;
 			options.schema = schema;
-			options.phase = phase;
 			options.applied_by = std::string(hb::shared::version_string(hb::shared::component::sql));
 			options.lock_timeout_seconds = migrate_lock_timeout_seconds;
+			return options;
+		}
 
-			const auto started = std::chrono::steady_clock::now();
-			const schemata::MigrateResult result = schemata::migrate(native, migrations, options);
+		// One startup pass's applied migrations, when it applied any.
+		void log_pass(const std::string& schema, std::string_view pass, const schemata::MigrateResult& result)
+		{
 			if (!result.applied.empty())
 			{
-				log::info("{}: {} data migration(s) applied ({}..{}), {} statement(s), in {:.1f}s", schema,
-				          result.applied.size(), result.applied.front(), result.applied.back(), result.statements,
-				          seconds_since(started));
+				log::info("{}: {} {} data migration(s) applied ({}..{}), {} statement(s)", schema, result.applied.size(),
+				          pass, result.applied.front(), result.applied.back(), result.statements);
+			}
+		}
+
+		// What an ensure_schema() pass did, for the log. `fresh` builds list no operations: they are every table.
+		void log_ensure(const std::string& schema, const schemata::Model& model, const schemata::EnsureResult& result,
+		                bool fresh)
+		{
+			for (const std::string& notice : result.diff.notices)
+			{
+				log::warning("{}: {}", schema, notice);
+			}
+			if (!result.backup_schema.empty())
+			{
+				const std::vector<const schemata::SchemaOperation*> destructive = result.diff.destructive();
+				log::warning("{}: DEV opt-in - copied to schema {}, then applied {} destructive schema change(s):",
+				             schema, result.backup_schema, destructive.size());
+				for (const schemata::SchemaOperation* operation : destructive)
+				{
+					log::warning("{}:   {}", schema, operation->description);
+				}
+			}
+			if (result.skipped_by_fingerprint)
+			{
+				log::debug("{}: schema matches the model (fingerprint unchanged)", schema);
+			}
+			else if (result.applied == 0)
+			{
+				log::info("{}: schema matches the model ({} tables)", schema, model.tables().size());
+			}
+			else
+			{
+				log::info("{}: schema brought in line with the model - {} statement(s) applied", schema, result.applied);
+				if (!fresh)
+				{
+					for (const schemata::SchemaOperation& operation : result.diff.operations)
+					{
+						log::info("{}:   {}", schema, operation.description);
+					}
+				}
 			}
 		}
 
@@ -265,102 +297,63 @@ namespace hb::shared::schema
 
 			const schemata::SchemaBindings bindings = bindings_for(shared, kind);
 
-			// 3. carry existing rows into the shape the model is about to take.
-			run_migrations(native, name, migrations, schemata::MigrationPhase::before_schema);
-
-			// 4. the schema itself. The DEV opt-in reads the live schema whatever the fingerprint says, lets destructive
-			// changes through, and has schemata copy the schema inside its lock before the first of them.
-			schemata::DiffOptions options;
-			options.schema_bindings = bindings;
-			options.schema = name;
-			options.validation = models::model_rules;
-			options.reorder_columns = reorder_columns;
+			// 3. one phased startup (R46): before_schema, the schema, after_columns (and the schema again when it held
+			// a constraint back for the backfill), the stamp, after_schema, and the post-seed pass when a key waited.
+			// The DEV opt-in reads the live schema whatever the fingerprint says, lets destructive changes through,
+			// and has schemata copy the schema inside its lock before the first of them.
+			schemata::StartupOptions startup;
+			startup.migrate = migrate_options(name, migrations);
+			startup.schema.schema_bindings = bindings;
+			startup.schema.schema = name;
+			startup.schema.validation = models::model_rules;
+			startup.schema.reorder_columns = reorder_columns;
 			if (policy == destructive_policy::allow_dev_only && !fresh)
 			{
-				options.allow_destructive = true;
-				options.ignore_fingerprint = true;
-				options.backup_schema = backup_name(name);
+				startup.schema.allow_destructive = true;
+				startup.schema.ignore_fingerprint = true;
+				startup.schema.backup_schema = backup_name(name);
 			}
-			const schemata::EnsureResult result = schemata::ensure_schema(native, model, options);
-			for (const std::string& notice : result.diff.notices)
+			// The stamp, once every model table exists and before any seed: outside a transaction, as the hook runs.
+			startup.before_seed = [&](schemata::driver::Connection&, const schemata::EnsureResult&)
 			{
-				log::warning("{}: {}", name, notice);
-			}
-			if (!result.backup_schema.empty())
-			{
-				const std::vector<const schemata::SchemaOperation*> destructive = result.diff.destructive();
-				log::warning("{}: DEV opt-in - copied to schema {}, then applied {} destructive schema change(s):", name,
-				             result.backup_schema, destructive.size());
-				for (const schemata::SchemaOperation* operation : destructive)
+				shared.attach(kind, model);
+				if (read_channel(native, name).has_value())
 				{
-					log::warning("{}:   {}", name, operation->description);
+					return;
 				}
-			}
-			if (result.skipped_by_fingerprint)
-			{
-				log::debug("{}: schema matches the model (fingerprint unchanged)", name);
-			}
-			else if (result.applied == 0)
-			{
-				log::info("{}: schema matches the model ({} tables)", name, model.tables().size());
-			}
-			else
-			{
-				log::info("{}: schema brought in line with the model - {} statement(s) applied", name, result.applied);
-				// A fresh build's operations are every table of the model; only a heal's list says what changed.
-				if (!fresh)
-				{
-					for (const schemata::SchemaOperation& operation : result.diff.operations)
-					{
-						log::info("{}:   {}", name, operation.description);
-					}
-				}
-			}
-
-			// 5. the stamp, once the table exists.
-			shared.attach(kind, model);
-			hb::shared::db::database& view = shared.view(kind);
-			if (!read_channel(native, name).has_value())
-			{
 				const hb::shared::db::fields stamp{
 					{"id", models::environment_row_id},
 					{"channel", std::string(channel)},
 					{"created_at", unix_now()},
 				};
-				if (view.insert(std::string(models::environment_table), stamp) < 0)
+				if (shared.view(kind).insert(std::string(models::environment_table), stamp) < 0)
 				{
-					log::error("{}: cannot stamp the schema for the {} channel", name, channel);
-					return false;
+					throw std::runtime_error(std::format("cannot stamp the schema for the {} channel", channel));
 				}
-			}
+			};
 
-			// 6. seeds and backfills.
-			run_migrations(native, name, migrations, schemata::MigrationPhase::after_schema);
-
-			// 7. the post-seed constraint pass (SCH-0039): a new key into a table this run created waited for the seed.
-			if (!result.deferred_foreign_keys.empty())
+			const auto started = std::chrono::steady_clock::now();
+			const schemata::StartupResult result =
+				schemata::migrate_and_ensure(native, migrations.migrations, model, startup);
+			log_pass(name, "before_schema", result.before);
+			log_ensure(name, model, result.schema, fresh);
+			log_pass(name, "after_columns", result.columns);
+			if (result.post_columns.has_value())
 			{
-				for (const schemata::DeferredForeignKey& key : result.deferred_foreign_keys)
+				log::info("{}: post-backfill pass - {} statement(s) applied", name, result.post_columns->applied);
+			}
+			log_pass(name, "after_schema", result.after);
+			if (result.post_seed.has_value())
+			{
+				for (const schemata::DeferredForeignKey& key : result.schema.deferred_foreign_keys)
 				{
-					log::info("{}: adding foreign key {} ({} -> {}) after the seed", name, key.name, key.table,
+					log::info("{}: added foreign key {} ({} -> {}) after the seed", name, key.name, key.table,
 					          key.referenced_table);
 				}
-				options.backup_schema.clear();
-				const schemata::EnsureResult post_seed = schemata::ensure_schema(native, model, options);
-				// A key still deferred after the seed means the schema can never match its model: fatal.
-				if (!post_seed.deferred_foreign_keys.empty())
-				{
-					std::string keys;
-					for (const schemata::DeferredForeignKey& key : post_seed.deferred_foreign_keys)
-					{
-						keys += std::format("{}{} ({} -> {})", keys.empty() ? "" : ", ", key.name, key.table,
-						                    key.referenced_table);
-					}
-					throw std::runtime_error(
-						std::format("{}: foreign key(s) still deferred after the post-seed pass: {}", name, keys));
-				}
-				log::info("{}: post-seed pass - {} statement(s) applied", name, post_seed.applied);
+				log::info("{}: post-seed pass - {} statement(s) applied", name, result.post_seed->applied);
 			}
+			hb::shared::db::database& view = shared.view(kind);
+			log::debug("{}: startup took {:.1f}s", name, seconds_since(started));
 
 			log::info("{}: ready ({}, model {}, {} data migration(s) recorded)", name, channel,
 			          model.fingerprint(native.dialect()), view.applied_data_migrations().size());
@@ -492,21 +485,17 @@ namespace hb::shared::schema
 			const std::vector<std::string> pending = schemata::pending_migrations(native, migrations.migrations, name);
 			for (const schemata::Migration& migration : migrations.migrations)
 			{
-				if (migration.phase == schemata::MigrationPhase::before_schema &&
+				// before_schema and after_columns run around a schema pass: a restart's job.
+				if (migration.phase != schemata::MigrationPhase::after_schema &&
 				    std::ranges::find(pending, migration.id) != pending.end())
 				{
-					report = std::format("restart required: {} runs before the schema pass", migration.id);
+					report = std::format("restart required: {} runs around the schema pass", migration.id);
 					return false;
 				}
 			}
 
-			schemata::MigrateOptions options;
-			options.refuse_missing = true;
-			options.known_ids = migrations.superseded;
-			options.schema = name;
+			schemata::MigrateOptions options = migrate_options(name, migrations);
 			options.phase = schemata::MigrationPhase::after_schema;
-			options.applied_by = std::string(hb::shared::version_string(hb::shared::component::sql));
-			options.lock_timeout_seconds = migrate_lock_timeout_seconds;
 			const schemata::MigrateResult result = schemata::migrate(native, migrations.migrations, options);
 			for (const std::string& id : result.applied)
 			{

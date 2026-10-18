@@ -3,12 +3,15 @@
 #include "persistence_character.h"
 #include "persistence_social.h"
 
+#include "shared/net/protocol.h"
 #include "shared/util/self_test.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <variant>
 #include <vector>
 
@@ -546,6 +549,99 @@ namespace hb::server
 		          !net::social_visibility_set::deserialize(set_trailing).has_value(),
 		      "social wire: trailing bytes, an unknown operation and an empty presence push are refused; a newer reason "
 		      "passes for the client's fallback");
+		return check.ok() && self_test_social_load();
+	}
+
+	bool world_runtime::self_test_social_load()
+	{
+		using hb::shared::db::schema_kind;
+		hb::shared::util::self_test_checks check;
+		constexpr std::int64_t holder_character = 9301;
+		constexpr std::int64_t holder_account = 9301;
+		constexpr std::int64_t ann_character = 9302;
+		constexpr std::int64_t ben_character = 9303;
+		constexpr std::int64_t cid_character = 9304;
+		constexpr std::int64_t gone_character = 9399; // listed, but its characters row is gone
+		const auto character_row = [](std::int64_t character_id, std::int64_t account_id, const std::string& name)
+		{
+			hb::shared::db::fields values;
+			for (const char* column :
+			     {"sex", "skin", "hair_style", "hair_color", "underwear_color", "strength", "vitality", "dexterity",
+			      "intelligence", "magic", "spirit", "agility", "unspent_stat_points", "level", "hunger", "faction",
+			      "engagement", "criminal_count", "critical_strikes", "experience", "level_visibility", "map_visibility"})
+			{
+				values[column] = std::int64_t{0};
+			}
+			values["id"] = character_id;
+			values["account_id"] = account_id;
+			values["name"] = name;
+			return write_op{write_kind::insert, schema_kind::player, std::string(characters_table), std::move(values),
+			                {{"id", character_id}}};
+		};
+		const auto listed_row = [](std::string_view table, std::int64_t other)
+		{
+			return write_op{write_kind::insert,
+			                schema_kind::player,
+			                std::string(table),
+			                {{"character_id", holder_character}, {"other_character_id", other}},
+			                {{"character_id", holder_character}, {"other_character_id", other}}};
+		};
+		memory_row_store store;
+		store.apply(character_row(holder_character, holder_account, "Holder"));
+		store.apply(character_row(ann_character, holder_account, "Ann"));
+		store.apply(character_row(ben_character, holder_account, "Ben"));
+		store.apply(character_row(cid_character, holder_account, "Cid"));
+
+		probing_row_source bare(store, "");
+		const stored_character unlisted = load_stored_character(bare, holder_character, holder_account);
+		const std::size_t bare_reads = bare.reads();
+
+		// stored order Cid, Ann, gone, Ben - not the id order the name read returns
+		store.apply(listed_row(character_friends_table, cid_character));
+		store.apply(listed_row(character_friends_table, ann_character));
+		store.apply(listed_row(character_friends_table, gone_character));
+		store.apply(listed_row(character_friends_table, ben_character));
+		store.apply(listed_row(character_ignores_table, ben_character));
+		probing_row_source listed(store, "");
+		const stored_character loaded = load_stored_character(listed, holder_character, holder_account);
+		const std::vector<stored_social_entry> want_friends{
+			{cid_character, "Cid"}, {ann_character, "Ann"}, {ben_character, "Ben"}};
+		const auto same = [](const std::vector<stored_social_entry>& got, const std::vector<stored_social_entry>& want)
+		{
+			return std::ranges::equal(got, want, [](const stored_social_entry& a, const stored_social_entry& b)
+			                          { return a.character_id == b.character_id && a.name == b.name; });
+		};
+		check(unlisted.status == stored_character_status::loaded && unlisted.friends.empty() && unlisted.ignores.empty(),
+		      "social load: a character with no lists loads them empty");
+		check(loaded.status == stored_character_status::loaded && same(loaded.friends, want_friends) &&
+		          same(loaded.ignores, {{ben_character, "Ben"}}),
+		      "social load: the lists keep their stored order, named by id, a listed character with no row skipped");
+		// an empty list is one read; a list of any length is two (HB-0624, was 1 + N)
+		constexpr std::size_t extra_reads = 2;
+		check(listed.reads() == bare_reads + extra_reads,
+		      "social load: each non-empty list costs two reads - its rows, then one read naming them all");
+
+		// a stored list longer than a full one (written out of band) is named in chunks, every row still named
+		constexpr std::int64_t filler_base = 9400;
+		constexpr std::int64_t fillers = static_cast<std::int64_t>(hb::shared::net::max_social_ignores) + 5;
+		for (std::int64_t filler = 0; filler < fillers; ++filler)
+		{
+			store.apply(character_row(filler_base + filler, holder_account, "Filler" + std::to_string(filler)));
+			store.apply(listed_row(character_ignores_table, filler_base + filler));
+		}
+		probing_row_source long_list(store, "");
+		const stored_character crowded = load_stored_character(long_list, holder_character, holder_account);
+		constexpr std::size_t chunk_reads = 1;
+		check(crowded.status == stored_character_status::loaded &&
+		          crowded.ignores.size() == static_cast<std::size_t>(fillers) + 1 &&
+		          crowded.ignores.front().name == "Ben" && crowded.ignores.back().name == "Filler" + std::to_string(fillers - 1) &&
+		          long_list.reads() == listed.reads() + chunk_reads,
+		      "social load: a list past the cap is named in full-size chunks, padded IN lists naming each row once");
+
+		probing_row_source failing(store, characters_table);
+		check(load_stored_character(failing, holder_character, holder_account).status ==
+		          stored_character_status::read_failed,
+		      "social load: a failed read is read_failed, never a partial list");
 		return check.ok();
 	}
 

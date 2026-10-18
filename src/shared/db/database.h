@@ -53,6 +53,23 @@ namespace hb::shared::db
 		std::int64_t bound = 0;
 	};
 
+	// One column matching any of a list, AND-combined with a read's where: one_of{"id", {7, 9, 12}} - a whole list of
+	// keys resolved in one statement (HB-0624). An empty list matches no row; a NULL in it matches nothing.
+	struct one_of
+	{
+		std::string column;
+		std::vector<value> values;
+	};
+
+	// A bounded delete's batch (R47): at most `limit` rows (0 is refused), taken in `order` ascending, first column
+	// first. Empty `order` is the primary key; otherwise it must end on the primary key, so which rows go is decided -
+	// remove() refuses any other order (-1, logged).
+	struct delete_batch
+	{
+		std::size_t limit = 0;
+		std::vector<std::string> order;
+	};
+
 	// One row of a multi-row write: its values in the call's column order.
 	using value_row = std::vector<value>;
 
@@ -371,6 +388,11 @@ namespace hb::shared::db
 		// Rows deleted, or -1 on failure.
 		std::int64_t remove(const std::string& table, const where& condition);
 
+		// One bounded batch of a purge (R47): `condition` AND `range.column < range.bound`, at most batch.limit rows in
+		// batch.order. Rows deleted - 0 once nothing matches, so loop until 0 - or -1 on failure.
+		std::int64_t remove(const std::string& table, const where& condition, const less_than& range,
+		                    const delete_batch& batch);
+
 		// MULTI-ROW WRITES (db_off_tick C3/C4): cut into statements by Schemata (4,096 parameters each, kept prepared by
 		// shape), all of them or none - in a transaction of the call's own, or under a savepoint inside an open guard.
 		// Rows are consumed (move them in). Generated keys are not read back: rows carry their own.
@@ -407,6 +429,13 @@ namespace hb::shared::db
 		                                  const where& condition, const less_than& range, int limit = 0);
 		std::int64_t for_each_row(const std::string& table, const std::vector<std::string>& columns,
 		                          const where& condition, const less_than& range, const row_visitor& visit,
+		                          int limit = 0);
+
+		// The two reads with an IN list besides the equalities: `condition` AND `list.column IN (list.values)`.
+		[[nodiscard]] row_set select_rows(const std::string& table, const std::vector<std::string>& columns,
+		                                  const where& condition, const one_of& list, int limit = 0);
+		std::int64_t for_each_row(const std::string& table, const std::vector<std::string>& columns,
+		                          const where& condition, const one_of& list, const row_visitor& visit,
 		                          int limit = 0);
 
 		[[nodiscard]] std::int64_t count(const std::string& table, const where& condition);

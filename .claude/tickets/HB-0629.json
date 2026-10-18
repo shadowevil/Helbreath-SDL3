@@ -1,0 +1,18 @@
+{
+  "id": "HB-0629",
+  "summary": "Starting items for new characters (all / class-by-top-stat / default)",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-18T15:19:29Z",
+  "updated": "2026-10-18T15:19:29Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User request 2026-10-18. Grant starting items at character creation so they already show on the character select screen.\n\nRules (user answers 2026-10-18):\n- Scopes: `all` (every new character) + exactly one of `class:<key>` or `default`.\n- Class comes from the single highest starting stat (stat -> class key map). Any tie for highest -> `default`.\n- Entries: item id, count (stacks), is_equipped (no slot; the engine picks the slot). Multiple items per scope.\n- is_equipped that cannot equip (requirement, slot taken) -> item goes to the bag, server logs a warning.\n- Storage: seeded DB table (sql), e.g. starting_items(scope, class_key, item_id, count, is_equipped), plus the stat -> class map. Grant runs server side in the create transaction.\n- Wiki: scope values and class keys go to the wiki session.\n\nPairs: server <-> sql schema contract first. Client: verify char select draws the equipped gear (no client change expected).\n"
+}

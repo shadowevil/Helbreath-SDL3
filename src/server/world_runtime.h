@@ -3548,6 +3548,8 @@ namespace hb::server
 		// HB-0563: the six social messages, the add refusals (self, caps, faction, traveler), remove, the visibility
 		// settings per field, the presence push, and ignore filtering of say, faction, whisper and presence.
 		[[nodiscard]] static bool self_test_social(hb::shared::db::database& world, map_service& maps);
+		// HB-0624: the friend and ignore lists load in order, two reads a list.
+		[[nodiscard]] static bool self_test_social_load();
 		// HB-0605: the nine mail messages, the gate, every send refusal, the atomic send (letter, postage, items, tax),
 		// a refused send put back, open, take (gold and item, bag full), delete and its return, expiry and keep, GM and
 		// system mail, the 30 and the 100, the inbox load and its arrivals, and the buckets.
@@ -4484,14 +4486,38 @@ namespace hb::server
 		[[nodiscard]] static const row_shape& chat_messages_shape();
 		// Hands the queued lines to the writer when the flush interval has passed (or `force`).
 		void flush_chat_log(double now, bool force);
-		// Deletes lines older than the retention, in batches: at boot and hourly.
+		// Deletes lines older than the retention on the writer, in bounded batches: at boot and hourly, and again
+		// shortly after any pass that left a backlog (R47).
 		void purge_old_chat_messages(double now);
+		// What one purge pass did.
+		struct chat_purge_pass
+		{
+			std::int64_t rows = 0; // deleted this pass
+			bool more = false;     // stopped at the batch cap with rows still matching
+			bool failed = false;   // a batch failed; the next interval tries again
+		};
+		// A pass whose completion never came (the job threw, or the writer abandoned it) after this long is presumed lost.
+		static constexpr double chat_log_purge_stale_seconds = 15.0 * 60.0;
+		// One batch: deletes up to the batch's limit rows of the given range, returns the count, 0 done, -1 failure.
+		using chat_purge_batch = std::function<std::int64_t(const hb::shared::db::less_than&,
+		                                                    const hb::shared::db::delete_batch&)>;
+		// One pass: batches of chat_log_purge_batch_rows (oldest first, ending on the key) of sent_at < cutoff, until one
+		// deletes nothing, fails, or chat_log_purge_batches_per_pass have run - so a backlog never holds the writer.
+		[[nodiscard]] static chat_purge_pass run_chat_purge_pass(std::int64_t cutoff, const chat_purge_batch& remove_batch);
+		// Applies a pass's result on the tick.
+		// A completion for any pass but the newest (one presumed lost and replaced) is ignored.
+		void finish_chat_purge(std::uint64_t pass_id, const chat_purge_pass& pass, double elapsed_ms);
 		// The flush and purge clocks (monotonic seconds).
 		static constexpr double chat_log_flush_seconds = 5.0;
 		static constexpr double chat_log_purge_seconds = 60.0 * 60.0;
 		static constexpr int chat_log_retention_days = 7;
 		static constexpr std::int64_t seconds_per_day = 24 * 60 * 60;
 		static constexpr std::int64_t chat_log_retention_seconds = chat_log_retention_days * seconds_per_day;
+		static constexpr double chat_log_purge_backlog_seconds = 5.0; // a backlog's next pass, leaving the writer room
+		static constexpr std::size_t chat_log_purge_batch_rows = 1000;
+		static constexpr int chat_log_purge_batches_per_pass = 20; // at most 20,000 rows a pass
+		static constexpr double chat_log_purge_costly_ms = 250.0;  // a pass slower than this is logged
+		static constexpr std::string_view job_chat_log_purge = "chat log purge";
 		// A burst never grows the queue past this before the timer: it flushes at once instead.
 		static constexpr std::size_t chat_log_flush_rows = 256;
 		static constexpr std::string_view chat_messages_table = "chat_messages";
@@ -4995,7 +5021,10 @@ namespace hb::server
 		std::vector<hb::shared::db::value_row> m_chat_log_rows;
 		double m_chat_log_flushed_seconds = 0.0;
 		double m_chat_log_purged_seconds = 0.0;
-		bool m_chat_log_purge_started = false; // the boot purge has run
+		bool m_chat_log_purge_started = false;   // the boot purge has run
+		bool m_chat_log_purge_in_flight = false; // a pass is queued or running on the writer
+		bool m_chat_log_purge_more = false;      // the last pass left a backlog
+		std::uint64_t m_chat_log_purge_pass_id = 0; // the newest queued pass
 		// HB-0563: characters whose friend presence may have changed since the last push (duplicates allowed).
 		std::vector<std::int64_t> m_social_dirty;
 		double m_last_summon_abandon_seconds = 0.0; // monotonic time of the last summon abandonment sweep

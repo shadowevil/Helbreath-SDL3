@@ -2,6 +2,7 @@
 
 #include "shared/util/self_test.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -296,6 +297,86 @@ namespace hb::server
 		check(received(sender, sender_mark, net::message_id::whisper_presence).size() ==
 		          static_cast<std::size_t>(presence_query_burst - 1),
 		      "whisper presence: its own bucket drops the excess silently");
+
+		// --- the chat log purge (R47) ---
+		constexpr std::int64_t purge_cutoff = 1'700'000'000;
+		constexpr std::int64_t small_backlog = 2'500;
+		const auto purging = [](std::int64_t backlog, std::int64_t fail_on_batch, int& batches, bool& shaped)
+		{
+			return [backlog, fail_on_batch, &batches, &shaped](const hb::shared::db::less_than& range,
+			                                                   const hb::shared::db::delete_batch& batch) mutable
+			{
+				const std::vector<std::string> want_order{"sent_at", "id"};
+				shaped = shaped && range.column == "sent_at" && range.bound == purge_cutoff &&
+				         batch.limit == chat_log_purge_batch_rows && batch.order == want_order;
+				if (++batches == fail_on_batch)
+				{
+					return std::int64_t{-1};
+				}
+				const std::int64_t taken = std::min<std::int64_t>(backlog, static_cast<std::int64_t>(batch.limit));
+				backlog -= taken;
+				return taken;
+			};
+		};
+		int batches = 0;
+		bool shaped = true;
+		const chat_purge_pass small = run_chat_purge_pass(purge_cutoff, purging(small_backlog, 0, batches, shaped));
+		constexpr int small_batches = 4; // 1000 + 1000 + 500 + the 0 that ends it
+		check(shaped && !small.failed && !small.more && small.rows == small_backlog && batches == small_batches,
+		      "chat purge: sent_at < cutoff in batches of 1000 ordered sent_at, id, looping until a batch deletes 0");
+		batches = 0;
+		constexpr std::int64_t huge_backlog = 1'000'000;
+		const chat_purge_pass capped = run_chat_purge_pass(purge_cutoff, purging(huge_backlog, 0, batches, shaped));
+		check(!capped.failed && capped.more && batches == chat_log_purge_batches_per_pass &&
+		          capped.rows == static_cast<std::int64_t>(chat_log_purge_batch_rows) * chat_log_purge_batches_per_pass,
+		      "chat purge: a pass stops at its batch cap and says a backlog is left");
+		batches = 0;
+		constexpr std::int64_t failing_batch = 2;
+		const chat_purge_pass broken =
+			run_chat_purge_pass(purge_cutoff, purging(huge_backlog, failing_batch, batches, shaped));
+		check(broken.failed && !broken.more && batches == failing_batch &&
+		          broken.rows == static_cast<std::int64_t>(chat_log_purge_batch_rows),
+		      "chat purge: a failed batch ends the pass as failed");
+
+		// the tick side: one pass in flight at a time, a backlog brings the next one forward. The rig's writer never
+		// starts and is scripted, so these queued passes never run against a database and never complete on their own.
+		sim.m_chat_log_purge_started = false;
+		sim.m_chat_log_purge_in_flight = false;
+		sim.purge_old_chat_messages(now);
+		check(sim.m_chat_log_purge_in_flight && sim.m_chat_log_purge_started,
+		      "chat purge: the first poll queues a pass on the writer");
+		const double queued_at = sim.m_chat_log_purged_seconds;
+		sim.purge_old_chat_messages(now + chat_log_purge_stale_seconds - 1.0); // still inside the stale timeout
+		check(sim.m_chat_log_purged_seconds == queued_at, "chat purge: no second pass while one is in flight");
+		sim.finish_chat_purge(sim.m_chat_log_purge_pass_id, capped, 0.0);
+		sim.purge_old_chat_messages(now + chat_log_purge_backlog_seconds + 1.0);
+		check(sim.m_chat_log_purge_in_flight && sim.m_chat_log_purged_seconds > queued_at,
+		      "chat purge: a backlog's next pass runs seconds later, not an hour");
+		const double backlog_at = sim.m_chat_log_purged_seconds;
+		sim.finish_chat_purge(sim.m_chat_log_purge_pass_id, small, 0.0);
+		sim.purge_old_chat_messages(backlog_at + chat_log_purge_backlog_seconds + 1.0);
+		check(!sim.m_chat_log_purge_in_flight && sim.m_chat_log_purged_seconds == backlog_at,
+		      "chat purge: once clear, the next pass waits the hour");
+
+		// a pass whose completion never comes is presumed lost after the stale timeout and replaced
+		const double lost_at = backlog_at + chat_log_purge_seconds + 1.0;
+		sim.purge_old_chat_messages(lost_at);
+		const std::uint64_t lost_id = sim.m_chat_log_purge_pass_id;
+		sim.purge_old_chat_messages(lost_at + chat_log_purge_stale_seconds - 1.0);
+		check(sim.m_chat_log_purge_in_flight && sim.m_chat_log_purge_pass_id == lost_id,
+		      "chat purge: a pass still inside the stale timeout keeps its flag");
+		sim.purge_old_chat_messages(lost_at + chat_log_purge_stale_seconds);
+		const std::uint64_t replacement_id = sim.m_chat_log_purge_pass_id;
+		check(sim.m_chat_log_purge_in_flight && replacement_id == lost_id + 1 &&
+		          sim.m_chat_log_purged_seconds == lost_at + chat_log_purge_stale_seconds,
+		      "chat purge: past the stale timeout a lost pass is replaced at once");
+		sim.finish_chat_purge(lost_id, capped, 0.0);
+		check(sim.m_chat_log_purge_in_flight && !sim.m_chat_log_purge_more,
+		      "chat purge: the lost pass's late completion leaves the replacement's flags alone");
+		chat_purge_pass threw;
+		threw.failed = true;
+		sim.finish_chat_purge(replacement_id, threw, 0.0);
+		check(!sim.m_chat_log_purge_in_flight, "chat purge: a failed completion clears the in-flight flag");
 		return check.ok();
 	}
 

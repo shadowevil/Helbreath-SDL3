@@ -10,7 +10,9 @@
 #include "shared/util/unix_time.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
+#include <exception>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -427,22 +429,97 @@ namespace hb::server
 
 	void world_runtime::purge_old_chat_messages(double now)
 	{
-		const bool at_boot = !m_chat_log_purge_started;
-		if (!at_boot && now - m_chat_log_purged_seconds < chat_log_purge_seconds)
+		if (m_chat_log_purge_in_flight)
+		{
+			if (now - m_chat_log_purged_seconds < chat_log_purge_stale_seconds)
+			{
+				return;
+			}
+			log::warning("chat log: a purge pass queued {:.0f} s ago never completed - presumed lost, queueing another",
+			             now - m_chat_log_purged_seconds);
+			m_chat_log_purge_in_flight = false;
+			m_chat_log_purge_started = false; // run the replacement now
+		}
+		const double interval = m_chat_log_purge_more ? chat_log_purge_backlog_seconds : chat_log_purge_seconds;
+		if (m_chat_log_purge_started && now - m_chat_log_purged_seconds < interval)
 		{
 			return;
 		}
 		m_chat_log_purge_started = true;
 		m_chat_log_purged_seconds = now;
-		// The cutoff is sent_at < now - the retention. The facade's delete matches equality only; a ranged, limited delete
-		// is pending (sql agent / Schemata), so nothing is removed yet. Said once, at boot.
-		if (at_boot)
+		m_chat_log_purge_in_flight = true;
+		const std::uint64_t pass_id = ++m_chat_log_purge_pass_id;
+		const std::int64_t cutoff =
+			hb::shared::util::to_db(hb::shared::util::now_unix_seconds()) - chat_log_retention_seconds;
+		m_persistence.enqueue(read_job{
+			std::string(job_chat_log_purge),
+			[this, pass_id, cutoff](hb::shared::db::connection& connection) -> persistence_completion
+			{
+				const auto started = std::chrono::steady_clock::now();
+				chat_purge_pass pass;
+				try
+				{
+					hb::shared::db::database& logistics = connection.view(hb::shared::db::schema_kind::logistics);
+					pass = run_chat_purge_pass(
+						cutoff,
+						[&logistics](const hb::shared::db::less_than& range, const hb::shared::db::delete_batch& batch)
+						{ return logistics.remove(std::string(chat_messages_table), {}, range, batch); });
+				}
+				catch (const std::exception& failure)
+				{
+					// the completion still comes back, marked failed, so the tick's in-flight flag clears
+					log::error("chat log: the purge pass threw: {}", failure.what());
+					pass.failed = true;
+				}
+				const double elapsed_ms =
+					std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+				return [this, pass_id, pass, elapsed_ms]() { finish_chat_purge(pass_id, pass, elapsed_ms); };
+			}});
+	}
+
+	world_runtime::chat_purge_pass world_runtime::run_chat_purge_pass(std::int64_t cutoff,
+	                                                                  const chat_purge_batch& remove_batch)
+	{
+		const hb::shared::db::less_than range{"sent_at", cutoff};
+		// oldest first, ending on the key so which rows a batch takes is decided
+		const hb::shared::db::delete_batch batch{chat_log_purge_batch_rows, {"sent_at", "id"}};
+		chat_purge_pass pass;
+		for (int done = 0; done < chat_log_purge_batches_per_pass; ++done)
 		{
-			const std::int64_t cutoff =
-				hb::shared::util::to_db(hb::shared::util::now_unix_seconds()) - chat_log_retention_seconds;
-			log::warning("chat log: rows older than {} days (sent_at < {}) cannot be purged yet - the database layer has "
-			             "no ranged delete (HB-0562)",
-			             chat_log_retention_days, cutoff);
+			const std::int64_t deleted = remove_batch(range, batch);
+			if (deleted < 0)
+			{
+				pass.failed = true;
+				return pass;
+			}
+			pass.rows += deleted;
+			if (deleted == 0)
+			{
+				return pass;
+			}
+		}
+		pass.more = true;
+		return pass;
+	}
+
+	void world_runtime::finish_chat_purge(std::uint64_t pass_id, const chat_purge_pass& pass, double elapsed_ms)
+	{
+		if (pass_id != m_chat_log_purge_pass_id)
+		{
+			return; // a pass presumed lost came back late; the newer one owns the flags
+		}
+		m_chat_log_purge_in_flight = false;
+		m_chat_log_purge_more = pass.more;
+		if (pass.failed)
+		{
+			log::warning("chat log: the purge of lines older than {} days failed after {} rows - the next pass tries again",
+			             chat_log_retention_days, pass.rows);
+			return;
+		}
+		if (elapsed_ms > chat_log_purge_costly_ms)
+		{
+			log::warning("chat log: a purge pass took {:.0f} ms for {} rows{}", elapsed_ms, pass.rows,
+			             pass.more ? " (backlog left for the next pass)" : "");
 		}
 	}
 
