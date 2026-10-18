@@ -1,5 +1,6 @@
 #pragma once
 
+#include "content_box.h" // kit_button
 #include "fog_field.h"
 #include "particle_system.h"
 #include "screen.h"
@@ -46,7 +47,6 @@ namespace hb::client
 		};
 
 		static constexpr color background_color{0, 0, 0, 255};
-		static constexpr int no_button = -1;
 		static constexpr float round_to_nearest = 0.5f;
 		static constexpr std::string_view ambiance_bed = "main_menu_ambiance";
 
@@ -94,8 +94,7 @@ namespace hb::client
 		static constexpr backdrop_flame_style torch_style{};
 
 		void activate(std::size_t button);
-		[[nodiscard]] rect button_rect(std::size_t index);
-		[[nodiscard]] int button_at(int x, int y); // no_button when none
+		void layout_buttons(); // seat the row once (the 4:3 view never moves)
 		// (re)builds the dust + fog for the output size; called on construction and whenever the window changes
 		void build_effects(int out_w, int out_h);
 
@@ -107,8 +106,10 @@ namespace hb::client
 		int m_fx_out_h = 0;
 		double m_elapsed = 0.0; // drives the torch flicker
 
-		std::size_t m_focus = button_login; // sticky focus
-		int m_pressed = no_button;          // button index held down by the mouse
+		std::array<kit_button, button_count> m_buttons{
+			kit_button{ui_widgets::kit_btn_l_normal}, kit_button{ui_widgets::kit_btn_l_normal},
+			kit_button{ui_widgets::kit_btn_l_normal}, kit_button{ui_widgets::kit_btn_l_normal}};
+		std::size_t m_focus = button_login; // sticky focus: the hovered button, or the arrows' pick
 	};
 
 } // namespace hb::client

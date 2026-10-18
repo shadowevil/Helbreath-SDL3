@@ -102,7 +102,8 @@ class fake_client:
 		self.delete_panel = False
 		self.create = {}
 		self.dialog_open = False
-		self.dialog_page = 1          # opens on Graphics: switch_character must be found via tab0
+		self.dialog_categories = ["system", "graphics", "interface", "gameplay", "sound", "debug"]
+		self.dialog_page = 1          # opens on Graphics: switch_character must be found via cat_system
 		self.character = None
 		self.player = (134, 37)
 		self.path = []
@@ -228,8 +229,8 @@ class fake_client:
 			out.append(widget("hud.settings", "button", 800, 450, 30, 25))
 			if self.dialog_open:
 				out.append(widget("settings.title", "grip", 300, 80, 250, 20))
-				for tab in range(5):
-					out.append(widget("settings.tab{}".format(tab), "tab", 300 + 50 * tab, 100, 48, 18, value="on" if tab == self.dialog_page else "off"))
+				for page, name in enumerate(self.dialog_categories):
+					out.append(widget("settings.cat_{}".format(name), "list_item", 300, 100 + 22 * page, 60, 20, value="on" if page == self.dialog_page else "off"))
 				if self.dialog_page == 0:
 					out.append(widget("settings.switch_character", "button", 320, 380, 100, 20))
 					out.append(widget("settings.logout", "button", 440, 380, 80, 20))
@@ -347,8 +348,8 @@ class fake_client:
 			self.overlay = {"kind": "busy", "left": busy_frames, "then": done}
 		elif wid == "hud.settings":
 			self.dialog_open = not self.dialog_open
-		elif wid.startswith("settings.tab"):
-			self.dialog_page = int(wid[len("settings.tab"):])
+		elif self.dialog_open and wid.startswith("settings.cat_"):
+			self.dialog_page = self.dialog_categories.index(wid[len("settings.cat_"):])
 		elif wid in ("settings.switch_character", "settings.logout"):
 			cid = self.character_ids.get(self.character, 1)
 			self.log(self.world_log, "save queued: character {} -> 'default' ({},{}) dir 4 - 3 statement(s)".format(cid, *self.player))

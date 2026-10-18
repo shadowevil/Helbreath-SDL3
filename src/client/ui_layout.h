@@ -5,8 +5,10 @@
 #include "ui_colors.h" // the mastery bar palette
 #include "ui_controls.h" // scroll_view, which each two_pane pane owns
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -103,6 +105,9 @@ namespace hb::client
 		// Rebuild the rows. set_items keeps hover and selection, dropping either past the new item count.
 		void clear();
 		void add_item();
+		// an item of its own height (a wrapped label's row); as for every item, item_gap is taken from the top of that
+		// height, not added to it
+		void add_item(int item_height);
 		void add_header(std::string text);
 		void set_items(int count); // clear(), then `count` plain items
 
@@ -135,6 +140,8 @@ namespace hb::client
 
 		// The washes and the heading rows of every visible row; item content is the owner's to draw on top.
 		void draw_washes(renderer& target) const;
+		// A 1px rule along the foot of every visible item (the Messages / Friends rows' separators).
+		void draw_dividers(renderer& target) const;
 		// `text_inset` moves each heading's text and rule in from the left, clearing room for a slot the owner draws.
 		void draw_headers(renderer& target, font& face, section_ink ink, int text_inset = 0) const;
 
@@ -176,9 +183,34 @@ namespace hb::client
 		right = 1
 	};
 
+	// HB-0618: the kit item well - a slot an item icon sits in (the character sheet, the mailbox's attachments).
+	enum class item_slot_state : std::uint8_t
+	{
+		empty,
+		filled,
+		hot,    // a dragged item would land here, or the pointer is on a takeable item
+		locked, // not open to an item (a mail slot the gold already takes)
+	};
+	// The well's fill and 1px rim for `state`; `accent` gives the rim the slot-that-stands-out shade. The owner draws
+	// the icon and any count inside.
+	void draw_item_slot(renderer& target, const rect& box, item_slot_state state, bool accent = false);
+
+	// HB-0560: a bordered pane - a flat `fill` and a 1px `border` (two_pane's boxes, the character sheet's boxes, the
+	// shop's cards, the NPC portrait's frame). The owner draws what sits inside.
+	void draw_pane_box(renderer& target, const rect& area, const color& fill = ui_colors::pane_fill,
+	                   const color& border = ui_colors::pane_border);
+
+	// HB-0560: the 1px rule along the top of a window's footer band, `footer` wide
+	void draw_footer_rule(renderer& target, const rect& footer);
+	inline constexpr int footer_rule_thickness = 1;
+
+	// the chat dialog's panes (Messages, Social): the gutter between their two boxes
+	inline constexpr int compact_pane_gutter = 6;
+
 	struct two_pane_style
 	{
 		int split_percent = 50; // the left pane's share of the width left after the gutter
+		int left_width = 0;     // a fixed left pane width in px instead (0 = split_percent); the right takes the rest
 		int gutter = 8;         // between the panes
 		int viewport_inset = 2; // a scrolling pane's viewport, in from its border
 	};
@@ -188,10 +220,22 @@ namespace hb::client
 	{
 	public:
 		static constexpr std::size_t pane_count = 2;
+		// what split_percent is a percentage OF; public, so an owner sizing a split measures in the same unit
+		static constexpr int percent_whole = 100;
 
 		void set_style(const two_pane_style& style) { m_style = style; }
+		// HB-0618: a left column that takes `percent` of `width`, held between a floor and a ceiling (a list column)
+		[[nodiscard]] static int column_width(int width, int percent, int min_width, int max_width)
+		{
+			return std::clamp(width * percent / percent_whole, min_width, max_width);
+		}
 		void set_scrollable(pane_side side, bool scrollable);
 		void layout(const rect& area);
+
+		// A fixed band across the bottom of a pane's box, inside its inset, that never scrolls (an Apply bar): the
+		// pane's viewport ends above it. 0 = none; takes effect at the next layout().
+		void set_footer_height(pane_side side, int height);
+		[[nodiscard]] rect footer_rect(pane_side side) const;
 
 		[[nodiscard]] const rect& box(pane_side side) const { return m_panes[index(side)].box; }
 		[[nodiscard]] scroll_view& scroll(pane_side side) { return m_panes[index(side)].scroll; }
@@ -200,23 +244,32 @@ namespace hb::client
 		void set_content_height(pane_side side, int height);
 
 		void draw_box(renderer& target, pane_side side) const; // the kit pane fill + 1px border
+		// A 1px rule down the middle of the gutter, for a split with no boxes (a list column beside a detail pane).
+		void draw_divider(renderer& target) const;
 		void begin(renderer& target, pane_side side) const;     // clip a scrollable pane (no-op otherwise)
 		void end(renderer& target, pane_side side, sprite& kit) const;
 
 		bool handle_event(const event& incoming); // either pane's scroll; true when consumed
 		void update(double step_seconds);
+		// both panes' scrolls let go of a thumb drag without a release (a modal opened over the owner)
+		void cancel_press()
+		{
+			for (pane& each : m_panes)
+			{
+				each.scroll.cancel_press();
+			}
+		}
 
 	private:
 		struct pane
 		{
 			rect box{};
 			bool scrollable = false;
+			int footer_height = 0;
 			scroll_view scroll;
 		};
 
 		[[nodiscard]] static std::size_t index(pane_side side) { return static_cast<std::size_t>(side); }
-
-		static constexpr int percent_whole = 100;
 
 		two_pane_style m_style{};
 		std::array<pane, pane_count> m_panes{};

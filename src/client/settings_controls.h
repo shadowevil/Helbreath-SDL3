@@ -43,9 +43,9 @@ namespace hb::client
 		// from `values` - options first, then the value the row's read() resolves.
 		void build(const settings_catalog::settings_bundle& values);
 
-		// One category's rows in catalog order with their controls (info rows have none); a row whose control
-		// kind produced no widget is logged once and skipped.
-		[[nodiscard]] std::vector<bound_setting> rows_of(settings_catalog::category which) const;
+		// One category's rows in catalog order with their controls (info rows have none), gathered once by build();
+		// a row whose control kind produced no widget is logged once there and skipped. Empty before build().
+		[[nodiscard]] const std::vector<bound_setting>& rows_of(settings_catalog::category which) const;
 
 		// The row for one id, for the few places a surface must address a specific setting (the display
 		// rows it stages behind an Apply button). `def` is null when this build has no such row.
@@ -56,7 +56,27 @@ namespace hb::client
 		[[nodiscard]] static int visible_rows_for(settings_catalog::setting_id which);
 		// A slider's range: control shape, not catalog data (the constants live with the setting they bound).
 		static void apply_slider_range(settings_catalog::setting_id which, slider& control);
+		// the chat font row: -4..+4 whole px, each step's read-out naming the face it gives (HB-0610)
+		static void apply_chat_font_range(slider& control);
 
+	public:
+		// lets every bound toggle go of an armed press and every slider of its drag (a modal took the pointer)
+		void cancel_press()
+		{
+			for (slot& bound : m_slots)
+			{
+				if (bound.tog)
+				{
+					bound.tog->cancel_press();
+				}
+				if (bound.sld)
+				{
+					bound.sld->cancel_press();
+				}
+			}
+		}
+
+	private:
 		struct slot
 		{
 			const settings_catalog::entry* def = nullptr;
@@ -66,7 +86,12 @@ namespace hb::client
 			std::unique_ptr<segmented_control> seg;
 		};
 
+		// gathers one category's rows from the built slots (build() runs it once per category)
+		[[nodiscard]] std::vector<bound_setting> gather_rows(settings_catalog::category which) const;
+
 		std::array<slot, static_cast<std::size_t>(settings_catalog::setting_id::count)> m_slots;
+		// each category's rows, gathered once after build() so no surface allocates them per frame
+		std::array<std::vector<bound_setting>, static_cast<std::size_t>(settings_catalog::category::count)> m_rows;
 	};
 
 	inline constexpr int segmented_label_gap = 10; // a segmented row's label (and hint badge) to its control

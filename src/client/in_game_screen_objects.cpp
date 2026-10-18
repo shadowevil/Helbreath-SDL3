@@ -40,9 +40,8 @@ namespace hb::client
 				continue;
 			}
 			// the art rect the object is drawn with: anchor tile + the frame's own pivot
-			const game::object_sheet_cell cell = game::object_sheet_cell_of(object.display_id);
-			const hb::shared::sprite_sheet::sprite_frame frame =
-				m_context.object_sprites[cell.sprite].get_frame(cell.frame);
+			const object_art_ref art_ref = object_art_of(object.display_id);
+			const hb::shared::sprite_sheet::sprite_frame frame = art_ref.art->get_frame(art_ref.frame);
 			const double art_left = object.tile_x * tile_pixels - object_anchor_offset + frame.pivot_x;
 			const double art_top = object.tile_y * tile_pixels - object_anchor_offset + frame.pivot_y;
 			if (world_x < art_left || world_x >= art_left + frame.width || world_y < art_top
@@ -399,7 +398,9 @@ namespace hb::client
 
 	std::unique_ptr<dialog> in_game_screen::make_mailbox_dialog()
 	{
-		return std::make_unique<mailbox_dialog>([this]() { send_object_dialog_close_request(); });
+		// the sender icons load with the window, not only with the HUD icon (which shows only while mail waits)
+		m_mail_icons.load(m_context.target, m_context.archives, m_context.resampler);
+		return std::make_unique<mailbox_dialog>(m_mail, m_mail_icons, [this]() { send_object_dialog_close_request(); });
 	}
 
 #ifdef DEF_CLAUDE_TESTING

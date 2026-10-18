@@ -2,6 +2,7 @@
 
 #include "font_cache.h" // font_face (which TTF a bound face is cut from)
 #include "renderer.h"   // color
+#include "ui_colors.h"  // the tooltip inks (tooltip_*)
 
 #include <string_view>
 
@@ -44,23 +45,7 @@ namespace hb::client
 		inline constexpr int cursor_art_gap = 3;
 		inline constexpr int band_rule_thickness = 1; // the line under the header band
 
-		inline constexpr color fill_color{18, 16, 15, 230};        // ~90% opaque dark backing
-		inline constexpr color border_color{150, 138, 116, 245};   // thin warm-grey rounded border
-		inline constexpr color divider_color{96, 90, 78, 255};     // the rule between the stats and the description
-		inline constexpr color name_color{245, 245, 245, 255};     // white name
-		inline constexpr color stat_color{200, 200, 205, 255};     // light grey stat rows
-		inline constexpr color effect_color{150, 210, 150, 255};   // soft green use-effect line (reads as beneficial)
-		// a restriction the current player VIOLATES draws ui_colors::requirement_unmet instead (the one shared red)
-		inline constexpr color desc_color{162, 162, 165, 255};     // readable grey description (dark but legible)
-		// the item tooltip's layout B (HB-0493, the approved mockup's palette): the header band and its sub line,
-		// a grid label, a piece or step not reached yet, and the faint italic description that closes it
-		inline constexpr color band_color{35, 31, 24, 240};
-		inline constexpr color accent_color{201, 164, 106, 255};
-		inline constexpr color label_color{162, 162, 165, 255};
-		inline constexpr color dim_color{110, 106, 98, 255};
-		inline constexpr color faint_color{125, 119, 104, 255};
-		// a value woven into the description prose is lifted out of the body grey by the "value" named colour in
-		// data/text_colors.json (spells.md 4.29, HB-0481)
+		// the inks are ui_colors::tooltip_* (HB-0618)
 
 		// the item tooltip's post-scales; body_bold has a real bold, so the three sit close together
 		inline constexpr float item_name_scale = 0.82f * readability_scale; // the name (white, bold): 1.025
@@ -99,6 +84,13 @@ namespace hb::client
 		// passes so no lookup evicts a reference already handed out (font_cache.h).
 		[[nodiscard]] fonts bind_fonts(screen_context& ctx, float ui_scale, font_face name_face, float name_scale,
 		                               float stat_scale, float desc_scale);
+
+		// HB-0618: every tooltip's chrome - the dark backing, an optional header band `band_height` tall inside its top
+		// corners with a rule under it, then the thin rounded border - at the tooltip radius
+		void draw_box(renderer& target, const rect& box, int band_height = 0);
+
+		// HB-0560: the rule between two sections of a tooltip, `width` wide at (x, y), divider_thickness tall
+		void draw_divider(renderer& target, int x, int y, int width);
 
 		// a row's display size at its post-scale, shared so the measure and the draw cannot round differently
 		[[nodiscard]] int scaled_width(font& face, std::string_view text, float scale);

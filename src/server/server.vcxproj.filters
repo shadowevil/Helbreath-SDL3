@@ -188,6 +188,9 @@
     <Filter Include="helbreath\shops">
       <UniqueIdentifier>{351841bf-cf12-5bc2-8ad5-cd2a29bada25}</UniqueIdentifier>
     </Filter>
+    <Filter Include="helbreath\social">
+      <UniqueIdentifier>{456c671d-978f-58f5-9522-aa6d3ccbbd7f}</UniqueIdentifier>
+    </Filter>
     <Filter Include="helbreath\spells">
       <UniqueIdentifier>{7675b214-47ff-5106-abbf-b03e2faf0d8d}</UniqueIdentifier>
     </Filter>
@@ -205,6 +208,27 @@
     <ClCompile Include="world_runtime_self_test_dyes.cpp">
       <Filter>helbreath\self_test</Filter>
     </ClCompile>
+    <ClCompile Include="world_runtime_self_test_whispers.cpp">
+      <Filter>helbreath\self_test</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_self_test_social.cpp">
+      <Filter>helbreath\self_test</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_social.cpp">
+      <Filter>helbreath\social</Filter>
+    </ClCompile>
+    <ClCompile Include="persistence_social.cpp">
+      <Filter>engine\persistence</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_self_test_mail.cpp">
+      <Filter>helbreath\self_test</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_mail.cpp">
+      <Filter>helbreath\social</Filter>
+    </ClCompile>
+    <ClCompile Include="persistence_mail.cpp">
+      <Filter>engine\persistence</Filter>
+    </ClCompile>
     <ClCompile Include="world_runtime_chat_commands.cpp">
       <Filter>helbreath\chat</Filter>
     </ClCompile>
@@ -217,6 +241,9 @@
     <ClCompile Include="chat_commands\cmd_spawn.cpp">
       <Filter>helbreath\chat\commands\cmd</Filter>
     </ClCompile>
+    <ClCompile Include="chat_commands\cmd_to.cpp">
+      <Filter>helbreath\chat\commands\cmd</Filter>
+    </ClCompile>
     <ClCompile Include="chat_commands\cmd_create_item.cpp">
       <Filter>helbreath\chat\commands\cmd</Filter>
     </ClCompile>
@@ -227,9 +254,6 @@
       <Filter>helbreath\chat\commands</Filter>
     </ClCompile>
     <ClCompile Include="app.cpp" />
-    <ClCompile Include="chat_log.cpp">
-      <Filter>helbreath\chat</Filter>
-    </ClCompile>
     <ClCompile Include="combat_config.cpp">
       <Filter>helbreath\config</Filter>
     </ClCompile>
@@ -482,6 +506,9 @@
     <ClInclude Include="chat_commands\cmd_spawn.h">
       <Filter>helbreath\chat\commands\cmd</Filter>
     </ClInclude>
+    <ClInclude Include="chat_commands\cmd_to.h">
+      <Filter>helbreath\chat\commands\cmd</Filter>
+    </ClInclude>
     <ClInclude Include="chat_commands\cmd_create_item.h">
       <Filter>helbreath\chat\commands\cmd</Filter>
     </ClInclude>
@@ -495,9 +522,6 @@
       <Filter>helbreath\spells</Filter>
     </ClInclude>
     <ClInclude Include="app.h" />
-    <ClInclude Include="chat_log.h">
-      <Filter>helbreath\chat</Filter>
-    </ClInclude>
     <ClInclude Include="combat_config.h">
       <Filter>helbreath\config</Filter>
     </ClInclude>
@@ -544,6 +568,12 @@
       <Filter>engine\persistence</Filter>
     </ClInclude>
     <ClInclude Include="persistence_character.h">
+      <Filter>engine\persistence</Filter>
+    </ClInclude>
+    <ClInclude Include="persistence_social.h">
+      <Filter>engine\persistence</Filter>
+    </ClInclude>
+    <ClInclude Include="persistence_mail.h">
       <Filter>engine\persistence</Filter>
     </ClInclude>
     <ClInclude Include="persistence_player.h">

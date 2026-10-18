@@ -6,19 +6,20 @@
 namespace hb::shared::db
 {
 
-	// Which of the three server schemas a view is; each kind names a schemata Model in hb_schema. The keys between them
-	// are real, so they build world, player, gamedata (.claude/design/plans/mysql_transition.md sect. 2.6).
+	// Which of the four server schemas a view is; each kind names a schemata Model in hb_schema. The keys between them
+	// are real, so they build world, player, gamedata, then logistics (.claude/design/plans/mysql_transition.md sect. 2.6).
 	enum class schema_kind
 	{
 		world,
 		gamedata,
 		player,
+		logistics,
 	};
 
 	// One view per schema_kind enumerator.
-	inline constexpr std::size_t schema_kind_count = 3;
+	inline constexpr std::size_t schema_kind_count = 4;
 
-	// The kind's key: "world", "gamedata", "player". It is the suffix every schema name carries
+	// The kind's key: "world", "gamedata", "player", "logistics". It is the suffix every schema name carries
 	// (hb_world), the alias a cross-schema key names, and the directory its data migrations live in.
 	[[nodiscard]] std::string_view database_key(schema_kind kind);
 

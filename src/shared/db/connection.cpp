@@ -24,7 +24,8 @@ namespace hb::shared::db
 		bool all_verify(const schema_names& names)
 		{
 			return names.world.starts_with(verify_prefix) && names.player.starts_with(verify_prefix) &&
-			       names.gamedata.starts_with(verify_prefix);
+			       names.gamedata.starts_with(verify_prefix) &&
+			       names.logistics.starts_with(verify_prefix);
 		}
 
 		// Lowercase letters, digits and underscores only: lower_case_table_names = 1 folds a schema name.
@@ -174,6 +175,7 @@ namespace hb::shared::db
 			{schema_kind::world, &names.world},
 			{schema_kind::player, &names.player},
 			{schema_kind::gamedata, &names.gamedata},
+			{schema_kind::logistics, &names.logistics},
 		}};
 
 		bool live = true;
@@ -193,10 +195,11 @@ namespace hb::shared::db
 
 		if (hb::shared::channel() != hb::shared::build_channel::dev)
 		{
-			return std::format("a {} build admits only the live schemas {}, {}, {} - not '{}', '{}', '{}'",
+			return std::format("a {} build admits only the live schemas {}, {}, {}, {} - not '{}', '{}', '{}', '{}'",
 			                   hb::shared::channel_name(), live_name(schema_kind::world),
-			                   live_name(schema_kind::player), live_name(schema_kind::gamedata), names.world,
-			                   names.player, names.gamedata);
+			                   live_name(schema_kind::player), live_name(schema_kind::gamedata),
+			                   live_name(schema_kind::logistics), names.world, names.player, names.gamedata,
+			                   names.logistics);
 		}
 
 		std::vector<std::string> stems;
@@ -212,8 +215,8 @@ namespace hb::shared::db
 		}
 		if (!std::ranges::all_of(stems, [&](const std::string& stem) { return stem == stems.front(); }))
 		{
-			return std::format("the three verify schema names must share one stem ('{}', '{}', '{}')", names.world,
-			                   names.player, names.gamedata);
+			return std::format("the four verify schema names must share one stem ('{}', '{}', '{}', '{}')",
+			                   names.world, names.player, names.gamedata, names.logistics);
 		}
 		return {};
 	}
@@ -282,9 +285,9 @@ namespace hb::shared::db
 		{
 			return true;
 		}
-		log::info("{}: connected to {}@{}:{} (MySQL {}) - schemas {}, {}, {}", log_prefix(), m_config.server.user,
+		log::info("{}: connected to {}@{}:{} (MySQL {}) - schemas {}, {}, {}, {}", log_prefix(), m_config.server.user,
 		          m_config.server.host, m_config.server.port, m_native->server_version(), m_config.schemas.world,
-		          m_config.schemas.player, m_config.schemas.gamedata);
+		          m_config.schemas.player, m_config.schemas.gamedata, m_config.schemas.logistics);
 		return true;
 	}
 
@@ -373,6 +376,8 @@ namespace hb::shared::db
 			return m_config.schemas.player;
 		case schema_kind::gamedata:
 			return m_config.schemas.gamedata;
+		case schema_kind::logistics:
+			return m_config.schemas.logistics;
 		}
 		return m_config.schemas.world;
 	}

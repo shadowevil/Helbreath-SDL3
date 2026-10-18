@@ -76,9 +76,10 @@ section at the end goes with (1) or (2).
 - **The dev read-outs share one left column** (perf lines, then the light block directly beneath): the light
   block's start is DERIVED from where the perf block ends, not a copied number to re-check whenever a perf line
   is added. The user-facing FPS counter keeps its own anchor at (8, 8) because it is not dev-gated.
-- **The dev diagnostic overlays, free-cam, zoom and run latch are session-only game settings** (never persisted;
+- **The dev diagnostic overlays, free-cam and zoom are session-only game settings** (never persisted;
   a fresh enter starts clean). The performance overlay (`debug_perf`) is the deliberate exception and persists
-  across enters within a session.
+  across enters within a session. The run toggle is NOT session-only any more: it is a Gameplay setting saved as
+  `game.run_toggle` from its checkbox and Ctrl+R, and entering the world keeps it (user, 2026-10-15, HB-0610).
 - **The inventory is character-wide, not map state**: cleared on a fresh entry, then filled by the server's
   `inventory_update`, and NOT cleared on a warp (the server does not re-send it), so the bag persists across
   maps. Held-button flags (`m_mouse_held` and kin) are deliberately not cleared on a warp: they mirror the

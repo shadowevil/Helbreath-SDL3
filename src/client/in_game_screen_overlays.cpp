@@ -178,9 +178,9 @@ namespace hb::client
 				continue;
 			}
 			// the item name the tooltip shows (item_text::display_name): localized through the content cache, raw
-			// until delivered (.claude/design/plans/partial/cache-system.md), with a wand's mana save
+			// until delivered (.claude/design/plans/partial/cache-system.md)
 			std::string text =
-				item_text::display_name(m_context.content, slot.top->item_name, static_cast<int>(slot.top->item_id));
+				item_text::display_name(m_context.content, slot.top->item_name);
 			if (text.empty())
 			{
 				continue;
@@ -223,9 +223,9 @@ namespace hb::client
 			const rect plate{static_cast<int>(std::lround(label.left)), static_cast<int>(std::lround(label.top)),
 			                 static_cast<int>(std::lround(label.width)), static_cast<int>(std::lround(label.height))};
 			fill_rounded_rect(target, plate, ui_corner_radius_tight,
-			                  &label == hovered ? ground_label_plate_hover_color : ground_label_plate_color);
+			                  &label == hovered ? ui_colors::ground_label_plate_hover : ui_colors::ground_label_plate);
 			draw_font.draw_text_scaled(target, label.text, label.left + pad_x, label.top + pad_y, world_scale,
-			                           ground_label_color);
+			                           ui_colors::ground_label_ink);
 		}
 	}
 

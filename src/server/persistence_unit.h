@@ -57,6 +57,9 @@ namespace hb::server
 		// table, values and condition left to the shape (unshaped() spells them out).
 		const row_shape* shape = nullptr;
 		hb::shared::db::value_row row;
+		// An update or remove that must match a row, or the database refuses it (and an atomic unit with it): a
+		// guarded write meeting no row is stale (HB-0605). Not asked of a replay, which may meet its own landed work.
+		bool must_match = false;
 	};
 
 	// One row of `shape` as a statement; std::invalid_argument when the value count is not the shape's width or

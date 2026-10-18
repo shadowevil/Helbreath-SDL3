@@ -1,5 +1,6 @@
 #include "in_game_screen.h"
 
+#include "ui_math.h" // round_px
 #include "agent_journal.h" // gated internally by DEF_CLAUDE_TESTING
 #include "content_cache.h"
 #include "renderer.h"
@@ -240,7 +241,7 @@ namespace hb::client
 		journal_record(journal_channel::visual_effect, "puff_spawned", [&](journal_fields& fields)
 		{
 			fields.add("host", subject.id()).add("display", id).add("tile_x", request.tile_x)
-			      .add("tile_y", request.tile_y).add("size_px", static_cast<int>(std::lround(fit)));
+			      .add("tile_y", request.tile_y).add("size_px", round_px(fit));
 		});
 #endif
 	}
@@ -430,9 +431,9 @@ namespace hb::client
 		// the same arithmetic status_overlay::scaled_offsets does, against the FADE's copy of the triple -
 		// the record is gone by the time an ebb finishes, which is exactly why the fade holds its own copy
 		const float scale = fade.level * static_cast<float>(fade.overlay.a) / channel_max_float;
-		out_r = static_cast<int>(std::lround(static_cast<float>(fade.offset_r) * scale));
-		out_g = static_cast<int>(std::lround(static_cast<float>(fade.offset_g) * scale));
-		out_b = static_cast<int>(std::lround(static_cast<float>(fade.offset_b) * scale));
+		out_r = round_px(static_cast<float>(fade.offset_r) * scale);
+		out_g = round_px(static_cast<float>(fade.offset_g) * scale);
+		out_b = round_px(static_cast<float>(fade.offset_b) * scale);
 	}
 
 	std::uint8_t in_game_screen::status_body_alpha_of(const status_overlay_fade& fade)

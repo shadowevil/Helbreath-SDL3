@@ -1,10 +1,16 @@
 #include "tooltip_style.h"
 
+#include "ui_math.h" // round_px
+#include "content_box.h" // the rounded backing and border at the tooltip radius
 #include "font.h"
 #include "rich_text.h"
 #include "screen.h" // screen_context
+#include "ui_text_memo.h" // the stat rows, laid out once per bake
 
+#include <bit>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 
 namespace hb::client::tooltip_style
 {
@@ -44,27 +50,55 @@ namespace hb::client::tooltip_style
 		                  ctx.fonts.at(font_face::icons, body_height, stat_density)};
 	}
 
+	void draw_box(renderer& target, const rect& box, int band_height)
+	{
+		fill_rounded_rect(target, box, ui_corner_radius_tooltip, ui_colors::tooltip_fill);
+		if (band_height > 0)
+		{
+			target.push_clip(rect{box.x, box.y, box.width, band_height});
+			fill_rounded_rect(target, box, ui_corner_radius_tooltip, ui_colors::tooltip_band);
+			target.pop_clip();
+			if (band_height < box.height)
+			{
+				target.fill_rect(rect{box.x, box.y + band_height - band_rule_thickness, box.width, band_rule_thickness},
+				                 ui_colors::tooltip_border);
+			}
+		}
+		stroke_rounded_rect(target, box, ui_corner_radius_tooltip, ui_colors::tooltip_border);
+	}
+
+	void draw_divider(renderer& target, int x, int y, int width)
+	{
+		target.fill_rect(rect{x, y, width, divider_thickness}, ui_colors::tooltip_divider);
+	}
+
 	int scaled_width(font& face, std::string_view text, float scale)
 	{
-		return static_cast<int>(std::lround(static_cast<float>(face.measure_text(text)) * scale));
+		return round_px(static_cast<float>(face.measure_text(text)) * scale);
 	}
 
 	namespace
 	{
-		constexpr int unwrapped = 1 << 20;          // a tooltip row is one line: never wrapped
-		constexpr color no_shadow{0, 0, 0, 0};      // tooltip rows draw unshadowed
 		constexpr double opaque_alpha = 1.0;
+		constexpr std::size_t template_cache_cap = 256; // laid rows kept; past this the memo starts over
 
-		[[nodiscard]] rich_text::block template_row(font& face, std::string_view text, float scale)
+		// One stat row laid out once per (face bake, scale, text): a hovered tooltip redraws the same rows every
+		// frame, and its width pass and its draw share the one layout.
+		[[nodiscard]] const rich_text::block& template_row(font& face, std::string_view text, float scale)
 		{
-			const rich_text::faces face_set{face, nullptr, nullptr, nullptr, scale};
-			return rich_text::layout(rich_text::parse(text, {}, rich_text::all_syntax), face_set, unwrapped);
+			static text_memo<rich_text::block> laid_rows{template_cache_cap};
+			return laid_rows.get(face, std::bit_cast<std::int32_t>(scale), text, [&]
+			{
+				const rich_text::faces face_set{face, nullptr, nullptr, nullptr, scale};
+				return rich_text::layout(rich_text::parse(text, {}, rich_text::all_syntax), face_set,
+				                         rich_text::unwrapped_width);
+			});
 		}
 	}
 
 	int template_width(font& face, std::string_view text, float scale)
 	{
-		const rich_text::block laid = template_row(face, text, scale);
+		const rich_text::block& laid = template_row(face, text, scale);
 		return laid.rows.empty() ? 0 : laid.rows.front().width;
 	}
 
@@ -72,13 +106,13 @@ namespace hb::client::tooltip_style
 	                   const color& ink)
 	{
 		const rich_text::faces face_set{face, nullptr, nullptr, nullptr, scale};
-		rich_text::draw(target, template_row(face, text, scale), face_set, x, unwrapped, static_cast<float>(y),
-		                rich_text::align::left, ink, no_shadow, opaque_alpha);
+		rich_text::draw(target, template_row(face, text, scale), face_set, x, rich_text::unwrapped_width,
+		                static_cast<float>(y), rich_text::align::left, ink, rich_text::no_shadow, opaque_alpha);
 	}
 
 	int scaled_height(font& face, float scale)
 	{
-		return static_cast<int>(std::lround(static_cast<float>(face.get_line_height()) * scale));
+		return round_px(static_cast<float>(face.get_line_height()) * scale);
 	}
 
 } // namespace hb::client::tooltip_style

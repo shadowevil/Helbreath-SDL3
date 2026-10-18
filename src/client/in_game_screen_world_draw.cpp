@@ -14,12 +14,15 @@
 #include "ui_colors.h"  // element_color - the palette a spell's damage number is tinted from
 
 #include "shared/game/tile_geometry.h"
+#include "shared/util/log.h"
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -45,6 +48,174 @@ namespace hb::client
 		return display_id < object_tree_table_size && object_tree_table[display_id];
 	}
 
+	std::optional<std::size_t> in_game_screen::animated_tree_first_frame(std::uint16_t display_id)
+	{
+		const auto found = std::ranges::lower_bound(animated_tree_ids, display_id);
+		if (found == animated_tree_ids.end() || *found != display_id)
+		{
+			return std::nullopt;
+		}
+		const auto index = static_cast<std::size_t>(std::distance(animated_tree_ids.begin(), found));
+		return index * static_cast<std::size_t>(animated_tree_frame_count);
+	}
+
+	double in_game_screen::animated_tree_rate(double tree_phase)
+	{
+		const double rate_jitter = std::sin(tree_phase * animated_tree_rate_seed);
+		return animated_tree_frames_per_second * (1.0 + animated_tree_rate_spread * rate_jitter);
+	}
+
+	int in_game_screen::animated_tree_frame_at(double position)
+	{
+		const double count = static_cast<double>(animated_tree_frame_count);
+		const double wrapped = position - std::floor(position / count) * count;
+		return std::clamp(static_cast<int>(std::floor(wrapped)), 0, animated_tree_frame_count - 1);
+	}
+
+	int in_game_screen::animated_tree_frame_offset(double time, double tree_phase) const
+	{
+		// position = time * rate + start, in frames; the start is scrambled on its own multiplier so adjacent
+		// trees start well apart, and a cycle is one run of animated_tree_frame_count frames
+		const double rate = animated_tree_rate(tree_phase);
+		const double start = tree_phase * animated_tree_start_frames_per_phase;
+		const double count = static_cast<double>(animated_tree_frame_count);
+		const double position = time * rate + start;
+		const bool sway = m_tree_sway_seen_valid ? m_tree_sway_seen : m_context.graphics.tree_sway;
+		// A tree shows its natural frame or rests on frame 1, and only switches where the two agree: an OFF lets
+		// it run until its cycle wraps (or rest at once if it is on frame 1), an ON holds it on frame 1 until its
+		// cycle comes round. Replayed over the remembered toggles, so a toggle mid-settle stays smooth too.
+		bool natural = sway;
+		const std::size_t toggles = m_tree_sway_toggle_count;
+		if (toggles > 0 && time - m_tree_sway_toggles[toggles - 1] < animated_tree_settle_seconds)
+		{
+			// what toggle i set: the newest set the current state, each older one the opposite of the next
+			const auto set_by = [&](std::size_t i)
+			{
+				return (toggles - 1 - i) % tree_sway_toggle_states == 0 ? sway : !sway;
+			};
+			natural = !set_by(0); // settled before the oldest remembered toggle
+			for (std::size_t i = 0; i < toggles; ++i)
+			{
+				const double at_toggle = m_tree_sway_toggles[i] * rate + start;
+				const double until = i + 1 < toggles ? m_tree_sway_toggles[i + 1] * rate + start : position;
+				const bool on_first_frame = animated_tree_frame_at(at_toggle) == 0;
+				const bool wrapped = std::floor(until / count) > std::floor(at_toggle / count);
+				natural = set_by(i) ? (natural || on_first_frame || wrapped) : (natural && !on_first_frame && !wrapped);
+			}
+		}
+		return natural ? animated_tree_frame_at(position) : 0;
+	}
+
+	void in_game_screen::note_tree_sway_setting()
+	{
+		const bool sway = m_context.graphics.tree_sway;
+		if (!m_tree_sway_seen_valid)
+		{
+			m_tree_sway_seen = sway; // the screen opens settled on the setting
+			m_tree_sway_seen_valid = true;
+			return;
+		}
+		// every remembered toggle has settled: forget them, so the draw takes the plain path
+		if (m_tree_sway_toggle_count > 0
+		    && m_ambient_life_seconds - m_tree_sway_toggles[m_tree_sway_toggle_count - 1] >= animated_tree_settle_seconds)
+		{
+			m_tree_sway_toggle_count = 0;
+		}
+		if (sway == m_tree_sway_seen)
+		{
+			return;
+		}
+		m_tree_sway_seen = sway;
+		if (m_tree_sway_toggle_count == m_tree_sway_toggles.size())
+		{
+			// the oldest falls out: tree_sway_toggle_memory toggles inside one settle window cannot be mashed
+			std::shift_left(m_tree_sway_toggles.begin(), m_tree_sway_toggles.end(), 1);
+			--m_tree_sway_toggle_count;
+		}
+		m_tree_sway_toggles[m_tree_sway_toggle_count] = m_ambient_life_seconds;
+		++m_tree_sway_toggle_count;
+	}
+
+	double in_game_screen::tree_phase_of(int tile_x, int tile_y)
+	{
+		return tile_x * tree_phase_per_tile_x + tile_y * tree_phase_per_tile_y;
+	}
+
+	std::size_t in_game_screen::object_frame_now(const map_object& object, const object_art_ref& ref,
+	                                             double time) const
+	{
+		if (!ref.wind_tree)
+		{
+			return ref.frame;
+		}
+		const int offset = animated_tree_frame_offset(time, tree_phase_of(object.tile_x, object.tile_y));
+		return ref.frame + static_cast<std::size_t>(offset);
+	}
+
+	in_game_screen::object_art_ref in_game_screen::object_art_of(std::uint16_t display_id) const
+	{
+		const std::optional<std::size_t> wind_first = animated_tree_first_frame(display_id);
+		if (wind_first.has_value())
+		{
+			sprite* wind_art = m_context.tree_sprites.find(animated_tree_sheet);
+			const std::size_t wind_needed = *wind_first + static_cast<std::size_t>(animated_tree_frame_count);
+			if (wind_art != nullptr && wind_art->get_frame_count() >= wind_needed && m_context.tree_shadows.is_loaded())
+			{
+				return object_art_ref{wind_art, &m_context.tree_shadows, animated_tree_sheet, *wind_first, true};
+			}
+			// a missing or short trees sheet (the load warned): the tree falls back to its object frame
+		}
+		const game::object_sheet_cell cell = game::object_sheet_cell_of(display_id);
+		return object_art_ref{&m_context.object_sprites[cell.sprite], &m_context.object_shadows, cell.sprite,
+		                      cell.frame, false};
+	}
+
+#ifdef DEF_CLAUDE_TESTING
+	void in_game_screen::check_animated_trees(sprite_collection& object_sprites, sprite_collection& tree_sprites)
+	{
+		sprite* wind_art = tree_sprites.find(animated_tree_sheet);
+		if (wind_art == nullptr)
+		{
+			return; // the load already warned
+		}
+		for (const std::uint16_t display_id : animated_tree_ids)
+		{
+			if (!object_is_tree(display_id))
+			{
+				hb::log::warning("animated tree {} is not a tree in the object tree table", display_id);
+			}
+			const std::size_t first_frame = animated_tree_first_frame(display_id).value_or(0);
+			const game::object_sheet_cell cell = game::object_sheet_cell_of(display_id);
+			sprite* static_art = object_sprites.find(cell.sprite);
+			if (static_art == nullptr || static_art->get_frame_count() <= cell.frame)
+			{
+				hb::log::warning("animated tree {}: no static object frame {}/{}", display_id, cell.sprite,
+				                 cell.frame);
+				continue;
+			}
+			const hb::shared::sprite_sheet::sprite_frame expected = static_art->get_frame(cell.frame);
+			for (int offset = 0; offset < animated_tree_frame_count; ++offset)
+			{
+				const std::size_t index = first_frame + static_cast<std::size_t>(offset);
+				if (index >= wind_art->get_frame_count())
+				{
+					hb::log::warning("animated tree {}: wind frame {} is past the trees sheet", display_id, index);
+					break;
+				}
+				const hb::shared::sprite_sheet::sprite_frame wind = wind_art->get_frame(index);
+				if (wind.width != expected.width || wind.height != expected.height || wind.pivot_x != expected.pivot_x
+				    || wind.pivot_y != expected.pivot_y)
+				{
+					hb::log::warning("animated tree {}: wind frame {} is {}x{} pivot ({},{}), static is {}x{} "
+					                 "pivot ({},{})",
+					                 display_id, index, wind.width, wind.height, wind.pivot_x, wind.pivot_y,
+					                 expected.width, expected.height, expected.pivot_x, expected.pivot_y);
+				}
+			}
+		}
+	}
+#endif
+
 	double in_game_screen::band_sway_offset(const band_sway& shape, double art_y, double frame_height, double time,
 	                                        double phase)
 	{
@@ -55,8 +226,8 @@ namespace hb::client
 		// it - subtracted, so the crest CLIMBS as time runs. waves 0 leaves exactly the one phase a tree has.
 		const double band_phase = phase - two_pi * shape.waves * height_fraction;
 		const double wave_time = time * shape.speed;
-		const double wave = tree_sway_weight_a * std::sin(wave_time * tree_sway_speed_a + band_phase)
-		    + tree_sway_weight_b * std::sin(wave_time * tree_sway_speed_b + band_phase * tree_sway_phase_ratio_b);
+		const double wave = band_wave_weight_a * std::sin(wave_time * band_wave_speed_a + band_phase)
+		    + band_wave_weight_b * std::sin(wave_time * band_wave_speed_b + band_phase * band_wave_phase_ratio_b);
 		return amplitude * wave;
 	}
 
@@ -105,27 +276,6 @@ namespace hb::client
 			}
 		}
 		return drawn;
-	}
-
-	void in_game_screen::draw_swaying_tree(renderer& target, sprite& sheet, std::size_t frame_index,
-	                                       const hb::shared::sprite_sheet::sprite_frame& frame, float art_left,
-	                                       float art_top, double time, double phase, const color& tint,
-	                                       tint_blend blend)
-	{
-		// Whole-pixel band offsets never resample or gap; the bottom band rounds to 0, pinning the trunk.
-		const int base_x = static_cast<int>(std::lround(art_left));
-		const int base_y = static_cast<int>(std::lround(art_top));
-		for (int band_top = 0; band_top < frame.height; band_top += tree_sway_band_pixels)
-		{
-			const int band_bottom =
-				std::min(band_top + tree_sway_band_pixels, static_cast<int>(frame.height));
-			const double band_center = (band_top + band_bottom) / 2.0;
-			const int offset = static_cast<int>(
-				std::lround(band_sway_offset(tree_sway_shape, band_center, frame.height, time, phase)));
-			sheet.draw_region_tinted(target, frame_index,
-			                         rect{0, band_top, frame.width, band_bottom - band_top},
-			                         base_x + offset, base_y + band_top, tint, blend);
-		}
 	}
 
 	void in_game_screen::draw_firefly(renderer& target, float art_left, float art_top, double tree_phase,
@@ -521,42 +671,38 @@ namespace hb::client
 			}
 			else if (item.object != nullptr)
 			{
-				const game::object_sheet_cell cell = game::object_sheet_cell_of(item.object->display_id);
+				// a wind tree draws from the trees sheet, anything else from its object frame (object_art_of)
+				const object_art_ref ref = object_art_of(item.object->display_id);
 				// anchor like the original (tile screen pixel); the sprite's own per-frame pivot is added in draw
 				// (the object's ground shadow is already down - PASS 1 laid the whole shadow field first)
 				const int anchor_x = origin_x + item.object->tile_x * tile_pixels - object_anchor_offset;
 				const int anchor_y = origin_y + item.object->tile_y * tile_pixels - object_anchor_offset;
-				sprite& art = m_context.object_sprites[cell.sprite];
+				sprite& art = *ref.art;
 				const bool hovered = item.object == hovered_object;
 				// HB-0342: the art's own draws through the bubble fade; the fireflies (untextured fills) never are
-				const auto draw_faded = [&](const auto& draw_art)
+				const auto draw_faded = [&](std::size_t frame_index)
 				{
 					const bool faded = item.bubble_fade && m_bubble_amount > 0.0f && target.begin_bubble_fade();
-					draw_art();
+					art.draw(target, frame_index, anchor_x, anchor_y);
+					if (hovered)
+					{
+						// the additive brightening pass over the same frame while hovered
+						art.draw_tinted_additive(target, frame_index, anchor_x, anchor_y,
+						                         ui_colors::object_hover_brighten);
+					}
 					if (faded)
 					{
 						++m_bubble_faded;
 						target.end_bubble_fade();
 					}
 				};
-				// the plain static draw, plus the additive brightening pass over it while hovered
-				const auto draw_static_art = [&]()
-				{
-					art.draw(target, cell.frame, anchor_x, anchor_y);
-					if (hovered)
-					{
-						art.draw_tinted_additive(target, cell.frame, anchor_x, anchor_y,
-						                         ui_colors::object_hover_brighten);
-					}
-				};
 				if (object_is_tree(item.object->display_id))
 				{
-					// trees live: the canopy sways (trunk pinned) and fireflies circle the crown - the
-					// far half of each orbit draws UNDER the art here, the near half OVER it below
-					const hb::shared::sprite_sheet::sprite_frame frame = art.get_frame(cell.frame);
+					// trees live: a wind tree cycles its frames and fireflies circle the crown - the far half of
+					// each orbit draws UNDER the art here, the near half OVER it below
+					const hb::shared::sprite_sheet::sprite_frame frame = art.get_frame(ref.frame);
 					const double time = m_ambient_life_seconds + extra_seconds;
-					const double tree_phase = item.object->tile_x * tree_phase_per_tile_x
-					    + item.object->tile_y * tree_phase_per_tile_y;
+					const double tree_phase = tree_phase_of(item.object->tile_x, item.object->tile_y);
 					const float art_left = static_cast<float>(anchor_x + frame.pivot_x);
 					const float art_top = static_cast<float>(anchor_y + frame.pivot_y);
 					const int bug_count = fireflies::count_for(frame.width);
@@ -574,30 +720,12 @@ namespace hb::client
 						}
 					};
 					draw_bug_pass(false); // the far side of the orbits, behind the branches
-					draw_faded([&]()
-					{
-						if (m_context.graphics.tree_sway)
-						{
-							draw_swaying_tree(target, art, cell.frame, frame, art_left, art_top, time, tree_phase,
-							                  untinted_color, tint_blend::alpha);
-							if (hovered)
-							{
-								// the same bands at the same offsets, so the brightening sways with the canopy
-								draw_swaying_tree(target, art, cell.frame, frame, art_left, art_top, time,
-								                  tree_phase, ui_colors::object_hover_brighten,
-								                  tint_blend::additive);
-							}
-						}
-						else
-						{
-							draw_static_art(); // sway disabled (Graphics toggle): the tree draws as plain static art
-						}
-					});
+					draw_faded(object_frame_now(*item.object, ref, time));
 					draw_bug_pass(true); // the near side (and any bug lifted above the crown)
 				}
 				else
 				{
-					draw_faded(draw_static_art);
+					draw_faded(ref.frame);
 				}
 				// HB-0355: the teleport smoke this object is level with or behind, over it, before anything nearer
 				if (item.occluder_index >= 0)

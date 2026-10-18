@@ -1,7 +1,7 @@
 #include "entering_dialog.h"
 
 #include "asset_ids.h"
-#include "content_box.h" // draw_kit_button
+#include "content_box.h" // kit_button
 #include "lang.h"
 #include "screen.h" // screen_context, waiting_popup_cancel_delay_seconds
 #include "sound_manager.h"
@@ -27,7 +27,9 @@ namespace hb::client
 	{
 		m_message = std::move(message);
 		m_failed = true;
-		m_button_hover = false;
+		m_button.set_frame(back_frame);
+		m_button.set_role(kit_button_role::primary);
+		m_button.clear_hover();
 	}
 
 	bool entering_dialog::offers_leave() const
@@ -43,15 +45,9 @@ namespace hb::client
 
 	void entering_dialog::on_open(screen_context& ctx)
 	{
-		// each button blits at its frame's native size, so its rect IS that size
 		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
-		const auto cancel_frame = buttons.get_frame(ui_widgets::kit_btn_l_normal);
-		const auto back_frame = buttons.get_frame(ui_widgets::kit_btn_xl_normal);
-		m_cancel_w = cancel_frame.logical_width();
-		m_cancel_h = cancel_frame.logical_height();
-		m_back_w = back_frame.logical_width();
-		m_back_h = back_frame.logical_height();
-		m_row_h = std::max(m_cancel_h, m_back_h);
+		m_row_h = std::max(kit_button::frame_size(buttons, cancel_frame).height,
+		                   kit_button::frame_size(buttons, back_frame).height);
 		set_content_size(content_width, page_content_height(0), ctx);
 	}
 
@@ -61,13 +57,17 @@ namespace hb::client
 		return message_band_height + button_gap + m_row_h + bottom_gap;
 	}
 
-	void entering_dialog::layout_page(int /*page*/, const rect& area, int /*top_y*/, screen_context& /*ctx*/)
+	void entering_dialog::layout_page(int /*page*/, const rect& area, int /*top_y*/, screen_context& ctx)
 	{
+		if (!offers_leave())
+		{
+			m_button.unplace(); // a wait shows no button until the shared delay has passed
+			return;
+		}
+		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
+		const rect size = m_button.frame_size(buttons);
 		const int row_y = area.y + area.height - bottom_gap - m_row_h;
-		m_cancel_rect = rect{area.x + (area.width - m_cancel_w) / 2, row_y + (m_row_h - m_cancel_h) / 2, m_cancel_w,
-		                     m_cancel_h};
-		m_back_rect =
-			rect{area.x + (area.width - m_back_w) / 2, row_y + (m_row_h - m_back_h) / 2, m_back_w, m_back_h};
+		m_button.place(buttons, area.x + (area.width - size.width) / 2, row_y + (m_row_h - size.height) / 2);
 	}
 
 	std::string_view entering_dialog::button_label() const
@@ -90,37 +90,30 @@ namespace hb::client
 			return; // a wait shows no button until the shared delay has passed
 		}
 		// a failure's way back is the action it asks for (bold); a wait's Cancel only gives up (regular)
-		draw_kit_button(target, ctx.ui_widgets[ui_widgets::buttons], ctx.dialog_button_faces(),
-		                m_failed ? m_back_rect : m_cancel_rect, button_label(),
-		                m_failed ? ui_widgets::kit_btn_xl_normal : ui_widgets::kit_btn_l_normal, m_button_hover, false,
-		                m_failed ? kit_button_role::primary : kit_button_role::secondary);
+		m_button.render(target, ctx.ui_widgets[ui_widgets::buttons], ctx.dialog_button_faces(), button_label());
 	}
 
 	bool entering_dialog::handle_page_event(const event& incoming, int /*page*/, screen_context& ctx)
 	{
-		const rect& button = m_failed ? m_back_rect : m_cancel_rect;
-		if (incoming.type == event_type::mouse_move)
+		bool activated = false;
+		if (offers_leave() && m_button.handle_event(incoming, ctx.audio, activated))
 		{
-			m_button_hover = offers_leave() && button.contains(incoming.x, incoming.y);
-			return false;
-		}
-		if (incoming.type == event_type::mouse_button_down && incoming.button == mouse_button::left &&
-		    offers_leave() && button.contains(incoming.x, incoming.y))
-		{
-			leave(ctx);
+			if (activated)
+			{
+				leave();
+			}
 			return true;
 		}
 		return false;
 	}
 
-	void entering_dialog::leave(screen_context& ctx)
+	void entering_dialog::leave()
 	{
 		if (m_left)
 		{
 			return;
 		}
 		m_left = true;
-		ctx.audio.play_ui_click();
 		if (m_on_leave)
 		{
 			m_on_leave();
@@ -136,13 +129,18 @@ namespace hb::client
 		}
 		if (m_failed)
 		{
-			add_widget(out, "back", widget_kind::button, button_label(), m_back_rect);
+			add_widget(out, "back", widget_kind::button, button_label(), m_button.bounds());
 		}
 		else
 		{
-			add_widget(out, "cancel", widget_kind::button, button_label(), m_cancel_rect);
+			add_widget(out, "cancel", widget_kind::button, button_label(), m_button.bounds());
 		}
 	}
 #endif
+
+	void entering_dialog::cancel_page_press()
+	{
+		m_button.cancel_press();
+	}
 
 } // namespace hb::client

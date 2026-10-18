@@ -277,9 +277,8 @@ namespace hb::client
 			{
 				continue;
 			}
-			const game::object_sheet_cell cell = game::object_sheet_cell_of(object.display_id);
-			const hb::shared::sprite_sheet::sprite_frame frame =
-				m_context.object_sprites[cell.sprite].get_frame(cell.frame);
+			const object_art_ref art_ref = object_art_of(object.display_id);
+			const hb::shared::sprite_sheet::sprite_frame frame = art_ref.art->get_frame(art_ref.frame);
 			// the art's top-left = tile anchor + the frame's own pivot; the emitter and the authored pool
 			// centre are both art-local from there
 			const double art_left = object.tile_x * tile_pixels - object_anchor_offset + frame.pivot_x;
@@ -423,13 +422,11 @@ namespace hb::client
 			{
 				continue;
 			}
-			const game::object_sheet_cell cell = game::object_sheet_cell_of(object.display_id);
-			const hb::shared::sprite_sheet::sprite_frame frame =
-				m_context.object_sprites[cell.sprite].get_frame(cell.frame);
+			const object_art_ref art_ref = object_art_of(object.display_id);
+			const hb::shared::sprite_sheet::sprite_frame frame = art_ref.art->get_frame(art_ref.frame);
 			// the SAME phase and clock the drawn bugs use, so the light is on the bug rather than near it -
 			// this is the whole point of fireflies::evaluate being a pure function of (tree, bug, time)
-			const double tree_phase =
-				object.tile_x * tree_phase_per_tile_x + object.tile_y * tree_phase_per_tile_y;
+			const double tree_phase = tree_phase_of(object.tile_x, object.tile_y);
 			const double art_left = object.tile_x * tile_pixels - object_anchor_offset + frame.pivot_x;
 			const double art_top = object.tile_y * tile_pixels - object_anchor_offset + frame.pivot_y;
 			const double time = m_ambient_life_seconds + extra_seconds;
@@ -581,11 +578,10 @@ namespace hb::client
 			}
 			else if (item.object != nullptr)
 			{
-				const game::object_sheet_cell cell = game::object_sheet_cell_of(item.object->display_id);
+				const object_art_ref art_ref = object_art_of(item.object->display_id);
 				const int anchor_x = origin_x + item.object->tile_x * tile_pixels - object_anchor_offset;
 				const int anchor_y = origin_y + item.object->tile_y * tile_pixels - object_anchor_offset;
-				m_context.object_shadows.draw(target, shadow, cell.sprite, cell.frame, anchor_x, anchor_y,
-				                              item.shadow_cast);
+				art_ref.shadows->draw(target, shadow, art_ref.sheet, art_ref.frame, anchor_x, anchor_y, item.shadow_cast);
 			}
 			else if (item.entity != nullptr && item.status_casts_shadow)
 			{
@@ -604,9 +600,12 @@ namespace hb::client
 	{
 		if (item.object != nullptr)
 		{
-			const game::object_sheet_cell cell = game::object_sheet_cell_of(item.object->display_id);
-			m_context.object_shadows.draw_silhouette(
-				target, cell.sprite, cell.frame,
+			// the canopy's current wind frame, so the mask hole and depth stamp move with the drawn tree
+			const object_art_ref art_ref = object_art_of(item.object->display_id);
+			const std::size_t frame =
+				object_frame_now(*item.object, art_ref, m_ambient_life_seconds + extra_seconds);
+			art_ref.shadows->draw_silhouette(
+				target, art_ref.sheet, frame,
 				m_camera.origin_x() + item.object->tile_x * tile_pixels - object_anchor_offset,
 				m_camera.origin_y() + item.object->tile_y * tile_pixels - object_anchor_offset, tint);
 		}

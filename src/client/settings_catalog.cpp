@@ -1,5 +1,6 @@
 #include "settings_catalog.h"
 
+#include "chat_message_face.h" // the chat font row's range
 #include "game_settings.h"
 #include "graphics_settings.h"
 #include "lang.h"
@@ -27,9 +28,11 @@ namespace hb::client::settings_catalog
 
 		// entries are stored grouped by section, in display order
 		constexpr std::string_view section_display = "settings.section_display";
-		constexpr std::string_view section_interface = "settings.section_interface";
 		constexpr std::string_view section_quality = "settings.section_quality";
-		constexpr std::string_view section_numeric = "settings.section_numeric";
+		constexpr std::string_view section_scaling = "settings.section_scaling";
+		constexpr std::string_view section_hud = "settings.section_hud";
+		constexpr std::string_view section_chat = "settings.section_chat";
+		constexpr std::string_view section_movement = "settings.section_movement";
 		constexpr std::string_view section_confirmations = "settings.section_confirmations";
 		constexpr std::string_view section_specific_sounds = "settings.section_specific_sounds";
 
@@ -190,7 +193,7 @@ namespace hb::client::settings_catalog
 
 		// --- the table: label, control, hint, section AND binding on one row, so a mismatch shows ---------
 
-		constexpr std::array<entry, 14> graphics_entries{{
+		constexpr std::array<entry, 9> graphics_entries{{
 			{setting_id::resolution, kind::dropdown, "settings.row_resolution", "settings.hint_resolution",
 			 section_display,
 			 [](const settings_bundle& values) {
@@ -272,41 +275,11 @@ namespace hb::client::settings_catalog
 			 [](settings_bundle& values, setting_value chosen) { values.graphics.vsync = chosen.as_bool(); },
 			 live_graphics},
 
-			{setting_id::ui_scale, kind::dropdown, "settings.row_ui_scale", "settings.hint_ui_scale",
-			 section_interface,
-			 [](const settings_bundle& values) {
-				 return setting_value::from_index(nearest_index_float(ui_scale_presets, values.graphics.ui_scale));
-			 },
-			 [](settings_bundle& values, setting_value chosen) {
-				 assign_preset(ui_scale_presets, chosen, values.graphics.ui_scale);
-			 },
-			 ui_scale_change, nullptr, true},
-
-			{setting_id::bar_scale, kind::slider, "settings.row_bar_scale", "settings.hint_bar_scale",
-			 section_interface,
-			 [](const settings_bundle& values) { return setting_value::from_number(values.graphics.action_bar_scale); },
-			 [](settings_bundle& values, setting_value chosen) { values.graphics.action_bar_scale = chosen.as_number(); },
-			 save_graphics, nullptr, true},
-
-			// read live at draw time by the cursor draw, so there is nothing to re-apply - just save it
-			{setting_id::cursor_scale, kind::slider, "settings.row_cursor_scale", "settings.hint_cursor_scale",
-			 section_interface,
-			 [](const settings_bundle& values) { return setting_value::from_number(values.graphics.cursor_scale); },
-			 [](settings_bundle& values, setting_value chosen) { values.graphics.cursor_scale = chosen.as_number(); },
-			 save_graphics},
-
 			{setting_id::world_antialiasing, kind::segmented, "settings.row_world_antialiasing",
 			 "settings.hint_world_antialiasing", section_quality,
 			 [](const settings_bundle& values) { return read_aa_strength(values.graphics.world_antialiasing); },
 			 [](settings_bundle& values, setting_value chosen)
 			 { write_aa_strength(chosen, values.graphics.world_antialiasing); },
-			 live_graphics},
-
-			{setting_id::ui_antialiasing, kind::segmented, "settings.row_ui_antialiasing",
-			 "settings.hint_ui_antialiasing", {},
-			 [](const settings_bundle& values) { return read_aa_strength(values.graphics.ui_antialiasing); },
-			 [](settings_bundle& values, setting_value chosen)
-			 { write_aa_strength(chosen, values.graphics.ui_antialiasing); },
 			 live_graphics},
 
 			{setting_id::shadows, kind::dropdown, "settings.row_shadows", "settings.hint_shadows", section_quality,
@@ -325,13 +298,6 @@ namespace hb::client::settings_catalog
 			 [](const settings_bundle& values) { return setting_value::from_bool(values.graphics.invisibility_ripple); },
 			 [](settings_bundle& values, setting_value chosen) { values.graphics.invisibility_ripple = chosen.as_bool(); },
 			 live_graphics},
-
-			// read live by the world draw (HB-0400): unticked, a walk click leaves no ring and none is baked
-			{setting_id::tap_marker, kind::toggle, "settings.row_tap_marker", "settings.hint_tap_marker",
-			 section_quality,
-			 [](const settings_bundle& values) { return setting_value::from_bool(values.graphics.tap_marker); },
-			 [](settings_bundle& values, setting_value chosen) { values.graphics.tap_marker = chosen.as_bool(); },
-			 live_graphics},
 		}};
 
 		// --- the Sound tab's specific-sound toggles: one row per sound family; more are added here ------------
@@ -343,27 +309,81 @@ namespace hb::client::settings_catalog
 			 save_sound},
 		}};
 
-		constexpr std::array<entry, 10> game_entries{{
+		constexpr std::array<entry, 14> interface_entries{{
+			{setting_id::ui_scale, kind::dropdown, "settings.row_ui_scale", "settings.hint_ui_scale",
+			 section_scaling,
+			 [](const settings_bundle& values) {
+				 return setting_value::from_index(nearest_index_float(ui_scale_presets, values.graphics.ui_scale));
+			 },
+			 [](settings_bundle& values, setting_value chosen) {
+				 assign_preset(ui_scale_presets, chosen, values.graphics.ui_scale);
+			 },
+			 ui_scale_change, nullptr, true},
+
+			{setting_id::action_bar_scale, kind::slider, "settings.row_bar_scale", "settings.hint_bar_scale",
+			 section_scaling,
+			 [](const settings_bundle& values) { return setting_value::from_number(values.graphics.action_bar_scale); },
+			 [](settings_bundle& values, setting_value chosen) { values.graphics.action_bar_scale = chosen.as_number(); },
+			 save_graphics, nullptr, true},
+
+			// read live at draw time by the cursor draw, so there is nothing to re-apply - just save it
+			{setting_id::cursor_scale, kind::slider, "settings.row_cursor_scale", "settings.hint_cursor_scale",
+			 section_scaling,
+			 [](const settings_bundle& values) { return setting_value::from_number(values.graphics.cursor_scale); },
+			 [](settings_bundle& values, setting_value chosen) { values.graphics.cursor_scale = chosen.as_number(); },
+			 save_graphics},
+
+			{setting_id::ui_antialiasing, kind::segmented, "settings.row_ui_antialiasing",
+			 "settings.hint_ui_antialiasing", section_scaling,
+			 [](const settings_bundle& values) { return read_aa_strength(values.graphics.ui_antialiasing); },
+			 [](settings_bundle& values, setting_value chosen)
+			 { write_aa_strength(chosen, values.graphics.ui_antialiasing); },
+			 live_graphics},
+
 			{setting_id::show_minimap, kind::toggle, "settings.row_show_minimap", "settings.hint_show_minimap",
-			 section_interface,
+			 section_hud,
 			 [](const settings_bundle& values) { return setting_value::from_bool(values.game.show_minimap); },
 			 [](settings_bundle& values, setting_value chosen) { values.game.show_minimap = chosen.as_bool(); },
 			 save_game},
 
 			{setting_id::show_stat_values, kind::toggle, "settings.row_show_stat_values",
-			 "settings.hint_show_stat_values", section_interface,
+			 "settings.hint_show_stat_values", section_hud,
 			 [](const settings_bundle& values) { return setting_value::from_bool(values.game.show_stat_values); },
 			 [](settings_bundle& values, setting_value chosen) { values.game.show_stat_values = chosen.as_bool(); },
 			 save_game},
 
 			{setting_id::show_exp_value, kind::toggle, "settings.row_show_exp_value", "settings.hint_show_exp_value",
-			 section_interface,
+			 section_hud,
 			 [](const settings_bundle& values) { return setting_value::from_bool(values.game.show_exp_value); },
 			 [](settings_bundle& values, setting_value chosen) { values.game.show_exp_value = chosen.as_bool(); },
 			 save_game},
 
+			{setting_id::stat_format, kind::dropdown, "settings.row_stat_format", "settings.hint_stat_format",
+			 section_hud,
+			 [](const settings_bundle& values) { return setting_value::from_index(static_cast<int>(values.game.stat_format)); },
+			 [](settings_bundle& values, setting_value chosen) {
+				 values.game.stat_format = static_cast<stat_value_format>(chosen.as_index());
+			 },
+			 save_game},
+
+			{setting_id::exp_format, kind::dropdown, "settings.row_exp_format", "settings.hint_exp_format",
+			 section_hud,
+			 [](const settings_bundle& values) { return setting_value::from_index(static_cast<int>(values.game.exp_format)); },
+			 [](settings_bundle& values, setting_value chosen) {
+				 values.game.exp_format = static_cast<exp_value_format>(chosen.as_index());
+			 },
+			 save_game},
+
+			{setting_id::fps_readout, kind::dropdown, "settings.row_fps_readout", "settings.hint_fps_readout",
+			 section_hud,
+			 [](const settings_bundle& values) { return setting_value::from_index(static_cast<int>(values.game.fps_readout)); },
+			 [](settings_bundle& values, setting_value chosen) {
+				 values.game.fps_readout = static_cast<fps_display>(chosen.as_index());
+			 },
+			 save_game},
+
 			{setting_id::ground_names, kind::dropdown, "settings.row_ground_names", "settings.hint_ground_names",
-			 section_interface,
+			 section_hud,
 			 [](const settings_bundle& values) { return setting_value::from_index(static_cast<int>(values.game.ground_names)); },
 			 [](settings_bundle& values, setting_value chosen) {
 				 values.game.ground_names = static_cast<ground_names_mode>(chosen.as_index());
@@ -372,34 +392,46 @@ namespace hb::client::settings_catalog
 
 			// the chat log's resize grip, read live; turning it off locks the current size rather than resetting it
 			{setting_id::chat_resizable, kind::toggle, "settings.row_chat_resizable",
-			 "settings.hint_chat_resizable", section_interface,
+			 "settings.hint_chat_resizable", section_chat,
 			 [](const settings_bundle& values) { return setting_value::from_bool(values.game.chat_resizable); },
 			 [](settings_bundle& values, setting_value chosen) { values.game.chat_resizable = chosen.as_bool(); },
 			 save_game},
 
-			{setting_id::stat_format, kind::dropdown, "settings.row_stat_format", "settings.hint_stat_format",
-			 section_numeric,
-			 [](const settings_bundle& values) { return setting_value::from_index(static_cast<int>(values.game.stat_format)); },
+			// HB-0610: whole px around the shared chat face, read live by every chat surface (chat_message_face.h)
+			{setting_id::chat_font_size, kind::slider, "settings.row_chat_font_size", "settings.hint_chat_font_size",
+			 section_chat,
+			 [](const settings_bundle& values) {
+				 const int offset = clamp_chat_font_offset(values.game.chat_font_offset);
+				 return setting_value::from_number(static_cast<float>(offset));
+			 },
 			 [](settings_bundle& values, setting_value chosen) {
-				 values.game.stat_format = static_cast<stat_value_format>(chosen.as_index());
+				 const int offset = static_cast<int>(std::lround(chosen.as_number()));
+				 values.game.chat_font_offset = clamp_chat_font_offset(offset);
 			 },
 			 save_game},
 
-			{setting_id::exp_format, kind::dropdown, "settings.row_exp_format", "settings.hint_exp_format",
-			 section_numeric,
-			 [](const settings_bundle& values) { return setting_value::from_index(static_cast<int>(values.game.exp_format)); },
-			 [](settings_bundle& values, setting_value chosen) {
-				 values.game.exp_format = static_cast<exp_value_format>(chosen.as_index());
-			 },
+			// HB-0563: a status feed line when a friend comes online
+			{setting_id::friend_online_notice, kind::toggle, "settings.row_friend_online_notice",
+			 "settings.hint_friend_online_notice", section_chat,
+			 [](const settings_bundle& values) { return setting_value::from_bool(values.game.friend_online_notice); },
+			 [](settings_bundle& values, setting_value chosen) { values.game.friend_online_notice = chosen.as_bool(); },
+			 save_game},
+		}};
+
+		constexpr std::array<entry, 4> gameplay_entries{{
+			// the run LATCH (Ctrl+R drives the same field and saves it too): kept between sessions
+			{setting_id::run_toggle, kind::toggle, "settings.row_run_toggle", "settings.hint_run_toggle",
+			 section_movement,
+			 [](const settings_bundle& values) { return setting_value::from_bool(values.game.run_toggle); },
+			 [](settings_bundle& values, setting_value chosen) { values.game.run_toggle = chosen.as_bool(); },
 			 save_game},
 
-			{setting_id::fps_readout, kind::dropdown, "settings.row_fps_readout", "settings.hint_fps_readout",
-			 section_numeric,
-			 [](const settings_bundle& values) { return setting_value::from_index(static_cast<int>(values.game.fps)); },
-			 [](settings_bundle& values, setting_value chosen) {
-				 values.game.fps = static_cast<fps_display>(chosen.as_index());
-			 },
-			 save_game},
+			// read live by the world draw (HB-0400): unticked, a walk click leaves no ring and none is baked
+			{setting_id::tap_marker, kind::toggle, "settings.row_tap_marker", "settings.hint_tap_marker",
+			 section_movement,
+			 [](const settings_bundle& values) { return setting_value::from_bool(values.graphics.tap_marker); },
+			 [](settings_bundle& values, setting_value chosen) { values.graphics.tap_marker = chosen.as_bool(); },
+			 live_graphics},
 
 			// phrased "don't warn me", so the drop row stores the INVERSE of the field it binds
 			{setting_id::dont_warn_drop, kind::toggle, "settings.row_dont_warn_drop", "settings.hint_dont_warn_drop",
@@ -427,7 +459,7 @@ namespace hb::client::settings_catalog
 
 #ifdef DEF_CLAUDE_TESTING
 		// the dev diagnostics: every row session-only except the shadow copy of the real graphics setting
-		constexpr std::array<entry, 19> debug_entries{{
+		constexpr std::array<entry, 18> debug_entries{{
 			{setting_id::debug_perf, kind::toggle, "settings.row_debug_perf", "settings.hint_debug_perf", {},
 			 [](const settings_bundle& values) { return setting_value::from_bool(values.game.debug_perf); },
 			 [](settings_bundle& values, setting_value chosen) { values.game.debug_perf = chosen.as_bool(); },
@@ -456,11 +488,6 @@ namespace hb::client::settings_catalog
 			{setting_id::debug_free_cam, kind::toggle, "settings.row_debug_free_cam", "settings.hint_debug_free_cam", {},
 			 [](const settings_bundle& values) { return setting_value::from_bool(values.game.debug_free_cam); },
 			 [](settings_bundle& values, setting_value chosen) { values.game.debug_free_cam = chosen.as_bool(); },
-			 session_only},
-			// the run LATCH (Ctrl+R) - gameplay state, not a diagnostic, but it lives on this tab with the keys
-			{setting_id::debug_run, kind::toggle, "settings.row_debug_run", "settings.hint_debug_run", {},
-			 [](const settings_bundle& values) { return setting_value::from_bool(values.game.run_toggle); },
-			 [](settings_bundle& values, setting_value chosen) { values.game.run_toggle = chosen.as_bool(); },
 			 session_only},
 			// the SAME setting as the Graphics row, repeated for a side-by-side, with that row's binding and applies
 			{setting_id::debug_shadow, kind::dropdown, "settings.row_debug_shadow", "settings.hint_debug_shadow", {},
@@ -539,8 +566,10 @@ namespace hb::client::settings_catalog
 		{
 		case category::graphics:
 			return graphics_entries;
-		case category::game:
-			return game_entries;
+		case category::user_interface:
+			return interface_entries;
+		case category::gameplay:
+			return gameplay_entries;
 		case category::system:
 			return system_entries;
 		case category::debug:
@@ -677,8 +706,10 @@ namespace hb::client::settings_catalog
 			return "settings.tab_system";
 		case category::graphics:
 			return "settings.tab_graphics";
-		case category::game:
-			return "settings.tab_game";
+		case category::user_interface:
+			return "settings.tab_interface";
+		case category::gameplay:
+			return "settings.tab_gameplay";
 		case category::sound:
 			return "settings.tab_sound";
 		case category::debug:
@@ -691,8 +722,9 @@ namespace hb::client::settings_catalog
 	std::span<const category> active_categories()
 	{
 		// display order; DEBUG STAYS LAST: release drops it by shortening this span, so moving it ships the dev tab
-		static constexpr std::array<category, 5> all_categories{
-			{category::system, category::graphics, category::game, category::sound, category::debug}};
+		static constexpr std::array<category, 6> all_categories{{category::system, category::graphics,
+		                                                         category::user_interface, category::gameplay,
+		                                                         category::sound, category::debug}};
 		static_assert(all_categories.back() == category::debug,
 		              "release hides Debug by dropping the last entry - keep it last");
 

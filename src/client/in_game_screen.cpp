@@ -2,6 +2,7 @@
 
 #include "agent_journal.h" // gated internally by DEF_CLAUDE_TESTING
 #include "angles.h"
+#include "asset_archives.h" // the trees group is decoded once for its masks and sprites
 #include "asset_ids.h"
 #include "character_select_screen.h"
 #include "item_text.h" // display_name: the feed names items as the tooltip does
@@ -25,6 +26,7 @@
 #include "tile_sheet_set.h"
 #include "ui_colors.h"  // element_color - the palette a spell's damage number is tinted from
 #include "ui_effects.h" // make_glow (the shared radial falloff every soft light draws with)
+#include "ui_math.h"    // with_alpha_value (the Character button pulse)
 #include "world_assets.h"
 
 #include "shared/game/creature.h"
@@ -55,6 +57,7 @@
 #include <string_view>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
 // The in-game screen's core: construction, world entry, warps, map load, death marks, the world clock, update and render.
 // Members declared in in_game_screen.h.
@@ -155,10 +158,35 @@ namespace hb::client
 		m_npc_bar.m_on_choice = [this](std::uint32_t guid, std::uint32_t id)
 		{ send_npc_choice_request(guid, id); };
 		m_npc_bar.m_on_leave = [this](std::uint32_t guid) { send_npc_leave_request(guid); };
+		// HB-0618: a modal opening takes the pointer from the layers outside the manager too
+		m_dialogs.set_on_modal_opened([this]() { cancel_layer_presses(); });
 		// the chat input line goes straight to the wire; nothing is echoed locally, so a sent line only
 		// appears once the server broadcasts it back (.claude/design/plans/completed/chat_system.md)
 		m_chat.m_on_send = [this](hb::shared::net::chat_channel channel, const std::string& text)
 		{ send_chat_request(channel, text); };
+		// HB-0562: whispers (the whisper channel and the Messages pane) and the Messages pane's presence ask; the line
+		// renders when the server's echo arrives, never locally
+		m_chat.m_on_whisper = [this](const std::string& target, const std::string& text)
+		{
+			if (!m_networked)
+			{
+				return; // whispers are server-routed; a local test has nobody to deliver to
+			}
+			hb::shared::net::whisper_send_request request;
+			request.target_name = target;
+			request.text = text;
+			m_connection.queue(request.serialize());
+		};
+		m_chat.m_on_presence_query = [this](const std::vector<std::string>& names)
+		{
+			if (!m_networked)
+			{
+				return;
+			}
+			hb::shared::net::whisper_presence_query query;
+			query.names = names;
+			m_connection.queue(query.serialize());
+		};
 		// HB-0478: "/" lines resolve against the cached command list and go out as commands, never as chat
 		m_chat.m_commands = [this]() { return &m_context.content.chat_commands(); };
 		m_chat.m_resolve_text = [this](const std::string& key)
@@ -181,6 +209,8 @@ namespace hb::client
 		{ return send_chat_command_request(command_id, request_id, args); };
 		// HB-0480: a command's ok reply is a status line; its errors stay in the chat log
 		m_chat.m_on_status = [this](std::string text) { m_status_feed.push_plain(status_kind::info, std::move(text)); };
+		wire_social(); // HB-0563: the Social tab's requests out
+		wire_mail();   // HB-0605: the mailbox's requests out
 #ifdef DEF_CLAUDE_TESTING
 		chat_command_input::self_test();
 		if (rich_text::self_test()) // HB-0481: the markup rules and the argument-injection guard
@@ -212,6 +242,8 @@ namespace hb::client
 
 	in_game_screen::~in_game_screen()
 	{
+		// the hook captures this; windows closing below must never call back into a half-destroyed screen
+		m_dialogs.set_on_modal_opened(nullptr);
 		// a burning ground field's crackle is a LOOP the mixer holds by handle, and the spell layer is what
 		// stops it - so clear that first, or the fire would play on under the menu
 		m_spells.clear();
@@ -220,6 +252,9 @@ namespace hb::client
 		m_context.audio.clear_listener();
 		// fade the time-of-day ambiance bed out so it does not linger under the menu ambiance
 		m_ambient.stop(m_context.audio);
+		// HB-0612: the chat dialog's input is attached to m_chat, which dies before m_dialogs; close the dialog while
+		// both are alive so its detach never reaches a destroyed overlay
+		m_dialogs.close_by_id(dialog_id::chat);
 	}
 
 	void in_game_screen::apply_camera_zoom(float zoom)
@@ -245,7 +280,6 @@ namespace hb::client
 		g.debug_free_cam = false;
 		g.debug_camera_zoom = default_camera_zoom;
 		g.debug_minimap_zoom = default_minimap_zoom;
-		g.run_toggle = false;
 	}
 
 	void in_game_screen::mark_enter_failed(std::string_view reason_id)
@@ -332,6 +366,7 @@ namespace hb::client
 		m_map_name = spawn.map_name;
 		apply_pending_weather_for_current_map(); // the entry weather rides the same flush as this response
 		m_phase = phase::entered;
+		m_mail.forget_takes(); // HB-0605: a take from before this entry is never answered now
 #ifdef DEF_CLAUDE_TESTING
 		journal_map_changed(previous_map, spawn.x, spawn.y, "entry");
 #endif
@@ -662,6 +697,19 @@ namespace hb::client
 		static_cast<void>(
 			m_context.object_sprites.load_group(m_context.target, m_context.archives, "sprites/objects"));
 		static_cast<void>(m_context.object_shadows.load(m_context.archives, "sprites/objects"));
+		// HB-0613: the tree wind frames ride the same fallback, decoded once for masks and sprites (HB-0173); a
+		// missing group leaves the trees static
+		if (m_context.tree_shadows.is_loaded())
+		{
+			return;
+		}
+		std::vector<loaded_sprite> tree_frames = m_context.archives.load_group(tree_frames_group);
+		const bool trees_shadowed = m_context.tree_shadows.load_decoded(tree_frames, tree_frames_group);
+		if (!trees_shadowed
+		    || !m_context.tree_sprites.load_decoded(m_context.target, std::move(tree_frames), tree_frames_group))
+		{
+			hb::log::warning("tree wind frames '{}' did not load - trees draw static", tree_frames_group);
+		}
 	}
 
 	void in_game_screen::show_notice(hb::shared::net::notice_code code, std::uint32_t subject_item_id)
@@ -689,7 +737,7 @@ namespace hb::client
 			if (const panel_item* used = m_last_use_seconds > 0.0 ? find_owned_item_by_guid(m_last_use_guid) : nullptr;
 			    used != nullptr)
 			{
-				const std::string name = item_display_name(used->item_id, used->name);
+				const std::string name = item_text::display_name(m_context.content, used->name);
 				m_status_feed.push(status_kind::warning, "feed.item_not_ready", {name});
 				m_last_use_seconds = 0.0;
 				return;
@@ -821,8 +869,8 @@ namespace hb::client
 					? m_context.content.item_of(static_cast<std::uint16_t>(subject_item_id))
 					: nullptr;
 			m_status_feed.push(status_kind::warning, "world.notice.not_enough_currency",
-			                   {item_display_name(static_cast<int>(subject_item_id),
-			                                      currency != nullptr ? currency->item_name : std::string_view{})});
+			                   {item_text::display_name(m_context.content,
+			                                           currency != nullptr ? currency->item_name : std::string_view{})});
 		}
 			return;
 		// HB-0597 dyes: 43 confirms, 44 / 45 / 46 refuse
@@ -893,11 +941,6 @@ namespace hb::client
 		ease_bar_fill(m_exp_fill, real, step_seconds);
 	}
 
-	std::string in_game_screen::item_display_name(int item_id, std::string_view internal_name) const
-	{
-		return item_text::display_name(m_context.content, internal_name, item_id);
-	}
-
 	std::int64_t in_game_screen::bag_count_of(const std::vector<panel_item>& bag, std::uint32_t item_id)
 	{
 		std::int64_t total = 0;
@@ -937,7 +980,7 @@ namespace hb::client
 			const std::int64_t gained = unclaimed(m_pending_pickup_item_id);
 			if (gained > 0)
 			{
-				const std::string name = item_display_name(static_cast<int>(m_pending_pickup_item_id), m_pending_pickup_name);
+				const std::string name = item_text::display_name(m_context.content, m_pending_pickup_name);
 				m_status_feed.push(status_kind::loot, "feed.pickup", {name, std::to_string(gained)});
 				m_pending_pickup_item_id = 0;
 				m_pending_pickup_seconds = 0.0;
@@ -1305,16 +1348,17 @@ namespace hb::client
 		m_npc_bar.update(step_seconds); // typewriter reveal + caret clock + live localization refresh
 		// The status row's hover dwell and countdowns, aged here every frame rather than in the draw.
 		m_status_icons.update(step_seconds, m_status_icon_hover);
+		update_mail_icon(step_seconds); // HB-0605: the HUD mail icon's arrival flash and hover
 		// HB-0423: the hovered action-bar cell's hint, shown once the cursor has rested on it
 		// none under a modal, a window or item drag, or a held cell press: the empty candidate restarts the dwell, so
 		// a window opened by the press never inherits a timed-out hint
-		const bool hint_blocked = m_dialogs.has_modal() || m_dialogs.any_capturing() ||
-		                          m_dialogs.broker().active() || m_hud_pressed_action >= 0;
+		const bool hint_blocked = hud_hints_blocked();
 		m_hud_action_hint.set_candidate(m_hud_action_hover >= 0 && !hint_blocked
 		                                    ? hud_action_hint_ids[static_cast<std::size_t>(m_hud_action_hover)]
 		                                    : std::string_view{});
 		m_hud_action_hint.update(step_seconds);
 		m_chat.set_casting(is_charging_spell()); // HB-0494: the scrim stands down during a wind-up
+		m_chat.set_hidden_by_dialog(m_dialogs.is_open(dialog_id::chat)); // the top-left block yields to the chat dialog
 		m_chat.update(step_seconds);    // line ages, the scrollbar's hover fade, the local send cooldown
 		m_say.update(step_seconds);     // the overhead lines: ages the live one, then puts the next queued up
 		// gentle brightness "breathe" for the action-bar Character button while stat points are unspent (mirrors
@@ -1331,7 +1375,8 @@ namespace hb::client
 			m_sky_time01 = *m_agent_sky_time_override; // set_time_of_day: the lighting holds this t
 		}
 #endif
-		m_ambient_life_seconds += step_seconds;  // the tree-sway / firefly clock
+		m_ambient_life_seconds += step_seconds;  // the tree wind / firefly clock
+		note_tree_sway_setting();
 		m_set_shadow_trail.prune(m_ambient_life_seconds);
 		advance_bubble(step_seconds);            // HB-0342: the see-through bubble's fade and box
 		m_status_aura_seconds += step_seconds;   // the ONE clock every status aura on screen takes its frame from
@@ -2832,6 +2877,7 @@ namespace hb::client
 			// The status hover is cleared before the bar's guard, so a frame without a bar has none.
 			m_status_icon_hover = -1;
 			m_hud_action_hover = -1; // the action-bar hint's cell likewise (HB-0423)
+			m_hud_vital_hint.clear(); // and the stamina / hunger read-out (HB-0560)
 			if (m_vitals.max_hp > 0)
 			{
 				sprite& hud = m_context.ui_widgets[ui_widgets::hud];
@@ -2988,14 +3034,13 @@ namespace hb::client
 				{
 					const rect cchar = hud_scale_rect(t, hud_action_cell_rect(hud_character_cell));
 					constexpr double pulse_peak_alpha = 130.0;
-					constexpr color pulse_tint{255, 232, 168, 255};
 					const std::size_t char_frame =
 						ui_widgets::hud_action_first + static_cast<std::size_t>(hud_character_cell);
 					const auto glow = static_cast<std::uint8_t>(std::lround(pulse_peak_alpha * m_hud_pulse));
 					// re-draw the button's OWN icon additively (not a flat rect) so the glow is exactly the button
 					// shape + size at any HUD scale, matching the sheet's Level-Up pulse.
 					hud.draw_tinted_scaled_additive(target, char_frame, fit_action_cell_art(cchar, hud.get_frame(char_frame)),
-					                                color{pulse_tint.r, pulse_tint.g, pulse_tint.b, glow});
+					                                with_alpha_value(ui_colors::level_up_glow, glow));
 				}
 
 				// Exp bar: only the fill clips to experience / experience_next; next == 0 is the cap, drawn full.
@@ -3030,20 +3075,18 @@ namespace hb::client
 				{
 					blit(ui_widgets::hud_level_holder, hud_x + hud_level_x, hud_y + hud_level_y);
 					const auto badge = hud.get_frame(ui_widgets::hud_level_holder);
-					constexpr color level_number_color{235, 225, 200, 255}; // warm near-white glow under ADD blend
 					const std::string text = std::format("{}", m_vitals.level);
 					const rect anchor{hud_x + hud_level_x, hud_y + hud_level_y, badge.logical_width(),
 					                  badge.logical_height()};
 					draw_hud_number(target, t, anchor, hud_number_align::badge_centred, text, font_face::general_bold,
-					                hud_level_number_px, level_number_color, true);
+					                hud_level_number_px, ui_colors::hud_level_number, true);
 				}
 
 				// The map name, centred in the info panel (the coordinates hang under the minimap, minimap_dialog).
 				{
-					constexpr color map_text_color{224, 214, 188, 255}; // warm parchment label over the wooden bar
 					// non-additive: draw_hud_number lays its own 1px drop shadow under the flat label
 					draw_hud_number(target, t, info_panel, hud_number_align::centred, localized_map_name(),
-					                font_face::overlay_small, hud_map_line_px, map_text_color, false);
+					                font_face::overlay_small, hud_map_line_px, ui_colors::hud_map_name, false);
 				}
 
 				// The status icon row above the bar: positive left, negative right, laid out in HUD-local space.
@@ -3063,50 +3106,11 @@ namespace hb::client
 					m_status_icon_hover = m_status_icons.slot_at(sx, sy);
 				}
 
-				// Stamina / hunger hover tooltips, hit-tested in unscaled HUD space.
-				{
-					int lx = 0;
-					int ly = 0;
-					hud_local_point(m_context.mouse_x, m_context.mouse_y, lx, ly);
-					const rect stamina_bar{hud_x + hud_stamina_x, hud_y + hud_bar_v_y, hud_bar_v_w, hud_bar_v_h};
-					const rect hunger_bar{hud_x + hud_hunger_x, hud_y + hud_bar_v_y, hud_bar_v_w, hud_bar_v_h};
-					std::string tip;
-					if (stamina_bar.contains(lx, ly))
-					{
-						tip = std::vformat(std::string(lang::get("world.tooltip.stamina")),
-						                   std::make_format_args(m_vitals.sp, m_vitals.max_sp));
-					}
-					else if (hunger_bar.contains(lx, ly))
-					{
-						const int pct =
-							m_vitals.max_hunger > 0 ? m_vitals.hunger * percent_full / m_vitals.max_hunger : 0;
-						tip = std::vformat(std::string(lang::get("world.tooltip.hunger")), std::make_format_args(pct));
-					}
-					if (!tip.empty())
-					{
-						font& f = m_context.font_regular;
-						constexpr int pad = 4;
-						constexpr int cursor_offset_x = 14; // right of the pointer's tip, clear of the sprite
-						constexpr int cursor_gap_y = 4;
-						constexpr color fill_color{18, 16, 14, 235};
-						constexpr color text_color{235, 228, 210, 255};
-						constexpr color text_shadow_color{0, 0, 0, 255};
-						const int bw = f.measure_text(tip) + 2 * pad;
-						const int bh = f.get_line_height() + 2 * pad;
-						const int bx = std::clamp(m_context.mouse_x + cursor_offset_x, 0,
-						                          std::max(0, m_context.target.ui_width() - bw));
-						const int by = std::max(0, m_context.mouse_y - bh - cursor_gap_y);
-						const rect box{bx, by, bw, bh};
-						constexpr color border{120, 108, 86, 255};
-						target.fill_rect(box, fill_color);
-						target.fill_rect(rect{box.x, box.y, box.width, 1}, border);
-						target.fill_rect(rect{box.x, box.y + box.height - 1, box.width, 1}, border);
-						target.fill_rect(rect{box.x, box.y, 1, box.height}, border);
-						target.fill_rect(rect{box.x + box.width - 1, box.y, 1, box.height}, border);
-						f.draw_text_shadowed(target, tip, box.x + pad, box.y + pad, text_color, text_shadow_color);
-					}
-				}
+				// HB-0605: the mail icon over the bar's centre while letters wait unread
+				draw_mail_icon(target);
 
+				// Stamina / hunger hover tooltips, hit-tested in unscaled HUD space; drawn after the modals, below
+				m_hud_vital_hint = hud_vital_hint();
 			}
 
 			// the NPC conversation bar rides just ABOVE the HUD action bar (non-modal: the world stays
@@ -3139,6 +3143,10 @@ namespace hb::client
 			// the status icon row's own tooltip, for the same reason and after the same modals: the row sits
 			// against the bottom of the view, which is precisely where the bar would paint over it.
 			m_status_icons.render_tooltip(target, m_status_icon_hover);
+			draw_mail_icon_tooltip(target); // HB-0605: how many letters wait, for the same reason
+			// the stamina / hunger read-out (HB-0560: it drew beneath the modals), last for the same reason
+			draw_hint_tooltip(target, m_context.font_general, m_hud_vital_hint, m_context.mouse_x, m_context.mouse_y,
+			                  m_context.target.ui_width(), native_height);
 			// the action-bar cell's name (HB-0423), last for the same reason
 			if (m_hud_action_hint.ready())
 			{
@@ -3175,6 +3183,36 @@ namespace hb::client
 		// Connecting / failed: the entering popup over the dusk backdrop.
 		m_dialogs.render_under_hud(target, m_context);
 	}
+	bool in_game_screen::hud_hints_blocked()
+	{
+		return m_dialogs.has_modal() || m_dialogs.any_capturing() || m_dialogs.broker().active() ||
+		       m_hud_pressed_action >= 0;
+	}
+
+	std::string in_game_screen::hud_vital_hint()
+	{
+		if (hud_hints_blocked())
+		{
+			return {};
+		}
+		int lx = 0;
+		int ly = 0;
+		hud_local_point(m_context.mouse_x, m_context.mouse_y, lx, ly);
+		const rect stamina_bar{hud_x + hud_stamina_x, hud_y + hud_bar_v_y, hud_bar_v_w, hud_bar_v_h};
+		const rect hunger_bar{hud_x + hud_hunger_x, hud_y + hud_bar_v_y, hud_bar_v_w, hud_bar_v_h};
+		if (stamina_bar.contains(lx, ly))
+		{
+			return lang::format("world.tooltip.stamina",
+			                    {std::to_string(m_vitals.sp), std::to_string(m_vitals.max_sp)});
+		}
+		if (hunger_bar.contains(lx, ly))
+		{
+			const int pct = m_vitals.max_hunger > 0 ? m_vitals.hunger * percent_full / m_vitals.max_hunger : 0;
+			return lang::format("world.tooltip.hunger", {std::to_string(pct)});
+		}
+		return {};
+	}
+
 	void in_game_screen::draw_critical_count(renderer& target, const rect& frame, int count)
 	{
 		font& body = m_context.font_combat;
@@ -3214,7 +3252,7 @@ namespace hb::client
 		{
 			if (!row.item_name.empty())
 			{
-				out.push_back(chat_value_candidate{item_text::display_name(content, row.item_name, id),
+				out.push_back(chat_value_candidate{item_text::display_name(content, row.item_name),
 				                                   name_uses[row.item_name] > 1 ? std::to_string(id) : row.item_name});
 			}
 		}
@@ -3322,7 +3360,7 @@ namespace hb::client
 			if (const auto row = content.items().find(static_cast<std::uint16_t>(item.item_id));
 			    row != content.items().end())
 			{
-				name = item_text::display_name(content, row->second.item_name, static_cast<int>(item.item_id));
+				name = item_text::display_name(content, row->second.item_name);
 			}
 			const bool worn = (item.flags & hb::shared::net::chat_value_flag_worn) != 0;
 			out.push_back(chat_value_candidate{

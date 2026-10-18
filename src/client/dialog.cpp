@@ -4,12 +4,15 @@
 #include "sound_manager.h"
 #include "content_box.h"
 #include "font.h"
+#include "game_settings.h"
 #include "graphics_settings.h"
 #include "item_drop_target.h"
 #include "lang.h"
+#include "scoped_flag.h"
 #include "screen.h"
 #include "sprite.h"
 #include "ui_colors.h"
+#include "ui_resize_grip.h"
 
 #include "shared/util/log.h"
 
@@ -43,6 +46,15 @@ namespace hb::client
 	int dialog::active_page() const
 	{
 		return m_tabs.empty() ? 0 : m_tabs.selected();
+	}
+
+	void dialog::set_tab_badge(int page, int count)
+	{
+		ensure_pages();
+		if (page >= 0)
+		{
+			m_tabs.set_badge(static_cast<std::size_t>(page), count);
+		}
 	}
 
 	void dialog::select_tab(int index)
@@ -97,6 +109,50 @@ namespace hb::client
 		compute_layout(ctx, content_area, tabs_top); // the bands follow the panel to its new place
 	}
 
+	void dialog::begin_resize(const event& press_raw, screen_context& ctx)
+	{
+		const rect drawn = local_to_screen(window_scale(ctx), m_panel);
+		m_uncorrected_size.reset(); // the user's drag decides the size from here
+		m_resize_left = drawn.x;
+		m_resize_top = drawn.y;
+		m_resize.begin(press_raw.x, press_raw.y, size_px{m_panel.width, m_panel.height});
+	}
+
+	void dialog::apply_resize(int raw_x, int raw_y, screen_context& ctx)
+	{
+		const std::optional<size_px> floor = min_size();
+		if (!floor.has_value())
+		{
+			m_resize.end(); // the window stopped being resizable mid-drag: it stays where it is
+			return;
+		}
+		const float scale = window_scale(ctx);
+		size_px wanted = m_resize.size_at(raw_x, raw_y, scale);
+		// the corner may not leave the view the moves keep to (the UI width, the action bar top): the drawn width is
+		// width x scale from the grabbed left edge
+		const int view_right = ctx.target.ui_width();
+		const int view_bottom = std::min(ctx.target.ui_height(), m_resize_floor_y);
+		// the tab strip hangs below the panel and is part of what must stay above the floor
+		const rect extent = frame_extent();
+		const int below = std::max(0, extent.y + extent.height - (m_panel.y + m_panel.height));
+		const int max_width = static_cast<int>(static_cast<float>(view_right - m_resize_left) / scale);
+		const int max_height = static_cast<int>(static_cast<float>(view_bottom - m_resize_top) / scale) - below;
+		wanted.width = std::clamp(wanted.width, floor->width, std::max(floor->width, max_width));
+		wanted.height = std::clamp(wanted.height, floor->height, std::max(floor->height, max_height));
+		set_size(wanted.width, wanted.height);
+		// when the minimum exceeds the room left, the window shifts back instead of running past the edge
+		const int drawn_width = static_cast<int>(std::lround(static_cast<float>(wanted.width) * scale));
+		const int drawn_height = static_cast<int>(std::lround(static_cast<float>(wanted.height + below) * scale));
+		const int left = std::max(0, std::min(m_resize_left, view_right - drawn_width));
+		const int top = std::max(0, std::min(m_resize_top, view_bottom - drawn_height));
+		// a window scales about its panel centre, so growing it moves its drawn corner: solve the position that keeps
+		// the grabbed top-left still
+		const float shrink = (1.0f - scale) / 2.0f;
+		set_position(left - static_cast<int>(std::lround(static_cast<float>(wanted.width) * shrink)),
+		             top - static_cast<int>(std::lround(static_cast<float>(wanted.height) * shrink)));
+		on_resized(ctx);
+	}
+
 	void dialog::keep_centred(screen_context& ctx)
 	{
 		const centred_for now{ctx.target.ui_width(), ctx.target.ui_height(), m_panel.width, m_panel.height,
@@ -111,7 +167,7 @@ namespace hb::client
 
 	bool dialog::is_capturing() const
 	{
-		return m_dragging || (m_pages_built && (page_has_open_popup(active_page()) || page_is_capturing()));
+		return m_dragging || m_resize.active() || (m_pages_built && (page_has_open_popup(active_page()) || page_is_capturing()));
 	}
 
 	bool dialog::hit(int x, int y) const
@@ -211,6 +267,7 @@ namespace hb::client
 			content_area = m_panel;
 			m_title_band = m_panel;
 			m_tab_band = rect{};
+			m_grip = resizable() ? resize_grip_rect(m_panel.x + m_panel.width, m_panel.y + m_panel.height) : rect{};
 			tabs_top = m_panel.y + m_panel.height;
 			return;
 		}
@@ -232,6 +289,10 @@ namespace hb::client
 		const int right_x = m_panel.x + m_panel.width - side - content_right_pad;
 		content_area = rect{left_x, content_top, std::max(0, right_x - left_x),
 		                    std::max(0, content_bottom - content_top)};
+
+		// the resize grip sits in the panel's bottom-right corner, inside the border
+		m_grip = resizable() ? resize_grip_rect(m_panel.x + m_panel.width - side, m_panel.y + m_panel.height - bottom)
+		                     : rect{};
 
 		// the title plate hangs above the panel; that header band is part of the draggable title bar
 		m_title_band = rect{m_panel.x, m_panel.y - header_h, m_panel.width, header_h + top_h};
@@ -258,6 +319,16 @@ namespace hb::client
 		const int housing = shows_close_button() ? close_housing_clearance : 0;
 		set_size(content_w + 2 * side + content_side_pad + content_right_pad,
 		         content_h + top_h + header_to_content_gap + housing + bottom + content_bottom_gap);
+	}
+
+	int dialog::content_width_for(int panel_w, screen_context& ctx) const
+	{
+		if (!draws_content_box_chrome())
+		{
+			return panel_w;
+		}
+		const int side = ctx.ui_widgets[ui_widgets::content_box].get_frame(ui_widgets::cb_thick_l).logical_width();
+		return std::max(0, panel_w - (2 * side + content_side_pad + content_right_pad));
 	}
 
 	int dialog::title_content_width(screen_context& ctx) const
@@ -291,7 +362,7 @@ namespace hb::client
 		style.bottom_ornament = false;
 		style.close_button = shows_close_button();
 		style.close_disabled = !can_close();
-		style.close_state = can_close() ? m_close_state : close_state_normal;
+		style.close_state = close_look();
 		style.defer_close_draw = true; // the close button is drawn later (after the contents) by render()
 		draw_content_box(target, kit, m_panel, style);
 		if (!m_title.empty())
@@ -318,10 +389,12 @@ namespace hb::client
 		compute_layout(ctx, bands.content_area, bands.tabs_top);
 
 		const int page = active_page();
+		before_page_bands(ctx);
 		const int header_h = page_header_height(page);
 		const int footer_h = page_footer_height(page);
 		const rect& content_area = bands.content_area;
-		bands.header_area = rect{content_area.x, content_area.y, content_area.width, header_h};
+		const int rise = header_h > 0 ? std::min(page_header_rise(page), max_header_rise()) : 0;
+		bands.header_area = rect{content_area.x, content_area.y - rise, content_area.width, header_h + rise};
 		bands.footer_area = rect{content_area.x, content_area.y + content_area.height - footer_h,
 		                         content_area.width, footer_h};
 		bands.scroll_viewport = rect{content_area.x, content_area.y + header_h, content_area.width,
@@ -374,6 +447,12 @@ namespace hb::client
 			m_tabs.render(target, kit, ctx.dialog_font_label);
 		}
 
+		// the resize grip rides over the content's corner, held gold while dragged
+		if (m_grip.width > 0)
+		{
+			draw_resize_grip(target, m_grip, m_resize.active() ? ui_colors::resize_grip_held : ui_colors::resize_grip_ink);
+		}
+
 		// the close button draws after the scroll view + tabs (they pass BEHIND it) but before the popup overlay
 		if (draws_content_box_chrome() && shows_close_button())
 		{
@@ -383,7 +462,7 @@ namespace hb::client
 			close_style.show_label = header_kind() == header_bar;
 			close_style.close_button = true;
 			close_style.close_disabled = !can_close();
-			close_style.close_state = can_close() ? m_close_state : close_state_normal;
+			close_style.close_state = close_look();
 			draw_content_box_close_button(target, kit, m_panel, close_style);
 		}
 
@@ -393,6 +472,12 @@ namespace hb::client
 
 	// (see .claude/design/decisions/dialog-base-and-routing.md)
 	bool dialog::handle_event(const event& incoming_raw, screen_context& ctx)
+	{
+		const scoped_flag handling(m_handling);
+		return route_event(incoming_raw, ctx);
+	}
+
+	bool dialog::route_event(const event& incoming_raw, screen_context& ctx)
 	{
 		ensure_pages();
 
@@ -408,9 +493,26 @@ namespace hb::client
 			{
 				m_dragging = false;
 				on_window_drag_end(); // e.g. the minimap snaps to the nearest corner
+				m_geometry_dirty = true;
 				return true;
 			}
 			return true; // swallow everything else mid-drag
+		}
+
+		if (m_resize.active())
+		{
+			// the grip tracks the cursor in RAW screen px, like the move drag above
+			if (incoming_raw.type == event_type::mouse_move)
+			{
+				apply_resize(incoming_raw.x, incoming_raw.y, ctx);
+			}
+			else if (incoming_raw.type == event_type::mouse_button_up && incoming_raw.button == mouse_button::left)
+			{
+				apply_resize(incoming_raw.x, incoming_raw.y, ctx);
+				m_resize.end();
+				m_geometry_dirty = true;
+			}
+			return true; // swallow everything else mid-resize
 		}
 
 		// map the cursor into this window's unscaled space, so every hit test runs against the layout rects
@@ -427,8 +529,9 @@ namespace hb::client
 			layout_tabs(bands.tabs_top, ctx.dialog_font_label, ctx.ui_widgets[ui_widgets::content_box]);
 		}
 
-		// an open popup gets first refusal: the header's controls (a filter dropdown), then the body's
-		if (page_has_open_popup(page))
+		// an open popup gets first refusal: the header's controls (a filter dropdown), then the body's; an in-window
+		// dropdown list (HB-0612) gets the same first refusal without capturing the mouse
+		if (page_has_open_popup(page) || page_has_open_list_popup(page))
 		{
 			if (bands.header_area.height > 0 && handle_page_header_event(incoming, page, bands.header_area, ctx))
 			{
@@ -479,8 +582,7 @@ namespace hb::client
 		if (can_close())
 		{
 			sprite& kit = ctx.ui_widgets[ui_widgets::content_box];
-			const bool over_close = content_box_close_rect(kit, m_panel).contains(incoming.x, incoming.y);
-			m_close_state = over_close ? close_state_hover : close_state_normal;
+			m_close.track(content_box_close_rect(kit, m_panel).contains(incoming.x, incoming.y));
 		}
 		m_tabs.handle_event(incoming);
 		const bool over_footer = bands.footer_area.height > 0 && bands.footer_area.contains(incoming.x, incoming.y);
@@ -514,9 +616,9 @@ namespace hb::client
 		{
 			// the title band hangs above the panel and counts as the window, as it does for the drag start
 			const bool over_title_band = m_title_band.contains(incoming.x, incoming.y);
-			if (!over_title_band && !m_panel.contains(incoming.x, incoming.y) && !over_ornament(incoming.x, incoming.y))
+			if (!hit(incoming.x, incoming.y))
 			{
-				return false; // outside the panel AND the title band: not ours, fall through to the world
+				return false; // outside the window's frame: not ours, fall through to the world
 			}
 			// the page gets first refusal over its VISIBLE content only (the inventory closes + cancels its drag
 			// there); anywhere else on the window, a right-press closes a dismissable window like its close button
@@ -540,10 +642,14 @@ namespace hb::client
 			return false;
 		}
 		sprite& kit = ctx.ui_widgets[ui_widgets::content_box];
-		if (can_close() && content_box_close_rect(kit, m_panel).contains(incoming.x, incoming.y))
+		if (can_close() && m_close.press(content_box_close_rect(kit, m_panel).contains(incoming.x, incoming.y)))
 		{
-			ctx.audio.play_ui_click();
-			dismiss();
+			m_close.track(true);
+			return true; // closes on the release inside (route_release)
+		}
+		if (m_grip.width > 0 && m_grip.contains(incoming.x, incoming.y)) // the grip overlaps the content's corner
+		{
+			begin_resize(incoming_raw, ctx);
 			return true;
 		}
 		if (m_tabs.handle_event(incoming)) // the tabs hang below the panel
@@ -552,8 +658,12 @@ namespace hb::client
 		}
 		if (bands.header_area.height > 0 && bands.header_area.contains(incoming.x, incoming.y))
 		{
-			handle_page_header_event(incoming, page, bands.header_area, ctx);
-			return true; // the header band is opaque, like the footer
+			const bool taken = handle_page_header_event(incoming, page, bands.header_area, ctx);
+			if (taken || page_header_rise(page) == 0)
+			{
+				return true; // the header band is opaque, like the footer
+			}
+			// a risen band is part of the window's top edge: its empty space still drags the window
 		}
 		if (bands.footer_area.height > 0 && bands.footer_area.contains(incoming.x, incoming.y))
 		{
@@ -565,10 +675,9 @@ namespace hb::client
 		{
 			return true;
 		}
-		if (m_title_band.contains(incoming.x, incoming.y) || m_panel.contains(incoming.x, incoming.y) ||
-		    over_ornament(incoming.x, incoming.y))
+		if (hit(incoming.x, incoming.y))
 		{
-			// only whitespace reaches here: the whole window is a drag handle. The grab offset is in RAW space so
+			// only whitespace reaches here (the tab band beside the tabs too): the whole window is a drag handle. The grab offset is in RAW space so
 			// the drag tracks the cursor 1:1 (see the mid-drag block in handle_event)
 			m_dragging = true;
 			m_drag_dx = incoming_raw.x - m_panel.x;
@@ -578,24 +687,83 @@ namespace hb::client
 		return false;
 	}
 
+	int dialog::close_look() const
+	{
+		if (!can_close())
+		{
+			return content_box_close_normal;
+		}
+		if (m_close.pressed())
+		{
+			return content_box_close_pressed;
+		}
+		return m_close.hot() ? content_box_close_hover : content_box_close_normal;
+	}
+
+	event dialog::released_nowhere(const event& incoming)
+	{
+		event outside = incoming;
+		outside.x = nowhere_coordinate;
+		outside.y = nowhere_coordinate;
+		return outside;
+	}
+
+	void dialog::cancel_press()
+	{
+		m_close.disarm();
+		// a move or resize cut short ends as a release would: where the panel is now, snapped and saved
+		if (m_dragging)
+		{
+			m_dragging = false;
+			on_window_drag_end(); // e.g. the minimap snaps to the nearest corner
+			m_geometry_dirty = true;
+		}
+		if (m_resize.active())
+		{
+			m_resize.end();
+			m_geometry_dirty = true;
+		}
+		for (scroll_view& scroll : m_page_scroll)
+		{
+			scroll.cancel_press();
+		}
+		cancel_page_press();
+	}
+
 	bool dialog::route_release(const event& incoming, int page, const page_bands& bands, screen_context& ctx)
 	{
-		if (bands.header_area.height > 0 && bands.header_area.contains(incoming.x, incoming.y))
+		if (incoming.button == mouse_button::left && m_close.armed())
 		{
-			handle_page_header_event(incoming, page, bands.header_area, ctx);
-			return true;
+			sprite& kit = ctx.ui_widgets[ui_widgets::content_box];
+			bool fired = false;
+			m_close.release(content_box_close_rect(kit, m_panel).contains(incoming.x, incoming.y), fired);
+			if (fired && can_close())
+			{
+				ctx.audio.play_ui_click();
+				dismiss();
+			}
+			return true; // the release of the X's own press
 		}
-		if (bands.footer_area.height > 0 && bands.footer_area.contains(incoming.x, incoming.y))
+		// Every release reaches the header's, the footer's and the body's controls wherever it lands: only the control
+		// that took the press fires or consumes it, and every other one lets go of a stale press (no control stays armed
+		// across bands). The bands stay opaque: a release over one never falls through to what is behind the window.
+		bool consumed = false;
+		if (bands.header_area.height > 0)
 		{
-			// the band's own controls get the release (the circle strip commits on it), then it goes no further
-			handle_page_footer_event(incoming, page, bands.footer_area, ctx);
-			return true; // the band is opaque: the release never reaches what is behind it
+			consumed = handle_page_header_event(incoming, page, bands.header_area, ctx);
 		}
-		if (bands.scroll->handle_event(incoming) || handle_page_event(incoming, page, ctx))
+		if (bands.footer_area.height > 0)
 		{
-			return true;
+			consumed = handle_page_footer_event(incoming, page, bands.footer_area, ctx) || consumed;
 		}
-		return false;
+		const bool in_header = bands.header_area.height > 0 && bands.header_area.contains(incoming.x, incoming.y);
+		const bool in_footer = bands.footer_area.height > 0 && bands.footer_area.contains(incoming.x, incoming.y);
+		// over a band the body hears a release OUTSIDE its controls: a body button scrolled under the band only lets
+		// go, never fires through it
+		const event body_release = in_header || in_footer ? released_nowhere(incoming) : incoming;
+		consumed = bands.scroll->handle_event(body_release) || consumed;
+		consumed = handle_page_event(body_release, page, ctx) || consumed;
+		return consumed || in_header || in_footer;
 	}
 
 	bool dialog::route_key(const event& incoming, int page, const page_bands& bands, screen_context& ctx)
@@ -613,6 +781,35 @@ namespace hb::client
 		{
 			page_scroll.update(step_seconds);
 		}
+	}
+
+	void dialog::scroll_page_to_end(int page)
+	{
+		if (page >= 0 && static_cast<std::size_t>(page) < m_page_scroll.size())
+		{
+			m_page_scroll[static_cast<std::size_t>(page)].scroll_to_end();
+		}
+	}
+
+	int dialog::page_scroll_target(int page) const
+	{
+		return page >= 0 && static_cast<std::size_t>(page) < m_page_scroll.size()
+		           ? m_page_scroll[static_cast<std::size_t>(page)].scroll_target()
+		           : 0;
+	}
+
+	void dialog::shift_page_scroll(int page, int delta)
+	{
+		if (page >= 0 && static_cast<std::size_t>(page) < m_page_scroll.size())
+		{
+			m_page_scroll[static_cast<std::size_t>(page)].shift_scroll(delta);
+		}
+	}
+
+	bool dialog::page_at_end(int page) const
+	{
+		return page < 0 || static_cast<std::size_t>(page) >= m_page_scroll.size()
+		       || m_page_scroll[static_cast<std::size_t>(page)].at_end();
 	}
 
 	void dialog::spawn(std::unique_ptr<dialog> child)
@@ -657,11 +854,17 @@ namespace hb::client
 
 	void dialog::cursor_local_point(screen_context& ctx, int& local_x, int& local_y) const
 	{
-		local_x = ctx.mouse_x;
-		local_y = ctx.mouse_y;
+		screen_point_local(ctx, ctx.mouse_x, ctx.mouse_y, local_x, local_y);
+	}
+
+	void dialog::screen_point_local(const screen_context& ctx, int screen_x, int screen_y, int& local_x,
+	                                int& local_y) const
+	{
+		local_x = screen_x;
+		local_y = screen_y;
 		if (const float scale = window_scale(ctx); scale != 1.0f)
 		{
-			screen_to_local(scale, ctx.mouse_x, ctx.mouse_y, local_x, local_y);
+			screen_to_local(scale, screen_x, screen_y, local_x, local_y);
 		}
 	}
 
@@ -680,6 +883,7 @@ namespace hb::client
 		rect content_area{};
 		int tabs_top = 0;
 		compute_layout(ctx, content_area, tabs_top);
+		before_page_bands(ctx);
 		const int footer_h = page_footer_height(active_page());
 		return rect{content_area.x, content_area.y + content_area.height - footer_h, content_area.width,
 		            footer_h};
@@ -690,7 +894,10 @@ namespace hb::client
 		rect content_area{};
 		int tabs_top = 0;
 		compute_layout(ctx, content_area, tabs_top);
-		return rect{content_area.x, content_area.y, content_area.width, page_header_height(active_page())};
+		before_page_bands(ctx);
+		const int header_h = page_header_height(active_page());
+		const int rise = header_h > 0 ? std::min(page_header_rise(active_page()), max_header_rise()) : 0;
+		return rect{content_area.x, content_area.y - rise, content_area.width, header_h + rise};
 	}
 
 	rect dialog::agent_scroll_viewport(screen_context& ctx)
@@ -722,6 +929,12 @@ namespace hb::client
 		{
 			add_widget(out, prefix + "close", widget_kind::close, {}, content_box_close_rect(kit, m_panel),
 			           can_close());
+		}
+
+		// a resizable window's corner grip, reported so a drag has something to aim at
+		if (m_grip.width > 0)
+		{
+			add_widget(out, prefix + "resize", widget_kind::grip, {}, m_grip);
 		}
 
 		if (!m_tabs.empty())
@@ -858,7 +1071,40 @@ namespace hb::client
 			prime(*window, *m_ctx); // size + place BEFORE the first render; if m_ctx is not set yet (a dialog
 			                        // opened in a screen's ctor), the first render pass primes it instead.
 		}
+		if (window->tier() == dialog_tier::modal)
+		{
+			cancel_presses_beneath();
+			if (m_on_modal_opened)
+			{
+				m_on_modal_opened();
+			}
+		}
 		m_dialogs.push_back(std::move(window));
+	}
+
+	void dialog_manager::cancel_presses_beneath()
+	{
+		// a modal opened from inside a drop being delivered is that drop's own answer: leave everything as it is
+		if (m_broker.resolving())
+		{
+			return;
+		}
+		m_broker.cancel(); // a live item drag snaps home, dropping nothing
+		// a copy: a window's cancel must not invalidate the walk; the window whose handler opens the modal keeps its
+		// press (it is being released into this modal right now)
+		std::vector<dialog*> windows;
+		windows.reserve(m_dialogs.size());
+		for (const std::unique_ptr<dialog>& open : m_dialogs)
+		{
+			windows.push_back(open.get());
+		}
+		for (dialog* window : windows)
+		{
+			if (!window->handling())
+			{
+				window->cancel_press();
+			}
+		}
 	}
 
 	void dialog_manager::prime(dialog& window, screen_context& ctx)
@@ -869,12 +1115,19 @@ namespace hb::client
 			window.on_open(ctx); // the dialog sizes + places itself (its default position)
 			// restore where the user last left it, clamped so a position saved at a wider resolution stays
 			// on-screen; a popup always opens on the window centre instead
-			const auto it = m_last_placement.find(window.id());
-			if (!window.is_popup() && it != m_last_placement.end() && it->second.valid)
+			const saved_placement saved = recall_placement(window, ctx);
+			if (const std::optional<size_px> floor = window.min_size(); floor.has_value() && saved.width > 0 && saved.height > 0)
+			{
+				// a resizable window restores its size first: the position clamp below counts on it
+				window.set_size(std::clamp(saved.width, floor->width, std::max(floor->width, ctx.target.ui_width())),
+				                std::clamp(saved.height, floor->height, std::max(floor->height, ctx.target.ui_height())));
+				window.on_resized(ctx);
+			}
+			if (!window.is_popup() && saved.valid)
 			{
 				const int max_x = std::max(0, ctx.target.ui_width() - min_restored_visible);
 				const int max_y = std::max(0, dialog_view_height - min_restored_visible);
-				window.set_position(std::clamp(it->second.x, 0, max_x), std::clamp(it->second.y, 0, max_y));
+				window.set_position(std::clamp(saved.x, 0, max_x), std::clamp(saved.y, 0, max_y));
 			}
 		}
 		if (window.is_popup())
@@ -888,7 +1141,49 @@ namespace hb::client
 	{
 		if (window.m_opened)
 		{
-			m_last_placement[window.id()] = {window.panel().x, window.panel().y, true};
+			const bool sized = window.resizable();
+			const size_px chosen = window.remembered_size();
+			m_last_placement[window.id()] = {window.panel().x, window.panel().y, sized ? chosen.width : 0,
+			                                 sized ? chosen.height : 0, true};
+		}
+	}
+
+	dialog_manager::saved_placement dialog_manager::recall_placement(const dialog& window,
+	                                                                  const screen_context& ctx) const
+	{
+		if (const auto it = m_last_placement.find(window.id()); it != m_last_placement.end() && it->second.valid)
+		{
+			return it->second;
+		}
+		if (window.resizable())
+		{
+			// a first open this session: client.json holds where a resizable window was left
+			const auto stored = ctx.game.dialog_geometries.find(std::string(dialog_id_name(window.id())));
+			if (stored != ctx.game.dialog_geometries.end())
+			{
+				return {stored->second.x, stored->second.y, stored->second.width, stored->second.height, true};
+			}
+		}
+		return saved_placement{};
+	}
+
+	void dialog_manager::persist_geometry(const dialog& window, screen_context& ctx)
+	{
+		if (!window.resizable() || !window.m_opened)
+		{
+			return;
+		}
+		const size_px chosen = window.remembered_size();
+		const dialog_geometry now{window.panel().x, window.panel().y, chosen.width, chosen.height};
+		dialog_geometry& stored = ctx.game.dialog_geometries[std::string(dialog_id_name(window.id()))];
+		if (stored == now)
+		{
+			return; // unchanged since the last write: no client.json rewrite
+		}
+		stored = now;
+		if (ctx.persist_game_settings)
+		{
+			ctx.persist_game_settings();
 		}
 	}
 
@@ -946,6 +1241,10 @@ namespace hb::client
 		if (const dialog* window = find(id); window != nullptr)
 		{
 			remember_placement(*window);
+			if (m_ctx != nullptr)
+			{
+				persist_geometry(*window, *m_ctx);
+			}
 #ifdef DEF_CLAUDE_TESTING
 			journal_record(journal_channel::ui_window, "window_closed", [&](journal_fields& fields)
 			{
@@ -1010,6 +1309,24 @@ namespace hb::client
 		return false;
 	}
 
+	bool dialog_manager::is_front_dismissable(dialog_id id) const
+	{
+		// the same walk route_escape makes: front to back, a persistent HUD widget skipped, a modal owning Escape
+		for (std::size_t k = m_dialogs.size(); k-- > 0;)
+		{
+			const dialog& window = *m_dialogs[k];
+			if (window.tier() == dialog_tier::modal)
+			{
+				return false;
+			}
+			if (window.dismissable())
+			{
+				return window.id() == id;
+			}
+		}
+		return false;
+	}
+
 	// (see .claude/design/decisions/dialog-base-and-routing.md)
 	void dialog_manager::keep_grip_reachable(dialog& window, screen_context& ctx) const
 	{
@@ -1034,6 +1351,83 @@ namespace hb::client
 		if (overshoot > 0)
 		{
 			window.set_position(window.panel().x, window.panel().y - overshoot);
+		}
+	}
+
+	bool dialog_manager::keep_title_on_screen(dialog& window, screen_context& ctx) const
+	{
+		const rect& band = window.title_band();
+		const float scale = window.window_scale(ctx);
+		if (window.is_capturing() || band.height <= 0 || band.y >= window.panel().y || scale <= unit_scale)
+		{
+			return false; // mid-drag, not laid out, no title art above the panel, or no UI-scale overflow to undo
+		}
+		const rect drawn = window.local_to_screen(scale, window.frame_extent());
+		if (drawn.y >= 0)
+		{
+			return false;
+		}
+		window.set_position(window.panel().x, window.panel().y - drawn.y); // a move shifts the drawn frame 1:1
+		return true;
+	}
+
+	void dialog_manager::clear_covered_hovers(screen_context& ctx)
+	{
+		bool covered = false;
+		for (std::size_t k = m_dialogs.size(); k-- > 0;) // front-to-back
+		{
+			dialog* window = m_dialogs[k].get();
+			if (covered)
+			{
+				window->clear_hover();
+				continue;
+			}
+			int hx = ctx.mouse_x;
+			int hy = ctx.mouse_y;
+			if (const float scale = window->window_scale(ctx); scale != unit_scale)
+			{
+				window->screen_to_local(scale, ctx.mouse_x, ctx.mouse_y, hx, hy);
+			}
+			covered = window->hit(hx, hy);
+		}
+	}
+
+	void dialog_manager::keep_frame_above_floor(dialog& window, screen_context& ctx) const
+	{
+		if (!window.resizable() || m_drag_floor == no_drag_floor || window.is_capturing()
+		    || window.title_band().height <= 0)
+		{
+			return; // a fixed window, no floor, mid-drag, or not laid out yet
+		}
+		const float scale = window.window_scale(ctx);
+		const auto drawn_frame = [&]() { return window.local_to_screen(scale, window.frame_extent()); };
+		int overshoot = drawn_frame().y + drawn_frame().height - m_drag_floor;
+		if (overshoot <= 0)
+		{
+			return;
+		}
+		// slide up first, as far as the screen's top edge allows
+		const int slide = std::min(overshoot, std::max(0, drawn_frame().y));
+		if (slide > 0)
+		{
+			window.set_position(window.panel().x, window.panel().y - slide);
+			overshoot -= slide;
+		}
+		const int shrinkable = window.panel().height - window.min_size()->height;
+		if (overshoot > 0 && shrinkable > 0)
+		{
+			// a window scales about its panel centre, so a cut of d moves the drawn bottom by d x (1 + scale) / 2
+			const int cut = std::min(shrinkable, static_cast<int>(std::ceil(static_cast<float>(overshoot) * pivot_halves
+			                                                                 / (unit_scale + scale))));
+			if (!window.m_uncorrected_size.has_value())
+			{
+				window.m_uncorrected_size = size_px{window.panel().width, window.panel().height}; // not what the user chose
+			}
+			window.set_size(window.panel().width, window.panel().height - cut);
+			window.on_resized(ctx);
+			rect content{};
+			int tabs_top = 0;
+			window.compute_layout(ctx, content, tabs_top); // the tab band follows the new panel
 		}
 	}
 
@@ -1263,8 +1657,37 @@ namespace hb::client
 		return modal;
 	}
 
+	bool dialog_manager::route_release_to_all(const event& incoming, screen_context& ctx, bool modal)
+	{
+		// a release reaches every window (top first), so a control armed in one window lets go even when the release
+		// lands over another; whichever window's control owned the press consumes it
+		// the stack is snapshotted, since a release's action may open or close windows; one closed meanwhile is skipped
+		std::vector<dialog*> windows;
+		windows.reserve(m_dialogs.size());
+		for (std::size_t k = m_dialogs.size(); k-- > 0;)
+		{
+			windows.push_back(m_dialogs[k].get());
+		}
+		bool consumed = false;
+		for (dialog* window : windows)
+		{
+			const bool still_open = std::ranges::any_of(m_dialogs, [window](const std::unique_ptr<dialog>& open)
+			                                            { return open.get() == window; });
+			if (!still_open || (modal && window->tier() != dialog_tier::modal))
+			{
+				continue;
+			}
+			consumed = window->handle_event(incoming, ctx) || consumed;
+		}
+		return consumed || modal; // a modal swallows clicks even outside its panel
+	}
+
 	bool dialog_manager::route_button(const event& incoming, screen_context& ctx, bool modal)
 	{
+		if (incoming.type == event_type::mouse_button_up)
+		{
+			return route_release_to_all(incoming, ctx, modal);
+		}
 		const std::size_t size_before = m_dialogs.size();
 		dialog* top_before = m_dialogs.back().get();
 		for (std::size_t k = m_dialogs.size(); k-- > 0;)
@@ -1286,7 +1709,24 @@ namespace hb::client
 				return true;
 			}
 		}
-		return modal; // a modal swallows clicks even outside its panel
+		// HB-0618: a press on a window's frame is the window layer's even when nothing in it took the press, so the
+		// world never sees the press, its hold (hold-to-walk) or its release
+		return modal || press_on_any_frame(incoming, ctx);
+	}
+
+	bool dialog_manager::press_on_any_frame(const event& press, const screen_context& ctx) const
+	{
+		for (const std::unique_ptr<dialog>& window : m_dialogs)
+		{
+			int local_x = 0;
+			int local_y = 0;
+			window->screen_point_local(ctx, press.x, press.y, local_x, local_y);
+			if (window->hit(local_x, local_y))
+			{
+				return true;
+			}
+		}
+		return false;
 	}
 
 	void dialog_manager::update(double step_seconds, screen_context& ctx)
@@ -1295,9 +1735,22 @@ namespace hb::client
 		for (const std::unique_ptr<dialog>& window : m_dialogs)
 		{
 			window->update(step_seconds);
+			if (window->m_geometry_dirty && !window->is_capturing())
+			{
+				window->m_geometry_dirty = false;
+				persist_geometry(*window, ctx); // a drag or a resize just ended: write where it settled
+			}
 			window->set_dock_floor(m_drag_floor == no_drag_floor ? dialog_view_height : m_drag_floor);
 			keep_grip_reachable(*window, ctx); // no window may settle with its grip under the action bar
+			keep_frame_above_floor(*window, ctx); // ...nor a resizable one with its tab strip under it
+			// LAST, so on a window too tall for both its title wins: the two above lift a foot off the floor, this one
+			// then pulls the title back on screen (at a UI scale above 1.0 only)
+			if (keep_title_on_screen(*window, ctx))
+			{
+				persist_geometry(*window, ctx); // the corrected place is the one saved, not the clipped one
+			}
 		}
+		clear_covered_hovers(ctx);
 		// open any child dialogs a dialog requested this frame (e.g. a confirm-revert modal). Collect first so
 		// opening does not invalidate the iteration.
 		std::vector<std::unique_ptr<dialog>> spawned;
@@ -1542,17 +1995,30 @@ namespace hb::client
 		}
 	}
 
-	int confirm_dialog::page_content_height(int /*page*/) const
+	void confirm_dialog::on_open(screen_context& ctx)
 	{
-		return content_height;
+		const int content_w = content_width_for(panel_width, ctx);
+		font& body = ctx.dialog_font_regular;
+		// the same faces render_contents lays the message out with, so the measure is the drawn block
+		const rich_text::block& laid =
+			m_body.layout(m_message, {}, rich_text::all_syntax,
+			              rich_text::faces{body, nullptr, nullptr, nullptr, 1.0f, line_row_gap}, content_w);
+		const int button_h = m_keep.frame_size(ctx.ui_widgets[ui_widgets::buttons]).height;
+		m_content_h = content_top_margin + laid.height + countdown_top_gap + body.get_line_height() +
+		              countdown_to_button_gap + button_h + btn_bottom_margin;
+		set_content_size(content_w, m_content_h, ctx);
 	}
 
-	void confirm_dialog::layout_page(int /*page*/, const rect& area, int /*top_y*/, screen_context& /*ctx*/)
+	int confirm_dialog::page_content_height(int /*page*/) const
 	{
-		const int by = area.y + area.height - btn_h - btn_bottom_margin;
-		const int bx = area.x + (area.width - (btn_w * 2 + btn_gap)) / 2;
-		m_keep_rect = rect{bx, by, btn_w, btn_h};
-		m_revert_rect = rect{bx + btn_w + btn_gap, by, btn_w, btn_h};
+		return m_content_h;
+	}
+
+	void confirm_dialog::layout_page(int /*page*/, const rect& area, int /*top_y*/, screen_context& ctx)
+	{
+		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
+		const int by = area.y + area.height - m_keep.frame_size(buttons).height - btn_bottom_margin;
+		kit_button::place_centred_pair(buttons, m_keep, m_revert, area, by);
 	}
 
 	void confirm_dialog::render_contents(renderer& target, int /*page*/, const rect& area, screen_context& ctx)
@@ -1569,44 +2035,46 @@ namespace hb::client
 
 		// Keep is the action the popup asks for (bold); Revert backs out
 		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
-		draw_kit_button(target, buttons, ctx.dialog_button_faces(), m_keep_rect, lang::get("settings.confirm_keep"),
-		                ui_widgets::kit_btn_l_normal, m_keep_hover, false, kit_button_role::primary);
-		draw_kit_button(target, buttons, ctx.dialog_button_faces(), m_revert_rect, lang::get("settings.confirm_revert"),
-		                ui_widgets::kit_btn_l_normal, m_revert_hover, false, kit_button_role::secondary);
+		m_keep.render(target, buttons, ctx.dialog_button_faces(), lang::get("settings.confirm_keep"));
+		m_revert.render(target, buttons, ctx.dialog_button_faces(), lang::get("settings.confirm_revert"));
 	}
 
 	bool confirm_dialog::handle_page_event(const event& incoming, int /*page*/, screen_context& ctx)
 	{
-		if (incoming.type == event_type::mouse_move)
+		bool activated = false;
+		if (m_keep.handle_event(incoming, ctx.audio, activated))
 		{
-			m_keep_hover = m_keep_rect.contains(incoming.x, incoming.y);
-			m_revert_hover = m_revert_rect.contains(incoming.x, incoming.y);
-			return false;
+			if (activated)
+			{
+				answer(true);
+			}
+			return true;
 		}
-		if (incoming.type == event_type::mouse_button_down && incoming.button == mouse_button::left)
+		if (m_revert.handle_event(incoming, ctx.audio, activated))
 		{
-			if (m_keep_rect.contains(incoming.x, incoming.y))
+			if (activated)
 			{
-				answer(true, ctx);
-				return true;
+				answer(false);
 			}
-			if (m_revert_rect.contains(incoming.x, incoming.y))
-			{
-				answer(false, ctx);
-				return true;
-			}
+			return true;
 		}
 		if (incoming.type == event_type::key_down && incoming.key == key_code::escape)
 		{
-			answer(false, ctx); // Escape is Revert, the safe way out of a risky change
+			ctx.audio.play_ui_click();
+			answer(false); // Escape is Revert, the safe way out of a risky change
 			return true;
 		}
 		return false;
 	}
 
-	void confirm_dialog::answer(bool keep, screen_context& ctx)
+	void confirm_dialog::cancel_page_press()
 	{
-		ctx.audio.play_ui_click();
+		m_keep.cancel_press();
+		m_revert.cancel_press();
+	}
+
+	void confirm_dialog::answer(bool keep)
+	{
 		const std::function<void()>& action = keep ? m_on_keep : m_on_revert;
 		if (action)
 		{
@@ -1621,8 +2089,8 @@ namespace hb::client
 	{
 		static_cast<void>(ctx);
 		// the same lang ids render_contents draws, so the reported label is localized exactly as it appears
-		add_widget(out, "keep", widget_kind::button, lang::get("settings.confirm_keep"), m_keep_rect);
-		add_widget(out, "revert", widget_kind::button, lang::get("settings.confirm_revert"), m_revert_rect);
+		add_widget(out, "keep", widget_kind::button, lang::get("settings.confirm_keep"), m_keep.bounds());
+		add_widget(out, "revert", widget_kind::button, lang::get("settings.confirm_revert"), m_revert.bounds());
 	}
 #endif
 

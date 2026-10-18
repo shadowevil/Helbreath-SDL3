@@ -2301,8 +2301,9 @@ namespace hb::client
 		if (SDL_GetRenderLogicalPresentationRect(m_renderer, &content) && content.w > 0.0f && content.h > 0.0f &&
 		    m_ui_width > 0 && m_logical_height > 0)
 		{
-			offset_x = content.x;
-			offset_y = content.y;
+			// the reported rect keeps a half-pixel letterbox offset, but SDL's pixel viewport floors it: the true origin
+			offset_x = std::floor(content.x);
+			offset_y = std::floor(content.y);
 			scale_x = content.w / static_cast<float>(m_ui_width);
 			scale_y = content.h / static_cast<float>(m_logical_height);
 		}

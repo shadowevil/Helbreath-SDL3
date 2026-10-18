@@ -1397,6 +1397,79 @@ namespace hb::client
 						m_chat.receive(*line);
 					}
 				}
+				else if (id == hb::shared::net::message_id::whisper_message)
+				{
+					// HB-0562: a whisper to us, or the server's echo of one we sent (never echoed locally)
+					if (const auto line = hb::shared::net::whisper_message::deserialize(incoming))
+					{
+						m_chat.receive_whisper(*line);
+					}
+				}
+				else if (id == hb::shared::net::message_id::whisper_undelivered)
+				{
+					if (const auto notice = hb::shared::net::whisper_undelivered::deserialize(incoming))
+					{
+						m_chat.receive_undelivered(*notice);
+					}
+				}
+				else if (id == hb::shared::net::message_id::whisper_presence)
+				{
+					if (const auto answer = hb::shared::net::whisper_presence::deserialize(incoming))
+					{
+						m_chat.receive_presence(*answer);
+					}
+				}
+				else if (id == hb::shared::net::message_id::social_list)
+				{
+					// HB-0563: both lists and our visibility, whole, at world entry and after every change
+					if (const auto list = hb::shared::net::social_list::deserialize(incoming))
+					{
+						handle_social_list(*list);
+					}
+				}
+				else if (id == hb::shared::net::message_id::friend_presence)
+				{
+					if (const auto pushed = hb::shared::net::friend_presence::deserialize(incoming))
+					{
+						handle_friend_presence(*pushed);
+					}
+				}
+				else if (id == hb::shared::net::message_id::social_result)
+				{
+					if (const auto result = hb::shared::net::social_result::deserialize(incoming))
+					{
+						handle_social_result(*result);
+					}
+				}
+				else if (id == hb::shared::net::message_id::mail_inbox)
+				{
+					// HB-0605: the inbox list, after a request and after every ok send, take or delete
+					if (const auto inbox = hb::shared::net::mail_inbox::deserialize(incoming))
+					{
+						handle_mail_inbox(*inbox);
+					}
+				}
+				else if (id == hb::shared::net::message_id::mail_letter)
+				{
+					if (const auto letter = hb::shared::net::mail_letter::deserialize(incoming))
+					{
+						handle_mail_letter(*letter);
+					}
+				}
+				else if (id == hb::shared::net::message_id::mail_result)
+				{
+					if (const auto result = hb::shared::net::mail_result::deserialize(incoming))
+					{
+						handle_mail_result(*result);
+					}
+				}
+				else if (id == hb::shared::net::message_id::mail_unread)
+				{
+					if (const auto unread = hb::shared::net::mail_unread::deserialize(incoming))
+					{
+						handle_mail_unread(*unread);
+					}
+				}
 				else if (id == hb::shared::net::message_id::chat_command_result)
 				{
 					// the answer to our command, to us only: a local system line, never chat

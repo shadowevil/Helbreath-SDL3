@@ -3,14 +3,13 @@
 #include "appearance_colors.h"
 #include "asset_ids.h"
 #include "sound_manager.h"
-#include "content_box.h" // draw_kit_button (the Level-Up footer button)
+#include "content_box.h" // kit_button (the Level-Up footer button), draw_hint_tooltip
 #include "item_art.h"
 #include "item_catalog.h"
 #include "item_text.h" // display_name: the name a slot row reports
 #include "doll_layout.h" // the on-doll overlay anchors, shared with the portrait
 #include "item_ui_constants.h" // item_double_click_window / _slop
 #include "lang.h"
-#include "panel.h" // draw_outline (the 1px box border)
 #include "screen.h"
 #include "sprite.h"
 #include "ui_colors.h"
@@ -156,8 +155,9 @@ namespace hb::client
 	void character_sheet_dialog::draw_stat_line(renderer& target, font& f, int left_x, int right_x, int y,
 	                                            std::string_view label, std::string_view value)
 	{
-		f.draw_text_shadowed(target, label, left_x, y, stat_label_color, status_shadow);
-		f.draw_text_shadowed(target, value, right_x - f.measure_text(value), y, stat_value_color, status_shadow);
+		f.draw_text_shadowed(target, label, left_x, y, ui_colors::sheet_stat_label, ui_colors::sheet_status_shadow);
+		f.draw_text_shadowed(target, value, right_x - f.measure_text(value), y, ui_colors::sheet_stat_value,
+		                     ui_colors::sheet_status_shadow);
 	}
 
 	std::string_view character_sheet_dialog::slot_lang_id(int equip_position)
@@ -194,36 +194,6 @@ namespace hb::client
 		default:
 			return "item.equip.head";
 		}
-	}
-
-	void character_sheet_dialog::draw_label_tooltip(renderer& target, screen_context& ctx, std::string_view text)
-	{
-		font& f = ctx.dialog_font_label;
-		const int tw = f.measure_text(text);
-		const int th = f.get_line_height();
-		const int bw = tw + 2 * label_tooltip_pad;
-		const int bh = th + 2 * label_tooltip_pad;
-		// the room the box has in the scope's own logical space - see cursor_overlay_bounds
-		const float overlay_scale = target.active_ui_scale();
-		const overlay_bounds x_range = cursor_overlay_bounds(overlay_scale, ctx.mouse_x, bw, target.ui_width());
-		const overlay_bounds y_range = cursor_overlay_bounds(overlay_scale, ctx.mouse_y, bh, dialog_view_height);
-		int x = ctx.mouse_x + label_tooltip_offset_x;
-		int y = ctx.mouse_y + label_tooltip_offset_y;
-		if (x > x_range.high)
-		{
-			x = ctx.mouse_x - bw - label_tooltip_flip_gap;
-		}
-		if (y > y_range.high)
-		{
-			y = ctx.mouse_y - bh - label_tooltip_flip_gap;
-		}
-		x = std::clamp(x, x_range.low, x_range.high);
-		y = std::clamp(y, y_range.low, y_range.high);
-		const rect box{x, y, bw, bh};
-		target.fill_rect(box, tooltip_fill);
-		draw_outline(target, box, tooltip_border);
-		f.draw_text_shadowed(target, text, box.x + label_tooltip_pad, box.y + label_tooltip_pad, tooltip_text,
-		                     status_shadow);
 	}
 
 	character_sheet_dialog::character_sheet_dialog()
@@ -593,27 +563,29 @@ namespace hb::client
 		const std::string name = m_char_name.empty() ? std::string(lang::get("charsheet.sample_name")) : m_char_name;
 		const std::string faction =
 			m_char_faction.empty() ? std::string(lang::get("charsheet.sample_title")) : m_char_faction;
-		name_font.draw_text_shadowed(target, name, text_left, y, banner_name_color, status_shadow);
+		name_font.draw_text_shadowed(target, name, text_left, y, ui_colors::sheet_banner_name,
+		                             ui_colors::sheet_status_shadow);
 		const int line2 = y + name_font.get_line_height();
-		small.draw_text_shadowed(target, faction, text_left, line2, banner_subtitle_color, status_shadow);
+		small.draw_text_shadowed(target, faction, text_left, line2, ui_colors::sheet_banner_subtitle,
+		                         ui_colors::sheet_status_shadow);
 		// m_char_map is the raw INTERNAL map identifier, shown as-is (no display transform); its localized name
 		// is a future-cache deliverable, not lang.json content
 		const std::string loc = m_has_location
 		                            ? std::format("{}   ({}, {})", m_char_map, m_char_x, m_char_y)
 		                            : std::format("{}   {}", lang::get("charsheet.sample_map"),
 		                                          lang::get("charsheet.sample_coords"));
-		small.draw_text_shadowed(target, loc, right_edge - small.measure_text(loc), line2, banner_location_color,
-		                         status_shadow);
+		small.draw_text_shadowed(target, loc, right_edge - small.measure_text(loc), line2,
+		                         ui_colors::sheet_banner_location, ui_colors::sheet_status_shadow);
 	}
 
 	void character_sheet_dialog::draw_slot(renderer& target, screen_context& ctx, const rect& cell,
 	                                       int equip_position, bool weapon)
 	{
-		target.fill_rect(cell, slot_fill);
-		draw_outline(target, cell, weapon ? weapon_slot_border : slot_border);
+		draw_item_slot(target, cell, equipped_in(equip_position) != nullptr ? item_slot_state::filled
+		                                                                    : item_slot_state::empty, weapon);
 		if (cell_blocked_by_suit(equip_position))
 		{
-			target.fill_rect(cell, slot_blocked_overlay); // a worn body suit replaces this slot
+			target.fill_rect(cell, ui_colors::sheet_slot_blocked); // a worn body suit replaces this slot
 			return;
 		}
 		const panel_item* worn = equipped_in(equip_position);
@@ -692,30 +664,37 @@ namespace hb::client
 		return 0; // the page never scrolls; only the two stat columns (nested scroll regions) do
 	}
 
-	rect character_sheet_dialog::level_up_button_rect(const rect& footer)
+	void character_sheet_dialog::on_open(screen_context& ctx)
 	{
-		return rect{footer.x + footer.width - level_up_btn_w - footer_pad,
-		            footer.y + (footer.height - level_up_btn_h) / 2, level_up_btn_w, level_up_btn_h};
+		m_level_up_h = m_level_up.frame_size(ctx.ui_widgets[ui_widgets::buttons]).height;
+	}
+
+	void character_sheet_dialog::place_level_up(const rect& footer, sprite& buttons)
+	{
+		const rect size = m_level_up.frame_size(buttons);
+		m_level_up.place(buttons, footer.x + footer.width - size.width - footer_pad,
+		                 footer.y + (footer.height - size.height) / 2);
 	}
 
 	int character_sheet_dialog::page_footer_height(int /*page*/) const
 	{
-		return level_up_btn_h + 2 * footer_pad; // a fixed band for the Level-Up button
+		return m_level_up_h + 2 * footer_pad; // a fixed band for the Level-Up button
 	}
 
 	void character_sheet_dialog::render_page_footer(renderer& target, int /*page*/, const rect& footer,
 	                                                screen_context& ctx)
 	{
 		// a separator, then the Level-Up button; its pulsing glow is the only "you have points" signal
-		target.fill_rect(rect{footer.x, footer.y, footer.width, 1}, footer_separator);
-		const rect button = level_up_button_rect(footer);
-		draw_kit_button(target, ctx.ui_widgets[ui_widgets::buttons], ctx.dialog_font_label, button,
-		                lang::get("charsheet.level_up"), ui_widgets::kit_btn_l_normal, m_level_up_hover, false);
+		draw_footer_rule(target, footer);
+		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
+		place_level_up(footer, buttons);
+		m_level_up.render(target, buttons, ctx.dialog_font_label, lang::get("charsheet.level_up"));
+		const rect& button = m_level_up.bounds();
 		// pulse the button's OWN art additively (not a flat rect) so the glow matches its exact shape + size;
 		// m_points_pulse is a 0..1 triangle driven in update().
 		if (m_stats.unspent_points > 0)
 		{
-			color glow = level_up_glow;
+			color glow = ui_colors::level_up_glow;
 			glow.a = static_cast<std::uint8_t>(std::lround(level_up_glow_peak_alpha * m_points_pulse));
 			ctx.ui_widgets[ui_widgets::buttons].draw_tinted_additive(target, ui_widgets::kit_btn_l_normal, button.x,
 			                                                         button.y, glow);
@@ -725,20 +704,17 @@ namespace hb::client
 	bool character_sheet_dialog::handle_page_footer_event(const event& incoming, int /*page*/, const rect& footer,
 	                                                      screen_context& ctx)
 	{
-		const rect button = level_up_button_rect(footer);
-		if (incoming.type == event_type::mouse_move)
+		place_level_up(footer, ctx.ui_widgets[ui_widgets::buttons]);
+		bool activated = false;
+		if (!m_level_up.handle_event(incoming, ctx.audio, activated))
 		{
-			m_level_up_hover = button.contains(incoming.x, incoming.y);
 			return false;
 		}
-		if (incoming.type == event_type::mouse_button_down && incoming.button == mouse_button::left &&
-		    button.contains(incoming.x, incoming.y) && m_on_level_up)
+		if (activated && m_on_level_up)
 		{
-			ctx.audio.play_ui_click();
 			m_on_level_up();
-			return true;
 		}
-		return false;
+		return true;
 	}
 
 	void character_sheet_dialog::layout_page(int /*page*/, const rect& area, int /*top_y*/, screen_context& ctx)
@@ -794,8 +770,7 @@ namespace hb::client
 		draw_banner(target, ctx, area);
 
 		// equipment box (doll + slots)
-		target.fill_rect(m_equip_box, box_fill);
-		draw_outline(target, m_equip_box, ui_colors::pane_border);
+		draw_pane_box(target, m_equip_box, ui_colors::pane_fill_faint);
 		draw_doll(target, ctx, m_doll_anchor_x, m_doll_anchor_y);
 		for (std::size_t i = 0; i < m_slot_rects.size(); ++i)
 		{
@@ -803,13 +778,12 @@ namespace hb::client
 			draw_slot(target, ctx, s.area, s.equip_position, s.weapon);
 			if (static_cast<int>(i) == m_hover_slot)
 			{
-				target.fill_rect(s.area, slot_hover_overlay); // light wash on the hovered slot
+				target.fill_rect(s.area, ui_colors::sheet_slot_hover); // light wash on the hovered slot
 			}
 		}
 
 		// stats box: two columns - a category dropdown over a scrolling content area each
-		target.fill_rect(m_stats_box, box_fill);
-		draw_outline(target, m_stats_box, ui_colors::pane_border);
+		draw_pane_box(target, m_stats_box, ui_colors::pane_fill_faint);
 		draw_stat_column(target, ctx, pane_side::left, m_cat_left.selected());
 		draw_stat_column(target, ctx, pane_side::right, m_cat_right.selected());
 		sprite& kit = ctx.ui_widgets[ui_widgets::content_box];
@@ -846,7 +820,8 @@ namespace hb::client
 			}
 			else
 			{
-				draw_label_tooltip(target, ctx, lang::get(slot_lang_id(slot_pos)));
+				draw_hint_tooltip(target, ctx.dialog_font_label, lang::get(slot_lang_id(slot_pos)), ctx.mouse_x,
+				                  ctx.mouse_y, target.ui_width(), dialog_view_height);
 			}
 			return;
 		}
@@ -1036,7 +1011,7 @@ namespace hb::client
 			const slot_rect& cell = m_slot_rects[i];
 			const panel_item* worn = equipped_in(cell.equip_position);
 			add_widget_value(out, "slot" + std::to_string(i), widget_kind::slot,
-			                 worn != nullptr ? item_text::display_name(ctx.content, worn->name, worn->item_id)
+			                 worn != nullptr ? item_text::display_name(ctx.content, worn->name)
 			                                 : std::string{},
 			                 cell.area,
 			                 std::string(lang::get(slot_lang_id(cell.equip_position))),
@@ -1051,5 +1026,12 @@ namespace hb::client
 		}
 	}
 #endif
+
+	void character_sheet_dialog::cancel_page_press()
+	{
+		m_level_up.cancel_press();
+		m_armed_guid = 0; // no equip drag may begin from a press the modal took
+		m_stat_panes.cancel_press();
+	}
 
 } // namespace hb::client

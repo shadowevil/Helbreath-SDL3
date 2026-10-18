@@ -4,9 +4,13 @@
 #include "events.h"
 #include "renderer.h"
 #include "ui_colors.h" // the toggle label default
+#include "ui_list_popup.h" // the dropdown's list
+#include "ui_press_state.h" // the toggle's hover + armed press
+#include "ui_text_memo.h"   // face_stamp - the tab widths, measured once per bake
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -42,11 +46,57 @@ namespace hb::client
 	// segmented control's frame).
 	void draw_field_box(renderer& target, const rect& box, bool hot, const color& fill);
 
+	// HB-0618: every scrollbar's thumb. `visible` of `total` is shown, scrolled `offset` from the top (any one unit:
+	// rows or px). Its length is the visible share of `track`, floored at `min_length` and never past the track; it
+	// spans the track's width, and a surface picks only its colours (and any inset across the track).
+	[[nodiscard]] rect scroll_thumb_rect(const rect& track, int visible, int total, double offset, int min_length);
+
+	// HB-0560: the thin flat scrubber (chat overlay, list popups): a bar `width` wide, `clear` px in from the track's
+	// left, never shorter than `min_length`
+	inline constexpr int scrubber_clear = 1;      // a clear px either side, so the bar never touches what it scrolls
+	inline constexpr int scrubber_width = 2;      // a 4-wide track less its two clear px
+	inline constexpr int scrubber_min_length = 8; // still grabbable and visible over a very long list
+	struct scrubber_geometry
+	{
+		int clear = scrubber_clear;
+		int width = scrubber_width;
+		int min_length = scrubber_min_length;
+	};
+
+	// One flat scrubber for `offset` into `total`, `visible` of it shown, in `ink`; the track itself is not painted.
+	void draw_scrubber(renderer& target, const rect& track, const scrubber_geometry& geometry, int visible, int total,
+	                   double offset, const color& ink);
+
+	// The edge a fade runs toward: `ink` at full strength on the opposite edge, clear at this one.
+	enum class fade_toward
+	{
+		left,
+		right,
+		up,
+		down
+	};
+
+	// Where in its band a fade step samples its strength: the leading edge (1 - step/steps, the chat scrim) or the
+	// band's centre (1 - (step + 0.5)/steps, the scroll view's edge scrims).
+	enum class fade_sample
+	{
+		band_start,
+		band_centre
+	};
+
+	// HB-0560: a linear fade over `area` in `steps` flat bands (fill_rect has no gradient). Each band's alpha is
+	// `peak_alpha` times its strength times `strength`, rounded once. The chat overlay's scrim and the scroll view's
+	// edge scrims.
+	void fill_fade(renderer& target, const rect& area, const color& ink, std::uint8_t peak_alpha, double strength,
+	               fade_toward toward, int steps, fade_sample sample);
+
 	// A vertically scrolling viewport with the baked 9-patch scrollbar in a right-hand gutter. The owner
 	// draws content between begin()/end(), shifted up by scroll_offset(), and forwards events.
 	class scroll_view
 	{
 	public:
+		static constexpr int scrollbar_width = 8; // rail / thumb width, hugging the viewport's right edge
+
 		void set_viewport(const rect& viewport);
 		[[nodiscard]] const rect& viewport() const { return m_viewport; }
 
@@ -55,6 +105,15 @@ namespace hb::client
 		// the EASED (displayed) scroll offset, rounded - render + hit-testing both use this so they agree
 		[[nodiscard]] int scroll_offset() const;
 		[[nodiscard]] bool overflowing() const { return m_content_height > m_viewport.height; }
+		// Jumps the target to the bottom (a log following its newest line); at_end says whether it is already there.
+		void scroll_to_end() { set_target(max_scroll()); }
+		// where the content wants to be (px from the top), and a move of the view by `delta` px at once - target and
+		// displayed offset - for a reader whose content above them changed
+		[[nodiscard]] int scroll_target() const { return m_scroll_target; }
+		void shift_scroll(int delta);
+		// target and displayed offset both to the top at once, no ease and no drag left over (a page switched in)
+		void snap_to_top();
+		[[nodiscard]] bool at_end() const { return m_scroll_target >= max_scroll(); }
 
 		// The area content should lay out into: the viewport minus the scrollbar's width (when overflowing).
 		[[nodiscard]] rect content_rect() const;
@@ -70,6 +129,8 @@ namespace hb::client
 		bool handle_event(const event& incoming);
 		// Eases the displayed offset toward the target (smooth wheel/page scrolling).
 		void update(double step_seconds);
+		// lets go of a thumb drag without a release (a modal opened over the owner)
+		void cancel_press() { m_dragging = false; }
 
 	private:
 		[[nodiscard]] int max_scroll() const;
@@ -83,11 +144,10 @@ namespace hb::client
 		// Black-to-clear scrims over the content's top / bottom edge while more lies beyond that edge.
 		void draw_edge_scrims(renderer& target) const;
 
-		static constexpr int scrollbar_width = 8; // rail / thumb width, hugging the viewport's right edge
 		// The edge scrim: a gentle cue, so short and well short of opaque; it also eases in over this many px of
 		// scroll, so it grows and shrinks with the scroll position.
 		static constexpr int scrim_height_pixels = 14;
-		static constexpr double scrim_max_alpha = 96.0; // at the very edge row (~38%)
+		static constexpr std::uint8_t scrim_max_alpha = 96; // at the very edge row (~38%)
 
 		rect m_viewport{};
 		int m_content_height = 0;
@@ -107,6 +167,10 @@ namespace hb::client
 		void set_tabs(std::vector<std::string> labels);
 		[[nodiscard]] int selected() const { return m_selected; }
 		void set_selected(int index);
+		// An unread count shown as a badge after a tab's label ("Messages (3)"); 0 or less shows none. set_tabs clears
+		// them, and the next layout() makes room.
+		void set_badge(std::size_t index, int count);
+		[[nodiscard]] int badge_at(std::size_t index) const { return index < m_badges.size() ? m_badges[index] : 0; }
 		[[nodiscard]] bool empty() const { return m_labels.empty(); }
 		[[nodiscard]] std::size_t count() const { return m_labels.size(); }
 
@@ -137,9 +201,20 @@ namespace hb::client
 	private:
 		static constexpr int tab_label_pad = 12; // padding around each label
 		static constexpr int tab_gap = 2;        // gap between tabs
+		static constexpr int tab_badge_gap = 4;  // between a label and its unread badge
+
+		// the label plus its badge, measured as one centred run
+		[[nodiscard]] int run_width(std::size_t index, font& label_font) const;
+		// measures every label and run once per tab set, badge text and face bake (a re-bake re-measures)
+		void measure_runs(font& label_font);
 
 		std::vector<std::string> m_labels;
+		std::vector<int> m_badges;              // per-tab unread count, 0 = none
+		std::vector<std::string> m_badge_texts; // what each badge shows, built once by set_badge (empty = none)
 		std::vector<rect> m_rects; // per-tab hit rects, filled by layout()
+		std::vector<int> m_label_widths;          // measured by measure_runs
+		std::vector<int> m_run_widths;            // label + badge, measured by measure_runs
+		face_stamp m_measured;                    // the face bake the widths are for; reset = stale
 		int m_selected = 0;
 		int m_hover = -1;
 		int m_height = 0;
@@ -160,7 +235,7 @@ namespace hb::client
 		[[nodiscard]] const std::vector<std::string>& options() const { return m_options; }
 		[[nodiscard]] rect option_bounds(std::size_t index) const { return option_rect(index); }
 		// the first option the open list shows and how many it shows (a long list scrolls the rest)
-		[[nodiscard]] std::pair<int, int> visible_option_span() const { return {m_scroll, visible_rows()}; }
+		[[nodiscard]] std::pair<int, int> visible_option_span() const { return {first_visible(), visible_rows()}; }
 		void close() { m_open = false; }
 		// Whether a click at (x, y) is this dropdown's, so the owner can keep only ONE dropdown open.
 		[[nodiscard]] bool captures_point(int x, int y) const
@@ -175,8 +250,11 @@ namespace hb::client
 		// how many options the open list shows before it scrolls; default all, up to default_max_visible
 		void set_visible_count(int rows);
 
-		void set_bounds(const rect& box) { m_box = box; } // the closed value box
+		void set_bounds(const rect& box); // the closed value box
 		[[nodiscard]] const rect& bounds() const { return m_box; }
+		// The closed box's width that seats the widest option with its padding and caret, so a surface sizes the
+		// field to its content (measure once; the options are static).
+		[[nodiscard]] int natural_width(font& label_font) const;
 
 		void render_closed(renderer& target, sprite& kit, font& label_font) const;
 		void render_popup(renderer& target, sprite& kit, font& label_font) const; // a no-op while closed
@@ -189,25 +267,27 @@ namespace hb::client
 		[[nodiscard]] rect popup_rect() const;
 		[[nodiscard]] rect option_rect(std::size_t index) const;
 		[[nodiscard]] int visible_rows() const; // how many options the open popup shows at once (the rest scroll)
-		[[nodiscard]] int max_scroll() const;    // the largest valid m_scroll for the current option count
+		[[nodiscard]] int first_visible() const { return m_list.scroll() / option_height; }
+		// the kit list's rows, view and placement from the options and the box (the list scrolls in whole rows)
+		void sync_list();
 
 		// a small downward caret (filled triangle), right-aligned and vertically centred in `box`
 		static void draw_caret(renderer& target, const rect& box);
 
-		static constexpr color caret_color{182, 160, 120, 255};
 		static constexpr int field_text_pad = 7;
+		static constexpr int caret_w = 7;
+		static constexpr int caret_h = 4;
+		static constexpr int caret_text_gap = 6; // the widest option keeps clear of the caret by this much
 		static constexpr int option_height = 18;
 		static constexpr int default_max_visible = 14; // a long list's cap before scrolling
-		static constexpr int option_hover_inset = 1;   // the hover fill stays inside the popup's 1 px border
-		static constexpr int popup_min_thumb_h = 8;    // a long list's scroll thumb never shrinks below this
 
 		std::vector<std::string> m_options;
 		int m_selected = 0;
 		rect m_box{};
 		bool m_open = false;
 		bool m_enabled = true;
-		int m_hover = -1;
-		int m_scroll = 0;                        // first visible option when the list scrolls
+		int m_hover = -1;                        // the option under the pointer, or -1
+		list_popup_rows m_list;                  // the open list's scroll, wheel and press-to-row (HB-0618)
 		int m_max_visible = default_max_visible; // set_visible_count overrides
 	};
 
@@ -256,6 +336,13 @@ namespace hb::client
 		void set_range(float min_value, float max_value, float step);
 		void set_value(float value); // snapped to the nearest step
 		[[nodiscard]] float value() const { return m_value; }
+		// One readout per step, in step order, replacing the percentage (the chat font's "+0 (10 px)").
+		void set_step_readouts(std::vector<std::string> readouts) { m_step_readouts = std::move(readouts); }
+		[[nodiscard]] const std::vector<std::string>& step_readouts() const { return m_step_readouts; }
+		// Sizes the readout column to the widest step readout in `label_font` (measure once); no-op without readouts.
+		void fit_readout(font& label_font);
+		// the least width that seats a `min_track_w` rail beside the readout column
+		[[nodiscard]] int natural_width(int min_track_w) const;
 		// the value readout the control draws on its right ("75%"), so a report can quote what a player reads
 		[[nodiscard]] std::string readout_text() const;
 		[[nodiscard]] rect track_rect() const; // the rail span (the box minus the value readout on the right)
@@ -268,6 +355,8 @@ namespace hb::client
 		// A click on the track jumps to that step; dragging the thumb tracks the mouse and snaps. Returns
 		// consumed; sets `changed` true when the snapped value changed.
 		bool handle_event(const event& incoming, bool& changed);
+		// lets go of a thumb drag without a release (a modal opened over the owner)
+		void cancel_press() { m_dragging = false; }
 
 	private:
 		[[nodiscard]] int step_count() const;
@@ -279,6 +368,10 @@ namespace hb::client
 
 		static constexpr float percent_scale = 100.0f; // the readout shows the value as a percentage
 		static constexpr int slider_thumb_w = 14;      // knob width
+		static constexpr int default_readout_w = 42;   // right-hand area for the "100%" readout
+		static constexpr int readout_gap = 6;          // gap between the track and the readout
+
+		[[nodiscard]] int step_index() const; // the current value's step, 0..step_count()-1
 
 		float m_min = 0.0f;
 		float m_max = 1.0f;
@@ -287,10 +380,14 @@ namespace hb::client
 		rect m_box{};
 		bool m_dragging = false;
 		bool m_hot = false;
+		std::vector<std::string> m_step_readouts; // empty = the percentage readout
+		int m_readout_width = 0;                  // 0 = default_readout_w
 	};
 
-	// An on/off toggle drawn as the kit checkbox (box + check) with a label to its right. A click anywhere
-	// on the row flips it.
+	// An on/off toggle drawn as the kit checkbox (box + check) with a label to its right. A click anywhere on the row
+	// flips it, on the kit's one activation rule (a left release inside a press that began inside).
+	// It is every checkbox row the kit draws, including the Settings toggles, the confirms' "Don't ask again" and
+	// "Skip this dialog", and the mail As GM.
 	class toggle
 	{
 	public:
@@ -310,14 +407,18 @@ namespace hb::client
 		// pale panel ink; a list whose other rows label in gold passes that.
 		void render(renderer& target, font& box_font, font& label_font, std::string_view label,
 		            const color& label_color = ui_colors::panel_body) const;
-		// A left click on the row flips the value. Returns consumed; sets `changed` when it flipped.
+		// A left click on the row flips the value. Returns consumed (the press on the row and its release); sets
+		// `changed` when it flipped.
 		bool handle_event(const event& incoming, bool& changed);
+		void clear_hover() { m_pointer.clear(); }
+		// lets go of an armed press without flipping (a modal took the pointer)
+		void cancel_press() { m_pointer.disarm(); }
 
 	private:
 		bool m_value = false;
 		bool m_enabled = true;
 		bool m_box_right = false;
-		bool m_hot = false; // cursor over the row: the box draws lifted
+		press_state m_pointer; // hot = the cursor is over the row (the box draws lifted)
 
 		rect m_row{};
 	};

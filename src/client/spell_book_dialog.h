@@ -1,5 +1,6 @@
 #pragma once
 
+#include "content_box.h"   // kit_button - the dev footer buttons
 #include "dialog.h"
 
 #include "effect_player.h" // blend_mode (the override the dev blend buttons pick)
@@ -136,6 +137,7 @@ namespace hb::client
 		void layout_page(int page, const rect& area, int top_y, screen_context& ctx) override;
 		void render_contents(renderer& target, int page, const rect& area, screen_context& ctx) override;
 		bool handle_page_event(const event& incoming, int page, screen_context& ctx) override;
+		void cancel_page_press() override;
 
 		// The fixed, non-scrolling footer band: the circle strip on the book page, the dev buttons on the
 		// dev pages.
@@ -182,20 +184,16 @@ namespace hb::client
 		static constexpr float mana_face_height = 14.0f;
 
 		// --- the circle strip (footer band): ten numerals equally spaced across the full panel width ---
-		static constexpr int strip_separator_thickness = 1; // the rule above the band
 		static constexpr int strip_pad_x = 10;
 		static constexpr int strip_pad_top = 6;
 		static constexpr int strip_pad_bottom = 8;
 		static constexpr int strip_min_cell = 18; // the narrowest a numeral cell may get before the panel has to grow
-		static constexpr color strip_separator{90, 78, 60, 180}; // the thin rule above the band
 
 		// the tooltip waits for the cursor to REST on a row (longer than the settings hint's 0.45s; spells.md 4.28)
 		static constexpr double tooltip_dwell_seconds = 1.0;
-		static constexpr int tooltip_divider_thickness = 1; // the rule between tooltip sections
 		// the stat values the book weaves into every description: mana, INT, SPI, element
 		static constexpr std::size_t woven_stat_count = 4;
 
-		static constexpr int unwrapped_width = 1 << 20; // a one-line run of text that never wraps
 		static constexpr std::string_view unmet_open = "[unmet]"; // an unmet requirement figure, as markup
 		static constexpr std::string_view unmet_close = "[/]";
 
@@ -222,11 +220,8 @@ namespace hb::client
 		static constexpr std::size_t dev_slot_magic = 1;
 		static constexpr int dev_row_height = 16;
 		static constexpr int dev_text_pad_x = 6;
-		static constexpr int kit_btn_w = 44; // the kit_btn_xs baked art, measured rather than guessed
-		static constexpr int kit_btn_h = 17;
 		static constexpr int dev_btn_gap = 4;
 		static constexpr int dev_footer_pad = 3;
-		static constexpr int dev_footer_height = dev_footer_pad * 2 + kit_btn_h * 2 + dev_btn_gap;
 		static constexpr std::array<std::string_view, dev_button_count> dev_button_labels{"Clear", "Def", "Add",
 		                                                                                  "Alpha", "None"};
 		static constexpr std::array<std::string_view, dev_button_count> dev_button_ids{
@@ -273,7 +268,12 @@ namespace hb::client
 #ifdef DEF_CLAUDE_TESTING
 		[[nodiscard]] const std::vector<std::string>& dev_page_items(int page) const;
 		[[nodiscard]] static std::size_t dev_slot(int page); // the page's m_dev_selected_row index
-		void layout_dev_buttons(const rect& footer);
+		void layout_dev_buttons(const rect& footer, sprite& buttons);
+		// two rows of the kit XS buttons (their frame's size, measured in measure_metrics) and the pads
+		[[nodiscard]] int dev_footer_height() const
+		{
+			return dev_footer_pad * 2 + m_dev_button_size.height * 2 + dev_btn_gap;
+		}
 		[[nodiscard]] bool dev_button_is_lit(dev_button which) const;
 		// dev_button::clear's own case body (handle_page_footer_event): drops the armed row and tells the
 		// screen, same as a live release's right-click-in-world clear.
@@ -321,8 +321,12 @@ namespace hb::client
 		std::vector<std::string> m_preview_spell_ids;
 		row_list m_dev_rows; // the active dev page's rows; the selection lives per page in m_dev_selected_row
 		std::array<int, dev_page_count> m_dev_selected_row{-1, -1}; // per dev page (effects, magic)
-		std::array<rect, dev_button_count> m_dev_button_rects{};
-		int m_dev_hover_button = -1;
+		// the dev footer's kit buttons, in dev_button order; a blend pick stays latched (its pressed frame)
+		std::array<kit_button, dev_button_count> m_dev_buttons{
+			kit_button{ui_widgets::kit_btn_xs_normal}, kit_button{ui_widgets::kit_btn_xs_normal},
+			kit_button{ui_widgets::kit_btn_xs_normal}, kit_button{ui_widgets::kit_btn_xs_normal},
+			kit_button{ui_widgets::kit_btn_xs_normal}};
+		rect m_dev_button_size{}; // the kit XS frame's own size
 		std::optional<effect_player::blend_mode> m_blend; // nullopt = use the effect's JSON default_blend
 		// each study row's requirement figures, laid out once per spell (render_study_tail runs every frame)
 		mutable std::unordered_map<std::uint16_t, rich_text::paragraph> m_requirement_text;

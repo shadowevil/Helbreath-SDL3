@@ -16,6 +16,7 @@ namespace hb::server::chat_commands
 		spawn = 3,  // HB-0587: /spawn <creature> <amount> [modifiers] - GM creatures that never respawn
 		create_item = 4, // HB-0593: /createitem <item> [amount] [player] [force]
 		remove_item = 5, // HB-0593: /removeitem <player> <item> [amount]
+		to = 6,          // HB-0562: /to <player> - enters the client's whisper channel; a no-op on the server
 #ifdef DEF_CLAUDE_TESTING
 		// the self-tests' command: no hb_world row ever carries it
 		self_test_probe = 0xFFFF,

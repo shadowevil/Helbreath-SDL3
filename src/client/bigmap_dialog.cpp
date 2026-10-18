@@ -6,6 +6,7 @@
 #include "lang.h"
 #include "minimap.h"
 #include "screen.h"
+#include "sound_manager.h"
 #include "sprite.h"
 #include "ui_colors.h"
 
@@ -143,14 +144,31 @@ namespace hb::client
 
 		draw_header_banner(target, ctx,
 		                   m_map_name.empty() ? std::string(lang::get("world.bigmap_unnamed_title")) : m_map_name);
-		const std::size_t close_frame = ui_widgets::bigmap_close_normal + static_cast<std::size_t>(m_close_state);
+		const std::size_t close_frame = ui_widgets::bigmap_close_normal + static_cast<std::size_t>(close_look());
 		chrome.draw_scaled(target, close_frame, close_button_rect(ctx, close_frame));
+	}
+
+	bigmap_dialog::close_state bigmap_dialog::close_look() const
+	{
+		if (m_close.pressed())
+		{
+			return close_state::pressed;
+		}
+		return m_close.hot() ? close_state::hover : close_state::normal;
 	}
 
 	bool bigmap_dialog::handle_page_event(const event& incoming, int /*page*/, screen_context& ctx)
 	{
 		const rect close_rect = close_button_rect(ctx, ui_widgets::bigmap_close_normal);
 		const rect open_area = open_area_rect();
+		// the X: the kit's pointer convention, firing on a release inside its own press
+		bool close_fired = false;
+		const bool close_took = m_close.handle(incoming, close_rect.contains(incoming.x, incoming.y), true, close_fired);
+		if (close_fired)
+		{
+			ctx.audio.play_ui_click();
+			request_close();
+		}
 		if (incoming.type == event_type::mouse_move)
 		{
 			if (m_panning)
@@ -163,22 +181,12 @@ namespace hb::client
 				clamp_camera(open_area);
 				return true;
 			}
-			const bool over_close = close_rect.contains(incoming.x, incoming.y);
-			if (m_close_held)
-			{
-				// held: pressed while over the X, normal off it; the release decides
-				m_close_state = over_close ? close_state::pressed : close_state::normal;
-				return true;
-			}
-			m_close_state = over_close ? close_state::hover : close_state::normal;
-			return false;
+			return m_close.armed(); // a held X keeps the move (pressed over it, normal off it; the release decides)
 		}
 		if (incoming.type == event_type::mouse_button_down && incoming.button == mouse_button::left)
 		{
-			if (close_rect.contains(incoming.x, incoming.y))
+			if (close_took)
 			{
-				m_close_state = close_state::pressed;
-				m_close_held = true;
 				return true;
 			}
 			if (open_area.contains(incoming.x, incoming.y))
@@ -194,13 +202,7 @@ namespace hb::client
 		{
 			// only a release whose press this window took is its own: a world press made beside the map must get its
 			// release back, or the world's button stays held (HB-0362)
-			const bool owned = m_close_held || m_panning;
-			if (m_close_held && close_rect.contains(incoming.x, incoming.y))
-			{
-				request_close();
-			}
-			m_close_held = false;
-			m_close_state = close_state::normal;
+			const bool owned = close_took || m_panning;
 			m_panning = false;
 			return owned;
 		}
@@ -266,6 +268,12 @@ namespace hb::client
 		m_centre_tile_x = cursor_tile_x - (cursor_x - ox) / after;
 		m_centre_tile_y = cursor_tile_y - (cursor_y - oy) / after;
 		clamp_camera(open_area);
+	}
+
+	void bigmap_dialog::cancel_page_press()
+	{
+		m_panning = false;
+		m_close.disarm();
 	}
 
 } // namespace hb::client

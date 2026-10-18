@@ -7483,7 +7483,7 @@ namespace hb::server
 		for (const std::string_view column : std::initializer_list<std::string_view>{
 		         "sex", "skin", "hair_style", "hair_color", "underwear_color", "strength", "vitality", "dexterity",
 		         "intelligence", "magic", "spirit", "agility", "unspent_stat_points", "hunger", "faction", "engagement",
-		         "criminal_count", "critical_strikes", "experience"})
+		         "criminal_count", "critical_strikes", "experience", "level_visibility", "map_visibility"})
 		{
 			character_values.emplace(std::string(column), one);
 		}
@@ -10735,7 +10735,7 @@ namespace hb::server
 	}
 
 	world_runtime::self_test_rig::self_test_rig(hb::shared::db::database& world, map_service& maps)
-		: sky(sky_config{}), chat(chat_log_config{.enabled = false}),
+		: sky(sky_config{}),
 		  writer(std::make_unique<scripted_persistence_backend>(
 					 std::vector<scripted_persistence_backend::scripted_failure>{}),
 	             persistence_settings{}),
@@ -10749,7 +10749,7 @@ namespace hb::server
 		world_config config = build_world_config(nlohmann::json::object());
 		config.max_players = 1;
 		sim = std::make_unique<world_runtime>(world, maps, creatures, items, dialogue, shops, spells, spell_shops, sky,
-		                                      chat, writer, reader, config, std::uint16_t{0}, std::uint16_t{0},
+		                                      writer, reader, config, std::uint16_t{0}, std::uint16_t{0},
 		                                      std::string{});
 	}
 
@@ -11700,7 +11700,6 @@ namespace hb::server
 		constexpr std::size_t fewer_players = 7;
 		constexpr double slow_clock_push_seconds = 9.0;
 		constexpr double other_day_cycle_seconds = 10.0;
-		constexpr int kept_days = 12;
 		constexpr int wounded_hp = 1;
 
 		self_test_rig rig(world, maps);
@@ -11744,7 +11743,6 @@ namespace hb::server
 		tuned.max_players = fewer_players;
 		tuned.sky.clock_push_seconds = slow_clock_push_seconds;
 		tuned.sky.day_cycle_seconds = other_day_cycle_seconds;
-		tuned.chat_log.retention_days = kept_days;
 		sim.apply_config(tuned);
 		check(sim.m_combat == tuned.combat && sim.m_leveling == tuned.leveling && sim.m_ground == tuned.ground &&
 		          sim.m_creature_tuning == tuned.creatures && sim.m_player_tuning == tuned.players &&
@@ -14485,7 +14483,7 @@ namespace hb::server
 		config.max_players = player_cap;
 		// Declared after the writer, so it drains the writer before the writer is gone.
 		world_runtime sim(world, maps, rig.creatures, rig.items, rig.dialogue, rig.shops, rig.spells, rig.spell_shops,
-		                  rig.sky, rig.chat, writer, rig.reader, config, std::uint16_t{0}, std::uint16_t{0},
+		                  rig.sky, writer, rig.reader, config, std::uint16_t{0}, std::uint16_t{0},
 		                  std::string{});
 		sim.m_aresden_home_map_id = town_id;
 
@@ -14550,7 +14548,8 @@ namespace hb::server
 				values.emplace(std::string(column), static_cast<std::int64_t>(net::character_stat_base));
 			}
 			for (const std::string_view column : std::initializer_list<std::string_view>{
-			         "unspent_stat_points", "engagement", "criminal_count", "critical_strikes", "experience"})
+			         "unspent_stat_points", "engagement", "criminal_count", "critical_strikes", "experience",
+			         "level_visibility", "map_visibility"})
 			{
 				values.emplace(std::string(column), zero);
 			}

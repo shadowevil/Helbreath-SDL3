@@ -2,7 +2,7 @@
 
 #include "asset_ids.h"  // ui_widgets frames (kit buttons, +/- steppers)
 #include "sound_manager.h"
-#include "content_box.h" // draw_kit_button
+#include "content_box.h" // kit_button
 #include "content_cache.h" // the items cache (gold coin display id) + name localization at render
 #include "font_cache.h"    // the glyph-atlas size cache: the doubled sell cue takes its atlas from here
 #include "graphics_settings.h" // effective_ui_scale (the dialog scope the cue is drawn inside)
@@ -10,7 +10,6 @@
 #include "item_catalog.h"
 #include "item_text.h" // grouped_number / type_name / sub_type_name
 #include "lang.h"
-#include "panel.h" // draw_outline (card / box borders)
 #include "screen.h" // screen_context
 #include "shop_confirm_dialog.h"
 #include "sprite.h"
@@ -107,7 +106,13 @@ namespace hb::client
 			static_cast<void>(ch);
 			w += cw + coin_gap;
 		}
-		return w + ctx.dialog_font_label.measure_text(amount_text);
+		return w + amount_width(ctx.dialog_font_label, amount_text);
+	}
+
+	int gold_price::amount_width(font& face, std::string_view amount_text)
+	{
+		static text_memo<int> widths{amount_width_cache_cap};
+		return widths.get(face, 0, amount_text, [&] { return face.measure_text(amount_text); });
 	}
 
 	int gold_price::width(screen_context& ctx, int price)
@@ -119,7 +124,7 @@ namespace hb::client
 		font& f = ctx.dialog_font_label;
 		if (price == 0)
 		{
-			return f.measure_text(lang::get("shop.free"));
+			return amount_width(f, lang::get("shop.free"));
 		}
 		return currency_width(ctx, ctx.content.gold_item_id(), item_text::grouped_number(price));
 	}
@@ -174,6 +179,7 @@ namespace hb::client
 	// (see .claude/design/decisions/spell-book-and-shop-windows.md)
 	void shop_dialog::set_stock(std::span<const shop_stock_entry> stock)
 	{
+		cancel_page_press(); // a held card button never fires on the ware a re-list moves under it
 		m_stock.assign(stock.begin(), stock.end());
 		m_stock_qty.resize(m_stock.size(), 1); // preserve existing quantities; new wares default to 1
 		for (std::size_t i = 0; i < m_stock.size(); ++i)
@@ -191,6 +197,7 @@ namespace hb::client
 
 	void shop_dialog::set_sold(std::span<const shop_sold_entry> sold)
 	{
+		cancel_page_press(); // a held card button never fires on the ware a re-list moves under it
 		m_sold.assign(sold.begin(), sold.end());
 	}
 
@@ -222,6 +229,10 @@ namespace hb::client
 			return;
 		}
 		m_search = std::make_unique<text_box>(rect{}, ctx.dialog_font_regular, false, search_max_chars);
+		m_search->set_placeholder(std::string(lang::get("shop.search_hint")), placeholder_shows::while_empty_unfocused,
+		                          &ctx.dialog_font_label, ui_colors::shop_search_hint);
+		m_search->set_placeholder_look(true, search_hint_inset); // shadowed on the dark header, as it always read
+		m_card_button_size = kit_button::frame_size(ctx.ui_widgets[ui_widgets::buttons], ui_widgets::kit_btn_m_normal);
 		m_controls_ready = true;
 		rebuild_filter_options(); // the Type / Sub-type options list only what THIS shop stocks, not every code
 	}
@@ -345,6 +356,7 @@ namespace hb::client
 
 	void shop_dialog::apply_filter()
 	{
+		cancel_page_press(); // a held card button never fires on the ware a re-list moves under it
 		m_filtered_stock.clear();
 		for (std::size_t i = 0; i < m_stock.size(); ++i)
 		{
@@ -404,7 +416,7 @@ namespace hb::client
 			// Sell tab: a fixed "drag to sell" instruction
 			font& f = ctx.dialog_font_label;
 			f.draw_text_centered(target, lang::get("shop.sell_hint"), header.x, header.width,
-			                     header.y + (header.height - f.get_line_height()) / 2, hint_color);
+			                     header.y + (header.height - f.get_line_height()) / 2, ui_colors::shop_hint);
 			return;
 		}
 		if (page != page_buy)
@@ -413,14 +425,7 @@ namespace hb::client
 		}
 		ensure_controls(ctx);
 		layout_header_controls(header);
-		m_search->render(target);
-		if (m_search->get_value().empty() && !m_search->is_active())
-		{
-			font& f = ctx.dialog_font_label;
-			f.draw_text_shadowed(target, lang::get("shop.search_hint"), header.x + header_pad + search_hint_inset,
-			                     header.y + header_pad + (header_ctrl_h - f.get_line_height()) / 2, search_hint_color,
-			                     ui_colors::text_shadow);
-		}
+		m_search->render(target); // its placeholder while empty and unfocused
 		sprite& kit = ctx.ui_widgets[ui_widgets::content_box];
 		m_type_filter.render_closed(target, kit, ctx.dialog_font_label);
 		m_subtype_filter.render_closed(target, kit, ctx.dialog_font_label);
@@ -560,13 +565,21 @@ namespace hb::client
 		m_repair_hover = false;
 	}
 
-	shop_dialog::repair_buttons shop_dialog::layout_repair_buttons(const rect& footer) const
+	void shop_dialog::place_footer_controls(int page, const rect& footer, screen_context& ctx)
 	{
-		const int by = footer.y + repair_footer_top_pad + (footer.height - repair_footer_top_pad - btn_h) / 2;
-		repair_buttons b;
-		b.all = rect{footer.x + card_pad, by, repair_all_btn_w, btn_h};
-		b.one = rect{footer.x + footer.width - card_pad - btn_w, by, btn_w, btn_h};
-		return b;
+		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
+		if (page == page_repair)
+		{
+			const int height = m_repair_all.frame_size(buttons).height;
+			const int by = footer.y + repair_footer_top_pad + (footer.height - repair_footer_top_pad - height) / 2;
+			m_repair_all.place(buttons, footer.x + card_pad, by);
+			m_repair_one.place(buttons, footer.x + footer.width - card_pad - m_repair_one.frame_size(buttons).width, by);
+			return;
+		}
+		m_buyback_slot = buyback_slot_rect(footer);
+		const rect button = layout_card_controls(m_buyback_slot, false).button;
+		m_buyback_button.place(buttons, button.x, button.y);
+		m_buyback_button.set_enabled(!m_sold.empty());
 	}
 
 	rect shop_dialog::buyback_slot_rect(const rect& footer) const
@@ -580,8 +593,9 @@ namespace hb::client
 	shop_dialog::card_controls shop_dialog::layout_card_controls(const rect& card, bool with_stepper) const
 	{
 		card_controls c;
-		const int by = card.y + card.height - card_pad - btn_h;
-		c.button = rect{card.x + card.width - card_pad - btn_w, by, btn_w, btn_h};
+		const int by = card.y + card.height - card_pad - m_card_button_size.height;
+		c.button = rect{card.x + card.width - card_pad - m_card_button_size.width, by, m_card_button_size.width,
+		                m_card_button_size.height};
 		if (with_stepper)
 		{
 			const int text_x = card.x + card_pad + icon_dim + icon_text_gap;
@@ -591,6 +605,22 @@ namespace hb::client
 			c.plus = rect{c.qty.x + qty_box_w + stepper_gap, qty_y + (qty_box_h - step_size) / 2, step_size, step_size};
 		}
 		return c;
+	}
+
+	void shop_dialog::place_card_controls(std::size_t index, const rect& card, bool with_stepper, bool button_enabled,
+	                                      sprite& buttons)
+	{
+		const card_controls c = layout_card_controls(card, with_stepper);
+		m_card_buttons[index].place(buttons, c.button.x, c.button.y);
+		m_card_buttons[index].set_enabled(button_enabled);
+		if (with_stepper)
+		{
+			m_card_steppers[index].place(c.minus, c.plus);
+		}
+		else
+		{
+			m_card_steppers[index].place(rect{}, rect{}); // a ware bought one at a time has no stepper to hit
+		}
 	}
 
 	std::string shop_dialog::truncate_ellipsis(font& f, std::string_view text, int max_width)
@@ -613,6 +643,11 @@ namespace hb::client
 		}
 		out += ellipsis;
 		return out;
+	}
+
+	const std::string& shop_dialog::fitted(font& f, std::string_view text, int max_width) const
+	{
+		return m_fitted.get(f, max_width, text, [&] { return truncate_ellipsis(f, text, max_width); });
 	}
 
 	std::string shop_dialog::entry_subtitle(const panel_item& item)
@@ -648,12 +683,12 @@ namespace hb::client
 	}
 
 	void shop_dialog::render_card(renderer& target, screen_context& ctx, const rect& card, const panel_item& item,
-	                              int unit_price, int quantity, bool with_stepper, bool affordable,
-	                              std::string_view button_label, bool card_hovered, bool button_enabled,
+	                              int unit_price, int quantity, const kit_stepper* stepper, bool affordable,
+	                              const kit_button& button, std::string_view button_label, bool card_hovered,
 	                              const std::vector<shop_cost_entry>* costs)
 	{
-		target.fill_rect(card, card_fill);
-		draw_outline(target, card, card_hovered ? card_border_hover : card_border);
+		draw_pane_box(target, card, ui_colors::card_fill,
+		              card_hovered ? ui_colors::card_border_hover : ui_colors::card_border);
 
 		const rect icon_area{card.x + card_pad, card.y + (card.height - icon_dim) / 2, icon_dim, icon_dim};
 		draw_shop_item_icon(target, ctx, icon_area, item, m_wearer_sex);
@@ -661,7 +696,6 @@ namespace hb::client
 		font& name_font = ctx.dialog_font_bold;
 		font& small_font = ctx.dialog_font_label;
 		const int text_x = icon_area.x + icon_area.width + icon_text_gap;
-		const card_controls c = layout_card_controls(card, with_stepper);
 
 		// the price, top-right above the button; a Buy ware multiplies by the quantity (red when unaffordable)
 		const int display_price = unit_price < 0 ? -1 : unit_price * std::max(1, quantity);
@@ -701,111 +735,100 @@ namespace hb::client
 		const int name_right = (price_w > 0 || (costs != nullptr && !costs->empty()))
 		                           ? chips_left + cost_chip_gap - name_price_gap
 		                           : card.x + card.width - card_pad;
-		const std::string name = truncate_ellipsis(name_font, item_text::display_name(ctx.content, item.name, item.item_id),
-		                                           std::max(0, name_right - text_x));
-		name_font.draw_text_shadowed(target, name, text_x, card.y + card_text_top, name_color, ui_colors::text_shadow);
+		const std::string& name = fitted(name_font, item_text::display_name(ctx.content, item.name),
+		                                 std::max(0, name_right - text_x));
+		name_font.draw_text_shadowed(target, name, text_x, card.y + card_text_top, ui_colors::shop_name,
+		                             ui_colors::text_shadow);
 		if (const std::string subtitle = entry_subtitle(item); !subtitle.empty())
 		{
-			const std::string sub =
-				truncate_ellipsis(small_font, subtitle, std::max(0, (card.x + card.width - card_pad) - text_x));
+			const std::string& sub =
+				fitted(small_font, subtitle, std::max(0, (card.x + card.width - card_pad) - text_x));
 			small_font.draw_text_shadowed(target, sub, text_x,
 			                              card.y + card_text_top + name_font.get_line_height() + subtitle_gap,
-			                              subtitle_color, ui_colors::text_shadow);
+			                              ui_colors::shop_subtitle, ui_colors::text_shadow);
 		}
 
-		if (with_stepper)
+		if (stepper != nullptr)
 		{
-			sprite& kit = ctx.ui_widgets[ui_widgets::content_box]; // the +/- stepper frames live in the ui-kit sheet
-			kit.draw_scaled(target, ui_widgets::step_minus_n, c.minus);
-			kit.draw_scaled(target, ui_widgets::step_plus_n, c.plus);
-			target.fill_rect(c.qty, qty_box_fill);
-			draw_outline(target, c.qty, qty_box_border);
-			small_font.draw_text_centered(target, std::to_string(quantity), c.qty.x, c.qty.width,
-			                              c.qty.y + (c.qty.height - small_font.get_line_height()) / 2, qty_text_color);
+			stepper->render(target, ctx.ui_widgets[ui_widgets::steppers]);
+			const rect qty = layout_card_controls(card, true).qty;
+			draw_pane_box(target, qty, ui_colors::shop_qty_fill, ui_colors::shop_qty_border);
+			small_font.draw_text_centered(target, std::to_string(quantity), qty.x, qty.width,
+			                              qty.y + (qty.height - small_font.get_line_height()) / 2,
+			                              ui_colors::shop_qty_text);
 		}
 
-		if (!button_enabled)
-		{
-			// the kit's own disabled face: a full stack has no room for this ware
-			draw_kit_button_disabled(target, ctx.ui_widgets[ui_widgets::buttons], small_font, c.button, button_label,
-			                         ui_widgets::kit_btn_m_normal);
-			return;
-		}
-		draw_kit_button(target, ctx.ui_widgets[ui_widgets::buttons], small_font, c.button, button_label,
-		                ui_widgets::kit_btn_m_normal, false, false);
+		// a full stack disables Buy: the kit's own disabled face
+		button.render(target, ctx.ui_widgets[ui_widgets::buttons], small_font, button_label);
 	}
 
 	void shop_dialog::render_page_footer(renderer& target, int page, const rect& footer, screen_context& ctx)
 	{
 		if (page == page_repair)
 		{
-			target.fill_rect(rect{footer.x, footer.y, footer.width, 1}, separator_color);
-			const repair_buttons b = layout_repair_buttons(footer);
+			draw_footer_rule(target, footer);
+			place_footer_controls(page, footer, ctx);
 			sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
 			font& f = ctx.dialog_font_label;
-			draw_kit_button(target, buttons, f, b.all, lang::get("shop.repair_all"), ui_widgets::kit_btn_l_normal, false,
-			                false);
+			m_repair_all.render(target, buttons, f, lang::get("shop.repair_all"));
 			if (m_repair_all_cost > 0) // the total, to the right of Repair All
 			{
-				gold_price::draw(target, ctx, b.all.x + b.all.width + repair_cost_gap,
-				                 b.all.y + (b.all.height - f.get_line_height()) / 2, m_repair_all_cost,
+				const rect& all = m_repair_all.bounds();
+				gold_price::draw(target, ctx, all.x + all.width + repair_cost_gap,
+				                 all.y + (all.height - f.get_line_height()) / 2, m_repair_all_cost,
 				                 m_gold >= m_repair_all_cost);
 			}
-			draw_kit_button(target, buttons, f, b.one, lang::get("shop.repair"), ui_widgets::kit_btn_m_normal, false,
-			                false);
+			m_repair_one.render(target, buttons, f, lang::get("shop.repair"));
 			return;
 		}
 		if (page != page_buy || !m_can_sell)
 		{
 			return;
 		}
-		target.fill_rect(rect{footer.x, footer.y, footer.width, 1}, separator_color);
-		m_buyback_slot = buyback_slot_rect(footer);
+		draw_footer_rule(target, footer);
+		place_footer_controls(page, footer, ctx);
 		font& heading = ctx.dialog_font_bold;
 		const std::string_view label = lang::get("shop.buyback");
-		heading.draw_text_shadowed(target, label, m_buyback_slot.x - buyback_label_gap - heading.measure_text(label),
+		heading.draw_text_shadowed(target, label, m_buyback_slot.x - buyback_label_gap - gold_price::amount_width(heading, label),
 		                           m_buyback_slot.y + (m_buyback_slot.height - heading.get_line_height()) / 2,
-		                           heading_color, ui_colors::text_shadow);
+		                           ui_colors::shop_heading, ui_colors::text_shadow);
 		if (!m_sold.empty())
 		{
 			const shop_sold_entry& front = m_sold.front();
 			const int price = hb::shared::game::shop_buyback_price(front.sale_value, m_rates);
-			render_card(target, ctx, m_buyback_slot, front.item, price, 1, false, m_gold >= price,
+			render_card(target, ctx, m_buyback_slot, front.item, price, 1, nullptr, m_gold >= price, m_buyback_button,
 			            lang::get("shop.buyback"), m_buyback_hover);
 			return;
 		}
-		target.fill_rect(m_buyback_slot, card_fill);
-		draw_outline(target, m_buyback_slot, card_border);
+		draw_pane_box(target, m_buyback_slot, ui_colors::card_fill, ui_colors::card_border);
 		font& f = ctx.dialog_font_label;
 		f.draw_text_centered(target, lang::get("shop.no_item"), m_buyback_slot.x, m_buyback_slot.width,
-		                     m_buyback_slot.y + (m_buyback_slot.height - f.get_line_height()) / 2, hint_color);
+		                     m_buyback_slot.y + (m_buyback_slot.height - f.get_line_height()) / 2,
+		                     ui_colors::shop_hint);
 	}
 
 	bool shop_dialog::handle_page_footer_event(const event& incoming, int page, const rect& footer, screen_context& ctx)
 	{
+		bool activated = false;
 		if (page == page_repair)
 		{
-			if (incoming.type == event_type::mouse_button_down && incoming.button == mouse_button::left)
+			place_footer_controls(page, footer, ctx);
+			if (m_repair_all.handle_event(incoming, ctx.audio, activated))
 			{
-				const repair_buttons b = layout_repair_buttons(footer);
-				if (b.all.contains(incoming.x, incoming.y))
+				if (activated && m_on_repair_all)
 				{
-					ctx.audio.play_ui_click();
-					if (m_on_repair_all)
-					{
-						m_on_repair_all();
-					}
-					return true;
+					m_on_repair_all();
 				}
-				if (b.one.contains(incoming.x, incoming.y) && m_repair_item.guid != 0)
+				return true;
+			}
+			if (m_repair_one.handle_event(incoming, ctx.audio, activated))
+			{
+				// an empty slot has nothing to repair: the press is the button's, the action a no-op
+				if (activated && m_repair_item.guid != 0 && m_on_repair)
 				{
-					ctx.audio.play_ui_click();
-					if (m_on_repair)
-					{
-						m_on_repair(m_repair_item.guid);
-					}
-					return true;
+					m_on_repair(m_repair_item.guid);
 				}
+				return true;
 			}
 			return false;
 		}
@@ -813,25 +836,42 @@ namespace hb::client
 		{
 			return false;
 		}
-		m_buyback_slot = buyback_slot_rect(footer);
+		place_footer_controls(page, footer, ctx);
 		if (incoming.type == event_type::mouse_move)
 		{
 			m_buyback_hover = !m_sold.empty() && m_buyback_slot.contains(incoming.x, incoming.y);
-			return false;
 		}
-		if (incoming.type == event_type::mouse_button_down && incoming.button == mouse_button::left && !m_sold.empty())
+		if (m_buyback_button.handle_event(incoming, ctx.audio, activated))
 		{
-			if (const card_controls c = layout_card_controls(m_buyback_slot, false); c.button.contains(incoming.x, incoming.y))
+			if (activated)
 			{
-				ctx.audio.play_ui_click();
 				open_buyback_confirm(0); // the front / latest sold item
-				return true;
 			}
+			return true;
 		}
 		return false;
 	}
 
-	void shop_dialog::layout_page(int page, const rect& area, int top_y, screen_context&)
+	void shop_dialog::cancel_page_press()
+	{
+		for (kit_button& button : m_card_buttons)
+		{
+			button.cancel_press();
+		}
+		for (kit_stepper& stepper : m_card_steppers)
+		{
+			stepper.cancel_press();
+		}
+		m_buyback_button.cancel_press();
+		m_repair_all.cancel_press();
+		m_repair_one.cancel_press();
+		if (m_search)
+		{
+			m_search->cancel_press(); // a drag-select in the search field lets go
+		}
+	}
+
+	void shop_dialog::layout_page(int page, const rect& area, int top_y, screen_context& ctx)
 	{
 		if (page == page_repair)
 		{
@@ -845,6 +885,30 @@ namespace hb::client
 		rows.set_item_height(row_h, card_gap); // an even gap above each card
 		rows.set_items(static_cast<int>(count));
 		rows.layout(area, top_y, width);
+		refresh_hover(rows, ctx);
+
+		// each card's button and stepper ride its laid-out rect (a re-list re-mints them; a scroll only re-seats)
+		ensure_controls(ctx);
+		if (m_card_buttons.size() != count)
+		{
+			m_card_buttons.assign(count, kit_button{ui_widgets::kit_btn_m_normal});
+			m_card_steppers.assign(count, kit_stepper{});
+		}
+		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
+		for (std::size_t i = 0; i < count; ++i)
+		{
+			const rect card = rows.item_rect(static_cast<int>(i));
+			if (page != page_buy)
+			{
+				place_card_controls(i, card, false, true, buttons);
+				continue;
+			}
+			const std::size_t ware = m_filtered_stock[i];
+			const shop_stock_entry& entry = m_stock[ware];
+			const bool with_stepper = ware_has_stepper(entry);
+			place_card_controls(i, card, with_stepper, entry.purchase_max > 0, buttons);
+			m_card_steppers[i].set_enabled(m_stock_qty[ware] > 1, m_stock_qty[ware] < entry.purchase_max);
+		}
 	}
 
 	void shop_dialog::render_contents(renderer& target, int page, const rect& area, screen_context& ctx)
@@ -852,13 +916,13 @@ namespace hb::client
 		if (page == page_repair)
 		{
 			const rect& box = m_repair_box;
-			target.fill_rect(box, card_fill);
-			draw_outline(target, box, m_repair_hover ? card_border_hover : card_border);
+			draw_pane_box(target, box, ui_colors::card_fill,
+			              m_repair_hover ? ui_colors::card_border_hover : ui_colors::card_border);
 			font& small_font = ctx.dialog_font_label;
 			if (m_repair_item.guid == 0)
 			{
 				small_font.draw_text_centered(target, lang::get("shop.repair_hint"), area.x, area.width,
-				                              box.y + box.height + repair_hint_gap, hint_color);
+				                              box.y + box.height + repair_hint_gap, ui_colors::shop_hint);
 				return;
 			}
 			draw_shop_item_icon(target, ctx,
@@ -867,13 +931,14 @@ namespace hb::client
 			                    m_repair_item, m_wearer_sex);
 			int y = box.y + box.height + repair_name_gap;
 			ctx.dialog_font_bold.draw_text_centered(
-				target, item_text::display_name(ctx.content, m_repair_item.name, m_repair_item.item_id), area.x,
-				area.width, y, name_color);
+				target, item_text::display_name(ctx.content, m_repair_item.name), area.x,
+				area.width, y, ui_colors::shop_name);
 			y += ctx.dialog_font_bold.get_line_height() + repair_line_gap;
 			// durability, red when broken (0)
 			const std::string dur = std::to_string(m_repair_cur) + " / " + std::to_string(m_repair_max);
 			small_font.draw_text_centered(target, dur, area.x, area.width, y,
-			                              m_repair_cur == 0 ? ui_colors::requirement_unmet : durability_ok_color);
+			                              m_repair_cur == 0 ? ui_colors::requirement_unmet
+			                                                : ui_colors::shop_durability_ok);
 			y += small_font.get_line_height() + repair_line_gap;
 			// the repair cost, red when the player can't afford it
 			const int cost = repair_cost();
@@ -886,7 +951,8 @@ namespace hb::client
 			if (m_filtered_stock.empty())
 			{
 				ctx.dialog_font_label.draw_text_centered(target, lang::get("shop.wares"), area.x, area.width,
-				                                         area.y + area.height / 2 - empty_hint_lift, hint_color);
+				                                         area.y + area.height / 2 - empty_hint_lift,
+				                                         ui_colors::shop_hint);
 				return;
 			}
 			m_hover_cost_valid = false;
@@ -897,8 +963,10 @@ namespace hb::client
 				const int qty = m_stock_qty[ware];
 				const int total = e.buy_price < 0 ? -1 : e.buy_price * std::max(1, qty);
 				const bool affordable = total < 0 || m_gold >= total;
-				render_card(target, ctx, m_stock_rows.item_rect(i), e.item, e.buy_price, qty, ware_has_stepper(e),
-				            affordable, lang::get("shop.buy"), i == m_hover_index, e.purchase_max > 0, &e.costs);
+				const auto card = static_cast<std::size_t>(i);
+				render_card(target, ctx, m_stock_rows.item_rect(i), e.item, e.buy_price, qty,
+				            ware_has_stepper(e) ? &m_card_steppers[card] : nullptr, affordable, m_card_buttons[card],
+				            lang::get("shop.buy"), i == m_hover_index, &e.costs);
 			}
 			return;
 		}
@@ -907,13 +975,13 @@ namespace hb::client
 		if (m_sold.empty())
 		{
 			ctx.dialog_font_label.draw_text_centered(target, lang::get("shop.empty_sold"), area.x, area.width,
-			                                         area.y + area.height / 2 - empty_hint_lift, hint_color);
+			                                         area.y + area.height / 2 - empty_hint_lift, ui_colors::shop_hint);
 		}
 		for (std::size_t i = 0; i < m_sold.size() && static_cast<int>(i) < m_sold_rows.item_count(); ++i)
 		{
 			const int price = hb::shared::game::shop_buyback_price(m_sold[i].sale_value, m_rates);
 			const rect card = m_sold_rows.item_rect(static_cast<int>(i));
-			render_card(target, ctx, card, m_sold[i].item, price, 1, false, m_gold >= price,
+			render_card(target, ctx, card, m_sold[i].item, price, 1, nullptr, m_gold >= price, m_card_buttons[i],
 			            lang::get("shop.buyback"), static_cast<int>(i) == m_hover_index);
 		}
 
@@ -921,7 +989,7 @@ namespace hb::client
 		// (see .claude/design/decisions/spell-book-and-shop-windows.md)
 		if (item_drag_active() && cursor_over_panel(ctx))
 		{
-			target.fill_rect(area, drag_veil);
+			target.fill_rect(area, ui_colors::drop_veil);
 			// the cue draws doubled INSIDE the dialog's scale scope, so its atlas is taken at both factors combined;
 			// the logical height stays the pinned face's, so the measurements below are still logical units
 			const std::string_view text = lang::get("shop.sell_overlay");
@@ -931,7 +999,7 @@ namespace hb::client
 			const int th = static_cast<int>(static_cast<float>(big.get_line_height()) * sell_overlay_text_scale);
 			big.draw_text_scaled(target, text, static_cast<float>(area.x + (area.width - tw) / 2),
 			                     static_cast<float>(area.y + (area.height - th) / 2), sell_overlay_text_scale,
-			                     drag_text_color);
+			                     ui_colors::shop_drop_banner);
 		}
 	}
 
@@ -957,54 +1025,63 @@ namespace hb::client
 		{
 			rows.track_hover(incoming);
 			m_hover_index = rows.hovered();
-			return false;
 		}
-		if (incoming.type != event_type::mouse_button_down || incoming.button != mouse_button::left)
+		// only the buttons + steppers act (the card body is inert); every card's hear every event, so a release lets
+		// go of whichever took the press
+		bool consumed = false;
+		const std::size_t count = std::min(m_card_buttons.size(), static_cast<std::size_t>(rows.item_count()));
+		for (std::size_t i = 0; i < count; ++i)
 		{
-			return false;
-		}
-		// only the buttons + steppers act; the card body is inert
-		for (std::size_t i = 0; i < static_cast<std::size_t>(rows.item_count()); ++i)
-		{
-			// a ware bought one at a time has no stepper, so its card hit-tests none
-			const bool with_stepper =
-				page == page_buy && i < m_filtered_stock.size() && ware_has_stepper(m_stock[m_filtered_stock[i]]);
-			const card_controls c = layout_card_controls(rows.item_rect(static_cast<int>(i)), with_stepper);
-			if (page == page_buy)
+			bool activated = false;
+			if (page == page_buy && i < m_filtered_stock.size())
 			{
-				if (i >= m_filtered_stock.size())
-				{
-					break;
-				}
 				const std::size_t stock_idx = m_filtered_stock[i];
-				if (with_stepper && c.minus.contains(incoming.x, incoming.y))
+				stepper_step step;
+				consumed = m_card_steppers[i].handle_event(incoming, step) || consumed;
+				if (step.direction != 0)
 				{
-					m_stock_qty[stock_idx] = std::max(1, m_stock_qty[stock_idx] - 1);
-					return true;
+					m_stock_qty[stock_idx] =
+						std::clamp(m_stock_qty[stock_idx] + step.direction, 1, std::max(1, m_stock[stock_idx].purchase_max));
 				}
-				if (with_stepper && c.plus.contains(incoming.x, incoming.y))
+				consumed = m_card_buttons[i].handle_event(incoming, ctx.audio, activated) || consumed;
+				if (activated && m_on_buy)
 				{
-					m_stock_qty[stock_idx] = std::min(m_stock[stock_idx].purchase_max, m_stock_qty[stock_idx] + 1);
-					return true;
+					m_on_buy(static_cast<int>(stock_idx), m_stock_qty[stock_idx]);
 				}
-				if (m_stock[stock_idx].purchase_max > 0 && c.button.contains(incoming.x, incoming.y))
-				{
-					ctx.audio.play_ui_click();
-					if (m_on_buy)
-					{
-						m_on_buy(static_cast<int>(stock_idx), m_stock_qty[stock_idx]);
-					}
-					return true;
-				}
+				continue;
 			}
-			else if (c.button.contains(incoming.x, incoming.y))
+			consumed = m_card_buttons[i].handle_event(incoming, ctx.audio, activated) || consumed;
+			if (activated)
 			{
-				ctx.audio.play_ui_click();
 				open_buyback_confirm(static_cast<int>(i)); // Sell is unfiltered: the card index IS the sold index
-				return true;
 			}
 		}
-		return false;
+		return consumed;
+	}
+
+	void shop_dialog::refresh_hover(row_list& rows, screen_context& ctx)
+	{
+		// hover follows the cards, not only the mouse: a wheel scroll or a re-list moves a card off the cursor
+		// without a mouse_move, and a drag owns the cursor while it lasts (its veil, never a card tooltip)
+		if (item_drag_active())
+		{
+			rows.clear_hover();
+			m_hover_index = -1;
+			m_buyback_hover = false;
+			return;
+		}
+		if (m_hover_index < 0 && !m_buyback_hover)
+		{
+			return; // only a hover already shown is re-checked; a new one starts with the next mouse move
+		}
+		int local_x = 0;
+		int local_y = 0;
+		cursor_local_point(ctx, local_x, local_y);
+		if (m_hover_index >= 0)
+		{
+			m_hover_index = rows.item_at(local_x, local_y);
+		}
+		m_buyback_hover = m_buyback_hover && m_buyback_slot.contains(local_x, local_y);
 	}
 
 	void shop_dialog::render_cursor_overlay(renderer& target, screen_context& ctx)
@@ -1163,6 +1240,7 @@ namespace hb::client
 	void shop_dialog::agent_page_widgets(std::vector<agent_widget>& out, screen_context& ctx)
 	{
 		const int page = active_page();
+		ensure_controls(ctx); // the card button size is measured there
 
 		// --- the Buy tab's fixed header: search + the two filters, placed here too for a window not drawn yet
 		if (page == page_buy && page_header_height(page) > 0)
@@ -1189,15 +1267,15 @@ namespace hb::client
 			const bool filled = m_repair_item.guid != 0;
 			// the slot acts only when filled (a click returns the item); empty it is a drag target, reported disabled
 			add_widget(out, "repair_slot", widget_kind::slot,
-			           filled ? item_text::display_name(ctx.content, m_repair_item.name, m_repair_item.item_id)
+			           filled ? item_text::display_name(ctx.content, m_repair_item.name)
 			                  : std::string{},
 			           m_repair_box, filled);
 			const rect footer = agent_footer_rect(ctx);
 			if (footer.height > 0)
 			{
-				const repair_buttons buttons = layout_repair_buttons(footer);
-				add_widget(out, "repair_all", widget_kind::button, lang::get("shop.repair_all"), buttons.all);
-				add_widget(out, "repair_one", widget_kind::button, lang::get("shop.repair"), buttons.one, filled);
+				place_footer_controls(page, footer, ctx);
+				add_widget(out, "repair_all", widget_kind::button, lang::get("shop.repair_all"), m_repair_all.bounds());
+				add_widget(out, "repair_one", widget_kind::button, lang::get("shop.repair"), m_repair_one.bounds(), filled);
 			}
 			return;
 		}
@@ -1253,9 +1331,9 @@ namespace hb::client
 			const rect footer = agent_footer_rect(ctx);
 			if (footer.height > 0)
 			{
-				const rect slot = buyback_slot_rect(footer);
-				add_widget(out, "buyback_front", widget_kind::button, lang::get("shop.buyback"),
-				           layout_card_controls(slot, false).button, !m_sold.empty());
+				place_footer_controls(page, footer, ctx);
+				add_widget(out, "buyback_front", widget_kind::button, lang::get("shop.buyback"), m_buyback_button.bounds(),
+				           !m_sold.empty());
 			}
 		}
 	}

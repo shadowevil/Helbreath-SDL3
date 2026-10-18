@@ -107,7 +107,7 @@ namespace hb::server
 			for (const char* column :
 			     {"sex", "skin", "hair_style", "hair_color", "underwear_color", "strength", "vitality", "dexterity",
 			      "intelligence", "magic", "spirit", "agility", "unspent_stat_points", "level", "hunger", "faction",
-			      "engagement", "criminal_count", "critical_strikes", "experience"})
+			      "engagement", "criminal_count", "critical_strikes", "experience", "level_visibility", "map_visibility"})
 			{
 				values[column] = std::int64_t{0};
 			}

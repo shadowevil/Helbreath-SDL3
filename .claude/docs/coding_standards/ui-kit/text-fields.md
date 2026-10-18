@@ -1,0 +1,88 @@
+# text fields: text_box, text_area, message_input, pane_input, editable_text
+
+_Entry of the UI kit index (`../ui-kit.md`, sect. 14). Read before adding any place the player types._
+
+**What it is.** The kit's editable text: the single-line `text_box`, the multi-line `text_area`, the
+`message_input` (a text_box with a placeholder and an icon send button), `pane_input` (a pane's input band with the
+shared focus rules), and `editable_text`, the small interface the emoji picker edits.
+
+## Use it when / don't
+
+- One line (names, passwords, search, a number): `text_box`, grouped on a screen by `text_box_group` (only ONE box
+  active; Tab / Shift+Tab cycle).
+- Several lines (a letter body): `text_area` (word wrap, live formatting, emoji, caret and selection, counter).
+- A field with a send button and a placeholder: `message_input`. A pane's input at its foot (chat, mail reply):
+  `pane_input`, which gives the focus rules for free.
+- Don't write a text area from `text_box` pieces (the audit found one that re-implemented half of it) and don't
+  write your own caret, selection or clipboard code.
+- Don't use any of them to display text: that is [rich-text](rich-text.md).
+
+## API
+
+- `text_box.h`: `text_box(bounds, font, masked, max_length)`; `handle_event`, `update(step)`, `render`,
+  `set_active`, `get_value` / `set_value` / `clear`, `set_bounds`, `set_font`, `set_alphanumeric_only`,
+  `set_digits_only`, `set_chromeless(on, ink)` (text over a transparent overlay), `set_boxed_ink`,
+  `set_emoji_face(face)` (pass each frame), `set_syntax(rich_text::allowed_syntax)` (live formatting; off by
+  default), `set_visible_limit`, `caret_x()`, `cancel_press`. `trimmed(text)` strips the ends. The server enforces
+  the same filters: these keep invalid input from being sent.
+- `ui_text_area.h`: `text_area(face, max_bytes)`; options set where it is made (`set_emoji_face`, `set_syntax`,
+  `set_visible_limit`, `set_line_break_limit`, `set_placeholder`, `set_counter(face, template)`); `set_bounds(whole)`,
+  `set_value`, `set_active`, `update`, `render(target, kit, placeholder_face)`, `render_overlay(...)` last,
+  `handle_event`, `close_picker`, `cancel_press`.
+- `ui_message_input.h`: `message_input(font, max_length)`; `set_placeholder` (from lang.json, never the kit),
+  `set_send_icon(codepoint)`, `set_bounds(whole)`, `field()`, `take_value()`, `render(target, placeholder_face,
+  icon_face)`, `handle_event(event, audio, submitted)`. `pane_input`: `open(font, max_length, on_submit)`,
+  `place(footer)`, `focus` / `blur`, `blur_unless_on`, `handle_event(event, live, audio)`, `update(step, shown)`;
+  `field_height`, `band_pad`, `band_height`.
+- `ui_editable_text.h`: `editable_text` (`get_value`, `get_caret` as a BYTE index, `replace_range`).
+
+## Example
+
+A pane's input band (shape of the chat panes):
+
+```cpp
+// when the owning dialog opens (the field needs a face)
+m_input.open(ctx.dialog_font_regular, max_message_bytes, [this]() { submit_message(); });
+m_input.input()->set_placeholder(lang::localized("chat.input.placeholder"));
+
+// layout
+m_input.place(m_panes.footer_rect(pane_side::right));
+
+// events: true = consumed; a submit has already called the owner
+if (m_input.handle_event(incoming, pane_is_live, ctx.audio))
+{
+	return true;
+}
+
+// per frame
+m_input.update(step_seconds, pane_is_shown);
+```
+
+A one-line login field: `text_box name_box(rect{...}, ctx.font_regular);` with `set_alphanumeric_only(true)`,
+owned by the screen and registered in a `text_box_group`.
+
+## Properties and variants
+
+Look is a property (`set_chromeless`, `set_boxed_ink`), markup is a property (`set_syntax`), emoji is a property
+(`set_emoji_face`), caps are properties. A new input kind implements `editable_text` so the emoji picker works on
+it, and reuses `text_box`'s colours (`ui_colors::text_field_*`).
+
+## Gotchas
+
+- Values are raw markup in printable ASCII (plus `\n` in the area); `max_length` counts sent bytes, and
+  `set_visible_limit` counts visible characters on top.
+- The caret is a byte index; emoji tokens edit as one unit.
+- A focused field takes every key (so world hotkeys never fire mid-word); a press elsewhere blurs it.
+- Drag-selects need `cancel_press()` when a modal opens (`message_input` and `pane_input` forward it).
+- Placeholders and counter templates are lang.json strings supplied by the dialog.
+
+## Edit core and placeholder (HB-0620)
+
+`edit_core` (`ui_edit_core.h`) holds the value, caret, anchor, selection range, caret blink, the OS word stops,
+the byte / visible caps, the input filter (`input_filter`: line breaks, alphanumeric-only, digits-only) and every edit:
+`insert` (filtered, cut at the cap), `replace_range`, `erase_selection`, `erase_range`, `erase_word`. `text_box` and
+`text_area` both own one and edit only through it; each supplies its own `fits` rule (the area adds its break cap).
+One-off, by design: what an edit UNIT is (an emoji or a live-format marker) and the area's multi-line view (rows,
+vertical caret moves, scroll) stay in each field, since only the area wraps and the two lay text out differently. `field_placeholder` is the one placeholder draw, clipped to
+the field: `text_box::set_placeholder(text, placeholder_shows::while_empty | while_empty_unfocused, face, ink)`;
+`set_placeholder_look(shadowed, left_inset)` adds the kit text shadow and a custom x inset (the shop search). `message_input` forwards to it. Never hand-draw a hint over a field.

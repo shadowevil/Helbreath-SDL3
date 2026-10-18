@@ -1,6 +1,8 @@
 #pragma once
 
-#include "chat_overlay.h" // chat_line_height - the bubble rides the log's row pitch, one chat density
+#include "chat_message_face.h" // chat_line_height_for - the bubble rides the log's row pitch, one chat message size
+#include "rich_text.h"
+#include "screen.h"
 
 #include "shared/net/protocol.h" // chat_message (the say line off chat_overlay::m_on_say)
 
@@ -61,8 +63,9 @@ namespace hb::client
 		// geometry and timing (chat_system.md), in UI-logical space and not ui-scaled: the bubble is the world's
 		static constexpr double full_alpha = 1.0; // a bubble fades by its plate, never its runs
 		static constexpr int say_bubble_max_width = 210; // the wrap column; widens with scale rather than re-wrapping
-		// the log's pitch at one density; the drawn pitch multiplies in the world and text scales
-		static constexpr int say_bubble_line_height = chat_line_height;
+		// a cast line's pitch at one density (the stock chat pitch; speech rides the live chat face's own pitch); the
+		// drawn pitch multiplies in the world and text scales
+		static constexpr int say_bubble_cast_line_height = chat_line_height;
 		// the bubble's own text density on top of the world scale: a no-op knob (see decisions/display-scaling.md)
 		static constexpr float say_bubble_text_scale = 1.0f;
 		// world px above the foot the bottom row sits: 1999's DrawChatMsgBox sY-65 (see decisions/display-scaling.md)
@@ -87,10 +90,11 @@ namespace hb::client
 		// the `!` a cast line ends with: presentation, never the stored name (spells.md 4.11)
 		static constexpr std::string_view say_bubble_cast_suffix = "!";
 
-		// one received speech message, wrapped and measured
+		// one received speech message, wrapped and measured; the typed source is kept for a chat font change (HB-0610)
 		struct bubble_message
 		{
 			std::vector<say_row> rows;
+			std::string source;
 		};
 
 		// one speaker: the front of the queue is being spoken, the cast line has its own slot and clock
@@ -112,6 +116,8 @@ namespace hb::client
 		[[nodiscard]] font& draw_face_for(bool cast, float glyph_scale) const;
 		// wraps to the bubble column through rich_text (the log's own layout) and measures each row once
 		[[nodiscard]] std::vector<say_row> wrap_message(const std::string& text, bool cast) const;
+		// HB-0610: a changed chat font offset re-wraps every queued speech message once (casts keep the combat face)
+		void sync_face();
 		// puts the front message up; `carry_seconds` (<= 0) is the last one's overshoot
 		void show_front(speaker& who, double carry_seconds);
 		[[nodiscard]] speaker& speaker_for(std::uint32_t speaker_id);
@@ -141,6 +147,7 @@ namespace hb::client
 #endif
 
 		screen_context& m_context;
+		int m_face_offset = chat_font_offset_default; // the chat font offset the queued speech is wrapped for
 		std::vector<speaker> m_speakers; // only speakers with something to say; emptied ones are dropped
 	};
 

@@ -29,7 +29,9 @@ further reading.
   struct, an authored JSON file, or any output path.
   -> [`coding_standards/wire-data-logging.md`](coding_standards/wire-data-logging.md)
 - **section 14: reuse & the UI kit** - the shared `content_box` draw helpers, shared colors and
-  fonts, measure-once layout, and what to do when a helper is missing. **Carries three binding user
+  fonts, measure-once layout, and what to do when a helper is missing. The index holds the rules and the kit
+  catalogue; `coding_standards/ui-kit/` holds one entry per piece (API, example, gotchas) and `adding-an-entry.md`.
+  **Carries three binding user
   rules**: resize art ON THE ASSET not in code, slice art is baked not sliced client-side, and a
   derived bake MUST report its cost. Read before writing any UI draw code or any runtime bake.
   -> [`coding_standards/ui-kit.md`](coding_standards/ui-kit.md)

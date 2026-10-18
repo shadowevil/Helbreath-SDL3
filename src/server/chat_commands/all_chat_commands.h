@@ -6,6 +6,7 @@
 #include "server/chat_commands/cmd_reload.h"
 #include "server/chat_commands/cmd_remove_item.h"
 #include "server/chat_commands/cmd_spawn.h"
+#include "server/chat_commands/cmd_to.h"
 
 // Every chat command's registration (HB-0478): one line per command, manager.add<cmd_x>(chat_command_id::x).
 
@@ -19,6 +20,7 @@ namespace hb::server::chat_commands
 		manager.add<cmd_spawn>(chat_command_id::spawn);
 		manager.add<cmd_create_item>(chat_command_id::create_item);
 		manager.add<cmd_remove_item>(chat_command_id::remove_item);
+		manager.add<cmd_to>(chat_command_id::to);
 	}
 
 } // namespace hb::server::chat_commands

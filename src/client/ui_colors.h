@@ -12,6 +12,12 @@ namespace hb::client::ui_colors
 	// The audited UI palette: ORIGINAL colors are measured from the 1999 source (see citations
 	// inline), REMAKE colors are this project's own design choices.
 
+	// HB-0620: one colour's rgb at another alpha, so the shades a family shares are spelled once
+	[[nodiscard]] constexpr color at_alpha(const color& base, std::uint8_t alpha)
+	{
+		return color{base.r, base.g, base.b, alpha};
+	}
+
 	// ORIGINAL: the universal GDI text shadow (Game.cpp::PutString, cBGtype 1).
 	inline constexpr color text_shadow{5, 5, 5, 255};
 	// HB-0424: the critical-strike count on the stance button - white over text_shadow, the cast name's backdrop
@@ -39,6 +45,8 @@ namespace hb::client::ui_colors
 	// REMAKE: the dropdown's flat dark field. The closed box keeps a little of the panel behind it; the open option
 	// list is opaque, so busy content under the popup never bleeds through its text (HB-0215).
 	inline constexpr color dropdown_field_fill{18, 16, 14, 215};
+	// HB-0620: the kit's neutral name for that dark well (an icon button, a bubble, a dropdown)
+	inline constexpr color field_well = dropdown_field_fill;
 	inline constexpr color dropdown_popup_fill{18, 16, 14, 255};
 	// REMAKE: the form fields' 1px border (dropdown, segmented control), brighter while hot, and the warm wash under
 	// a hovered option or segment.
@@ -106,6 +114,9 @@ namespace hb::client::ui_colors
 	// original's chat type 41 draw color rather than picked (see decisions/ui-palette.md).
 	inline constexpr color chat_cast{255, 80, 80, 255};          // #ff5050 - a cast announcement
 
+	// ORIGINAL: a whisper line - the 1999 event-list type 20 draw colour (Game.cpp:19099, PutString2 150,150,170).
+	inline constexpr color chat_whisper{150, 150, 170, 255};
+
 	// REMAKE: the 50% black scrim the "connection lost" notice lays over the frozen world (user spec, 2026-09-29).
 	inline constexpr color connection_lost_scrim{0, 0, 0, 128};
 
@@ -114,41 +125,84 @@ namespace hb::client::ui_colors
 
 	// REMAKE: the faction log's own scrollbar - a plain scrubber with no track, invisible at rest and
 	// fading in on hover (see decisions/ui-palette.md).
-	inline constexpr color chat_scroll_scrubber{244, 238, 222, 158}; // rgba(244,238,222,.62)
+	inline constexpr color parchment_scrubber{244, 238, 222, 158}; // rgba(244,238,222,.62)
+	inline constexpr color chat_scroll_scrubber = parchment_scrubber;
 
 	// REMAKE: the emoji picker's own scrollbar - opaque panel, so its track stays always visible with a gold scrubber.
-	inline constexpr color chat_picker_scroll_track{244, 238, 222, 31};    // rgba(244,238,222,.12)
-	inline constexpr color chat_picker_scroll_scrubber{232, 196, 122, 204}; // rgba(232,196,122,.80)
+	inline constexpr color list_popup_scroll_track{244, 238, 222, 31};    // rgba(244,238,222,.12)
+	inline constexpr color list_popup_scroll_scrubber{232, 196, 122, 204}; // rgba(232,196,122,.80)
 
 	// REMAKE: the scroll_view edge scrim's ink - black fading to clear where a list has more to show (the scroll
 	// view owns its height and maximum alpha; the alpha here is replaced per row).
 	inline constexpr color scroll_edge_scrim{0, 0, 0, 255};
+
+	// HB-0620: the two warm shades every pressable plate uses (the pills, the icon button), each look at its own alpha
+	inline constexpr color warm_shade_hover{34, 27, 19, 255};
+	inline constexpr color dark_shade_pressed{12, 9, 6, 255};
 
 	// REMAKE: the "return to current" pill under a scrolled log - a button, so it carries the kit's normal /
 	// hover / pressed states, hand-drawn rather than kit art (see decisions/ui-palette.md).
 	inline constexpr color chat_pill_fill{10, 8, 6, 107};       // rgba(10,8,6,.42)
 	inline constexpr color chat_pill_border{244, 238, 222, 56}; // rgba(244,238,222,.22)
 	inline constexpr color chat_pill_text{244, 238, 222, 184};  // rgba(244,238,222,.72)
-	inline constexpr color chat_pill_fill_hover{34, 27, 19, 219};       // rgba(34,27,19,.86)
+	inline constexpr color chat_pill_fill_hover = at_alpha(warm_shade_hover, 219); // rgba(34,27,19,.86)
 	inline constexpr color chat_pill_border_hover{244, 238, 222, 235};  // rgba(244,238,222,.92)
 	inline constexpr color chat_pill_text_hover{244, 238, 222, 255};    // solid parchment
 	// HELD goes gold, this project's "you have hold of it" color everywhere else.
-	inline constexpr color chat_pill_fill_pressed{12, 9, 6, 240};    // rgba(12,9,6,.94)
+	inline constexpr color chat_pill_fill_pressed = at_alpha(dark_shade_pressed, 240); // rgba(12,9,6,.94)
 	inline constexpr color chat_pill_border_pressed = gold_title;
 
-	// REMAKE: the emoji picker's own panel fill/border - a transient panel that must read over the world on
-	// its own, unlike the pill above which must never compete with the log under it.
-	inline constexpr color chat_picker_fill{9, 7, 5, 230};    // rgba(9,7,5,.90)
-	inline constexpr color chat_picker_border{206, 174, 116, 102}; // rgba(206,174,116,.40)
+	// REMAKE: the prominent return pill (the chat dialog's "Recent Conversations"): fairly opaque, so the log behind
+	// it does not compete with the label, a gold border and bright ink.
+	inline constexpr std::uint8_t return_pill_fill_alpha = 214; // ~84%
+	inline constexpr color return_pill_fill = at_alpha(dark_shade_pressed, return_pill_fill_alpha);
+	inline constexpr std::uint8_t return_pill_fill_hover_alpha = 230;
+	inline constexpr std::uint8_t return_pill_fill_pressed_alpha = 245;
+	inline constexpr color return_pill_fill_hover = at_alpha(warm_shade_hover, return_pill_fill_hover_alpha);
+	inline constexpr color return_pill_fill_pressed = at_alpha(dark_shade_pressed, return_pill_fill_pressed_alpha);
+	inline constexpr color return_pill_border = gold_title;
+	inline constexpr color return_pill_border_hover{246, 214, 148, 255};
+	inline constexpr color return_pill_border_pressed = gold_title;
+	inline constexpr color return_pill_ink = gold_title;
+	inline constexpr color return_pill_ink_hover{255, 244, 214, 255};
+
+	// REMAKE: the kit list popup's own panel fill/border (emoji picker, command palette, settings dropdown) - a
+	// transient panel that must read over the world on its own, unlike the pill above which must never compete with
+	// the log under it.
+	inline constexpr color list_popup_fill{9, 7, 5, 230};    // rgba(9,7,5,.90)
+	inline constexpr color list_popup_border{206, 174, 116, 102}; // rgba(206,174,116,.40)
 
 	// REMAKE: the muted chip for a viewer who may not speak (a traveler on faction, a dead player on either).
-	inline constexpr color chat_chip_blocked{132, 124, 114, 255};
+	inline constexpr color secondary_ink{132, 124, 114, 255}; // HB-0620: the kit's stone grey for secondary text
+	inline constexpr color chat_chip_blocked = secondary_ink;
 	// The same stone for a server notice in the log - never a channel color, or a refusal would read as chat.
 	inline constexpr color chat_notice = chat_chip_blocked;
 
-	// REMAKE: the emoji picker's highlighted row - warm and low-contrast so it never competes with the gold
+	// The ink of one chat line, for the overlay log and the dialog log alike: a notice takes no channel colour (it
+	// would read as something said), a faction line is red (lifted when you spoke it), a whisper is the 1999 grey either
+	// way (its tag says which way it went), anything else is say.
+	[[nodiscard]] inline constexpr color chat_line_ink(bool notice, bool own, bool faction, bool whisper = false)
+	{
+		if (notice)
+		{
+			return chat_notice;
+		}
+		if (whisper)
+		{
+			return chat_whisper;
+		}
+		if (faction)
+		{
+			return own ? chat_faction_own : chat_faction;
+		}
+		return chat_say;
+	}
+
+	// REMAKE: the list popup's highlighted row - warm and low-contrast so it never competes with the gold
 	// the matched prefix is drawn in.
-	inline constexpr color chat_picker_selection{86, 70, 44, 190};
+	inline constexpr color list_popup_selection{86, 70, 44, 190};
+	// the grey completion after a typed command (Tab takes it): the say ink, faded so it reads as not yet typed
+	inline constexpr color ghost_text{chat_say.r, chat_say.g, chat_say.b, 110};
 
 	// REMAKE: the five spell elements (.claude/design/plans/spells.md 4.27, renamed/completed by 4.73b),
 	// shared by the spell book row and the floating damage number.
@@ -228,6 +282,38 @@ namespace hb::client::ui_colors
 	inline constexpr color mastery_bar_sub_progress{226, 236, 206, 200}; // the pale next-point line
 	inline constexpr color mastery_bar_readout = panel_body;           // the "NN%" beside the bar
 
+	// REMAKE (HB-0560): the chat dialog's kit widgets (ui_badges.h, ui_icon_button.h, ui_message_input.h,
+	// ui_conversation.h, ui_resize_grip.h).
+	// The unread count badge: a red disc with a pale number.
+	inline constexpr color unread_badge_fill{190, 38, 34, 255};
+	inline constexpr color unread_badge_ink{255, 244, 240, 255};
+	// The presence dot: a filled green disc online, a hollow stone ring offline.
+	inline constexpr color presence_online{96, 200, 96, 255};
+	inline constexpr color presence_offline = checkbox_ink_disabled;
+	// A toggle chip: lit it takes its channel colour (a faint wash under the outline), off it goes stone.
+	inline constexpr std::uint8_t toggle_chip_wash_alpha = 46;
+	inline constexpr color toggle_chip_off = secondary_ink;
+	// An icon-only square button: the form field's dark well, gold glyph, brighter on hover, grey disabled.
+	inline constexpr color icon_button_ink = gold_label;
+	inline constexpr color icon_button_ink_hover = checkbox_ink_hover;
+	inline constexpr color icon_button_ink_disabled = checkbox_ink_disabled;
+	inline constexpr color icon_button_fill = field_well;
+	inline constexpr color icon_button_fill_pressed = at_alpha(warm_shade_hover, 235);
+	// A text field's placeholder.
+	inline constexpr color input_placeholder = secondary_ink;
+	// A conversation bubble: the dark field, a stone rim for the other side and a gold one for your own, the sender's
+	// name in the panel ink (gold for you) and its time dim.
+	inline constexpr color bubble_fill = field_well;
+	inline constexpr color bubble_border_other = form_field_border;
+	inline constexpr color bubble_border_own = gold_label;
+	inline constexpr color bubble_name_other = panel_body;
+	inline constexpr color bubble_name_own = gold_title;
+	inline constexpr color bubble_time = secondary_ink;
+	inline constexpr color bubble_text = panel_body;
+	// The resize grip's notches: the chat scrollbar's stone tone, gold while held.
+	inline constexpr color resize_grip_ink = parchment_scrubber;
+	inline constexpr color resize_grip_held = gold_label;
+
 	// REMAKE (HB-0480): the status feed's ink per status_kind, over a shared shadow
 	inline constexpr color status_feed_info = panel_body;              // something the player did or that happened
 	inline constexpr color status_feed_loot = gold_title;              // an item or gold gained
@@ -236,6 +322,96 @@ namespace hb::client::ui_colors
 	inline constexpr color status_feed_progress = dialog_good;         // a level, a point, a step forward
 	inline constexpr color status_feed_world = element_lightning;      // a line from the world, not about the player
 	inline constexpr color status_feed_shadow{0, 0, 0, 200};
+
+	// REMAKE (HB-0605): the kit's text fields - the one-line text_box and the multi-line text_area share them. A faded
+	// black well, gold border while focused, stone otherwise.
+	inline constexpr color text_field_fill{0, 0, 0, 170};
+	inline constexpr color text_field_border_active{208, 168, 92, 255};
+	inline constexpr color text_field_border{110, 104, 96, 255};
+	inline constexpr color text_field_ink{230, 230, 230, 255};
+	inline constexpr color text_field_selection{84, 112, 168, 170};
+	inline constexpr color text_field_caret{230, 196, 120, 255};
+	// The one tooltip look (tooltip_style, spells.md 4.28, HB-0618): its backing, border and the rule between the stats
+	// and the description; the name, stat, use-effect and description inks (a restriction the player VIOLATES draws
+	// requirement_unmet instead); the item tooltip's layout B (HB-0493): the header band, its accent, a piece or step
+	// not reached yet and the faint italic closing line; and the hover hint's text. A value woven into description
+	// prose is lifted out of the grey by the "value" named colour in data/text_colors.json (spells.md 4.29, HB-0481).
+	inline constexpr color tooltip_fill{18, 16, 15, 230};
+	inline constexpr color tooltip_border{150, 138, 116, 245};
+	inline constexpr color tooltip_divider{96, 90, 78, 255};
+	inline constexpr color tooltip_name{245, 245, 245, 255};
+	inline constexpr color tooltip_stat{200, 200, 205, 255};
+	inline constexpr color tooltip_effect{150, 210, 150, 255};
+	inline constexpr color tooltip_desc{162, 162, 165, 255};
+	inline constexpr color tooltip_band{35, 31, 24, 240};
+	inline constexpr color tooltip_accent{201, 164, 106, 255};
+	inline constexpr color tooltip_dim{110, 106, 98, 255};
+	inline constexpr color tooltip_faint{125, 119, 104, 255};
+	inline constexpr color tooltip_hint_text{206, 202, 196, 255};
+
+	// The settings dropdown's closed field: its down caret, and the muted parchment of a disabled field's text
+	inline constexpr color dropdown_caret{182, 160, 120, 255};
+	inline constexpr color field_text_disabled{108, 99, 84, 255};
+	// the chat input's gold hairline alpha while the send cooldown runs
+	inline constexpr std::uint8_t chat_input_cooling_alpha = 90;
+	// The Alt-revealed ground-item labels (HB-0497): the name ink, its dark translucent plate, the plate under the cursor
+	inline constexpr color ground_label_ink{232, 226, 208, 255};
+	inline constexpr color ground_label_plate{8, 8, 10, 175};
+	inline constexpr color ground_label_plate_hover{44, 42, 38, 200};
+
+	// The kit item well (draw_item_slot, HB-0618): its fill and rim, the accent rim of a slot that stands out (the
+	// character sheet's hands), gold while hot (a dragged item would land in it), and a locked slot's flat fill.
+	inline constexpr color item_slot_fill{24, 22, 20, 235};
+	inline constexpr color item_slot_border{116, 106, 88, 255};
+	inline constexpr color item_slot_border_accent{150, 120, 84, 255};
+	inline constexpr color item_slot_border_hot = gold_title;
+	inline constexpr color item_slot_locked_fill = pane_fill;
+	// the veil over a window's content while a dragged item is over it (the shop's Sell list)
+	inline constexpr color drop_veil{6, 6, 8, 165};
+	// the mailbox's inbox veil is a touch lighter, so the letter list under it still reads
+	inline constexpr color drop_veil_inbox{drop_veil.r, drop_veil.g, drop_veil.b, 150};
+	// the HUD mail icon's arrival flash (HB-0605)
+	inline constexpr color mail_flash_glow{255, 232, 168, 255};
+
+	// HB-0560: the rule above a window's footer band (draw_footer_rule: shop, character sheet, spell book, settings)
+	inline constexpr color footer_rule{90, 78, 60, 180};
+	// a faint see-through pane (draw_pane_box): the character sheet's equipment and stats boxes
+	inline constexpr color pane_fill_faint{18, 17, 15, 90};
+	// a card on a list (the shop's goods, repair and buy-back cards): its fill, rim and the rim under the pointer
+	inline constexpr color card_fill{38, 35, 30, 215};
+	inline constexpr color card_border{92, 82, 66, 255};
+	inline constexpr color card_border_hover{210, 180, 120, 255};
+	// the shop's text inks: a card's name, its subtitle, a section heading, a hint line, the search placeholder,
+	// the quantity box, the "Sell Item" drop banner and a durability read-out that is not broken
+	inline constexpr color shop_name{238, 228, 205, 255};
+	inline constexpr color shop_subtitle{152, 144, 128, 255};
+	inline constexpr color shop_heading{206, 190, 150, 255};
+	inline constexpr color shop_hint{150, 142, 124, 255};
+	inline constexpr color shop_search_hint{120, 114, 100, 255};
+	inline constexpr color shop_qty_fill{22, 20, 18, 235};
+	inline constexpr color shop_qty_border{110, 100, 84, 255};
+	inline constexpr color shop_qty_text{232, 224, 206, 255};
+	inline constexpr color shop_drop_banner{212, 200, 180, 205};
+	inline constexpr color shop_durability_ok{176, 198, 150, 255};
+	// the shop confirm popup's item name
+	inline constexpr color shop_confirm_name{224, 214, 190, 255};
+	// the character sheet: the banner's three lines, the stat columns, the slot washes, the Level-Up glow (additive;
+	// its alpha rides the pulse; the HUD's Character button shares it) and the shadow under its status text
+	inline constexpr color sheet_banner_name{238, 224, 188, 255};
+	inline constexpr color sheet_banner_subtitle{176, 166, 146, 255};
+	inline constexpr color sheet_banner_location{158, 168, 150, 255};
+	inline constexpr color sheet_stat_label{188, 180, 160, 255};
+	inline constexpr color sheet_stat_value{238, 234, 224, 255};
+	inline constexpr color sheet_slot_hover{255, 240, 210, 55};
+	inline constexpr color sheet_slot_blocked{0, 0, 0, 150};
+	inline constexpr color sheet_status_shadow{16, 16, 18, 255};
+	inline constexpr color level_up_glow{255, 232, 168, 255};
+	// the HUD bar's level number (a warm near-white under ADD blend) and its map name (parchment over the wood)
+	inline constexpr color hud_level_number{235, 225, 200, 255};
+	inline constexpr color hud_map_name{224, 214, 188, 255};
+	// the NPC dialogue bar's portrait well and its bronze frame
+	inline constexpr color npc_portrait_well{34, 24, 14, 255};
+	inline constexpr color npc_portrait_frame{125, 92, 52, 255};
 
 	// Blend `from` toward `to` by `amount` (0 = from, 1 = to), keeping `from`'s alpha.
 	[[nodiscard]] constexpr color mix_color(const color& from, const color& to, double amount)

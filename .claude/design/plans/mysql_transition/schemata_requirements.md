@@ -569,9 +569,37 @@ release is out.
 Status: shipped in rc.21 as SCH-0044 (`-- phase: after_columns`, run by `migrate_and_ensure`). HB-0569 took DEFAULT 0
 through world baseline 0079 instead (the column already existed); adopting the phase needs R46.
 
-**R46 - a caller step inside `migrate_and_ensure` (medium, blocks adopting after_columns). Filed as SCH-0046.**
+**R46 - a caller step inside `migrate_and_ensure` (medium, blocks adopting after_columns). Shipped in v0.1.0-rc.22 (453e58e) as SCH-0046: `StartupOptions{migrate, schema, before_seed}` passed to `migrate_and_ensure`; not yet vendored.**
 Our startup (`src/schema/ensure.cpp`) writes the environment stamp between the schema pass and the seed, and every seed
 write is gated on it, so it cannot call `migrate_and_ensure()`, which offers no caller step. We keep our own phased order
 and our loader refuses `-- phase: after_columns` until then. Ask: a hook (e.g. `MigrateAndEnsureOptions::before_seed`)
 run once after the schema and after_columns passes and before after_schema, or a stepwise startup object. Acceptance:
 ensure.cpp becomes one `migrate_and_ensure()` call with the stamp in the hook, and after_columns files run.
+
+## Added 2026-10-15, from HB-0562 (logistics.chat_messages retention)
+
+**R47 - a delete with a row limit (low, blocks the chat table's 7-day purge). Sent 2026-10-17: SCH-0048, in progress for rc.23.**
+`hb_logistics.chat_messages` keeps delivered chat for 7 days, and the world server should delete expired rows in
+batches (`sent_at < cutoff`, a few thousand rows per statement, repeated) so one purge never holds a long lock on a busy
+table. `schemata::where::lt` expresses the range, but `delete_rows` / `delete_rows_sql(dialect, schema, table, filter)`
+takes no limit or order and `Query::remove()` refuses `take()` (vendored 0.1.0-rc.20, `a57b643`, read by the sql agent,
+not run). Ask: a limited delete, e.g. `delete_rows(..., filter, limit)` (MySQL `DELETE ... ORDER BY ... LIMIT n`), that
+returns the rows removed. Acceptance: deleting 10,000 expired rows with limit 1,000 takes 10 calls and returns
+1,000 each time, then 0. Our side: the server's `purge_old_chat_messages` is a single call site that logs one warning
+at boot until this ships; rows accumulate past 7 days meanwhile (user accepted the trade, 2026-10-15). Our facade's
+`where` is equality-only too, so adopting needs a facade range form once R47 ships.
+
+## Added 2026-10-16, from HB-0563 (friend and ignore lists)
+
+**R48 - a joined select or an IN-list filter (low, costs up to 100 reads per world entry). Join half sent 2026-10-17: SCH-0049, open, scope with the Schemata user.**
+The world preload reads a character's `hb_player.character_friends` and `character_ignores` rows, then needs each
+listed character's name. Our facade (`hb::shared::db::database`: `select_rows` / `for_each_row` / `count`) takes an
+equality-only `where` on one table, so `read_social_list` (`src/server/persistence_character.cpp`) does one
+primary-key read per row: up to 50 + 50 extra statements per world entry on the persistence writer thread. Ask: either a
+joined select (`character_friends JOIN characters ON other_character_id = characters.id`, filtered on `character_id`)
+or a filter with an IN list (`characters.id IN (...)`). Acceptance: a full 50-friend list resolves its names in one
+statement. Our side: the facade needs the matching form once it ships; until then the per-row reads stay (no raw SQL).
+**Correction, 2026-10-16 (sql agent, HB-0605):** the vendored rc.20 already has the IN list,
+`schemata::where::in(column, values)` (`external/schemata/include/schemata/query/rows.h`; read in the header, not yet
+run). So the IN-list half of R48 needs only a facade form on our side, not a Schemata release, and R48 should not be
+sent for it. The joined-select half stays open and is optional once the IN list is used.

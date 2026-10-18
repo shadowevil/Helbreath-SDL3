@@ -11,7 +11,7 @@
   ],
   "author": "user",
   "created": "2026-10-09T14:24:23Z",
-  "updated": "2026-10-14T17:51:42Z",
+  "updated": "2026-10-15T17:35:40Z",
   "links": {
     "commits": [],
     "files": [],
@@ -20,5 +20,5 @@
       "HB-0535"
     ]
   },
-  "body": "User request 2026-10-09 (filed as a ticket, not for immediate work): - \"Summoned creatures should also get a 25% boost in all stats, HP, MP, Damage output and Defense.\"\n- \"Summoned creatures also need to get the normal creature script for that summon\"\n- \"Summoned creatures should also yield experience points\"\n\nUser ruling 2026-10-14: killing a summoned creature gives NO experience; a summon's kills DO earn experience for its summoner. The +25% stats and creature-script parts are still to verify.\n\n2026-10-14: the +25% stats and creature-script parts moved to HB-0535 (undecided). This ticket now covers experience only: no experience for killing a summon (built, world_runtime_combat.cpp:473); a summon's kills credit its summoner (to verify).\n"
+  "body": "User request 2026-10-09 (filed as a ticket, not for immediate work): - \"Summoned creatures should also get a 25% boost in all stats, HP, MP, Damage output and Defense.\"\n- \"Summoned creatures also need to get the normal creature script for that summon\"\n- \"Summoned creatures should also yield experience points\"\n\nUser ruling 2026-10-14: killing a summoned creature gives NO experience; a summon's kills DO earn experience for its summoner. The +25% stats and creature-script parts are still to verify.\n\n2026-10-14: the +25% stats and creature-script parts moved to HB-0535 (undecided). This ticket now covers experience only: no experience for killing a summon (built, world_runtime_combat.cpp:473); a summon's kills credit its summoner (to verify).\n\nChecked 2026-10-15: half built. Killing a summon pays nothing (world_runtime_combat.cpp:479). A summon's kill does NOT credit its summoner: the kill path credits only source.player, which is null when a creature strikes (world_runtime_combat.cpp:472), so the summoner gets no experience.\n"
 }

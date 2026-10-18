@@ -5,7 +5,7 @@
 #include "dialogs.h"
 #include "lang.h"
 
-#include "item_text.h"                    // mana_save_pct: an item's summed save, as its name quotes it
+#include "item_text.h"                    // mana_save_pct: an item's summed save
 #include "shared/game/caster_gear.h"     // the hand rule and the mana save, as the server applies them (HB-0388)
 #include "shared/game/spell_magnitude.h" // the tooltip's ranges, by the formula the server's roll uses
 #include "shared/net/protocol.h"

@@ -54,6 +54,13 @@ namespace hb::client::rich_text
 
 	// for text drawn without a shadow
 	inline constexpr color no_shadow{0, 0, 0, 0};
+	// the markup that closes a colour run
+	inline constexpr std::string_view ink_close = "[/]";
+	// the markup that opens a run in exactly `ink` ("[#rrggbb]"), so code can colour a slot in a kit colour without
+	// relying on a named colour in data
+	[[nodiscard]] std::string ink_open(const color& ink);
+	// a layout width no one-line label ever reaches, so the label never wraps
+	inline constexpr int unwrapped_width = 1 << 20;
 
 	// the synthetic italic's lean, baked into the outline: x shifts this many px per px above mid-ascent
 	inline constexpr float italic_slant = 0.2f;
@@ -110,12 +117,15 @@ namespace hb::client::rich_text
 	public:
 		const block& layout(std::string_view text, std::span<const std::string> arguments, allowed_syntax allowed,
 		                    const faces& face_set, int width);
+		// the block the last layout() built (empty before the first)
+		[[nodiscard]] const block& laid() const { return m_block; }
 
 	private:
 		std::string m_text;
 		std::vector<std::string> m_arguments;
 		allowed_syntax m_allowed{};
 		const font* m_face = nullptr;
+		int m_line_height = 0; // a pinned face re-baked in place (a UI rescale) keeps its address, not its metrics
 		float m_scale = 0.0f;
 		int m_line_gap = 0;
 		int m_width = -1;
@@ -127,6 +137,10 @@ namespace hb::client::rich_text
 	int draw_centred(renderer& target, paragraph& cache, std::string_view text, std::span<const std::string> arguments,
 	                 allowed_syntax allowed, font& face, int line_gap, int left, int width, int top, const color& ink,
 	                 const color& shadow = no_shadow);
+	// HB-0618: a hint in the middle of `box` (an empty list's line): `text` laid out once through `cache` to the box's
+	// width less `inset` either side, each row centred, the block centred top to bottom.
+	void draw_centred_in(renderer& target, paragraph& cache, std::string_view text, allowed_syntax allowed, font& face,
+	                     const rect& box, int inset, const color& ink, const color& shadow = no_shadow);
 
 	// The shared parse with the client's tables: text_colors.json names and the emoji set.
 	[[nodiscard]] std::vector<span> parse(std::string_view text, std::span<const std::string> arguments,

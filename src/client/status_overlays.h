@@ -60,12 +60,12 @@ namespace hb::client
 		veil
 	};
 
-	// An invisible body's rows shifted sideways by the tree sway's wave, pinned at the feet; rides the
+	// An invisible body's rows shifted sideways by the band wave (in_game_screen::band_sway), pinned at the feet; rides the
 	// veil's fade (spells.md 4.80). graphics_settings::invisibility_ripple turns it off.
 	struct status_ripple
 	{
 		float pixels = 0.0f; // peak sideways shift in art px, reached when both waves crest together; 0 = off
-		float speed = 1.0f;  // multiple of the tree sway's own wave rate (1 = the trees' pace)
+		float speed = 1.0f;  // multiple of the band wave's own rate
 		float waves = 1.0f;  // wavelengths spanning the body, feet to head; 0 = a single phase (slides, not ripples)
 
 		[[nodiscard]] bool enabled() const

@@ -14,7 +14,6 @@
 
 #include <algorithm>
 #include <format>
-#include <limits>
 #include <string>
 #include <string_view>
 
@@ -219,27 +218,10 @@ namespace hb::client::item_text
 		}
 	}
 
-	std::string display_name(const content_cache& content, std::string_view internal_name, int item_id)
+	std::string display_name(const content_cache& content, std::string_view internal_name)
 	{
 		namespace loc = hb::shared::game::localization;
-		std::string name = content.localization().resolve(loc::ns_item, internal_name, loc::field_name, internal_name);
-		const bool known_id = item_id > 0 && item_id <= std::numeric_limits<std::uint16_t>::max();
-		const hb::shared::net::item_cache_row* def =
-			known_id ? content.item_of(static_cast<std::uint16_t>(item_id)) : nullptr;
-		if (def == nullptr || name.empty())
-		{
-			return name;
-		}
-		const int save = mana_save_pct(content, def->effect_ids);
-		const bool wand = def->item_sub_type == static_cast<std::uint16_t>(hb::shared::game::item_sub_type::wand);
-		if (!wand && save <= 0)
-		{
-			return name;
-		}
-		std::string text = lang::localized("item.name.with_mana_save");
-		lang::inject(text, "{name}", name);
-		lang::inject(text, "{n}", std::to_string(save));
-		return text;
+		return content.localization().resolve(loc::ns_item, internal_name, loc::field_name, internal_name);
 	}
 
 	int mana_save_pct(const content_cache& content, const effect_slots& effect_ids)
@@ -538,7 +520,7 @@ namespace hb::client::item_text
 			{
 				const hb::shared::net::item_cache_row* piece = content.item_of(piece_id);
 				set_piece row;
-				row.name = piece != nullptr ? display_name(content, piece->item_name, piece_id)
+				row.name = piece != nullptr ? display_name(content, piece->item_name)
 				                            : std::to_string(piece_id); // raw until the cache has it
 				row.worn = std::find(worn_item_ids.begin(), worn_item_ids.end(), static_cast<int>(piece_id)) !=
 				           worn_item_ids.end();

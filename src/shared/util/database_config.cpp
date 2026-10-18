@@ -43,6 +43,8 @@ namespace hb::shared::config
 				return names.player;
 			case hb::shared::db::schema_kind::gamedata:
 				return names.gamedata;
+			case hb::shared::db::schema_kind::logistics:
+				return names.logistics;
 			case hb::shared::db::schema_kind::world:
 			default:
 				return names.world;
@@ -84,7 +86,7 @@ namespace hb::shared::config
 			return {};
 		}
 
-		// Exactly world, player and gamedata, each a non-empty string. The name rules are the facade's guard.
+		// Exactly world, player, gamedata and logistics, each a non-empty string. The name rules are the facade's guard.
 		std::string read_schemas(const nlohmann::json& block, hb::shared::db::schema_names& out)
 		{
 			const auto found = block.find(database_schemas_key);
@@ -335,8 +337,8 @@ namespace hb::shared::config
 			return std::nullopt;
 		}
 		// the connection's own line names the server, user and schemas, so only the ready wait is detail here
-		log::debug("database: schemas {} / {} / {}, ready wait {}s", parsed.schemas.world, parsed.schemas.player,
-		           parsed.schemas.gamedata, parsed.ready_wait.count());
+		log::debug("database: schemas {} / {} / {} / {}, ready wait {}s", parsed.schemas.world,
+		           parsed.schemas.player, parsed.schemas.gamedata, parsed.schemas.logistics, parsed.ready_wait.count());
 		return parsed;
 	}
 
@@ -371,8 +373,10 @@ namespace hb::shared::config
 		          dev.server.host == default_database_host && dev.server.port == default_database_port &&
 		          dev.server.user == dev_database_user && dev.server.password == dev_database_password &&
 		          dev.schemas.world == "hb_world" && dev.schemas.player == "hb_player" &&
-		          dev.schemas.gamedata == "hb_gamedata" && dev.ready_wait == hb::shared::db::default_ready_wait,
-		      "database config: the DEV default block parses to root/root on hb_world / hb_player / hb_gamedata");
+		          dev.schemas.gamedata == "hb_gamedata" && dev.schemas.logistics == "hb_logistics" &&
+		          dev.ready_wait == hb::shared::db::default_ready_wait,
+		      "database config: the DEV default block parses to root/root on hb_world / hb_player / hb_gamedata / "
+		      "hb_logistics");
 		check(hb::shared::db::schema_names_problem(dev.schemas).empty(),
 		      "database config: the default live names pass the facade's name guard");
 
@@ -395,8 +399,10 @@ namespace hb::shared::config
 			          parsed.server.password == env_password,
 			      "database config: TEST/PROD credentials come from HB_DB_USER / HB_DB_PASSWORD");
 			check(parsed.schemas.world == dev.schemas.world && parsed.schemas.player == dev.schemas.player &&
-			          parsed.schemas.gamedata == dev.schemas.gamedata,
-			      "database config: TEST/PROD default to the same hb_world / hb_player / hb_gamedata as DEV");
+			          parsed.schemas.gamedata == dev.schemas.gamedata &&
+			          parsed.schemas.logistics == dev.schemas.logistics,
+			      "database config: TEST/PROD default to the same hb_world / hb_player / hb_gamedata / hb_logistics "
+			      "as DEV");
 			check(!parses(config_of(block), channel, no_environment, parsed),
 			      "database config: TEST/PROD without the environment variables is refused");
 			check(!parses(config_of(block), channel,

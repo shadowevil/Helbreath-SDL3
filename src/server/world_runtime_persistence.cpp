@@ -210,6 +210,12 @@ namespace hb::server
 			gamedata.max_of(std::string(buyback_history_table), std::string(buyback_history_key));
 		const std::int64_t command_log_max =
 			player.max_of(std::string(chat_command_log_table), std::string(chat_command_log_key));
+		const std::int64_t mail_max = player.max_of(std::string(mail_letters_table), std::string(mail_letters_key));
+		if (!m_mail_letter_ids.seed(mail_max))
+		{
+			log::error("world: could not read the highest mail_letters id - the world will not serve");
+			return false;
+		}
 		if (!m_command_log_ids.seed(command_log_max))
 		{
 			log::error("world: could not read the highest chat_command_log id - the world will not serve");

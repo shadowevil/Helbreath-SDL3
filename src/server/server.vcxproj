@@ -51,15 +51,22 @@
     <ClCompile Include="world_runtime_self_test_chat_commands.cpp" />
     <ClCompile Include="world_runtime_self_test_item_commands.cpp" />
     <ClCompile Include="world_runtime_self_test_dyes.cpp" />
+    <ClCompile Include="world_runtime_self_test_whispers.cpp" />
+    <ClCompile Include="world_runtime_self_test_social.cpp" />
+    <ClCompile Include="world_runtime_social.cpp" />
+    <ClCompile Include="persistence_social.cpp" />
+    <ClCompile Include="world_runtime_self_test_mail.cpp" />
+    <ClCompile Include="world_runtime_mail.cpp" />
+    <ClCompile Include="persistence_mail.cpp" />
     <ClCompile Include="world_runtime_chat_commands.cpp" />
     <ClCompile Include="chat_commands\chat_command_manager.cpp" />
     <ClCompile Include="chat_commands\cmd_gm.cpp" />
     <ClCompile Include="chat_commands\cmd_reload.cpp" />
     <ClCompile Include="chat_commands\cmd_spawn.cpp" />
+    <ClCompile Include="chat_commands\cmd_to.cpp" />
     <ClCompile Include="chat_commands\cmd_create_item.cpp" />
     <ClCompile Include="chat_commands\cmd_remove_item.cpp" />
     <ClCompile Include="app.cpp" />
-    <ClCompile Include="chat_log.cpp" />
     <ClCompile Include="combat_config.cpp" />
     <ClCompile Include="content_reload.cpp" />
     <ClCompile Include="creature_activity.cpp" />
@@ -107,7 +114,10 @@
     <ClCompile Include="world_runtime_streaming.cpp" />
     <ClCompile Include="world_runtime_summons.cpp" />
     <ClCompile Include="world_runtime_content.cpp" />
-    <ClCompile Include="world_runtime_self_test.cpp" />
+    <ClCompile Include="world_runtime_self_test.cpp">
+      <!-- HB-0563: the file passed the 65,279 COFF section limit; /bigobj lifts it to 2^32 -->
+      <AdditionalOptions>/bigobj %(AdditionalOptions)</AdditionalOptions>
+    </ClCompile>
     <ClCompile Include="world_runtime_hook_points.cpp" />
     <ClCompile Include="world_runtime_self_test_groundwork_b.cpp" />
     <ClCompile Include="world_runtime_scripts.cpp" />
@@ -147,11 +157,11 @@
     <ClInclude Include="chat_commands\cmd_gm.h" />
     <ClInclude Include="chat_commands\cmd_reload.h" />
     <ClInclude Include="chat_commands\cmd_spawn.h" />
+    <ClInclude Include="chat_commands\cmd_to.h" />
     <ClInclude Include="chat_commands\cmd_create_item.h" />
     <ClInclude Include="chat_commands\cmd_remove_item.h" />
     <ClInclude Include="active_status.h" />
     <ClInclude Include="app.h" />
-    <ClInclude Include="chat_log.h" />
     <ClInclude Include="combat_config.h" />
     <ClInclude Include="content_reload.h" />
     <ClInclude Include="creature_activity.h" />
@@ -169,6 +179,8 @@
     <ClInclude Include="persistence_backend.h" />
     <ClInclude Include="persistence_character.h" />
     <ClInclude Include="persistence_player.h" />
+    <ClInclude Include="persistence_social.h" />
+    <ClInclude Include="persistence_mail.h" />
     <ClInclude Include="persistence_unit.h" />
     <ClInclude Include="persistence_worker.h" />
     <ClInclude Include="schema_identity.h" />

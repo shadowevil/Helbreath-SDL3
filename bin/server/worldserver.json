@@ -35,7 +35,9 @@
       // The schema holding the player database. [needs a restart]
       "player": "hb_player",
       // The schema holding the gamedata database. [needs a restart]
-      "gamedata": "hb_gamedata"
+      "gamedata": "hb_gamedata",
+      // The schema holding the logistics database. [needs a restart]
+      "logistics": "hb_logistics"
     }
   },
   // Combat tuning: damage, pools, regen, caps, PvP gates, spell dials.
@@ -266,17 +268,6 @@
     "cloud_weights": [30.0,30.0,25.0,15.0],
     // Goal-roll weights for none, drizzle, rainy, heavy, thunderstorm. Range: 0 to 1000000. [live]
     "weather_weights": [45.0,20.0,18.0,10.0,7.0]
-  },
-  // The chat moderation log: one JSONL file per UTC day.
-  "chat_log": {
-    // Whether the chat moderation log is written. [needs a restart]
-    "enabled": true,
-    // Where the daily chat log files go. [needs a restart]
-    "directory": "logs/chat",
-    // Days a chat log file is kept; 0 keeps every file. Unit: days. Range: 0 to 36500. [live]
-    "retention_days": 90,
-    // Whether a finished day file is gzipped. [live]
-    "compress_rotated": true
   },
   // Dials across every creature; per-creature numbers live in hb_world. The three factors multiply the authored values (1.0 = as authored).
   "creatures": {

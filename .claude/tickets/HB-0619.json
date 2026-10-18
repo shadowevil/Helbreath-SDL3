@@ -1,0 +1,22 @@
+{
+  "id": "HB-0619",
+  "summary": "Settings: one shared row painter for the in-game window and the front-end screen",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    "ui"
+  ],
+  "author": "pm",
+  "created": "2026-10-16T16:05:16Z",
+  "updated": "2026-10-16T16:05:16Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0618"
+    ]
+  },
+  "body": "The in-game Settings window (src/client/settings_dialog.cpp) and the front-end settings screen (settings_screen.cpp) each have their own row painter: label, hint marker and control draw (settings_dialog.cpp:644-666 info_value vs settings_screen.cpp:237-260, plus render_rows / layout_rows and the height walk in each). This predates dev-22 (the base settings_dialog.cpp has the same functions); the dev-22 Settings rework entrenched it. Found by the HB-0618 UI audit (audit C item 12), 2026-10-16.\n\n**Done when:** both surfaces draw rows through one shared painter in settings_controls, with no visible change, and the kit catalogue in ui-kit.md lists it.\n\nSource: HB-0618 audit, 2026-10-16.\n"
+}

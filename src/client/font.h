@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -121,6 +122,10 @@ namespace hb::client
 		// The same re-bake, deferred to the next draw or measure that needs the atlas (HB-0387): a font that is
 		// never drawn again at this scale never pays for it. Repeated calls keep only the latest scale.
 		void rebake_on_use(renderer& target, float device_scale);
+		// The kit's measure-once key (HB-0620): unique to this font AND its current bake, process-wide. Every
+		// (re)bake and every new font takes a fresh value, so a width cached under (face, generation) can never be
+		// reused after a re-bake in place or for a different font minted at a freed font's address.
+		[[nodiscard]] std::uint64_t generation() const { return m_generation; }
 		// Called after each deferred bake with whether it succeeded and its wall time, so the owner can report a
 		// costly one and re-key a failed one.
 		void set_bake_observer(std::function<void(bool, double)> observer);
@@ -391,6 +396,8 @@ namespace hb::client
 		mutable float m_atlas_scale = 1.0f; // atlas pixels per logical pixel (the device scale baked at)
 		// the TTF bytes, kept resident for re-bakes at a new device scale
 		mutable bool m_bake_pending = false;       // a bake is owed at m_pending_scale (rebake_on_use)
+		[[nodiscard]] static std::uint64_t next_generation();
+		mutable std::uint64_t m_generation = next_generation(); // see generation()
 		renderer* m_bake_target = nullptr; // the renderer to bake into; it outlives every font
 		float m_pending_scale = 1.0f;
 		std::function<void(bool, double)> m_bake_observer;

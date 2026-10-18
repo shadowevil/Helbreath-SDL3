@@ -92,6 +92,28 @@ namespace hb::shared::schema
 			check(first.size() == static_cast<std::size_t>(facade_probe_limit) && first[0].int64(0) < first[1].int64(0),
 			      "facade: select_rows keeps the key order under a limit");
 
+			// The probe row holds the largest id, so every other row is below it (HB-0605).
+			const hb::shared::db::where probe{{"internal_name", std::string(facade_probe_map)}};
+			const row_set below = world.select_rows(table, {"id"}, {}, hb::shared::db::less_than{"id", id});
+			bool all_below = !below.empty();
+			for (const row_set::row_view each : below)
+			{
+				all_below = all_below && each.int64(0) < id;
+			}
+			check(all_below && static_cast<std::int64_t>(below.size()) == world.count(table, {}) - 1,
+			      "facade: select_rows with less_than reads exactly the rows below the bound");
+			check(world.select_rows(table, {"id"}, probe, hb::shared::db::less_than{"id", id}).empty() &&
+			          world.select_rows(table, {"id"}, probe, hb::shared::db::less_than{"id", id + 1}).size() == 1,
+			      "facade: less_than combines with the equalities");
+			std::int64_t seen = 0;
+			const std::int64_t visited = world.for_each_row(table, {"id"}, probe, hb::shared::db::less_than{"id", id + 1},
+			                                                [&](const hb::shared::db::live_row& live)
+			{
+				seen = live.int64(0);
+				return true;
+			});
+			check(visited == 1 && seen == id, "facade: for_each_row with less_than visits the rows below the bound");
+
 			check(world.remove(table, row) == 1 && world.count(table, row) == 0, "facade: remove deletes by key");
 		}
 

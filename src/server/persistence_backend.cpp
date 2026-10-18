@@ -82,11 +82,18 @@ namespace hb::server
 			m_own_failure = {hb::shared::db::failure_kind::invalid, 0, "overwrite with no shape"};
 			return false;
 		}
-		if (op.kind == write_kind::update)
+		const std::int64_t matched = op.kind == write_kind::update ? view.update(op.table, op.values, op.condition)
+		                                                           : view.remove(op.table, op.condition);
+		if (matched < 0)
 		{
-			return view.update(op.table, op.values, op.condition) >= 0;
+			return false;
 		}
-		return view.remove(op.table, op.condition) >= 0;
+		if (op.must_match && matched == 0 && !replay)
+		{
+			m_own_failure = {hb::shared::db::failure_kind::refused, 0, "a guarded statement matched no row"};
+			return false;
+		}
+		return true;
 	}
 
 	bool mysql_persistence_backend::execute_run(std::span<const write_op> run, bool replay)
@@ -312,6 +319,20 @@ namespace hb::server
 		if (replay && std::find(m_landed.begin(), m_landed.end(), entry) != m_landed.end())
 		{
 			return true;
+		}
+		if (op.must_match && !replay && (op.kind == write_kind::update || op.kind == write_kind::remove))
+		{
+			// What the store would hold with this transaction's statements so far.
+			memory_row_store probe = m_store;
+			for (const write_op& pending : m_pending_ops)
+			{
+				probe.apply(pending);
+			}
+			if (probe.matching(unshaped(op)) == 0)
+			{
+				m_failure = {hb::shared::db::failure_kind::refused, 0, "a guarded statement matched no row"};
+				return false;
+			}
 		}
 		m_pending.push_back(entry);
 		m_pending_ops.push_back(unshaped(op));

@@ -1,0 +1,24 @@
+{
+  "id": "HB-0618",
+  "summary": "UI kit audit: consolidate duplicated widgets on dev-22 before push",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    "ui"
+  ],
+  "author": "pm",
+  "created": "2026-10-16T16:04:02Z",
+  "updated": "2026-10-16T18:24:00Z",
+  "links": {
+    "commits": [
+      "6f20ff6"
+    ],
+    "files": [],
+    "tickets": [
+      "HB-0605"
+    ]
+  },
+  "body": "Three read-only UI audits of every client file changed on dev-22-socials since 7cb4fbd (2026-10-16) found no hand-drawn buttons, tabs or text fields, but much duplication beside the kit:\n- copies: four scrollbars, three list popups, four tooltip boxes, four item wells, five plain-text wrap caches, four lang one-argument formatters;\n- a text area that re-implements half of `text_box`, two click-activation rules, and a pane copied into its sibling;\n- per-frame measuring;\n- two bugs: the set-piece tick glyph is never baked, and the mailbox sender icons load only from the HUD icon; plus a press dragged out of a dialog and released over the world issues a walk.\n\nRoot cause: the eight kit widgets added on this branch (HB-0560) never entered the kit doc, and the doc's \"fourth screen\" threshold tolerated three copies. No review checked kit reuse.\n\nRules added: ui-kit.md sect. 14 now has \"Before writing UI\" (find it, the second copy is the trigger, catalogue rows, one convention per control kind) and a kit catalogue. Review check 6 (UI kit) is in `.claude/agents/review.md`, and the client brief and CLAUDE.md now point to the catalogue.\n\nFix list: `working/.claude-working/pm/ui_audit_fixes.md` (A bugs, B shared pieces, C colours and per-frame).\n\n**Done when:** every item is fixed or explicitly deferred with a reason, a review with the new check 6 passes, and an in-game visual retest of the chat, social, mail, settings and tooltip surfaces shows no regression.\n\n**Planned, user-approved 2026-10-16:** once the consolidation lands, split coding_standards/ui-kit.md into an index (rules plus a linked catalogue) and coding_standards/ui-kit/<entry>.md, one per job. Each entry gives when and when not to use it, a real call-site example, its defining header and its users. Also add ui-kit/adding-an-entry.md (when, where, conventions, migrating copies, the template, the catalogue row), and widen review check 6 to cover missing or stale entries. Written from the final code, then reviewed, and included in the same push.\n\n**Consolidation wave, 2026-10-16:** client agent finished sections A-C (deferrals filed as HB-0620). Client builds clean in Debug and Release (only the pre-existing zstd LNK4099); Debug deployed to bin/client. Opus review running; visual retest pending.\n\n**Review, 2026-10-16:** Opus review 1 requested changes: band-crossing releases left controls armed (medium), icon_button vs kit_button conventions, unapproved look changes, slop, mailbox clock via chat history, the confirm_dialog fixed height. All fixed. Re-review: **pass**. Two lows routed before the retest: a release over a band must not fire a body control under it, and an armed press must be cancelled when a modal opens. Kept on purpose: the shared mailbox wells and the PLACEHOLDER stamp shadow.\n\n**Verified, 2026-10-16:** cancel-press follow-ups reviewed (Opus, three passes) to pass. Visual retest (test agent, Pool01/Pool02): buttons fire on release, show pressed and cancel on drag-off across Settings, Keep/Revert, quantity, Level-Up, character sheet, mailbox, drop confirm and shop sell confirm; checkboxes, chips and close X; the chat send-icon stuck-press repro; item drops and mail attachments; mail send/take/delete; looks; 4:3 captures. A3 first FAILED (a press on the empty tab strip beside the mailbox tabs fell through to hold-to-walk). Fixed by claiming any press on a window's hit() area; reviewed pass; retest 8/8 no walk at 1920x1080 and 1024x768, plus blank-body, tab-strip, inventory and character-sheet variants. A world click still walks. Unverified: the disabled Reply look (no system letter on hand), and the shop confirm No button on its own. Docs: ui-kit.md split into an index plus 19 entries and adding-an-entry.md; reviewed pass. Evidence: build/screenshots/hb0618_*.jpg. Deferred: HB-0620.\n\n**Closed, 2026-10-16:** committed as 6f20ff6 after review pass and retest (see Verified above). Leftover hand-test items for the user: the disabled Reply look on a system letter, and the shop confirm No button.\n"
+}

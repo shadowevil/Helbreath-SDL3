@@ -45,6 +45,11 @@ namespace hb::client
 
 		// every catalog row's control in one call: options from the row, the value through its read()
 		m_controls.build(values());
+		// a slider reading out its own steps (the chat font's "+0 (10 px)") sizes its read-out column once
+		if (slider* chat_font = m_controls.find(settings_catalog::setting_id::chat_font_size).sld)
+		{
+			chat_font->fit_readout(m_context.font_general);
+		}
 
 		// aspect only means something FULLSCREEN (a window is exactly its resolution): disabled windowed
 		if (dropdown* aspect = m_controls.find(settings_catalog::setting_id::aspect_ratio).drop)
@@ -255,6 +260,21 @@ namespace hb::client
 		}
 	}
 
+	int settings_screen::label_width(std::size_t index, const setting_row& row, font& face)
+	{
+		if (index >= m_row_labels.size())
+		{
+			return face.measure_text(row.label); // layout_current has not minted this category's rows yet
+		}
+		row_label& cached = m_row_labels[index];
+		if (!cached.stamp.current(face))
+		{
+			cached.stamp.take(face);
+			cached.width = face.measure_text(row.label);
+		}
+		return cached.width;
+	}
+
 	//-----------------------------------------------------------------------------
 	// row layout / render / events
 	//-----------------------------------------------------------------------------
@@ -266,8 +286,9 @@ namespace hb::client
 		// the hint resolves here, against the same geometry the mouse is tested against
 		m_hover.set_candidate({});
 		section_band_walk walk{screen_sections, area.y + row_pad, row_h};
-		for (const setting_row& row : rows)
+		for (std::size_t index = 0; index < rows.size(); ++index)
 		{
+			const setting_row& row = rows[index];
 			const section_band_walk::placement at = walk.next(row.section);
 			const int y = at.row_y;
 			const int row_x = area.x + at.indent;
@@ -295,7 +316,7 @@ namespace hb::client
 			else if (row.seg != nullptr)
 			{
 				const int label_end =
-					row_x + m_context.font_general.measure_text(row.label) + hint_marker_width(m_context.font_icon);
+					row_x + label_width(index, row, m_context.font_general) + hint_marker_width(m_context.font_icon);
 				// segments are buttons, so they measure and draw in the kit button label face
 				row.seg->set_bounds(place_segmented(*row.seg, m_context.font_general_label, label_end,
 				                                    area.x + area.width, control_w, control_y, control_h));
@@ -311,7 +332,7 @@ namespace hb::client
 			{
 				const int label_x = row_x;
 				const rect label_area{label_x, y,
-				                      m_context.font_general.measure_text(row.label) +
+				                      label_width(index, row, m_context.font_general) +
 				                          hint_marker_width(m_context.font_icon),
 				                      row_h};
 				if (label_area.contains(m_context.mouse_x, m_context.mouse_y) &&
@@ -341,8 +362,9 @@ namespace hb::client
 		font& box_font = checkbox_font(m_context.fonts);
 		// the same walk layout_rows used, from the same origin (toggles expose no bounds to derive it from)
 		section_band_walk walk{screen_sections, area.y + row_pad, row_h};
-		for (const setting_row& row : rows)
+		for (std::size_t index = 0; index < rows.size(); ++index)
 		{
+			const setting_row& row = rows[index];
 			const section_band_walk::placement at = walk.next(row.section);
 			if (at.opens_section)
 			{
@@ -357,13 +379,13 @@ namespace hb::client
 			if (row.tog != nullptr)
 			{
 				row.tog->render(target, box_font, body, row.label, ui_colors::gold_label);
-				badge_x = area.x + indent + body.measure_text(row.label);
+				badge_x = area.x + indent + label_width(index, row, body);
 			}
 			else if (row.seg != nullptr)
 			{
 				body.draw_text_shadowed(target, row.label, area.x + indent, label_y, ui_colors::gold_label,
 				                        ui_colors::text_shadow);
-				badge_x = area.x + indent + body.measure_text(row.label);
+				badge_x = area.x + indent + label_width(index, row, body);
 				row.seg->render(target, m_context.font_general_label);
 			}
 			else if (row.drop != nullptr || row.sld != nullptr)
@@ -375,7 +397,7 @@ namespace hb::client
 				const int label_x = area.x + indent;
 				body.draw_text_shadowed(target, row.label, label_x, label_y, ui_colors::gold_label,
 				                        ui_colors::text_shadow);
-				badge_x = label_x + body.measure_text(row.label);
+				badge_x = label_x + label_width(index, row, body);
 				if (row.drop != nullptr)
 				{
 					row.drop->render_closed(target, kit, body);
@@ -384,19 +406,17 @@ namespace hb::client
 				{
 					row.sld->render(target, kit, body);
 				}
-				if (row.has_preview)
+				if (row.has_preview && index < m_row_previews.size())
 				{
-					const rect b = preview_btn_rect(row);
-					const bool hover = b.contains(m_context.mouse_x, m_context.mouse_y);
-					draw_kit_button(target, m_context.ui_widgets[ui_widgets::buttons], m_context.font_general_label, b,
-					                lang::get("settings.preview"), ui_widgets::kit_btn_s_normal, hover, false);
+					m_row_previews[index].render(target, m_context.ui_widgets[ui_widgets::buttons],
+					                             m_context.font_general_label, lang::get("settings.preview"));
 				}
 			}
 			else if (row.is_info())
 			{
 				body.draw_text_shadowed(target, row.label, area.x + indent, label_y, ui_colors::gold_label,
 				                        ui_colors::text_shadow);
-				badge_x = area.x + indent + body.measure_text(row.label);
+				badge_x = area.x + indent + label_width(index, row, body);
 				const std::string value = info_value(row.def->id);
 				// read-outs right-align to the controls' margin, so System reads as one column
 				body.draw_text(target, value, area.x + area.width - body.measure_text(value), label_y,
@@ -597,9 +617,9 @@ namespace hb::client
 		body.draw_text_shadowed(target, lang::get("settings.preview_prompt"), side_margin, title_y,
 		                        ui_colors::gold_label, ui_colors::text_shadow);
 		// Back is the action the preview asks for (bold)
-		draw_kit_button(target, m_context.ui_widgets[ui_widgets::buttons], m_context.general_button_faces(),
-		                preview_done_rect(), lang::get("settings.back"), ui_widgets::kit_btn_l_normal, m_done_hover != 0,
-		                false, kit_button_role::primary);
+		place_chrome_buttons();
+		m_preview_done.render(target, m_context.ui_widgets[ui_widgets::buttons], m_context.general_button_faces(),
+		                      lang::get("settings.back"));
 
 		// the sample dialog, drawn at its native size and scaled about its centre exactly like the in-game windows
 		{
@@ -681,11 +701,55 @@ namespace hb::client
 	void settings_screen::layout_current()
 	{
 		const std::vector<setting_row> rows = category_rows(m_selected);
+		// a category switch (or a resized one) re-mints the per-row Preview buttons and label widths
+		if (m_rows_category != m_selected || m_row_previews.size() != rows.size())
+		{
+			m_rows_category = m_selected;
+			m_row_previews.assign(rows.size(), kit_button{ui_widgets::kit_btn_s_normal});
+			m_row_labels.assign(rows.size(), row_label{});
+		}
 		m_scroll.set_viewport(panel_inner_rect());
 		m_scroll.set_content_height(rows_height(rows));
 		// content_rect() leaves out the scrollbar column when overflowing; the scroll offset shifts the rows up
 		const rect content = m_scroll.content_rect();
 		layout_rows(rect{content.x, content.y - m_scroll.scroll_offset(), content.width, content.height}, rows);
+
+		// each scale row's Preview button rides its row (minted above per category; a scroll only re-seats)
+		sprite& buttons = m_context.ui_widgets[ui_widgets::buttons];
+		for (std::size_t i = 0; i < rows.size(); ++i)
+		{
+			const rect preview = preview_btn_rect(rows[i]);
+			if (preview.width > 0)
+			{
+				m_row_previews[i].place(buttons, preview.x, preview.y);
+			}
+			else
+			{
+				m_row_previews[i].unplace();
+			}
+		}
+		place_chrome_buttons();
+	}
+
+	void settings_screen::place_chrome_buttons()
+	{
+		sprite& buttons = m_context.ui_widgets[ui_widgets::buttons];
+		const rect back = back_button_rect();
+		m_back.place(buttons, back.x, back.y);
+		const rect done = preview_done_rect();
+		m_preview_done.place(buttons, done.x, done.y);
+	}
+
+	void settings_screen::open_preview()
+	{
+		for (kit_button& button : m_row_previews)
+		{
+			button.clear_hover();
+		}
+		m_back.clear_hover();
+		m_preview_mode = true;
+		m_preview_bar.set_value(m_context.graphics.action_bar_scale); // sync the track bars to current
+		m_preview_ui.set_value(m_context.graphics.ui_scale);
 	}
 
 	//-----------------------------------------------------------------------------
@@ -703,7 +767,7 @@ namespace hb::client
 			if (changed)
 			{
 				m_context.graphics.action_bar_scale = m_preview_bar.value();
-				sync_preview_row(settings_catalog::setting_id::bar_scale); // persists (that row's apply)
+				sync_preview_row(settings_catalog::setting_id::action_bar_scale); // persists (that row's apply)
 			}
 			return;
 		}
@@ -722,15 +786,12 @@ namespace hb::client
 			m_preview_mode = false;
 			return;
 		}
-		if (incoming.type == event_type::mouse_move)
+		place_chrome_buttons();
+		bool activated = false;
+		m_preview_done.handle_event(incoming, m_context.audio, activated);
+		if (activated)
 		{
-			m_done_hover = preview_done_rect().contains(incoming.x, incoming.y) ? 1 : 0;
-			return;
-		}
-		if (incoming.type == event_type::mouse_button_down && incoming.button == mouse_button::left &&
-		    preview_done_rect().contains(incoming.x, incoming.y))
-		{
-			m_context.audio.play_ui_click();
+			m_preview_done.clear_hover();
 			m_preview_mode = false;
 		}
 		// everything else is swallowed while previewing
@@ -769,36 +830,34 @@ namespace hb::client
 			return;
 		}
 
-		// a scale row's inline Preview button scrolls with its row, so it takes route_rows' viewport gate too
-		if (incoming.type == event_type::mouse_button_down && incoming.button == mouse_button::left &&
-		    m_scroll.viewport().contains(incoming.x, incoming.y))
+		// a scale row's inline Preview button scrolls with its row, so its press takes route_rows' viewport gate too
+		const bool press_outside_view = incoming.type == event_type::mouse_button_down &&
+		                                !m_scroll.viewport().contains(incoming.x, incoming.y);
+		bool activated = false;
+		for (kit_button& preview : m_row_previews)
 		{
-			for (const setting_row& row : rows)
+			if (press_outside_view)
 			{
-				if (row.has_preview && preview_btn_rect(row).contains(incoming.x, incoming.y))
-				{
-					m_context.audio.play_ui_click();
-					m_preview_mode = true;
-					m_preview_bar.set_value(m_context.graphics.action_bar_scale); // sync the track bars to current
-					m_preview_ui.set_value(m_context.graphics.ui_scale);
-					return;
-				}
+				preview.cancel_press();
+				continue;
+			}
+			if (preview.handle_event(incoming, m_context.audio, activated) && activated)
+			{
+				open_preview();
+				return;
 			}
 		}
 
-		if (incoming.type == event_type::mouse_move)
+		if (m_back.handle_event(incoming, m_context.audio, activated))
 		{
-			m_back_hover = back_button_rect().contains(incoming.x, incoming.y) ? 1 : 0;
+			if (activated)
+			{
+				go_back(); // replaces this screen
+			}
 			return;
 		}
 		if (incoming.type == event_type::mouse_button_down && incoming.button == mouse_button::left)
 		{
-			if (back_button_rect().contains(incoming.x, incoming.y))
-			{
-				m_context.audio.play_ui_click();
-				go_back();
-				return;
-			}
 			const std::span<const category> cats = settings_catalog::active_categories();
 			for (std::size_t i = 0; i < cats.size(); ++i)
 			{
@@ -912,8 +971,8 @@ namespace hb::client
 		// the title plate, centred at the top, and the Back button at the bottom
 		draw_standalone_title_plate(target, kit, m_context.font_title, lang::get("settings.title"), ui_w / 2,
 		                            title_y + content_box_label_height(kit), 0);
-		draw_kit_button(target, m_context.ui_widgets[ui_widgets::buttons], m_context.font_general_label, back_button_rect(),
-		                lang::get("settings.back"), ui_widgets::kit_btn_l_normal, m_back_hover != 0, false);
+		m_back.render(target, m_context.ui_widgets[ui_widgets::buttons], m_context.font_general_label,
+		              lang::get("settings.back"));
 
 		// the category nav in the catalog's order, the selected entry lit with a gold edge
 		const std::span<const category> cats = settings_catalog::active_categories();

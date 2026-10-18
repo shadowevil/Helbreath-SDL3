@@ -139,7 +139,7 @@ texture parameter as optional (`external/sdl3/include/SDL3/SDL_render.h:2436-245
 Why the split: `renderer` stays a thin backend seam (one method to implement, one place a second backend
 would have to be correct); the tessellation is backend-independent and reads as ordinary geometry; and it
 matches `content_box.h`'s existing role as the place shared draws live
-(`.claude/docs/coding_standards/ui-kit.md:13-21`). Extending the kit, not building a parallel one.
+(`.claude/docs/coding_standards/ui-kit.md`, the kit catalogue). Extending the kit, not building a parallel one.
 
 **Build only what has a caller.** `ui_icons.h:26-30` states the rule for the icon bake - a constant is
 free, a bake is not - and the same discipline applies to code. Today's sites need butt caps, no joins, a
@@ -217,7 +217,7 @@ resolution.
 
 ### 4.5 Where a primitive sidesteps the resize-art rule - a real argument in their favour
 
-`.claude/docs/coding_standards/ui-kit.md:49-64` forbids render-time draw scaling to resize art, and
+`.claude/docs/coding_standards/ui-kit/art-on-the-asset.md` ("Resizing art is done ON THE ASSET") forbids render-time draw scaling to resize art, and
 `.claude/docs/assets.md` sect. 4 records that **there is currently no supported way to re-bake art at a new
 size** - the baker is retired and the Workbench cannot resize. That is a hard stop on any answer of the
 form "make a bigger sprite".
@@ -383,7 +383,7 @@ It reads the OTF and writes the JSON to a path given on the command line. **It n
 a human puts the file in the archive through the Workbench (`.claude/docs/assets.md` sect. 2), so archive
 writing stays on one surface.
 
-**It reports its cost** (the derived-bake rule, `.claude/docs/coding_standards/ui-kit.md:83-91`, applied to
+**It reports its cost** (the derived-bake rule, `.claude/docs/coding_standards/ui-kit/art-on-the-asset.md`, applied to
 an offline generator): on completion it prints the input file and its byte count, the glyph count
 scanned, wall time, and output bytes. ASCII output only - the console is cp1252.
 

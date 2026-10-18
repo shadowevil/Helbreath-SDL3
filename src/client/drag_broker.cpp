@@ -5,6 +5,7 @@
 #include "item_art.h"
 #include "item_catalog.h"      // inventory_atlas_sprite
 #include "renderer.h"
+#include "scoped_flag.h"
 #include "screen.h" // screen_context (mouse_x/mouse_y, item_atlases, graphics)
 #include "sprite.h"
 #include "sprite_collection.h"
@@ -23,8 +24,19 @@ namespace hb::client
 
 	drag_broker::drop_result drag_broker::end_drag(screen_context& ctx)
 	{
+		if (!m_active)
+		{
+			return drop_result::rejected; // already ended or cancelled: a payload is never delivered twice
+		}
 		const drag_payload payload = m_payload; // copy: delivery may reset us via a callback
 		m_active = false;
+		m_payload = drag_payload{};
+		const scoped_flag resolving(m_resolving);
+		return deliver(payload, ctx);
+	}
+
+	drag_broker::drop_result drag_broker::deliver(const drag_payload& payload, screen_context& ctx)
+	{
 		if (m_manager.deliver_drop(payload, ctx))
 		{
 			return drop_result::accepted;

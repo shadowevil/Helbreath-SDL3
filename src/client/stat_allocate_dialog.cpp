@@ -2,7 +2,7 @@
 
 #include "asset_ids.h"
 #include "sound_manager.h"
-#include "content_box.h" // draw_kit_button
+#include "content_box.h" // kit_button
 #include "font.h"
 #include "lang.h"
 #include "screen.h"
@@ -24,6 +24,7 @@ namespace hb::client
 		: closable_dialog(dialog_id::stat_allocate, std::string(lang::get("levelup.title")), dialog_tier::normal)
 	{
 		set_size(panel_width, panel_height);
+		m_steppers.fill(kit_stepper{stepper_glyphs::minus_plus, true}); // the middle-button hold repeats
 	}
 
 	void stat_allocate_dialog::set_state(const attribute_values& attributes, int unspent, int cap, int total_max)
@@ -106,23 +107,31 @@ namespace hb::client
 	void stat_allocate_dialog::update(double step_seconds)
 	{
 		closable_dialog::update(step_seconds);
-		if (m_middle_plus < 0 && m_middle_minus < 0)
+		for (int i = 0; i < attribute_rows; ++i)
 		{
-			return;
-		}
-		m_repeat_accum += step_seconds;
-		while (m_repeat_accum >= repeat_interval)
-		{
-			m_repeat_accum -= repeat_interval;
-			if (m_middle_plus >= 0)
+			const int steps = m_steppers[static_cast<std::size_t>(i)].update(step_seconds);
+			if (steps > 0)
 			{
-				stage_plus(m_middle_plus, 1);
+				stage_plus(i, steps);
 			}
-			else if (m_middle_minus >= 0)
+			else if (steps < 0)
 			{
-				stage_minus(m_middle_minus, 1);
+				stage_minus(i, -steps);
 			}
 		}
+	}
+
+	bool stat_allocate_dialog::page_is_capturing() const
+	{
+		// a middle-button hold keeps the event stream, so its release is heard even off the stud
+		for (const kit_stepper& stepper : m_steppers)
+		{
+			if (stepper.holding())
+			{
+				return true;
+			}
+		}
+		return false;
 	}
 
 	int stat_allocate_dialog::page_content_height(int /*page*/) const
@@ -130,7 +139,7 @@ namespace hb::client
 		return 0; // fixed-size window, never scrolls (everything fits the content rect)
 	}
 
-	void stat_allocate_dialog::layout_page(int /*page*/, const rect& area, int /*top_y*/, screen_context& /*ctx*/)
+	void stat_allocate_dialog::layout_page(int /*page*/, const rect& area, int /*top_y*/, screen_context& ctx)
 	{
 		const int rows_top = area.y + content_pad + points_line_h + header_gap;
 		const int minus_x = area.x + area.width - content_pad - stepper_size;
@@ -139,15 +148,17 @@ namespace hb::client
 		{
 			const int row_y = rows_top + i * row_h;
 			const int stud_y = row_y + (row_h - stepper_size) / 2;
-			m_plus_rects[static_cast<std::size_t>(i)] = rect{plus_x, stud_y, stepper_size, stepper_size};
-			m_minus_rects[static_cast<std::size_t>(i)] = rect{minus_x, stud_y, stepper_size, stepper_size};
+			const auto idx = static_cast<std::size_t>(i);
+			m_steppers[idx].place(rect{minus_x, stud_y, stepper_size, stepper_size},
+			                      rect{plus_x, stud_y, stepper_size, stepper_size});
+			// + spends from the pool while points remain under the cap; - refunds only a point staged on THIS stat
+			const int projected = m_attributes[idx] + m_staged[idx];
+			m_steppers[idx].set_enabled(m_staged[idx] > 0, points_remaining() > 0 && projected < m_cap);
 		}
 		// Apply / Reset, centred as a pair along the bottom
-		const int pair_w = 2 * btn_w + btn_gap;
-		const int by = area.y + area.height - btn_h - btn_bottom_pad;
-		const int bx = area.x + (area.width - pair_w) / 2;
-		m_apply_rect = rect{bx, by, btn_w, btn_h};
-		m_reset_rect = rect{bx + btn_w + btn_gap, by, btn_w, btn_h};
+		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
+		const int by = area.y + area.height - m_apply.frame_size(buttons).height - btn_bottom_pad;
+		kit_button::place_centred_pair(buttons, m_apply, m_reset, area, by, btn_gap);
 	}
 
 	void stat_allocate_dialog::render_contents(renderer& target, int /*page*/, const rect& area, screen_context& ctx)
@@ -161,16 +172,6 @@ namespace hb::client
 			std::vformat(std::string(lang::get("levelup.points_to_spend")), std::make_format_args(remaining));
 		body.draw_text(target, points, area.x + content_pad, area.y + content_pad, ui_colors::panel_hint);
 
-		const auto draw_stud = [&](const rect& r, std::size_t base_frame, bool enabled, bool hovered)
-		{
-			std::size_t frame = base_frame;
-			if (enabled && hovered)
-			{
-				frame = base_frame + 1;
-			}
-			steppers.draw_scaled(target, frame, r);
-		};
-
 		const int rows_top = area.y + content_pad + points_line_h + header_gap;
 		for (int i = 0; i < attribute_rows; ++i)
 		{
@@ -182,110 +183,62 @@ namespace hb::client
 			const std::string value = m_staged[idx] > 0 ? std::format("{} (+{})", projected, m_staged[idx])
 			                                             : std::format("{}", projected);
 			const color& value_color = m_staged[idx] > 0 ? ui_colors::dialog_good : ui_colors::panel_body;
-			const int value_right = m_plus_rects[idx].x - stepper_gap;
+			const int value_right = m_steppers[idx].increment_bounds().x - stepper_gap;
 			body.draw_text(target, value, value_right - body.measure_text(value), row_y, value_color);
-			// + spends from the pool while points remain under the cap; - refunds only a point staged on THIS stat
-			const bool can_add = remaining > 0 && projected < m_cap;
-			const bool can_refund = m_staged[idx] > 0;
-			draw_stud(m_plus_rects[idx], ui_widgets::step_plus_n, can_add, m_hover_plus == i);
-			draw_stud(m_minus_rects[idx], ui_widgets::step_minus_n, can_refund, m_hover_minus == i);
+			m_steppers[idx].render(target, steppers);
 		}
 
 		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
-		draw_kit_button(target, buttons, ctx.dialog_font_label, m_apply_rect, lang::get("levelup.apply"),
-		                ui_widgets::kit_btn_l_normal, m_apply_hover, false);
-		draw_kit_button(target, buttons, ctx.dialog_font_label, m_reset_rect, lang::get("levelup.reset"),
-		                ui_widgets::kit_btn_l_normal, m_reset_hover, false);
+		m_apply.render(target, buttons, ctx.dialog_font_label, lang::get("levelup.apply"));
+		m_reset.render(target, buttons, ctx.dialog_font_label, lang::get("levelup.reset"));
 	}
 
 	bool stat_allocate_dialog::handle_page_event(const event& incoming, int /*page*/, screen_context& ctx)
 	{
-		if (incoming.type == event_type::mouse_move)
+		bool activated = false;
+		if (m_apply.handle_event(incoming, ctx.audio, activated))
 		{
-			m_hover_plus = -1;
-			m_hover_minus = -1;
-			for (int i = 0; i < attribute_rows; ++i)
+			if (activated)
 			{
-				const auto idx = static_cast<std::size_t>(i);
-				if (m_plus_rects[idx].contains(incoming.x, incoming.y))
-					m_hover_plus = i;
-				if (m_minus_rects[idx].contains(incoming.x, incoming.y))
-					m_hover_minus = i;
+				if (staged_total() > 0 && m_on_apply)
+				{
+					m_on_apply(m_staged);
+				}
+				m_staged.fill(0); // the server's authoritative reply re-syncs; a rejected batch simply reverts
 			}
-			m_apply_hover = m_apply_rect.contains(incoming.x, incoming.y);
-			m_reset_hover = m_reset_rect.contains(incoming.x, incoming.y);
-			return false;
+			return true;
 		}
-		// releasing the middle button ends an auto-repeat (it may release anywhere, hence page_is_capturing)
-		if (incoming.type == event_type::mouse_button_up && incoming.button == mouse_button::middle)
+		if (m_reset.handle_event(incoming, ctx.audio, activated))
 		{
-			const bool was_repeating = m_middle_plus >= 0 || m_middle_minus >= 0;
-			m_middle_plus = -1;
-			m_middle_minus = -1;
-			return was_repeating;
+			if (activated)
+			{
+				m_staged.fill(0);
+			}
+			return true;
 		}
-		if (incoming.type != event_type::mouse_button_down)
-		{
-			return false;
-		}
-		const bool left = incoming.button == mouse_button::left;
-		const bool middle = incoming.button == mouse_button::middle;
-		if (!left && !middle)
-		{
-			return false;
-		}
+		// every stepper hears the event (a release lets go of another row's stale press)
+		bool consumed = false;
 		for (int i = 0; i < attribute_rows; ++i)
 		{
-			const auto idx = static_cast<std::size_t>(i);
-			if (m_plus_rects[idx].contains(incoming.x, incoming.y))
+			stepper_step step;
+			consumed = m_steppers[static_cast<std::size_t>(i)].handle_event(incoming, step) || consumed;
+			if (step.direction == 0)
 			{
-				// a left click stages the modifier amount; the middle button stages 1 and auto-repeats while held
-				if (left)
-				{
-					stage_plus(i, click_step(ctx, i, true));
-				}
-				else
-				{
-					m_middle_plus = i;
-					m_middle_minus = -1;
-					m_repeat_accum = 0.0;
-					stage_plus(i, 1);
-				}
-				return true;
+				continue;
 			}
-			if (m_minus_rects[idx].contains(incoming.x, incoming.y))
+			// a left click stages the modifier amount; the middle-button hold steps by one
+			const bool is_plus = step.direction > 0;
+			const int amount = step.from_hold ? plain_step : click_step(ctx, i, is_plus);
+			if (is_plus)
 			{
-				if (left)
-				{
-					stage_minus(i, click_step(ctx, i, false));
-				}
-				else
-				{
-					m_middle_minus = i;
-					m_middle_plus = -1;
-					m_repeat_accum = 0.0;
-					stage_minus(i, 1);
-				}
-				return true;
+				stage_plus(i, amount);
+			}
+			else
+			{
+				stage_minus(i, amount);
 			}
 		}
-		if (left && m_apply_rect.contains(incoming.x, incoming.y))
-		{
-			ctx.audio.play_ui_click();
-			if (staged_total() > 0 && m_on_apply)
-			{
-				m_on_apply(m_staged);
-			}
-			m_staged.fill(0); // the server's authoritative reply re-syncs; a rejected batch simply reverts
-			return true;
-		}
-		if (left && m_reset_rect.contains(incoming.x, incoming.y))
-		{
-			ctx.audio.play_ui_click();
-			m_staged.fill(0);
-			return true;
-		}
-		return false;
+		return consumed;
 	}
 
 #ifdef DEF_CLAUDE_TESTING
@@ -300,17 +253,28 @@ namespace hb::client
 			const int projected = m_attributes[idx] + m_staged[idx];
 			const std::string value = std::to_string(projected);
 			add_widget_value(out, std::string(attribute_short_ids[idx]) + "_plus", widget_kind::button,
-			                 lang::get(attribute_lang_ids[idx]), m_plus_rects[idx], value,
+			                 lang::get(attribute_lang_ids[idx]), m_steppers[idx].increment_bounds(), value,
 			                 remaining > 0 && projected < m_cap);
 			add_widget_value(out, std::string(attribute_short_ids[idx]) + "_minus", widget_kind::button,
-			                 lang::get(attribute_lang_ids[idx]), m_minus_rects[idx], value, m_staged[idx] > 0);
+			                 lang::get(attribute_lang_ids[idx]), m_steppers[idx].decrement_bounds(), value,
+			                 m_staged[idx] > 0);
 		}
 		// Apply with nothing staged is a silent no-op (it clicks, and sends nothing) - reported disabled
-		add_widget(out, "apply", widget_kind::button, lang::get("levelup.apply"), m_apply_rect,
+		add_widget(out, "apply", widget_kind::button, lang::get("levelup.apply"), m_apply.bounds(),
 		           staged_total() > 0);
-		add_widget(out, "reset", widget_kind::button, lang::get("levelup.reset"), m_reset_rect,
+		add_widget(out, "reset", widget_kind::button, lang::get("levelup.reset"), m_reset.bounds(),
 		           staged_total() > 0);
 	}
 #endif
+
+	void stat_allocate_dialog::cancel_page_press()
+	{
+		m_apply.cancel_press();
+		m_reset.cancel_press();
+		for (kit_stepper& stepper : m_steppers)
+		{
+			stepper.cancel_press(); // a middle-button hold stops repeating
+		}
+	}
 
 } // namespace hb::client

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "content_box.h" // kit_button
 #include "doll.h"
 #include "overlay.h"
 #include "screen.h"
@@ -7,6 +8,7 @@
 #include "sprite_collection.h"
 #include "text_box.h"
 #include "ui_colors.h"
+#include "ui_stepper.h"
 
 #include "shared/game/appearance.h"
 #include "shared/game/direction.h"
@@ -97,22 +99,13 @@ namespace hb::client
 		static constexpr int stepper_size = 14;
 		static constexpr int left_stepper_cx = (left_arrow_x0 + left_arrow_x1) / 2;   // 246
 		static constexpr int right_stepper_cx = (right_arrow_x0 + right_arrow_x1) / 2; // 269
-		static constexpr std::size_t stepper_hover_frame = 1;   // frame offsets from a stepper's base frame
-		static constexpr std::size_t stepper_pressed_frame = 2;
 
 		// Create / Cancel in the hint panel
-		static constexpr int button_width = 74; // kit L button size
-		static constexpr int button_height = 17;
 		static constexpr int button_y = 430;    // clear of the bottom frame
 		static constexpr int action_gap = 16;
-		static constexpr int actions_total = 2 * button_width + action_gap;
-		static constexpr int create_x = hint_panel.x + (hint_panel.width - actions_total) / 2;
-		static constexpr int cancel_x = create_x + button_width + action_gap;
 
-		// The archetype buttons: a grid across the form panel's bottom band, as many per row as fit. The width
-		// MUST be the kit button's native width - draw_kit_button does not stretch the art to the rect.
-		static constexpr int preset_btn_w = 74;          // kit_btn_l native width (fits the longest name)
-		static constexpr int preset_btn_h = 17;
+		// The archetype buttons: a grid of kit L buttons (their frame's own size) across the form panel's bottom band,
+		// as many per row as fit.
 		static constexpr int preset_btn_gap = 6;
 		static constexpr int preset_row_gap = 4;
 		static constexpr int preset_band_edge = 6;       // side inset within the form panel
@@ -188,6 +181,11 @@ namespace hb::client
 		[[nodiscard]] std::string_view hover_hint_id() const;
 		[[nodiscard]] std::string preset_label(std::size_t index) const; // localized, or the raw internal name
 		void layout_preset_buttons();    // flow the archetype buttons across the form panel's bottom band
+		void layout_steppers();          // seat every row's stepper (once: the rows never move)
+		void refresh_stat_steppers();    // each stat stud's -/+ enabled by the stat's range and the pool left
+		bool handle_controls(const event& incoming); // the buttons and steppers; true = consumed
+		void cancel_controls_press();                // lets every held button and stepper go without firing
+		void step_appearance(std::size_t row, int direction);
 		void apply_archetype(int index); // fill m_stats from the preset at index (a no-op if out of range)
 		void apply_preview_appearance();
 		// the palette id at `position` among `usage`'s ids, wrapping (HB-0442)
@@ -222,12 +220,16 @@ namespace hb::client
 		std::array<int, hb::shared::net::character_stat_count> m_stats{stat_minimum, stat_minimum, stat_minimum,
 		                                                               stat_minimum, stat_minimum, stat_minimum,
 		                                                               stat_minimum};
-		// the archetype buttons, from the cache (dev-authored in hb_world), each with its laid-out rect in
-		// m_preset_rects (parallel to m_presets); an empty cache leaves no buttons and the stats manual
+		// the archetype buttons, from the cache (dev-authored in hb_world), each with its kit button in
+		// m_preset_buttons (parallel to m_presets); an empty cache leaves no buttons and the stats manual
 		std::vector<hb::shared::net::archetype_preset> m_presets;
-		std::vector<rect> m_preset_rects;
+		std::vector<kit_button> m_preset_buttons;
 
-		bool m_mouse_down = false; // left button held, so steppers/buttons can show a pressed state
+		// the appearance cyclers (< / >, wrapping) and the stat steppers (+ left, - right), one per row
+		std::array<kit_stepper, appearance_row_count> m_appearance_steppers{};
+		std::array<kit_stepper, hb::shared::net::character_stat_count> m_stat_steppers{};
+		kit_button m_create{ui_widgets::kit_btn_l_normal};
+		kit_button m_cancel{ui_widgets::kit_btn_l_normal};
 	};
 
 } // namespace hb::client

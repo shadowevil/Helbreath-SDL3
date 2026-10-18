@@ -13,6 +13,7 @@
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <variant>
@@ -758,7 +759,10 @@ namespace hb::server
 	std::string persistence_worker::describe(const write_op& statement)
 	{
 		const write_op op = unshaped(statement);
-		const auto render = [](const hb::shared::db::value& cell) -> std::string
+		// HB-0562: logistics rows are what players said and to whom; the log outlives the table, so no text goes in
+		const bool redact_text = op.schema == hb::shared::db::schema_kind::logistics;
+		constexpr std::string_view redacted_text = "<redacted>";
+		const auto render = [redact_text, redacted_text](const hb::shared::db::value& cell) -> std::string
 		{
 			if (const auto* number = std::get_if<std::int64_t>(&cell))
 			{
@@ -770,7 +774,7 @@ namespace hb::server
 			}
 			if (const auto* text = std::get_if<std::string>(&cell))
 			{
-				return std::format("'{}'", *text);
+				return redact_text ? std::string(redacted_text) : std::format("'{}'", *text);
 			}
 			if (std::holds_alternative<std::nullptr_t>(cell))
 			{
@@ -917,6 +921,54 @@ namespace hb::server
 			check(fake.landed() == keys({1, 4}) && worker.stats().dropped_ops == 2 && fake.commits() == 1,
 			      "persistence atomic refusal: the atomic unit is dropped whole, the batch around it lands");
 			check(told == 1, "persistence atomic refusal: the dropped unit's owner is told once, on the tick; no other is");
+		}
+
+		// A guarded statement (must_match) meeting no row refuses its atomic unit whole (HB-0605).
+		{
+			auto backend = std::make_unique<scripted_persistence_backend>(script{});
+			const scripted_persistence_backend& fake = *backend;
+			persistence_worker worker(std::move(backend), fast);
+			check(worker.start(), "persistence guarded write: the worker starts");
+			const auto guarded = [](write_kind kind, std::int64_t key)
+			{
+				write_op op{kind, hb::shared::db::schema_kind::gamedata, "g", {}, {{"id", key}}};
+				if (kind == write_kind::update)
+				{
+					op.values = {{"held", std::int64_t{2}}};
+				}
+				op.must_match = true;
+				return op;
+			};
+			write_unit seed;
+			seed.label = "seed";
+			seed.ops.push_back(write_op{write_kind::insert, hb::shared::db::schema_kind::gamedata, "g",
+			                            {{"id", std::int64_t{1}}, {"held", std::int64_t{1}}}, {{"id", std::int64_t{1}}}});
+			std::size_t refused_told = 0;
+			std::size_t landed_told = 0;
+			write_unit stale;
+			stale.label = "stale";
+			stale.atomic = true;
+			stale.ops.push_back(write_op{write_kind::insert, hb::shared::db::schema_kind::gamedata, "g",
+			                             {{"id", std::int64_t{5}}, {"held", std::int64_t{5}}}, {{"id", std::int64_t{5}}}});
+			stale.ops.push_back(guarded(write_kind::update, 9));
+			stale.on_refused = [&refused_told] { ++refused_told; };
+			write_unit fresh;
+			fresh.label = "fresh";
+			fresh.atomic = true;
+			fresh.ops.push_back(guarded(write_kind::update, 1));
+			fresh.ops.push_back(guarded(write_kind::remove, 1));
+			fresh.on_refused = [&landed_told] { ++landed_told; };
+			worker.enqueue(std::move(seed));
+			worker.enqueue(std::move(stale));
+			worker.enqueue(std::move(fresh));
+			worker.pump();
+			worker.stop_and_drain();
+			const std::vector<std::string>& landed = fake.landed();
+			check(refused_told == 1 && std::ranges::find(landed, std::string("g:5")) == landed.end(),
+			      "persistence guarded write: an update matching no row refuses its atomic unit whole, insert included");
+			check(landed_told == 0 && std::ranges::count(landed, std::string("g:1")) == 3,
+			      "persistence guarded write: guarded statements that meet their row land (the same unit's earlier "
+			      "statements counted)");
 		}
 
 		// MULTI-ROW WRITES (HB-0223): rows of table t by shape, each an id and a value it holds.

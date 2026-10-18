@@ -3,6 +3,9 @@
 #include "ambient_director.h"
 #include "camera.h"
 #include "chat_overlay.h"
+#include "social_book.h" // the friends and ignore lists the chat dialog's Social tab reads (HB-0563)
+#include "mail_book.h"   // the inbox, the letter being read and the one being written (HB-0605)
+#include "mail_icons.h"  // the mail sender icons and the HUD mail icon's envelope (HB-0605)
 #include "critical_static.h" // the static along a critical strike's path (HB-0365)
 #include "set_shadow_trail.h" // the Dark Knights set's smoke trail and shimmer
 #include "destination_aim.h" // the aim patch of a destination spell (HB-0411)
@@ -37,6 +40,8 @@
 #include "status_feed.h"     // the top-centre status feed (HB-0480)
 #include "status_overlays.h" // the colour a status casts over the entity carrying it (spells.md 4.47)
 #include "tap_marker.h"      // the ring on the ground at a walk click (HB-0400)
+#include "ui_badges.h"       // badge_size - the HUD mail badge, measured once per count
+#include "ui_text_memo.h"    // face_stamp - that badge measured once per face bake
 #include "teleport_smoke.h"  // the smoke over teleport tiles (HB-0348)
 #include "tile_atlas.h"
 #include "tile_variant.h"
@@ -287,6 +292,9 @@ namespace hb::client
 		// Agent-bridge world commands: entities, tile_to_screen, walk_to and set_time_of_day.
 		[[nodiscard]] bool agent_world(const agent_world_request& request, std::string& reply_json,
 		                               std::string& error) override;
+		// HB-0613, once at load: every wind tree is a tree and each of its wind frames has its object frame's size
+		// and pivot; warns per mismatch, silent when they agree.
+		static void check_animated_trees(sprite_collection& object_sprites, sprite_collection& tree_sprites);
 #endif
 
 	private:
@@ -418,13 +426,10 @@ namespace hb::client
 		static constexpr std::size_t max_pending_purchases = 8;
 		// an on_cooldown refusal this soon after an item use names that item
 		static constexpr double item_use_report_window_seconds = 2.0;
-		// Alt-revealed ground-item name labels: how far above the tile centre the label sits, and its colour.
+		// Alt-revealed ground-item name labels: how far above the tile centre the label sits (inks: ui_colors::ground_label_*).
 		static constexpr int ground_label_gap_pixels = 24;
-		static constexpr color ground_label_color{232, 226, 208, 255};
 		// HB-0497, Diablo 2 style: each name sits on a dark translucent plate (no border, the tight corner), in a face
 		// this much smaller than the regular one, and labels that would collide are nudged apart vertically
-		static constexpr color ground_label_plate_color{8, 8, 10, 175};
-		static constexpr color ground_label_plate_hover_color{44, 42, 38, 200}; // the plate under the cursor
 		static constexpr float ground_label_font_reduction = 3.0f; // logical px under font_regular's height
 		static constexpr int ground_label_pad_x = 3;   // plate past the text, each side (world-scaled)
 		static constexpr int ground_label_pad_y = 1;
@@ -658,6 +663,8 @@ namespace hb::client
 		static constexpr int hud_spellbook_cell = 2;
 		// the (row 1, col 0) action cell opens the Skills and Mastery window - where the 1999 Skill button sat
 		static constexpr int hud_skills_cell = 3;
+		// the (row 1, col 1) action cell toggles the Chat dialog - the "Chat History" button (HB-0423, HB-0561)
+		static constexpr int hud_chat_cell = 4;
 		static constexpr int hud_grid_rows = 2;
 		// The exp strip is the only groove in the background art; its fill is exactly as wide, so zero clearance.
 		static constexpr int hud_exp_x = 19;
@@ -711,6 +718,10 @@ namespace hb::client
 		static constexpr float hud_number_atlas_scale_quantum = 0.25f;
 
 		[[nodiscard]] static rect hud_bar_rect();
+		// the stamina or hunger read-out for the bar under the cursor, empty when it is over neither
+		[[nodiscard]] std::string hud_vital_hint();
+		// no HUD hover hint under a modal, a window or item drag, or a held action-bar press (HB-0423, HB-0560)
+		[[nodiscard]] bool hud_hints_blocked(); // non-const: dialog_manager::broker() has no const overload
 
 		[[nodiscard]] static rect hud_stance_rect();
 
@@ -735,7 +746,7 @@ namespace hb::client
 		static constexpr int base_render_radius_tiles = 14;
 
 		// HB-0340: a map object draws when its ART RECT (anchor + frame pivot, frame size) reaches the world view,
-		// grown by this margin for what reaches past the frame: the canopy sway, the fireflies, the hover brighten.
+		// grown by this margin for what reaches past the frame: the fireflies, the hover brighten.
 		static constexpr int object_cull_margin_pixels = tile_pixels;
 		// Ground items and their labels cull by their tile, grown by this much so a name wider than its tile draws.
 		static constexpr int ground_item_cull_margin_pixels = 4 * tile_pixels;
@@ -933,35 +944,101 @@ namespace hb::client
 		[[nodiscard]] static double local_shadow_claim(const light_emitter& emitter, double caster_x, double caster_y);
 
 		// Whether a map object is a TREE (registry category, baked like the shadow table) - trees get the
-		// ambient life treatments: the canopy sway and the circling fireflies.
+		// ambient life treatments: the wind frames (for the wind trees) and the circling fireflies.
 		[[nodiscard]] static bool object_is_tree(std::uint16_t display_id);
 
-		// Tree canopy sway: full-width bands at whole-pixel offsets, one phase, amplitude height-squared.
-		static constexpr float tree_sway_max_pixels = 2.2f; // at the very top of the crown ("slightly")
-		static constexpr int tree_sway_band_pixels = 10;    // thin bands so the whole-pixel steps stack into a bend
-		static constexpr double tree_sway_speed_a = 0.9;    // rad/s - two non-harmonic rates, never visibly repeats
-		static constexpr double tree_sway_speed_b = 1.47;
-		static constexpr double tree_sway_weight_a = 0.62;
-		static constexpr double tree_sway_weight_b = 0.38;
-		static constexpr double tree_sway_trunk_exponent = 2.0; // amplitude ~ height_fraction^2: trunk pinned
+		// The band wave: two non-harmonic rates (rad/s) so it never visibly repeats, weighted to peak at 1.
+		static constexpr double band_wave_speed_a = 0.9;
+		static constexpr double band_wave_speed_b = 1.47;
+		static constexpr double band_wave_weight_a = 0.62;
+		static constexpr double band_wave_weight_b = 0.38;
 		// the second wave's phase runs this much faster than the first's, so the pair never share a crest for long
-		static constexpr double tree_sway_phase_ratio_b = 1.7;
+		static constexpr double band_wave_phase_ratio_b = 1.7;
 		// One tree's ambient-life phase, seeded from its tile position: two multipliers spread neighbouring
-		// trees so their sway - and the fireflies orbiting them - never move in lockstep.
+		// trees so their wind cycle - and the fireflies orbiting them - never move in lockstep.
 		static constexpr double tree_phase_per_tile_x = 13.7;
 		static constexpr double tree_phase_per_tile_y = 7.3;
 
-		// The sway's shape; trees and an invisible body (spells.md 4.80) share one band mechanism.
+		// HB-0613: trees drawn from authored wind frames on the trees sheet, animated_tree_frame_count frames each in
+		// display-id order (tree i's frames start at i * animated_tree_frame_count), pivots equal to the object art's.
+		// Sorted, so the per-tree lookup is a binary search.
+		static constexpr std::size_t animated_tree_sheet = 0;
+		static constexpr int animated_tree_frame_count = 6;
+		static constexpr std::array<std::uint16_t, 19> animated_tree_ids{
+			11,  // sprites/objects/00 frame 10
+			17,  // 00 frame 16
+			20,  // 00 frame 19
+			24,  // 00 frame 23
+			36,  // 00 frame 35
+			41,  // 00 frame 40
+			42,  // 00 frame 41
+			46,  // 00 frame 45
+			54,  // 00 frame 53
+			60,  // 00 frame 59
+			64,  // 00 frame 63
+			70,  // 00 frame 69
+			88,  // 00 frame 87
+			95,  // 00 frame 94
+			130, // 00 frame 129
+			212, // 00 frame 211
+			213, // 00 frame 212
+			241, // 00 frame 240
+			259, // sprites/objects/01 frame 2, the start map's most planted tree
+		};
+		static_assert(std::ranges::is_sorted(animated_tree_ids), "animated_tree_ids must stay sorted for the lookup");
+		// A breeze: a 6-frame cycle in about 1.5 s, each tree's rate within +-25% of it so neighbours drift apart.
+		static constexpr double animated_tree_frames_per_second = 4.0;
+		static constexpr double animated_tree_rate_spread = 0.25;
+		// Scrambles tree_phase into the rate jitter, so the rate and the start frame vary independently.
+		static constexpr double animated_tree_rate_seed = 2.71;
+		// Wind frames of start offset per unit of tree_phase: searched so every tree within two tiles starts at
+		// least 1.16 frames (of 6) from its neighbour, against ~1 frame for the plain phase-to-cycle mapping.
+		static constexpr double animated_tree_start_frames_per_phase = 1.484;
+		// The slowest tree's whole cycle: every Tree sway stop or start has settled this long after its toggle.
+		static constexpr double animated_tree_settle_seconds =
+			animated_tree_frame_count / (animated_tree_frames_per_second * (1.0 - animated_tree_rate_spread));
+		// Tree sway toggles remembered, so a toggle made while trees are still settling from the last stays smooth;
+		// more than the toggle can be mashed within one settle window.
+		static constexpr std::size_t tree_sway_toggle_memory = 16;
+		// Tree sway toggles alternate on and off, so a toggle's state follows from its parity counted from the newest.
+		static constexpr std::size_t tree_sway_toggle_states = 2;
+		// The trees sheet's first wind frame for this display id, or none (not one of the wind trees).
+		[[nodiscard]] static std::optional<std::size_t> animated_tree_first_frame(std::uint16_t display_id);
+		// A tree's own wind rate in frames per second, jittered from tree_phase.
+		[[nodiscard]] static double animated_tree_rate(double tree_phase);
+		// The wind frame (0 .. count-1) a position falls on.
+		[[nodiscard]] static int animated_tree_frame_at(double position);
+		// Which of a tree's wind frames shows now, honouring the Tree sway toggles (smooth stop and start).
+		[[nodiscard]] int animated_tree_frame_offset(double time, double tree_phase) const;
+		// Records a Tree sway change against the ambient clock; called each update.
+		void note_tree_sway_setting();
+
+		// The art a map object draws from: a wind tree resolves to its first wind frame (and the wind sheet's shadow
+		// masks), anything else to its object frame. Frame size and pivot match either way.
+		struct object_art_ref
+		{
+			sprite* art = nullptr;
+			shadow_caster* shadows = nullptr;
+			std::size_t sheet = 0;
+			std::size_t frame = 0;
+			bool wind_tree = false; // drawn from the wind sheet: cycles its frames from `frame`
+		};
+		[[nodiscard]] object_art_ref object_art_of(std::uint16_t display_id) const;
+		// The frame an object shows at `time`: a wind tree's current wind frame, anything else ref.frame. The ground
+		// shadow stays on ref.frame; the draw, the silhouette stamp and the bubble cover test follow the canopy.
+		[[nodiscard]] std::size_t object_frame_now(const map_object& object, const object_art_ref& ref,
+		                                           double time) const;
+		// One tree's ambient-life phase, from its tile.
+		[[nodiscard]] static double tree_phase_of(int tile_x, int tile_y);
+
+		// The sway's shape; an invisible body (spells.md 4.80) and a pet's ripple ride this band mechanism.
 		struct band_sway
 		{
 			double max_pixels = 0.0;   // the peak shift, where the profile is 1 and both waves crest together
-			double pin_exponent = 0.0; // reach ~ height_fraction^exponent: 2 pins a trunk, 0 moves every band alike
-			double speed = 1.0;        // a multiple of the two wave rates (1 = the trees' own pace)
+			double pin_exponent = 0.0; // reach ~ height_fraction^exponent: 2 pins the base, 0 moves every band alike
+			double speed = 1.0;        // a multiple of the two band wave rates
 			double waves = 0.0;        // wavelengths the phase travels across the art's height (0 = one phase, a bend)
 		};
-		// THE TREES, exactly as they swayed before the shape was lifted out: trunk pinned, one phase, their own pace.
-		// speed 1 and waves 0 reduce band_sway_offset to the old per-tree formula term for term, so no tree pixel moves.
-		static constexpr band_sway tree_sway_shape{tree_sway_max_pixels, tree_sway_trunk_exponent, 1.0, 0.0};
 
 		// An invisible body's ripple (spells.md 4.80): no pin, so every band of the body reaches alike.
 		static constexpr double body_ripple_pin_exponent = 0.0;
@@ -1269,6 +1346,10 @@ namespace hb::client
 			const draw_item* item = nullptr;
 			rect art;           // view pixels
 			bool after = false; // draws after the player, so any opaque pixel of it hides the player
+			// the art's alpha masks and the frame it shows this frame (a wind tree's current wind frame)
+			const shadow_caster* shadows = nullptr;
+			std::size_t sheet = 0;
+			std::size_t frame = 0;
 		};
 
 		// The status aura (spells.md 4.39, spell_rendering.md D.4): stateless, drawn at the entity's current
@@ -2160,7 +2241,6 @@ namespace hb::client
 		void report_hunger();
 		void report_health();
 		bool m_health_danger_armed = true;
-		[[nodiscard]] std::string item_display_name(int item_id, std::string_view internal_name) const;
 		std::uint32_t m_pending_pickup_item_id = 0;   // the item a sent pickup should add (0 = none pending)
 		std::string m_pending_pickup_name;            // its internal name, for the cache's fallback
 		double m_pending_pickup_seconds = 0.0;        // left in its report window
@@ -2431,6 +2511,48 @@ namespace hb::client
 		[[nodiscard]] std::vector<chat_value_candidate> item_ref_candidates() const;
 		[[nodiscard]] std::vector<chat_value_candidate> creature_ref_candidates() const;
 		void receive_chat_value_options(const hb::shared::net::chat_value_options& options);
+		// --- friends and ignores (HB-0563, in_game_screen_social.cpp) ---
+		// The lists as the server last sent them; the chat dialog's Social tab reads and asks through it.
+		social_book m_social;
+		void wire_social(); // the book's requests out, and the viewer's side, read live
+		void handle_social_list(const hb::shared::net::social_list& list);
+		void handle_friend_presence(const hb::shared::net::friend_presence& pushed);
+		void handle_social_result(const hb::shared::net::social_result& result);
+		// the lang.json line for an answer: what was done on an ok, else why it was refused
+		[[nodiscard]] static std::string_view social_result_id(const hb::shared::net::social_result& result);
+		// --- mail (HB-0605, in_game_screen_mail.cpp) ---
+		// The inbox, the open letter, the unread count and the letter being written; the mailbox dialog reads it.
+		mail_book m_mail;
+		mail_icons m_mail_icons;
+		bool m_mail_unread_received = false; // the first count (world entry) never announces an arrival
+		std::uint64_t m_mail_answer_fed = 0;  // the last mail answer (serial) the status feed has seen
+		double m_mail_flash_seconds = 0.0;   // left of the HUD icon's arrival flash
+		bool m_mail_icon_hover = false;
+		// the HUD envelope's badge and hover texts, rebuilt only when the unread count (or the badge face) changes
+		int m_mail_text_count = -1;
+		face_stamp m_mail_badge_stamp; // the badge face bake its size was measured in
+		std::string m_mail_badge_text;
+		badge_size m_mail_badge_size{};
+		std::string m_mail_tooltip_text;
+		void sync_mail_texts(font& badge_face);
+		rect m_mail_icon_rect{};             // where the HUD icon drew this frame (screen logical px; empty = hidden)
+		void wire_mail(); // the book's requests out, and the viewer's gold, bag and GM mode, read live
+		void handle_mail_inbox(const hb::shared::net::mail_inbox& inbox);
+		void handle_mail_letter(const hb::shared::net::mail_letter& letter);
+		void handle_mail_result(const hb::shared::net::mail_result& result);
+		void feed_mail_answer(); // a newly published answer to the status feed while the mailbox is shut
+		void handle_mail_unread(const hb::shared::net::mail_unread& unread);
+		[[nodiscard]] panel_item mail_item_from_wire(const hb::shared::net::inventory_item& owned) const;
+		[[nodiscard]] std::int64_t bag_gold() const;
+		// the HUD mail icon above the action bar's centre, while letters are unread; it flashes when one arrives
+		void draw_mail_icon(renderer& target);
+		void draw_mail_icon_tooltip(renderer& target);
+		void update_mail_icon(double step_seconds);
+		static constexpr int hud_mail_icon_size = 18;  // HUD px: the envelope's square above the bar
+		static constexpr int hud_mail_icon_gap = 3;    // HUD px between it and the bar's top edge
+		static constexpr double mail_flash_seconds = 3.0;
+		static constexpr double mail_flash_hz = 2.0;   // pulses per second while it flashes
+		static constexpr double mail_flash_peak_alpha = 170.0;
 		// --- say bubbles (chat_system.md, phase 5) ---
 		// Overhead say lines, one queue per speaker, drawn in the world overlay pass.
 		say_bubbles m_say{m_context};
@@ -2727,17 +2849,16 @@ namespace hb::client
 		// THE GLOBAL AURA CLOCK, and global is the point: every aura on screen takes its frame from this one
 		// number, so two shielded players pulse together. Per-entity clocks would drift into a shimmer.
 		double m_status_aura_seconds = 0.0;
-		// the ambient-life clock: drives the tree canopy sway and the fireflies' orbits/blink
+		// the ambient-life clock: drives the trees' wind frames and the fireflies' orbits/blink
 		double m_ambient_life_seconds = 0.0;
 		// The object light switch (user, 2026-07-29): on or off, held as state for its hysteresis.
 		bool m_object_lights_on = false;
-
-		// Draws a tree with its canopy sway: horizontal bands sheared by a height-scaled wave, the
-		// trunk pinned at the base.
-		// tint + blend let the hover brightening pass reuse the exact band offsets of the base draw.
-		void draw_swaying_tree(renderer& target, sprite& sheet, std::size_t frame_index,
-		                       const hb::shared::sprite_sheet::sprite_frame& frame, float art_left, float art_top,
-		                       double time, double phase, const color& tint, tint_blend blend);
+		// Tree sway as last seen, and the ambient-clock times it changed (oldest first, the newest last), so each
+		// tree finishes its cycle before resting on wind frame 1, and waits on frame 1 for its cycle to rejoin.
+		bool m_tree_sway_seen = false;
+		bool m_tree_sway_seen_valid = false; // false until the first update adopts the setting without a toggle
+		std::array<double, tree_sway_toggle_memory> m_tree_sway_toggles{};
+		std::size_t m_tree_sway_toggle_count = 0;
 		// Draws one firefly: its 1px trail, then the head. The bugs still fly and still draw; the tiny
 		// night glow each one used to add to the light layer went with the other bespoke emitters.
 		void draw_firefly(renderer& target, float art_left, float art_top, double tree_phase, int bug,
@@ -2786,6 +2907,23 @@ namespace hb::client
 		bool handle_hud_press(const event& incoming);
 		// A button release ends that button's held state before any window can consume it (HB-0362).
 		void release_held_button(const event& incoming);
+		// HB-0618: a release belongs to whoever took its press. Which layer took each button's last press (the
+		// world when nothing in front did), and the release routed back to that layer alone.
+		enum class press_owner : std::uint8_t
+		{
+			world,
+			hud,
+			dialogs,
+			chat,
+			npc_bar,
+		};
+		static constexpr std::size_t press_owner_buttons = 3; // left, right, middle
+		std::array<press_owner, press_owner_buttons> m_press_owner{};
+		void take_press(const event& incoming, press_owner owner);
+		// true when the release went to a layer in front of the world (and so must go no further)
+		bool route_owned_release(const event& incoming);
+		// a modal opened: the layers outside the dialog manager let go of their presses, so no release fires them
+		void cancel_layer_presses();
 		// HB-0576: a popup opening ends every held move (the window may eat the mouse-up): flags and queued path.
 		void end_held_move();
 
@@ -3280,6 +3418,8 @@ namespace hb::client
 		// HB-0423: the action-bar cell under the cursor this frame (-1 none), and the dwell its hint waits on
 		int m_hud_action_hover = -1;
 		hover_dwell m_hud_action_hint;
+		// HB-0560: the stamina / hunger read-out under the cursor this frame (empty for none), drawn after the modals
+		std::string m_hud_vital_hint;
 		// the lang.json hint naming what each action-bar cell opens, indexed like the cells
 		static constexpr std::array<std::string_view, hud_grid_cols * hud_grid_rows> hud_action_hint_ids{
 			"world.tooltip.character_sheet", "world.tooltip.inventory", "world.tooltip.spell_book",

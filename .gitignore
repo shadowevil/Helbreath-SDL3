@@ -49,6 +49,9 @@ bin/**/logs/
 # a fresh-defaults client. Untracked 2026-09-03.
 bin/client/client.json
 
+# Per-character chat history (HB-0561), one player's messages, kept 3 days on that machine only.
+bin/client/chat_history/
+
 # bin/server/<name>.local.json is one machine's own server settings, laid over the tracked <name>.json
 # (HB-0262; user, 2026-10-01: local dev tweaks move to an untracked local override file). The tracked
 # files hold every key at its default; a tuning session or a test tweak lives here and never dirties the tree.
@@ -86,3 +89,7 @@ bin/*/dev/
 # ffmpeg build-tool binary (WAV->OGG for the asset recipe pipeline); large + re-fetchable, never committed
 external/ffmpeg/
 .claude/tickets/*.tmp
+
+# The demo is its own repository (https://github.com/shadowevil/Helbreath-SDL3-Demo, user 2026-10-16); it lives
+# in demo/ as a separate checkout.
+/demo/

@@ -1,0 +1,22 @@
+{
+  "id": "HB-0621",
+  "summary": "Demo builds from its own frozen copy of sources and setup, updated only at a cut",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-16T18:51:33Z",
+  "updated": "2026-10-16T20:17:53Z",
+  "links": {
+    "commits": [
+      "0560a3e"
+    ],
+    "files": [
+      ".claude/design/plans/demo_self_contained.md"
+    ],
+    "tickets": []
+  },
+  "body": "The demo compiles src/client, src/server and src/loginserver in place (`demo/README.md`, `tools/gen_project.py`), so any branch change to those breaks or changes it: HB-0562 (the chat log seam) stops it building on dev-22-socials.\n\nUser rule, 2026-10-16: \"The demo should build from it's own sources, and have it's own setup. It should not depend on the main branches anything. It should be a state machine. State gets updated, then frozen in a state until next update.\"\n\nShape (to confirm with the user before building):\n- A cut copies the source files the demo uses (client, server, loginserver world_link, shared, external headers/libs it needs) and its setup (props, generated project, snapshot, configs, assets) into `demo/` at a recorded commit.\n- `demo.vcxproj` references only that copy.\n- The next cut replaces the copy and records the new commit.\n\nNot known: the size of the copy, and whether external/ deps are copied or referenced as fixed paths.\n\n**Done when:** the demo builds from `demo/` alone with src/ changed underneath it, and a cut refreshes the copy in one script step.\n\nSource: user, 2026-10-16, this session.\n\n**Measured, 2026-10-16 (PM):** what the demo uses outside demo/.\n- **Build:** `demo.vcxproj` compiles 526 files from the repo (9.46 MB):\n  - src/client 305;\n  - src/server 90, plus scripts 93 and chat_commands 11;\n  - src/shared 25 (game 12, util 8, net 4, db 1);\n  - src/loginserver/world_link.cpp;\n  - external/stb's stb_vorbis.c.\n- **Headers:** include paths are $(HbRoot)src and src\\client, so any of 365 headers can be included (client 182, server 115, shared 62, loginserver 6).\n- **Build settings:** it imports src/props/common.props.\n- **external/:** headers SDL3, stb, colr_truetype, nlohmann_json, miniaudio and hba; libs SDL3.lib, hba.lib and zstd.lib (SDL3 6.7 MB, hba 46 MB, the rest about 5.7 MB).\n- **Generation:** gen_project.py reads src/client/client.vcxproj (+ .filters) and src/server/server.vcxproj.\n- **Snapshot:** bake_snapshot.ps1 reads hb_world (all rows) plus the empty player and gamedata tables from the live MySQL, through src/tools/scripts/db_schemas.ps1.\n- **Packaging:** package.ps1 takes:\n  - bin/client/data/*.hba, trimmed, and maps/default.map;\n  - bin/server/worldserver.json (through ship_config.py), maps/default.map and scripts/;\n  - SDL3.dll beside the built exe.\n\n**Base chosen, 2026-10-16 (user):** freeze at 3c0ccfa (10/15 12:32), the first commit holding demo/ with its source. The published 0.5.4 demo (10/14 18:59) was built from ccd842c plus uncommitted work, which no commit holds. User: 'The demo should only include the necessary files to make the demo work, this included source code.'\n\n**Plan and resume file, 2026-10-16:** .claude/design/plans/demo_self_contained.md (decisions, measurements, steps, hook D1 state).\n\n**User, 2026-10-16:** binaries go into git, and the demo moves out of this repo into its own repository. Plan file updated (Paused section).\n\n**Closed, 2026-10-16:** the demo is self-contained and moved to its own repo: Helbreath-SDL3-Demo `master` b600a60 (pushed), a freeze of game commit 3c0ccfa. Verified:\n- built and published, and run in place and from a copy in an empty tree;\n- the user ran it and entered the world;\n- `freeze.py --bake` ran end to end, and no hb_verify_demo schemas are left;\n- `--verify` reports 0 problems.\n\nTwo reviews were done, and their findings fixed. The frozen game sources keep the game's public dev defaults (root/root), as a documented exception. The zip is at demo/build/Helbreath-Demo-3c0ccfa7.zip (174.1 MB). The GitHub release waits on the user.\n"
+}

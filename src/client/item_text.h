@@ -26,9 +26,9 @@ namespace hb::client::item_text
 	using effect_slots = std::array<std::uint16_t, hb::shared::game::item_effect_slot_count>;
 
 	// The player-facing item name every surface draws (tooltip, bag, sheet, shop, ground label, prompts): the cached
-	// 'item.<name>.name', raw until delivered, then " MS.<n>" on every wand (even MS.0, user ruling) and on any other
-	// item that saves mana (HB-0388).
-	[[nodiscard]] std::string display_name(const content_cache& content, std::string_view internal_name, int item_id);
+	// 'item.<name>.name', raw until delivered.
+	// The name is the cached one alone; any mana save is part of the authored name (HB-0615).
+	[[nodiscard]] std::string display_name(const content_cache& content, std::string_view internal_name);
 
 	// The summed on_cast mana save percent of one item's effect slots (HB-0388); 0 when it has none.
 	[[nodiscard]] int mana_save_pct(const content_cache& content, const effect_slots& effect_ids);

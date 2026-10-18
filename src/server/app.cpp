@@ -1,6 +1,5 @@
 #include "app.h"
 
-#include "chat_log.h"
 #include "combat_config.h"
 #include "leveling.h"
 #include "pending_entries.h"
@@ -516,6 +515,13 @@ namespace hb::server
 			      "item commands: chat_value wire, /createitem limit and force, /removeitem over-ask, query gate, audit");
 			check(world_runtime::self_test_dyes(world, maps),
 			      "dyes: use_item_on_item wire, bag and worn dye persisted and broadcast, refusals free, Clear, relog");
+			check(world_runtime::self_test_whispers(world, maps),
+			      "whispers: wire, delivery and echo, to_self, unknown name, text gates, presence, chat log queue");
+			check(world_runtime::self_test_social(world, maps),
+			      "social: wire, add refusals, caps, remove, visibility per field, presence push, ignore filtering");
+			check(world_runtime::self_test_mail(world, maps),
+			      "mail: wire, gate, send refusals, atomic send and its revert, open, take, delete-return, expiry, GM and "
+			      "system mail, the 30 and the 100, load and arrivals, buckets");
 			check(world_runtime::self_test_citizenship(world, maps),
 			      "citizenship: traveler cap banking, hall town, a notice per refusal, the grant");
 			check(world_runtime::self_test_recall_scroll(world, maps),
@@ -934,11 +940,7 @@ namespace hb::server
 		log::debug("sky: {} building map(s) inherit weather from a reference", references.size());
 		sky.load(gamedata, loaded_maps, references);
 
-		// plans/completed/chat_system.md phase 8. Constructed here so it outlives the runtime and its
-		// destructor flushes even on an early return.
-		chat_log chat(tuning.chat_log);
-
-		world_runtime runtime(world, maps, creatures, items, dialogue, shops, spells, spell_shops, sky, chat,
+		world_runtime runtime(world, maps, creatures, items, dialogue, shops, spells, spell_shops, sky,
 		                      persistence, recheck_worker, tuning, interserver_port, game_port, bind_address);
 		runtime.set_content_fingerprints(loaded_at);
 		runtime.set_assets_dir(assets_dir); // request_content_reload reads new data migrations here (HB-0477)

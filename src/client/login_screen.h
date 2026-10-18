@@ -1,5 +1,6 @@
 #pragma once
 
+#include "content_box.h" // kit_button
 #include "overlay.h"
 #include "particle_system.h"
 #include "screen.h"
@@ -8,6 +9,7 @@
 #include "ui_colors.h"
 #include "ui_controls.h" // checkbox_label_gap
 #include "ui_effects.h"
+#include "ui_press_state.h"
 
 #include <array>
 #include <filesystem>
@@ -33,13 +35,6 @@ namespace hb::client
 #endif
 
 	private:
-		enum login_button : int
-		{
-			button_login,
-			button_return,
-			button_count,
-		};
-
 		static constexpr color background_color{0, 0, 0, 255};
 
 		// The panel (reduced 25% from 300x250, dropped to the lower centre); everything inside is relative to it.
@@ -99,8 +94,8 @@ namespace hb::client
 		void update_cache_sync(double step_seconds);
 		void update_login(double step_seconds);
 
-		[[nodiscard]] rect button_rect(int index);
 		[[nodiscard]] rect checkbox_rect();
+		void cancel_controls_press(); // a press held when the overlay rose lets go without firing
 		// (re)builds the dust for the output size; called on construction and whenever the window changes
 		void build_effects(int out_w, int out_h);
 
@@ -121,6 +116,11 @@ namespace hb::client
 		server_request m_cache_request;
 		bool m_fetching_cache = false;
 		bool m_waiting_shown = false; // the overlay advanced from Connecting to Waiting
+
+		// Login / Return, seated once in the constructor; the remember checkbox's pointer (it toggles on the release)
+		kit_button m_login{ui_widgets::kit_btn_l_normal};
+		kit_button m_return{ui_widgets::kit_btn_l_normal};
+		press_state m_remember_press;
 
 		bool m_remember = false;       // the remember-username checkbox state
 		std::string m_remembered_name; // the name currently saved to disk (empty = none)

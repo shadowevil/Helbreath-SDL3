@@ -1,0 +1,18 @@
+{
+  "id": "HB-0624",
+  "summary": "Vendor Schemata rc.22 and adopt migrate_and_ensure with a before_seed stamp (R46)",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "sql",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-18T03:26:03Z",
+  "updated": "2026-10-18T03:26:03Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "Schemata v0.1.0-rc.22 (tag v0.1.0-rc.22, commit 453e58e688610b7afc8019342010b65b45cbe9b4) ships R46 / SCH-0046: StartupOptions{migrate, schema, before_seed} passed to migrate_and_ensure(conn, migrations, model, opts); before_seed(Connection&, const EnsureResult& first) runs once per call after the schema and after_columns passes and before after_schema, outside a transaction (a throw stops startup; the next completes). Vendor rc.22 (we are on rc.21), make src/schema/ensure.cpp one migrate_and_ensure() call with the environment stamp written in before_seed, and lift the loader's refusal of '-- phase: after_columns'. Done when dev boot applies 0 statements on an unchanged schema and an after_columns file runs. Related: R45/R46 in .claude/design/plans/mysql_transition/schemata_requirements.md. Also adopt where::in for read_social_list (R48 IN half, facade form).\n"
+}

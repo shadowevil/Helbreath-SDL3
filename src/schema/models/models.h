@@ -44,8 +44,15 @@ namespace hb::shared::schema::models
 	inline constexpr int chat_command_name_key_max_length = 64;
 	inline constexpr int chat_command_description_key_max_length = 96;
 
+	// logistics: chat_messages.message, the chat wire cap in bytes (HB-0562).
+	inline constexpr int chat_message_max_length = static_cast<int>(hb::shared::net::chat_wire_text_size);
+
 	// player: chat_command_log.arguments, the joined argument values (HB-0478).
 	inline constexpr int chat_command_log_arguments_max_length = 255;
+
+	// player: mail_letters (HB-0605), the letter's byte caps on the wire; the visible caps (64 and 512) are the server's.
+	inline constexpr int mail_subject_max_length = 256;
+	inline constexpr int mail_body_max_length = 2048;
 
 	// world: a map's internal name is the .map file's fixed field less its NUL: 31 characters.
 	inline constexpr int map_internal_name_max_length = static_cast<int>(hb::shared::game::map_internal_name_size) - 1;
@@ -317,9 +324,10 @@ namespace hb::shared::schema::models
 		return t.take();
 	}
 
-	// The three models, each built once on first use.
+	// The four models, each built once on first use.
 	[[nodiscard]] const schemata::Model& world_model();
 	[[nodiscard]] const schemata::Model& gamedata_model();
 	[[nodiscard]] const schemata::Model& player_model();
+	[[nodiscard]] const schemata::Model& logistics_model();
 
 } // namespace hb::shared::schema::models

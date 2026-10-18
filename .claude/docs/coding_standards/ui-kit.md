@@ -1,6 +1,6 @@
 # reuse & the UI kit (section 14)
 
-_Split out of `.claude/docs/coding_standards.md` to keep lookups cheap. Section numbers are UNCHANGED, so an existing citation like "coding_standards.md sect. 14" still resolves - here. Index + quick reference: `.claude/docs/coding_standards.md`._
+_Split out of `.claude/docs/coding_standards.md` to keep lookups cheap, and since 2026-10-16 itself an INDEX with a sidecar directory `ui-kit/` (one entry file per kit piece; pattern: `.claude/docs/documentation_standards.md` sect. 2). Section numbers are UNCHANGED, so an existing citation like "coding_standards.md sect. 14" still resolves - here. The binding rules every UI writer must see stay below in full; the how-to-use detail of each piece lives in its entry. Index + quick reference: `.claude/docs/coding_standards.md`._
 
 ## 14. Reuse & the UI Kit
 
@@ -12,129 +12,54 @@ and several screen-local color sets. Reusing the kit is now the standard, not an
 
 ### Status messages
 
-- **General status messages go to the status feed** (user rule, 2026-10-12): every notice, refusal, pickup,
-  progress, cooldown or system status line the client shows is pushed through `status_feed::push(kind, text)`
-  (top-centre, flowing upward, coloured by kind). The chat log carries only chat and chat-command error
-  replies, and no screen draws its own one-off notice line (HB-0480).
+Moved to `ui-kit/status-feed.md`. Read it before showing any notice, refusal, pickup, progress, cooldown or
+system line. The rule in one line: general status messages go to the status feed (`status_feed::push`), never to
+the chat log and never to a screen's own notice line (user rule, 2026-10-12, HB-0480).
 
 ### Text formatting (`rich_text.h`, HB-0481)
 
-One syntax for lang.json templates and (later) chat. Each caller passes the parts it allows (`all_syntax`
-for our templates, `no_syntax` for server text); anything not allowed, malformed or unclosed shows as plain
-text and never errors.
-
-| Write | Shows |
-|---|---|
-| `**bold**` | bold (the face's bold, or a synthetic bold) |
-| `*italic*` | italic (synthetic slant until an italic face exists) |
-| `***both***` | bold and italic |
-| `__underline__` | underlined, in the run's colour, under the baseline |
-| `~~strike~~` | struck through mid-glyph, in the run's colour |
-| `[gold]text[/]` | a named colour (gold, parchment, hint, good, bad, warning, alert, loot, world) |
-| `[#ff8000]text[/]` | a hex colour, exactly six digits |
-| `[255,128,0]text[/]` | an r,g,b colour, each 0-255 |
-| `:smile:` | an emoji from emoji.json |
-
-- Colours nest; `[/]` closes the most recent. A tag counts only when it pairs: `[gold]` with no later `[/]`,
-  a lone `[/]`, `[*]`, `[hi]` and `[256,0,0]` stay plain text.
-- Styles are independent flags and combine freely: `**bold *both* bold**`, `*__x__*`, `**~~x~~**`.
-- `*` / `**` / `__` / `~~` open only with text right after and close only with text right before, so `5 * 3`
-  stays plain. Chat (`typed_syntax`) allows all four styles and emoji, never a colour.
-- Escapes: `\[`, `\**`, `\*`, `\__`, `\_`, `\~~`, `\~`, `\:` show the character; `\\` shows a backslash. Unspaced markers inside a
-  word DO format (`5*3*4` italicises the 3), so write `5\*3\*4` for the literal text (user ruling 2026-10-12:
-  escapes, not a word-boundary rule).
-- Template arguments (`{}` / `{0}`) are inserted as plain text and never parsed, so a name cannot inject markup.
-- Code: `rich_text::make(template, args, faces, width)` once (when the text or width changes), then
-  `rich_text::draw(...)` per frame. Draw code never sees markup.
+Moved to `ui-kit/rich-text.md`. Read it before drawing any text that is more than one plain run: markup syntax,
+escapes, colours, wrapping, lang templates with arguments.
 
 ### Shared draw helpers (`content_box.h`)
 
-- **Kit buttons** -> `draw_kit_button(target, buttons_sprite, label_font, area, label, base_frame, hovered, pressed)`.
-  It owns the normal/hover/pressed frame selection (`base_frame` + 0/1/2) and the centered,
-  shadowed label. Never re-write the "pick the frame by state, draw it, then center the label"
-  loop in a screen. It blits the kit frame at its NATIVE size (`content_box.cpp:451`, no stretching) and
-  only centres the label on the rect you pass, so **the rect must equal the frame's own size** - query
-  `buttons.get_frame(ui_widgets::kit_btn_*_normal).logical_width()/logical_height()` rather than
-  trusting the size comments in `asset_ids.h`, which go stale when art is re-baked. References:
-  `main_menu_screen::button_rect`, `login_screen::button_rect`.
-- **Panel content starts past the frame, plus a gap** - `draw_content_box` insets its interior by the
-  border SLICE thickness (the corner frames' `logical_width/height`, `content_box.cpp:141-144`). Lay
-  content out from that inset plus a constant gap of about 5px (the user's figure), never by measuring
-  padding from the panel's outer rect - content placed that way hugs the frame. There is no helper for
-  the inset yet; derive it from the same corner frames.
-- **Title on a content-box plate** -> `draw_content_box_title(...)` centers a title on a
-  dialog header's label plate; `draw_standalone_title_plate(...)` draws a floating plate above
-  a headerless panel. Do not hand-roll the label-rect + `measure_text` + centering math.
-- **Segmented control** -> `segmented_control` (`ui_controls.h`, HB-0396): one bordered field split into adjacent
-  option buttons, the selected one filled (`segment_selected_fill`), 1px dividers, labels in the kit button face,
-  measured once and clipped to their own segment. A settings row gets it on both Settings surfaces by declaring
-  `kind::segmented` with an options list in `settings_catalog`. The field box itself is the shared
-  `draw_field_box` (also behind dropdowns). The user's spec for strength settings (2026-10-07): "a rectangle with
-  internal buttons for 0%, 10%, 25%, 50%, 75%, 100%".
+Moved, by piece:
+
+- Kit buttons (`draw_kit_button`, `kit_button`, the label rect = frame size rule): `ui-kit/buttons.md`.
+  Read before placing or drawing any button.
+- Panel content inset, titles on a content-box plate: `ui-kit/panels-and-titles.md`. Read before laying out a
+  panel's contents or titling a dialog.
+- Segmented control: `ui-kit/toggles-sliders-and-choices.md`. Read before adding a settings row or any
+  pick-one-of-few control.
 
 ### Layout pieces (`ui_layout.h`, HB-0459)
 
-- **Section headings** -> `draw_section_header(target, face, text, x, y, width, metrics, section_ink)`: the heading in
-  `ui_colors::section_heading` (pale parchment over gold rows), a 1px `section_rule` under it, `section_metrics` giving
-  the band, gap above, rule gap and row indent. `section_band_walk` places a row stack with a heading wherever the
-  section changes; both Settings surfaces lay out and draw through it (plain ink in-game, `shadowed` on the front end).
-- **Selectable rows** -> `row_list`: items of one height (`set_item_height(h, gap_above)`), optional group headings
-  (`add_header`, drawn with the section-heading style), laid into a scroll viewport with `layout(viewport, top_y,
-  item_width)`. It owns `item_rect` / `item_visible` / `item_at`, hover (`track_hover`), a selected item, optional
-  Up/Down/Home/End keys (`handle_key`) and `draw_washes` (`draw_row_wash` with `ui_colors::row_hover` /
-  `row_selected`). The owner draws item content. Users: the spell book (book + dev pages; the armed spell is keyed by
-  spell, so it passes its own state to `draw_row_wash`) and the shop's Buy / Sell cards (geometry + hover; a card's
-  hover is its border, not a wash).
-- **Two panes** -> `two_pane`: one rect split by `two_pane_style` (`split_percent`, `gutter`, `viewport_inset`) into two
-  bordered boxes (`ui_colors::pane_fill` / `pane_border`), each optionally owning a `scroll_view` (`set_scrollable`,
-  `begin` / `end`, `handle_event`, `update`). The character sheet's two stat columns use it.
-- **Progress bar** -> `measure_progress_bar(row, size, readout_font)` once, then `draw_progress_bar(target, layout,
-  fraction, palette, readout_font, sub_fraction)`. Rounded (radius half the height), drawn from primitives: track,
-  1px rim, a top-to-bottom shaded fill with a faint top highlight, an optional right-aligned `NN%` readout and, on
-  `thick` only, a pale sub-progress line along the bottom. Sizes thin / normal / thick are 2 / 3 / 5 logical px (the
-  3 / 6 / 11 px mockup at the 1440p / UI 150% target, ~0.45 logical per mockup px, floored at 2). `mastery_bar_palette`
-  takes the `ui_colors::mastery_bar_*` shades; another bar passes its own `progress_bar_palette`.
-- **Lock glyph** -> `ui_icons::lock` (Material "lock", 0xE897), baked, for locked list entries.
+Moved, by piece:
+
+- Section headings, selectable rows (`row_list`), two panes, item well: `ui-kit/layout-pieces.md`. Read before
+  building a list, a split view or a headed row stack.
+- Progress bar: `ui-kit/progress-bar.md`. Read before drawing any bar.
+- Lock glyph (`ui_icons::lock`): `ui-kit/colours-fonts-and-icons.md`.
 
 ### Every popup has a button (user rule, 2026-10-03)
 
-> "all popup dialogs need to have an OK or some kind of button, not "esc to do action" type of thing. Escape should
-> be an option, and any action button requested by the user should be boldened to represent an action the user should
-> take. But when disconnected or unable to login, a button would be nice along side the ESC key"
+Moved to `ui-kit/popups.md`, with the full user quote. Read it before writing or changing any popup, confirm,
+notice or error dialog. The sub-rules, all in that entry and all still binding:
 
-- Every popup (confirmations, notices, errors, the disconnect and login-failure messages) carries at least one
-  clickable kit button (`draw_kit_button`; the overload taking `screen_context::general_button_faces()` / `dialog_button_faces()` and a `kit_button_role` picks the bold face for the primary action). A "press Esc to ..." prompt is never the only way out.
-- Esc stays as a keyboard alternative: it does what the dismiss / cancel button does.
-- The button for the action the popup asks the user to take (OK, Confirm, Buy, Reconnect) has a **bold** label;
-  secondary buttons (Cancel, Close) keep the regular label face.
-- **Waiting popups get their Cancel late** (user rule, 2026-10-03: "The button should only show when N seconds have
-  passed and allows the player to cancel, returning to the character screen or login screen. Further more, any
-  "waiting for..." screen should only have a button after N seconds, as a standard rule."). A busy / "waiting for" /
-  "entering" popup shows no button at first; after one shared, named delay it shows a Cancel that returns to the
-  screen the wait started from (character select or login). The delay is one constant (5 s, user 2026-10-03), never per-popup literals.
-- Hook P1 (log-only, `.claude/hooks/RULES.md` sect. 29) flags a popup-shaped `src/client` file with no button draw
-  (P1d) and an Esc/any-key prompt lang key (P1k); `// popup-ok: <why>` marks a file that only looks like a popup.
-- **Popups sit dead centre of the window** (user rule, 2026-10-05: "all popup/alert dialogs should sit in the exact
-  center of the width and height of the window, regardless of UI content unless with reason, which no popups
-  currently do today."). Centre on the whole window's width AND height, never on the view above the HUD band or
-  the 640x480 classic view; the HUD, action bar and open windows do not shift it. An exception needs a stated reason
-  in a comment at the placement call (none exists today). Placement goes through `dialog::center_in_window`; a popup
-  says so with `is_popup()` and the dialog manager keeps it centred. Hook P2 (log-only, `.claude/hooks/RULES.md`
-  sect. 30) flags view-height placement and hand-rolled centring in a popup; `// centre-ok: <why>` marks an exception.
+- Every popup carries at least one clickable kit button; Esc is an alternative, never the only way out; the
+  primary action's label is bold.
+- **Waiting popups get their Cancel late** (user rule, 2026-10-03): a "waiting for" popup shows its Cancel only
+  after one shared, named delay (5 s).
+- **Popups sit dead centre of the window** (user rule, 2026-10-05): the whole window's width AND height, through
+  `dialog::center_in_window`.
+- Hooks P1 and P2 (log-only) police these; their waivers are `// popup-ok: <why>` and `// centre-ok: <why>`.
 
 ### Shared resources
 
-- **Colors live in `ui_colors.h`** - `button_label`, `button_label_shadow`, `title_on_label`,
-  `dialog_good`, `dialog_bad`, the panel inks, and so on. Reference them; never redeclare a
-  color literal inside a screen `.cpp`. A new shared shade goes in `ui_colors.h`, once.
-- **Fonts come from `screen_context`** - `font_regular`, `font_bold`, `font_title`, `font_combat`,
-  `font_label`, `font_icon` (and the `dialog_font_*` set at dialog density). They are pinned
-  `font_cache` entries, baked once per process and rebaked in place on rescale. Never load a
-  per-screen font (no screen-local `m_label_font` and its rescale plumbing). A size no pinned
-  binding covers is asked for through `ctx.fonts` (the cache), never resampled from a near one.
-- **Panel and dialog titles use `font_title`** (avqest), not the body face - `draw_content_box_title`
-  and `draw_standalone_title_plate` take it explicitly, and `draw_content_box_header1_title`
-  resolves it itself from the cache.
+Moved to `ui-kit/colours-fonts-and-icons.md`. Read it before using a colour, a font, an icon glyph or a scaled
+length. In one line each: colours live in `ui_colors.h` and are never redeclared in a screen; fonts come from
+`screen_context` and are never loaded per screen; panel and dialog titles use `font_title` (avqest), not the body
+face ("Panel and dialog titles use `font_title`").
 
 ### Measure once, draw many
 
@@ -143,95 +68,125 @@ screen's lifetime - is computed in the constructor and cached. `render()` only d
 not re-measure every frame. (`exit_screen` is the reference: it measures its farewell block
 and panel once in the constructor.)
 
-### When a helper is missing
+### Before writing UI, and when a helper is missing (revised 2026-10-16)
 
-The signal is the fourth screen that needs the same draw. At that point add a shared helper
-next to the content-box / UI-kit helpers rather than copying the third one again.
+- **One-off surfaces may be bespoke.** A surface that will only ever appear in one place (the action bar's map/status
+  box, for instance) can be drawn by hand; the kit is for anything a second place uses or is likely to use (user,
+  2026-10-16). Its colours still come from ui_colors.h and it still measures once.
+- **Generic pieces go into the kit from their first use.** A button, field, list, popup or dialog design/layout is
+  generic: it is built in the kit even when one screen needs it today, because it will be reused (user, 2026-10-16).
+  The second-copy trigger is for anything else that turns out to repeat.
+- **Extend a control, never fork it.** When a kit control exists but cannot do what is needed, it gains a property (a
+  style, role, shape or behaviour) instead of a sibling such as button_round or button_yellow. Each property can have
+  its own render path where it must, and everything else is shared (user, 2026-10-16).
+- **Find it first.** Before drawing or handling a control, look it up in the kit catalogue below, then grep
+  `src/client` for the same draw or behaviour (a `fill_rect` + `draw_outline` well, a scrubber's position maths, a
+  list's row hit-test, a lang template with one argument). Use what you find.
+- **The second copy is the trigger.** If the draw or behaviour already exists anywhere in `src/client`, whether in
+  the kit or in another screen, reuse it. If it lives in a screen, lift it into the kit in the same change. Never
+  paste it from a sibling screen or pane. (This replaces the old "fourth screen" threshold.)
+- **A new kit piece gets its catalogue row in the same change.** That covers a new `ui_*` file, or any helper a
+  second screen can call. A kit piece missing from the catalogue is a review finding. How to add a piece, with the
+  entry template: `ui-kit/adding-an-entry.md`.
+- **One convention per control kind.** A new kit control follows the kit's existing conventions: activation (press
+  or release), field look, scrollbar and popup chrome. If it must differ, change the convention in the kit, once,
+  for every control.
+- **The kit's one activation rule is release-inside** (HB-0618, 2026-10-16). A pressable that runs an action fires on
+  a left RELEASE inside a press that began inside it, and draws its pressed frame while held. That covers the kit
+  button, the icon button, the toggle (every checkbox row), the chip, the return pill and the window close X.
+  Dragging off before the release cancels. The pointer state is `press_state`, never hand-written hover booleans.
+  Selectors (a tab, a segmented choice, a list row, opening a dropdown) still pick on the press, because a pick is
+  not an action. Every release reaches every window and, in a dialog, its header, footer and body controls
+  wherever it lands; only the control that took the press fires or consumes it, so nothing stays armed.
+  `press_state::handle` is the one pointer core (kit_button, icon_button), and the button plays its own click.
+  A modal opening cancels what is held beneath it without a release: every held control (pressables, slider
+  and scrollbar thumbs, text drag-selects, a window move or resize) has a `cancel_press()`, a dialog forwards its
+  own in `cancel_page_press()`, and the in-game screen's chat block and NPC bar let go through the manager's
+  `set_on_modal_opened`. A new held control gets its `cancel_press()` and its owner's call in the same change.
+
+Why (the dev-22 audit, 2026-10-16): eight kit widgets added on that branch (HB-0560: `ui_dropdown`, `press_state`,
+`ui_badges`, `icon_button`, `message_input`, `return_pill`, `ui_conversation`, plus `tooltip_style`) never reached
+this file. Later work (the Social tab, mail) could not find them and wrote its own. The audit found:
+- four scrollbars, three list popups, four tooltip boxes and four item wells;
+- five plain-text wrap caches and four lang one-argument formatters;
+- a text area that re-implements half of `text_box`;
+- two click rules in one window;
+- one pane copied into its sibling.
+
+All of these passed twelve correctness reviews that had no kit check.
+
+### Kit catalogue
+
+What exists, by job. Reach for these before writing a draw. Keep the table current: a new piece adds its row, and
+its entry file (`ui-kit/adding-an-entry.md`). The last column is the entry to read for the API, an example and the
+gotchas.
+
+| Job | Piece | Where | Entry |
+|---|---|---|---|
+| Text button (kit art, role, size = its frame, disabled, pressed, release-inside, its click, latched / focused looks) | `kit_button` (`place`, `set_latched`, `set_focused`, `place_centred_pair`, `pair_width`, `unplace`); the draw underneath is `draw_kit_button` | `content_box.h` | [buttons](ui-kit/buttons.md) |
+| Icon-only button (the kit_button pointer convention, its own icon look) | `icon_button`, `icon_button_dialog_font` | `ui_icon_button.h` | [buttons](ui-kit/buttons.md) |
+| Hover / armed / fire state for any pressable, and its one event convention | `press_state` (`handle`) | `ui_press_state.h` | [buttons](ui-kit/buttons.md) |
+| Panels, titles, plates, slice compositing | `draw_content_box`, `draw_content_box_title`, `draw_standalone_title_plate`, `draw_three_slice_h`, `draw_nine_slice`, `draw_eight_slice` | `content_box.h` | [panels-and-titles](ui-kit/panels-and-titles.md) |
+| Rounded shapes, pills, callouts, pie sweeps, the radii, borders | `fill_rounded_rect`, `stroke_rounded_rect_crisp`, `draw_pill_frame`, `draw_callout`, `fill_pie_sweep`, `ui_corner_radius_*`, `kit_border_px` | `content_box.h` | [shapes-and-borders](ui-kit/shapes-and-borders.md) |
+| Hover hint tooltip and its marker | `draw_hint_tooltip`, `draw_hint_marker`, `hover_dwell` | `content_box.h` (`draw_hint_tooltip`), `settings_controls.h` (`hover_dwell`) | [tooltips](ui-kit/tooltips.md) |
+| Tooltip chrome and inks | `tooltip_style::draw_box` (backing, optional header band, border), `tooltip_style::draw_divider` (the section rule); inks `ui_colors::tooltip_*` | `tooltip_style.h`, `ui_colors.h` | [tooltips](ui-kit/tooltips.md) |
+| Toggle, slider, segmented control, settings dropdown, tab strip (with badges), checkbox, field box | `toggle`, `slider`, `segmented_control`, `dropdown`, `tab_strip`, `draw_checkbox`, `draw_field_box` | `ui_controls.h` (`draw_checkbox` in `content_box.h`) | [toggles-sliders-and-choices](ui-kit/toggles-sliders-and-choices.md) |
+| Scrolling viewport (baked rail and thumb) | `scroll_view` | `ui_controls.h` | [scrolling](ui-kit/scrolling.md) |
+| A scrollbar thumb's rect (every scrollbar: scroll_view, list popup, chat overlay) | `scroll_thumb_rect` | `ui_controls.h` | [scrolling](ui-kit/scrolling.md) |
+| Thin flat scrubber (list popup, chat overlay) | `draw_scrubber`, `scrubber_geometry` | `ui_controls.h` | [scrolling](ui-kit/scrolling.md) |
+| Linear fade to clear (scrims, edge shades) | `fill_fade`, `fade_toward` | `ui_controls.h` | [scrolling](ui-kit/scrolling.md) |
+| List popup (palette, emoji, completions, the settings dropdown's open list): chrome, selection, scrollbar, rows, divider, no-match notice | `list_popup_rows`, `draw_list_popup_panel` / `_selection` / `_scrollbar` / `_divider`, `layout_list_popup_notice` / `draw_list_popup_notice`, `list_popup_metrics`, `list_popup_anchor` | `ui_list_popup.h` | [list-popups](ui-kit/list-popups.md) |
+| Section headings, row stacks | `draw_section_header`, `section_band_walk` | `ui_layout.h` | [layout-pieces](ui-kit/layout-pieces.md) |
+| Selectable rows (hover, selection, keys, washes) | `row_list`, `draw_row_wash` | `ui_layout.h` | [layout-pieces](ui-kit/layout-pieces.md) |
+| Two bordered panes with scrolling | `two_pane` (`column_width`), `compact_pane_gutter` | `ui_layout.h` | [layout-pieces](ui-kit/layout-pieces.md) |
+| Item well (empty, filled, hot, locked; accent rim) | `draw_item_slot` | `ui_layout.h` | [layout-pieces](ui-kit/layout-pieces.md) |
+| Flat filled box with a 1px rim (pane, card, art frame) | `draw_pane_box` | `ui_layout.h` | [layout-pieces](ui-kit/layout-pieces.md) |
+| The rule above a window's footer band | `draw_footer_rule`, `footer_rule_thickness` | `ui_layout.h` | [layout-pieces](ui-kit/layout-pieces.md) |
+| Progress bar | `measure_progress_bar`, `draw_progress_bar` | `ui_layout.h` | [progress-bar](ui-kit/progress-bar.md) |
+| Unread badge, chips, presence dot | `draw_unread_badge`, `draw_chip`, `toggle_chip`, `draw_presence_dot` | `ui_badges.h` | [badges-and-chips](ui-kit/badges-and-chips.md) |
+| -/+ or arrow stepper (release-inside single step, optional middle-hold repeat) | `kit_stepper` | `ui_stepper.h` | [buttons](ui-kit/buttons.md) |
+| Edit core (value, caret, selection, blink, word stops, caps, input filter, insert / erase) and the field placeholder | `edit_core`, `input_filter`, `field_placeholder` | `ui_edit_core.h` | [text-fields](ui-kit/text-fields.md) |
+| Single-line text field, and a tab-ordered group of them | `text_box` (`set_placeholder`), `text_box_group` | `text_box.h` | [text-fields](ui-kit/text-fields.md) |
+| Multi-line text field | `text_area` | `ui_text_area.h` | [text-fields](ui-kit/text-fields.md) |
+| Text field with a send button and placeholder | `message_input` | `ui_message_input.h` | [text-fields](ui-kit/text-fields.md) |
+| A pane's input band (the field at the foot, focus, submit) | `pane_input` | `ui_message_input.h` | [text-fields](ui-kit/text-fields.md) |
+| Shared editing interface (emoji picker target) | `editable_text` | `ui_editable_text.h` | [text-fields](ui-kit/text-fields.md) |
+| Emoji picker, command palette | `emoji_picker`, `command_palette` | `ui_emoji_picker.h`, `ui_command_palette.h` | [list-popups](ui-kit/list-popups.md) |
+| Chat bubbles | `ui_conversation` (`conversation_view`) | `ui_conversation.h` | [chat-pieces](ui-kit/chat-pieces.md) |
+| Chat-log row (stamp, one laid-out row in the chat pitch) | `draw_chat_stamp`, `draw_chat_row`, `chat_row_text_offset` | `ui_chat_log.h` | [chat-pieces](ui-kit/chat-pieces.md) |
+| "Back to newest" pill (rich-text label, `set_text(template, arguments)`) | `return_pill` | `ui_return_pill.h` | [chat-pieces](ui-kit/chat-pieces.md) |
+| Resize grip | `draw_resize_grip`, `resize_drag` | `ui_resize_grip.h` | [resize-grip](ui-kit/resize-grip.md) |
+| Yes / No popup | `yes_no_dialog` | `yes_no_dialog.h` | [popups](ui-kit/popups.md) |
+| Formatted text, wrap, measure | `rich_text::make` / `layout` / `draw` / `paragraph` (`laid`), `draw_centred_in`, `unwrapped_width` | `rich_text.h` | [rich-text](ui-kit/rich-text.md) |
+| A lang template with arguments (`{}` in order, `{N}` by index) | `lang::format`, `lang::fill` | `lang.h` | [rich-text](ui-kit/rich-text.md) |
+| Typewriter reveal timing (NPC dialogue) | `ui_typewriter` | `ui_typewriter.h` | [rich-text](ui-kit/rich-text.md) |
+| Measure-once memo: a text-derived value (width, fitted cut, laid row) per face bake; one cached measurement's bake stamp | `text_memo<T>`, `face_stamp`, `font::generation()` | `ui_text_memo.h`, `font.h` | [colours-fonts-and-icons](ui-kit/colours-fonts-and-icons.md) |
+| Scaled lengths, pixel rounding, alpha strength | `scaled_length`, `scaled_offset`, `round_px`, `with_alpha` | `ui_math.h` | [colours-fonts-and-icons](ui-kit/colours-fonts-and-icons.md) |
+| Status notices | `status_feed::push` | `status_feed.h` (HB-0480) | [status-feed](ui-kit/status-feed.md) |
+| Glyph icons (baked set) | `ui_icons::*` | `ui_icons.h` | [colours-fonts-and-icons](ui-kit/colours-fonts-and-icons.md) |
+| Colours (neutral names + semantic aliases, `at_alpha`) | `ui_colors::*` | `ui_colors.h` | [colours-fonts-and-icons](ui-kit/colours-fonts-and-icons.md) |
+
+The file column was checked against the headers on 2026-10-16 (the earlier audit's column had `hover_dwell` under
+`content_box.h`; it is in `settings_controls.h`). Check it again when a row is next touched. Adding a piece, and the
+entry skeleton: [adding-an-entry](ui-kit/adding-an-entry.md).
 
 ### Resizing art is done ON THE ASSET, not in code
 
-To make a sprite / panel / widget bigger or smaller, **the frames themselves must become the new
-size**, so the draw code - which derives all geometry from the frame sizes - follows automatically.
-
-> **The baker this rule was written for no longer exists.** `assetc` and its successor `assetpack` are
-> both retired to `working/reference/historical/projects/`, and the HBA Workbench has no resize tool (its
-> `replace_frame` is size-locked). There is currently **no supported way to re-bake art at a new
-> size** - if a task needs one, ask the user rather than inventing a path. See `.claude/docs/assets.md`
-> §4. The prohibition below still stands regardless.
-
-Do **not** add render-time draw scaling (a `draw_scaled` pass, a
-`chrome_scale` factor, new `*_scaled` sprite methods) to resize art. The only thing code may adjust
-after a re-bake is an absolute-pixel layout offset that needs to re-seat the resized art - that is
-positioning, not scaling. Reach for in-code scaling ONLY when explicitly asked for it. (Binding
-user rule.)
-
-**The resolution-dependent exception (user, 2026-09-07).** The rule assumes ONE target draw size. Where
-an element's draw size is not fixed - it scales with a bar, a panel or the window resolution - the
-user's reasoning inverts it:
-
-> "If we keep the asset 75% of the original size, we can scale in-game manually to preserve it's
-> quality, so when we scale up/down with the action bar scaling, we can keep quality without having
-> to do too much."
-
-Baking to today's slot size would force an UPSCALE whenever the bar grows, which is the quality loss the
-rule exists to prevent; a high-resolution source downsampled to the current slot stays crisp at every
-scale. So for resolution-scaled UI, art kept near its source resolution and scaled at draw time is not a
-violation. The user corrected one misreading the same day: "75% downscale" means reduce BY 75% (a quarter
-remains), not keep 75%. Concrete case: the status-effect icon row, drawn with `draw_scaled`
-(`status_icon_bar.cpp:225,228`) into slots that follow the action-bar scale. To tell which applies, ask
-whether the element has a single fixed draw size: fixed -> bake at it; scales with something -> keep the
-art high and scale down. When unsure, ask. (The re-bake at a new size still has no supported path, per
-the note above.)
-
-**How art is scaled (user rule, 2026-10-03):** "no art scaling without using nearest neighbor or a high
-sharpness upscale/reduction to ensure quality". Whether art is scaled offline or at draw time, the
-filter is nearest neighbour or a high-sharpness resample (Lanczos-class); plain bilinear/box filtering
-is not acceptable. The UI is authored for 1440p at 150% scale (`working/UI Assets/index.md`, HB-0291). Hook A1
-(log-only, `.claude/hooks/RULES.md` sect. 28) flags violations; `// scale-ok: <why>` marks a deliberate exception.
+Moved to `ui-kit/art-on-the-asset.md`, together with the next two headings. Read it before touching, scaling,
+slicing or deriving anything from sprite art. The rule in one line: the frames themselves must become the new
+size; never add render-time draw scaling to resize art unless explicitly asked (binding user rule). The
+resolution-dependent exception (user, 2026-09-07: art that scales with a bar, panel or window keeps a dense source
+and is scaled in-game) and **How art is scaled** (user rule, 2026-10-03: nearest neighbour or a high-sharpness
+resample, never plain linear; `// scale-ok: <why>` marks an exception) are in the same entry.
 
 ### Slicing art is baked too - no client-side slicing
 
-9-slice / 3-slice widget art (panels, tabs, scrollbars) is baked as **individual slice frames
-(rectangles) in the pak**, exactly like the content-box slices live under the ui_kit sprite. Slice
-art is authored **9-patch style**: 1px **fully-transparent guide rows/columns** mark the slice
-boundaries. The recipe declares `"slice": "horizontal" | "vertical" | "grid"` and the baker (assetc, now retired - see the note above) read the
-guides - dropping the guide lines and emitting one frame per opaque span (left..right / top..bottom /
-row-major). A fill piece therefore never carries the empty guide pixels, which would otherwise tile as
-gaps. Do NOT hand-author fixed-inset crop rectangles for slice art; let the guides drive it. The
-widget then COMPOSITES the baked slices at draw time: blit the corner frames
-(position only) and **TILE the fill pieces** (the 3-slice middle, the 9-slice edges + center) with
-`draw_tiled` - tiling repeats the texture at native scale; **never stretch the fills** (it loses
-texture quality), the way `draw_content_box` already tiles its header parchment. Do **not** slice an
-image in client code (no runtime sub-rect extraction, no `draw_region`). The slices live in the pak
-under their sprite as rectangles; the code only positions, blits, and tiles whole frames. (Binding
-user rule.)
+Moved to `ui-kit/art-on-the-asset.md`. Read it before drawing a 3-slice or 9-slice widget: slices are baked as
+frames in the pak, composited (corners placed, fills tiled with `draw_tiled`, never stretched) and never cut in
+client code (binding user rule).
 
 ### A derived bake MUST report its cost (binding user rule, 2026-07-28)
 
-Any pass that DERIVES data from sprite art at runtime - a light mask, a shadow band, a normal or depth
-map, an atlas built from frames - has to **measure and report what it cost**, per asset and in total, at
-`log::info`. **Report only when costly** (user ruling, 2026-10-07): the report fires when a bake crosses a named
-`constexpr` cost threshold (time, and memory where measured), so a routine bake is silent and a slow or large
-one still shows. The figures it carries:
-
-- **input megapixels** (the source area actually scanned or blurred),
-- **wall time**,
-- **output bytes** (texture and any retained CPU buffer).
-
-Three reasons, and the third is the one that bites:
-
-1. **Caching is then a decision, not a guess.** Whether a bake is worth persisting to disk depends
-   entirely on what it costs; without the number the argument is vibes. The light-mask bake measured
-   ~60 ms/Mpx release and ~300 ms/Mpx debug, which is what let the caching question be settled by
-   arithmetic rather than opinion.
-2. **Where the cost lands matters as much as its size.** The same 220 ms is nothing once per process at a
-   loading screen and painful on every world entry. The number has to be attributable to a phase.
-3. **Bake cost regresses silently.** Nothing fails, nothing warns - a widened blur or a lowered threshold
-   just makes loading slower, and it is attributed to "the game got bigger" months later. A logged
-   per-asset cost makes the regression visible in the run that caused it.
-
-The existing counter-example is `shadow_caster::build`, which bakes a shadow band per (sheet, frame) from
-sprite alpha and memoizes it, reporting nothing. New bakes should not copy that; it predates the rule.
-
-Do NOT make this a debug-only measurement. It is `log::info` in every build, because the interesting
-number is the one on a player's machine, not a developer's.
+Moved to `ui-kit/art-on-the-asset.md`. Read it before adding any runtime pass that derives data from sprite art
+(a mask, a shadow band, a normal map, an atlas). It must report input megapixels, wall time and output bytes at
+`log::info`, but only past a named cost threshold (user ruling, 2026-10-07).

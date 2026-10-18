@@ -295,7 +295,7 @@ finally {
 	Stop-VerifyServers
 	if ($null -ne $names) {
 		try {
-			Remove-VerifySchemas -Names $names.gamedata, $names.player, $names.world -Connection $connection | ForEach-Object { Write-Output "setup: $_" }
+			Remove-VerifySchemas -Names $names.logistics, $names.gamedata, $names.player, $names.world -Connection $connection | ForEach-Object { Write-Output "setup: $_" }
 		}
 		catch {
 			Write-Output "FAIL: could not drop this run's schemas: $($_.Exception.Message)"

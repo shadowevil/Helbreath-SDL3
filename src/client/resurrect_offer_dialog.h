@@ -1,5 +1,6 @@
 #pragma once
 
+#include "content_box.h" // kit_button
 #include "dialog.h"
 
 #include <cstdint>
@@ -36,19 +37,17 @@ namespace hb::client
 		void layout_page(int page, const rect& area, int top_y, screen_context& ctx) override;
 		void render_contents(renderer& target, int page, const rect& area, screen_context& ctx) override;
 		bool handle_page_event(const event& incoming, int page, screen_context& ctx) override;
+		void cancel_page_press() override;
 #ifdef DEF_CLAUDE_TESTING
 		void agent_page_widgets(std::vector<agent_widget>& out, screen_context& ctx) override;
 #endif
 
 	private:
-		void answer(bool accept, screen_context& ctx);
+		void answer(bool accept);
 		// re-fits the panel to the message, which only exists once an offer arrives (a long name wraps further)
 		void fit(screen_context& ctx);
 
 		// the button row is the widest fixed element; two message lines fit any reasonable caster name
-		static constexpr int button_w = 74; // kit_btn_l
-		static constexpr int button_h = 17;
-		static constexpr int button_gap = 12;
 		static constexpr int message_lines = 2;
 		static constexpr int content_pad = 6;
 		static constexpr int countdown_gap = 4;
@@ -65,10 +64,8 @@ namespace hb::client
 		double m_remaining = 0.0;             // seconds left on the DISPLAY countdown (0 = lapsed / not set)
 		bool m_answered = false;              // an answer is on the wire: the lapse must not fire behind it
 		int m_content_h = placeholder_content_h; // fitted in fit(); drives page_content_height + the panel size
-		rect m_yes_rect{};
-		rect m_no_rect{};
-		bool m_yes_hover = false;
-		bool m_no_hover = false;
+		kit_button m_yes{ui_widgets::kit_btn_l_normal, kit_button_role::primary};
+		kit_button m_no{ui_widgets::kit_btn_l_normal};
 	};
 
 } // namespace hb::client

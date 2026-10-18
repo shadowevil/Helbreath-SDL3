@@ -33,7 +33,7 @@ namespace hb::client
 			                          auto settings = std::make_unique<settings_dialog>(m_context);
 			                          // the System-tab session actions: Switch Character returns to character select
 			                          // (still signed in), Logout returns to the main menu. Both drop the world link.
-			                          settings->set_session_actions([this]() { },
+			                          settings->set_session_actions([this]() { switch_character(); },
 			                                                         [this]() { leave_to_menu(); });
 			                          return settings;
 		                          });
@@ -53,6 +53,8 @@ namespace hb::client
 		m_dialogs.register_dialog(dialog_id::spell_book, [this]() { return make_spell_book_dialog(); });
 		// the Skills and Mastery window (HB-0487): the Mastery tab is fed each frame from the roster (HB-0489)
 		m_dialogs.register_dialog(dialog_id::skills, []() { return std::make_unique<skills_dialog>(); });
+		// the Chat dialog (HB-0561): reads and sends through the overlay's own history and send path
+		m_dialogs.register_dialog(dialog_id::chat, [this]() { return std::make_unique<chat_dialog>(m_chat, m_social); });
 		// the Mailbox: opened by the server's object_dialog_open; Close and Escape ask the server to end it
 		m_dialogs.register_dialog(dialog_id::mailbox, [this]() { return make_mailbox_dialog(); });
 		// data/spells.json (effects.hba) -> casting, parsed once per session; a failure empties the catalogue and

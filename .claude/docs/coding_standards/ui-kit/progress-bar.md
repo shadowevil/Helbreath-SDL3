@@ -1,0 +1,55 @@
+# progress bar: measure_progress_bar and draw_progress_bar
+
+_Entry of the UI kit index (`../ui-kit.md`, sect. 14). Read before drawing any bar that shows a fraction (mastery, XP, a cooldown strip)._
+
+**What it is.** A rounded bar (radius half its height) drawn from primitives: a dark track with a 1 px rim, a fill
+shaded top to bottom under a faint highlight, an optional right-aligned `NN%` readout and, on the thick size only,
+a pale sub-progress line along the bottom inside the track.
+
+## Use it when / don't
+
+- Any horizontal fraction bar. Pick the colours with a `progress_bar_palette`; `mastery_bar_palette` takes the
+  `ui_colors::mastery_bar_*` shades, another bar passes its own palette (add its shades to `ui_colors.h`).
+- Don't draw a track plus a `fill_rect` by hand, and don't add bar art: it is all primitives.
+- Not for a circular countdown: that is `fill_pie_sweep` ([shapes-and-borders](shapes-and-borders.md)).
+
+## API (`ui_layout.h`)
+
+- `progress_bar_size::thin | normal | thick` = `thin_bar_height` 2 / `normal_bar_height` 3 / `thick_bar_height` 5
+  logical px (the 3 / 6 / 11 px mockup at the 1440p / UI 150% target, about 0.45 logical per mockup px, floored at
+  2); `progress_bar_height(size)`.
+- `measure_progress_bar(row, size, readout_font = nullptr)` -> `progress_bar_layout{size, track, readout,
+  readout_right, readout_y}`: vertically centred in `row`; with a readout font the readout column takes the right
+  end (its widest text, `widest_readout` "100%", sets the column) and the track the rest.
+- `draw_progress_bar(target, layout, fraction, palette, readout_font, sub_fraction)`: `fraction` and
+  `sub_fraction` are 0..1; a negative `sub_fraction` draws no sub line (thick bars only).
+- `progress_bar_palette{track, rim, fill_top, fill_bottom, highlight, sub_progress, readout}`.
+
+## Example
+
+Measure once per width, offset to the row each frame (from `skills_dialog.cpp`):
+
+```cpp
+// layout: every row shares x and width, so one bar measure serves them all
+m_row_bar = measure_progress_bar(rect{text_x, 0, row.width - row_pad_x - text_x, m_row_height},
+                                 progress_bar_size::normal, &ctx.dialog_font_label);
+
+// render: move the cached layout onto this row
+progress_bar_layout bar = m_row_bar;
+bar.track.x += row.x;
+bar.readout_right += row.x;
+bar.readout_y += row.y;
+bar.track.y = name_y + m_name_line + row_line_gap + (m_label_line - bar.track.height) / 2;
+draw_progress_bar(target, bar, text.fraction, mastery_bar_palette, &ctx.dialog_font_label);
+```
+
+## Properties and variants
+
+Size and palette are the properties; the readout is optional (pass no font), the sub line is thick-only. A new
+bar look (segments, vertical) is a new mode of this piece, with its own draw path, not a sibling function.
+
+## Gotchas
+
+- Heights are LOGICAL px; the minimum is 2 so a thin bar still shows its fill.
+- The layout is measured once; never call `measure_progress_bar` per row per frame.
+- A readout uses a font; pass the dialog-density label face (`ctx.dialog_font_label`).

@@ -49,6 +49,12 @@
     <Filter Include="engine\ui">
       <UniqueIdentifier>{ed85fa94-dccc-53d8-a377-e1834e917b88}</UniqueIdentifier>
     </Filter>
+    <Filter Include="engine\ui\widgets">
+      <UniqueIdentifier>{df524fb5-6af9-5726-a98e-f2ac006ca8f7}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="engine\ui\widgets\popups">
+      <UniqueIdentifier>{5e4440c6-45d9-4a62-827d-01a8eeaa5108}</UniqueIdentifier>
+    </Filter>
     <Filter Include="helbreath">
       <UniqueIdentifier>{8076060c-eec7-5d34-9e9e-a650979839a9}</UniqueIdentifier>
     </Filter>
@@ -73,6 +79,15 @@
     <Filter Include="helbreath\dialogs\drag_drop">
       <UniqueIdentifier>{aff59488-0eb0-50bc-9ab4-b40c3fc99f62}</UniqueIdentifier>
     </Filter>
+    <Filter Include="helbreath\dialogs\chat">
+      <UniqueIdentifier>{9ff1f06d-3a9f-4c77-ad42-617908696822}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\dialogs\chat\whispers">
+      <UniqueIdentifier>{d31e2b9f-fdc9-49e6-a49b-346313311da5}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\dialogs\chat\social">
+      <UniqueIdentifier>{b7672fbb-2db3-43e2-baf9-b1ec96f76bd6}</UniqueIdentifier>
+    </Filter>
     <Filter Include="helbreath\dialogs\skills">
       <UniqueIdentifier>{ffa5bf64-5507-4b25-8400-b084f56df3c2}</UniqueIdentifier>
     </Filter>
@@ -81,6 +96,9 @@
     </Filter>
     <Filter Include="helbreath\dialogs\revival">
       <UniqueIdentifier>{1af7d393-de7b-56a2-bc71-9988cfef3a46}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\dialogs\mail">
+      <UniqueIdentifier>{57548c9d-60aa-45a8-b6d6-b19a7366a546}</UniqueIdentifier>
     </Filter>
     <Filter Include="helbreath\dialogs\shop">
       <UniqueIdentifier>{f41d0cc4-1b66-55b1-a4fe-72cdefaa4102}</UniqueIdentifier>
@@ -186,6 +204,24 @@
     <ClCompile Include="chat_command_input.cpp">
       <Filter>helbreath\hud</Filter>
     </ClCompile>
+    <ClCompile Include="chat_dialog.cpp">
+      <Filter>helbreath\dialogs\chat</Filter>
+    </ClCompile>
+    <ClCompile Include="chat_history_file.cpp">
+      <Filter>helbreath\dialogs\chat</Filter>
+    </ClCompile>
+    <ClCompile Include="chat_messages_pane.cpp">
+      <Filter>helbreath\dialogs\chat\whispers</Filter>
+    </ClCompile>
+    <ClCompile Include="whisper_book.cpp">
+      <Filter>helbreath\dialogs\chat\whispers</Filter>
+    </ClCompile>
+    <ClCompile Include="chat_social_pane.cpp">
+      <Filter>helbreath\dialogs\chat\social</Filter>
+    </ClCompile>
+    <ClCompile Include="social_book.cpp">
+      <Filter>helbreath\dialogs\chat\social</Filter>
+    </ClCompile>
     <ClCompile Include="chat_overlay.cpp">
       <Filter>helbreath\hud</Filter>
     </ClCompile>
@@ -213,8 +249,20 @@
     <ClCompile Include="connection_lost_dialog.cpp">
       <Filter>helbreath\dialogs</Filter>
     </ClCompile>
+    <ClCompile Include="mail_book.cpp">
+      <Filter>helbreath\dialogs\mail</Filter>
+    </ClCompile>
+    <ClCompile Include="mail_icons.cpp">
+      <Filter>helbreath\dialogs\mail</Filter>
+    </ClCompile>
+    <ClCompile Include="ui_text_area.cpp">
+      <Filter>engine\ui\widgets</Filter>
+    </ClCompile>
+    <ClCompile Include="in_game_screen_mail.cpp">
+      <Filter>helbreath\screens\in_game</Filter>
+    </ClCompile>
     <ClCompile Include="mailbox_dialog.cpp">
-      <Filter>helbreath\dialogs</Filter>
+      <Filter>helbreath\dialogs\mail</Filter>
     </ClCompile>
     <ClCompile Include="yes_no_dialog.cpp">
       <Filter>helbreath\dialogs\drag_drop</Filter>
@@ -247,6 +295,9 @@
       <Filter>engine\fonts</Filter>
     </ClCompile>
     <ClCompile Include="client_config.cpp">
+      <Filter>application</Filter>
+    </ClCompile>
+    <ClCompile Include="client_logistics.cpp">
       <Filter>application</Filter>
     </ClCompile>
     <ClCompile Include="game_settings.cpp">
@@ -403,6 +454,9 @@
     <ClCompile Include="in_game_screen_pets.cpp">
       <Filter>helbreath\screens\in_game</Filter>
     </ClCompile>
+    <ClCompile Include="in_game_screen_social.cpp">
+      <Filter>helbreath\screens\in_game</Filter>
+    </ClCompile>
     <ClCompile Include="particle_emitter.cpp">
       <Filter>engine</Filter>
     </ClCompile>
@@ -551,6 +605,42 @@
     <ClCompile Include="tile_sheet_cache.cpp">
       <Filter>engine\tiles</Filter>
     </ClCompile>
+    <ClCompile Include="ui_return_pill.cpp">
+      <Filter>engine\ui\widgets</Filter>
+    </ClCompile>
+    <ClCompile Include="ui_list_popup.cpp">
+      <Filter>engine\ui\widgets\popups</Filter>
+    </ClCompile>
+    <ClCompile Include="ui_emoji_picker.cpp">
+      <Filter>engine\ui\widgets\popups</Filter>
+    </ClCompile>
+    <ClCompile Include="ui_command_palette.cpp">
+      <Filter>engine\ui\widgets\popups</Filter>
+    </ClCompile>
+    <ClCompile Include="ui_chat_log.cpp">
+      <Filter>engine\ui\widgets</Filter>
+    </ClCompile>
+    <ClCompile Include="ui_badges.cpp">
+      <Filter>engine\ui\widgets</Filter>
+    </ClCompile>
+    <ClCompile Include="ui_conversation.cpp">
+      <Filter>engine\ui\widgets</Filter>
+    </ClCompile>
+    <ClCompile Include="ui_icon_button.cpp">
+      <Filter>engine\ui\widgets</Filter>
+    </ClCompile>
+    <ClCompile Include="ui_edit_core.cpp">
+      <Filter>engine\ui\widgets</Filter>
+    </ClCompile>
+    <ClCompile Include="ui_stepper.cpp">
+      <Filter>engine\ui\widgets</Filter>
+    </ClCompile>
+    <ClCompile Include="ui_message_input.cpp">
+      <Filter>engine\ui\widgets</Filter>
+    </ClCompile>
+    <ClCompile Include="ui_resize_grip.cpp">
+      <Filter>engine\ui\widgets</Filter>
+    </ClCompile>
     <ClCompile Include="ui_controls.cpp">
       <Filter>engine\ui</Filter>
     </ClCompile>
@@ -631,6 +721,27 @@
     <ClInclude Include="chat_command_input.h">
       <Filter>helbreath\hud</Filter>
     </ClInclude>
+    <ClInclude Include="chat_message_face.h">
+      <Filter>helbreath\dialogs\chat</Filter>
+    </ClInclude>
+    <ClInclude Include="chat_dialog.h">
+      <Filter>helbreath\dialogs\chat</Filter>
+    </ClInclude>
+    <ClInclude Include="chat_history_file.h">
+      <Filter>helbreath\dialogs\chat</Filter>
+    </ClInclude>
+    <ClInclude Include="chat_messages_pane.h">
+      <Filter>helbreath\dialogs\chat\whispers</Filter>
+    </ClInclude>
+    <ClInclude Include="whisper_book.h">
+      <Filter>helbreath\dialogs\chat\whispers</Filter>
+    </ClInclude>
+    <ClInclude Include="chat_social_pane.h">
+      <Filter>helbreath\dialogs\chat\social</Filter>
+    </ClInclude>
+    <ClInclude Include="social_book.h">
+      <Filter>helbreath\dialogs\chat\social</Filter>
+    </ClInclude>
     <ClInclude Include="chat_overlay.h">
       <Filter>helbreath\hud</Filter>
     </ClInclude>
@@ -655,8 +766,20 @@
     <ClInclude Include="connection_lost_dialog.h">
       <Filter>helbreath\dialogs</Filter>
     </ClInclude>
+    <ClInclude Include="mail_book.h">
+      <Filter>helbreath\dialogs\mail</Filter>
+    </ClInclude>
+    <ClInclude Include="mail_icons.h">
+      <Filter>helbreath\dialogs\mail</Filter>
+    </ClInclude>
+    <ClInclude Include="ui_text_area.h">
+      <Filter>engine\ui\widgets</Filter>
+    </ClInclude>
+    <ClInclude Include="ui_editable_text.h">
+      <Filter>engine\ui\widgets</Filter>
+    </ClInclude>
     <ClInclude Include="mailbox_dialog.h">
-      <Filter>helbreath\dialogs</Filter>
+      <Filter>helbreath\dialogs\mail</Filter>
     </ClInclude>
     <ClInclude Include="yes_no_dialog.h">
       <Filter>helbreath\dialogs\drag_drop</Filter>
@@ -668,6 +791,9 @@
       <Filter>helbreath\dialogs</Filter>
     </ClInclude>
     <ClInclude Include="drag_broker.h">
+      <Filter>engine\ui</Filter>
+    </ClInclude>
+    <ClInclude Include="scoped_flag.h">
       <Filter>engine\ui</Filter>
     </ClInclude>
     <ClInclude Include="drag_payload.h">
@@ -841,8 +967,53 @@
     <ClInclude Include="settings_screen.h">
       <Filter>helbreath\screens</Filter>
     </ClInclude>
+    <ClInclude Include="ui_math.h">
+      <Filter>engine\ui</Filter>
+    </ClInclude>
     <ClInclude Include="ui_colors.h">
       <Filter>engine\ui</Filter>
+    </ClInclude>
+    <ClInclude Include="ui_return_pill.h">
+      <Filter>engine\ui\widgets</Filter>
+    </ClInclude>
+    <ClInclude Include="ui_list_popup.h">
+      <Filter>engine\ui\widgets\popups</Filter>
+    </ClInclude>
+    <ClInclude Include="ui_emoji_picker.h">
+      <Filter>engine\ui\widgets\popups</Filter>
+    </ClInclude>
+    <ClInclude Include="ui_command_palette.h">
+      <Filter>engine\ui\widgets\popups</Filter>
+    </ClInclude>
+    <ClInclude Include="ui_chat_log.h">
+      <Filter>engine\ui\widgets</Filter>
+    </ClInclude>
+    <ClInclude Include="ui_press_state.h">
+      <Filter>engine\ui\widgets</Filter>
+    </ClInclude>
+    <ClInclude Include="ui_badges.h">
+      <Filter>engine\ui\widgets</Filter>
+    </ClInclude>
+    <ClInclude Include="ui_conversation.h">
+      <Filter>engine\ui\widgets</Filter>
+    </ClInclude>
+    <ClInclude Include="ui_icon_button.h">
+      <Filter>engine\ui\widgets</Filter>
+    </ClInclude>
+    <ClInclude Include="ui_edit_core.h">
+      <Filter>engine\ui\widgets</Filter>
+    </ClInclude>
+    <ClInclude Include="ui_stepper.h">
+      <Filter>engine\ui\widgets</Filter>
+    </ClInclude>
+    <ClInclude Include="ui_text_memo.h">
+      <Filter>engine\ui\widgets</Filter>
+    </ClInclude>
+    <ClInclude Include="ui_message_input.h">
+      <Filter>engine\ui\widgets</Filter>
+    </ClInclude>
+    <ClInclude Include="ui_resize_grip.h">
+      <Filter>engine\ui\widgets</Filter>
     </ClInclude>
     <ClInclude Include="ui_controls.h">
       <Filter>engine\ui</Filter>
@@ -890,6 +1061,9 @@
       <Filter>application</Filter>
     </ClInclude>
     <ClInclude Include="client_config.h">
+      <Filter>application</Filter>
+    </ClInclude>
+    <ClInclude Include="client_logistics.h">
       <Filter>application</Filter>
     </ClInclude>
     <ClInclude Include="game_settings.h">

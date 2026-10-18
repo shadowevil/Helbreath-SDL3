@@ -1,12 +1,14 @@
 #pragma once
 
 #include "agent_widget.h" // gated internally by DEF_CLAUDE_TESTING (agent_widgets below)
+#include "content_box.h"  // kit_button (the confirm-revert modal's Keep / Revert)
 #include "dialog_id.h"  // the closed enum of dialog identities (registry keys)
 #include "drag_broker.h" // drag_payload + drag_broker (owned by the manager; sources forward through it)
 #include "events.h"
 #include "renderer.h"
 #include "rich_text.h" // dialog bodies are rich text, laid out once (HB-0481)
 #include "ui_controls.h"
+#include "ui_resize_grip.h"
 
 #include <cstdint>
 #include <functional>
@@ -71,6 +73,19 @@ namespace hb::client
 		// Size the PANEL so its CONTENT AREA is (content_w x content_h) - the inverse of compute_layout's chrome
 		// overhead, so a dialog fits itself to its content. Needs ctx for the baked chrome slice sizes.
 		void set_content_size(int content_w, int content_h, screen_context& ctx);
+		// A modal took the pointer: every armed press lets go without firing, and a move or resize ends where it is
+		// now, unsaved. The page's own controls let go in cancel_page_press().
+		void cancel_press();
+		// true while this window's handle_event runs (a modal it opens must not cancel its own press)
+		[[nodiscard]] bool handling() const { return m_handling; }
+
+	private:
+		// handle_event's body: the drags, the popups, then the press, move, release and key routing
+		bool route_event(const event& incoming_raw, screen_context& ctx);
+
+	public:
+		// the content width a panel `panel_w` wide leaves, set_content_size's width inverted
+		[[nodiscard]] int content_width_for(int panel_w, screen_context& ctx) const;
 		void set_position(int x, int y);
 		void center_in(int view_width, int view_height);
 		// Seats the whole drawn box (header art above the panel, tabs below it) on the exact centre of the WINDOW
@@ -80,6 +95,25 @@ namespace hb::client
 		// window size, UI scale or panel size. Modal notifications are; a window the player moves or docks is not.
 		[[nodiscard]] virtual bool is_popup() const { return m_tier == dialog_tier::modal; }
 		void select_tab(int index); // open straight to a given page (e.g. Settings -> Graphics)
+		// A page's scroll: follow the newest line of a log (jump to the bottom), and whether the page sits there.
+		void scroll_page_to_end(int page);
+		[[nodiscard]] int page_scroll_target(int page) const;
+		void shift_page_scroll(int page, int delta);
+		// The size to remember across opens: what the user chose, never one the window-above-the-floor correction cut.
+		[[nodiscard]] size_px remembered_size() const
+		{
+			return m_uncorrected_size.value_or(size_px{m_panel.width, m_panel.height});
+		}
+		[[nodiscard]] bool page_at_end(int page) const;
+
+		// Resizable windows (HB-0560), opt-in: a window that returns its minimum panel size gets the kit resize grip in
+		// the panel's bottom-right corner, its size remembered with its position (and written to client.json). The
+		// default (none) leaves a window fixed. The panel may grow until its corner meets the UI view's edge.
+		[[nodiscard]] virtual std::optional<size_px> min_size() const { return std::nullopt; }
+		[[nodiscard]] bool resizable() const { return min_size().has_value(); }
+		// the grip's hit rect in the window's own unscaled space (empty when fixed or not yet laid out)
+		[[nodiscard]] const rect& resize_grip() const { return m_grip; }
+		[[nodiscard]] bool resizing() const { return m_resize.active(); }
 
 		[[nodiscard]] const rect& panel() const { return m_panel; }
 		// the window's transform: scaled about its panel centre by the user's UI scale (1.0 when it opts out); a
@@ -113,7 +147,7 @@ namespace hb::client
 		[[nodiscard]] virtual rect ornament_hit_rect() const { return rect{}; }
 		// The action bar's top (screen logical y), handed over by the manager every update; a window that docks to
 		// the bottom edge rests on it instead of sliding under the bar. Default ignores it.
-		virtual void set_dock_floor(int /*logical_y*/) {}
+		virtual void set_dock_floor(int logical_y) { m_resize_floor_y = logical_y; }
 
 		// A dialog that RECEIVES item drops returns itself here (and inherits item_drop_target); the broker finds
 		// targets through this rather than dynamic_cast. Default: not a drop target.
@@ -121,6 +155,8 @@ namespace hb::client
 		// Called by the broker when a live drag THIS dialog started is hard-cancelled (a modal stole focus, or
 		// this dialog closed mid-drag). The source clears its own drag bookkeeping. Default no-op.
 		virtual void cancel_drag() {}
+		// the page's press-and-release controls let go of an armed press (cancel_press)
+		virtual void cancel_page_press() {}
 
 #ifdef DEF_CLAUDE_TESTING
 		// Agent-bridge widget discovery in LOGICAL screen space: the base chrome plus agent_page_widgets, mapped
@@ -168,6 +204,9 @@ namespace hb::client
 		// Unclipped overlay drawn after the contents (dropdown popups that escape the scroll viewport).
 		virtual void render_page_overlay(renderer& target, int page, screen_context& ctx);
 		[[nodiscard]] virtual bool page_has_open_popup(int /*page*/) const { return false; }
+		// HB-0612: an open list inside the window (the chat input's palette) gets the window's events first, like a
+		// popup, but never captures the mouse outside the window, so the HUD bar keeps its clicks.
+		[[nodiscard]] virtual bool page_has_open_list_popup(int /*page*/) const { return false; }
 		// Whether the page is mid-interaction (e.g. an item drag) and must keep the event stream even when the
 		// cursor leaves the panel - ORed into is_capturing() so the manager routes move/release here first.
 		[[nodiscard]] virtual bool page_is_capturing() const { return false; }
@@ -180,6 +219,9 @@ namespace hb::client
 		// Called after a window-drag (moving the panel) releases. Default no-op; the minimap overrides it to
 		// snap to the nearest corner. m_panel already holds the dropped position.
 		virtual void on_window_drag_end() {}
+		// Called after a resize-grip drag releases, and (HB-0560) on every pass of the drag with the panel already at its
+		// new size, so a window can re-measure what it laid out once. Default no-op.
+		virtual void on_resized(screen_context& /*ctx*/) {}
 
 #ifdef DEF_CLAUDE_TESTING
 		// The active page's fixed footer / header band, recomputed exactly as render does, so a window can report
@@ -199,9 +241,21 @@ namespace hb::client
 		}
 #endif
 
+		// Runs before the header and footer heights are read for a layout, so a window whose bands derive from live
+		// settings (the chat dialog's font size) answers them with this frame's values. Default: nothing.
+		virtual void before_page_bands(screen_context& /*ctx*/) {}
+
 		// A fixed, NON-scrolling toolbar band at the top of the content, opaque to clicks (0 = none). Unlike the
 		// footer it also gets keyboard events, and popup events first while page_has_open_popup() is set.
 		[[nodiscard]] virtual int page_header_height(int /*page*/) const { return 0; }
+		// How far the header band reaches UP past the content top into the empty strip under the frame border (the
+		// close button's housing clearance), so a header can fill the whole top area. The band keeps its own hit rect.
+		[[nodiscard]] virtual int page_header_rise(int /*page*/) const { return 0; }
+		// the most a header may rise: the strip between the border slice and the content top that the close housing leaves
+		[[nodiscard]] static constexpr int max_header_rise()
+		{
+			return header_to_content_gap + close_housing_clearance;
+		}
 		virtual void render_page_header(renderer& /*target*/, int /*page*/, const rect& /*header*/,
 		                                screen_context& /*ctx*/) {}
 		virtual bool handle_page_header_event(const event& /*incoming*/, int /*page*/, const rect& /*header*/,
@@ -220,6 +274,8 @@ namespace hb::client
 		[[nodiscard]] int title_content_width(screen_context& ctx) const;
 
 		[[nodiscard]] int active_page() const;
+		// an unread count shown as a badge after a tab's label (HB-0562); 0 or less shows none. Call it on a change only.
+		void set_tab_badge(int page, int count);
 		void request_close() { m_wants_close = true; }
 		void spawn(std::unique_ptr<dialog> child); // queue a child dialog for the manager to open
 
@@ -239,6 +295,8 @@ namespace hb::client
 		// The cursor in this window's OWN unscaled space (ctx's mouse is raw), for render-time hit tests against
 		// the rects layout produced.
 		void cursor_local_point(screen_context& ctx, int& local_x, int& local_y) const;
+		// the same for any LOGICAL screen point (an event's, when the cursor in ctx may lag it)
+		void screen_point_local(const screen_context& ctx, int screen_x, int screen_y, int& local_x, int& local_y) const;
 
 		dialog_id m_id{};
 		std::string m_title;
@@ -257,10 +315,9 @@ namespace hb::client
 		static constexpr int content_bottom_gap = 4;    // content keeps clear of the bottom border
 		static constexpr int tab_overhang_tuck = 2;     // px the tabs tuck under the bottom edge; the rest hangs below
 		static constexpr int tab_left_inset = 8;        // tabs hang from the LEFT (not centered), inset past the corner
-
-		// content_box_style::close_state values the close button is drawn with
-		static constexpr int close_state_normal = 0;
-		static constexpr int close_state_hover = 1;
+		// a point no control is ever under: a release there only lets go of a press
+		static constexpr int nowhere_coordinate = -(1 << 20); // far off any window, and safe under the window scale
+		[[nodiscard]] static event released_nowhere(const event& incoming);
 
 		// Where the active page's three bands ended up, plus the scroll view that owns the middle one.
 		struct page_bands
@@ -297,6 +354,10 @@ namespace hb::client
 		// Re-seats a popup on the window centre when the window, UI scale or panel size changed since the last time.
 		void keep_centred(screen_context& ctx);
 
+		// the grip drag: start it from a press on the grip, move the panel's size with the cursor
+		void begin_resize(const event& press_raw, screen_context& ctx);
+		void apply_resize(int raw_x, int raw_y, screen_context& ctx);
+
 		void panel_pivot(int& pivot_x, int& pivot_y) const;
 		// a raw logical screen point -> this window's unscaled local space (the inverse of the render scale)
 		void screen_to_local(float scale, int screen_x, int screen_y, int& local_x, int& local_y) const;
@@ -308,9 +369,19 @@ namespace hb::client
 		std::vector<scroll_view> m_page_scroll; // one per page: independent scroll positions
 		bool m_pages_built = false;
 		bool m_dragging = false;
+		resize_drag m_resize; // the grip's drag, in raw screen px
+		rect m_grip{};        // the resize grip, window-local (empty unless resizable)
+		int m_resize_left = 0; // the panel's on-screen top-left when the grip was grabbed: a scaled window grows
+		int m_resize_top = 0;  // about its centre, so the position is solved to keep this corner still
+		int m_resize_floor_y = dialog_view_height; // the action bar top: a resize never grows the panel past it
+		bool m_geometry_dirty = false; // a drag or resize ended: the manager writes the geometry out
+		std::optional<size_px> m_uncorrected_size; // set while the floor correction holds the window smaller than chosen
 		int m_drag_dx = 0;
 		int m_drag_dy = 0;
-		int m_close_state = close_state_normal;
+		bool m_handling = false;
+		press_state m_close; // the close X: hover, and a press that closes on its release inside (ui-kit.md sect. 14)
+		// the content_box_style::close_state the X draws with: pressed while held over it, hover, or normal
+		[[nodiscard]] int close_look() const;
 		rect m_title_band{};    // draggable header band (the title plate hangs above the panel)
 		rect m_tab_band{};      // the bottom tabs' hit band (they hang below the panel like ornaments)
 		std::vector<std::unique_ptr<dialog>> m_pending_children;
@@ -382,6 +453,8 @@ namespace hb::client
 		               std::function<void()> on_keep, std::function<void()> on_revert);
 
 		void update(double step_seconds) override;
+		// fits the panel's height to the message, the countdown and the Keep / Revert row, at the panel's width
+		void on_open(screen_context& ctx) override;
 
 	protected:
 		[[nodiscard]] bool shows_close_button() const override { return false; } // Keep / Revert are the only way out
@@ -389,37 +462,35 @@ namespace hb::client
 		void layout_page(int page, const rect& area, int top_y, screen_context& ctx) override;
 		void render_contents(renderer& target, int page, const rect& area, screen_context& ctx) override;
 		bool handle_page_event(const event& incoming, int page, screen_context& ctx) override;
+		void cancel_page_press() override;
 #ifdef DEF_CLAUDE_TESTING
 		void agent_page_widgets(std::vector<agent_widget>& out, screen_context& ctx) override;
 #endif
 
 	private:
 		// one answer, by button or Escape (= Revert): the callback, then close
-		void answer(bool keep, screen_context& ctx);
+		void answer(bool keep);
 
 		static constexpr int panel_width = 300;
-		static constexpr int panel_height = 150;
-		static constexpr int content_height = 100; // message + countdown + buttons; never scrolls
+		static constexpr int panel_height = 150; // the size minted with, before on_open fits the height
+		static constexpr int placeholder_content_h = 100;
 
-		static constexpr int btn_w = 74; // kit_btn_l
-		static constexpr int btn_h = 17;
-		static constexpr int btn_gap = 12;
 		static constexpr int btn_bottom_margin = 4;
 
 		static constexpr int content_top_margin = 4;
 		static constexpr int line_row_gap = 2;      // extra spacing between wrapped message lines
 		static constexpr int countdown_top_gap = 4; // gap between the message block and the countdown line
+		static constexpr int countdown_to_button_gap = 6; // the countdown line keeps clear of the button row
 
 		std::string m_message;
 		rich_text::paragraph m_body;
 		rich_text::paragraph m_countdown;
+		int m_content_h = placeholder_content_h; // fitted in on_open; never scrolls
 		double m_remaining = 0.0;
 		std::function<void()> m_on_keep;
 		std::function<void()> m_on_revert;
-		rect m_keep_rect{};
-		rect m_revert_rect{};
-		bool m_keep_hover = false;
-		bool m_revert_hover = false;
+		kit_button m_keep{ui_widgets::kit_btn_l_normal, kit_button_role::primary};
+		kit_button m_revert{ui_widgets::kit_btn_l_normal};
 	};
 
 	// Owns and renders the dialog stack: z-order, tiers, click-to-raise, drag capture and hover wheel routing.
@@ -448,6 +519,8 @@ namespace hb::client
 			return static_cast<T*>(find(id));
 		}
 		[[nodiscard]] bool has_modal() const;
+		// HB-0612: `id` is the window Escape would reach first - the front-most dismissable one, with no modal up
+		[[nodiscard]] bool is_front_dismissable(dialog_id id) const;
 		// The window a click at a LOGICAL screen point reaches first: the front-most window under it, any modal when
 		// one is open (a modal swallows every click), or nullptr when no window takes it.
 		[[nodiscard]] const dialog* front_dialog_at(const screen_context& ctx, int x, int y) const;
@@ -457,6 +530,8 @@ namespace hb::client
 		// The lowest logical y a window's title band may rest at (the action bar's top): the bar hit-tests first,
 		// so a grip parked under it could never be grabbed again. update() lifts windows back above it.
 		void set_drag_floor(int logical_y) { m_drag_floor = logical_y; }
+		// called whenever a modal opens, after the windows beneath let go (HB-0618)
+		void set_on_modal_opened(std::function<void()> callback) { m_on_modal_opened = std::move(callback); }
 		[[nodiscard]] bool any_open() const { return !m_dialogs.empty(); }
 		// True when an open window covers the play field (the big map): the screen suppresses world clicks while
 		// it is up, and render_under_hud dims the world behind it.
@@ -528,6 +603,8 @@ namespace hb::client
 		{
 			int x = 0;
 			int y = 0;
+			int width = 0;  // the panel size, kept for resizable windows only (0 = never resized)
+			int height = 0;
 			bool valid = false;
 		};
 
@@ -536,12 +613,29 @@ namespace hb::client
 		// Records where a closing window sat, so it reopens there - only once it has been placed; a window closed
 		// before its first draw never ran on_open, and its unplaced (0,0) would pin the next open to the corner.
 		void remember_placement(const dialog& window);
+		// Writes a resizable window's position and size into client.json's game section (a drag or resize ended, or it
+		// closed); a fixed window has nothing to write.
+		void persist_geometry(const dialog& window, screen_context& ctx);
+		// Where this window was last left: this session's record, else (a resizable window) client.json's.
+		[[nodiscard]] saved_placement recall_placement(const dialog& window, const screen_context& ctx) const;
 		void raise(std::size_t index);
 		void reap();
 		[[nodiscard]] dialog* topmost_capturing();
 		// Lift one settled window until its title band clears m_drag_floor (see set_drag_floor). No-op while
 		// the window is being dragged, so the snap lands on release rather than fighting the cursor.
 		void keep_grip_reachable(dialog& window, screen_context& ctx) const;
+		// A resizable window's whole frame - the tab strip hanging under the panel included - stays above the floor:
+		// it shrinks toward its minimum first, then slides up.
+		void keep_frame_above_floor(dialog& window, screen_context& ctx) const;
+		// A window with title art above its panel, drawn above 1.0 UI scale, never has that art above the screen: a
+		// window the scale made taller than the view keeps its title whole and lets its foot run low. Windows at 1.0
+		// or with their own art (the big map) are left as placed. true = it moved the window.
+		bool keep_title_on_screen(dialog& window, screen_context& ctx) const;
+		// Every frame, not only on a mouse move: a window behind the one under the cursor drops its hover (a window
+		// opened or moved over a hovered card covers it without a move).
+		void clear_covered_hovers(screen_context& ctx);
+		static constexpr float pivot_halves = 2.0f; // a window scales about its panel centre: a cut moves the bottom by half of it...
+		static constexpr float unit_scale = 1.0f;   // ...plus the scaled half
 
 		// handle_event's per-event-type routing, after the capturing window has had its turn
 		bool route_wheel(const event& incoming, screen_context& ctx, bool modal);
@@ -549,6 +643,14 @@ namespace hb::client
 		bool route_escape(const event& incoming, screen_context& ctx, bool modal);
 		bool route_to_top(const event& incoming, screen_context& ctx, bool modal); // keys + typed text
 		bool route_button(const event& incoming, screen_context& ctx, bool modal);
+		// a release goes to every window, so a control armed in one never stays armed (HB-0618)
+		bool route_release_to_all(const event& incoming, screen_context& ctx, bool modal);
+		// a modal is opening: every window beneath lets go of its press, and a live item drag snaps home
+		void cancel_presses_beneath();
+		// whether a press lands on some open window's frame (panel, title band, tab band, ornament)
+		[[nodiscard]] bool press_on_any_frame(const event& press, const screen_context& ctx) const;
+		// the owner's layers outside the manager (the chat block, the NPC bar) let go of theirs here
+		std::function<void()> m_on_modal_opened;
 
 		// One window drawn inside the renderer's scale scope: the window about its panel centre (at every scale,
 		// since the scope also snaps sliced chrome to whole window pixels), its cursor overlay about the cursor.

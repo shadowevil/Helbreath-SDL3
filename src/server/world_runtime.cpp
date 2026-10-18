@@ -130,13 +130,13 @@ namespace hb::server
 	world_runtime::world_runtime(hb::shared::db::database& world, map_service& maps, creature_service& creatures,
 	                             item_service& items, dialogue_service& dialogue, shop_service& shops,
 	                             spell_service& spells, spell_shop_service& spell_shops, sky_service& sky,
-	                             chat_log& chat, persistence_worker& persistence, persistence_worker& cache_reader,
+	                             persistence_worker& persistence, persistence_worker& cache_reader,
 	                             const world_config& config, std::uint16_t interserver_port,
 	                             std::uint16_t game_port, std::string bind_address,
 	                             chat_command_extension extension, scripts::absent_reference_policy absent_references)
 		: m_maps(maps), m_creatures(creatures),
 		  m_items(items), m_dialogue(dialogue), m_shops(shops), m_spells(spells), m_spell_shops(spell_shops),
-		  m_sky(sky), m_chat_log(chat), m_persistence(persistence), m_cache_reader(cache_reader),
+		  m_sky(sky), m_persistence(persistence), m_cache_reader(cache_reader),
 		  m_scripts(m_creatures, m_items, m_maps, m_spells, absent_references),
 		  m_combat(config.combat), m_leveling(config.leveling), m_ground(config.ground),
 		  m_creature_tuning(config.creatures), m_player_tuning(config.players), m_chat_tuning(config.chat),
@@ -380,7 +380,6 @@ namespace hb::server
 			m_npc_activation_radius_tiles = activation_radius_tiles(config.creatures.activation_view_percent);
 		}
 		const bool clock_moved = m_sky.reconfigure(config.sky);
-		m_chat_log.reconfigure(config.chat_log);
 
 		const config_swap swap{.curve_moved = m_leveling.base != old_leveling.base ||
 		                                      m_leveling.exponent != old_leveling.exponent ||
@@ -726,6 +725,7 @@ namespace hb::server
 				}
 				// Script text set this tick: the strings pushed once, then the lines and notices that name them.
 				flush_script_text();
+				update_friend_presence(); // HB-0563: one friend_presence per viewer per tick, only what changed
 #ifdef DEF_CLAUDE_TESTING
 				sample_traffic(now);
 #endif
@@ -775,8 +775,10 @@ namespace hb::server
 			m_phase_sky_seconds = monotonic_seconds() - sky_started;
 
 			const double resolvers_started = monotonic_seconds();
-			// The chat moderation log: flushed about once a second, day file rolled at UTC midnight, never fsynced.
-			m_chat_log.update(now);
+			// HB-0562: the chat log's queued lines go to the writer every few seconds; the 7-day purge runs hourly.
+			flush_chat_log(now, false);
+			purge_old_chat_messages(now);
+			step_mail_expiry(now); // HB-0605: letters past their 7 days go home, read off the tick
 
 			// Teleports fire on the 2 ms poll, not the 50 ms sim tick, so a ready warp does not wait a tick.
 			resolve_pending_teleports(now);
@@ -850,8 +852,8 @@ namespace hb::server
 		// Everything queued lands before the process ends, or is logged as lost when MySQL is gone (user Q3/Q4).
 		// The reader first: a recheck in flight only swaps a cache nobody will be sent.
 		m_cache_reader.stop_and_drain();
+		flush_chat_log(monotonic_seconds(), true); // the last chat lines join the writer's final drain
 		m_persistence.stop_and_drain();
-		m_chat_log.flush();   // and every buffered moderation record (the destructor flushes too, belt and braces)
 		for (client_session& session : m_clients)
 		{
 			unload_inventory(session); // the save above already read the bags

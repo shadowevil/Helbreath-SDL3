@@ -90,6 +90,40 @@ namespace hb::shared::schema::models
 			}
 
 			{
+				// HB-0563: the characters a character lists as friends. One-sided: the other character is never asked or
+				// told. The 50-row cap and the same-faction rule are the server's.
+				table_builder t("character_friends");
+				// Who lists whom; integer ids, never names. Either character's deletion takes the row with it.
+				t.integer("character_id").key();
+				t.integer("other_character_id").key();
+				// Unix seconds.
+				t.integer("added_at");
+				t.references("character_id", "characters", "id", schemata::ReferentialAction::cascade);
+				t.references("other_character_id", "characters", "id", schemata::ReferentialAction::cascade);
+				t.table_check("ck_character_friends_not_self", "character_id <> other_character_id");
+				// "Who lists me": presence pushes. other_character_id is second in the key, so it needs its own index.
+				t.index("idx_character_friends_other_character_id", {"other_character_id"});
+				model.add_table(t.take());
+			}
+
+			{
+				// HB-0563: the characters a character ignores; their chat never reaches it and they see it offline. The
+				// 50-row cap is the server's.
+				table_builder t("character_ignores");
+				// Who ignores whom; integer ids, never names. Either character's deletion takes the row with it.
+				t.integer("character_id").key();
+				t.integer("other_character_id").key();
+				// Unix seconds.
+				t.integer("added_at");
+				t.references("character_id", "characters", "id", schemata::ReferentialAction::cascade);
+				t.references("other_character_id", "characters", "id", schemata::ReferentialAction::cascade);
+				t.table_check("ck_character_ignores_not_self", "character_id <> other_character_id");
+				// "Who ignores me": chat filtering and presence. other_character_id is second in the key.
+				t.index("idx_character_ignores_other_character_id", {"other_character_id"});
+				model.add_table(t.take());
+			}
+
+			{
 				// HB-0489: a character's mastery in each art, 0..100. No row = 0; the server writes a row per mastery whose
 				// world start_mastery is above 0 when it creates the character.
 				table_builder t("character_masteries");
@@ -182,6 +216,10 @@ namespace hb::shared::schema::models
 				t.integer("engagement").defaults("0").flag();
 				// Unix seconds of the last switch at the city hall (HB-0519); NULL = never switched.
 				t.integer("engagement_changed_at").null();
+				// HB-0563: who sees each social field of this character, one column per field, kept together: 0 nobody, 1
+				// characters on its own friends list, 2 anyone who lists it. Online state and name always show.
+				t.integer("level_visibility").defaults("1").check("level_visibility BETWEEN 0 AND 2");
+				t.integer("map_visibility").defaults("1").check("map_visibility BETWEEN 0 AND 2");
 				// How many times the character has been branded criminal. Replaces the old is_criminal, which
 				// was a count in all but name - a flag cannot say "twice".
 				t.integer("criminal_count").defaults("0").check("criminal_count >= 0");
@@ -192,6 +230,40 @@ namespace hb::shared::schema::models
 				// The parent key of every (character_id, account_id) reference below. A composite foreign key
 				// needs a unique key over exactly its parent columns.
 				t.unique_index("UX_characters_id_account_id", {"id", "account_id"});
+				model.add_table(t.take());
+			}
+
+			{
+				// HB-0605: a letter in a character's mailbox. Its attachments are player_items rows at location 3 (mail),
+				// pointing here by mail_letter_id; the 30-letter, 5-attachment and 7-day rules are the server's.
+				table_builder t("mail_letters");
+				// Identity. Server-minted (no AUTO_INCREMENT), like chat_command_log, so the letter and its items go in one unit.
+				t.integer("id").key();
+				// Who holds it: the recipient, or the sender once returned. Their deletion takes the letter (and, by
+				// player_items' own key, its attachments).
+				t.integer("recipient_character_id");
+				// Who sent it: sender_kind 0 player, 1 gm, 2 system. The sender's row may go; the letter stays with a NULL
+				// sender_character_id (always NULL for system mail). sender_name is the name as sent ('' for system).
+				t.integer("sender_kind").check("sender_kind BETWEEN 0 AND 2");
+				t.integer("sender_character_id").null();
+				t.text("sender_name").max_length(character_name_max_length);
+				// What it says, rich_text source within the wire byte caps.
+				t.text("subject").max_length(mail_subject_max_length);
+				t.text("body").max_length(mail_body_max_length);
+				t.integer("gold").defaults("0").check("gold >= 0");
+				// Unix seconds. expires_at NULL = never (system, GM and returned mail).
+				t.integer("sent_at");
+				t.integer("expires_at").null();
+				// Standing.
+				t.integer("is_read").defaults("0").flag();
+				t.integer("is_returned").defaults("0").flag();
+				t.references("recipient_character_id", "characters", "id", schemata::ReferentialAction::cascade);
+				t.references("sender_character_id", "characters", "id", schemata::ReferentialAction::set_null);
+				// The inbox read, oldest first; it also backs the recipient key.
+				t.index("idx_mail_letters_recipient_sent_at", {"recipient_character_id", "sent_at"});
+				t.index("idx_mail_letters_sender_character_id", {"sender_character_id"});
+				// The expiry sweep's range read (expires_at < now).
+				t.index("idx_mail_letters_expires_at", {"expires_at"});
 				model.add_table(t.take());
 			}
 
@@ -213,9 +285,13 @@ namespace hb::shared::schema::models
 				t.integer("current_durability").null();
 				// 1 once a soulbound_on_equip item is first worn: bound to its character from then on (HB-0502).
 				t.integer("is_soulbound").defaults("0").flag();
-				t.integer("location").defaults("0");
+				// hb::shared::game::item_location: 0 inventory, 1 equipped, 2 storage, 3 mail (HB-0605).
+				t.integer("location").defaults("0").check("location BETWEEN 0 AND 3");
 				// The equip_position a worn piece occupies; 0 = not worn (HB-0466).
 				t.integer("worn_slot").defaults("0").check("worn_slot BETWEEN 0 AND 15");
+				// The letter carrying it, set exactly when location is 3, mail (HB-0605). Meanwhile character_id and
+				// account_id are the letter's holder. The letter's deletion takes it.
+				t.integer("mail_letter_id").null();
 				t.integer("pos_x").defaults("0");
 				t.integer("pos_y").defaults("0");
 				t.integer("pos_z").defaults("1");
@@ -226,10 +302,14 @@ namespace hb::shared::schema::models
 				                       schemata::ReferentialAction::cascade);
 				t.references("account_id", "accounts", "id", schemata::ReferentialAction::cascade);
 				t.references_in("item_id", "world", "items", "id", schemata::ReferentialAction::no_action);
+				t.references("mail_letter_id", "mail_letters", "id", schemata::ReferentialAction::cascade);
+				t.table_check("ck_player_items_mail_letter_on_mail", "(location = 3) = (mail_letter_id IS NOT NULL)");
 				// Both columns, in order: it backs the composite key above, and serves every read by character_id.
 				t.index("idx_player_items_character", {"character_id", "account_id"});
 				t.index("idx_player_items_account_id", {"account_id"});
 				t.index("idx_player_items_item_id", {"item_id"});
+				// A letter's attachments, and its key.
+				t.index("idx_player_items_mail_letter_id", {"mail_letter_id"});
 				model.add_table(t.take());
 			}
 

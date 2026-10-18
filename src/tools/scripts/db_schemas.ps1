@@ -3,11 +3,11 @@
 #
 #   . "$PSScriptRoot\db_schemas.ps1"
 #   $connection = Get-HbDbConnection                      # bin\server\worldserver.json "database" block
-#   $names = New-VerifySchemaNames -Script boot           # .world / .player / .gamedata, <= 43 chars
+#   $names = New-VerifySchemaNames -Script boot           # .world / .player / .gamedata / .logistics, <= 43 chars
 #   Remove-StaleVerifySchemas -OlderThanHours 24 -Connection $connection
 #   Invoke-HbMysql -Query 'SELECT 1' -Schema $names.world -Connection $connection    # READ-ONLY by default
 #   Invoke-HbMysql -AllowWrite -Query 'INSERT ...' -Schema $names.world -Connection $connection
-#   Remove-VerifySchemas -Names $names.gamedata, $names.player, $names.world -Connection $connection
+#   Remove-VerifySchemas -Names $names.logistics, $names.gamedata, $names.player, $names.world -Connection $connection
 #
 # or run it to prove itself (creates and drops a throwaway hb_verify_ set):
 #
@@ -19,13 +19,13 @@
 #     server setting or undoes read-only is refused before it is sent. Only an owner's writes (a fixture,
 #     a restore, a verify schema's setup and drop) pass -AllowWrite; an -InputFile script is not scanned,
 #     so it could undo read-only itself - the guard stops accidents, not intent;
-#   * a verify schema is hb_verify_<tag>_<UTC yyyymmdd>t<hhmmss>_{world,player,gamedata}, <tag> 1-8 of
+#   * a verify schema is hb_verify_<tag>_<UTC yyyymmdd>t<hhmmss>_{world,player,gamedata,logistics}, <tag> 1-7 of
 #     [a-z0-9], so at most 43 characters and ALL LOWER CASE (the server runs lower_case_table_names = 1,
 #     and the database facade's name guard admits only [a-z0-9_]);
 #   * ONE shape is ever dropped or swept: that name, or the DEV opt-in's copy of it
 #     (<name>__pd_<yyyymmdd>t<hhmmss>z, at most 64). The live schemas (hb_world, hb_player,
-#     hb_gamedata) and any other name are refused before a single statement runs - the self-test proves
-#     it. A set drops gamedata -> player -> world (the reverse of the cross-schema keys). The one other
+#     hb_gamedata, hb_logistics) and any other name are refused before a single statement runs - the self-test proves
+#     it. A set drops logistics -> gamedata -> player -> world (the reverse of the cross-schema keys). The one other
 #     shape swept is a LIVE schema's DEV opt-in copy (hb_world__pd_<stamp>z), dropped by the verify sweep
 #     once it is older than 48 h (Remove-StaleLiveCopies); the live schemas themselves never match;
 #   * every session on an hb_verify_ schema, and every hb_verify_ drop, runs SET SESSION sql_log_bin = 0 (user
@@ -49,22 +49,22 @@ $script:hb_mysql_bin = 'C:\Program Files\MySQL\MySQL Server 8.4\bin'
 # The DEV server (plan sect. 6) when nothing else names one.
 $script:hb_default_host = '127.0.0.1'
 $script:hb_default_port = 3306
-# A script's tag: 8 characters keeps a name to 43, so the DEV destructive opt-in's copy
+# A script's tag: 7 characters keeps the longest name (_logistics) to 43, so the DEV destructive opt-in's copy
 # (<name>__pd_<16-char stamp>, c2_contract.md sect. 1.5) still fits MySQL's 64-character identifier.
-$script:verify_tag_pattern = '^[a-z0-9]{1,8}$'
+$script:verify_tag_pattern = '^[a-z0-9]{1,7}$'
 $script:verify_max_name_length = 43
 $script:verify_max_copy_length = 64
 # A lower-case t between date and time: 't' is quoted because bare t is .NET's AM/PM designator.
 $script:verify_stamp_format = "yyyyMMdd't'HHmmss"
 # THE ONLY SHAPE managed here - every drop and the sweep. Group 1 is the name's own stamp, which also
 # dates its __pd_ copy (group 3), so a copy falls to the sweep with its source.
-$script:verify_name_pattern = '^hb_verify_[a-z0-9]{1,8}_(\d{8}t\d{6})_(world|player|gamedata)(__pd_\d{8}t\d{6}z)?$'
-# Drop order: gamedata points at player and world, player at world (X1-X13).
-$script:verify_drop_order = @('_gamedata', '_player', '_world')
+$script:verify_name_pattern = '^hb_verify_[a-z0-9]{1,8}_(\d{8}t\d{6})_(world|player|gamedata|logistics)(__pd_\d{8}t\d{6}z)?$'
+# Drop order: gamedata points at player and world, player at world (X1-X13); logistics points at none.
+$script:verify_drop_order = @('_logistics', '_gamedata', '_player', '_world')
 # A LIVE schema's DEV opt-in copy (hb_world__pd_<stamp>z): the way back for one destructive boot. User rule
 # 2026-10-07 ("Make sure we drop what is not needed when we detect that they are there"): the verify sweep
 # drops a copy once it is older than the backup sets' 48 h keep window. Group 1 is the copy's own stamp.
-$script:live_copy_pattern = '^hb_(?:world|player|gamedata)__pd_(\d{8}t\d{6})z$'
+$script:live_copy_pattern = '^hb_(?:world|player|gamedata|logistics)__pd_(\d{8}t\d{6})z$'
 $script:live_copy_keep_hours = 48
 # Invoke-HbMysql is read-only by default. The server refuses a write in a READ ONLY session with error
 # 1792; it does not refuse the statements below, so -Query text holding one is refused client-side:
@@ -162,13 +162,13 @@ function Assert-VerifyName([string]$name) {
 }
 
 function New-VerifySchemaNames {
-	<# hb_verify_<tag>_<UTC yyyymmdd>t<hhmmss>_{world,player,gamedata}, all lower case. Creates nothing. #>
+	<# hb_verify_<tag>_<UTC yyyymmdd>t<hhmmss>_{world,player,gamedata,logistics}, all lower case. Creates nothing. #>
 	param(
 		[Parameter(Mandatory)][string]$Script,
 		[datetime]$UtcNow = [datetime]::UtcNow
 	)
 	if ($Script -cnotmatch $script:verify_tag_pattern) {
-		throw "script tag '$Script' must be 1-8 lowercase letters or digits"
+		throw "script tag '$Script' must be 1-7 lowercase letters or digits"
 	}
 	$stamp = $UtcNow.ToString($script:verify_stamp_format, [System.Globalization.CultureInfo]::InvariantCulture)
 	$prefix = 'hb_verify_{0}_{1}' -f $Script, $stamp
@@ -176,6 +176,7 @@ function New-VerifySchemaNames {
 		world    = "${prefix}_world"
 		player   = "${prefix}_player"
 		gamedata = "${prefix}_gamedata"
+		logistics = "${prefix}_logistics"
 	}
 	foreach ($name in $names.Values) {
 		Assert-VerifyName $name
@@ -308,7 +309,7 @@ function Invoke-HbMysql {
 }
 
 function Remove-VerifySchemas {
-	<# DROP DATABASE IF EXISTS for each name, gamedata -> player -> world. Anything not matching
+	<# DROP DATABASE IF EXISTS for each name, logistics -> gamedata -> player -> world. Anything not matching
 	the verify shape (Assert-VerifyName) is refused before a single drop runs. #>
 	param(
 		[Parameter(Mandatory)][string[]]$Names,
@@ -394,7 +395,7 @@ function Get-LiveCopies {
 	if ($null -eq $Connection) {
 		$Connection = Get-HbDbConnection
 	}
-	return @(Invoke-HbMysql -Query "SHOW DATABASES WHERE ``Database`` REGEXP '^hb_(world|player|gamedata)__pd_'" -Connection $Connection)
+	return @(Invoke-HbMysql -Query "SHOW DATABASES WHERE ``Database`` REGEXP '^hb_(world|player|gamedata|logistics)__pd_'" -Connection $Connection)
 }
 
 function Select-StaleLiveCopies {
@@ -455,9 +456,9 @@ function Invoke-VerifySelfTest {
 	}
 	$script:verify_self_test_failures = 0
 
-	$names = New-VerifySchemaNames -Script selftest
-	Check ($names.gamedata.Length -le 43) "an 8-character tag keeps names <= 43 chars ($($names.gamedata), $($names.gamedata.Length))"
-	foreach ($tag in @('a_script_name_too_long', 'ninechars', 'Boot', 'bo_ot')) {
+	$names = New-VerifySchemaNames -Script selftst
+	Check ($names.logistics.Length -le 43) "a 7-character tag keeps names <= 43 chars ($($names.logistics), $($names.logistics.Length))"
+	foreach ($tag in @('a_script_name_too_long', 'ninechars', 'eightchr', 'Boot', 'bo_ot')) {
 		$refused = $false
 		try {
 			New-VerifySchemaNames -Script $tag | Out-Null
@@ -465,7 +466,7 @@ function Invoke-VerifySelfTest {
 		catch {
 			$refused = $true
 		}
-		Check $refused "tag '$tag' is refused (tags are 1-8 of [a-z0-9])"
+		Check $refused "tag '$tag' is refused (tags are 1-7 of [a-z0-9])"
 	}
 	$copy = '{0}__pd_{1}z' -f $names.gamedata, ([datetime]::UtcNow.ToString($script:verify_stamp_format, [System.Globalization.CultureInfo]::InvariantCulture))
 	$accepted = $true
@@ -480,10 +481,10 @@ function Invoke-VerifySelfTest {
 	# The live schemas, the retired per-channel shapes, and near misses of the verify shape: never
 	# matched, never selected by the sweep (every stamp here is years old), never dropped - alone or in a
 	# list with a real verify name, the call is refused before any statement runs.
-	$protected = @('hb_world', 'hb_player', 'hb_gamedata', 'hb_dev_world', 'hb_test_world', 'hb_prod_world',
+	$protected = @('hb_world', 'hb_player', 'hb_gamedata', 'hb_logistics', 'hb_dev_world', 'hb_test_world', 'hb_prod_world',
 		'hb_verify_world', 'hb_verify_boot_world', 'hb_verify_ninechars_20200101t000000_world',
 		'hb_verify_boot_20200101t000000_world_x', 'xhb_verify_boot_20200101t000000_world')
-	$old = New-VerifySchemaNames -Script selftest -UtcNow ([datetime]::UtcNow.AddHours(-30))
+	$old = New-VerifySchemaNames -Script selftst -UtcNow ([datetime]::UtcNow.AddHours(-30))
 	$selected = Select-StaleVerifySchemas -Names ($protected + @($old.world, $names.world)) -OlderThanHours 24
 	Check (($selected -join ',') -eq $old.world) "the sweep selects only the stale verify name out of $($protected.Count) protected names + 2 verify names"
 
@@ -507,13 +508,13 @@ function Invoke-VerifySelfTest {
 		Check ((-not $matched) -and $refused) "$name is never matched and never dropped"
 	}
 
-	$created = @($names.world, $names.player, $names.gamedata, $old.world)
+	$created = @($names.world, $names.player, $names.gamedata, $names.logistics, $old.world)
 	try {
 		foreach ($name in $created) {
 			Invoke-HbMysql -Query "CREATE DATABASE ``$name`` CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin" -NoBinlog -AllowWrite -Connection $connection | Out-Null
 		}
 		$listed = Get-VerifySchemas -Connection $connection
-		Check (@($created | Where-Object { $listed -contains $_ }).Count -eq 4) 'four throwaway schemas created'
+		Check (@($created | Where-Object { $listed -contains $_ }).Count -eq 5) 'five throwaway schemas created'
 
 		Invoke-HbMysql -Schema $names.world -Connection $connection -AllowWrite -Query "CREATE TABLE t (id BIGINT PRIMARY KEY, s VARCHAR(16)) COLLATE utf8mb4_0900_bin; INSERT INTO t VALUES (1, 'caf$([char]0xE9)')" | Out-Null
 		$row = Invoke-HbMysql -Schema $names.world -Connection $connection -Query 'SELECT id, s, HEX(s), @@SESSION.sql_log_bin FROM t'
@@ -563,8 +564,8 @@ function Invoke-VerifySelfTest {
 		$listed = Get-VerifySchemas -Connection $connection
 		Check (($listed -notcontains $old.world) -and ($listed -contains $names.world)) 'stale sweep drops the 30 h old schema only'
 
-		$dropped = Remove-VerifySchemas -Names $names.world, $names.player, $names.gamedata -Connection $connection
-		Check (($dropped -join ',') -eq "dropped $($names.gamedata),dropped $($names.player),dropped $($names.world)") 'set drops gamedata -> player -> world'
+		$dropped = Remove-VerifySchemas -Names $names.world, $names.player, $names.gamedata, $names.logistics -Connection $connection
+		Check (($dropped -join ',') -eq "dropped $($names.logistics),dropped $($names.gamedata),dropped $($names.player),dropped $($names.world)") 'set drops logistics -> gamedata -> player -> world'
 	}
 	finally {
 		$left = Get-VerifySchemas -Connection $connection | Where-Object { $created -contains $_ }

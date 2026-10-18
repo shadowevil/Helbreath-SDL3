@@ -16,10 +16,9 @@ namespace hb::client
 	overlay::overlay(screen_context& context)
 		: m_context(context)
 	{
-		// the button blits at its frame's native size, so its rect IS that size
-		const auto frame = m_context.ui_widgets[ui_widgets::buttons].get_frame(ui_widgets::kit_btn_l_normal);
-		m_button_width = frame.logical_width();
-		m_button_height = frame.logical_height();
+		const rect frame = m_button.frame_size(m_context.ui_widgets[ui_widgets::buttons]);
+		m_button_width = frame.width;
+		m_button_height = frame.height;
 		sprite& box = m_context.ui_widgets[ui_widgets::content_box];
 		m_border_height = box.get_frame(ui_widgets::cb_thick_bl).logical_height();
 		m_header_rise = content_box_header_rise(box, label_header_style);
@@ -40,6 +39,17 @@ namespace hb::client
 		return rect{area.x + (area.width - m_button_width) / 2,
 		            area.y + area.height - m_border_height - content_gap - m_button_height, m_button_width,
 		            m_button_height};
+	}
+
+	void overlay::place_button()
+	{
+		if (!button_visible())
+		{
+			m_button.unplace();
+			return;
+		}
+		const rect button = button_rect();
+		m_button.place(m_context.ui_widgets[ui_widgets::buttons], button.x, button.y);
 	}
 
 	void overlay::show(state new_state, std::string_view title, std::string_view text, std::function<void()> action)
@@ -80,6 +90,7 @@ namespace hb::client
 		m_title.clear();
 		m_body = rich_text::block{};
 		m_action = {};
+		m_button.unplace();
 	}
 
 	bool overlay::button_visible() const
@@ -109,31 +120,32 @@ namespace hb::client
 			return false;
 		}
 		const bool shown = button_visible();
+		place_button();
+		bool activated = false;
+		if (shown && m_button.handle_event(incoming, m_context.audio, activated))
+		{
+			if (activated)
+			{
+				activate();
+			}
+			return true;
+		}
 		const bool left_down = incoming.type == event_type::mouse_button_down && incoming.button == mouse_button::left;
-		const bool on_button = left_down && shown && button_rect().contains(incoming.x, incoming.y);
 		const bool escape = incoming.type == event_type::key_down && incoming.key == key_code::escape;
 		if (m_state == state::message)
 		{
-			// a message is one action, so its OK, a click anywhere, Enter and Escape all dismiss it (the bridge
+			// a message is one action, so its OK, a click anywhere else, Enter and Escape all dismiss it (the bridge
 			// flows dismiss with a click on a point no widget covers)
 			const bool enter = incoming.type == event_type::key_down && incoming.key == key_code::enter;
 			if (left_down || enter || escape)
 			{
-				if (on_button)
-				{
-					m_context.audio.play_ui_click();
-				}
 				activate();
 			}
 			return true;
 		}
 		// a wait: only its Cancel gives it up, by click or Escape, and only once the shared delay has shown it
-		if (on_button || (escape && shown))
+		if (escape && shown)
 		{
-			if (on_button)
-			{
-				m_context.audio.play_ui_click();
-			}
 			activate();
 		}
 		return true; // modal: active overlay consumes everything
@@ -201,11 +213,10 @@ namespace hb::client
 		{
 			// a message's OK is the action it asks for (bold); a wait's Cancel is the way back (regular)
 			const bool message = m_state == state::message;
-			draw_kit_button(target, m_context.ui_widgets[ui_widgets::buttons], m_context.general_button_faces(),
-			                button, lang::get(message ? "overlay.ok" : "overlay.cancel"),
-			                ui_widgets::kit_btn_l_normal,
-			                button.contains(m_context.mouse_x, m_context.mouse_y), false,
-			                message ? kit_button_role::primary : kit_button_role::secondary);
+			place_button();
+			m_button.set_role(message ? kit_button_role::primary : kit_button_role::secondary);
+			m_button.render(target, m_context.ui_widgets[ui_widgets::buttons], m_context.general_button_faces(),
+			                lang::get(message ? "overlay.ok" : "overlay.cancel"));
 		}
 
 		target.pop_clip();

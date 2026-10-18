@@ -156,7 +156,7 @@ def _open_world_settings(sess):
 		sess.wait_widget("settings.title")
 		ids = sess.widget_map()
 	if "settings.switch_character" not in ids:
-		sess.click_widget("settings.tab0")  # page_system (settings_dialog.h)
+		sess.click_widget("settings.cat_system")  # the System category (settings_dialog.h)
 		sess.wait_widget("settings.switch_character")
 
 

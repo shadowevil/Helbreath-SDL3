@@ -1,7 +1,7 @@
 #include "spell_book_dialog.h"
 
 #include "asset_ids.h"   // ui_widgets frames (the dev kit buttons)
-#include "content_box.h" // draw_kit_button + the shared rounded tooltip chrome
+#include "content_box.h" // the shared rounded tooltip chrome
 #include "content_cache.h"
 #include "dialogs.h"     // study mode reuses the shop's confirm modal and gold price read-out
 #include "font.h"
@@ -63,6 +63,7 @@ namespace hb::client
 		m_element_line = ctx.dialog_font_label.get_line_height();
 		m_circle_line = ctx.dialog_font_title.get_line_height();
 		m_row_height = row_pad_top + m_name_line + m_element_line + row_pad_bottom;
+		m_dev_button_size = kit_button::frame_size(ctx.ui_widgets[ui_widgets::buttons], ui_widgets::kit_btn_xs_normal);
 
 		// study mode's auto-advance row: the taller of the checkbox and the label line, plus padding; sized in
 		// every book, since a normal one simply never lays it out
@@ -77,7 +78,7 @@ namespace hb::client
 
 	int spell_book_dialog::strip_height() const
 	{
-		return strip_separator_thickness + strip_pad_top + m_circle_line + strip_pad_bottom;
+		return footer_rule_thickness + strip_pad_top + m_circle_line + strip_pad_bottom;
 	}
 
 	// (see .claude/design/decisions/spell-book-and-shop-windows.md)
@@ -113,7 +114,10 @@ namespace hb::client
 		m_timed_row = -1;
 		m_hover_seconds = 0.0;
 		m_dev_rows.clear_hover();
-		m_dev_hover_button = -1;
+		for (kit_button& button : m_dev_buttons)
+		{
+			button.clear_hover();
+		}
 	}
 
 	void spell_book_dialog::clear_selection()
@@ -464,7 +468,8 @@ namespace hb::client
 		// laid out once per spell row (the cache re-lays only when the figures change); right-aligned at `right`
 		const rich_text::faces face_set{label};
 		const rich_text::block& laid =
-			m_requirement_text[entry.spell_id].layout(figures, {}, rich_text::all_syntax, face_set, unwrapped_width);
+			m_requirement_text[entry.spell_id].layout(figures, {}, rich_text::all_syntax, face_set,
+			                                          rich_text::unwrapped_width);
 		const int width = laid.rows.empty() ? 0 : laid.rows.front().width;
 		rich_text::draw(target, laid, face_set, right - width, width, static_cast<float>(sub_y), rich_text::align::left,
 		                dimmed ? ui_colors::spell_disabled : ui_colors::panel_body, rich_text::no_shadow, 1.0);
@@ -594,7 +599,7 @@ namespace hb::client
 	void spell_book_dialog::layout_circle_cells(const rect& footer)
 	{
 		const int span = std::max(circle_count, footer.width - 2 * strip_pad_x);
-		const int top = footer.y + strip_separator_thickness + strip_pad_top;
+		const int top = footer.y + footer_rule_thickness + strip_pad_top;
 		for (int i = 0; i < circle_count; ++i)
 		{
 			// exact cell edges from the span, so rounding cannot leave a one-pixel gap between two cells or
@@ -628,7 +633,7 @@ namespace hb::client
 #ifdef DEF_CLAUDE_TESTING
 		if (page != book_page)
 		{
-			return dev_footer_height;
+			return dev_footer_height();
 		}
 #else
 		static_cast<void>(page);
@@ -640,22 +645,21 @@ namespace hb::client
 	void spell_book_dialog::render_page_footer(renderer& target, int page, const rect& footer,
 	                                           screen_context& ctx)
 	{
-		target.fill_rect(rect{footer.x, footer.y, footer.width, strip_separator_thickness}, strip_separator);
+		draw_footer_rule(target, footer);
 #ifdef DEF_CLAUDE_TESTING
 		if (page != book_page)
 		{
-			layout_dev_buttons(footer);
 			sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
-			for (int i = 0; i < static_cast<int>(dev_button_labels.size()); ++i)
+			layout_dev_buttons(footer, buttons);
+			for (std::size_t i = 0; i < dev_button_count; ++i)
 			{
 				const auto which = static_cast<dev_button>(i);
 				if (page == magic_page && which != dev_button::clear)
 				{
 					continue; // the blend override is effect-preview only
 				}
-				draw_kit_button(target, buttons, ctx.dialog_font_label, m_dev_button_rects[i],
-				                dev_button_labels[i], ui_widgets::kit_btn_xs_normal, m_dev_hover_button == i,
-				                dev_button_is_lit(which));
+				m_dev_buttons[i].set_latched(dev_button_is_lit(which));
+				m_dev_buttons[i].render(target, buttons, ctx.dialog_font_label, dev_button_labels[i]);
 			}
 			return;
 		}
@@ -690,38 +694,22 @@ namespace hb::client
 #ifdef DEF_CLAUDE_TESTING
 		if (page != book_page)
 		{
-			layout_dev_buttons(footer);
+			layout_dev_buttons(footer, ctx.ui_widgets[ui_widgets::buttons]);
 			const bool blend_allowed = page != magic_page;
-			if (incoming.type == event_type::mouse_move)
-			{
-				m_dev_hover_button = -1;
-				for (int i = 0; i < static_cast<int>(dev_button_labels.size()); ++i)
-				{
-					if (!blend_allowed && static_cast<dev_button>(i) != dev_button::clear)
-					{
-						continue;
-					}
-					if (m_dev_button_rects[i].contains(incoming.x, incoming.y))
-					{
-						m_dev_hover_button = i;
-						break;
-					}
-				}
-				return false;
-			}
-			if (incoming.type != event_type::mouse_button_down || incoming.button != mouse_button::left)
-			{
-				return false;
-			}
-			for (int i = 0; i < static_cast<int>(dev_button_labels.size()); ++i)
+			bool consumed = false;
+			for (std::size_t i = 0; i < dev_button_count; ++i)
 			{
 				const auto which = static_cast<dev_button>(i);
-				if ((!blend_allowed && which != dev_button::clear) ||
-				    !m_dev_button_rects[i].contains(incoming.x, incoming.y))
+				if (!blend_allowed && which != dev_button::clear)
+				{
+					continue; // not drawn on the magic page
+				}
+				bool activated = false;
+				consumed = m_dev_buttons[i].handle_event(incoming, ctx.audio, activated) || consumed;
+				if (!activated)
 				{
 					continue;
 				}
-				ctx.audio.play_ui_click();
 				if (which == dev_button::clear)
 				{
 					dev_clear_clicked();
@@ -730,9 +718,8 @@ namespace hb::client
 				{
 					dev_blend_clicked(which);
 				}
-				return true;
 			}
-			return false;
+			return consumed;
 		}
 #else
 		static_cast<void>(page);
@@ -898,7 +885,7 @@ namespace hb::client
 		// the footer separates from whatever is above it with the same gap-rule-gap the description uses to
 		// separate from the stats; with nothing above (a bare footer) it needs no leading rule of its own
 		const bool footer_needs_rule = has_name || has_stats || has_desc;
-		const int divided_gap = 2 * ts::section_gap + tooltip_divider_thickness; // gap + divider + gap
+		const int divided_gap = 2 * ts::section_gap + ts::divider_thickness; // gap + divider + gap
 
 		const int name_h = ts::scaled_height(name_font, ts::spell_name_scale);
 		const int stat_h = ts::scaled_height(stat_font, ts::spell_stat_scale);
@@ -948,9 +935,7 @@ namespace hb::client
 		const int box_x = std::clamp(ctx.mouse_x + ts::cursor_offset, x_range.low, x_range.high);
 		const int box_y = std::clamp(ctx.mouse_y + ts::cursor_offset, y_range.low, y_range.high);
 
-		const rect box{box_x, box_y, box_w, box_h};
-		fill_rounded_rect(target, box, ui_corner_radius_tooltip, ts::fill_color);
-		stroke_rounded_rect(target, box, ui_corner_radius_tooltip, ts::border_color);
+		tooltip_style::draw_box(target, rect{box_x, box_y, box_w, box_h});
 
 		const int text_x = box_x + ts::pad_x;
 		const int divider_w = box_w - 2 * ts::pad_x;
@@ -958,7 +943,7 @@ namespace hb::client
 		if (has_name)
 		{
 			name_font.draw_text_scaled(target, display_name, static_cast<float>(text_x), static_cast<float>(y),
-			                           ts::spell_name_scale, ts::name_color);
+			                           ts::spell_name_scale, ui_colors::tooltip_name);
 			y += name_h;
 		}
 		if (has_stats)
@@ -973,23 +958,23 @@ namespace hb::client
 				ts::draw_template(target, stat_font, text, text_x, y, ts::spell_stat_scale, ink);
 				y += stat_h;
 			};
-			stat_row(mana_str, ts::stat_color);
+			stat_row(mana_str, ui_colors::tooltip_stat);
 			// the element row carries the element's own colour: it is the same palette the row line and the
 			// floating damage number draw from, so the tooltip cannot say a different element than the row
 			stat_row(element_str, ui_colors::element_color(entry.element));
 			// only the gates the row itself reddens redden here (int_unmet / spirit_unmet above)
-			stat_row(int_str, int_unmet ? ui_colors::requirement_unmet : ts::stat_color);
-			stat_row(spirit_str, spirit_unmet ? ui_colors::requirement_unmet : ts::stat_color);
-			stat_row(item_str, item_unmet ? ui_colors::requirement_unmet : ts::stat_color);
-			stat_row(hands_str, entry.hands_unmet ? ui_colors::requirement_unmet : ts::stat_color);
+			stat_row(int_str, int_unmet ? ui_colors::requirement_unmet : ui_colors::tooltip_stat);
+			stat_row(spirit_str, spirit_unmet ? ui_colors::requirement_unmet : ui_colors::tooltip_stat);
+			stat_row(item_str, item_unmet ? ui_colors::requirement_unmet : ui_colors::tooltip_stat);
+			stat_row(hands_str, entry.hands_unmet ? ui_colors::requirement_unmet : ui_colors::tooltip_stat);
 		}
 		if (has_desc)
 		{
 			y += ts::section_gap;
-			target.fill_rect(rect{text_x, y, divider_w, tooltip_divider_thickness}, ts::divider_color);
-			y += tooltip_divider_thickness + ts::section_gap;
+			ts::draw_divider(target, text_x, y, divider_w);
+			y += ts::divider_thickness + ts::section_gap;
 			rich_text::draw(target, desc, desc_faces, text_x, desc.wrap_width, static_cast<float>(y),
-			                rich_text::align::left, ts::desc_color, rich_text::no_shadow, 1.0);
+			                rich_text::align::left, ui_colors::tooltip_desc, rich_text::no_shadow, 1.0);
 			y += desc.height;
 		}
 		if (has_footer)
@@ -997,8 +982,8 @@ namespace hb::client
 			if (footer_needs_rule)
 			{
 				y += ts::section_gap;
-				target.fill_rect(rect{text_x, y, divider_w, tooltip_divider_thickness}, ts::divider_color);
-				y += tooltip_divider_thickness + ts::section_gap;
+				ts::draw_divider(target, text_x, y, divider_w);
+				y += ts::divider_thickness + ts::section_gap;
 			}
 			if (footer_priced)
 			{
@@ -1027,21 +1012,21 @@ namespace hb::client
 		return page == magic_page ? dev_slot_magic : dev_slot_effects;
 	}
 
-	void spell_book_dialog::layout_dev_buttons(const rect& footer)
+	void spell_book_dialog::layout_dev_buttons(const rect& footer, sprite& buttons)
 	{
+		const int button_w = m_dev_button_size.width;
 		const int row1_y = footer.y + dev_footer_pad;
-		const int row2_y = row1_y + kit_btn_h + dev_btn_gap;
-		const int blend_span = blend_button_count * kit_btn_w + (blend_button_count - 1) * dev_btn_gap;
+		const int row2_y = row1_y + m_dev_button_size.height + dev_btn_gap;
+		const int blend_span = blend_button_count * button_w + (blend_button_count - 1) * dev_btn_gap;
 		const int blend_x0 = footer.x + (footer.width - blend_span) / 2;
-		const int stride = kit_btn_w + dev_btn_gap;
+		const int stride = button_w + dev_btn_gap;
 		const int first_blend = static_cast<int>(dev_button::blend_default);
 		for (int i = 0; i < blend_button_count; ++i)
 		{
-			m_dev_button_rects[static_cast<std::size_t>(first_blend + i)] =
-				rect{blend_x0 + i * stride, row1_y, kit_btn_w, kit_btn_h};
+			m_dev_buttons[static_cast<std::size_t>(first_blend + i)].place(buttons, blend_x0 + i * stride, row1_y);
 		}
-		m_dev_button_rects[static_cast<int>(dev_button::clear)] =
-			rect{footer.x + (footer.width - kit_btn_w) / 2, row2_y, kit_btn_w, kit_btn_h};
+		m_dev_buttons[static_cast<std::size_t>(dev_button::clear)].place(buttons, footer.x + (footer.width - button_w) / 2,
+		                                                                  row2_y);
 	}
 
 	bool spell_book_dialog::dev_button_is_lit(dev_button which) const
@@ -1139,7 +1124,7 @@ namespace hb::client
 		const rect footer = agent_footer_rect(ctx);
 		if (page != book_page)
 		{
-			layout_dev_buttons(footer);
+			layout_dev_buttons(footer, ctx.ui_widgets[ui_widgets::buttons]);
 			// dev rows are named by the id they arm (stable across a re-ordered catalog), clipped to the viewport
 			const std::vector<std::string>& items = dev_page_items(page);
 			const std::string_view row_prefix = page == magic_page ? "spell_" : "effect_";
@@ -1159,7 +1144,7 @@ namespace hb::client
 			{
 				const bool is_clear = static_cast<dev_button>(i) == dev_button::clear;
 				add_widget_value(out, std::string(dev_button_ids[i]), widget_kind::button, dev_button_labels[i],
-				                 m_dev_button_rects[i],
+				                 m_dev_buttons[static_cast<std::size_t>(i)].bounds(),
 				                 std::string(checkbox_value(dev_button_is_lit(static_cast<dev_button>(i)))),
 				                 is_clear || blend_allowed);
 			}
@@ -1215,5 +1200,15 @@ namespace hb::client
 	}
 
 #endif // DEF_CLAUDE_TESTING
+
+	void spell_book_dialog::cancel_page_press()
+	{
+		m_study_toggle.cancel_press();
+		m_pressed_circle = -1; // the circle strip commits nothing
+		for (kit_button& button : m_dev_buttons)
+		{
+			button.cancel_press();
+		}
+	}
 
 } // namespace hb::client

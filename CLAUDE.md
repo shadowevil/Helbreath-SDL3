@@ -92,9 +92,9 @@ Agent definitions live in `.claude/agents/{sql,server,client,test}.md`.
   the `.hba` assets and the client side of the wire protocol. **`test`** owns no source at all: it
   drives the debug client, runs the verify scripts, reads logs and databases, and reports evidence,
   writing only `build/screenshots/` and `working/.claude-working/`. Anything owned by none of them -
-  docs, build, versioning, tooling - is **project** work and stays with the PM. **`demo`** (user,
-  2026-10-14) owns `demo/**` and builds and publishes the offline single-player demo of the current
-  version; use it whenever the user asks to publish a demo. Its src seams go through the PM.
+  docs, build, versioning, tooling - is **project** work and stays with the PM. **The offline demo is no longer part of
+  this project** (user, 2026-10-16: "Demo repo moved, no longer part of your project"): it lives in its own repository,
+  https://github.com/shadowevil/Helbreath-SDL3-Demo, and a request about it belongs to that project, not this one.
 - **Every agent may READ the whole repo; an agent may only WRITE inside its own area.** A change that
   crosses a boundary is coordinated, never reached across.
 - **Scratch lives in `working/.claude-working/<role>/` (gitignored) and is deleted before the agent
@@ -210,15 +210,19 @@ Format, per-environment rules, the generator and the `schema_migrations` history
   never say a feature is missing, unbuilt or "not yet" in this world (the old Arrow Protection text read "No bow exists
   in this world yet, so it turns nothing aside"). Write what it does once built: "A short comment in the spell creation
   is fine - or in the code where it might be implemented ... Placeholders where values may go eventually is fine."
-- **Reuse the UI kit, never copy-paste it** - buttons and titles come from the shared `content_box`
-  helpers, colors from `ui_colors.h`, fonts from `screen_context`, and static layout is measured once,
-  not per frame.
+- **Reuse the UI kit, never copy-paste it**:
+  - buttons and titles come from the shared `content_box` helpers, colors from `ui_colors.h`, fonts from
+    `screen_context`, and static layout is measured once, not per frame;
+  - check the kit catalogue in `coding_standards/ui-kit.md` before writing a draw;
+  - a second copy of any UI routine is lifted into the kit, and every new kit piece gets a catalogue row and an entry
+    file (`coding_standards/ui-kit/adding-an-entry.md`);
+  - reviews check this (2026-10-16 audit).
 - **Resize art ON THE ASSET, not in code** - never add render-time draw-scaling to resize a
   sprite/panel/widget unless explicitly asked (binding user rule). There is currently **no supported
   way to re-bake art at a new size** (the baker is retired and the Workbench cannot resize), so if a
   task needs one, ask the user rather than falling back to code scaling. **Exception** (user, 2026-09-07):
   art whose draw size scales with a bar, a panel or the window resolution keeps a high-resolution source
-  (e.g. 75% of the original) and is scaled in-game - `coding_standards/ui-kit.md` sect. 14.
+  (e.g. 75% of the original) and is scaled in-game - `coding_standards/ui-kit/art-on-the-asset.md` (sect. 14).
 - **Any art scaling is nearest neighbour or a high-sharpness resample, never plain linear** (user rule,
   2026-10-03: "no art scaling without using nearest neighbor or a high sharpness upscale/reduction to
   ensure quality"). Applies to offline bakes and in-client draws alike (e.g. Lanczos for reductions);

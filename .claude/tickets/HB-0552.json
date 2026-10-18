@@ -1,18 +1,18 @@
 {
   "id": "HB-0552",
   "summary": "Client access-violation crashes: 10 dumps since 2026-10-12",
-  "status": "open",
+  "status": "blocked",
   "severity": "critical",
   "owner_area": "client",
   "target_patch": "next",
   "tags": [],
   "author": "pm",
   "created": "2026-10-14T15:51:55Z",
-  "updated": "2026-10-14T15:51:55Z",
+  "updated": "2026-10-15T17:35:39Z",
   "links": {
     "commits": [],
     "files": [],
     "tickets": []
   },
-  "body": "10 client.exe access-violation (0xc0000005) dumps in %LOCALAPPDATA%\\CrashDumps since 2026-10-12 (3 today: 08:49, 09:29, 09:58), ~19 MB each. Analyse for a common faulting site.\n"
+  "body": "10 client.exe access-violation (0xc0000005) dumps in %LOCALAPPDATA%\\CrashDumps since 2026-10-12 (3 today: 08:49, 09:29, 09:58), ~19 MB each. Analyse for a common faulting site.\n\nUser 2026-10-15: blocked until it happens again.\n"
 }

@@ -69,6 +69,10 @@ namespace hb::client
 		m_boxes.add(m_password);
 		m_boxes.activate(0);
 
+		// Login / Return: a centred pair near the bottom of the panel
+		kit_button::place_centred_pair(m_context.ui_widgets[ui_widgets::buttons], m_login, m_return, panel_area,
+		                               button_y, button_gap);
+
 		m_glow = make_glow(m_context.target, glow_texture_size);
 		m_glow_size = glow_texture_size;
 
@@ -85,17 +89,6 @@ namespace hb::client
 			m_remember = true;
 			m_boxes.activate(password_box_index);
 		}
-	}
-
-	rect login_screen::button_rect(int index)
-	{
-		const hb::shared::sprite_sheet::sprite_frame f =
-			m_context.ui_widgets[ui_widgets::buttons].get_frame(ui_widgets::kit_btn_l_normal);
-		const int fw = f.logical_width();
-		const int total = button_count * fw + (button_count - 1) * button_gap;
-		const int start_x = panel_area.x + (panel_area.width - total) / 2;
-		const int x = start_x + index * (fw + button_gap);
-		return rect{x, button_y, fw, f.logical_height()};
 	}
 
 	rect login_screen::checkbox_rect()
@@ -121,8 +114,10 @@ namespace hb::client
 	void login_screen::handle_event(const event& incoming)
 	{
 		// the overlay is modal: connection stages and messages consume everything
-		if (m_overlay.handle_event(incoming))
+		if (m_overlay.is_active())
 		{
+			cancel_controls_press();
+			m_overlay.handle_event(incoming);
 			return;
 		}
 
@@ -142,23 +137,31 @@ namespace hb::client
 			return;
 		}
 
-		if (incoming.type == event_type::mouse_button_down && incoming.button == mouse_button::left)
+		// the checkbox and both buttons fire on a release inside their own press
+		bool fired = false;
+		m_remember_press.handle(incoming, checkbox_rect().contains(incoming.x, incoming.y), true, fired);
+		if (fired)
 		{
-			if (checkbox_rect().contains(incoming.x, incoming.y))
-			{
-				toggle_remember();
-			}
-			else if (button_rect(button_login).contains(incoming.x, incoming.y))
-			{
-				m_context.audio.play_ui_click();
-				on_connect();
-			}
-			else if (button_rect(button_return).contains(incoming.x, incoming.y))
-			{
-				m_context.audio.play_ui_click();
-				on_return();
-			}
+			toggle_remember();
 		}
+		m_login.handle_event(incoming, m_context.audio, fired);
+		if (fired)
+		{
+			on_connect();
+			return;
+		}
+		m_return.handle_event(incoming, m_context.audio, fired);
+		if (fired)
+		{
+			on_return(); // leaves the screen
+		}
+	}
+
+	void login_screen::cancel_controls_press()
+	{
+		m_remember_press.disarm();
+		m_login.cancel_press();
+		m_return.cancel_press();
 	}
 
 	void login_screen::on_connect()
@@ -376,14 +379,8 @@ namespace hb::client
 		                           cb.y + (cb.height - regular.get_line_height()) / 2, label_color, label_shadow_color);
 
 		sprite& buttons = m_context.ui_widgets[ui_widgets::buttons];
-		const std::array<std::string_view, button_count> button_labels{lang::get("login.button_login"),
-		                                                               lang::get("login.button_return")};
-		for (int i = 0; i < button_count; ++i)
-		{
-			const rect r = button_rect(i);
-			draw_kit_button(target, buttons, m_context.font_general_label, r, button_labels[i],
-			                ui_widgets::kit_btn_l_normal, r.contains(m_context.mouse_x, m_context.mouse_y), false);
-		}
+		m_login.render(target, buttons, m_context.font_general_label, lang::get("login.button_login"));
+		m_return.render(target, buttons, m_context.font_general_label, lang::get("login.button_return"));
 
 		m_overlay.render(target);
 	}
@@ -402,9 +399,9 @@ namespace hb::client
 		add_widget_value(out, "login.remember", widget_kind::checkbox, lang::get("login.remember_username"),
 		                 checkbox_rect(), std::string(checkbox_value(m_remember)), live);
 		add_widget(out, "login.login", widget_kind::button, lang::get("login.button_login"),
-		           button_rect(button_login), live);
+		           m_login.bounds(), live);
 		add_widget(out, "login.return", widget_kind::button, lang::get("login.button_return"),
-		           button_rect(button_return), live);
+		           m_return.bounds(), live);
 		set_widget_owner(out, 0, "screen:login");
 		m_overlay.agent_widgets(out);
 		return out;

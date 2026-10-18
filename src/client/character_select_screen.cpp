@@ -41,12 +41,6 @@ namespace hb::client
 		            entry_w, entry_h};
 	}
 
-	rect character_select_screen::nav_button_rect(int index)
-	{
-		return rect{nav_button_first_x + index * (nav_button_w + nav_button_gap), nav_button_y, nav_button_w,
-		            nav_button_h};
-	}
-
 	int character_select_screen::slot_at(int x, int y)
 	{
 		for (int i = 0; i < slot_count; ++i)
@@ -59,21 +53,37 @@ namespace hb::client
 		return no_slot;
 	}
 
-	int character_select_screen::button_at(int x, int y)
+	void character_select_screen::layout_buttons()
 	{
+		sprite& buttons = m_context.ui_widgets[ui_widgets::buttons];
+		const rect nav = kit_button::frame_size(buttons, ui_widgets::kit_btn_xl_normal);
+		const int nav_total = button_count * nav.width + (button_count - 1) * nav_button_gap;
+		const int nav_first_x = (native_width - nav_total) / 2;
 		for (int i = 0; i < button_count; ++i)
 		{
-			if (nav_button_rect(i).contains(x, y))
-			{
-				return i;
-			}
+			m_nav_buttons[static_cast<std::size_t>(i)].place(buttons, nav_first_x + i * (nav.width + nav_button_gap),
+			                                                 nav_button_y);
 		}
-		return no_slot;
+		// each dialog's answer pair, centred, its bottom a fixed margin off the panel's
+		const int answer_h = m_delete_yes.frame_size(buttons).height;
+		kit_button::place_centred_pair(buttons, m_delete_yes, m_delete_no, delete_area,
+		                               delete_area.y + delete_area.height - dialog_button_bottom_margin - answer_h,
+		                               dialog_button_gap);
+		kit_button::place_centred_pair(buttons, m_password_change, m_password_cancel, password_area,
+		                               password_area.y + password_area.height - dialog_button_bottom_margin - answer_h,
+		                               dialog_button_gap);
 	}
 
-	bool character_select_screen::inside_button(int x, int y, int button_x, int button_y)
+	void character_select_screen::cancel_controls_press()
 	{
-		return rect{button_x, button_y, query_button_width, query_button_height}.contains(x, y);
+		for (kit_button& button : m_nav_buttons)
+		{
+			button.cancel_press();
+		}
+		m_delete_yes.cancel_press();
+		m_delete_no.cancel_press();
+		m_password_change.cancel_press();
+		m_password_cancel.cancel_press();
 	}
 
 	bool character_select_screen::has_selected_character() const
@@ -101,6 +111,7 @@ namespace hb::client
 		m_password_boxes.add(m_old_password);
 		m_password_boxes.add(m_new_password);
 		m_password_boxes.add(m_confirm_password);
+		layout_buttons();
 		rebuild_slot_dolls();
 	}
 
@@ -131,8 +142,10 @@ namespace hb::client
 
 	void character_select_screen::handle_event(const event& incoming)
 	{
-		if (m_overlay.handle_event(incoming))
+		if (m_overlay.is_active())
 		{
+			cancel_controls_press();
+			m_overlay.handle_event(incoming);
 			return;
 		}
 
@@ -164,6 +177,19 @@ namespace hb::client
 		{
 			handle_page_click(incoming.x, incoming.y);
 		}
+		// the action row fires on a release inside its own press; a disabled button still takes its press
+		for (std::size_t i = 0; i < m_nav_buttons.size(); ++i)
+		{
+			kit_button& button = m_nav_buttons[i];
+			button.set_enabled(nav_button_enabled(static_cast<int>(i)));
+			bool activated = false;
+			button.handle_event(incoming, m_context.audio, activated);
+			if (activated)
+			{
+				activate_button(static_cast<int>(i)); // may replace this screen: nothing below may touch it
+				return;
+			}
+		}
 	}
 
 	void character_select_screen::handle_delete_confirm_event(const event& incoming)
@@ -173,18 +199,17 @@ namespace hb::client
 			close_panel();
 			return;
 		}
-		if (incoming.type == event_type::mouse_button_down && incoming.button == mouse_button::left)
+		bool activated = false;
+		m_delete_yes.handle_event(incoming, m_context.audio, activated);
+		if (activated)
 		{
-			if (inside_button(incoming.x, incoming.y, delete_yes_x, delete_buttons_y))
-			{
-				m_context.audio.play_ui_click();
-				send_delete(m_delete_name);
-			}
-			else if (inside_button(incoming.x, incoming.y, delete_no_x, delete_buttons_y))
-			{
-				m_context.audio.play_ui_click();
-				close_panel();
-			}
+			send_delete(m_delete_name);
+			return;
+		}
+		m_delete_no.handle_event(incoming, m_context.audio, activated);
+		if (activated)
+		{
+			close_panel();
 		}
 	}
 
@@ -204,18 +229,17 @@ namespace hb::client
 		{
 			return;
 		}
-		if (incoming.type == event_type::mouse_button_down && incoming.button == mouse_button::left)
+		bool activated = false;
+		m_password_change.handle_event(incoming, m_context.audio, activated);
+		if (activated)
 		{
-			if (inside_button(incoming.x, incoming.y, password_change_x, password_buttons_y))
-			{
-				m_context.audio.play_ui_click();
-				submit_password_form();
-			}
-			else if (inside_button(incoming.x, incoming.y, password_cancel_x, password_buttons_y))
-			{
-				m_context.audio.play_ui_click();
-				close_panel();
-			}
+			submit_password_form();
+			return;
+		}
+		m_password_cancel.handle_event(incoming, m_context.audio, activated);
+		if (activated)
+		{
+			close_panel();
 		}
 	}
 
@@ -255,7 +279,7 @@ namespace hb::client
 
 	void character_select_screen::handle_page_click(int x, int y)
 	{
-		// a click selects a card and a double-click enters with it; otherwise a button acts
+		// a press selects a card (a pick, so on the press) and a double-click enters with it
 		const int slot = slot_at(x, y);
 		if (slot >= 0 && static_cast<std::size_t>(slot) < m_slot_dolls.size())
 		{
@@ -268,18 +292,11 @@ namespace hb::client
 			{
 				send_enter_game();
 			}
-			return;
-		}
-		const int button = button_at(x, y);
-		if (button >= 0 && nav_button_enabled(button))
-		{
-			activate_button(button);
 		}
 	}
 
 	void character_select_screen::activate_button(int button)
 	{
-		m_context.audio.play_ui_click();
 		switch (static_cast<nav_button>(button))
 		{
 		case button_new_character:
@@ -304,6 +321,7 @@ namespace hb::client
 
 	void character_select_screen::open_delete_confirm()
 	{
+		cancel_controls_press();
 		const auto& characters = m_context.session.characters;
 		if (static_cast<std::size_t>(m_selected_slot) >= characters.size())
 		{
@@ -316,6 +334,7 @@ namespace hb::client
 
 	void character_select_screen::open_password_change()
 	{
+		cancel_controls_press();
 		m_old_password.clear();
 		m_new_password.clear();
 		m_confirm_password.clear();
@@ -623,7 +642,7 @@ namespace hb::client
 		const int line_h = body.get_line_height() + delete_row_leading;
 		const int content_top = area.y + dialog_content_top;
 		const int row1_y = content_top
-		                   + (delete_buttons_y - delete_buttons_clearance - content_top
+		                   + (m_delete_yes.bounds().y - delete_buttons_clearance - content_top
 		                      - (2 * line_h - delete_row_leading))
 		                         / 2;
 		const int row2_y = row1_y + line_h;
@@ -635,19 +654,10 @@ namespace hb::client
 		rich_text::draw_centred(target, m_delete_text[1], question, {}, rich_text::all_syntax, body, 0, area.x,
 		                        area.width, row2_y, dialog_label);
 
-		sprite& buttons = m_context.ui_widgets[ui_widgets::buttons];
-		const std::array<int, 2> btn_xs{delete_yes_x, delete_no_x};
-		const std::array<std::string_view, 2> btn_labels{lang::get("charselect.button_yes"),
-		                                                 lang::get("charselect.button_no")};
 		// Yes is the action the query asks for (bold); No backs out
-		const std::array<kit_button_role, 2> btn_roles{kit_button_role::primary, kit_button_role::secondary};
-		for (std::size_t i = 0; i < btn_xs.size(); ++i)
-		{
-			const bool hovered = inside_button(m_context.mouse_x, m_context.mouse_y, btn_xs[i], delete_buttons_y);
-			draw_kit_button(target, buttons, m_context.general_button_faces(),
-			                rect{btn_xs[i], delete_buttons_y, query_button_width, query_button_height},
-			                btn_labels[i], ui_widgets::kit_btn_l_normal, hovered, false, btn_roles[i]);
-		}
+		sprite& buttons = m_context.ui_widgets[ui_widgets::buttons];
+		m_delete_yes.render(target, buttons, m_context.general_button_faces(), lang::get("charselect.button_yes"));
+		m_delete_no.render(target, buttons, m_context.general_button_faces(), lang::get("charselect.button_no"));
 	}
 
 	void character_select_screen::render_password_change(renderer& target)
@@ -691,20 +701,11 @@ namespace hb::client
 		draw_centered(m_password_text[2], lang::get("charselect.password_hint2"), password_hint2_y, dialog_label);
 		draw_centered(m_password_text[3], lang::get("charselect.password_warning"), password_warning_y, dialog_bad);
 
-		sprite& buttons = m_context.ui_widgets[ui_widgets::buttons];
-		const std::array<int, 2> btn_xs{password_change_x, password_cancel_x};
-		const std::array<std::string_view, 2> btn_labels{lang::get("charselect.button_change"),
-		                                                 lang::get("account.button_cancel")};
 		// Change is the action the form asks for (bold); Cancel backs out
-		const std::array<kit_button_role, 2> btn_roles{kit_button_role::primary, kit_button_role::secondary};
-		for (std::size_t i = 0; i < btn_xs.size(); ++i)
-		{
-			const bool hovered =
-				inside_button(m_context.mouse_x, m_context.mouse_y, btn_xs[i], password_buttons_y);
-			draw_kit_button(target, buttons, m_context.general_button_faces(),
-			                rect{btn_xs[i], password_buttons_y, query_button_width, query_button_height},
-			                btn_labels[i], ui_widgets::kit_btn_l_normal, hovered, false, btn_roles[i]);
-		}
+		sprite& buttons = m_context.ui_widgets[ui_widgets::buttons];
+		m_password_change.render(target, buttons, m_context.general_button_faces(),
+		                         lang::get("charselect.button_change"));
+		m_password_cancel.render(target, buttons, m_context.general_button_faces(), lang::get("account.button_cancel"));
 	}
 
 	void character_select_screen::render_character_cards(renderer& target)
@@ -812,18 +813,10 @@ namespace hb::client
 		                                   .fill_opacity = grid_fill_opacity, .fill_darken = panel_fill_darken});
 
 		sprite& nav = m_context.ui_widgets[ui_widgets::buttons];
-		for (int i = 0; i < button_count; ++i)
+		for (std::size_t i = 0; i < m_nav_buttons.size(); ++i)
 		{
-			const rect r = nav_button_rect(i);
-			if (!nav_button_enabled(i))
-			{
-				draw_kit_button_disabled(target, nav, m_context.font_general_label, r, lang::get(nav_button_ids[i]),
-				                         ui_widgets::kit_btn_xl_normal);
-				continue;
-			}
-			const bool over = m_mode == panel_mode::none && r.contains(m_context.mouse_x, m_context.mouse_y);
-			draw_kit_button(target, nav, m_context.font_general_label, r, lang::get(nav_button_ids[i]),
-			                ui_widgets::kit_btn_xl_normal, over, false);
+			m_nav_buttons[i].set_enabled(nav_button_enabled(static_cast<int>(i)));
+			m_nav_buttons[i].render(target, nav, m_context.font_general_label, lang::get(nav_button_ids[i]));
 		}
 
 		if (m_mode != panel_mode::none)
@@ -853,9 +846,9 @@ namespace hb::client
 		if (m_mode == panel_mode::confirm_delete)
 		{
 			add_widget(out, "char_select.delete_yes", widget_kind::button, lang::get("charselect.button_yes"),
-			           rect{delete_yes_x, delete_buttons_y, query_button_width, query_button_height}, live);
+			           m_delete_yes.bounds(), live);
 			add_widget(out, "char_select.delete_no", widget_kind::button, lang::get("charselect.button_no"),
-			           rect{delete_no_x, delete_buttons_y, query_button_width, query_button_height}, live);
+			           m_delete_no.bounds(), live);
 		}
 		else if (m_mode == panel_mode::change_password)
 		{
@@ -871,11 +864,9 @@ namespace hb::client
 			}
 			add_widget(out, "char_select.password_change", widget_kind::button,
 			           lang::get("charselect.button_change"),
-			           rect{password_change_x, password_buttons_y, query_button_width, query_button_height},
-			           live);
+			           m_password_change.bounds(), live);
 			add_widget(out, "char_select.password_cancel", widget_kind::button, lang::get("account.button_cancel"),
-			           rect{password_cancel_x, password_buttons_y, query_button_width, query_button_height},
-			           live);
+			           m_password_cancel.bounds(), live);
 		}
 
 		// an empty card is drawn but inert, so it is reported disabled rather than omitted; the label is the
@@ -898,7 +889,7 @@ namespace hb::client
 		for (int i = 0; i < button_count; ++i)
 		{
 			add_widget(out, std::string(nav_ids[i]), widget_kind::button, lang::get(nav_button_ids[i]),
-			           nav_button_rect(i), page_live && nav_button_enabled(i));
+			           m_nav_buttons[static_cast<std::size_t>(i)].bounds(), page_live && nav_button_enabled(i));
 		}
 		set_widget_owner(out, 0, "screen:character_select");
 		m_overlay.agent_widgets(out);

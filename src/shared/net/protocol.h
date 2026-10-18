@@ -210,6 +210,29 @@ namespace hb::shared::net
 		chat_value_options = 0x0208, // server -> the CALLER ONLY: those values
 		// HB-0597 dyes (layout at the struct). Id MEASURED free on 2026-10-15.
 		use_item_on_item_request = 0x0209, // client: use this owned tool item on that owned target item
+		// HB-0562 whispers (layouts at the structs). Ids MEASURED free on 2026-10-15.
+		whisper_send_request = 0x020A,   // client: say this privately to the named character
+		whisper_message = 0x020B,        // server: a whisper to you, or the echo of one you sent
+		whisper_undelivered = 0x020C,    // server -> the SENDER ONLY: your whisper reached nobody, and why
+		whisper_presence_query = 0x020D, // client: which of these names are online
+		whisper_presence = 0x020E,       // server -> the CALLER ONLY: the online flag per asked name
+		// HB-0563 friends and ignores (layouts at the structs). Ids MEASURED free on 2026-10-16.
+		social_list = 0x020F,           // server -> the OWNER ONLY: both lists and the owner's visibility, complete
+		social_add_request = 0x0210,    // client: add this name to my friends or ignores
+		social_remove_request = 0x0211, // client: remove this name from my friends or ignores
+		social_result = 0x0212,         // server -> the CALLER ONLY: how an add, remove or visibility change went
+		friend_presence = 0x0213,       // server -> one viewer: listed friends whose shown presence changed, bundled
+		social_visibility_set = 0x0214, // client: who may see this field (level, map) of mine
+		// HB-0605 mail (layouts at the structs). Ids MEASURED free on 2026-10-16.
+		mail_inbox_request = 0x0215,  // client: send me my inbox (the mailbox dialog opened, or a refresh)
+		mail_inbox = 0x0216,          // server -> the OWNER ONLY: the inbox list, oldest first, at most 100 letters
+		mail_open_request = 0x0217,   // client: open this letter (marks it read)
+		mail_letter = 0x0218,         // server -> the OWNER ONLY: one letter's body and attachments
+		mail_take_request = 0x0219,   // client: take this attachment (or the gold) into my bag
+		mail_delete_request = 0x021A, // client: delete this letter (with attachments: it is returned to its sender)
+		mail_send_request = 0x021B,   // client: send this letter
+		mail_result = 0x021C,         // server -> the CALLER ONLY: how a send, take, delete or open went
+		mail_unread = 0x021D,         // server -> the OWNER ONLY: the unread count, at entry and on every change
 	};
 
 	// The inter-server block: [0x0100, 0x0200). Every id in it travels ONLY on the login <-> world link.
@@ -1202,6 +1225,7 @@ namespace hb::shared::net
 	{
 		say = 0,     // everyone who can SEE the speaker, whatever their faction
 		faction = 1, // the speaker's faction, plus travelers (who read both and may not send)
+		whisper = 2, // HB-0562: one named character; travels only as whisper_* messages, never chat_send_request
 	};
 
 	// Client -> server: I said this. The client waits for the broadcast rather than drawing its own line; the
@@ -1226,7 +1250,7 @@ namespace hb::shared::net
 		too_long = 3,       // over chat_text_size
 		empty = 4,          // nothing but whitespace
 		not_printable = 5,  // a byte outside 0x20-0x7E
-		bad_channel = 6,    // a channel value that is neither say nor faction
+		bad_channel = 6,    // a channel value that is neither say nor faction (whisper has its own message)
 		command_as_chat = 7, // a line starting with '/': commands travel as chat_command_request, never as chat
 	};
 
@@ -1352,6 +1376,258 @@ namespace hb::shared::net
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<chat_rejected> deserialize(const message& received);
+	};
+
+	// --- whispers (HB-0562) ---
+
+	// Client -> server: say this to one named character. Layout: fixed character_name_size target, then the text as a
+	// u16-length string under the chat caps (chat_text_size visible, chat_wire_text_size bytes), checked by the server.
+	struct whisper_send_request
+	{
+		static constexpr message_id id = message_id::whisper_send_request;
+
+		std::string target_name; // <= character_name_size
+		std::string text;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<whisper_send_request> deserialize(const message& received);
+	};
+
+	// whisper_message.direction
+	enum class whisper_direction : std::uint8_t
+	{
+		received = 0, // someone whispered you; the correspondent is the sender
+		sent = 1,     // the echo of your own whisper; the correspondent is the recipient
+	};
+
+	// Server -> client: delivered to the recipient (received) and echoed to the sender (sent). Layout: u8 direction,
+	// fixed character_name_size correspondent, u8 correspondent side, u8 correspondent gm, u16-length text.
+	struct whisper_message
+	{
+		static constexpr message_id id = message_id::whisper_message;
+
+		whisper_direction direction = whisper_direction::received;
+		std::string correspondent_name;      // RAW, never localized
+		std::uint8_t correspondent_side = 0; // hb::shared::game::faction as a plain value
+		std::uint8_t correspondent_gm = 0;   // 1 = in GM mode when the line was sent
+		std::string text;                    // shortcodes unresolved
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<whisper_message> deserialize(const message& received);
+	};
+
+	// Why a whisper reached nobody. An ignoring recipient reads as not_online, so ignoring is never revealed.
+	// Never renumber a value.
+	enum class whisper_undelivered_reason : std::uint8_t
+	{
+		not_online = 0,
+		no_such_character = 1,
+		to_self = 2,
+	};
+
+	// Server -> the SENDER ONLY. Layout: fixed character_name_size target (as the sender wrote it), u8 reason.
+	struct whisper_undelivered
+	{
+		static constexpr message_id id = message_id::whisper_undelivered;
+
+		std::string target_name;
+		whisper_undelivered_reason reason = whisper_undelivered_reason::not_online;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<whisper_undelivered> deserialize(const message& received);
+	};
+
+	// The most names one presence query may ask about (a u8 count on the wire).
+	inline constexpr std::size_t max_whisper_presence_names = 32;
+
+	// Client -> server: are these characters online? Layout: u8 count (<= max_whisper_presence_names), then count
+	// fixed character_name_size names. Deserialize refuses a larger count or trailing bytes.
+	struct whisper_presence_query
+	{
+		static constexpr message_id id = message_id::whisper_presence_query;
+
+		std::vector<std::string> names;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<whisper_presence_query> deserialize(const message& received);
+	};
+
+	struct whisper_presence_entry
+	{
+		std::string name;
+		std::uint8_t online = 0; // 0 or 1; an ignoring character reads 0
+
+		[[nodiscard]] bool operator==(const whisper_presence_entry&) const = default;
+	};
+
+	// Server -> the CALLER ONLY. Layout: u8 count (<= max_whisper_presence_names), then per entry the fixed
+	// character_name_size name and a u8 online flag. Deserialize refuses a larger count or trailing bytes.
+	struct whisper_presence
+	{
+		static constexpr message_id id = message_id::whisper_presence;
+
+		std::vector<whisper_presence_entry> entries;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<whisper_presence> deserialize(const message& received);
+	};
+
+	// --- friends and ignores (HB-0563) ---
+
+	// The most entries each list may hold; the server refuses an add past it (list_full).
+	inline constexpr std::size_t max_social_friends = 50;
+	inline constexpr std::size_t max_social_ignores = 50;
+	// A withheld level travels as 0 (no character is level 0) and a withheld or offline map as an empty name.
+	inline constexpr std::uint16_t social_hidden_level = 0;
+
+	// Which list a request or result is about. Never renumber a value.
+	enum class social_kind : std::uint8_t
+	{
+		friends = 0,
+		ignores = 1,
+	};
+
+	// What a social_result answers. Never renumber a value.
+	enum class social_operation : std::uint8_t
+	{
+		add = 0,
+		remove = 1,
+		set_visibility = 2,
+	};
+
+	// Why a social request went the way it did. Never renumber a value.
+	enum class social_reason : std::uint8_t
+	{
+		ok = 0,
+		no_such_character = 1,
+		already_listed = 2,
+		not_listed = 3,
+		list_full = 4,
+		self = 5,          // a character cannot list itself
+		other_faction = 6, // friends are same-faction only
+		traveler = 7,      // a traveler has no friends list
+		bad_value = 8,     // a visibility field or value outside its enum
+		try_again = 9,     // the server could not check the name just now; nothing changed
+	};
+
+	// Who may see one field of a character's presence. Stored in hb_player.characters (level_visibility,
+	// map_visibility) with the same values. Never renumber a value.
+	enum class social_visibility : std::uint8_t
+	{
+		hidden = 0,       // nobody
+		added = 1,        // only characters on MY friends list (the default)
+		anyone = 2,       // every same-faction character who lists me
+	};
+	inline constexpr social_visibility social_visibility_default = social_visibility::added;
+
+	// The presence fields a character can withhold, each with its own social_visibility. Never renumber a value.
+	enum class social_visibility_field : std::uint8_t
+	{
+		level = 0,
+		map = 1,
+	};
+	inline constexpr std::size_t social_visibility_field_count = 2;
+
+	// One friend as a viewer may see them: offline or ignoring reads online 0, hidden level, empty map.
+	struct friend_presence_entry
+	{
+		std::string name;      // <= character_name_size, the friend's own spelling
+		std::uint8_t online = 0;
+		std::uint16_t level = social_hidden_level;
+		std::string map_name;  // <= map_name_size, the RAW internal map name; empty = withheld or offline
+
+		[[nodiscard]] bool operator==(const friend_presence_entry&) const = default;
+	};
+	// name + online + level + map
+	inline constexpr std::size_t friend_presence_entry_wire_size =
+		character_name_size + sizeof(std::uint8_t) + sizeof(std::uint16_t) + map_name_size;
+
+	// Server -> the OWNER ONLY, at world entry and after every change to either list or the visibility. Layout:
+	// u8 field count (== social_visibility_field_count), that many u8 social_visibility (indexed by
+	// social_visibility_field); u8 friend count (<= max_social_friends), per friend a friend_presence_entry (fixed
+	// name, u8 online, u16 level, fixed map_name_size map); u8 ignore count (<= max_social_ignores), per ignore a
+	// fixed character_name_size name. A traveler's friend count is always 0. Deserialize refuses a wrong field count,
+	// a count over its cap, an out-of-range visibility or trailing bytes.
+	struct social_list
+	{
+		static constexpr message_id id = message_id::social_list;
+
+		std::array<social_visibility, social_visibility_field_count> visibility{social_visibility_default,
+		                                                                         social_visibility_default};
+		std::vector<friend_presence_entry> friends;
+		std::vector<std::string> ignores;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<social_list> deserialize(const message& received);
+	};
+
+	// Client -> server. Layout: u8 social_kind, fixed character_name_size name. Deserialize refuses an unknown kind or
+	// trailing bytes.
+	struct social_add_request
+	{
+		static constexpr message_id id = message_id::social_add_request;
+
+		social_kind kind = social_kind::friends;
+		std::string name;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<social_add_request> deserialize(const message& received);
+	};
+
+	// Client -> server. Layout as social_add_request.
+	struct social_remove_request
+	{
+		static constexpr message_id id = message_id::social_remove_request;
+
+		social_kind kind = social_kind::friends;
+		std::string name;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<social_remove_request> deserialize(const message& received);
+	};
+
+	// Server -> the CALLER ONLY. Layout: u8 social_kind, u8 social_operation, u8 social_reason, fixed
+	// character_name_size name (as the caller wrote it; empty for set_visibility, whose kind is friends and ignored).
+	// An ok add or remove is followed by a fresh social_list. Deserialize refuses an unknown kind or operation or trailing
+	// bytes; the reason passes unchecked so a client can fall back on one newer than it knows.
+	struct social_result
+	{
+		static constexpr message_id id = message_id::social_result;
+
+		social_kind kind = social_kind::friends;
+		social_operation operation = social_operation::add;
+		social_reason reason = social_reason::ok;
+		std::string name;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<social_result> deserialize(const message& received);
+	};
+
+	// Server -> one viewer, at most once per sim tick: every listed friend whose shown presence changed (entered,
+	// left, changed map, levelled, or changed what the viewer may see). Layout: u8 count (1..max_social_friends),
+	// then count friend_presence_entry. Deserialize refuses a larger count or trailing bytes.
+	struct friend_presence
+	{
+		static constexpr message_id id = message_id::friend_presence;
+
+		std::vector<friend_presence_entry> entries;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<friend_presence> deserialize(const message& received);
+	};
+
+	// Client -> server: who may see one field of my presence. Layout: u8 field, u8 value, both RAW (the server
+	// validates them against social_visibility_field and social_visibility and answers bad_value). Deserialize refuses
+	// trailing bytes. Any the server's bucket drops earn one social_list at the next sim tick, so the client snaps back.
+	struct social_visibility_set
+	{
+		static constexpr message_id id = message_id::social_visibility_set;
+
+		std::uint8_t field = 0;
+		std::uint8_t value = 0;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<social_visibility_set> deserialize(const message& received);
 	};
 
 	// DEBUG aid: kill the character I am playing (DEF_CLAUDE_TESTING on both sides; the id stays unconditional).
@@ -2510,6 +2786,220 @@ namespace hb::shared::net
 		}
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<inventory_update> deserialize(const message& received);
+	};
+
+	// --- mail (HB-0605) ---
+
+	// A letter's text caps: VISIBLE characters under rich_text typed_syntax (a body '\n' counts as one), and the hard
+	// byte caps on the wire and in hb_player mail_letters.
+	inline constexpr std::size_t mail_subject_visible_size = 64;
+	inline constexpr std::size_t mail_subject_wire_size = 256;
+	inline constexpr std::size_t mail_body_visible_size = 512;
+	inline constexpr std::size_t mail_body_wire_size = 2048;
+	// The most line breaks a body may hold; the subject holds none.
+	inline constexpr std::size_t mail_body_max_line_breaks = 32;
+	// The attachments one letter carries, non-zero gold counting as one of them.
+	inline constexpr std::size_t max_mail_attachments = 5;
+	// The letters one mail_inbox shows (the oldest first); the rest wait in the table and appear as room frees.
+	inline constexpr std::size_t max_mail_shown = 100;
+	// The player letters an inbox may hold before a player send to it is refused (inbox_full). System, GM and returned
+	// letters do not count.
+	inline constexpr std::size_t max_mail_player_letters = 30;
+	// What one player letter costs to send, in gold (the attachments cost nothing more).
+	inline constexpr std::int64_t mail_postage_gold = 100;
+	// A player letter goes back to its sender this long after it was sent: seven days.
+	inline constexpr std::int64_t mail_expiry_seconds = 7 * 24 * 60 * 60;
+
+	// Who sent a letter. Stored in hb_player mail_letters.sender_kind with the same values. Never renumber a value.
+	enum class mail_sender_kind : std::uint8_t
+	{
+		player = 0,
+		gm = 1,     // a GM in GM mode who ticked "send as GM": the GM icon and the sender's name
+		system = 2, // the server itself (bag overflow, grants); no sender name
+	};
+
+	// What a mail_result answers. Never renumber a value.
+	enum class mail_operation : std::uint8_t
+	{
+		send = 0,
+		take = 1,
+		delete_letter = 2,
+		open = 3,
+	};
+
+	// Why a mail request went the way it did. Never renumber a value.
+	enum class mail_reason : std::uint8_t
+	{
+		ok = 0,
+		not_at_mailbox = 1,         // no open mailbox dialog in range
+		no_such_character = 2,
+		self = 3,                   // a letter to yourself
+		other_faction = 4,          // player mail reaches the sender's own faction only (a traveler receives none)
+		traveler = 5,               // a traveler sends no player mail
+		cannot_receive = 6,         // the recipient ignores the sender
+		inbox_full = 7,             // the recipient already holds max_mail_player_letters player letters
+		too_many_attachments = 8,   // past max_mail_attachments, gold counting as one
+		item_bound = 9,             // an attachment may not leave the character
+		item_missing = 10,          // an attachment is not a bag item of the sender (or the letter lacks that item)
+		not_enough_gold = 11,       // the postage plus the attached gold is more than the sender carries
+		text_too_long = 12,         // past a visible or byte cap
+		text_invalid = 13,          // a character outside the allowed set, or too many line breaks
+		letter_gone = 14,           // no such letter in this inbox (taken, deleted or returned meanwhile)
+		bag_full = 15,              // the attachment does not fit the bag (or the purse)
+		take_attachments_first = 16, // a letter that cannot be returned keeps its attachments until they are taken
+		not_gm = 17,                // as_gm asked by a session not in GM mode
+		try_again = 18,             // the server could not check just now; nothing changed
+		stack_full = 19,            // take: the player already carries a full stack of this item
+	};
+
+	// mail_inbox_entry.flags
+	inline constexpr std::uint8_t mail_flag_read = 0x01;
+	inline constexpr std::uint8_t mail_flag_returned = 0x02;
+
+	// Client -> server. No payload. Deserialize refuses trailing bytes.
+	struct mail_inbox_request
+	{
+		static constexpr message_id id = message_id::mail_inbox_request;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<mail_inbox_request> deserialize(const message& received);
+	};
+
+	// One letter as the inbox list shows it.
+	struct mail_inbox_entry
+	{
+		std::uint64_t letter_id = 0;
+		mail_sender_kind sender_kind = mail_sender_kind::player;
+		std::string sender_name;          // <= character_name_size, RAW; empty for system mail
+		std::string subject;              // <= mail_subject_wire_size bytes, rich_text source (typed_syntax)
+		std::int64_t sent_at = 0;         // unix seconds
+		std::int64_t expires_at = 0;      // unix seconds; 0 = never (system, GM and returned letters)
+		std::uint8_t flags = 0;           // mail_flag_read | mail_flag_returned
+		std::uint8_t attachment_count = 0; // items plus one for non-zero gold
+		std::int64_t gold = 0;
+
+		[[nodiscard]] bool operator==(const mail_inbox_entry&) const = default;
+	};
+
+	// Server -> the OWNER ONLY, after an inbox request and after every ok send, take or delete (and an arrival or a return
+	// while the mailbox is open). Layout: u16 total_count (every letter held, may exceed the shown ones), u8 shown_count
+	// (<= max_mail_shown), then per letter: u64 letter_id, u8 sender_kind, fixed character_name_size sender_name,
+	// u16-length subject, i64 sent_at, i64 expires_at, u8 flags, u8 attachment_count, i64 gold. Oldest first.
+	// Deserialize refuses a count over the cap, an unknown sender kind, a subject over its byte cap or trailing bytes.
+	struct mail_inbox
+	{
+		static constexpr message_id id = message_id::mail_inbox;
+
+		std::uint16_t total_count = 0;
+		std::vector<mail_inbox_entry> letters;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<mail_inbox> deserialize(const message& received);
+	};
+
+	// Client -> server. Layout: u64 letter_id. Deserialize refuses trailing bytes.
+	struct mail_open_request
+	{
+		static constexpr message_id id = message_id::mail_open_request;
+
+		std::uint64_t letter_id = 0;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<mail_open_request> deserialize(const message& received);
+	};
+
+	// Server -> the OWNER ONLY, after an ok open and after every ok take. Layout: u64 letter_id, u16-length body (<=
+	// mail_body_wire_size bytes), i64 gold, u8 item_count (<= max_mail_attachments), then per item the inventory_item
+	// row exactly as inventory_update carries it (inventory_item_wire_size bytes; location 3 = mail, the guid is the
+	// take handle). Deserialize refuses a count over the cap, a body over its byte cap or trailing bytes.
+	struct mail_letter
+	{
+		static constexpr message_id id = message_id::mail_letter;
+
+		std::uint64_t letter_id = 0;
+		std::string body;
+		std::int64_t gold = 0;
+		std::vector<inventory_item> items;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<mail_letter> deserialize(const message& received);
+	};
+
+	// The item_guid that takes a letter's gold.
+	inline constexpr std::uint64_t mail_take_gold = 0;
+
+	// Client -> server. Layout: u64 letter_id, u64 item_guid (mail_take_gold = the gold). Deserialize refuses trailing
+	// bytes.
+	struct mail_take_request
+	{
+		static constexpr message_id id = message_id::mail_take_request;
+
+		std::uint64_t letter_id = 0;
+		std::uint64_t item_guid = mail_take_gold;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<mail_take_request> deserialize(const message& received);
+	};
+
+	// Client -> server. Layout: u64 letter_id. The client confirms first when attachments remain (they go back to the
+	// sender). Deserialize refuses trailing bytes.
+	struct mail_delete_request
+	{
+		static constexpr message_id id = message_id::mail_delete_request;
+
+		std::uint64_t letter_id = 0;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<mail_delete_request> deserialize(const message& received);
+	};
+
+	// Client -> server. Layout: fixed character_name_size recipient, u16-length subject, u16-length body, i64 gold,
+	// u8 item_count (<= max_mail_attachments), u64 guid each, u8 as_gm (0 or 1). The text and gold are RAW: the server
+	// checks them (text_too_long, text_invalid, too_many_attachments with gold). Deserialize refuses a count over the
+	// cap, an as_gm other than 0 or 1, or trailing bytes.
+	struct mail_send_request
+	{
+		static constexpr message_id id = message_id::mail_send_request;
+
+		std::string recipient_name; // <= character_name_size
+		std::string subject;
+		std::string body;
+		std::int64_t gold = 0;
+		std::vector<std::uint64_t> item_guids;
+		std::uint8_t as_gm = 0;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<mail_send_request> deserialize(const message& received);
+	};
+
+	// Server -> the CALLER ONLY. Layout: u8 mail_operation, u8 mail_reason, u64 letter_id (0 for a send), fixed
+	// character_name_size recipient (a send only: as resolved, or as typed when refused before resolving). An ok send,
+	// take or delete is followed by a fresh mail_inbox (and a take by its mail_letter). Deserialize refuses an unknown
+	// operation or trailing bytes; the reason passes unchecked so a client can fall back on one newer than it knows.
+	struct mail_result
+	{
+		static constexpr message_id id = message_id::mail_result;
+
+		mail_operation operation = mail_operation::send;
+		mail_reason reason = mail_reason::ok;
+		std::uint64_t letter_id = 0;
+		std::string recipient_name;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<mail_result> deserialize(const message& received);
+	};
+
+	// Server -> the OWNER ONLY, once the inbox has loaded at world entry and whenever the count changes (an arrival, an
+	// open, a return), mailbox open or not. Layout: u16 unread_count (every unread letter held). Deserialize refuses
+	// trailing bytes.
+	struct mail_unread
+	{
+		static constexpr message_id id = message_id::mail_unread;
+
+		std::uint16_t unread_count = 0;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<mail_unread> deserialize(const message& received);
 	};
 
 	// One owned item's new durability (HB-0335).

@@ -53,7 +53,7 @@ namespace hb::client
 		{
 			if (!line.empty())
 			{
-				rows.push_back(row_spec{row_kind::line, rich_text::escape(line), {}, tooltip_style::name_color});
+				rows.push_back(row_spec{row_kind::line, rich_text::escape(line), {}, ui_colors::tooltip_name});
 			}
 		}
 	}
@@ -65,16 +65,16 @@ namespace hb::client
 			if (!value.empty())
 			{
 				rows.push_back(row_spec{row_kind::grid, lang::localized(label_key), std::move(value),
-				                        tooltip_style::label_color, value_ink});
+				                        ui_colors::tooltip_desc, value_ink});
 			}
 		};
 		grid("item.tooltip.label.damage", item_text::damage_value(item.damage_min, item.damage_max),
-		     tooltip_style::name_color);
-		grid("item.tooltip.label.defense", item_text::defense_value(item.defense), tooltip_style::name_color);
+		     ui_colors::tooltip_name);
+		grid("item.tooltip.label.defense", item_text::defense_value(item.defense), ui_colors::tooltip_name);
 		// red when broken: unusable until repaired
 		const bool broken = item.max_durability > 0 && item.current_durability == 0;
 		grid("item.tooltip.label.durability", item_text::durability_value(item.current_durability, item.max_durability),
-		     broken ? ui_colors::requirement_unmet : tooltip_style::name_color);
+		     broken ? ui_colors::requirement_unmet : ui_colors::tooltip_name);
 		if (item.mastery_id == hb::shared::net::mastery_not_applicable)
 		{
 			return;
@@ -89,7 +89,7 @@ namespace hb::client
 			const std::size_t slot = static_cast<std::size_t>(mastery.id);
 			const int held = slot < ctx.wearer_mastery_pct.size() ? ctx.wearer_mastery_pct[slot] : no_mastery_pct;
 			grid("item.tooltip.label.mastery", item_text::mastery_value(name, std::max(0, held)),
-			     tooltip_style::name_color);
+			     ui_colors::tooltip_name);
 		}
 	}
 
@@ -104,7 +104,7 @@ namespace hb::client
 			const bool unmet =
 				ctx.wearer_sex >= 0 && !hb::shared::game::sex_can_wear(item.sex_restriction, ctx.wearer_sex);
 			lines.push_back(row_spec{row_kind::line, rich_text::escape(sex), {},
-			                         unmet ? ui_colors::requirement_unmet : tooltip_style::stat_color});
+			                         unmet ? ui_colors::requirement_unmet : ui_colors::tooltip_stat});
 		}
 		const std::string faction = item_text::faction_restriction_line(item.faction_restriction);
 		if (!faction.empty())
@@ -113,7 +113,7 @@ namespace hb::client
 			const bool unmet = !ctx.wearer_gm_mode && ctx.wearer_faction != unknown_wearer_faction &&
 			                   !hb::shared::game::faction_can_use(item.faction_restriction, ctx.wearer_faction);
 			lines.push_back(row_spec{row_kind::line, rich_text::escape(faction), {},
-			                         unmet ? ui_colors::requirement_unmet : tooltip_style::stat_color});
+			                         unmet ? ui_colors::requirement_unmet : ui_colors::tooltip_stat});
 		}
 		if (lines.empty())
 		{
@@ -147,11 +147,11 @@ namespace hb::client
 			// a penalty reads red with the same "<when>:" lead (user ruling, HB-0388)
 			const bool penalty = item_text::effect_is_penalty(effect->kind);
 			rows.push_back(row_spec{row_kind::line, std::move(line), {},
-			                        penalty ? ui_colors::requirement_unmet : tooltip_style::effect_color});
+			                        penalty ? ui_colors::requirement_unmet : ui_colors::tooltip_effect});
 			if (static_cast<hb::shared::game::item_effect>(effect->kind) == hb::shared::game::item_effect::dye_item)
 			{
 				rows.push_back(row_spec{row_kind::line, item_text::dye_color_markup(effect->value_min), {},
-				                        tooltip_style::effect_color});
+				                        ui_colors::tooltip_effect});
 			}
 		}
 	}
@@ -161,18 +161,28 @@ namespace hb::client
 		for (const item_text::set_block& set : item_text::set_blocks(ctx.content, item.item_id, ctx.worn_item_ids))
 		{
 			rows.push_back(row_spec{row_kind::rule});
-			rows.push_back(row_spec{row_kind::line, set.header, {}, tooltip_style::accent_color});
+			rows.push_back(row_spec{row_kind::line, set.header, {}, ui_colors::tooltip_accent});
 			for (const item_text::set_piece& piece : set.pieces)
 			{
-				const color& ink = piece.worn ? tooltip_style::stat_color : tooltip_style::dim_color;
+				const color& ink = piece.worn ? ui_colors::tooltip_stat : ui_colors::tooltip_dim;
 				rows.push_back(row_spec{row_kind::piece, rich_text::escape(piece.name), {}, ink, ink, piece.worn});
 			}
 			for (const item_text::set_step& step : set.steps)
 			{
 				rows.push_back(row_spec{row_kind::line, step.text, {},
-				                        step.active ? tooltip_style::effect_color : tooltip_style::dim_color});
+				                        step.active ? ui_colors::tooltip_effect : ui_colors::tooltip_dim});
 			}
 		}
+	}
+
+	std::uint64_t inventory_panel::worn_items_hash(std::span<const int> worn_item_ids)
+	{
+		std::uint64_t hash = fnv_offset_basis;
+		for (const int id : worn_item_ids)
+		{
+			hash = (hash ^ static_cast<std::uint64_t>(static_cast<std::uint32_t>(id))) * fnv_prime;
+		}
+		return hash;
 	}
 
 	inventory_panel::tooltip_key inventory_panel::key_of(screen_context& ctx, const panel_item& item,
@@ -189,7 +199,7 @@ namespace hb::client
 		key.wearer_sex = ctx.wearer_sex;
 		key.wearer_faction = ctx.wearer_faction;
 		key.wearer_gm_mode = ctx.wearer_gm_mode;
-		key.worn_item_ids = ctx.worn_item_ids;
+		key.worn_items_hash = worn_items_hash(ctx.worn_item_ids);
 		const std::size_t slot = static_cast<std::size_t>(std::max(0, item.mastery_id));
 		key.mastery_pct = item.mastery_id >= 0 && slot < ctx.wearer_mastery_pct.size() ? ctx.wearer_mastery_pct[slot]
 		                                                                                 : no_mastery_pct;
@@ -202,20 +212,20 @@ namespace hb::client
 	{
 		std::vector<row_spec> rows;
 		// server content (the name, the description) goes in escaped, so it is shown whole and never read as markup
-		const std::string name = rich_text::escape(item_text::display_name(ctx.content, item.name, item.item_id));
+		const std::string name = rich_text::escape(item_text::display_name(ctx.content, item.name));
 		if (item.item_type == static_cast<std::uint16_t>(hb::shared::game::item_type::currency))
 		{
 			// currency is one line: the name, and the amount growing leftward from the right edge
 			rows.push_back(row_spec{row_kind::currency, name, item_text::currency_amount(item.quantity),
-			                        tooltip_style::name_color, tooltip_style::name_color});
+			                        ui_colors::tooltip_name, ui_colors::tooltip_name});
 			add_binding_rows(rows, item);
 			return rows;
 		}
-		rows.push_back(row_spec{row_kind::name, name, {}, tooltip_style::name_color});
+		rows.push_back(row_spec{row_kind::name, name, {}, ui_colors::tooltip_name});
 		const std::string sub = item_text::sub_line(item.item_sub_type, item.equip_position, item.quantity);
 		if (!sub.empty())
 		{
-			rows.push_back(row_spec{row_kind::sub, sub, {}, tooltip_style::accent_color});
+			rows.push_back(row_spec{row_kind::sub, sub, {}, ui_colors::tooltip_accent});
 		}
 		add_binding_rows(rows, item);
 		add_stat_rows(rows, ctx, item);
@@ -234,8 +244,8 @@ namespace hb::client
 		const bool has_body = std::any_of(rows.begin(), rows.end(), [](const row_spec& row)
 		                                  { return row.kind != row_kind::name && row.kind != row_kind::sub; });
 		rows.push_back(row_spec{has_body ? row_kind::footer : row_kind::grid, item_text::footer_material(item.material_type),
-		                        footer_price_of(item), tooltip_style::label_color,
-		                        tooltip_style::label_color});
+		                        footer_price_of(item), ui_colors::tooltip_desc,
+		                        ui_colors::tooltip_desc});
 		namespace loc = hb::shared::game::localization;
 		const std::string description =
 			ctx.content.localization().resolve(loc::ns_item, item.name, loc::field_description, item.description);
@@ -243,7 +253,7 @@ namespace hb::client
 		{
 			std::string text = lang::localized("item.tooltip.description");
 			lang::inject(text, "{text}", rich_text::escape(description));
-			rows.push_back(row_spec{row_kind::description, std::move(text), {}, tooltip_style::faint_color});
+			rows.push_back(row_spec{row_kind::description, std::move(text), {}, ui_colors::tooltip_faint});
 		}
 		return rows;
 	}
@@ -318,7 +328,7 @@ namespace hb::client
 				// a rule sits in a gap above and below; the footer's text follows its own rule
 				y += tooltip_style::section_gap;
 				row.top = y;
-				y += divider_thickness + tooltip_style::section_gap;
+				y += tooltip_style::divider_thickness + tooltip_style::section_gap;
 				if (kind == row_kind::footer)
 				{
 					y += std::max(row.left.height, row.right.height);
@@ -348,18 +358,7 @@ namespace hb::client
 
 		// minimal rounded chrome: the backing, the header band inside its top corners, the line under the band and
 		// the 1px border last, all smooth at the output pixels (HB-0493)
-		const rect box{box_x, box_y, layout.width, layout.height};
-		fill_rounded_rect(target, box, ui_corner_radius_tooltip, tooltip_style::fill_color);
-		target.push_clip(rect{box_x, box_y, layout.width, layout.band_height});
-		fill_rounded_rect(target, box, ui_corner_radius_tooltip, tooltip_style::band_color);
-		target.pop_clip();
-		if (layout.band_height < layout.height)
-		{
-			target.fill_rect(rect{box_x, box_y + layout.band_height - tooltip_style::band_rule_thickness, layout.width,
-			                      tooltip_style::band_rule_thickness},
-			                 tooltip_style::border_color);
-		}
-		stroke_rounded_rect(target, box, ui_corner_radius_tooltip, tooltip_style::border_color);
+		tooltip_style::draw_box(target, rect{box_x, box_y, layout.width, layout.height}, layout.band_height);
 
 		const int left = box_x + tooltip_style::pad_x;
 		const int right = box_x + layout.width - tooltip_style::pad_x;
@@ -371,12 +370,12 @@ namespace hb::client
 			int text_top = box_y + row.top;
 			if (spec.kind == row_kind::rule || spec.kind == row_kind::footer)
 			{
-				target.fill_rect(rect{left, text_top, content_w, divider_thickness}, tooltip_style::divider_color);
+				tooltip_style::draw_divider(target, left, text_top, content_w);
 				if (spec.kind == row_kind::rule)
 				{
 					continue;
 				}
-				text_top += divider_thickness + tooltip_style::section_gap;
+				text_top += tooltip_style::divider_thickness + tooltip_style::section_gap;
 			}
 			const rich_text::faces face_set = faces_of(spec.kind, faces);
 			const int text_x = spec.kind == row_kind::piece ? left + tooltip_style::piece_indent : left;
@@ -392,7 +391,7 @@ namespace hb::client
 			{
 				faces.icons.draw_icon_scaled(target, ui_icons::check, static_cast<float>(right - tick_width(faces)),
 				                             static_cast<float>(text_top), tooltip_style::item_stat_scale,
-				                             tooltip_style::effect_color);
+				                             ui_colors::tooltip_effect);
 			}
 		}
 	}

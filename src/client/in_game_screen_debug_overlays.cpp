@@ -475,9 +475,8 @@ namespace hb::client
 		// each streamed object's display id, hugging the bottom-right corner of its art bounds
 		for (const auto& [object_id, object] : m_map_objects)
 		{
-			const game::object_sheet_cell cell = game::object_sheet_cell_of(object.display_id);
-			const hb::shared::sprite_sheet::sprite_frame frame =
-				m_context.object_sprites[cell.sprite].get_frame(cell.frame);
+			const object_art_ref art_ref = object_art_of(object.display_id);
+			const hb::shared::sprite_sheet::sprite_frame frame = art_ref.art->get_frame(art_ref.frame);
 			const double art_left = object.tile_x * tile_pixels - object_anchor_offset + frame.pivot_x;
 			const double art_top = object.tile_y * tile_pixels - object_anchor_offset + frame.pivot_y;
 			const std::string text = std::to_string(object.display_id);
@@ -500,9 +499,8 @@ namespace hb::client
 			return;
 		}
 		const auto& object = found->second;
-		const game::object_sheet_cell cell = game::object_sheet_cell_of(object.display_id);
-		const hb::shared::sprite_sheet::sprite_frame frame =
-			m_context.object_sprites[cell.sprite].get_frame(cell.frame);
+		const object_art_ref art_ref = object_art_of(object.display_id);
+		const hb::shared::sprite_sheet::sprite_frame frame = art_ref.art->get_frame(art_ref.frame);
 		const double art_left = object.tile_x * tile_pixels - object_anchor_offset + frame.pivot_x;
 		const double art_top = object.tile_y * tile_pixels - object_anchor_offset + frame.pivot_y;
 		const int left = static_cast<int>(std::lround(to_ui_x(art_left)));
@@ -584,7 +582,7 @@ namespace hb::client
 
 	void in_game_screen::draw_fps_counter(renderer& target)
 	{
-		const fps_display mode = m_context.game.fps;
+		const fps_display mode = m_context.game.fps_readout;
 		if (mode == fps_display::none)
 		{
 			return;

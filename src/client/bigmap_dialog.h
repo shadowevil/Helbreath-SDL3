@@ -1,6 +1,7 @@
 #pragma once
 
 #include "dialog.h"
+#include "ui_press_state.h"
 
 #include <cstdint>
 #include <string>
@@ -38,11 +39,12 @@ namespace hb::client
 		[[nodiscard]] bool scales_with_ui_scale() const override { return false; } // full-screen: ignore the UI scale
 		[[nodiscard]] int page_content_height(int /*page*/) const override { return 0; }
 		// keep events mid-pan, and while the X is held so its release always arrives
-		[[nodiscard]] bool page_is_capturing() const override { return m_panning || m_close_held; }
+		[[nodiscard]] bool page_is_capturing() const override { return m_panning || m_close.armed(); }
 		void layout_page(int /*page*/, const rect& /*area*/, int /*top_y*/, screen_context& /*ctx*/) override {}
 		void render_background(renderer& target, screen_context& ctx) override;
 		void render_contents(renderer& /*t*/, int /*p*/, const rect& /*a*/, screen_context& /*c*/) override {}
 		bool handle_page_event(const event& incoming, int page, screen_context& ctx) override;
+		void cancel_page_press() override; // a modal took the pointer: no pan and no armed X left behind
 
 	private:
 		// re-fits the panel to the view (keeping its centre once placed) and remembers the art scale; per frame
@@ -64,6 +66,7 @@ namespace hb::client
 			hover,
 			pressed,
 		};
+		[[nodiscard]] close_state close_look() const;
 
 		// the bar at 100% (in_game_screen's), the floor until the manager hands over the real one
 		static constexpr int action_bar_height = 82;
@@ -108,9 +111,8 @@ namespace hb::client
 		bool m_panning = false;
 		int m_pan_last_x = 0;
 		int m_pan_last_y = 0;
-		close_state m_close_state = close_state::normal;
-		// a left press began on the X and has not been released: a move only redraws it, never disarms it (HB-0189)
-		bool m_close_held = false;
+		// the window's own close X: the kit's press_state (a move only redraws a held press, never disarms it, HB-0189)
+		press_state m_close;
 	};
 
 } // namespace hb::client

@@ -148,7 +148,7 @@ namespace hb::client
 		// enlarged art (xBR blended over the sharp resample) and magnified pixel-art seams
 		int world_antialiasing = aa_strength_off;
 		int ui_antialiasing = ui_aa_strength_default;
-		// the trees' gentle canopy sway; off = trees draw static
+		// the trees' wind animation; off = each tree finishes its cycle and rests on its first wind frame
 		bool tree_sway = true;
 		// the ripple an invisible body's rows move in, never its translucency (spells.md 4.80)
 		bool invisibility_ripple = true;

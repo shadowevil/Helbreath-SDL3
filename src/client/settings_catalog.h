@@ -23,11 +23,14 @@ namespace hb::client::settings_catalog
 
 	enum class category : std::uint8_t
 	{
-		graphics,
-		game,
-		sound, // the volume rows are generated per channel; the specific-sound toggles below them are table rows
 		system,
+		graphics,
+		user_interface, // the UI's own size, the HUD read-outs and chat (HB-0610; never "interface", a Win32 macro)
+		gameplay,
+		sound, // the volume rows are generated per channel; the specific-sound toggles below them are table rows
 		debug,
+
+		count, // the number of categories (a per-category table's size), never a category itself
 	};
 
 	// which control draws the row. `info` is a System read-out: a live value with no control at all.
@@ -49,25 +52,30 @@ namespace hb::client::settings_catalog
 		aspect_ratio,
 		refresh_rate,
 		vsync,
-		ui_scale,
-		bar_scale,
-		cursor_scale,
 		world_antialiasing,
-		ui_antialiasing,
 		shadows,
 		tree_sway,
 		invisibility_ripple,
-		tap_marker,
 
-		// --- game ---
+		// --- interface ---
+		ui_scale,
+		action_bar_scale,
+		cursor_scale,
+		ui_antialiasing,
+		show_minimap,
 		show_stat_values,
-		stat_format,
 		show_exp_value,
+		stat_format,
 		exp_format,
 		fps_readout,
-		show_minimap,
 		ground_names,
 		chat_resizable,
+		chat_font_size,
+		friend_online_notice,
+
+		// --- gameplay ---
+		run_toggle,
+		tap_marker,
 		dont_warn_drop,
 		dont_warn_sell,
 
@@ -90,7 +98,6 @@ namespace hb::client::settings_catalog
 		debug_object_ids,
 		debug_overview,
 		debug_free_cam,
-		debug_run,
 		debug_shadow,
 		debug_zoom,
 		debug_minimap,

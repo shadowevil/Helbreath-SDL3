@@ -266,6 +266,7 @@ namespace hb::shared::game
 		inventory = 0,
 		equipped = 1,
 		storage = 2,
+		mail = 3, // an attachment of hb_player mail_letters (player_items.mail_letter_id), held by the letter's holder
 	};
 
 	// WHEN a configured item effect fires (item_effects.trigger_type); none = never (an unused row).

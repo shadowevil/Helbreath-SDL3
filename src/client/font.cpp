@@ -133,8 +133,15 @@ namespace hb::client
 		}
 	}
 
+	std::uint64_t font::next_generation()
+	{
+		static std::uint64_t counter = 0; // the UI thread alone mints and bakes fonts
+		return ++counter;
+	}
+
 	void font::rebake_on_use(renderer& target, float device_scale)
 	{
+		m_generation = next_generation();
 		m_bake_target = &target;
 		m_pending_scale = device_scale;
 		m_bake_pending = true;
@@ -176,6 +183,7 @@ namespace hb::client
 
 	void font::rebake(renderer& target, float device_scale) const
 	{
+		m_generation = next_generation();
 		m_bake_pending = false; // an immediate bake supersedes any owed one
 		if (m_ttf_data.empty())
 		{

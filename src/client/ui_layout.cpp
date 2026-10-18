@@ -13,6 +13,28 @@
 
 namespace hb::client
 {
+
+	void draw_item_slot(renderer& target, const rect& box, item_slot_state state, bool accent)
+	{
+		const color fill = state == item_slot_state::locked ? ui_colors::item_slot_locked_fill
+		                                                    : ui_colors::item_slot_fill;
+		const color rim = state == item_slot_state::hot ? ui_colors::item_slot_border_hot
+		                  : accent                     ? ui_colors::item_slot_border_accent
+		                                               : ui_colors::item_slot_border;
+		draw_pane_box(target, box, fill, rim);
+	}
+
+	void draw_pane_box(renderer& target, const rect& area, const color& fill, const color& border)
+	{
+		target.fill_rect(area, fill);
+		draw_outline(target, area, border);
+	}
+
+	void draw_footer_rule(renderer& target, const rect& footer)
+	{
+		target.fill_rect(rect{footer.x, footer.y, footer.width, footer_rule_thickness}, ui_colors::footer_rule);
+	}
+
 	// ---------------------------------------------------------------- section headings
 
 	void draw_section_header(renderer& target, font& face, std::string_view text, int x, int y, int width,
@@ -80,9 +102,14 @@ namespace hb::client
 
 	void row_list::add_item()
 	{
+		add_item(m_item_height);
+	}
+
+	void row_list::add_item(int item_height)
+	{
 		m_items.push_back(m_entries.size());
-		m_entries.push_back(entry{false, m_content_height, m_item_height, {}});
-		m_content_height += m_item_height;
+		m_entries.push_back(entry{false, m_content_height, item_height, {}});
+		m_content_height += item_height;
 		m_item_count = static_cast<int>(m_items.size());
 	}
 
@@ -255,6 +282,20 @@ namespace hb::client
 		}
 	}
 
+	void row_list::draw_dividers(renderer& target) const
+	{
+		for (int i = 0; i < m_item_count; ++i)
+		{
+			const rect area = item_rect(i);
+			if (rect_visible(area))
+			{
+				target.fill_rect(rect{area.x, area.y + area.height - section_rule_thickness, area.width,
+				                      section_rule_thickness},
+				                 ui_colors::section_rule);
+			}
+		}
+	}
+
 	void row_list::draw_headers(renderer& target, font& face, section_ink ink, int text_inset) const
 	{
 		for (const entry& row : m_entries)
@@ -302,8 +343,9 @@ namespace hb::client
 	{
 		// each pane takes its share of what the gutter leaves, rounded down, so an even split is exactly even
 		const int shared = std::max(0, area.width - m_style.gutter);
-		const int left_w = shared * m_style.split_percent / percent_whole;
-		const int right_w = shared * (percent_whole - m_style.split_percent) / percent_whole;
+		const bool fixed = m_style.left_width > 0;
+		const int left_w = fixed ? std::min(m_style.left_width, shared) : shared * m_style.split_percent / percent_whole;
+		const int right_w = fixed ? shared - left_w : shared * (percent_whole - m_style.split_percent) / percent_whole;
 		m_panes[index(pane_side::left)].box = rect{area.x, area.y, left_w, area.height};
 		m_panes[index(pane_side::right)].box = rect{area.x + left_w + m_style.gutter, area.y, right_w, area.height};
 		const int inset = m_style.viewport_inset;
@@ -312,9 +354,22 @@ namespace hb::client
 			if (each.scrollable)
 			{
 				each.scroll.set_viewport(rect{each.box.x + inset, each.box.y + inset, each.box.width - 2 * inset,
-				                              each.box.height - 2 * inset});
+				                              each.box.height - 2 * inset - each.footer_height});
 			}
 		}
+	}
+
+	void two_pane::set_footer_height(pane_side side, int height)
+	{
+		m_panes[index(side)].footer_height = std::max(0, height);
+	}
+
+	rect two_pane::footer_rect(pane_side side) const
+	{
+		const pane& which = m_panes[index(side)];
+		const int inset = m_style.viewport_inset;
+		return rect{which.box.x + inset, which.box.y + which.box.height - inset - which.footer_height,
+		            which.box.width - 2 * inset, which.footer_height};
 	}
 
 	rect two_pane::content_rect(pane_side side) const
@@ -326,7 +381,7 @@ namespace hb::client
 		}
 		const int inset = m_style.viewport_inset;
 		return rect{which.box.x + inset, which.box.y + inset, which.box.width - 2 * inset,
-		            which.box.height - 2 * inset};
+		            which.box.height - 2 * inset - which.footer_height};
 	}
 
 	void two_pane::set_content_height(pane_side side, int height)
@@ -336,9 +391,14 @@ namespace hb::client
 
 	void two_pane::draw_box(renderer& target, pane_side side) const
 	{
-		const rect& area = m_panes[index(side)].box;
-		target.fill_rect(area, ui_colors::pane_fill);
-		draw_outline(target, area, ui_colors::pane_border);
+		draw_pane_box(target, m_panes[index(side)].box);
+	}
+
+	void two_pane::draw_divider(renderer& target) const
+	{
+		const rect& left = m_panes[index(pane_side::left)].box;
+		target.fill_rect(rect{left.x + left.width + m_style.gutter / 2, left.y, section_rule_thickness, left.height},
+		                 ui_colors::section_rule);
 	}
 
 	void two_pane::begin(renderer& target, pane_side side) const
