@@ -578,7 +578,7 @@ ensure.cpp becomes one `migrate_and_ensure()` call with the stamp in the hook, a
 
 ## Added 2026-10-15, from HB-0562 (logistics.chat_messages retention)
 
-**R47 - a delete with a row limit (low, blocks the chat table's 7-day purge). Sent 2026-10-17: SCH-0048, in progress for rc.23.**
+**R47 - a delete with a row limit (low, blocks the chat table's 7-day purge). Shipped in v0.1.0-rc.23 (3e898d7) as SCH-0048: `delete_rows(..., filter, DeleteLimit{n, order})`; adoption HB-0624.**
 `hb_logistics.chat_messages` keeps delivered chat for 7 days, and the world server should delete expired rows in
 batches (`sent_at < cutoff`, a few thousand rows per statement, repeated) so one purge never holds a long lock on a busy
 table. `schemata::where::lt` expresses the range, but `delete_rows` / `delete_rows_sql(dialect, schema, table, filter)`
@@ -591,7 +591,7 @@ at boot until this ships; rows accumulate past 7 days meanwhile (user accepted t
 
 ## Added 2026-10-16, from HB-0563 (friend and ignore lists)
 
-**R48 - a joined select or an IN-list filter (low, costs up to 100 reads per world entry). Join half sent 2026-10-17: SCH-0049, open, scope with the Schemata user.**
+**R48 - a joined select or an IN-list filter (low, costs up to 100 reads per world entry). Join half shipped in v0.1.0-rc.23 (3e898d7) as SCH-0049: `join<A,B>` / `left_join<A,B>`; adoption HB-0624.**
 The world preload reads a character's `hb_player.character_friends` and `character_ignores` rows, then needs each
 listed character's name. Our facade (`hb::shared::db::database`: `select_rows` / `for_each_row` / `count`) takes an
 equality-only `where` on one table, so `read_social_list` (`src/server/persistence_character.cpp`) does one
