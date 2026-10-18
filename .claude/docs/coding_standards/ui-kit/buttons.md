@@ -107,3 +107,18 @@ glyph is `set_icon`, another look is a property.
 - **Every popup has a button** and the primary label is bold: `popups.md`.
 - Colours: `ui_colors::button_label`, `button_label_shadow`, `button_label_disabled`, `button_disabled_tint`; icon
   button inks `ui_colors::icon_button_*`. Never a literal.
+
+## Latched and focused looks (HB-0620)
+
+`kit_button::set_latched(true)` draws the pressed frame while a state is on (the spell book's lit blend button);
+`set_focused(true)` draws the hover frame for keyboard focus (the main menu's sticky focus). Neither changes firing.
+
+## kit_stepper (HB-0620)
+
+`kit_stepper` (`ui_stepper.h`) is the one -/+ (or arrow) pair: `place(dec, inc[, dec_hit, inc_hit])`, `set_enabled`,
+`handle_event(event, stepper_step&)` fires a single step on a left release inside the press, and
+`kit_stepper{glyphs, true}` adds the middle-hold repeat (`update(dt)` returns the signed repeat steps; `holding()`).
+`cancel_press` / `clear_hover` for modals. Users: quantity, stat allocate, character create, shop cards.
+
+`kit_button::track_pointer(x, y)` sets the hover from a known pointer, for buttons minted under a resting cursor
+(the npc dialogue bar's re-list).

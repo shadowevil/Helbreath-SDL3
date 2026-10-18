@@ -5,23 +5,20 @@
 #include "ui_math.h" // scaled_length, with_alpha
 #include "ui_colors.h"
 
-#include <utility>
-
 namespace hb::client
 {
 
-	void return_pill::set_text(std::string prefix, std::string accent, std::string suffix)
+	void return_pill::set_text(std::string_view lang_template, std::span<const std::string> arguments)
 	{
-		m_prefix = std::move(prefix);
-		m_accent = std::move(accent);
-		m_suffix = std::move(suffix);
+		m_spans = rich_text::parse(lang_template, arguments, rich_text::all_syntax);
 	}
 
 	void return_pill::measure(font& face, font* icon_face)
 	{
 		const return_pill_style& style = *m_style;
-		int width = face.measure_text(m_prefix) + face.measure_text(m_accent) + face.measure_text(m_suffix)
-		            + style.pad_x * 2;
+		m_label = rich_text::layout(m_spans, rich_text::faces{face}, rich_text::unwrapped_width);
+		const int label_width = m_label.rows.empty() ? 0 : m_label.rows.front().width;
+		int width = label_width + style.pad_x * 2;
 		if (m_icon != 0 && icon_face != nullptr)
 		{
 			width += icon_face->measure_icon(m_icon) + style.icon_gap;
@@ -56,7 +53,6 @@ namespace hb::client
 		const color border = faded(pressed ? style.border_pressed : hot ? style.border_hover : style.border);
 		// the label lifts off its rest value on hover, not just the frame
 		const color label = faded(hot ? style.ink_hover : style.ink);
-		const color shadow = faded(ui_colors::text_shadow);
 		draw_pill_frame(target, m_box, fill, border, style.border_px);
 
 		int x = m_box.x + style.pad_x;
@@ -65,13 +61,10 @@ namespace hb::client
 			icon_face->draw_icon(target, m_icon, x, m_box.y + (m_box.height - icon_face->get_line_height()) / 2, label);
 			x += icon_face->measure_icon(m_icon) + style.icon_gap;
 		}
-		// ...and only the ACCENT is its own colour in every state, because the count is the thing that changed.
+		// ...while a run the template coloured (the count) keeps its own colour in every state
 		const int text_y = m_box.y + (m_box.height - face.get_line_height()) / 2;
-		face.draw_text_shadowed(target, m_prefix, x, text_y, label, shadow);
-		x += face.measure_text(m_prefix);
-		face.draw_text_shadowed(target, m_accent, x, text_y, faded(style.accent), shadow);
-		x += face.measure_text(m_accent);
-		face.draw_text_shadowed(target, m_suffix, x, text_y, label, shadow);
+		rich_text::draw(target, m_label, rich_text::faces{face}, x, m_label.wrap_width, static_cast<float>(text_y),
+		                rich_text::align::left, hot ? style.ink_hover : style.ink, ui_colors::text_shadow, alpha);
 	}
 
 	void return_pill::update_hover(int pointer_x, int pointer_y)

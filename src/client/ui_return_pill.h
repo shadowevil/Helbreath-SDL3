@@ -3,13 +3,18 @@
 #include "content_box.h" // kit_border_px
 #include "events.h"
 #include "renderer.h"
+#include "rich_text.h"
 #include "ui_press_state.h"
 #include "ui_colors.h"
 
+#include <span>
 #include <string>
+#include <string_view>
+#include <vector>
 
 // The UI kit's return pill (HB-0561): the small floating button a scrolling log shows once the reader has left the
-// newest line - an optional leading icon, then a label whose middle run (a count) is drawn gold. The chat overlay's
+// newest line - an optional leading icon, then a label: one lang template through rich_text, so a count is coloured by
+// the template's own markup ("[gold]{}[/] new messages"), never by splitting the string. The chat overlay's
 // "N new messages" pill and the chat dialog's "Recent Conversations" button are this one widget; a style picks the
 // quiet overlay look or the prominent dialog one.
 namespace hb::client
@@ -28,7 +33,6 @@ namespace hb::client
 		color border_pressed;
 		color ink;
 		color ink_hover;
-		color accent; // the middle run (a count), the same in every state
 		int height;
 		int pad_x;
 		int icon_gap;           // between the icon and the label
@@ -45,7 +49,6 @@ namespace hb::client
 		.border_pressed = ui_colors::chat_pill_border_pressed,
 		.ink = ui_colors::chat_pill_text,
 		.ink_hover = ui_colors::chat_pill_text_hover,
-		.accent = ui_colors::gold_title,
 		.height = 14,
 		.pad_x = 6,
 		.icon_gap = 3,
@@ -61,7 +64,6 @@ namespace hb::client
 		.border_pressed = ui_colors::return_pill_border_pressed,
 		.ink = ui_colors::return_pill_ink,
 		.ink_hover = ui_colors::return_pill_ink_hover,
-		.accent = ui_colors::return_pill_ink,
 		.height = 22,
 		.pad_x = 10,
 		.icon_gap = 5,
@@ -73,8 +75,9 @@ namespace hb::client
 		// lets go of an armed press without firing (a modal took the pointer)
 		void cancel_press() { m_pointer.disarm(); }
 		void set_style(const return_pill_style& style) { m_style = &style; }
-		// The label as three runs: prefix and suffix in the label ink, `accent` in gold (a count; may be empty).
-		void set_text(std::string prefix, std::string accent, std::string suffix);
+		// The label: a lang template and its arguments (data, never parsed), parsed once here and laid out by measure.
+		// Runs the template does not colour take the style's ink.
+		void set_text(std::string_view lang_template, std::span<const std::string> arguments = {});
 		// a Material Icons codepoint drawn before the label; 0 = none
 		void set_icon(int codepoint) { m_icon = codepoint; }
 		// Measures the pill against its faces; call after the text, the style or the faces change. `icon_face` is
@@ -110,9 +113,8 @@ namespace hb::client
 
 	private:
 		const return_pill_style* m_style = &subtle_return_pill;
-		std::string m_prefix;
-		std::string m_accent;
-		std::string m_suffix;
+		std::vector<rich_text::span> m_spans; // the parsed label
+		rich_text::block m_label;             // laid out once, in measure
 		int m_icon = 0;
 		rect m_box{};
 		press_state m_pointer;

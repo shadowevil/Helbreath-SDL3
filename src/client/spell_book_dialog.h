@@ -1,5 +1,6 @@
 #pragma once
 
+#include "content_box.h"   // kit_button - the dev footer buttons
 #include "dialog.h"
 
 #include "effect_player.h" // blend_mode (the override the dev blend buttons pick)
@@ -219,11 +220,8 @@ namespace hb::client
 		static constexpr std::size_t dev_slot_magic = 1;
 		static constexpr int dev_row_height = 16;
 		static constexpr int dev_text_pad_x = 6;
-		static constexpr int kit_btn_w = 44; // the kit_btn_xs baked art, measured rather than guessed
-		static constexpr int kit_btn_h = 17;
 		static constexpr int dev_btn_gap = 4;
 		static constexpr int dev_footer_pad = 3;
-		static constexpr int dev_footer_height = dev_footer_pad * 2 + kit_btn_h * 2 + dev_btn_gap;
 		static constexpr std::array<std::string_view, dev_button_count> dev_button_labels{"Clear", "Def", "Add",
 		                                                                                  "Alpha", "None"};
 		static constexpr std::array<std::string_view, dev_button_count> dev_button_ids{
@@ -270,7 +268,12 @@ namespace hb::client
 #ifdef DEF_CLAUDE_TESTING
 		[[nodiscard]] const std::vector<std::string>& dev_page_items(int page) const;
 		[[nodiscard]] static std::size_t dev_slot(int page); // the page's m_dev_selected_row index
-		void layout_dev_buttons(const rect& footer);
+		void layout_dev_buttons(const rect& footer, sprite& buttons);
+		// two rows of the kit XS buttons (their frame's size, measured in measure_metrics) and the pads
+		[[nodiscard]] int dev_footer_height() const
+		{
+			return dev_footer_pad * 2 + m_dev_button_size.height * 2 + dev_btn_gap;
+		}
 		[[nodiscard]] bool dev_button_is_lit(dev_button which) const;
 		// dev_button::clear's own case body (handle_page_footer_event): drops the armed row and tells the
 		// screen, same as a live release's right-click-in-world clear.
@@ -318,8 +321,12 @@ namespace hb::client
 		std::vector<std::string> m_preview_spell_ids;
 		row_list m_dev_rows; // the active dev page's rows; the selection lives per page in m_dev_selected_row
 		std::array<int, dev_page_count> m_dev_selected_row{-1, -1}; // per dev page (effects, magic)
-		std::array<rect, dev_button_count> m_dev_button_rects{};
-		int m_dev_hover_button = -1;
+		// the dev footer's kit buttons, in dev_button order; a blend pick stays latched (its pressed frame)
+		std::array<kit_button, dev_button_count> m_dev_buttons{
+			kit_button{ui_widgets::kit_btn_xs_normal}, kit_button{ui_widgets::kit_btn_xs_normal},
+			kit_button{ui_widgets::kit_btn_xs_normal}, kit_button{ui_widgets::kit_btn_xs_normal},
+			kit_button{ui_widgets::kit_btn_xs_normal}};
+		rect m_dev_button_size{}; // the kit XS frame's own size
 		std::optional<effect_player::blend_mode> m_blend; // nullopt = use the effect's JSON default_blend
 		// each study row's requirement figures, laid out once per spell (render_study_tail runs every frame)
 		mutable std::unordered_map<std::uint16_t, rich_text::paragraph> m_requirement_text;

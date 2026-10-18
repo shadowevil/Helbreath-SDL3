@@ -20,6 +20,8 @@ namespace hb::client
 
 	// the icon face at the button's em; a dialog passes its window scale, a screen takes the default
 	[[nodiscard]] font& icon_button_font(font_cache& fonts, float draw_scale = 1.0f);
+	// the icon face pinned at the dialog density (a window's buttons draw inside its scale scope)
+	[[nodiscard]] font& icon_button_dialog_font(font_cache& fonts);
 
 	class icon_button
 	{

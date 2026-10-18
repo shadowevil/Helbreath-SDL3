@@ -70,6 +70,7 @@ namespace hb::client
 		{
 			conversation_line line;
 			rich_text::block text; // the message, wrapped to the bubble's inner width
+			int sender_width = 0;  // the name's measured width, so the time sits past it without a per-frame measure
 			int width = 0;         // the whole bubble
 			int height = 0;
 			int offset = 0;        // from the column's top

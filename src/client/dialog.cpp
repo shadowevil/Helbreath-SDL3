@@ -1354,6 +1354,44 @@ namespace hb::client
 		}
 	}
 
+	bool dialog_manager::keep_title_on_screen(dialog& window, screen_context& ctx) const
+	{
+		const rect& band = window.title_band();
+		const float scale = window.window_scale(ctx);
+		if (window.is_capturing() || band.height <= 0 || band.y >= window.panel().y || scale <= unit_scale)
+		{
+			return false; // mid-drag, not laid out, no title art above the panel, or no UI-scale overflow to undo
+		}
+		const rect drawn = window.local_to_screen(scale, window.frame_extent());
+		if (drawn.y >= 0)
+		{
+			return false;
+		}
+		window.set_position(window.panel().x, window.panel().y - drawn.y); // a move shifts the drawn frame 1:1
+		return true;
+	}
+
+	void dialog_manager::clear_covered_hovers(screen_context& ctx)
+	{
+		bool covered = false;
+		for (std::size_t k = m_dialogs.size(); k-- > 0;) // front-to-back
+		{
+			dialog* window = m_dialogs[k].get();
+			if (covered)
+			{
+				window->clear_hover();
+				continue;
+			}
+			int hx = ctx.mouse_x;
+			int hy = ctx.mouse_y;
+			if (const float scale = window->window_scale(ctx); scale != unit_scale)
+			{
+				window->screen_to_local(scale, ctx.mouse_x, ctx.mouse_y, hx, hy);
+			}
+			covered = window->hit(hx, hy);
+		}
+	}
+
 	void dialog_manager::keep_frame_above_floor(dialog& window, screen_context& ctx) const
 	{
 		if (!window.resizable() || m_drag_floor == no_drag_floor || window.is_capturing()
@@ -1705,7 +1743,14 @@ namespace hb::client
 			window->set_dock_floor(m_drag_floor == no_drag_floor ? dialog_view_height : m_drag_floor);
 			keep_grip_reachable(*window, ctx); // no window may settle with its grip under the action bar
 			keep_frame_above_floor(*window, ctx); // ...nor a resizable one with its tab strip under it
+			// LAST, so on a window too tall for both its title wins: the two above lift a foot off the floor, this one
+			// then pulls the title back on screen (at a UI scale above 1.0 only)
+			if (keep_title_on_screen(*window, ctx))
+			{
+				persist_geometry(*window, ctx); // the corrected place is the one saved, not the clipped one
+			}
 		}
+		clear_covered_hovers(ctx);
 		// open any child dialogs a dialog requested this frame (e.g. a confirm-revert modal). Collect first so
 		// opening does not invalidate the iteration.
 		std::vector<std::unique_ptr<dialog>> spawned;

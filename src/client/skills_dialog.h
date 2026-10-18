@@ -5,6 +5,7 @@
 #include "mastery_display.h"    // group headings, icons and gain phrasing for the server roster
 #include "skills_placeholder.h" // the Skills tab's placeholder rows
 #include "ui_layout.h"          // row_list, two_pane, the progress bar
+#include "ui_text_memo.h"       // face_stamp - the footer widths, measured once per bake
 
 #include "shared/net/protocol.h" // character_mastery_entry
 
@@ -192,6 +193,8 @@ namespace hb::client
 		// the stamp set_masteries last built from; none yet, so the first feed always builds
 		std::uint64_t m_source_stamp = never_built;
 		bool m_text_dirty = true;         // the text changed; measure_text runs at the next layout
+		face_stamp m_text_stamp;      // the label face's bake the widths were measured in
+		face_stamp m_text_bold_stamp; // and the bold label face's
 		// a list row's progress bar, measured once against a row at x 0 / y 0 and offset per row
 		progress_bar_layout m_row_bar{};
 		int m_row_bar_width = -1; // the row width m_row_bar was measured for

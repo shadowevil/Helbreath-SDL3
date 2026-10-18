@@ -1,0 +1,22 @@
+{
+  "id": "HB-0622",
+  "summary": "Move the remaining ~140 local colour literals into named colour headers",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    "ui"
+  ],
+  "author": "pm",
+  "created": "2026-10-16T21:00:47Z",
+  "updated": "2026-10-16T21:00:47Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0560"
+    ]
+  },
+  "body": "Found during the HB-0560 kit sweep (commit 64a7795): about 140 local colour literals remain outside the swept dialogs - in_game_screen.h (33, the HUD), the front-end screens, text_box.h, and world rendering (weather, light, effects). Move them into ui_colors.h (or a world-render colour header for non-UI draws) with names stating why, pixels unchanged. Done when no dialog or screen file defines its own colour literal.\n"
+}

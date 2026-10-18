@@ -243,9 +243,25 @@ namespace hb::client
 		}
 		// the count rides the envelope's top-right corner
 		font& badge_face = m_context.font_general_label;
-		const badge_size size = measure_unread_badge(badge_face, m_mail.unread());
-		draw_unread_badge(target, badge_face, m_mail.unread(), m_mail_icon_rect.x + m_mail_icon_rect.width - size.width / 2,
-		                  m_mail_icon_rect.y - size.height / 2);
+		sync_mail_texts(badge_face);
+		const badge_size size = m_mail_badge_size;
+		draw_unread_badge(target, badge_face, m_mail_badge_text,
+		                  m_mail_icon_rect.x + m_mail_icon_rect.width - size.width / 2, m_mail_icon_rect.y - size.height / 2);
+	}
+
+	void in_game_screen::sync_mail_texts(font& badge_face)
+	{
+		const int unread = m_mail.unread();
+		if (unread == m_mail_text_count && m_mail_badge_stamp.current(badge_face))
+		{
+			return;
+		}
+		m_mail_text_count = unread;
+		m_mail_badge_stamp.take(badge_face);
+		m_mail_badge_text = unread_badge_text(unread);
+		m_mail_badge_size = measure_unread_badge(badge_face, m_mail_badge_text);
+		m_mail_tooltip_text = lang::localized(unread == 1 ? id_unread_one : id_unread);
+		lang::inject(m_mail_tooltip_text, "{0}", std::to_string(unread));
 	}
 
 	void in_game_screen::draw_mail_icon_tooltip(renderer& target)
@@ -254,9 +270,8 @@ namespace hb::client
 		{
 			return;
 		}
-		std::string text = lang::localized(m_mail.unread() == 1 ? id_unread_one : id_unread);
-		lang::inject(text, "{0}", std::to_string(m_mail.unread()));
-		draw_hint_tooltip(target, m_context.font_general, text, m_context.mouse_x, m_context.mouse_y,
+		sync_mail_texts(m_context.font_general_label);
+		draw_hint_tooltip(target, m_context.font_general, m_mail_tooltip_text, m_context.mouse_x, m_context.mouse_y,
 		                  m_context.target.ui_width(), native_height);
 	}
 

@@ -6,6 +6,7 @@
 #include "renderer.h"
 #include "rich_text.h"
 #include "ui_colors.h"
+#include "ui_edit_core.h"
 #include "ui_editable_text.h"
 
 #include <cstddef>
@@ -39,12 +40,12 @@ namespace hb::client
 		// Typed-input filters. The server enforces the same rules; these keep invalid input from being sent.
 		void set_alphanumeric_only(bool restricted)
 		{
-			m_alphanumeric_only = restricted;
+			m_filter.alphanumeric_only = restricted;
 		}
 
 		void set_digits_only(bool restricted)
 		{
-			m_digits_only = restricted;
+			m_filter.digits_only = restricted;
 		}
 
 		// No fill and no border - text in `ink` with the three-offset shadow, for a field on a transparent
@@ -104,13 +105,13 @@ namespace hb::client
 
 		[[nodiscard]] const std::string& get_value() const override
 		{
-			return m_value;
+			return m_edit.value;
 		}
 
 		// The caret as a BYTE index into the value (the emoji picker scans back from it).
 		[[nodiscard]] std::size_t get_caret() const override
 		{
-			return m_caret;
+			return m_edit.caret;
 		}
 
 		// Replaces [begin, end) with `text`, caret after it. Refused (false) past max_length, so a picker
@@ -138,6 +139,26 @@ namespace hb::client
 			return m_masked;
 		}
 
+		// The kit field placeholder: greyed hint text while the field is empty (`when` says whether focus clears it), in
+		// `face` (null = the field's own) and `ink`. Empty text = none.
+		void set_placeholder(std::string text, placeholder_shows when = placeholder_shows::while_empty,
+		                     font* face = nullptr, const color& ink = ui_colors::input_placeholder)
+		{
+			m_placeholder.text = std::move(text);
+			m_placeholder.when = when;
+			m_placeholder.face = face;
+			m_placeholder.ink = ink;
+		}
+		// the placeholder's look beyond face and ink: the kit text shadow, and its x inside the field (unset = text_pad_x)
+		void set_placeholder_look(bool shadowed, std::optional<int> left_inset)
+		{
+			m_placeholder.shadowed = shadowed;
+			m_placeholder.left_inset = left_inset;
+		}
+		// hides the placeholder while the empty field means something else (a command line)
+		void set_placeholder_visible(bool visible) { m_placeholder.visible = visible; }
+		[[nodiscard]] const std::string& placeholder() const { return m_placeholder.text; }
+
 		// places the caret from a mouse click and starts a drag selection
 		void begin_mouse_selection(int x);
 		// ends a drag selection without a release (a modal opened over the owner); the selection stays
@@ -146,7 +167,7 @@ namespace hb::client
 		// caret's offset in the shown text (something drawn after the caret lines up with it)
 		[[nodiscard]] int caret_x() const
 		{
-			return m_bounds.x + text_pad_x - m_scroll + caret_pixel(m_caret);
+			return m_bounds.x + text_pad_x - m_scroll + caret_pixel(m_edit.caret);
 		}
 
 	public:
@@ -157,10 +178,7 @@ namespace hb::client
 		static constexpr int selection_inset = 1; // inside the border
 		static constexpr int caret_inset = 2;     // inside the border
 		static constexpr int caret_width = 1;
-		static constexpr double caret_blink_seconds = 0.5;
 		static constexpr char mask_character = '*';
-		static constexpr char first_printable_ascii = ' ';
-		static constexpr char last_printable_ascii = '~';
 
 		// Box colors: faded black field, gold border when active, stone gray otherwise.
 		static constexpr color field_color = ui_colors::text_field_fill;
@@ -171,8 +189,6 @@ namespace hb::client
 		static constexpr color caret_color = ui_colors::text_field_caret;
 		static constexpr color no_shadow{0, 0, 0, 0}; // the boxed look draws its text unshadowed
 		static constexpr std::uint8_t revealed_marker_alpha = 120; // a shown marker is dimmed, so it reads as markup
-
-		[[nodiscard]] static bool is_printable_ascii(char character);
 
 		// Display and measurement.
 		[[nodiscard]] std::string display_string() const;
@@ -213,14 +229,10 @@ namespace hb::client
 		// otherwise a character.
 		[[nodiscard]] std::size_t step_back(std::size_t index) const;
 		[[nodiscard]] std::size_t step_forward(std::size_t index) const;
-		[[nodiscard]] bool has_selection() const;
-		void selection_range(std::size_t& first, std::size_t& last) const;
 		void move_caret(std::size_t index, bool keep_selection);
 		void ensure_caret_visible();
-		void reset_blink();
 
 		// Editing.
-		void erase_selection();
 		void insert_text(std::string_view text);
 		void erase_backward();
 		void erase_forward();
@@ -228,9 +240,6 @@ namespace hb::client
 		// word up to the next space; a selection is erased instead
 		void erase_word_backward();
 		void erase_word_forward();
-		// the OS word stops (HB-0509): the start of the word before `from` / the end of the word after it
-		[[nodiscard]] std::size_t word_stop_back(std::size_t from) const;
-		[[nodiscard]] std::size_t word_stop_forward(std::size_t from) const;
 		void erase_live_backward(); // one visible character; the markers around it stay
 		void erase_live_forward();
 
@@ -247,8 +256,7 @@ namespace hb::client
 		font* m_emoji_face = nullptr;      // non-null = emoji token mode (see set_emoji_face)
 		bool m_masked = false;
 		rich_text::allowed_syntax m_syntax = rich_text::no_syntax;
-		bool m_alphanumeric_only = false;
-		bool m_digits_only = false;
+		input_filter m_filter; // what typing and pasting let in
 		bool m_chromeless = false;         // no field fill, no border - see set_chromeless
 		color m_ink = text_color;          // the chromeless text colour (ignored in the boxed look)
 		color m_boxed_ink = text_color;    // the boxed look's text colour (HB-0612: the chat dialog's follows the channel)
@@ -260,14 +268,11 @@ namespace hb::client
 		mutable std::size_t m_view_caret = 0;
 		mutable live_view m_view;
 
-		std::string m_value;
-		std::size_t m_caret = 0;
-		std::size_t m_anchor = 0;
+		edit_core m_edit; // the value, caret, selection and blink (shared with text_area)
+		field_placeholder m_placeholder;
 		int m_scroll = 0;
 		bool m_active = false;
 		bool m_dragging = false;
-		double m_blink_elapsed = 0.0;
-		bool m_caret_visible = true;
 	};
 
 	// Owns the single-active-box rule for one screen: routes events, click-to-focus, tab / shift+tab

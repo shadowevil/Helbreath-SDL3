@@ -24,10 +24,10 @@ namespace hb::client
 	public:
 		message_input(font& field_font, std::size_t max_length);
 
-		// the greyed text the empty field shows; the dialog supplies it (lang.json), never the kit
-		void set_placeholder(std::string text) { m_placeholder = std::move(text); }
+		// the greyed text the empty field shows (the kit field placeholder); the dialog supplies it (lang.json)
+		void set_placeholder(std::string text) { m_field.set_placeholder(std::move(text)); }
 		// HB-0612: the owner may hide the placeholder while the empty field means something else (a command line)
-		void set_placeholder_visible(bool visible) { m_placeholder_visible = visible; }
+		void set_placeholder_visible(bool visible) { m_field.set_placeholder_visible(visible); }
 		// the button's glyph (ui_icons.h); send by default, an add glyph where the field adds a name (HB-0563)
 		void set_send_icon(int codepoint) { m_send.set_icon(codepoint); }
 		// Seats the whole input; the send button takes a square the height of the box at the right end, a gap off
@@ -49,8 +49,8 @@ namespace hb::client
 		[[nodiscard]] std::string take_value();
 
 		void update(double step_seconds); // the caret's blink
-		// `placeholder_face` is the field's own face; `icon_face` is icon_button_font() at the density this draws at.
-		void render(renderer& target, font& placeholder_face, font& icon_face);
+		// `icon_face` is icon_button_font() at the density this draws at; the placeholder is in the field's own face
+		void render(renderer& target, font& icon_face);
 		// Routes a pointer or key event. A press on the field focuses it and one elsewhere unfocuses it (not
 		// consumed); `submitted` is set by Enter on a non-empty field or a release on the send button. Returns consumed.
 		bool handle_event(const event& incoming, sound_manager& audio, bool& submitted);
@@ -64,8 +64,6 @@ namespace hb::client
 	private:
 		static constexpr int send_gap = 4; // between the field and its send button
 
-		std::string m_placeholder;
-		bool m_placeholder_visible = true;
 		rect m_bounds{};
 		text_box m_field;
 		icon_button m_send;

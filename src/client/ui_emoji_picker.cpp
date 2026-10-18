@@ -1,7 +1,9 @@
 #include "ui_emoji_picker.h"
 
+#include "client_logistics.h"
 #include "emoji_store.h"
 #include "font.h"
+#include "lang.h"
 #include "rich_text.h"
 #include "ui_editable_text.h"
 #include "ui_colors.h"
@@ -20,19 +22,52 @@
 namespace hb::client
 {
 
-	int emoji_picker::visible_rows() const
+	int emoji_picker::wanted_height() const
 	{
-		return std::min(static_cast<int>(m_matches.size()), m_rows_shown);
+		return std::min(m_list.content_height(), m_rows_shown * m_row_height);
+	}
+
+	void emoji_picker::set_rows()
+	{
+		if (m_rows_revision == m_matches_revision && m_rows_row_height == m_row_height &&
+		    m_rows_divider_height == m_divider_height)
+		{
+			return; // same matches at the same pitch: the rows stand
+		}
+		m_rows_revision = m_matches_revision;
+		m_rows_row_height = m_row_height;
+		m_rows_divider_height = m_divider_height;
+		// uniform rows, or spans when a divider sits among them (the divider is unpickable, so the keys skip it)
+		const auto divider = std::find(m_matches.begin(), m_matches.end(), divider_row);
+		if (divider == m_matches.end())
+		{
+			m_list.set_uniform(static_cast<int>(m_matches.size()), m_row_height);
+			return;
+		}
+		std::vector<list_popup_rows::span> spans;
+		spans.reserve(m_matches.size());
+		int top = 0;
+		for (const std::size_t index : m_matches)
+		{
+			const bool is_divider = index == divider_row;
+			const int height = is_divider ? m_divider_height : m_row_height;
+			spans.push_back(list_popup_rows::span{top, height, !is_divider});
+			top += height;
+		}
+		m_list.set_spans(std::move(spans));
 	}
 
 	void emoji_picker::close(std::string_view reason)
 	{
 		if (!m_open)
 		{
+			m_notice_query.clear(); // a no-match notice goes with whatever closed the list
 			return;
 		}
 		m_open = false;
+		m_notice_query.clear();
 		m_matches.clear();
+		++m_matches_revision;
 		m_query.clear();
 		m_list.clear();
 		m_labels.clear();
@@ -92,6 +127,35 @@ namespace hb::client
 		return matches;
 	}
 
+	std::vector<std::size_t> emoji_picker::pinned_then_rest()
+	{
+		const std::vector<std::string> pins = client_logistics::pinned_emoji(pinned_top_count);
+		std::vector<std::size_t> rows = match_shortcodes({});
+		if (pins.empty())
+		{
+			return rows; // no usage yet: nothing pinned, the list as it always was
+		}
+		const std::span<const emoji_store::shortcode_entry> entries = emoji_store::entries();
+		std::vector<std::size_t> pinned;
+		for (const std::string& shortcode : pins)
+		{
+			const auto found = std::find_if(rows.begin(), rows.end(),
+			                                [&](std::size_t index) { return entries[index].shortcode == shortcode; });
+			if (found != rows.end())
+			{
+				pinned.push_back(*found);
+				rows.erase(found); // a pinned row is not repeated below the divider
+			}
+		}
+		if (pinned.empty())
+		{
+			return rows;
+		}
+		pinned.push_back(divider_row);
+		pinned.insert(pinned.end(), rows.begin(), rows.end());
+		return pinned;
+	}
+
 	std::string emoji_picker::wrap_shortcode(std::string_view shortcode)
 	{
 		std::string token;
@@ -127,12 +191,19 @@ namespace hb::client
 			close("closing_colon");
 			return;
 		}
-		std::vector<std::size_t> matches = match_shortcodes(query);
+		std::vector<std::size_t> matches = query.empty() ? pinned_then_rest() : match_shortcodes(query);
 		if (matches.empty())
 		{
-			close("no_match"); // nothing matches: the colon is simply ordinary text
+			// nothing matches: no list takes the keys (the colon is ordinary text), but the notice says so
+			close("no_match");
+			if (query != m_notice_query)
+			{
+				m_notice_query = query;
+				m_notice_stamp.reset(); // laid out at the next render's face
+			}
 			return;
 		}
+		m_notice_query.clear();
 		show(anchor, query, std::move(matches));
 	}
 
@@ -144,6 +215,7 @@ namespace hb::client
 		m_anchor = anchor;
 		m_query = query;
 		m_matches = std::move(matches);
+		++m_matches_revision;
 		if (query_moved)
 		{
 			// every keystroke re-filters, so the top match is what Tab/Enter would take
@@ -151,9 +223,8 @@ namespace hb::client
 			m_list.scroll_to_top();
 			m_labels.clear(); // the gold prefix is the query's length
 		}
-		const int rows = visible_rows();
-		m_list.set_uniform(static_cast<int>(m_matches.size()), m_row_height);
-		m_list.set_view_height(rows * m_row_height);
+		set_rows();
+		m_list.set_view_height(wanted_height());
 
 #ifdef DEF_CLAUDE_TESTING
 		if (query_moved)
@@ -163,7 +234,7 @@ namespace hb::client
 			{
 				fields.add("query", m_query)
 					.add("matches", m_matches.size())
-					.add("rows", rows)
+					.add("height", wanted_height())
 					.add("selected", m_list.selected());
 			});
 		}
@@ -178,7 +249,7 @@ namespace hb::client
 		}
 		const std::span<const emoji_store::shortcode_entry> entries = emoji_store::entries();
 		const std::size_t index = m_matches[static_cast<std::size_t>(m_list.selected())];
-		if (index >= entries.size())
+		if (index == divider_row || index >= entries.size())
 		{
 			close("stale_set");
 			return false;
@@ -196,6 +267,10 @@ namespace hb::client
 		if (!accepted)
 		{
 			hb::log::debug("chat: ':{}:' would not fit the line", picked.shortcode);
+		}
+		else
+		{
+			client_logistics::emoji_picked(picked.shortcode, m_chat_line); // counts toward the bare ':' pins
 		}
 		close("inserted");
 		return accepted;
@@ -278,49 +353,64 @@ namespace hb::client
 	{
 		m_rows_shown = metrics.visible_rows;
 		m_row_height = metrics.row_height;
-		const int wanted = visible_rows();
-		// an upward list clamped by its window shows fewer rows rather than spilling out of it
-		const int rows = m_row_height > 0
-		                     ? std::min(wanted, list_popup_fit(anchor, metrics, wanted * m_row_height, 0) / m_row_height)
-		                     : 0;
-		if (m_open && rows <= 0)
+		m_divider_height = metrics.divider_height;
+		if (!m_open && !m_notice_query.empty())
 		{
-			close("no_room"); // never an invisible list taking Enter, Tab or the arrows
+			// "No emoji match <query>", laid out once per query and face
+			if (!m_notice_stamp.current(face_set.body))
+			{
+				m_notice_laid = layout_list_popup_notice(lang::get(id_none_match), m_notice_query, face_set.body, metrics);
+				m_notice_stamp.take(face_set.body);
+			}
+			m_list.unplace();
+			draw_list_popup_notice(target, m_notice_laid, face_set.body, anchor, metrics, 0);
+			return;
 		}
 		if (!m_open)
 		{
 			m_list.unplace();
 			return;
 		}
-		m_rows_shown = rows;
-		// re-placed every frame: a window that grew or shrank changes how many rows show, and the pitch follows chat
-		m_list.set_uniform(static_cast<int>(m_matches.size()), m_row_height);
-		m_list.set_view_height(rows * m_row_height);
-		const rect panel = list_popup_panel_rect(anchor, metrics, rows * m_row_height, 0);
+		// checked every frame (the pitch follows chat), rebuilt only when the matches or the pitch moved
+		set_rows();
+		// an upward list clamped by its window shows less rather than spilling out of it
+		const int view_height = list_popup_fit(anchor, metrics, wanted_height(), 0);
+		if (view_height < m_row_height || m_row_height <= 0)
+		{
+			close("no_room"); // never an invisible list taking Enter, Tab or the arrows
+			m_list.unplace();
+			return;
+		}
+		m_list.set_view_height(view_height);
+		const rect panel = list_popup_panel_rect(anchor, metrics, view_height, 0);
 		draw_list_popup_panel(target, panel, anchor.direction);
-		m_track = list_popup_track(metrics, panel, rows * m_row_height);
+		m_track = list_popup_track(metrics, panel, view_height);
 		m_list.place(panel, rect{panel.x, m_track.y, m_track.x - panel.x, m_track.height});
 
 		target.push_clip(panel);
 		const std::span<const emoji_store::shortcode_entry> entries = emoji_store::entries();
-		const int first = m_row_height > 0 ? m_list.scroll() / m_row_height : 0;
-		for (int row = 0; row < rows; ++row)
+		for (std::size_t match = static_cast<std::size_t>(m_list.first_row_in_view()); match < m_matches.size(); ++match)
 		{
-			const int match = first + row;
-			if (match < 0 || match >= static_cast<int>(m_matches.size()))
+			const int row = static_cast<int>(match);
+			if (!m_list.row_in_view(row))
 			{
+				break; // rows run top-down: past the view, nothing further shows
+			}
+			const std::size_t index = m_matches[match];
+			if (index == divider_row)
+			{
+				draw_list_popup_divider(target, metrics, panel, m_list.row_y(row));
 				continue;
 			}
-			const std::size_t index = m_matches[static_cast<std::size_t>(match)];
 			if (index >= entries.size())
 			{
 				continue;
 			}
-			draw_row(target, face_set, metrics, label_for(index, face_set), entries[index].codepoint, m_list.row_y(match),
-			         match == m_list.selected());
+			draw_row(target, face_set, metrics, label_for(index, face_set), entries[index].codepoint, m_list.row_y(row),
+			         row == m_list.selected());
 		}
 		target.pop_clip();
-		draw_list_popup_scrollbar(target, metrics, m_track, rows, static_cast<int>(m_matches.size()), first);
+		draw_list_popup_scrollbar(target, metrics, m_track, view_height, m_list.content_height(), m_list.scroll());
 	}
 
 	void emoji_picker::draw_row(renderer& target, const faces& face_set, const list_popup_metrics& metrics,
@@ -350,13 +440,13 @@ namespace hb::client
 		const rect& panel = m_list.panel();
 		if (!m_open || panel.width <= 0)
 		{
-			return;
+			return; // the no-match notice is not a control: nothing to click
 		}
 		const std::span<const emoji_store::shortcode_entry> entries = emoji_store::entries();
 		for (std::size_t match = 0; match < m_matches.size(); ++match)
 		{
 			const std::size_t index = m_matches[match];
-			if (index >= entries.size())
+			if (index == divider_row || index >= entries.size())
 			{
 				continue;
 			}

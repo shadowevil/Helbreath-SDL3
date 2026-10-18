@@ -627,6 +627,13 @@ namespace hb::client
 		// A resizable window's whole frame - the tab strip hanging under the panel included - stays above the floor:
 		// it shrinks toward its minimum first, then slides up.
 		void keep_frame_above_floor(dialog& window, screen_context& ctx) const;
+		// A window with title art above its panel, drawn above 1.0 UI scale, never has that art above the screen: a
+		// window the scale made taller than the view keeps its title whole and lets its foot run low. Windows at 1.0
+		// or with their own art (the big map) are left as placed. true = it moved the window.
+		bool keep_title_on_screen(dialog& window, screen_context& ctx) const;
+		// Every frame, not only on a mouse move: a window behind the one under the cursor drops its hover (a window
+		// opened or moved over a hovered card covers it without a move).
+		void clear_covered_hovers(screen_context& ctx);
 		static constexpr float pivot_halves = 2.0f; // a window scales about its panel centre: a cut moves the bottom by half of it...
 		static constexpr float unit_scale = 1.0f;   // ...plus the scaled half
 

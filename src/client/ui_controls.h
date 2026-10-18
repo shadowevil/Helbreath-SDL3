@@ -6,6 +6,7 @@
 #include "ui_colors.h" // the toggle label default
 #include "ui_list_popup.h" // the dropdown's list
 #include "ui_press_state.h" // the toggle's hover + armed press
+#include "ui_text_memo.h"   // face_stamp - the tab widths, measured once per bake
 
 #include <array>
 #include <cstddef>
@@ -204,11 +205,16 @@ namespace hb::client
 
 		// the label plus its badge, measured as one centred run
 		[[nodiscard]] int run_width(std::size_t index, font& label_font) const;
+		// measures every label and run once per tab set, badge text and face bake (a re-bake re-measures)
+		void measure_runs(font& label_font);
 
 		std::vector<std::string> m_labels;
 		std::vector<int> m_badges;              // per-tab unread count, 0 = none
 		std::vector<std::string> m_badge_texts; // what each badge shows, built once by set_badge (empty = none)
 		std::vector<rect> m_rects; // per-tab hit rects, filled by layout()
+		std::vector<int> m_label_widths;          // measured by measure_runs
+		std::vector<int> m_run_widths;            // label + badge, measured by measure_runs
+		face_stamp m_measured;                    // the face bake the widths are for; reset = stale
 		int m_selected = 0;
 		int m_hover = -1;
 		int m_height = 0;

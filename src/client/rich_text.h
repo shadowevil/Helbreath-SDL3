@@ -54,6 +54,11 @@ namespace hb::client::rich_text
 
 	// for text drawn without a shadow
 	inline constexpr color no_shadow{0, 0, 0, 0};
+	// the markup that closes a colour run
+	inline constexpr std::string_view ink_close = "[/]";
+	// the markup that opens a run in exactly `ink` ("[#rrggbb]"), so code can colour a slot in a kit colour without
+	// relying on a named colour in data
+	[[nodiscard]] std::string ink_open(const color& ink);
 	// a layout width no one-line label ever reaches, so the label never wraps
 	inline constexpr int unwrapped_width = 1 << 20;
 

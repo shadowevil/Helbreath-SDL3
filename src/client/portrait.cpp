@@ -1,5 +1,6 @@
 #include "portrait.h"
 
+#include "ui_math.h" // round_px
 #include "appearance_colors.h"
 #include "item_art.h"
 #include "item_catalog.h"
@@ -74,10 +75,10 @@ namespace hb::client
 		// a frame's screen rect scaled about the head reference; equipment passes its pivot plus the doll anchor
 		const auto place_px = [&](int pivot_x, int pivot_y, int lw, int lh)
 		{
-			const int lx = static_cast<int>(std::lround(anchor_x + (static_cast<float>(pivot_x) - head_ref_x) * scale));
-			const int ly = static_cast<int>(std::lround(anchor_y + (static_cast<float>(pivot_y) - head_ref_y) * scale));
-			return rect{lx, ly, static_cast<int>(std::lround(static_cast<float>(lw) * scale)),
-			            static_cast<int>(std::lround(static_cast<float>(lh) * scale))};
+			const int lx = round_px(anchor_x + (static_cast<float>(pivot_x) - head_ref_x) * scale);
+			const int ly = round_px(anchor_y + (static_cast<float>(pivot_y) - head_ref_y) * scale);
+			return rect{lx, ly, round_px(static_cast<float>(lw) * scale),
+			            round_px(static_cast<float>(lh) * scale)};
 		};
 		const auto place = [&](const hb::shared::sprite_sheet::sprite_frame& f)
 		{ return place_px(f.pivot_x, f.pivot_y, f.logical_width(), f.logical_height()); };

@@ -112,6 +112,7 @@
     <ClCompile Include="font.cpp" />
     <ClCompile Include="font_cache.cpp" />
     <ClCompile Include="client_config.cpp" />
+    <ClCompile Include="client_logistics.cpp" />
     <ClCompile Include="game_settings.cpp" />
     <ClCompile Include="graphics_settings.cpp" />
     <ClCompile Include="inventory_panel.cpp" />
@@ -221,6 +222,8 @@
     <ClCompile Include="ui_resize_grip.cpp" />
     <ClCompile Include="ui_message_input.cpp" />
     <ClCompile Include="ui_icon_button.cpp" />
+    <ClCompile Include="ui_edit_core.cpp" />
+    <ClCompile Include="ui_stepper.cpp" />
     <ClCompile Include="ui_conversation.cpp" />
     <ClCompile Include="ui_badges.cpp" />
     <ClCompile Include="ui_icons.cpp" />
@@ -356,6 +359,9 @@
     <ClInclude Include="ui_resize_grip.h" />
     <ClInclude Include="ui_message_input.h" />
     <ClInclude Include="ui_icon_button.h" />
+    <ClInclude Include="ui_edit_core.h" />
+    <ClInclude Include="ui_stepper.h" />
+    <ClInclude Include="ui_text_memo.h" />
     <ClInclude Include="ui_conversation.h" />
     <ClInclude Include="ui_badges.h" />
     <ClInclude Include="ui_icons.h" />
@@ -378,6 +384,7 @@
     <ClInclude Include="font_cache.h" />
     <ClInclude Include="game.h" />
     <ClInclude Include="client_config.h" />
+    <ClInclude Include="client_logistics.h" />
     <ClInclude Include="game_settings.h" />
     <ClInclude Include="graphics_settings.h" />
     <ClInclude Include="helbreath_game.h" />

@@ -135,15 +135,17 @@ namespace hb::client
 
 	badge_size draw_unread_badge(renderer& target, font& face, std::string_view text, int x, int y)
 	{
-		const badge_size size = measure_unread_badge(face, text);
-		if (size.width <= 0)
+		if (text.empty())
 		{
-			return size;
+			return badge_size{};
 		}
+		const int text_width = face.measure_text(text); // measured once for the size and the centring
+		const int height = face.get_line_height();
+		const badge_size size{std::max(height, text_width + badge_pad_x * 2), height};
 		// fully round: a badge is a disc and a long count a pill
 		fill_rounded_rect(target, rect{x, y, size.width, size.height}, ui_corner_radius_round,
 		                  ui_colors::unread_badge_fill);
-		face.draw_text(target, text, x + (size.width - face.measure_text(text)) / 2, y, ui_colors::unread_badge_ink);
+		face.draw_text(target, text, x + (size.width - text_width) / 2, y, ui_colors::unread_badge_ink);
 		return size;
 	}
 

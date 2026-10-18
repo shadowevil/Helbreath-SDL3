@@ -4,6 +4,7 @@
 #include "asset_ids.h"
 #include "character_create_screen.h"
 #include "character_select_screen.h"
+#include "client_logistics.h"
 #include "doll_layout.h"
 #include "emoji_store.h"
 #include "exit_screen.h"
@@ -59,6 +60,7 @@ namespace hb::client
 		{
 			log::error("emoji set unavailable - the client will render no emoji");
 		}
+		client_logistics::load(asset_root / data_directory); // the emoji usage the bare ':' pins
 		// the markup's named colours (HB-0481); without them [name] tags render as text
 		static_cast<void>(rich_text::load_colours(*m_assets));
 

@@ -132,7 +132,9 @@ namespace hb::client
 			int wearer_sex = 0;
 			int wearer_faction = 0;
 			bool wearer_gm_mode = false;
-			std::vector<int> worn_item_ids;
+			// the worn set (set bonuses) folded to one value so building the key never allocates; a collision would
+			// only reuse a stale tooltip until the next change
+			std::uint64_t worn_items_hash = 0;
 			int mastery_pct = 0;
 			std::uint64_t content_generation = 0; // the item, effect, set and mastery caches and their strings
 
@@ -149,6 +151,11 @@ namespace hb::client
 			int height = 0;
 			int band_height = 0;
 		};
+
+		// FNV-1a style, one 32-bit id per step (not per byte): the tooltip key's stand-in for the worn list
+		static constexpr std::uint64_t fnv_offset_basis = 14695981039346656037ull;
+		static constexpr std::uint64_t fnv_prime = 1099511628211ull;
+		[[nodiscard]] static std::uint64_t worn_items_hash(std::span<const int> worn_item_ids);
 
 		// the key the item's tooltip is built from this frame
 		[[nodiscard]] static tooltip_key key_of(screen_context& ctx, const panel_item& item, const font& stat_face);

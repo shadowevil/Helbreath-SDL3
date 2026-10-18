@@ -11,6 +11,7 @@
 #include <array>
 #include <charconv>
 #include <cmath>
+#include <format>
 #include <utility>
 
 namespace hb::client::rich_text
@@ -690,5 +691,11 @@ namespace hb::client::rich_text
 		return passed;
 	}
 #endif
+
+	std::string ink_open(const color& ink)
+	{
+		return std::format("[#{:02x}{:02x}{:02x}]", static_cast<int>(ink.r), static_cast<int>(ink.g),
+		                   static_cast<int>(ink.b));
+	}
 
 } // namespace hb::client::rich_text

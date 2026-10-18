@@ -126,8 +126,7 @@ namespace hb::client
 		m_creature_id = creature_id;
 		m_greeting_id = greeting_id;
 		m_node_id = 0;
-		m_hover_button = -1;
-		m_pressed_button = -1;
+		release_buttons();
 		m_body_text.clear(); // force refresh_content to re-arm the typewriter for the new message
 		refresh_content();
 	}
@@ -140,8 +139,7 @@ namespace hb::client
 		}
 		m_state = state::node;
 		m_node_id = node_id;
-		m_hover_button = -1;
-		m_pressed_button = -1;
+		release_buttons();
 		m_body_text.clear();
 		refresh_content();
 	}
@@ -153,8 +151,7 @@ namespace hb::client
 		m_creature_id = 0;
 		m_greeting_id = 0;
 		m_node_id = 0;
-		m_hover_button = -1;
-		m_pressed_button = -1;
+		release_buttons();
 	}
 
 	void npc_dialogue_bar::refresh_content()
@@ -333,8 +330,7 @@ namespace hb::client
 		// the server keeps the conversation at the root node; Talk, Shop and Leave are all valid from there
 		m_state = state::menu;
 		m_node_id = 0;
-		m_hover_button = -1;
-		m_pressed_button = -1;
+		release_buttons();
 		refresh_content();
 	}
 
@@ -468,19 +464,30 @@ namespace hb::client
 			button.area.y = rows_top + current_row * (btn_h_max + bar_btn_gap) + btn_h_max - button.area.height;
 			bx += button.area.width + bar_btn_gap;
 		}
+		layout.controls.reserve(layout.buttons.size());
+		for (const bar_button& button : layout.buttons)
+		{
+			kit_button& control = layout.controls.emplace_back(button.base_frame);
+			control.place(buttons, button.area.x, button.area.y);
+			control.track_pointer(m_pointer_x, m_pointer_y); // a re-list under a resting cursor keeps its hover
+		}
 		m_layout = std::move(layout);
 	}
 
-	int npc_dialogue_bar::button_index_at(int x, int y) const
+	void npc_dialogue_bar::release_buttons()
 	{
-		for (std::size_t i = 0; i < m_layout.buttons.size(); ++i)
+		for (kit_button& control : m_layout.controls)
 		{
-			if (m_layout.buttons[i].area.contains(x, y))
-			{
-				return static_cast<int>(i);
-			}
+			control.clear_hover();
 		}
-		return -1;
+	}
+
+	void npc_dialogue_bar::cancel_press()
+	{
+		for (kit_button& control : m_layout.controls)
+		{
+			control.cancel_press();
+		}
 	}
 
 	bool npc_dialogue_bar::handle_event(const event& incoming)
@@ -489,40 +496,32 @@ namespace hb::client
 		{
 			return false;
 		}
+		if (incoming.type == event_type::mouse_move || incoming.type == event_type::mouse_button_down ||
+		    incoming.type == event_type::mouse_button_up)
+		{
+			m_pointer_x = incoming.x;
+			m_pointer_y = incoming.y;
+		}
+		// every button hears every pointer event: hover, the press that arms it, the release that fires it (inside a
+		// press that began inside) and the release that lets a stale press go
+		for (std::size_t i = 0; i < m_layout.controls.size(); ++i)
+		{
+			bool activated = false;
+			m_layout.controls[i].handle_event(incoming, m_context.audio, activated);
+			if (activated)
+			{
+				activate(m_layout.buttons[i]); // may close or re-list the bar: nothing below reads the old row
+				return true;
+			}
+		}
 		switch (incoming.type)
 		{
-		case event_type::mouse_move:
-			m_hover_button = button_index_at(incoming.x, incoming.y);
-			return false; // hover only - never blocks other hover tracking
 		case event_type::mouse_button_down:
-			if (incoming.button == mouse_button::left)
-			{
-				m_pressed_button = button_index_at(incoming.x, incoming.y);
-			}
-			// every world click is consumed while open (the HUD and dialogs were offered it first)
-			return true;
 		case event_type::mouse_button_up:
-			return handle_release(incoming);
+			return true; // every world click is consumed while open (the HUD and dialogs were offered it first)
 		default:
-			return false; // keys pass through (the owner handles Escape-to-leave)
+			return false; // hover never blocks other hover tracking; keys pass through (the owner handles Escape)
 		}
-	}
-
-	bool npc_dialogue_bar::handle_release(const event& incoming)
-	{
-		if (incoming.button != mouse_button::left)
-		{
-			return true;
-		}
-		const int released = m_pressed_button;
-		m_pressed_button = -1;
-		if (released < 0 || released != button_index_at(incoming.x, incoming.y))
-		{
-			return true; // pressed elsewhere, or dragged off the button before release
-		}
-		m_context.audio.play_ui_click();
-		activate(m_layout.buttons[static_cast<std::size_t>(released)]);
-		return true;
 	}
 
 	void npc_dialogue_bar::activate(const bar_button& button)
@@ -651,12 +650,9 @@ namespace hb::client
 
 		// the buttons (offerings / choices + Leave), inside the panel along the interior bottom
 		sprite& buttons_sprite = m_context.ui_widgets[ui_widgets::buttons];
-		for (std::size_t i = 0; i < m_layout.buttons.size(); ++i)
+		for (std::size_t i = 0; i < m_layout.controls.size(); ++i)
 		{
-			const bar_button& button = m_layout.buttons[i];
-			draw_kit_button(target, buttons_sprite, m_context.font_label, button.area, button.label,
-			                button.base_frame, m_hover_button == static_cast<int>(i),
-			                m_pressed_button == static_cast<int>(i));
+			m_layout.controls[i].render(target, buttons_sprite, m_context.font_label, m_layout.buttons[i].label);
 		}
 	}
 

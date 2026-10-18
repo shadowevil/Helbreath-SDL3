@@ -40,6 +40,8 @@
 #include "status_feed.h"     // the top-centre status feed (HB-0480)
 #include "status_overlays.h" // the colour a status casts over the entity carrying it (spells.md 4.47)
 #include "tap_marker.h"      // the ring on the ground at a walk click (HB-0400)
+#include "ui_badges.h"       // badge_size - the HUD mail badge, measured once per count
+#include "ui_text_memo.h"    // face_stamp - that badge measured once per face bake
 #include "teleport_smoke.h"  // the smoke over teleport tiles (HB-0348)
 #include "tile_atlas.h"
 #include "tile_variant.h"
@@ -2526,6 +2528,13 @@ namespace hb::client
 		std::uint64_t m_mail_answer_fed = 0;  // the last mail answer (serial) the status feed has seen
 		double m_mail_flash_seconds = 0.0;   // left of the HUD icon's arrival flash
 		bool m_mail_icon_hover = false;
+		// the HUD envelope's badge and hover texts, rebuilt only when the unread count (or the badge face) changes
+		int m_mail_text_count = -1;
+		face_stamp m_mail_badge_stamp; // the badge face bake its size was measured in
+		std::string m_mail_badge_text;
+		badge_size m_mail_badge_size{};
+		std::string m_mail_tooltip_text;
+		void sync_mail_texts(font& badge_face);
 		rect m_mail_icon_rect{};             // where the HUD icon drew this frame (screen logical px; empty = hidden)
 		void wire_mail(); // the book's requests out, and the viewer's gold, bag and GM mode, read live
 		void handle_mail_inbox(const hb::shared::net::mail_inbox& inbox);

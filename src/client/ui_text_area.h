@@ -5,6 +5,7 @@
 #include "rich_text.h"
 #include "ui_controls.h"      // scroll_view - the area's own viewport and scrollbar
 #include "ui_list_popup.h"      // list_popup_metrics - the emoji list's measures
+#include "ui_edit_core.h"
 #include "ui_editable_text.h"
 #include "ui_emoji_picker.h"
 
@@ -43,7 +44,7 @@ namespace hb::client
 		void set_visible_limit(std::size_t limit) { m_max_visible = limit; }
 		// the most '\n' the value may hold (Enter and a paste stop there); 0 = no line breaks at all
 		void set_line_break_limit(std::size_t limit) { m_max_breaks = limit; }
-		void set_placeholder(std::string text) { m_placeholder = std::move(text); }
+		void set_placeholder(std::string text) { m_placeholder.text = std::move(text); }
 		// The counter under the field: `counter_template` is a lang.json template taking {0} used and {1} the visible
 		// limit, drawn right-aligned in `counter_face`. No face = no counter row.
 		void set_counter(font* counter_face, std::string counter_template);
@@ -53,12 +54,12 @@ namespace hb::client
 		[[nodiscard]] const rect& field_bounds() const { return m_field; }
 
 		// --- the value ---
-		[[nodiscard]] const std::string& get_value() const override { return m_value; }
-		[[nodiscard]] std::size_t get_caret() const override { return m_caret; }
+		[[nodiscard]] const std::string& get_value() const override { return m_edit.value; }
+		[[nodiscard]] std::size_t get_caret() const override { return m_edit.caret; }
 		bool replace_range(std::size_t begin, std::size_t end, std::string_view text) override;
 		// filtered to what may be typed and cut to the caps; the caret goes to the end
 		void set_value(std::string_view value);
-		[[nodiscard]] bool empty() const { return m_value.empty(); }
+		[[nodiscard]] bool empty() const { return m_edit.value.empty(); }
 		[[nodiscard]] const std::string& counter_text() const;
 
 		// --- focus ---
@@ -69,8 +70,8 @@ namespace hb::client
 		bool close_picker();
 
 		void update(double step_seconds); // the caret's blink and the scroll's ease
-		// `kit` draws the scrollbar, `placeholder_face` the greyed hint while the value is empty
-		void render(renderer& target, sprite& kit, font& placeholder_face);
+		// `kit` draws the scrollbar; the placeholder is the kit's, in the area's own face
+		void render(renderer& target, sprite& kit);
 		// the emoji list, unclipped over everything else in the window: call it last
 		void render_overlay(renderer& target, const list_popup_metrics& metrics);
 		// A pointer event in the owner's space, or a key while focused. A press on the field focuses it and places the
@@ -93,12 +94,7 @@ namespace hb::client
 		static constexpr int text_pad_y = 3;
 		static constexpr int caret_width = 1;
 		static constexpr int counter_gap = 2;  // between the field and the counter under it
-		static constexpr double caret_blink_seconds = 0.5;
-		static constexpr char first_printable_ascii = ' ';
-		static constexpr char last_printable_ascii = '~';
-		static constexpr char line_break = '\n';
-		static constexpr char carriage_return = '\r';
-		static constexpr char tab_character = '\t';
+		static constexpr char line_break = edit_core::line_break;
 		static constexpr std::uint8_t revealed_marker_alpha = 120; // a shown marker is dimmed, so it reads as markup
 		static constexpr int picker_room_rows = 2; // the list opens up when fewer rows than this fit under the caret
 
@@ -149,9 +145,8 @@ namespace hb::client
 		[[nodiscard]] int wrap_width() const;
 		[[nodiscard]] rect text_viewport() const;
 
-		[[nodiscard]] static bool is_typeable(char character);
-		// `text` as it may go in: CR LF and lone CR become '\n', a tab a space, anything else unprintable is dropped
-		[[nodiscard]] static std::string filtered(std::string_view text);
+		// what an area lets in: CR LF and lone CR become '\n', a tab a space, anything else unprintable is dropped
+		static constexpr input_filter area_filter{true, false, false};
 		[[nodiscard]] bool fits(std::string_view candidate) const;
 
 		[[nodiscard]] caret_spot spot_of(std::size_t index) const;
@@ -161,10 +156,6 @@ namespace hb::client
 		[[nodiscard]] std::size_t index_from_point(int local_x, int local_y) const;
 		[[nodiscard]] std::size_t step_back(std::size_t index) const;
 		[[nodiscard]] std::size_t step_forward(std::size_t index) const;
-		[[nodiscard]] std::size_t word_stop_back(std::size_t from) const;
-		[[nodiscard]] std::size_t word_stop_forward(std::size_t from) const;
-		[[nodiscard]] bool has_selection() const { return m_caret != m_anchor; }
-		void selection_range(std::size_t& first, std::size_t& last) const;
 
 		// What moved the caret. A pointer (press or drag) never re-snaps a wheel stop, so the text holds still under it.
 		enum class caret_cause : std::uint8_t
@@ -181,11 +172,9 @@ namespace hb::client
 		// A row whose drawn top is `row_top` reaches inside the padding bands: one wholly in a band (the row above the
 		// top one at a whole-row stop) or beyond is not drawn, so nothing relies on the clip alone to stay in the field.
 		[[nodiscard]] bool row_in_view(int row_top) const;
-		void reset_blink();
 		// after any change of value or caret: the picker re-reads, the scroll follows
 		void edited(caret_cause cause = caret_cause::keyboard);
 
-		void erase_selection();
 		void insert_text(std::string_view text);
 		void erase_backward();
 		void erase_forward();
@@ -208,20 +197,16 @@ namespace hb::client
 		std::size_t m_max_bytes = 0;
 		std::size_t m_max_visible = 0;
 		std::size_t m_max_breaks = 0;
-		std::string m_placeholder;
+		field_placeholder m_placeholder;
 
 		rect m_bounds{};
 		rect m_field{};
 		scroll_view m_scroll;
 
-		std::string m_value;
-		std::size_t m_caret = 0;
-		std::size_t m_anchor = 0;
+		edit_core m_edit; // the value, caret, selection and blink (shared with text_box)
 		std::optional<int> m_goal_x; // the column Up / Down aim for, kept across a run of them
 		bool m_active = false;
 		bool m_dragging = false;
-		double m_blink_elapsed = 0.0;
-		bool m_caret_visible = true;
 		bool m_follow_owed = false; // the caret moved before the field had a size: set_bounds scrolls to it
 		int m_laid_viewport_height = 0; // the size set_bounds last saw: a change keeps the caret in view
 		int m_laid_wrap_width = 0;
@@ -240,6 +225,7 @@ namespace hb::client
 		mutable layout_view m_view;
 		mutable std::optional<std::string> m_counter_value; // the value the counter text was formatted for
 		mutable std::string m_counter_text;
+		mutable int m_counter_width = 0; // measured with the text, so the right-aligned counter never re-measures
 		mutable std::size_t m_visible_cached = 0;
 	};
 

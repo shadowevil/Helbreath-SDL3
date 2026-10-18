@@ -25,14 +25,6 @@
 namespace hb::client
 {
 
-	namespace
-	{
-		font& icon_face(screen_context& ctx)
-		{
-			return ctx.fonts.pin(font_face::icons, icon_button_em, font_density::dialog);
-		}
-	} // namespace
-
 	chat_social_pane::chat_social_pane(social_book& book)
 		: m_book(book)
 	{
@@ -444,7 +436,7 @@ namespace hb::client
 		m_sections.draw_dividers(target);
 		font& name_face = ctx.dialog_font_regular;
 		font& small_face = ctx.dialog_font_label;
-		font& glyphs = icon_face(ctx);
+		font& glyphs = icon_button_dialog_font(ctx.fonts);
 		for (int item = 0; item < m_sections.item_count(); ++item)
 		{
 			if (!m_sections.item_visible(item))
@@ -534,7 +526,7 @@ namespace hb::client
 			}
 		}
 		target.pop_clip();
-		font& glyphs = icon_face(ctx);
+		font& glyphs = icon_button_dialog_font(ctx.fonts);
 		if (is_friend)
 		{
 			row.message.render(target, glyphs);
@@ -591,7 +583,7 @@ namespace hb::client
 		                m_strip_width, static_cast<float>(footer.y + pane_input::band_pad), rich_text::align::left,
 		                m_strip_ink, rich_text::no_shadow, 1.0);
 		target.pop_clip();
-		typed->render(target, ctx.dialog_font_label, icon_face(ctx));
+		typed->render(target, icon_button_dialog_font(ctx.fonts));
 	}
 
 	void chat_social_pane::render_centred_hint(renderer& target, screen_context& ctx, std::string_view id)

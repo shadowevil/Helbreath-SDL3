@@ -1,0 +1,26 @@
+{
+	"version": "0.0.1",
+	"configurations": [
+		{
+			"name": "tickets",
+			"runtimeExecutable": "python",
+			"runtimeArgs": ["-u", "src/tools/tickets/serve.py", "--foreground"],
+			"port": 18480,
+			"url": "http://127.0.0.1:18480"
+		},
+		{
+			"name": "item-forge",
+			"runtimeExecutable": "python",
+			"runtimeArgs": ["-u", "src/tools/item_editor/local_forge.py", "--forge", "item"],
+			"port": 18520,
+			"url": "http://127.0.0.1:18520"
+		},
+		{
+			"name": "shop-forge",
+			"runtimeExecutable": "python",
+			"runtimeArgs": ["-u", "src/tools/item_editor/local_forge.py", "--forge", "shop"],
+			"port": 18521,
+			"url": "http://127.0.0.1:18521"
+		}
+	]
+}

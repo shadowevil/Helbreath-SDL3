@@ -75,3 +75,14 @@ it, and reuses `text_box`'s colours (`ui_colors::text_field_*`).
 - A focused field takes every key (so world hotkeys never fire mid-word); a press elsewhere blurs it.
 - Drag-selects need `cancel_press()` when a modal opens (`message_input` and `pane_input` forward it).
 - Placeholders and counter templates are lang.json strings supplied by the dialog.
+
+## Edit core and placeholder (HB-0620)
+
+`edit_core` (`ui_edit_core.h`) holds the value, caret, anchor, selection range, caret blink, the OS word stops,
+the byte / visible caps, the input filter (`input_filter`: line breaks, alphanumeric-only, digits-only) and every edit:
+`insert` (filtered, cut at the cap), `replace_range`, `erase_selection`, `erase_range`, `erase_word`. `text_box` and
+`text_area` both own one and edit only through it; each supplies its own `fits` rule (the area adds its break cap).
+One-off, by design: what an edit UNIT is (an emoji or a live-format marker) and the area's multi-line view (rows,
+vertical caret moves, scroll) stay in each field, since only the area wraps and the two lay text out differently. `field_placeholder` is the one placeholder draw, clipped to
+the field: `text_box::set_placeholder(text, placeholder_shows::while_empty | while_empty_unfocused, face, ink)`;
+`set_placeholder_look(shadowed, left_inset)` adds the kit text shadow and a custom x inset (the shop search). `message_input` forwards to it. Never hand-draw a hint over a field.

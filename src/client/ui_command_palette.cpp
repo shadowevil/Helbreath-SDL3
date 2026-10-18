@@ -120,26 +120,8 @@ namespace hb::client
 		m_list.set_view_height(std::min(content_height, metrics.visible_rows * metrics.row_height));
 		if (!m_empty_query.empty())
 		{
-			// "No commands match" and what was searched for, the query in gold; the query is typed text, never markup
-			// (the two runs keep the panel's left pad between them, as the line has always read)
-			rich_text::span label;
-			label.text = std::string(lang::get(id_none_match));
-			rich_text::span query;
-			query.text = m_empty_query;
-			query.ink = rich_text::markup_colour{ui_colors::gold_title.r, ui_colors::gold_title.g, ui_colors::gold_title.b};
-			m_empty_laid = rich_text::layout({label, query}, rich_text::faces{face_set.body}, rich_text::unwrapped_width);
-			if (!m_empty_laid.rows.empty())
-			{
-				rich_text::row& line = m_empty_laid.rows.front();
-				for (rich_text::run& part : line.runs)
-				{
-					if (part.ink.has_value()) // the query's runs (only they carry an ink)
-					{
-						part.x += metrics.pad_left;
-					}
-				}
-				line.width += metrics.pad_left;
-			}
+			// "No commands match" and what was searched for, the query in gold (the kit's no-match notice)
+			m_empty_laid = layout_list_popup_notice(lang::get(id_none_match), m_empty_query, face_set.body, metrics);
 		}
 	}
 
@@ -561,11 +543,7 @@ namespace hb::client
 			return;
 		}
 		// "No commands match" and what was searched for
-		const rect empty = list_popup_panel_rect(anchor, metrics, line, strip_height);
-		draw_list_popup_panel(target, empty, anchor.direction);
-		rich_text::draw(target, m_empty_laid, rich_text::faces{face_set.body}, empty.x + metrics.pad_left,
-		                m_empty_laid.wrap_width, static_cast<float>(empty.y + metrics.pad_y), rich_text::align::left,
-		                ui_colors::panel_body, ui_colors::text_shadow, 1.0);
+		draw_list_popup_notice(target, m_empty_laid, face_set.body, anchor, metrics, strip_height);
 	}
 
 	void command_palette::draw_row(renderer& target, const faces& face_set, const list_popup_metrics& metrics,

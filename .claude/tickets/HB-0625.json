@@ -1,0 +1,18 @@
+{
+  "id": "HB-0625",
+  "summary": "Agent bridge gaps: middle button, missing widgets, logout target, identity path, stale client",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "test",
+  "created": "2026-10-18T03:37:17Z",
+  "updated": "2026-10-18T03:37:17Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "Found by the test agent in the HB-0560/0620 pass (2026-10-17):\n- hb_mouse_down / hb_click cannot send a middle button (blocks testing stat_allocate middle-hold repeat).\n- hb_widgets does not list the chat emoji picker rows or the character sheet Level Up button.\n- hb_flow logout returns to the main menu, not login.\n- hb_flow login needs an absolute identity_file path; agent_bridge_playbook.md sect. 2b shows a relative one (doc or tool fix).\n- the bridge kept a stale client registration (c1 on 8791) that had to be forgotten by hand.\n- hb_get_state without raw is very verbose.\n"
+}

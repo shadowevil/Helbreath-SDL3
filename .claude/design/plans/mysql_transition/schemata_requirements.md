@@ -569,7 +569,7 @@ release is out.
 Status: shipped in rc.21 as SCH-0044 (`-- phase: after_columns`, run by `migrate_and_ensure`). HB-0569 took DEFAULT 0
 through world baseline 0079 instead (the column already existed); adopting the phase needs R46.
 
-**R46 - a caller step inside `migrate_and_ensure` (medium, blocks adopting after_columns). Filed as SCH-0046.**
+**R46 - a caller step inside `migrate_and_ensure` (medium, blocks adopting after_columns). Shipped in v0.1.0-rc.22 (453e58e) as SCH-0046: `StartupOptions{migrate, schema, before_seed}` passed to `migrate_and_ensure`; not yet vendored.**
 Our startup (`src/schema/ensure.cpp`) writes the environment stamp between the schema pass and the seed, and every seed
 write is gated on it, so it cannot call `migrate_and_ensure()`, which offers no caller step. We keep our own phased order
 and our loader refuses `-- phase: after_columns` until then. Ask: a hook (e.g. `MigrateAndEnsureOptions::before_seed`)
@@ -578,7 +578,7 @@ ensure.cpp becomes one `migrate_and_ensure()` call with the stamp in the hook, a
 
 ## Added 2026-10-15, from HB-0562 (logistics.chat_messages retention)
 
-**R47 - a delete with a row limit (low, blocks the chat table's 7-day purge). Not yet sent: Schemata unreachable.**
+**R47 - a delete with a row limit (low, blocks the chat table's 7-day purge). Sent 2026-10-17: SCH-0048, in progress for rc.23.**
 `hb_logistics.chat_messages` keeps delivered chat for 7 days, and the world server should delete expired rows in
 batches (`sent_at < cutoff`, a few thousand rows per statement, repeated) so one purge never holds a long lock on a busy
 table. `schemata::where::lt` expresses the range, but `delete_rows` / `delete_rows_sql(dialect, schema, table, filter)`
@@ -591,7 +591,7 @@ at boot until this ships; rows accumulate past 7 days meanwhile (user accepted t
 
 ## Added 2026-10-16, from HB-0563 (friend and ignore lists)
 
-**R48 - a joined select or an IN-list filter (low, costs up to 100 reads per world entry). Not yet sent.**
+**R48 - a joined select or an IN-list filter (low, costs up to 100 reads per world entry). Join half sent 2026-10-17: SCH-0049, open, scope with the Schemata user.**
 The world preload reads a character's `hb_player.character_friends` and `character_ignores` rows, then needs each
 listed character's name. Our facade (`hb::shared::db::database`: `select_rows` / `for_each_row` / `count`) takes an
 equality-only `where` on one table, so `read_social_list` (`src/server/persistence_character.cpp`) does one

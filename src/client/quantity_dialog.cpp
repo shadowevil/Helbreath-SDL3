@@ -2,7 +2,6 @@
 
 #include "asset_ids.h"
 #include "sound_manager.h"
-#include "content_box.h" // draw_kit_button
 #include "lang.h"
 #include "renderer.h"
 #include "screen.h" // screen_context
@@ -75,8 +74,10 @@ namespace hb::client
 		m_field_rect = rect{field_x, y, field_w, field_h};
 		m_field.set_bounds(m_field_rect);
 		const int stepper_y = y + (field_h - stepper_size) / 2;
-		m_minus_rect = rect{field_x - stepper_gap - stepper_size, stepper_y, stepper_size, stepper_size};
-		m_plus_rect = rect{field_x + field_w + stepper_gap, stepper_y, stepper_size, stepper_size};
+		m_stepper.place(rect{field_x - stepper_gap - stepper_size, stepper_y, stepper_size, stepper_size},
+		                rect{field_x + field_w + stepper_gap, stepper_y, stepper_size, stepper_size});
+		const int value = current_value();
+		m_stepper.set_enabled(value > 1, value < m_max); // inert at the range ends
 		y += field_h + gap_field_hint;
 		y += ctx.dialog_font_label.get_line_height() + gap_hint_buttons; // past the range hint
 
@@ -90,11 +91,8 @@ namespace hb::client
 		rich_text::draw_centred(target, m_body, m_prompt, {}, rich_text::all_syntax, body, prompt_line_gap, area.x,
 		                        area.width, area.y + pad_y, ui_colors::panel_body);
 
-		// the -/+ steppers (ui_kit frames, hover-lit) either side of the numeric field
-		sprite& steppers = ctx.ui_widgets[ui_widgets::steppers];
-		steppers.draw_scaled(target, m_minus_hover ? ui_widgets::step_minus_h : ui_widgets::step_minus_n,
-		                     m_minus_rect);
-		steppers.draw_scaled(target, m_plus_hover ? ui_widgets::step_plus_h : ui_widgets::step_plus_n, m_plus_rect);
+		// the -/+ steppers either side of the numeric field
+		m_stepper.render(target, ctx.ui_widgets[ui_widgets::steppers]);
 		m_boxes.render(target); // the numeric field (its own fill + border + text + caret)
 
 		// the range hint, centred just under the field: "1 - <max>"
@@ -142,25 +140,6 @@ namespace hb::client
 		request_close();
 	}
 
-	bool quantity_dialog::handle_mouse_down(const event& incoming)
-	{
-		if (incoming.button != mouse_button::left)
-		{
-			return false;
-		}
-		if (m_minus_rect.contains(incoming.x, incoming.y))
-		{
-			set_value(current_value() - 1);
-			return true;
-		}
-		if (m_plus_rect.contains(incoming.x, incoming.y))
-		{
-			set_value(current_value() + 1);
-			return true;
-		}
-		return m_boxes.handle_event(incoming); // otherwise a click in the field focuses it / places the caret
-	}
-
 	bool quantity_dialog::handle_key_down(const event& incoming)
 	{
 		if (incoming.key == key_code::enter)
@@ -195,17 +174,22 @@ namespace hb::client
 			}
 			return true;
 		}
+		stepper_step step;
+		const bool stepper_took = m_stepper.handle_event(incoming, step);
+		if (step.direction != 0)
+		{
+			set_value(current_value() + step.direction);
+		}
 		switch (incoming.type)
 		{
 		case event_type::mouse_move:
-			m_minus_hover = m_minus_rect.contains(incoming.x, incoming.y);
-			m_plus_hover = m_plus_rect.contains(incoming.x, incoming.y);
 			m_boxes.handle_event(incoming); // let the field extend a drag-selection
 			return false;
 		case event_type::mouse_button_down:
-			return handle_mouse_down(incoming);
+			// otherwise a click in the field focuses it / places the caret
+			return stepper_took || (incoming.button == mouse_button::left && m_boxes.handle_event(incoming));
 		case event_type::mouse_button_up:
-			return m_boxes.handle_event(incoming);
+			return m_boxes.handle_event(incoming) || stepper_took;
 		case event_type::key_down:
 			return handle_key_down(incoming);
 		case event_type::text_input:
@@ -223,8 +207,8 @@ namespace hb::client
 		const int value = current_value();
 		add_widget_value(out, "amount", widget_kind::text_field, m_prompt, m_field_rect,
 		                 field_value(m_field.get_value(), m_field.is_masked()));
-		add_widget(out, "minus", widget_kind::button, {}, m_minus_rect, value > 1);
-		add_widget(out, "plus", widget_kind::button, {}, m_plus_rect, value < m_max);
+		add_widget(out, "minus", widget_kind::button, {}, m_stepper.decrement_bounds(), value > 1);
+		add_widget(out, "plus", widget_kind::button, {}, m_stepper.increment_bounds(), value < m_max);
 		add_widget(out, "confirm", widget_kind::button, m_confirm_label, m_confirm.bounds());
 		add_widget(out, "cancel", widget_kind::button, lang::get("world.drop_confirm_no"), m_cancel.bounds());
 	}
@@ -235,6 +219,7 @@ namespace hb::client
 		m_confirm.cancel_press();
 		m_cancel.cancel_press();
 		m_field.cancel_press();
+		m_stepper.cancel_press();
 	}
 
 } // namespace hb::client

@@ -49,7 +49,7 @@ namespace hb::client
 			m_faces.emplace(pane_faces{
 				&cache.pin(font_face::general, chat_face_dialog_height_for(m_face_offset), font_density::dialog),
 				&cache.pin(font_face::emoji, emoji_store::emoji_face_height, font_density::dialog),
-				&cache.pin(font_face::icons, icon_button_em, font_density::dialog)});
+				&icon_button_dialog_font(cache)});
 		}
 		return *m_faces;
 	}
@@ -297,7 +297,7 @@ namespace hb::client
 		m_panes.end(target, pane_side::right, ctx.ui_widgets[ui_widgets::content_box]);
 		if (message_input* typed = m_input.input())
 		{
-			typed->render(target, ctx.dialog_font_label, *faces(ctx).icons);
+			typed->render(target, *faces(ctx).icons);
 		}
 	}
 

@@ -297,6 +297,9 @@
     <ClCompile Include="client_config.cpp">
       <Filter>application</Filter>
     </ClCompile>
+    <ClCompile Include="client_logistics.cpp">
+      <Filter>application</Filter>
+    </ClCompile>
     <ClCompile Include="game_settings.cpp">
       <Filter>application\settings</Filter>
     </ClCompile>
@@ -624,6 +627,12 @@
       <Filter>engine\ui\widgets</Filter>
     </ClCompile>
     <ClCompile Include="ui_icon_button.cpp">
+      <Filter>engine\ui\widgets</Filter>
+    </ClCompile>
+    <ClCompile Include="ui_edit_core.cpp">
+      <Filter>engine\ui\widgets</Filter>
+    </ClCompile>
+    <ClCompile Include="ui_stepper.cpp">
       <Filter>engine\ui\widgets</Filter>
     </ClCompile>
     <ClCompile Include="ui_message_input.cpp">
@@ -991,6 +1000,15 @@
     <ClInclude Include="ui_icon_button.h">
       <Filter>engine\ui\widgets</Filter>
     </ClInclude>
+    <ClInclude Include="ui_edit_core.h">
+      <Filter>engine\ui\widgets</Filter>
+    </ClInclude>
+    <ClInclude Include="ui_stepper.h">
+      <Filter>engine\ui\widgets</Filter>
+    </ClInclude>
+    <ClInclude Include="ui_text_memo.h">
+      <Filter>engine\ui\widgets</Filter>
+    </ClInclude>
     <ClInclude Include="ui_message_input.h">
       <Filter>engine\ui\widgets</Filter>
     </ClInclude>
@@ -1043,6 +1061,9 @@
       <Filter>application</Filter>
     </ClInclude>
     <ClInclude Include="client_config.h">
+      <Filter>application</Filter>
+    </ClInclude>
+    <ClInclude Include="client_logistics.h">
       <Filter>application</Filter>
     </ClInclude>
     <ClInclude Include="game_settings.h">

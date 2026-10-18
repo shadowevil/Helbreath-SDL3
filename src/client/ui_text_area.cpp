@@ -74,89 +74,45 @@ namespace hb::client
 		}
 	}
 
-	bool text_area::is_typeable(char character)
-	{
-		return character == line_break || (character >= first_printable_ascii && character <= last_printable_ascii);
-	}
-
-	std::string text_area::filtered(std::string_view text)
-	{
-		std::string out;
-		out.reserve(text.size());
-		for (std::size_t at = 0; at < text.size(); ++at)
-		{
-			const char character = text[at];
-			if (character == carriage_return)
-			{
-				out += line_break;
-				if (at + 1 < text.size() && text[at + 1] == line_break)
-				{
-					++at; // CR LF is one break
-				}
-				continue;
-			}
-			if (character == tab_character)
-			{
-				out += ' ';
-				continue;
-			}
-			if (is_typeable(character))
-			{
-				out += character;
-			}
-		}
-		return out;
-	}
-
 	bool text_area::fits(std::string_view candidate) const
 	{
-		if (candidate.size() > m_max_bytes)
-		{
-			return false;
-		}
 		if (static_cast<std::size_t>(std::count(candidate.begin(), candidate.end(), line_break)) > m_max_breaks)
 		{
 			return false;
 		}
-		return m_max_visible == 0 || rich_text::visible_length(candidate, m_syntax) <= m_max_visible;
+		return edit_core::fits_caps(candidate, m_max_bytes, m_max_visible, m_syntax);
 	}
 
 	bool text_area::replace_range(std::size_t begin, std::size_t end, std::string_view text)
 	{
-		begin = std::min(begin, m_value.size());
-		end = std::clamp(end, begin, m_value.size());
-		const std::string clean = filtered(text);
-		std::string candidate = m_value;
-		candidate.replace(begin, end - begin, clean);
-		if (!fits(candidate))
+		const std::string clean = edit_core::filtered(text, area_filter);
+		if (!m_edit.replace_range(begin, end, clean, [this](std::string_view candidate) { return fits(candidate); }))
 		{
 			return false;
 		}
-		m_value = std::move(candidate);
-		m_caret = begin + clean.size();
-		m_anchor = m_caret;
 		edited();
 		return true;
 	}
 
 	void text_area::set_value(std::string_view value)
 	{
-		m_value.clear();
-		m_caret = 0;
-		m_anchor = 0;
+		m_edit.value.clear();
+		m_edit.caret = 0;
+		m_edit.anchor = 0;
 		insert_text(value);
 		m_picker.close("set_value");
 	}
 
 	const std::string& text_area::counter_text() const
 	{
-		if (!m_counter_value || *m_counter_value != m_value)
+		if (!m_counter_value || *m_counter_value != m_edit.value)
 		{
-			m_counter_value = m_value;
-			m_visible_cached = rich_text::visible_length(m_value, m_syntax);
+			m_counter_value = m_edit.value;
+			m_visible_cached = rich_text::visible_length(m_edit.value, m_syntax);
 			m_counter_text = m_counter_template;
 			lang::inject(m_counter_text, "{0}", std::to_string(m_visible_cached));
 			lang::inject(m_counter_text, "{1}", std::to_string(m_max_visible));
+			m_counter_width = m_counter_face != nullptr ? m_counter_face->measure_text(m_counter_text) : 0;
 		}
 		return m_counter_text;
 	}
@@ -169,7 +125,7 @@ namespace hb::client
 		{
 			m_picker.close("blur");
 		}
-		reset_blink();
+		m_edit.reset_blink();
 	}
 
 	bool text_area::close_picker()
@@ -218,10 +174,10 @@ namespace hb::client
 
 	const std::vector<rich_text::span>& text_area::parsed() const
 	{
-		if (!m_parse_value || *m_parse_value != m_value || m_parse_emoji != m_emoji_face)
+		if (!m_parse_value || *m_parse_value != m_edit.value || m_parse_emoji != m_emoji_face)
 		{
-			m_spans = rich_text::parse(m_value, {}, live_syntax());
-			m_parse_value = m_value;
+			m_spans = rich_text::parse(m_edit.value, {}, live_syntax());
+			m_parse_value = m_edit.value;
 			m_parse_emoji = m_emoji_face;
 			m_shown_caret.reset();
 		}
@@ -231,10 +187,10 @@ namespace hb::client
 	const std::vector<std::size_t>& text_area::revealed() const
 	{
 		const std::vector<rich_text::span>& spans = parsed(); // a new parse drops the markers found before it
-		if (!m_shown_caret || *m_shown_caret != m_caret)
+		if (!m_shown_caret || *m_shown_caret != m_edit.caret)
 		{
-			m_shown = rich_text::revealed_markers(spans, m_value.size(), m_caret);
-			m_shown_caret = m_caret;
+			m_shown = rich_text::revealed_markers(spans, m_edit.value.size(), m_edit.caret);
+			m_shown_caret = m_edit.caret;
 		}
 		return m_shown;
 	}
@@ -244,7 +200,7 @@ namespace hb::client
 		const int width = wrap_width();
 		const std::vector<rich_text::span>& spans = parsed();
 		const std::vector<std::size_t>& shown = revealed();
-		if (m_view_value && *m_view_value == m_value && m_view_shown == shown && m_view_font == m_font &&
+		if (m_view_value && *m_view_value == m_edit.value && m_view_shown == shown && m_view_font == m_font &&
 		    m_view_emoji == m_emoji_face && m_view_width == width)
 		{
 			return m_view;
@@ -278,7 +234,7 @@ namespace hb::client
 		}
 		for (const std::size_t byte : shown)
 		{
-			items.push_back(item{byte, byte + 1, nullptr, std::string_view{m_value}.substr(byte, 1)});
+			items.push_back(item{byte, byte + 1, nullptr, std::string_view{m_edit.value}.substr(byte, 1)});
 		}
 		std::stable_sort(items.begin(), items.end(), [](const item& a, const item& b) { return a.begin < b.begin; });
 		for (item& each : items)
@@ -395,7 +351,7 @@ namespace hb::client
 			first = next;
 		}
 
-		m_view_value = m_value;
+		m_view_value = m_edit.value;
 		m_view_shown = shown;
 		m_view_font = m_font;
 		m_view_emoji = m_emoji_face;
@@ -430,10 +386,10 @@ namespace hb::client
 		const layout_view& shown = view();
 		if (row < 0 || static_cast<std::size_t>(row) >= shown.rows.size())
 		{
-			return row < 0 ? 0 : m_value.size();
+			return row < 0 ? 0 : m_edit.value.size();
 		}
 		const row_span& span_of_row = shown.rows[static_cast<std::size_t>(row)];
-		return span_of_row.first == span_of_row.end ? m_value.size() : shown.units[span_of_row.first].begin;
+		return span_of_row.first == span_of_row.end ? m_edit.value.size() : shown.units[span_of_row.first].begin;
 	}
 
 	std::size_t text_area::row_end(int row) const
@@ -441,14 +397,14 @@ namespace hb::client
 		const layout_view& shown = view();
 		if (row < 0 || static_cast<std::size_t>(row) >= shown.rows.size())
 		{
-			return row < 0 ? 0 : m_value.size();
+			return row < 0 ? 0 : m_edit.value.size();
 		}
 		const row_span& span_of_row = shown.rows[static_cast<std::size_t>(row)];
 		if (span_of_row.first == span_of_row.end || span_of_row.end == shown.units.size())
 		{
 			// the last row ends with the value (an empty row only follows a closing line break)
 			const unit* last = span_of_row.first == span_of_row.end ? nullptr : &shown.units[span_of_row.end - 1];
-			return last != nullptr && last->line_break ? last->begin : m_value.size();
+			return last != nullptr && last->line_break ? last->begin : m_edit.value.size();
 		}
 		// a row the wrap ended: before its last character, so the caret stays on this row (the next row's first
 		// character starts where this one's last ends)
@@ -464,7 +420,7 @@ namespace hb::client
 		}
 		if (static_cast<std::size_t>(row) >= shown.rows.size())
 		{
-			return m_value.size();
+			return m_edit.value.size();
 		}
 		const row_span& span_of_row = shown.rows[static_cast<std::size_t>(row)];
 		for (std::size_t index = span_of_row.first; index < span_of_row.end; ++index)
@@ -518,41 +474,7 @@ namespace hb::client
 				return each.end;
 			}
 		}
-		return m_value.size();
-	}
-
-	std::size_t text_area::word_stop_back(std::size_t from) const
-	{
-		const auto blank = [this](std::size_t at) { return m_value[at] == ' ' || m_value[at] == line_break; };
-		while (from > 0 && blank(from - 1))
-		{
-			--from;
-		}
-		while (from > 0 && !blank(from - 1))
-		{
-			--from;
-		}
-		return from;
-	}
-
-	std::size_t text_area::word_stop_forward(std::size_t from) const
-	{
-		const auto blank = [this](std::size_t at) { return m_value[at] == ' ' || m_value[at] == line_break; };
-		while (from < m_value.size() && blank(from))
-		{
-			++from;
-		}
-		while (from < m_value.size() && !blank(from))
-		{
-			++from;
-		}
-		return from;
-	}
-
-	void text_area::selection_range(std::size_t& first, std::size_t& last) const
-	{
-		first = std::min(m_caret, m_anchor);
-		last = std::max(m_caret, m_anchor);
+		return m_edit.value.size();
 	}
 
 	//========================================================================
@@ -561,10 +483,10 @@ namespace hb::client
 
 	void text_area::move_caret(std::size_t index, bool keep_selection, caret_cause cause)
 	{
-		m_caret = std::min(index, m_value.size());
+		m_edit.caret = std::min(index, m_edit.value.size());
 		if (!keep_selection)
 		{
-			m_anchor = m_caret;
+			m_edit.anchor = m_edit.caret;
 		}
 		m_goal_x.reset();
 		edited(cause);
@@ -572,7 +494,7 @@ namespace hb::client
 
 	void text_area::move_vertically(int rows, bool keep_selection)
 	{
-		const caret_spot here = spot_of(m_caret);
+		const caret_spot here = spot_of(m_edit.caret);
 		const int goal = m_goal_x.value_or(here.x);
 		const int target_row = here.row + rows;
 		std::size_t index = 0;
@@ -582,16 +504,16 @@ namespace hb::client
 		}
 		else if (static_cast<std::size_t>(target_row) >= view().rows.size())
 		{
-			index = m_value.size();
+			index = m_edit.value.size();
 		}
 		else
 		{
 			index = index_at(goal, target_row);
 		}
-		m_caret = index;
+		m_edit.caret = index;
 		if (!keep_selection)
 		{
-			m_anchor = m_caret;
+			m_edit.anchor = m_edit.caret;
 		}
 		m_goal_x = goal; // a run of Up / Down keeps aiming at the column it started from
 		edited();
@@ -631,7 +553,7 @@ namespace hb::client
 		sync_scroll();
 		// the scroll stops on whole rows, so the top row always sits fully inside the padding, never under the border
 		const int lh = line_height();
-		const caret_spot here = spot_of(m_caret);
+		const caret_spot here = spot_of(m_edit.caret);
 		const int scrolled = m_scroll.scroll_target();
 		const int first_whole_row = (scrolled + lh - 1) / lh;
 		const int rows_shown = rows_fitting(height);
@@ -654,16 +576,10 @@ namespace hb::client
 		}
 	}
 
-	void text_area::reset_blink()
-	{
-		m_blink_elapsed = 0.0;
-		m_caret_visible = true;
-	}
-
 	void text_area::edited(caret_cause cause)
 	{
 		ensure_caret_visible(cause);
-		reset_blink();
+		m_edit.reset_blink();
 		if (m_emoji_face != nullptr && m_active)
 		{
 			m_picker.update(*this);
@@ -674,74 +590,36 @@ namespace hb::client
 	// editing
 	//========================================================================
 
-	void text_area::erase_selection()
-	{
-		std::size_t first = 0;
-		std::size_t last = 0;
-		selection_range(first, last);
-		m_value.erase(first, last - first);
-		m_caret = first;
-		m_anchor = first;
-	}
-
 	void text_area::insert_text(std::string_view text)
 	{
-		if (has_selection())
-		{
-			erase_selection();
-		}
-		const std::string clean = filtered(text);
-		std::string candidate = m_value;
-		candidate.insert(m_caret, clean);
-		if (fits(candidate))
-		{
-			m_value = std::move(candidate);
-			m_caret += clean.size();
-		}
-		else
-		{
-			// past a cap: as much as still fits goes in, one character at a time (typing and a long paste alike)
-			for (const char character : clean)
-			{
-				std::string one = m_value;
-				one.insert(one.begin() + static_cast<std::ptrdiff_t>(m_caret), character);
-				if (fits(one))
-				{
-					m_value = std::move(one);
-					++m_caret;
-				}
-			}
-		}
-		m_anchor = m_caret;
+		m_edit.insert(text, area_filter, [this](std::string_view candidate) { return fits(candidate); });
 		m_goal_x.reset();
 		edited();
 	}
 
 	void text_area::erase_backward()
 	{
-		if (has_selection())
+		if (m_edit.has_selection())
 		{
-			erase_selection();
+			m_edit.erase_selection();
 		}
-		else if (m_caret > 0)
+		else if (m_edit.caret > 0)
 		{
 			// the drawn character before the caret goes (an emoji whole, a revealed marker un-formats its pair); with
 			// none drawn before it, the raw byte before the caret goes
-			std::size_t from = m_caret - 1;
-			std::size_t to = m_caret;
+			std::size_t from = m_edit.caret - 1;
+			std::size_t to = m_edit.caret;
 			const std::vector<unit>& units = view().units;
 			for (auto each = units.rbegin(); each != units.rend(); ++each)
 			{
-				if (each->end <= m_caret)
+				if (each->end <= m_edit.caret)
 				{
 					from = each->begin;
 					to = each->end;
 					break;
 				}
 			}
-			m_value.erase(from, to - from);
-			m_caret -= to - from;
-			m_anchor = m_caret;
+			m_edit.erase_range(from, to);
 		}
 		m_goal_x.reset();
 		edited();
@@ -749,24 +627,24 @@ namespace hb::client
 
 	void text_area::erase_forward()
 	{
-		if (has_selection())
+		if (m_edit.has_selection())
 		{
-			erase_selection();
+			m_edit.erase_selection();
 		}
-		else if (m_caret < m_value.size())
+		else if (m_edit.caret < m_edit.value.size())
 		{
-			std::size_t from = m_caret;
-			std::size_t to = m_caret + 1;
+			std::size_t from = m_edit.caret;
+			std::size_t to = m_edit.caret + 1;
 			for (const unit& each : view().units)
 			{
-				if (each.begin >= m_caret)
+				if (each.begin >= m_edit.caret)
 				{
 					from = each.begin;
 					to = each.end;
 					break;
 				}
 			}
-			m_value.erase(from, to - from);
+			m_edit.erase_range(from, to);
 		}
 		m_goal_x.reset();
 		edited();
@@ -774,25 +652,21 @@ namespace hb::client
 
 	void text_area::erase_word(bool backward)
 	{
-		if (!has_selection())
-		{
-			m_anchor = backward ? word_stop_back(m_caret) : word_stop_forward(m_caret);
-		}
-		erase_selection();
+		m_edit.erase_word(backward);
 		m_goal_x.reset();
 		edited();
 	}
 
 	void text_area::copy_selection() const
 	{
-		if (!has_selection())
+		if (!m_edit.has_selection())
 		{
 			return;
 		}
 		std::size_t first = 0;
 		std::size_t last = 0;
-		selection_range(first, last);
-		clipboard::set_text(m_value.substr(first, last - first));
+		m_edit.selection_range(first, last);
+		clipboard::set_text(m_edit.value.substr(first, last - first));
 	}
 
 	//========================================================================
@@ -836,20 +710,20 @@ namespace hb::client
 		switch (key)
 		{
 		case key_code::left:
-			move_caret(word_stop_back(m_caret), shift);
+			move_caret(m_edit.word_stop_back(m_edit.caret), shift);
 			break;
 		case key_code::right:
-			move_caret(word_stop_forward(m_caret), shift);
+			move_caret(m_edit.word_stop_forward(m_edit.caret), shift);
 			break;
 		case key_code::home:
 			move_caret(0, shift);
 			break;
 		case key_code::end:
-			move_caret(m_value.size(), shift);
+			move_caret(m_edit.value.size(), shift);
 			break;
 		case key_code::a:
-			m_anchor = 0;
-			m_caret = m_value.size();
+			m_edit.anchor = 0;
+			m_edit.caret = m_edit.value.size();
 			edited();
 			break;
 		case key_code::c:
@@ -857,9 +731,9 @@ namespace hb::client
 			break;
 		case key_code::x:
 			copy_selection();
-			if (has_selection())
+			if (m_edit.has_selection())
 			{
-				erase_selection();
+				m_edit.erase_selection();
 				edited();
 			}
 			break;
@@ -899,11 +773,11 @@ namespace hb::client
 		switch (incoming.key)
 		{
 		case key_code::left:
-			move_caret(has_selection() && !incoming.shift ? std::min(m_caret, m_anchor) : step_back(m_caret),
+			move_caret(m_edit.has_selection() && !incoming.shift ? std::min(m_edit.caret, m_edit.anchor) : step_back(m_edit.caret),
 			           incoming.shift);
 			break;
 		case key_code::right:
-			move_caret(has_selection() && !incoming.shift ? std::max(m_caret, m_anchor) : step_forward(m_caret),
+			move_caret(m_edit.has_selection() && !incoming.shift ? std::max(m_edit.caret, m_edit.anchor) : step_forward(m_edit.caret),
 			           incoming.shift);
 			break;
 		case key_code::up:
@@ -913,10 +787,10 @@ namespace hb::client
 			move_vertically(1, incoming.shift);
 			break;
 		case key_code::home:
-			move_caret(row_start(spot_of(m_caret).row), incoming.shift);
+			move_caret(row_start(spot_of(m_edit.caret).row), incoming.shift);
 			break;
 		case key_code::end:
-			move_caret(row_end(spot_of(m_caret).row), incoming.shift);
+			move_caret(row_end(spot_of(m_edit.caret).row), incoming.shift);
 			break;
 		case key_code::enter:
 			insert_text(std::string_view{&line_break, 1});
@@ -987,12 +861,7 @@ namespace hb::client
 		{
 			return;
 		}
-		m_blink_elapsed += step_seconds;
-		if (m_blink_elapsed >= caret_blink_seconds)
-		{
-			m_blink_elapsed -= caret_blink_seconds;
-			m_caret_visible = !m_caret_visible;
-		}
+		m_edit.advance_blink(step_seconds);
 	}
 
 	//========================================================================
@@ -1001,14 +870,15 @@ namespace hb::client
 
 	void text_area::render_selection(renderer& target, const layout_view& shown, int text_x, int text_y) const
 	{
-		if (!has_selection())
+		if (!m_edit.has_selection())
 		{
 			return;
 		}
 		std::size_t first = 0;
 		std::size_t last = 0;
-		selection_range(first, last);
+		m_edit.selection_range(first, last);
 		const int lh = line_height();
+		const int break_width = std::max(caret_width, m_font->measure_text(" ")); // once per draw, not per unit
 		for (const unit& each : shown.units)
 		{
 			if (each.begin < first || each.begin >= last || !row_in_view(text_y + each.row * lh))
@@ -1016,7 +886,7 @@ namespace hb::client
 				continue;
 			}
 			// a selected line break shows as a sliver, so a selection across rows reads as continuous
-			const int width = each.line_break ? std::max(caret_width, m_font->measure_text(" ")) : each.right - each.left;
+			const int width = each.line_break ? break_width : each.right - each.left;
 			target.fill_rect(rect{text_x + each.left, text_y + each.row * lh, width, lh}, ui_colors::text_field_selection);
 		}
 	}
@@ -1050,12 +920,12 @@ namespace hb::client
 		const std::string& text = counter_text();
 		// at the cap the count turns red, so the player sees why typing stopped
 		const bool full = m_max_visible != 0 && m_visible_cached >= m_max_visible;
-		const int x = m_bounds.x + m_bounds.width - m_counter_face->measure_text(text);
+		const int x = m_bounds.x + m_bounds.width - m_counter_width;
 		m_counter_face->draw_text(target, text, x, m_field.y + m_field.height + counter_gap,
 		                          full ? ui_colors::dialog_bad : ui_colors::input_placeholder);
 	}
 
-	void text_area::render(renderer& target, sprite& kit, font& placeholder_face)
+	void text_area::render(renderer& target, sprite& kit)
 	{
 		sync_scroll();
 		target.fill_rect(m_field, ui_colors::text_field_fill);
@@ -1065,16 +935,13 @@ namespace hb::client
 		const int text_x = viewport.x + text_pad_x;
 		const int text_y = viewport.y + text_pad_y - m_scroll.scroll_offset();
 		m_scroll.begin(target);
-		if (m_value.empty() && !m_placeholder.empty())
-		{
-			placeholder_face.draw_text(target, m_placeholder, text_x, text_y, ui_colors::input_placeholder);
-		}
+		m_placeholder.draw(target, *m_font, viewport, text_x, text_y, m_edit.value.empty(), m_active);
 		const layout_view& shown = view();
 		render_selection(target, shown, text_x, text_y);
 		render_text(target, shown, text_x, text_y);
-		if (m_active && m_caret_visible)
+		if (m_active && m_edit.caret_visible)
 		{
-			const caret_spot here = spot_of(m_caret);
+			const caret_spot here = spot_of(m_edit.caret);
 			target.fill_rect(rect{text_x + here.x, text_y + here.row * line_height(), caret_width, line_height()},
 			                 ui_colors::text_field_caret);
 		}
@@ -1090,7 +957,7 @@ namespace hb::client
 		}
 		// the list hangs from the caret's row: under it while there is room in the field, else over it
 		const rect viewport = text_viewport();
-		const caret_spot here = spot_of(m_caret);
+		const caret_spot here = spot_of(m_edit.caret);
 		const int row_top = viewport.y + text_pad_y - m_scroll.scroll_offset() + here.row * line_height();
 		const int row_bottom = row_top + line_height();
 		const bool room_below = viewport.y + viewport.height - row_bottom >= picker_room_rows * metrics.row_height;

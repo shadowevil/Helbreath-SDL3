@@ -2,7 +2,7 @@
 
 #include "asset_ids.h"  // ui_widgets frames (checkbox, buttons)
 #include "sound_manager.h"
-#include "content_box.h" // draw_kit_button
+#include "content_box.h" // kit_button
 #include "lang.h"
 #include "screen.h" // screen_context
 #include "item_text.h"   // display_name

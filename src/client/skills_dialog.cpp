@@ -306,9 +306,12 @@ namespace hb::client
 
 	void skills_dialog::layout_page(int page, const rect& area, int /*top_y*/, screen_context& ctx)
 	{
-		if (m_text_dirty)
+		if (m_text_dirty || !m_text_stamp.current(ctx.dialog_font_label) ||
+		    !m_text_bold_stamp.current(ctx.dialog_font_label_bold))
 		{
 			measure_text(ctx);
+			m_text_stamp.take(ctx.dialog_font_label);
+			m_text_bold_stamp.take(ctx.dialog_font_label_bold);
 			m_text_dirty = false;
 		}
 		const std::size_t index = page_index(page);
@@ -433,6 +436,7 @@ namespace hb::client
 		draw_dashed_outline(target, rect{row.x + draft_row_inset, row.y + draft_row_inset,
 		                                 row.width - 2 * draft_row_inset, row.height - 2 * draft_row_inset},
 		                    ui_colors::checkbox_ink_disabled, draft_dash_px, draft_gap_px);
+		// fetched at draw: an at() face may be evicted between frames, so it is never held (font_cache.h)
 		font& script = ctx.fonts.at(font_face::fancy, draft_name_height, effective_ui_scale(ctx.graphics.ui_scale));
 		const int text_x = row.x + row_pad_x + draft_row_inset;
 		const int name_y = row.y + (row.height - (m_draft_name_line + row_line_gap + m_label_line)) / 2;

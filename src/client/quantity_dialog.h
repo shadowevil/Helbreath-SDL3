@@ -3,6 +3,7 @@
 #include "content_box.h" // kit_button
 #include "dialog.h"
 #include "text_box.h"
+#include "ui_stepper.h"
 
 #include <cstddef>
 #include <functional>
@@ -44,7 +45,6 @@ namespace hb::client
 	private:
 		[[nodiscard]] int current_value() const; // the field parsed + clamped to [1, m_max]
 		void set_value(int value);                // clamp to [1, m_max] + write it back into the field
-		bool handle_mouse_down(const event& incoming);
 		bool handle_key_down(const event& incoming);
 		void finish(bool confirmed, int quantity); // deliver the outcome and close
 
@@ -76,12 +76,9 @@ namespace hb::client
 		text_box_group m_boxes;
 
 		rect m_field_rect{};
-		rect m_minus_rect{};
-		rect m_plus_rect{};
+		kit_stepper m_stepper;
 		kit_button m_confirm{ui_widgets::kit_btn_l_normal, kit_button_role::primary};
 		kit_button m_cancel{ui_widgets::kit_btn_l_normal};
-		bool m_minus_hover = false;
-		bool m_plus_hover = false;
 	};
 
 } // namespace hb::client

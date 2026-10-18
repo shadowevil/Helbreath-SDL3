@@ -67,6 +67,12 @@ namespace hb::client
 		// the cache's (hb_world, synced at login); with none, no buttons are laid out and the stats stay manual.
 		m_presets = m_context.content.archetype_presets();
 		layout_preset_buttons();
+		m_appearance_steppers.fill(kit_stepper{stepper_glyphs::arrows});
+		layout_steppers();
+
+		// Create / Cancel centred as a pair in the hint panel
+		kit_button::place_centred_pair(m_context.ui_widgets[ui_widgets::buttons], m_create, m_cancel, hint_panel,
+		                               button_y, action_gap);
 
 		apply_preview_appearance();
 	}
@@ -92,29 +98,63 @@ namespace hb::client
 
 	void character_create_screen::layout_preset_buttons()
 	{
-		m_preset_rects.assign(m_presets.size(), rect{});
+		m_preset_buttons.assign(m_presets.size(), kit_button{ui_widgets::kit_btn_l_normal});
 		const int count = static_cast<int>(m_presets.size());
 		if (count == 0)
 		{
 			return;
 		}
-		// a uniform grid: as many fixed-width buttons per row as fit, wrapping to more rows, rows stacked up
-		// from the band's bottom
+		// a uniform grid: as many buttons per row as fit, wrapping to more rows, rows stacked up from the band's
+		// bottom; each button is its frame's own size
+		sprite& buttons = m_context.ui_widgets[ui_widgets::buttons];
+		const rect size = kit_button::frame_size(buttons, ui_widgets::kit_btn_l_normal);
 		const int usable = form_panel.width - 2 * preset_band_edge;
-		const int per_row = std::max(1, (usable + preset_btn_gap) / (preset_btn_w + preset_btn_gap));
+		const int per_row = std::max(1, (usable + preset_btn_gap) / (size.width + preset_btn_gap));
 		const int rows = (count + per_row - 1) / per_row;
-		const int top_y = preset_band_bottom - rows * preset_btn_h - (rows - 1) * preset_row_gap;
+		const int top_y = preset_band_bottom - rows * size.height - (rows - 1) * preset_row_gap;
 
 		for (int i = 0; i < count; ++i)
 		{
 			const int row = i / per_row;
 			const int col = i % per_row;
 			const int in_row = std::min(per_row, count - row * per_row); // buttons on THIS row (last may be short)
-			const int row_total = in_row * preset_btn_w + (in_row - 1) * preset_btn_gap;
+			const int row_total = in_row * size.width + (in_row - 1) * preset_btn_gap;
 			const int row_x = form_panel.x + (form_panel.width - row_total) / 2;
-			m_preset_rects[static_cast<std::size_t>(i)] =
-				rect{row_x + col * (preset_btn_w + preset_btn_gap), top_y + row * (preset_btn_h + preset_row_gap),
-				     preset_btn_w, preset_btn_h};
+			m_preset_buttons[static_cast<std::size_t>(i)].place(buttons, row_x + col * (size.width + preset_btn_gap),
+			                                                    top_y + row * (size.height + preset_row_gap));
+		}
+	}
+
+	void character_create_screen::layout_steppers()
+	{
+		// each stud drawn centred on its row's text line, hit over the row's whole stepper band
+		const int line_height = m_context.font_general.get_line_height();
+		const auto stud = [line_height](int cx, int text_y)
+		{ return rect{cx - stepper_size / 2, text_y + (line_height - stepper_size) / 2, stepper_size, stepper_size}; };
+		const auto band = [line_height](int x0, int x1, int text_y) { return rect{x0, text_y, x1 - x0, line_height}; };
+		for (std::size_t row = 0; row < appearance_row_count; ++row)
+		{
+			const int y = appearance_label_ys[row];
+			m_appearance_steppers[row].place(stud(left_stepper_cx, y), stud(right_stepper_cx, y),
+			                                 band(left_arrow_x0, left_arrow_x1, y),
+			                                 band(right_arrow_x0, right_arrow_x1, y));
+		}
+		// stat rows: + left, - right (the original polarity)
+		for (std::size_t row = 0; row < m_stat_steppers.size(); ++row)
+		{
+			const int y = stat_label_ys[row];
+			m_stat_steppers[row].place(stud(right_stepper_cx, y), stud(left_stepper_cx, y),
+			                           band(right_arrow_x0, right_arrow_x1, y), band(left_arrow_x0, left_arrow_x1, y));
+		}
+		refresh_stat_steppers();
+	}
+
+	void character_create_screen::refresh_stat_steppers()
+	{
+		for (std::size_t row = 0; row < m_stat_steppers.size(); ++row)
+		{
+			m_stat_steppers[row].set_enabled(m_stats[row] > stat_minimum,
+			                                 points_left() > 0 && m_stats[row] < stat_maximum);
 		}
 	}
 
@@ -128,6 +168,7 @@ namespace hb::client
 		{
 			m_stats[stat] = static_cast<int>(m_presets[static_cast<std::size_t>(index)].stats[static_cast<std::size_t>(stat)]);
 		}
+		refresh_stat_steppers();
 	}
 
 	std::string_view character_create_screen::hover_hint_id() const
@@ -137,21 +178,18 @@ namespace hb::client
 		const int line_height = m_context.font_general.get_line_height();
 
 		// the Create / Cancel row
-		if (y >= button_y && y <= button_y + button_height)
+		if (m_create.bounds().contains(x, y))
 		{
-			if (x >= create_x && x <= create_x + button_width)
-			{
-				return "charcreate.hint_create";
-			}
-			if (x >= cancel_x && x <= cancel_x + button_width)
-			{
-				return "charcreate.hint_cancel";
-			}
+			return "charcreate.hint_create";
+		}
+		if (m_cancel.bounds().contains(x, y))
+		{
+			return "charcreate.hint_cancel";
 		}
 
-		for (const rect& button : m_preset_rects)
+		for (const kit_button& button : m_preset_buttons)
 		{
-			if (button.contains(x, y))
+			if (button.bounds().contains(x, y))
 			{
 				return "charcreate.hint_archetype";
 			}
@@ -240,15 +278,12 @@ namespace hb::client
 
 	void character_create_screen::handle_event(const event& incoming)
 	{
-		// a released button never leaves a stepper stuck pressed, even when the overlay swallows the event
-		if (incoming.type == event_type::mouse_button_up && incoming.button == mouse_button::left)
-		{
-			m_mouse_down = false;
-		}
-
 		// the overlay is modal; on success its dismiss callback returns to character select
-		if (m_overlay.handle_event(incoming))
+		if (m_overlay.is_active())
 		{
+			// a press held when the overlay rose lets go without firing
+			cancel_controls_press();
+			m_overlay.handle_event(incoming);
 			return;
 		}
 
@@ -262,85 +297,93 @@ namespace hb::client
 		{
 			return;
 		}
+		handle_controls(incoming);
+	}
 
-		if (incoming.type != event_type::mouse_button_down || incoming.button != mouse_button::left)
+	void character_create_screen::cancel_controls_press()
+	{
+		for (kit_stepper& stepper : m_appearance_steppers)
 		{
-			return;
+			stepper.cancel_press();
 		}
-		m_mouse_down = true;
-		const int x = incoming.x;
-		const int y = incoming.y;
-		const int line_height = m_context.font_general.get_line_height();
-
-		// appearance steppers: < at the left stud, > at the right, each wrapping
-		if (const int row = band_at(y, appearance_label_ys, line_height); row >= 0)
+		for (kit_stepper& stepper : m_stat_steppers)
 		{
-			namespace game = hb::shared::game;
-			// the colour rows count the palette's ids of their usage (HB-0442); never 0, so the wrap stays defined
-			const auto palette_count = [](game::appearance_usage usage)
+			stepper.cancel_press();
+		}
+		for (kit_button& button : m_preset_buttons)
+		{
+			button.cancel_press();
+		}
+		m_create.cancel_press();
+		m_cancel.cancel_press();
+	}
+
+	void character_create_screen::step_appearance(std::size_t row, int direction)
+	{
+		namespace game = hb::shared::game;
+		// the colour rows count the palette's ids of their usage (HB-0442); never 0, so the wrap stays defined
+		const auto palette_count = [](game::appearance_usage usage)
+		{
+			return std::max(1, static_cast<int>(appearance::ids_of(usage).size()));
+		};
+		const std::array<int, appearance_row_count> counts{
+			game::appearance_sex_count, palette_count(game::appearance_usage::skin),
+			game::animations().hair_style_count, palette_count(game::appearance_usage::hair),
+			palette_count(game::appearance_usage::underwear)};
+		const std::array<int*, appearance_row_count> values{&m_gender, &m_skin, &m_hair_style, &m_hair_color,
+		                                                    &m_underwear_color};
+		*values[row] = (*values[row] + counts[row] + direction) % counts[row];
+		apply_preview_appearance();
+	}
+
+	bool character_create_screen::handle_controls(const event& incoming)
+	{
+		// every control hears every pointer event, so a release lets go of whichever took the press
+		bool consumed = false;
+		stepper_step step;
+		// appearance cyclers: < previous, > next, each wrapping
+		for (std::size_t row = 0; row < appearance_row_count; ++row)
+		{
+			consumed = m_appearance_steppers[row].handle_event(incoming, step) || consumed;
+			if (step.direction != 0)
 			{
-				return std::max(1, static_cast<int>(appearance::ids_of(usage).size()));
-			};
-			const std::array<int, appearance_row_count> counts{
-				game::appearance_sex_count, palette_count(game::appearance_usage::skin),
-				game::animations().hair_style_count, palette_count(game::appearance_usage::hair),
-				palette_count(game::appearance_usage::underwear)};
-			const std::array<int*, appearance_row_count> values{&m_gender, &m_skin, &m_hair_style, &m_hair_color,
-			                                                    &m_underwear_color};
-			if (x >= left_arrow_x0 && x <= left_arrow_x1)
-			{
-				*values[row] = (*values[row] + counts[row] - 1) % counts[row];
-				apply_preview_appearance();
-				return;
-			}
-			if (x >= right_arrow_x0 && x <= right_arrow_x1)
-			{
-				*values[row] = (*values[row] + 1) % counts[row];
-				apply_preview_appearance();
-				return;
+				step_appearance(row, step.direction);
 			}
 		}
-
+		// stat steppers: each stat base..base+creation_points, drawing from the pool
+		for (std::size_t row = 0; row < m_stat_steppers.size(); ++row)
+		{
+			kit_stepper& stepper = m_stat_steppers[row];
+			stepper.set_enabled(m_stats[row] > stat_minimum, points_left() > 0 && m_stats[row] < stat_maximum);
+			consumed = stepper.handle_event(incoming, step) || consumed;
+			m_stats[row] += step.direction;
+			if (step.direction != 0)
+			{
+				refresh_stat_steppers(); // the pool moved: every row's studs, not just this one
+			}
+		}
 		// an archetype button fills the stats with its suggested spread (still editable)
-		for (std::size_t i = 0; i < m_preset_rects.size(); ++i)
+		bool activated = false;
+		for (std::size_t i = 0; i < m_preset_buttons.size(); ++i)
 		{
-			if (m_preset_rects[i].contains(x, y))
+			consumed = m_preset_buttons[i].handle_event(incoming, m_context.audio, activated) || consumed;
+			if (activated)
 			{
-				m_context.audio.play_ui_click();
 				apply_archetype(static_cast<int>(i));
-				return;
 			}
 		}
-
-		// stat steppers: + left, - right (each stat base..base+creation_points, drawing from the pool)
-		if (const int row = band_at(y, stat_label_ys, line_height); row >= 0)
+		consumed = m_create.handle_event(incoming, m_context.audio, activated) || consumed;
+		if (activated)
 		{
-			if (x >= left_arrow_x0 && x <= left_arrow_x1 && points_left() > 0 &&
-			    m_stats[row] < stat_maximum)
-			{
-				++m_stats[row];
-				return;
-			}
-			if (x >= right_arrow_x0 && x <= right_arrow_x1 && m_stats[row] > stat_minimum)
-			{
-				--m_stats[row];
-				return;
-			}
+			on_create();
 		}
-
-		if (y >= button_y && y <= button_y + button_height)
+		consumed = m_cancel.handle_event(incoming, m_context.audio, activated) || consumed;
+		if (activated)
 		{
-			if (x >= create_x && x <= create_x + button_width)
-			{
-				m_context.audio.play_ui_click();
-				on_create();
-			}
-			else if (x >= cancel_x && x <= cancel_x + button_width)
-			{
-				m_context.audio.play_ui_click();
-				on_cancel();
-			}
+			on_cancel(); // leaves the screen: nothing below may touch it
+			return true;
 		}
+		return consumed;
 	}
 
 	void character_create_screen::on_create()
@@ -528,22 +571,7 @@ namespace hb::client
 		body_font.draw_text(target, lang::get("charcreate.name"), name_label_x, name_label_y, ink);
 		m_boxes.render(target);
 
-		// a stepper drawn (scaled) centred on its row's text line and lit by the mouse
 		sprite& steppers = m_context.ui_widgets[ui_widgets::steppers];
-		const int line_height = body_font.get_line_height();
-		const auto draw_stepper = [&](int cx, int text_y, std::size_t base_frame, int hit_x0, int hit_x1)
-		{
-			const rect dst{cx - stepper_size / 2, text_y + (line_height - stepper_size) / 2, stepper_size,
-			               stepper_size};
-			const bool hovered = m_context.mouse_x >= hit_x0 && m_context.mouse_x <= hit_x1 &&
-			                     m_context.mouse_y >= text_y && m_context.mouse_y <= text_y + line_height;
-			std::size_t frame = base_frame;
-			if (hovered)
-			{
-				frame = base_frame + (m_mouse_down ? stepper_pressed_frame : stepper_hover_frame);
-			}
-			steppers.draw_scaled(target, frame, dst);
-		};
 
 		// appearance rows: label, current value (shown 1-based), < / > steppers
 		const std::string_view gender_value =
@@ -556,10 +584,7 @@ namespace hb::client
 			body_font.draw_text(target, lang::get(appearance_lang_ids[row]), label_x,
 			                    appearance_label_ys[row], ink);
 			body_font.draw_text(target, values[row], appearance_value_x, appearance_label_ys[row], value_ink);
-			draw_stepper(left_stepper_cx, appearance_label_ys[row], ui_widgets::step_arrow_left_n, left_arrow_x0,
-			             left_arrow_x1);
-			draw_stepper(right_stepper_cx, appearance_label_ys[row], ui_widgets::step_arrow_right_n,
-			             right_arrow_x0, right_arrow_x1);
+			m_appearance_steppers[row].render(target, steppers);
 		}
 
 		const int remaining = points_left();
@@ -574,10 +599,7 @@ namespace hb::client
 		{
 			body_font.draw_text(target, lang::get(stat_lang_ids[row]), label_x, stat_label_ys[row], ink);
 			body_font.draw_text(target, std::format("{}", m_stats[row]), value_x, stat_label_ys[row], value_ink);
-			draw_stepper(left_stepper_cx, stat_label_ys[row], ui_widgets::step_plus_n, left_arrow_x0,
-			             left_arrow_x1);
-			draw_stepper(right_stepper_cx, stat_label_ys[row], ui_widgets::step_minus_n, right_arrow_x0,
-			             right_arrow_x1);
+			m_stat_steppers[static_cast<std::size_t>(row)].render(target, steppers);
 		}
 
 		render_derived_points(target);
@@ -597,29 +619,14 @@ namespace hb::client
 		sprite& buttons = m_context.ui_widgets[ui_widgets::buttons];
 
 		// the archetype buttons (optional: the player may ignore them and allocate by hand)
-		for (std::size_t i = 0; i < m_preset_rects.size(); ++i)
+		for (std::size_t i = 0; i < m_preset_buttons.size(); ++i)
 		{
-			const rect& button = m_preset_rects[i];
-			const bool hovered = button.contains(m_context.mouse_x, m_context.mouse_y);
-			draw_kit_button(target, buttons, m_context.font_general_label, button, preset_label(i),
-			                ui_widgets::kit_btn_l_normal, hovered, hovered && m_mouse_down);
+			m_preset_buttons[i].render(target, buttons, m_context.font_general_label, preset_label(i));
 		}
 
 		// Create / Cancel in the hint panel
-		const bool in_button_row =
-			m_context.mouse_y >= button_y && m_context.mouse_y <= button_y + button_height;
-		const auto over = [&](int x)
-		{ return in_button_row && m_context.mouse_x >= x && m_context.mouse_x <= x + button_width; };
-		const std::array<int, 2> button_xs{create_x, cancel_x};
-		const std::array<std::string_view, 2> button_labels{lang::get("charcreate.button_create"),
-		                                                     lang::get("charcreate.button_cancel")};
-		for (std::size_t i = 0; i < button_xs.size(); ++i)
-		{
-			const bool hovered = over(button_xs[i]);
-			draw_kit_button(target, buttons, m_context.font_general_label,
-			                rect{button_xs[i], button_y, button_width, button_height}, button_labels[i],
-			                ui_widgets::kit_btn_l_normal, hovered, hovered && m_mouse_down);
-		}
+		m_create.render(target, buttons, m_context.font_general_label, lang::get("charcreate.button_create"));
+		m_cancel.render(target, buttons, m_context.font_general_label, lang::get("charcreate.button_cancel"));
 
 		m_overlay.render(target);
 	}
@@ -630,9 +637,6 @@ namespace hb::client
 		// every rect is the one handle_event tests: a stepper band [x0, x1] x [row top, + line height] as a rect
 		// (rect::contains is inclusive on all edges, so it is the same box, not an approximation)
 		const bool live = !m_overlay.is_active();
-		const int line_height = m_context.font_general.get_line_height();
-		const auto stepper_rect = [line_height](int x0, int x1, int row_top)
-		{ return rect{x0, row_top, x1 - x0, line_height}; };
 
 		std::vector<agent_widget> out;
 		add_widget_value(out, "char_create.name", widget_kind::text_field, lang::get("charcreate.name"),
@@ -648,10 +652,10 @@ namespace hb::client
 		{
 			const std::string_view label = lang::get(appearance_lang_ids[row]);
 			add_widget_value(out, std::string(appearance_ids[row]) + "_prev", widget_kind::button, label,
-			                 stepper_rect(left_arrow_x0, left_arrow_x1, appearance_label_ys[row]),
+			                 m_appearance_steppers[row].decrement_bounds(),
 			                 std::format("{}", appearance_values[row]), live);
 			add_widget_value(out, std::string(appearance_ids[row]) + "_next", widget_kind::button, label,
-			                 stepper_rect(right_arrow_x0, right_arrow_x1, appearance_label_ys[row]),
+			                 m_appearance_steppers[row].increment_bounds(),
 			                 std::format("{}", appearance_values[row]), live);
 		}
 
@@ -666,26 +670,26 @@ namespace hb::client
 			const std::string_view label = lang::get(stat_lang_ids[row]);
 			const std::string value = std::format("{}", m_stats[row]);
 			add_widget_value(out, std::string(stat_ids[row]) + "_up", widget_kind::button, label,
-			                 stepper_rect(left_arrow_x0, left_arrow_x1, stat_label_ys[row]), value,
+			                 m_stat_steppers[static_cast<std::size_t>(row)].increment_bounds(), value,
 			                 live && remaining > 0 && m_stats[row] < stat_maximum);
 			add_widget_value(out, std::string(stat_ids[row]) + "_down", widget_kind::button, label,
-			                 stepper_rect(right_arrow_x0, right_arrow_x1, stat_label_ys[row]), value,
+			                 m_stat_steppers[static_cast<std::size_t>(row)].decrement_bounds(), value,
 			                 live && m_stats[row] > stat_minimum);
 		}
 
 		// the archetype buttons in their laid-out order, labelled exactly as they are drawn
-		for (std::size_t i = 0; i < m_preset_rects.size(); ++i)
+		for (std::size_t i = 0; i < m_preset_buttons.size(); ++i)
 		{
 			add_widget(out, "char_create.preset" + std::to_string(i), widget_kind::button, preset_label(i),
-			           m_preset_rects[i], live);
+			           m_preset_buttons[i].bounds(), live);
 		}
 
 		// Create is a SILENT no-op with an empty name or unspent points, so it reports its real enabled state
 		add_widget(out, "char_create.create", widget_kind::button, lang::get("charcreate.button_create"),
-		           rect{create_x, button_y, button_width, button_height},
+		           m_create.bounds(),
 		           live && !m_name.get_value().empty() && remaining == 0);
 		add_widget(out, "char_create.cancel", widget_kind::button, lang::get("charcreate.button_cancel"),
-		           rect{cancel_x, button_y, button_width, button_height}, live);
+		           m_cancel.bounds(), live);
 		set_widget_owner(out, 0, "screen:character_create");
 		m_overlay.agent_widgets(out);
 		return out;

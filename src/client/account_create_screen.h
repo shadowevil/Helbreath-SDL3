@@ -1,5 +1,6 @@
 #pragma once
 
+#include "content_box.h" // kit_button
 #include "overlay.h"
 #include "screen.h"
 #include "server_request.h"
@@ -42,7 +43,6 @@ namespace hb::client
 		static constexpr color background_color{0, 0, 0, 255};
 		static constexpr color label_color = ui_colors::gold_label;
 		static constexpr color label_shadow_color = ui_colors::text_shadow;
-		static constexpr int no_button = -1;
 
 		// the panel sits right of centre so the background art stays visible
 		static constexpr rect panel_area{310, 84, 300, 330};
@@ -54,18 +54,19 @@ namespace hb::client
 		static constexpr int label_to_box = 16;
 		static constexpr std::array<int, field_count> field_ys{146, 194, 242, 290}; // box tops; labels sit above
 
-		// Create / Clear / Cancel as kit L buttons (74x17), a row near the bottom of the panel
-		static constexpr int button_width = 74;
-		static constexpr int button_height = 17;
+		// Create / Clear / Cancel as kit L buttons (their frame's own size), a row near the bottom of the panel
 		static constexpr int button_y = 374;
 		static constexpr std::array<int, button_count> button_xs{337, 423, 509};
+		static constexpr std::array<std::string_view, button_count> button_label_ids{
+			"account.button_create", "account.button_clear", "account.button_cancel"};
 
 		// field caps come from the wire format, so the text boxes cannot overfill it
 		static constexpr std::size_t username_max = hb::shared::net::account_name_size;
 		static constexpr std::size_t password_max = hb::shared::net::account_password_size;
 		static constexpr std::size_t email_max = hb::shared::net::account_email_size;
 
-		[[nodiscard]] static int button_at(int x, int y); // no_button when none
+		void activate(form_button button);
+		void cancel_controls_press(); // a press held when the overlay rose lets go without firing
 		void on_create();
 		void on_clear();
 		void on_cancel();
@@ -78,6 +79,9 @@ namespace hb::client
 		text_box_group m_boxes;
 		overlay m_overlay;
 		server_request m_request;
+		std::array<kit_button, button_count> m_buttons{kit_button{ui_widgets::kit_btn_l_normal},
+		                                               kit_button{ui_widgets::kit_btn_l_normal},
+		                                               kit_button{ui_widgets::kit_btn_l_normal}};
 		// the password cap, said on the label row (HB-0107): built and right-aligned to the field once
 		std::string m_password_hint;
 		int m_password_hint_x = field_x;

@@ -1,6 +1,10 @@
 ## Socials: a resizable chat window with saved history, private messages, friends and ignore lists, mail, a regrouped Settings window, and trees that sway in the wind
 
 **Fixed**
+- The shop's title is no longer cut off at the top of the screen at large UI scales.
+- Shop item tooltips follow the item under the mouse after scrolling, and clear while you drag an item.
+- Stamina and hunger tooltips show above open windows, and no longer pop up while a popup is open or you drag an item.
+- Holding a shop Buy button while the shop list changes no longer buys a different item.
 - The Switch Character button in the in-game Settings window works again.
 - Advanced Magic Wands now add 5, 10 or 15% to spell damage, shown in their tooltip, and their names show the mana saving only once.
 - The Dark Mage Magic Wand now adds 10% spell damage with 20% mana saving, and the Dark Mage Master Wand 20% with 30%.
@@ -10,6 +14,7 @@
 - The set-piece mark in item tooltips shows again, and the mailbox shows its letter icons even when nothing is unread.
 
 **Added**
+- Typing a lone colon in chat lists your last used emoji and your ten favourites first, remembered between sessions, and a search with no match says so.
 - The action bar's Chat History button opens a chat window with Chat, Messages and Social tabs.
 - The Chat tab shows local, faction and system messages in one timestamped list, with a button per channel to show or hide it, and a line to type and send from.
 - The chat window's typing line works exactly like the one in the top-left corner, with the command list, completions and emoji picker opening upward inside the window.
@@ -33,6 +38,8 @@
 - Game Masters can send mail as a GM to anyone, and the game can mail you items directly.
 
 **Changed**
+- Login, menu, character and shop buttons act when you let go of the mouse, like the rest of the game.
+- All plus and minus buttons share one look, and the stat points one repeats while you hold it.
 - All chat text, including speech bubbles, now uses one consistent size.
 - Trees now sway in the wind with hand-drawn animation, each at its own pace, and turning Tree sway off lets each one finish its sway and come to rest.
 - The Settings window lists its categories down the left side (System, Graphics, Interface, Gameplay, Sound) and keeps one size on every page.

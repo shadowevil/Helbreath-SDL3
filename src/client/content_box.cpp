@@ -915,7 +915,8 @@ namespace hb::client
 			draw_kit_button_disabled(target, buttons, label_font, m_bounds, label, m_base_frame);
 			return;
 		}
-		draw_kit_button(target, buttons, label_font, m_bounds, label, m_base_frame, m_press.hot(), m_press.pressed());
+		draw_kit_button(target, buttons, label_font, m_bounds, label, m_base_frame, m_focused || m_press.hot(),
+		                m_latched || m_press.pressed());
 	}
 
 	void draw_three_slice_h(renderer& target, sprite& kit, std::size_t left, std::size_t mid,

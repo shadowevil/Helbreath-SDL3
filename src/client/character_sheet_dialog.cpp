@@ -3,7 +3,7 @@
 #include "appearance_colors.h"
 #include "asset_ids.h"
 #include "sound_manager.h"
-#include "content_box.h" // draw_kit_button (the Level-Up footer button), draw_hint_tooltip
+#include "content_box.h" // kit_button (the Level-Up footer button), draw_hint_tooltip
 #include "item_art.h"
 #include "item_catalog.h"
 #include "item_text.h" // display_name: the name a slot row reports

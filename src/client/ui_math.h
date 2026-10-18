@@ -11,10 +11,26 @@
 namespace hb::client
 {
 
+	// a position, offset or measure in px, rounded to the nearest whole px (the kit's one rounding rule)
+	[[nodiscard]] inline int round_px(double value)
+	{
+		return static_cast<int>(std::lround(value));
+	}
+	[[nodiscard]] inline int round_px(float value)
+	{
+		return static_cast<int>(std::lround(value));
+	}
+
+	// `offset` at `factor`, rounded; unlike a length it may reach 0 (a position or a signed offset)
+	[[nodiscard]] inline int scaled_offset(int offset, float factor)
+	{
+		return round_px(static_cast<float>(offset) * factor); // a float multiply, as every scaled kit length
+	}
+
 	// `length` at `factor`, rounded; a positive length never collapses below 1 px
 	[[nodiscard]] inline int scaled_length(int length, float factor)
 	{
-		const int scaled = static_cast<int>(std::lround(static_cast<float>(length) * factor));
+		const int scaled = round_px(static_cast<float>(length) * factor); // float multiply: the pixels it always gave
 		return length > 0 ? std::max(1, scaled) : scaled;
 	}
 

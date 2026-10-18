@@ -525,6 +525,8 @@ namespace hb::client
 		static constexpr double min_presence_query_seconds = 5.0;
 		static constexpr std::string_view id_clear_hint = "chat.input.clear_channel";
 		static constexpr std::string_view id_return_pill = "chat.log.return";
+		// the count's slot in that template, either spelling the parser accepts
+		static constexpr std::array<std::string_view, 2> return_pill_slots{"{}", "{0}"};
 		// one line per chat_reject reason; an unrecognised byte falls to id_reject_unknown
 		static constexpr std::string_view id_reject_rate_limited = "chat.rejected.rate_limited";
 		static constexpr std::string_view id_reject_dead = "chat.rejected.dead";
@@ -538,8 +540,6 @@ namespace hb::client
 		// appended once a SECOND refusal with the same reason folds into one notice, at this repeat count
 		static constexpr std::string_view id_reject_repeat = "chat.rejected.repeat";
 		static constexpr int chat_notice_first_repeat = 2;
-		// the placeholder a lang.json line substitutes into; the pill splits on it so the count gets its own colour
-		static constexpr std::string_view lang_placeholder = "{}";
 		static constexpr int pill_unmeasured = -1; // m_pill_unseen before the pill is formatted
 
 		//========================================================================

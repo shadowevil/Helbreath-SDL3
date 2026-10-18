@@ -14,10 +14,15 @@ namespace hb::client
 		return fonts.at(font_face::icons, icon_button_em, draw_scale);
 	}
 
+	font& icon_button_dialog_font(font_cache& fonts)
+	{
+		return fonts.pin(font_face::icons, icon_button_em, font_density::dialog);
+	}
+
 	void icon_button::render(renderer& target, font& icon_face) const
 	{
 		const bool lit = m_enabled && (m_pointer.hot() || m_pointer.armed());
-		const color fill = (m_enabled && m_pointer.pressed()) ? ui_colors::icon_button_fill_pressed : ui_colors::dropdown_field_fill;
+		const color fill = (m_enabled && m_pointer.pressed()) ? ui_colors::icon_button_fill_pressed : ui_colors::icon_button_fill;
 		fill_rounded_rect(target, m_box, ui_corner_radius_tight, fill);
 		stroke_rounded_rect_crisp(target, m_box, ui_corner_radius_tight,
 		                          lit ? ui_colors::form_field_border_hot : ui_colors::form_field_border);

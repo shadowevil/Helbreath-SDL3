@@ -13,6 +13,7 @@
 #include "ui_icon_button.h"
 #include "ui_layout.h"       // two_pane + row_list - the inbox
 #include "ui_text_area.h"
+#include "ui_text_memo.h" // face_stamp - the label and count widths, measured once per bake
 
 #include "shared/util/claude_testing.h"
 
@@ -150,7 +151,23 @@ namespace hb::client
 			panel_item item;
 			bool gold = false;
 			rect box{};
+			std::string count_text;                 // the stack's grouped count, formatted once (empty: a single item)
+			mutable face_stamp count_stamp;          // the face bake count_width was measured in
+			mutable int count_width = 0;
 		};
+		[[nodiscard]] static slot_view make_slot(const panel_item& item, bool gold);
+
+		// The write page's fixed label widths, measured once per label face bake
+		struct write_label_widths
+		{
+			face_stamp stamp;
+			int to_subject = 0; // the wider of To and Subject: the fields line up past it
+			int as_gm = 0;
+			int gold = 0;
+			int postage = 0;
+			int total = 0;
+		};
+		void measure_write_labels(font& label);
 
 		// --- syncing the book into what draws ---
 		void build_fields(screen_context& ctx);
@@ -218,7 +235,6 @@ namespace hb::client
 		// --- shared ---
 		void render_answer(renderer& target, screen_context& ctx, const rect& line);
 		void render_drag_cue(renderer& target, screen_context& ctx, const rect& area);
-		[[nodiscard]] font& icon_face(screen_context& ctx) const;
 		[[nodiscard]] font& emoji_face(screen_context& ctx) const;
 
 		mail_book& m_book;
@@ -288,6 +304,7 @@ namespace hb::client
 		std::int64_t m_have_gold = -1;
 		std::string m_have_text;
 		int m_have_width = 0;
+		write_label_widths m_write_widths;
 		std::string m_recipient_seen;
 		bool m_recipient_ready = false; // To holds more than spaces
 		list_popup_metrics m_picker_metrics{};

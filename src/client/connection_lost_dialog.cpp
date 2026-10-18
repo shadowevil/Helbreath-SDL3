@@ -1,7 +1,7 @@
 #include "connection_lost_dialog.h"
 
 #include "asset_ids.h"
-#include "content_box.h" // draw_kit_button
+#include "content_box.h" // kit_button
 #include "lang.h"
 #include "screen.h" // screen_context
 #include "sound_manager.h"

@@ -155,6 +155,10 @@ namespace hb::client
 		// a disabled button draws greyed and never fires; a press on it is still the button's
 		void set_enabled(bool enabled);
 		[[nodiscard]] bool enabled() const { return m_enabled; }
+		// the latched property: a button that stands for a chosen state (one of a set) keeps its pressed frame
+		void set_latched(bool latched) { m_latched = latched; }
+		// the focused property: the keyboard's current button (a front-end menu's sticky focus) shows the hover frame
+		void set_focused(bool focused) { m_focused = focused; }
 
 		// the frame's own size (draw_kit_button blits it at native size), from the buttons sheet
 		[[nodiscard]] static rect frame_size(sprite& buttons, std::size_t base_frame);
@@ -178,6 +182,8 @@ namespace hb::client
 		// of its own press); `activated` is set on the firing release (the click has played).
 		bool handle_event(const event& incoming, sound_manager& audio, bool& activated);
 		void clear_hover() { m_press.clear(); }
+		// hover from a known pointer, for a button minted under a resting cursor (a re-laid row)
+		void track_pointer(int x, int y) { m_press.track(m_bounds.width > 0 && m_bounds.contains(x, y)); }
 		// lets go of an armed press without firing (a modal took the pointer)
 		void cancel_press() { m_press.disarm(); }
 
@@ -190,6 +196,8 @@ namespace hb::client
 		std::size_t m_base_frame = ui_widgets::kit_btn_l_normal;
 		kit_button_role m_role = kit_button_role::secondary;
 		bool m_enabled = true;
+		bool m_latched = false;
+		bool m_focused = false;
 		rect m_bounds{};
 		press_state m_press;
 	};

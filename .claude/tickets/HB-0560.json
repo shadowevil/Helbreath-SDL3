@@ -1,7 +1,7 @@
 {
   "id": "HB-0560",
   "summary": "UI kit: author the chat dialog widgets, then a kit compliance sweep",
-  "status": "in_progress",
+  "status": "done",
   "severity": "medium",
   "owner_area": "client",
   "target_patch": "next",
@@ -10,7 +10,7 @@
   ],
   "author": "user",
   "created": "2026-10-14T17:02:59Z",
-  "updated": "2026-10-16T20:43:19Z",
+  "updated": "2026-10-18T03:43:08Z",
   "links": {
     "commits": [],
     "files": [],

@@ -81,7 +81,10 @@ if ($Side -eq 'client')
 		$path = Join-Path $destFull $stale
 		if (Test-Path $path) { Remove-Item $path -Recurse -Force }
 	}
+	# runtime-written client files are not stale: logistics.json is the client's bookkeeping (HB-0620)
+	$runtimeJson = @('logistics.json')
 	Get-ChildItem (Join-Path $destFull 'data') -File -Filter '*.json' -ErrorAction SilentlyContinue |
+		Where-Object { $runtimeJson -notcontains $_.Name } |
 		Remove-Item -Force -ErrorAction SilentlyContinue
 	# the server's MySQL runtime never ships with the client
 	foreach ($dll in $serverRuntimeDlls)

@@ -2,7 +2,7 @@
 
 #include "asset_ids.h"
 #include "sound_manager.h"
-#include "content_box.h" // draw_kit_button
+#include "content_box.h" // kit_button
 #include "lang.h"
 #include "renderer.h"
 #include "screen.h" // screen_context

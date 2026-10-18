@@ -2,7 +2,7 @@
 
 #include "asset_ids.h"
 #include "content_cache.h" // gold_item_id - a dropped gold stack fills the gold field
-#include "content_box.h"   // draw_kit_button, draw_hint_tooltip, checkbox_font
+#include "content_box.h"   // kit_button, draw_hint_tooltip, checkbox_font
 #include "emoji_store.h"   // emoji_face_height - the body's emoji face
 #include "font.h"
 #include "font_cache.h"
@@ -136,6 +136,8 @@ namespace hb::client
 	{
 		font& face = ctx.dialog_font_regular;
 		m_to = std::make_unique<text_box>(rect{}, face, false, net::character_name_size);
+		m_to->set_placeholder(std::string(lang::get(id_to_placeholder)), placeholder_shows::while_empty_unfocused,
+		                      &ctx.dialog_font_label);
 		m_subject = std::make_unique<text_box>(rect{}, face, false, net::mail_subject_wire_size);
 		m_subject->set_syntax(rich_text::typed_syntax);
 		m_subject->set_visible_limit(net::mail_subject_visible_size);
@@ -265,11 +267,6 @@ namespace hb::client
 		m_answer_text = std::move(text);
 		m_answer_refused = refused;
 		m_answer_left = answer_seconds;
-	}
-
-	font& mailbox_dialog::icon_face(screen_context& ctx) const
-	{
-		return ctx.fonts.pin(font_face::icons, icon_button_em, font_density::dialog);
 	}
 
 	font& mailbox_dialog::emoji_face(screen_context& ctx) const
@@ -444,13 +441,38 @@ namespace hb::client
 		{
 			if (std::optional<panel_item> coin = m_book.gold_item(letter->gold))
 			{
-				m_letter_slots.push_back(slot_view{*coin, true, rect{}});
+				m_letter_slots.push_back(make_slot(*coin, true));
 			}
 		}
 		for (const panel_item& item : letter->items)
 		{
-			m_letter_slots.push_back(slot_view{item, false, rect{}});
+			m_letter_slots.push_back(make_slot(item, false));
 		}
+	}
+
+	mailbox_dialog::slot_view mailbox_dialog::make_slot(const panel_item& item, bool gold)
+	{
+		slot_view slot{item, gold, rect{}};
+		if (item.quantity > 1)
+		{
+			slot.count_text = item_text::grouped_number(item.quantity);
+		}
+		return slot;
+	}
+
+	void mailbox_dialog::measure_write_labels(font& label)
+	{
+		if (m_write_widths.stamp.current(label))
+		{
+			return;
+		}
+		m_write_widths.stamp.take(label);
+		m_write_widths.to_subject =
+			std::max(label.measure_text(lang::get(id_to)), label.measure_text(lang::get(id_subject)));
+		m_write_widths.as_gm = label.measure_text(lang::get(id_as_gm));
+		m_write_widths.gold = label.measure_text(lang::get(id_gold));
+		m_write_widths.postage = label.measure_text(lang::get(id_postage));
+		m_write_widths.total = label.measure_text(lang::get(id_total));
 	}
 
 	void mailbox_dialog::sync_write_slots()
@@ -460,7 +482,7 @@ namespace hb::client
 		{
 			if (const panel_item* item = m_book.bag_item(guid))
 			{
-				m_write_slots.push_back(slot_view{*item, false, rect{}});
+				m_write_slots.push_back(make_slot(*item, false));
 			}
 		}
 	}
@@ -546,7 +568,8 @@ namespace hb::client
 		font& label = ctx.dialog_font_label;
 		const int left = area.x + pad;
 		const int right = area.x + area.width - pad;
-		const int label_w = std::max({label.measure_text(lang::get(id_to)), label.measure_text(lang::get(id_subject))});
+		measure_write_labels(label);
+		const int label_w = m_write_widths.to_subject;
 		const int field_x = left + label_w + label_gap;
 		const int label_dy = (field_height - label.get_line_height()) / 2;
 		int y = area.y + pad;
@@ -555,7 +578,7 @@ namespace hb::client
 		m_to->set_bounds(rect{field_x, y, to_field_width, field_height});
 		if (m_book.viewer_gm_mode())
 		{
-			const int toggle_w = checkbox_size + checkbox_label_gap + label.measure_text(lang::get(id_as_gm));
+			const int toggle_w = checkbox_size + checkbox_label_gap + m_write_widths.as_gm;
 			m_as_gm.set_bounds(rect{right - toggle_w, y, toggle_w, field_height});
 		}
 		else
@@ -586,7 +609,7 @@ namespace hb::client
 		}
 		const rect gold_field{right - gold_field_width, y, gold_field_width, field_height};
 		m_gold->set_bounds(gold_field);
-		const int gold_label_w = label.measure_text(lang::get(id_gold));
+		const int gold_label_w = m_write_widths.gold;
 		m_gold_label = rect{gold_field.x - label_gap - gold_label_w, y + label_dy, gold_label_w, label.get_line_height()};
 
 		// from the foot up: the buttons (Clear, Send) with the postage on their left, the answer line over them
@@ -652,7 +675,7 @@ namespace hb::client
 		small.draw_text(target, m_list_count, m_list_footer.x + row_pad_x,
 		                m_list_footer.y + (m_list_footer.height - small.get_line_height()) / 2, ui_colors::bubble_time);
 		target.pop_clip();
-		m_refresh.render(target, icon_face(ctx));
+		m_refresh.render(target, icon_button_dialog_font(ctx.fonts));
 
 		m_panes.draw_box(target, pane_side::right);
 		render_letter(target, ctx);
@@ -665,8 +688,9 @@ namespace hb::client
 		font& regular = ctx.dialog_font_regular;
 		font& bold = ctx.dialog_font_bold;
 		font& small = ctx.dialog_font_label;
-		font& glyphs = icon_face(ctx);
+		font& glyphs = icon_button_dialog_font(ctx.fonts);
 		const int attach_w = glyphs.measure_icon(ui_icons::attach_file);
+		font& emoji = emoji_face(ctx); // looked up once per draw, not per row
 		for (int item = 0; item < m_rows.item_count(); ++item)
 		{
 			if (!m_rows.item_visible(item))
@@ -705,7 +729,7 @@ namespace hb::client
 			const int subject_w = std::max(0, subject_right - text_x);
 			target.push_clip(rect{text_x, box.y, subject_w, box.height});
 			rich_text::draw(target, row.subject,
-			                rich_text::faces{row.unread ? bold : regular, nullptr, nullptr, &emoji_face(ctx)}, text_x,
+			                rich_text::faces{row.unread ? bold : regular, nullptr, nullptr, &emoji}, text_x,
 			                std::max(1, row.subject.wrap_width), static_cast<float>(line2), rich_text::align::left,
 			                row.unread ? ui_colors::panel_body : ui_colors::bubble_time, rich_text::no_shadow, 1.0);
 			target.pop_clip();
@@ -805,12 +829,16 @@ namespace hb::client
 		const rect inner{slot.box.x + slot_icon_inset, slot.box.y + slot_icon_inset, slot.box.width - 2 * slot_icon_inset,
 		                 slot.box.height - 2 * slot_icon_inset};
 		draw_shop_item_icon(target, ctx, inner, slot.item, m_book.wearer_sex());
-		if (slot.item.quantity > 1)
+		if (!slot.count_text.empty())
 		{
 			// the stack's count at the slot's foot, right-aligned like the bag's
 			font& small = ctx.dialog_font_label;
-			const std::string count = item_text::grouped_number(slot.item.quantity);
-			small.draw_text_shadowed(target, count, slot.box.x + slot.box.width - small_gap - small.measure_text(count),
+			if (!slot.count_stamp.current(small))
+			{
+				slot.count_stamp.take(small);
+				slot.count_width = small.measure_text(slot.count_text);
+			}
+			small.draw_text_shadowed(target, slot.count_text, slot.box.x + slot.box.width - small_gap - slot.count_width,
 			                         slot.box.y + slot.box.height - small.get_line_height(), ui_colors::panel_body,
 			                         ui_colors::text_shadow);
 		}
@@ -849,20 +877,14 @@ namespace hb::client
 		                         ui_colors::text_shadow);
 		label.draw_text_shadowed(target, lang::get(id_subject), m_subject_label.x, m_subject_label.y,
 		                         ui_colors::gold_label, ui_colors::text_shadow);
-		m_to->render(target);
-		if (m_to->get_value().empty() && !m_to->is_active())
-		{
-			const rect& field = m_to->bounds();
-			label.draw_text(target, lang::get(id_to_placeholder), field.x + text_box::text_pad_x,
-			                field.y + (field.height - label.get_line_height()) / 2, ui_colors::input_placeholder);
-		}
+		m_to->render(target); // its placeholder while empty and unfocused
 		if (m_book.viewer_gm_mode())
 		{
 			m_as_gm.render(target, checkbox_font(ctx.fonts, window_scale(ctx)), label, lang::get(id_as_gm),
 			               ui_colors::gold_label);
 		}
 		m_subject->render(target);
-		m_body->render(target, ctx.ui_widgets[ui_widgets::content_box], ctx.dialog_font_regular);
+		m_body->render(target, ctx.ui_widgets[ui_widgets::content_box]);
 
 		label.draw_text_shadowed(target, m_attach_heading, m_attach_label.x, m_attach_label.y,
 		                         m_heading_used == 0 ? ui_colors::input_placeholder : ui_colors::gold_label,
@@ -911,7 +933,7 @@ namespace hb::client
 		{
 			const std::string_view postage_label = lang::get(id_postage);
 			label.draw_text_shadowed(target, postage_label, x, y, ui_colors::gold_label, ui_colors::text_shadow);
-			x += label.measure_text(postage_label) + small_gap;
+			x += m_write_widths.postage + small_gap;
 			const int postage_gold = static_cast<int>(postage());
 			gold_price::draw(target, ctx, x, y, postage_gold, postage() <= held);
 			x += gold_price::width(ctx, postage_gold) + 2 * label_gap;
@@ -920,7 +942,7 @@ namespace hb::client
 		{
 			const std::string_view total_label = lang::get(id_total);
 			label.draw_text_shadowed(target, total_label, x, y, ui_colors::gold_label, ui_colors::text_shadow);
-			x += label.measure_text(total_label) + small_gap;
+			x += m_write_widths.total + small_gap;
 			const std::int64_t total = typed_gold() + postage();
 			gold_price::draw(target, ctx, x, y, static_cast<int>(total), total <= held);
 		}

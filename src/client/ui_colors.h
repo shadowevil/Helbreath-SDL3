@@ -12,6 +12,12 @@ namespace hb::client::ui_colors
 	// The audited UI palette: ORIGINAL colors are measured from the 1999 source (see citations
 	// inline), REMAKE colors are this project's own design choices.
 
+	// HB-0620: one colour's rgb at another alpha, so the shades a family shares are spelled once
+	[[nodiscard]] constexpr color at_alpha(const color& base, std::uint8_t alpha)
+	{
+		return color{base.r, base.g, base.b, alpha};
+	}
+
 	// ORIGINAL: the universal GDI text shadow (Game.cpp::PutString, cBGtype 1).
 	inline constexpr color text_shadow{5, 5, 5, 255};
 	// HB-0424: the critical-strike count on the stance button - white over text_shadow, the cast name's backdrop
@@ -39,6 +45,8 @@ namespace hb::client::ui_colors
 	// REMAKE: the dropdown's flat dark field. The closed box keeps a little of the panel behind it; the open option
 	// list is opaque, so busy content under the popup never bleeds through its text (HB-0215).
 	inline constexpr color dropdown_field_fill{18, 16, 14, 215};
+	// HB-0620: the kit's neutral name for that dark well (an icon button, a bubble, a dropdown)
+	inline constexpr color field_well = dropdown_field_fill;
 	inline constexpr color dropdown_popup_fill{18, 16, 14, 255};
 	// REMAKE: the form fields' 1px border (dropdown, segmented control), brighter while hot, and the warm wash under
 	// a hovered option or segment.
@@ -117,7 +125,8 @@ namespace hb::client::ui_colors
 
 	// REMAKE: the faction log's own scrollbar - a plain scrubber with no track, invisible at rest and
 	// fading in on hover (see decisions/ui-palette.md).
-	inline constexpr color chat_scroll_scrubber{244, 238, 222, 158}; // rgba(244,238,222,.62)
+	inline constexpr color parchment_scrubber{244, 238, 222, 158}; // rgba(244,238,222,.62)
+	inline constexpr color chat_scroll_scrubber = parchment_scrubber;
 
 	// REMAKE: the emoji picker's own scrollbar - opaque panel, so its track stays always visible with a gold scrubber.
 	inline constexpr color list_popup_scroll_track{244, 238, 222, 31};    // rgba(244,238,222,.12)
@@ -127,26 +136,30 @@ namespace hb::client::ui_colors
 	// view owns its height and maximum alpha; the alpha here is replaced per row).
 	inline constexpr color scroll_edge_scrim{0, 0, 0, 255};
 
+	// HB-0620: the two warm shades every pressable plate uses (the pills, the icon button), each look at its own alpha
+	inline constexpr color warm_shade_hover{34, 27, 19, 255};
+	inline constexpr color dark_shade_pressed{12, 9, 6, 255};
+
 	// REMAKE: the "return to current" pill under a scrolled log - a button, so it carries the kit's normal /
 	// hover / pressed states, hand-drawn rather than kit art (see decisions/ui-palette.md).
 	inline constexpr color chat_pill_fill{10, 8, 6, 107};       // rgba(10,8,6,.42)
 	inline constexpr color chat_pill_border{244, 238, 222, 56}; // rgba(244,238,222,.22)
 	inline constexpr color chat_pill_text{244, 238, 222, 184};  // rgba(244,238,222,.72)
-	inline constexpr color chat_pill_fill_hover{34, 27, 19, 219};       // rgba(34,27,19,.86)
+	inline constexpr color chat_pill_fill_hover = at_alpha(warm_shade_hover, 219); // rgba(34,27,19,.86)
 	inline constexpr color chat_pill_border_hover{244, 238, 222, 235};  // rgba(244,238,222,.92)
 	inline constexpr color chat_pill_text_hover{244, 238, 222, 255};    // solid parchment
 	// HELD goes gold, this project's "you have hold of it" color everywhere else.
-	inline constexpr color chat_pill_fill_pressed{12, 9, 6, 240};    // rgba(12,9,6,.94)
+	inline constexpr color chat_pill_fill_pressed = at_alpha(dark_shade_pressed, 240); // rgba(12,9,6,.94)
 	inline constexpr color chat_pill_border_pressed = gold_title;
 
 	// REMAKE: the prominent return pill (the chat dialog's "Recent Conversations"): fairly opaque, so the log behind
 	// it does not compete with the label, a gold border and bright ink.
 	inline constexpr std::uint8_t return_pill_fill_alpha = 214; // ~84%
-	inline constexpr color return_pill_fill{12, 9, 6, return_pill_fill_alpha};
+	inline constexpr color return_pill_fill = at_alpha(dark_shade_pressed, return_pill_fill_alpha);
 	inline constexpr std::uint8_t return_pill_fill_hover_alpha = 230;
 	inline constexpr std::uint8_t return_pill_fill_pressed_alpha = 245;
-	inline constexpr color return_pill_fill_hover{34, 27, 19, return_pill_fill_hover_alpha};
-	inline constexpr color return_pill_fill_pressed{12, 9, 6, return_pill_fill_pressed_alpha};
+	inline constexpr color return_pill_fill_hover = at_alpha(warm_shade_hover, return_pill_fill_hover_alpha);
+	inline constexpr color return_pill_fill_pressed = at_alpha(dark_shade_pressed, return_pill_fill_pressed_alpha);
 	inline constexpr color return_pill_border = gold_title;
 	inline constexpr color return_pill_border_hover{246, 214, 148, 255};
 	inline constexpr color return_pill_border_pressed = gold_title;
@@ -160,7 +173,8 @@ namespace hb::client::ui_colors
 	inline constexpr color list_popup_border{206, 174, 116, 102}; // rgba(206,174,116,.40)
 
 	// REMAKE: the muted chip for a viewer who may not speak (a traveler on faction, a dead player on either).
-	inline constexpr color chat_chip_blocked{132, 124, 114, 255};
+	inline constexpr color secondary_ink{132, 124, 114, 255}; // HB-0620: the kit's stone grey for secondary text
+	inline constexpr color chat_chip_blocked = secondary_ink;
 	// The same stone for a server notice in the log - never a channel color, or a refusal would read as chat.
 	inline constexpr color chat_notice = chat_chip_blocked;
 
@@ -278,25 +292,26 @@ namespace hb::client::ui_colors
 	inline constexpr color presence_offline = checkbox_ink_disabled;
 	// A toggle chip: lit it takes its channel colour (a faint wash under the outline), off it goes stone.
 	inline constexpr std::uint8_t toggle_chip_wash_alpha = 46;
-	inline constexpr color toggle_chip_off = chat_chip_blocked;
+	inline constexpr color toggle_chip_off = secondary_ink;
 	// An icon-only square button: the form field's dark well, gold glyph, brighter on hover, grey disabled.
 	inline constexpr color icon_button_ink = gold_label;
 	inline constexpr color icon_button_ink_hover = checkbox_ink_hover;
 	inline constexpr color icon_button_ink_disabled = checkbox_ink_disabled;
-	inline constexpr color icon_button_fill_pressed{34, 27, 19, 235};
+	inline constexpr color icon_button_fill = field_well;
+	inline constexpr color icon_button_fill_pressed = at_alpha(warm_shade_hover, 235);
 	// A text field's placeholder.
-	inline constexpr color input_placeholder = chat_chip_blocked;
+	inline constexpr color input_placeholder = secondary_ink;
 	// A conversation bubble: the dark field, a stone rim for the other side and a gold one for your own, the sender's
 	// name in the panel ink (gold for you) and its time dim.
-	inline constexpr color bubble_fill = dropdown_field_fill;
+	inline constexpr color bubble_fill = field_well;
 	inline constexpr color bubble_border_other = form_field_border;
 	inline constexpr color bubble_border_own = gold_label;
 	inline constexpr color bubble_name_other = panel_body;
 	inline constexpr color bubble_name_own = gold_title;
-	inline constexpr color bubble_time = chat_chip_blocked;
+	inline constexpr color bubble_time = secondary_ink;
 	inline constexpr color bubble_text = panel_body;
 	// The resize grip's notches: the chat scrollbar's stone tone, gold while held.
-	inline constexpr color resize_grip_ink = chat_scroll_scrubber;
+	inline constexpr color resize_grip_ink = parchment_scrubber;
 	inline constexpr color resize_grip_held = gold_label;
 
 	// REMAKE (HB-0480): the status feed's ink per status_kind, over a shared shadow

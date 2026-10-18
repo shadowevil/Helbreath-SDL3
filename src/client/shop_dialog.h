@@ -1,10 +1,13 @@
 #pragma once
 
+#include "content_box.h"      // kit_button
 #include "dialog.h"           // dialog base + dropdown (via ui_controls.h)
 #include "drag_payload.h"     // drag_payload + drag_source_kind (the Sell tab's drop gate)
 #include "inventory_panel.h"  // panel_item (the shared item-surface unit) + render_item_tooltip
 #include "item_drop_target.h" // the Sell tab opts INTO receiving a dropped bag item (-> sell)
 #include "ui_layout.h"        // row_list - the Buy and Sell card lists
+#include "ui_stepper.h"       // kit_stepper - a Buy ware's quantity
+#include "ui_text_memo.h"     // text_memo - the card names and price widths, measured once per bake
 
 #include "shared/game/shop.h" // the shared economy rules (buy-back markup, repair formula, pool cap)
 #include "shared/util/claude_testing.h"
@@ -70,6 +73,8 @@ namespace hb::client
 		                          std::string_view amount_text, const color& ink);
 		[[nodiscard]] static int currency_width(screen_context& ctx, std::uint32_t currency_item_id,
 		                                        std::string_view amount_text);
+		// the width of an amount (or a fixed label beside a price) in `face`, measured once per bake (text_memo)
+		[[nodiscard]] static int amount_width(font& face, std::string_view amount_text);
 
 	private:
 		static constexpr int no_coin_display_id = -1; // coin_display_id when the currency has no items row
@@ -78,6 +83,7 @@ namespace hb::client
 		[[nodiscard]] static int coin_display_id(screen_context& ctx, std::uint32_t currency_item_id);
 		// the icon scaled to the label line height; {0, 0} while its display cannot resolve
 		[[nodiscard]] static std::pair<int, int> coin_dims(screen_context& ctx, std::uint32_t currency_item_id);
+		static constexpr std::size_t amount_width_cache_cap = 512; // past this many the memo starts over
 	};
 
 	// Draws the item's pack sprite fitted inside `area` (down-only, aspect-kept, centred, unclipped), so an item
@@ -161,6 +167,7 @@ namespace hb::client
 		void render_page_footer(renderer& target, int page, const rect& footer, screen_context& ctx) override;
 		bool handle_page_footer_event(const event& incoming, int page, const rect& footer,
 		                              screen_context& ctx) override;
+		void cancel_page_press() override;
 		void layout_page(int page, const rect& area, int top_y, screen_context& ctx) override;
 		void render_contents(renderer& target, int page, const rect& area, screen_context& ctx) override;
 		void render_page_overlay(renderer& target, int page, screen_context& ctx) override; // filter dropdowns
@@ -178,6 +185,14 @@ namespace hb::client
 			m_hover_index = -1;
 			m_buyback_hover = false;
 			m_hover_cost_valid = false;
+			for (kit_button& button : m_card_buttons)
+			{
+				button.clear_hover();
+			}
+			for (kit_stepper& stepper : m_card_steppers)
+			{
+				stepper.clear_hover();
+			}
 		}
 
 	private:
@@ -197,8 +212,6 @@ namespace hb::client
 		static constexpr int icon_text_gap = 8;  // between the card icon and its text column
 		static constexpr int name_price_gap = 6; // the name stops this short of the price
 		static constexpr int subtitle_gap = 3;   // between the name and the "type - sub-type" line
-		static constexpr int btn_w = 53; // kit_btn_m
-		static constexpr int btn_h = 18;
 		static constexpr int step_size = 15; // +/- stepper footprint
 		static constexpr int stepper_gap = 3; // between each stepper and the quantity box
 		static constexpr int qty_box_w = 26; // the numeric quantity box between the steppers
@@ -218,7 +231,6 @@ namespace hb::client
 		static constexpr int repair_line_gap = 6;  // between the name, durability and cost lines
 		static constexpr int repair_footer_h = 34; // the Repair All / Repair Item button band
 		static constexpr int repair_footer_top_pad = 8;
-		static constexpr int repair_all_btn_w = 74; // kit_btn_l ("Repair All" is the wider label)
 		static constexpr int repair_cost_gap = 8;   // the Repair All total, right of its button
 
 		// header (Buy tab): one compact row - the search field on the left, the Type + Sub-type dropdowns on the right
@@ -229,14 +241,14 @@ namespace hb::client
 		static constexpr int sell_header_h = 24; // one instruction line
 		static constexpr int search_width_percent = 42; // the search field's share of the header row
 		static constexpr int percent_whole = 100;
-		static constexpr int search_hint_inset = 6; // the placeholder text, in from the field's left edge
 		static constexpr std::size_t search_max_chars = 24;
 		static constexpr std::string_view ellipsis = "..."; // truncate_ellipsis's trailing mark
 
 		// the drop cue reads as a banner over the darkened list, so it is drawn at twice the body-bold size
 		static constexpr float sell_overlay_text_scale = 2.0f;
 
-		// One entry card's action controls: the +/- quantity stepper (Buy wares only) + the action button.
+		// One entry card's action controls: the +/- quantity stepper (Buy wares only) + the action button, whose
+		// size is its kit frame's (m_card_button_size, measured once).
 		struct card_controls
 		{
 			rect minus{};
@@ -245,12 +257,17 @@ namespace hb::client
 			rect button{};
 		};
 		[[nodiscard]] card_controls layout_card_controls(const rect& card, bool with_stepper) const;
+		// seats a card's kit button (and stepper, when it has one) on the card's laid-out rect
+		void place_card_controls(std::size_t index, const rect& card, bool with_stepper, bool button_enabled,
+		                         sprite& buttons);
 
 		// One entry card: icon, name, "type - sub-type", the price (red when unaffordable), the action button and,
-		// for a Buy ware, the +/- stepper. Only the button and steppers act.
+		// for a Buy ware, the +/- stepper (null for none). Only the button and steppers act.
+		// re-checks the shown hover against where the cursor now is (after a scroll, a re-list or a drag)
+		void refresh_hover(row_list& rows, screen_context& ctx);
 		void render_card(renderer& target, screen_context& ctx, const rect& card, const panel_item& item,
-		                 int unit_price, int quantity, bool with_stepper, bool affordable, std::string_view button_label,
-		                 bool card_hovered, bool button_enabled = true,
+		                 int unit_price, int quantity, const kit_stepper* stepper, bool affordable,
+		                 const kit_button& button, std::string_view button_label, bool card_hovered,
 		                 const std::vector<shop_cost_entry>* costs = nullptr);
 		// The "amount x currency name" chips of a ware's item costs: width of one, and drawing it (icon + text)
 		[[nodiscard]] static std::string cost_text(const shop_cost_entry& cost, int quantity);
@@ -263,6 +280,11 @@ namespace hb::client
 		}
 		// truncates `text` with a trailing "..." so it fits within max_width; returns it whole when it already fits
 		[[nodiscard]] static std::string truncate_ellipsis(font& f, std::string_view text, int max_width);
+		static constexpr int search_hint_inset = 6; // the search placeholder, in from the field's left edge
+		// truncate_ellipsis, fitted once per (face bake, width, text) and reused while the list redraws
+		[[nodiscard]] const std::string& fitted(font& f, std::string_view text, int max_width) const;
+		static constexpr std::size_t fitted_cache_cap = 512; // past this many the memo starts over
+		mutable text_memo<std::string> m_fitted{fitted_cache_cap};
 		// "Weapon - Dagger" (type + sub-type), or just the type when there is no sub-type
 		[[nodiscard]] static std::string entry_subtitle(const panel_item& item);
 
@@ -282,12 +304,8 @@ namespace hb::client
 		[[nodiscard]] rect repair_slot_rect(const rect& area) const; // the center drop box
 		[[nodiscard]] int repair_cost() const;                       // gold to fully repair the slotted item
 		void clear_repair_slot();                                    // return the slotted item to its origin
-		struct repair_buttons
-		{
-			rect all{};
-			rect one{};
-		};
-		[[nodiscard]] repair_buttons layout_repair_buttons(const rect& footer) const;
+		// seats the footer's kit buttons: Repair All / Repair on the Repair tab, the buy-back card's on the Buy tab
+		void place_footer_controls(int page, const rect& footer, screen_context& ctx);
 
 #ifdef DEF_CLAUDE_TESTING
 		// The agent id suffix for one ware / sold row: the item's raw internal name (stable across a re-filter),
@@ -340,6 +358,14 @@ namespace hb::client
 		// geometry computed in layout_page / the footer (render + event passes share it so hit rects match the art)
 		row_list m_stock_rows; // displayed Buy cards (one per filtered ware); its hover is the hovered card
 		row_list m_sold_rows;  // displayed Sell cards
+		// the displayed cards' controls, parallel to the active list's rows: each card's action button and, for a Buy
+		// ware that steps, its quantity stepper
+		std::vector<kit_button> m_card_buttons;
+		std::vector<kit_stepper> m_card_steppers;
+		rect m_card_button_size{}; // the kit M frame's own size, measured once in ensure_controls
+		kit_button m_buyback_button{ui_widgets::kit_btn_m_normal}; // the Buy tab's buy-back card
+		kit_button m_repair_all{ui_widgets::kit_btn_l_normal};      // "Repair All" is the wider label
+		kit_button m_repair_one{ui_widgets::kit_btn_m_normal};
 		// the visible content band from layout_page, so the widget report clips its rows to the viewport
 		rect m_buyback_slot{};          // Buy tab stationary buy-back slot (last computed footer slot)
 

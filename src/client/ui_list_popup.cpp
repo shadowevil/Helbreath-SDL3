@@ -1,6 +1,7 @@
 #include "ui_list_popup.h"
 
 #include "content_box.h" // fill_rounded_rect / stroke_rounded_rect_crisp and the kit radii
+#include "font.h"
 #include "ui_colors.h"
 #include "ui_controls.h" // draw_scrubber
 #include "ui_math.h"
@@ -35,7 +36,56 @@ namespace hb::client
 		out.description_indent = scaled_length(base.description_indent, factor);
 		out.glyph_column = scaled_length(base.glyph_column, factor);
 		out.glyph_gap = scaled_length(base.glyph_gap, factor);
+		out.divider_height = scaled_length(base.divider_height, factor);
+		out.divider_inset = scaled_length(base.divider_inset, factor);
 		return out; // visible_rows and wheel_rows are counts, not lengths
+	}
+
+	void draw_list_popup_divider(renderer& target, const list_popup_metrics& metrics, const rect& panel, int y)
+	{
+		target.fill_rect(rect{panel.x + metrics.divider_inset, y + (metrics.divider_height - list_popup_metrics::divider_thickness) / 2,
+		                      panel.width - 2 * metrics.divider_inset, list_popup_metrics::divider_thickness},
+		                 ui_colors::list_popup_border);
+	}
+
+	rich_text::block layout_list_popup_notice(std::string_view label, std::string_view query, font& body,
+	                                          const list_popup_metrics& metrics)
+	{
+		rich_text::span lead;
+		lead.text = std::string(label);
+		rich_text::span typed;
+		typed.text = std::string(query);
+		typed.ink = rich_text::markup_colour{ui_colors::gold_title.r, ui_colors::gold_title.g, ui_colors::gold_title.b};
+		rich_text::block laid = rich_text::layout({lead, typed}, rich_text::faces{body}, rich_text::unwrapped_width);
+		if (!laid.rows.empty())
+		{
+			// the two runs keep the panel's left pad between them, as the palette's line has always read
+			rich_text::row& line = laid.rows.front();
+			for (rich_text::run& part : line.runs)
+			{
+				if (part.ink.has_value()) // the query's runs (only they carry an ink)
+				{
+					part.x += metrics.pad_left;
+				}
+			}
+			line.width += metrics.pad_left;
+		}
+		return laid;
+	}
+
+	void draw_list_popup_notice(renderer& target, const rich_text::block& notice, font& body,
+	                            const list_popup_anchor& anchor, const list_popup_metrics& metrics, int offset)
+	{
+		const int line = body.get_line_height();
+		if (!list_popup_fits(anchor, metrics, line, offset))
+		{
+			return; // no room for the notice
+		}
+		const rect panel = list_popup_panel_rect(anchor, metrics, line, offset);
+		draw_list_popup_panel(target, panel, anchor.direction);
+		rich_text::draw(target, notice, rich_text::faces{body}, panel.x + metrics.pad_left, notice.wrap_width,
+		                static_cast<float>(panel.y + metrics.pad_y), rich_text::align::left, ui_colors::panel_body,
+		                ui_colors::text_shadow, 1.0);
 	}
 
 	int list_popup_fit(const list_popup_anchor& anchor, const list_popup_metrics& metrics, int wanted, int offset)
@@ -275,6 +325,18 @@ namespace hb::client
 			}
 		}
 		return -1;
+	}
+
+	int list_popup_rows::first_row_in_view() const
+	{
+		if (m_spans.empty())
+		{
+			return m_uniform_height > 0 ? std::min(m_uniform_count, m_scroll / m_uniform_height) : 0;
+		}
+		// spans run top-down: the first whose bottom passes the scroll
+		const auto first = std::partition_point(m_spans.begin(), m_spans.end(),
+		                                        [this](const span& row) { return row.top + row.height <= m_scroll; });
+		return static_cast<int>(first - m_spans.begin());
 	}
 
 	bool list_popup_rows::row_in_view(int index) const

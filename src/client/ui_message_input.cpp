@@ -38,19 +38,10 @@ namespace hb::client
 		m_field.update(step_seconds);
 	}
 
-	void message_input::render(renderer& target, font& placeholder_face, font& icon_face)
+	void message_input::render(renderer& target, font& icon_face)
 	{
 		m_send.set_enabled(!empty());
-		m_field.render(target);
-		if (empty() && m_placeholder_visible && !m_placeholder.empty())
-		{
-			const rect& box = m_field.bounds();
-			target.push_clip(box);
-			placeholder_face.draw_text(target, m_placeholder, box.x + text_box::text_pad_x,
-			                           box.y + (box.height - placeholder_face.get_line_height()) / 2,
-			                           ui_colors::input_placeholder);
-			target.pop_clip();
-		}
+		m_field.render(target); // with its placeholder while empty
 		m_send.render(target, icon_face);
 	}
 

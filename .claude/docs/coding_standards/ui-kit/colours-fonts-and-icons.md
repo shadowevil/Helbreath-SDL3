@@ -67,3 +67,21 @@ A theme variant of a colour is another named constant (`checkbox_ink`, `checkbox
 - ASCII in source: icons are codepoints, never pasted glyphs.
 - Never redeclare a colour literal in a screen; a new shared shade is added to `ui_colors.h` once.
 - Fonts rebake in place on a UI rescale: keep the reference, not a copy of its metrics.
+
+## Rounding, aliases, the icon face (HB-0620)
+
+`round_px(double)` and `scaled_offset(int, float)` (`ui_math.h`) replace hand `std::lround` casts for pixel values.
+Near-duplicate colours were merged onto neutral names (`field_well`, `parchment_scrubber`, `warm_shade_hover`,
+`dark_shade_pressed`, `secondary_ink`, `icon_button_fill`); a screen's semantic name is an alias of one, and
+`ui_colors::at_alpha(c, a)` builds a translucent variant. `icon_button_dialog_font(fonts)` is the one icon face
+getter for dialogs.
+
+## Measure once, per bake (HB-0620)
+
+A cached measurement is keyed on the face AND its bake: `font::generation()` takes a fresh process-wide value at
+every (re)bake and for every new font, so neither a re-bake in place (a UI-scale change) nor a new font at a freed
+font's address can reuse a stale width. One value: keep a `face_stamp` beside it and re-measure when
+`!stamp.current(face)`. Many values by text: `text_memo<T>` (`get(face, detail, text, make)`, heterogeneous lookup,
+starts over at its cap). Never store a reference from `font_cache::at()`; fetch it at draw.
+`rich_text::ink_open(color)` + `rich_text::ink_close` colour a template slot in an exact kit colour from code (the
+return pill wraps its count in `gold_title` that way, whatever the lang entry carries).

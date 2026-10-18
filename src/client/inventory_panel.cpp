@@ -175,6 +175,16 @@ namespace hb::client
 		}
 	}
 
+	std::uint64_t inventory_panel::worn_items_hash(std::span<const int> worn_item_ids)
+	{
+		std::uint64_t hash = fnv_offset_basis;
+		for (const int id : worn_item_ids)
+		{
+			hash = (hash ^ static_cast<std::uint64_t>(static_cast<std::uint32_t>(id))) * fnv_prime;
+		}
+		return hash;
+	}
+
 	inventory_panel::tooltip_key inventory_panel::key_of(screen_context& ctx, const panel_item& item,
 	                                                    const font& stat_face)
 	{
@@ -189,7 +199,7 @@ namespace hb::client
 		key.wearer_sex = ctx.wearer_sex;
 		key.wearer_faction = ctx.wearer_faction;
 		key.wearer_gm_mode = ctx.wearer_gm_mode;
-		key.worn_item_ids = ctx.worn_item_ids;
+		key.worn_items_hash = worn_items_hash(ctx.worn_item_ids);
 		const std::size_t slot = static_cast<std::size_t>(std::max(0, item.mastery_id));
 		key.mastery_pct = item.mastery_id >= 0 && slot < ctx.wearer_mastery_pct.size() ? ctx.wearer_mastery_pct[slot]
 		                                                                                 : no_mastery_pct;

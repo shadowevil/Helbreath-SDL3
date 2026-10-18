@@ -60,6 +60,13 @@
 ### Client
 
 **Fixed**
+- At a UI scale above 1.0 a window with title art keeps that art on screen and the corrected position is saved (`dialog_manager::keep_title_on_screen`; the shop plaque was cut off at 150%).
+- Windows behind the one under the cursor drop their hover every frame (`clear_covered_hovers`), and shop card / Buy Back tooltips follow a wheel scroll or re-list and clear during an item drag (`shop_dialog::refresh_hover`).
+- The HUD stamina and hunger tooltips draw above dialogs through the kit `draw_hint_tooltip`, and hide while a modal, window drag, item drag or held action-bar press is active (HB-0560).
+- A held shop Buy is cancelled when the stock, sold list or filter is rebuilt; the shop cancels its card, footer and search presses when a modal opens (HB-0620).
+- The skills dialog no longer keeps a `font_cache::at()` reference across frames; the settings label width cache hits and its Preview buttons rebuild on a category switch (HB-0620).
+- Shop card names are no longer re-measured letter by letter every frame, and every measure-once cache re-measures after a font re-bake (HB-0620).
+- Emoji picks outside chat no longer suppress a later chat count, picks are forgotten when the input closes unsent, and only lines that actually went out count (HB-0620).
 - A `/` line entered in one piece (paste or the bridge's `hb_set_text`) enters command mode on submit, so refusals such as `/to` with only a name allowed show their hint under the overlay and chat dialog inputs instead of being dropped silently (`chat_overlay.cpp`, HB-0563 retest).
 - The letter body (`ui_text_area`) no longer scrolls before it has a size. Caret-follow scrolling and the scroll range end on whole rows, and a resize keeps the caret in view. A mouse press or drag never re-snaps a wheel stop. Rows outside the field are not drawn, so neither the placeholder nor text is cut by or drawn over the top border. Formatted runs start where the previous run ended, so there is no extra gap before a bold word (HB-0605).
 - The command hint strip under the overlay input and the chat dialog input wraps to its width and grows to fit instead of clipping a long hint (`ui_command_palette`); when it does not fit it is clipped to the room, always keeping its first line, and the overlay's palette and emoji list stop at the window bottom.
@@ -89,6 +96,9 @@
 - Kit button rects come from the button art (73x19), not stale literal sizes (74x17) (HB-0618).
 
 **Added**
+- Kit pieces `draw_scrubber` / `scrubber_geometry`, `fill_fade` / `fade_toward`, `draw_pane_box`, `draw_footer_rule`, `tooltip_style::draw_divider` (HB-0560).
+- Kit pieces `kit_stepper` (release-inside single step, optional middle-hold repeat), `edit_core` / `field_placeholder` (filter, insert, erase, caret, selection, one clipped placeholder), `ui_text_memo.h` (`text_memo`, `face_stamp`) over a new `font::generation()` bake counter, `round_px` / `scaled_offset`, `rich_text::ink_open` / `ink_close`, `kit_button` latched / focused / `track_pointer`, `list_popup_rows::first_row_in_view` (HB-0620).
+- Emoji picker: a no-match line (lang key `chat.emoji.none_match`, entry pending), and a bare `:` lists the last used emoji then the top 10 by use count, kept in `data/logistics.json` (`client_logistics`, atomic write) (HB-0620).
 - Chat dialog (`dialog_id::chat`, `chat_dialog.h/.cpp`): non-modal and resizable (minimum 300x220), with Chat / Messages / Social kit tabs, opened and closed by the action bar's fifth button (`hud_chat_cell`).
 - Chat section: Local / Faction / System toggle chips filling the top band (`dialog::page_header_rise`) over one merged, `HH:MM`-stamped history, plus a kit `message_input` that sends through the overlay's channel latch, cooldown, gates and command path (`chat_overlay::send_typed`, shared `transmit()`), announcing dead / no-faction refusals on the status feed.
 - The chat dialog's log auto-follows the newest line until the reader scrolls away, and a "Recent Conversations" button (`chat.dialog.recent`) jumps back and resumes following.
@@ -155,6 +165,8 @@
 - Kit `scroll_thumb_rect`, `draw_item_slot`, `tooltip_style::draw_box`, `pane_input`, `lang::format` / `lang::fill`, `rich_text::draw_centred_in`, `ui_math.h` (`scaled_length`, `with_alpha`), `ui_corner_radius_round`, `rect::operator==` and `scoped_flag.h` (HB-0618).
 
 **Changed**
+- Scrubbers, scrims, pane boxes, footer rules and tooltip dividers in the chat overlay, list popup, scroll view, shop, character sheet, spell book, NPC dialogue bar, settings and two_pane draw through the kit; dialog-local colour literals moved to `ui_colors.h`, and the footer rule is one colour (HB-0560).
+- Shop, NPC dialogue bar, spell book dev, bigmap close and every front-end screen button are `kit_button`s that fire on release; the four -/+ copies are one `kit_stepper`; `text_box` and `text_area` edit only through `edit_core`; return_pill lays out through rich text with the count in `gold_title`; near-duplicate UI colours merged onto neutral names with aliases (HB-0620).
 - `chat_overlay` stores say lines (never drawn in the overlay log) with a channel, arrival time, cached clock text and serial per line; the store holds 500 lines and evicts say lines first.
 - The chat dialog caches each line's layout by serial, so a new line lays out once and a filter toggle lays out nothing.
 - All chat text (overlay log, chat dialog log, say bubbles, conversation bubbles) renders at one face, `chat_message_face_px` 10 at UI 100% (`chat_message_face.h`), with the row pitch derived in integer maths (13).
@@ -180,6 +192,7 @@
 - Tooltip, item-slot, drop-veil, dropdown-caret, disabled-field, chat-cooldown and ground-label colours moved into `ui_colors.h`; the mailbox hint lines are laid out once; the Keep/Revert modal's height fits its message, countdown and buttons (HB-0618).
 
 **Removed**
+- Hand-drawn tooltip boxes, field placeholders, per-dialog divider/separator constants, per-screen button rect literals and duplicate icon-face getters (HB-0560, HB-0620).
 - The `world.mailbox.placeholder` and `world.mailbox.close` lang keys (HB-0605).
 - The Settings bottom tab strip and the `settings.tabN` bridge ids; lang keys `tab_game`, `section_interface`, `section_numeric`, `row_debug_run`, `hint_debug_run`; `settings_dialog::select_category`, `chat_message_face_in_dialog`, and the dialog's duplicate `percent_whole` and `max_content_height`.
 - The band tree sway (`draw_swaying_tree`, `tree_sway_max_pixels`, `tree_sway_band_pixels`, `tree_sway_trunk_exponent`, `tree_sway_shape`).
@@ -193,6 +206,9 @@
 - `bin/client/chat_history/` is gitignored.
 
 **Changed**
+- `deploy_assets.ps1` keeps `bin/client/data/logistics.json` when it purges stale data json (HB-0620).
+- `.claude/launch.json` starts the ticket viewer and the local Item/Shop Forges in the browser pane by name.
+- Schemata R46 shipped in rc.22 (adoption HB-0624); R47 sent as SCH-0048, R48's join half as SCH-0049.
 - `hb_driver` flows and self-test use the Settings category ids (`settings.cat_system`) instead of the removed `settings.tab0`.
 - `decisions/settings-window.md` and `decisions/in-game-screen.md` describe the category list, live UI scale, the saved run toggle and the renamed keys.
 - `src/tools/item_editor/local_forge.py` runs the exported Item Forge and Shop Forge pages locally (127.0.0.1:18520 / 18521) with a `window.claude.use("db")` shim over JSON files in `working/forge/data/`, `--seed-from-game` from hb_world, and Host / Origin / content-type checks, so the Forges work across Claude accounts; `forge_drift.py` documents the local store as its input.
@@ -207,4 +223,4 @@
   - Deferred consolidation (shop buttons, front-end screens, steppers, the shared text edit core, colour merges) is HB-0620; the shared Settings row painter is HB-0619.
 - The offline demo is no longer part of this project: it moved to its own repository (`Helbreath-SDL3-Demo`, first release `demo-v0.5.4`), and the `demo` agent brief is retired (HB-0621).
 
-Summary: Client chat dialog shell and Chat section (HB-0561) on new UI kit widgets (HB-0560) with per-character chat history, its input sharing the overlay's command palette and emoji picker (HB-0612); Settings redesigned as a fixed-size window with a left category list, a chat font size setting, a saved run toggle and plainer client.json keys (HB-0610); authored wind animation for all 19 wind trees replacing the band sway (HB-0613); session-only chat history files (HB-0614); Advanced Magic Wand spell damage +5/10/15% and single MS tag (HB-0615, world data 0095); Dark Mage wands' spell damage and mana save (HB-0616, world data 0096); a local Item/Shop Forge host; private messages with `/to`, a Messages tab and presence, and an `hb_logistics.chat_messages` chat log replacing the JSONL files (HB-0562, world data 0097); friend and ignore lists with per-field presence privacy, server-side ignore filtering and a Social tab (HB-0563); mail at mailboxes with attachments, postage, expiry and returns, GM and system mail (HB-0605); the UI kit audit consolidating duplicated widgets into one release-inside button, list popup, scrollbar, item slot and tooltip box, with a split, example-led kit doc (HB-0618). (2026-10-16)
+Summary: Client chat dialog shell and Chat section (HB-0561) on new UI kit widgets (HB-0560) with per-character chat history, its input sharing the overlay's command palette and emoji picker (HB-0612); Settings redesigned as a fixed-size window with a left category list, a chat font size setting, a saved run toggle and plainer client.json keys (HB-0610); authored wind animation for all 19 wind trees replacing the band sway (HB-0613); session-only chat history files (HB-0614); Advanced Magic Wand spell damage +5/10/15% and single MS tag (HB-0615, world data 0095); Dark Mage wands' spell damage and mana save (HB-0616, world data 0096); a local Item/Shop Forge host; private messages with `/to`, a Messages tab and presence, and an `hb_logistics.chat_messages` chat log replacing the JSONL files (HB-0562, world data 0097); friend and ignore lists with per-field presence privacy, server-side ignore filtering and a Social tab (HB-0563); mail at mailboxes with attachments, postage, expiry and returns, GM and system mail (HB-0605); the UI kit audit consolidating duplicated widgets into one release-inside button, list popup, scrollbar, item slot and tooltip box, with a split, example-led kit doc (HB-0618); the kit compliance sweep (HB-0560) and the deferred consolidation: steppers, a shared edit core, bake-keyed measure caches and emoji pins (HB-0620). (2026-10-17)

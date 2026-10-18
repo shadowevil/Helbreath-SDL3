@@ -1,6 +1,7 @@
 #pragma once
 
 #include "agent_widget.h" // gated internally by DEF_CLAUDE_TESTING (agent_widgets below)
+#include "content_box.h"  // kit_button
 #include "rich_text.h"
 #include "screen.h"       // screen_context (fonts, ui kit, content cache) + events
 #include "sprite_collection.h"
@@ -49,7 +50,7 @@ namespace hb::client
 		// true when consumed; the world stays visible but not clickable behind an open conversation
 		bool handle_event(const event& incoming);
 		// a modal took the pointer: no button stays pressed for a later release
-		void cancel_press() { m_pressed_button = -1; }
+		void cancel_press();
 		void update(double step_seconds);
 		// anchor_bottom is the bar's BOTTOM edge: the owner passes just above the HUD action bar
 		void render(renderer& target, int anchor_bottom);
@@ -98,6 +99,7 @@ namespace hb::client
 			int msg_w = 0;
 			rich_text::block body; // the full message as rich text (authored: all_syntax), laid out once to msg_w
 			std::vector<bar_button> buttons;
+			std::vector<kit_button> controls; // one kit button per entry of `buttons`, seated on its area
 		};
 
 		// re-resolves every displayed string and the buttons, on a state change or a live cache push
@@ -119,10 +121,8 @@ namespace hb::client
 		[[nodiscard]] static std::string_view offering_label_id(hb::shared::game::offering_kind kind, bool combatant);
 		// the dialogue body's faces: regular, synthetic bold / italic, the emoji atlas
 		[[nodiscard]] rich_text::faces body_faces() const;
-		bool handle_release(const event& incoming);
 		void activate(const bar_button& button); // fire the clicked button's action
-		// the index of the bottom-row button under (x,y), or -1 - shared by hover / press / release hit-testing
-		[[nodiscard]] int button_index_at(int x, int y) const;
+		void release_buttons();                  // drops every button's hover and held press (a state change)
 		// (Re)measures m_layout for the current content at this anchor/width; cheap no-op when nothing changed.
 		void ensure_layout(renderer& target, int anchor_bottom);
 		void rebuild_layout(renderer& target, int anchor_bottom);
@@ -204,11 +204,12 @@ namespace hb::client
 
 		ui_typewriter m_typewriter;
 		double m_caret_seconds = 0.0; // the caret blink clock (runs while active)
-		int m_hover_button = -1;
-		int m_pressed_button = -1;
 
 		// layout cache keys: rebuilt when the content generation, the window width, or the anchor moves
 		bar_layout m_layout;
+		// the last pointer position the bar heard, so buttons minted by a re-list start with the right hover
+		int m_pointer_x = -1;
+		int m_pointer_y = -1;
 		bool m_layout_dirty = true;
 		int m_layout_width = 0;
 		int m_layout_anchor = 0;

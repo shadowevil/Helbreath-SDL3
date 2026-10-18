@@ -2,10 +2,12 @@
 
 #include "events.h"
 #include "renderer.h"
+#include "rich_text.h"
 #include "ui_colors.h" // the list popup fill default
 
 #include <cstdint>
 #include <optional>
+#include <string_view>
 #include <vector>
 
 // The UI kit's list popup (HB-0612, HB-0618): the panel a list hangs from a field in - the emoji picker and the command
@@ -15,6 +17,8 @@
 // inside its window.
 namespace hb::client
 {
+
+	class font;
 
 	enum class list_popup_direction : std::uint8_t
 	{
@@ -42,6 +46,9 @@ namespace hb::client
 		static constexpr int stock_description_indent = 10; // a command's description under its syntax
 		static constexpr int stock_glyph_column = 16;  // the emoji glyph's fixed column, so labels start at one x
 		static constexpr int stock_glyph_gap = 10;     // between that column and the label
+		static constexpr int stock_divider_height = 5; // the divider property's span: a rule centred in it
+		static constexpr int stock_divider_inset = 6;  // the rule's clearance from the panel's sides
+		static constexpr int divider_thickness = 1;    // the divider's rule: one thin kit line at any pitch
 
 		int pad_y = stock_pad_y;
 		int pad_left = stock_pad_left;
@@ -59,6 +66,8 @@ namespace hb::client
 		int description_indent = stock_description_indent;
 		int glyph_column = stock_glyph_column;
 		int glyph_gap = stock_glyph_gap;
+		int divider_height = stock_divider_height;
+		int divider_inset = stock_divider_inset;
 	};
 
 	// `base` with every length multiplied by `factor` (rounded, never below 1 px where it was positive)
@@ -89,6 +98,16 @@ namespace hb::client
 	                           const color& fill = ui_colors::list_popup_fill);
 	void draw_list_popup_selection(renderer& target, const list_popup_metrics& metrics, const rect& panel, int row_y,
 	                               int row_height);
+	// The divider property: a 1 px rule across the panel, centred in a `metrics.divider_height` span whose top is `y`
+	// (the owner lists that span as an unpickable row, so the selection steps over it).
+	void draw_list_popup_divider(renderer& target, const list_popup_metrics& metrics, const rect& panel, int y);
+	// The no-match notice ("No commands match <query>", the emoji picker's equivalent): `label` then the typed `query`
+	// in gold, laid out once per query. The query is typed text, never markup.
+	[[nodiscard]] rich_text::block layout_list_popup_notice(std::string_view label, std::string_view query, font& body,
+	                                                        const list_popup_metrics& metrics);
+	// draws a laid notice in a one-line panel `offset` px past the edge, or nothing when that line has no room
+	void draw_list_popup_notice(renderer& target, const rich_text::block& notice, font& body,
+	                            const list_popup_anchor& anchor, const list_popup_metrics& metrics, int offset);
 	// the scrollbar track at the panel's right, `height` tall from the first row
 	[[nodiscard]] rect list_popup_track(const list_popup_metrics& metrics, const rect& panel, int height);
 	// A faint track and a gold scrubber for `offset` into `total`, `visible` of it shown. Any unit: the emoji list
@@ -148,6 +167,8 @@ namespace hb::client
 		// a row's drawn top on screen
 		[[nodiscard]] int row_y(int index) const { return m_content.y + span_of(index).top - m_scroll; }
 		[[nodiscard]] bool row_in_view(int index) const;
+		// the first row any part of which shows (count() when none), so a draw loop starts there, not at row 0
+		[[nodiscard]] int first_row_in_view() const;
 
 	private:
 		[[nodiscard]] int max_scroll() const;

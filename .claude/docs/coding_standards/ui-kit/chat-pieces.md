@@ -59,3 +59,8 @@ The bubble's own / theirs is the `own` flag.
 - The pill fires on the release inside (it is a pressable); call `update_hover` every frame in the overlay so a
   pill appearing under a still pointer is hovered, and `cancel_press` when a modal opens.
 - `alpha` multiplies every pill colour (the overlay fades it with the block).
+
+## return_pill text (HB-0620)
+
+`return_pill::set_text(lang_template, arguments)` lays the label out through rich text, so the lang entry carries
+any colour markup (`[gold]{}[/]`); the style no longer has an accent ink.

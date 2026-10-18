@@ -1,5 +1,6 @@
 #pragma once
 
+#include "content_box.h" // kit_button
 #include "doll.h"
 #include "overlay.h"
 #include "rich_text.h"
@@ -114,13 +115,9 @@ namespace hb::client
 		// the account status panel (plain) below the grid, enlarged to fill the screen height
 		static constexpr rect status_panel{side_margin, 305, panel_w, 119};
 
-		// the five action buttons along the bottom (kit XL width fits the long labels)
-		static constexpr int nav_button_w = 118;
-		static constexpr int nav_button_h = 18;
+		// the five action buttons along the bottom (kit XL width fits the long labels), a centred row
 		static constexpr int nav_button_gap = 6;
 		static constexpr int nav_button_y = 438;
-		static constexpr int nav_buttons_total = button_count * nav_button_w + (button_count - 1) * nav_button_gap;
-		static constexpr int nav_button_first_x = (native_width - nav_buttons_total) / 2;
 		static constexpr std::array<std::string_view, button_count> nav_button_ids{
 			"charselect.btn_start", "charselect.btn_new", "charselect.btn_delete", "charselect.btn_password",
 			"charselect.btn_logout"};
@@ -138,9 +135,8 @@ namespace hb::client
 		static constexpr color name_color{255, 255, 255, 255};     // bold white character name
 		static constexpr color subtext_color{176, 168, 152, 255};  // the smaller gray level + map lines
 
-		// The two dialogs: centred content-box panels (header 2 label, no ornament) sharing a button margin.
-		static constexpr int query_button_width = 74; // the kit L button
-		static constexpr int query_button_height = 17;
+		// The two dialogs: centred content-box panels (header 2 label, no ornament) sharing a button margin; each
+		// answers with a pair of kit L buttons.
 		// dialog text reads on the dark content-box interior (the parchment inks are for the page art)
 		static constexpr color dialog_label = ui_colors::panel_hint;
 		static constexpr color dialog_value = ui_colors::panel_body;
@@ -150,17 +146,12 @@ namespace hb::client
 		static constexpr int dialog_content_top = 44;          // first content row below the panel top edge
 		static constexpr int dialog_button_gap = 24;           // gap inside a pair of dialog buttons
 		static constexpr int dialog_button_bottom_margin = 22; // button bottom edge to the panel bottom
-		static constexpr int dialog_pair_width = 2 * query_button_width + dialog_button_gap;
 
 		// the delete-confirm dialog: the name line and the question, vertically centred; Yes / No
 		static constexpr int delete_panel_w = 315;
 		static constexpr int delete_panel_h = 171;
 		static constexpr rect delete_area{(native_width - delete_panel_w) / 2, (native_height - delete_panel_h) / 2,
 		                                  delete_panel_w, delete_panel_h};
-		static constexpr int delete_buttons_y =
-			delete_area.y + delete_area.height - dialog_button_bottom_margin - query_button_height;
-		static constexpr int delete_yes_x = delete_area.x + (delete_area.width - dialog_pair_width) / 2;
-		static constexpr int delete_no_x = delete_yes_x + query_button_width + dialog_button_gap;
 		static constexpr int delete_row_leading = 6;       // extra space under each text row
 		static constexpr int delete_buttons_clearance = 12; // the text block stays this far above the buttons
 		// after the name label: the character name (argument {}) in the value colour (text_colors "parchment")
@@ -189,10 +180,6 @@ namespace hb::client
 		static constexpr int password_hint1_y = password_area.y + 160;
 		static constexpr int password_hint2_y = password_area.y + 175;
 		static constexpr int password_warning_y = password_area.y + 192;
-		static constexpr int password_buttons_y =
-			password_area.y + password_area.height - dialog_button_bottom_margin - query_button_height;
-		static constexpr int password_change_x = password_area.x + (password_area.width - dialog_pair_width) / 2;
-		static constexpr int password_cancel_x = password_change_x + query_button_width + dialog_button_gap;
 		static constexpr std::array<std::string_view, password_row_count> password_label_ids{
 			"charselect.password_account", "charselect.password_old", "charselect.password_new",
 			"charselect.password_confirm"};
@@ -200,10 +187,9 @@ namespace hb::client
 
 		// Page geometry: a card is 0..5 left-to-right, top-to-bottom; a button is 0..4.
 		[[nodiscard]] static rect entry_rect(int slot);
-		[[nodiscard]] static rect nav_button_rect(int index);
 		[[nodiscard]] static int slot_at(int x, int y);   // no_slot when none
-		[[nodiscard]] static int button_at(int x, int y); // no_slot when none
-		[[nodiscard]] static bool inside_button(int x, int y, int button_x, int button_y);
+		void layout_buttons(); // seat every kit button once (the 4:3 view and both dialogs never move)
+		void cancel_controls_press(); // a press held when a dialog or the overlay rose lets go without firing
 		// Start and Delete Character act on the selected card, so an empty one leaves them disabled (HB-0104)
 		[[nodiscard]] bool has_selected_character() const;
 		[[nodiscard]] bool nav_button_enabled(int button) const;
@@ -238,6 +224,16 @@ namespace hb::client
 		void render_character_cards(renderer& target);
 		void render_delete_confirm(renderer& target);
 		void render_password_change(renderer& target);
+
+		// the action row, then each dialog's answer pair; all fire on a release inside their own press
+		std::array<kit_button, button_count> m_nav_buttons{
+			kit_button{ui_widgets::kit_btn_xl_normal}, kit_button{ui_widgets::kit_btn_xl_normal},
+			kit_button{ui_widgets::kit_btn_xl_normal}, kit_button{ui_widgets::kit_btn_xl_normal},
+			kit_button{ui_widgets::kit_btn_xl_normal}};
+		kit_button m_delete_yes{ui_widgets::kit_btn_l_normal, kit_button_role::primary};
+		kit_button m_delete_no{ui_widgets::kit_btn_l_normal};
+		kit_button m_password_change{ui_widgets::kit_btn_l_normal, kit_button_role::primary};
+		kit_button m_password_cancel{ui_widgets::kit_btn_l_normal};
 
 		std::vector<hb::shared::game::player> m_characters; // one per filled slot
 		std::vector<doll> m_slot_dolls;

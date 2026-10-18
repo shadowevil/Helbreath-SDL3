@@ -31,6 +31,7 @@ namespace hb::client
 		, m_messages(chat)
 		, m_social(social)
 	{
+		m_picker.set_chat_line(true); // its lines go out through the chat overlay's send
 		// a friend's message button opens that conversation in the Messages tab
 		m_social.m_on_message = [this](const std::string& name)
 		{
@@ -512,7 +513,7 @@ namespace hb::client
 		{
 			const dialog_faces& face_set = faces(ctx);
 			m_recent_pill.set_style(prominent_return_pill);
-			m_recent_pill.set_text(std::string(lang::get(id_recent)), {}, {});
+			m_recent_pill.set_text(lang::get(id_recent));
 			m_recent_pill.set_icon(ui_icons::arrow_down);
 			m_recent_pill.measure(face_set.pill, &face_set.icons);
 			m_pill_scale = scale;
@@ -732,7 +733,7 @@ namespace hb::client
 		// command line or the armed-clear hint shows
 		m_input->field().set_boxed_ink(m_chat.input_ink());
 		m_input->set_placeholder_visible(!m_chat.command_mode() && !m_chat.channel_clear_armed());
-		m_input->render(target, face_set.label, face_set.icons);
+		m_input->render(target, face_set.icons);
 		if (m_chat.attached_input_open())
 		{
 			// the armed-clear hint, the grey completion and the gold hairline (dimmed during the send cooldown), drawn by

@@ -36,6 +36,7 @@ namespace hb::client
 		int out_h = 0;
 		m_context.target.get_output_size(out_w, out_h);
 		build_effects(out_w, out_h);
+		layout_buttons();
 
 		// the shared ambiance BED, owned by the sound manager: it plays on through login and character select
 		// and never restarts when the menu is re-entered on the same track
@@ -93,68 +94,23 @@ namespace hb::client
 		m_fx_out_h = out_h;
 	}
 
-	rect main_menu_screen::button_rect(std::size_t index)
+	void main_menu_screen::layout_buttons()
 	{
-		const hb::shared::sprite_sheet::sprite_frame f =
-			m_context.ui_widgets[ui_widgets::buttons].get_frame(ui_widgets::kit_btn_l_normal);
-		const int fw = f.logical_width();
-		const int fh = f.logical_height();
-		const int total = static_cast<int>(button_count) * fw + (static_cast<int>(button_count) - 1) * button_gap;
+		sprite& buttons = m_context.ui_widgets[ui_widgets::buttons];
+		const rect size = kit_button::frame_size(buttons, ui_widgets::kit_btn_l_normal);
+		const int total = static_cast<int>(button_count) * size.width + (static_cast<int>(button_count) - 1) * button_gap;
 		const int start_x = (native_width - total) / 2;
-		const int x = start_x + static_cast<int>(index) * (fw + button_gap);
-		const int y = native_height - button_bottom_margin - fh;
-		return rect{x, y, fw, fh};
-	}
-
-	int main_menu_screen::button_at(int x, int y)
-	{
+		const int y = native_height - button_bottom_margin - size.height;
 		for (std::size_t i = 0; i < button_count; ++i)
 		{
-			if (button_rect(i).contains(x, y))
-			{
-				return static_cast<int>(i);
-			}
+			m_buttons[i].place(buttons, start_x + static_cast<int>(i) * (size.width + button_gap), y);
 		}
-		return no_button;
 	}
 
 	void main_menu_screen::handle_event(const event& incoming)
 	{
-		switch (incoming.type)
+		if (incoming.type == event_type::key_down)
 		{
-		case event_type::mouse_move:
-		{
-			const int hovered = button_at(incoming.x, incoming.y);
-			if (hovered >= 0)
-			{
-				m_focus = static_cast<std::size_t>(hovered); // sticky: leaving keeps the last focus
-			}
-			break;
-		}
-		case event_type::mouse_button_down:
-			if (incoming.button == mouse_button::left)
-			{
-				const int pressed = button_at(incoming.x, incoming.y);
-				if (pressed >= 0)
-				{
-					m_focus = static_cast<std::size_t>(pressed);
-					m_pressed = pressed;
-				}
-			}
-			break;
-		case event_type::mouse_button_up:
-			if (incoming.button == mouse_button::left && m_pressed >= 0)
-			{
-				// released over the button it was pressed on; reset first, since activate() may destroy this screen
-				const int released = m_pressed;
-				m_pressed = no_button;
-				if (button_at(incoming.x, incoming.y) == released)
-				{
-					activate(static_cast<std::size_t>(released));
-				}
-			}
-			break;
-		case event_type::key_down:
 			if (incoming.key == key_code::up)
 			{
 				m_focus = (m_focus == 0) ? button_count - 1 : m_focus - 1;
@@ -165,18 +121,30 @@ namespace hb::client
 			}
 			else if (incoming.key == key_code::enter)
 			{
+				m_context.audio.play_ui_click(); // the mouse's click plays in the button itself
 				activate(m_focus);
 			}
-			break;
-		default:
-			break;
+			return;
+		}
+		// each button fires on a release inside its own press; the pointed-at one takes the sticky focus
+		for (std::size_t i = 0; i < button_count; ++i)
+		{
+			bool activated = false;
+			m_buttons[i].handle_event(incoming, m_context.audio, activated);
+			if (m_buttons[i].hot())
+			{
+				m_focus = i; // sticky: leaving keeps the last focus
+			}
+			if (activated)
+			{
+				activate(i); // may replace this screen: nothing below may touch it
+				return;
+			}
 		}
 	}
 
 	void main_menu_screen::activate(std::size_t button)
 	{
-		// every activation plays the conventional ui_click (a no-op until that asset is declared)
-		m_context.audio.play_ui_click();
 		switch (static_cast<menu_button>(button))
 		{
 		case button_login:
@@ -259,8 +227,8 @@ namespace hb::client
 		sprite& buttons = m_context.ui_widgets[ui_widgets::buttons];
 		for (std::size_t i = 0; i < button_count; ++i)
 		{
-			draw_kit_button(target, buttons, m_context.font_general_label, button_rect(i), lang::get(button_labels[i]),
-			                ui_widgets::kit_btn_l_normal, i == m_focus, static_cast<int>(i) == m_pressed);
+			m_buttons[i].set_focused(i == m_focus);
+			m_buttons[i].render(target, buttons, m_context.font_general_label, lang::get(button_labels[i]));
 		}
 
 		draw_version_stamp(target, m_context); // the shared stamp: the window's bottom-left corner
@@ -269,14 +237,14 @@ namespace hb::client
 #ifdef DEF_CLAUDE_TESTING
 	std::vector<agent_widget> main_menu_screen::agent_widgets()
 	{
-		// the same button_rect the hover, the draw and button_at all run through
+		// the same seated buttons the hover, the draw and the press all run through
 		std::vector<agent_widget> out;
 		const std::array<std::string_view, button_count> ids{"main_menu.login", "main_menu.new_account",
 		                                                     "main_menu.settings", "main_menu.exit"};
 		for (std::size_t i = 0; i < button_count; ++i)
 		{
 			add_widget(out, std::string(ids[i]), widget_kind::button, lang::get(button_labels[i]),
-			           button_rect(i));
+			           m_buttons[i].bounds());
 		}
 		set_widget_owner(out, 0, "screen:main_menu");
 		return out;

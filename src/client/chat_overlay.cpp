@@ -1,4 +1,5 @@
 #include "chat_overlay.h"
+#include "client_logistics.h" // the emoji usage the bare ':' pins rank by
 
 #include "content_box.h" // fill_rounded_rect / stroke_rounded_rect - the pill and the picker panel
 #include "emoji_store.h"
@@ -93,6 +94,7 @@ namespace hb::client
 		, m_field(rect{0, 0, chat_log_default_width, chat_input_stock_height}, context.font_label, false,
 		          hb::shared::net::chat_wire_text_size)
 	{
+		m_picker.set_chat_line(true); // its lines go out through m_on_send
 		// the input line is a chromeless field on a transparent overlay: a channel chip and a gold
 		// hairline, no panel and no fill
 		m_field.set_chromeless(true, ui_colors::chat_say);
@@ -1263,6 +1265,7 @@ namespace hb::client
 
 	void chat_overlay::close_input()
 	{
+		client_logistics::forget_emoji_picks(); // a sent line already counted them; any other close drops them
 		if (m_on_command_closed)
 		{
 			m_on_command_closed();
@@ -1287,6 +1290,7 @@ namespace hb::client
 		const std::string payload = live_field().get_value();
 		if (m_command_mode)
 		{
+			client_logistics::forget_emoji_picks();
 			submit_command(payload);
 			return;
 		}
@@ -1303,6 +1307,7 @@ namespace hb::client
 			live_field().set_value(typed);
 			m_command_mode = true;
 			note_channel("command");
+			client_logistics::forget_emoji_picks();
 			submit_command(typed);
 			return;
 		}
@@ -1381,11 +1386,13 @@ namespace hb::client
 			if (m_on_whisper)
 			{
 				m_on_whisper(m_whisper_target, payload);
+				client_logistics::emoji_line_sent(payload); // its ":code:"s count toward the bare ':' pins
 			}
 		}
 		else if (m_on_send)
 		{
 			m_on_send(channel, payload);
+			client_logistics::emoji_line_sent(payload); // its ":code:"s count toward the bare ':' pins
 		}
 		remember_sent(sent_line{channel, false, payload, recorded_target()});
 		m_cooldown_seconds = chat_send_cooldown_seconds;
@@ -2445,18 +2452,21 @@ namespace hb::client
 		if (m_pill_unseen != m_unseen) // the count is the only thing that moves: format + measure on change
 		{
 			m_pill_unseen = m_unseen;
-			// split the PATTERN at its placeholder, so where the gold count sits is the translator's call
-			const std::string pattern(lang::get(id_return_pill));
-			const std::size_t slot = pattern.find(lang_placeholder);
-			if (slot == std::string::npos)
+			// one template, the count's slot wrapped gold here, so it reads gold whether or not the lang entry
+			// carries its own markup (an inner run wins, and it is the same gold)
+			std::string pattern(lang::get(id_return_pill));
+			for (const std::string_view slot_text : return_pill_slots)
 			{
-				m_pill.set_text(pattern, {}, {});
+				if (const std::size_t slot = pattern.find(slot_text); slot != std::string::npos)
+				{
+					pattern.replace(slot, slot_text.size(),
+					                rich_text::ink_open(ui_colors::gold_title) + std::string(slot_text) +
+					                    std::string(rich_text::ink_close));
+					break;
+				}
 			}
-			else
-			{
-				m_pill.set_text(pattern.substr(0, slot), std::format("{}", m_unseen),
-				                pattern.substr(slot + lang_placeholder.size()));
-			}
+			const std::array<std::string, 1> count{std::format("{}", m_unseen)};
+			m_pill.set_text(pattern, count);
 			m_pill.measure(face_set.body, nullptr);
 		}
 		m_pill.set_origin(m_layout.log.x, m_layout.log.y + m_layout.log.height + chat_block_gap);
