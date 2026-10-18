@@ -33,6 +33,11 @@ namespace hb::server
 		[[nodiscard]] virtual std::optional<hb::shared::db::row_set> select(
 			hb::shared::db::schema_kind schema, const std::string& table, const std::vector<std::string>& columns,
 			const hb::shared::db::where& condition) = 0;
+		// The same read narrowed to `list.column IN (list.values)` - a list of keys in one statement (HB-0624). An
+		// empty list is no rows.
+		[[nodiscard]] virtual std::optional<hb::shared::db::row_set> select(
+			hb::shared::db::schema_kind schema, const std::string& table, const std::vector<std::string>& columns,
+			const hb::shared::db::where& condition, const hb::shared::db::one_of& list) = 0;
 	};
 
 	// One character row, cells taken STRICTLY by name: a missing column or a wrong type throws, since a tolerant zero
@@ -60,6 +65,9 @@ namespace hb::server
 		[[nodiscard]] std::optional<hb::shared::db::row_set> select(
 			hb::shared::db::schema_kind schema, const std::string& table, const std::vector<std::string>& columns,
 			const hb::shared::db::where& condition) override;
+		[[nodiscard]] std::optional<hb::shared::db::row_set> select(
+			hb::shared::db::schema_kind schema, const std::string& table, const std::vector<std::string>& columns,
+			const hb::shared::db::where& condition, const hb::shared::db::one_of& list) override;
 
 	private:
 		hb::shared::db::connection& m_connection;
@@ -216,11 +224,18 @@ namespace hb::server
 		[[nodiscard]] std::optional<hb::shared::db::row_set> select(
 			hb::shared::db::schema_kind schema, const std::string& table, const std::vector<std::string>& columns,
 			const hb::shared::db::where& condition) override;
+		[[nodiscard]] std::optional<hb::shared::db::row_set> select(
+			hb::shared::db::schema_kind schema, const std::string& table, const std::vector<std::string>& columns,
+			const hb::shared::db::where& condition, const hb::shared::db::one_of& list) override;
 
 	private:
 		using table_key = std::pair<hb::shared::db::schema_kind, std::string>;
 
 		[[nodiscard]] static bool matches(const hb::shared::db::row& row, const hb::shared::db::where& condition);
+		[[nodiscard]] static bool matches(const hb::shared::db::row& row, const hb::shared::db::one_of& list);
+		[[nodiscard]] hb::shared::db::row_set select_matching(
+			hb::shared::db::schema_kind schema, const std::string& table, const std::vector<std::string>& columns,
+			const hb::shared::db::where& condition, const hb::shared::db::one_of* list) const;
 
 		std::map<table_key, std::vector<hb::shared::db::row>> m_tables;
 	};
@@ -246,6 +261,18 @@ namespace hb::server
 				return std::nullopt;
 			}
 			return m_inner.select(schema, table, columns, condition);
+		}
+
+		[[nodiscard]] std::optional<hb::shared::db::row_set> select(
+			hb::shared::db::schema_kind schema, const std::string& table, const std::vector<std::string>& columns,
+			const hb::shared::db::where& condition, const hb::shared::db::one_of& list) override
+		{
+			++m_reads;
+			if (table == m_failing_table)
+			{
+				return std::nullopt;
+			}
+			return m_inner.select(schema, table, columns, condition, list);
 		}
 
 		[[nodiscard]] std::size_t reads() const

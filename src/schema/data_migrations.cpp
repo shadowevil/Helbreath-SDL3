@@ -49,11 +49,12 @@ namespace hb::shared::schema
 
 		for (schemata::Migration& migration : out.migrations)
 		{
-			// `any` would run a seed before the schema pass on a new database: before_schema is the only phase line.
+			// `any` would run a seed before the schema pass on a new database: before_schema and after_columns (the
+			// backfill between a new column and its constraints, R46) are the phase lines.
 			if (migration.phase == schemata::MigrationPhase::any)
 			{
-				log::error("{}: data migration {} declares \"-- phase: any\" - the only phase line is "
-				           "\"-- phase: before_schema\" ({})",
+				log::error("{}: data migration {} declares \"-- phase: any\" - the phase lines are "
+				           "\"-- phase: before_schema\" and \"-- phase: after_columns\" ({})",
 				           schema_name, migration.id, migration.origin);
 				out = {};
 				return false;

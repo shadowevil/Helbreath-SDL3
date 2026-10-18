@@ -1,0 +1,18 @@
+{
+  "id": "HB-0631",
+  "summary": "Add staff_2 art to the item catalog (no item yet)",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-18T15:52:58Z",
+  "updated": "2026-10-18T15:59:50Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "Art in working/new_items/staff_2 (ground, inventory, male, female). Name, stats and behaviour still to come from the user.\n\nUser 2026-10-18: catalog entry only (art into the .hba / display catalog). No item creation yet.\n\n## Item Forge (user 2026-10-18: \"Make sure we update the item forge where you can\")\nEvery item added or changed here also gets its Item Forge doc (working/forge/data/item/), set to completed once it is in the game with matching values. Run forge_drift.py before closing and before the PR. staff_2: the forge doc can carry the art and catalog entry as a draft with no stats.\n"
+}

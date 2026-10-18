@@ -1,0 +1,20 @@
+{
+  "id": "HB-0630",
+  "summary": "Primitive Battle Staff + cast-on-attack weapon property",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-18T15:52:58Z",
+  "updated": "2026-10-18T15:59:50Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0629"
+    ]
+  },
+  "body": "New item, art in working/new_items/staff (ground, inventory, male, female). Name \"Primitive Battle Staff\"; damage 1-4; no level requirement yet; no weight; durability 300.\nNew weapon property: cast a spell on each attack (this staff: Magic Missile). No mana cost; chance = the spell's casting chance (100% today); damage uses the wielder's MAG like a normal cast. Server owns the property and the spell fire; sql seeds item + property; client: assets via the Workbench, effect plays as the normal spell.\n\nBattle staffs are gated by INT and STR (requirements once item stat requirements exist).\n\n## Item Forge (user 2026-10-18: \"Make sure we update the item forge where you can\")\nEvery item added or changed here also gets its Item Forge doc (working/forge/data/item/), set to completed once it is in the game with matching values. Run forge_drift.py before closing and before the PR. staff_2: the forge doc can carry the art and catalog entry as a draft with no stats.\n"
+}

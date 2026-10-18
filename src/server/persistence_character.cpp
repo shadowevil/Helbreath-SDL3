@@ -3,13 +3,16 @@
 #include "persistence_player.h"
 #include "persistence_social.h"
 
+#include "shared/net/protocol.h"
 #include "shared/util/log.h"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <exception>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 
 namespace hb::server
 {
@@ -90,8 +93,17 @@ namespace hb::server
 			return parsed;
 		}
 
-		// HB-0563: one list's rows, each resolved to the listed character's name by its primary key. A listed
-		// character with no row (deleted between the two reads) is skipped; the cascade removes its list rows.
+		// The IN-list lengths a name read uses (Schemata caches one statement per length); the largest is a full list,
+		// and a longer stored list is read in chunks of it.
+		constexpr std::array<std::size_t, 3> social_name_buckets{8, 32,
+		                                                         std::max(hb::shared::net::max_social_friends,
+		                                                                  hb::shared::net::max_social_ignores)};
+		static_assert(social_name_buckets[0] < social_name_buckets[1] && social_name_buckets[1] < social_name_buckets[2],
+		              "social_name_buckets must be strictly ascending: a read picks the first bucket that fits");
+
+		// HB-0563: one list's rows, in their stored order, each named by ONE read of every listed character (HB-0624:
+		// two statements a full list, not 1+N). A listed character with no row (deleted between the two reads) is skipped;
+		// the cascade removes its list rows.
 		[[nodiscard]] bool read_social_list(row_source& source, std::string_view table, std::int64_t character_id,
 		                                    std::vector<stored_social_entry>& into)
 		{
@@ -101,19 +113,49 @@ namespace hb::server
 			{
 				return false;
 			}
-			into.reserve(listed->size());
+			if (listed->empty())
+			{
+				return true;
+			}
+			std::vector<std::int64_t> other_ids;
+			other_ids.reserve(listed->size());
 			for (const row_set::row_view stored : *listed)
 			{
-				const std::int64_t other_id = strict_row(*listed, stored).integer("other_character_id");
-				const auto other = source.select(schema_kind::player, std::string(characters_table), {"name"},
-				                                 {{"id", other_id}});
-				if (!other.has_value())
+				other_ids.push_back(strict_row(*listed, stored).integer("other_character_id"));
+			}
+			std::unordered_map<std::int64_t, std::string> names;
+			names.reserve(other_ids.size());
+			for (std::size_t first = 0; first < other_ids.size(); first += social_name_buckets.back())
+			{
+				const std::size_t count = std::min(social_name_buckets.back(), other_ids.size() - first);
+				// each IN length is its own cached statement: pad to a fixed bucket by repeating the last id
+				const std::size_t padded = *std::ranges::find_if(social_name_buckets,
+				                                                  [count](std::size_t bucket) { return bucket >= count; });
+				hb::shared::db::one_of by_id{"id", {}};
+				by_id.values.reserve(padded);
+				for (std::size_t at = 0; at < padded; ++at)
+				{
+					by_id.values.push_back(hb::shared::db::value{other_ids[first + std::min(at, count - 1)]});
+				}
+				const auto others =
+					source.select(schema_kind::player, std::string(characters_table), {"id", "name"}, {}, by_id);
+				if (!others.has_value())
 				{
 					return false;
 				}
-				if (!other->empty())
+				for (const row_set::row_view stored : *others)
 				{
-					into.push_back(stored_social_entry{other_id, strict_row(*other, (*other)[0]).text("name")});
+					const strict_row other(*others, stored);
+					names.emplace(other.integer("id"), other.text("name"));
+				}
+			}
+			into.reserve(other_ids.size());
+			for (const std::int64_t other_id : other_ids)
+			{
+				const auto named = names.find(other_id);
+				if (named != names.end())
+				{
+					into.push_back(stored_social_entry{other_id, named->second});
 				}
 			}
 			return true;
@@ -292,6 +334,18 @@ namespace hb::server
 		return rows;
 	}
 
+	std::optional<hb::shared::db::row_set> connection_row_source::select(
+		hb::shared::db::schema_kind schema, const std::string& table, const std::vector<std::string>& columns,
+		const hb::shared::db::where& condition, const hb::shared::db::one_of& list)
+	{
+		hb::shared::db::row_set rows = m_connection.view(schema).select_rows(table, columns, condition, list);
+		if (m_connection.last_failure().kind != hb::shared::db::failure_kind::none)
+		{
+			return std::nullopt;
+		}
+		return rows;
+	}
+
 	stored_character load_stored_character(row_source& source, std::int64_t character_id, std::int64_t account_id)
 	{
 		stored_character loaded;
@@ -372,9 +426,15 @@ namespace hb::server
 			held->second, [&op](const hb::shared::db::row& existing) { return matches(existing, op.condition); }));
 	}
 
-	std::optional<hb::shared::db::row_set> memory_row_store::select(
+	bool memory_row_store::matches(const hb::shared::db::row& row, const hb::shared::db::one_of& list)
+	{
+		const auto cell = row.find(list.column);
+		return cell != row.end() && std::ranges::find(list.values, cell->second) != list.values.end();
+	}
+
+	hb::shared::db::row_set memory_row_store::select_matching(
 		hb::shared::db::schema_kind schema, const std::string& table, const std::vector<std::string>& columns,
-		const hb::shared::db::where& condition)
+		const hb::shared::db::where& condition, const hb::shared::db::one_of* list) const
 	{
 		hb::shared::db::row_set found(columns);
 		const auto held = m_tables.find(table_key{schema, table});
@@ -384,7 +444,7 @@ namespace hb::server
 		}
 		for (const hb::shared::db::row& existing : held->second)
 		{
-			if (!matches(existing, condition))
+			if (!matches(existing, condition) || (list != nullptr && !matches(existing, *list)))
 			{
 				continue;
 			}
@@ -398,6 +458,20 @@ namespace hb::server
 			found.append(std::move(cells));
 		}
 		return found;
+	}
+
+	std::optional<hb::shared::db::row_set> memory_row_store::select(
+		hb::shared::db::schema_kind schema, const std::string& table, const std::vector<std::string>& columns,
+		const hb::shared::db::where& condition)
+	{
+		return select_matching(schema, table, columns, condition, nullptr);
+	}
+
+	std::optional<hb::shared::db::row_set> memory_row_store::select(
+		hb::shared::db::schema_kind schema, const std::string& table, const std::vector<std::string>& columns,
+		const hb::shared::db::where& condition, const hb::shared::db::one_of& list)
+	{
+		return select_matching(schema, table, columns, condition, &list);
 	}
 
 } // namespace hb::server

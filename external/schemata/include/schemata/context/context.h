@@ -18,6 +18,7 @@
 #include <schemata/driver/driver.h>
 #include <schemata/model/model.h>
 #include <schemata/query/bulk.h>
+#include <schemata/query/join.h>
 #include <schemata/query/query.h>
 #include <schemata/query/rows.h>
 #include <schemata/query/tracker.h>
@@ -147,6 +148,19 @@ public:
     template <typename T>
     [[nodiscard]] Query<T> query() const {
         return Query<T>(*connection_, *model_);
+    }
+
+    /// Start an inner join of two entities on `on`, read in one statement as
+    /// `std::pair<A, B>` rows. See `JoinQuery`.
+    template <typename A, typename B>
+    [[nodiscard]] JoinQuery<A, B> join(const Predicate& on) const {
+        return JoinQuery<A, B>(*connection_, *model_, on);
+    }
+
+    /// The same as a left join: `std::pair<A, std::optional<B>>` rows.
+    template <typename A, typename B>
+    [[nodiscard]] JoinQuery<A, B, JoinKind::left> left_join(const Predicate& on) const {
+        return JoinQuery<A, B, JoinKind::left>(*connection_, *model_, on);
     }
 
     /// Load a row by primary key, as an untracked copy.
@@ -339,6 +353,13 @@ public:
     std::int64_t delete_rows(std::string_view table, const RowFilter& filter,
                              const TableTarget& target = {}) {
         return schemata::delete_rows(*connection_, *model_, table, filter, target);
+    }
+
+    /// Delete at most `limit.limit` of the rows a filter matches, in
+    /// `limit.order_by`'s order. See `schemata::delete_rows()`.
+    std::int64_t delete_rows(std::string_view table, const RowFilter& filter,
+                             const DeleteLimit& limit, const TableTarget& target = {}) {
+        return schemata::delete_rows(*connection_, *model_, table, filter, limit, target);
     }
 
     /// Apply every pending change.

@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -23,8 +24,37 @@ struct DeferredForeignKey {
     /// The key's name.
     std::string name;
 
-    /// The table it references, which this run created.
+    /// The table it references: created by this run where `waits_for_seed`.
     std::string referenced_table;
+
+    /// Under `DiffOptions::hold_back_for_backfill`, the key's columns this
+    /// run adds (SCH-0044), where the rows already
+    /// there would reference nothing at the new column's default: the key
+    /// waits for an `after_columns` migration to backfill them. Empty when
+    /// the key names no new column.
+    std::vector<std::string> new_columns{};
+
+    /// True where the key waits for the table it references, which this run
+    /// created, to be seeded by an `after_schema` migration (SCH-0039).
+    /// False for a key held back only for its new columns.
+    bool waits_for_seed = true;
+
+    /// The schema of the table it references; empty for the connection's own.
+    std::string referenced_schema{};
+};
+
+/// A CHECK `ensure_schema()` held back from a run, to be added by the next
+/// one. See `EnsureResult::deferred_checks`.
+struct DeferredCheck {
+    /// The table it is declared on, which already had rows.
+    std::string table;
+
+    /// The CHECK's name: a table CHECK's own, or `column_check_name()` for a
+    /// column's.
+    std::string name;
+
+    /// The expression, as the model wrote it.
+    std::string expression;
 };
 
 /// What `ensure_schema()` did.
@@ -47,7 +77,11 @@ struct EnsureResult {
     /// New foreign keys this run did not add, because the table each
     /// references was created by this same run -- empty, so every row of a
     /// table that already had rows with a value in the key referenced nothing
-    /// yet. Empty when nothing was deferred.
+    /// yet (`DeferredForeignKey::waits_for_seed`) -- or because the key names
+    /// a column this run adds, whose default the rows would reference nothing
+    /// with (`DeferredForeignKey::new_columns`; see `deferred_checks`, which
+    /// such a key waits with for the `after_columns` backfill). Empty when
+    /// nothing was deferred.
     ///
     /// The rest of the model is applied as usual, and the fingerprint is not
     /// recorded: the database is not yet in line with the model. The keys are
@@ -67,6 +101,35 @@ struct EnsureResult {
     /// `ensure_schema()` must check this list and run the post-seed pass when
     /// it is not empty -- or call `migrate_and_ensure()`, which does.
     std::vector<DeferredForeignKey> deferred_foreign_keys{};
+
+    /// New CHECKs this run did not add (SCH-0044), under
+    /// `DiffOptions::hold_back_for_backfill`: each names a column this same
+    /// run adds to a table that already had rows, and the rows, given the
+    /// column's default, would break it -- a column added `DEFAULT 0` under
+    /// `CHECK (usage NOT IN (1,2,3) OR blend_mode = 1)`. Always empty with the
+    /// option off, which refuses such a CHECK on the first run with nothing
+    /// applied. Empty when nothing was held back.
+    ///
+    /// The column goes in; the CHECK waits, so an `after_columns` migration
+    /// can backfill the rows before it applies. A new foreign key on such a
+    /// column waits the same way, in `deferred_foreign_keys` with its
+    /// `new_columns`. The next `ensure_schema()` adds them, put to the rows
+    /// as any new constraint is: refused, naming the rows, if any still break
+    /// one. Nothing is weakened -- a held-back constraint is only ever added
+    /// later or refused. It is held back under `allow_destructive` too: that
+    /// option does not get a CHECK past rows that break it, and the engine
+    /// refuses it in the later run if a row still does. As for a deferred key, the fingerprint is not
+    /// recorded, each is in `diff.notices` too, and the library writes no
+    /// log: a caller that runs a bare `ensure_schema()` must check this list,
+    /// or call `migrate_and_ensure()`, which runs the `after_columns` pass
+    /// and the `ensure_schema()` after it.
+    ///
+    /// A CHECK on a column already there is never held back, nor one that
+    /// takes the place of a live CHECK under its name, nor one the rows keep
+    /// at the default. On SQLite, where the CHECK comes with a table rebuild,
+    /// its own probe decides, not the rebuild: one destructive for another
+    /// reason does not hold back a CHECK the rows keep.
+    std::vector<DeferredCheck> deferred_checks{};
 };
 
 /// Build and heal: bring the database in line with the model.
@@ -104,36 +167,142 @@ struct StartupResult {
     /// The `after_schema` pass.
     MigrateResult after;
 
-    /// The post-seed `ensure_schema()`, run only when the first one deferred a
-    /// foreign key; it adds them. Unset when nothing was deferred.
+    /// The post-seed `ensure_schema()`, run only when the `ensure_schema()`
+    /// before the `after_schema` pass deferred a foreign key; it adds them.
+    /// Unset when nothing was deferred.
     std::optional<EnsureResult> post_seed{};
+
+    /// The `after_columns` pass (SCH-0044), run after the first
+    /// `ensure_schema()`.
+    MigrateResult columns{};
+
+    /// The `ensure_schema()` after the `after_columns` pass, run only when the
+    /// first one held back a CHECK or a foreign key on a column it added; it
+    /// adds them. Unset when nothing was held back.
+    std::optional<EnsureResult> post_columns{};
 };
 
-/// The phased startup in one call: `migrate()` the `before_schema` pass,
-/// `ensure_schema()`, `migrate()` the `after_schema` pass, and -- only when the
-/// first `ensure_schema()` deferred a foreign key into a table it created --
-/// `ensure_schema()` once more, which adds that key now the seed has filled
-/// the table, or refuses it, naming the rows, if any still reference nothing.
-/// Equivalent to the four calls by hand:
+/// The caller hook `migrate_and_ensure()` runs between the schema pass and the
+/// seed (SCH-0046). See `StartupOptions::before_seed`.
+using BeforeSeedHook = std::function<void(driver::Connection&, const EnsureResult&)>;
+
+/// What `migrate_and_ensure()` is given beyond the migrations and the model.
+struct StartupOptions {
+    /// Used for every pass, its `phase` set for each and its `dry_run`
+    /// refused.
+    MigrateOptions migrate{};
+
+    /// Given to every `ensure_schema()` call.
+    DiffOptions schema{};
+
+    /// Called once per `migrate_and_ensure()` call, whenever it is set --
+    /// fresh build, heal or nothing to do alike -- after every model table
+    /// exists: after the first `ensure_schema()`, the `after_columns` pass and
+    /// the `ensure_schema()` that follows it, and before the first
+    /// `after_schema` migration. It is given the connection and the first
+    /// `ensure_schema()`'s result (`StartupResult::schema`: what was created,
+    /// what was healed, the notices).
+    ///
+    /// The place for a write the seed depends on that SQL migrations cannot
+    /// make -- an environment stamp through the model, say -- instead of
+    /// running the phases by hand around it.
+    ///
+    /// It runs outside any transaction, as the passes leave the connection.
+    /// It may open and commit its own; it must not leave one open.
+    ///
+    /// An exception from it stops the startup as a failing step does and
+    /// propagates as is: the steps before it stay done, a key still waiting
+    /// for the seed stays deferred with no fingerprint recorded, and nothing
+    /// of the `after_schema` pass has run, so the next call takes it all up
+    /// again and calls the hook again.
+    BeforeSeedHook before_seed{};
+};
+
+/// The phased startup in one call:
 ///
+/// 1. `migrate()` the `before_schema` pass;
+/// 2. `ensure_schema()`, with `DiffOptions::hold_back_for_backfill` on only
+///    when an `after_columns` migration is pending -- otherwise as given, so
+///    a CHECK on a new column the rows break is refused here, as in rc.20;
+/// 3. `migrate()` the `after_columns` pass;
+/// 4. only when step 2 held back a CHECK or a foreign key on a column it
+///    added (`EnsureResult::deferred_checks`), `ensure_schema()` again, which
+///    adds them now the backfill has set the rows, or refuses one, naming the
+///    rows, if any still break it. A key step 2 deferred into a table it
+///    created keeps waiting here for the seed, though that table is no
+///    longer new;
+/// 5. `StartupOptions::before_seed`, when set;
+/// 6. `migrate()` the `after_schema` pass;
+/// 7. only when the last `ensure_schema()` deferred a foreign key into a table
+///    step 2 created, `ensure_schema()` once more, which adds that key now the
+///    seed has filled the table, or refuses it, naming the rows, if any still
+///    reference nothing.
+///
+/// Steps 4 and 7 are skipped when nothing was held back, so a startup with
+/// nothing to wait for costs the three passes and one `ensure_schema()`.
+/// For a model that holds back only one kind, the same as by hand:
+///
+///     DiffOptions hold;
+///     hold.hold_back_for_backfill = true;  // only with a backfill to run
 ///     migrate(db, all, {.phase = MigrationPhase::before_schema});
-///     ensure_schema(db, model);
+///     ensure_schema(db, model, hold);
+///     migrate(db, all, {.phase = MigrationPhase::after_columns});
+///     // WARNING: if the run above also deferred a key for the seed, this
+///     // call refuses it -- use migrate_and_ensure() for that model.
+///     ensure_schema(db, model);  // only when a CHECK was held back
 ///     migrate(db, all, {.phase = MigrationPhase::after_schema});
-///     ensure_schema(db, model);  // only needed when a key was deferred
+///     ensure_schema(db, model);  // only when a key was deferred
 ///
-/// `migrate_options` is used for both passes, its `phase` set for each and its
+/// A write the seed depends on goes in the hook rather than in a hand-run
+/// sequence around the phases:
+///
+///     StartupOptions startup;
+///     startup.before_seed = [](driver::Connection& db, const EnsureResult& first) {
+///         write_environment_stamp(db, first);  // the seed reads it
+///     };
+///     migrate_and_ensure(db, all, model, startup);
+///
+/// With an `after_schema` migration pending, step 2 also keeps waiting for
+/// the seed a new key into a table that already exists whose rows it
+/// orphans -- the table empty or partly written -- as on the startup that
+/// created it: a startup that stopped before its seed (a throwing hook, a
+/// failing seed) resumes on the next call rather than refusing the key.
+/// This holds for both overloads. Against rc.21 it means:
+///
+/// - such a key is refused by the post-seed `ensure_schema()` (step 7),
+///   after the seed, rather than by step 2; the seed is recorded on that
+///   failing startup, and with no seed left pending the next startup refuses
+///   the key at step 2, as rc.21 did;
+/// - the startup reads the migration ledger once more, to ask whether an
+///   `after_schema` migration is pending.
+///
+/// Where both are held back at once, only this call keeps step 2's
+/// waiting-for-the-seed keys back in step 4; a bare `ensure_schema()` there
+/// would put them to the empty table and refuse them.
+///
+/// `migrate_options` is used for every pass, its `phase` set for each and its
 /// `dry_run` refused: a dry run of a startup cannot know what the schema step
-/// would leave for the seed. `schema_options` is given to both
-/// `ensure_schema()` calls.
+/// would leave for the seed. `schema_options` is given to every
+/// `ensure_schema()` call.
 ///
 /// \throws schema_error for `migrate_options.dry_run`, before anything runs.
-/// \throws whatever the step that fails throws -- the `before_schema`
-///         `migrate()`, the first `ensure_schema()`, the `after_schema`
-///         `migrate()` or the post-seed `ensure_schema()` (a key still
-///         orphaned after the seed is refused there as `schema_error`). The
-///         steps before it stay done: their migrations recorded, their schema
-///         applied. A deferred key stays deferred, with no fingerprint
-///         recorded, so the next call or `ensure_schema()` takes it up again.
+/// \throws whatever the step that fails throws -- a `migrate()` pass or an
+///         `ensure_schema()` (a CHECK still broken after the backfill, or a
+///         key still orphaned after the seed, is refused there as
+///         `schema_error`). The steps before it stay done: their migrations
+///         recorded, their schema applied. A held-back constraint stays held
+///         back, with no fingerprint recorded, so the next call or
+///         `ensure_schema()` takes it up again.
+/// 	hrows whatever `StartupOptions::before_seed` throws, as is, with the
+///         same guarantees: nothing of the `after_schema` pass has run.
+/// 	hrows schema_error when `StartupOptions::before_seed` returns with a
+///         transaction open, before the `after_schema` pass.
+StartupResult migrate_and_ensure(driver::Connection& connection,
+                                 const std::vector<Migration>& migrations, const Model& model,
+                                 const StartupOptions& options);
+
+/// The same, with no `before_seed` hook: `migrate_options` and
+/// `schema_options` as `StartupOptions::migrate` and `StartupOptions::schema`.
 StartupResult migrate_and_ensure(driver::Connection& connection,
                                  const std::vector<Migration>& migrations, const Model& model,
                                  const MigrateOptions& migrate_options = {},
@@ -379,8 +548,9 @@ inline constexpr std::string_view meta_table = "__schemata_meta";
 /// where it was. Naming one needs the connection to have a default schema of
 /// its own to go back to.
 ///
-/// Empty after a run that deferred a foreign key
-/// (`EnsureResult::deferred_foreign_keys`): such a run clears what was
+/// Empty after a run that deferred a foreign key or a CHECK
+/// (`EnsureResult::deferred_foreign_keys`, `EnsureResult::deferred_checks`):
+/// such a run clears what was
 /// recorded, since the database is in line with no model until the key is
 /// added.
 [[nodiscard]] std::string recorded_fingerprint(driver::Connection& connection,

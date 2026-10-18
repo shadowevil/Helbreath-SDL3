@@ -151,9 +151,11 @@ UPDATE creatures SET ...;
 - The header is read from the leading comment block - the first line that is neither blank nor a `--`
   comment ends the search (Schemata's `list_migration_directory`, called by `collect_data_migrations` in
   `src/schema/data_migrations.cpp`). Three lines mean something:
-  `-- release: <version>`, `-- baseline` and `-- phase: before_schema`. **`before_schema` is the only phase
-  line** - `-- phase: any` is an error that aborts the boot (`collect_data_migrations`), as is any value
-  Schemata does not know - and a file without it runs after the schema pass.
+  `-- release: <version>`, `-- baseline` and a phase line. **The phase lines are `-- phase: before_schema` and
+  `-- phase: after_columns`** (Schemata rc.23, HB-0624: runs after new columns exist and before their held-back
+  checks and foreign keys, so a backfill can set rows first) - `-- phase: any` is an error that aborts the boot
+  (`collect_data_migrations`), as is any value Schemata does not know - and a file without one runs after the
+  schema pass. A hot content reload applies only after-schema files; the other phases wait for a restart.
 - A missing or empty release declaration is a **warning** (`declares no "-- release:" header`), and the
   migration is recorded as `unspecified`. It is not fatal: a comment line is not a reason to refuse
   to start a server.
