@@ -58,14 +58,9 @@ Messages are a working channel, never a record: anything that must survive the t
   change is refused, fatally, at boot (Schemata compares its `content_hash`). Correct a mistake with a
   NEW migration.
 - Every new migration is `stage/server/db/<db>/data/NNNN_<snake_case_description>.sql` with the next
-  unused number for that database, and its header block MUST carry a
-  `-- release: <Major.Minor.Patch[-stage]>` line naming the release it ships in (see
-  `.claude/docs/team_workflow.md`, migration authoring). The only other header lines are `-- baseline`
-  (the file states the whole of its schema's content; only the newest baseline onward runs) and
-  `-- phase: before_schema` (run before the schema pass, to carry rows into the new shape - the only
-  phase line; the default is after the schema pass). A file is a data migration: data statements only.
-  History is Schemata's, in each schema's `__schemata_migrations`, with the release as its note and the
-  Build ID as `applied_by` (`.claude/docs/versioning/database_versioning.md`).
+  unused number for that database, data statements only, and its header MUST carry a
+  `-- release: <Major.Minor.Patch[-stage]>` line. The other header lines (`-- baseline`, `-- phase: before_schema`)
+  and the `__schemata_migrations` history: `.claude/docs/versioning/database_versioning.md`.
 - Keep the header comment explaining WHY the change exists, in the style of the existing files.
 - **Columns are grouped by what they belong to** (user rule, 2026-10-08: "going forward write a rule that columns
   should be organized by where others like it or are apart of it are together"). A table's columns read in groups -
@@ -91,20 +86,13 @@ Messages are a working channel, never a record: anything that must survive the t
 - **A redundant copy of a relationship is tied by the database, not by code**: where a table
   carries both `character_id` and `account_id`, a composite foreign key to `characters(id,
   account_id)` makes them agree (user rule, 2026-09-16).
-- **Cross-schema references are real foreign keys** (MySQL switch, P4, 2026-09-29; this replaces the
-  user's 2026-09-16 decision that the three databases stay separate with references "guarded, not
-  trusted", which existed only because SQLite cannot enforce a key between files). `player` and
-  `gamedata` point into `world` (items, maps, spells, creatures, creature spawns) and `gamedata` into
-  `player` (accounts, characters) through `references_in` in the models, each with its own ON DELETE
-  (the plan's table X1-X11 and X13, `.claude/design/plans/mysql_transition.md` sect. 2.6). So the
-  AUTOINCREMENT / never-reuse-an-id rule and the never-rename-a-cross-database-name rule are retired:
-  every reference is an integer id, and MySQL's AUTO_INCREMENT does not hand an id out twice. What
-  still holds is the model's own rule: a map's or a spell's id is never reassigned to different
-  content, since the key would hold and silently re-point a saved character. `hb_world` is ensured
-  first, and the seed's merge may fail on a row a player still holds - which is correct. P5 deleted the
-  boot reference sweep and `autoincrement()`. Retiring world content a player still holds (an item, a
-  map; X1/X2 NO ACTION) takes a data migration that first moves or removes the players' rows, or the
-  seed's merge fails - which is correct (plan risk R9).
+- **Cross-schema references are real foreign keys** (MySQL switch, P4, 2026-09-29; replaces the 2026-09-16
+  "guarded, not trusted" rule, which existed only because SQLite could not key between files). `player` and
+  `gamedata` point into `world`, and `gamedata` into `player`, through `references_in` in the models, each with its
+  own ON DELETE (`.claude/design/plans/mysql_transition.md` sect. 2.6). A map's or a spell's id is never reassigned
+  to different content - the key would hold and silently re-point a saved character. Retiring world content a
+  player still holds takes a data migration that first moves or removes the players' rows, or the seed's merge
+  fails - which is correct (plan risk R9).
 - **Only world's data must survive a change** (user rule, 2026-09-16): "anything in the
   user-space is temporary, so can be lost". `hb_player` and `hb_gamedata` hold disposable data and may
   be dropped and rebuilt from the models instead of migrated (in DEV, dropping the schema is the rebuild:
@@ -112,9 +100,7 @@ Messages are a working channel, never a record: anything that must survive the t
   before it touches the real schema - a `db_snapshot.ps1` dump restored into a throwaway schema, or a
   verify script's `hb_verify_*` run.
 - **A database that breaks these rules is brought to the model; the model is never loosened to
-  match it**, and the gap is never handed to Schemata to accommodate. (The one legacy case,
-  `sky_state.map` as a nullable `TEXT PRIMARY KEY`, was retired 2026-09-29 by P1: `sky_state.map_id` is an
-  INTEGER primary key with no identity.)
+  match it**, and the gap is never handed to Schemata to accommodate.
 - **Never work around a Schemata gap** (user rule, 2026-09-29: "Please make sure we are not doing work-arounds
   with the Schemata library. I don't want us to accept half-worked solutions"). When Schemata cannot do what
   the work needs, measure the failure, report it to the PM as a requirement for
@@ -142,8 +128,7 @@ Messages are a working channel, never a record: anything that must survive the t
 - Call sites never write SQL - they use `database::insert/update/remove/select_rows/count`
   (field maps for writes, a `row_set` for reads). If a call site needs a query shape the layer cannot express, extend the LAYER; do not
   leak raw SQL outward.
-- Coding standards apply to the C++ you touch: ASCII only, snake_case, tabs, Allman braces,
-  all output through `hb::log`.
+- Coding standards apply to the C++ you touch: `.claude/docs/coding_standards.md` quick reference.
 - **The dev servers are the PM's** (user rule, 2026-09-28): "They should request a restart - unless
   it's because they are in their own worktree to which fair." Never start, stop or restart the dev
   pair or `dev_servers.ps1` (12100 / 12201 / 12301, `bin/server/`): when you need them restarted, up or on
@@ -153,9 +138,7 @@ Messages are a working channel, never a record: anything that must survive the t
 - **Scratch lives in `working/.claude-working/sql/` and is gone before you report** (user
   rule, 2026-09-10). Probe scripts, fixture copies, logs and extracted files go there - it is
   gitignored - and never at the repo root or in a tracked path. That includes the WORKING DIRECTORY of
-  anything you launch: a server or tool started from the repo root can leave files there (under SQLite
-  it left stub `data/*.db` files that were committed at the root twice; the servers now hold no local
-  database file). A scratch schema is an `hb_verify_*` one, made and dropped through the `db_schemas.ps1`
+  anything you launch. A scratch schema is an `hb_verify_*` one, made and dropped through the `db_schemas.ps1`
   helpers or a verify script, and hand work on `hb_world` starts from a `db_snapshot.ps1` snapshot.
   Before your report, delete everything you made that is not a deliverable, drop your `hb_verify_*`
   schemas, stop only the processes you launched, and confirm `git status --short` shows nothing beyond

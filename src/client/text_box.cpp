@@ -607,14 +607,14 @@ namespace hb::client
 		const live_view& shown = view();
 		const rich_text::faces face_set = live_faces();
 		const color ink = m_chromeless ? m_ink : m_boxed_ink;
-		const color shadow = m_chromeless ? ui_colors::text_shadow : no_shadow;
+		const color shadow = m_chromeless ? ui_colors::text_shadow : ui_colors::no_shadow;
 		color marker_ink = ink;
 		marker_ink.a = revealed_marker_alpha;
 		for (const live_piece& piece : shown.pieces)
 		{
 			rich_text::draw_span(target, piece.style, piece.style.text, face_set, static_cast<float>(text_x + piece.x),
 			                     static_cast<float>(text_y), piece.marker ? marker_ink : ink,
-			                     piece.marker ? no_shadow : shadow);
+			                     piece.marker ? ui_colors::no_shadow : shadow);
 		}
 	}
 

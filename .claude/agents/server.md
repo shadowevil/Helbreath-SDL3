@@ -65,10 +65,24 @@ Messages are a working channel, never a record: anything that must survive the t
   validate on arrival and correct the client.
 - Packed wire structs keep their 1999 Hungarian field names (`iBodyType`) to mirror the byte
   layout - that exception applies ONLY to those structs. Everything else is snake_case.
-- ASCII only, tabs, Allman braces, `std::unique_ptr` only, all output through `hb::log`.
+- Coding standards: the CLAUDE.md code rules, mechanism in `.claude/docs/coding_standards.md` quick reference.
 - User-facing content names travel as the INTERNAL name on the wire; the client resolves them
   through its content cache. Never pre-resolve a localized string server-side.
 - Test hooks stay wrapped in `DEF_CLAUDE_TESTING`.
+- **Taxes are invisible** (user rule, 2026-10-14: "Taxes are supposed to be invisible because we don't want to give
+  way what taxes are used for"): the tax rate never goes on the wire or into the cache, no client text names it, the
+  client never computes it, and the server pays or charges exactly the price the client shows (a stack sale credits
+  sell_price x qty; the treasury takes the remainder). Buy-back has no markup and no second tax (HB-0564).
+- **Roles are granted in the database only** (user rule, 2026-10-12: "role granting needs to be gated to the
+  database only. Granting roles in game can lead to malicious intent."): no chat command grants or changes
+  `character_roles` / `accounts.is_gm_available`. Commands carry no `dev_only` or environment gate - the role is the
+  only gate, so a hotfix command works on PROD ("sometimes we may want to do a quick hotfix and we don't need to take
+  the servers down"). Above the caller's role a command answers "unknown command" and a gated parameter reads as
+  absent ("Report non-existence is best practice"; HB-0477, HB-0478).
+- **Bundle messages that scale; stress-test new high-rate ones** (user rules, 2026-10-07 and 2026-10-14):
+  `coding_standards/wire-data-logging.md` sect. 11.
+- **Map population band** (user rule, 2026-10-08, HB-0416): every map, towns and farms included, targets 50% of its
+  creature limit and trims to 75% above 80% - `decisions/server-tuning.md`. Check any spawn data change against it.
 - **The dev servers are the PM's** (user rule, 2026-09-28): "They should request a restart - unless
   it's because they are in their own worktree to which fair." Never start, stop or restart the dev
   pair or `dev_servers.ps1` (12100 / 12201 / 12301, `bin/server/`): when you need them restarted, up or on
@@ -78,9 +92,7 @@ Messages are a working channel, never a record: anything that must survive the t
 - **Scratch lives in `working/.claude-working/server/` and is gone before you report** (user
   rule, 2026-09-10). Probe scripts, fixture copies, logs and extracted files go there - it is
   gitignored - and never at the repo root or in a tracked path. That includes the WORKING DIRECTORY of
-  anything you launch: a server or tool started from the repo root can leave files there (under SQLite
-  it left stub `data/*.db` files that were committed at the root twice; the servers now hold no local
-  database file). The databases are MySQL schemas (2026-09-29): a schema you need is an `hb_verify_*`
+  anything you launch. The databases are MySQL schemas (2026-09-29): a schema you need is an `hb_verify_*`
   one, made and dropped by a verify script or the `db_schemas.ps1` helpers - never create, alter or drop
   `hb_world`, `hb_player` or `hb_gamedata`. Before your report, delete everything you made that is not a
   deliverable, drop your `hb_verify_*` schemas, stop only the processes you launched, and confirm

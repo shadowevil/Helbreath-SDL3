@@ -1,8 +1,7 @@
 # documentation standards (read before adding or restructuring a doc)
 
-How docs are structured on this project, and why. Established 2026-09-03 (user-directed) after
-`.claude/design/decisions.md` had reached 79 KB: answering one narrow question meant loading the whole
-ledger, roughly 19,900 tokens to obtain about 600 tokens of answer.
+How docs are structured on this project, and why (user-directed, 2026-09-03): a monolith makes every narrow
+question pay for the whole file.
 
 ## 1. The size threshold only prompts a review. It never decides anything.
 
@@ -50,10 +49,8 @@ for the parent file's stem. This was already the house style at `.claude/design/
 - **The threshold does not apply to an index.** An index is the one file whose intended use is to be
   read whole. Its floor is set by how many topics it carries, and that is fine. Never shrink entries
   to hit a number.
-- **The metric is index + ONE target versus the old monolith**, not the index's own size. Concretely:
-  `.claude/design/decisions.md` was 79,397 B (~19,900 tokens) for any lookup; it is now a 12,590 B index plus
-  a typical 4,000 B section, about 4,150 tokens - roughly 4.8x cheaper (the index has since grown to 25,290 B,
-  2026-10-06, as decisions were added; still one hop and one section).
+- **The metric is index + ONE target versus the old monolith**, not the index's own size (the decisions
+  ledger split made a lookup roughly 4.8x cheaper).
 - **If an index outgrows usefulness, add another level of the same pattern** - a domain index
   pointing at per-domain indexes. Never shorten entries instead. Two hops has its own cost, so one
   level is preferable while it works: `.claude/design/decisions.md` points at

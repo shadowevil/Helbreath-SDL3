@@ -41,7 +41,8 @@ Baking to today's slot size would force an UPSCALE whenever the bar grows, which
 rule exists to prevent; a high-resolution source downsampled to the current slot stays crisp at every
 scale. So for resolution-scaled UI, art kept near its source resolution and scaled at draw time is not a
 violation. The user corrected one misreading the same day: "75% downscale" means reduce BY 75% (a quarter
-remains), not keep 75%. Concrete case: the status-effect icon row, drawn with `draw_scaled`
+remains), not keep 75%. Never downsample past ~2:1 at draw time (user, 2026-09-08: "quality lossy in-game").
+Concrete case: the status-effect icon row, drawn with `draw_scaled`
 (`status_icon_bar.cpp`, the backing and symbol draws) into slots that follow the action-bar scale. To tell which applies, ask
 whether the element has a single fixed draw size: fixed -> bake at it; scales with something -> keep the
 art high and scale down. When unsure, ask. (The re-bake at a new size still has no supported path, per

@@ -1,0 +1,20 @@
+{
+  "id": "HB-0626",
+  "summary": "Shop dialog runs off the bottom of the screen at UI scale 150% (tabs unreachable)",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    "ui"
+  ],
+  "author": "test",
+  "created": "2026-10-18T04:31:09Z",
+  "updated": "2026-10-18T04:44:19Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "Found in the 2026-10-17 test pass: at UI scale 150% the shop dialog is taller than the view. After keep_title_on_screen pins the title, its Buy/Sell/Repair tabs and footer sit below the window (tabs reported at y=571 against a 480 logical height) and the cards are cut at the screen edge, so a player cannot reach the tabs; it also covers the HUD inventory button. Fix direction: the shop must fit the view at any UI scale (cap its height to the view and let the card list scroll, or lay out tighter at large scale) - not art scaling. Evidence: build/screenshots/t_shop150.jpg.\n"
+}

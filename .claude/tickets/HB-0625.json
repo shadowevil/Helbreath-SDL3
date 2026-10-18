@@ -1,14 +1,14 @@
 {
   "id": "HB-0625",
   "summary": "Agent bridge gaps: middle button, missing widgets, logout target, identity path, stale client",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "client",
   "target_patch": "next",
   "tags": [],
   "author": "test",
   "created": "2026-10-18T03:37:17Z",
-  "updated": "2026-10-18T03:37:17Z",
+  "updated": "2026-10-18T04:07:32Z",
   "links": {
     "commits": [],
     "files": [],

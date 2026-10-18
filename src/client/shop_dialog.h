@@ -205,6 +205,8 @@ namespace hb::client
 
 		// --- layout: the entry card, and the row pitch it repeats at ---
 		static constexpr int row_h = 64;        // one entry card's row pitch
+		// the shortest panel the view fit may cut to: two fewer cards on show, the header, tabs and footer kept whole
+		static constexpr int fit_min_panel_height = panel_height - 2 * row_h;
 		static constexpr int card_gap = 4; // an even gap above + between cards (each card is row_h - card_gap tall)
 		static constexpr int card_pad = 6; // padding inside a card
 		static constexpr int card_text_top = 6;  // the price + name line, down from the card top

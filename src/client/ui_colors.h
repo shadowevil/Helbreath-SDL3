@@ -12,6 +12,10 @@ namespace hb::client::ui_colors
 	// The audited UI palette: ORIGINAL colors are measured from the 1999 source (see citations
 	// inline), REMAKE colors are this project's own design choices.
 
+	// HB-0622: the two neutral blacks every palette builds on - solid, and fully clear (alpha 0 draws nothing)
+	inline constexpr color opaque_black{0, 0, 0, 255};
+	inline constexpr color transparent_black{0, 0, 0, 0};
+
 	// HB-0620: one colour's rgb at another alpha, so the shades a family shares are spelled once
 	[[nodiscard]] constexpr color at_alpha(const color& base, std::uint8_t alpha)
 	{
@@ -134,7 +138,7 @@ namespace hb::client::ui_colors
 
 	// REMAKE: the scroll_view edge scrim's ink - black fading to clear where a list has more to show (the scroll
 	// view owns its height and maximum alpha; the alpha here is replaced per row).
-	inline constexpr color scroll_edge_scrim{0, 0, 0, 255};
+	inline constexpr color scroll_edge_scrim = opaque_black;
 
 	// HB-0620: the two warm shades every pressable plate uses (the pills, the icon button), each look at its own alpha
 	inline constexpr color warm_shade_hover{34, 27, 19, 255};
@@ -314,6 +318,9 @@ namespace hb::client::ui_colors
 	inline constexpr color resize_grip_ink = parchment_scrubber;
 	inline constexpr color resize_grip_held = gold_label;
 
+	// HB-0622: a soft black drop shadow - the status feed's lines and the HUD map name.
+	inline constexpr color drop_shadow_soft{0, 0, 0, 200};
+
 	// REMAKE (HB-0480): the status feed's ink per status_kind, over a shared shadow
 	inline constexpr color status_feed_info = panel_body;              // something the player did or that happened
 	inline constexpr color status_feed_loot = gold_title;              // an item or gold gained
@@ -321,7 +328,7 @@ namespace hb::client::ui_colors
 	inline constexpr color status_feed_alert{232, 84, 72, 255};        // red: the player is in danger
 	inline constexpr color status_feed_progress = dialog_good;         // a level, a point, a step forward
 	inline constexpr color status_feed_world = element_lightning;      // a line from the world, not about the player
-	inline constexpr color status_feed_shadow{0, 0, 0, 200};
+	inline constexpr color status_feed_shadow = drop_shadow_soft;
 
 	// REMAKE (HB-0605): the kit's text fields - the one-line text_box and the multi-line text_area share them. A faded
 	// black well, gold border while focused, stone otherwise.
@@ -412,6 +419,67 @@ namespace hb::client::ui_colors
 	// the NPC dialogue bar's portrait well and its bronze frame
 	inline constexpr color npc_portrait_well{34, 24, 14, 255};
 	inline constexpr color npc_portrait_frame{125, 92, 52, 255};
+
+	// HB-0622: the screens' and HUD's own inks, lifted out of their headers.
+	// The black behind every front-end screen and the full-window fade (its alpha the fade's progress).
+	inline constexpr color screen_backdrop = opaque_black;
+	inline constexpr color fade_black = screen_backdrop;
+	inline constexpr color minimap_frame_fill = screen_backdrop;
+	// The dim behind a modal (dialog, overlay, character-select popup), and the lighter one behind a full-screen window.
+	inline constexpr color modal_veil{0, 0, 0, 140};
+	inline constexpr color world_block_veil{0, 0, 0, 120};
+	inline constexpr color hud_map_name_shadow = drop_shadow_soft;
+	// The front-end's warm near-black text shadow (the loading line).
+	inline constexpr color front_end_text_shadow{12, 10, 8, 255};
+	// The loading screen's phase line.
+	inline constexpr color loading_text{236, 226, 206, 255};
+	// Character select: the bold white name on a card, and the smaller grey level and map lines.
+	inline constexpr color charselect_name{255, 255, 255, 255};
+	inline constexpr color charselect_subtext{176, 168, 152, 255};
+	// The main menu's drifting backdrop fog, and the backdrop flames' white-yellow glow (main menu torches, login lantern).
+	inline constexpr color menu_fog_tint{162, 162, 170, 255};
+	inline constexpr color backdrop_flame_tint{255, 240, 180, 255};
+	// The in-game connecting / failed status screens: a plain dusk fill, its title and labels.
+	inline constexpr color status_screen_fill{40, 44, 54, 255};
+	inline constexpr color status_screen_title{236, 232, 220, 255};
+	inline constexpr color status_screen_label{214, 214, 222, 255};
+	inline constexpr color status_screen_label_shadow{10, 10, 14, 255};
+	// Creature nameplates: a near-opaque shadow that reads over any ground, and the faction line by relationship as
+	// the original's DrawObjectName - foe red, friend green, the original neutral blue (50,50,255) brightened toward
+	// azure, and the "(Unknown)" line's own grey (Game.cpp:29127). The name line is white, red on a criminal.
+	inline constexpr color nameplate_shadow{0, 0, 0, 240};
+	inline constexpr color nameplate_enemy{255, 0, 0, 255};
+	inline constexpr color nameplate_friendly{30, 200, 30, 255};
+	inline constexpr color nameplate_neutral{96, 156, 255, 255};
+	inline constexpr color nameplate_unknown{150, 150, 150, 255};
+	inline constexpr color nameplate_name{255, 255, 255, 255};
+	inline constexpr color nameplate_criminal{255, 0, 0, 255};
+	// The FPS counter and the dev perf lines beneath it share one green ink.
+	inline constexpr color fps_readout_ink{120, 255, 140, 255};
+	inline constexpr color fps_readout_shadow{6, 12, 6, 255};
+	// Floating numbers: the original's damage yellow (RGB(85,85,8) at x2 brightness in RGB565 -> 165,170,16), the
+	// green "+N" of an HP gain, and their black shadow (its alpha half the number's, set per draw).
+	inline constexpr color damage_number{165, 170, 16, 255};
+	inline constexpr color heal_number{86, 222, 96, 255};
+	inline constexpr color floating_number_shadow = opaque_black;
+	// The HP/MP and exp value text: a cool near-white glow under ADD blend.
+	inline constexpr color hud_bar_number{205, 220, 235, 255};
+	// The minimap's player marker.
+	inline constexpr color minimap_player_marker{255, 80, 80, 255};
+	// An item whose display id the catalog cannot resolve draws a small magenta square, loud on purpose.
+	inline constexpr color missing_icon_magenta{255, 0, 255, 255};
+	// The Settings screen: a dim cool veil so its panels read over the busy backdrop, the nav column's fill, its
+	// selected entry and edge, the dark well behind a preview sample, and the dim strip behind the preview track bars.
+	inline constexpr color settings_scrim{6, 8, 12, 150};
+	inline constexpr color settings_sidebar_fill{24, 22, 28, 170};
+	inline constexpr color settings_sidebar_selected_fill{60, 52, 40, 220};
+	inline constexpr color settings_sidebar_edge{50, 46, 54, 180};
+	inline constexpr color settings_preview_field_fill{30, 28, 34, 235};
+	inline constexpr color settings_preview_strip{14, 16, 22, 210};
+	// Text drawn without a shadow (alpha 0 draws none).
+	inline constexpr color no_shadow = transparent_black;
+	// The "client <release>" stamp's ink, before its opacity.
+	inline constexpr color version_stamp_ink{140, 150, 165, 255};
 
 	// Blend `from` toward `to` by `amount` (0 = from, 1 = to), keeping `from`'s alpha.
 	[[nodiscard]] constexpr color mix_color(const color& from, const color& to, double amount)

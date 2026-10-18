@@ -1130,6 +1130,9 @@
     <ClInclude Include="renderer.h">
       <Filter>engine\rendering</Filter>
     </ClInclude>
+    <ClInclude Include="world_colors.h">
+      <Filter>helbreath\world</Filter>
+    </ClInclude>
     <ClInclude Include="screen.h">
       <Filter>engine\screen_framework</Filter>
     </ClInclude>

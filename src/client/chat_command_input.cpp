@@ -320,10 +320,10 @@ namespace hb::client
 		tell.invoker = "tell";
 		tell.parameters.resize(2);
 		tell.parameters[0].value_kind = chat_value_kind::player_name;
-		tell.parameters[0].name_key = "chatcmd.tell.param.who";
+		tell.parameters[0].name_key = "chatcmd.tell.param.who"; // lang-ok: server name_key, resolved through the content cache (server-authored, never lang.json)
 		tell.parameters[1].position = 1;
 		tell.parameters[1].value_kind = chat_value_kind::text_rest;
-		tell.parameters[1].name_key = "chatcmd.tell.param.text";
+		tell.parameters[1].name_key = "chatcmd.tell.param.text"; // lang-ok: server name_key, resolved through the content cache (server-authored, never lang.json)
 		const chat_command_defs list{tell};
 
 		check(first_word("tell Bob hi").invoker == "tell" && first_word("tell Bob hi").has_argument_space, "chatcmd first word");

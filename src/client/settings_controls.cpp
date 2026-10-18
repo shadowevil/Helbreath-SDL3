@@ -1,10 +1,13 @@
 #include "settings_controls.h"
 
 #include "chat_message_face.h" // the chat font slider's range and its px read-out
+#include "content_box.h"       // the row painter's hint marker and checkbox metrics
 #include "graphics_settings.h" // the scale sliders' ranges
 #include "lang.h"
 #include "renderer.h"          // the display query behind detect_resolutions / detect_refresh_rates
 #include "screen.h"            // screen_context: the apply/persist callbacks run_applies drives
+#include "sprite.h"            // the kit sheet the row painter's controls draw from
+#include "ui_colors.h"         // the row painter's label, read-out and marker inks
 
 #include "shared/util/log.h"
 
@@ -335,6 +338,163 @@ namespace hb::client
 		return std::format("{:04}-{:02}-{:02}  {:02}:{:02}:{:02}", broken.tm_year + tm_year_base,
 		                   broken.tm_mon + tm_month_base, broken.tm_mday, broken.tm_hour, broken.tm_min,
 		                   broken.tm_sec);
+	}
+
+	//-----------------------------------------------------------------------------
+	// settings_row_painter
+	//-----------------------------------------------------------------------------
+
+	void settings_row_painter::bind_rows(const void* identity, std::size_t count)
+	{
+		if (identity == m_rows_identity && count == m_labels.size())
+		{
+			return;
+		}
+		m_rows_identity = identity;
+		reset_labels(count);
+	}
+
+	void settings_row_painter::reset_labels(std::size_t count)
+	{
+		m_labels.assign(count, label_slot{});
+	}
+
+	int settings_row_painter::label_width(std::size_t index, std::string_view label, font& face)
+	{
+		if (index >= m_labels.size())
+		{
+			return face.measure_text(label); // the surface has not bound this row set yet
+		}
+		label_slot& cached = m_labels[index];
+		if (!cached.stamp.current(face) || cached.text != label)
+		{
+			cached.stamp.take(face);
+			cached.text = label;
+			cached.width = face.measure_text(label);
+		}
+		return cached.width;
+	}
+
+	void settings_row_painter::layout_row(std::size_t index, const settings_row_view& row,
+	                                      const settings_row_fonts& fonts, const rect& area,
+	                                      const section_band_walk::placement& at, int control_w)
+	{
+		const int y = at.row_y;
+		const int row_x = area.x + at.indent;
+		const int right = area.x + area.width;
+		// controls RIGHT-align to one margin (a single column for the eye); a sound row's slider gives up the width of
+		// its on/off tick
+		const int tick_col = checkbox_size + checkbox_label_gap;
+		const int row_control_w = row.mute != nullptr ? control_w - tick_col : control_w;
+		const int control_x = right - (row.mute != nullptr ? tick_col : 0) - row_control_w;
+		const int control_y = y + (m_style.row_h - m_style.control_h) / 2;
+		if (row.tog != nullptr)
+		{
+			// the box at the row's right edge, in the controls' column; the whole row stays clickable
+			row.tog->set_box_on_right(true);
+			row.tog->set_bounds(rect{row_x, y, right - row_x, m_style.row_h});
+		}
+		else if (row.drop != nullptr)
+		{
+			row.drop->set_bounds(rect{control_x, control_y, row_control_w, m_style.control_h});
+		}
+		else if (row.sld != nullptr)
+		{
+			row.sld->set_bounds(rect{control_x, control_y, row_control_w, m_style.control_h});
+		}
+		else if (row.seg != nullptr)
+		{
+			const int label_end = row_x + label_width(index, row.label, fonts.label) + hint_marker_width(fonts.icon);
+			row.seg->set_bounds(
+				place_segmented(*row.seg, fonts.segment, label_end, right, control_w, control_y, m_style.control_h));
+		}
+		if (row.mute != nullptr)
+		{
+			// the tick takes the rightmost slot, so it and the slider never share a hit pixel
+			row.mute->set_box_on_right(true);
+			row.mute->set_bounds(rect{right - tick_col, y, tick_col, m_style.row_h});
+		}
+	}
+
+	rect settings_row_painter::hint_area(std::size_t index, const settings_row_view& row,
+	                                     const settings_row_fonts& fonts, const rect& area,
+	                                     const section_band_walk::placement& at)
+	{
+		if (row.hint.empty())
+		{
+			return rect{};
+		}
+		// the LABEL plus its badge, never the control being adjusted
+		return rect{area.x + at.indent, at.row_y,
+		            label_width(index, row.label, fonts.label) + hint_marker_width(fonts.icon), m_style.row_h};
+	}
+
+	void settings_row_painter::draw_label(renderer& target, font& face, std::string_view text, int x, int y) const
+	{
+		if (m_style.shadowed_labels)
+		{
+			face.draw_text_shadowed(target, text, x, y, ui_colors::gold_label, ui_colors::text_shadow);
+		}
+		else
+		{
+			face.draw_text(target, text, x, y, ui_colors::gold_label);
+		}
+	}
+
+	void settings_row_painter::draw_row(renderer& target, sprite& kit, std::size_t index, const settings_row_view& row,
+	                                    const settings_row_fonts& fonts, const rect& area,
+	                                    const section_band_walk::placement& at, std::string_view info_value)
+	{
+		font& body = fonts.label;
+		const bool has_control =
+			row.tog != nullptr || row.drop != nullptr || row.sld != nullptr || row.seg != nullptr;
+		if (at.opens_section)
+		{
+			draw_section_header(target, body, lang::get(row.section), area.x, at.heading_y, area.width,
+			                    m_style.sections, m_style.heading_ink);
+		}
+		if (!has_control && !row.info)
+		{
+			return; // nothing to stand for: no label, no marker
+		}
+		const int label_x = area.x + at.indent;
+		const int label_y = at.row_y + (m_style.row_h - body.get_line_height()) / 2;
+		if (row.tog != nullptr)
+		{
+			row.tog->render(target, fonts.box, body, row.label, ui_colors::gold_label);
+		}
+		else
+		{
+			if (row.mute != nullptr)
+			{
+				row.mute->render(target, fonts.box, body, {}); // the bare box; the label is drawn beside the row
+			}
+			draw_label(target, body, row.label, label_x, label_y);
+			if (row.drop != nullptr)
+			{
+				row.drop->render_closed(target, kit, body);
+			}
+			else if (row.sld != nullptr)
+			{
+				row.sld->render(target, kit, body);
+			}
+			else if (row.seg != nullptr)
+			{
+				row.seg->render(target, fonts.segment);
+			}
+			else if (row.info)
+			{
+				// read-outs right-align to the controls' margin, so a page reads as one column
+				body.draw_text(target, info_value, area.x + area.width - body.measure_text(info_value), label_y,
+				               ui_colors::panel_body);
+			}
+		}
+		// a label carrying a hint gets a small circled "i", so the hint is discoverable
+		if (!row.hint.empty())
+		{
+			draw_hint_marker(target, fonts.icon, label_x + label_width(index, row.label, body), label_y,
+			                 ui_colors::panel_hint);
+		}
 	}
 
 } // namespace hb::client

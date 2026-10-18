@@ -60,6 +60,7 @@ namespace hb::client
 		// the panel's content, sized to seat both panes and the header band inside the 640x480 baseline view
 		static constexpr int content_width = 470;
 		static constexpr int panes_height = 300;
+		static constexpr int fit_min_panes_height = 220; // the shortest panes the view fit cuts to at a large UI scale
 		static constexpr two_pane_style panes_split{.split_percent = 52, .gutter = 6, .viewport_inset = 2};
 
 		// the icon slots, in logical pixels (the user's 2026-10-12 decision); the 192 bake is resampled sharp to each

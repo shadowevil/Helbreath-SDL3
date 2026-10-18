@@ -1,0 +1,20 @@
+{
+  "id": "HB-0627",
+  "summary": "Bag window steals clicks meant for the NPC dialogue bar drawn above it",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    "ui"
+  ],
+  "author": "test",
+  "created": "2026-10-18T04:31:10Z",
+  "updated": "2026-10-18T04:31:10Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "Found in the 2026-10-17 test pass: with the bag (inventory) window open, a click on the NPC dialogue bar's Shop button is swallowed by the bag ('consumed by window dialog:inventory') although the NPC panel draws on top. Hit-test order must match draw order. Not yet checked whether this predates dev-22.\n"
+}

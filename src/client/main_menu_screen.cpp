@@ -1,4 +1,5 @@
 #include "main_menu_screen.h"
+#include "ui_colors.h"
 
 #include "account_create_screen.h"
 #include "asset_ids.h"
@@ -214,7 +215,7 @@ namespace hb::client
 		                                    + round_to_nearest);
 		backdrop.draw_tinted_scaled(target, ui_screens::menu_backdrop_darkening,
 		                            rect{0, out_h - dark_h / 2, out_w, dark_h},
-		                            color{255, 255, 255, darkening_opacity});
+		                            ui_colors::at_alpha(untinted_color, darkening_opacity));
 
 		// the fog after the darkening, so the dense fog reads fully
 		if (m_fog)

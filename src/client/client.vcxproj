@@ -318,6 +318,7 @@
     <ClInclude Include="object_display_ids.h" />
     <ClInclude Include="object_tree_table.h" />
     <ClInclude Include="weather.h" />
+    <ClInclude Include="world_colors.h" />
     <ClInclude Include="effect_player.h" />
     <ClInclude Include="spell_player.h" />
     <ClInclude Include="bolt_geometry.h" />

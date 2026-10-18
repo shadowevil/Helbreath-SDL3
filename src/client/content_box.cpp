@@ -11,6 +11,8 @@
 #include "ui_colors.h"
 #include "ui_icons.h"
 
+#include "agent_widget.h" // gated internally by DEF_CLAUDE_TESTING (kit_button records itself)
+
 #include "shared/game/sprite_sheet.h"
 #include "shared/util/log.h"
 
@@ -910,6 +912,9 @@ namespace hb::client
 
 	void kit_button::render(renderer& target, sprite& buttons, font& label_font, std::string_view label) const
 	{
+#ifdef DEF_CLAUDE_TESTING
+		agent_kit_record(widget_kind::button, label, m_bounds, m_enabled);
+#endif
 		if (!m_enabled)
 		{
 			draw_kit_button_disabled(target, buttons, label_font, m_bounds, label, m_base_frame);
@@ -1393,7 +1398,7 @@ namespace hb::client
 		const rect box{box_x, box_y, box_w, box_h};
 		tooltip_style::draw_box(target, box);
 		rich_text::draw(target, laid, face_set, box_x + hint_pad_x, widest, static_cast<float>(box_y + hint_pad_y),
-		                rich_text::align::left, ui_colors::tooltip_hint_text, rich_text::no_shadow, 1.0);
+		                rich_text::align::left, ui_colors::tooltip_hint_text, ui_colors::no_shadow, 1.0);
 	}
 
 } // namespace hb::client

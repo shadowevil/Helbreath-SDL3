@@ -1,4 +1,5 @@
 #include "in_game_screen.h"
+#include "ui_colors.h"
 
 #include "angles.h"
 #include "entity_renderer.h"
@@ -539,7 +540,7 @@ namespace hb::client
 		const rect glow_source{0, 0, night_glow_texture_size, night_glow_texture_size};
 		target.draw_tinted_scaled(*m_soft_glow, glow_source, static_cast<float>(centre_x - radius_x),
 		                          static_cast<float>(centre_y - radius_y), static_cast<float>(radius_x * 2.0),
-		                          static_cast<float>(radius_y * 2.0), color{0, 0, 0, alpha});
+		                          static_cast<float>(radius_y * 2.0), ui_colors::at_alpha(unlit_color, alpha));
 	}
 
 	// Whether any caster on screen is claimed by this light; a lamp with nobody under it needs no mask.

@@ -75,6 +75,7 @@ namespace hb::client
 		// --- the panel ---
 		static constexpr int content_width = 480;
 		static constexpr int content_height = 300;
+		static constexpr int fit_min_content_height = 240; // the view fit's floor: the Write body gives the difference
 		static constexpr int pad = 5;          // air inside a pane, and between stacked blocks
 		static constexpr int small_gap = 3;
 		static constexpr int label_gap = 6;    // between a field's label and the field
@@ -100,6 +101,7 @@ namespace hb::client
 		static constexpr int to_field_width = 150;
 		static constexpr int gold_field_width = 78;
 		static constexpr int body_height = 118; // the body field and its counter row
+		static constexpr int min_body_height = body_height - (content_height - fit_min_content_height); // fully cut
 		static constexpr std::size_t gold_digits = 9; // the most gold one letter's field takes (under a billion)
 
 		// --- answers and hints ---

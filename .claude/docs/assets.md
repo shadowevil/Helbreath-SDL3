@@ -44,7 +44,9 @@ Binding habits, both learned the hard way:
 - **Keep exactly one archive open.** Close others after saving.
 - **Always pass `archive` explicitly to `save_archive`.** Its default is the *active* archive, which is
   not necessarily the one you just edited.
-- Close the app with the `quit` tool, never `taskkill` - a kill during a save can tear the file.
+- **The Workbench stays open** (user rule, 2026-10-14): reuse the running instance, `close_archive` /
+  `open_archive` between files, never `quit` after an edit. Never `taskkill` it - a kill during a save can tear
+  the file (`hba-workbench-mcp.md` sect. 5).
 
 Note the backup-before-edit rule applies to archives too, and these are 23-96 MB each, so a change set
 is not free. Purge it once the change is confirmed.
@@ -132,3 +134,15 @@ Two things worth knowing before adding entries:
 The dev probe on the settings screen's **Debug** category draws the whole set (a `DEF_CLAUDE_TESTING`
 build only). It is the cheapest way to confirm an edit landed: a colour atlas can only be checked by
 looking at it.
+
+## 6. Item data and the Forge drift check
+
+The Item and Shop Forges are local tools (user, 2026-10-17: "The forges are no longer artifacts, they are hosted
+locally"): `python -u src/tools/item_editor/local_forge.py --forge item` (http://127.0.0.1:18520/) and `--forge shop`
+(:18521), data as JSON per doc in `working/forge/data/<forge>/`. They and `hb_world.items` have no automatic sync.
+
+**After any item data change, run the drift check** (user-approved 2026-10-13: "Whatever is actually true"):
+`python src/tools/item_editor/forge_drift.py working/forge/data/item/items` before closing an item ticket and before
+each item PR; exit 1 lists every difference. The live game value is the truth unless the Forge edit is an open
+proposal, which becomes a migration. Draft -> ready is the user's move; the PM sets an item completed once the game
+matches it, and never moves a draft to ready.

@@ -3,6 +3,7 @@
 #include "camera.h"          // camera
 #include "entity_renderer.h" // entity_renderer, equipped_visual
 #include "renderer.h"        // color
+#include "world_colors.h"
 
 #include "shared/game/appearance.h"
 
@@ -35,7 +36,7 @@ namespace hb::client
 
 	private:
 		// --- the look (one pick shipped; tune here) ---
-		static constexpr color smoke_color{14, 10, 22, 0}; // near-black with a cold violet cast; alpha is per draw
+		static constexpr color smoke_color = world_colors::shadow_trail_smoke;
 		static constexpr double trail_life_seconds = 0.8;      // a silhouette's whole fade
 		static constexpr double capture_spacing_pixels = 9.0;  // world px moved between silhouettes
 		static constexpr std::size_t max_trail_per_owner = 12; // caps a fast mover's trail

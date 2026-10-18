@@ -35,7 +35,7 @@ namespace hb::client
 #endif
 
 	private:
-		static constexpr color background_color{0, 0, 0, 255};
+		static constexpr color background_color = ui_colors::screen_backdrop;
 
 		// The panel (reduced 25% from 300x250, dropped to the lower centre); everything inside is relative to it.
 		static constexpr rect panel_area{207, 193, 225, 188};
@@ -70,7 +70,7 @@ namespace hb::client
 			{1340, 250, 2.5},
 		}};
 		static constexpr int glow_texture_size = 128;
-		static constexpr backdrop_flame_style lantern_style{.tint = color{255, 240, 180, 255}, // white-yellow
+		static constexpr backdrop_flame_style lantern_style{.tint = ui_colors::backdrop_flame_tint,
 		                                                    .min_intensity = 0.375,           // the menu's 0.5 x 0.75
 		                                                    .max_intensity = 0.75};           // the menu's 1.0 x 0.75
 

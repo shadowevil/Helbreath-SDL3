@@ -152,10 +152,13 @@ clients driven from one MCP server.
    **With one client registered, everything behaves exactly as it always has** - same arguments, same
    reply text. Once a second exists, replies gain a `[c2]` tag and screenshots gain a `_c2` filename
    suffix.
-5. **Stale handles.** `forget` and `discover` no longer bring a phantom `c1` back: forgetting or
-   discovering the last client leaves nothing registered. `register` on a port that does not answer names
+5. **Stale handles.** Forgetting or discovering the last client leaves nothing registered. `register` on a port that does not answer names
    who holds it (`netstat` listeners and peers): a stale handle here, or another process already connected,
-   since a client takes ONE bridge connection (sect. 2b).
+   since a client takes ONE bridge connection (sect. 2b). **A dead client drops itself** (HB-0625): when a call
+   to a client fails, or `hb_clients list` finds it unreachable, and `netstat` shows NOTHING listening on its port
+   (the process is gone), the registration is forgotten and the reply says so (`GONE - forgotten`, or "its
+   registration was dropped"). A port still listening but not answering (busy, or held by another connection) is
+   kept and reported, never dropped. Re-register a client you launch later.
 
 **Discovery attaches to ANY client on 8791-8798 - including the user's.** A Debug client the user is
 playing listens on 8791, so `discover` registers it as `c1` and makes it the default; on 2026-09-10 a
@@ -197,12 +200,15 @@ flows" lists the API). With the MCP host, the `hb_flow` tool runs the same flows
   fails with `bridge did not answer 'ping' within 5s` (HB-0182, HB-0236). **Once a client is registered, use
   the MCP `hb_flow` tool**; use the CLI only for a client the MCP never touched, or `hb_clients forget` it first.
 - **MCP `hb_flow` arguments** are top-level (`identity_file`, `x`, `y`, `direction`), never an `args:{}` wrapper;
-  a key the flow does not take is REFUSED with the list it does take (it used to be dropped silently). Flow
+  a key the flow does not take is REFUSED with the list it does take. Flow
   names take `_` or `-` (`click_tile` / `click-tile`). It is batchable (`step -> journal -> screenshot` is one
   `hb_batch`). Aiming a click starts from the client's `tile_to_screen` (three calls, exact) and falls back to a
   probe-measured calibration - cached per client connection, `recalibrate:true` re-measures it after a camera
   zoom - for an off-screen tile or a client without the command. A CLI path argument (`--backup-dir`, `--pid-file`, `--proof-file`, `--identity`) may be
-  relative: it resolves against the repo root.
+  relative: it resolves against the repo root. So may the MCP `identity_file` (HB-0625): relative = from the repo
+  root, e.g. `hb_flow {flow:"login", identity_file:"working/.claude-working/<role>/pool02.json"}`.
+- **`logout` ends on the main menu by default; `to:"login"`** (CLI `--to login`) goes on to the login screen
+  (HB-0625).
 - `click_tile` / `step` judge a walk by its progress and report `ended` (`arrived` / `stopped` / `timeout`),
   `moves` and `tiles_short`, so a walk that ends one tile short reads as such; they REFUSE a target a window,
   modal or the minimap covers (the probe's `covered_by`, named in the error) or that has no clickable point
@@ -216,8 +222,7 @@ flows" lists the API). With the MCP host, the `hb_flow` tool runs the same flows
   `walk_fallback:true` forces the walk for every such failure, `false` never walks. To go to a tile on purpose use
   `hb_walk_to` (sect. 3c), not `click_tile` chains; there is no `walk_to` flow over MCP any more (the CLI keeps
   `hb_flow.py walk-to`).
-- **The logout-save proof works over MCP** (HB-0361; it used to need the CLI's `--proof-file`, and the MCP flow
-  returned `ok` and wrote nothing). `hb_flow {flow:"logout"|"switch", proof_file:"working/...", name?, save_timeout?}`
+- **The logout-save proof works over MCP** (HB-0361). `hb_flow {flow:"logout"|"switch", proof_file:"working/...", name?, save_timeout?}`
   marks the world log, runs the flow, waits for the character's logout save and writes the proof there; it comes back
   as `logout_proof` / `logout_proof_file`. `name` defaults to the character being played. `proof_file` must be a path
   under `working/` (relative = from the repo root) and is checked BEFORE the logout, so a path outside `working/` is
@@ -243,7 +248,8 @@ flows" lists the API). With the MCP host, the `hb_flow` tool runs the same flows
 **Test accounts (HB-0205).** Do not make an account per run: ask the PM (SendMessage to `main`: purpose, how
 long) for one of the pool's `pool01`..`pool10` (one kitted character each, `Pool01`..`Pool10`). The PM
 replies with the names; log in with `python src/tools/test_accounts/test_accounts.py password --account
-<name> --identity-file <working/... path>` then `hb_flow.py login --identity <that file>`, or from Python
+<name> --identity-file <absolute working/... path>` then `hb_flow.py login --identity <that file>` (relative = from the
+repo root) or MCP `hb_flow {flow:"login", identity_file:"working/..."}`, or from Python
 `test_accounts.identity_for("<name>")` - the password is never printed. Log out and tell the PM when done.
 The store `working/test_accounts/accounts.json` is gitignored and the PM's alone. PM side, for reference:
 `provision --pm` / `checkout --pm --by "<who: why>"` (kits it; the character must be logged out) /
@@ -251,10 +257,12 @@ The store `working/test_accounts/accounts.json` is gitignored and the PM's alone
 
 ## 3. The tools (36)
 
-`hb_ping`, `hb_get_state`, `hb_probe {x,y,space?,full?,frame_times?}`, `hb_widgets`,
-`hb_screenshot {name?,path?,region?,scale?,format?,quality?,inline?}`, `hb_mouse_move {x,y,space?}`, `hb_click {x,y,space?,right?,shift?,ctrl?}`,
-`hb_click_widget {id,right?,shift?,ctrl?}`, `hb_mouse_down` / `hb_mouse_up` (same arguments as
-`hb_click`), `hb_key {name,shift?,ctrl?,repeat?}`, `hb_modifiers {shift?,ctrl?,alt?}`,
+`hb_ping`, `hb_get_state {verbose?,raw?}`, `hb_probe {x,y,space?,full?,frame_times?}`, `hb_widgets`,
+`hb_screenshot {name?,path?,region?,scale?,format?,quality?,inline?}`, `hb_mouse_move {x,y,space?}`,
+`hb_click {x,y,space?,button?,right?,shift?,ctrl?}`, `hb_click_widget {id,button?,right?,shift?,ctrl?}`,
+`hb_mouse_down` / `hb_mouse_up` (same arguments as `hb_click`; `button` is `left` (default), `right` or `middle`,
+`right:true` still means right, and the two disagreeing is refused - HB-0625, so a middle-hold such as the level-up
+window's repeat is testable), `hb_key {name,shift?,ctrl?,repeat?}`, `hb_modifiers {shift?,ctrl?,alt?}`,
 `hb_text {value}`, `hb_set_text {value}`, `hb_wheel {x,y,space?,notches}`, `hb_wait {ms}`,
 `hb_kill_player`, plus `hb_wait_for`, `hb_batch`, `hb_flow` (sect. 2b), the journal tools (sect. 3b), the world
 tools `hb_entities`, `hb_click_entity`, `hb_tile_to_screen`, `hb_walk_to`, `hb_set_time_of_day` and `hb_cast_at` (sect. 3c),
@@ -290,7 +298,14 @@ Highlights:
   exits and `client.json` is untouched. The reply (and `hb_get_state`'s `audio:` line) says master PLAYING or
   MUTED plus the three volumes. It is batchable. The Settings window's own Sound rows are widgets for testing the
   UI itself (sect. 6).
-- **`hb_get_state`'s `audio:` and `memory:` lines** (on every screen; `raw:true` gives the JSON objects).
+- **`hb_get_state` is a compact summary by default** (HB-0625): scalar fields a few per line, each nested value on
+  one short line (`windows` as names, long values cut with `...`), `audio:` as one line and `memory` left out.
+  `verbose:true` gives the indented JSON with `audio:` / `memory:` folded to a line each; `raw:true` the whole JSON.
+- **`hb_widgets` lists kit buttons nobody listed by hand** (HB-0625): every `kit_button` a window draws records itself,
+  and a drawn one whose rect no listed widget has is reported as `<window>.auto.<label slug>` (`auto.ok`, `auto.ok2`).
+  An `auto.` id follows the localized label, so it is a finding to name properly, not a contract - give the control
+  a real id in its window's `agent_page_widgets`.
+- **`hb_get_state`'s `audio:` and `memory:` lines** (on every screen in `verbose`; `raw:true` gives the JSON objects).
   `memory` is the process's working set, commit and peak working set, the sound clip cache against its 32 MiB
   budget (bytes, entries), and the tile-sheet and minimap caches; use it to see a leak or a cache bound without
   an external tool.
@@ -377,9 +392,8 @@ what has actually bitten someone. All of it was measured 2026-09-03.
   specified timeframe would return us back to the live"). `hb_journal_drain` with no window returns
   the NEWEST events, newest at the top, headed `live (newest first), now t=...`; `from_ms`/`to_ms` or
   `after_seq`/`before_seq` scope it to history; omit them to return to live. Nothing is consumed, so
-  filtered reads, reads after `hb_wait_for` and reads inside `hb_batch` can no longer skip anything.
-  That removed five pitfalls this section used to carry, one of which produced a false "input lands
-  2-7 minutes late" on 2026-09-28 (the real click-to-`packet_out` time was 0.01-0.28 s).
+  filtered reads, reads after `hb_wait_for` and reads inside `hb_batch` cannot skip anything (real
+  click-to-`packet_out` time is 0.01-0.28 s).
 - **To judge an action:** note the header's `newest_seq`, act, then read `after_seq` = that seq
   (measured: a ground click's `move_request` 31 ms after the noted `now_ms`), or
   `hb_wait_for {channel:"net.packet", type:"packet_out", match:{message:"<name>"}}`.
@@ -469,15 +483,9 @@ what has actually bitten someone. All of it was measured 2026-09-03.
   `world_enter_response`, ...) is its nested `message` field, so `types: ["map_weather"]` returns 0 events
   with no error (measured 2026-09-15). Drain `net.packet` and filter on `message` yourself.
 - **`hb_journal_config` with no arguments is a READ-BACK** of the resolved concrete channel map -
-  the way to list the channels from the bridge. It used to error ("needs 'channels' and/or
-  'capacity'"), which is why this entry used to send you to `src/client/agent_journal.h` instead;
-  the guard was in the MCP server, not the client, and was removed 2026-09-05.
-- **`hb_wait_for`'s EVENT condition is `{channel, type?, match?}`** - and always was. This entry
-  previously said the shape was unknown and that `channel` had been rejected; that was wrong, and it
-  sent a session polling `hb_journal_drain` for no reason. The tool's own DESCRIPTION was the fault:
-  it said `{class, type, match?}`, and `class` is a key the client has never parsed
-  (`agent_bridge.cpp:1426` reads `channel`, then an optional string `type`, then an optional object
-  `match`). Corrected in the schema 2026-09-05. `match` must be an OBJECT - `{"id": "x"}`, never
+  the way to list the channels from the bridge.
+- **`hb_wait_for`'s EVENT condition is `{channel, type?, match?}`** (`agent_bridge.cpp` reads `channel`, then an
+  optional string `type`, then an optional object `match`). `match` must be an OBJECT - `{"id": "x"}`, never
   `"x"` - and every key in it has to agree for the condition to fire. A channel with no `type`
   matches any type on that channel:
   ```json
@@ -833,9 +841,8 @@ In-world, do NOT use hardcoded logical coords - use `space:"window"` + `hb_probe
   wire - that cast is committed), and `"aim_sent"` (a further world click while a release is already
   in flight; the server drops a second release as an anti-cheat signal, so the client will not send
   one). Same channel, same type, same fields.
-- **The wind-up no longer has to live inside one `hb_batch`.** It did when the aim click was
-  swallowed during it; now the aim is expected during the wind-up, so a model round trip between the
-  row click and the target click is harmless. What still must be batched is anything measuring the
+- **The wind-up need not live inside one `hb_batch`**: the aim is expected during the wind-up, so a model round
+  trip between the row click and the target click is harmless. What still must be batched is anything measuring the
   wind-up's own timing.
 - **Passwords are hashed** in `hb_player` - you cannot recover an existing account's password. Make a
   fresh account via the New Account page when you need known credentials.
@@ -859,9 +866,7 @@ In-world, do NOT use hardcoded logical coords - use `space:"window"` + `hb_probe
   a single jump, and a drag that must cross a threshold may never register it.
 - **Screenshots are 4-6 MB** full-window PNGs (measured 3.7 MB in 2026-09, 4.4-5.7 MB since), so four of them
   exhaust a quarter of the budget. `hb_screenshot` takes `region`, `scale` and `format:"jpg"` now (sect. 3): use them.
-  **The 20 MB cap on `build/screenshots` is HARD and has no shot-heavy exemption** - a binding user
-  rule, restated 2026-09-03 in `CLAUDE.md`. This line previously claimed the rule was suspended during
-  a shot-heavy session; it was stale and wrong. Crop to the region you are asserting on rather than
+  **The 20 MB cap on `build/screenshots` is HARD** (CLAUDE.md). Crop to the region you are asserting on rather than
   keeping full frames, and prune as you go rather than at the end - passes have peaked at 190 MB and
   300 MB by deferring it.
 - **A `hb_wait_for` placed AFTER its own trigger in one `hb_batch` can miss the event.** Measured

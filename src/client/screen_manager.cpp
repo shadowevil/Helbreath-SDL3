@@ -1,4 +1,5 @@
 #include "screen_manager.h"
+#include "ui_colors.h"
 
 #include "agent_journal.h" // gated internally by DEF_CLAUDE_TESTING
 
@@ -180,7 +181,7 @@ namespace hb::client
 		if (overlay > 0)
 		{
 			// the whole window (incl. widescreen side strips), not just the 4:3 view, so the fade is total
-			target.fill_output(color{0, 0, 0, overlay});
+			target.fill_output(ui_colors::at_alpha(ui_colors::fade_black, overlay));
 		}
 	}
 

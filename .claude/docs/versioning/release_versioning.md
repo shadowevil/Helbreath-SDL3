@@ -37,6 +37,10 @@ The **Build ID is not split**. One build produces every component from one sourc
 three report the same `<High>+<Low>` and differ only in the release half
 ([`build_id.md`](build_id.md)).
 
+**Bumps happen only when a new branch is cut, and only for the components it works on** (user rule, 2026-10-07:
+"we only do version bumps per new branch"; "if no work was done in the project i.e. server/client - then no version
+bump"). The user decides each touched component's number when the branch is cut; sql is the PM's judgement.
+
 Ownership and who may bump what: [`../team_workflow.md`](../team_workflow.md).
 
 ## Major

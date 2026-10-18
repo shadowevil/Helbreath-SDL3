@@ -1,6 +1,7 @@
 #pragma once
 
 #include "renderer.h"
+#include "world_colors.h"
 
 #include "shared/game/pathfinding.h" // tile_coord
 #include "shared/game/tile_geometry.h"
@@ -224,7 +225,7 @@ namespace hb::client
 		struct tuning
 		{
 			bool enabled = true;
-			color tint{159, 208, 255, 255};       // motes, blooms, lights and glow; the haze mixes it toward mist
+			color tint = world_colors::teleport_smoke_default; // motes, blooms, lights and glow; the haze mixes it toward mist
 			double edge_warp_tiles = 0.3;         // how far noise pushes the haze's and glow's edges about
 			double haze_strength = 0.22;          // the haze's alpha where it is whole (0 = no haze)
 			double haze_spill_tiles = 0.5;        // how far the haze softens out past a tile
@@ -357,7 +358,7 @@ namespace hb::client
 		static constexpr double noise_offset_y = 37.0;
 		static constexpr double noise_offset_mottle = 71.0;
 		// the haze colour: the mote colour mixed this far toward a pale mist, so the ground haze reads as air
-		static constexpr color haze_mist{200, 200, 210, 255};
+		static constexpr color haze_mist = world_colors::teleport_haze_mist;
 		static constexpr double haze_mist_mix = 0.5;
 		// the noise repeats every this many broad cells; the drift wraps at it, so the clock never loses precision
 		static constexpr double noise_period_cells = 64.0;
@@ -403,7 +404,7 @@ namespace hb::client
 		static constexpr double mote_glow_radius = 7.2;        // world px: the mote's soft glow
 		static constexpr double mote_glow_alpha = 0.8;
 		static constexpr double mote_core_radius = 1.6;        // world px: the bright point
-		static constexpr color mote_core_color{255, 255, 240, 255};
+		static constexpr color mote_core_color = world_colors::teleport_mote_core;
 		static constexpr double mote_light_radius = 27.0;      // world px of ground light at height 0
 		static constexpr double mote_light_shrink = 0.24;      // the pool narrows this much per px of height
 		static constexpr double mote_light_shrink_max = 11.0;

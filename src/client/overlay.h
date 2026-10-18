@@ -4,6 +4,7 @@
 #include "events.h"
 #include "renderer.h"
 #include "rich_text.h"
+#include "ui_colors.h"
 
 #include "shared/util/claude_testing.h"
 
@@ -57,7 +58,7 @@ namespace hb::client
 			message,
 		};
 
-		static constexpr color veil_color{0, 0, 0, 140};
+		static constexpr color veil_color = ui_colors::modal_veil;
 
 		// The content-box panel: fixed and centred (content_box derives its slice geometry from the area).
 		static constexpr int panel_width = 320;

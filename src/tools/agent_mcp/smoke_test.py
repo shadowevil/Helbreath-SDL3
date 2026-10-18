@@ -448,7 +448,7 @@ class fake_bridge(threading.Thread):
                                                       "queued": len(args.get("rows") or [None])}}
         if cmd == "click":
             return {"id": rid, "ok": True, "result": {"consumed_by": {"kind": "window", "owner": "inventory"}}}
-        if cmd == "mouse_down":
+        if cmd in ("mouse_down", "mouse_up"):
             return {"id": rid, "ok": True, "result": {}}
         if cmd == "probe_point" and (request.get("args") or {}).get("x") == 99:
             return {"id": rid, "ok": True, "result": {
@@ -476,7 +476,7 @@ print("MCP server over stdio")
 proc = subprocess.Popen(
     [sys.executable, os.path.join(REPO, "src", "tools", "agent_mcp", "agent_mcp.py")],
     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-    env=dict(os.environ, HB_AGENT_PORT=str(PORT), HB_SCREENSHOT_DIR=SHOT_DIR))
+    env=dict(os.environ, HB_AGENT_PORT=str(PORT), HB_SCREENSHOT_DIR=SHOT_DIR, HB_DEAD_CLIENT_GRACE_S="0"))
 
 
 def rpc(method, params=None, rid=[0]):
@@ -924,7 +924,12 @@ check("hb_set_audio is a batch step", not batched["result"].get("isError")
 
 state = rpc("tools/call", {"name": "hb_get_state", "arguments": {}})
 text = state["result"]["content"][0]["text"]
-check("hb_get_state folds audio and memory into one line each",
+check("hb_get_state is compact by default (HB-0625): scalars packed, audio one line, memory left out",
+      "screen=login_screen" in text and "audio: master MUTED, volumes master 80 music 50 effects 70" in text
+      and "(memory left out" in text and "working set" not in text and "{" not in text, text)
+state = rpc("tools/call", {"name": "hb_get_state", "arguments": {"verbose": True}})
+text = state["result"]["content"][0]["text"]
+check("hb_get_state verbose folds audio and memory into one line each",
       "audio: master MUTED, volumes master 80 music 50 effects 70" in text
       and "memory: working set 512.0 MB (peak 585.9), commit 585.9 MB; clip cache 12.0 / 64.0 MB budget (120 entries)" in text
       and '"master_muted"' not in text and '"working_set_kb"' not in text, text)
@@ -1121,11 +1126,41 @@ finally:
         os.environ["HB_SCREENSHOT_CAP_BYTES"] = real_cap
     shutil.rmtree(cap_dir, ignore_errors=True)
 
+print("  -- mouse buttons (HB-0625) --")
+for tool, cmd in (("hb_click", "click"), ("hb_mouse_down", "mouse_down"), ("hb_mouse_up", "mouse_up")):
+    pressed = rpc("tools/call", {"name": tool, "arguments": {"x": 10, "y": 20, "button": "middle"}})
+    seen = [r for r in bridge.seen if r["cmd"] == cmd]
+    check("{} button:'middle' reaches the client as button middle".format(tool),
+          not pressed["result"].get("isError") and bool(seen) and seen[-1]["args"].get("button") == "middle"
+          and "middle" in pressed["result"]["content"][0]["text"], (pressed, seen[-1:]))
+right = rpc("tools/call", {"name": "hb_click", "arguments": {"x": 10, "y": 20, "right": True}})
+seen = [r for r in bridge.seen if r["cmd"] == "click"]
+check("the older right:true still sends button right", seen[-1]["args"].get("button") == "right", seen[-1:])
+for bad in ({"x": 1, "y": 2, "button": "fourth"}, {"x": 1, "y": 2, "right": True, "button": "middle"}):
+    refused = rpc("tools/call", {"name": "hb_click", "arguments": bad})
+    check("hb_click refuses {}".format(bad), refused["result"].get("isError") is True, refused)
+
 print("  -- hb_clients --")
 dup = rpc("tools/call", {"name": "hb_clients", "arguments": {"action": "register", "port": PORT, "client": "twin"}})
 text = dup["result"]["content"][0]["text"]
 check("registering a second handle on a held port names the holder", dup["result"].get("isError") is True
       and "already held by handle 'c1'" in text, text)
+
+ghost = rpc("tools/call", {"name": "hb_clients", "arguments": {"action": "register", "port": PORT + 6, "client": "ghost"}})
+check("registering a silent port says when it would be dropped",
+      "Kept for now" in ghost["result"]["content"][0]["text"], ghost)
+listed = rpc("tools/call", {"name": "hb_clients", "arguments": {"action": "list"}})
+text = listed["result"]["content"][0]["text"]
+check("a registered client with nothing listening is dropped by the next list (HB-0625)",
+      "GONE - forgotten" in text and "ghost" in text, text)
+again = rpc("tools/call", {"name": "hb_ping", "arguments": {"client": "ghost"}})
+check("the dropped client is no longer registered", again["result"].get("isError") is True
+      and "unknown client handle 'ghost'" in again["result"]["content"][0]["text"], again)
+rpc("tools/call", {"name": "hb_clients", "arguments": {"action": "register", "port": PORT + 6, "client": "ghost2"}})
+gone = rpc("tools/call", {"name": "hb_ping", "arguments": {"client": "ghost2"}})
+check("a call to a client whose process is gone drops it and says so", gone["result"].get("isError") is True
+      and "registration was dropped" in gone["result"]["content"][0]["text"], gone)
+rpc("tools/call", {"name": "hb_clients", "arguments": {"action": "default", "client": "c1"}})
 
 cfg = rpc("tools/call", {"name": "hb_journal_config",
                          "arguments": {"channels": {"audio.sound": False}}})

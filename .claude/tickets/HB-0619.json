@@ -1,7 +1,7 @@
 {
   "id": "HB-0619",
   "summary": "Settings: one shared row painter for the in-game window and the front-end screen",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "client",
   "target_patch": "next",
@@ -10,7 +10,7 @@
   ],
   "author": "pm",
   "created": "2026-10-16T16:05:16Z",
-  "updated": "2026-10-16T16:05:16Z",
+  "updated": "2026-10-18T04:44:19Z",
   "links": {
     "commits": [],
     "files": [],

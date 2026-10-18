@@ -16,6 +16,7 @@ def main():
     from rules.execute import g1_working_untracked, w1_dev_servers
     from rules.write import a1_sharp_scaling
     from rules.write import f1_vs_filters
+    from rules.write import lk1_lang_keys
     from rules.write import pt1_player_text
     from rules.write import wk1_database_values
     from rules.write import cpp
@@ -26,7 +27,7 @@ def main():
     from rules.write import w3_outside_root
 
     modules = (cpp, w1_dev_servers, g1_working_untracked, w2_literal_delete_paths, w3_outside_root, w5_agent_spawns_agent, s1_schemata_gap,
-               a1_sharp_scaling, p1_popup_buttons, p2_popup_centre, f1_vs_filters, wk1_database_values, pt1_player_text, waiver, output)
+               a1_sharp_scaling, p1_popup_buttons, p2_popup_centre, f1_vs_filters, wk1_database_values, pt1_player_text, lk1_lang_keys, waiver, output)
     n_cases = 0
     failures = []
     for mod in modules:

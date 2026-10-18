@@ -29,12 +29,30 @@ The 2026-09-28 type rules (sect. 8) apply here too: a fixed-size text or array f
 `std::array<char, N>` / `std::array<T, N>`, which is layout-identical to the raw array it replaces, so
 the packet's bytes do not change; `static_assert(sizeof(...))` on the struct proves it.
 
+### Bundle messages that scale
+
+**No per-thing message floods** (user rule, 2026-10-07: "make sure we bundle where it is necessary and ensure we
+don't have thousands of a single packet doing one thing. Somethings can be bundled together since they serve the same
+purpose" ... "Or general purpose"). When adding or reviewing a server->client message, ask how its count scales; one
+that can fire many times per tick per observer rides a same-purpose bundle (`entity_motion_bundle` style, HB-0399) or
+a general-purpose batch. Latency-critical messages stay immediate: player motion (the user ruled it stays immediate
+for PvP), move confirm/reject, server time, the local player's own combat result. Inner messages stay nameable in
+the client journals. **A new high-rate message is stress-tested** (user, 2026-10-14, closing HB-0402) - a bot crowd,
+measuring whether bundling helps; the result decides bundle vs immediate.
+
 ---
 
 ## 12. Data File Conventions
 
 - JSON keys in files we author (manifests, `lang.json`, game data tables) use `snake_case`,
   matching the code that reads them.
+- **`client.json` is settings only** (user rule, 2026-10-16: "client.json is supposed to be configurable settings,
+  not logistics data. We should have a json file sitting in the data folder specifically for logistics."): usage
+  counters, last-used lists and other bookkeeping go in `data/logistics.json` (`client_logistics`).
+- **Setting names read plainly** (user, 2026-10-07: "I like plain read settings because it stops me from guessing"):
+  name a setting (script settings, `worldserver.json`, `client.json`) for the effect a reader sees
+  (`ignores_players_factions`), never for an internal mechanism or a double negative; retire one the moment a rule
+  makes it unreachable, and state its plain meaning in one line when proposing it.
 - All file and directory names lowercase (repo-wide rule; see `.claude/design/decisions.md`).
 
 ### Shared label namespaces in `lang.json`
@@ -76,6 +94,10 @@ The shared logger `hb::log` (`src/shared/util/log.h`) is the **only sanctioned o
 channel** — and deliberately the first piece of code shared between client and server.
 
 - **Log everything worth logging.** All warnings and all errors MUST be logged.
+- **Delete tested narration, never filter it** (user rule, 2026-10-07: "removing the line is best instead of
+  silently disabling debug output"): log problems, milestones and lifecycle events, not per-event narration of
+  working code. Before deleting a line, check no script, driver needle (`hb_driver/world.py` `entry_log_needles`),
+  verify tool or doc greps for it; keep a line that is the only record of a silent refusal.
 - Call style mirrors `std::format`, no formatting at the call site:
 
 ```cpp

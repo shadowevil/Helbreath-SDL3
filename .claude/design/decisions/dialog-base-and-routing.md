@@ -45,6 +45,12 @@ The action bar and its floor are in `in-game-screen.md` (hit-test order follows 
 - **A window that draws its OWN art is skipped by the floor.** It has no header strip (the whole panel is the grip), so
   any sliver still above the bar is grabbable and it cannot be stranded. Skipping it also leaves the minimap's corner
   snap alone, which the floor would otherwise fight. (`dialog.cpp`.)
+- **A window too tall for the view is cut to fit, not left to run off it (HB-0626).** `dialog_manager::fit_frame_to_view`
+  cuts the panel of any window with a `min_fit_height` (a resizable window's minimum, or a fixed one's
+  `dialog::allow_fit_down_to`) so its drawn frame fits above the action bar at the live UI scale, the page or list scrolling
+  the rest, and grows it back when room returns. When even the minimum cannot clear the bar it fits the whole view
+  instead and the window covers the bar (`windows_cover_bar` reads that choice). `keep_title_on_screen` is only the
+  fallback for a window that cannot fit at all.
 - **The front-most window under the cursor owns a drop and it NEVER falls through** to one it covers. If that window
   is a target that accepts, it consumes the drop; otherwise the drop is rejected right there. The case that made it a
   rule: an inventory refusing a same-bag move must not equip through the Character sheet underneath it. (`dialog.cpp`,

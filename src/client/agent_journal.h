@@ -108,7 +108,7 @@ namespace hb::client
 		case journal_channel::net_packet:
 			return "net.packet";
 		case journal_channel::chat_message:
-			return "chat.message";
+			return "chat.message"; // lang-ok: a journal event name, not a lang id
 		case journal_channel::ui_screen:
 			return "ui.screen";
 		case journal_channel::ui_window:

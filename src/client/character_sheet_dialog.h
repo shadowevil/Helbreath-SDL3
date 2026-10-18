@@ -187,6 +187,8 @@ namespace hb::client
 		// --- the panel ---
 		static constexpr int panel_width = 335; // 25% wider than the original 268 so the stat columns breathe
 		static constexpr int panel_height = 392;
+		static constexpr int fit_stats_cut = 24; // the most the view fit takes from the stats box (its columns scroll)
+		static constexpr int fit_min_panel_height = panel_height - fit_stats_cut;
 
 		// --- doll draw layers, back to front (equip_layer_order); the 1999 DrawDialogBox_Character order ---
 		static constexpr int layer_cape = 1;

@@ -98,11 +98,13 @@ from rules.write import s1_schemata_gap  # noqa: E402
 from rules.write import w3_outside_root  # noqa: E402
 from rules.write import wk1_database_values  # noqa: E402
 from rules.write import pt1_player_text  # noqa: E402
+from rules.write import lk1_lang_keys  # noqa: E402
+from hooklib import lang_keys  # noqa: E402
 
 MSG = {**cpp.MSG, **w1_dev_servers.MSG, **g1_working_untracked.MSG, **w2_literal_delete_paths.MSG, **w3_outside_root.MSG,
        **w5_agent_spawns_agent.MSG, **s1_schemata_gap.MSG, **a1_sharp_scaling.MSG,
        **p1_popup_buttons.MSG, **p2_popup_centre.MSG, **f1_vs_filters.MSG,
-       **wk1_database_values.MSG, **pt1_player_text.MSG}
+       **wk1_database_values.MSG, **pt1_player_text.MSG, **lk1_lang_keys.MSG}
 
 PROJECTS = os.path.join(os.path.expanduser("~"), ".claude", "projects")
 DEFAULT_ROOT = os.path.join(PROJECTS, "C--Users-ShadowEvil-source-Helbreath-SDL-Helbreath")
@@ -219,6 +221,10 @@ def main():
     wk_shown = []
     pt_by = collections.defaultdict(lambda: {"calls": 0, "lines": 0, "files": set(), "Write": 0, "Edit": 0})
     pt_shown = []
+    lk_keys = lang_keys.get()  # today's lang.json ids (None: LK1 not measured)
+    lk_prefixes = lang_keys.prefixes(lk_keys) if lk_keys else frozenset()
+    lk_by = collections.defaultdict(lambda: {"calls": 0, "lines": 0, "files": set(), "Write": 0, "Edit": 0, "later": 0, "missing": 0})
+    lk_shown = []
     for ts, session, block, agent_id, cwd in tool_calls(roots, args.since):
         calls += 1
         name = block.get("name")
@@ -324,6 +330,25 @@ def main():
                     if args.show == rid:
                         for ln, text in found:
                             pt_shown.append((ts, rel, name, ln + 1, text))
+            if name != "NotebookEdit" and lk_keys:
+                lk_event = {"tool_name": name, "tool_input": block.get("input") or {}}
+                # every key use written, judged against an empty lang.json, then split by today's lang.json
+                for rel, rid, found, _whole in lk1_lang_keys.evaluate_tool(lk_event, offline=True, keys=frozenset(), prefixes=lk_prefixes):
+                    agg = lk_by[rid]
+                    agg["calls"] += 1
+                    agg["lines"] += len(found)
+                    agg["files"].add(rel)
+                    agg["Write" if name == "Write" else "Edit"] += 1
+                    for ln, text in found:
+                        if rid == "LK1c":
+                            ids = [m.group("key") for m in lk1_lang_keys.LANG_CALL.finditer(text)]
+                        else:
+                            wid = {m.group("key") for m in lk1_lang_keys.WIDGET_ID.finditer(text)}
+                            ids = [m.group("key") for m in lk1_lang_keys.KEY_SHAPED.finditer(text) if m.group("key") not in wid]
+                        resolved = bool(ids) and all(i in lk_keys for i in ids)
+                        agg["later" if resolved else "missing"] += 1
+                        if args.show in (rid, rid + "-missing") and (args.show == rid or not resolved):
+                            lk_shown.append((ts, rel, name, ln + 1, ("[in lang.json today] " if resolved else "[NOT in lang.json today] ") + text))
             w3ev = {"tool_name": name, "cwd": cwd, "tool_input": block.get("input") or {}}
             t0 = time.perf_counter()
             w3_hits = w3_outside_root.evaluate_tool(w3ev)
@@ -426,6 +451,10 @@ def main():
         agg = pt_by.get(rid, {"calls": 0, "lines": 0, "files": set(), "Write": 0, "Edit": 0})
         print("%-5s %6d calls (%d Edit, %d Write) %6d lines %6d files  %s"
               % (rid, agg["calls"], agg["Edit"], agg["Write"], agg["lines"], len(agg["files"]), ascii(MSG[rid][:60])))
+    for rid in lk1_lang_keys.MSG:
+        agg = lk_by.get(rid, {"calls": 0, "lines": 0, "files": set(), "Write": 0, "Edit": 0, "later": 0, "missing": 0})
+        print("%-5s %6d calls (%d Edit, %d Write) %6d lines %6d files, key in lang.json today %d, missing today %d  %s"
+              % (rid, agg["calls"], agg["Edit"], agg["Write"], agg["lines"], len(agg["files"]), agg["later"], agg["missing"], ascii(MSG[rid][:40])))
     for rid in wk1_database_values.MSG:
         agg = wk_by.get(rid, {"calls": 0, "lines": 0, "files": set(), "Write": 0, "Edit": 0})
         print("%-5s %6d calls (%d Edit, %d Write) %6d lines %6d files  %s"
@@ -450,7 +479,7 @@ def main():
               "median %.3fms  p95 %.3fms  max %.3fms  (n=%d)"
               % (st[0] * 1000, st[n // 2] * 1000, st[int(n * 0.95)] * 1000, st[-1] * 1000, n))
     if args.show and args.show not in ("W1", "W2", "W3", "W5", "G1"):
-        all_hits = shown + s1_shown + a1_shown + p1_shown + p2_shown + f1_shown + wk_shown + pt_shown
+        all_hits = shown + s1_shown + a1_shown + p1_shown + p2_shown + f1_shown + wk_shown + pt_shown + lk_shown
         rows = list(all_hits)
         if args.sample:
             random.Random(args.seed).shuffle(rows)

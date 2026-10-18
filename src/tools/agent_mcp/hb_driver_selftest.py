@@ -754,6 +754,8 @@ def test_units():
 	      len(made.characters) == 2 and not any(c["created"] for c in made.characters))
 	expect_error("new_identity refuses to overwrite", lambda: identity.new_identity(path), "exists")
 	check("load_identity round-trips", identity.load_identity(path).account == made.account)
+	check("load_identity takes a repo-relative path (HB-0625)",
+	      identity.load_identity(os.path.relpath(path, common.repo_root)).account == made.account)
 	check("created_character false before creation", not made.created_character(made.characters[0]["name"]))
 	check("delete_identity removes the file", identity.delete_identity(path) and not os.path.exists(path))
 
@@ -1268,6 +1270,10 @@ def test_flows():
 		finally:
 			common.world_log_path, player_db.db_connection, player_db.character_row = real_hooks
 		check("log_out from the world reaches the main menu", sess.screen() == "main_menu_screen")
+		to_login = flows.log_out(sess, to="login")
+		check("log_out to='login' ends on the login screen (HB-0625)",
+		      to_login["screen"] == "login_screen" and sess.screen() == "login_screen", to_login)
+		expect_error("log_out refuses an unknown target", lambda: flows.log_out(sess, to="desktop"), "must be one of")
 		flows.log_in(sess, ident)
 		deleted = flows.delete_character(sess, ident, second)
 		check("delete_character removes a character this tooling made", second not in game.characters[ident.account], deleted)

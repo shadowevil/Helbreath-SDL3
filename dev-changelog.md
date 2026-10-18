@@ -60,6 +60,9 @@
 ### Client
 
 **Fixed**
+- At a large UI scale, tall dialogs (shop, character sheet, spell book, skills, mailbox) shrink to fit above the action bar so their tabs, footer and buttons stay reachable; their lists and pages scroll the rest (HB-0626).
+- The in-game Settings Sound volume rows show hint markers through the shared painter, a heading that follows unsectioned rows gets its gap (`section_band_walk`), and in test builds the in-game Settings window is wide enough for the Debug page (HB-0619).
+- The emoji picker's no-match line has its lang entry `chat.emoji.none_match` ("No emoji match"); a sweep of every lang key the client uses found no other missing entry (HB-0620).
 - At a UI scale above 1.0 a window with title art keeps that art on screen and the corrected position is saved (`dialog_manager::keep_title_on_screen`; the shop plaque was cut off at 150%).
 - Windows behind the one under the cursor drop their hover every frame (`clear_covered_hovers`), and shop card / Buy Back tooltips follow a wheel scroll or re-list and clear during an item drag (`shop_dialog::refresh_hover`).
 - The HUD stamina and hunger tooltips draw above dialogs through the kit `draw_hint_tooltip`, and hide while a modal, window drag, item drag or held action-bar press is active (HB-0560).
@@ -96,6 +99,9 @@
 - Kit button rects come from the button art (73x19), not stale literal sizes (74x17) (HB-0618).
 
 **Added**
+- Agent bridge (HB-0625): `button` left/right/middle on `hb_click`, `hb_click_widget`, `hb_mouse_down`, `hb_mouse_up`; kit buttons self-register while a window draws (Debug only, `<window>.auto.<label>`); the character sheet Level Up button is `character_sheet.level_up`; `hb_flow logout` takes `to:"login"`; a relative `identity_file` resolves against the repo root.
+- `settings_row_painter` in `settings_controls` (headings, label, hint marker, controls, layout, one height walk, label widths measured once per bake) (HB-0619).
+- `world_colors.h`, the world-render palette, and about 50 named inks in `ui_colors.h` incl. `opaque_black` / `transparent_black` (HB-0622).
 - Kit pieces `draw_scrubber` / `scrubber_geometry`, `fill_fade` / `fade_toward`, `draw_pane_box`, `draw_footer_rule`, `tooltip_style::draw_divider` (HB-0560).
 - Kit pieces `kit_stepper` (release-inside single step, optional middle-hold repeat), `edit_core` / `field_placeholder` (filter, insert, erase, caret, selection, one clipped placeholder), `ui_text_memo.h` (`text_memo`, `face_stamp`) over a new `font::generation()` bake counter, `round_px` / `scaled_offset`, `rich_text::ink_open` / `ink_close`, `kit_button` latched / focused / `track_pointer`, `list_popup_rows::first_row_in_view` (HB-0620).
 - Emoji picker: a no-match line (lang key `chat.emoji.none_match`, entry pending), and a bare `:` lists the last used emoji then the top 10 by use count, kept in `data/logistics.json` (`client_logistics`, atomic write) (HB-0620).
@@ -165,6 +171,10 @@
 - Kit `scroll_thumb_rect`, `draw_item_slot`, `tooltip_style::draw_box`, `pane_input`, `lang::format` / `lang::fill`, `rich_text::draw_centred_in`, `ui_math.h` (`scaled_length`, `with_alpha`), `ui_corner_radius_round`, `rect::operator==` and `scoped_flag.h` (HB-0618).
 
 **Changed**
+- `dialog_manager::fit_frame_to_view` replaces `keep_frame_above_floor`: a window with a `min_fit_height` (`dialog::allow_fit_down_to`) is cut toward it to fit above the bar, or the whole view when even that cannot, grows back when room returns, and never saves the temporary size; `keep_title_on_screen` is only the last fallback; the mailbox Write body gives up height and its page no longer scrolls whole (HB-0626).
+- The in-game Settings window and the front-end settings screen draw and lay out rows through one shared painter (HB-0619).
+- 105 local colour literals across 35 screen, HUD, dialog, text-box and world-render files moved into `ui_colors.h` / `world_colors.h` with pixels unchanged; duplicate backdrops, veils, flame tints and blacks share one name each, run-time-alpha fades use `at_alpha` (HB-0622).
+- Agent bridge: dead clients are dropped automatically once their port stops listening (after a 60 s grace for a fresh registration), and `hb_get_state` defaults to a compact summary (`verbose` / `raw` for the old forms) (HB-0625).
 - Scrubbers, scrims, pane boxes, footer rules and tooltip dividers in the chat overlay, list popup, scroll view, shop, character sheet, spell book, NPC dialogue bar, settings and two_pane draw through the kit; dialog-local colour literals moved to `ui_colors.h`, and the footer rule is one colour (HB-0560).
 - Shop, NPC dialogue bar, spell book dev, bigmap close and every front-end screen button are `kit_button`s that fire on release; the four -/+ copies are one `kit_stepper`; `text_box` and `text_area` edit only through `edit_core`; return_pill lays out through rich text with the count in `gold_title`; near-duplicate UI colours merged onto neutral names with aliases (HB-0620).
 - `chat_overlay` stores say lines (never drawn in the overlay log) with a channel, arrival time, cached clock text and serial per line; the store holds 500 lines and evicts say lines first.
@@ -192,6 +202,7 @@
 - Tooltip, item-slot, drop-veil, dropdown-caret, disabled-field, chat-cooldown and ground-label colours moved into `ui_colors.h`; the mailbox hint lines are laid out once; the Keep/Revert modal's height fits its message, countdown and buttons (HB-0618).
 
 **Removed**
+- The pass-through `no_shadow` copies in `rich_text.h` and `text_box.h` (callers use `ui_colors::no_shadow`) (HB-0622).
 - Hand-drawn tooltip boxes, field placeholders, per-dialog divider/separator constants, per-screen button rect literals and duplicate icon-face getters (HB-0560, HB-0620).
 - The `world.mailbox.placeholder` and `world.mailbox.close` lang keys (HB-0605).
 - The Settings bottom tab strip and the `settings.tabN` bridge ids; lang keys `tab_game`, `section_interface`, `section_numeric`, `row_debug_run`, `hint_debug_run`; `settings_dialog::select_category`, `chat_message_face_in_dialog`, and the dialog's duplicate `percent_whole` and `max_content_height`.
@@ -203,9 +214,11 @@
 ### Project
 
 **Added**
+- Hook LK1 (log-only) and `src/tools/scripts/check_lang_keys.py` (exit 1 on a raw lang key) for the 2026-10-17 "no raw keys" rule.
 - `bin/client/chat_history/` is gitignored.
 
 **Changed**
+- Rules and docs audit (2026-10-17): CLAUDE.md 323 -> 240 lines with every rule and dated quote kept, how-to detail moved to the owning docs, the Workbench rule reads "stays open" everywhere, 10 memory-only user rules recorded in their docs, `portable_workflow.md` indexed, and 19 duplicate memories retired.
 - `deploy_assets.ps1` keeps `bin/client/data/logistics.json` when it purges stale data json (HB-0620).
 - `.claude/launch.json` starts the ticket viewer and the local Item/Shop Forges in the browser pane by name.
 - Schemata R46 shipped in rc.22 (adoption HB-0624); R47 sent as SCH-0048, R48's join half as SCH-0049.
@@ -223,4 +236,4 @@
   - Deferred consolidation (shop buttons, front-end screens, steppers, the shared text edit core, colour merges) is HB-0620; the shared Settings row painter is HB-0619.
 - The offline demo is no longer part of this project: it moved to its own repository (`Helbreath-SDL3-Demo`, first release `demo-v0.5.4`), and the `demo` agent brief is retired (HB-0621).
 
-Summary: Client chat dialog shell and Chat section (HB-0561) on new UI kit widgets (HB-0560) with per-character chat history, its input sharing the overlay's command palette and emoji picker (HB-0612); Settings redesigned as a fixed-size window with a left category list, a chat font size setting, a saved run toggle and plainer client.json keys (HB-0610); authored wind animation for all 19 wind trees replacing the band sway (HB-0613); session-only chat history files (HB-0614); Advanced Magic Wand spell damage +5/10/15% and single MS tag (HB-0615, world data 0095); Dark Mage wands' spell damage and mana save (HB-0616, world data 0096); a local Item/Shop Forge host; private messages with `/to`, a Messages tab and presence, and an `hb_logistics.chat_messages` chat log replacing the JSONL files (HB-0562, world data 0097); friend and ignore lists with per-field presence privacy, server-side ignore filtering and a Social tab (HB-0563); mail at mailboxes with attachments, postage, expiry and returns, GM and system mail (HB-0605); the UI kit audit consolidating duplicated widgets into one release-inside button, list popup, scrollbar, item slot and tooltip box, with a split, example-led kit doc (HB-0618); the kit compliance sweep (HB-0560) and the deferred consolidation: steppers, a shared edit core, bake-keyed measure caches and emoji pins (HB-0620). (2026-10-17)
+Summary: Client chat dialog shell and Chat section (HB-0561) on new UI kit widgets (HB-0560) with per-character chat history, its input sharing the overlay's command palette and emoji picker (HB-0612); Settings redesigned as a fixed-size window with a left category list, a chat font size setting, a saved run toggle and plainer client.json keys (HB-0610); authored wind animation for all 19 wind trees replacing the band sway (HB-0613); session-only chat history files (HB-0614); Advanced Magic Wand spell damage +5/10/15% and single MS tag (HB-0615, world data 0095); Dark Mage wands' spell damage and mana save (HB-0616, world data 0096); a local Item/Shop Forge host; private messages with `/to`, a Messages tab and presence, and an `hb_logistics.chat_messages` chat log replacing the JSONL files (HB-0562, world data 0097); friend and ignore lists with per-field presence privacy, server-side ignore filtering and a Social tab (HB-0563); mail at mailboxes with attachments, postage, expiry and returns, GM and system mail (HB-0605); the UI kit audit consolidating duplicated widgets into one release-inside button, list popup, scrollbar, item slot and tooltip box, with a split, example-led kit doc (HB-0618); the kit compliance sweep (HB-0560) and the deferred consolidation: steppers, a shared edit core, bake-keyed measure caches and emoji pins (HB-0620); the shared Settings row painter (HB-0619), colour literals into named headers (HB-0622), agent bridge gaps (HB-0625), the no-raw-keys check and a rules/docs audit. (2026-10-17)

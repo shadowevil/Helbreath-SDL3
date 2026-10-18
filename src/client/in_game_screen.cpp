@@ -3163,7 +3163,7 @@ namespace hb::client
 				                            : 1.0 - m_warp_fade_seconds / warp_fade_in_seconds;
 				const auto alpha = static_cast<std::uint8_t>(std::clamp(progress, 0.0, 1.0) * channel_max_double);
 				// the whole window, including any letterbox bars - not just the 640x480 logical view
-				target.fill_output(color{0, 0, 0, alpha});
+				target.fill_output(ui_colors::at_alpha(ui_colors::fade_black, alpha));
 			}
 #ifdef DEF_CLAUDE_TESTING
 			hud_lap.split(frame_section::render_hud);

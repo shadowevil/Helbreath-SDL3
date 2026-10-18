@@ -260,19 +260,17 @@ namespace hb::client
 		}
 	}
 
-	int settings_screen::label_width(std::size_t index, const setting_row& row, font& face)
+	settings_row_view settings_screen::view_of(const setting_row& row)
 	{
-		if (index >= m_row_labels.size())
-		{
-			return face.measure_text(row.label); // layout_current has not minted this category's rows yet
-		}
-		row_label& cached = m_row_labels[index];
-		if (!cached.stamp.current(face))
-		{
-			cached.stamp.take(face);
-			cached.width = face.measure_text(row.label);
-		}
-		return cached.width;
+		return settings_row_view{.label = row.label, .section = row.section, .hint = row.hint, .tog = row.tog,
+		                         .drop = row.drop, .sld = row.sld, .seg = row.seg, .mute = row.mute,
+		                         .info = row.is_info()};
+	}
+
+	settings_row_fonts settings_screen::row_fonts() const
+	{
+		return settings_row_fonts{.label = m_context.font_general, .icon = m_context.font_icon,
+		                          .segment = m_context.font_general_label, .box = checkbox_font(m_context.fonts)};
 	}
 
 	//-----------------------------------------------------------------------------
@@ -283,149 +281,53 @@ namespace hb::client
 	{
 		const int label_col = area.width * label_col_frac_num / label_col_frac_den;
 		const int control_w = std::min(control_max_w, area.width - label_col);
+		const settings_row_fonts fonts = row_fonts();
 		// the hint resolves here, against the same geometry the mouse is tested against
 		m_hover.set_candidate({});
-		section_band_walk walk{screen_sections, area.y + row_pad, row_h};
+		section_band_walk walk = m_rows.walk(area.y);
 		for (std::size_t index = 0; index < rows.size(); ++index)
 		{
 			const setting_row& row = rows[index];
+			const settings_row_view view = view_of(row);
 			const section_band_walk::placement at = walk.next(row.section);
-			const int y = at.row_y;
-			const int row_x = area.x + at.indent;
-			// controls RIGHT-align to one margin (a single column for the eye); a scale row's Preview button
-			// sits LEFT of its control, and a sound row's slider gives up the width of its on/off tick
-			const int checkbox_col = checkbox_size + checkbox_label_gap;
-			const int row_control_w = row.mute != nullptr ? control_w - checkbox_col : control_w;
-			const int control_x =
-				area.x + area.width - (row.mute != nullptr ? checkbox_col : 0) - row_control_w;
-			const int control_y = y + (row_h - control_h) / 2;
-			if (row.tog != nullptr)
-			{
-				// the box at the row's right edge, in the controls' column; the whole row stays clickable
-				row.tog->set_box_on_right(true);
-				row.tog->set_bounds(rect{row_x, y, area.x + area.width - row_x, row_h});
-			}
-			else if (row.drop != nullptr)
-			{
-				row.drop->set_bounds(rect{control_x, control_y, row_control_w, control_h});
-			}
-			else if (row.sld != nullptr)
-			{
-				row.sld->set_bounds(rect{control_x, control_y, row_control_w, control_h});
-			}
-			else if (row.seg != nullptr)
-			{
-				const int label_end =
-					row_x + label_width(index, row, m_context.font_general) + hint_marker_width(m_context.font_icon);
-				// segments are buttons, so they measure and draw in the kit button label face
-				row.seg->set_bounds(place_segmented(*row.seg, m_context.font_general_label, label_end,
-				                                    area.x + area.width, control_w, control_y, control_h));
-			}
-			if (row.mute != nullptr)
-			{
-				// the tick takes the rightmost slot, so it and the slider never share a hit pixel
-				row.mute->set_box_on_right(true);
-				row.mute->set_bounds(rect{area.x + area.width - checkbox_col, y, checkbox_col, row_h});
-			}
+			m_rows.layout_row(index, view, fonts, area, at, control_w);
 			// the hint belongs to the LABEL (plus its badge), not the row, and only inside the viewport
-			if (!row.hint.empty())
+			const rect label_area = m_rows.hint_area(index, view, fonts, area, at);
+			if (label_area.contains(m_context.mouse_x, m_context.mouse_y) &&
+			    m_scroll.viewport().contains(m_context.mouse_x, m_context.mouse_y))
 			{
-				const int label_x = row_x;
-				const rect label_area{label_x, y,
-				                      label_width(index, row, m_context.font_general) +
-				                          hint_marker_width(m_context.font_icon),
-				                      row_h};
-				if (label_area.contains(m_context.mouse_x, m_context.mouse_y) &&
-				    m_scroll.viewport().contains(m_context.mouse_x, m_context.mouse_y))
-				{
-					m_hover.set_candidate(row.hint);
-				}
+				m_hover.set_candidate(row.hint);
 			}
 		}
 	}
 
-	int settings_screen::rows_height(const std::vector<setting_row>& rows)
+	int settings_screen::rows_height(const std::vector<setting_row>& rows) const
 	{
 		// the same walk layout_rows performs, so the scroll extent always matches where the rows land
-		section_band_walk walk{screen_sections, row_pad, row_h};
+		section_band_walk walk = m_rows.walk(0);
 		for (const setting_row& row : rows)
 		{
 			walk.next(row.section);
 		}
-		return walk.end_y() + row_pad; // trailing air so the last row is not flush with the panel edge
+		return m_rows.height(walk); // trailing air so the last row is not flush with the panel edge
 	}
 
 	void settings_screen::render_rows(renderer& target, const rect& area, const std::vector<setting_row>& rows)
 	{
 		sprite& kit = m_context.ui_widgets[ui_widgets::content_box];
-		font& body = m_context.font_general;
-		font& box_font = checkbox_font(m_context.fonts);
+		const settings_row_fonts fonts = row_fonts();
 		// the same walk layout_rows used, from the same origin (toggles expose no bounds to derive it from)
-		section_band_walk walk{screen_sections, area.y + row_pad, row_h};
+		section_band_walk walk = m_rows.walk(area.y);
 		for (std::size_t index = 0; index < rows.size(); ++index)
 		{
 			const setting_row& row = rows[index];
 			const section_band_walk::placement at = walk.next(row.section);
-			if (at.opens_section)
+			const std::string value = row.is_info() ? info_value(row.def->id) : std::string{};
+			m_rows.draw_row(target, kit, index, view_of(row), fonts, area, at, value);
+			if (row.has_preview && index < m_row_previews.size())
 			{
-				// the heading in pale parchment (its rows are gold), underlined, so it reads as the group's title
-				draw_section_header(target, body, lang::get(row.section), area.x, at.heading_y, area.width,
-				                    screen_sections, section_ink::shadowed);
-			}
-			const int indent = at.indent;
-			const int y = at.row_y;
-			const int label_y = y + (row_h - body.get_line_height()) / 2;
-			int badge_x = 0; // where the row's info badge goes, once its label has been drawn
-			if (row.tog != nullptr)
-			{
-				row.tog->render(target, box_font, body, row.label, ui_colors::gold_label);
-				badge_x = area.x + indent + label_width(index, row, body);
-			}
-			else if (row.seg != nullptr)
-			{
-				body.draw_text_shadowed(target, row.label, area.x + indent, label_y, ui_colors::gold_label,
-				                        ui_colors::text_shadow);
-				badge_x = area.x + indent + label_width(index, row, body);
-				row.seg->render(target, m_context.font_general_label);
-			}
-			else if (row.drop != nullptr || row.sld != nullptr)
-			{
-				if (row.mute != nullptr)
-				{
-					row.mute->render(target, box_font, body, {}); // the bare box; the label is drawn below
-				}
-				const int label_x = area.x + indent;
-				body.draw_text_shadowed(target, row.label, label_x, label_y, ui_colors::gold_label,
-				                        ui_colors::text_shadow);
-				badge_x = label_x + label_width(index, row, body);
-				if (row.drop != nullptr)
-				{
-					row.drop->render_closed(target, kit, body);
-				}
-				else
-				{
-					row.sld->render(target, kit, body);
-				}
-				if (row.has_preview && index < m_row_previews.size())
-				{
-					m_row_previews[index].render(target, m_context.ui_widgets[ui_widgets::buttons],
-					                             m_context.font_general_label, lang::get("settings.preview"));
-				}
-			}
-			else if (row.is_info())
-			{
-				body.draw_text_shadowed(target, row.label, area.x + indent, label_y, ui_colors::gold_label,
-				                        ui_colors::text_shadow);
-				badge_x = area.x + indent + label_width(index, row, body);
-				const std::string value = info_value(row.def->id);
-				// read-outs right-align to the controls' margin, so System reads as one column
-				body.draw_text(target, value, area.x + area.width - body.measure_text(value), label_y,
-				               ui_colors::panel_body);
-			}
-			// a label carrying a hint gets a small circled "i", so the hint is discoverable
-			if (!row.hint.empty() && badge_x > 0)
-			{
-				draw_hint_marker(target, m_context.font_icon, badge_x, label_y, ui_colors::panel_hint);
+				m_row_previews[index].render(target, m_context.ui_widgets[ui_widgets::buttons],
+				                             m_context.font_general_label, lang::get("settings.preview"));
 			}
 		}
 	}
@@ -706,7 +608,7 @@ namespace hb::client
 		{
 			m_rows_category = m_selected;
 			m_row_previews.assign(rows.size(), kit_button{ui_widgets::kit_btn_s_normal});
-			m_row_labels.assign(rows.size(), row_label{});
+			m_rows.reset_labels(rows.size());
 		}
 		m_scroll.set_viewport(panel_inner_rect());
 		m_scroll.set_content_height(rows_height(rows));

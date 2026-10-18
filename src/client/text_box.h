@@ -187,7 +187,6 @@ namespace hb::client
 		static constexpr color text_color = ui_colors::text_field_ink;
 		static constexpr color selection_color = ui_colors::text_field_selection;
 		static constexpr color caret_color = ui_colors::text_field_caret;
-		static constexpr color no_shadow{0, 0, 0, 0}; // the boxed look draws its text unshadowed
 		static constexpr std::uint8_t revealed_marker_alpha = 120; // a shown marker is dimmed, so it reads as markup
 
 		// Display and measurement.

@@ -1,4 +1,5 @@
 #include "in_game_screen.h"
+#include "world_colors.h"
 
 #include "ui_math.h" // round_px
 #include "agent_journal.h" // gated internally by DEF_CLAUDE_TESTING
@@ -411,7 +412,7 @@ namespace hb::client
 	{
 		if (fade.overlay.a == 0 || fade.level <= 0.0f)
 		{
-			return color{0, 0, 0, 0};
+			return world_colors::no_tint;
 		}
 		color tint = fade.overlay;
 		tint.a = static_cast<std::uint8_t>(std::lround(static_cast<float>(fade.overlay.a) * fade.level));

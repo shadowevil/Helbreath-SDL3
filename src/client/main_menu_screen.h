@@ -6,6 +6,7 @@
 #include "screen.h"
 #include "sound_manager.h" // voice_handle (the looping menu ambiance)
 #include "ui_effects.h"
+#include "ui_colors.h"
 
 #include <array>
 #include <cstddef>
@@ -46,7 +47,7 @@ namespace hb::client
 			button_count,
 		};
 
-		static constexpr color background_color{0, 0, 0, 255};
+		static constexpr color background_color = ui_colors::screen_backdrop;
 		static constexpr float round_to_nearest = 0.5f;
 		static constexpr std::string_view ambiance_bed = "main_menu_ambiance";
 
@@ -79,7 +80,7 @@ namespace hb::client
 		static constexpr float fog_top_fade = 0.22f;
 		static constexpr float fog_size_near = 1.25f; // +25% feature size at the bottom (nearer)
 		static constexpr float fog_size_far = 0.5f;   // -50% feature size at the top (farther)
-		static constexpr color fog_tint{162, 162, 170, 255};
+		static constexpr color fog_tint = ui_colors::menu_fog_tint;
 		static constexpr std::uint64_t fog_seed = 0x666f67ull; // "fog"
 
 		static constexpr std::uint8_t darkening_opacity = 255; // the bottom darkening overlay opacity

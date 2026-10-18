@@ -1,6 +1,7 @@
 #pragma once
 
 #include "renderer.h"
+#include "ui_colors.h"
 
 #include "shared/game/map_file.h"
 #include "shared/util/claude_testing.h"
@@ -92,8 +93,8 @@ namespace hb::client
 		[[nodiscard]] std::size_t level_for(minimap_zoom mode) const;
 		[[nodiscard]] std::size_t level_count() const;
 
-		static constexpr color frame_background{0, 0, 0, 255};
-		static constexpr color player_marker_color{255, 80, 80, 255};
+		static constexpr color frame_background = ui_colors::minimap_frame_fill;
+		static constexpr color player_marker_color = ui_colors::minimap_player_marker;
 		static constexpr int player_marker_half = 2;                          // fallback dot radius, logical px
 		static constexpr int player_marker_size = player_marker_half * 2 + 1; // fallback dot side, logical px
 		static constexpr double tile_centre = 0.5; // a tile index + this = the tile's centre, in tiles

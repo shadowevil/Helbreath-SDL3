@@ -40,7 +40,7 @@ namespace hb::client
 			button_count,
 		};
 
-		static constexpr color background_color{0, 0, 0, 255};
+		static constexpr color background_color = ui_colors::screen_backdrop;
 		static constexpr color label_color = ui_colors::gold_label;
 		static constexpr color label_shadow_color = ui_colors::text_shadow;
 

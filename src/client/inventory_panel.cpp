@@ -380,12 +380,12 @@ namespace hb::client
 			const rich_text::faces face_set = faces_of(spec.kind, faces);
 			const int text_x = spec.kind == row_kind::piece ? left + tooltip_style::piece_indent : left;
 			rich_text::draw(target, row.left, face_set, text_x, content_w, static_cast<float>(text_top),
-			                rich_text::align::left, spec.left_ink, rich_text::no_shadow, opaque_alpha);
+			                rich_text::align::left, spec.left_ink, ui_colors::no_shadow, opaque_alpha);
 			if (!row.right.rows.empty())
 			{
 				const int right_w = block_width(row.right); // a value is one line, right-aligned
 				rich_text::draw(target, row.right, face_set, right - right_w, right_w, static_cast<float>(text_top),
-				                rich_text::align::left, spec.right_ink, rich_text::no_shadow, opaque_alpha);
+				                rich_text::align::left, spec.right_ink, ui_colors::no_shadow, opaque_alpha);
 			}
 			if (spec.kind == row_kind::piece && spec.ticked)
 			{

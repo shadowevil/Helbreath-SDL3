@@ -65,6 +65,11 @@ BRIDGE_TIMEOUT_SECONDS = 5.0
 # (agent_bridge: max_path_bench_repeats).
 PATH_BENCH_TIMEOUT_SECONDS = 120.0
 PATH_BENCH_MAX_REPEATS = 20
+# The buttons a click-shaped tool can press (the client's agent_bridge::button_names).
+MOUSE_BUTTONS = ("left", "right", "middle")
+# A fresh registration is never auto-dropped until its port has been seen listening once or this long has passed,
+# so a client registered just before it launches survives its startup (HB-0625 review).
+DEAD_CLIENT_GRACE_SECONDS = float(os.environ.get("HB_DEAD_CLIENT_GRACE_S", "60"))  # the smoke test sets 0
 # inject_message's types (HB-0395), the client's closed set (agent_bridge: inject_type_*).
 INJECT_TYPES = ("script_strings", "entity_subtitle_changed", "script_text", "raw")
 INJECT_AUDIENCES = ("notify", "announce")
@@ -663,6 +668,8 @@ class agent_client:
 		# auto = registered by the startup bootstrap or a discovery scan rather than by hand. Only
 		# auto entries are pruned by a later scan; a handle someone named themselves is theirs.
 		self.auto = auto
+		self.registered_at = time.monotonic()
+		self.seen_listening = False  # its port has listened at least once since registration
 		self.bridge = bridge_client(host, port)
 		self.pump = journal_pump(self.bridge, handle)
 		self.tap = error_tap(self.bridge)
@@ -957,8 +964,11 @@ TOOLS = [
 		               "sky_time01, map {id, name, light, weather}, map_id (flat, for a wait_for condition), "
 		               "modal_open and windows[] (the open dialogs), audio (master_muted and the three volumes, one "
 		               "line) and memory (working set, commit, clip / tile-sheet / minimap caches in MB, one "
-		               "line); raw:true gives the whole JSON.",
+		               "line). The DEFAULT reply is a compact summary: scalars a few per line, each nested value on one "
+		               "short line (a window list as its names), memory left out; verbose:true gives the "
+		               "indented JSON with audio / memory folded, raw:true the whole JSON.",
 		"inputSchema": {"type": "object", "properties": {
+			"verbose": {"type": "boolean", "description": "the full indented state (audio and memory one line each)"},
 			"raw": {"type": "boolean", "description": "the client's full JSON, audio and memory as objects"}}},
 	},
 	{
@@ -1066,7 +1076,8 @@ TOOLS = [
 				"x": {"type": "integer"},
 				"y": {"type": "integer"},
 				"space": {"type": "string", "enum": ["logical", "window"], "description": "coordinate space (default logical)"},
-				"right": {"type": "boolean", "description": "right button instead of left (default false)"},
+				"right": {"type": "boolean", "description": "right button instead of left (default false); same as button:'right'"},
+				"button": {"type": "string", "enum": list(MOUSE_BUTTONS), "description": "left (default), right or middle"},
 				"shift": {"type": "boolean", "description": "hold shift (default false)"},
 				"ctrl": {"type": "boolean", "description": "hold ctrl (default false; Alt is the crit modifier in-world)"},
 			},
@@ -1085,7 +1096,8 @@ TOOLS = [
 			"type": "object",
 			"properties": {
 				"id": {"type": "string", "description": "widget id from hb_widgets, e.g. 'login.login'"},
-				"right": {"type": "boolean", "description": "right button instead of left (default false)"},
+				"right": {"type": "boolean", "description": "right button instead of left (default false); same as button:'right'"},
+				"button": {"type": "string", "enum": list(MOUSE_BUTTONS), "description": "left (default), right or middle"},
 				"shift": {"type": "boolean", "description": "decorate this one click with shift (default false)"},
 				"ctrl": {"type": "boolean", "description": "decorate this one click with ctrl (default false)"},
 			},
@@ -1104,7 +1116,8 @@ TOOLS = [
 				"x": {"type": "integer"},
 				"y": {"type": "integer"},
 				"space": {"type": "string", "enum": ["logical", "window"], "description": "coordinate space (default logical)"},
-				"right": {"type": "boolean", "description": "right button instead of left (default false)"},
+				"right": {"type": "boolean", "description": "right button instead of left (default false); same as button:'right'"},
+				"button": {"type": "string", "enum": list(MOUSE_BUTTONS), "description": "left (default), right or middle"},
 				"shift": {"type": "boolean", "description": "hold shift (default false)"},
 				"ctrl": {"type": "boolean", "description": "hold ctrl (default false)"},
 			},
@@ -1122,7 +1135,8 @@ TOOLS = [
 				"x": {"type": "integer"},
 				"y": {"type": "integer"},
 				"space": {"type": "string", "enum": ["logical", "window"], "description": "coordinate space (default logical)"},
-				"right": {"type": "boolean", "description": "right button instead of left (default false)"},
+				"right": {"type": "boolean", "description": "right button instead of left (default false); same as button:'right'"},
+				"button": {"type": "string", "enum": list(MOUSE_BUTTONS), "description": "left (default), right or middle"},
 				"shift": {"type": "boolean", "description": "hold shift (default false)"},
 				"ctrl": {"type": "boolean", "description": "hold ctrl (default false)"},
 			},
@@ -1650,7 +1664,8 @@ TOOLS = [
 		               "never appears in a reply), select / enter (name), switch, logout (both take proof_file, a path under "
 		               "working/, to also wait for the character's logout save in the world log and write that "
 		               "proof there - the returned logout_proof / logout_proof_file; name defaults to the character "
-		               "being played), player_tile, step "
+		               "being played; logout also takes to:'login' to end on the login screen instead of the main "
+		               "menu), player_tile, step "
 		               "(direction n..nw; a real click - only the tile north of you, under the click-on-self box, falls "
 		               "back to walking, say via walk_to; walk_fallback:true forces the fallback for any failure, "
 		               "false never), click_tile (x, y), time_entry (Start -> first confirmed move, from "
@@ -1666,7 +1681,10 @@ TOOLS = [
 			"type": "object",
 			"properties": {
 				"flow": {"type": "string", "description": "which flow (see the description)"},
-				"identity_file": {"type": "string", "description": "absolute path of an hb_driver identity JSON"},
+				"identity_file": {"type": "string", "description": "hb_driver identity JSON under working/ (relative = "
+				                                                   "from the repo root)"},
+				"to": {"type": "string", "enum": ["main_menu", "login"], "description": "logout: where to end - "
+				       "the main menu (default) or the login screen"},
 				"name": {"type": "string", "description": "character name"},
 				"preset": {"type": "string", "description": "create_character: archetype label or index"},
 				"appearance": {"type": "object", "description": "create_character: {gender|skin|hair_style|"
@@ -1777,6 +1795,20 @@ def with_scroll_hint(message):
 	return message
 
 
+def click_button(arguments):
+	"""The button a click-shaped tool presses: `button` (left|right|middle) or the older `right` bool.
+	Returns (name, error); the client gets `button` and refuses the pair if they disagree."""
+	name = str(arguments.get("button") or "").strip().lower()
+	right = bool(arguments.get("right", False))
+	if not name:
+		return ("right" if right else "left"), None
+	if name not in MOUSE_BUTTONS:
+		return None, "unknown button '{}' - use {}".format(name, ", ".join(MOUSE_BUTTONS))
+	if right and name != "right":
+		return None, "'right':true contradicts button '{}'".format(name)
+	return name, None
+
+
 def tool_error(text):
 	return {"content": text_content(text), "isError": True}
 
@@ -1786,6 +1818,11 @@ def require_bridge(client, cmd, args=None, timeout=None):
 	try:
 		reply = client.bridge.request(cmd, args, timeout=timeout)
 	except RuntimeError as error:
+		if drop_if_dead(client):
+			return None, ("Client '{}' not reachable at {} ({}) and nothing listens there any more: the client is "
+			              "gone, so its registration was dropped (HB-0625). {}".format(
+				              client.handle, client.address(), error, NO_CLIENTS_NOTE if REGISTRY.count() == 0 else
+				              "hb_clients lists what is left."))
 		return None, ("Client '{}' not reachable at {} ({}). Is a DEBUG client running there? "
 		              "The bridge is on by default in debug; --no-agent-bridge disables it and "
 		              "--agent-bridge-port N moves it. hb_clients {{action:'discover'}} lists what "
@@ -2266,6 +2303,45 @@ def format_memory(memory):
 		memory.get("clip_cache_entries", "?"), mb("tile_sheet_cache_bytes", per=1048576.0),
 		mb("minimap_cache_bytes", per=1048576.0))
 	return text
+
+
+# hb_get_state's compact form: a nested value longer than this is cut (verbose:true / raw:true show it whole).
+STATE_COMPACT_VALUE_CHARS = 160
+# scalar fields per summary line, so the line stays readable
+STATE_COMPACT_FIELDS_PER_LINE = 6
+
+
+def compact_state_value(value):
+	"""A nested get_state value on one line: a list of named objects as its names, anything else as compact JSON,
+	cut at STATE_COMPACT_VALUE_CHARS."""
+	if isinstance(value, list) and value and all(isinstance(item, dict) for item in value):
+		names = [str(item.get("id") or item.get("name") or item.get("dialog") or "?") for item in value]
+		text = "[{}]".format(", ".join(names))
+	else:
+		text = json.dumps(value, separators=(",", ":"))
+	if len(text) > STATE_COMPACT_VALUE_CHARS:
+		text = text[:STATE_COMPACT_VALUE_CHARS] + "..."
+	return text
+
+
+def format_state_compact(result):
+	"""get_state as a summary (HB-0625, the default): the scalar fields packed a few to a line, each nested one on
+	its own short line, audio as its one line and memory left out (verbose:true for the old full form)."""
+	scalars = [(key, value) for key, value in result.items()
+	           if not isinstance(value, (dict, list)) and key not in ("audio", "memory")]
+	lines = []
+	for first in range(0, len(scalars), STATE_COMPACT_FIELDS_PER_LINE):
+		lines.append("  ".join("{}={}".format(key, json.dumps(value) if isinstance(value, str) and " " in value
+		                                      else value)
+		                       for key, value in scalars[first:first + STATE_COMPACT_FIELDS_PER_LINE]))
+	for key, value in result.items():
+		if isinstance(value, (dict, list)) and key not in ("audio", "memory"):
+			lines.append("{}: {}".format(key, compact_state_value(value)))
+	if "audio" in result:
+		lines.append("audio: " + format_audio(result["audio"]))
+	if "memory" in result:
+		lines.append("(memory left out - verbose:true or raw:true)")
+	return "\n".join(lines)
 
 
 def format_state(result):
@@ -3320,15 +3396,54 @@ def describe_port_holders(host, port):
 	return "; ".join(parts)
 
 
+def client_is_dead(client):
+	"""True only when nothing LISTENS on the client's port (its process is gone). A port held but not answering
+	(a busy or connected-elsewhere client) is not dead, and an unreadable port table proves nothing."""
+	holders = port_holders(client.host, client.port)
+	if holders is None:
+		return False
+	if holders["listeners"]:
+		client.seen_listening = True
+		return False
+	# the grace: a client registered ahead of its launch is not dead yet
+	return client.seen_listening or time.monotonic() - client.registered_at >= DEAD_CLIENT_GRACE_SECONDS
+
+
+def drop_if_dead(client):
+	"""Forget a registered client whose process is gone (HB-0625: a dead c1 used to stay until forgotten by
+	hand). Returns True when it was dropped."""
+	if REGISTRY.find_by_address(client.host, client.port) is not client or not client_is_dead(client):
+		return False
+	REGISTRY.forget(client.handle)
+	announce_resource_list_changed()
+	return True
+
+
+def drop_dead_clients(statuses):
+	"""Drop every unreachable client in a status list whose port has no listener; returns their handles."""
+	dropped = []
+	for status in statuses:
+		if status["ok"]:
+			status["client"].seen_listening = True
+		elif drop_if_dead(status["client"]):
+			status["dropped"] = True
+			dropped.append(status["client"].handle)
+	return dropped
+
+
 def format_client_list(statuses):
 	default = REGISTRY.default_handle()
-	lines = ["{} client(s) registered, default '{}'".format(len(statuses), default or "none")]
+	lines = ["{} client(s) registered, default '{}'".format(
+		sum(1 for status in statuses if not status.get("dropped")), default or "none")]
 	for status in statuses:
 		client = status["client"]
 		mark = "*" if client.handle == default else " "
 		if status["ok"]:
 			lines.append("  {} {:<6} {:<20} ok            screen={:<24} build={}".format(
 				mark, client.handle, client.address(), status["screen"] or "?", status["build"] or "?"))
+		elif status.get("dropped"):
+			lines.append("  {} {:<6} {:<20} GONE - forgotten (nothing listens on the port)".format(
+				mark, client.handle, client.address()))
 		else:
 			lines.append("  {} {:<6} {:<20} UNREACHABLE   {}".format(
 				mark, client.handle, client.address(), status["detail"]))
@@ -3352,7 +3467,12 @@ def run_clients(arguments):
 			return {"content": text_content(
 				"no clients registered. hb_clients {action:'discover'} scans ports {}-{}.".format(
 					BRIDGE_DEFAULT_PORT, BRIDGE_DEFAULT_PORT + DISCOVER_PORT_SPAN - 1))}
-		return {"content": text_content(format_client_list(status_of_all(clients)))}
+		statuses = status_of_all(clients)
+		drop_dead_clients(statuses)
+		text = format_client_list(statuses)
+		if REGISTRY.count() == 0:
+			text += "\n" + NO_CLIENTS_NOTE
+		return {"content": text_content(text)}
 
 	if action == "discover":
 		ports = arguments.get("ports")
@@ -3417,6 +3537,8 @@ def run_clients(arguments):
 				mine["detail"], client.address(), describe_port_holders(host, port)))
 			lines.append("A client accepts ONE bridge connection: if another process is connected, close it, or "
 			             "launch this client on a free --agent-bridge-port.")
+			lines.append("Kept for now: a registration is dropped automatically only once nothing listens on its port "
+			             "AFTER it was seen listening, or {} s after registering.".format(DEAD_CLIENT_GRACE_SECONDS))
 		lines.append(format_client_list(statuses))
 		return {"content": text_content("\n".join(lines))}
 
@@ -3692,7 +3814,7 @@ def arm_spell(target, spell, lines):
 		return False, None, error
 	opened = False
 	if not any(str(item.get("id", "")).startswith("spell_book.") for item in listing.get("widgets") or []):
-		_, error = require_bridge(target, "widget_click", {"id": "hud.spellbook", "right": False, "shift": False,
+		_, error = require_bridge(target, "widget_click", {"id": "hud.spellbook", "button": "left", "shift": False,
 		                                                  "ctrl": False})
 		if error:
 			return False, None, "could not open the spell book (hud.spellbook): {}".format(error)
@@ -3711,7 +3833,7 @@ def arm_spell(target, spell, lines):
 	circle = 0
 	while row is None and circle < SPELL_BOOK_CIRCLES:
 		_, error = require_bridge(target, "widget_click", {"id": "spell_book.circle{}".format(circle),
-		                                                  "right": False, "shift": False, "ctrl": False})
+		                                                  "button": "left", "shift": False, "ctrl": False})
 		circle += 1
 		if error:
 			continue
@@ -3732,7 +3854,7 @@ def arm_spell(target, spell, lines):
 		if error:
 			problem = error
 		else:
-			_, error = require_bridge(target, "widget_click", {"id": row["id"], "right": False, "shift": False,
+			_, error = require_bridge(target, "widget_click", {"id": row["id"], "button": "left", "shift": False,
 			                                                  "ctrl": False})
 			if error:
 				problem = "could not click the spell row {}: {}".format(row["id"], with_scroll_hint(error))
@@ -3741,7 +3863,7 @@ def arm_spell(target, spell, lines):
 				confirmed = True
 				cast_ms = ((settled.get("matched") or {}).get("event") or {}).get("data", {}).get("cast_ms")
 	if opened:
-		require_bridge(target, "widget_click", {"id": "hud.spellbook", "right": False, "shift": False, "ctrl": False})
+		require_bridge(target, "widget_click", {"id": "hud.spellbook", "button": "left", "shift": False, "ctrl": False})
 		lines.append("spell book was opened for the arm and closed again")
 	return confirmed, cast_ms, problem
 
@@ -4114,16 +4236,18 @@ def dispatch_tool(name, arguments, target=None):
 		widget_id = str(arguments.get("id", "")).strip()
 		if not widget_id:
 			return tool_error("hb_click_widget needs an 'id' - call hb_widgets to see what is on screen")
+		button, error = click_button(arguments)
+		if error:
+			return tool_error(error)
 		args = {
 			"id": widget_id,
-			"right": bool(arguments.get("right", False)),
+			"button": button,
 			"shift": bool(arguments.get("shift", False)),
 			"ctrl": bool(arguments.get("ctrl", False)),
 		}
 		result, error = require_bridge(target, "widget_click", args)
 		if error:
 			return tool_error(with_scroll_hint(error))
-		button = "right" if args["right"] else "left"
 		# Echo the resolved point: it is what a screenshot can be checked against, and it is the only
 		# evidence that the id landed where the caller believed it would.
 		return {"content": text_content("{}{}-clicked widget '{}' at ({}, {}) [logical]{}".format(
@@ -4157,7 +4281,12 @@ def dispatch_tool(name, arguments, target=None):
 		result, error = require_bridge(target, "get_state")
 		if error:
 			return tool_error(error)
-		text = json.dumps(result, indent=2) if arguments.get("raw") else format_state(result)
+		if arguments.get("raw"):
+			text = json.dumps(result, indent=2)
+		elif arguments.get("verbose"):
+			text = format_state(result)
+		else:
+			text = format_state_compact(result)
 		return {"content": text_content(headed(target, text))}
 
 	if name == "hb_probe":
@@ -4196,17 +4325,19 @@ def dispatch_tool(name, arguments, target=None):
 			label(target), arguments.get("x"), arguments.get("y"), arguments.get("space", "logical")))}
 
 	if name == "hb_click":
+		button, error = click_button(arguments)
+		if error:
+			return tool_error(error)
 		args = with_space(arguments, {
 			"x": int(arguments.get("x", 0)),
 			"y": int(arguments.get("y", 0)),
-			"right": bool(arguments.get("right", False)),
+			"button": button,
 			"shift": bool(arguments.get("shift", False)),
 			"ctrl": bool(arguments.get("ctrl", False)),
 		})
 		result, error = require_bridge(target, "click", args)
 		if error:
 			return tool_error(error)
-		button = "right" if args["right"] else "left"
 		return {"content": text_content("{}{}-clicked ({}, {}) [{}]{}".format(
 			label(target), button, args["x"], args["y"], arguments.get("space", "logical"),
 			format_consumed(result)))}
@@ -4214,10 +4345,13 @@ def dispatch_tool(name, arguments, target=None):
 	# The two halves of a click. They share everything but the wire command, so they share the body:
 	# a drag is mouse_down, then any number of hb_mouse_move steps, then mouse_up.
 	if name in ("hb_mouse_down", "hb_mouse_up"):
+		button, error = click_button(arguments)
+		if error:
+			return tool_error(error)
 		args = with_space(arguments, {
 			"x": int(arguments.get("x", 0)),
 			"y": int(arguments.get("y", 0)),
-			"right": bool(arguments.get("right", False)),
+			"button": button,
 			"shift": bool(arguments.get("shift", False)),
 			"ctrl": bool(arguments.get("ctrl", False)),
 		})
@@ -4225,7 +4359,6 @@ def dispatch_tool(name, arguments, target=None):
 		result, error = require_bridge(target, command, args)
 		if error:
 			return tool_error(error)
-		button = "right" if args["right"] else "left"
 		verb = "pressed" if command == "mouse_down" else "released"
 		return {"content": text_content("{}{} {} at ({}, {}) [{}]{}".format(
 			label(target), verb, button, args["x"], args["y"], arguments.get("space", "logical"),

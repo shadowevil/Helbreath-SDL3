@@ -24,6 +24,7 @@
 #include <chrono>
 #include <cstdint>
 #include <format>
+#include <iterator>
 #include <limits>
 #include <optional>
 #include <span>
@@ -248,10 +249,45 @@ namespace hb::client
 		return true;
 	}
 
-	bool agent_bridge::read_click_modifiers(const json& args, bool& shift, bool& ctrl, bool& right, std::string& error)
+	bool agent_bridge::read_click_modifiers(const json& args, bool& shift, bool& ctrl, mouse_button& button,
+	                                        std::string& error)
 	{
-		return read_arg(args, "shift", false, shift, error) && read_arg(args, "ctrl", false, ctrl, error) &&
-		       read_arg(args, "right", false, right, error);
+		bool right = false;
+		std::string name;
+		if (!read_arg(args, "shift", false, shift, error) || !read_arg(args, "ctrl", false, ctrl, error) ||
+		    !read_arg(args, "right", false, right, error) || !read_arg(args, "button", std::string{}, name, error))
+		{
+			return false;
+		}
+		button = right ? mouse_button::right : mouse_button::left;
+		if (name.empty())
+		{
+			return true;
+		}
+		const auto found = std::ranges::find(button_names, name);
+		if (found == button_names.end())
+		{
+			error = "unknown button '" + name + "' (left, right or middle)";
+			return false;
+		}
+		const mouse_button named = static_cast<mouse_button>(std::distance(button_names.begin(), found));
+		if (right && named != mouse_button::right)
+		{
+			error = "'right':true contradicts 'button':'" + name + "'";
+			return false;
+		}
+		button = named;
+		return true;
+	}
+
+	std::string_view agent_bridge::button_name(mouse_button button)
+	{
+		const auto index = static_cast<std::size_t>(button);
+		if (index < button_names.size())
+		{
+			return button_names[index];
+		}
+		return "other";
 	}
 
 	std::size_t agent_bridge::clamp_event_max(std::int64_t requested)
@@ -887,15 +923,15 @@ namespace hb::client
 		int y = 0;
 		bool shift = false;
 		bool ctrl = false;
-		bool right = false;
-		if (!resolve_xy(args, target, x, y, error) || !read_click_modifiers(args, shift, ctrl, right, error))
+		mouse_button button = mouse_button::left;
+		if (!resolve_xy(args, target, x, y, error) || !read_click_modifiers(args, shift, ctrl, button, error))
 		{
 			return;
 		}
 		// asked BEFORE the click lands: a window the click closes would otherwise answer "world"
 		target.agent_set_cursor(x, y);
-		report_click_front(active_game.agent_front_at(x, y), x, y, right ? "right" : "left", result);
-		inject_click(active_game, x, y, right ? mouse_button::right : mouse_button::left, shift, ctrl);
+		report_click_front(active_game.agent_front_at(x, y), x, y, button_name(button), result);
+		inject_click(active_game, x, y, button, shift, ctrl);
 	}
 
 	void agent_bridge::run_mouse_button(const json& args, game& active_game, renderer& target, bool press,
@@ -905,16 +941,15 @@ namespace hb::client
 		int y = 0;
 		bool shift = false;
 		bool ctrl = false;
-		bool right = false;
-		if (!resolve_xy(args, target, x, y, error) || !read_click_modifiers(args, shift, ctrl, right, error))
+		mouse_button button = mouse_button::left;
+		if (!resolve_xy(args, target, x, y, error) || !read_click_modifiers(args, shift, ctrl, button, error))
 		{
 			return;
 		}
-		const mouse_button button = right ? mouse_button::right : mouse_button::left;
 		target.agent_set_cursor(x, y);
 		if (press)
 		{
-			report_click_front(active_game.agent_front_at(x, y), x, y, right ? "right" : "left", result);
+			report_click_front(active_game.agent_front_at(x, y), x, y, button_name(button), result);
 		}
 		// move first, as click does: a press lands on settled hover, and a release at a NEW point ends a drag
 		inject_mouse(active_game, event_type::mouse_move, x, y, mouse_button::other, shift, ctrl);
@@ -1167,8 +1202,8 @@ namespace hb::client
 		std::string id;
 		bool shift = false;
 		bool ctrl = false;
-		bool right = false;
-		if (!read_arg(args, "id", std::string{}, id, error) || !read_click_modifiers(args, shift, ctrl, right, error))
+		mouse_button button = mouse_button::left;
+		if (!read_arg(args, "id", std::string{}, id, error) || !read_click_modifiers(args, shift, ctrl, button, error))
 		{
 			return;
 		}
@@ -1205,7 +1240,7 @@ namespace hb::client
 			const int x = found->bounds.x + found->bounds.width / 2;
 			const int y = found->bounds.y + found->bounds.height / 2;
 			target.agent_set_cursor(x, y);
-			inject_click(active_game, x, y, right ? mouse_button::right : mouse_button::left, shift, ctrl);
+			inject_click(active_game, x, y, button, shift, ctrl);
 			result["consumed_by"] = {{"kind", std::string(front_kind::widget)}, {"owner", found->owner}};
 			result["id"] = id;
 			// journalled as a plain click on another surface is, so a widget click is visible in the trail too
@@ -1213,7 +1248,7 @@ namespace hb::client
 			{
 				fields.add("x", x)
 					.add("y", y)
-					.add("button", right ? "right" : "left")
+					.add("button", button_name(button))
 					.add("kind", front_kind::widget)
 					.add("owner", found->owner)
 					.add("id", id);

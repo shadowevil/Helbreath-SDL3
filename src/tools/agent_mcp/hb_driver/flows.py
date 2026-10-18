@@ -573,9 +573,19 @@ def switch_character(sess, timeout_s=default_timeout_s):
 	return {"screen": character_select}
 
 
-def log_out(sess, timeout_s=default_timeout_s):
-	"""Leave the world or character select for the main menu."""
-	return {"screen": go_to_main_menu(sess, timeout_s).get("screen")}
+# Where log_out may end (HB-0625): the main menu (default) or one step further, the login screen.
+log_out_targets = ("main_menu", "login")
+
+
+def log_out(sess, timeout_s=default_timeout_s, to="main_menu"):
+	"""Leave the world or character select for the main menu, or with to='login' go on to the login screen."""
+	if to not in log_out_targets:
+		raise common.flow_error("logout 'to' must be one of {} (got {!r})".format(", ".join(log_out_targets), to))
+	screen = go_to_main_menu(sess, timeout_s).get("screen")
+	if to == "login":
+		sess.click_widget("main_menu.login")
+		screen = sess.wait_screen(login_screen, timeout_s).get("screen", login_screen)
+	return {"screen": screen}
 
 
 def quit_client(sess, process=None, timeout_s=default_timeout_s):

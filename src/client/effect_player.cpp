@@ -6,6 +6,7 @@
 #include "light_source.h" // light_ground_iso_ratio + the lifted-pool rule a ground pool follows
 #include "client_config.h"
 #include "renderer.h"
+#include "world_colors.h" // silhouette_black - an effect drop shadow's ink
 
 #include "shared/game/tile_geometry.h" // tile_pixels
 #include "shared/util/log.h"
@@ -991,7 +992,7 @@ namespace hb::client
 		// black at shadow darkness x projection strength: the sprite's alpha becomes the shadow shape
 		const auto alpha = static_cast<std::uint8_t>(std::lround(
 			std::clamp(projection.strength, 0.0f, 1.0f) * shadow_darkness * static_cast<float>(channel_max)));
-		target.draw_tinted(*art.tex, source, dest_x, dest_y, color{0, 0, 0, alpha});
+		target.draw_tinted(*art.tex, source, dest_x, dest_y, ui_colors::at_alpha(world_colors::silhouette_black, alpha));
 	}
 
 	void effect_player::preload(std::string_view id, renderer& target, asset_archives& archives)

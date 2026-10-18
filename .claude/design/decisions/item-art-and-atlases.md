@@ -44,3 +44,10 @@ and a preloaded metadata file binding via display id. The remake improves on it:
   -> 4 displays, esterk, shortbow, longbow, towershield, battleaxe, giantsword); they render IDENTICAL
   on-character art (same pak + convention) and differ only by their inventory/ground icon. Distinct held
   art is not expressed and not wanted; a variant that ever needed it would get its own pak.
+- **Item tint is Add/Subtract for 1999 colours** (user, 2026-10-14, HB-0569: "Add/Subtract ... We can choose this one
+  as a direction, and a new tint mode. We will use this as our sole tint method for items."): 1999 item colours (dyes,
+  armor, weapons, and existing tints standing in for them) are signed R/G/B offsets added per pixel and clamped - a
+  pixel-match fit scored 98.96% mean against the 1999 render vs 91.88% for the luminance tint. Corrected the same day:
+  "We did author our own item tints which may need to keep the tint method we have today, which is the potions", so
+  authored tints keep the luminance tint and storage carries the method per colour. Skin, hair and underwear are not
+  covered - ask before changing them.

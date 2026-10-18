@@ -2,7 +2,8 @@
 
 #include "settings_catalog.h"
 #include "ui_controls.h"
-#include "ui_layout.h" // the section heading bands both surfaces lay out
+#include "ui_layout.h"    // the section heading bands both surfaces lay out
+#include "ui_text_memo.h" // face_stamp: the row painter's label widths, measured once per bake
 
 #include <array>
 #include <cstddef>
@@ -16,6 +17,7 @@ namespace hb::client
 {
 
 	class renderer;
+	class sprite;
 	struct screen_context;
 
 	// One catalog row paired with the control that draws it. The catalog declares what exists, in what
@@ -139,6 +141,100 @@ namespace hb::client
 		std::string_view m_candidate;
 		std::string_view m_timed; // the candidate m_seconds is currently counting for
 		double m_seconds = 0.0;
+	};
+
+	// One settings row as the shared painter sees it: resolved label text, the heading and hint ids, and at most
+	// one control (a System read-out has none). Built per row by each surface from its own row type.
+	struct settings_row_view
+	{
+		std::string_view label;   // resolved TEXT
+		std::string_view section; // lang.json id of the heading this row opens, or empty
+		std::string_view hint;    // lang.json id of the hover hint, or empty
+		toggle* tog = nullptr;
+		dropdown* drop = nullptr;
+		slider* sld = nullptr;
+		segmented_control* seg = nullptr;
+		toggle* mute = nullptr; // a sound row's on/off tick, in the rightmost column
+		bool info = false;      // a System read-out: the label plus a value right-aligned
+	};
+
+	// A surface's row metrics and ink, fixed for its life.
+	struct settings_row_style
+	{
+		section_metrics sections{};
+		int row_h = 0;
+		int control_h = 0;
+		int row_pad = 0;                         // above the first row and below the last
+		section_ink heading_ink = section_ink::plain;
+		bool shadowed_labels = false;            // the front-end page shadows its labels over the busy backdrop
+	};
+
+	// The faces a row draws in; per frame, since a window's checkbox face follows its scale.
+	struct settings_row_fonts
+	{
+		font& label;   // labels, headings, control text
+		font& icon;    // the hint marker
+		font& segment; // a segmented control's buttons (the kit button label face)
+		font& box;     // checkbox_font() at the density the row draws at
+	};
+
+	// The ONE row painter both Settings surfaces share (HB-0619): the heading walk, each row's label, hint marker and
+	// control, the controls' layout and the scroll height. Label widths are measured once per face bake.
+	class settings_row_painter
+	{
+	public:
+		explicit settings_row_painter(const settings_row_style& style)
+			: m_style(style)
+		{
+		}
+
+		[[nodiscard]] const settings_row_style& style() const { return m_style; }
+
+		// The walk every pass runs from the same origin (`top_y` = the rows' top, before the padding), so headings,
+		// controls and the height all agree.
+		[[nodiscard]] section_band_walk walk(int top_y) const
+		{
+			return section_band_walk{m_style.sections, top_y + m_style.row_pad, m_style.row_h};
+		}
+		// The content height once `walk` (started at 0) has passed every row: trailing padding included.
+		[[nodiscard]] int height(const section_band_walk& walk) const { return walk.end_y() + m_style.row_pad; }
+
+		// Forgets the cached label widths when the row set changes (`identity` + `count`); a no-op otherwise.
+		void bind_rows(const void* identity, std::size_t count);
+		// Forgets them unconditionally, sized for a new row set of `count` rows.
+		void reset_labels(std::size_t count);
+
+		// Seats row `index`'s control(s): drop/slider/segment right-aligned at `control_w` (less the tick's column for a
+		// sound row), a toggle across the row with its box in that column.
+		void layout_row(std::size_t index, const settings_row_view& row, const settings_row_fonts& fonts,
+		                const rect& area, const section_band_walk::placement& at, int control_w);
+
+		// The label plus its marker, the hover hint's area; empty when the row has no hint.
+		[[nodiscard]] rect hint_area(std::size_t index, const settings_row_view& row, const settings_row_fonts& fonts,
+		                             const rect& area, const section_band_walk::placement& at);
+
+		// Draws the heading the row opens, then its label, control and hint marker; `info_value` is a read-out's value,
+		// right-aligned to the controls' margin. A row with no control and no `info` draws only its heading.
+		void draw_row(renderer& target, sprite& kit, std::size_t index, const settings_row_view& row,
+		              const settings_row_fonts& fonts, const rect& area, const section_band_walk::placement& at,
+		              std::string_view info_value = {});
+
+		// Row `index`'s label width in `face`, cached against the face's bake.
+		[[nodiscard]] int label_width(std::size_t index, std::string_view label, font& face);
+
+	private:
+		void draw_label(renderer& target, font& face, std::string_view text, int x, int y) const;
+
+		struct label_slot
+		{
+			face_stamp stamp;
+			std::string text; // the text measured (a language switch re-measures)
+			int width = 0;
+		};
+
+		settings_row_style m_style;
+		std::vector<label_slot> m_labels;
+		const void* m_rows_identity = nullptr;
 	};
 
 	// --- the display lists the two runtime-option rows are built from (run BEFORE build()) -------------
