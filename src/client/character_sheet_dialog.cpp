@@ -709,7 +709,7 @@ namespace hb::client
 		{
 			color glow = ui_colors::level_up_glow;
 			glow.a = static_cast<std::uint8_t>(std::lround(level_up_glow_peak_alpha * m_points_pulse));
-			ctx.ui_widgets[ui_widgets::buttons].draw_tinted_additive(target, ui_widgets::kit_btn_l_normal, button.x,
+			ctx.ui_widgets[ui_widgets::buttons].draw_tinted_additive(target, ui_widgets::button_frame(ui_widgets::button_width::l, ui_widgets::widget_state::normal), button.x,
 			                                                         button.y, glow);
 		}
 	}

@@ -351,9 +351,9 @@ namespace hb::client
 		std::vector<kit_button> m_card_buttons;
 		std::vector<kit_stepper> m_card_steppers;
 		rect m_card_button_size{}; // the kit M frame's own size, measured once in ensure_controls
-		kit_button m_buyback_button{ui_widgets::kit_btn_m_normal}; // the Buy tab's buy-back card
-		kit_button m_repair_all{ui_widgets::kit_btn_l_normal};      // "Repair All" is the wider label
-		kit_button m_repair_one{ui_widgets::kit_btn_m_normal};
+		kit_button m_buyback_button{ui_widgets::button_width::m}; // the Buy tab's buy-back card
+		kit_button m_repair_all{ui_widgets::button_width::l};      // "Repair All" is the wider label
+		kit_button m_repair_one{ui_widgets::button_width::m};
 		// the visible content band from layout_page, so the widget report clips its rows to the viewport
 		rect m_buyback_slot{};          // Buy tab stationary buy-back slot (last computed footer slot)
 

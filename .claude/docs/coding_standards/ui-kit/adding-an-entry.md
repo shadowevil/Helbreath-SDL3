@@ -51,7 +51,7 @@ const color& label_ink_for(kit_button_role role)
 Then: the new ink goes into `ui_colors.h` once; the hover, pressed, disabled, release-inside activation, click and
 `cancel_press()` are untouched because they were never copied; the catalogue row for `kit_button` gains the
 property in its text; and `buttons.md` gets the property listed under "Properties and variants". Callers write
-`kit_button m_delete{button_frame, kit_button_role::destructive};`.
+`kit_button m_delete{ui_widgets::button_width::m, kit_button_role::destructive};`.
 
 If the new look needs its own geometry or art, it still lives inside the control as a branch on the property with
 its own render path ("each property can have its own render path where it must").

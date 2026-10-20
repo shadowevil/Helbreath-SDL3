@@ -4,11 +4,12 @@
 
 #include <cstdint>
 
-namespace hb::server::chat_commands
+namespace hb::shared::game
 {
 
-	// HB-0478: every chat command's id - its hb_world chat_commands.id. Never reused, never renumbered; dispatch is by
-	// this id alone, the invoker text is only how a player types it.
+	// HB-0478/HB-0617: every chat command's id (shared: the client intercepts /to by it) - its hb_world
+	// chat_commands.id. Never reused, never renumbered; dispatch is by this id alone, the invoker text is
+	// only how a player types it.
 	enum class chat_command_id : std::uint16_t
 	{
 		gm = 1,     // HB-0479: /gm [on|off]
@@ -27,4 +28,4 @@ namespace hb::server::chat_commands
 #endif
 	};
 
-} // namespace hb::server::chat_commands
+} // namespace hb::shared::game

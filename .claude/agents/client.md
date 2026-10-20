@@ -71,7 +71,7 @@ Messages are a working channel, never a record: anything that must survive the t
   `DEF_CLAUDE_TESTING`.
 - Drive the client through the tracked flows (`src/tools/agent_mcp/hb_driver`, CLI `hb_flow.py`;
   playbook sect. 2b), never a scratch driver script.
-- **Never blanket-kill `client.exe`** - a running one may be the user testing. Stop only PIDs you
+- **Never blanket-kill `client_d.exe` (Debug) or `client.exe` (Release)** - a running one may be the user testing. Stop only PIDs you
   launched. One `.hba` open at a time in the Workbench, and the Workbench
   stays open (user rule, 2026-10-14): reuse the running one, never `quit` or `taskkill` it.
 - **Taxes are invisible** (user rule, 2026-10-14): no client text names the tax and the client never computes one

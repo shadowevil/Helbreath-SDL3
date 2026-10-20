@@ -1,14 +1,14 @@
 {
   "id": "HB-0549",
   "summary": "NPC builder reads doll layout from items.hba instead of its own copy",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "project",
   "target_patch": "next",
   "tags": [],
   "author": "pm",
   "created": "2026-10-14T15:29:14Z",
-  "updated": "2026-10-14T15:29:14Z",
+  "updated": "2026-10-20T15:30:23Z",
   "links": {
     "commits": [],
     "files": [],
@@ -16,5 +16,5 @@
       "HB-0469"
     ]
   },
-  "body": "Follow-up from HB-0469: src/tools/npc_builder/npc_config.py:84 still keeps its own DOLL_ANCHORS copy of the paper-doll layout. It should read data/doll_layout.json from items.hba so the layout has one source.\n"
+  "body": "Follow-up from HB-0469: src/tools/npc_builder/npc_config.py:84 still keeps its own DOLL_ANCHORS copy of the paper-doll layout. It should read data/doll_layout.json from items.hba so the layout has one source.\n\nDone 2026-10-20: npc_builder reads data/doll_layout.json from items.hba (archive_store.doll_layout, read-only via hbacli); DOLL_ANCHORS/DOLL_REF removed; missing archive/entry raises naming both. selftest.py passes before and after; archive values equal the old copy (15 positions + ref point).\n"
 }

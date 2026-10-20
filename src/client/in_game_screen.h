@@ -58,6 +58,7 @@
 #include "world_colors.h"
 
 #include "shared/game/caster_gear.h" // casting_hands - the hand rule the book greys requires_wand spells by
+#include "shared/game/chat_command_id.h" // chat_command_id::teleport marks a GM
 #include "shared/game/dialogue.h" // offering_kind (the talk-vs-shop offering click routing)
 #include "shared/game/gameobject.h" // gameobject_action / gameobject_dialog_kind (the object hover cursor + window)
 #include "shared/game/holiday.h"
@@ -138,7 +139,8 @@ namespace hb::client
 		std::uint32_t owner_id = 0;            // owning object id (0 = nobody / free-for-all)
 		std::uint64_t owner_protect_until = 0; // server epoch ms; before it, non-owners see the icon faded
 		std::uint32_t quantity = 1;            // u32 to match the wire (gold stacks reach millions)
-		std::string item_name;                 // internal name (title-cased for the Alt label)
+		std::uint16_t color_id = 0;            // the dropped copy's dye; 0 = the type's own colour
+		std::string item_name;                // internal name (title-cased for the Alt label)
 	};
 
 	// One entity's status body overlay mid-fade (spells.md 4.47; user, 2026-09-06: tints fade in and out).
@@ -2808,7 +2810,7 @@ namespace hb::client
 		// A GM click may replace the GM's own earlier claim after this long: it stops a double click firing twice, yet a
 		// request the server silently dropped (toggle off, refused tile) cannot lock the GM out for the whole window.
 		static constexpr double gm_teleport_retry_seconds = 0.5;
-		static constexpr std::uint16_t gm_teleport_command_id = 10; // chat command /teleport; its presence marks a GM
+		static constexpr std::uint16_t gm_teleport_command_id = static_cast<std::uint16_t>(hb::shared::game::chat_command_id::teleport); // chat command /teleport; its presence marks a GM
 		// The destination rule without a range: not our tile, walkable, no living body (the server's destination_tile_open).
 		[[nodiscard]] destination_aim::verdict destination_tile_verdict(hb::shared::game::tile_coord tile) const;
 		// Step 1: ask the server to start the wind-up; nothing local happens until spell_cast_begin.

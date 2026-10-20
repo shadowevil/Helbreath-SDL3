@@ -1,7 +1,7 @@
 {
   "id": "HB-0623",
   "summary": "Dyed armor loses its dye colour when dropped on the ground",
-  "status": "open",
+  "status": "in_review",
   "severity": "medium",
   "owner_area": "server",
   "target_patch": "next",
@@ -10,11 +10,11 @@
   ],
   "author": "user",
   "created": "2026-10-18T03:24:01Z",
-  "updated": "2026-10-18T03:24:01Z",
+  "updated": "2026-10-20T15:46:20Z",
   "links": {
     "commits": [],
     "files": [],
     "tickets": []
   },
-  "body": "User report 2026-10-17: dye an armor piece, drop it on the ground - the ground sprite shows it undyed. Expected: the ground item keeps its dye colour. Suspect the ground-item spawn/appear message carries no colour, or the client ground draw ignores it; check both sides (server ground item packet, client ground item draw). Packet change = client<->server contract agreed first.\n"
+  "body": "User report 2026-10-17: dye an armor piece, drop it on the ground - the ground sprite shows it undyed. Expected: the ground item keeps its dye colour. Suspect the ground-item spawn/appear message carries no colour, or the client ground draw ignores it; check both sides (server ground item packet, client ground item draw). Packet change = client<->server contract agreed first.\n\n**2026-10-20:** built (Debug + Release), reviewed (pass). In game (pool04): dyed boots dropped draw red, undyed pick axe grey beside them, pickup keeps the dye (player_items color_id 10). Awaiting user test.\n"
 }

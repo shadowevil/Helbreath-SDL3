@@ -236,7 +236,7 @@ namespace hb::client
 		static constexpr int box_margin = 2; // the equipment + stats boxes, in from the content edges
 		static constexpr int box_gap = 4;    // between the equipment box and the stats box
 		static constexpr int stat_row_h = 15;
-		static constexpr int footer_pad = 3; // tightened band around the Level-Up button (kit_btn_l, its frame's size)
+		static constexpr int footer_pad = 3; // tightened band around the Level-Up button (button_width::l, its frame's size)
 
 		// --- the equip slots: left / right columns, then the two weapon slots below ---
 		static constexpr int equip_left_col_count = 5;
@@ -328,7 +328,7 @@ namespace hb::client
 		std::function<void(std::uint64_t)> m_on_unequip;
 		std::function<void(std::uint64_t, std::uint8_t)> m_on_equip; // a bag item dropped on the window equips it
 		std::function<void()> m_on_level_up;           // opens the allocate dialog (owner-wired)
-		kit_button m_level_up{ui_widgets::kit_btn_l_normal};
+		kit_button m_level_up{ui_widgets::button_width::l};
 		int m_level_up_h = 0; // the button frame's height, measured once in on_open (the footer band fits it)
 		// a slow brightness breathe for the Level-Up button while points are unspent: m_points_pulse rides 0..1 off
 		// the accumulating phase, driven in update() and read by render_page_footer.

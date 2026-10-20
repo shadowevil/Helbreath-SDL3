@@ -114,7 +114,7 @@ namespace hb::client
 		scroll_view m_scroll;
 		row_list m_list;
 		rich_text::paragraph m_empty_paragraph;
-		kit_button m_unlearn{ui_widgets::kit_btn_l_normal};
+		kit_button m_unlearn{ui_widgets::button_width::l};
 		// a row's bar, measured once against a row at x 0 / y 0 and offset per row (progress-bar.md)
 		progress_bar_layout m_row_bar{};
 		int m_row_bar_width = -1;

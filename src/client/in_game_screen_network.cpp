@@ -1070,6 +1070,7 @@ namespace hb::client
 						gi.owner_id = appeared->owner_id;
 						gi.owner_protect_until = appeared->owner_protect_until;
 						gi.quantity = appeared->quantity;
+						gi.color_id = appeared->color_id;
 						gi.item_name = def != nullptr ? def->item_name : std::string{};
 						m_ground_items[appeared->ground_instance_id] = std::move(gi);
 					}

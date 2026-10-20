@@ -98,7 +98,7 @@ namespace hb::client
 	void main_menu_screen::layout_buttons()
 	{
 		sprite& buttons = m_context.ui_widgets[ui_widgets::buttons];
-		const rect size = kit_button::frame_size(buttons, ui_widgets::kit_btn_l_normal);
+		const rect size = kit_button::frame_size(buttons, ui_widgets::button_width::l);
 		const int total = static_cast<int>(button_count) * size.width + (static_cast<int>(button_count) - 1) * button_gap;
 		const int start_x = (native_width - total) / 2;
 		const int y = native_height - button_bottom_margin - size.height;

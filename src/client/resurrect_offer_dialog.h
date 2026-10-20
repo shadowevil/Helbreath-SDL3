@@ -64,8 +64,8 @@ namespace hb::client
 		double m_remaining = 0.0;             // seconds left on the DISPLAY countdown (0 = lapsed / not set)
 		bool m_answered = false;              // an answer is on the wire: the lapse must not fire behind it
 		int m_content_h = placeholder_content_h; // fitted in fit(); drives page_content_height + the panel size
-		kit_button m_yes{ui_widgets::kit_btn_l_normal, kit_button_role::primary};
-		kit_button m_no{ui_widgets::kit_btn_l_normal};
+		kit_button m_yes{ui_widgets::button_width::l, kit_button_role::primary};
+		kit_button m_no{ui_widgets::button_width::l};
 	};
 
 } // namespace hb::client

@@ -197,7 +197,7 @@ namespace hb::client
 		m_search->set_placeholder(std::string(lang::get("shop.search_hint")), placeholder_shows::while_empty_unfocused,
 		                          &ctx.dialog_font_label, ui_colors::shop_search_hint);
 		m_search->set_placeholder_look(true, search_hint_inset); // shadowed on the dark header, as it always read
-		m_card_button_size = kit_button::frame_size(ctx.ui_widgets[ui_widgets::buttons], ui_widgets::kit_btn_m_normal);
+		m_card_button_size = kit_button::frame_size(ctx.ui_widgets[ui_widgets::buttons], ui_widgets::button_width::m);
 		m_controls_ready = true;
 		rebuild_filter_options(); // the Type / Sub-type options list only what THIS shop stocks, not every code
 	}
@@ -803,7 +803,7 @@ namespace hb::client
 		ensure_controls(ctx);
 		if (m_card_buttons.size() != count)
 		{
-			m_card_buttons.assign(count, kit_button{ui_widgets::kit_btn_m_normal});
+			m_card_buttons.assign(count, kit_button{ui_widgets::button_width::m});
 			m_card_steppers.assign(count, kit_stepper{});
 		}
 		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];

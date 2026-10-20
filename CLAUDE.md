@@ -34,7 +34,9 @@ damage, plus an index of what to read and when. Everything else lives one pointe
 - **`dev` is the default branch** - PRs target it, new branches are cut from it, work happens on the current
   feature branch (user, 2026-10-07: "the project names should point at dev by default, and the current feature
   branch"). **New branches are named `dev-##-<specific name>`** (user rule, 2026-09-11) - a two-digit sequence
-  number, NOT a version. Existing branches keep their names.
+  number, NOT a version. Existing branches keep their names. **After a merge into `dev`, delete the feature
+  branch locally and on the remote** (user rule, 2026-10-20: "Whenever we merge into dev, always remove the local and
+  remote feature branches"), then work from an updated `dev` until the next branch is cut.
 - **Backup before modifying**: before editing or deleting any existing file, save it into a change set with
   `src/tools/scripts/backup.ps1` (verbs and the restore caveat: `environment.md` sect. 1). Keep the set until the
   change builds and the user confirms it works, then purge it. **Sets older than 48 hours are purged without
@@ -54,7 +56,7 @@ damage, plus an index of what to read and when. Everything else lives one pointe
 - **Delete by fully qualified path only** (user rule, 2026-09-28) - every `rm` / `Remove-Item` / `del`
   target is a literal absolute path; a wildcard only in the final file-name segment, never recursive.
   Detail: `environment.md` sect. 1.
-- **Never blanket-kill `client.exe`** - a running one may be the user testing. Stop only the PIDs you
+- **Never blanket-kill `client_d.exe` (Debug) or `client.exe` (Release)** - a running one may be the user testing. Stop only the PIDs you
   launched; `LNK1168` means the exe is locked - check `Get-Process` before asking the user to close it.
 - **One `.hba` open at a time, and the Workbench STAYS OPEN** (user, 2026-10-14: "once the workshop is open, do
   not close the workshop. Leave it open, open the hba files in the same workshop."): reuse the running instance,

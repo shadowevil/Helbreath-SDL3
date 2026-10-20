@@ -510,8 +510,8 @@ namespace hb::client
 		double m_remaining = 0.0;
 		std::function<void()> m_on_keep;
 		std::function<void()> m_on_revert;
-		kit_button m_keep{ui_widgets::kit_btn_l_normal, kit_button_role::primary};
-		kit_button m_revert{ui_widgets::kit_btn_l_normal};
+		kit_button m_keep{ui_widgets::button_width::l, kit_button_role::primary};
+		kit_button m_revert{ui_widgets::button_width::l};
 	};
 
 	// Owns and renders the dialog stack: z-order, tiers, click-to-raise, drag capture and hover wheel routing.

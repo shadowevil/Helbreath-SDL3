@@ -839,6 +839,12 @@ namespace hb::client
 		}
 		// HB-0349: the frame-time window (p50 / p99 / max per section, the worst frames), on any screen
 		result["frame_times"] = json::parse(frame_timing::get().report_json());
+		// HB-0546: textured draws and texture changes in the last presented frame; the draw ms is frame_times' render row
+		const renderer::draw_stats draws = target.last_draw_stats();
+		result["draw_stats"] = {{"world_draws", draws.world_draws},
+		                        {"world_texture_changes", draws.world_texture_changes},
+		                        {"ui_draws", draws.ui_draws},
+		                        {"ui_texture_changes", draws.ui_texture_changes}};
 	}
 
 	void agent_bridge::run_reload_pivots(const json& args, game& active_game, json& result, std::string& error)

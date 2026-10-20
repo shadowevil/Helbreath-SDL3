@@ -2969,6 +2969,7 @@ namespace hb::shared::net
 		std::uint32_t owner_id = 0;            // owning OBJECT id while the owner is online (0 = nobody / free / offline)
 		std::uint64_t owner_protect_until = 0; // UTC epoch ms; before it, only owner_id may pick up (fade + gate)
 		std::uint32_t quantity = 1;            // stack quantity of this single instance (u32 so gold reaches millions)
+		std::uint16_t color_id = 0;            // the dropped copy's dye; 0 = the type's own colour
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<ground_item_appeared> deserialize(const message& received);

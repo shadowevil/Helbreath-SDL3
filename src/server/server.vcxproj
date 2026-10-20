@@ -175,7 +175,6 @@
     <ClInclude Include="chat_commands\all_chat_commands.h" />
     <ClInclude Include="chat_commands\chat_command_manager.h" />
     <ClInclude Include="chat_commands\chat_command.h" />
-    <ClInclude Include="chat_commands\chat_command_id.h" />
     <ClInclude Include="chat_commands\cmd_gm.h" />
     <ClInclude Include="chat_commands\cmd_reload.h" />
     <ClInclude Include="chat_commands\cmd_spawn.h" />

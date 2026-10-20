@@ -670,7 +670,7 @@ namespace hb::client
 					// the icon, or its recolor when the item has a tint (HB-0441)
 					const item_art::frame_ref art = item_art::resolve(
 						target, m_context.item_atlases, item_catalog::ground_atlas_sprite, gi.display_id,
-						view->ground_frame, item_art::color_of_item(m_context.content, static_cast<int>(gi.item_id)));
+						view->ground_frame, item_art::color_of_piece(m_context.content, static_cast<int>(gi.item_id), gi.color_id));
 					sprite& ground_icons = *art.art;
 					const std::size_t frame = art.frame;
 					// centre the icon's content on the tile's centre. sprite::draw places the frame top-left at

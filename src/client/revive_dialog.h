@@ -44,7 +44,7 @@ namespace hb::client
 		static constexpr int btn_bottom_pad = 8;
 
 		std::function<void()> m_on_revive;
-		kit_button m_revive{ui_widgets::kit_btn_l_normal, kit_button_role::primary};
+		kit_button m_revive{ui_widgets::button_width::l, kit_button_role::primary};
 	};
 
 } // namespace hb::client

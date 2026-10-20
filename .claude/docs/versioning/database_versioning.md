@@ -156,6 +156,11 @@ UPDATE creatures SET ...;
   checks and foreign keys, so a backfill can set rows first) - `-- phase: any` is an error that aborts the boot
   (`collect_data_migrations`), as is any value Schemata does not know - and a file without one runs after the
   schema pass. A hot content reload applies only after-schema files; the other phases wait for a restart.
+- **Every row a migration inserts into an auto-numbered table states its id explicitly** (user rule,
+  2026-10-20: "Should be a standard", HB-0639). Never rely on the `AUTO_INCREMENT` counter: a counter
+  already advanced on one database (a used-then-deleted id) gives that row a different id there, and the
+  content hash drifts from the migration's header. Pick the next unused id from the table and write it in
+  the `INSERT`. Old migrations are not edited for this.
 - A missing or empty release declaration is a **warning** (`declares no "-- release:" header`), and the
   migration is recorded as `unspecified`. It is not fatal: a comment line is not a reason to refuse
   to start a server.

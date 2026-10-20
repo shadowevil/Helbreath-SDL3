@@ -104,11 +104,11 @@ namespace hb::client
 		std::array<knob_row, knob_count> m_knobs;
 		toggle m_casts;
 		slider m_time;
-		kit_button m_add{ui_widgets::kit_btn_l_normal};
-		kit_button m_remove{ui_widgets::kit_btn_l_normal};
-		kit_button m_revert{ui_widgets::kit_btn_l_normal};
-		kit_button m_save{ui_widgets::kit_btn_l_normal, kit_button_role::primary};
-		kit_button m_close{ui_widgets::kit_btn_l_normal};
+		kit_button m_add{ui_widgets::button_width::l};
+		kit_button m_remove{ui_widgets::button_width::l};
+		kit_button m_revert{ui_widgets::button_width::l};
+		kit_button m_save{ui_widgets::button_width::l, kit_button_role::primary};
+		kit_button m_close{ui_widgets::button_width::l};
 	};
 
 } // namespace hb::client

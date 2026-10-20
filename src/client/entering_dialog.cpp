@@ -27,7 +27,7 @@ namespace hb::client
 	{
 		m_message = std::move(message);
 		m_failed = true;
-		m_button.set_frame(back_frame);
+		m_button.set_width(back_width);
 		m_button.set_role(kit_button_role::primary);
 		m_button.clear_hover();
 	}
@@ -46,8 +46,8 @@ namespace hb::client
 	void entering_dialog::on_open(screen_context& ctx)
 	{
 		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
-		m_row_h = std::max(kit_button::frame_size(buttons, cancel_frame).height,
-		                   kit_button::frame_size(buttons, back_frame).height);
+		m_row_h = std::max(kit_button::frame_size(buttons, cancel_width).height,
+		                   kit_button::frame_size(buttons, back_width).height);
 		set_content_size(content_width, page_content_height(0), ctx);
 	}
 

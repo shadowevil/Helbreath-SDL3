@@ -39,17 +39,17 @@ namespace hb::client::ui_widgets
 {
 	enum index : std::size_t
 	{
-		ui_kit = 0,      // the merged front-end kit: content_box + kit buttons + steppers + select_glow
+		ui_kit = 0,      // the merged front-end kit: content_box + steppers + select_glow + tab + scrollbar + label plate
 		hud_set = 1,     // the merged in-game set: the HUD bar + minimap frame + player marker
 		cursor = 2,      // the mouse cursor (its own texture, RGBA with soft alpha edges, drawn over every screen)
 		loading_bar = 3, // the loading-screen bar (its own texture, shown only during the load transition)
 		inventory = 4,   // the in-game inventory panel background (the wooden chest, its own texture)
 		bigmap = 5,      // the big-map dialog chrome (the wide parchment panel + 3-slice banner + close button)
 		interaction_indicator = 6, // the speech bubble bobbing over an NPC with something for the player (HB-0636)
+		buttons = 7,     // the kit buttons, loaded from sprites/ui/buttons/00 into slot 7 (HB-0546)
 
 		// former per-widget sprites, now frames of a merged sheet: the names resolve to that sheet
 		content_box = ui_kit,
-		buttons = ui_kit,
 		steppers = ui_kit,
 		select_glow = ui_kit,
 		hud = hud_set,
@@ -87,35 +87,35 @@ namespace hb::client::ui_widgets
 	};
 
 	// frames within ui_kit for the character-creation steppers (arrow + plus/minus buttons), at ui_kit indices
-	// 53-64; see character_create_screen
+	// 33-44; see character_create_screen
 	enum stepper_frame : std::size_t
 	{
-		step_arrow_left_n = 53,  // appearance cycler: previous
-		step_arrow_left_h = 54,
-		step_arrow_left_p = 55,
-		step_arrow_right_n = 56, // appearance cycler: next
-		step_arrow_right_h = 57,
-		step_arrow_right_p = 58,
-		step_minus_n = 59,       // stat stepper: decrement
-		step_minus_h = 60,
-		step_minus_p = 61,
-		step_plus_n = 62,        // stat stepper: increment
-		step_plus_h = 63,
-		step_plus_p = 64,
+		step_arrow_left_n = 33,  // appearance cycler: previous
+		step_arrow_left_h = 34,
+		step_arrow_left_p = 35,
+		step_arrow_right_n = 36, // appearance cycler: next
+		step_arrow_right_h = 37,
+		step_arrow_right_p = 38,
+		step_minus_n = 39,       // stat stepper: decrement
+		step_minus_h = 40,
+		step_minus_p = 41,
+		step_plus_n = 42,        // stat stepper: increment
+		step_plus_h = 43,
+		step_plus_p = 44,
 	};
 
-	// frames within ui_kit for the 8-slice select glow (transparent centre), at ui_kit indices 65-72; see
+	// frames within ui_kit for the 8-slice select glow (transparent centre), at ui_kit indices 45-52; see
 	// character_select_screen
 	enum select_glow_frame : std::size_t
 	{
-		glow_tl = 65,
-		glow_t = 66,
-		glow_tr = 67,
-		glow_l = 68,
-		glow_r = 69,
-		glow_bl = 70,
-		glow_b = 71,
-		glow_br = 72,
+		glow_tl = 45,
+		glow_t = 46,
+		glow_tr = 47,
+		glow_l = 48,
+		glow_r = 49,
+		glow_bl = 50,
+		glow_b = 51,
+		glow_br = 52,
 	};
 
 	// frames within the hud sprite (the in-game bottom bar; see in_game_screen HUD rendering)
@@ -191,42 +191,39 @@ namespace hb::client::ui_widgets
 	inline constexpr int hud_info_panel_width = 213;
 	inline constexpr int hud_info_panel_height = 49;
 
-	// ui_kit indices 73-74 are retired (HB-0295): the checkbox is an icon glyph now (content_box.h draw_checkbox);
-	// the slots stay as blank 1x1 frames so every later index keeps its number
-
-	// frames within ui_kit for the bottom tab button, at indices 75-83: a baked horizontal 3-slice per state
+	// frames within ui_kit for the bottom tab button, at indices 53-61: a baked horizontal 3-slice per state
 	// n/h/s (caps blit, the 1px middle tiles)
 	enum tab_frame : std::size_t
 	{
-		tab_n_left = 75, tab_n_mid = 76, tab_n_right = 77,
-		tab_h_left = 78, tab_h_mid = 79, tab_h_right = 80,
-		tab_s_left = 81, tab_s_mid = 82, tab_s_right = 83,
+		tab_n_left = 53, tab_n_mid = 54, tab_n_right = 55,
+		tab_h_left = 56, tab_h_mid = 57, tab_h_right = 58,
+		tab_s_left = 59, tab_s_mid = 60, tab_s_right = 61,
 	};
 
-	// frames within ui_kit for the content scrollbar, at indices 84-110: baked 9-slices (tl,t,tr,l,c,r,bl,b,br)
-	// for the thumb normal (84-92) and active (93-101), over the rail (102-110)
+	// frames within ui_kit for the content scrollbar, at indices 62-88: baked 9-slices (tl,t,tr,l,c,r,bl,b,br)
+	// for the thumb normal (62-70) and active (71-79), over the rail (80-88)
 	enum scrollbar_frame : std::size_t
 	{
-		thumb_n_tl = 84, thumb_n_t = 85, thumb_n_tr = 86,
-		thumb_n_l = 87, thumb_n_c = 88, thumb_n_r = 89,
-		thumb_n_bl = 90, thumb_n_b = 91, thumb_n_br = 92,
+		thumb_n_tl = 62, thumb_n_t = 63, thumb_n_tr = 64,
+		thumb_n_l = 65, thumb_n_c = 66, thumb_n_r = 67,
+		thumb_n_bl = 68, thumb_n_b = 69, thumb_n_br = 70,
 
-		thumb_a_tl = 93, thumb_a_t = 94, thumb_a_tr = 95, // active = hover / pressed (dragging)
-		thumb_a_l = 96, thumb_a_c = 97, thumb_a_r = 98,
-		thumb_a_bl = 99, thumb_a_b = 100, thumb_a_br = 101,
+		thumb_a_tl = 71, thumb_a_t = 72, thumb_a_tr = 73, // active = hover / pressed (dragging)
+		thumb_a_l = 74, thumb_a_c = 75, thumb_a_r = 76,
+		thumb_a_bl = 77, thumb_a_b = 78, thumb_a_br = 79,
 
-		rail_tl = 102, rail_t = 103, rail_tr = 104,
-		rail_l = 105, rail_c = 106, rail_r = 107,
-		rail_bl = 108, rail_b = 109, rail_br = 110,
+		rail_tl = 80, rail_t = 81, rail_tr = 82,
+		rail_l = 83, rail_c = 84, rail_r = 85,
+		rail_bl = 86, rail_b = 87, rail_br = 88,
 	};
 
-	// frames within ui_kit for the HD 9-slice title-label plate, at indices 111-119 (tl,t,tr,l,c,r,bl,b,br);
+	// frames within ui_kit for the HD 9-slice title-label plate, at indices 89-97 (tl,t,tr,l,c,r,bl,b,br);
 	// lbl_c backs the plate, the border overlays it
 	enum label_frame : std::size_t
 	{
-		lbl_tl = 111, lbl_t = 112, lbl_tr = 113,
-		lbl_l = 114, lbl_c = 115, lbl_r = 116,
-		lbl_bl = 117, lbl_b = 118, lbl_br = 119,
+		lbl_tl = 89, lbl_t = 90, lbl_tr = 91,
+		lbl_l = 92, lbl_c = 93, lbl_r = 94,
+		lbl_bl = 95, lbl_b = 96, lbl_br = 97,
 	};
 
 	// frames within content_box: only the slices; draw_content_box derives all geometry from their sizes
@@ -288,16 +285,33 @@ namespace hb::client::ui_widgets
 		loading_bar_gloss = 2, // the gloss overlay drawn on top
 	};
 
-	// frames within ui_kit for the kit buttons, at indices 33-52: five widths, widest first, each in four
-	// states (normal / hover / pressed / disabled)
-	enum button_frame : std::size_t
+	// The frame order shared by every widget family that has states (HB-0546): a family sheet lays its states out
+	// in this order, one run per variant.
+	enum class widget_state : std::size_t
 	{
-		kit_btn_xl_normal = 33, kit_btn_xl_hover = 34, kit_btn_xl_pressed = 35, kit_btn_xl_disabled = 36, // 118x18
-		kit_btn_l_normal = 37, kit_btn_l_hover = 38, kit_btn_l_pressed = 39, kit_btn_l_disabled = 40,     // 74x17
-		kit_btn_m_normal = 41, kit_btn_m_hover = 42, kit_btn_m_pressed = 43, kit_btn_m_disabled = 44,     // 53x18
-		kit_btn_s_normal = 45, kit_btn_s_hover = 46, kit_btn_s_pressed = 47, kit_btn_s_disabled = 48,     // 50x14
-		kit_btn_xs_normal = 49, kit_btn_xs_hover = 50, kit_btn_xs_pressed = 51, kit_btn_xs_disabled = 52, // 44x17
+		normal,
+		hover,
+		pressed,
+		disabled,
+		count, // not a state: the number of states, the stride between a family's variants
 	};
+	inline constexpr std::size_t widget_state_count = static_cast<std::size_t>(widget_state::count);
+
+	// The kit button widths, widest first: the variant order of `sprites/ui/buttons/00` (20 frames, width by state)
+	enum class button_width : std::size_t
+	{
+		xl, // 118x18
+		l,  // 74x17
+		m,  // 53x18
+		s,  // 50x14
+		xs, // 44x17
+	};
+
+	// The frame of a kit button of `width` in `state` within the buttons sheet
+	[[nodiscard]] constexpr std::size_t button_frame(button_width width, widget_state state)
+	{
+		return static_cast<std::size_t>(width) * widget_state_count + static_cast<std::size_t>(state);
+	}
 }
 
 // The mastery and skill icon sheet (`sprites/mastery_icons/00`, HB-0487): one 192x192 frame per icon on a 5-wide

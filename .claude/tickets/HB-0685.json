@@ -1,0 +1,20 @@
+{
+  "id": "HB-0685",
+  "summary": "Batch dialog draws; find the cause of ~25 fps 1% lows at the 60 fps cap",
+  "status": "in_progress",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-20T16:04:01Z",
+  "updated": "2026-10-20T16:11:08Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0546"
+    ]
+  },
+  "body": "User 2026-10-20: \"we want to make sure we batch dialog draws as much as possible, as they do cause hitches, but barely noticable - I suspect is the reason our 1% lows are ~25 at 60fps cap\".\n\nMeasured 2026-10-20 (HB-0546 baseline, Debug, 1920x1080, City Hall, hb_probe draw_stats): UI draws/frame - no window 150, inventory 243, settings 5148 (texture changes 35 / 48 / 69); render ms p50 1.25 / 1.45 / 3.26. Settings' 5k draws are suspected per-glyph text draws (unconfirmed).\n\nScope: find what makes dialog draws expensive (per-glyph text, per-piece kit boxes, texture interleave), batch them (e.g. one geometry batch per texture run, cached text quads/textures for static labels), and find the cause of the 1% lows (frame-time spikes, not the mean). Debug AND Release per performance_measurement.md.\n\n**Done when:** opening the heaviest dialogs costs a small, measured number of draws, and 1% lows at the 60 fps cap are measured before/after with the cause named.\n\n**Investigation 2026-10-20 (Opus, code reading, unmeasured):** the 1% low (worst 20 of last 2048 frames) needs ~800 ms of slow frames per ~34 s - repeated SPIKES, not the +2 ms settings cost. Settings draws: per-glyph text (font::draw_glyph_run, 4 passes when shadowed), thin kit slices tiled one draw per 2-px tile (slider/scrollbar rails), every row drawn under the scissor, per-frame string/clock work; ~8 SDL calls per glyph (begin/end_ui_aa state per draw); fill_rect/fill_fade uncounted. Spike suspects: first-use bakes on dialog open / UI scale, hb::log std::endl flush on the main thread, bubble-mask upload, appeared-message bursts, per-frame string allocs, vsync misses. Plan: (a) measure (frame_timing worst-12 + frame_spike journal exist; split render_hud sections, per-source draw tally, count fill_rect; Release via PresentMon/WPR externally - user's call to download); (b) single-draw tiling + glyph runs as one alpha geometry batch; (c) row culling, rebuild-on-change strings, fix spike sources.\n"
+}

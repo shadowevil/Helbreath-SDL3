@@ -1,6 +1,6 @@
 #pragma once
 
-#include "asset_ids.h" // the kit button frames
+#include "asset_ids.h" // the kit button widths and states
 #include "events.h"
 #include "renderer.h"
 #include "ui_press_state.h"
@@ -111,13 +111,13 @@ namespace hb::client
 	rect draw_standalone_title_plate(renderer& target, sprite& box, font& title_font, std::string_view title,
 	                                 int center_x, int panel_top, int gap);
 
-	// a kit button: the normal/hover/pressed frame after `base_frame` (the width's *_normal) and a centred label
+	// a kit button: the normal/hover/pressed frame of `width` and a centred label
 	void draw_kit_button(renderer& target, sprite& buttons, font& label_font, const rect& area,
-	                     std::string_view label, std::size_t base_frame, bool hovered, bool pressed);
+	                     std::string_view label, ui_widgets::button_width width, bool hovered, bool pressed);
 
 	// the same kit button drawn disabled: the normal frame darkened and a greyed label (it takes no hover or press)
 	void draw_kit_button_disabled(renderer& target, sprite& buttons, font& label_font, const rect& area,
-	                              std::string_view label, std::size_t base_frame);
+	                              std::string_view label, ui_widgets::button_width width);
 
 	// A popup's button label faces at one density: the regular face and its bold twin (screen_context hands them out).
 	struct kit_button_faces
@@ -135,7 +135,7 @@ namespace hb::client
 
 	// a popup's kit button; the role picks the label face, so the bold choice lives here alone
 	void draw_kit_button(renderer& target, sprite& buttons, const kit_button_faces& faces, const rect& area,
-	                     std::string_view label, std::size_t base_frame, bool hovered, bool pressed,
+	                     std::string_view label, ui_widgets::button_width width, bool hovered, bool pressed,
 	                     kit_button_role role);
 
 	// HB-0618: the kit's text button - one control for every kit text button, its differences properties (the frame
@@ -146,12 +146,12 @@ namespace hb::client
 	class kit_button
 	{
 	public:
-		explicit kit_button(std::size_t base_frame, kit_button_role role = kit_button_role::secondary)
-			: m_base_frame(base_frame), m_role(role)
+		explicit kit_button(ui_widgets::button_width width, kit_button_role role = kit_button_role::secondary)
+			: m_width(width), m_role(role)
 		{
 		}
 
-		void set_frame(std::size_t base_frame) { m_base_frame = base_frame; }
+		void set_width(ui_widgets::button_width width) { m_width = width; }
 		void set_role(kit_button_role role) { m_role = role; }
 		// a disabled button draws greyed and never fires; a press on it is still the button's
 		void set_enabled(bool enabled);
@@ -162,8 +162,8 @@ namespace hb::client
 		void set_focused(bool focused) { m_focused = focused; }
 
 		// the frame's own size (draw_kit_button blits it at native size), from the buttons sheet
-		[[nodiscard]] static rect frame_size(sprite& buttons, std::size_t base_frame);
-		[[nodiscard]] rect frame_size(sprite& buttons) const { return frame_size(buttons, m_base_frame); }
+		[[nodiscard]] static rect frame_size(sprite& buttons, ui_widgets::button_width width);
+		[[nodiscard]] rect frame_size(sprite& buttons) const { return frame_size(buttons, m_width); }
 		// seats the button with its top-left at (x, y), at its frame's size
 		void place(sprite& buttons, int x, int y);
 		// takes a hidden button off the screen: it neither draws a rect nor takes a press
@@ -198,7 +198,7 @@ namespace hb::client
 		void render(renderer& target, sprite& buttons, font& label_font, std::string_view label) const;
 
 	private:
-		std::size_t m_base_frame = ui_widgets::kit_btn_l_normal;
+		ui_widgets::button_width m_width = ui_widgets::button_width::l;
 		kit_button_role m_role = kit_button_role::secondary;
 		bool m_enabled = true;
 		bool m_latched = false;

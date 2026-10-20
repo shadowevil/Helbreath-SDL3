@@ -101,7 +101,7 @@ tool runs the in-session flows through the MCP server.
 import sys; sys.path.insert(0, r"<repo>\src\tools\agent_mcp")
 from hb_driver import flows, identity, running, world
 ident = identity.new_identity(r"<repo>\working\.claude-working\<role>\ident.json")
-with running.launch_client(port=8799, exe=r"<repo>\build\bin\x64\debug\client.exe") as run:
+with running.launch_client(port=8799, exe=r"<repo>\build\bin\x64\debug\client_d.exe") as run:
 	flows.create_account(run.session, ident)
 	flows.log_in(run.session, ident)
 	name = flows.create_character(run.session, ident, preset="Warrior")["name"]

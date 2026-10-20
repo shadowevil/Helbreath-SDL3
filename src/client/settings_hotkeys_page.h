@@ -77,7 +77,7 @@ namespace hb::client
 		std::vector<kit_button> m_buttons;  // indexed by input_action
 		std::vector<std::string> m_texts;   // each button's label, indexed by input_action
 		bool m_texts_built = false;
-		kit_button m_reset{ui_widgets::kit_btn_xl_normal};
+		kit_button m_reset{ui_widgets::button_width::xl};
 		rect m_area{};
 		int m_top_y = 0;
 		std::optional<input_action> m_capturing;

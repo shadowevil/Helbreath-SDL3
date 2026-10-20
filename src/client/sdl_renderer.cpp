@@ -22,6 +22,13 @@
 #include <string_view>
 #include <utility>
 
+// One textured draw for the HB-0546 draw/texture-change counters; nothing in a release build.
+#ifdef DEF_CLAUDE_TESTING
+#define COUNT_DRAW(drawn_texture) note_texture_draw(drawn_texture)
+#else
+#define COUNT_DRAW(drawn_texture) static_cast<void>(0)
+#endif
+
 namespace hb::client
 {
 	sdl_renderer::sdl_texture::sdl_texture(SDL_Texture* native, ui_smoothing smoothing)
@@ -779,10 +786,19 @@ namespace hb::client
 		}
 		SDL_RenderPresent(m_renderer);
 		++m_frame_serial;
+#ifdef DEF_CLAUDE_TESTING
+		m_draw_stats_last = m_draw_stats_building;
+		m_draw_stats_building = draw_stats{};
+		m_last_drawn_texture = nullptr;
+		m_in_world_layer = false;
+#endif
 	}
 
 	void sdl_renderer::begin_world_layer(int view_width, int view_height)
 	{
+#ifdef DEF_CLAUDE_TESTING
+		m_in_world_layer = true;
+#endif
 		// end_world_layer composites at this view size (larger than logical when zoomed out)
 		m_world_view_w = view_width;
 		m_world_view_h = view_height;
@@ -825,6 +841,9 @@ namespace hb::client
 		}
 		if (m_world_target == nullptr)
 		{
+#ifdef DEF_CLAUDE_TESTING
+			m_in_world_layer = false;
+#endif
 			return; // target creation failed earlier; the world drew straight to the window
 		}
 		// one blit scales the integer-grid target to the window and applies the sub-pixel scroll shift
@@ -839,6 +858,7 @@ namespace hb::client
 		// 10..75% world anti-aliasing: the composite's seams eased by the shader (HB-0396)
 		const bool shaded = m_world_aa_shaded && !m_custom_state_bound && m_world_aa_state != nullptr &&
 		                    SDL_SetGPURenderState(m_renderer, m_world_aa_state);
+		COUNT_DRAW(m_world_target); // counted on the world side: the composite is the world pass's last draw
 		SDL_RenderTexture(m_renderer, m_world_target, nullptr, &dest);
 		if (shaded)
 		{
@@ -846,6 +866,9 @@ namespace hb::client
 		}
 		SDL_FlushRenderer(m_renderer);
 		SDL_SetRenderLogicalPresentation(m_renderer, m_ui_width, m_logical_height, ui_mode);
+#ifdef DEF_CLAUDE_TESTING
+		m_in_world_layer = false;
+#endif
 	}
 
 	void sdl_renderer::begin_light_layer()
@@ -928,6 +951,7 @@ namespace hb::client
 			return;
 		}
 		SDL_SetTextureBlendMode(m_light_target, SDL_BLENDMODE_MUL);
+		COUNT_DRAW(m_light_target);
 		SDL_RenderTexture(m_renderer, m_light_target, nullptr, nullptr);
 	}
 
@@ -1002,6 +1026,7 @@ namespace hb::client
 			return;
 		}
 		SDL_SetTextureBlendMode(m_overexpose_target, SDL_BLENDMODE_ADD);
+		COUNT_DRAW(m_overexpose_target);
 		SDL_RenderTexture(m_renderer, m_overexpose_target, nullptr, nullptr);
 	}
 
@@ -1903,9 +1928,11 @@ namespace hb::client
 		}};
 		if (!SDL_SetGPURenderState(m_renderer, m_circle_aa_state))
 		{
+			COUNT_DRAW(m_circle_compose);
 			SDL_RenderTexture(m_renderer, m_circle_compose, &source, &dest); // square, but nothing lost
 			return;
 		}
+		COUNT_DRAW(m_circle_compose);
 		SDL_RenderGeometry(m_renderer, m_circle_compose, corners.data(), static_cast<int>(corners.size()),
 		                   quad_indices.data(), quad_index_count);
 		SDL_SetGPURenderState(m_renderer, nullptr);
@@ -1962,6 +1989,7 @@ namespace hb::client
 		}
 		// alpha-blended, so the unstamped ground stays visible under the footprints
 		SDL_SetTextureBlendMode(m_depth.texture, SDL_BLENDMODE_BLEND);
+		COUNT_DRAW(m_depth.texture);
 		SDL_RenderTexture(m_renderer, m_depth.texture, nullptr, nullptr);
 	}
 
@@ -2052,6 +2080,7 @@ namespace hb::client
 			return;
 		}
 		SDL_SetTextureBlendMode(m_shadow_mask_target, SDL_BLENDMODE_MUL);
+		COUNT_DRAW(m_shadow_mask_target);
 		SDL_RenderTexture(m_renderer, m_shadow_mask_target, nullptr, nullptr);
 	}
 
@@ -2114,6 +2143,7 @@ namespace hb::client
 		}
 		// one additive blit of the masked pool onto the light layer
 		SDL_SetTextureBlendMode(m_light_merge_target, SDL_BLENDMODE_ADD);
+		COUNT_DRAW(m_light_merge_target);
 		SDL_RenderTexture(m_renderer, m_light_merge_target, nullptr, nullptr);
 	}
 
@@ -2158,6 +2188,7 @@ namespace hb::client
 		apply_ui_scale(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h);
 		note_draw_bounds(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h);
 		const bool smoothed = begin_ui_aa(to_sdl(source_texture));
+		COUNT_DRAW(native);
 		SDL_RenderTexture(m_renderer, native, &source_rect, &dest_rect);
 		end_ui_aa(smoothed);
 	}
@@ -2175,6 +2206,7 @@ namespace hb::client
 		apply_ui_scale(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h);
 		// center = nullptr rotates about the destination's center
 		note_draw_bounds(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h);
+		COUNT_DRAW(native);
 		SDL_RenderTextureRotated(m_renderer, native, &source_rect, &dest_rect, angle_degrees, nullptr,
 		                         SDL_FLIP_NONE);
 	}
@@ -2192,6 +2224,7 @@ namespace hb::client
 		apply_ui_scale(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h);
 		note_draw_bounds(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h);
 		const bool smoothed = begin_ui_aa(to_sdl(source_texture));
+		COUNT_DRAW(native);
 		SDL_RenderTexture(m_renderer, native, &source_rect, &dest_rect);
 		end_ui_aa(smoothed);
 	}
@@ -2236,6 +2269,7 @@ namespace hb::client
 		apply_ui_scale(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h, snap); // text/fill smooth; HD chrome snaps
 		note_draw_bounds(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h);
 		const bool smoothed = begin_ui_aa(to_sdl(source_texture));
+		COUNT_DRAW(native);
 		SDL_RenderTexture(m_renderer, native, &source_rect, &dest_rect);
 		end_ui_aa(smoothed);
 	}
@@ -2301,6 +2335,7 @@ namespace hb::client
 		apply_ui_scale(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h, snap);
 		note_draw_bounds(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h);
 		const bool smoothed = begin_ui_aa(to_sdl(source_texture));
+		COUNT_DRAW(native);
 		SDL_RenderTexture(m_renderer, native, &source_rect, &dest_rect);
 		end_ui_aa(smoothed);
 		SDL_SetTextureBlendMode(native, SDL_BLENDMODE_BLEND); // restore (textures are shared/cached)
@@ -2311,6 +2346,27 @@ namespace hb::client
 	}
 
 #ifdef DEF_CLAUDE_TESTING
+	sdl_renderer::draw_stats sdl_renderer::last_draw_stats() const
+	{
+		return m_draw_stats_last;
+	}
+
+	void sdl_renderer::note_texture_draw(const SDL_Texture* drawn)
+	{
+		const bool changed = drawn != m_last_drawn_texture;
+		m_last_drawn_texture = drawn;
+		if (m_in_world_layer)
+		{
+			++m_draw_stats_building.world_draws;
+			m_draw_stats_building.world_texture_changes += changed ? 1U : 0U;
+		}
+		else
+		{
+			++m_draw_stats_building.ui_draws;
+			m_draw_stats_building.ui_texture_changes += changed ? 1U : 0U;
+		}
+	}
+
 	void sdl_renderer::note_blend_draw(std::uint32_t blend)
 	{
 		frame_mark mark = frame_mark::blend_additive;
@@ -2437,12 +2493,14 @@ namespace hb::client
 		                          static_cast<float>(pixels.height) / scale_y};
 		if (angle_degrees != 0.0)
 		{
+			COUNT_DRAW(native);
 			SDL_RenderTextureRotated(m_renderer, native, &source_rect, &dest_rect, angle_degrees, nullptr,
 			                         SDL_FLIP_NONE);
 		}
 		else
 		{
 			const bool smoothed = begin_ui_aa(to_sdl(source_texture));
+			COUNT_DRAW(native);
 			SDL_RenderTexture(m_renderer, native, &source_rect, &dest_rect);
 			end_ui_aa(smoothed);
 		}
@@ -2483,6 +2541,7 @@ namespace hb::client
 		const quad_corners corner_vs{v0, v0, v1, v1};
 		std::array<SDL_Vertex, quad_corner_count> vertices{};
 		quad_vertices(corner_xs, corner_ys, tint, corner_us, corner_vs, vertices.data());
+		COUNT_DRAW(native);
 		SDL_RenderGeometry(m_renderer, native, vertices.data(), static_cast<int>(vertices.size()), quad_indices.data(),
 		                   quad_index_count);
 		SDL_SetTextureBlendMode(native, SDL_BLENDMODE_BLEND); // restore (textures are shared/cached)
@@ -2548,6 +2607,7 @@ namespace hb::client
 			}
 		}
 		SDL_SetTextureBlendMode(native, SDL_BLENDMODE_ADD);
+		COUNT_DRAW(native);
 		SDL_RenderGeometry(m_renderer, native, m_quad_batch_vertices.data(),
 		                   static_cast<int>(m_quad_batch_vertices.size()), m_quad_batch_indices.data(),
 		                   static_cast<int>(m_quad_batch_indices.size()));
@@ -2780,11 +2840,13 @@ namespace hb::client
 		if (m_circle_mask != nullptr && m_alpha_mult_blend != 0)
 		{
 			SDL_SetTextureBlendMode(m_circle_mask, static_cast<SDL_BlendMode>(m_alpha_mult_blend));
+			COUNT_DRAW(m_circle_mask);
 			SDL_RenderTexture(m_renderer, m_circle_mask, nullptr, &region);
 		}
 		// composite the disc back to the same logical rect; the presentation scales it to the output
 		SDL_SetRenderTarget(m_renderer, m_circle_saved_target);
 		m_circle_saved_target = nullptr;
+		COUNT_DRAW(m_circle_compose);
 		SDL_RenderTexture(m_renderer, m_circle_compose, &region, &region);
 	}
 

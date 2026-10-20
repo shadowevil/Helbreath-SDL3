@@ -1,18 +1,18 @@
 {
   "id": "HB-0639",
   "summary": "Migrations must state explicit ids for rows in auto-numbered tables (0102/0103 relied on the counter)",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "sql",
   "target_patch": "next",
   "tags": [],
   "author": "pm",
   "created": "2026-10-19T01:16:15Z",
-  "updated": "2026-10-19T01:16:15Z",
+  "updated": "2026-10-20T15:28:43Z",
   "links": {
     "commits": [],
     "files": [],
     "tickets": []
   },
-  "body": "Data migrations 0102/0103 inserted creature_spawns rows without explicit ids and relied on the AUTO_INCREMENT counter. On DEV, id 287 had already been used up by the counter, so Kestra's spawn (creature 109, map 1, (101,61)) landed at 288 and the dev hb_world content hash drifted from the 0108 header. It was fixed by hand on DEV on 2026-10-18 (288 -> 287 in creature_spawns and hb_gamedata.spawned_creatures, snapshot set 20261018-201542-kestra-spawn-renumber).\n\nFollow-up: write a rule in database_versioning.md that every row a migration inserts into an auto-numbered table states its id explicitly. Do not change any old migration.\n"
+  "body": "Data migrations 0102/0103 inserted creature_spawns rows without explicit ids and relied on the AUTO_INCREMENT counter. On DEV, id 287 had already been used up by the counter, so Kestra's spawn (creature 109, map 1, (101,61)) landed at 288 and the dev hb_world content hash drifted from the 0108 header. It was fixed by hand on DEV on 2026-10-18 (288 -> 287 in creature_spawns and hb_gamedata.spawned_creatures, snapshot set 20261018-201542-kestra-spawn-renumber).\n\nFollow-up: write a rule in database_versioning.md that every row a migration inserts into an auto-numbered table states its id explicitly. Do not change any old migration.\n\nRule written 2026-10-20 in .claude/docs/versioning/database_versioning.md (Authoring a data migration): every inserted row in an auto-numbered table states its id. User: \"Should be a standard\". No old migration changed.\n"
 }

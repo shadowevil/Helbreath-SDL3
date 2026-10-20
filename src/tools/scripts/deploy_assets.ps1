@@ -67,9 +67,9 @@ if ($Side -eq 'client')
 	}
 	catch
 	{
-		if (Get-Process client -ErrorAction SilentlyContinue)
+		if (Get-Process client, client_d -ErrorAction SilentlyContinue)
 		{
-			throw "client asset deploy failed while client.exe is running: a changed .hba archive cannot be replaced while a client has it mounted. Close the client and build or deploy again. ($_)"
+			throw "client asset deploy failed while client.exe or client_d.exe is running: a changed .hba archive cannot be replaced while a client has it mounted. Close the client and build or deploy again. ($_)"
 		}
 		throw
 	}

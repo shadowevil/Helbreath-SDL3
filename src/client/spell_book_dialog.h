@@ -326,9 +326,9 @@ namespace hb::client
 		std::array<int, dev_page_count> m_dev_selected_row{-1, -1}; // per dev page (effects, magic)
 		// the dev footer's kit buttons, in dev_button order; a blend pick stays latched (its pressed frame)
 		std::array<kit_button, dev_button_count> m_dev_buttons{
-			kit_button{ui_widgets::kit_btn_xs_normal}, kit_button{ui_widgets::kit_btn_xs_normal},
-			kit_button{ui_widgets::kit_btn_xs_normal}, kit_button{ui_widgets::kit_btn_xs_normal},
-			kit_button{ui_widgets::kit_btn_xs_normal}};
+			kit_button{ui_widgets::button_width::xs}, kit_button{ui_widgets::button_width::xs},
+			kit_button{ui_widgets::button_width::xs}, kit_button{ui_widgets::button_width::xs},
+			kit_button{ui_widgets::button_width::xs}};
 		rect m_dev_button_size{}; // the kit XS frame's own size
 		std::optional<effect_player::blend_mode> m_blend; // nullopt = use the effect's JSON default_blend
 		// each study row's requirement figures, laid out once per spell (render_study_tail runs every frame)

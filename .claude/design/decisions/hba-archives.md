@@ -29,7 +29,7 @@ the other's split set; C++ hbacli selftest covers a spanned round-trip + missing
 (`items`, `entity`, `tiles`, `minimaps`, `sound`, `general`) under `<out>/data/`, one spritesheet
 entry per pak sprite (`<prefix>/NN`, gaps kept), level 9, no encryption; only categories whose final
 compressed size exceeds the cap split (today just `minimaps.hba`). **Status: DONE (2026-07-08)** -
-the format + toolkit are built AND the game is wired onto them (new runtime layout `client.exe` +
+the format + toolkit are built AND the game is wired onto them (new runtime layout `client.exe` (Release; Debug is `client_d.exe`) +
 `/data/*.hba` + `/data/maps`). The client reads every shipped asset
 (sprites, tiles, entities, objects, UI, minimaps, fonts, audio, and all data JSON) from
 `data/*.hba` via a file-backed lazy VFS (`src/client/asset_archives.*`: `load_group`

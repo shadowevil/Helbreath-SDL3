@@ -48,7 +48,7 @@ section 2a. A single-client session never has to think about any of this.
 1. Build debug: `& "C:\Program Files\Microsoft Visual Studio\18\Community\MSBuild\Current\Bin\MSBuild.exe" helbreath.slnx /p:Configuration=Debug /p:Platform=x64 /m /v:minimal /nologo`
 2. Run it **from `bin/client`**, in a **real window** - there is no headless mode any more:
    ```powershell
-   Start-Process -FilePath '.\client.exe' -ArgumentList '--start-screen','login' `
+   Start-Process -FilePath '.\client_d.exe' -ArgumentList '--start-screen','login' `
      -WorkingDirectory (Resolve-Path '.\bin\client') -PassThru
    ```
    **Do not set `SDL_VIDEODRIVER=offscreen`.** The renderer asks for SDL's `gpu` backend on `vulkan`
@@ -82,16 +82,16 @@ section 2a. A single-client session never has to think about any of this.
    `main_menu` at t~3.5 s). Any OTHER start screen runs the stages inside `initialize()`, before the bridge is up.
    The loading screen has no widgets (`hb_widgets` reports nothing); read it with a screenshot.
    The bridge is compiled ONLY into DEBUG builds, so the DEBUG client must be what's deployed.
-   **Fallback when `bin/client/client.exe` is the Release build** (found 2026-09-29): it has no bridge and
-   answers `--agent-bridge-port` with `unknown argument`. Run the Debug exe where it was built and point it
-   at the deployed assets, keeping the working directory at `bin/client`:
+   **Fallback when `bin/client/client_d.exe` is missing** (only `client.exe`, the Release build, is
+   there; it has no bridge and answers `--agent-bridge-port` with `unknown argument`). Run the Debug exe
+   where it was built and point it at the deployed assets, keeping the working directory at `bin/client`:
    ```powershell
    $root = Resolve-Path '.\bin\client'
-   Start-Process -FilePath (Resolve-Path '.\build\bin\x64\debug\client.exe') `
+   Start-Process -FilePath (Resolve-Path '.\build\bin\x64\debug\client_d.exe') `
      -ArgumentList '--asset-root',"$root",'--start-screen','login' `
      -WorkingDirectory $root -PassThru
    ```
-   This leaves `bin/client/client.exe` alone. The same launch works per port in sect. 2a.
+   This leaves the deployed `bin/client` exes alone. The same launch works per port in sect. 2a.
 3. **Rebuilding while a client runs fails** the deploy copy (the exe is locked). Stop the client first.
    Also: BOTH Debug and Release deploy to `bin/client` (last build wins), and Release has NO bridge - so
    if you build Release, build Debug again afterward or `bin/client` will hold a bridgeless exe (or use the
@@ -132,12 +132,12 @@ clients driven from one MCP server.
    ```powershell
    $root = Resolve-Path '.\bin\client'
    foreach ($port in 8791..8796) {
-     Start-Process -FilePath "$root\client.exe" `
+     Start-Process -FilePath "$root\client_d.exe" `
        -ArgumentList '--start-screen','login','--agent-bridge-port',"$port" `
        -WorkingDirectory $root -PassThru
    }
    ```
-   **Record the PIDs.** Stopping only your own is a binding rule - a `client.exe` you did not launch
+   **Record the PIDs.** Stopping only your own is a binding rule - a `client_d.exe` or `client.exe` you did not launch
    may be the user testing.
 2. **`hb_clients {action:"discover"}`** - scans 8791-8798, registers whatever answers, and drops
    auto-registered entries that no longer do. It reports each client's port, whether it answers, and

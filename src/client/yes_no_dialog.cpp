@@ -28,7 +28,7 @@ namespace hb::client
 		// fit the message, the optional checkbox row and the button row (the widest fixed element)
 		const int line = ctx.dialog_font_regular.get_line_height();
 		const int checkbox_row = has_dont_ask() ? checkbox_h + checkbox_to_button_gap : 0;
-		const rect button = kit_button::frame_size(ctx.ui_widgets[ui_widgets::buttons], button_frame);
+		const rect button = kit_button::frame_size(ctx.ui_widgets[ui_widgets::buttons], answer_width);
 		m_content_h = content_top_pad + message_lines * line + message_to_checkbox_gap + checkbox_row + button.height +
 		              btn_bottom_pad;
 		set_content_size(kit_button::pair_width(ctx.ui_widgets[ui_widgets::buttons], m_yes, m_no), m_content_h, ctx);

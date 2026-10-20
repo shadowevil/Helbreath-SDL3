@@ -264,7 +264,7 @@ namespace hb::client
 		bool m_preview_mode = false; // showing the full-screen scale preview instead of the settings controls
 		slider m_preview_bar;        // the action-bar-size track bar shown in the preview
 		slider m_preview_ui;         // the UI-scale track bar shown in the preview
-		kit_button m_preview_done{ui_widgets::kit_btn_l_normal, kit_button_role::primary}; // leaves the preview
+		kit_button m_preview_done{ui_widgets::button_width::l, kit_button_role::primary}; // leaves the preview
 
 		// every catalog row's control, built and seeded from the config in the constructor
 		settings_control_bank m_controls;
@@ -285,7 +285,7 @@ namespace hb::client
 		int m_glow_size = 0;
 		int m_fx_out_w = 0;
 		int m_fx_out_h = 0;
-		kit_button m_back{ui_widgets::kit_btn_l_normal};
+		kit_button m_back{ui_widgets::button_width::l};
 		// the scale rows' inline Preview buttons, parallel to the selected category's rows (placed only where a row
 		// has one)
 		std::vector<kit_button> m_row_previews;

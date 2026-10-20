@@ -2057,14 +2057,30 @@ namespace hb::client
 		}
 		m_history_cursor = -1; // typing a character ends a history cycle (HB-0495)
 		// an invoker at position zero is consumed on the keystroke; a leading backslash escapes it
-		if (incoming.text.size() == 1 && handle_invoker_text(incoming.text.front()))
+		// a paste is the same keystrokes at once: leading invokers are consumed one by one (HB-0601);
+		// text before the caret or mid-line never reaches here as an invoker, exactly as when typed
+		std::size_t consumed = 0;
+		while (consumed < incoming.text.size() && handle_invoker_text(incoming.text[consumed]))
+		{
+			++consumed;
+		}
+		if (consumed > 0 && consumed == incoming.text.size())
 		{
 			return true;
 		}
 		// whatever fell through ends a pending escape, and re-fills the line past an armed clear
 		m_escape_pending = false;
 		m_channel_clear_presses = 0;
-		live_field().handle_event(incoming);
+		if (consumed == 0)
+		{
+			live_field().handle_event(incoming);
+		}
+		else
+		{
+			event remainder = incoming;
+			remainder.text.erase(0, consumed);
+			live_field().handle_event(remainder);
+		}
 		update_picker(); // a ':' opens the list, a shortcode character filters it, a closing ':' converts
 		return true;
 	}

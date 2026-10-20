@@ -79,9 +79,9 @@ namespace hb::client
 		text_box_group m_boxes;
 		overlay m_overlay;
 		server_request m_request;
-		std::array<kit_button, button_count> m_buttons{kit_button{ui_widgets::kit_btn_l_normal},
-		                                               kit_button{ui_widgets::kit_btn_l_normal},
-		                                               kit_button{ui_widgets::kit_btn_l_normal}};
+		std::array<kit_button, button_count> m_buttons{kit_button{ui_widgets::button_width::l},
+		                                               kit_button{ui_widgets::button_width::l},
+		                                               kit_button{ui_widgets::button_width::l}};
 		// the password cap, said on the label row (HB-0107): built and right-aligned to the field once
 		std::string m_password_hint;
 		int m_password_hint_x = field_x;

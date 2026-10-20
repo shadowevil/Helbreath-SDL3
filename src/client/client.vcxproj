@@ -40,6 +40,10 @@
   <PropertyGroup>
     <LocalDebuggerWorkingDirectory>$(SolutionDir)bin\client\</LocalDebuggerWorkingDirectory>
     <DebuggerFlavor>WindowsLocalDebugger</DebuggerFlavor>
+    <!-- Debug is client_d.exe, Release is client.exe (HB-0683): both live side by side in bin/client.
+         The linker's default PDB name follows TargetName, so client_d.pdb / client.pdb. -->
+    <TargetName Condition="'$(Configuration)'=='Debug'">client_d</TargetName>
+    <TargetName Condition="'$(Configuration)'!='Debug'">client</TargetName>
   </PropertyGroup>
   <ItemDefinitionGroup>
     <ClCompile>
@@ -498,7 +502,7 @@
     <ItemGroup>
       <!-- The client's own non-system run-time DLLs, named explicitly: $(OutDir) is shared with the
            servers, so a glob would ship any server-side DLL that lands there. Add a DLL here only
-           when client.exe imports it (dumpbin /dependents). -->
+           when the client exe imports it (dumpbin /dependents). -->
       <ClientRuntimeDll Include="$(OutDir)SDL3.dll" />
     </ItemGroup>
     <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(SolutionDir)bin\client" SkipUnchangedFiles="true" />

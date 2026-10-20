@@ -1,0 +1,18 @@
+{
+  "id": "HB-0683",
+  "summary": "Debug client is client_d.exe, Release client is client.exe",
+  "status": "in_review",
+  "severity": "low",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-20T15:41:14Z",
+  "updated": "2026-10-20T15:49:05Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User request 2026-10-20: \"We should postfix the client based on release/debug - client_d.exe - debug, client.exe - release\".\n\nWhy it matters now: a Release solution build deploys its client.exe into bin/client over the Debug one (measured 2026-10-20), so the testing/bridge client silently becomes Release. With distinct names both live side by side in bin/client.\n\nTouches (grep `client\\.exe`, 40 hits / 23 files): src/client/client.vcxproj (TargetName per configuration), src/tools/scripts/deploy_assets.ps1, src/tools/agent_mcp (hb_driver/client_process.py, common.py, hb_flow.py, README), gen_third_party_notices.py, CLAUDE.md, .claude/docs/environment.md, agent_bridge_playbook.md, .claude/agents/test.md and client.md, decisions/hba-archives.md. Old tickets are history - leave them.\n\n**Done when:** a Debug build produces bin/client/client_d.exe and a Release build bin/client/client.exe, the agent bridge launches client_d.exe, and docs/agent briefs name the right exe.\n\n**2026-10-20:** done. Release -> bin/client/client.exe (4.3 MB), Debug -> bin/client/client_d.exe (23 MB), both built and deployed side by side. Bridge default exe client_d.exe; docs/briefs updated. Bridge launch with the new name is verified at the next test-agent run.\n"
+}

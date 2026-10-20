@@ -89,6 +89,7 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="game\character_creation.h" />
+    <ClInclude Include="game\chat_command_id.h" />
     <ClInclude Include="game\chat_command_parse.h" />
     <ClInclude Include="game\rich_text_parse.h" />
     <ClInclude Include="db\cell_readers.h" />

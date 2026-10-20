@@ -599,9 +599,6 @@
     <ClInclude Include="chat_commands\cmd_remove_item.h">
       <Filter>helbreath\chat\commands\cmd</Filter>
     </ClInclude>
-    <ClInclude Include="chat_commands\chat_command_id.h">
-      <Filter>helbreath\chat\commands</Filter>
-    </ClInclude>
     <ClInclude Include="active_status.h">
       <Filter>helbreath\spells</Filter>
     </ClInclude>

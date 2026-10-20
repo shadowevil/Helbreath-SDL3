@@ -25,7 +25,7 @@ namespace hb::client
 		  m_paths(std::move(paths)), m_on_confirm(std::move(on_confirm)), m_on_timeout(std::move(on_timeout)),
 		  m_wearer_sex(wearer_sex),
 		  m_focus(default_index < m_paths.size() ? default_index : 0),
-		  m_path_buttons(m_paths.size(), kit_button{ui_widgets::kit_btn_l_normal})
+		  m_path_buttons(m_paths.size(), kit_button{ui_widgets::button_width::l})
 	{
 		set_size(content_width, max_content_height);
 		// the counts are fixed for the window's life: built once, never per frame
@@ -71,7 +71,7 @@ namespace hb::client
 		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
 		if (on_list())
 		{
-			const int button_h = kit_button::frame_size(buttons, ui_widgets::kit_btn_l_normal).height;
+			const int button_h = kit_button::frame_size(buttons, ui_widgets::button_width::l).height;
 			const int count = static_cast<int>(m_paths.size());
 			m_content_h = content_pad + count * button_h + std::max(0, count - 1) * path_button_gap + content_pad;
 			m_footer_h = 0;

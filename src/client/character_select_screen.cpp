@@ -57,7 +57,7 @@ namespace hb::client
 	void character_select_screen::layout_buttons()
 	{
 		sprite& buttons = m_context.ui_widgets[ui_widgets::buttons];
-		const rect nav = kit_button::frame_size(buttons, ui_widgets::kit_btn_xl_normal);
+		const rect nav = kit_button::frame_size(buttons, ui_widgets::button_width::xl);
 		const int nav_total = button_count * nav.width + (button_count - 1) * nav_button_gap;
 		const int nav_first_x = (native_width - nav_total) / 2;
 		for (int i = 0; i < button_count; ++i)

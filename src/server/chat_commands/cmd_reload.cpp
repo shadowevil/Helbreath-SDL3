@@ -1,6 +1,6 @@
 #include "server/chat_commands/cmd_reload.h"
 
-#include "server/chat_commands/chat_command_id.h"
+#include "shared/game/chat_command_id.h"
 #include "server/world_runtime.h"
 
 #include <cstdint>

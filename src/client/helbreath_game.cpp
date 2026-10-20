@@ -105,6 +105,12 @@ namespace hb::client
 		{
 			return false;
 		}
+		// the kit buttons are their own family sheet, loaded into the ui_widgets collection's next slot (HB-0546)
+		if (!m_ui_widgets.load_sharp_group(target, *m_assets, ui_buttons_group, ui_widgets::buttons,
+		                                   ui_widgets::bake_density, m_sharp_resampler, &m_ui_frame_sizes))
+		{
+			return false;
+		}
 
 		// the world-text and emoji faces at SCREEN density: world text sits on the display's pixel grid, and
 		// the emoji face is pinned so the LRU cannot evict it from under chat

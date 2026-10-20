@@ -279,7 +279,7 @@ def build_parser():
 	                 help="append 'pid port' here (under working/; relative = from the repo root)")
 	sub.add_argument("--backup-dir", required=True, type=repo_path,
 	                 help="byte copies of client.json etc. (under working/; relative = from the repo root)")
-	sub.add_argument("--exe", help="client exe (default: bin/client/client.exe if Debug, else the Debug build)")
+	sub.add_argument("--exe", help="client exe (default: bin/client/client_d.exe, else the Debug build output)")
 	sub.add_argument("--start-screen", default=client_process.default_start_screen)
 	sub.add_argument("--mute", choices=("config", "bridge", "none"), default="config",
 	                 help="config: master_muted written to client.json before launch (default); bridge: clicked")

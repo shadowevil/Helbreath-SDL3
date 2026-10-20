@@ -98,7 +98,7 @@ namespace hb::client
 
 	void character_create_screen::layout_preset_buttons()
 	{
-		m_preset_buttons.assign(m_presets.size(), kit_button{ui_widgets::kit_btn_l_normal});
+		m_preset_buttons.assign(m_presets.size(), kit_button{ui_widgets::button_width::l});
 		const int count = static_cast<int>(m_presets.size());
 		if (count == 0)
 		{
@@ -107,7 +107,7 @@ namespace hb::client
 		// a uniform grid: as many buttons per row as fit, wrapping to more rows, rows stacked up from the band's
 		// bottom; each button is its frame's own size
 		sprite& buttons = m_context.ui_widgets[ui_widgets::buttons];
-		const rect size = kit_button::frame_size(buttons, ui_widgets::kit_btn_l_normal);
+		const rect size = kit_button::frame_size(buttons, ui_widgets::button_width::l);
 		const int usable = form_panel.width - 2 * preset_band_edge;
 		const int per_row = std::max(1, (usable + preset_btn_gap) / (size.width + preset_btn_gap));
 		const int rows = (count + per_row - 1) / per_row;

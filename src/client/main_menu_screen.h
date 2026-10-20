@@ -108,8 +108,8 @@ namespace hb::client
 		double m_elapsed = 0.0; // drives the torch flicker
 
 		std::array<kit_button, button_count> m_buttons{
-			kit_button{ui_widgets::kit_btn_l_normal}, kit_button{ui_widgets::kit_btn_l_normal},
-			kit_button{ui_widgets::kit_btn_l_normal}, kit_button{ui_widgets::kit_btn_l_normal}};
+			kit_button{ui_widgets::button_width::l}, kit_button{ui_widgets::button_width::l},
+			kit_button{ui_widgets::button_width::l}, kit_button{ui_widgets::button_width::l}};
 		std::size_t m_focus = button_login; // sticky focus: the hovered button, or the arrows' pick
 	};
 

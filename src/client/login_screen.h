@@ -118,8 +118,8 @@ namespace hb::client
 		bool m_waiting_shown = false; // the overlay advanced from Connecting to Waiting
 
 		// Login / Return, seated once in the constructor; the remember checkbox's pointer (it toggles on the release)
-		kit_button m_login{ui_widgets::kit_btn_l_normal};
-		kit_button m_return{ui_widgets::kit_btn_l_normal};
+		kit_button m_login{ui_widgets::button_width::l};
+		kit_button m_return{ui_widgets::button_width::l};
 		press_state m_remember_press;
 
 		bool m_remember = false;       // the remember-username checkbox state

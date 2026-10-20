@@ -402,23 +402,24 @@ namespace hb::client
 
 		// each button is the smallest kit frame (m -> l -> xl) that fits its label: the art draws at native size
 		layout.buttons = m_button_specs;
-		static constexpr std::array<std::size_t, 3> kit_frames = {
-			ui_widgets::kit_btn_m_normal, ui_widgets::kit_btn_l_normal, ui_widgets::kit_btn_xl_normal};
+		static constexpr std::array<ui_widgets::button_width, 3> kit_widths = {
+			ui_widgets::button_width::m, ui_widgets::button_width::l, ui_widgets::button_width::xl};
 		int row_w = 0;
 		int btn_h_max = 0;
 		for (bar_button& button : layout.buttons)
 		{
 			const int label_w = m_context.font_label.measure_text(button.label);
-			button.base_frame = kit_frames.back(); // widest as the fallback for very long labels
-			for (const std::size_t frame : kit_frames)
+			button.width = kit_widths.back(); // widest as the fallback for very long labels
+			for (const ui_widgets::button_width width : kit_widths)
 			{
-				if (buttons.get_frame(frame).logical_width() >= label_w + 2 * button_label_pad)
+				const auto candidate = buttons.get_frame(ui_widgets::button_frame(width, ui_widgets::widget_state::normal));
+				if (candidate.logical_width() >= label_w + 2 * button_label_pad)
 				{
-					button.base_frame = frame;
+					button.width = width;
 					break;
 				}
 			}
-			const auto chosen = buttons.get_frame(button.base_frame);
+			const auto chosen = buttons.get_frame(ui_widgets::button_frame(button.width, ui_widgets::widget_state::normal));
 			button.area.width = chosen.logical_width();
 			button.area.height = chosen.logical_height();
 			btn_h_max = std::max(btn_h_max, button.area.height);
@@ -476,7 +477,7 @@ namespace hb::client
 		layout.controls.reserve(layout.buttons.size());
 		for (const bar_button& button : layout.buttons)
 		{
-			kit_button& control = layout.controls.emplace_back(button.base_frame);
+			kit_button& control = layout.controls.emplace_back(button.width);
 			control.place(buttons, button.area.x, button.area.y);
 			control.track_pointer(m_pointer_x, m_pointer_y); // a re-list under a resting cursor keeps its hover
 		}

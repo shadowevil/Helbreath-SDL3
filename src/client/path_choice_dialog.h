@@ -103,8 +103,8 @@ namespace hb::client
 		int m_footer_h = 0;                // the page's footer band (0 on the list)
 
 		std::vector<kit_button> m_path_buttons; // one per path, in m_paths order
-		kit_button m_back{ui_widgets::kit_btn_m_normal};
-		kit_button m_confirm{ui_widgets::kit_btn_m_normal, kit_button_role::primary};
+		kit_button m_back{ui_widgets::button_width::m};
+		kit_button m_confirm{ui_widgets::button_width::m, kit_button_role::primary};
 		item_row m_item_row;
 		std::vector<rect> m_row_rects; // the open page's item cards, from the last layout
 		int m_page_top = 0;             // the scrolled top of the content, from the last layout

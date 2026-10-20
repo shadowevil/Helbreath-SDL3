@@ -63,7 +63,7 @@ namespace hb::client
 		m_element_line = ctx.dialog_font_label.get_line_height();
 		m_circle_line = ctx.dialog_font_title.get_line_height();
 		m_row_height = row_pad_top + m_name_line + m_element_line + row_pad_bottom;
-		m_dev_button_size = kit_button::frame_size(ctx.ui_widgets[ui_widgets::buttons], ui_widgets::kit_btn_xs_normal);
+		m_dev_button_size = kit_button::frame_size(ctx.ui_widgets[ui_widgets::buttons], ui_widgets::button_width::xs);
 
 		// study mode's auto-advance row: the taller of the checkbox and the label line, plus padding; sized in
 		// every book, since a normal one simply never lays it out

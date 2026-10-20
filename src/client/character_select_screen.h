@@ -227,13 +227,13 @@ namespace hb::client
 
 		// the action row, then each dialog's answer pair; all fire on a release inside their own press
 		std::array<kit_button, button_count> m_nav_buttons{
-			kit_button{ui_widgets::kit_btn_xl_normal}, kit_button{ui_widgets::kit_btn_xl_normal},
-			kit_button{ui_widgets::kit_btn_xl_normal}, kit_button{ui_widgets::kit_btn_xl_normal},
-			kit_button{ui_widgets::kit_btn_xl_normal}};
-		kit_button m_delete_yes{ui_widgets::kit_btn_l_normal, kit_button_role::primary};
-		kit_button m_delete_no{ui_widgets::kit_btn_l_normal};
-		kit_button m_password_change{ui_widgets::kit_btn_l_normal, kit_button_role::primary};
-		kit_button m_password_cancel{ui_widgets::kit_btn_l_normal};
+			kit_button{ui_widgets::button_width::xl}, kit_button{ui_widgets::button_width::xl},
+			kit_button{ui_widgets::button_width::xl}, kit_button{ui_widgets::button_width::xl},
+			kit_button{ui_widgets::button_width::xl}};
+		kit_button m_delete_yes{ui_widgets::button_width::l, kit_button_role::primary};
+		kit_button m_delete_no{ui_widgets::button_width::l};
+		kit_button m_password_change{ui_widgets::button_width::l, kit_button_role::primary};
+		kit_button m_password_cancel{ui_widgets::button_width::l};
 
 		std::vector<hb::shared::game::player> m_characters; // one per filled slot
 		std::vector<doll> m_slot_dolls;

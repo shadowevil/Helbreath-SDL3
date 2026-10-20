@@ -2134,7 +2134,7 @@ namespace hb::server
 		// plus a 1/bag_ceiling_headroom_divisor share), at least bag_ceiling_floor, never past the wire's bound.
 		[[nodiscard]] int bag_slot_ceiling() const;
 		// THE GATE for any grant allowed past the limit (a soulbound return, a quest reward that must land): the
-		// slots it may still fill under the ceiling. No such path exists yet; bag_intake_of stops at the limit.
+		// slots it may still fill under the ceiling. Used by plan_starter_items; bag_intake_of stops at the limit.
 		[[nodiscard]] int slots_under_ceiling(const client_session& session) const;
 		// Rows the snapshot can still carry (currency and storage included): what a new row needs, whatever slots say.
 		[[nodiscard]] static int rows_free(const client_session& session);

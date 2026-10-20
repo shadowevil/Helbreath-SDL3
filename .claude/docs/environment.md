@@ -89,12 +89,12 @@ cores; measured 2026-07-29 with `/clp:PerformanceSummary`, not re-measured since
 "takes minutes" is not compiling: cancelling one leaves `cl.exe` blocked forever on a dead output pipe,
 holding locks the NEXT build inherits. Diagnose by CPU time, not wall clock: `Get-Process cl | Select
 CPU` - near-zero CPU over minutes is an orphan, while a healthy build is ~7x parallel. To clear it, stop
-the orphaned `cl`, `Tracker` and `MSBuild` processes (build tools, unlike `client.exe`) and rebuild.
+the orphaned `cl`, `Tracker` and `MSBuild` processes (build tools, unlike `client_d.exe` / `client.exe`) and rebuild.
 
 **Never run two builds of `helbreath.slnx` at once.** Agents share one output tree
 (`build/bin/x64/<config>`), so a build is a critical section across the team (found 2026-09-08). Two
 concurrent builds corrupt each other's link step, and the error looks nothing like a race:
-- `LNK1168` names `client.exe` or a server exe - something is RUNNING and holding the output. Ask the
+- `LNK1168` names `client_d.exe`, `client.exe` or a server exe - something is RUNNING and holding the output. Ask the
   user to close it; never blanket-kill (sect. 3).
 - `LNK1104` on `shared.lib` or an intermediate `.obj` - something is WRITING it, and that is another
   build. Do not go hunting for a build-configuration fault.
@@ -143,7 +143,7 @@ project's `<TargetName>` is `worldserver` - there is no `server.exe`, and its lo
 archive is a snapshot with its files held for the life of the client, so replacing one in `bin/client` is
 REFUSED with a sharing violation instead of breaking later reads. An unchanged archive deploys fine with a
 client running (robocopy skips it); a changed one makes the deploy fail in about a second with "client asset
-deploy failed while client.exe is running ... Close the client and build or deploy again", and nothing is
+deploy failed while client.exe or client_d.exe is running ... Close the client and build or deploy again", and nothing is
 copied. If the running client is not one you launched, ask the user to close it.
 
 **`stage/` -> `bin/client` can silently go stale.** The copy is the client project's post-build step, so
@@ -179,9 +179,10 @@ client, you can fully check if my client is open."): before a deploy that needs 
 
 Anything else logs `unknown argument` - that list is exhaustive, so a flag not on it does not exist.
 The only client testing path is the agent bridge; there is no capture flag or environment hook, and
-none is coming back. **`bin/client/client.exe` is whichever configuration built last, and Release has
-no bridge**: it answers `--agent-bridge-port` with `unknown argument` (found 2026-09-29). For bridge
-work run the Debug exe in place - `build/bin/x64/debug/client.exe` with the working directory
+none is coming back. **The Debug build makes `bin/client/client_d.exe` and the Release build makes
+`bin/client/client.exe` (HB-0683); both live side by side, and Release has no bridge**: `client.exe`
+answers `--agent-bridge-port` with `unknown argument`. For bridge work run `client_d.exe` (or, if it is
+missing, `build/bin/x64/debug/client_d.exe`) with the working directory
 `bin/client` and `--asset-root bin/client` (`agent_bridge_playbook.md` sect. 2).
 
 `--start-screen` takes a closed set (`helbreath_game.cpp`): `menu, loading, account, settings, exit,
@@ -202,7 +203,7 @@ area (the agent bridge keeps answering), and `window.cpp` forces a window that S
 shown before the renderer exists. So `-WindowStyle Minimized` no longer keeps it hidden - launch it
 normally and minimize it as a separate step once it is up.
 
-**A running `client.exe` may be the user testing.** A build that fails with `LNK1168` is telling you the
+**A running `client_d.exe` or `client.exe` may be the user testing.** A build that fails with `LNK1168` is telling you the
 exe is locked. Track the PIDs you launch yourself and stop only those - never a blanket
 `Stop-Process -Name client`. If a client you did not launch holds it, ask the user to close it.
 

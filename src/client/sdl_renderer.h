@@ -101,6 +101,7 @@ namespace hb::client
 		void begin_draw_bounds() override;
 		[[nodiscard]] bool end_draw_bounds(rect& bounds) override;
 #ifdef DEF_CLAUDE_TESTING
+		[[nodiscard]] draw_stats last_draw_stats() const override;
 		void debug_blit_depth() override;
 		[[nodiscard]] bool debug_read_occluder(int x, int y, color& out) override;
 #endif
@@ -375,6 +376,8 @@ namespace hb::client
 		// Logs a refused blend once per `flag`; the caller says what the player loses.
 		void warn_blend_unsupported(bool& flag, std::string_view blend_name, std::string_view consequence);
 #ifdef DEF_CLAUDE_TESTING
+		// Counts one textured draw and, when `drawn` is not the previous draw's texture, one texture change.
+		void note_texture_draw(const SDL_Texture* drawn);
 		// Counts one successful blended draw on the frame, by which blend it used (the perf.frame marks).
 		void note_blend_draw(std::uint32_t blend);
 #endif
@@ -534,6 +537,10 @@ namespace hb::client
 		bool m_output_space = false;       // between enter_output_space and leave_output_space
 		std::uint64_t m_frame_serial = 0;  // advanced by present()
 #ifdef DEF_CLAUDE_TESTING
+		draw_stats m_draw_stats_building;      // this frame, filled by note_texture_draw
+		draw_stats m_draw_stats_last;          // the last presented frame
+		const SDL_Texture* m_last_drawn_texture = nullptr;
+		bool m_in_world_layer = false;         // between begin_world_layer and the end_world_layer composite
 		bool m_render_scaled = false;      // set_render_scale is not 1:1 (the debug map overview)
 		// the bridge's injected cursor (logical) and the real mouse (window points) when it was injected; the
 		// injected one stands only while the real mouse has not moved since

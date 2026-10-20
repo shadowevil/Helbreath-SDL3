@@ -435,7 +435,7 @@ namespace hb::client
 	rect settings_screen::back_button_rect() const
 	{
 		const hb::shared::sprite_sheet::sprite_frame f =
-			m_context.ui_widgets[ui_widgets::buttons].get_frame(ui_widgets::kit_btn_l_normal);
+			m_context.ui_widgets[ui_widgets::buttons].get_frame(ui_widgets::button_frame(ui_widgets::button_width::l, ui_widgets::widget_state::normal));
 		const int ui_w = m_context.target.ui_width();
 		return rect{(ui_w - f.logical_width()) / 2, content_bottom + back_button_gap, f.logical_width(),
 		            f.logical_height()};
@@ -466,7 +466,7 @@ namespace hb::client
 			return rect{0, 0, 0, 0};
 		}
 		const hb::shared::sprite_sheet::sprite_frame f =
-			m_context.ui_widgets[ui_widgets::buttons].get_frame(ui_widgets::kit_btn_s_normal);
+			m_context.ui_widgets[ui_widgets::buttons].get_frame(ui_widgets::button_frame(ui_widgets::button_width::s, ui_widgets::widget_state::normal));
 		// LEFT of the control, so the control keeps its place in the shared column
 		return rect{ctrl.x - preview_btn_gap - f.logical_width(),
 		            ctrl.y + (ctrl.height - f.logical_height()) / 2, f.logical_width(), f.logical_height()};
@@ -492,7 +492,7 @@ namespace hb::client
 	rect settings_screen::preview_done_rect() const
 	{
 		const hb::shared::sprite_sheet::sprite_frame f =
-			m_context.ui_widgets[ui_widgets::buttons].get_frame(ui_widgets::kit_btn_l_normal);
+			m_context.ui_widgets[ui_widgets::buttons].get_frame(ui_widgets::button_frame(ui_widgets::button_width::l, ui_widgets::widget_state::normal));
 		const int ui_w = m_context.target.ui_width();
 		return rect{ui_w - side_margin - f.logical_width(), title_y + preview_done_y_offset, f.logical_width(),
 		            f.logical_height()};
@@ -607,7 +607,7 @@ namespace hb::client
 		if (m_rows_category != m_selected || m_row_previews.size() != rows.size())
 		{
 			m_rows_category = m_selected;
-			m_row_previews.assign(rows.size(), kit_button{ui_widgets::kit_btn_s_normal});
+			m_row_previews.assign(rows.size(), kit_button{ui_widgets::button_width::s});
 			m_rows.reset_labels(rows.size());
 		}
 		m_scroll.set_viewport(panel_inner_rect());

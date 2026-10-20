@@ -15,13 +15,13 @@ namespace hb::client
 	namespace
 	{
 		// every binding shows in the widest kit frame, so "Ctrl+Shift+F12" fits
-		constexpr std::size_t binding_frame = ui_widgets::kit_btn_xl_normal;
+		constexpr ui_widgets::button_width binding_width = ui_widgets::button_width::xl;
 	} // namespace
 
 	settings_hotkeys_page::settings_hotkeys_page(const settings_row_style& style)
 		: m_rows(style)
 	{
-		m_buttons.assign(input_action_count, kit_button{binding_frame});
+		m_buttons.assign(input_action_count, kit_button{binding_width});
 		m_texts.assign(input_action_count, std::string{});
 	}
 
@@ -34,7 +34,7 @@ namespace hb::client
 	int settings_hotkeys_page::need_width(screen_context& ctx) const
 	{
 		font& body = ctx.dialog_font_regular;
-		const int button_w = kit_button::frame_size(ctx.ui_widgets[ui_widgets::buttons], binding_frame).width;
+		const int button_w = kit_button::frame_size(ctx.ui_widgets[ui_widgets::buttons], binding_width).width;
 		int need = 0;
 		for (const action_def& def : action_defs())
 		{

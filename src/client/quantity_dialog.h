@@ -66,8 +66,8 @@ namespace hb::client
 		int m_content_h = placeholder_content_h; // computed in on_open to fit the rows; drives page_content_height + the panel size
 
 		count_stepper m_count; // the numeric field between its -/+ studs
-		kit_button m_confirm{ui_widgets::kit_btn_l_normal, kit_button_role::primary};
-		kit_button m_cancel{ui_widgets::kit_btn_l_normal};
+		kit_button m_confirm{ui_widgets::button_width::l, kit_button_role::primary};
+		kit_button m_cancel{ui_widgets::button_width::l};
 	};
 
 } // namespace hb::client

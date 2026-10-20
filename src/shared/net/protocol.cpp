@@ -4890,6 +4890,7 @@ namespace hb::shared::net
 		writer.write_u32(owner_id);
 		writer.write_u64(owner_protect_until);
 		writer.write_u32(quantity);
+		writer.write_u16(color_id);
 		return writer.take();
 	}
 
@@ -4905,6 +4906,7 @@ namespace hb::shared::net
 			value.owner_id = reader.read_u32();
 			value.owner_protect_until = reader.read_u64();
 			value.quantity = reader.read_u32();
+			value.color_id = reader.read_u16();
 		});
 	}
 

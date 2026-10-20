@@ -817,38 +817,35 @@ namespace hb::client
 	}
 
 	void draw_kit_button(renderer& target, sprite& buttons, font& label_font, const rect& area,
-	                     std::string_view label, std::size_t base_frame, bool hovered, bool pressed)
+	                     std::string_view label, ui_widgets::button_width width, bool hovered, bool pressed)
 	{
-		// button-state frames sit consecutively per width (normal / hover / pressed; asset_ids.h button_frame)
-		constexpr std::size_t button_frame_hover_offset = 1;
-		constexpr std::size_t button_frame_pressed_offset = 2;
-
-		std::size_t frame = base_frame;
+		ui_widgets::widget_state state = ui_widgets::widget_state::normal;
 		if (pressed)
 		{
-			frame = base_frame + button_frame_pressed_offset;
+			state = ui_widgets::widget_state::pressed;
 		}
 		else if (hovered)
 		{
-			frame = base_frame + button_frame_hover_offset;
+			state = ui_widgets::widget_state::hover;
 		}
-		buttons.draw(target, frame, area.x, area.y);
+		buttons.draw(target, ui_widgets::button_frame(width, state), area.x, area.y);
 		draw_kit_button_label(target, label_font, area, label, ui_colors::button_label);
 	}
 
 	void draw_kit_button_disabled(renderer& target, sprite& buttons, font& label_font, const rect& area,
-	                              std::string_view label, std::size_t base_frame)
+	                              std::string_view label, ui_widgets::button_width width)
 	{
-		buttons.draw_tinted(target, base_frame, area.x, area.y, ui_colors::button_disabled_tint);
+		buttons.draw_tinted(target, ui_widgets::button_frame(width, ui_widgets::widget_state::normal), area.x, area.y,
+		                    ui_colors::button_disabled_tint); // the normal frame tinted, as before the split
 		draw_kit_button_label(target, label_font, area, label, ui_colors::button_label_disabled);
 	}
 
 	void draw_kit_button(renderer& target, sprite& buttons, const kit_button_faces& faces, const rect& area,
-	                     std::string_view label, std::size_t base_frame, bool hovered, bool pressed,
+	                     std::string_view label, ui_widgets::button_width width, bool hovered, bool pressed,
 	                     kit_button_role role)
 	{
 		font& label_font = role == kit_button_role::primary ? faces.bold : faces.regular;
-		draw_kit_button(target, buttons, label_font, area, label, base_frame, hovered, pressed);
+		draw_kit_button(target, buttons, label_font, area, label, width, hovered, pressed);
 	}
 
 	// ------------------------------------------------------------------ kit_button
@@ -862,9 +859,9 @@ namespace hb::client
 		}
 	}
 
-	rect kit_button::frame_size(sprite& buttons, std::size_t base_frame)
+	rect kit_button::frame_size(sprite& buttons, ui_widgets::button_width width)
 	{
-		const auto frame = buttons.get_frame(base_frame);
+		const auto frame = buttons.get_frame(ui_widgets::button_frame(width, ui_widgets::widget_state::normal));
 		return rect{0, 0, frame.logical_width(), frame.logical_height()};
 	}
 
@@ -938,10 +935,10 @@ namespace hb::client
 #endif
 		if (!m_enabled)
 		{
-			draw_kit_button_disabled(target, buttons, label_font, m_bounds, label, m_base_frame);
+			draw_kit_button_disabled(target, buttons, label_font, m_bounds, label, m_width);
 			return;
 		}
-		draw_kit_button(target, buttons, label_font, m_bounds, label, m_base_frame, m_focused || m_press.hot(),
+		draw_kit_button(target, buttons, label_font, m_bounds, label, m_width, m_focused || m_press.hot(),
 		                m_latched || m_press.pressed());
 	}
 

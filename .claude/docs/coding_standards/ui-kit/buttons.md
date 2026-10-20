@@ -21,8 +21,8 @@ glyph in a small well), and `press_state`, the pointer core both share.
 
 ## API (`content_box.h`, `ui_icon_button.h`, `ui_press_state.h`)
 
-- `kit_button(base_frame, role = kit_button_role::secondary)`; `set_frame`, `set_role`, `set_enabled`.
-- `kit_button::frame_size(sprite& buttons, base_frame)` and `place(buttons, x, y)`: the rect is the frame's own
+- `kit_button(button_width, role = kit_button_role::secondary)`; `set_width`, `set_role`, `set_enabled`.
+- `kit_button::frame_size(sprite& buttons, button_width)` and `place(buttons, x, y)`: the rect is the frame's own
   size, read from the sheet. `unplace()` takes a hidden button off screen.
 - `kit_button::place_centred_pair(buttons, first, second, area, y, gap = pair_gap)` and `pair_width(...)`: a
   modal's answer row, centred, and its width (the row sizes the panel).
@@ -35,9 +35,11 @@ glyph in a small well), and `press_state`, the pointer core both share.
 - `kit_button_role`: `secondary` (regular label: Cancel, No, Close) and `primary` (bold: OK, Yes, Buy).
   `kit_button_faces{regular, bold}` come from `screen_context::general_button_faces()` /
   `dialog_button_faces()`.
-- Underneath: `draw_kit_button(target, buttons, font, area, label, base_frame, hovered, pressed)` (+ a faces/role
-  overload and `draw_kit_button_disabled`). Frames are consecutive per width: `base_frame` + 0 normal, +1 hover,
-  +2 pressed.
+- Underneath: `draw_kit_button(target, buttons, font, area, label, width, hovered, pressed)` (+ a faces/role
+  overload and `draw_kit_button_disabled`). The frame is `ui_widgets::button_frame(width, state)` in the
+  separate sheet `ui_widgets::buttons` (`sprites/ui/buttons/00`, width by state: normal / hover / pressed /
+  disabled). `widget_state` and `button_width` are shared enums in `asset_ids.h`; a future family sheet reuses
+  `widget_state` and orders its frames the same way.
 - `icon_button`: `set_icon(codepoint)` (a `ui_icons.h` constant), `set_bounds`, `set_enabled`, `cancel_press`,
   `render(target, icon_face)`, `handle_event(event, audio, activated)`; `icon_button_font(fonts, draw_scale)`,
   `icon_button_size` (18), `icon_button_em`.
@@ -49,8 +51,8 @@ glyph in a small well), and `press_state`, the pointer core both share.
 Adapted from `yes_no_dialog.cpp` (place in layout, render, route events, cancel on modal):
 
 ```cpp
-// header: kit_button m_yes{button_frame, kit_button_role::primary};
-//         kit_button m_no{button_frame, kit_button_role::secondary};
+// header: kit_button m_yes{answer_width, kit_button_role::primary};
+//         kit_button m_no{answer_width, kit_button_role::secondary};
 
 void my_dialog::layout_page(int /*page*/, const rect& area, int /*top_y*/, screen_context& ctx)
 {
@@ -94,7 +96,7 @@ list rows).
 
 ## Properties and variants (extend, don't fork)
 
-Differences between kit buttons are PROPERTIES of `kit_button`: the frame width (`base_frame`), the `role`, and
+Differences between kit buttons are PROPERTIES of `kit_button`: the frame width (`button_width`), the `role`, and
 `enabled`. A new look (a danger button, a round one) is a new property with its own render path inside
 `kit_button`, never a `button_round` or `button_yellow` sibling (user, 2026-10-16). Same for `icon_button`: another
 glyph is `set_icon`, another look is a property.
@@ -103,7 +105,7 @@ glyph is `set_icon`, another look is a property.
 
 - **The rect must equal the frame's own size.** `draw_kit_button` blits the frame at its NATIVE size, no
   stretching, and only centres the label on the rect you pass. Query the frame
-  (`buttons.get_frame(ui_widgets::kit_btn_*_normal).logical_width()/logical_height()`, or `kit_button::place`) and
+  (`buttons.get_frame(ui_widgets::button_frame(width, ui_widgets::widget_state::normal)).logical_width()/logical_height()`, or `kit_button::place`) and
   never trust the size comments in `asset_ids.h`: they go stale when art is re-baked.
 - **Activation is release-inside** (index, "Before writing UI"): fires on a left release inside a press that began
   inside; dragging off cancels. A disabled button still takes (and swallows) the press so it never reaches what is

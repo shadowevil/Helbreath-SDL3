@@ -452,6 +452,17 @@ namespace hb::client
 		virtual void pop_translation() = 0;
 
 #ifdef DEF_CLAUDE_TESTING
+		// Textured draws and texture changes (a draw whose texture differs from the previous draw's) in the last
+		// presented frame, split at the world composite: world = inside the world layer, ui = everything else.
+		struct draw_stats
+		{
+			std::uint32_t world_draws = 0;
+			std::uint32_t world_texture_changes = 0;
+			std::uint32_t ui_draws = 0;
+			std::uint32_t ui_texture_changes = 0;
+		};
+		[[nodiscard]] virtual draw_stats last_draw_stats() const = 0;
+
 		// Saves the current frame to a PNG (the agent bridge's hb_screenshot command).
 		virtual bool save_screenshot(const std::filesystem::path& output_path) = 0;
 

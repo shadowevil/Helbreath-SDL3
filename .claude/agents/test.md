@@ -63,7 +63,7 @@ Messages are a working channel, never a record: anything that must survive the t
 - Read `.claude/docs/environment.md` sect. 4 (verifying a change) and
   `.claude/docs/agent_bridge_playbook.md` before your first command. The bridge argument names are
   not guessable and the coordinate model has three spaces - the playbook is not optional reading.
-- **Never blanket-kill `client.exe` or the servers.** A running client may be the user mid-test.
+- **Never blanket-kill `client_d.exe`, `client.exe` or the servers.** A running client may be the user mid-test.
   Track the PIDs you launch and stop only those. If a client you did not launch is in the way, say
   so and stop - do not kill it.
 - **The dev servers are the PM's** (user rule, 2026-09-28): "They should request a restart - unless
@@ -167,10 +167,10 @@ This is the whole job, so it is spelled out.
   come back - off a software renderer no player runs, with every shader path disabled. That is what
   makes it a trap. There is no headless mode; minimize the window.
 - **Launch the client with the working directory `bin/client`** - the asset root and HUD scale resolve
-  wrong otherwise. The exe is `bin/client/client.exe` when that is a Debug build; when it is the Release
-  build (no bridge - it answers `--agent-bridge-port` with `unknown argument`, found 2026-09-29), run
-  `build/bin/x64/debug/client.exe` with the working directory `bin/client` and
-  `--asset-root bin/client` (playbook sect. 2).
+  wrong otherwise. The testing exe is `bin/client/client_d.exe` (the Debug build; the Release
+  `client.exe` beside it has no bridge - it answers `--agent-bridge-port` with `unknown argument`). If
+  `client_d.exe` is missing, run `build/bin/x64/debug/client_d.exe` with the working directory `bin/client`
+  and `--asset-root bin/client` (playbook sect. 2).
 - **`bin/client` can be stale.** If the build was skipped, an edited archive never reached the
   running game and you will verify the wrong bytes. Confirm with a hash of the `stage/` and
   `bin/client` copy before trusting an asset-dependent result. Archives mount once at startup, so an
