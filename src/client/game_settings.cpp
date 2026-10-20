@@ -50,6 +50,8 @@ namespace hb::client
 		constexpr std::string_view key_confirm_sell = "confirm_sell";
 		constexpr std::string_view old_key_confirm_sell = "shop_skip_sell_confirm"; // the OPPOSITE sense
 		constexpr std::string_view key_run_toggle = "run_toggle";
+		// HB-0633: the hotkey table's own section, beside "game"
+		constexpr std::string_view key_hotkeys_section = "hotkeys";
 		constexpr std::string_view key_chat_font_offset = "chat_font_offset";
 		constexpr std::string_view key_friend_online_notice = "friend_online_notice"; // HB-0563
 
@@ -125,6 +127,10 @@ namespace hb::client
 		try
 		{
 			const nlohmann::json document = client_config::parse_with_comments(file);
+			if (const auto saved = document.find(key_hotkeys_section); saved != document.end())
+			{
+				settings.hotkeys.load_json(*saved);
+			}
 			if (!document.contains("game"))
 			{
 				return settings;
@@ -228,7 +234,11 @@ namespace hb::client
 		game[key_run_toggle] = settings.run_toggle;
 		game["spell_study_auto_advance"] = settings.spell_study_auto_advance;
 		game["status_feed_seconds"] = settings.status_feed_seconds;
-		return client_config::save_section(config_path, "game", std::move(game));
+		// both sections are written whatever the first did; save_section logs its own failure
+		const bool game_saved = client_config::save_section(config_path, "game", std::move(game));
+		const bool hotkeys_saved =
+			client_config::save_section(config_path, key_hotkeys_section, settings.hotkeys.to_json());
+		return game_saved && hotkeys_saved;
 	}
 
 } // namespace hb::client

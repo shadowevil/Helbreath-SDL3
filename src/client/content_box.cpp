@@ -893,6 +893,27 @@ namespace hb::client
 		return first.frame_size(buttons).width + gap + second.frame_size(buttons).width;
 	}
 
+	void kit_button::place_centred_row(sprite& buttons, std::span<kit_button* const> row, const rect& area, int y,
+	                                   int gap)
+	{
+		int x = area.x + (area.width - row_width(buttons, row, gap)) / 2;
+		for (kit_button* button : row)
+		{
+			button->place(buttons, x, y);
+			x += button->bounds().width + gap;
+		}
+	}
+
+	int kit_button::row_width(sprite& buttons, std::span<kit_button* const> row, int gap)
+	{
+		int width = row.empty() ? 0 : gap * static_cast<int>(row.size() - 1);
+		for (const kit_button* button : row)
+		{
+			width += button->frame_size(buttons).width;
+		}
+		return width;
+	}
+
 	bool kit_button::handle_event(const event& incoming, sound_manager& audio, bool& activated)
 	{
 		const bool inside = m_bounds.width > 0 && m_bounds.contains(incoming.x, incoming.y);

@@ -52,6 +52,14 @@ namespace hb::server
 			return;
 		}
 
+		// 0a2. a station in use (HB-0661): an item-use state, like talking to an NPC - the player stays put until a hit,
+		//      Cancel, closing the window or a warp ends it.
+		if (session.station_locked)
+		{
+			reject(hb::shared::net::move_reject_reason::immobile);
+			return;
+		}
+
 		// 0b. Moving cancels the cast (spells.md 4.35b), on the request's arrival - the client has already let the
 		//     cast go. No mana refund: none was spent. The cancel starts the move hold, so 0c refuses this step.
 		//     Ahead of the stagger, which changes nothing: a hit cancels before it flinches.
@@ -141,6 +149,7 @@ namespace hb::server
 		session.step_from_y = session.entity.tile_y();
 		session.entity.start_move(step_dir, running);
 		sync_tile(session);
+		cancel_pending_swing(session.entity.id()); // an accepted step cancels a swing short of its impact (HB-0637)
 		// Only an accepted step charges the budget, so a lost tile race may retry at once (1999's
 		// m_bIsMoveBlocked). Do not move this above the validation.
 		spend_move_budget(session, now, move_floor);
@@ -251,8 +260,18 @@ namespace hb::server
 	{
 		// Resolve the destination via spawn validation (-1 -> the map's initial point, facing south); an invalid
 		// one aborts. Returns whether the warp landed.
-		const auto spawn =
+		std::optional<spawn_point> spawn =
 			m_maps.resolve_spawn(teleport.dest_map_id, teleport.dest_x, teleport.dest_y, default_spawn_facing);
+		// HB-0645: an anchor under an object's footprint (a rock) is no reason to abort a sliding warp; the slide
+		// below lands beside it. A terrain-blocked anchor still aborts.
+		const hb::shared::game::map_data* anchor_map = m_maps.map_of(teleport.dest_map_id);
+		if (!spawn && landing == warp_landing::nearest_free && anchor_map != nullptr &&
+		    anchor_map->is_object_blocked(teleport.dest_x, teleport.dest_y) &&
+		    (anchor_map->attributes[anchor_map->index(teleport.dest_x, teleport.dest_y)] &
+		     hb::shared::game::map_flags::blocked) == 0)
+		{
+			spawn = spawn_point{teleport.dest_x, teleport.dest_y, default_spawn_facing};
+		}
 		if (!spawn)
 		{
 			log::warning("teleport aborted: '{}' -> {} ({},{}) is not a valid destination", session.name,
@@ -306,6 +325,7 @@ namespace hb::server
 		// And any wind-up, or it would land on the map just left; with a notice, since the player did not ask
 		// (spells.md 4.35f).
 		cancel_cast(session, hb::shared::net::notice_code::cast_interrupted, m_now_seconds);
+		cancel_pending_swing(session.entity.id()); // a warped swing lands nowhere (HB-0637)
 
 		// The map points fire on a map change only: a same-map warp leaves nothing.
 		if (changes_map)

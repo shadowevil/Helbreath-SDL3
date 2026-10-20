@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -662,9 +663,26 @@ namespace hb::server
 		return maps;
 	}
 
-	bool world_runtime::map_respawns(bool map_has_player, double now) const
+	bool world_runtime::map_respawns(std::int64_t map_id, bool map_has_player, double now) const
 	{
-		return map_has_player || now < m_boot_spawn_window_end_seconds;
+		if (map_has_player)
+		{
+			return true;
+		}
+		// Inside its boot round's window only: a map whose round has not started stays asleep.
+		const auto found = m_boot_map_start_seconds.find(map_id);
+		return found != m_boot_map_start_seconds.end() && now >= found->second &&
+		       now < found->second + m_creature_tuning.boot_spawn_window_seconds;
+	}
+
+	double world_runtime::boot_window_end_of(std::int64_t map_id, double now) const
+	{
+		// 0 until the map's round has started, so an unstarted map is never granted a future window. Only
+		// respawn_spawn reaches activate_fresh_spawn: GM and world-control spawns get no boot-window activation.
+		const auto found = m_boot_map_start_seconds.find(map_id);
+		return found != m_boot_map_start_seconds.end() && now >= found->second
+		           ? found->second + m_creature_tuning.boot_spawn_window_seconds
+		           : 0.0;
 	}
 
 	void world_runtime::respawn_creatures(double now)
@@ -676,7 +694,7 @@ namespace hb::server
 		{
 			const bool map_has_player = occupied.contains(spawn.map_id);
 			// An empty map is skipped whole: a countdown already running keeps its time for the next arrival.
-			if (map_respawns(map_has_player, now))
+			if (map_respawns(spawn.map_id, map_has_player, now))
 			{
 				respawn_spawn(spawn, now, map_has_player);
 			}
@@ -684,7 +702,7 @@ namespace hb::server
 		for (const random_spawn_rule& rule : m_creatures.random_spawns())
 		{
 			const bool map_has_player = occupied.contains(rule.map_id);
-			if (map_respawns(map_has_player, now))
+			if (map_respawns(rule.map_id, map_has_player, now))
 			{
 				respawn_random(rule, now, map_has_player);
 			}
@@ -898,8 +916,9 @@ namespace hb::server
 	{
 		// It walks off its spawn tile out of sight; a player who comes near keeps it going past the window.
 		const double fresh_spawn_window_end = now + m_creature_tuning.spawn_active_seconds;
-		// Without a player in the boot window, stay active until the boot window closes.
-		const double until = map_has_player ? fresh_spawn_window_end : std::max(fresh_spawn_window_end, m_boot_spawn_window_end_seconds);
+		// Without a player in its map's boot window, stay active until that window closes.
+		const double until =
+			map_has_player ? fresh_spawn_window_end : std::max(fresh_spawn_window_end, boot_window_end_of(fresh.map_id, now));
 		activate_creature(fresh, now, until);
 	}
 
@@ -913,15 +932,97 @@ namespace hb::server
 
 	void world_runtime::open_boot_window(double now)
 	{
-		m_boot_spawn_window_end_seconds = now + m_creature_tuning.boot_spawn_window_seconds;
 		m_boot_window_cost = boot_window_cost{};
-		for (npc& subject : m_npcs)
+		plan_boot_rounds(now);
+		m_boot_spawn_window_end_seconds =
+			(m_boot_rounds.empty() ? now : m_boot_rounds.back().start_seconds) + m_creature_tuning.boot_spawn_window_seconds;
+		wake_boot_rounds(now);
+	}
+
+	// A map added after boot (none is today: the maps load once, in the constructor) belongs to no round, so it
+	// behaves as after the window closes: asleep and not respawning until a player is in it.
+	void world_runtime::plan_boot_rounds(double now)
+	{
+		m_boot_rounds.clear();
+		m_boot_next_round = 0;
+		m_boot_map_start_seconds.clear();
+		// Ordered by map id, the later rounds' order: stable across boots, whatever the creature counts drift to.
+		std::map<std::int64_t, std::size_t> live_per_map;
+		for (const map_identity& loaded : m_maps.loaded_maps())
+		{
+			live_per_map[loaded.id] = 0; // a map with no creature yet still opens for respawn
+		}
+		for (const npc& subject : m_npcs)
 		{
 			if (!subject.dead)
 			{
-				activate_creature(subject, now, m_boot_spawn_window_end_seconds);
-				++m_boot_window_cost.activated;
+				++live_per_map[subject.map_id];
 			}
+		}
+		boot_round homes;
+		boot_round towns;
+		std::vector<boot_round> rest;
+		for (const auto& [map_id, count] : live_per_map)
+		{
+			boot_round* round = nullptr;
+			if (map_id == m_starting_map_id || map_id == m_aresden_home_map_id || map_id == m_elvine_home_map_id)
+			{
+				round = &homes;
+			}
+			else if (town_of_map(map_id).has_value())
+			{
+				round = &towns;
+			}
+			else
+			{
+				if (rest.empty() || (rest.back().creatures != 0 && rest.back().creatures + count > boot_round_creature_budget))
+				{
+					rest.emplace_back();
+				}
+				round = &rest.back();
+			}
+			round->map_ids.push_back(map_id);
+			round->creatures += count;
+		}
+		const auto append = [this, now](boot_round&& round)
+		{
+			if (round.map_ids.empty())
+			{
+				return; // no gap left for a round with nothing to open
+			}
+			round.start_seconds = now + static_cast<double>(m_boot_rounds.size()) * boot_round_interval_seconds();
+			for (const std::int64_t map_id : round.map_ids)
+			{
+				m_boot_map_start_seconds[map_id] = round.start_seconds;
+			}
+			m_boot_rounds.push_back(std::move(round));
+		};
+		append(std::move(homes));
+		append(std::move(towns));
+		for (boot_round& round : rest)
+		{
+			append(std::move(round));
+		}
+	}
+
+	void world_runtime::wake_boot_rounds(double now)
+	{
+		while (m_boot_next_round < m_boot_rounds.size() && m_boot_rounds[m_boot_next_round].start_seconds <= now)
+		{
+			boot_round& round = m_boot_rounds[m_boot_next_round];
+			++m_boot_next_round;
+			const std::unordered_set<std::int64_t> maps(round.map_ids.begin(), round.map_ids.end());
+			// From max(now, start): a stalled tick that wakes several rounds still gives each its full window.
+			const double until = std::max(now, round.start_seconds) + m_creature_tuning.boot_spawn_window_seconds;
+			for (npc& subject : m_npcs)
+			{
+				if (!subject.dead && maps.contains(subject.map_id))
+				{
+					activate_creature(subject, now, until);
+					++round.woken;
+				}
+			}
+			m_boot_window_cost.activated += round.woken;
 		}
 	}
 
@@ -947,10 +1048,13 @@ namespace hb::server
 			                       : 0.0;
 		};
 		const boot_window_cost& cost = m_boot_window_cost;
-		log::info("world: boot window - {} creature(s) active for {:.0f} s: sim tick mean {:.3f} ms, max {:.3f} ms over "
-		          "{} tick(s); the {:.0f} s after it: mean {:.3f} ms, max {:.3f} ms over {} tick(s); {} creature(s) "
-		          "still awake",
-		          cost.activated, m_creature_tuning.boot_spawn_window_seconds, mean_ms(cost.inside),
+		log::info("world: boot window - {} creature(s) woken in {} round(s) {:.0f} s apart, each active for {:.0f} s "
+		          "({:.0f} s in all): sim tick mean {:.3f} ms, max {:.3f} ms over {} tick(s); the {:.0f} s after it: mean "
+		          "{:.3f} ms, max {:.3f} ms over {} tick(s); {} creature(s) still awake",
+		          cost.activated, m_boot_rounds.size(), boot_round_interval_seconds(),
+		          m_creature_tuning.boot_spawn_window_seconds,
+		          m_boot_rounds.empty() ? 0.0 : m_boot_spawn_window_end_seconds - m_boot_rounds.front().start_seconds,
+		          mean_ms(cost.inside),
 		          cost.inside.max_seconds * units::milliseconds_per_second, cost.inside.ticks,
 		          boot_window_report_after_seconds, mean_ms(cost.after),
 		          cost.after.max_seconds * units::milliseconds_per_second, cost.after.ticks, m_activity.awake().size());
@@ -1080,6 +1184,7 @@ namespace hb::server
 			m_npcs[slot], m_now_seconds, [reason](const scripts::hook_context& context)
 			{ return scripts::hook_creature_before_despawn{.context = context, .reason = reason}; }));
 		m_scripts.destroy_creature(m_npcs[slot]); // its script instances go with it (HB-0395)
+		m_pending_swings.erase(object_id); // HB-0637: a despawned creature lands no blow; its vanish says why
 		m_tiles.sync(m_npcs[slot].tile_slot, false, tile_index::occupant{.id = object_id}, m_npcs[slot].map_id);
 		m_activity.retire(m_npcs[slot]);
 		m_npc_slots.erase(found);

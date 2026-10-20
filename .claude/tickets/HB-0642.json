@@ -1,0 +1,20 @@
+{
+  "id": "HB-0642",
+  "summary": "Cast-on-attack tooltip omits the spell's stat requirements",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-19T12:32:49Z",
+  "updated": "2026-10-19T18:03:15Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/client/item_text.cpp"
+    ],
+    "tickets": []
+  },
+  "body": "User: Primitive Battle Staff tooltip does not list the INT the cast_on_attack spell requires. Show the spell's stat gate (int, plus spirit/level when non-zero) under the effect line, unmet in the tooltip's unmet colour.\n\n## Verified (2026-10-19)\nUser hand-test passed on the dev servers.\n"
+}

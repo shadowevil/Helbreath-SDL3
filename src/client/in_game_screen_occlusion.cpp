@@ -15,6 +15,8 @@
 #endif
 
 #include <algorithm>
+#include <array>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -59,10 +61,18 @@ namespace hb::client
 		extent.top = frame.pivot_y - object_anchor_offset;
 		extent.width = frame.width;
 		extent.height = frame.height;
-		// the furthest a shadow can fall: every light reins its stretch in at max_stretch per pixel of height
-		extent.shadow_reach = object_casts_shadow(display_id)
-		                          ? static_cast<int>(std::ceil(light_source::max_stretch * frame.height))
-		                          : 0;
+		// the furthest a shadow can fall: every light reins its stretch in at max_stretch per pixel of height, which
+		// the authored length scales (a squash past 1 lengthens the vertical part) and the offset carries further
+		const object_shadows::caster* knobs = object_shadows::find(display_id);
+		if (knobs != nullptr && knobs->casts)
+		{
+			// squash scales only the vertical part: above 1 it lengthens the reach, below 1 the horizontal part
+			// still reaches as far, so it never shrinks the bound
+			const double stretch =
+				light_source::max_stretch * knobs->length * std::max(knobs->squash, object_shadows::neutral_squash);
+			extent.shadow_reach = static_cast<int>(std::ceil(stretch * frame.height))
+			                    + std::max(std::abs(knobs->offset_x), std::abs(knobs->offset_y));
+		}
 		extent.measured = true;
 #ifdef DEF_CLAUDE_TESTING
 		frame_timing::get().note(frame_mark::art_rect_measures);
@@ -309,7 +319,7 @@ namespace hb::client
 	bool in_game_screen::object_can_hide(const map_object& object)
 	{
 		// standing art casts a shadow (objects, trees) or blocks tiles (buildings); a decal or a walk-on does neither
-		return object_casts_shadow(object.display_id) || !object.footprint.empty();
+		return object_shadows::casts(object.display_id) || !object.footprint.empty();
 	}
 
 	void in_game_screen::prepare_bubble(renderer& target, double extra_seconds)
@@ -332,8 +342,10 @@ namespace hb::client
 		});
 		if (!target.bubble_available() || !m_bubble_has_measure || player == m_draw_items.end())
 		{
+			m_bubble_faded_resources.clear(); // no stale pointers while the bubble is off
 			m_bubble_weight = 0.0; // the fallback draws exactly as before, and a later bubble eases in from nothing
 			target.set_bubble(m_bubble_shape);
+			build_bubble_mask(target); // amount is 0: clears the mask
 			return;
 		}
 		m_bubble_player_item = static_cast<std::size_t>(player - m_draw_items.begin());
@@ -373,12 +385,19 @@ namespace hb::client
 		const double player_row = foot.y / tile_pixels;
 		const int origin_x = m_camera.origin_x();
 		const int origin_y = m_camera.origin_y();
+		// swap keeps both vectors' capacity, so a frame allocates nothing
+		m_bubble_faded_before.swap(m_bubble_faded_resources);
+		m_bubble_faded_resources.clear();
 		for (std::size_t index = 0; index < m_draw_items.size(); ++index)
 		{
 			draw_item& item = m_draw_items[index];
 			if (item.object == nullptr || item.shadow_only || !object_can_hide(*item.object))
 			{
 				continue;
+			}
+			if (m_context.content.object_no_see_through(item.object->gameobject_id))
+			{
+				continue; // HB-0655: flagged types never fade and never join the bubble
 			}
 			const bool after = index > m_bubble_player_item;
 			if (!after)
@@ -405,16 +424,33 @@ namespace hb::client
 			{
 				continue;
 			}
-			item.bubble_fade = true;
-			if (rects_overlap(art, m_bubble_body))
+			const bool overlaps_body = rects_overlap(art, m_bubble_body);
+			const bool resource = object_is_resource(*item.object);
+			if (resource && !overlaps_body)
+			{
+				continue; // HB-0648: a strike node fades only when it hides the body itself
+			}
+			if (overlaps_body)
 			{
 				// resolved once per candidate: the masks and the frame it draws now (a wind tree's wind frame)
 				const object_art_ref art_ref = object_art_of(item.object->display_id);
 				const std::size_t frame =
 					object_frame_now(*item.object, art_ref, m_ambient_life_seconds + extra_seconds);
-				m_bubble_candidates.push_back(
-					bubble_candidate{&item, art, after, art_ref.shadows, art_ref.sheet, frame});
+				const bubble_candidate candidate{&item, art, after, art_ref.shadows, art_ref.sheet, frame};
+				if (resource)
+				{
+					const bool was_faded = std::ranges::find(m_bubble_faded_before, item.object) != m_bubble_faded_before.end();
+					const double share = was_faded ? resource_bubble_leave_share : resource_bubble_hidden_share;
+					if (candidate.shadows == nullptr
+					    || !resource_hides_body(candidate, anchor_x, anchor_y, player_row, share))
+					{
+						continue;
+					}
+					m_bubble_faded_resources.push_back(item.object);
+				}
+				m_bubble_candidates.push_back(candidate);
 			}
+			item.bubble_fade = true;
 		}
 		// the body's own solid pixels on a coarse grid, each tested against every art that overlaps the body
 		if (!m_bubble_candidates.empty())
@@ -440,6 +476,257 @@ namespace hb::client
 		}
 		m_bubble_hidden = m_bubble_covered >= bubble_min_covered_samples;
 		target.set_bubble(m_bubble_shape);
+		build_bubble_mask(target);
+	}
+
+	namespace
+	{
+		// One neighbour of a chamfer pass: its offset and the distance step to it.
+		struct chamfer_step
+		{
+			int dx;
+			int dy;
+			int cost;
+		};
+
+		// The neighbours already visited by a forward raster scan; the backward pass uses them mirrored.
+		constexpr std::array<chamfer_step, 8> chamfer_forward{{{-1, 0, 5}, {-1, -1, 7}, {0, -1, 5}, {1, -1, 7},
+		                                                       {-2, -1, 11}, {-1, -2, 11}, {1, -2, 11}, {2, -1, 11}}};
+
+		// Two-pass chamfer distance transform over a width x height grid: `distance` enters as 0 at sources and
+		// "far" elsewhere, and leaves as the distance to the nearest source in 1/5-texel units.
+		void chamfer_transform(std::span<std::uint16_t> distance, int width, int height)
+		{
+			const auto relax = [&](int x, int y, int sign)
+			{
+				std::uint16_t& here = distance[static_cast<std::size_t>(y * width + x)];
+				for (const chamfer_step& step : chamfer_forward)
+				{
+					const int nx = x + sign * step.dx;
+					const int ny = y + sign * step.dy;
+					if (nx < 0 || nx >= width || ny < 0 || ny >= height)
+					{
+						continue;
+					}
+					const int through = distance[static_cast<std::size_t>(ny * width + nx)] + step.cost;
+					if (through < here)
+					{
+						here = static_cast<std::uint16_t>(through);
+					}
+				}
+			};
+			for (int y = 0; y < height; ++y)
+			{
+				for (int x = 0; x < width; ++x)
+				{
+					relax(x, y, 1);
+				}
+			}
+			for (int y = height - 1; y >= 0; --y)
+			{
+				for (int x = width - 1; x >= 0; --x)
+				{
+					relax(x, y, -1);
+				}
+			}
+		}
+
+		constexpr float smooth_span_floor = 0.0001f;  // keeps a zero-width feather from dividing by zero
+		constexpr float half_texel = 0.5f;            // a covered texel's centre sits this far inside the tile edge
+		constexpr float mask_channel_max = 255.0f;    // the mask's 8-bit full value
+		constexpr int blur_radius = 1;                // texels either side of the box blur (3x3)
+
+		// Smoothstep of `value` between `low` and `high`: 0 at or below low, 1 at or above high.
+		float smooth_between(float low, float high, float value)
+		{
+			const float t = std::clamp((value - low) / std::max(high - low, smooth_span_floor), 0.0f, 1.0f);
+			return t * t * (3.0f - 2.0f * t);
+		}
+	} // namespace
+
+	void in_game_screen::build_bubble_mask(renderer& target)
+	{
+		m_bubble_mask_tiles = 0;
+#ifdef DEF_CLAUDE_TESTING
+		m_bubble_mask_build_micros = 0;
+		m_bubble_mask_upload_micros = 0;
+#endif
+		m_bubble_mask_w = 0;
+		m_bubble_mask_h = 0;
+		target.set_bubble_mask(bubble_mask{});
+		if (m_bubble_amount <= 0.0f || m_bubble_shape.core_x <= 0.0f)
+		{
+			return;
+		}
+#ifdef DEF_CLAUDE_TESTING
+		const auto started = std::chrono::steady_clock::now();
+#endif
+		// the mask covers the footprint tiles' bounds plus what the grown, feathered edge reaches (clipped to the
+		// bubble's bounds), on a texel-aligned origin: a lone tree is a few hundred texels, not the whole bubble
+		const int reach = static_cast<int>(std::ceil(bubble_footprint_reach_pixels));
+		const rect limit{m_bubble_grown.x - reach, m_bubble_grown.y - reach, m_bubble_grown.width + 2 * reach,
+		                 m_bubble_grown.height + 2 * reach};
+		const int camera_x = m_camera.origin_x();
+		const int camera_y = m_camera.origin_y();
+		// calls visit(left, top) for each footprint tile of a faded object, in view px
+		const auto for_each_tile = [&](const auto& visit)
+		{
+			for (const draw_item& item : m_draw_items)
+			{
+				if (!item.bubble_fade || item.object == nullptr || item.object->footprint.empty())
+				{
+					continue;
+				}
+				for (const game::footprint_offset& tile : item.object->footprint)
+				{
+					visit(camera_x + (item.object->tile_x + tile.dx) * tile_pixels,
+					      camera_y + (item.object->tile_y + tile.dy) * tile_pixels);
+				}
+			}
+		};
+		int bounds_left = std::numeric_limits<int>::max();
+		int bounds_top = std::numeric_limits<int>::max();
+		int bounds_right = std::numeric_limits<int>::lowest();
+		int bounds_bottom = std::numeric_limits<int>::lowest();
+		for_each_tile([&](int left, int top)
+		{
+			if (!rects_overlap(rect{left, top, tile_pixels, tile_pixels}, limit))
+			{
+				return;
+			}
+			bounds_left = std::min(bounds_left, left);
+			bounds_top = std::min(bounds_top, top);
+			bounds_right = std::max(bounds_right, left + tile_pixels);
+			bounds_bottom = std::max(bounds_bottom, top + tile_pixels);
+		});
+		if (bounds_left > bounds_right)
+		{
+			return; // no footprint under the bubble: the renderer keeps its empty mask and the shader skips it
+		}
+		const auto aligned_origin = [](int pixel)
+		{
+			return static_cast<int>(std::floor(static_cast<double>(pixel) / bubble_mask_texel_pixels))
+			       * bubble_mask_texel_pixels;
+		};
+		const int origin_px_x = aligned_origin(std::max(bounds_left - reach, limit.x));
+		const int origin_px_y = aligned_origin(std::max(bounds_top - reach, limit.y));
+		// ASSUMPTION: a bubble fits bubble_mask_max_texels * bubble_mask_texel_pixels (1024) draw px a side. A wider
+		// one is clipped at the right/bottom: footprints there simply fade like any art (no mask), never wrong.
+		const auto texels_for = [](int span_pixels)
+		{
+			return std::min((span_pixels + bubble_mask_texel_pixels - 1) / bubble_mask_texel_pixels,
+			                bubble_mask_side_texels);
+		};
+		const int width = texels_for(std::min(bounds_right + reach, limit.x + limit.width) - origin_px_x);
+		const int height = texels_for(std::min(bounds_bottom + reach, limit.y + limit.height) - origin_px_y);
+		const std::size_t count = static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
+		if (m_bubble_mask_to_tiles.size() < count)
+		{
+			// first use or a bigger bubble: grows once to the cap, so no later frame allocates
+			const std::size_t cap = static_cast<std::size_t>(bubble_mask_side_texels) * bubble_mask_side_texels;
+			m_bubble_mask_to_tiles.resize(cap);
+			m_bubble_mask_to_clear.resize(cap);
+			m_bubble_mask_texels.resize(cap);
+			m_bubble_mask_blurred.resize(cap);
+		}
+		const std::span<std::uint16_t> to_tiles{m_bubble_mask_to_tiles.data(), count};
+		const std::span<std::uint16_t> to_clear{m_bubble_mask_to_clear.data(), count};
+		std::ranges::fill(to_tiles, chamfer_far);
+		std::ranges::fill(to_clear, std::uint16_t{0});
+
+		// rasterize every faded object's unwalkable tiles as texel rectangles
+		const auto texel_of = [](int pixel_offset)
+		{
+			return static_cast<int>(std::lround(static_cast<double>(pixel_offset) / bubble_mask_texel_pixels));
+		};
+		for_each_tile([&](int view_left, int view_top)
+		{
+			const int left = view_left - origin_px_x;
+			const int top = view_top - origin_px_y;
+			const int x0 = std::max(texel_of(left), 0);
+			const int x1 = std::min(texel_of(left + tile_pixels), width);
+			const int y0 = std::max(texel_of(top), 0);
+			const int y1 = std::min(texel_of(top + tile_pixels), height);
+			if (x0 >= x1 || y0 >= y1)
+			{
+				return;
+			}
+			++m_bubble_mask_tiles;
+			for (int y = y0; y < y1; ++y)
+			{
+				for (int x = x0; x < x1; ++x)
+				{
+					const std::size_t at = static_cast<std::size_t>(y * width + x);
+					to_tiles[at] = 0;
+					to_clear[at] = chamfer_far;
+				}
+			}
+		});
+		if (m_bubble_mask_tiles == 0)
+		{
+			return; // no footprint under the bubble: the renderer keeps its empty mask and the shader skips it
+		}
+
+		// erode the tile union (distance to a clear texel), keep the core, then grow it by the corner radius
+		chamfer_transform(to_clear, width, height);
+		constexpr float texel = static_cast<float>(bubble_mask_texel_pixels);
+		constexpr float units_per_texel = static_cast<float>(chamfer_axial);
+		// a covered texel's centre sits half a texel inside the tile edge
+		const auto pixels_of = [](std::uint16_t units)
+		{
+			return (static_cast<float>(units) / units_per_texel - half_texel) * texel;
+		};
+		for (std::size_t at = 0; at < count; ++at)
+		{
+			const bool covered = to_tiles[at] == 0;
+			const bool core = covered && pixels_of(to_clear[at]) >= bubble_footprint_erode_pixels;
+			to_tiles[at] = core ? std::uint16_t{0} : chamfer_far;
+		}
+		chamfer_transform(to_tiles, width, height);
+		const float solid = bubble_footprint_corner_radius_pixels;
+		for (std::size_t at = 0; at < count; ++at)
+		{
+			const float outside = std::max(pixels_of(to_tiles[at]), 0.0f);
+			const float keep = 1.0f - smooth_between(solid, solid + bubble_footprint_feather_pixels, outside);
+			m_bubble_mask_texels[at] = static_cast<std::uint8_t>(std::lround(keep * mask_channel_max));
+		}
+		// one 3x3 box blur: softens the concave corners the distance grow leaves sharp
+		for (int y = 0; y < height; ++y)
+		{
+			for (int x = 0; x < width; ++x)
+			{
+				int sum = 0;
+				int taken = 0;
+				for (int dy = -blur_radius; dy <= blur_radius; ++dy)
+				{
+					for (int dx = -blur_radius; dx <= blur_radius; ++dx)
+					{
+						const int nx = x + dx;
+						const int ny = y + dy;
+						if (nx >= 0 && nx < width && ny >= 0 && ny < height)
+						{
+							sum += m_bubble_mask_texels[static_cast<std::size_t>(ny * width + nx)];
+							++taken;
+						}
+					}
+				}
+				m_bubble_mask_blurred[static_cast<std::size_t>(y * width + x)] = static_cast<std::uint8_t>(sum / taken);
+			}
+		}
+		m_bubble_mask_texels.swap(m_bubble_mask_blurred);
+		m_bubble_mask_w = width;
+		m_bubble_mask_h = height;
+#ifdef DEF_CLAUDE_TESTING
+		const auto built = std::chrono::steady_clock::now();
+#endif
+		target.set_bubble_mask(bubble_mask{static_cast<float>(origin_px_x), static_cast<float>(origin_px_y),
+		                                   static_cast<float>(bubble_mask_texel_pixels), width, height,
+		                                   std::span<const std::uint8_t>{m_bubble_mask_texels.data(), count}});
+#ifdef DEF_CLAUDE_TESTING
+		const auto uploaded = std::chrono::steady_clock::now();
+		m_bubble_mask_build_micros = std::chrono::duration_cast<std::chrono::microseconds>(built - started).count();
+		m_bubble_mask_upload_micros = std::chrono::duration_cast<std::chrono::microseconds>(uploaded - built).count();
+#endif
 	}
 
 	bool in_game_screen::bubble_point_hidden(const bubble_candidate& candidate, int view_x, int view_y,
@@ -464,6 +751,31 @@ namespace hb::client
 		const walk_behind_occluder& occluder =
 			m_walk_behind_occluders[static_cast<std::size_t>(candidate.item->occluder_index)];
 		return occluder_column_row(occluder, view_x, column) > player_row;
+	}
+
+	bool in_game_screen::resource_hides_body(const bubble_candidate& candidate, int anchor_x, int anchor_y,
+	                                         double player_row, double share)
+	{
+		// the bubble's own body grid, limited to where the rock's art overlaps it
+		int body_samples = 0;
+		int hidden_samples = 0;
+		for (int y = m_bubble_body.y; y < m_bubble_body.y + m_bubble_body.height; y += bubble_sample_step)
+		{
+			for (int x = m_bubble_body.x; x < m_bubble_body.x + m_bubble_body.width; x += bubble_sample_step)
+			{
+				if (!m_hitmask.hit_test(m_player, true, x - anchor_x, y - anchor_y, 0))
+				{
+					continue;
+				}
+				++body_samples;
+				if (bubble_point_hidden(candidate, x, y, player_row))
+				{
+					++hidden_samples;
+				}
+			}
+		}
+		return body_samples > 0
+		       && static_cast<double>(hidden_samples) > share * static_cast<double>(body_samples);
 	}
 
 	void in_game_screen::advance_bubble(double step_seconds)
@@ -650,7 +962,11 @@ namespace hb::client
 		                         {"samples", m_bubble_samples},
 		                         {"covered", m_bubble_covered},
 		                         {"faded", m_bubble_faded},
-		                         {"revealed", m_bubble_revealed}};
+		                         {"revealed", m_bubble_revealed},
+		                         {"mask_tiles", m_bubble_mask_tiles},
+		                         {"mask_size", {m_bubble_mask_w, m_bubble_mask_h}},
+		                         {"mask_build_micros", m_bubble_mask_build_micros},
+		                         {"mask_upload_micros", m_bubble_mask_upload_micros}};
 		// view pixels: the eased drawn box, the ellipse centred on it (the core's semi-axes, where the whole fade ends,
 		// where the feather ends), the grown bounds, and the body box occlusion sampled
 		bubble["box"] = {m_bubble_box_drawn.x, m_bubble_box_drawn.y, m_bubble_box_drawn.x + m_bubble_box_drawn.width,
@@ -689,6 +1005,20 @@ namespace hb::client
 				.add("core_x", static_cast<double>(m_bubble_shape.core_x))
 				.add("core_y", static_cast<double>(m_bubble_shape.core_y));
 		});
+	}
+
+	void in_game_screen::adopt_object_shadow_edits()
+	{
+		const std::uint64_t revision = object_shadows::revision();
+		if (revision == m_object_shadows_revision)
+		{
+			return;
+		}
+		m_object_shadows_revision = revision;
+		// the reaches were measured from the old knobs; the bands under the old knobs are never asked for again
+		m_object_art_extents.clear();
+		m_context.object_shadows.drop_bakes();
+		m_context.tree_shadows.drop_bakes();
 	}
 
 	void in_game_screen::agent_pivots_reloaded()

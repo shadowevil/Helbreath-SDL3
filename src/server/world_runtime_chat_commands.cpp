@@ -279,6 +279,28 @@ namespace hb::server
 		return true;
 	}
 
+	std::optional<bool> world_runtime::gm_teleport_of(std::int64_t character_id) const
+	{
+		const client_session* session = find_session_by_character(character_id);
+		if (session == nullptr)
+		{
+			return std::nullopt;
+		}
+		return session->gm_teleport;
+	}
+
+	bool world_runtime::set_gm_teleport(std::int64_t character_id, bool on)
+	{
+		client_session* session = find_session_by_character(character_id);
+		if (session == nullptr)
+		{
+			return false;
+		}
+		session->gm_teleport = on;
+		log::info("gm teleport {} for '{}'", on ? "on" : "off", session->name);
+		return true;
+	}
+
 	void world_runtime::send_own_gm_mode(client_session& session)
 	{
 		if (!session.gm_mode)

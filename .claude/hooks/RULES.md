@@ -13,9 +13,11 @@ messages, rule ids and `ENFORCE`; replay counts, self-test total and deny output
     .claude/hooks/
       audit_filters.py    offline CLI: the whole-file filter audit (sect. 32), not a hook
       std_guard.py        PreToolUse Write|Edit|MultiEdit|NotebookEdit  -> action write
-      shell_guard.py      PreToolUse Bash|PowerShell                    -> actions execute, delete, write
+      shell_guard.py      PreToolUse Bash|PowerShell                    -> actions execute, delete, write, read
       agent_guard.py      PreToolUse Agent|Task                         -> action dispatch
       replay.py           offline: the same rule modules over recorded transcripts
+      replay_dump.py      offline: D1 over transcripts, with the tool results and what the agent did next (sect. 36); default data file working/.claude-working/hooks/d1_candidates.jsonl
+      analyze_dump.py     offline: D1 hit counts, extra-turn cost model and threshold sweep over that file (sect. 36)
       hooklib/            output.py      hit log (build/hooks/hits.jsonl), the deny JSON, excerpt() (HB-0353, below)
                           policy.py      ENFORCE
                           paths.py       project root, allow-list, MSYS/8.3/junction resolution
@@ -35,6 +37,7 @@ messages, rule ids and `ENFORCE`; replay counts, self-test total and deny output
       rules/delete/       w2_literal_delete_paths.py (W2)
       rules/execute/      w1_dev_servers.py (W1); g1_working_untracked.py (G1)
       rules/dispatch/     w5_agent_spawns_agent.py (W5)
+      rules/read/         d1_whole_file_dump.py (D1c, D1s)
 
 | sect. | ids | module |
 | --- | --- | --- |
@@ -2258,52 +2261,140 @@ spaces x10,000, ...) 0.22 s. Reverting the bound fails the new cases (3.2 s on `
 and English wording drifts, so a miss is silent while an over-reach would block a legitimate in-world line. It is a
 reminder at the moment of writing. Keep it log-only; `ENFORCE` is untouched and the self-test asserts it. The user's call
 if hits over time earn more.
-
-## 35. no raw keys: a lang key gets its lang.json entry in the change that first uses it - LK1c, LK1k (class c, log-only)
-
-User, 2026-10-17: "no raw keys, it should have been part of the process when you created the raw key". Recorded in
-`CLAUDE.md` ("code (binding)", the localization bullet, "No raw keys"): a new lang key gets its `lang.json` entry in the
-same change that first uses it; a change that shows a raw key is not done.
-
-- **Classification: (c) partly checkable.** Not covered by an existing id (P1k looks at key NAMES only; PT1 judges SQL
-  text; the "strings have one owner" rule, sect. 20, is class d). `lang.json` is an entry inside
-  `stage/client/data/general.hba`, so a write hook cannot read it as a file; `hooklib/lang_keys.py` reads it with
-  `hbacli extract` on a copy of the archive (74 ms for the copy and extract), caches the ids in
-  `build/hooks/lang_keys.json` keyed by the archive's size and mtime, and fails open (no archive, no hbacli, a timeout,
-  bad JSON: the rule is silent).
-  - **Checkable.** LK1c: a changed `src/client` C++ line calls `lang::get` / `format` / `localized` with a literal id that
-    is not in `lang.json`. LK1k: a changed line carries a key-shaped literal (`"group.name"`) whose first segment is a
-    `lang.json` group and which is not a key. Skipped: a literal ending `_` (a prefix a key is built from), file names,
-    `#include` lines (other preprocessor lines, `#define` included, are read by the hook and the build check alike), comments, the id of an `add_widget*` agent-bridge widget.
-  - **Not checkable by a tool-call hook (d part).** (1) **Order.** The entry lands through the Workbench, so code written
-    BEFORE its entry fires and is not yet a violation; only the end of the change can say it is done. (2) An id built at
+
+## 35. no raw keys: a lang key gets its lang.json entry in the change that first uses it - LK1c, LK1k (class c, log-only)
+
+User, 2026-10-17: "no raw keys, it should have been part of the process when you created the raw key". Recorded in
+`CLAUDE.md` ("code (binding)", the localization bullet, "No raw keys"): a new lang key gets its `lang.json` entry in the
+same change that first uses it; a change that shows a raw key is not done.
+
+- **Classification: (c) partly checkable.** Not covered by an existing id (P1k looks at key NAMES only; PT1 judges SQL
+  text; the "strings have one owner" rule, sect. 20, is class d). `lang.json` is an entry inside
+  `stage/client/data/general.hba`, so a write hook cannot read it as a file; `hooklib/lang_keys.py` reads it with
+  `hbacli extract` on a copy of the archive (74 ms for the copy and extract), caches the ids in
+  `build/hooks/lang_keys.json` keyed by the archive's size and mtime, and fails open (no archive, no hbacli, a timeout,
+  bad JSON: the rule is silent).
+  - **Checkable.** LK1c: a changed `src/client` C++ line calls `lang::get` / `format` / `localized` with a literal id that
+    is not in `lang.json`. LK1k: a changed line carries a key-shaped literal (`"group.name"`) whose first segment is a
+    `lang.json` group and which is not a key. Skipped: a literal ending `_` (a prefix a key is built from), file names,
+    `#include` lines (other preprocessor lines, `#define` included, are read by the hook and the build check alike), comments, the id of an `add_widget*` agent-bridge widget.
+  - **Not checkable by a tool-call hook (d part).** (1) **Order.** The entry lands through the Workbench, so code written
+    BEFORE its entry fires and is not yet a violation; only the end of the change can say it is done. (2) An id built at
     run time (`"settings.tab_" + name`) is invisible, and so is a call whose literal sits on a later line than
-    `lang::get(` (the patterns read one line). (3) A Workbench `set_entry_text` is not a file write.
-- **A build-time check fits better, and is staged: `check_lang_keys.py`** (install target
-  `src/tools/scripts/check_lang_keys.py`; staged in `working/.claude-working/hooks/`). It reads every id `src/client`
-  names with the same two patterns, extracts `lang.json` with `hbacli` and exits 0 / 1 (a raw key would show) / 2 (could
-  not run). Run it before a commit, after a build, or from `world_self_test_verify.ps1`-style verify scripts; a git
-  pre-commit hook would call the same script (blocking a commit is the user's call, and a hook that runs hbacli at commit
-  time needs hba-lib built). First run on the live tree, 2026-10-17: 893 ids, 3 unresolved (`chat.message`, an agent
-  event name; `chatcmd.tell.param.who` / `.text`, `name_key`s the server-cache chat-command list carries), 3 prefix
-  literals unchecked. Each takes `// lang-ok: <why>` or an entry.
-- Waiver: `// lang-ok: <why>` (non-blank reason) on the line or in the unbroken run of comment lines above it, through the
-  shared `waiver.py` parser, for an id that is not a `lang.json` key.
-- Scope: `src/client/**.cpp|.h` Write / Edit / MultiEdit, never `working/`. Project hook, not global: it names this repo's
-  `general.hba` path, `hba-lib` sibling checkout and the `lang::` API.
-- Replay (2026-10-17, 8,650 Write/Edit calls, 3,974 on C++ under `src/`): every key use written, judged against an empty
-  `lang.json` then split by today's: LK1c 37 calls / 247 lines, 240 of them resolve today and 7 do not (all in the
-  retired skills screen and the mailbox, 7 of 7 sampled real); LK1k 50 calls / 362 lines, 317 resolve today and 45 do not
-  (45 of 45 hand-read: all lang ids, 38 in the retired `skills_placeholder.h` / `skills_dialog.cpp`, the rest renamed
-  keys). Live, against the lang.json of the moment, only the ids absent AT THE TIME fire, which is the code-first order
-  and cannot be told from a forgotten entry. The replay's first run counted agent-bridge widget ids (`"login.login"`) as
-  unresolved keys; excluded now, and the build check has the same exclusion.
-- Cost: the first live call after the archive changes 97 ms in the rule (copy + extract), 22 ms with the cache; a call
-  with no `"` or no key-shaped literal never reads the cache.
-- Self-test: 49 cases (`lk1_lang_keys` 44, `lang_keys` 5), 0 failures; the collector total 2304 -> 2351.
-- **Ready to enforce? No.** The order problem is intrinsic: a deny at the edit that adds the call would block the correct
-  sequence (call first, entry through the Workbench next). It is a reminder at the moment of writing, log-only; `ENFORCE`
-  is untouched. The enforcing candidate is `check_lang_keys.py` at the end of a change.
+    `lang::get(` (the patterns read one line). (3) A Workbench `set_entry_text` is not a file write.
+- **A build-time check fits better, and is staged: `check_lang_keys.py`** (install target
+  `src/tools/scripts/check_lang_keys.py`; staged in `working/.claude-working/hooks/`). It reads every id `src/client`
+  names with the same two patterns, extracts `lang.json` with `hbacli` and exits 0 / 1 (a raw key would show) / 2 (could
+  not run). Run it before a commit, after a build, or from `world_self_test_verify.ps1`-style verify scripts; a git
+  pre-commit hook would call the same script (blocking a commit is the user's call, and a hook that runs hbacli at commit
+  time needs hba-lib built). First run on the live tree, 2026-10-17: 893 ids, 3 unresolved (`chat.message`, an agent
+  event name; `chatcmd.tell.param.who` / `.text`, `name_key`s the server-cache chat-command list carries), 3 prefix
+  literals unchecked. Each takes `// lang-ok: <why>` or an entry.
+- Waiver: `// lang-ok: <why>` (non-blank reason) on the line or in the unbroken run of comment lines above it, through the
+  shared `waiver.py` parser, for an id that is not a `lang.json` key.
+- Scope: `src/client/**.cpp|.h` Write / Edit / MultiEdit, never `working/`. Project hook, not global: it names this repo's
+  `general.hba` path, `hba-lib` sibling checkout and the `lang::` API.
+- Replay (2026-10-17, 8,650 Write/Edit calls, 3,974 on C++ under `src/`): every key use written, judged against an empty
+  `lang.json` then split by today's: LK1c 37 calls / 247 lines, 240 of them resolve today and 7 do not (all in the
+  retired skills screen and the mailbox, 7 of 7 sampled real); LK1k 50 calls / 362 lines, 317 resolve today and 45 do not
+  (45 of 45 hand-read: all lang ids, 38 in the retired `skills_placeholder.h` / `skills_dialog.cpp`, the rest renamed
+  keys). Live, against the lang.json of the moment, only the ids absent AT THE TIME fire, which is the code-first order
+  and cannot be told from a forgotten entry. The replay's first run counted agent-bridge widget ids (`"login.login"`) as
+  unresolved keys; excluded now, and the build check has the same exclusion.
+- Cost: the first live call after the archive changes 97 ms in the rule (copy + extract), 22 ms with the cache; a call
+  with no `"` or no key-shaped literal never reads the cache.
+- Self-test: 49 cases (`lk1_lang_keys` 44, `lang_keys` 5), 0 failures; the collector total 2304 -> 2351.
+- **Ready to enforce? No.** The order problem is intrinsic: a deny at the edit that adds the call would block the correct
+  sequence (call first, entry through the Workbench next). It is a reminder at the moment of writing, log-only; `ENFORCE`
+  is untouched. The enforcing candidate is `check_lang_keys.py` at the end of a change.
+
+## 36. read a long file in parts, never dump it whole - D1c, D1s (class b, log-only)
+
+User, 2026-10-19, in a usage-review brief: "A PreToolUse hook on Bash/PowerShell: when a `cat` targets a file over ~300
+lines, or a `sed -n a,bp` range is over ~200 lines, block it and tell the agent to `grep -n` first and then read a narrow
+range", and "Replay it against past transcripts to check that the thresholds don't cause extra turns (each extra turn pays
+setup again)". Recorded in `.claude/docs/team_workflow.md`, Dispatching, "Keep agent runs short", Reading files.
+
+- **Classification: (b) hookable.** The command text names the files and the range, and the file length is one read
+  away at hook time. Not covered by an existing id. A build-time or git check does not fit (a dump is a moment in a
+  session, not a property of the tree). Nothing to wire: `shell_guard.py` already runs on Bash|PowerShell; it gains the
+  action `read` (`rules/read/`), the first rule there.
+- **What fires.** D1c: `cat` (Bash and PowerShell), `Get-Content` / `gc` / `type` (PowerShell only: in Git Bash `type` is
+  a builtin that names a command) over files totalling more than `CAT_LINES` (300) lines, several files and globs summed.
+  D1s: `sed -n` with `a,bp` ranges (`-e` repeated, `$` as the end) printing more than `SED_SPAN` (200) lines, the range
+  clamped to the file's length; `sed` with no file (stdin) never fires. Segments are read per `split_top_level`; a `cd`
+  earlier in the command moves the base for relative paths.
+  - **Exempt (fails open).** Output piped into anything but a pass-through (`cat tee less more sort nl tr Out-String
+    Out-Host Write-Output Get-Content`): `grep head tail wc sed -n awk Select-Object Select-String Measure-Object`, a file
+    writer, a script, all count as cutting it. An output redirect (`> >>`; `2>&1` and `2>/dev/null` do not count). A
+    heredoc (`cat <<EOF`, `cat > f <<EOF`: a write). `cat` with no file or `-`. A word with `$`, a backtick, `%` or `~`.
+    A missing or unreadable file. A PowerShell `-TotalCount -Head -First -Tail -Last` (and prefixes). A parenthesised
+    `(Get-Content f)[0..40]`. `$(cat f)`. Unbalanced quotes.
+  - **Never opened:** a UNC or device path (`//host/x`, `\\host\x`, `//./x`), a path rooted without a drive, `C:name`, and a call with more than `MAX_FILES` (40) path words or files: a dead share stalled a read for 21 s, past the hook's 10 s timeout (review finding, 2026-10-19). `2>&1`, `>&2` and `&>` are masked before the command is split, so `cat f 2>&1 | head` is a pipe into a cutter, not two commands.
+  - **Binary files:** the count is of `
+` bytes in the first 256 KiB, so a binary file counts whatever newline bytes it happens to hold.
+  - **Measured at hook time:** at most `READ_CAP` (256 KiB) of the file read and its newlines counted; replay median
+    0.24 ms per call in the rule, p95 0.62 ms, max 9.3 ms (the call's wall time is the interpreter start, unchanged).
+- **Message** (both ids): `grep -n <pattern> <file>` first, then the Read tool with offset and limit, or `sed -n 'a,bp'`
+  spanning 200 lines or fewer.
+- **Two ids so the arms enforce separately**, because the replay finds the arms differ (below). `ENFORCE` is untouched:
+  D1c and D1s are log-only.
+- Waiver: none. A dump of a file the agent must see whole (a 320-line header it will rewrite) is an ordinary read; the
+  rule is a reminder, and it is the user's call whether it blocks.
+- **Replay** (2026-10-19, `replay_dump.py` + `analyze_dump.py`, staged next to this hook; 1,189 transcripts, 9 main and
+  1,180 subagent; 56,449 shell calls; 11,828 uncut cat / sed / Get-Content segments of any length). The file length is
+  the file's length now, checked against what the call returned then (a file that grew since would otherwise be a false
+  hit: 213 such calls are rejected). At 300 / 200: **559 hit calls in 245 runs**, 558 inside subagents. D1c 243 (236
+  `cat`, 7 `Get-Content`/`gc`; `type` and `cat` in PowerShell never occur in the history), D1s 316. By agent type: client
+  168, server 160, review 66, claude 59, sql 58, general-purpose 23, Explore 16, test 7, demo 1, main 1. The hits
+  returned **7,981,333 characters** (about 2.0 M tokens; median 14.5k, p90 24k per hit; 96 of them were over the 30 KB
+  inline limit and came back as a 2 KB stub, so this undercounts).
+- **Hand check, 24 hits drawn at random (seed 7):** 23 of 24 were what the rule means (a whole file, or a range past
+  200, no cutting filter). The 24th (a `git diff` chain whose output was persisted, 50 KB) cannot be read back, and is
+  not shown to be wrong. No heredoc, redirect, pipe-to-grep or missing-file hit. What the sample shows instead is that
+  many D1s hits are chunk reads of 211-261 lines, ordinary work that is not a dump.
+- **Does a block cost turns? What the transcripts say about the next 15 calls.** Of the 559 hits, 232 (41%) were not
+  followed by another look at the same file, 300 (54%) were followed by a `grep` or a narrow read of it (the dump did
+  not settle it), 80 by a second full read. A median 82 tool calls were left in the run after a hit (mean 70, capped at
+  100). A block is itself a turn; for `cat` it then needs `grep -n` and a narrow read (+2 turns, +1 when the agent read the
+  file in parts anyway); for `sed` the agent re-issues the read shorter (+1).
+  - Cost model, in token-turns (one dump token carried one turn = one unit; one extra turn = 60k units), `--cap 100`
+    turns carried, the narrow reads that replace a `cat` charged at 25% of it, a `sed` credited only the lines above 200:
+
+    | arm | hits | extra turns (no learning .. learns after the first block) | saved | setup paid | net |
+    |---|---|---|---|---|---|
+    | D1c cat | 236 | 342 .. 234 | 49.1 M | 20.5 .. 14.0 M | +28.6 .. +35.0 M |
+    | D1c Get-Content | 7 | 11 .. 10 | 1.8 M | 0.7 .. 0.6 M | +1.1 .. +1.2 M |
+    | D1s sed | 316 | 316 .. 111 | 22.3 M | 19.0 .. 6.7 M | +3.3 .. +15.6 M |
+
+    D1c wins in most cases; **D1s is a coin toss**: 189 of 316 sed hits lose even before learning, and a third of them
+    (110) are spans of 201-250 lines, where blocking only costs a retry.
+  - **Sensitivity to run length** (turns carried, cap): cap 30: D1c -0.5 .. +6.0 M, D1s -10.2 .. +2.1 M; cap 60: D1c
+    +14.4 .. +20.9 M, D1s -3.4 .. +8.9 M; cap 150: D1c +38.4 .. +44.9 M, D1s +8.4 .. +20.7 M. D1c breaks even near
+    30 turns left in the run, D1s only pays when a run has 100 or more.
+  - Threshold sweep (net M, no learning / learns): cat > 200: +42.0 / +51.2, > 300: +29.7 / +35.0, > 400: +13.8 / +16.1,
+    > 500: +9.5 / +11.0. sed > 200: +3.3 / +13.3, > 250: -0.5 / +5.2, > 300: -0.7 / +1.8, > 400: -1.0 / -0.3. Cat hits
+    that came back under 3,000 characters (81, nearly all persisted stubs) are net negative (-3.2 M): the output was already
+    capped, so the dump was not the cost.
+- **Threshold recommendation.** `cat` 300 stays (it is the user's number, and it pays in all but the shortest runs;
+  lowering it to 200 would add about +12 M for 127 more hits, which is worth a look after a week of live log). `sed` 200 does not clearly pay at any threshold (best case +3 M on 316 hits with 189 losers); the genuine
+  dumps in that arm are the 28 hits over 500 lines. If the arm is ever enforced, use `SED_SPAN = 400` (49 hits, near
+  neutral, and it catches only the near-whole-file reads); at 200 it mostly blocks 211-261 line chunks and pays a
+  retry. The constants are `CAT_LINES` and `SED_SPAN` in `rules/read/d1_whole_file_dump.py`. Staged at the user's 300 /
+  200 because the rule is log-only and a log needs the user's number.
+- Scope: project hook, generalised (root from `CLAUDE_PROJECT_DIR` or the event's cwd, nothing about this repo in the
+  rule). **It could be global**: nothing in it names this project, and the rule is useful in any repo where agents
+  read with `cat` and `sed`. It stays a project hook because the global tree is the user's decision (global hooks need
+  approval), and because the thresholds were measured on this project's files.
+- Self-test: 83 cases in `d1_whole_file_dump` (70 command cases) (must-fire: cat, several files, `cat -n`, MSYS paths, `cd` then cat,
+  `cat | cat`, `2>&1`, sed ranges and `$`, `Get-Content`, `gc`, `type`; must-not-fire: small file, exactly 300 / 200,
+  missing file, every cutting pipe, redirects, heredocs, `cat -`, variables, `$(cat f)`, stdin `sed`, `sed -i`, narrow
+  sed, PowerShell cutting flags, the Write tool; plus five real-file cases and the independent-arm check). The collector
+  reports 2435 cases, 0 failures.
+- **Ready to enforce? D1c: a candidate, after a week of live log (nothing in the log yet).** The replay supports it, but
+  two things the replay cannot see are a deny's effect on how an agent works (does it grep or does it fight the block)
+  and a file that was legitimately needed whole; both are what the live log is for. **D1s: no**, for the reasons above.
+  Enforcing either is the user's call, and nothing has been added to `ENFORCE`.
 
 ## install, 2026-09-28
 

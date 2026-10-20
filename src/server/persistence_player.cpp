@@ -71,6 +71,75 @@ namespace hb::server
 		                   progress});
 	}
 
+	write_op profession_row_insert(std::int64_t character_id, std::int64_t profession_id, int skill,
+	                               std::int64_t progress, std::int64_t learned_at)
+	{
+		return write_op{write_kind::insert,
+		                hb::shared::db::schema_kind::player,
+		                std::string(character_professions_table),
+		                {{"character_id", character_id},
+		                 {"profession_id", profession_id},
+		                 {"skill", static_cast<std::int64_t>(skill)},
+		                 {"progress", progress},
+		                 {"learned_at", learned_at}},
+		                {{"character_id", character_id}, {"profession_id", profession_id}}};
+	}
+
+	write_op profession_row_update(std::int64_t character_id, std::int64_t profession_id, int skill,
+	                               std::int64_t progress)
+	{
+		return write_op{write_kind::update,
+		                hb::shared::db::schema_kind::player,
+		                std::string(character_professions_table),
+		                {{"skill", static_cast<std::int64_t>(skill)}, {"progress", progress}},
+		                {{"character_id", character_id}, {"profession_id", profession_id}}};
+	}
+
+	write_op profession_row_remove(std::int64_t character_id, std::int64_t profession_id)
+	{
+		return write_op{write_kind::remove,
+		                hb::shared::db::schema_kind::player,
+		                std::string(character_professions_table),
+		                {},
+		                {{"character_id", character_id}, {"profession_id", profession_id}}};
+	}
+
+	write_op placed_object_row_insert(std::int64_t id, std::int64_t owner_character_id, std::int64_t gameobject_id,
+	                                  std::int64_t map_id, int x, int y, std::int64_t source_item_id,
+	                                  std::int64_t expires_at)
+	{
+		return write_op{write_kind::insert,
+		                hb::shared::db::schema_kind::player,
+		                std::string(placed_gameobjects_table),
+		                {{"id", id},
+		                 {"owner_character_id", owner_character_id},
+		                 {"gameobject_id", gameobject_id},
+		                 {"map_id", map_id},
+		                 {"x_pos", static_cast<std::int64_t>(x)},
+		                 {"y_pos", static_cast<std::int64_t>(y)},
+		                 {"source_item_id", source_item_id},
+		                 {"expires_at", expires_at}},
+		                {{"id", id}}};
+	}
+
+	write_op placed_object_rows_remove_for(std::int64_t owner_character_id, std::int64_t source_item_id)
+	{
+		return write_op{write_kind::remove,
+		                hb::shared::db::schema_kind::player,
+		                std::string(placed_gameobjects_table),
+		                {},
+		                {{"owner_character_id", owner_character_id}, {"source_item_id", source_item_id}}};
+	}
+
+	write_op placed_object_row_remove(std::int64_t id)
+	{
+		return write_op{write_kind::remove,
+		                hb::shared::db::schema_kind::player,
+		                std::string(placed_gameobjects_table),
+		                {},
+		                {{"id", id}}};
+	}
+
 	write_op character_row_update(std::int64_t character_id, hb::shared::db::fields values)
 	{
 		return write_op{write_kind::update, hb::shared::db::schema_kind::player, std::string(characters_table),

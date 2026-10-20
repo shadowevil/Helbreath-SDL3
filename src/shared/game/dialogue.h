@@ -23,6 +23,10 @@ namespace hb::shared::game
 		citizenship = 6,
 		// HB-0519: a citizen switches civilian <-> combatant at the officer of their own town (no typed key)
 		engagement = 7,
+		// HB-0629: the path dialog (no typed key). The client opens it from the cache; the choice is path_choice_request
+		path_choice = 8,
+		// HB-0645: a profession trainer; profession_id names hb_world professions.id (learn: profession_learn_request)
+		profession_trainer = 9,
 	};
 
 	// What picking a talk-tree choice does: branch to next_node_id, or end the conversation.

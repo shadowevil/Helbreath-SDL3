@@ -103,6 +103,8 @@ Status words: **SETTLED** = decided, not necessarily coded. **BUILT** = in the g
   modes, and which registry categories cast. That file also indexes the lighting that grew out of
   it: the world light and ambient day cycle, the RETIRED placed lights, and the sky, weather and
   ambient life (clouds, rain, lightning, tree sway, fireflies).
+  (2026-10-20: per-object shadow knobs in `data/object_shadows.json` and the debug-only shadow editor, an allowed
+  dev-tool exception, in `shadows/casting.md`.)
   -> [`decisions/shadows.md`](decisions/shadows.md)
 - **the camera transform** - BUILT 2026-06-14 - the world<->screen transform (origin, subpixel,
   anchor) and the render-slide clock; the follow POLICY stays in
@@ -258,6 +260,9 @@ Status words: **SETTLED** = decided, not necessarily coded. **BUILT** = in the g
 - **sound system** - BUILT 2026-07-07 - miniaudio engine, OGG as the one format, four channels plus
   master, the voice budget and per-sound cap, the ported 1999 positional model, and everything as
   data. -> [`decisions/sound-system.md`](decisions/sound-system.md)
+- **GM tools are self-contained** - SETTLED 2026-10-19, user rule - a GM command never depends on spells, items
+  or other player content, so its duplication of a player feature is deliberate and must not be merged back;
+  GM click-teleport (HB-0678) is the first case. -> [`decisions/gm-tools.md`](decisions/gm-tools.md)
 
 ## tooling and testing
 

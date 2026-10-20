@@ -1,0 +1,20 @@
+{
+  "id": "HB-0638",
+  "summary": "Add NPC1 (fara art) at 101,61 facing NE",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-18T20:23:48Z",
+  "updated": "2026-10-19T21:15:12Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "stage/client/data/entities.hba"
+    ],
+    "tickets": []
+  },
+  "body": "User 2026-10-18: add NPC from C:\\Users\\ShadowEvil\\source\\hb-npc-wow-maker\\sprite_output\\npcs\\fara (stand + walk only, 8 dirs, sprites.json carries frame rects and offsets). Name it NPC1 for now. Spawn at (101,61) on the default start map, facing North East. Client: import art into the npc archive. SQL: creature + fixed spawn migration.\n\n## Client art (done, 2026-10-18)\nPacked sprites/entities/npc1/00 (stand) and /01 (walk) into stage/client/data/entities.hba from fara 00.png 138545 B / 01.png 142061 B / sprites.json 38237 B (all 2026-10-18 15:25:03). Frames direction-major, rows 0..7 = north..north_west (matches shared/game/direction.h), pivots = offsetX/offsetY verbatim, 64 frames each. Registry display_id 87 internal_name npc1, entity_count 87. Reloaded from disk: both frame tables match sprites.json. sha256 981ae254fa43b3e470948e4a07d4559513c04ed29bd4799d34999cfcb72a1261, 662 entries. Deployed to bin/client (hash matches). Awaiting sql creature row + spawn (101,61) facing north_east (enum 1).\n\n## Client art v2 (re-export, 2026-10-18)\nRe-imported npc1/00 + /01 from fara 00.png 151605 B / 01.png 154790 B / sprites.json 38249 B (all 2026-10-18 20:28:56). Same paths, display 87 kept; replace_entry + import_frames_json, direction-major, pivots = offsetX/offsetY verbatim; reload from disk matches sprites.json. Stand h 63-68 (was 60-65), top 59-61 above feet (was 55-58); walk h 60-67 (was 57-64), top 57-62 (was 54-59). sha256 55583d0b...32f9, 662 entries; deployed to bin/client (hash matches). Backup set 20261018-202941-hb0638-fara-v2.\n\nUser 2026-10-19: confirmed.\n"
+}

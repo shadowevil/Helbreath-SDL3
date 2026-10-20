@@ -126,6 +126,56 @@ namespace hb::shared::schema::models
 			}
 
 			{
+				// HB-0676: a tile that held a rock, barred from holding another until available_at (unix seconds). Persists
+				// across reboots; world maps(id): gone with its map.
+				table_builder t("rock_tile_cooldowns");
+				t.integer("map_id").key();
+				t.integer("x").key().check(std::format("x BETWEEN 0 AND {}", gameobject_tile_max));
+				t.integer("y").key().check(std::format("y BETWEEN 0 AND {}", gameobject_tile_max));
+				t.integer("available_at");
+				t.references_in("map_id", "world", "maps", "id", schemata::ReferentialAction::cascade);
+				model.add_table(t.take());
+			}
+
+			{
+				// HB-0676: a cluster of rocks and its remaining chance of drawing the next rock near it (permille).
+				table_builder t("rock_clusters");
+				t.integer("map_id").key();
+				t.integer("cluster_id").key();
+				t.integer("chance_permille").check(std::format("chance_permille BETWEEN 0 AND {}", rock_weight_permille_max));
+				t.references_in("map_id", "world", "maps", "id", schemata::ReferentialAction::cascade);
+				model.add_table(t.take());
+			}
+
+			{
+				// HB-0676: a live rock. Goes with its map, its type and its cluster; spawned_at is unix seconds.
+				table_builder t("rock_nodes");
+				t.integer("map_id").key();
+				t.integer("x").key().check(std::format("x BETWEEN 0 AND {}", gameobject_tile_max));
+				t.integer("y").key().check(std::format("y BETWEEN 0 AND {}", gameobject_tile_max));
+				t.integer("gameobject_id");
+				t.integer("cluster_id");
+				t.integer("spawned_at");
+				t.references_composite({"map_id", "cluster_id"}, "rock_clusters", {"map_id", "cluster_id"},
+				                       schemata::ReferentialAction::cascade);
+				t.references_in("gameobject_id", "world", "gameobjects", "id", schemata::ReferentialAction::cascade);
+				t.index("idx_rock_nodes_cluster", {"map_id", "cluster_id"});
+				t.index("idx_rock_nodes_gameobject_id", {"gameobject_id"});
+				model.add_table(t.take());
+			}
+
+			{
+				// HB-0676: a mined rock's slot, due to respawn at due_at (unix seconds).
+				table_builder t("rock_respawns");
+				t.integer("id").key().rowid();
+				t.integer("map_id");
+				t.integer("due_at");
+				t.references_in("map_id", "world", "maps", "id", schemata::ReferentialAction::cascade);
+				t.index("idx_rock_respawns_map_id", {"map_id"});
+				model.add_table(t.take());
+			}
+
+			{
 				// HB-0516: each town's city-tax treasury. One row per town, keyed by its game::faction (aresden 3, elvine 4),
 				// seeded at 0 by data migration 0001; a sale adds its tax with UPDATE ... WHERE faction = ?.
 				namespace game = hb::shared::game;

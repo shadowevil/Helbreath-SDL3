@@ -1,18 +1,18 @@
 {
   "id": "HB-0632",
   "summary": "Support spell audit: INT and SPI requirements, find the optimum split",
-  "status": "open",
+  "status": "done",
   "severity": "medium",
   "owner_area": "sql",
   "target_patch": "next",
   "tags": [],
   "author": "user",
   "created": "2026-10-18T15:52:58Z",
-  "updated": "2026-10-18T15:52:58Z",
+  "updated": "2026-10-19T21:13:02Z",
   "links": {
     "commits": [],
     "files": [],
     "tickets": []
   },
-  "body": "Audit every support spell and add a SPI requirement next to INT. Model where a player's best INT/SPI split lies (mage favours damage, support favours survivability). The user approves the numbers before anything is seeded.\n"
+  "body": "Audit every support spell and add a SPI requirement next to INT. Model where a player's best INT/SPI split lies (mage favours damage, support favours survivability). The user approves the numbers before anything is seeded.\n\n## User answers 2026-10-18 (audit: working/.claude-working/sql/hb0632_audit.md)\n- Support spells: required_spirit = the old required_int, and required_int is halved.\n- Heal and Create Food require SPI too (no exemption).\n- Resurrection: SPI 200 is desired, pending testing (INT drops to 50).\n- Fix the spells.category mismatches in the same migration.\n\nPM 2026-10-19: shipped and live. Migration 0101_support_spell_spirit_requirements is applied; 13 spells carry required_spirit. Resurrection was later set to INT 130 / SPI 80 by the HB-0643 ruling. Status had been missed.\n"
 }

@@ -1,19 +1,23 @@
-"""Run the exported Item Forge / Shop Forge pages locally, with no claude.ai.
+"""Run the Helbreath Forge (Items | Shops | Recipes tabs) locally, with no claude.ai.
 
 The pages expect window.claude.use("db"). This server serves a page folder, injects a shim that provides that
 database, and backs it with one JSON file per document: <data-dir>/<collection>/<doc_id>.json.
 
-	python src/tools/item_editor/local_forge.py --forge item     (http://127.0.0.1:18520/)
-	python src/tools/item_editor/local_forge.py --forge shop     (http://127.0.0.1:18521/)
+	python -u src/tools/item_editor/local_forge.py               (all tabs, http://127.0.0.1:18520/)
+	python src/tools/item_editor/local_forge.py --forge item     (old single forge, :18520)
+	python src/tools/item_editor/local_forge.py --forge shop     (old single forge, :18521)
 	python src/tools/item_editor/local_forge.py --forge item --seed-from-game [--reseed] [--seed-only]
 
 Bound to 127.0.0.1 only. Pages live in working/forge/<forge>_forge/; data in working/forge/data/<forge>/ by default.
 Shop Forge needs no seed command: its own "Import the live shops" button loads seed_shops.json.
+Item art is read live from stage/client/data/items.hba (export_icons.build, cached by the archive mtime and size)
+and served as icons.json / icons.png from every page folder; the pre-exported files are the fallback.
 API (same server): GET/PUT/PATCH/DELETE /api/<collection>/<doc_id>, GET /api/<collection> (list),
 GET /api/<collection>/_events (server-sent events; a full snapshot on connect and after every change).
 """
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -27,8 +31,14 @@ from urllib.parse import urlsplit
 REPO = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
 FORGE_ROOT = os.path.join(REPO, "working", "forge")
 LOOPBACK = "127.0.0.1"
-DEFAULT_PORTS = {"item": 18520, "shop": 18521}
-COLLECTIONS = {"item": "items", "shop": "shops"}
+DEFAULT_PORTS = {"all": 18520, "item": 18520, "shop": 18521}
+COLLECTIONS = {"item": "items", "shop": "shops", "recipe": "recipes"}
+TAB_FOLDERS = {"items": "item_forge", "shops": "shop_forge", "recipes": "recipe_forge"}
+SHELL_FOLDER = "helbreath_forge"
+ITEMS_HBA = os.path.join(REPO, "stage", "client", "data", "items.hba")
+RECIPE_SEED_SQL = os.path.join(REPO, "stage", "server", "db", "world", "data", "0118_cooking_recipes.sql")
+RECIPE_ID_WIDTH = 4
+ICON_FILES = ("icons.json", "icons.png")
 ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 HEARTBEAT_SECONDS = 15
 REPLACE_ATTEMPTS = 20
@@ -93,6 +103,17 @@ SHIM = r"""<script>
 			}
 		};
 	}
+	// Live update (shell <-> page): the shell hands a page its saved view back after a soft reload.
+	window.forgeLive = Object.assign(window.forgeLive || {}, {
+		take: () => {
+			try {
+				const key = "forge-view:" + location.pathname;
+				const raw = sessionStorage.getItem(key);
+				sessionStorage.removeItem(key);
+				return raw ? JSON.parse(raw) : null;
+			} catch (e) { return null; }
+		}
+	});
 	const db = { collection: collection };
 	window.claude = Object.assign(window.claude || {}, {
 		use: async (capability) => {
@@ -108,15 +129,16 @@ SHIM = r"""<script>
 class Store:
 	"""One JSON file per document, atomic writes, a change counter that wakes the event streams."""
 
-	def __init__(self, root):
+	def __init__(self, root, folders=None):
 		self.root = root
+		self.folders = folders or {}
 		self.condition = threading.Condition()
 		self.write_lock = threading.RLock()
 		self.serial = 0
 		self.reported = set()
 
 	def folder(self, collection):
-		return os.path.join(self.root, collection)
+		return self.folders.get(collection) or os.path.join(self.root, collection)
 
 	def path(self, collection, doc_id):
 		if not ID_PATTERN.match(collection) or not ID_PATTERN.match(doc_id):
@@ -206,7 +228,90 @@ class Store:
 			self.condition.notify_all()
 
 
-def make_handler(store, page_dir, port):
+class LiveIcons:
+	"""icons.json / icons.png built from items.hba on demand; rebuilt only when the archive mtime or size changes."""
+
+	def __init__(self):
+		self.lock = threading.Lock()
+		self.stamp = None
+		self.files = None
+		self.error = None
+		self.build_seconds = None
+
+	def current(self):
+		"""Returns {name: bytes}, or None when the archive cannot be read (callers fall back to the exported files)."""
+		try:
+			info = os.stat(ITEMS_HBA)
+		except OSError:
+			return None
+		stamp = (info.st_mtime_ns, info.st_size)
+		with self.lock:
+			if stamp != self.stamp:
+				self.rebuild(stamp)
+			return self.files
+
+	def rebuild(self, stamp):
+		started = time.time()
+		try:
+			sys.path.insert(0, os.path.join(REPO, "src", "tools", "item_editor"))
+			import io
+			import export_icons
+			image, index, placed, missing, _ = export_icons.build()
+			buffer = io.BytesIO()
+			image.save(buffer, format="PNG")
+			self.files = {"icons.json": json.dumps(index, separators=(",", ":")).encode("utf-8"), "icons.png": buffer.getvalue()}
+			self.error = None
+			self.build_seconds = time.time() - started
+			print("live icons: %d displays (%d placed) from items.hba in %.1f s" % (len(index), placed, self.build_seconds))
+		except Exception as error:  # the archive or hbacli may be unavailable; the exported files then serve
+			self.files = None
+			self.error = str(error)
+			print("live icons unavailable (%s); serving the exported files" % error)
+		self.stamp = stamp
+		sys.stdout.flush()
+
+
+VERSION_ROUTE = "_version"
+version_lock = threading.Lock()
+last_data_stamp = [None]
+
+
+def folder_stamp(folder, recursive=True):
+	"""A short hash of (name, mtime, size) for every file under a folder: cheap, no file is read."""
+	digest = hashlib.md5()
+	for base, _, names in os.walk(folder):
+		for name in sorted(names):
+			try:
+				info = os.stat(os.path.join(base, name))
+			except OSError:
+				continue
+			digest.update("{}|{}|{};".format(name, info.st_mtime_ns, info.st_size).encode("utf-8"))
+		if not recursive:
+			break
+	return digest.hexdigest()[:12]
+
+
+def live_version(store, routes, hba_path):
+	"""What the shell polls: page-code stamps, the data stamp and the icon archive stamp. A data change made on disk
+	(not through the API) wakes the event streams, so every open list updates in place."""
+	own = os.stat(os.path.abspath(__file__))
+	extra = "{}{}".format(own.st_mtime_ns, own.st_size)
+	pages = {(prefix or "shell"): folder_stamp(folder) + extra[-4:] for prefix, folder in routes.items()}
+	data = hashlib.md5("".join(folder_stamp(store.folder(name)) for name in sorted(COLLECTIONS.values())).encode("ascii")).hexdigest()[:12]
+	try:
+		info = os.stat(hba_path)
+		icons = "{}-{}".format(info.st_mtime_ns, info.st_size)
+	except OSError:
+		icons = "none"
+	with version_lock:
+		moved = last_data_stamp[0] is not None and last_data_stamp[0] != data
+		last_data_stamp[0] = data
+	if moved:
+		store.changed()
+	return {"pages": pages, "data": data, "icons": icons}
+
+
+def make_handler(store, routes, port, icons):
 	hosts = {"127.0.0.1:%d" % port, "localhost:%d" % port}
 	origins = {"http://" + host for host in hosts}
 
@@ -258,10 +363,20 @@ def make_handler(store, page_dir, port):
 			is_api = bool(parts) and parts[0] == "api"
 			if not self.allowed(method, is_api):
 				return
+			if parts == [VERSION_ROUTE] and method == "GET":
+				self.send_json(200, live_version(store, routes, ITEMS_HBA))
+				return
 			if is_api:
 				self.api(method, parts[1:])
 			elif method == "GET":
-				self.serve_static(parts)
+				prefix = parts[0] if parts and parts[0] in routes else ""
+				if prefix and len(parts) == 1 and not urlsplit(self.path).path.endswith("/"):
+					self.send_response(301)
+					self.send_header("Location", "/" + prefix + "/")
+					self.send_header("Content-Length", "0")
+					self.end_headers()
+					return
+				self.serve_static(routes[prefix], parts[1:] if prefix else parts)
 			else:
 				self.fail(404, "not_found", "no such route")
 
@@ -352,8 +467,13 @@ def make_handler(store, page_dir, port):
 			except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
 				pass
 
-		def serve_static(self, parts):
+		def serve_static(self, page_dir, parts):
 			name = "/".join(parts) or "index.html"
+			if name in ICON_FILES:
+				live = icons.current()
+				if live is not None:
+					self.send_bytes(200, live[name], CONTENT_TYPES[os.path.splitext(name)[1]])
+					return
 			target = os.path.abspath(os.path.join(page_dir, *name.split("/")))
 			try:
 				inside = os.path.commonpath([target, page_dir]) == page_dir
@@ -401,7 +521,9 @@ def seed_items(store, reseed):
 			effect_id = forge_drift.as_int(record[slot])
 			if effect_id and effect_id in effects:
 				effect = effects[effect_id]
-				doc["effects"].append({field: effect[column] for field, column in forge_drift.EFFECT_FIELDS})
+				used = forge_drift.LEGACY_NAMED_BY_KIND.get(effect["kind"], ())
+				doc["effects"].append({field: effect[column] for field, column in forge_drift.EFFECT_FIELDS
+					if column not in forge_drift.NAMED_EFFECT_COLUMNS or column in used})
 		doc["proposals"] = []
 		doc["status"] = SEED_STATUS
 		doc_id = str(item_id).zfill(ITEM_ID_WIDTH)
@@ -412,28 +534,72 @@ def seed_items(store, reseed):
 	return len(items)
 
 
+def seed_recipes(store):
+	"""One recipe doc per row of the 0118 migration, status completed; skipped when the store already has recipes."""
+	collection = COLLECTIONS["recipe"]
+	if store.list(collection):
+		print("recipes store already holds documents; leaving it")
+		return None
+	with open(RECIPE_SEED_SQL, encoding="utf-8") as handle:
+		text = handle.read()
+
+	def block(table):
+		return re.search(r"INSERT INTO `%s`[^;]*?VALUES(.*?)\s+AS new" % table, text, re.S).group(1)
+
+	recipes = {}
+	fields = ("id", "internal_name", "profession_id", "required_skill", "station_type", "cook_ms", "skill_gain_percent")
+	for row in re.findall(r"\(([^()]*)\)", block("recipes")):
+		cells = [cell.strip().strip("'") for cell in row.split(",")]
+		doc = dict(zip(fields, [int(cell) if cell.isdigit() else cell for cell in cells]))
+		doc.update(inputs=[], outputs=[], status=SEED_STATUS)
+		recipes[doc["id"]] = doc
+	for table, key in (("recipe_inputs", "inputs"), ("recipe_outputs", "outputs")):
+		for recipe_id, item_id, qty in re.findall(r"\((\d+),\s*(\d+),\s*(\d+)\)", block(table)):
+			recipes[int(recipe_id)][key].append({"item_id": int(item_id), "qty": int(qty)})
+	for recipe_id, doc in sorted(recipes.items()):
+		store.write(collection, str(recipe_id).zfill(RECIPE_ID_WIDTH), doc)
+	return len(recipes)
+
+
 def main():
 	parser = argparse.ArgumentParser(description="Run an exported Forge page locally.")
-	parser.add_argument("--forge", choices=sorted(COLLECTIONS), required=True)
+	parser.add_argument("--forge", choices=["all", "item", "shop"], default="all", help="all = the tabbed Helbreath Forge (default)")
 	parser.add_argument("--port", type=int)
 	parser.add_argument("--data-dir")
 	parser.add_argument("--foreground", action="store_true", help="accepted for symmetry; the server always runs in the foreground")
 	parser.add_argument("--seed-from-game", action="store_true", help="item forge: build one document per hb_world item")
 	parser.add_argument("--reseed", action="store_true", help="allow --seed-from-game to rebuild a non-empty store; notes, proposals and status are kept, and documents for items no longer in the game are left in place")
+	parser.add_argument("--seed-recipes", action="store_true", help="build the recipe documents from 0118_cooking_recipes.sql when the recipe store is empty")
 	parser.add_argument("--seed-only", action="store_true", help="seed and exit without serving")
 	args = parser.parse_args()
 
-	page_dir = os.path.join(FORGE_ROOT, args.forge + "_forge")
-	data_dir = os.path.abspath(args.data_dir or os.path.join(FORGE_ROOT, "data", args.forge))
+	icons = LiveIcons()
+	if args.forge == "all":
+		base = os.path.abspath(args.data_dir or os.path.join(FORGE_ROOT, "data"))
+		routes = {"": os.path.join(FORGE_ROOT, SHELL_FOLDER)}
+		routes.update({tab: os.path.join(FORGE_ROOT, folder) for tab, folder in TAB_FOLDERS.items()})
+		store = Store(base, {name: os.path.join(base, forge, name) for forge, name in COLLECTIONS.items()})
+		data_dir = base
+	else:
+		data_dir = os.path.abspath(args.data_dir or os.path.join(FORGE_ROOT, "data", args.forge))
+		routes = {"": os.path.join(FORGE_ROOT, args.forge + "_forge")}
+		store = Store(data_dir)
+	routes = {prefix: os.path.abspath(folder) for prefix, folder in routes.items()}
 	port = args.port or DEFAULT_PORTS[args.forge]
-	if not os.path.isfile(os.path.join(page_dir, "index.html")):
-		print("no exported page at " + page_dir)
-		return 2
-	store = Store(data_dir)
+	for folder in routes.values():
+		if not os.path.isfile(os.path.join(folder, "index.html")):
+			print("no exported page at " + folder)
+			return 2
 
+	if args.seed_recipes:
+		count = seed_recipes(store)
+		if count is not None:
+			print("seeded %d recipe documents" % count)
+		if args.seed_only and not args.seed_from_game:
+			return 0
 	if args.seed_from_game:
-		if args.forge != "item":
-			print("--seed-from-game applies to the item forge only; the shop forge imports from its own button")
+		if args.forge == "shop":
+			print("--seed-from-game applies to the item data; the shop forge imports from its own button")
 			return 2
 		count = seed_items(store, args.reseed)
 		if count is not None:
@@ -441,8 +607,9 @@ def main():
 		if args.seed_only:
 			return 0
 
-	server = ThreadingHTTPServer((LOOPBACK, port), make_handler(store, os.path.abspath(page_dir), port))
+	server = ThreadingHTTPServer((LOOPBACK, port), make_handler(store, routes, port, icons))
 	server.daemon_threads = True
+	threading.Thread(target=icons.current, daemon=True).start()  # warm the icon cache
 	print("%s forge: http://%s:%d/   data: %s   (Ctrl+C to stop)" % (args.forge, LOOPBACK, port, data_dir))
 	sys.stdout.flush()
 	try:

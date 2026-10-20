@@ -1,0 +1,22 @@
+{
+  "id": "HB-0654",
+  "summary": "Peace-stance strike still damages resource nodes",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [],
+  "author": "server",
+  "created": "2026-10-19T18:58:08Z",
+  "updated": "2026-10-19T19:32:03Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/server/world_runtime_resources.cpp"
+    ],
+    "tickets": [
+      "HB-0645"
+    ]
+  },
+  "body": "User report: in peace mode, attacking rocks still deals damage. Peace mode must refuse the action or do nothing.\n\nFix: handle_resource_strike ignores a peace-stance strike silently (no life loss, skill gain, tool wear or yield roll, no notice). Same stance flag as the combat path (attack_request.stance == stance_peace). Other gameobject damage paths checked.\n\nUser hand-test 2026-10-19: all good (mining fixes, peace mode, no_see_through).\n"
+}

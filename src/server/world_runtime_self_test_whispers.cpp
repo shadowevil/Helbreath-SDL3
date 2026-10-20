@@ -27,7 +27,10 @@ namespace hb::server
 		constexpr std::uint32_t recipient_object = 9102;
 		constexpr std::int64_t sender_character = 9101;
 		constexpr std::int64_t recipient_character = 9102;
-		constexpr std::size_t sessions = 2;
+		constexpr std::uint32_t third_object = 9103;
+		constexpr std::int64_t third_character = 9103;
+		constexpr std::int64_t gone_character = 9199;
+		constexpr std::size_t sessions = 3;
 		constexpr std::size_t presence_over_cap = net::max_whisper_presence_names + 1;
 		constexpr double later_seconds = 100.0;
 		constexpr std::uint8_t elvine_side = static_cast<std::uint8_t>(hb::shared::game::faction::elvine);
@@ -277,6 +280,51 @@ namespace hb::server
 			chat_refused.size() == 1 ? net::chat_rejected::deserialize(chat_refused[0]) : std::nullopt;
 		check(chat_refusal.has_value() && chat_refusal->reason == net::chat_reject::bad_channel,
 		      "whisper: chat_send_request still refuses channel 2 as bad_channel");
+
+		// --- /r and /reply (HB-0634) ---
+		client_session& third = sim.self_test_enter_player(third_object, third_character, field->identity,
+		                                                   field->centre.x - 1, field->centre.y);
+		third.name = "Carol";
+		third.account_name = "carol_acct";
+		const auto replied_to = [&](client_session& replier, client_session& target)
+		{
+			now += later_seconds;
+			sim.m_now_seconds = now;
+			const std::size_t target_mark = mark_of(target);
+			const chat_commands::chat_command_result result = sim.reply_whisper(replier.character_id, "back");
+			const std::vector<net::message> got_reply = received(target, target_mark, net::message_id::whisper_message);
+			const std::optional<net::whisper_message> reply_line =
+				got_reply.size() == 1 ? net::whisper_message::deserialize(got_reply[0]) : std::nullopt;
+			const std::vector<std::string> want{std::string(reply_ok_key), target.name};
+			return result.code == net::chat_command_notice::ok && result.args == want && reply_line.has_value() &&
+			       reply_line->correspondent_name == replier.name && reply_line->text == "back";
+		};
+		now += later_seconds;
+		sim.m_now_seconds = now;
+		const chat_commands::chat_command_result nobody = sim.reply_whisper(sender.character_id, "hi");
+		check(nobody.code == net::chat_command_notice::command_failed &&
+		          nobody.args == std::vector<std::string>{std::string(reply_fail_none_key)},
+		      "reply: with no whisper received, /r fails with chatcmd.reply.fail.none and sends nothing");
+		check(replied_to(recipient, sender), "reply: /r reaches the last whisperer, who gets the line from the replier");
+		now += later_seconds;
+		sim.handle_whisper(third, to_bob, now);
+		const std::size_t alice_mark = mark_of(sender);
+		check(replied_to(recipient, third) && received(sender, alice_mark, net::message_id::whisper_message).empty(),
+		      "reply: a newer whisper replaces the reply target");
+		third.character_id = gone_character; // Carol logs off: no session carries her character any more
+		now += later_seconds;
+		sim.m_now_seconds = now;
+		const chat_commands::chat_command_result offline = sim.reply_whisper(recipient.character_id, "hi");
+		third.character_id = third_character;
+		check(offline.code == net::chat_command_notice::command_failed &&
+		          offline.args == std::vector<std::string>{std::string(reply_fail_offline_key), "Carol"},
+		      "reply: a reply target gone offline fails with chatcmd.reply.fail.offline naming them");
+		now += later_seconds;
+		sim.m_now_seconds = now;
+		const chat_commands::chat_command_result gated = sim.reply_whisper(recipient.character_id, "/gm on");
+		check(gated.code == net::chat_command_notice::bad_value &&
+		          gated.args == std::vector<std::string>{std::string(reply_message_name_key), "/gm on"},
+		      "reply: the whisper text gates refuse the message as a bad value");
 
 		// --- presence ---
 		sender_mark = mark_of(sender);

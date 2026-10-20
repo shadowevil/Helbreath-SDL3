@@ -1,0 +1,20 @@
+{
+  "id": "HB-0636",
+  "summary": "Interaction cursor + animated interaction indicator above NPCs",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-18T16:46:26Z",
+  "updated": "2026-10-19T21:15:11Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0629"
+    ]
+  },
+  "body": "User art 2026-10-18:\n- working/02.png: updated cursor sheet with a new interaction cursor (speech bubble with dots, bottom right). Shown when hovering any NPC that has a chat script or a shop.\n- working/effects/interaction_indication.png: 4-frame indicator (empty bubble -> 1 -> 2 -> 3 dots), drawn above NPCs the player should interact with (first user: the path NPC, HB-0629, whose name and art are still to come). Earlier note: it gently bobs.\nServer must flag which NPCs are interactable (chat script or shop) and which carry the indicator; agree that with the server agent first if it needs a wire field.\nOpen: frame timing, and whether the indicator hides once the player has interacted (the path NPC: after choosing).\n\n## PM defaults (user 2026-10-18: \"You can choose\")\n250 ms a frame (1 s cycle), gentle bob, hidden once the character's `class_items_given` is true (for the path NPC; a general \"has interaction for you\" rule comes with quests).\n\n## Client art pass (client agent, 2026-10-18)\n- general.hba sprites/ui_widgets/02 (cursor) replaced with working/02.png: frames 0,1,3-12 pixel-identical; frame 2 (grab_2) moved to the tight rect (108,354,100,100) with pivot (-40,-39) = the old padded box's centre, so it lands where it did; new frame 13 = interaction cursor (145,459,92,70), pivot 0,0 (top-left tip, like the envelope).\n- general.hba sprites/ui_widgets/06 (new) = interaction indicator, 4 frames of 86x64 at x 0/95/190/284.\n- Client: centre-anchored cursors honour a non-zero pivot as the hotspot; cursor_frame_interact = 13; draw_interaction_indicators (250 ms/frame, 2 px sine bob, above the silhouette). Both are gated by npc_shows_interaction_cursor / npc_shows_interaction_indicator, which return false until the server field (HB-0629) exists.\n\n## Marker rules (user, 2026-10-18)\n- Interaction cursor (ui_widgets/02 frame 13): every NPC a player can talk to (interactable).\n- Typing bubble (ui_widgets/06, 4 frames): optional points of interest only - an NPC with something optional waiting for this player (first use: Kestra while the path choice is unmade). User: \"Typing bubble is for optional points of interests.\"\n- Quest icons (! available, gray ? taken, yellow ? ready; art pending from the user): quest status at a glance. User: \"The quest icons are for status of quest at a glance.\"\n\nUser 2026-10-19: confirmed.\n"
+}

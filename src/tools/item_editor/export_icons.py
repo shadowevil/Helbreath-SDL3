@@ -111,14 +111,14 @@ def pack(records, frames):
 	return y + shelf
 
 
-def main():
+def build():
+	"""Read items.hba (via a copy) and return (PIL image, index list, placed count, missing count, sheet entry)."""
 	from PIL import Image
 
 	hbacli = os.environ.get(HBACLI_ENV, HBACLI_DEFAULT)
 	if not os.path.isfile(hbacli):
 		raise RuntimeError("hbacli not found at {} (set {})".format(hbacli, HBACLI_ENV))
 	os.makedirs(CACHE_DIR, exist_ok=True)
-	os.makedirs(OUT_DIR, exist_ok=True)
 	archive = os.path.join(CACHE_DIR, "items.hba")
 	shutil.copyfile(ITEMS_HBA, archive)
 
@@ -137,16 +137,21 @@ def main():
 			(record["x"], record["y"]))
 	for record in missing:
 		record.update(x=0, y=0, w=0, h=0)
-
-	png_path = os.path.join(OUT_DIR, "icons.png")
-	out.save(png_path, optimize=True)
 	index = [{k: r[k] for k in ("display_id", "x", "y", "w", "h", "model", "has_ground", "has_equip", "gender")}
 		for r in records]
+	return out, index, len(placed), len(missing), entry
+
+
+def main():
+	out, index, placed, missing, entry = build()
+	os.makedirs(OUT_DIR, exist_ok=True)
+	png_path = os.path.join(OUT_DIR, "icons.png")
+	out.save(png_path, optimize=True)
 	with open(os.path.join(OUT_DIR, "icons.json"), "w", encoding="utf-8", newline="\n") as handle:
 		json.dump(index, handle, separators=(",", ":"))
 
-	print("registry: {} ({} displays); icons from {}".format(REGISTRY_ENTRY, len(records), entry))
-	print("icons: {} placed, {} without an inventory frame".format(len(placed), len(missing)))
+	print("registry: {} ({} displays); icons from {}".format(REGISTRY_ENTRY, len(index), entry))
+	print("icons: {} placed, {} without an inventory frame".format(placed, missing))
 	print("sheet: {}x{} -> {} ({:.1f} KB)".format(out.width, out.height, os.path.relpath(png_path, REPO),
 		os.path.getsize(png_path) / 1024))
 	return 0

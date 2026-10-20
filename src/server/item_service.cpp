@@ -8,6 +8,8 @@
 #include "shared/util/self_test.h"
 
 #include <algorithm>
+#include <cstdint>
+#include <limits>
 #include <array>
 #include <cmath>
 #include <initializer_list>
@@ -54,6 +56,7 @@ namespace hb::server
 			def.damage_max = static_cast<int>(items_columns.integer(row, "damage_max"));
 			def.defense = static_cast<int>(items_columns.integer(row, "defense"));
 			def.mastery_id = static_cast<int>(items_columns.integer(row, "mastery_id"));
+			def.profession_id = static_cast<int>(items_columns.integer(row, "profession_id")); // NULL -> 0
 			def.sex_restriction = static_cast<int>(items_columns.integer(row, "sex_restriction"));
 			// RULE: only armor or clothing carries defense. A weapon/consumable/resource with a non-zero defense is a
 			// mis-author - ignore it (zero it) and warn, so defense can never leak onto a non-defensive item.
@@ -100,7 +103,16 @@ namespace hb::server
 			eff.trigger = static_cast<int>(item_effects_columns.integer(row, "trigger_type"));
 			eff.value_min = static_cast<int>(item_effects_columns.integer(row, "value_min"));
 			eff.value_max = static_cast<int>(item_effects_columns.integer(row, "value_max"));
+			eff.spell_id = static_cast<int>(item_effects_columns.integer(row, "spell_id"));
+			eff.pet_id = static_cast<int>(item_effects_columns.integer(row, "pet_id"));
+			eff.pet_tier = static_cast<int>(item_effects_columns.integer(row, "pet_tier"));
+			eff.color_id = static_cast<int>(item_effects_columns.integer(row, "color_id"));
+			eff.gameobject_id = static_cast<int>(item_effects_columns.integer(row, "gameobject_id"));
+			eff.lifetime_seconds = static_cast<int>(item_effects_columns.integer(row, "lifetime_seconds"));
 			eff.cooldown_ms = static_cast<int>(item_effects_columns.integer(row, "cooldown_ms"));
+			// A BIGINT checked >= 0; clamped into int so the mana math never overflows.
+			eff.mana_cost = static_cast<int>(std::clamp<std::int64_t>(item_effects_columns.integer(row, "mana_cost"), 0,
+			                                                          std::numeric_limits<int>::max()));
 			if (value_band_inverted(eff))
 			{
 				m_report.fault("items: effect '{}' (id {}) has value_max {} below value_min {} - read as the fixed {}",
@@ -219,9 +231,7 @@ namespace hb::server
 
 	bool item_service::value_band_inverted(const effect_definition& effect)
 	{
-		// summon_pet's two values are a pet id and a tier, not a band (ck_item_effects_value_range_or_pet).
-		return effect.kind != static_cast<int>(hb::shared::game::item_effect::summon_pet) &&
-		       effect.value_max < effect.value_min;
+		return effect.value_max < effect.value_min;
 	}
 
 	const effect_definition* item_service::effect_fired_on(const item_definition& item,

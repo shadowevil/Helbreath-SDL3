@@ -1,0 +1,20 @@
+{
+  "id": "HB-0680",
+  "summary": "Per-object shadow knobs and a debug-only in-game shadow editor",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-20T13:50:24Z",
+  "updated": "2026-10-20T14:48:16Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0540"
+    ]
+  },
+  "body": "User 2026-10-20: \"Can we also author each objects angle and how the shadow casts? If that is possible, I would like to author a local flag in debug only, which enables me to select an object and adjust it's shadow knobs. There are a few that I noticed that could have better shadow angles. This should also allow me to add/remove shadows from objects. When in that mode, clicking on an object should outline it and bring up a dialog, further ignoring world input until the dialog is closed.\"\n\n- Per-object shadow knobs (angle and cast shape) authored in the HB-0540 data/object_shadows.json.\n- A debug-only editor mode: click an object to outline it and open a dialog with its knobs and add/remove shadow; world input is ignored while the dialog is open.\n\nStep 1: investigate the current shadow model (shadow.cpp shadow_caster), then design.\n\nUser 2026-10-20: \"We want a global sun angle, i.e. time of day. But we also want to be able to author the knobs to adjust what each shadow looks like. As some objects do not cast a proper shadow.\"\n\nSo the sun direction stays global and follows time of day. The per-object knobs only shape how that object's shadow responds: its base/anchor, length or shear, and similar. They never set their own sun angle.\n\n## Design settled (2026-10-20)\nSee .claude/design/decisions/shadows/casting.md, \"per-object shadow data and the in-game shadow editor\".\n\nUser choices:\n- Save writes a loose override file.\n- The editor is an allowed dev-tool exception.\n- The dialog also gets a time-of-day slider (\"a slider to simulate the time of day - so we can see the shadows all over\").\n\nMilestone 1 (HB-0540): the JSON, its loader, and the knobs applied in the shadow pipeline.\nMilestone 2: the editor.\n\n**2026-10-20:** built; review passed after fixes (safe Save: refuses after a failed overlay load, temp file + rename, .bak). In game (test agent, pool02, tree display 64): toggle, pick + outline, no veil, world click blocked, live edits, Close keeps / Revert discards, Save writes valid object_shadows.local.json, remove/add shadow, sky restored on Close, mode-off clears; no log errors. The shadow change from the length/offset steps was subtle on screen - user to eyeball. Awaiting user test.\n\nUser 2026-10-20: \"It looks like it is working.\"\n"
+}

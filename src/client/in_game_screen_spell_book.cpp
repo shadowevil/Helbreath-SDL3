@@ -169,6 +169,27 @@ namespace hb::client
 		return hands;
 	}
 
+	void in_game_screen::apply_spell_grants(const hb::shared::net::spell_grants& grants)
+	{
+		// the complete granted set (HB-0643): replace, never merge
+		std::unordered_set<std::uint16_t> granted(grants.spell_ids.begin(), grants.spell_ids.end());
+		if (granted == m_granted_spells)
+		{
+			return;
+		}
+		m_granted_spells = std::move(granted);
+		m_spell_book_dirty = true;
+		// a revoked spell's arm goes; a cast already winding up is the server's to cancel (spell_cast_cancelled)
+		if (m_cast_spell_row_id != 0 && !knows_spell(m_cast_spell_row_id) && !is_charging_spell())
+		{
+			disarm_spell();
+		}
+#ifdef DEF_CLAUDE_TESTING
+		journal_record(journal_channel::state_player, "spell_grants", [&](journal_fields& fields)
+		               { fields.add("count", m_granted_spells.size()); });
+#endif
+	}
+
 	bool in_game_screen::precedes_in_book(const spell_book_entry& a, const spell_book_entry& b)
 	{
 		return a.circle != b.circle ? a.circle < b.circle : a.spell_id < b.spell_id;
@@ -187,6 +208,18 @@ namespace hb::client
 				continue; // learned, but the cache has not delivered its definition - draw nothing rather than a guess
 			}
 			rows.push_back(make_spell_book_entry(*row));
+		}
+		// Gear-granted spells (HB-0643) join the book while worn; one also learned is already a row above.
+		for (const std::uint16_t spell_id : m_granted_spells)
+		{
+			const hb::shared::net::spell_cache_row* row = m_context.content.spell_of(spell_id);
+			if (row == nullptr || m_learned_spells.contains(spell_id))
+			{
+				continue;
+			}
+			spell_book_entry entry = make_spell_book_entry(*row);
+			entry.from_equipment = true;
+			rows.push_back(std::move(entry));
 		}
 		// Stable order (circle, then id): the learned set is a hash set.
 		std::sort(rows.begin(), rows.end(), precedes_in_book);
@@ -227,9 +260,9 @@ namespace hb::client
 		}
 		for (const hb::shared::net::spell_shop_row& offered : m_spell_shop_rows)
 		{
-			if (m_learned_spells.contains(offered.spell_id))
+			if (knows_spell(offered.spell_id))
 			{
-				continue; // known: already among the player's rows above, carrying the `known` state and its figures
+				continue; // known or granted (never offered for learning, HB-0643): already among the player's rows above, carrying the `known` state and its figures
 			}
 			const hb::shared::net::spell_cache_row* row = m_context.content.spell_of(offered.spell_id);
 			if (row == nullptr)
@@ -265,15 +298,13 @@ namespace hb::client
 	{
 		// The teacher's NAME is server-authored content: it resolves through the content cache and shows RAW on a
 		// miss. Only the frame of the sentence is ours, in lang.json.
-		namespace loc = hb::shared::game::localization;
 		std::string teacher;
 		if (const auto remote = m_remote_entities.find(m_spell_shop_npc_guid); remote != m_remote_entities.end())
 		{
 			if (const hb::shared::net::creature_cache_row* creature = m_context.content.creature_of(remote->second.creature_id);
 			    creature != nullptr)
 			{
-				teacher = m_context.content.localization().resolve(loc::ns_creature, creature->internal_name,
-				                                                   loc::field_name, creature->internal_name);
+				teacher = titled_creature_name(creature->internal_name); // HB-0638: the title rides the name
 			}
 		}
 		if (teacher.empty())

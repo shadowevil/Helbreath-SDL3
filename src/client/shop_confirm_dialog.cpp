@@ -6,7 +6,8 @@
 #include "lang.h"
 #include "screen.h" // screen_context
 #include "item_text.h"   // display_name
-#include "shop_dialog.h" // draw_shop_item_icon / gold_price
+#include "shop_dialog.h" // gold_price
+#include "ui_item_row.h" // draw_item_row_icon
 #include "sprite.h"
 #include "ui_colors.h"
 #include "ui_layout.h" // draw_item_slot (the price well)
@@ -91,7 +92,7 @@ namespace hb::client
 		const bool boxed = has_item_box();
 		if (boxed)
 		{
-			draw_shop_item_icon(target, ctx, m_item_box, m_spec.item, m_spec.wearer_sex);
+			draw_item_row_icon(target, ctx, m_item_box, m_spec.item, m_spec.wearer_sex);
 		}
 
 		const int name_y = boxed ? m_item_box.y + m_item_box.height + gap : m_item_box.y;

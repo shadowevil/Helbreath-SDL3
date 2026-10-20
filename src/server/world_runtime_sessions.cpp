@@ -338,7 +338,15 @@ namespace hb::server
 		session.cast_armed = false;
 		session.cast_released = false;
 		load_character_spells(session, preloaded.spells);
+		// HB-0629: the chosen path, and the creation set on a first entry (after the bag and the book have loaded)
+		session.archetype_id = static_cast<std::uint8_t>(row.archetype_id.value_or(0));
+		session.starter_items_granted = row.starter_items_granted;
+		if (!session.starter_items_granted)
+		{
+			grant_creation_set(session);
+		}
 		load_character_masteries(session, preloaded.masteries);
+		load_character_professions(session, preloaded.professions); // HB-0645
 		// HB-0478: the role, validated against hb_world roles; an unknown level acts as a player.
 		session.gm_available = preloaded.gm_available;
 		session.account_name = preloaded.account_name; // HB-0562: the chat log names accounts
@@ -388,6 +396,8 @@ namespace hb::server
 		response.damage_allowed = m_maps.damage_allowed(claimed->map_id) ? 1 : 0;
 		response.critical_strikes = static_cast<std::uint8_t>(session.critical_strikes);
 		response.max_critical_strikes = static_cast<std::uint8_t>(critical_cap);
+		response.archetype_id = session.archetype_id; // HB-0629
+		response.character_id = static_cast<std::uint32_t>(session.character_id); // HB-0633
 
 		// Pools print as current/maximum: a label that showed only the maxima was misread once (2026-09-06).
 		log::info("player entered: '{}' (object {}) at ({},{}) on '{}' [hp {}/{} mp {}/{} sp {}/{} hunger {}/{}]",
@@ -575,6 +585,7 @@ namespace hb::server
 					// Their summons die on the spot, as a killed creature does (user, 2026-10-08, HB-0412).
 					dismiss_summons_of(client->character_id, scripts::despawn_reason::summon_owner_left, tick_now);
 				}
+				m_pending_swings.erase(client->entity.id()); // HB-0637: a swing leaves with its swinger, unannounced
 				client->conn.close();
 				client = m_clients.erase(client);
 				log::info("client session closed ({} session(s))", m_clients.size());
@@ -683,6 +694,31 @@ namespace hb::server
 			break;
 		case message_id::npc_offering_request:
 			route_request<npc_offering_request, &world_runtime::handle_npc_offering>(session, incoming);
+			break;
+		case message_id::path_choice_request:
+			route_request<path_choice_request, &world_runtime::handle_path_choice>(session, incoming);
+			break;
+		case message_id::profession_learn_request:
+			route_request<profession_learn_request, &world_runtime::handle_profession_learn>(session, incoming);
+			break;
+		case message_id::place_gameobject_request:
+			route_timed_request<place_gameobject_request, &world_runtime::handle_place_gameobject>(session, incoming, now);
+			break;
+		case message_id::despawn_placed_object_request:
+			route_timed_request<despawn_placed_object_request, &world_runtime::handle_despawn_placed_object>(session,
+			                                                                                                 incoming, now);
+			break;
+		case message_id::gm_teleport_request:
+			route_request<gm_teleport_request, &world_runtime::handle_gm_teleport>(session, incoming);
+			break;
+		case message_id::cook_request:
+			route_timed_request<cook_request, &world_runtime::handle_cook_request>(session, incoming, now);
+			break;
+		case message_id::cook_cancel_request:
+			route_request<cook_cancel_request, &world_runtime::handle_cook_cancel>(session, incoming);
+			break;
+		case message_id::profession_unlearn_request:
+			route_request<profession_unlearn_request, &world_runtime::handle_profession_unlearn>(session, incoming);
 			break;
 		case message_id::npc_choice_request:
 			route_request<npc_choice_request, &world_runtime::handle_npc_choice>(session, incoming);
@@ -878,7 +914,12 @@ namespace hb::server
 			learned.result = static_cast<std::uint8_t>(hb::shared::game::spell_learn_result::learned);
 			session.conn.queue_message(learned.serialize());
 		}
+		// HB-0643: the worn items' grants, complete, after the learned burst.
+		session.granted_spells = worn_spell_grants(session);
+		session.grants_stale = false;
+		send_spell_grants(session);
 		send_character_masteries(session); // HB-0489: complete, to the owner alone
+		send_profession_skills(session);   // HB-0645: complete, to the owner alone
 		// The sky as it stands, phase durations included (see decisions/enter-game-handoff.md).
 		const sky_service::phase_durations phases = m_sky.wire_phase_durations();
 		session.conn.queue_message(

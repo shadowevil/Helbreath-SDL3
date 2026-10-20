@@ -126,9 +126,9 @@ namespace hb::client
 		static constexpr std::size_t hair_layer = 2;
 
 		// The creation rules live with the wire format, so the steppers cannot build a character the server
-		// would reject: every stat in [base, base + creation_points], the pool is the creation sum.
+		// would reject: every stat in [base, creation_stat_max], the pool is the creation sum.
 		static constexpr int stat_minimum = hb::shared::net::character_stat_base;
-		static constexpr int stat_maximum = hb::shared::net::character_stat_base + hb::shared::net::character_creation_points;
+		static constexpr int stat_maximum = hb::shared::net::character_creation_stat_max;
 		static constexpr int stat_pool = hb::shared::net::character_stat_creation_sum;
 		static constexpr int stat_count = static_cast<int>(hb::shared::net::character_stat_count);
 

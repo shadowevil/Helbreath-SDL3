@@ -125,13 +125,23 @@ namespace hb::client
 	                                        const remote_entity* target_remote)
 	{
 		play_swing_sound(event, attacker, attacker_remote);
-		if (event.hit != hb::shared::net::attack_hit_landed || target == nullptr)
+		if (event.hit != hb::shared::net::attack_hit_landed)
 		{
 			return; // a miss or an evade has no impact and no pain
 		}
+		play_melee_impact_sounds(event.attacker_id, target, target_remote);
+	}
+
+	void in_game_screen::play_melee_impact_sounds(std::uint32_t attacker_id, const game::entity* target,
+	                                              const remote_entity* target_remote)
+	{
+		if (target == nullptr)
+		{
+			return;
+		}
 		// Not yet matched: a creature's blow gives the hand thud where 1999 gave the blade impact. A bow's melee
 		// blow (a peace-stance swing) is a bash, never an arrow hit, so it thuds too.
-		sound_bindings::weapon_class weapon = weapon_class_of(event.attacker_id);
+		sound_bindings::weapon_class weapon = weapon_class_of(attacker_id);
 		if (weapon == sound_bindings::weapon_class::bow)
 		{
 			weapon = sound_bindings::weapon_class::none;

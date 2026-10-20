@@ -1,0 +1,23 @@
+{
+  "id": "HB-0673",
+  "summary": "Gem pickups refused by player_items guid collision after mid-session kit seed; bag gems lost on relog",
+  "status": "blocked",
+  "severity": "high",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    "server",
+    "bug"
+  ],
+  "author": "test",
+  "created": "2026-10-19T23:55:55Z",
+  "updated": "2026-10-20T01:53:53Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/server/world_runtime_resources.cpp"
+    ],
+    "tickets": []
+  },
+  "body": "## Finding\n\nWhile mining gem rocks as Pool02 (character_id 32), five ground pickups were refused by the database and the unit dropped, and the 12 gem stacks the live bag showed were NOT in `hb_player.player_items` after a clean logout save.\n\n## Measured\n\n- worldserver.log 2026-10-19 18:38:31-18:38:37, five pairs of lines, e.g.\n  `[ERROR] persistence: atomic 'pickup' refused (refused 1062): ... Duplicate entry '6001416' for key 'player_items.PRIMARY' ... the whole unit is dropped: insert player.player_items [... guid=6001416 ... item_id=177 ...]; remove gamedata.ground_items [ground_instance_id=805306398]`\n  guids 6001416..6001420 (items 177, 182, 157, 162, 172).\n- Those guids are Pool02's own kit rows (`hb_player.player_items` character 32: guid 6001416 dagger .. 6001425 arrows, 6001426 pick axe). The kit was seeded at 18:32:28 (`character_professions.learned_at` 1792452748), 10 s AFTER the world booted at 18:32:18, so the server's guid allocator handed out ids the fixture had already taken explicitly.\n- The live bag (hb_widgets) listed Crude Sapphire x2, Amethyst x2, Ruby x4, Emerald x1, Topaz x3. After `hb_flow logout` (save committed 18:55:21.399) `SELECT ... FROM player_items WHERE character_id=32` returned 12 rows (guid 6001416..6001426, 6001446) and no item_id 157..182 row. `hb_gamedata.ground_items` still holds 5 gem rows at (143,37) owner 32.\n- No ERROR lines after 18:38:37, so the later pickups did not log a refusal, yet no gem row exists either (cause not found).\n\n## Probably a test-setup ordering artefact\n\nPool checkout (kit fixture with explicit guids) after the world booted. Two things worth a look by `server`: (1) the guid allocator should re-seed from MAX(guid) or the checkout should not run against a booted world; (2) the client bag showed items the DB never accepted (a refused pickup unit leaves the in-memory bag ahead of the DB).\n\n## Done when\n\nA pickup after a mid-session kit checkout either persists or visibly fails to the player, and the bag after relog matches the bag before logout.\n\nPM note: the colliding guids came from my own direct INSERTs into player_items (the Cooking Kit / raw meat test rows) made while the world server was running, so its in-memory guid allocator never saw them. That is the trigger. The real defect is that a pickup whose INSERT was refused still left the item in the live bag (bag ahead of DB), and later pickups left no row either. Server: make a failed persist roll the pickup back and re-sync the allocator. PM: no direct player_items inserts while the world runs.\n\nUser 2026-10-19: 'That should go away once we actually have item integrity'. Deferred to the item-integrity work; no separate fix now.\n"
+}

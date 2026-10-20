@@ -70,6 +70,51 @@ namespace hb::shared::db
 		std::vector<std::string> order;
 	};
 
+	// JOINS BY NAME (R49, HB-0635): two tables, each named with its schema, read in one statement. Each side's
+	// columns come back as "<alias>.<column>", left side first; every filter, order and on_filter column is named that
+	// way too. The alias is the table unless set (needed only when both sides are one table name).
+	enum class join_kind
+	{
+		// Only the pairs `on` matches.
+		inner,
+		// Every left row; where no right row matched, every right cell is NULL.
+		left,
+	};
+
+	struct join_table
+	{
+		std::string table;
+		// The columns read, in order; empty is every column of the model's table (this view's schema only).
+		std::vector<std::string> columns;
+		// The schema the table is in; unset is the calling view's own.
+		std::optional<schema_kind> schema;
+		std::string alias;
+	};
+
+	// A left column equal to a right column, each a bare column of its own side.
+	struct join_on
+	{
+		std::string left;
+		std::string right;
+	};
+
+	struct join_spec
+	{
+		join_table left;
+		join_table right;
+		join_kind kind = join_kind::inner;
+		// ANDed; empty is refused (a cross join).
+		std::vector<join_on> on;
+		// More of ON, ANDed after `on`. On a left join a right-side condition belongs HERE: in the read's `where` it runs
+		// after the join and drops the left rows nothing matched.
+		where on_filter;
+		// Ascending, first column first; empty is each side's key, left first, when both sides are in the calling view's
+		// schema. A join across schemas has no model to order by, so a limited one without order_by is refused.
+		// The across-schemas path is unexercised by any verify (the --self-test boot is world-only): its first caller adds
+		// a test that really runs it.
+		std::vector<std::string> order_by;
+	};
+
 	// One row of a multi-row write: its values in the call's column order.
 	using value_row = std::vector<value>;
 
@@ -437,6 +482,10 @@ namespace hb::shared::db
 		std::int64_t for_each_row(const std::string& table, const std::vector<std::string>& columns,
 		                          const where& condition, const one_of& list, const row_visitor& visit,
 		                          int limit = 0);
+
+		// The join's rows `condition` matches (its columns named "<alias>.<column>"), one statement. Cells are typed by
+		// the model on a side in this view's schema, otherwise by Schemata. Empty on none or on failure (logged).
+		[[nodiscard]] row_set select_rows(const join_spec& join, const where& condition, int limit = 0);
 
 		[[nodiscard]] std::int64_t count(const std::string& table, const where& condition);
 

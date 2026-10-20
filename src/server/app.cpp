@@ -1,6 +1,7 @@
 #include "app.h"
 
 #include "combat_config.h"
+#include "drop_tables.h"
 #include "leveling.h"
 #include "pending_entries.h"
 #include "persistence.h"
@@ -29,6 +30,7 @@
 #include "shared/util/version.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -251,6 +253,8 @@ namespace hb::server
 			// HB-0321: placed objects block their footprint tiles, and the client is served the same footprints.
 			check(map_service::self_test_object_footprints(),
 			      "object footprints: apply, overlap, removal, the cache blob and the boot refusal");
+			check(drop_table_catalog::self_test_roll(),
+			      "drop tables: always-only, weighted-only, mixed, rolls > 1, qty bounds, unknown id and NULL");
 			check(map_service::self_test_catalog_reload(),
 			      "catalog reload: re-applied footprints, re-resolved art, and the placement refusals");
 			check(maps.self_test_footprints_applied(world),
@@ -402,6 +406,9 @@ namespace hb::server
 			// all four Illusion spells landed inert with a clean boot log (nothing observable told the states apart).
 			check(hb::shared::net::cache_service::self_test_status_effect_projection(),
 			      "status cache row projection and blob round trip");
+			// The catch-all localization slice (HB-0666): exactly the unclaimed namespaces, no key in two slices.
+			check(hb::shared::net::cache_service::self_test_loc_other(),
+			      "loc_other serves exactly the namespaces no other localization slice claims");
 			// The one cache projection that is a derivation, not a copy - which outcome a description quotes, and
 			// (spells.md 4.74) which set a ground-field spell's outcome lives on.
 			check(hb::shared::net::cache_service::self_test_spell_tooltip_projection(),
@@ -515,6 +522,18 @@ namespace hb::server
 			      "item commands: chat_value wire, /createitem limit and force, /removeitem over-ask, query gate, audit");
 			check(world_runtime::self_test_dyes(world, maps),
 			      "dyes: use_item_on_item wire, bag and worn dye persisted and broadcast, refusals free, Clear, relog");
+			check(world_runtime::self_test_cast_on_attack(world, maps),
+			      "cast on attack: INT met -> bolt only, short -> melee only; refusals, hand rule, boot checks, Magic and exp");
+			check(world_runtime::self_test_invulnerable_target(world, maps),
+			      "invulnerable target: forced swing, bolt, single and area spell, status and prey all refused");
+			check(world_runtime::self_test_path_choice_wire(),
+			      "path wire: request/result round trips, ids 0x021F/0x0220, world_enter tail, archetypes blob");
+			check(world_runtime::self_test_paths(world, maps),
+			      "paths: creation set worn + flagged, refusals, free low-INT spells, bag only, already_chosen, revert");
+			check(world_runtime::self_test_swing_resolution_wire(),
+			      "swing resolutions: wire round trip, 15-byte entries, id 0x021E, refusals");
+			check(world_runtime::self_test_pending_swings(world, maps),
+			      "pending swings: impact timing, cancel by flinch and death, DoT no flinch, impact re-checks, creatures");
 			check(world_runtime::self_test_whispers(world, maps),
 			      "whispers: wire, delivery and echo, to_self, unknown name, text gates, presence, chat log queue");
 			check(world_runtime::self_test_social(world, maps),
@@ -598,6 +617,20 @@ namespace hb::server
 			      "summon owner: a summon streams its owner's current id; the two wire fields round-trip");
 			check(world_runtime::self_test_pets(world, maps),
 			      "pets: a worn pendant's pet follows its owner's visibility, unequip and death; never a target");
+			check(world_runtime::self_test_spell_grants(world, maps),
+			      "spell grants: a worn item grants its spell through equip, swap, break, drop and entry");
+			check(world_runtime::self_test_professions(world, maps),
+			      "professions: strike gates, depletion and respawn, gain falloff, wear per two strikes, learn and "
+			      "unlearn; the mastery curve unchanged");
+			check(world_runtime::self_test_rocks(world, maps),
+			      "rocks: the pool filters match the render tool; the cap, cluster decay and closure, one roll per spawn, "
+			      "tier weights, the 24 h tile cooldown, the boot decision and restore, and the depletion hook");
+			check(world_runtime::self_test_placed_objects(world, maps),
+			      "placed objects: placement refusals, the object and its lifetime on the wire, one per owner with the 5 s "
+			      "tail, Despawn, and expiry on the tick");
+			check(world_runtime::self_test_cooking(world, maps),
+			      "cooking: station open gates and movement lock, the cook state machine (batch, cancel, hit, fire gone, "
+			      "failure), the Traveler / GM learn rule, and the per-profession curve");
 			check(world_runtime::self_test_summon_logout(world, maps),
 			      "summon logout: the owner leaving lays their summons down dead; no experience, no drop, count released");
 			check(world_runtime::self_test_summon_lifecycle(world, maps),
@@ -858,6 +891,23 @@ namespace hb::server
 #endif
 		hb::shared::db::database& player = database_connection.view(hb::shared::db::schema_kind::player);
 		hb::shared::db::database& gamedata = database_connection.view(hb::shared::db::schema_kind::gamedata);
+#ifdef DEF_CLAUDE_TESTING
+		// HB-0635: the social join against a real player schema, on a verify run's throwaway set only (the --self-test
+		// boot is world-only, and the live schemas are never written by a test).
+		const hb::shared::db::schema_names& schema_set = database_settings->schemas;
+		const bool verify_set = std::ranges::all_of(
+			std::array{&schema_set.world, &schema_set.player, &schema_set.gamedata, &schema_set.logistics},
+			[](const std::string* name) { return name->starts_with(hb::shared::db::verify_prefix); });
+		if (verify_set)
+		{
+			if (!self_test_social_join(database_connection))
+			{
+				log::error("self-test failed: social list join against the player schema");
+				return 1;
+			}
+			log::info("self-test passed: social list join against the player schema");
+		}
+#endif
 
 		// The write-behind worker (db_off_tick P2): its own connection, opened on its own thread once the main
 		// connection has ensured all three schemas. Declared before the runtime so it outlives it.

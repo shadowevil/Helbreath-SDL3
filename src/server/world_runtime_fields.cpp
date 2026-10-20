@@ -607,7 +607,9 @@ namespace hb::server
 								: nullptr;
 						const bool harms = outcome_harms_subject(outcome.kind, rider == nullptr || !rider->positive);
 						// A player-proof creature takes no harm from a player's field of any kind (HB-0401).
-						if (victim_npc != nullptr && harms && victim_npc->entity.is_player_proof())
+						// HB-0638: and an invulnerable one from any field at all.
+						if (victim_npc != nullptr && harms &&
+						    (victim_npc->entity.is_player_proof() || refuses_harm(*victim_npc)))
 						{
 							continue;
 						}

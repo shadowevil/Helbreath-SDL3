@@ -1,0 +1,20 @@
+{
+  "id": "HB-0663",
+  "summary": "Helbreath Forge: one tabbed forge (Items, Shops, Recipes) with live item art",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-19T21:10:15Z",
+  "updated": "2026-10-19T21:15:12Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0661"
+    ]
+  },
+  "body": "User 2026-10-19: merge the Item and Shop forges into one Helbreath Forge page with tabs (Items | Shops | Recipes); a Recipes tab for recipes/inputs/outputs with a drift check against hb_world; item art streamed live from stage/client/data/items.hba instead of pre-exported icons.\n\nCombined forge built: one server on :18520 with Items | Shops | Recipes tabs, live icons from stage items.hba (0.3 s build, rebuilt on archive change), 11 cooking recipes seeded, recipe drift check. Save/Delete/New in the Recipes tab not yet exercised. Awaiting user check.\n\nUser 2026-10-19: confirmed.\n"
+}

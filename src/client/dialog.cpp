@@ -554,6 +554,13 @@ namespace hb::client
 			}
 		}
 
+		// a page capturing input (a hotkey being rebound, HB-0633) takes every key and button event, wherever it lands
+		if (page_is_capturing() && incoming.type != event_type::mouse_move && incoming.type != event_type::mouse_wheel &&
+		    handle_page_event(incoming, page, ctx))
+		{
+			return true;
+		}
+
 		switch (incoming.type)
 		{
 		case event_type::mouse_wheel:
@@ -565,6 +572,7 @@ namespace hb::client
 		case event_type::mouse_button_up:
 			return route_release(incoming, page, bands, ctx);
 		case event_type::key_down:
+		case event_type::key_up:
 		case event_type::text_input:
 			return route_key(incoming, page, bands, ctx);
 		default:
@@ -1358,6 +1366,24 @@ namespace hb::client
 		return nullptr;
 	}
 
+	void dialog_manager::release_focus_outside(const event& incoming, screen_context& ctx)
+	{
+		if (incoming.type != event_type::mouse_button_down || incoming.button != mouse_button::left)
+		{
+			return;
+		}
+		for (const std::unique_ptr<dialog>& window : m_dialogs)
+		{
+			int hx = 0;
+			int hy = 0;
+			window->cursor_local_point(ctx, hx, hy);
+			if (!window->hit(hx, hy))
+			{
+				window->on_press_outside();
+			}
+		}
+	}
+
 	bool dialog_manager::has_modal() const
 	{
 		for (const std::unique_ptr<dialog>& window : m_dialogs)
@@ -1430,6 +1456,14 @@ namespace hb::client
 		}
 		window.set_position(window.panel().x, window.panel().y - drawn.y); // a move shifts the drawn frame 1:1
 		return true;
+	}
+
+	void dialog_manager::clear_all_hovers()
+	{
+		for (const std::unique_ptr<dialog>& window : m_dialogs)
+		{
+			window->clear_hover();
+		}
 	}
 
 	void dialog_manager::clear_covered_hovers(screen_context& ctx)
@@ -1623,6 +1657,7 @@ namespace hb::client
 		case event_type::key_down:
 			return incoming.key == key_code::escape ? route_escape(incoming, ctx, modal)
 			                                        : route_to_top(incoming, ctx, modal);
+		case event_type::key_up:
 		case event_type::text_input:
 			return route_to_top(incoming, ctx, modal);
 		case event_type::mouse_button_down:
@@ -1662,6 +1697,7 @@ namespace hb::client
 			dialog* window = m_dialogs[k].get();
 			if (modal && window->tier() != dialog_tier::modal)
 			{
+				window->clear_hover(); // HB-0627: a modal owns the pointer; the windows beneath it see no hover
 				continue;
 			}
 			int hx = incoming.x;
@@ -1719,6 +1755,14 @@ namespace hb::client
 				window->m_closed_by_escape = false;
 #endif
 				continue; // a persistent HUD widget (the minimap) never closes on Escape
+			}
+			if (window->m_pages_built && window->page_is_capturing())
+			{
+				// a page capturing the keyboard (a hotkey being rebound, HB-0633) takes Escape as its cancel
+#ifdef DEF_CLAUDE_TESTING
+				window->m_closed_by_escape = false;
+#endif
+				return window->handle_event(incoming, ctx);
 			}
 			window->dismiss(); // dismiss the top-most dismissable dialog (most close now)
 #ifdef DEF_CLAUDE_TESTING
@@ -1913,7 +1957,7 @@ namespace hb::client
 	void dialog_manager::render_under_hud(renderer& target, screen_context& ctx)
 	{
 		m_ctx = &ctx;
-		if (blocks_world_input())
+		if (dims_world())
 		{
 			target.fill_output(world_block_veil); // dim the world behind a full-screen window; the HUD draws over this
 		}
@@ -1988,6 +2032,19 @@ namespace hb::client
 				render_window_scaled(target, ctx, *window);
 			}
 		}
+	}
+
+	// used by the veil in every build, so it must stay outside DEF_CLAUDE_TESTING
+	bool dialog_manager::dims_world() const
+	{
+		for (const std::unique_ptr<dialog>& window : m_dialogs)
+		{
+			if (window->blocks_world_input() && window->dims_world())
+			{
+				return true;
+			}
+		}
+		return false;
 	}
 
 #ifdef DEF_CLAUDE_TESTING

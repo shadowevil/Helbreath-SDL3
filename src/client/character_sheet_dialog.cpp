@@ -214,7 +214,7 @@ namespace hb::client
 
 	std::vector<std::string> character_sheet_dialog::tab_labels() const
 	{
-		return {std::string(lang::get("charsheet.tab.character"))};
+		return {std::string(lang::get("charsheet.tab.character")), lang::localized("charsheet.tab.professions")};
 	}
 
 	void character_sheet_dialog::ensure_stats_init()
@@ -427,8 +427,10 @@ namespace hb::client
 
 	bool character_sheet_dialog::can_accept_drop(const drag_payload& payload, int local_x, int local_y) const
 	{
-		// only an equippable BAG item equips here; an equip-slot drag (an unequip) is not for us
-		if (payload.source_kind != drag_source_kind::bag_slot || payload.equip_position == 0)
+		// only an equippable BAG item equips here, and only on the Character tab, whose cells the drop resolves against;
+		// an equip-slot drag (an unequip) is not for us
+		if (active_page() != character_page || payload.source_kind != drag_source_kind::bag_slot ||
+		    payload.equip_position == 0)
 		{
 			return false;
 		}
@@ -668,6 +670,7 @@ namespace hb::client
 	void character_sheet_dialog::on_open(screen_context& ctx)
 	{
 		m_level_up_h = m_level_up.frame_size(ctx.ui_widgets[ui_widgets::buttons]).height;
+		m_professions.measure(ctx);
 	}
 
 	void character_sheet_dialog::place_level_up(const rect& footer, sprite& buttons)
@@ -677,14 +680,23 @@ namespace hb::client
 		                 footer.y + (footer.height - size.height) / 2);
 	}
 
-	int character_sheet_dialog::page_footer_height(int /*page*/) const
+	int character_sheet_dialog::page_footer_height(int page) const
 	{
+		if (page == professions_page)
+		{
+			return m_professions.footer_height(); // the Unlearn button's band, the same kit button height
+		}
 		return m_level_up_h + 2 * footer_pad; // a fixed band for the Level-Up button
 	}
 
-	void character_sheet_dialog::render_page_footer(renderer& target, int /*page*/, const rect& footer,
+	void character_sheet_dialog::render_page_footer(renderer& target, int page, const rect& footer,
 	                                                screen_context& ctx)
 	{
+		if (page == professions_page)
+		{
+			m_professions.render_footer(target, footer, ctx);
+			return;
+		}
 		// a separator, then the Level-Up button; its pulsing glow is the only "you have points" signal
 		draw_footer_rule(target, footer);
 		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
@@ -702,9 +714,13 @@ namespace hb::client
 		}
 	}
 
-	bool character_sheet_dialog::handle_page_footer_event(const event& incoming, int /*page*/, const rect& footer,
+	bool character_sheet_dialog::handle_page_footer_event(const event& incoming, int page, const rect& footer,
 	                                                      screen_context& ctx)
 	{
+		if (page == professions_page)
+		{
+			return m_professions.handle_footer_event(incoming, footer, ctx);
+		}
 		place_level_up(footer, ctx.ui_widgets[ui_widgets::buttons]);
 		bool activated = false;
 		if (!m_level_up.handle_event(incoming, ctx.audio, activated))
@@ -718,13 +734,27 @@ namespace hb::client
 		return true;
 	}
 
-	void character_sheet_dialog::layout_page(int /*page*/, const rect& area, int /*top_y*/, screen_context& ctx)
+	int character_sheet_dialog::banner_bottom(const rect& area, screen_context& ctx)
 	{
+		const int banner_line2 = (area.y + banner_top) + ctx.dialog_font_bold.get_line_height();
+		return banner_line2 + ctx.dialog_font_label.get_line_height() + banner_to_equip_gap;
+	}
+
+	void character_sheet_dialog::layout_page(int page, const rect& area, int /*top_y*/, screen_context& ctx)
+	{
+		if (page == professions_page)
+		{
+			// no banner here (Character page only); the list fills the content area, in from its edges like the Character tab's boxes
+			const int top = area.y + box_margin;
+			m_professions.layout(rect{area.x + box_margin, top, area.width - 2 * box_margin,
+			                          std::max(0, (area.y + area.height) - top - box_margin)},
+			                     ctx);
+			return;
+		}
 		ensure_doll(ctx);
 		ensure_stats_init();
 
-		const int banner_line2 = (area.y + banner_top) + ctx.dialog_font_bold.get_line_height();
-		const int content_top = banner_line2 + ctx.dialog_font_label.get_line_height() + banner_to_equip_gap;
+		const int content_top = banner_bottom(area, ctx);
 
 		// the equipment bounding box: doll centred, slots at its far edges
 		m_equip_box.x = area.x + box_margin;
@@ -766,8 +796,13 @@ namespace hb::client
 			pane_side::right, category_content_height(cats[static_cast<std::size_t>(m_cat_right.selected())]));
 	}
 
-	void character_sheet_dialog::render_contents(renderer& target, int /*page*/, const rect& area, screen_context& ctx)
+	void character_sheet_dialog::render_contents(renderer& target, int page, const rect& area, screen_context& ctx)
 	{
+		if (page == professions_page)
+		{
+			m_professions.render(target, ctx);
+			return;
+		}
 		draw_banner(target, ctx, area);
 
 		// equipment box (doll + slots)
@@ -793,8 +828,12 @@ namespace hb::client
 		m_cat_right.render_closed(target, kit, f);
 	}
 
-	void character_sheet_dialog::render_page_overlay(renderer& target, int /*page*/, screen_context& ctx)
+	void character_sheet_dialog::render_page_overlay(renderer& target, int page, screen_context& ctx)
 	{
+		if (page == professions_page)
+		{
+			return; // the dropdowns are the Character tab's
+		}
 		// the open dropdown's option list draws LAST, unclipped, so it sits over everything
 		sprite& kit = ctx.ui_widgets[ui_widgets::content_box];
 		font& f = ctx.dialog_font_label;
@@ -809,6 +848,15 @@ namespace hb::client
 		{
 			inventory_panel::render_held_tooltip(target, ctx, m_items, m_drag_guid);
 			return;
+		}
+		if (active_page() == professions_page)
+		{
+			m_professions.render_tooltip(target, ctx);
+			return;
+		}
+		if (active_page() != character_page)
+		{
+			return; // the slot and doll tooltips are the Character tab's
 		}
 		// the equip slot under the cursor shows its item's tooltip; an EMPTY slot shows a label naming the slot.
 		if (m_hover_slot >= 0 && m_hover_slot < static_cast<int>(m_slot_rects.size()))
@@ -841,13 +889,19 @@ namespace hb::client
 		}
 	}
 
-	bool character_sheet_dialog::page_has_open_popup(int /*page*/) const
+	bool character_sheet_dialog::page_has_open_popup(int page) const
 	{
-		return m_cat_left.is_open() || m_cat_right.is_open();
+		return page == character_page && (m_cat_left.is_open() || m_cat_right.is_open());
 	}
 
-	bool character_sheet_dialog::handle_page_event(const event& incoming, int /*page*/, screen_context& ctx)
+	bool character_sheet_dialog::handle_page_event(const event& incoming, int page, screen_context& ctx)
 	{
+		if (page == professions_page)
+		{
+			m_hover_slot = -1; // the Character tab's hover never carries over
+			m_hover_worn_guid = 0;
+			return m_professions.handle_event(incoming, ctx);
+		}
 		// a live drag keeps move/release here; the release resolves the drop (the bag unequips, nothing else
 		// changes), and since m_items is never mutated there is no snap-back
 		if (m_drag_guid != 0 && is_mouse_event(incoming))
@@ -868,7 +922,7 @@ namespace hb::client
 		{
 			m_hover_slot = -1;
 			m_hover_worn_guid = 0;
-			if (!page_has_open_popup(0))
+			if (!page_has_open_popup(character_page))
 			{
 				for (std::size_t i = 0; i < m_slot_rects.size(); ++i)
 				{
@@ -992,6 +1046,7 @@ namespace hb::client
 	{
 		closable_dialog::update(step_seconds);
 		m_stat_panes.update(step_seconds);
+		m_professions.update(step_seconds);
 		if (m_double_click_timer > 0.0)
 		{
 			m_double_click_timer = std::max(0.0, m_double_click_timer - step_seconds);
@@ -1005,6 +1060,11 @@ namespace hb::client
 	// (see .claude/design/decisions/agent-test-harness.md)
 	void character_sheet_dialog::agent_page_widgets(std::vector<agent_widget>& out, screen_context& ctx)
 	{
+		if (active_page() == professions_page)
+		{
+			m_professions.agent_widgets(out, agent_footer_rect(ctx), ctx);
+			return;
+		}
 		// the 11 equip slots in layout order (the slot index); an empty one is reported too, disabled, because it is a
 		// drop target and not a source. `value` names the slot (Head, Body, ...), `label` the worn item
 		for (std::size_t i = 0; i < m_slot_rects.size(); ++i)
@@ -1037,6 +1097,7 @@ namespace hb::client
 		m_level_up.cancel_press();
 		m_armed_guid = 0; // no equip drag may begin from a press the modal took
 		m_stat_panes.cancel_press();
+		m_professions.cancel_press();
 	}
 
 } // namespace hb::client

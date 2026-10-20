@@ -68,6 +68,7 @@ namespace hb::server
 		item.location = location_inventory;
 		item.worn_slot = 0;
 		session.pet_stale = true; // a pendant coming off takes its pet with it (settle_pets)
+		session.grants_stale = true; // a granting item coming off takes its spell with it (settle_spell_grants)
 		session.pet_summoned = true;
 		on_item_unequipped(session, item, cause);
 	}
@@ -300,6 +301,7 @@ namespace hb::server
 		send_inventory_snapshot(session);
 		broadcast_equipment_change(session); // observers re-skin the now-armed player
 		session.pet_stale = true; // a pendant going on brings out its pet (settle_pets)
+		session.grants_stale = true; // a granting item going on grants its spell (settle_spell_grants)
 		session.pet_summoned = true;
 	}
 
@@ -345,11 +347,20 @@ namespace hb::server
 		const item_definition* def = m_items.definition_of(static_cast<int>(found->item_id));
 		const effect_definition* effect =
 			def != nullptr ? m_items.effect_fired_on(*def, hb::shared::game::effect_trigger::on_item_use) : nullptr;
+		const bool places_object =
+			effect != nullptr &&
+			static_cast<hb::shared::game::item_effect>(effect->kind) == hb::shared::game::item_effect::places_gameobject;
 		if (effect == nullptr ||
-		    static_cast<hb::shared::game::item_effect>(effect->kind) == hb::shared::game::item_effect::dye_item)
+		    static_cast<hb::shared::game::item_effect>(effect->kind) == hb::shared::game::item_effect::dye_item ||
+		    places_object)
 		{
-			// not a usable item (no on_item_use effect), or a dye, which needs a target (use_item_on_item_request):
-			// the client should not have offered "use". Ignore silently; nothing is spent.
+			// not a usable item (no on_item_use effect), a dye, which needs a target (use_item_on_item_request), or a
+			// placeable, which needs a tile (place_gameobject_request): the client should not have offered "use".
+			// Ignore silently; nothing is spent. A placeable of an unlearned profession answers its notice first (HB-0670).
+			if (places_object)
+			{
+				static_cast<void>(refuse_unlearned_placement(session, *def));
+			}
 			return;
 		}
 		// Broken gate, for a future destructible usable item (consumables are indestructible today).
@@ -442,7 +453,7 @@ namespace hb::server
 			return;
 		}
 		// A dye that would change nothing is refused free.
-		if (target->color_id == static_cast<std::uint16_t>(effect->value_min))
+		if (target->color_id == static_cast<std::uint16_t>(effect->color_id))
 		{
 			send_action_notice(session, notice_code::item_already_that_colour);
 			return;
@@ -486,7 +497,7 @@ namespace hb::server
 		write_unit unit = atomic_unit(unit_item_dye);
 		if (apply_effect)
 		{
-			dyed->color_id = static_cast<std::uint16_t>(effect->value_min);
+			dyed->color_id = static_cast<std::uint16_t>(effect->color_id);
 			unit.ops.push_back(item_row_update(dyed->guid, {{"color_id", static_cast<std::int64_t>(dyed->color_id)},
 			                                                {"last_updated", unix_time::to_db(now_s)}}));
 		}
@@ -515,7 +526,7 @@ namespace hb::server
 		switch (static_cast<game::item_effect>(effect.kind))
 		{
 		case game::item_effect::cast_on_self:
-			return cast_from_item(session, effect.value_min, now);
+			return cast_from_item(session, effect.spell_id, now);
 		case game::item_effect::heal:
 			apply_heal_item_effect(session, effect, now);
 			break;
@@ -533,6 +544,8 @@ namespace hb::server
 			break;
 		case game::item_effect::dye_item:
 			break; // needs a target: handle_use_item_on_item, never a plain use
+		case game::item_effect::places_gameobject:
+			break; // needs a tile: handle_place_gameobject, never a plain use (HB-0660)
 		case game::item_effect::magic_damage_bonus:
 		case game::item_effect::mana_save:
 		case game::item_effect::magic_damage_penalty:

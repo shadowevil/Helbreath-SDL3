@@ -158,7 +158,7 @@ DEFAULT_OBJECT_REGISTRY = os.path.join(REPO, "working", "reference", "analysis",
 # object_registry.json's category names -> gameobject_category's ("object" is the registry's word for a prop).
 REGISTRY_CATEGORIES = {"tree": "tree", "building": "building", "object": "prop", "decal": "decal"}
 # Display ids with art that the registry (1..1030) does not list: the mailbox pair, baked after it
-# (src/client/object_display_ids.h).
+# (sprites/objects/04 frames 6 and 7 in tiles.hba).
 UNREGISTERED_ART = {1031: "prop", 1032: "prop"}
 # The three tables the old placements table becomes: the catalog's columns, and the footprints' (all key).
 CATALOG_COLUMNS = ["id", "display_id", "category"]
@@ -184,7 +184,7 @@ TABLE_ORDER = [
     "localization",
     "aspects",
     "archetype_presets",
-    "item_effects",
+    "archetypes",
     # HB-0441: item and appearance tints, before the items that name a color_id.
     "appearance_colors",
     # HB-0544: action timings and the hair style roster; neither references another table.
@@ -193,6 +193,8 @@ TABLE_ORDER = [
     # HB-0489: the mastery roster before the items that name a mastery_id, and its rank bonuses.
     "masteries",
     "mastery_rank_bonuses",
+    # HB-0645: items.profession_id and npc_offerings.profession_id point at it.
+    "professions",
     "items",
     "item_set_definitions",
     "item_sets",
@@ -207,6 +209,19 @@ TABLE_ORDER = [
     # After gameobjects and items (required_item_id); gameobject_dialog after the rules it is keyed on.
     "gameobject_use_rules",
     "gameobject_dialog",
+    # HB-0660: station rows hang off the use rules.
+    "gameobject_stations",
+    # HB-0645: harvestable resources, after gameobjects, items, professions and maps; members after their areas.
+    # HB-0659: shared drop tables, before the rules that point at them.
+    "drop_tables",
+    "drop_table_entries",
+    # HB-0661: recipes after items and professions; inputs and outputs after their recipe.
+    "recipes",
+    "recipe_inputs",
+    "recipe_outputs",
+    "gameobject_resource_rules",
+    "gameobject_spawn_areas",
+    "gameobject_spawn_area_members",
     "map_spawn_points",
     "map_teleports",
     "creatures",
@@ -227,6 +242,9 @@ TABLE_ORDER = [
     "status_effect_damage_modifiers",
     "spell_outcome_sets",
     "spells",
+    # HB-0665: item_effects.spell_id and .gameobject_id are keys, so it follows spells and gameobjects (nothing keys to it;
+    # items.effect_id1..4 are plain ids).
+    "item_effects",
     "spell_aspects",
     "spell_outcomes",
     "spell_shops",
@@ -234,6 +252,8 @@ TABLE_ORDER = [
     # spell_shops.
     "npc_offerings",
     "spell_shop_spells",
+    "starter_items",
+    "starter_spells",
 ]
 
 # Bookkeeping about THIS SCHEMA, never content: schema_migrations is the retired history table that

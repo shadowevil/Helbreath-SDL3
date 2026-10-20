@@ -1,6 +1,7 @@
 #include "inventory_dialog.h"
 
 #include "asset_ids.h"
+#include "content_cache.h"
 #include "font.h"
 #include "font_cache.h"        // the glyph-atlas size cache: the post-scaled stack badge takes its atlas here
 #include "graphics_settings.h" // effective_ui_scale (the dialog scope the badge is drawn inside)
@@ -448,7 +449,7 @@ namespace hb::client
 			m_double_click_timer = 0.0;
 			if (!offer_double_click(hit))
 			{
-				use_or_equip(hit);
+				use_or_equip(hit, ctx);
 			}
 			m_drag_guid = 0; // do not also start a drag from this press
 			return true;
@@ -461,7 +462,21 @@ namespace hb::client
 		return true;
 	}
 
-	void inventory_dialog::use_or_equip(std::uint64_t guid)
+	bool inventory_dialog::has_use_effect(const panel_item& item, screen_context& ctx)
+	{
+		for (const std::uint16_t effect_id : item.effect_ids)
+		{
+			const hb::shared::net::item_effect_cache_row* effect =
+				effect_id != hb::shared::game::no_item_effect ? ctx.content.item_effect_of(effect_id) : nullptr;
+			if (effect != nullptr && effect->trigger == static_cast<std::uint8_t>(hb::shared::game::effect_trigger::on_item_use))
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
+	void inventory_dialog::use_or_equip(std::uint64_t guid, screen_context& ctx)
 	{
 		// one gesture for the original's right-click-to-use and double-click-to-equip
 		constexpr int consumable = static_cast<int>(hb::shared::game::item_type::consumable);
@@ -471,7 +486,8 @@ namespace hb::client
 			{
 				continue;
 			}
-			if (item.item_type == consumable)
+			// HB-0666: a non-equippable item whose effect fires on use (the cooking kit, a tool) is used too
+			if (item.item_type == consumable || (item.equip_position == 0 && has_use_effect(item, ctx)))
 			{
 				if (m_on_use)
 				{

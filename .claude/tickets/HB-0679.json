@@ -1,0 +1,20 @@
+{
+  "id": "HB-0679",
+  "summary": "Teleport pads and map transitions show cursor frame 6 (blue outline) on hover",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-20T04:22:06Z",
+  "updated": "2026-10-20T13:20:23Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0677"
+    ]
+  },
+  "body": "User 2026-10-19 (HB-0677 hand-test): \"I would like to add a cursor indication that there is a teleport there. We have a few cursors we can utilize, cursor frame 6, blue outline.\"\n\nWhen the pointer is over a teleport pad or map-transition tile, show cursor frame 6 (the blue-outline cursor).\n\n## Built (2026-10-19 23:46)\nSimple client change; built and deployed. Awaiting the user hand-test.\n\n## Done (2026-10-20)\nUser hand-test: \"Both good to go\".\n"
+}

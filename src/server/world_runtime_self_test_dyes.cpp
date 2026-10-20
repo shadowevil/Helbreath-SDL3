@@ -113,6 +113,7 @@ namespace hb::server
 			}
 			values["id"] = character_id;
 			values["account_id"] = account_id;
+			values["starter_items_granted"] = std::int64_t{1}; // HB-0629: an existing character
 			values["name"] = std::string("Dyer");
 			return write_op{write_kind::insert, hb::shared::db::schema_kind::player, std::string(characters_table),
 			                std::move(values), {{"id", character_id}}};
@@ -163,8 +164,7 @@ namespace hb::server
 			effect.effect_name = std::format("self_test_dye_{}", id);
 			effect.kind = static_cast<int>(game::item_effect::dye_item);
 			effect.trigger = static_cast<int>(game::effect_trigger::on_item_use);
-			effect.value_min = colour;
-			effect.value_max = colour;
+			effect.color_id = colour;
 			rig.items.self_test_define_effect(effect); // no cooldown, so each call below is judged on its own
 		};
 		dye_effect(dye_effect_id, dye_colour);

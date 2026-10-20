@@ -156,6 +156,10 @@ namespace hb::shared::net
 		[[nodiscard]] std::size_t entry_count() const { return m_entries.size(); }
 
 #ifdef DEF_CLAUDE_TESTING
+		// THE loc_other SLICE (HB-0666): feeds rows of claimed and unclaimed namespaces for two locales through the
+		// slicer and checks loc_other holds exactly the unclaimed ones and no key lands in two slices.
+		[[nodiscard]] static bool self_test_loc_other();
+
 		// DOES A SEEDED COLUMN ACTUALLY REACH THE CLIENT? Walks synthetic status_effects rows to the parsed bytes; add
 		// a case for every future column that must travel (a missing read passes every other check).
 		[[nodiscard]] static bool self_test_status_effect_projection();

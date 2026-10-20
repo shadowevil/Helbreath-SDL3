@@ -1,0 +1,20 @@
+{
+  "id": "HB-0646",
+  "summary": "Extract fish inventory icons",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "client",
+  "created": "2026-10-19T15:28:24Z",
+  "updated": "2026-10-19T16:39:49Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "working/recreation/fish_items/fish_items.json"
+    ],
+    "tickets": []
+  },
+  "body": "\n\nSecond pass (missed fish). Original item-pack.pak sprite 5 (Item cfg sprite 6) fish frames: 11 Fish(100); 12 CrucianCarp(573); 13 no item (bundle of three); 14 RedFish(101)+RedCarp(570); 15 GreenFish(102)+GreenCarp(571); 16 YellowFish(103)+GoldCarp(572); 84 BlueSeaBream(574); 85 Salmon(575); 86 RedSeaBream(576); 87 GrayMullet(577). items.hba inventory frames = 65-70 and 138-141 (pixel-identical after trim), plus HB-0650's 394-401. First pass searched for \"fish\" in names; the carps/bream/salmon/mullet lack it. PNGs + map in working/recreation/fish_items/.\n"
+}

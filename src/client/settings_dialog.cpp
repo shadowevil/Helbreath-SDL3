@@ -137,7 +137,7 @@ namespace hb::client
 
 	settings_catalog::category settings_dialog::category_of(std::size_t index)
 	{
-		const auto categories = settings_catalog::active_categories();
+		const auto categories = settings_catalog::in_game_categories();
 		return index < categories.size() ? categories[index] : settings_catalog::category::system;
 	}
 
@@ -148,7 +148,7 @@ namespace hb::client
 
 	void settings_dialog::select_index(std::size_t index)
 	{
-		if (index >= settings_catalog::active_categories().size())
+		if (index >= settings_catalog::in_game_categories().size())
 		{
 			return;
 		}
@@ -167,7 +167,7 @@ namespace hb::client
 		m_category_labels.clear();
 		m_categories.clear();
 		m_categories.set_header_metrics(list_note_metrics);
-		for (const settings_catalog::category which : settings_catalog::active_categories())
+		for (const settings_catalog::category which : settings_catalog::in_game_categories())
 		{
 			if (which == settings_catalog::category::debug)
 			{
@@ -213,7 +213,7 @@ namespace hb::client
 		// page's controls take that column as it is, so a test build's window is as wide as a release one
 		font& body = ctx.dialog_font_regular;
 		int widest = 0;
-		for (const settings_catalog::category which : settings_catalog::active_categories())
+		for (const settings_catalog::category which : settings_catalog::in_game_categories())
 		{
 			if (which == settings_catalog::category::debug)
 			{
@@ -304,6 +304,10 @@ namespace hb::client
 			}
 			need = std::max(need, row_need_width(row, at.indent, ctx));
 		}
+		if (which == settings_catalog::category::hotkeys)
+		{
+			need = std::max(need, m_hotkeys.need_width(ctx));
+		}
 		if (which == settings_catalog::category::sound)
 		{
 			// the generated volume rows: label, slider, then the enabled tick's column
@@ -325,11 +329,15 @@ namespace hb::client
 		                  m_apply.frame_size(buttons).width;
 		const int session =
 			m_switch.frame_size(buttons).width + session_btn_gap + m_logout.frame_size(buttons).width;
-		return std::max(apply, session);
+		return std::max({apply, session, m_hotkeys.footer_need_width(ctx)});
 	}
 
 	int settings_dialog::page_height(settings_catalog::category which) const
 	{
+		if (which == settings_catalog::category::hotkeys)
+		{
+			return m_hotkeys.height();
+		}
 		// the SAME walk layout_rows and render_rows run; the Sound page's catalog rows start under its volume rows
 		const int table_top = which == settings_catalog::category::sound ? sound_volume_rows_height() : 0;
 		section_band_walk walk = m_rows.walk(table_top);
@@ -342,25 +350,29 @@ namespace hb::client
 
 	int settings_dialog::page_need_height(settings_catalog::category which) const
 	{
-		const bool has_footer =
-			which == settings_catalog::category::graphics || which == settings_catalog::category::system;
+		const bool has_footer = which == settings_catalog::category::graphics ||
+		                        which == settings_catalog::category::system ||
+		                        which == settings_catalog::category::hotkeys;
 		return page_height(which) + 2 * pane_inset + (has_footer ? m_footer_band_h : 0);
 	}
 
 	void settings_dialog::measure(screen_context& ctx)
 	{
 		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
-		m_footer_band_h = std::max({m_apply.frame_size(buttons).height, m_switch.frame_size(buttons).height,
-		                            m_logout.frame_size(buttons).height}) + 2 * footer_pad;
+		m_footer_band_h = std::max({m_apply.frame_size(buttons).height + 2 * footer_pad,
+		                            m_switch.frame_size(buttons).height + 2 * footer_pad,
+		                            m_logout.frame_size(buttons).height + 2 * footer_pad,
+		                            m_hotkeys.footer_need_height(ctx)});
 		m_control_w = measure_control_width(ctx);
 		// every page seats its rows across, so a test build's Debug page may widen the window (its segmented rows
 		// would clip otherwise); only the release categories set the height, the Debug page scrolls
 		int page_w = footer_need_width(ctx);
 		int need_h = 0;
-		for (const settings_catalog::category which : settings_catalog::active_categories())
+		for (const settings_catalog::category which : settings_catalog::in_game_categories())
 		{
 			page_w = std::max(page_w, page_need_width(which, ctx));
-			if (which == settings_catalog::category::debug)
+			// Debug and Hotkeys are long lists: they scroll rather than set the window's height
+			if (which == settings_catalog::category::debug || which == settings_catalog::category::hotkeys)
 			{
 				continue;
 			}
@@ -400,6 +412,11 @@ namespace hb::client
 		const settings_catalog::category which = active_category();
 		// the Graphics footer only takes space (and shows the Apply button) while a change is pending
 		if (which == settings_catalog::category::graphics && resolution_pending())
+		{
+			return m_footer_band_h;
+		}
+		// the Hotkeys footer carries Reset to defaults
+		if (which == settings_catalog::category::hotkeys)
 		{
 			return m_footer_band_h;
 		}
@@ -461,6 +478,11 @@ namespace hb::client
 		{
 			layout_sound(ctx); // per-channel rows, generated rather than declared
 			m_rows_top = m_top_y + sound_volume_rows_height();
+		}
+		if (which == settings_catalog::category::hotkeys)
+		{
+			m_hotkeys.layout(m_page_area, m_top_y, ctx);
+			return;
 		}
 		layout_rows(active_rows(), ctx); // System's read-outs have no controls, so this no-ops for them
 	}
@@ -554,6 +576,10 @@ namespace hb::client
 			break;
 		case settings_catalog::category::sound:
 			render_sound_page(target, ctx);
+			break;
+		case settings_catalog::category::hotkeys:
+			m_hover.set_candidate({});
+			m_hotkeys.render(target, ctx);
 			break;
 #ifdef DEF_CLAUDE_TESTING
 		case settings_catalog::category::debug:
@@ -714,6 +740,12 @@ namespace hb::client
 		// a subtle rule over the fixed footer, then its buttons
 		draw_footer_rule(target, footer);
 		place_footer_buttons(footer, ctx.ui_widgets[ui_widgets::buttons]);
+		if (active_category() == settings_catalog::category::hotkeys)
+		{
+			m_hotkeys.place_reset(footer, ctx);
+			m_hotkeys.render_reset(target, ctx);
+			return;
+		}
 		if (active_category() == settings_catalog::category::system)
 		{
 			render_system_footer(target, ctx);
@@ -798,7 +830,7 @@ namespace hb::client
 	bool settings_dialog::route_open_dropdown(const event& incoming, screen_context& ctx)
 	{
 		// every catalog row, not just this page's: a list left open across a page change still owns the events
-		for (const settings_catalog::category which : settings_catalog::active_categories())
+		for (const settings_catalog::category which : settings_catalog::in_game_categories())
 		{
 			for (const bound_setting& row : m_controls.rows_of(which))
 			{
@@ -822,6 +854,11 @@ namespace hb::client
 
 	bool settings_dialog::handle_page_event(const event& incoming, int /*page*/, screen_context& ctx)
 	{
+		// a binding being captured owns every key and the next press, before any other control
+		if (m_hotkeys.capturing())
+		{
+			return m_hotkeys.handle_event(incoming, ctx);
+		}
 		if (route_open_dropdown(incoming, ctx))
 		{
 			return true;
@@ -873,6 +910,10 @@ namespace hb::client
 		if (active_category() == settings_catalog::category::sound && handle_sound_event(incoming, ctx))
 		{
 			return true;
+		}
+		if (active_category() == settings_catalog::category::hotkeys)
+		{
+			return m_hotkeys.handle_event(incoming, ctx);
 		}
 		// table-driven: the rows do not overlap, so at most one consumes the event; its own write lands it
 		settings_catalog::settings_bundle live = values(ctx);
@@ -953,6 +994,11 @@ namespace hb::client
 			return false;
 		}
 		place_footer_buttons(m_panes.footer_rect(pane_side::right), ctx.ui_widgets[ui_widgets::buttons]);
+		if (active_category() == settings_catalog::category::hotkeys)
+		{
+			m_hotkeys.place_reset(m_panes.footer_rect(pane_side::right), ctx);
+			return m_hotkeys.handle_reset_event(incoming, ctx);
+		}
 		if (active_category() == settings_catalog::category::system)
 		{
 			return handle_system_footer_event(incoming, ctx);
@@ -1119,7 +1165,7 @@ namespace hb::client
 	void settings_dialog::report_categories(std::vector<agent_widget>& out) const
 	{
 		// "cat_<name>", as the front-end page names its list, valued on for the page shown
-		const auto categories = settings_catalog::active_categories();
+		const auto categories = settings_catalog::in_game_categories();
 		for (std::size_t i = 0; i < categories.size(); ++i)
 		{
 			const std::string_view label_id = settings_catalog::label_of(categories[i]);
@@ -1202,6 +1248,11 @@ namespace hb::client
 		{
 			report_sound_rows(out, viewport);
 		}
+		if (active_category() == settings_catalog::category::hotkeys)
+		{
+			m_hotkeys.report_widgets(out, viewport);
+			return;
+		}
 		for (const bound_setting& row : active_rows())
 		{
 			report_row(out, row, viewport);
@@ -1227,6 +1278,7 @@ namespace hb::client
 		}
 		m_controls.cancel_press();
 		m_panes.cancel_press();
+		m_hotkeys.cancel_press();
 	}
 
 } // namespace hb::client

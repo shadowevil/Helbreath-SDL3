@@ -1,0 +1,20 @@
+{
+  "id": "HB-0666",
+  "summary": "Cooking Kit: using it does nothing; tooltip shows raw 'places_gameobject'",
+  "status": "done",
+  "severity": "high",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-19T22:24:59Z",
+  "updated": "2026-10-20T04:21:58Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0660"
+    ]
+  },
+  "body": "User 2026-10-19 (screenshot): the Cooking Kit tooltip reads \"Use: places_gameobject\" (raw enum label, no lang text), and using the kit does not work. The server log shows no place request since the 16:39 boot. The client (started 17:19) has the HB-0660 build.\n\nFixed: kit double-click (tool items with an on_item_use effect now use from the bag); campfire pivots in tiles.hba objects/04 13-20 changed (-21,-13) -> (-5,3), verified on the bridge (placed fire centred on tile 61,46). Tooltip rows ride in world migration 0121 (pending boot).\n\n## Done (2026-10-19)\nUser hand-test: confirmed working as intended.\n"
+}

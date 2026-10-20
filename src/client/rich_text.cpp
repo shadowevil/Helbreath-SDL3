@@ -34,6 +34,7 @@ namespace hb::client::rich_text
 		constexpr std::string_view colours_entry = "data/text_colors.json";
 		constexpr char hex_prefix = '#';
 		constexpr char word_break = ' ';
+		constexpr char hard_break = '\n'; // a lang.json newline: ends the row, wrapping or not
 		constexpr std::uint8_t opaque = 255;
 
 		// the client's tables behind the shared parse
@@ -72,6 +73,7 @@ namespace hb::client::rich_text
 			std::vector<shared_text::source_range> sources;
 			bool space_before = false;
 			int width = 0;
+			int breaks_before = 0; // hard line breaks ahead of this piece
 		};
 
 		// The ONE place a style picks its face: the real bold / italic face when the set has one, else a synthetic
@@ -116,6 +118,7 @@ namespace hb::client::rich_text
 		{
 			std::vector<piece> pieces;
 			bool pending_space = false;
+			int pending_breaks = 0;
 			for (const span& part : spans)
 			{
 				if (part.emoji_codepoint != 0)
@@ -123,14 +126,22 @@ namespace hb::client::rich_text
 					const int width = face_set.emoji != nullptr
 					    ? static_cast<int>(std::ceil(face_set.emoji->measure_emoji(part.emoji_codepoint) * face_set.scale))
 					    : 0;
-					pieces.push_back(piece{&part, part.text, part.sources, pending_space, width});
+					pieces.push_back(piece{&part, part.text, part.sources, pending_space, width, pending_breaks});
 					pending_space = false;
+					pending_breaks = 0;
 					continue;
 				}
 				bool open = false; // a piece of THIS span is being extended
 				for (std::size_t at = 0; at < part.text.size(); ++at)
 				{
 					const char character = part.text[at];
+					if (character == hard_break)
+					{
+						++pending_breaks;
+						pending_space = false;
+						open = false;
+						continue;
+					}
 					if (character == word_break)
 					{
 						pending_space = true;
@@ -139,8 +150,9 @@ namespace hb::client::rich_text
 					}
 					if (!open)
 					{
-						pieces.push_back(piece{&part, std::string{}, {}, pending_space, 0});
+						pieces.push_back(piece{&part, std::string{}, {}, pending_space, 0, pending_breaks});
 						pending_space = false;
+						pending_breaks = 0;
 						open = true;
 					}
 					pieces.back().text += character;
@@ -238,10 +250,30 @@ namespace hb::client::rich_text
 			// a word is the pieces up to the next one with a space before it; it wraps as one
 			std::size_t end = at + 1;
 			int word_width = pieces[at].width;
-			while (end < pieces.size() && !pieces[end].space_before)
+			while (end < pieces.size() && !pieces[end].space_before && pieces[end].breaks_before == 0)
 			{
 				word_width += pieces[end].width;
 				++end;
+			}
+			if (pieces[at].breaks_before > 0)
+			{
+				// a hard break ends the row; each further break leaves a blank row
+				int blank_rows = pieces[at].breaks_before - 1;
+				if (!building.runs.empty())
+				{
+					building.width = pen;
+					laid.rows.push_back(std::move(building));
+					building = row{};
+					pen = 0;
+				}
+				else if (laid.rows.empty())
+				{
+					blank_rows = 0;
+				}
+				for (int blank = 0; blank < blank_rows; ++blank)
+				{
+					laid.rows.push_back(row{});
+				}
 			}
 			const bool row_started = !building.runs.empty();
 			const int gap = row_started && pieces[at].space_before ? space : 0;

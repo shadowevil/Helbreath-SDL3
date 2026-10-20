@@ -18,6 +18,9 @@ namespace hb::server
 	inline constexpr std::string_view player_items_key = "guid";
 	inline constexpr std::string_view character_spells_table = "character_spells";
 	inline constexpr std::string_view character_masteries_table = "character_masteries";
+	inline constexpr std::string_view character_professions_table = "character_professions"; // HB-0645
+	inline constexpr std::string_view placed_gameobjects_table = "placed_gameobjects"; // HB-0660
+	inline constexpr std::string_view placed_gameobjects_key = "id"; // server-assigned, MAX + 1 at boot
 	inline constexpr std::string_view characters_table = "characters";
 	inline constexpr std::string_view character_position_table = "character_position";
 	inline constexpr std::string_view buyback_history_table = "buyback_history";
@@ -65,6 +68,24 @@ namespace hb::server
 	// --- hb_player.character_masteries, keyed by (character_id, mastery_id): the row's whole state, an upsert ---
 	[[nodiscard]] write_op mastery_row_overwrite(std::int64_t character_id, int mastery_id, int mastery,
 	                                             std::int64_t progress);
+
+	// --- hb_player.character_professions, keyed by (character_id, profession_id) (HB-0645) ---
+	// A learn: the new row (learned_at whole Unix seconds); the key is the replay check.
+	[[nodiscard]] write_op profession_row_insert(std::int64_t character_id, std::int64_t profession_id, int skill,
+	                                             std::int64_t progress, std::int64_t learned_at);
+	// A gain: the row's skill and progress, absolute.
+	[[nodiscard]] write_op profession_row_update(std::int64_t character_id, std::int64_t profession_id, int skill,
+	                                             std::int64_t progress);
+	// An unlearn: the row goes, and its skill with it.
+	[[nodiscard]] write_op profession_row_remove(std::int64_t character_id, std::int64_t profession_id);
+
+	// --- hb_player.placed_gameobjects, keyed by id (HB-0660); one row per (owner, source item) ---
+	[[nodiscard]] write_op placed_object_row_insert(std::int64_t id, std::int64_t owner_character_id,
+	                                                std::int64_t gameobject_id, std::int64_t map_id, int x, int y,
+	                                                std::int64_t source_item_id, std::int64_t expires_at);
+	// The row an owner's earlier placement from the same source item left, by that pair (replaced by a new placement).
+	[[nodiscard]] write_op placed_object_rows_remove_for(std::int64_t owner_character_id, std::int64_t source_item_id);
+	[[nodiscard]] write_op placed_object_row_remove(std::int64_t id);
 
 	// --- hb_player.characters and character_position, one row per character ---
 	[[nodiscard]] write_op character_row_update(std::int64_t character_id, hb::shared::db::fields values);

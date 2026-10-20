@@ -46,6 +46,11 @@ namespace hb::client::world_colors
 	// The Dark Knights set's smoke trail: near-black with a cold violet cast; alpha is per draw.
 	inline constexpr color shadow_trail_smoke{14, 10, 22, 0};
 
+	// The placement ghost (HB-0660): the object at about 70% over the tile it would stand on, and the same ghost
+	// tinted red when that tile refuses it.
+	inline constexpr color placement_ghost_valid{255, 255, 255, 176};
+	inline constexpr color placement_ghost_refused{255, 72, 64, 176};
+
 	// DEF_CLAUDE_TESTING overlays drawn over the world (path, tile tints, spawns, the light debug, the object probe).
 	inline constexpr color debug_path_planned{120, 230, 120, 110};    // the planned path, light green
 	inline constexpr color debug_path_entering{40, 150, 40, 160};     // the tile being stepped into, darker green

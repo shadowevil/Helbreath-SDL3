@@ -9,6 +9,7 @@
 #include "ui_typewriter.h"
 
 #include "shared/game/dialogue.h" // offering_kind
+#include "shared/net/protocol.h"   // npc_offering_row
 
 #include <cstddef>
 #include <cstdint>
@@ -40,8 +41,9 @@ namespace hb::client
 
 		// bar -> wire: the owner points these at its send_npc_* helpers once, right after construction
 		std::function<void(std::uint32_t npc_guid, std::uint32_t offering_id)> m_on_offering;
-		// whether an offering of this kind shows for our player (citizenship asks for a capped Traveler); unset = all
-		std::function<bool(hb::shared::game::offering_kind kind)> m_offering_shown;
+		// whether an offering shows for our player (citizenship asks for a capped Traveler, a profession trainer an
+		// unlearned profession); unset = all
+		std::function<bool(const hb::shared::net::npc_offering_row& offering)> m_offering_shown;
 		// HB-0519: whether our player is a combatant; the engagement button's label follows it (unset = civilian)
 		std::function<bool()> m_is_combatant;
 		std::function<void(std::uint32_t npc_guid, std::uint32_t choice_id)> m_on_choice;
@@ -49,6 +51,9 @@ namespace hb::client
 
 		// true when consumed; the world stays visible but not clickable behind an open conversation
 		bool handle_event(const event& incoming);
+		// true when the point lies on the drawn bar (panel or medallion): the owner offers the bar the pointer ahead of
+		// the dialog stack there, since the bar draws above the windows (HB-0627)
+		[[nodiscard]] bool covers_point(int point_x, int point_y) const;
 		// a modal took the pointer: no button stays pressed for a later release
 		void cancel_press();
 		void update(double step_seconds);

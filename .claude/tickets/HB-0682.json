@@ -1,0 +1,22 @@
+{
+  "id": "HB-0682",
+  "summary": "See-through bubble flickers at an occluder's edge (no hysteresis for non-resource objects)",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-20T14:30:29Z",
+  "updated": "2026-10-20T14:30:29Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/client/in_game_screen_occlusion.cpp"
+    ],
+    "tickets": [
+      "HB-0681"
+    ]
+  },
+  "body": "Found during the HB-0681 in-game test (2026-10-20). Walking at a tree's edge, the see-through bubble toggles every frame: `covered` alternates 1/2 against `bubble_min_covered_samples` (2) as the 6 px body sample grid shifts with sub-pixel movement, so `hidden` flips and the 0.15 s ease restarts (amount 0.600/0.533). The HB-0653 hysteresis (`resource_bubble_leave_share`) applies to resource nodes only; trees and other occluders have none. Pre-existing, not caused by HB-0681.\n\nFix idea: hysteresis for every candidate (enter at 2 covered samples, leave below 1, or a minimum on-time).\n\n**Done when:** standing/walking at a tree's edge, the bubble holds steady (render.bubble journal shows no per-frame bubble_changed flips).\n"
+}

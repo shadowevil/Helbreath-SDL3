@@ -49,6 +49,9 @@
     <Filter Include="helbreath\game\pathfinding">
       <UniqueIdentifier>{66cd5495-36f0-5383-8aed-fe87122f49c3}</UniqueIdentifier>
     </Filter>
+    <Filter Include="helbreath\game\professions">
+      <UniqueIdentifier>{be4a40b7-2b31-426e-8c72-50bb30a91753}</UniqueIdentifier>
+    </Filter>
     <Filter Include="helbreath\game\spells">
       <UniqueIdentifier>{8ff4e02d-df77-5fbd-bfe9-2cb50e3279c6}</UniqueIdentifier>
     </Filter>
@@ -89,6 +92,9 @@
     </ClCompile>
     <ClCompile Include="game\path_planner.cpp">
       <Filter>helbreath\game\pathfinding</Filter>
+    </ClCompile>
+    <ClCompile Include="game\rock_pool.cpp">
+      <Filter>helbreath\game\professions</Filter>
     </ClCompile>
     <ClCompile Include="game\pathfinding.cpp">
       <Filter>helbreath\game\pathfinding</Filter>
@@ -218,6 +224,9 @@
     <ClInclude Include="game\path_planner.h">
       <Filter>helbreath\game\pathfinding</Filter>
     </ClInclude>
+    <ClInclude Include="game\rock_pool.h">
+      <Filter>helbreath\game\professions</Filter>
+    </ClInclude>
     <ClInclude Include="game\pathfinding.h">
       <Filter>helbreath\game\pathfinding</Filter>
     </ClInclude>
@@ -226,6 +235,12 @@
     </ClInclude>
     <ClInclude Include="game\caster_gear.h">
       <Filter>helbreath\game\spells</Filter>
+    </ClInclude>
+    <ClInclude Include="game\profession.h">
+      <Filter>helbreath\game\professions</Filter>
+    </ClInclude>
+    <ClInclude Include="game\skill_curve.h">
+      <Filter>helbreath\game\professions</Filter>
     </ClInclude>
     <ClInclude Include="game\attack_reach.h">
       <Filter>helbreath\game\combat</Filter>

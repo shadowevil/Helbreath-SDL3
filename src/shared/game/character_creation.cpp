@@ -52,7 +52,7 @@ namespace hb::shared::game
 		using result = hb::shared::net::character_create_result;
 		created_character outcome;
 
-		// Re-validated here against the creation rule (each stat in [base, base+creation_points], summing to
+		// Re-validated here against the creation rule (each stat in [base, creation_stat_max], summing to
 		// base*count+creation_points), never against an archetype preset - a preset is only a client-side starting fill.
 		int stat_sum = 0;
 		bool stats_in_range = true;
@@ -61,7 +61,7 @@ namespace hb::shared::game
 			stat_sum += stat;
 			stats_in_range = stats_in_range &&
 			                 stat >= hb::shared::net::character_stat_base &&
-			                 stat <= hb::shared::net::character_stat_base + hb::shared::net::character_creation_points;
+			                 stat <= hb::shared::net::character_creation_stat_max;
 		}
 		if (!is_valid_name(request.name) || !is_valid(request.look) || !colors_exist(world, request.look) ||
 		    !stats_in_range || stat_sum != hb::shared::net::character_stat_creation_sum)

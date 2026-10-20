@@ -34,6 +34,11 @@ namespace hb::client
 		skills,         // the Skills and Mastery window (HB-0487): Mastery and Skills tabs, opened from HUD action cell 3
 		chat,           // the Chat dialog (HB-0561): Chat / Messages / Social, opened from HUD action cell 4
 		mail_delete_confirm, // the mailbox's "delete this letter? its attachments go back" Yes/No (HB-0605), spawned
+		path_choice,    // the path NPC's choice window (HB-0629): opened locally by the path_choice offering
+		profession_learn_confirm,   // the trainer's "learn <profession> for N gold?" Yes/No (HB-0645)
+		profession_unlearn_confirm, // the Professions tab's "forget <profession>?" Yes/No (HB-0645)
+		cooking_station, // the cooking station's window (HB-0661): opened by the server's object_dialog_open
+		shadow_editor,   // the debug shadow editor (HB-0680): DEF_CLAUDE_TESTING authoring tool
 	};
 
 	// A short stable name for logs / diagnostics only - NOT user-facing text (that lives in lang.json).
@@ -89,6 +94,16 @@ namespace hb::client
 			return "chat";
 		case dialog_id::mail_delete_confirm:
 			return "mail_delete_confirm";
+		case dialog_id::path_choice:
+			return "path_choice";
+		case dialog_id::profession_learn_confirm:
+			return "profession_learn_confirm";
+		case dialog_id::profession_unlearn_confirm:
+			return "profession_unlearn_confirm";
+		case dialog_id::cooking_station:
+			return "cooking_station";
+		case dialog_id::shadow_editor:
+			return "shadow_editor";
 		default:
 			return "unknown";
 		}

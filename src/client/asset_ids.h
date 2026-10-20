@@ -45,6 +45,7 @@ namespace hb::client::ui_widgets
 		loading_bar = 3, // the loading-screen bar (its own texture, shown only during the load transition)
 		inventory = 4,   // the in-game inventory panel background (the wooden chest, its own texture)
 		bigmap = 5,      // the big-map dialog chrome (the wide parchment panel + 3-slice banner + close button)
+		interaction_indicator = 6, // the speech bubble bobbing over an NPC with something for the player (HB-0636)
 
 		// former per-widget sprites, now frames of a merged sheet: the names resolve to that sheet
 		content_box = ui_kit,
@@ -59,6 +60,13 @@ namespace hb::client::ui_widgets
 	// the HD bake density: every UI sprite is baked this much denser than its logical footprint and drawn at
 	// atlas / bake_density; matches the recipe's "bake_density", the one place the 640x480 mapping lives
 	inline constexpr float bake_density = 2.0f;
+
+	// frames within the interaction_indicator sprite: the bubble fills with dots, one frame each, then loops
+	enum interaction_indicator_frame : std::size_t
+	{
+		interaction_indicator_empty = 0,
+		interaction_indicator_frame_count = 4,
+	};
 
 	// the inventory panel sprite holds a single frame: the wooden chest-panel background
 	enum inventory_frame : std::size_t

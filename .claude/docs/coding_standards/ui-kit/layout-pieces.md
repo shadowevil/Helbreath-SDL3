@@ -1,4 +1,4 @@
-# layout pieces: section headings, row_list, two_pane, item well, pane box, footer rule
+# layout pieces: section headings, row_list, two_pane, item well, item row, pane box, footer rule
 
 _Entry of the UI kit index (`../ui-kit.md`, sect. 14). Read before building a list of rows, a split view, a headed settings-style stack, or an item slot (HB-0459, HB-0618)._
 
@@ -11,6 +11,9 @@ columns.
   heading in `ui_colors::section_heading` (pale parchment over gold rows) with a 1 px `section_rule` under it;
   `section_metrics` gives the band, gap above, rule gap and row indent; `section_band_walk` places the rows and
   says where a heading opens, so measure, position and draw agree to the pixel.
+- **Titled section box**: `draw_titled_section` boxes a category (a `draw_pane_box` with a header band and the bold
+  title), so the title owns the rows inside (character sheet Professions). The owner measures `box` / `band` once in
+  layout and draws the content.
 - **Selectable rows**: `row_list`, items of one height (`set_item_height(h, gap_above)`) with optional group
   headings (`add_header`, drawn with the section-heading style), laid into a scroll viewport. It owns `item_rect` /
   `item_visible` / `item_at`, hover (`track_hover`), a selected item, optional Up/Down/Home/End keys
@@ -23,6 +26,10 @@ columns.
   (`set_scrollable`, `begin` / `end`, `handle_event`, `update`). The character sheet's two stat columns use it.
 - **Item well**: `draw_item_slot` for any slot an item icon sits in (character sheet, mail attachments), and for a
   small flat well holding a value (the shop confirm's price box).
+- **Item row** (HB-0629, `ui_item_row.h`): `item_row` for any list of items shown as cards - the icon, the localized
+  name and the "type - sub-type" line on a pane-box card (the shop's wares and buy-back rows, the path dialog's
+  starter items, the cooking station's recipes). `draw_item_row_icon` alone fits an item's icon into any box (the shop confirm, mail attachments,
+  the repair slot). Don't draw an item card's icon, name or ellipsis cut by hand.
 - **Pane box** (HB-0560): `draw_pane_box` for any flat filled box with a 1px rim - a pane, a card, a frame around
   art (two_pane's boxes, the character sheet's equipment and stats boxes, the shop's cards and quantity box, the NPC
   portrait frame). Don't write `fill_rect` + `draw_outline` in a screen.
@@ -35,6 +42,7 @@ columns.
 - Headings: `draw_section_header(target, face, text, x, y, width, metrics, section_ink)` (`plain` in-game,
   `shadowed` on the front end); `section_band_walk(bands, top_y, row_h)` then `next(section)` returning a
   `placement{opens_section, heading_y, row_y, indent}`, `end_y()`.
+- `draw_titled_section(target, bold_face, title, box, band, title_inset)`.
 - `row_list`: `set_item_height`, `set_header_metrics`, `clear` / `add_item` / `add_item(height)` / `add_header` /
   `set_items(count)`, `layout(viewport, top_y, item_width)`, `item_count`, `content_height`, `item_rect`,
   `item_visible`, `item_at`, `hovered`, `selected` / `set_selected`, `state_of`, `track_hover`, `pressed_item`,
@@ -46,6 +54,15 @@ columns.
   `compact_pane_gutter` (the chat dialog's panes).
 - `draw_item_slot(target, box, item_slot_state{empty, filled, hot, locked}, accent)`; the owner draws the icon and
   any count inside.
+- `item_row` (`ui_item_row.h`): `draw(target, ctx, card, item, wearer_sex, hovered, name_right, wash, show_subtitle,
+  name_ink)` draws the card, the icon, the name cut with "..." at `name_right` and the subtitle. A selectable list
+  passes `row_list::state_of(i)` as `wash` (hovered / selected take the hover border and the row wash);
+  `show_subtitle = false` leaves the second line to the owner (the cooking card's inputs line, at
+  `second_line_top(card, name_font_height)`); `name_ink` dims a name; `text_x(card)`, `text_top(card)` and
+  `inner_right(card)` place what the owner draws beside it (a price, a count, controls); `subtitle(item)`;
+  constants `card_pad`, `card_text_top`, `icon_dim`, `icon_text_gap`, `subtitle_gap`. Hold one `item_row` per
+  window: it memoises the fitted names per face bake. `draw_item_row_icon(target, ctx, area, item, wearer_sex)`
+  fits the icon down-only, aspect kept, centred.
 - `draw_pane_box(target, area, fill = ui_colors::pane_fill, border = ui_colors::pane_border)`; a look is a pair of
   `ui_colors` entries (`card_*`, `pane_fill_faint`, `npc_portrait_*`), never a local `color`.
 - `draw_footer_rule(target, footer)` in `ui_colors::footer_rule`, `footer_rule_thickness` (1) tall; a band laid
@@ -91,6 +108,10 @@ parameters of the one piece. A second kind of list row look is a parameter of `d
 ## Gotchas
 
 - Headings are never hit and never selected; items number 0..n-1 in order.
+- `item_row::draw` paints the card first: measure what sits on the right before it (to get `name_right`), draw it
+  after (the shop measures its price and cost chips, then draws them over the card).
+- The item row draws no tooltip; the owner keeps the hovered row and calls `inventory_panel::render_item_tooltip`
+  from `render_cursor_overlay` (shop_dialog, path_choice_dialog).
 - `item_gap` is air above each item and is taken from the item's height, not added to it.
 - `row_list::layout` takes the SCROLLED content top: pass `viewport.y - scroll_offset()`.
 - Row selection picks on the press (`pressed_item`); an action inside a row is a pressable and fires on release.

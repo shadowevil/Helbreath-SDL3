@@ -1,0 +1,25 @@
+{
+  "id": "HB-0647",
+  "summary": "World tick hitches after the 2026-10-19 restart",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [],
+  "author": "server",
+  "created": "2026-10-19T15:39:47Z",
+  "updated": "2026-10-19T21:15:57Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/server/world_runtime_sessions.cpp",
+      "src/server/world_runtime.cpp:675",
+      "src/server/world_runtime_spawns.cpp",
+      "src/server/world_runtime_self_test.cpp"
+    ],
+    "tickets": [
+      "HB-0390"
+    ]
+  },
+  "body": "Dev world (Debug, ~3650 creatures) restarted 2026-10-19 10:35 with HB-0643/0644/0645 logs `tick hitch` 55-110 ms (all in sim) on nearly every tick: 504 lines in ~3 min. Investigating cause, whether it predates today, and a fix.\n\n- Cause: the HB-0390 boot window (every creature simulates for 180 s after boot). Hitches run 10:35:53 -> 10:38:53 only, then stop (0 since). The server own line at 10:39:03: \"boot window - 9581 creature(s) active for 180 s: sim tick mean 33.903 ms, max 106.364 ms over 3414 tick(s); the 10 s after it: mean 12.279 ms, max 110.363 ms; 819 still awake\".\n- Not HB-0643/0644/0645: the resource tick, spell-grant settle and profession flush keep running after 10:38:53 with no hitch. Resource tick worst case is bounded (5 slots x 32 attempts x 9x9 flood) and is 0 work once the area is full.\n- Predates today: boot window since 2026-10-07/08 (HB-0390, extended to 180 s); no earlier log survives, but the window line is the same mechanism. No machine contention (10 idle MSBuild nodes, no cl.exe, CPU 16%).\n- Debug only; Release not measured.\n\n- 2026-10-19 server: staged boot rounds built (world_runtime_spawns.cpp open_boot_window / plan_boot_rounds / wake_boot_rounds). Round 1 default + both homes, round 2 other town maps, then the rest by map id in ~1000-creature groups, 60 s apart, each map with its own full 180 s window. Debug, hb_verify_measure two-boot run, 9581 creatures in 10 rounds over 720 s: fresh boot sim tick mean 6.877 ms max 28.891 ms, 0 tick hitch lines; resumed boot mean 6.931 ms max 33.217 ms, 0 hitches. Before (dev 10:39): mean 33.903 ms max 106.364 ms, 504 hitch lines. Self-tests and world_boot_verify pass. Awaiting review.\n\nPM 2026-10-19: boot at 15:22 showed no boot-window hitch lines. Three isolated hitches since (15:23 60 ms, 16:02 52 ms, 16:05 56 ms, all sim), just over the 50 ms threshold and outside the boot window. Staged boot works; these steady-state sim spikes are unexplained. Left in_review.\n\nUser 2026-10-19: staged boot accepted; the remaining steady-state spikes are accepted for now and tracked in a watch ticket.\n"
+}

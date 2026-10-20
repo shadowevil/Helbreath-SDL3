@@ -10,6 +10,9 @@ out_dir). Pull it first, then point this script at the folder:
 	ArtifactData list  collection=items  out_dir=working/.claude-working/pm/forge/live
 	python src/tools/item_editor/forge_drift.py working/.claude-working/pm/forge/live/items
 
+Recipes: forge_drift.py --recipes working/forge/data/recipe/recipes compares recipe docs with hb_world recipes,
+recipe_inputs and recipe_outputs ("not in game" is expected until migration 0118 is applied).
+
 Reports items missing on either side, every differing column, name and effect, and the open proposals.
 Exit 1 when anything differs, 0 when the two agree. Reads only; it never writes either side.
 """
@@ -30,11 +33,15 @@ NAME_LOCALE = "enUS"
 # (is_equippable, is_sellable) as bools. Buy prices live per shop (shop_item_costs), so items has none to compare.
 COLUMNS = ("display_id", "color_id", "equip_position", "material_type", "item_type", "item_sub_type",
 	"is_equippable", "max_stack", "max_usage", "max_durability", "damage_min", "damage_max", "defense",
-	"mastery_id", "sex_restriction", "value", "is_sellable", "bind_type", "is_unique", "unique_equipped_limit",
+	"mastery_id", "profession_id", "sex_restriction", "value", "is_sellable", "bind_type", "is_unique", "unique_equipped_limit",
 	"faction_restriction", "is_dyable")
 EFFECT_SLOTS = ("effect_id1", "effect_id2", "effect_id3", "effect_id4")
-EFFECT_FIELDS = (("kind", "kind"), ("trigger", "trigger_type"), ("value_min", "value_min"),
-	("value_max", "value_max"), ("cooldown_ms", "cooldown_ms"))
+NAMED_EFFECT_COLUMNS = ("spell_id", "pet_id", "pet_tier", "gameobject_id", "color_id", "lifetime_seconds")
+EFFECT_FIELDS = (("kind", "kind"), ("trigger", "trigger_type")) + tuple((name, name) for name in NAMED_EFFECT_COLUMNS) + (
+	("value_min", "value_min"), ("value_max", "value_max"), ("cooldown_ms", "cooldown_ms"), ("mana_cost", "mana_cost"))
+# HB-0665: the kinds that use named columns; the old overloaded value_min / value_max held them in this order.
+LEGACY_NAMED_BY_KIND = {6: ("pet_id", "pet_tier"), 10: ("spell_id",), 11: ("color_id",), 12: ("spell_id",),
+	13: ("spell_id",), 14: ("gameobject_id", "lifetime_seconds")}
 EXIT_DRIFT = 1
 
 
@@ -47,6 +54,31 @@ def load_forge(folder):
 	return drafts
 
 
+def load_effects(connection):
+	"""item_effects rows keyed by id; a game DB without the named columns (migration not applied) is read as the old
+	value_min / value_max and mapped onto the named fields, as the recipe check tolerates missing tables."""
+	columns = ("id",) + tuple(column for _, column in EFFECT_FIELDS)
+	try:
+		rows = connection.query("SELECT {} FROM item_effects".format(", ".join(columns)), WORLD_SCHEMA)
+		legacy = False
+	except Exception as error:  # the named columns arrive with the HB-0665 migration
+		print("item_effects named columns not readable ({}); reading the old value_min/value_max".format(str(error).splitlines()[0]))
+		columns = ("id",) + tuple(column for _, column in EFFECT_FIELDS if column not in NAMED_EFFECT_COLUMNS)
+		rows = connection.query("SELECT {} FROM item_effects".format(", ".join(columns)), WORLD_SCHEMA)
+		legacy = True
+	effects = {}
+	for row in rows:
+		effect = {name: 0 for name in NAMED_EFFECT_COLUMNS}
+		effect.update(zip(columns[1:], (as_int(value) or 0 for value in row[1:])))
+		names = LEGACY_NAMED_BY_KIND.get(effect["kind"]) if legacy else None
+		if names:
+			for name, old in zip(names, ("value_min", "value_max")):
+				effect[name], effect[old] = effect[old], 0
+			effect["value_min"] = effect["value_max"] = 0
+		effects[int(row[0])] = effect
+	return effects
+
+
 def load_game(connection):
 	select = ", ".join(("id", "item_name") + COLUMNS + EFFECT_SLOTS)
 	items = {}
@@ -56,10 +88,7 @@ def load_game(connection):
 	names = {key: text for key, text in connection.query(
 		"SELECT `key`, `text` FROM localization WHERE locale = '{}' AND `key` LIKE 'item.%.name'".format(NAME_LOCALE),
 		WORLD_SCHEMA)}
-	effects = {}
-	columns = ("id",) + tuple(column for _, column in EFFECT_FIELDS)
-	for row in connection.query("SELECT {} FROM item_effects".format(", ".join(columns)), WORLD_SCHEMA):
-		effects[int(row[0])] = dict(zip(columns[1:], (int(value) for value in row[1:])))
+	effects = load_effects(connection)
 	return items, names, effects
 
 
@@ -112,9 +141,67 @@ def compare(drafts, items, names, effects):
 	return findings
 
 
+RECIPE_COLUMNS = ("internal_name", "profession_id", "required_skill", "station_type", "cook_ms", "skill_gain_percent")
+RECIPES_FLAG = "--recipes"
+
+
+def load_recipe_game(connection):
+	"""hb_world recipes with their inputs and outputs; raises when the recipe tables are not applied yet."""
+	recipes = {}
+	for row in connection.query("SELECT id, {} FROM recipes".format(", ".join(RECIPE_COLUMNS)), WORLD_SCHEMA):
+		record = dict(zip(("id",) + RECIPE_COLUMNS, row))
+		record.update(inputs=[], outputs=[])
+		recipes[int(record["id"])] = record
+	for table, key in (("recipe_inputs", "inputs"), ("recipe_outputs", "outputs")):
+		for recipe_id, item_id, qty in connection.query("SELECT recipe_id, item_id, qty FROM {}".format(table), WORLD_SCHEMA):
+			recipes[int(recipe_id)][key].append((int(item_id), int(qty)))
+	return recipes
+
+
+def compare_recipes(drafts, recipes):
+	findings = []
+	for recipe_id in sorted(set(drafts) | set(recipes)):
+		draft, record = drafts.get(recipe_id), recipes.get(recipe_id)
+		if record is None:
+			findings.append("{:>4}  {}: only in the Forge (status {}, not in the game)".format(recipe_id, draft.get("internal_name"), draft.get("status")))
+			continue
+		if draft is None:
+			findings.append("{:>4}  {}: only in the game (no Forge draft)".format(recipe_id, record["internal_name"]))
+			continue
+		label = "{:>4}  {}".format(recipe_id, draft.get("internal_name"))
+		for column in RECIPE_COLUMNS:
+			forge_value, game_value = draft.get(column), record[column]
+			if column != "internal_name":
+				forge_value, game_value = as_int(forge_value), as_int(game_value)
+			if forge_value != game_value:
+				findings.append("{}: {} forge={} game={}".format(label, column, forge_value, game_value))
+		for key in ("inputs", "outputs"):
+			forge_lines = sorted((as_int(line.get("item_id")), as_int(line.get("qty"))) for line in draft.get(key) or [])
+			if forge_lines != sorted(record[key]):
+				findings.append("{}: {} forge={} game={}".format(label, key, forge_lines, sorted(record[key])))
+	return findings
+
+
+def main_recipes(folder):
+	drafts = load_forge(folder)
+	try:
+		recipes = load_recipe_game(player_db.db_connection())
+	except Exception as error:  # the recipe tables arrive with migration 0118; before that nothing is in the game
+		print("hb_world recipe tables not readable ({}); treating the game as having no recipes".format(str(error).splitlines()[0]))
+		recipes = {}
+	findings = compare_recipes(drafts, recipes)
+	for line in findings:
+		print(line)
+	print("forge {} recipes, game {} recipes: {} difference(s)".format(len(drafts), len(recipes), len(findings)))
+	return EXIT_DRIFT if findings else 0
+
+
 def main():
+	if len(sys.argv) == 3 and sys.argv[1] == RECIPES_FLAG and os.path.isdir(sys.argv[2]):
+		return main_recipes(sys.argv[2])
 	if len(sys.argv) != 2 or not os.path.isdir(sys.argv[1]):
 		print("usage: forge_drift.py <folder of Forge item .json files>")
+		print("       forge_drift.py --recipes <folder of Forge recipe .json files>")
 		return 2
 	drafts = load_forge(sys.argv[1])
 	items, names, effects = load_game(player_db.db_connection())

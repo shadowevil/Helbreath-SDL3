@@ -15,8 +15,10 @@ namespace hb::client
 		mouse_button_down,
 		mouse_button_up,
 		key_down,
+		key_up, // the release of a key (HB-0633: bound actions fire on release)
 		text_input,
 		mouse_wheel,
+		focus_lost, // the window lost keyboard focus: held keys will never report their release (HB-0633)
 	};
 
 	enum class mouse_button : std::uint8_t
@@ -27,6 +29,8 @@ namespace hb::client
 		other,
 	};
 
+	// The keys the game names. Letters, digits and F-keys are all here so any of them can be bound (HB-0633);
+	// shift / ctrl / alt are the modifier keys themselves, reported as keys so a bare modifier can be bound.
 	enum class key_code : std::uint8_t
 	{
 		up,
@@ -41,22 +45,65 @@ namespace hb::client
 		end,
 		tab,
 		a,
+		b,
 		c,
+		d,
+		e,
+		f,
 		g,
 		h,
-		m,     // minimap toggle (with Ctrl)
-		o,     // shadow-mode toggle (off / crisp / crisp-soft / soft)
+		i,
+		j,
+		k,
+		l,
+		m,
+		n,
+		o,
 		p,
+		q,
 		r,
 		s,
+		t,
 		u,
 		v,
 		w,
 		x,
-		z,     // camera zoom toggle (near <-> far)
-		plus,  // '+' / '=' / keypad + (minimap zoom in)
-		minus, // '-' / keypad - (minimap zoom out)
+		y,
+		z,
+		digit_0,
+		digit_1,
+		digit_2,
+		digit_3,
+		digit_4,
+		digit_5,
+		digit_6,
+		digit_7,
+		digit_8,
+		digit_9,
+		f1,
+		f2,
+		f3,
+		f4,
+		f5,
+		f6,
+		f7,
+		f8,
+		f9,
+		f10,
+		f11,
+		f12,
+		space,
+		insert,
+		page_up,
+		page_down,
+		plus,  // '+' / '=' / keypad +
+		minus, // '-' / keypad -
+		shift,
+		ctrl,
+		alt,
 		other,
+
+		count, // the number of key codes (a per-key table's size), never a key itself
 	};
 
 	// Modifier keys held RIGHT NOW, polled once per frame - "hold shift to run" needs them with no key event.
@@ -77,6 +124,7 @@ namespace hb::client
 		key_code key = key_code::other;
 		bool shift = false;
 		bool ctrl = false;
+		bool alt = false;
 		// key_down only: an AUTO-REPEAT of a held key (SDL's own flag), which a held-key rule such as the chat
 		// line's channel clear ignores.
 		bool repeat = false;

@@ -1,7 +1,6 @@
 #include "shadow.h"
 
 #include "asset_archives.h"
-#include "object_shadow_table.h"
 #include "renderer.h"
 
 #include "shared/game/tile_geometry.h"
@@ -10,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <string>
 #include <string_view>
@@ -40,13 +40,20 @@ namespace hb::client
 		return (static_cast<std::uint64_t>(sheet) << cache_key_sheet_shift) | static_cast<std::uint32_t>(frame);
 	}
 
-	bool object_casts_shadow(std::uint16_t display_id)
+	shadow_caster::band_key shadow_caster::band_key_of(std::size_t sheet, std::size_t frame,
+	                                                   const shadow_bake_knobs& knobs)
 	{
-		if (display_id >= object_shadow_table_size)
-		{
-			return true; // an id past the generated table (registry grew) - cast by default, then regenerate
-		}
-		return object_casts_shadow_table[display_id];
+		return band_key{cache_key(sheet, frame), knobs.contact_row.value_or(unset_knob_row),
+		                knobs.crop_top.value_or(unset_knob_row)};
+	}
+
+	std::size_t shadow_caster::band_key_hash::operator()(const band_key& key) const
+	{
+		// the cell's hash mixed with the two knob rows
+		constexpr int knob_shift = 16;
+		const std::uint64_t knobs = (static_cast<std::uint64_t>(static_cast<std::uint32_t>(key.contact_row))
+		                             << knob_shift) ^ static_cast<std::uint32_t>(key.crop_top);
+		return std::hash<std::uint64_t>{}(key.cell) ^ std::hash<std::uint64_t>{}(knobs);
 	}
 
 	bool shadow_caster::load(const asset_archives& archives, std::string_view prefix)
@@ -105,7 +112,7 @@ namespace hb::client
 	}
 
 	shadow_caster::baked_shadow* shadow_caster::build(renderer& target, std::size_t sheet_index,
-	                                                  std::size_t frame_index)
+	                                                  std::size_t frame_index, const shadow_bake_knobs& knobs)
 	{
 		const alpha_sheet& sheet = m_sheets[sheet_index];
 		const hb::shared::sprite_sheet::sprite_frame& frame = sheet.frames[frame_index];
@@ -140,16 +147,21 @@ namespace hb::client
 			}
 			return -1;
 		};
-		int contact_row = lowest_contact_row(band_lo, band_lo + hb::shared::game::tile_pixels);
-		if (contact_row < 0)
+		const auto detected_contact_row = [&]() -> int
 		{
+			const int in_band = lowest_contact_row(band_lo, band_lo + hb::shared::game::tile_pixels);
 			// the anchor band misses all opaque art (odd pivot / off-tile art) - fall back to the whole frame
-			contact_row = lowest_contact_row(0, fw);
-		}
+			return in_band >= 0 ? in_band : lowest_contact_row(0, fw);
+		};
+		// an authored ground line wins where the art's lowest solid row is not where it stands
+		const int contact_row = knobs.contact_row.has_value() ? std::min(*knobs.contact_row, fh - 1)
+		                                                      : detected_contact_row();
 		if (contact_row < 0)
 		{
 			return nullptr; // fully transparent frame
 		}
+		// authored crop: rows above it (a roof overhang, a sign) leave the silhouette
+		const int first_row = std::clamp(knobs.crop_top.value_or(0), 0, fh);
 
 		// Height h above the contact lands h * squash above it, no light direction; pixels below the
 		// contact are already on the ground and keep their natural position.
@@ -170,7 +182,7 @@ namespace hb::client
 		int min_oy = std::numeric_limits<int>::max();
 		int max_ox = std::numeric_limits<int>::min();
 		int max_oy = std::numeric_limits<int>::min();
-		for (int iy = 0; iy < fh; ++iy)
+		for (int iy = first_row; iy < fh; ++iy)
 		{
 			const std::uint8_t* row =
 				sheet.alpha.data() + static_cast<std::size_t>(frame.y + iy) * sheet.width + frame.x;
@@ -204,7 +216,7 @@ namespace hb::client
 
 		// pass 1: rasterize the coverage; overlaps keep the strongest sample (solid, unlike 1999's dashed rows)
 		std::vector<std::uint8_t> coverage(static_cast<std::size_t>(img_w) * static_cast<std::size_t>(img_h), 0);
-		for (int iy = 0; iy < fh; ++iy)
+		for (int iy = first_row; iy < fh; ++iy)
 		{
 			const std::uint8_t* row =
 				sheet.alpha.data() + static_cast<std::size_t>(frame.y + iy) * sheet.width + frame.x;
@@ -286,12 +298,12 @@ namespace hb::client
 		baked.image = sprite(std::string(band_sprite_name), std::move(tex), std::move(shadow_frames));
 		// the contact line in image rows: rows above it are the band, rows below on-the-ground content
 		baked.contact_image_row = std::clamp(frame.pivot_y + contact_row - origin_oy, 0, img_h);
-		auto inserted = m_cache.insert_or_assign(cache_key(sheet_index, frame_index), std::move(baked));
+		auto inserted = m_cache.insert_or_assign(band_key_of(sheet_index, frame_index, knobs), std::move(baked));
 		return &inserted.first->second;
 	}
 
 	void shadow_caster::draw(renderer& target, shadow_mode mode, std::size_t sheet, std::size_t frame, int sx,
-	                         int sy, const shadow_projection& projection)
+	                         int sy, const shadow_projection& projection, const shadow_bake_knobs& knobs)
 	{
 		if (mode == shadow_mode::off || projection.strength <= 0.0f || sheet >= m_sheets.size() ||
 		    frame >= m_sheets[sheet].frames.size())
@@ -305,7 +317,7 @@ namespace hb::client
 			m_cache_mode = mode;
 		}
 
-		const std::uint64_t key = cache_key(sheet, frame);
+		const band_key key = band_key_of(sheet, frame, knobs);
 		const auto found = m_cache.find(key);
 		baked_shadow* baked = nullptr;
 		if (found != m_cache.end())
@@ -314,7 +326,7 @@ namespace hb::client
 		}
 		else
 		{
-			baked = build(target, sheet, frame);
+			baked = build(target, sheet, frame, knobs);
 			if (baked == nullptr)
 			{
 				// memoize an empty bake so a blank frame is not reprojected on every draw (draw is a no-op)
@@ -453,13 +465,18 @@ namespace hb::client
 			sheet.frames[i].pivot_y = source[i].pivot_y;
 		}
 		// this sheet's entries are the ones whose key's high word matches; they rebuild lazily
-		const auto owned_by_sheet = [sheet_index](const auto& item)
+		const auto owned_by_sheet = [sheet_index](std::uint64_t cell)
 		{
-			return static_cast<std::size_t>(item.first >> cache_key_sheet_shift) == sheet_index;
+			return static_cast<std::size_t>(cell >> cache_key_sheet_shift) == sheet_index;
 		};
-		std::erase_if(m_cache, owned_by_sheet);
-		std::erase_if(m_silhouettes, owned_by_sheet);
+		std::erase_if(m_cache, [&owned_by_sheet](const auto& item) { return owned_by_sheet(item.first.cell); });
+		std::erase_if(m_silhouettes, [&owned_by_sheet](const auto& item) { return owned_by_sheet(item.first); });
 		return true;
+	}
+
+	void shadow_caster::drop_bakes()
+	{
+		m_cache.clear();
 	}
 #endif
 

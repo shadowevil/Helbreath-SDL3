@@ -389,15 +389,15 @@ namespace hb::client::ui_colors
 	inline constexpr color card_border{92, 82, 66, 255};
 	inline constexpr color card_border_hover{210, 180, 120, 255};
 	// the shop's text inks: a card's name, its subtitle, a section heading, a hint line, the search placeholder,
-	// the quantity box, the "Sell Item" drop banner and a durability read-out that is not broken
+	// the count readout box (ui_count_stepper.h), the "Sell Item" drop banner and a durability read-out that is not broken
 	inline constexpr color shop_name{238, 228, 205, 255};
 	inline constexpr color shop_subtitle{152, 144, 128, 255};
 	inline constexpr color shop_heading{206, 190, 150, 255};
 	inline constexpr color shop_hint{150, 142, 124, 255};
 	inline constexpr color shop_search_hint{120, 114, 100, 255};
-	inline constexpr color shop_qty_fill{22, 20, 18, 235};
-	inline constexpr color shop_qty_border{110, 100, 84, 255};
-	inline constexpr color shop_qty_text{232, 224, 206, 255};
+	inline constexpr color count_readout_fill{22, 20, 18, 235};
+	inline constexpr color count_readout_border{110, 100, 84, 255};
+	inline constexpr color count_readout_text{232, 224, 206, 255};
 	inline constexpr color shop_drop_banner{212, 200, 180, 205};
 	inline constexpr color shop_durability_ok{176, 198, 150, 255};
 	// the shop confirm popup's item name

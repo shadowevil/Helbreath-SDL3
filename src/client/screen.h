@@ -57,6 +57,7 @@ namespace hb::client
 	inline constexpr int initial_mouse_y = 240;
 	inline constexpr int unknown_wearer_sex = -1; // menus and character select: no local character yet
 	inline constexpr int unknown_wearer_faction = -1; // the same: no faction to judge an item against
+	inline constexpr int unknown_wearer_stat = -1; // the same: no stats to judge a cast-on-attack spell's gate against
 	// a mastery id the local player holds no entry for (screen_context::wearer_mastery_pct)
 	inline constexpr int no_mastery_pct = -1;
 	// one slot per possible mastery id: the id is a u8 on the wire
@@ -168,6 +169,12 @@ namespace hb::client
 		int wearer_faction = unknown_wearer_faction;
 		// the local player is in GM mode, which wears any side's item, so no faction line reds (HB-0492)
 		bool wearer_gm_mode = false;
+		// the local player's INT, SPI and level; the item tooltip reds a cast-on-attack spell's unmet gate (HB-0642)
+		int wearer_intelligence = unknown_wearer_stat;
+		int wearer_spirit = unknown_wearer_stat;
+		int wearer_level = unknown_wearer_stat;
+		// world_rules waives the INT gate, so no INT line reds
+		bool wearer_int_gate_waived = false;
 		// the drawn cursor art's size in logical px (frame size times cursor_scale), measured each frame by the
 		// cursor draw; a tooltip anchored at the cursor clears exactly this much (HB-0493)
 		int cursor_art_width = 0;

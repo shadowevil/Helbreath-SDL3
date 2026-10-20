@@ -51,6 +51,9 @@ namespace hb::server
 		int defense = 0;
 		// HB-0489: the masteries.id this item trains when used (0 = Hand to hand); boot refuses an id with no row.
 		int mastery_id = 0;
+		// HB-0645: the professions.id this tool serves (0 = none, items.profession_id NULL); a resource strike needs
+		// it to match the node's profession.
+		int profession_id = 0;
 		// sex_requirement enum (0 = any); the server rejects an equip on the wrong sex and the client blocks it.
 		int sex_restriction = 0;
 		// The effect slots (items.effect_id1..4, HB-0388): configured item_effects rows, filled from slot 1, 0 = empty.
@@ -76,8 +79,17 @@ namespace hb::server
 		int trigger = 0;         // game::effect_trigger (item_effects.trigger_type)
 		int value_min = 0;       // the rolled or fixed value band; a fixed value has min = max
 		int value_max = 0;
+		// Named per-kind values (HB-0665), 0 when the kind does not use them; value_min/max are 0 for these kinds.
+		int spell_id = 0;          // cast_on_self, cast_on_attack, grants_spell_while_equipped
+		int pet_id = 0;            // summon_pet
+		int pet_tier = 0;          // summon_pet
+		int color_id = 0;          // dye_item (0 = normal)
+		int gameobject_id = 0;     // places_gameobject
+		int lifetime_seconds = 0;  // places_gameobject
 		// Minimum ms between two activations of this KIND by one player (0 = none): every item of the kind shares it.
 		int cooldown_ms = 0;
+		// Mana a cast_on_attack bolt costs its wielder (HB-0630; 0 = free), before worn mana save. Non-negative.
+		int mana_cost = 0;
 		std::unordered_map<std::string, std::string> descriptions; // locale -> template ({value_min} / {value_max})
 	};
 
@@ -130,7 +142,7 @@ namespace hb::server
 		// The item's first slot whose row fires on `trigger` and does something; nullptr when none does.
 		[[nodiscard]] const effect_definition* effect_fired_on(const item_definition& item,
 		                                                       hb::shared::game::effect_trigger trigger) const;
-		// A row whose value_max is below value_min (a fault, read as the fixed value_min); summon_pet is exempt.
+		// A row whose value_max is below value_min (a fault, read as the fixed value_min).
 		[[nodiscard]] static bool value_band_inverted(const effect_definition& effect);
 		[[nodiscard]] std::size_t effect_count() const { return m_effects.size(); }
 

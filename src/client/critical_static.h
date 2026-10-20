@@ -164,6 +164,15 @@ namespace hb::client
 			m_strikes.clear();
 		}
 
+		// HB-0637: a swing the server cancelled draws nothing; its melee strikes (never an arrow's) are dropped.
+		void cancel(std::uint32_t attacker_id, std::uint32_t target_id)
+		{
+			std::erase_if(m_strikes, [attacker_id, target_id](const strike& subject)
+			{
+				return !subject.rides_arrow && subject.attacker_id == attacker_id && subject.target_id == target_id;
+			});
+		}
+
 		[[nodiscard]] std::span<strike> strikes()
 		{
 			return m_strikes;

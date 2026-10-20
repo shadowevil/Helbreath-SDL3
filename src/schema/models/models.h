@@ -62,6 +62,18 @@ namespace hb::shared::schema::models
 	// world: a footprint offset from the placement tile. The widest object art (1134x1110 px) reaches 18 tiles from
 	// its anchor; 32 leaves room without admitting a typo of hundreds.
 	inline constexpr std::int64_t gameobject_footprint_offset_limit = 32;
+	// world: a harvest drop chance is stated in permille (parts per thousand), so 1000 is certain.
+	inline constexpr int drop_chance_permille_max = 1000;
+
+	// world (HB-0676): a map's rock spawner settings. rock_density is a percentage of the full rock cap (0 = no rocks);
+	// rock_tier is the map's top rock tier (0 = none), and the tier weights roll every tier from 1 up to it.
+	inline constexpr int rock_density_max = 100;
+	inline constexpr int rock_tier_max = 5;
+	// world: a tier weight is stated in permille, so 1000 is certain (as drop_chance_permille_max).
+	inline constexpr int rock_weight_permille_max = 1000;
+
+	// world: a recipe's inputs and outputs are counts of one item each; the cap is a cook count's wire bound (HB-0661).
+	inline constexpr std::int64_t recipe_item_qty_max = 999;
 
 	// The design rules every model is held to at ensure and in the self-test, beyond what validate() always checks:
 	// no nullable unique-key column (standard 2), and every foreign key's columns lead a declared index, in order

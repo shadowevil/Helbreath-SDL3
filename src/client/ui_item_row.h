@@ -1,0 +1,73 @@
+#pragma once
+
+#include "inventory_panel.h" // panel_item
+#include "renderer.h"        // rect
+#include "ui_colors.h"
+#include "ui_layout.h"       // row_state
+#include "ui_text_memo.h"    // text_memo - the fitted names, measured once per bake
+
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+
+namespace hb::client
+{
+
+	struct screen_context;
+	class font;
+
+	// Draws the item's pack sprite fitted inside `area` (down-only, aspect-kept, centred, unclipped), so an item
+	// reads at one size on every surface that lists items (shop, shop confirm, mail, the path dialog).
+	void draw_item_row_icon(renderer& target, screen_context& ctx, const rect& area, const panel_item& item,
+	                        int wearer_sex);
+
+	// HB-0629: the kit's item row, lifted from the shop's ware card. One card: the pane box (hover border), the item
+	// icon on the left, the localized name on the top line and the "type - sub-type" line under it. The owner draws
+	// whatever sits on the right (a price, a count, controls) and says where the name must stop.
+	class item_row
+	{
+	public:
+		static constexpr int card_pad = 6;      // padding inside a card
+		static constexpr int card_text_top = 6; // the name line, down from the card top
+		static constexpr int icon_dim = 40;
+		static constexpr int icon_text_gap = 8; // between the icon and the text column
+		static constexpr int subtitle_gap = 3;  // between the name and the "type - sub-type" line
+
+		// The card, icon, name (cut with "..." at `name_right`) and subtitle (cut at the card's inner right).
+		// `wash` is a list's row state (row_list::state_of): hovered / selected also take the hover border and the
+		// row wash. `show_subtitle` = false leaves the second line to the owner (an inputs line), at second_line_top.
+		void draw(renderer& target, screen_context& ctx, const rect& card, const panel_item& item, int wearer_sex,
+		          bool hovered, int name_right, row_state wash = row_state::normal, bool show_subtitle = true,
+		          const color& name_ink = ui_colors::shop_name) const;
+
+		// where the text column starts, the top line's y, and the card's inner right edge
+		[[nodiscard]] static int text_x(const rect& card) { return card.x + card_pad + icon_dim + icon_text_gap; }
+		[[nodiscard]] static int text_top(const rect& card) { return card.y + card_text_top; }
+		// the second line's y (the subtitle's, or the owner's line in its place), for a name set in `name_font_height`
+		[[nodiscard]] static int second_line_top(const rect& card, int name_font_height)
+		{
+			return text_top(card) + name_font_height + subtitle_gap;
+		}
+		[[nodiscard]] static int inner_right(const rect& card) { return card.x + card.width - card_pad; }
+
+		// "Weapon - Dagger" (type + sub-type), or just the one that exists
+		[[nodiscard]] static std::string subtitle(const panel_item& item);
+
+	private:
+		// `text` cut with a trailing "..." to fit max_width, memoised per (face bake, width, text)
+		[[nodiscard]] const std::string& fitted(font& face, std::string_view text, int max_width) const;
+		[[nodiscard]] static std::string truncate_ellipsis(font& face, std::string_view text, int max_width);
+
+		static constexpr std::string_view ellipsis = "...";
+		static constexpr std::string_view subtitle_separator = " - ";
+		static constexpr std::size_t fitted_cache_cap = 512; // past this many the memo starts over
+		mutable text_memo<std::string> m_fitted{fitted_cache_cap};
+		// subtitle() per (item_type, item_sub_type), built once rather than every frame
+		[[nodiscard]] const std::string& cached_subtitle(const panel_item& item) const;
+		static constexpr int subtitle_key_shift = 16;
+		mutable std::unordered_map<std::uint32_t, std::string> m_subtitles;
+	};
+
+} // namespace hb::client

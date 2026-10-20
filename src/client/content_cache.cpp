@@ -118,6 +118,16 @@ namespace hb::client
 			return "animation";
 		case net::cache_resource::loc_mastery:
 			return "loc_mastery";
+		case net::cache_resource::archetypes:
+			return "archetypes";
+		case net::cache_resource::professions:
+			return "professions";
+		case net::cache_resource::loc_profession:
+			return "loc_profession";
+		case net::cache_resource::recipes:
+			return "recipes";
+		case net::cache_resource::loc_other:
+			return "loc_other";
 		default:
 			return "unknown";
 		}
@@ -321,6 +331,15 @@ namespace hb::client
 		case net::cache_resource::masteries:
 			rebuild_masteries();
 			break;
+		case net::cache_resource::archetypes:
+			rebuild_archetypes();
+			break;
+		case net::cache_resource::professions:
+			rebuild_professions();
+			break;
+		case net::cache_resource::recipes:
+			rebuild_recipes();
+			break;
 		default:
 			break; // a localization slice (merged by rebuild_localization) or a resource with no view
 		}
@@ -468,6 +487,88 @@ namespace hb::client
 		}
 	}
 
+	void content_cache::rebuild_archetypes()
+	{
+		// the paths with their starter items and spells (HB-0629); the path dialog reads them whole
+		m_archetypes.clear();
+		if (const std::vector<std::uint8_t>* bytes = bytes_of(net::cache_resource::archetypes))
+		{
+			m_archetypes = net::parse_archetypes_blob(*bytes);
+		}
+	}
+
+	const net::archetype_cache_row* content_cache::archetype_of(std::uint8_t archetype_id) const
+	{
+		const auto found = std::ranges::find_if(m_archetypes, [archetype_id](const net::archetype_cache_row& row)
+		                                        { return row.id == archetype_id; });
+		return found != m_archetypes.end() ? &*found : nullptr;
+	}
+
+	void content_cache::rebuild_professions()
+	{
+		// the profession roster (HB-0645); the Professions tab and the trainer offering read it
+		m_professions.clear();
+		if (const std::vector<std::uint8_t>* bytes = bytes_of(net::cache_resource::professions))
+		{
+			m_professions = net::parse_professions_blob(*bytes);
+		}
+	}
+
+	void content_cache::rebuild_recipes()
+	{
+		// the recipes (HB-0661); the cooking station window reads them
+		m_recipes.clear();
+		if (const std::vector<std::uint8_t>* bytes = bytes_of(net::cache_resource::recipes))
+		{
+			m_recipes = net::parse_recipes_blob(*bytes);
+		}
+	}
+
+	const net::recipe_cache_row* content_cache::recipe_of(std::uint32_t recipe_id) const
+	{
+		const auto found = std::ranges::find_if(m_recipes, [recipe_id](const net::recipe_cache_row& row)
+		                                        { return row.id == recipe_id; });
+		return found != m_recipes.end() ? &*found : nullptr;
+	}
+
+	std::uint16_t content_cache::station_profession(std::uint8_t station_type) const
+	{
+		const auto found = std::ranges::find_if(m_recipes, [station_type](const net::recipe_cache_row& row)
+		                                        { return row.station_type == station_type; });
+		return found != m_recipes.end() ? found->profession_id : std::uint16_t{0};
+	}
+
+	const net::profession_cache_row* content_cache::profession_of(std::uint16_t profession_id) const
+	{
+		const auto found = std::ranges::find_if(m_professions, [profession_id](const net::profession_cache_row& row)
+		                                        { return row.id == profession_id; });
+		return found != m_professions.end() ? &*found : nullptr;
+	}
+
+	std::string content_cache::profession_name(std::uint16_t profession_id) const
+	{
+		constexpr std::string_view profession_namespace = "profession";
+		constexpr std::string_view name_field = "name";
+		const net::profession_cache_row* row = profession_of(profession_id);
+		if (row == nullptr)
+		{
+			return std::to_string(profession_id); // raw until the roster is delivered
+		}
+		return m_localization.resolve(profession_namespace, row->internal_name, name_field, row->internal_name);
+	}
+
+	std::string content_cache::profession_description(std::uint16_t profession_id) const
+	{
+		constexpr std::string_view profession_namespace = "profession";
+		constexpr std::string_view description_field = "description";
+		const net::profession_cache_row* row = profession_of(profession_id);
+		if (row == nullptr)
+		{
+			return {};
+		}
+		return m_localization.resolve(profession_namespace, row->internal_name, description_field, {});
+	}
+
 	void content_cache::rebuild_script_strings()
 	{
 		// the script strings, keyed by their server-assigned id (HB-0395): a subtitle line or script_text names one
@@ -532,6 +633,7 @@ namespace hb::client
 	{
 		// the object footprints, keyed by gameobject catalog id: the tiles a placement of that type blocks
 		m_object_footprints.clear();
+		m_no_see_through_objects.clear();
 		const std::vector<std::uint8_t>* bytes = bytes_of(net::cache_resource::object_footprints);
 		if (bytes == nullptr)
 		{
@@ -540,6 +642,10 @@ namespace hb::client
 		for (net::object_footprint_cache_row& row : net::parse_object_footprints_blob(*bytes))
 		{
 			const std::uint32_t id = row.gameobject_id;
+			if (row.no_see_through != 0)
+			{
+				m_no_see_through_objects.insert(id);
+			}
 			m_object_footprints.insert_or_assign(id, std::move(row.tiles));
 		}
 	}
@@ -687,6 +793,11 @@ namespace hb::client
 	{
 		const auto found = m_gameobject_interactions.find(gameobject_id);
 		return found != m_gameobject_interactions.end() ? &found->second : nullptr;
+	}
+
+	bool content_cache::object_no_see_through(std::uint32_t gameobject_id) const
+	{
+		return m_no_see_through_objects.contains(gameobject_id);
 	}
 
 	std::span<const hb::shared::game::footprint_offset> content_cache::object_footprint_of(

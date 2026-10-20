@@ -150,16 +150,7 @@ namespace hb::server
 			hunter.next_step_time = 0.0;
 			const std::size_t mark = player.conn.queued_bytes().size();
 			sim.run_attack_gate(hunter, now);
-			std::optional<hb::shared::net::attack_event> swing;
-			for (const hb::shared::net::message& sent : self_test_queued_messages(player, mark))
-			{
-				if (const std::optional<hb::shared::net::attack_event> event =
-				        hb::shared::net::attack_event::deserialize(sent))
-				{
-					swing = event;
-				}
-			}
-			return swing;
+			return self_test_landed_gate_swing(sim, player, hunter.entity.id(), now, mark);
 		};
 		// Whether a chaser `gap` tiles from its target plans a path (it does when the gap is past where it stops).
 		const auto closes_in = [&](int gap)
@@ -389,16 +380,7 @@ namespace hb::server
 			gate_mark = player.conn.queued_bytes().size();
 			sim.m_now_seconds = at;
 			sim.run_attack_gate(guard, at);
-			std::optional<hb::shared::net::attack_event> swing;
-			for (const hb::shared::net::message& sent : self_test_queued_messages(player, gate_mark))
-			{
-				if (const std::optional<hb::shared::net::attack_event> event =
-				        hb::shared::net::attack_event::deserialize(sent))
-				{
-					swing = event;
-				}
-			}
-			return swing;
+			return self_test_landed_gate_swing(sim, player, guard.entity.id(), at, gate_mark);
 		};
 		const auto gate = [&gate_at, now](int gap)
 		{
@@ -616,6 +598,7 @@ namespace hb::server
 		monster.next_step_time = 0.0;
 		monster.step_pause = 0.0;
 		sim.run_attack_gate(placed_guard, now);
+		sim.flush_pending_swing(guard_guid, now); // HB-0637: the blow lands at its impact
 		const int monster_critical =
 			sim.creature_outgoing_damage(placed_guard, sim.creature_defense(monster), attack_type_critical);
 		const int monster_basic =
@@ -734,16 +717,7 @@ namespace hb::server
 				gate_mark = player.conn.queued_bytes().size();
 				sim.m_now_seconds = now;
 				sim.run_attack_gate(hunter, now);
-				std::optional<hb::shared::net::attack_event> swing;
-				for (const hb::shared::net::message& sent : self_test_queued_messages(player, gate_mark))
-				{
-					if (const std::optional<hb::shared::net::attack_event> event =
-					        hb::shared::net::attack_event::deserialize(sent))
-					{
-						swing = event;
-					}
-				}
-				return swing;
+				return self_test_landed_gate_swing(sim, player, hunter.entity.id(), now, gate_mark);
 			};
 			// Whether the last gate told the creature's Lightning after its swing.
 			const auto cast_after_swing = [&]()
@@ -1242,12 +1216,14 @@ namespace hb::server
 		summon.id = summon_row;
 		summon.kind = static_cast<int>(game::item_effect::summon_pet);
 		summon.trigger = static_cast<int>(game::effect_trigger::on_equip);
-		summon.value_min = pet_id;
-		summon.value_max = pet_tier;
+		summon.pet_id = pet_id;
+		summon.pet_tier = pet_tier;
 		effect_definition banded = summon;
 		banded.kind = static_cast<int>(game::item_effect::heal);
+		banded.value_min = 2;
+		banded.value_max = 1;
 		check(!item_service::value_band_inverted(summon) && item_service::value_band_inverted(banded),
-		      "pets: a summon_pet row keeps a pet id above its tier; any other kind's inverted band is a fault");
+		      "pets: a summon_pet row carries no band (named pet columns); an inverted band is a fault");
 		rig.items.self_test_define_effect(summon);
 		item_definition pendant;
 		pendant.id = pendant_id;
@@ -1515,6 +1491,9 @@ namespace hb::server
 		          !net::is_localized_cache_resource(net::cache_resource::chat_commands) &&
 		          net::is_localized_cache_resource(net::cache_resource::script_strings),
 		      "masteries wire: message 0x0205, resources 21 (structure) and 22 (strings)");
+		check(static_cast<std::uint16_t>(net::cache_resource::loc_other) == 28 &&
+		          net::is_localized_cache_resource(net::cache_resource::loc_other),
+		      "localization wire: loc_other (28) is a strings slice");
 		constexpr std::uint8_t probe_rank = 100;
 		constexpr std::uint8_t probe_kind = 1;
 		constexpr std::int16_t probe_sort = -3;
@@ -1671,6 +1650,156 @@ namespace hb::server
 		check(!raise_na && !set_na && owner.masteries.size() == held_count && owner.masteries_unsaved.empty() &&
 		          load_dropped_na && roster_clean,
 		      "mastery gain: id -1 (not_applicable) is never raised, set, loaded, stored or in the roster resource");
+		return check.ok();
+	}
+
+	bool world_runtime::self_test_spell_grants(hb::shared::db::database& world, map_service& maps)
+	{
+		namespace game = hb::shared::game;
+		namespace net = hb::shared::net;
+		hb::shared::util::self_test_checks check;
+
+		constexpr int field_half = 4;
+		constexpr int staff_id = 990'643;     // outside every seeded item id
+		constexpr int grant_row = 990'643;    // outside every seeded item_effects id
+		constexpr std::uint64_t staff_guid = 990'643;
+		constexpr std::uint32_t player_id = 4073;
+		constexpr std::int64_t player_character = 40'713;
+		constexpr double now = 150.0;
+
+		self_test_rig rig(world, maps);
+		const std::optional<self_test_field> field = self_test_clear_field(maps, field_half);
+		const spell_definition* spell = rig.loaded ? rig.spells.definition_of_name("magic_missile") : nullptr;
+		check(rig.loaded && field.has_value() && spell != nullptr,
+		      "spell grants: the catalogs load, a map has clear ground and Magic Missile exists");
+		if (!rig.loaded || !field.has_value() || spell == nullptr)
+		{
+			return check.ok();
+		}
+		world_runtime& sim = *rig.sim;
+		sim.m_now_seconds = now;
+		sim.m_clients.reserve(1); // held by reference below
+
+		effect_definition grant;
+		grant.id = grant_row;
+		grant.kind = static_cast<int>(game::item_effect::grants_spell_while_equipped);
+		grant.trigger = static_cast<int>(game::effect_trigger::on_equip);
+		grant.spell_id = spell->id;
+		rig.items.self_test_define_effect(grant);
+		item_definition staff;
+		staff.id = staff_id;
+		staff.item_name = "self_test_granting_staff";
+		staff.is_equippable = true;
+		staff.equip_position = static_cast<int>(game::equip_position::right_hand);
+		staff.effect_ids.front() = grant_row;
+		rig.items.self_test_define(staff);
+		std::string fault;
+		check(item_effects_resolve(rig.items, rig.spells, fault), "spell grants: the granting staff passes the boot check");
+
+		client_session& player = sim.self_test_enter_player(player_id, player_character, field->identity,
+		                                                    field->centre.x, field->centre.y);
+		player.known_spells.clear();
+		net::inventory_item held;
+		held.guid = staff_guid;
+		held.item_id = static_cast<decltype(held.item_id)>(staff_id);
+		held.location = location_inventory;
+		player.inventory.push_back(held);
+		const auto staff_row = [&player]() -> net::inventory_item& { return *find_inventory_item(player, staff_guid); };
+		const auto wear = [&]()
+		{
+			staff_row().location = location_equipped;
+			player.grants_stale = true; // as handle_equip sets it
+			sim.settle_spell_grants(now);
+		};
+		// The last spell_grants sent since `mark`, if any.
+		const auto grants_sent = [&player](std::size_t mark)
+		{
+			std::optional<net::spell_grants> found;
+			for (const net::message& sent : self_test_queued_messages(player, mark))
+			{
+				if (const std::optional<net::spell_grants> grants = net::spell_grants::deserialize(sent);
+				    grants.has_value())
+				{
+					found = grants;
+				}
+			}
+			return found;
+		};
+		const auto granted_once = [&](const std::optional<net::spell_grants>& grants)
+		{
+			return grants.has_value() && grants->spell_ids.size() == 1 && grants->spell_ids.front() == spell->id;
+		};
+		const auto revoked = [&](const std::optional<net::spell_grants>& grants)
+		{
+			return grants.has_value() && grants->spell_ids.empty() && player.granted_spells.empty() &&
+			       !has_spell(player, spell->id);
+		};
+
+		// EQUIP grants; the learned book is untouched.
+		std::size_t mark = player.conn.queued_bytes().size();
+		wear();
+		check(granted_once(grants_sent(mark)) && has_spell(player, spell->id) && !sim.knows_spell(player, spell->id) &&
+		          player.known_spells.empty(),
+		      "spell grants: wearing the staff grants its spell, sends it, and leaves the learned book alone");
+		mark = player.conn.queued_bytes().size();
+		player.grants_stale = true;
+		sim.settle_spell_grants(now);
+		check(!grants_sent(mark).has_value(), "spell grants: an unchanged set sends nothing");
+
+		// Each way off revokes: take off, swap, break, drop.
+		const std::array causes = {unequip_cause::requested, unequip_cause::displaced, unequip_cause::broken};
+		for (const unequip_cause cause : causes)
+		{
+			wear();
+			mark = player.conn.queued_bytes().size();
+			unequip_item(player, staff_row(), cause);
+			sim.settle_spell_grants(now);
+			check(revoked(grants_sent(mark)),
+			      std::format("spell grants: unequip cause {} revokes the spell", static_cast<int>(cause)));
+		}
+		wear();
+		mark = player.conn.queued_bytes().size();
+		erase_inventory_item(player, staff_guid, item_departure::dropped);
+		sim.settle_spell_grants(now);
+		check(revoked(grants_sent(mark)), "spell grants: the worn staff dropped revokes the spell");
+
+		// ENTRY: a staff worn at login grants with the entry snapshot.
+		held.location = location_equipped;
+		player.inventory.push_back(held);
+		player.granted_spells.clear();
+		mark = player.conn.queued_bytes().size();
+		sim.send_entry_snapshot(player);
+		check(granted_once(grants_sent(mark)) && has_spell(player, spell->id) && !player.grants_stale,
+		      "spell grants: the entry snapshot grants a staff already worn");
+
+		// An ARMED cast of the granted spell ends with the staff, unpaid.
+		player.cast_armed = true;
+		player.cast_spell_id = spell->id;
+		mark = player.conn.queued_bytes().size();
+		unequip_item(player, staff_row(), unequip_cause::requested);
+		sim.settle_spell_grants(now);
+		check(revoked(grants_sent(mark)) && !player.cast_armed,
+		      "spell grants: taking the staff off ends the armed cast of its spell");
+
+		// LEARNED + granted: coming off never takes a learned spell.
+		player.known_spells.push_back(spell->id);
+		wear();
+		player.cast_armed = true;
+		player.cast_spell_id = spell->id;
+		unequip_item(player, staff_row(), unequip_cause::requested);
+		sim.settle_spell_grants(now);
+		check(player.granted_spells.empty() && sim.knows_spell(player, spell->id) && has_spell(player, spell->id) &&
+		          player.cast_armed,
+		      "spell grants: a learned spell survives the granting staff coming off, its armed cast too");
+		player.cast_armed = false;
+
+		// The boot check: a grant needs on_equip.
+		effect_definition misfired = grant;
+		misfired.trigger = static_cast<int>(game::effect_trigger::on_cast);
+		rig.items.self_test_define_effect(misfired);
+		std::string misfired_fault;
+		check(!item_effects_resolve(rig.items, rig.spells, misfired_fault) && !misfired_fault.empty(),
+		      "spell grants: a grant on any trigger but on_equip fails the boot check");
 		return check.ok();
 	}
 
@@ -2240,8 +2369,7 @@ namespace hb::server
 			effect.effect_name = "self_test_cast_on_self";
 			effect.kind = static_cast<int>(game::item_effect::cast_on_self);
 			effect.trigger = static_cast<int>(game::effect_trigger::on_item_use);
-			effect.value_min = spell_id;
-			effect.value_max = spell_id;
+			effect.spell_id = spell_id;
 			rig.items.self_test_define_effect(effect);
 			item_definition scroll;
 			scroll.id = item_id;

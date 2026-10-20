@@ -282,6 +282,52 @@ namespace hb::server
 		sender.conn.queue_message(echo.serialize());
 
 		log_chat_line(sender, net::chat_channel::whisper, text, &recipient);
+		recipient.last_whisperer_id = sender.character_id; // HB-0634: the newest whisper is the one /r answers
+		recipient.last_whisperer_name = sender.name;
+	}
+
+	chat_commands::chat_command_result world_runtime::reply_whisper(std::int64_t character_id, std::string_view text)
+	{
+		namespace net = hb::shared::net;
+		chat_commands::chat_command_result result;
+		result.code = net::chat_command_notice::command_failed;
+		client_session* session = find_session_by_character(character_id);
+		if (session == nullptr)
+		{
+			return result;
+		}
+		// the token goes first, so every /r costs one whatever it answers
+		if (!take_chat_token(*session, m_now_seconds))
+		{
+			result.code = net::chat_command_notice::rate_limited;
+			return result;
+		}
+		if (session->last_whisperer_id == 0)
+		{
+			result.args = {std::string(reply_fail_none_key)};
+			return result;
+		}
+		std::string_view trimmed;
+		if (check_chat_text(text, trimmed).has_value())
+		{
+			// the whisper text gates (caps, a '/' line, non-printable) refuse the message argument as a bad value
+			result.code = net::chat_command_notice::bad_value;
+			result.args = {std::string(reply_message_name_key), std::string(text)};
+			return result;
+		}
+		client_session* recipient = find_session_by_character(session->last_whisperer_id);
+		if (recipient == nullptr || ignore_blocks_chat(*recipient, *session))
+		{
+			// ignored reads exactly as offline, as on a typed whisper. The name is the one they whispered under: an
+			// offline character's current name would cost a hb_player read on the writer for a notice line.
+			result.args = {std::string(reply_fail_offline_key), session->last_whisperer_name};
+			return result;
+		}
+		deliver_whisper(*session, *recipient, std::string(trimmed));
+		result.code = net::chat_command_notice::ok;
+		result.target_character_id = recipient->character_id;
+		result.args = {std::string(reply_ok_key), recipient->name};
+		return result;
 	}
 
 	void world_runtime::answer_offline_whisper(client_session& sender, const std::string& target_name)

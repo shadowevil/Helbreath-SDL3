@@ -1,6 +1,8 @@
 #include "gameobject_catalog.h"
 
+#include "schema/models/models.h"
 #include "shared/db/cell_readers.h"
+#include "shared/game/profession.h"
 #include "shared/net/cache_catalog_columns.h"
 #include "shared/net/protocol.h"
 #include "shared/util/log.h"
@@ -16,11 +18,14 @@ namespace hb::server
 	{
 		m_definitions.clear();
 		m_report = load_report{};
+		m_drop_tables.load(world, m_report);
 
 		// The types first: every rule, dialog and footprint row is attached to one.
 		load_types(world);
 		load_use_rules(world);
 		load_dialogs(world);
+		load_resource_rules(world);
+		load_stations(world);
 		std::size_t inert = 0;
 		for (const auto& [gameobject_id, definition] : m_definitions)
 		{
@@ -36,10 +41,13 @@ namespace hb::server
 
 	void gameobject_catalog::load_types(hb::shared::db::database& world)
 	{
-		const hb::shared::db::row_set rows = m_report.read(world, "gameobjects", {"id", "display_id", "category"}, {});
+		const hb::shared::db::row_set rows =
+			m_report.read(world, "gameobjects", {"id", "display_id", "category", "no_see_through", "color_id"}, {});
 		const hb::shared::db::column_index id_at = rows.column("id");
 		const hb::shared::db::column_index display_id_at = rows.column("display_id");
 		const hb::shared::db::column_index category_at = rows.column("category");
+		const hb::shared::db::column_index no_see_through_at = rows.column("no_see_through");
+		const hb::shared::db::column_index color_id_at = rows.column("color_id");
 		m_definitions.reserve(rows.size());
 		for (const hb::shared::db::row_set::row_view row : rows)
 		{
@@ -59,6 +67,17 @@ namespace hb::server
 			gameobject_definition definition;
 			definition.display_id = static_cast<std::uint16_t>(display_id);
 			definition.category = static_cast<hb::shared::game::gameobject_category>(category);
+			definition.no_see_through = row.int64(no_see_through_at) != 0;
+			const std::int64_t color_id = row.is_null(color_id_at) ? 0 : row.int64(color_id_at);
+			if (color_id < 0 || color_id > std::numeric_limits<std::uint16_t>::max())
+			{
+				m_report.severe("map service: gameobjects id {} has color_id {}, outside the wire's range (untinted)",
+				                gameobject_id, color_id);
+			}
+			else
+			{
+				definition.color_id = static_cast<std::uint16_t>(color_id);
+			}
 			m_definitions.emplace(gameobject_id, definition);
 		}
 		log::debug("map service: {} gameobject type(s) in the catalog", m_definitions.size());
@@ -132,6 +151,102 @@ namespace hb::server
 				continue;
 			}
 			found->second.dialog = static_cast<game::gameobject_dialog_kind>(dialog_id);
+		}
+	}
+
+	void gameobject_catalog::load_resource_rules(hb::shared::db::database& world)
+	{
+		namespace game = hb::shared::game;
+		using columns = hb::shared::net::gameobject_resource_rule_columns;
+		const hb::shared::db::row_set rows =
+			m_report.read(world, "gameobject_resource_rules", hb::shared::net::column_list(columns::names), {});
+		for (const hb::shared::db::row_set::row_view row : rows)
+		{
+			const std::int64_t gameobject_id = hb::shared::db::cell_int(row, columns::gameobject_id);
+			gameobject_resource_rule rule;
+			rule.profession_id = hb::shared::db::cell_int(row, columns::profession_id);
+			const std::int64_t item_type = hb::shared::db::cell_int(row, columns::required_item_type);
+			const std::int64_t item_sub_type = hb::shared::db::cell_int(row, columns::required_item_sub_type);
+			const std::int64_t required_skill = hb::shared::db::cell_int(row, columns::required_skill);
+			const std::int64_t hits = hb::shared::db::cell_int(row, columns::hits_to_deplete);
+			const auto found = m_definitions.find(gameobject_id);
+			// the key and the CHECKs make these unreachable; the wire carries the ids and the type as u8
+			constexpr std::int64_t wire_byte_max = std::numeric_limits<std::uint8_t>::max();
+			if (found == m_definitions.end() || found->second.category != game::gameobject_category::resource ||
+			    rule.profession_id < 1 || rule.profession_id > wire_byte_max || item_type < 0 ||
+			    item_type > wire_byte_max || item_sub_type < 0 || item_sub_type > wire_byte_max ||
+			    required_skill < game::profession_required_skill_min ||
+			    required_skill > game::profession_required_skill_max || hits < 1 ||
+			    hits > std::numeric_limits<int>::max())
+			{
+				m_report.severe("map service: gameobject_resource_rules row for id {} (profession {}, tool {}/{}, skill "
+				                "{}, hits {}) is outside the catalog, not a resource type, or outside the table's "
+				                "ranges (left out)",
+				                gameobject_id, rule.profession_id, item_type, item_sub_type, required_skill, hits);
+				continue;
+			}
+			rule.required_item_type = static_cast<int>(item_type);
+			rule.required_item_sub_type = static_cast<int>(item_sub_type);
+			rule.required_skill = static_cast<int>(required_skill);
+			rule.hits_to_deplete = static_cast<int>(hits);
+			resource_yield rare_yield;
+			constexpr std::int64_t permille_full = hb::shared::schema::models::drop_chance_permille_max;
+			const std::int64_t chance_at_requirement =
+				hb::shared::db::cell_int(row, columns::drop_chance_at_requirement_permille);
+			const std::int64_t chance_at_max = hb::shared::db::cell_int(row, columns::drop_chance_at_max_permille);
+			if (chance_at_requirement < 0 || chance_at_requirement > permille_full || chance_at_max < 0 ||
+			    chance_at_max > permille_full)
+			{
+				m_report.severe("map service: gameobject_resource_rules row for id {} has a drop chance outside "
+				                "0..1000 permille ({} / {}) (no drops)",
+				                gameobject_id, chance_at_requirement, chance_at_max);
+			}
+			else
+			{
+				rare_yield.chance_at_requirement_permille = static_cast<int>(chance_at_requirement);
+				rare_yield.chance_at_max_permille = static_cast<int>(chance_at_max);
+			}
+			if (!row.is_null(columns::drop_table_id))
+			{
+				const std::int64_t drop_table_id = hb::shared::db::cell_int(row, columns::drop_table_id);
+				if (m_drop_tables.table_of(drop_table_id) == nullptr)
+				{
+					// the key makes this unreachable; the node still works, it yields nothing
+					m_report.severe("map service: gameobject_resource_rules row for id {} names drop table {}, which the "
+					                "catalog lacks (no drops)",
+					                gameobject_id, drop_table_id);
+				}
+				else
+				{
+					rare_yield.drop_table_id = drop_table_id;
+					rule.yields.push_back(rare_yield);
+				}
+			}
+			found->second.resource = rule;
+		}
+	}
+
+	void gameobject_catalog::load_stations(hb::shared::db::database& world)
+	{
+		namespace game = hb::shared::game;
+		const hb::shared::db::row_set rows = m_report.read(world, "gameobject_stations", {"gameobject_id", "station_type"}, {});
+		const hb::shared::db::column_index id_at = rows.column("gameobject_id");
+		const hb::shared::db::column_index type_at = rows.column("station_type");
+		for (const hb::shared::db::row_set::row_view row : rows)
+		{
+			const std::int64_t gameobject_id = row.int64(id_at);
+			const std::int64_t type = row.int64(type_at);
+			const auto found = m_definitions.find(gameobject_id);
+			// the key into gameobject_use_rules and the CHECK make these unreachable
+			if (found == m_definitions.end() || found->second.category != game::gameobject_category::station ||
+			    !found->second.use_rule.has_value() || !game::is_valid_station_type(type))
+			{
+				m_report.severe("map service: gameobject_stations row for id {} (station type {}) names no station-category "
+				                "type with use rules, or an unknown station type (left out)",
+				                gameobject_id, type);
+				continue;
+			}
+			found->second.station = static_cast<game::station_type>(type);
 		}
 	}
 
@@ -226,10 +341,11 @@ namespace hb::server
 		std::vector<hb::shared::net::object_footprint_cache_row> rows;
 		for (const auto& [gameobject_id, definition] : m_definitions)
 		{
-			if (!definition.footprint.empty())
+			if (!definition.footprint.empty() || definition.no_see_through)
 			{
 				rows.push_back({.gameobject_id = static_cast<std::uint32_t>(gameobject_id),
-				                .tiles = definition.footprint});
+				                .tiles = definition.footprint,
+				                .no_see_through = static_cast<std::uint8_t>(definition.no_see_through ? 1 : 0)});
 			}
 		}
 		std::ranges::sort(rows, {}, &hb::shared::net::object_footprint_cache_row::gameobject_id);
@@ -248,8 +364,37 @@ namespace hb::server
 			hb::shared::net::gameobject_interaction_cache_row row;
 			row.gameobject_id = static_cast<std::uint32_t>(gameobject_id);
 			row.use_range = static_cast<std::uint8_t>(definition.use_rule->use_range);
-			row.action = static_cast<std::uint8_t>(hb::shared::game::gameobject_action::dialog);
-			row.action_kind = static_cast<std::uint8_t>(*definition.dialog);
+			row.display_id = definition.display_id;
+			if (definition.station.has_value())
+			{
+				row.action = static_cast<std::uint8_t>(hb::shared::game::gameobject_action::station);
+				row.action_kind = static_cast<std::uint8_t>(*definition.station);
+			}
+			else
+			{
+				row.action = static_cast<std::uint8_t>(hb::shared::game::gameobject_action::dialog);
+				row.action_kind = static_cast<std::uint8_t>(*definition.dialog);
+			}
+			rows.push_back(row);
+		}
+		// HB-0645: the struck types. This catalog is the only builder of resource 8's rows.
+		for (const auto& [gameobject_id, definition] : m_definitions)
+		{
+			if (!definition.resource.has_value())
+			{
+				continue;
+			}
+			const gameobject_resource_rule& rule = *definition.resource;
+			hb::shared::net::gameobject_interaction_cache_row row;
+			row.gameobject_id = static_cast<std::uint32_t>(gameobject_id);
+			row.use_range = static_cast<std::uint8_t>(hb::shared::game::resource_strike_range_tiles);
+			row.action = static_cast<std::uint8_t>(hb::shared::game::gameobject_action::strike);
+			row.action_kind = static_cast<std::uint8_t>(rule.profession_id);
+			row.required_item_type = static_cast<std::uint8_t>(rule.required_item_type);
+			row.required_item_sub_type = static_cast<std::uint8_t>(rule.required_item_sub_type);
+			row.required_skill = static_cast<std::uint16_t>(rule.required_skill);
+			row.display_id = definition.display_id;
+			row.color_id = definition.color_id;
 			rows.push_back(row);
 		}
 		std::ranges::sort(rows, {}, &hb::shared::net::gameobject_interaction_cache_row::gameobject_id);
@@ -260,6 +405,11 @@ namespace hb::server
 	void gameobject_catalog::self_test_define(std::int64_t gameobject_id, gameobject_definition definition)
 	{
 		m_definitions.insert_or_assign(gameobject_id, std::move(definition));
+	}
+
+	void gameobject_catalog::self_test_define_drop_table(std::int64_t drop_table_id, drop_table table)
+	{
+		m_drop_tables.self_test_define(drop_table_id, std::move(table));
 	}
 #endif
 

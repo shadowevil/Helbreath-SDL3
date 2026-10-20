@@ -35,7 +35,8 @@ namespace hb::server
 		dialogue,    // npc offerings, greetings, talk nodes and choices
 		shops,       // shops, shop_items
 		spell_shops, // spell_shops, spell_shop_spells
-		gameobjects, // gameobjects, gameobject_use_rules, gameobject_dialog, gameobject_footprints (HB-0330, HB-0334);
+		gameobjects, // gameobjects, gameobject_use_rules, gameobject_dialog, gameobject_resource_rules, drop_tables,
+		             // drop_table_entries, gameobject_footprints (HB-0330, HB-0659, HB-0334);
 		             // the placements (gameobject_spawns) stay as booted, like the maps and their teleports
 	};
 	inline constexpr std::size_t content_group_count = 7;

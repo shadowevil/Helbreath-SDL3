@@ -28,6 +28,9 @@ namespace hb::client
 		m_dialogs.register_dialog(dialog_id::character_sheet, [this]() { return make_character_sheet_dialog(); });
 		m_dialogs.register_dialog(dialog_id::minimap, [this]() { return make_minimap_dialog(); });
 		m_dialogs.register_dialog(dialog_id::big_map, [this]() { return make_big_map_dialog(); });
+#ifdef DEF_CLAUDE_TESTING
+		m_dialogs.register_dialog(dialog_id::shadow_editor, [this]() { return make_shadow_editor_dialog(); });
+#endif
 		m_dialogs.register_dialog(dialog_id::settings, [this]()
 		                          {
 			                          auto settings = std::make_unique<settings_dialog>(m_context);
@@ -35,6 +38,10 @@ namespace hb::client
 			                          // (still signed in), Logout returns to the main menu. Both drop the world link.
 			                          settings->set_session_actions([this]() { switch_character(); },
 			                                                         [this]() { leave_to_menu(); });
+			                          // HB-0633: the Hotkeys page's refusals and confirmations are status lines
+			                          settings->set_notice_sink(
+				                          [this](std::string_view lang_id, std::vector<std::string> arguments)
+				                          { m_status_feed.push(status_kind::warning, lang_id, std::move(arguments)); });
 			                          return settings;
 		                          });
 		// "You have died" window: opened when the local player is killed, closed when the revive warp lands. Its
@@ -57,6 +64,10 @@ namespace hb::client
 		m_dialogs.register_dialog(dialog_id::chat, [this]() { return std::make_unique<chat_dialog>(m_chat, m_social); });
 		// the Mailbox: opened by the server's object_dialog_open; Close and Escape ask the server to end it
 		m_dialogs.register_dialog(dialog_id::mailbox, [this]() { return make_mailbox_dialog(); });
+		// a crafting station's window (HB-0661): opened by the same object_dialog_open, kind cooking_station
+		m_dialogs.register_dialog(dialog_id::cooking_station, [this]() { return make_cooking_dialog(); });
+		// the path NPC's choice window (HB-0629): opened locally by its offering, from the archetypes cache
+		m_dialogs.register_dialog(dialog_id::path_choice, [this]() { return make_path_choice_dialog(); });
 		// data/spells.json (effects.hba) -> casting, parsed once per session; a failure empties the catalogue and
 		// is reported. Effects and lightmaps load on the loading screen, never at map entry (user ruling).
 		m_spells.load(m_context.archives, m_context.world.spells);
@@ -105,6 +116,19 @@ namespace hb::client
 		                                             "npc.citizenship_confirm_yes", "npc.citizenship_confirm_no", {}},
 		                                [this](bool confirmed, bool) { on_citizenship_confirm(confirmed); }); });
 		// HB-0519: the city hall's civilian / combatant switch Yes/No; Yes sends the offering
+		// HB-0645: the trainer's learn (it names the cost) and the Professions tab's unlearn (the skill is lost)
+		m_dialogs.register_dialog(dialog_id::profession_learn_confirm, [this]()
+		                          { return std::make_unique<yes_no_dialog>(
+		                                yes_no_spec{dialog_id::profession_learn_confirm, "npc.profession_learn_title",
+		                                             "npc.profession_learn_yes", "npc.profession_learn_no", {}},
+		                                [this](bool confirmed, bool) { on_profession_learn_confirm(confirmed); }); });
+		m_dialogs.register_dialog(dialog_id::profession_unlearn_confirm, [this]()
+		                          { return std::make_unique<yes_no_dialog>(
+		                                yes_no_spec{dialog_id::profession_unlearn_confirm,
+		                                             "charsheet.professions.unlearn_title",
+		                                             "charsheet.professions.unlearn_yes",
+		                                             "charsheet.professions.unlearn_no", {}},
+		                                [this](bool confirmed, bool) { on_profession_unlearn_confirm(confirmed); }); });
 		m_dialogs.register_dialog(dialog_id::engagement_confirm, [this]()
 		                          { return std::make_unique<yes_no_dialog>(
 		                                yes_no_spec{dialog_id::engagement_confirm, "npc.engagement_confirm_title",
@@ -178,6 +202,8 @@ namespace hb::client
 		sheet->set_selected_categories(m_sheet_cat_left, m_sheet_cat_right);
 		sheet->set_category_change_handler([this](int left, int right)
 		                                   { m_sheet_cat_left = left; m_sheet_cat_right = right; });
+		// HB-0645: the Professions tab's Unlearn asks first (the skill is lost), then sends
+		sheet->set_unlearn_handler([this](std::uint16_t profession_id) { ask_profession_unlearn(profession_id); });
 		sheet->center_in(m_context.target.ui_width(), ui_view_height);
 		return sheet;
 	}

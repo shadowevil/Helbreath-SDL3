@@ -16,10 +16,14 @@ namespace hb::shared::game
 		building = 2,
 		prop = 3,
 		decal = 4,
+		// HB-0645: a harvestable node (an ore rock; trees next) - struck, depleted, respawned by a spawn area
+		resource = 5,
+		// HB-0661: a crafting station (a campfire); usable, with a gameobject_stations row naming its station_type
+		station = 6,
 	};
 
 	inline constexpr std::int64_t gameobject_category_first = static_cast<std::int64_t>(gameobject_category::tree);
-	inline constexpr std::int64_t gameobject_category_last = static_cast<std::int64_t>(gameobject_category::decal);
+	inline constexpr std::int64_t gameobject_category_last = static_cast<std::int64_t>(gameobject_category::station);
 
 	// --- object streaming (HB-0340) ---
 	// A placed object is streamed to a player within (view half-extent + the category's largest art extent + a margin)
@@ -46,6 +50,10 @@ namespace hb::shared::game
 		{gameobject_category::building, 21},
 		{gameobject_category::prop, 13},
 		{gameobject_category::decal, 0},
+		// a rock is about one tile tall over its anchor (minable_rocks_masked_worldsize.png, 2026-10-19)
+		{gameobject_category::resource, 2},
+		// a campfire is about one tile tall over its anchor (estimate until the bake is measured, HB-0661)
+		{gameobject_category::station, 2},
 	}};
 
 	[[nodiscard]] constexpr bool gameobject_category_extents_in_enum_order()
@@ -82,7 +90,9 @@ namespace hb::shared::game
 	static_assert(gameobject_category_stream_radius_tiles(gameobject_category::building) == 37 &&
 	              gameobject_category_stream_radius_tiles(gameobject_category::prop) == 29 &&
 	              gameobject_category_stream_radius_tiles(gameobject_category::tree) == 28 &&
-	              gameobject_category_stream_radius_tiles(gameobject_category::decal) == 16,
+	              gameobject_category_stream_radius_tiles(gameobject_category::decal) == 16 &&
+	              gameobject_category_stream_radius_tiles(gameobject_category::resource) == 18 &&
+	              gameobject_category_stream_radius_tiles(gameobject_category::station) == 18,
 	              "the per-category object streaming radii of HB-0340");
 
 	// hb_world gameobjects.display_id is the client art id and travels as a uint16, so its CHECK is 1..65535.
@@ -94,10 +104,38 @@ namespace hb::shared::game
 	enum class gameobject_dialog_kind : std::uint8_t
 	{
 		mailbox = 1,
+		// HB-0661: a crafting station's window; sent for a `station` action, mapped from the station_type (never stored)
+		cooking_station = 2,
 	};
 
 	inline constexpr std::int64_t gameobject_dialog_kind_first = static_cast<std::int64_t>(gameobject_dialog_kind::mailbox);
 	inline constexpr std::int64_t gameobject_dialog_kind_last = static_cast<std::int64_t>(gameobject_dialog_kind::mailbox);
+
+	// hb_world gameobject_stations.station_type (HB-0661): what a station lets a player craft. Stored and sent as a
+	// byte (gameobject_interactions action_kind, recipes cache), so the values never renumber.
+	enum class station_type : std::uint8_t
+	{
+		cooking = 1,
+	};
+
+	inline constexpr std::int64_t station_type_first = static_cast<std::int64_t>(station_type::cooking);
+	inline constexpr std::int64_t station_type_last = static_cast<std::int64_t>(station_type::cooking);
+
+	[[nodiscard]] constexpr bool is_valid_station_type(std::int64_t stored)
+	{
+		return stored >= station_type_first && stored <= station_type_last;
+	}
+
+	// The window a station type opens (the dialog row is not stored: a station's dialog follows its type).
+	[[nodiscard]] constexpr gameobject_dialog_kind station_dialog_kind(station_type type)
+	{
+		switch (type)
+		{
+		case station_type::cooking:
+			break;
+		}
+		return gameobject_dialog_kind::cooking_station;
+	}
 
 	// What a click on an interactive object type does, as the gameobject_interactions cache tells the client (the
 	// cursor and the walk-in); the server derives it from which action table holds the type's row. The cache row's
@@ -105,12 +143,24 @@ namespace hb::shared::game
 	enum class gameobject_action : std::uint8_t
 	{
 		dialog = 1,
+		// HB-0645: a resource node, struck with attack_request; action_kind = the professions id it trains
+		strike = 2,
+		// HB-0661: a crafting station; action_kind = the station_type
+		station = 3,
 	};
 
 	// gameobject_use_rules.use_range bounds, in Chebyshev tiles from the player's tile to the object's anchor. The
 	// anchor itself becomes blocked once footprints land, so 0 would be unusable. The top is the widest streaming
 	// radius an object may be given: gameobject_stream_radius_tiles widens a usable object to its use range, since a
 	// client cannot click an object it was never sent.
+	// HB-0645: a resource node is struck from an adjacent tile, like a basic swing (Chebyshev to its anchor).
+	inline constexpr int resource_strike_range_tiles = 1;
+	// One landed strike spends this many of the node's hits_to_deplete (attack_event.damage shows it).
+	inline constexpr int resource_strike_charges = 1;
+
+	// HB-0660: an item effect places_gameobject's lifetime_seconds is 1..this.
+	inline constexpr std::int64_t placed_gameobject_lifetime_max_s = 86400;
+
 	inline constexpr std::int64_t gameobject_use_range_min = 1;
 	inline constexpr int gameobject_use_range_max = 30;
 

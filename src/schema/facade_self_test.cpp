@@ -1,5 +1,6 @@
 #include "schema/schema.h"
 
+#include "shared/util/log.h"
 #include "shared/util/self_test.h"
 
 #include <schemata/driver/driver.h>
@@ -8,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <format>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -207,6 +209,93 @@ namespace hb::shared::schema
 			check(before > 0 && world.count(table, probe_rows()) == before,
 			      "facade: a refused multi-row write leaves none of its rows and the guard goes on");
 		}
+
+		// The join check's probe text rows: one naming the probe map, one naming nothing.
+		constexpr int join_matched_probe = 7;
+		constexpr int join_unmatched_probe = 8;
+		constexpr std::string_view join_unmatched_text = "no such map";
+		// The probe map is stored inactive, so on_filter's active = 1 matches no right row.
+		constexpr std::int64_t probe_map_inactive = 0;
+		constexpr std::int64_t map_active = 1;
+		// A join of text x maps reads key, text, id, active; the right side starts at 2.
+		constexpr std::size_t join_column_count = 4;
+		constexpr std::size_t join_right_first = 2;
+
+		// The join by name (R49, HB-0635): localization probe rows x maps on text = internal_name. One probe row names
+		// the probe map (inactive), one names nothing.
+		void check_join_calls(database& world, self_test_checks& check)
+		{
+			const std::string locale(facade_probe_locale);
+			// Only this check's two probe rows: the earlier checks' go first.
+			world.remove(std::string(facade_text_table), probe_rows());
+			const std::int64_t map_id = world.insert(std::string(facade_key_table),
+			                                         {{"internal_name", std::string(facade_probe_map)},
+			                                          {"active", probe_map_inactive}});
+			world.insert_many(std::string(facade_text_table), {"key", "locale", "text"},
+			                  {probe_row(join_matched_probe, facade_probe_map), probe_row(join_unmatched_probe, join_unmatched_text)});
+
+			hb::shared::db::join_spec join;
+			join.left = {std::string(facade_text_table), {"key", "text"}, std::nullopt, {}};
+			join.right = {std::string(facade_key_table), {"id", "active"}, schema_kind::world, {}};
+			join.on = {{"text", "internal_name"}};
+			join.order_by = {"localization.key"};
+			const hb::shared::db::where probes{{"localization.locale", locale}};
+
+			const row_set inner = world.select_rows(join, probes);
+			check(inner.size() == 1 && inner.columns().size() == join_column_count && inner[0].text(0) == probe_key(join_matched_probe) &&
+			          inner[0].int64(inner.column("maps.id")) == map_id,
+			      "facade: an inner join reads the matched pair, columns named <alias>.<column>");
+
+			join.kind = hb::shared::db::join_kind::left;
+			const row_set left = world.select_rows(join, probes);
+			check(left.size() == 2 && left[1].text(0) == probe_key(join_unmatched_probe) && left[1].is_null(join_right_first),
+			      "facade: a left join keeps the unmatched left row with NULL right cells");
+
+			join.on_filter = {{"maps.active", map_active}};
+			const row_set narrowed = world.select_rows(join, probes);
+			hb::shared::db::where as_where = probes;
+			as_where.emplace("maps.active", map_active);
+			join.on_filter.clear();
+			check(narrowed.size() == 2 && narrowed[0].is_null(join_right_first) && world.select_rows(join, as_where).empty(),
+			      "facade: on_filter narrows the right match and keeps left rows; the same in where drops them");
+
+			join.on.clear();
+			check(world.select_rows(join, probes).empty() &&
+			          world.last_failure().kind != hb::shared::db::failure_kind::none,
+			      "facade: a join with no on terms is refused");
+		}
+
+		// A join across schemas (no-model path, each side aimed at its own schema): the probe map, columns left empty
+		// so the world side resolves them from its model, LEFT JOIN player characters on id with no character
+		// matching. Runs only where the player view is attached; the --self-test boot is world-only.
+		void check_cross_schema_join(hb::shared::db::connection& shared, database& world, self_test_checks& check)
+		{
+			if (!shared.attached(schema_kind::player))
+			{
+				hb::log::info("self-test skipped: facade cross-schema join: world-only boot");
+				return;
+			}
+			const std::string maps(facade_key_table);
+			const hb::shared::db::where probe{{"maps.internal_name", std::string(facade_probe_map)}};
+			world.insert(maps, {{"internal_name", std::string(facade_probe_map)}});
+			hb::shared::db::join_spec join;
+			join.left = {maps, {}, std::nullopt, {}};
+			join.right = {"characters", {"id"}, schema_kind::player, {}};
+			join.kind = hb::shared::db::join_kind::left;
+			join.on = {{"id", "id"}};
+			join.on_filter = {{"characters.id", nullptr}};
+			join.order_by = {"maps.id"};
+			const row_set crossed = world.select_rows(join, probe, facade_probe_limit);
+			check(crossed.size() == 1 && crossed.columns().size() == modelled_columns(maps).size() + 1 &&
+			          crossed[0].is_null(crossed.column("characters.id")),
+			      "facade: a join across schemas aims each side at its own schema and resolves an empty own-side list");
+			join.order_by.clear();
+			check(world.select_rows(join, probe, facade_probe_limit).empty() &&
+			          world.select_rows(join, probe).size() == 1,
+			      "facade: a limited join across schemas without order_by is refused");
+			check(world.count(maps, {{"internal_name", std::string(facade_probe_map)}}) == 1,
+			      "facade: a join across schemas leaves the view's own schema targeting intact");
+		}
 	} // namespace
 
 	bool self_test_facade(hb::shared::db::connection& shared)
@@ -219,6 +308,8 @@ namespace hb::shared::schema
 			check_single_row_calls(world, check);
 			check_multi_row_calls(shared, world, check);
 			check_refused_multi_row(world, check);
+			check_join_calls(world, check);
+			check_cross_schema_join(shared, world, check);
 		}
 		check(world.count(std::string(facade_text_table), probe_rows()) == 0 &&
 		          world.count(std::string(facade_key_table), {{"internal_name", std::string(facade_probe_map)}}) == 0,

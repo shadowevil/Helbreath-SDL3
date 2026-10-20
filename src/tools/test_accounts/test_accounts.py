@@ -85,9 +85,9 @@ kit_parameters_query = "SET @kit_account = '{}', @kit_character = '{}'"
 # Each guard's CHECK name is the fixture's refusal text ("... nothing_was_changed").
 kit_refusal_pattern = re.compile(r"\bkit_[a-z_]+_nothing_was_changed\b")
 
-# What a kitted character reads back as (the fixture header: 10 rows, 3 worn, 4 spells, level 8 / int 26 / 5,
+# What a kitted character reads back as (the fixture header: 11 rows, 3 worn, 4 spells, level 8 / int 26 / 5,
 # and two rows stored with a NULL current_durability on purpose: gold and the wizard hat, HB-0135).
-kit_expected = {"items": 10, "equipped": 3, "spells": 4, "null_durability": 2, "level": 8, "intelligence": 26,
+kit_expected = {"items": 11, "equipped": 3, "spells": 4, "null_durability": 2, "level": 8, "intelligence": 26,
                 "unspent": 5, "hunger": 50, "cur_hp": 30}
 equipped_location = 1
 

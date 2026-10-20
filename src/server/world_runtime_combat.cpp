@@ -1,5 +1,6 @@
 #include "world_runtime.h"
 
+#include "shared/game/entity_action.h"
 #include "shared/game/item.h"
 #include "shared/game/ranged_attack.h"
 #include "shared/game/relationship.h"
@@ -10,6 +11,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -238,12 +240,22 @@ namespace hb::server
 		const bool harmful = delta < 0;
 		const bool restorative = delta > 0;
 
+		// HB-0637: a blow flinches unless it is a damage-over-time tick; only a flinch interrupts a cast or a swing.
+		const bool flinches = harmful && delivery_flinches(delivery);
+
 		if (harmful)
 		{
 			end_npc_interaction(victim, true); // a blow ends any conversation
-			// Every blow funnels through here, so being hit breaks the cast once, here (spells.md 4.35a2), with a
-			// notice (4.35f), and before the health lands so a lethal blow cancels exactly once.
-			cancel_cast(victim, hb::shared::net::notice_code::cast_interrupted, now);
+			if (flinches)
+			{
+				interrupt_station_use(victim); // and a station use (HB-0661): a real hit stops the craft; a DoT tick does not
+			}
+			// Every blow funnels through here, so a flinching one breaks the cast once, here (spells.md 4.35a2), with
+			// a notice (4.35f), and before the health lands so a lethal blow cancels exactly once.
+			if (flinches)
+			{
+				cancel_cast(victim, hb::shared::net::notice_code::cast_interrupted, now);
+			}
 
 			// Holds that break on damage (Hold Person; spells.md 4.50 item 15), broadcast at once so they drop
 			// in step with the hp bar.
@@ -269,7 +281,7 @@ namespace hb::server
 		const bool self_inflicted = harm_is_self_inflicted(source, victim.entity.id());
 		// The mutual-combat window, by the rule a harmful status shares (spells.md 4.77).
 		note_harm_aggression(victim, source, harmful, m_combat.criminal.mutual_combat_window_seconds, now);
-		if (harmful && !killed)
+		if (flinches && !killed)
 		{
 			// A surviving hit staggers the player for the hit animation's length.
 			victim.flinch_until =
@@ -296,13 +308,15 @@ namespace hb::server
 		m_funnel_record.last_outcome = outcome;
 #endif
 
-		// Announce, then the bar, then die: the killed flag rides the motion, so the swing precedes the corpse.
+		// Announce, then the bar, then die: the killed flag rides the swing, so the swing precedes the corpse.
 		if (swing != nullptr)
 		{
-			hb::shared::net::attack_event event = *swing;
-			event.damage = outcome.damage;
-			event.killed = killed ? 1 : 0;
-			broadcast_attack(event);
+			announce_swing(*swing, false, outcome.damage, killed);
+		}
+		// The flinch cuts the victim's own swing short (HB-0637), after the blow that caused it is announced.
+		if (flinches && !killed)
+		{
+			cancel_pending_swing(victim.entity.id());
 		}
 		broadcast_entity_hp(victim); // every call, blow or not
 		if (attacked)
@@ -346,6 +360,20 @@ namespace hb::server
 		const bool restorative = delta > 0;
 		const bool critical = swing != nullptr && swing->attack_type == attack_type_critical;
 
+		// HB-0638 backstop: the target gates refuse an invulnerable creature first; a blow that still arrives lands
+		// nowhere - no wake, flinch, number or retaliation. A pending swing still closes, as a miss.
+		if (harmful && refuses_harm(victim))
+		{
+			if (swing != nullptr && swing->hit == hb::shared::net::attack_hit_pending)
+			{
+				broadcast_swing_resolution(hb::shared::net::swing_resolution{.attacker_id = swing->attacker_id,
+				                                                             .target_id = swing->target_id,
+				                                                             .outcome = hb::shared::net::swing_outcome::missed,
+				                                                             .attack_type = swing->attack_type});
+			}
+			return health_outcome{};
+		}
+
 		// Struck or healed from out of every player's range (a guard's blow, a field): it wakes to answer.
 		wake_creature(victim, now, scripts::wake_cause::struck);
 
@@ -355,11 +383,7 @@ namespace hb::server
 		{
 			if (swing != nullptr)
 			{
-				hb::shared::net::attack_event event = *swing;
-				event.hit = hb::shared::net::attack_hit_evaded;
-				event.damage = 0;
-				event.killed = 0;
-				broadcast_attack(event);
+				announce_swing(*swing, true, 0, false);
 			}
 			if (const npc* attacker = find_npc(source.id); attacker != nullptr && source.player == nullptr)
 			{
@@ -430,11 +454,15 @@ namespace hb::server
 						.context = context, .attacker_id = source.id, .retaliate = retaliate};
 				}));
 		}
+		const bool flinches = harmful && !killed && delivery_flinches(delivery);
 		if (harmful && !killed)
 		{
-			// A surviving hit staggers the creature for its hit animation's length.
-			victim.flinch_until =
-				now + victim.entity.action_duration(static_cast<std::uint8_t>(game::creature_action::hit));
+			// A surviving hit staggers the creature for its hit animation's length; a DoT tick does not (HB-0637).
+			if (flinches)
+			{
+				victim.flinch_until =
+					now + victim.entity.action_duration(static_cast<std::uint8_t>(game::creature_action::hit));
+			}
 			if (retaliate && may_turn)
 			{
 				// A chaser a script turns keeps its leash anchor; an idle one takes the attacker as today.
@@ -455,10 +483,12 @@ namespace hb::server
 #endif
 		if (swing != nullptr)
 		{
-			hb::shared::net::attack_event event = *swing;
-			event.damage = outcome.damage;
-			event.killed = killed ? 1 : 0;
-			broadcast_attack(event);
+			announce_swing(*swing, false, outcome.damage, killed);
+		}
+		// The flinch cuts the creature's own swing short (HB-0637).
+		if (flinches)
+		{
+			cancel_pending_swing(victim.entity.id());
 		}
 		// No entity_hp for a creature: its hp has never been streamed.
 		if (attacked)
@@ -552,6 +582,7 @@ namespace hb::server
 		{
 			return;
 		}
+		interrupt_station_use(session); // swinging ends a station use (HB-0661)
 		// A status that blocks attacking answers with status_forbids; the two refusals above stay silent,
 		// since the client already renders those states.
 		const status_gates attack_gates = gates_of(session.statuses);
@@ -570,6 +601,17 @@ namespace hb::server
 			attack_gates.speed_scale;
 		if (now - session.last_attack_seconds < swing_floor_seconds)
 		{
+			return;
+		}
+		// The last swing lands first (HB-0637), its bolt with it, before any target is judged: it may kill this one.
+		flush_pending_swing(session.entity.id(), now);
+
+		// HB-0645: a resource node is struck, never fought: its own gates, no permission, no pending swing, and no
+		// stance latch (gathering never flips the stance).
+		if (m_maps.is_resource_node(request.target_id))
+		{
+			handle_resource_strike(session, request, now,
+			                       player_impact_delay_seconds(attack_gates.speed_scale, swing_floor_seconds));
 			return;
 		}
 
@@ -602,8 +644,6 @@ namespace hb::server
 			target_is_player ? static_cast<const game::entity&>(target_player->entity) : target_npc->entity;
 		const std::int64_t target_map = target_is_player ? target_player->map_id : target_npc->map_id;
 		const bool target_dead = target_is_player ? target_player->dead : target_npc->dead;
-		// Defense read before the blow lands, so the armour and shields actually on mitigate it.
-		const int target_defense = target_is_player ? player_defense(*target_player) : creature_defense(*target_npc);
 
 		// a corpse is not a target, and neither is anything standing on another map
 		if (target_dead || target_map != session.map_id)
@@ -620,6 +660,7 @@ namespace hb::server
 		// The Ctrl gate (HB-0378), swings and shots alike: a non-hostile target needs safe mode OFF and Ctrl held.
 		const bool safe_mode = hb::shared::net::attack_modes_safe(request.attack_modes);
 		const bool force_held = hb::shared::net::attack_modes_force(request.attack_modes);
+		session.last_attack_modes = request.attack_modes;
 		if (!game::may_strike(permission, safe_mode, force_held))
 		{
 			log::debug("attack refused: player {} may not strike target {} (permission={}, safe {}, ctrl {})",
@@ -645,9 +686,21 @@ namespace hb::server
 		{
 			attack_type = attack_type_basic;
 		}
+		// HB-0630 (user, 2026-10-18): a battle staff's critical is reach, not damage - see the reach and the roll below.
+		const bool battle_staff = bow == nullptr && on_attack_spell_of(session) != nullptr;
+		// A staff critical's reach hangs on the bolt, so a critical decides it here, once; any other swing below.
+		const bool bolt_decided_early = battle_staff && attack_type == attack_type_critical;
+		std::optional<on_attack_bolt> bolt;
+		if (bolt_decided_early)
+		{
+			bolt = bolt_for_swing(session, peace_attack, target_player, target_npc, target_entity, safe_mode, force_held,
+			                      now);
+		}
 		const int shot_dx = target_entity.tile_x() - session.entity.tile_x();
 		const int shot_dy = target_entity.tile_y() - session.entity.tile_y();
 
+		const bool staff_reach = battle_staff && (!battle_staff_reach_needs_bolt || bolt.has_value());
+		const int critical_reach = staff_reach ? battle_staff_critical_reach_tiles : m_combat.crit_attack_range;
 		// Reach by attack type (no skill-mastery gate yet): a dash lunges one tile from exactly the dash distance
 		// then strikes (1999's DEF_OBJECTATTACKMOVE); a critical reaches crit_attack_range; a basic is adjacent.
 		int reach = game::chebyshev_distance(session.entity.tile_x(), session.entity.tile_y(),
@@ -702,8 +755,7 @@ namespace hb::server
 		}
 		else
 		{
-			const int max_reach = (attack_type == attack_type_critical) ? m_combat.crit_attack_range
-			                                                             : hand_melee_reach_tiles;
+			const int max_reach = (attack_type == attack_type_critical) ? critical_reach : hand_melee_reach_tiles;
 			if (reach < hand_melee_reach_tiles || reach > max_reach)
 			{
 				return;
@@ -762,7 +814,21 @@ namespace hb::server
 			return;
 		}
 
-		// The attack is accepted: a critical spends the one it holds, and the owner's count moves at once.
+		// A peace-stance attack of any type is animation-only (combat_design.md); it still costs the cooldown.
+		// Zone gate: no damage on a no-damage map or when either tile is a no-damage pad; the swing still plays.
+		const bool zone_blocks =
+			!damage_allowed_between(session, session.map_id, target_entity.tile_x(), target_entity.tile_y());
+		const bool no_damage = peace_attack || zone_blocks;
+		// HB-0630: a wielder whose weapon's spell can be cast strikes with the bolt alone; the blow lands for nothing.
+		// A 0 blow fires no on-hit scripts, flinch or retaliation; the bolt's own damage does, a tick later (intended).
+		if (!bolt_decided_early && bow == nullptr)
+		{
+			bolt = bolt_for_swing(session, peace_attack, target_player, target_npc, target_entity, safe_mode, force_held,
+			                      now);
+		}
+
+		// The attack is accepted: a critical spends the one it holds, and the owner's count moves at once - a bolt
+		// swing too, or critical reach would be a free, endless bolt.
 		if (attack_type == attack_type_critical)
 		{
 			if (!m_combat.critical_strikes_unlimited)
@@ -771,12 +837,6 @@ namespace hb::server
 				send_player_vitals(session);
 			}
 		}
-
-		// A peace-stance attack of any type is animation-only (combat_design.md); it still costs the cooldown.
-		// Zone gate: no damage on a no-damage map or when either tile is a no-damage pad; the swing still plays.
-		const bool zone_blocks =
-			!damage_allowed_between(session, session.map_id, target_entity.tile_x(), target_entity.tile_y());
-		const bool no_damage = peace_attack || zone_blocks;
 
 		if (bow != nullptr)
 		{
@@ -792,37 +852,498 @@ namespace hb::server
 			return;
 		}
 
-		// peace basic / no-damage zone: no landed hit -> no damage number
-		event.hit = no_damage ? hb::shared::net::attack_hit_missed : hb::shared::net::attack_hit_landed;
-		int damage = 0;
-		if (!no_damage)
+		// HB-0637: the swing plays now and its harm waits for the impact (land_player_swing), where a flinch, a death,
+		// a step or a warp may have cancelled it first. A harmless swing (peace, a no-damage zone) waits too: it can
+		// be cancelled like any other, and resolves as a miss.
+		event.hit = hb::shared::net::attack_hit_pending;
+		broadcast_attack(event);
+		pending_swing swing;
+		swing.target_id = target_entity.id();
+		swing.attack_type = attack_type;
+		// A battle staff's critical adds no damage, on the melee fallback too: it rolls as a basic swing.
+		swing.rolled_type = battle_staff && attack_type == attack_type_critical ? attack_type_basic : attack_type;
+		swing.harmless = no_damage;
+		swing.reach_tiles = attack_type == attack_type_critical ? critical_reach : hand_melee_reach_tiles;
+		swing.weapon_guid = swung_weapon_guid(session);
+		swing.output_scale = attacker_output_scale;
+		double impact_delay = player_impact_delay_seconds(attack_gates.speed_scale, swing_floor_seconds);
+		// HB-0630: the bolt flies on every bolt swing; the spell path judges its own evade and permission.
+		if (bolt.has_value())
 		{
-			damage = roll_swing_damage(session, attack_type, attacker_output_scale, target_defense);
-			// Wear on both sides, outside apply_health_delta: metal met metal, which a spell must not inherit.
-			if (target_is_player)
+			swing.bolt = pending_bolt{
+				.staff_guid = bolt->staff_guid, .spell_id = bolt->spell->id, .mana_cost = bolt->mana_cost};
+			// Fired at the end of the swing less its travel (user, 2026-10-18), never before the blow connects.
+			impact_delay = on_attack_bolt_delay_seconds(
+				*bolt->spell,
+				game::chebyshev_distance(session.entity.tile_x(), session.entity.tile_y(), target_entity.tile_x(),
+			                             target_entity.tile_y()),
+				swing_floor_seconds);
+		}
+		swing.resolve_at_seconds = now + impact_delay;
+		m_pending_swings.insert_or_assign(session.entity.id(), swing);
+	}
+
+	double world_runtime::player_impact_delay_seconds(double speed_scale, double swing_floor_seconds) const
+	{
+		const double swing_seconds = static_cast<double>(m_combat.attack_swing_ms) / units::milliseconds_per_second;
+		return std::min(hb::shared::game::attack_impact_fraction * swing_seconds * speed_scale, swing_floor_seconds);
+	}
+
+	double world_runtime::creature_impact_delay_seconds(const npc& subject, double now) const
+	{
+		const double animated =
+			subject.entity.action_duration(static_cast<std::uint8_t>(hb::shared::game::creature_action::attack));
+		const double stretched =
+			hb::shared::game::attack_impact_fraction * animated * gates_of(subject.statuses).speed_scale;
+		// Never past the creature's next swing (its cadence is charged before this is asked).
+		return std::clamp(stretched, 0.0, std::max(0.0, subject.next_attack_time - now));
+	}
+
+	std::uint64_t world_runtime::swung_weapon_guid(const client_session& session) const
+	{
+		for (const hb::shared::net::inventory_item& worn : session.inventory)
+		{
+			if (worn.location != location_equipped || (worn.max_durability > 0 && worn.current_durability == 0))
 			{
-				apply_armor_wear(*target_player);
+				continue;
 			}
-			apply_weapon_wear(session); // plans/completed/shop-dialog.md phase 2a
+			const item_definition* def = m_items.definition_of(static_cast<int>(worn.item_id));
+			if (def != nullptr &&
+			    hb::shared::game::is_melee_weapon_slot(static_cast<hb::shared::game::equip_position>(def->equip_position)))
+			{
+				return worn.guid;
+			}
+		}
+		return 0;
+	}
+
+	bool world_runtime::delivery_flinches(damage_delivery delivery)
+	{
+		return delivery != damage_delivery::status_tick && delivery != damage_delivery::field;
+	}
+
+	void world_runtime::resolve_pending_swings(double now)
+	{
+		if (m_pending_swings.empty())
+		{
+			return;
+		}
+		// Earliest first, ids breaking ties, so a pass is deterministic. Each is looked up again as it comes: a landing
+		// may flinch or kill another attacker whose swing is due in this same pass, and that one is gone.
+		std::vector<std::pair<double, std::uint32_t>> due;
+		for (const auto& [attacker_id, swing] : m_pending_swings)
+		{
+			if (swing.resolve_at_seconds <= now)
+			{
+				due.emplace_back(swing.resolve_at_seconds, attacker_id);
+			}
+		}
+		std::ranges::sort(due);
+		for (const auto& [resolve_at, attacker_id] : due)
+		{
+			flush_pending_swing(attacker_id, now);
+		}
+	}
+
+	void world_runtime::flush_pending_swing(std::uint32_t attacker_id, double now)
+	{
+		const auto waiting = m_pending_swings.find(attacker_id);
+		if (waiting == m_pending_swings.end())
+		{
+			return;
+		}
+		// Taken out first: the landing may kill and save, and nothing it reaches may see this swing still waiting.
+		const pending_swing swing = waiting->second;
+		m_pending_swings.erase(waiting);
+		land_pending_swing(attacker_id, swing, now);
+	}
+
+	void world_runtime::cancel_pending_swing(std::uint32_t attacker_id)
+	{
+		const auto waiting = m_pending_swings.find(attacker_id);
+		if (waiting == m_pending_swings.end())
+		{
+			return;
+		}
+		const pending_swing swing = waiting->second;
+		m_pending_swings.erase(waiting);
+		broadcast_swing_without_harm(attacker_id, swing, hb::shared::net::swing_outcome::cancelled);
+	}
+
+	void world_runtime::land_pending_swing(std::uint32_t attacker_id, const pending_swing& swing, double now)
+	{
+		if (swing.resource_strike)
+		{
+			if (client_session* gatherer = find_session(attacker_id))
+			{
+				land_resource_strike(*gatherer, swing, now);
+			}
+			return;
+		}
+		if (client_session* session = find_session(attacker_id))
+		{
+			land_player_swing(*session, swing, now);
+		}
+		else if (npc* subject = find_npc(attacker_id))
+		{
+			land_creature_swing(*subject, swing, now);
+		}
+		// An attacker gone resolves silently: no message is needed, since the client keeps no per-swing state.
+	}
+
+	void world_runtime::land_player_swing(client_session& session, const pending_swing& swing, double now)
+	{
+		namespace game = hb::shared::game;
+		namespace net = hb::shared::net;
+		const std::uint32_t attacker_id = session.entity.id();
+		npc* target_npc = find_npc(swing.target_id);
+		client_session* target_player = target_npc == nullptr ? find_session(swing.target_id) : nullptr;
+		// An attacker gone or dead never reached its impact: cancelled (death cancels it first; this is the backstop).
+		if (!session.entered || session.dead)
+		{
+			broadcast_swing_without_harm(attacker_id, swing, net::swing_outcome::cancelled);
+			return;
+		}
+		// Still swinging the weapon it swung (a swap or a break mid-swing misses).
+		const bool weapon_kept = swung_weapon_guid(session) == swing.weapon_guid;
+		// The target: alive, on the attacker's map, and not loading a map (HB-0151, as creature_attack refuses it).
+		const bool target_here =
+			target_npc != nullptr ? !target_npc->dead && target_npc->map_id == session.map_id
+			                      : target_player != nullptr && target_player->entered && !target_player->dead &&
+			                            target_player->map_id == session.map_id && !arrival_protected(*target_player, now);
+		if (!weapon_kept || !target_here)
+		{
+			broadcast_swing_without_harm(attacker_id, swing, net::swing_outcome::missed);
+			return;
+		}
+		const game::entity& target =
+			target_npc != nullptr ? target_npc->entity : static_cast<const game::entity&>(target_player->entity);
+		// A harmless swing wakes what it swung at, as its zero blow always did, and lands nothing.
+		if (swing.harmless)
+		{
+			if (target_npc != nullptr)
+			{
+				wake_creature(*target_npc, now, scripts::wake_cause::struck);
+			}
+			broadcast_swing_without_harm(attacker_id, swing, net::swing_outcome::missed);
+			return;
+		}
+		// Still in the swing's reach, on ground that allows damage, and still a target this player may strike.
+		const bool in_reach = game::chebyshev_distance(session.entity.tile_x(), session.entity.tile_y(), target.tile_x(),
+		                                               target.tile_y()) <= swing.reach_tiles;
+		const bool zone_allows = damage_allowed_between(session, session.map_id, target.tile_x(), target.tile_y());
+		const game::attack_permission permission = game::attack_permission_of(
+			game::identity_of_player(session.entity),
+			target_player != nullptr ? game::identity_of_player(target_player->entity)
+			                         : game::identity_of_creature(target_npc->entity),
+			m_combat.pvp);
+		// Under the safe mode and Ctrl the player holds NOW, as the bolt's re-check reads them (HB-0630).
+		const bool permitted = game::may_strike(permission, net::attack_modes_safe(session.last_attack_modes),
+		                                        net::attack_modes_force(session.last_attack_modes));
+		if (!in_reach || !zone_allows || !permitted)
+		{
+			log::debug("swing missed at impact: player {} target {} (reach {}, zone {}, permitted {})", attacker_id,
+			           swing.target_id, in_reach ? 1 : 0, zone_allows ? 1 : 0, permitted ? 1 : 0);
+			broadcast_swing_without_harm(attacker_id, swing, net::swing_outcome::missed);
+			return;
 		}
 
-		// The one health path (plans/spells.md sect. 5); a no-damage swing is the same call with a zero delta.
-		health_outcome outcome;
-		if (target_is_player)
+		// Defense read as the blow lands, so the armour and shields on NOW mitigate it.
+		const int target_defense = target_player != nullptr ? player_defense(*target_player) : creature_defense(*target_npc);
+		// HB-0630: a bolt swing's blow lands for nothing; the bolt is the damage.
+		const int damage =
+			swing.bolt.has_value() ? 0 : roll_swing_damage(session, swing.rolled_type, swing.output_scale, target_defense);
+		// Wear on both sides, outside apply_health_delta: metal met metal, which a spell must not inherit.
+		if (target_player != nullptr)
 		{
-			outcome = apply_health_delta(*target_player, -damage, struck_by(session), &event, now, damage_delivery::melee);
+			apply_armor_wear(*target_player);
+		}
+		apply_weapon_wear(session); // plans/completed/shop-dialog.md phase 2a
+
+		net::attack_event event;
+		event.attacker_id = attacker_id;
+		event.target_id = swing.target_id;
+		event.attack_type = swing.attack_type;
+		event.hit = net::attack_hit_pending; // the funnel announces it as this swing's resolution
+		// The one health path (plans/spells.md sect. 5).
+		const health_outcome outcome =
+			target_player != nullptr
+				? apply_health_delta(*target_player, -damage, struck_by(session), &event, now, damage_delivery::melee)
+				: apply_health_delta(*target_npc, -damage, struck_by(session), &event, now, damage_delivery::melee);
+		// Gain 0 (HB-0490): an evade is a miss. Every other swing lands until the hit roll exists (skills plan 7.7) -
+		// that roll's miss is the +1 here.
+		static_cast<void>(raise_mastery(session, melee_mastery_of(session),
+		                                outcome.evaded ? mastery_units_attempt : mastery_units_success));
+		if (swing.bolt.has_value())
+		{
+			static_cast<void>(fire_pending_bolt(session, swing, now));
+		}
+	}
+
+	void world_runtime::land_creature_swing(npc& subject, const pending_swing& swing, double now)
+	{
+		namespace game = hb::shared::game;
+		const std::uint32_t attacker_id = subject.entity.id();
+		npc* target_npc = find_npc(swing.target_id);
+		client_session* target_player = target_npc == nullptr ? find_session(swing.target_id) : nullptr;
+		const bool target_here =
+			target_npc != nullptr ? !target_npc->dead && target_npc->map_id == subject.map_id
+			                      : target_player != nullptr && target_player->entered && !target_player->dead &&
+			                            target_player->map_id == subject.map_id;
+		const game::entity* target = target_npc != nullptr      ? static_cast<const game::entity*>(&target_npc->entity)
+		                             : target_player != nullptr ? static_cast<const game::entity*>(&target_player->entity)
+		                                                        : nullptr;
+		const bool in_reach = target != nullptr &&
+		                      game::chebyshev_distance(subject.entity.tile_x(), subject.entity.tile_y(), target->tile_x(),
+		                                               target->tile_y()) <= swing.reach_tiles;
+		if (subject.dead)
+		{
+			broadcast_swing_without_harm(attacker_id, swing, hb::shared::net::swing_outcome::cancelled);
+			return;
+		}
+		if (!target_here || !in_reach)
+		{
+			broadcast_swing_without_harm(attacker_id, swing, hb::shared::net::swing_outcome::missed);
+			return;
+		}
+		if (target_player != nullptr)
+		{
+			creature_attack(subject, *target_player, now, swing.attack_type, swing.adds_critical_bonus);
 		}
 		else
 		{
-			outcome = apply_health_delta(*target_npc, -damage, struck_by(session), &event, now, damage_delivery::melee);
+			creature_attack_creature(subject, *target_npc, now, swing.attack_type, swing.adds_critical_bonus);
 		}
-		// Gain 0 (HB-0490): a harmless swing (peace, no-damage zone) trains nothing; an evade is a miss. Every other
-		// swing lands until the hit roll exists (skills plan 7.7) - that roll's miss is the +1 here.
-		if (!no_damage)
+	}
+
+	void world_runtime::broadcast_swing_resolution(const hb::shared::net::swing_resolution& resolution)
+	{
+		namespace net = hb::shared::net;
+		const std::array<std::uint8_t, net::swing_resolution_entry_size> bytes = resolution.encode();
+		for (client_session& observer : m_clients)
 		{
-			static_cast<void>(raise_mastery(session, melee_mastery_of(session),
-			                                outcome.evaded ? mastery_units_attempt : mastery_units_success));
+			if (observer.entered && observes_combat(observer, resolution.attacker_id, resolution.target_id))
+			{
+				observer.conn.append_batch_entry(static_cast<std::uint16_t>(net::message_id::swing_resolutions), bytes,
+				                                 net::max_swing_resolution_entries);
+			}
 		}
+	}
+
+	void world_runtime::broadcast_swing_without_harm(std::uint32_t attacker_id, const pending_swing& swing,
+	                                                 hb::shared::net::swing_outcome outcome)
+	{
+		broadcast_swing_resolution(hb::shared::net::swing_resolution{
+			.attacker_id = attacker_id, .target_id = swing.target_id, .outcome = outcome, .attack_type = swing.attack_type});
+	}
+
+	void world_runtime::announce_swing(const hb::shared::net::attack_event& swing, bool evaded, int damage, bool killed)
+	{
+		namespace net = hb::shared::net;
+		if (swing.hit == net::attack_hit_pending)
+		{
+			broadcast_swing_resolution(net::swing_resolution{
+				.attacker_id = swing.attacker_id,
+				.target_id = swing.target_id,
+				.outcome = evaded ? net::swing_outcome::evaded : net::swing_outcome::landed,
+				.attack_type = swing.attack_type,
+				.damage = evaded ? 0 : damage,
+				.killed = static_cast<std::uint8_t>(!evaded && killed)});
+			return;
+		}
+		net::attack_event event = swing;
+		event.hit = evaded ? net::attack_hit_evaded : event.hit;
+		event.damage = evaded ? 0 : damage;
+		event.killed = static_cast<std::uint8_t>(!evaded && killed);
+		broadcast_attack(event);
+	}
+
+	const hb::shared::net::inventory_item* world_runtime::on_attack_staff_of(const client_session& session) const
+	{
+		namespace game = hb::shared::game;
+		for (const hb::shared::net::inventory_item& worn : session.inventory)
+		{
+			// A broken weapon swings bare-handed, so it casts nothing either.
+			if (worn.location != location_equipped || (worn.max_durability > 0 && worn.current_durability == 0))
+			{
+				continue;
+			}
+			// Only the swung weapon casts: a ring or an amulet carrying the effect never does.
+			const item_definition* def = m_items.definition_of(static_cast<int>(worn.item_id));
+			if (def == nullptr || !game::is_melee_weapon_slot(static_cast<game::equip_position>(def->equip_position)))
+			{
+				continue;
+			}
+			const effect_definition* fired = m_items.effect_fired_on(*def, game::effect_trigger::on_attack);
+			if (fired != nullptr && fired->kind == static_cast<int>(game::item_effect::cast_on_attack))
+			{
+				return &worn;
+			}
+		}
+		return nullptr;
+	}
+
+	const effect_definition* world_runtime::on_attack_effect_of(const client_session& session) const
+	{
+		const hb::shared::net::inventory_item* staff = on_attack_staff_of(session);
+		const item_definition* def = staff != nullptr ? m_items.definition_of(static_cast<int>(staff->item_id)) : nullptr;
+		return def != nullptr ? m_items.effect_fired_on(*def, hb::shared::game::effect_trigger::on_attack) : nullptr;
+	}
+
+	const spell_definition* world_runtime::on_attack_spell_of(const client_session& session) const
+	{
+		namespace game = hb::shared::game;
+		const effect_definition* effect = on_attack_effect_of(session);
+		if (effect == nullptr)
+		{
+			return nullptr;
+		}
+		// The boot refuses an uncastable one (item_effects_resolve); a live content push could still race it.
+		const spell_definition* spell = m_spells.definition_of(effect->spell_id);
+		return spell != nullptr && spell->behaviour != static_cast<int>(game::spell_behaviour::unimplemented) ? spell
+		                                                                                                    : nullptr;
+	}
+
+	int world_runtime::on_attack_bolt_mana(const client_session& session) const
+	{
+		const effect_definition* effect = on_attack_effect_of(session);
+		return effect != nullptr ? mana_cost_after_worn_save(session, effect->mana_cost) : 0;
+	}
+
+	std::optional<world_runtime::on_attack_bolt> world_runtime::bolt_for_swing(
+		client_session& session, bool peace_attack, client_session* target_player, npc* target_npc,
+		const hb::shared::game::entity& target, bool safe_attack, bool force_held, double now)
+	{
+		const bool harmless =
+			peace_attack || !damage_allowed_between(session, session.map_id, target.tile_x(), target.tile_y());
+		return harmless ? std::nullopt
+		                : choose_on_attack_bolt(session, target_player, target_npc, safe_attack, force_held, now);
+	}
+
+	bool world_runtime::bolt_gates_pass(client_session& session, const spell_definition& spell, int mana_cost,
+	                                    const client_session* target_player, const npc* target_npc, bool safe_attack,
+	                                    bool force_held, double now)
+	{
+		namespace game = hb::shared::game;
+		if (cast_stat_gate(session, spell).has_value() || gates_of(session.statuses).blocks_cast ||
+		    zone_refuses_cast_here(session, spell) || session.current_mp < mana_cost)
+		{
+			return false;
+		}
+		// The release's own target gates, at the struck target's tile, so the bolt is never chosen and then refused.
+		const game::entity& target = target_player != nullptr ? static_cast<const game::entity&>(target_player->entity)
+		                                                      : target_npc->entity;
+		const bool entity_aimed = spell.target_kind == static_cast<int>(game::spell_target::entity);
+		return !release_target_refusal(session, spell, target_player, target_npc, entity_aimed, target.tile_x(),
+		                               target.tile_y(), safe_attack, force_held, now)
+		            .has_value();
+	}
+
+	std::optional<world_runtime::on_attack_bolt> world_runtime::choose_on_attack_bolt(
+		client_session& session, const client_session* target_player, const npc* target_npc, bool safe_attack,
+		bool force_held, double now)
+	{
+		const spell_definition* spell = on_attack_spell_of(session);
+		// One bolt per swing: handle_attack has landed the last swing (flush_pending_swing), so bolts never stack.
+		if (spell == nullptr)
+		{
+			return std::nullopt;
+		}
+		// Priced once, here; paid when the bolt fires mid-swing (HB-0630).
+		const int mana_cost = payable_mana(on_attack_bolt_mana(session));
+		if (!bolt_gates_pass(session, *spell, mana_cost, target_player, target_npc, safe_attack, force_held, now))
+		{
+			return std::nullopt;
+		}
+		// PLACEHOLDER (untested while the chance is 100): the spell's own casting chance replaces the constant.
+		// A certain cast draws no roll.
+		if constexpr (on_attack_cast_chance_percent < spell_success_max_pct)
+		{
+			if (m_roll.range(1, spell_success_max_pct) > on_attack_cast_chance_percent)
+			{
+				return std::nullopt;
+			}
+		}
+		return on_attack_bolt{.spell = spell, .mana_cost = mana_cost, .staff_guid = on_attack_staff_of(session)->guid};
+	}
+
+	double world_runtime::on_attack_bolt_delay_seconds(const spell_definition& spell, int reach_tiles,
+	                                                    double swing_floor_seconds) const
+	{
+		const double swing_seconds = static_cast<double>(m_combat.attack_swing_ms) / units::milliseconds_per_second;
+		// Due before the next swing can start, so every swing bolts (user, 2026-10-18).
+		const double end_point = std::min(on_attack_bolt_swing_fraction * swing_seconds, swing_floor_seconds);
+		const double impact_point = std::min(hb::shared::game::attack_impact_fraction * swing_seconds, end_point);
+		const double travel = static_cast<double>(spell_travel_ms(spell, reach_tiles)) / units::milliseconds_per_second;
+		return std::clamp(end_point - travel, impact_point, end_point);
+	}
+
+	bool world_runtime::fire_pending_bolt(client_session& session, const pending_swing& pending, double now)
+	{
+		namespace game = hb::shared::game;
+		if (!pending.bolt.has_value())
+		{
+			return false;
+		}
+		const pending_bolt& bolt = *pending.bolt;
+		// The wielder: alive, still swinging the same unbroken staff.
+		const hb::shared::net::inventory_item* staff = on_attack_staff_of(session);
+		const spell_definition* spell = m_spells.definition_of(bolt.spell_id);
+		if (!session.entered || session.dead || staff == nullptr || staff->guid != bolt.staff_guid ||
+		    spell == nullptr || on_attack_spell_of(session) != spell)
+		{
+			return false;
+		}
+		// The target: alive, on the wielder's map and still within the swing's reach.
+		npc* target_npc = find_npc(pending.target_id);
+		client_session* target_player = target_npc == nullptr ? find_session(pending.target_id) : nullptr;
+		const bool target_alive = target_npc != nullptr ? !target_npc->dead && target_npc->map_id == session.map_id
+		                          : target_player != nullptr
+		                              ? target_player->entered && !target_player->dead && target_player->map_id == session.map_id
+		                              : false;
+		if (!target_alive)
+		{
+			return false;
+		}
+		const game::entity& target = target_npc != nullptr ? target_npc->entity
+		                                                   : static_cast<const game::entity&>(target_player->entity);
+		if (game::chebyshev_distance(session.entity.tile_x(), session.entity.tile_y(), target.tile_x(), target.tile_y()) >
+		    pending.reach_tiles)
+		{
+			return false;
+		}
+		// The zone again: a target that stepped onto a no-damage pad is spared, as the swing would have spared it.
+		if (!damage_allowed_between(session, session.map_id, target.tile_x(), target.tile_y()))
+		{
+			return false;
+		}
+		// Every cast gate again, the mana still there, under the safe mode and Ctrl the player holds NOW.
+		const bool safe_attack = hb::shared::net::attack_modes_safe(session.last_attack_modes);
+		const bool force_held = hb::shared::net::attack_modes_force(session.last_attack_modes);
+		if (!bolt_gates_pass(session, *spell, bolt.mana_cost, target_player, target_npc, safe_attack, force_held, now))
+		{
+			return false;
+		}
+		fire_on_attack_cast(session, *spell, bolt.mana_cost, target, safe_attack, force_held, now);
+		return true;
+	}
+
+	void world_runtime::fire_on_attack_cast(client_session& session, const spell_definition& spell, int mana_cost,
+	                                        const hb::shared::game::entity& target, bool safe_attack, bool force_held,
+	                                        double now)
+	{
+		// No arm is touched, no wind-up or cooldown; the mana priced at the choice is paid as a released cast pays.
+		// The bolt deliberately skips hook_player_on_cast: it is the weapon's effect, not a cast the player made.
+		if (mana_cost > 0)
+		{
+			spend_cast_mana(session, mana_cost); // a free bolt sends no vitals
+		}
+		const cast_caster caster =
+			player_cast_caster(session, safe_attack, force_held, on_attack_cast_applies_worn_gear);
+		schedule_spell_cast(caster, &session, spell, target.tile_x(), target.tile_y(), m_next_cast_id++,
+		                    std::string_view(), now);
+		log::debug("on-attack cast: player {} cast '{}' at target {}", session.entity.id(), spell.spell_name,
+		           target.id());
 	}
 
 	int world_runtime::roll_swing_damage(const client_session& session, std::uint8_t attack_type,
@@ -990,6 +1511,11 @@ namespace hb::server
 		if (!damage_allowed_between(*shooter, arrow.map_id, target_entity.tile_x(), target_entity.tile_y()))
 		{
 			log::debug("arrow from {} at {} wasted: a no-damage zone at impact", arrow.attacker_id, arrow.target_id);
+			return;
+		}
+		// HB-0638: an invulnerable creature is no target; the arrow is wasted, nothing woken or sent.
+		if (npc_alive && refuses_harm(*target_npc))
+		{
 			return;
 		}
 		const health_source source = struck_by(*shooter);
@@ -1398,21 +1924,22 @@ namespace hb::server
 		event.attacker_id = subject.entity.id();
 		event.target_id = target_id;
 		event.attack_type = attack_type;
-		event.hit = hb::shared::net::attack_hit_landed;
+		event.hit = hb::shared::net::attack_hit_pending; // HB-0637: the harm follows as a swing resolution
 		return event;
 	}
 
 	void world_runtime::creature_attack(npc& subject, client_session& target, double now, std::uint8_t attack_type,
 	                                    bool adds_critical_bonus)
 	{
-		// A target still loading the map is not swung at (HB-0151): no blow, no armour wear; the next decision
-		// drops it.
+		// A target that started loading a map mid-swing (HB-0151): no blow, no armour wear.
 		if (arrival_protected(target, now))
 		{
+			broadcast_swing_resolution(hb::shared::net::swing_resolution{.attacker_id = subject.entity.id(),
+			                                                             .target_id = target.entity.id(),
+			                                                             .outcome = hb::shared::net::swing_outcome::missed,
+			                                                             .attack_type = attack_type});
 			return;
 		}
-		// charge the cadence and turn to face: identical whether the victim is a player or another creature
-		begin_creature_swing(subject, target.entity, now);
 
 		const int damage = creature_outgoing_damage(subject, player_defense(target), attack_type, adds_critical_bonus);
 		apply_armor_wear(target); // outside the health path, as in handle_attack
@@ -1425,26 +1952,43 @@ namespace hb::server
 	void world_runtime::creature_attack_creature(npc& subject, npc& victim, double now, std::uint8_t attack_type,
 	                                             bool adds_critical_bonus)
 	{
-		// same attack cadence and facing as a strike against a player (begin_creature_swing)
-		begin_creature_swing(subject, victim.entity, now);
-
 		const int damage = creature_outgoing_damage(subject, creature_defense(victim), attack_type, adds_critical_bonus);
 		const hb::shared::net::attack_event event = creature_swing_event(subject, victim.entity.id(), attack_type);
 		// the victim retaliates in there
 		apply_health_delta(victim, -damage, struck_by(subject), &event, now, damage_delivery::melee);
 	}
 
-	void world_runtime::creature_strike(npc& subject, const creature_victim& victim, double now,
+	void world_runtime::creature_strike(npc& subject, const creature_victim& victim, double now, int reach_tiles,
 	                                    std::uint8_t attack_type, bool adds_critical_bonus)
 	{
-		if (victim.player != nullptr)
+		// The last swing lands first, so none is dropped, before this victim is judged: it may have killed it.
+		flush_pending_swing(subject.entity.id(), now);
+		using entity_view = const hb::shared::game::entity*;
+		const entity_view target = victim.player != nullptr     ? static_cast<entity_view>(&victim.player->entity)
+		                           : victim.creature != nullptr ? static_cast<entity_view>(&victim.creature->entity)
+		                                                        : nullptr;
+		const bool victim_dead = victim.player != nullptr ? victim.player->dead
+		                         : victim.creature != nullptr ? victim.creature->dead
+		                                                      : true;
+		if (target == nullptr || victim_dead)
 		{
-			creature_attack(subject, *victim.player, now, attack_type, adds_critical_bonus);
+			return;
 		}
-		else if (victim.creature != nullptr)
+		// A target still loading the map is not swung at (HB-0151): no swing, no cadence; the next decision drops it.
+		if (victim.player != nullptr && arrival_protected(*victim.player, now))
 		{
-			creature_attack_creature(subject, *victim.creature, now, attack_type, adds_critical_bonus);
+			return;
 		}
+		// Cadence and facing, the same for either kind of victim.
+		begin_creature_swing(subject, *target, now);
+		broadcast_attack(creature_swing_event(subject, target->id(), attack_type));
+		pending_swing swing;
+		swing.target_id = target->id();
+		swing.attack_type = attack_type;
+		swing.adds_critical_bonus = adds_critical_bonus;
+		swing.reach_tiles = reach_tiles;
+		swing.resolve_at_seconds = now + creature_impact_delay_seconds(subject, now);
+		m_pending_swings.insert_or_assign(subject.entity.id(), swing);
 	}
 
 	void world_runtime::broadcast_attack(const hb::shared::net::attack_event& event)
@@ -1463,20 +2007,20 @@ namespace hb::server
 		// The union of two streamed sets, not a geometric test, so no observer hears of an attacker it never saw.
 		for (client_session& observer : m_clients)
 		{
-			if (!observer.entered)
-			{
-				continue;
-			}
-			// Participants by identity (not in their own known_ids); attacker 0 reaches the target's observers.
-			const std::uint32_t self = observer.entity.id();
-			const bool sees = self == attacker_id || self == target_id ||
-			                  known_contains(observer.known_ids, attacker_id) ||
-			                  known_contains(observer.known_ids, target_id);
-			if (sees)
+			if (observer.entered && observes_combat(observer, attacker_id, target_id))
 			{
 				observer.conn.queue_message(packed);
 			}
 		}
+	}
+
+	bool world_runtime::observes_combat(const client_session& observer, std::uint32_t attacker_id,
+	                                    std::uint32_t target_id)
+	{
+		// Participants by identity (not in their own known_ids); attacker 0 reaches the target's observers.
+		const std::uint32_t self = observer.entity.id();
+		return self == attacker_id || self == target_id || known_contains(observer.known_ids, attacker_id) ||
+		       known_contains(observer.known_ids, target_id);
 	}
 
 	void world_runtime::kill_creature(npc& subject, double now, std::uint32_t killer_id)
@@ -1511,6 +2055,7 @@ namespace hb::server
 		subject.path_index = 0;
 		subject.moving_streamed = false;
 		subject.entity.start_action(hb::shared::game::creature_action::dying);
+		cancel_pending_swing(subject.entity.id()); // a corpse lands no blow (HB-0637)
 		// Statuses die with it, except those flagged persists_through_death (spells.md 4.79) - the same shed
 		// kill_player makes. Broadcast only when the set changed.
 		if (end_statuses_at_death(carrier_of(subject), subject.statuses))

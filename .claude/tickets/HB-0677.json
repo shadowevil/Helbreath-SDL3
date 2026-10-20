@@ -1,0 +1,18 @@
+{
+  "id": "HB-0677",
+  "summary": "Teleport pads: drop the smoke, keep only the rising lights",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-20T03:32:54Z",
+  "updated": "2026-10-20T04:21:58Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User 2026-10-19: \"I would like to drop the smoke for the map transitions/teleportation pads, keeping just the floating up lights\".\n\nRemove the smoke or mist layer from the teleport and map-transition pad effect. Keep the rising light motes exactly as they are now.\n\n## Built and tested (2026-10-19)\nReview passed and the build is deployed. In game at night (test agent): the aresden transition tiles show only the light motes, with no smoke or haze. The Teleport aim-patch mist is untested in game, because the test character has no Teleport spell.\n\n## Done (2026-10-19)\nUser hand-test: confirmed working as intended.\n"
+}

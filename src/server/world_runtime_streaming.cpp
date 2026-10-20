@@ -447,12 +447,17 @@ namespace hb::server
 		// appeared: in range now, not yet known
 		std::unordered_set<std::uint32_t> in_range_ids;
 		in_range_ids.reserve(in_range.size());
+		std::vector<std::uint32_t> placed_appeared; // HB-0660: their lifetimes follow the appear batch
 		for (const map_object_instance& object : in_range)
 		{
 			in_range_ids.insert(object.object_id);
 			if (known_contains(observer.known_object_ids, object.object_id))
 			{
 				continue;
+			}
+			if (m_placed_objects.contains(object.object_id))
+			{
+				placed_appeared.push_back(object.object_id);
 			}
 			hb::shared::net::object_appeared message;
 			message.object_id = object.object_id;
@@ -462,6 +467,10 @@ namespace hb::server
 			message.gameobject_id = static_cast<std::uint32_t>(object.gameobject_id);
 			observer.conn.queue_message(message.serialize());
 			observer.known_object_ids.push_back(object.object_id);
+		}
+		if (!placed_appeared.empty())
+		{
+			send_placed_lifetimes(observer, placed_appeared);
 		}
 
 		// vanished: known but no longer in range (swap-erase; order does not matter)
@@ -575,18 +584,18 @@ namespace hb::server
 				{
 					continue;
 				}
-				if (effect->value_min < 0 || effect->value_min >= pet_id_count || effect->value_max < 0 ||
-				    effect->value_max >= pet_tier_count)
+				if (effect->pet_id < 0 || effect->pet_id >= pet_id_count || effect->pet_tier < 0 ||
+				    effect->pet_tier >= pet_tier_count)
 				{
 					log::warning("pet: item_effects row {} names pet {} tier {}, outside pets 0-{} and tiers 0-{} "
 					             "(no pet)",
-					             effect->id, effect->value_min, effect->value_max, pet_id_count - 1,
+					             effect->id, effect->pet_id, effect->pet_tier, pet_id_count - 1,
 					             pet_tier_count - 1);
 					continue;
 				}
 				pet_out wanted;
-				wanted.pet_id = static_cast<std::uint8_t>(effect->value_min);
-				wanted.tier = static_cast<std::uint8_t>(effect->value_max);
+				wanted.pet_id = static_cast<std::uint8_t>(effect->pet_id);
+				wanted.tier = static_cast<std::uint8_t>(effect->pet_tier);
 				return wanted; // one pet per player: the first worn pendant's
 			}
 		}

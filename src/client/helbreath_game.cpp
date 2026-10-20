@@ -12,6 +12,9 @@
 #include "item_catalog.h"
 #include "lang.h"
 #include "light_emitters.h"
+#include "object_animations.h"
+#include "object_shadows.h"
+#include "object_tint.h"
 #include "loading_screen.h"
 #include "login_screen.h"
 #include "main_menu_screen.h"
@@ -53,6 +56,9 @@ namespace hb::client
 	{
 		// mounted first (file-backed and lazy, so cheap): every shipped asset reads from here
 		m_assets.emplace(asset_root / data_directory);
+#ifdef DEF_CLAUDE_TESTING
+		object_shadows::set_local_overlay_path(asset_root / data_directory / object_shadows_local_file);
+#endif
 
 		// the emoji set is DATA the colour atlas bakes from, so it loads before the fonts; a failure costs the
 		// emoji, not the client
@@ -181,6 +187,8 @@ namespace hb::client
 			static_cast<void>(item_catalog::load(m_assets->read_data(items_path)));
 			static_cast<void>(doll_layout::load(m_assets->read_data(doll_layout::layout_path)));
 			static_cast<void>(light_emitters::load(m_assets->read_data(light_emitters_path)));
+			static_cast<void>(object_animations::load(m_assets->read_data(object_animations_path)));
+			static_cast<void>(object_shadows::load(m_assets->read_data(object_shadows_path)));
 			static_cast<void>(map_environment::load(m_assets->read_data(map_environments_path)));
 			static_cast<void>(m_entity_registry.load_from_bytes(m_assets->read_data(entity_registry_path)));
 			static_cast<void>(sound_catalog::load(m_assets->read_data(sounds_path), m_assets->read_data(music_path)));
@@ -191,7 +199,7 @@ namespace hb::client
 		m_loading_stages.push_back(loading_stage{"loading.step_maps", [this, &target]()
 		{
 			// the global static-map object art and its shadows, decoded once so a map change never re-pays it
-			static_cast<void>(m_object_sprites.load_group(target, *m_assets, objects_group));
+			static_cast<void>(object_tint::load_object_art(target, *m_assets, m_object_sprites, objects_group));
 			static_cast<void>(m_object_shadows.load(*m_assets, objects_group));
 			// HB-0613: one decode feeds the tree shadow masks, then the sprites take it over (HB-0173); a missing
 			// group leaves every wind tree on its static object frame
@@ -202,7 +210,7 @@ namespace hb::client
 				log::warning("tree wind frames '{}' did not load - trees draw static", tree_frames_group);
 			}
 #ifdef DEF_CLAUDE_TESTING
-			in_game_screen::check_animated_trees(m_object_sprites, m_tree_sprites);
+			in_game_screen::check_object_animations(m_object_sprites, m_tree_sprites);
 #endif
 		}});
 		m_loading_stages.push_back(loading_stage{"loading.step_effects", [this, &target]()
@@ -430,8 +438,8 @@ namespace hb::client
 			{
 				if (center_cursor)
 				{
-					cursor_box.x -= cursor_box.width / 2;
-					cursor_box.y -= cursor_box.height / 2;
+					cursor_box.x -= cursor_hotspot(cursor_piece.pivot_x, cursor_piece.width, cursor_box.width);
+					cursor_box.y -= cursor_hotspot(cursor_piece.pivot_y, cursor_piece.height, cursor_box.height);
 				}
 				target.begin_overlay();
 				cursor_sprite.draw_scaled(target, cursor_frame, cursor_box);
@@ -442,8 +450,14 @@ namespace hb::client
 				// the output cannot be queried: fall back to the clamped logical position
 				const int cursor_w = static_cast<int>(cursor_piece.logical_width() * cursor_scale + round_to_nearest);
 				const int cursor_h = static_cast<int>(cursor_piece.logical_height() * cursor_scale + round_to_nearest);
-				const int cx = center_cursor ? m_screen_context->mouse_x - cursor_w / 2 : m_screen_context->mouse_x;
-				const int cy = center_cursor ? m_screen_context->mouse_y - cursor_h / 2 : m_screen_context->mouse_y;
+				const int cx = center_cursor
+				                   ? m_screen_context->mouse_x
+				                         - cursor_hotspot(cursor_piece.pivot_x, cursor_piece.width, cursor_w)
+				                   : m_screen_context->mouse_x;
+				const int cy = center_cursor
+				                   ? m_screen_context->mouse_y
+				                         - cursor_hotspot(cursor_piece.pivot_y, cursor_piece.height, cursor_h)
+				                   : m_screen_context->mouse_y;
 				cursor_sprite.draw_scaled(target, cursor_frame, rect{cx, cy, cursor_w, cursor_h});
 			}
 		}

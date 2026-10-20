@@ -25,6 +25,7 @@
 #include <format>
 #include <limits>
 #include <memory>
+#include <numbers>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -310,6 +311,39 @@ namespace hb::client
 		foot_y = static_cast<float>(world_y) / m_camera_zoom;
 	}
 
+	void in_game_screen::draw_interaction_indicators(renderer& target, double extra_seconds)
+	{
+		sprite& bubble = m_context.ui_widgets[ui_widgets::interaction_indicator];
+		const float world_scale = world_text_scale();
+		// one clock for every NPC, so all indicators fill and bob in step
+		const auto frame = static_cast<std::size_t>(m_interaction_indicator_timer / interaction_indicator_frame_seconds)
+		                   % ui_widgets::interaction_indicator_frame_count;
+		const double bob = interaction_indicator_bob_pixels
+		                   * std::sin(2.0 * std::numbers::pi * m_interaction_indicator_timer
+		                              / interaction_indicator_cycle_seconds);
+		const auto piece = bubble.get_frame(frame);
+		const float width = static_cast<float>(piece.logical_width()) * world_scale;
+		const float height = static_cast<float>(piece.logical_height()) * world_scale;
+		for (auto& [id, remote] : m_remote_entities)
+		{
+			if (remote.sim == nullptr || !npc_shows_interaction_indicator(remote))
+			{
+				continue;
+			}
+			float center_x = 0.0f;
+			float foot_y = 0.0f;
+			entity_overlay_anchor(*remote.sim, extra_seconds, center_x, foot_y);
+			// the tail tip (bottom centre) sits a gap above the head, riding the bob
+			const double head_y = foot_y + m_hitmask.silhouette_top(*remote.sim, !remote.is_creature);
+			const float tail_y =
+				static_cast<float>(head_y - (interaction_indicator_head_gap_pixels + bob) * world_scale);
+			const rect dest{static_cast<int>(std::lround(center_x - width / 2.0f)),
+			                static_cast<int>(std::lround(tail_y - height)), static_cast<int>(std::lround(width)),
+			                static_cast<int>(std::lround(height))};
+			bubble.draw_scaled(target, frame, dest);
+		}
+	}
+
 	void in_game_screen::draw_entity_overlays(renderer& target, double extra_seconds)
 	{
 		const float zoom = m_camera_zoom;
@@ -330,7 +364,8 @@ namespace hb::client
 				const bool subject_is_player = !found->second.is_creature;
 				// line 1's text, masked or not. Resolved by the same helper the agent-bridge probe reports
 				// through, so what a harness asserts and what a player reads cannot drift apart.
-				const std::string name = plate_name_of(found->second);
+				const plate_heading heading = plate_heading_of(found->second);
+				const std::string& name = heading.name;
 				if (!name.empty())
 				{
 					const float line_height = static_cast<float>(label_font.get_line_height());
@@ -372,6 +407,18 @@ namespace hb::client
 					subtitle_plate& subtitles = subtitle_plate_of(found->second);
 					measure_subtitle_plate(subtitles, plate_font, plate_scale);
 					float faction_y = top_y + scaled_line;
+					// HB-0638: the title sits right under the name, in the conversation panel's role colour
+					if (!heading.role.empty())
+					{
+						if (heading.role != m_plate_role_text || plate_scale != m_plate_role_scale)
+						{
+							m_plate_role_text = heading.role;
+							m_plate_role_scale = plate_scale;
+							m_plate_role_width = plate_font.measure_text(heading.role);
+						}
+						draw_line(heading.role, m_plate_role_width, faction_y, ui_colors::gold_label);
+						faction_y += scaled_line;
+					}
 					// HB-0430: a summon's gold subtitle, with its remaining lifetime beneath for the summoner alone
 					if (found->second.summoned)
 					{
@@ -766,45 +813,68 @@ namespace hb::client
 		return id;
 	}
 
-	std::string in_game_screen::plate_name_of(const remote_entity& remote) const
+	in_game_screen::plate_heading in_game_screen::plate_heading_of(const remote_entity& remote) const
 	{
 		if (!remote.is_creature)
 		{
 			// The masked name delivers the spell (legacy world 0106 `masks_identity`; 1999 wrote "?????", Game.cpp:29232).
 			if (illusion_masks_identity())
 			{
-				return std::string(lang::get("world.nameplate_masked"));
+				return {std::string(lang::get("world.nameplate_masked")), {}};
 			}
-			return remote.display_name;
+			return {remote.display_name, {}};
 		}
-		// Players only, as 1999's DrawObjectName. A creature's kind name comes from its template id,
-		// falling back to the registry art name; a missing key shows the raw internal name.
+		// A creature: name and title from one internal-name lookup; a missing name key shows the raw internal name,
+		// a missing role key no title line.
 		namespace loc = hb::shared::game::localization;
-		std::string internal;
-		if (const hb::shared::net::creature_cache_row* tmpl = m_context.content.creature_of(remote.creature_id))
-		{
-			internal = tmpl->internal_name;
-		}
-		else if (remote.sim != nullptr)
-		{
-			if (const game::entity_entry* registered =
-			        m_context.entity_registry.entry_of(remote.sim->display_id()))
-			{
-				internal = registered->internal_name;
-			}
-		}
+		const std::string internal = creature_internal_of(remote);
 		if (internal.empty())
 		{
 			return {};
 		}
-		std::string creature = m_context.content.localization().resolve(loc::ns_creature, internal, loc::field_name,
-		                                                                internal);
-		if (!remote.summoned || remote.summoner_name.empty())
+		const content_localization& strings = m_context.content.localization();
+		plate_heading heading{strings.resolve(loc::ns_creature, internal, loc::field_name, internal),
+		                      strings.resolve(loc::ns_creature, internal, loc::field_role, {})};
+		if (remote.summoned && !remote.summoner_name.empty())
 		{
-			return creature;
+			heading.name = std::vformat(lang::get("world.summon.owned_name"),
+			                            std::make_format_args(remote.summoner_name, heading.name));
 		}
-		return std::vformat(lang::get("world.summon.owned_name"),
-		                    std::make_format_args(remote.summoner_name, creature));
+		return heading;
+	}
+
+	std::string in_game_screen::creature_internal_of(const remote_entity& remote) const
+	{
+		if (!remote.is_creature)
+		{
+			return {};
+		}
+		// the template id first, then the registry art name
+		if (const hb::shared::net::creature_cache_row* tmpl = m_context.content.creature_of(remote.creature_id))
+		{
+			return tmpl->internal_name;
+		}
+		if (remote.sim != nullptr)
+		{
+			if (const game::entity_entry* registered = m_context.entity_registry.entry_of(remote.sim->display_id()))
+			{
+				return registered->internal_name;
+			}
+		}
+		return {};
+	}
+
+	std::string in_game_screen::titled_creature_name(const std::string& internal) const
+	{
+		namespace loc = hb::shared::game::localization;
+		const content_localization& strings = m_context.content.localization();
+		std::string name = strings.resolve(loc::ns_creature, internal, loc::field_name, internal);
+		const std::string role = strings.resolve(loc::ns_creature, internal, loc::field_role, {});
+		if (role.empty())
+		{
+			return name;
+		}
+		return std::vformat(lang::get("world.creature_titled_name"), std::make_format_args(name, role));
 	}
 
 	bool in_game_screen::is_berserked(const remote_entity& remote) const

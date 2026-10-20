@@ -1,0 +1,18 @@
+{
+  "id": "HB-0668",
+  "summary": "Tool drift checker: Forge enum lists vs item.h, test_accounts kit vs fixture",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-19T22:44:30Z",
+  "updated": "2026-10-19T22:49:40Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "From the 2026-10-19 failure audit (user: 'Sounds good'). The Forge's enum label lists (item_sub_type etc. in working/forge/item_forge/index.html) drifted from src/shared/game/item.h: 32-34 were missing, so gems showed no subtype. test_accounts.py kit_expected drifted from player_test_kit_fixture.sql (10 vs 11). Build a checker that compares every Forge enum list against its C++ enum, and test_accounts kit_expected against the fixture header. Exit 1 on drift. Rule: a fixture or enum change updates its mirroring tools in the same change.\n\nDone: src/tools/scripts/check_tool_drift.py; review PASS (2nd pass). Live run exit 0 (12 Forge tables, 9 kit values); --self-test 14/14. Fixed in passing: Forge material 9 paper, item_sub_type 32-34; test_accounts kit_expected 11. Non-blocking nits left: eval in enum folding, ENUMS min only on item_forge, kit row count by regex.\n"
+}

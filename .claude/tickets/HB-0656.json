@@ -1,0 +1,22 @@
+{
+  "id": "HB-0656",
+  "summary": "Raw meat inventory and ground art",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "client",
+  "created": "2026-10-19T19:11:21Z",
+  "updated": "2026-10-19T21:15:12Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "working/recreation/food_items/raw_meat.png"
+    ],
+    "tickets": [
+      "HB-0650"
+    ]
+  },
+  "body": "\n\nGround frame 61 replaced, verified, deployed. Awaiting user in-game look.\n\nUser 2026-10-19: confirmed.\n"
+}

@@ -1,7 +1,7 @@
 {
   "id": "HB-0627",
   "summary": "Bag window steals clicks meant for the NPC dialogue bar drawn above it",
-  "status": "open",
+  "status": "done",
   "severity": "medium",
   "owner_area": "client",
   "target_patch": "next",
@@ -10,11 +10,11 @@
   ],
   "author": "test",
   "created": "2026-10-18T04:31:10Z",
-  "updated": "2026-10-18T04:31:10Z",
+  "updated": "2026-10-20T03:34:39Z",
   "links": {
     "commits": [],
     "files": [],
     "tickets": []
   },
-  "body": "Found in the 2026-10-17 test pass: with the bag (inventory) window open, a click on the NPC dialogue bar's Shop button is swallowed by the bag ('consumed by window dialog:inventory') although the NPC panel draws on top. Hit-test order must match draw order. Not yet checked whether this predates dev-22.\n"
+  "body": "Found in the 2026-10-17 test pass: with the bag (inventory) window open, a click on the NPC dialogue bar's Shop button is swallowed by the bag ('consumed by window dialog:inventory') although the NPC panel draws on top. Hit-test order must match draw order. Not yet checked whether this predates dev-22.\n\nUser 2026-10-19: not only the bag - ANY dialog lying under the NPC chat (dialogue bar) takes the click instead of the NPC dialogue. The dialogue bar is drawn on top, so it must win the hit test.\n\nReview PASS (code read, 2026-10-19): the bar's input block runs before the dialog manager for every mouse event, so all normal-tier windows under the bar lose clicks there; modals, lifted windows and capturing windows are excluded. Built and deployed with the 17:3x client build. Low follow-ups: possible stuck hover when moving from a window onto the bar; one-frame stale layout on open. Awaiting the user's hands-on test.\n\nUser 2026-10-19 (screenshot): moving from a bag item onto the NPC dialogue bar leaves the item tooltip locked on screen. This is the review's predicted low defect: the bar swallows mouse_move, so windows below never see the pointer leave. Back to in_progress.\n\n## Done (2026-10-19)\nThe user confirmed in game: \"Working nicely now.\" The bar wins clicks over the bag, and the bag tooltip clears once the pointer is on the bar (dialog_manager::clear_all_hovers).\n"
 }

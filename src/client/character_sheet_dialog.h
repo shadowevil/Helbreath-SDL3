@@ -6,6 +6,7 @@
 #include "inventory_panel.h"  // panel_item
 #include "item_drop_target.h" // the doll/equip box accepts a bag item dropped on it (-> equip)
 #include "item_hitmask.h"     // pixel-perfect equip-doll hit-testing
+#include "profession_page.h"  // the Professions tab (HB-0645)
 #include "sprite_collection.h"
 #include "ui_controls.h" // dropdown
 #include "ui_layout.h"   // two_pane - the two stat columns
@@ -104,6 +105,17 @@ namespace hb::client
 		{
 			m_on_category_change = std::move(handler);
 		}
+		// HB-0645: the Professions tab's rows (the owner feeds them every frame; they rebuild when `stamp` moves) and
+		// its Unlearn button, which the owner confirms before sending
+		void set_professions(const content_cache& content,
+		                     const std::vector<hb::shared::net::profession_skill_entry>& held, std::uint64_t stamp)
+		{
+			m_professions.set_professions(content, held, stamp);
+		}
+		void set_unlearn_handler(std::function<void(std::uint16_t)> handler)
+		{
+			m_professions.set_unlearn_handler(std::move(handler));
+		}
 
 	protected:
 		[[nodiscard]] int header_kind() const override { return header_banner; }
@@ -133,6 +145,7 @@ namespace hb::client
 		{
 			m_hover_slot = -1; // occluded: drop the slot + doll hover
 			m_hover_worn_guid = 0;
+			m_professions.clear_hover();
 		}
 		void cancel_drag() override; // a modal stole focus / the sheet closed mid-drag: just drop the grab
 
@@ -183,6 +196,10 @@ namespace hb::client
 			int equip_position = 0;
 			bool weapon = false;
 		};
+
+		// --- the pages: the Character tab, then the Professions tab (HB-0645) ---
+		static constexpr int character_page = 0;
+		static constexpr int professions_page = 1;
 
 		// --- the panel ---
 		static constexpr int panel_width = 335; // 25% wider than the original 268 so the stat columns breathe
@@ -294,6 +311,8 @@ namespace hb::client
 		void place_slots(const rect& box, const doll_metrics& dm);
 
 		void draw_banner(renderer& target, screen_context& ctx, const rect& area);
+		// the y just under the banner's two lines plus its gap: where a page's boxes begin
+		[[nodiscard]] static int banner_bottom(const rect& area, screen_context& ctx);
 		void draw_slot(renderer& target, screen_context& ctx, const rect& cell, int equip_position, bool weapon);
 		// draws the selected category's stat rows inside one column's pane
 		void draw_stat_column(renderer& target, screen_context& ctx, pane_side side, int category_index);
@@ -354,6 +373,8 @@ namespace hb::client
 		int m_initial_cat_left = 0;
 		int m_initial_cat_right = 1;
 		std::function<void(int, int)> m_on_category_change;
+
+		profession_page m_professions; // the Professions tab (HB-0645)
 
 		// double-click detection (no native double-click event): a second left-press close in time + space.
 		double m_double_click_timer = 0.0;

@@ -99,7 +99,7 @@ namespace hb::server
 		const gameobject_definition* definition =
 			object != nullptr ? m_maps.gameobject_of(object->gameobject_id) : nullptr;
 		if (definition == nullptr || !definition->interactive() ||
-		    *definition->dialog != hb::shared::game::gameobject_dialog_kind::mailbox)
+		    definition->dialog_kind() != hb::shared::game::gameobject_dialog_kind::mailbox)
 		{
 			return false;
 		}
@@ -206,6 +206,11 @@ namespace hb::server
 		{
 			send_mail_result(session, net::mail_operation::send, net::mail_reason::not_at_mailbox, 0,
 			                 request.recipient_name);
+			return;
+		}
+		if (!items_may_leave(session, "mail send"))
+		{
+			send_mail_result(session, net::mail_operation::send, net::mail_reason::try_again, 0, request.recipient_name);
 			return;
 		}
 		begin_mail_send(session, request);
@@ -1015,6 +1020,11 @@ namespace hb::server
 	{
 		namespace net = hb::shared::net;
 		std::optional<net::mail_reason> refused = mail_sender_refusal(sender, request);
+		// HB-0629: checked again here, where the items leave - an offline recipient's lookup completes later
+		if (!refused.has_value() && !items_may_leave(sender, "mail send"))
+		{
+			refused = net::mail_reason::try_again;
+		}
 		if (!refused.has_value())
 		{
 			refused = mail_recipient_refusal(sender, request, recipient);

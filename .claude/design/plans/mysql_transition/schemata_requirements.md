@@ -607,6 +607,8 @@ sent for it. The joined-select half stays open and is optional once the IN list 
 ## Added 2026-10-18, from HB-0624 (adopting rc.23)
 
 **R49 - a name-based, schema-targeted join (low-medium, blocks adopting SCH-0049). Filed as SCH-0051 (2026-10-18).**
+
+Shipped in v0.1.0-rc.24 (SCH-0051, `ea70255a`), vendored 2026-10-18 under HB-0635; facade `database::select_rows(const join_spec&, const where&, int)`.
 rc.23's `JoinQuery<A,B>` (`include/schemata/query/join.h`, `src/query/join.cpp`, read by the sql agent) resolves its
 tables through `model.find<A>()` and builds ON/WHERE from member pointers; our models are built at run time
 (`table_builder` -> `model.add_table`) with no entity types, so `find<A>()` throws. It also has no schema target

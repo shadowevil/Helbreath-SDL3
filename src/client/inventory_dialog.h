@@ -80,7 +80,8 @@ namespace hb::client
 		bool handle_mouse_down(const event& incoming, screen_context& ctx);
 		bool handle_mouse_move(const event& incoming, screen_context& ctx);
 		bool handle_mouse_up(const event& incoming, screen_context& ctx);
-		void use_or_equip(std::uint64_t guid); // a double-click: a consumable is used, an equippable equipped
+		void use_or_equip(std::uint64_t guid, screen_context& ctx); // a double-click: a usable item is used, an equippable equipped
+		static bool has_use_effect(const panel_item& item, screen_context& ctx); // an on_item_use effect slot (HB-0666)
 		[[nodiscard]] drag_payload make_payload(const panel_item& item) const; // the drag payload for a bag item
 		bool offer_double_click(std::uint64_t guid); // true when the owner's override consumed the double-click
 		void begin_grab(std::uint64_t guid, int local_x, int local_y); // raise the item and hand it to the broker

@@ -250,6 +250,12 @@ namespace hb::server
 				continue;
 			}
 
+			// HB-0638: an invulnerable creature is no target for harm, whoever casts it and whatever the category.
+			if (self_harm && victim_npc != nullptr && refuses_harm(*victim_npc))
+			{
+				note_victim(std::format("{} skip invulnerable", label));
+				continue;
+			}
 			// A creature's cast answers to its target rule (HB-0395), a player's to the permission below.
 			if (pending.kind == caster_kind::creature)
 			{

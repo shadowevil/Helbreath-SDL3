@@ -57,6 +57,25 @@ namespace hb::client
 			m_decrement.hit = decrement_hit;
 			m_increment.hit = increment_hit;
 		}
+		// the two studs flanking a field, each `size` square and centred on the field's height, `gap` clear of its
+		// sides (a count field's layout: the one rule behind every -/+ box)
+		struct flanking_studs
+		{
+			rect decrement{};
+			rect increment{};
+		};
+		[[nodiscard]] static flanking_studs flank(const rect& field, int size, int gap)
+		{
+			const int stud_y = field.y + (field.height - size) / 2;
+			return flanking_studs{rect{field.x - gap - size, stud_y, size, size},
+			                      rect{field.x + field.width + gap, stud_y, size, size}};
+		}
+		// seats the studs `flank`ing `field`
+		void place_around(const rect& field, int size, int gap)
+		{
+			const flanking_studs studs = flank(field, size, gap);
+			place(studs.decrement, studs.increment);
+		}
 		// the rects the pointer hits (the drawn rects unless a wider hit area was placed)
 		[[nodiscard]] const rect& decrement_bounds() const { return m_decrement.hit; }
 		[[nodiscard]] const rect& increment_bounds() const { return m_increment.hit; }

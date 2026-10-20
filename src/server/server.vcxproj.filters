@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
     <Filter Include="helbreath\chat\commands\cmd">
@@ -31,8 +31,23 @@
     <Filter Include="helbreath\content">
       <UniqueIdentifier>{550568d9-e967-58e3-b5bc-2a6598f90e28}</UniqueIdentifier>
     </Filter>
+    <Filter Include="helbreath\content\drops">
+      <UniqueIdentifier>{7d1c4e52-0659-4b8a-9a3e-2f5b6c8d1a47}</UniqueIdentifier>
+    </Filter>
     <Filter Include="helbreath\creatures">
       <UniqueIdentifier>{d52dec82-2647-5c01-81f0-2f24ba0b0233}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\crafting">
+      <UniqueIdentifier>{5bf8778c-158b-4d1b-847a-68ded4646c28}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\professions">
+      <UniqueIdentifier>{3049ad34-71f1-414e-96fd-97a4c0ec3684}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\professions\rocks">
+      <UniqueIdentifier>{4a564f42-018e-46ae-9e95-02b1b6a04ea8}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\paths">
+      <UniqueIdentifier>{c1ba86fe-eb8b-4220-9235-357b506ae1c1}</UniqueIdentifier>
     </Filter>
     <Filter Include="helbreath\dialogue">
       <UniqueIdentifier>{1734b119-5d46-5b31-81a7-e9179b7dca52}</UniqueIdentifier>
@@ -205,6 +220,18 @@
     <ClCompile Include="world_runtime_self_test_item_commands.cpp">
       <Filter>helbreath\self_test</Filter>
     </ClCompile>
+    <ClCompile Include="world_runtime_self_test_cast_on_attack.cpp">
+      <Filter>helbreath\self_test</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_self_test_invulnerable.cpp">
+      <Filter>helbreath\self_test</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_self_test_paths.cpp">
+      <Filter>helbreath\self_test</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_self_test_swings.cpp">
+      <Filter>helbreath\self_test</Filter>
+    </ClCompile>
     <ClCompile Include="world_runtime_self_test_dyes.cpp">
       <Filter>helbreath\self_test</Filter>
     </ClCompile>
@@ -244,6 +271,15 @@
     <ClCompile Include="chat_commands\cmd_to.cpp">
       <Filter>helbreath\chat\commands\cmd</Filter>
     </ClCompile>
+    <ClCompile Include="chat_commands\cmd_rocks.cpp">
+      <Filter>helbreath\chat\commands\cmd</Filter>
+    </ClCompile>
+    <ClCompile Include="chat_commands\cmd_teleport.cpp">
+      <Filter>helbreath\chat\commands\cmd</Filter>
+    </ClCompile>
+    <ClCompile Include="chat_commands\cmd_reply.cpp">
+      <Filter>helbreath\chat\commands\cmd</Filter>
+    </ClCompile>
     <ClCompile Include="chat_commands\cmd_create_item.cpp">
       <Filter>helbreath\chat\commands\cmd</Filter>
     </ClCompile>
@@ -279,6 +315,9 @@
       <Filter>helbreath\leveling</Filter>
     </ClCompile>
     <ClCompile Include="main.cpp" />
+    <ClCompile Include="drop_tables.cpp">
+      <Filter>helbreath\content\drops</Filter>
+    </ClCompile>
     <ClCompile Include="gameobject_catalog.cpp">
       <Filter>helbreath\content</Filter>
     </ClCompile>
@@ -359,6 +398,39 @@
     </ClCompile>
     <ClCompile Include="world_runtime_npc_interaction.cpp">
       <Filter>helbreath\dialogue</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_professions.cpp">
+      <Filter>helbreath\professions</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_placed_objects.cpp">
+      <Filter>helbreath\crafting</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_cooking.cpp">
+      <Filter>helbreath\crafting</Filter>
+    </ClCompile>
+    <ClCompile Include="recipe_catalog.cpp">
+      <Filter>helbreath\crafting</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_self_test_stations.cpp">
+      <Filter>helbreath\self_test</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_resources.cpp">
+      <Filter>helbreath\professions</Filter>
+    </ClCompile>
+    <ClCompile Include="rock_spawner.cpp">
+      <Filter>helbreath\professions\rocks</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_rocks.cpp">
+      <Filter>helbreath\professions\rocks</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_self_test_rocks.cpp">
+      <Filter>helbreath\self_test</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_self_test_professions.cpp">
+      <Filter>helbreath\self_test</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_paths.cpp">
+      <Filter>helbreath\paths</Filter>
     </ClCompile>
     <ClCompile Include="world_runtime_persistence.cpp">
       <Filter>helbreath</Filter>
@@ -509,6 +581,18 @@
     <ClInclude Include="chat_commands\cmd_to.h">
       <Filter>helbreath\chat\commands\cmd</Filter>
     </ClInclude>
+    <ClInclude Include="chat_commands\cmd_rocks.h">
+      <Filter>helbreath\chat\commands\cmd</Filter>
+    </ClInclude>
+    <ClInclude Include="chat_commands\cmd_teleport.h">
+      <Filter>helbreath\chat\commands\cmd</Filter>
+    </ClInclude>
+    <ClInclude Include="rock_spawner.h">
+      <Filter>helbreath\professions\rocks</Filter>
+    </ClInclude>
+    <ClInclude Include="chat_commands\cmd_reply.h">
+      <Filter>helbreath\chat\commands\cmd</Filter>
+    </ClInclude>
     <ClInclude Include="chat_commands\cmd_create_item.h">
       <Filter>helbreath\chat\commands\cmd</Filter>
     </ClInclude>
@@ -545,6 +629,12 @@
     </ClInclude>
     <ClInclude Include="leveling.h">
       <Filter>helbreath\leveling</Filter>
+    </ClInclude>
+    <ClInclude Include="drop_tables.h">
+      <Filter>helbreath\content\drops</Filter>
+    </ClInclude>
+    <ClInclude Include="recipe_catalog.h">
+      <Filter>helbreath\crafting</Filter>
     </ClInclude>
     <ClInclude Include="gameobject_catalog.h">
       <Filter>helbreath\content</Filter>

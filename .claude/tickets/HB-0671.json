@@ -1,0 +1,20 @@
+{
+  "id": "HB-0671",
+  "summary": "Professions tab layout: category title padding; name/title header only on the character page",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-19T23:21:32Z",
+  "updated": "2026-10-20T04:21:59Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0661"
+    ]
+  },
+  "body": "User report 2026-10-19 on the character sheet's Professions tab:\n1. The category titles (Primary / Secondary) sit too close to the border; give them the kit's content padding.\n2. The header area with the player's name and position/title should show only on the Character page of the dialog. On the Professions tab that space goes to the professions area.\n\nShipped in the 18:32 build and verified in game by the test agent (2026-10-19); awaiting the user's confirmation.\n\n## Done (2026-10-19)\nUser hand-test: confirmed working as intended.\n"
+}

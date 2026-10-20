@@ -5,6 +5,7 @@
 #include "rich_text.h"         // the category list's wrapped labels, laid out once
 #include "settings_catalog.h"  // the shared declaration of what settings exist, in what order
 #include "settings_controls.h" // the shared control bank: one control per catalog row, bound to the config
+#include "settings_hotkeys_page.h" // the Hotkeys page (HB-0633)
 #include "sound_settings.h"    // sound_channel_count (the per-channel volume/mute control arrays)
 #include "ui_controls.h"
 #include "ui_layout.h"         // two_pane + row_list: the category list beside the page
@@ -32,6 +33,8 @@ namespace hb::client
 
 		// the in-game System-page footer's Switch Character / Logout; left unset, that footer is not shown
 		void set_session_actions(std::function<void()> on_switch_character, std::function<void()> on_logout);
+		// where the Hotkeys page's refusals and confirmations go (the in-game status feed)
+		void set_notice_sink(settings_hotkeys_page::notice_sink sink) { m_hotkeys.set_notice_sink(std::move(sink)); }
 		void clear_hover() override;
 
 	protected:
@@ -45,6 +48,8 @@ namespace hb::client
 		void render_contents(renderer& target, int page, const rect& area, screen_context& ctx) override;
 		bool handle_page_event(const event& incoming, int page, screen_context& ctx) override;
 		void cancel_page_press() override;
+		// a binding being captured takes the keyboard, Escape and the next press
+		[[nodiscard]] bool page_is_capturing() const override { return m_hotkeys.capturing(); }
 		void render_page_overlay(renderer& target, int page, screen_context& ctx) override;
 		[[nodiscard]] bool page_has_open_popup(int page) const override;
 #ifdef DEF_CLAUDE_TESTING
@@ -220,7 +225,7 @@ namespace hb::client
 		// a staged display change auto-reverts after this long without a Keep, so it can never lock the player out
 		static constexpr double resolution_confirm_timeout_seconds = 15.0;
 
-		// the rows ALSO flipped from outside (Ctrl+M, Ctrl+R, the drop-confirm modal, the sell "Skip" tick)
+		// the rows ALSO flipped from outside (the Mini map and Toggle run hotkeys, the drop-confirm modal, the sell "Skip" tick)
 		static constexpr std::array<settings_catalog::setting_id, 4> live_game_ids = {
 			settings_catalog::setting_id::show_minimap, settings_catalog::setting_id::run_toggle,
 			settings_catalog::setting_id::dont_warn_drop, settings_catalog::setting_id::dont_warn_sell};
@@ -275,6 +280,8 @@ namespace hb::client
 		                                               .shadowed_labels = false}};
 		// the Sound page's generated volume rows: the same painter style, its own label cache
 		settings_row_painter m_sound_rows{m_rows.style()};
+		// HB-0633: the Hotkeys page, in the same row style
+		settings_hotkeys_page m_hotkeys{m_rows.style()};
 	};
 
 } // namespace hb::client

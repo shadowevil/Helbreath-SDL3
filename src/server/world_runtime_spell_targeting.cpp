@@ -420,7 +420,6 @@ namespace hb::server
 		namespace game = hb::shared::game;
 
 		const std::uint32_t cast_id = session.cast_id;
-		const std::uint32_t caster_id = session.entity.id();
 		int aim_x = session.cast_tile_x;
 		int aim_y = session.cast_tile_y;
 
@@ -485,36 +484,51 @@ namespace hb::server
 
 		// Mana and cooldown are paid ONCE, here (the 1999 MAGIC_NOEFFECT point, spell_system.md 8.4): a
 		// no-target cast still costs, and beats never re-charge (4.4a). The mana is what the arm worked out (HB-0395);
-		// the worn gear's damage factor is read here.
-		const worn_cast_gear gear = worn_cast_gear_of(session.inventory, m_items);
-		session.current_mp = std::max(0, session.current_mp - session.cast_mana_cost);
-		send_player_vitals(session);
+		// the worn gear's damage factor is read by player_cast_caster below.
+		spend_cast_mana(session, session.cast_mana_cost);
 		if (spell.cooldown_ms > 0)
 		{
 			session.spell_cooldown_until[spell.id] =
 				now + static_cast<double>(spell.cooldown_ms) / units::milliseconds_per_second;
 		}
 
-		cast_caster caster;
-		caster.id = caster_id;
-		caster.map_id = session.map_id;
-		caster.tile = {session.entity.tile_x(), session.entity.tile_y()};
-		caster.facing = session.entity.facing();
-		caster.stats = session.stats;
-		// worn gear first, then a complete set's magic bonus (HB-0465), folded as one product
-		caster.magic_damage_factor =
-			fold_damage_output_factor(gear.magic_damage_factor, worn_set_bonus(session).magic_damage_factor);
-		caster.identity = game::identity_of_player(session.entity);
 		// Snapshot: the beats keep the safe mode the release was made under (spells.md 4.58).
-		caster.safe_attack = session.cast_safe_attack;
-		caster.force_held = session.cast_force_held;
-		caster.kind = caster_kind::player;
+		const cast_caster caster =
+			player_cast_caster(session, session.cast_safe_attack, session.cast_force_held, true);
 
 		session.cast_spell_id = 0;
 		session.cast_target_id = 0;
 		session.cast_id = 0;
 		session.cast_mana_cost = 0;
 		schedule_spell_cast(caster, &session, spell, aim_x, aim_y, cast_id, aim_note, now);
+	}
+
+	int world_runtime::spell_travel_ms(const spell_definition& spell, int reach_tiles)
+	{
+		return reach_tiles * spell.beat_step_ms;
+	}
+
+	world_runtime::cast_caster world_runtime::player_cast_caster(const client_session& session, bool safe_attack,
+	                                                             bool force_held, bool apply_worn_gear) const
+	{
+		cast_caster caster;
+		caster.id = session.entity.id();
+		caster.map_id = session.map_id;
+		caster.tile = {session.entity.tile_x(), session.entity.tile_y()};
+		caster.facing = session.entity.facing();
+		caster.stats = session.stats;
+		if (apply_worn_gear)
+		{
+			// worn gear first, then a complete set's magic bonus (HB-0465), folded as one product
+			caster.magic_damage_factor =
+				fold_damage_output_factor(worn_cast_gear_of(session.inventory, m_items).magic_damage_factor,
+			                              worn_set_bonus(session).magic_damage_factor);
+		}
+		caster.identity = hb::shared::game::identity_of_player(session.entity);
+		caster.safe_attack = safe_attack;
+		caster.force_held = force_held;
+		caster.kind = caster_kind::player;
+		return caster;
 	}
 
 	bool world_runtime::resolve_creature_cast(npc& caster, const spell_definition& spell, int aim_x, int aim_y,
@@ -589,7 +603,7 @@ namespace hb::server
 		namespace game = hb::shared::game;
 
 		// A keeper is never harmed, whatever the rule (user, 2026-10-07).
-		const bool keeper = victim_npc != nullptr && victim_npc->entity.is_invulnerable();
+		const bool keeper = victim_npc != nullptr && refuses_harm(*victim_npc);
 		if (pending.target_rule == cast_target_rule::everyone)
 		{
 			return !(harms && keeper);
@@ -677,7 +691,7 @@ namespace hb::server
 		{
 			const int reach =
 				game::chebyshev_distance(caster.tile.x, caster.tile.y, tile_x, tile_y);
-			const int ramped_ms = reach * spell.beat_step_ms;
+			const int ramped_ms = spell_travel_ms(spell, reach);
 			return strike_beat_offset_ms(ramped_ms, roll_index, strike_step_ms, offsets_clamped);
 		};
 

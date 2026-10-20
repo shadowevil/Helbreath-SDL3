@@ -100,6 +100,9 @@
     <Filter Include="helbreath\dialogs\mail">
       <UniqueIdentifier>{57548c9d-60aa-45a8-b6d6-b19a7366a546}</UniqueIdentifier>
     </Filter>
+    <Filter Include="helbreath\dialogs\debug">
+      <UniqueIdentifier>{05FB966C-60C9-4CAB-9098-09C5C7C9C8D5}</UniqueIdentifier>
+    </Filter>
     <Filter Include="helbreath\dialogs\shop">
       <UniqueIdentifier>{f41d0cc4-1b66-55b1-a4fe-72cdefaa4102}</UniqueIdentifier>
     </Filter>
@@ -403,6 +406,15 @@
       <Filter>engine\ui</Filter>
     </ClCompile>
     <ClCompile Include="helbreath_game.cpp" />
+    <ClCompile Include="object_animations.cpp">
+      <Filter>helbreath\content\objects</Filter>
+    </ClCompile>
+    <ClCompile Include="object_shadows.cpp">
+      <Filter>helbreath\entities\shadows</Filter>
+    </ClCompile>
+    <ClCompile Include="object_tint.cpp">
+      <Filter>helbreath\content\objects</Filter>
+    </ClCompile>
     <ClCompile Include="light_emitters.cpp">
       <Filter>helbreath\world\lighting_data</Filter>
     </ClCompile>
@@ -421,8 +433,23 @@
     <ClCompile Include="in_game_screen_dialogs.cpp">
       <Filter>helbreath\screens\in_game</Filter>
     </ClCompile>
+    <ClCompile Include="in_game_screen_shadow_editor.cpp">
+      <Filter>helbreath\screens\in_game</Filter>
+    </ClCompile>
+    <ClCompile Include="shadow_editor_dialog.cpp">
+      <Filter>helbreath\dialogs\debug</Filter>
+    </ClCompile>
     <ClCompile Include="in_game_screen_hud.cpp">
       <Filter>helbreath\screens\in_game</Filter>
+    </ClCompile>
+    <ClCompile Include="in_game_screen_hotkeys.cpp">
+      <Filter>helbreath\screens\in_game</Filter>
+    </ClCompile>
+    <ClCompile Include="keybindings.cpp">
+      <Filter>application\settings</Filter>
+    </ClCompile>
+    <ClCompile Include="settings_hotkeys_page.cpp">
+      <Filter>helbreath\dialogs</Filter>
     </ClCompile>
     <ClCompile Include="in_game_screen_input.cpp">
       <Filter>helbreath\screens\in_game</Filter>
@@ -464,6 +491,18 @@
       <Filter>helbreath\entities</Filter>
     </ClCompile>
     <ClCompile Include="in_game_screen_shop.cpp">
+      <Filter>helbreath\screens\in_game</Filter>
+    </ClCompile>
+    <ClCompile Include="in_game_screen_cooking.cpp">
+      <Filter>helbreath\screens\in_game</Filter>
+    </ClCompile>
+    <ClCompile Include="in_game_screen_placement.cpp">
+      <Filter>helbreath\screens\in_game</Filter>
+    </ClCompile>
+    <ClCompile Include="in_game_screen_paths.cpp">
+      <Filter>helbreath\screens\in_game</Filter>
+    </ClCompile>
+    <ClCompile Include="in_game_screen_professions.cpp">
       <Filter>helbreath\screens\in_game</Filter>
     </ClCompile>
     <ClCompile Include="in_game_screen_spell_book.cpp">
@@ -557,6 +596,15 @@
     <ClCompile Include="shop_dialog.cpp">
       <Filter>helbreath\dialogs\shop</Filter>
     </ClCompile>
+    <ClCompile Include="cooking_dialog.cpp">
+      <Filter>helbreath\dialogs\character</Filter>
+    </ClCompile>
+    <ClCompile Include="path_choice_dialog.cpp">
+      <Filter>helbreath\dialogs\character</Filter>
+    </ClCompile>
+    <ClCompile Include="profession_page.cpp">
+      <Filter>helbreath\dialogs\character</Filter>
+    </ClCompile>
     <ClCompile Include="shop_confirm_dialog.cpp">
       <Filter>helbreath\dialogs\shop</Filter>
     </ClCompile>
@@ -623,6 +671,9 @@
     <ClCompile Include="ui_badges.cpp">
       <Filter>engine\ui\widgets</Filter>
     </ClCompile>
+    <ClCompile Include="ui_item_row.cpp">
+      <Filter>engine\ui\widgets</Filter>
+    </ClCompile>
     <ClCompile Include="ui_conversation.cpp">
       <Filter>engine\ui\widgets</Filter>
     </ClCompile>
@@ -630,6 +681,9 @@
       <Filter>engine\ui\widgets</Filter>
     </ClCompile>
     <ClCompile Include="ui_edit_core.cpp">
+      <Filter>engine\ui\widgets</Filter>
+    </ClCompile>
+    <ClCompile Include="ui_count_stepper.cpp">
       <Filter>engine\ui\widgets</Filter>
     </ClCompile>
     <ClCompile Include="ui_stepper.cpp">
@@ -787,6 +841,9 @@
     <ClInclude Include="quantity_dialog.h">
       <Filter>helbreath\dialogs</Filter>
     </ClInclude>
+    <ClInclude Include="shadow_editor_dialog.h">
+      <Filter>helbreath\dialogs\debug</Filter>
+    </ClInclude>
     <ClInclude Include="dialog_id.h">
       <Filter>helbreath\dialogs</Filter>
     </ClInclude>
@@ -862,10 +919,10 @@
     <ClInclude Include="map_environment.h">
       <Filter>helbreath\world\lighting_data</Filter>
     </ClInclude>
-    <ClInclude Include="object_display_ids.h">
+    <ClInclude Include="object_animations.h">
       <Filter>helbreath\content\objects</Filter>
     </ClInclude>
-    <ClInclude Include="object_tree_table.h">
+    <ClInclude Include="object_tint.h">
       <Filter>helbreath\content\objects</Filter>
     </ClInclude>
     <ClInclude Include="weather.h">
@@ -952,11 +1009,29 @@
     <ClInclude Include="revive_dialog.h">
       <Filter>helbreath\dialogs\revival</Filter>
     </ClInclude>
+    <ClInclude Include="keybindings.h">
+      <Filter>application\settings</Filter>
+    </ClInclude>
+    <ClInclude Include="settings_hotkeys_page.h">
+      <Filter>helbreath\dialogs</Filter>
+    </ClInclude>
     <ClInclude Include="settings_dialog.h">
       <Filter>helbreath\dialogs</Filter>
     </ClInclude>
     <ClInclude Include="shop_dialog.h">
       <Filter>helbreath\dialogs\shop</Filter>
+    </ClInclude>
+    <ClInclude Include="cooking_dialog.h">
+      <Filter>helbreath\dialogs\character</Filter>
+    </ClInclude>
+    <ClInclude Include="item_use_state.h">
+      <Filter>helbreath\screens\in_game</Filter>
+    </ClInclude>
+    <ClInclude Include="path_choice_dialog.h">
+      <Filter>helbreath\dialogs\character</Filter>
+    </ClInclude>
+    <ClInclude Include="profession_page.h">
+      <Filter>helbreath\dialogs\character</Filter>
     </ClInclude>
     <ClInclude Include="shop_confirm_dialog.h">
       <Filter>helbreath\dialogs\shop</Filter>
@@ -994,6 +1069,9 @@
     <ClInclude Include="ui_badges.h">
       <Filter>engine\ui\widgets</Filter>
     </ClInclude>
+    <ClInclude Include="ui_item_row.h">
+      <Filter>engine\ui\widgets</Filter>
+    </ClInclude>
     <ClInclude Include="ui_conversation.h">
       <Filter>engine\ui\widgets</Filter>
     </ClInclude>
@@ -1001,6 +1079,9 @@
       <Filter>engine\ui\widgets</Filter>
     </ClInclude>
     <ClInclude Include="ui_edit_core.h">
+      <Filter>engine\ui\widgets</Filter>
+    </ClInclude>
+    <ClInclude Include="ui_count_stepper.h">
       <Filter>engine\ui\widgets</Filter>
     </ClInclude>
     <ClInclude Include="ui_stepper.h">
@@ -1118,7 +1199,7 @@
     <ClInclude Include="minimap_dialog.h">
       <Filter>helbreath\dialogs\maps</Filter>
     </ClInclude>
-    <ClInclude Include="object_shadow_table.h">
+    <ClInclude Include="object_shadows.h">
       <Filter>helbreath\entities\shadows</Filter>
     </ClInclude>
     <ClInclude Include="ogg_decode.h">

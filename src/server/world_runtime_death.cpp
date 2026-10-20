@@ -32,6 +32,7 @@ namespace hb::server
 		// The cast (with its notice, 4.35f) and the statuses end before the broadcast below; only statuses
 		// flagged persists_through_death survive (spells.md 4.79). The one place a player's death sheds them.
 		cancel_cast(session, hb::shared::net::notice_code::cast_interrupted, now);
+		cancel_pending_swing(session.entity.id()); // the dead land no blow (HB-0637)
 		end_object_dialog(session, hb::shared::net::object_dialog_end_reason::player_state, true);
 		if (end_statuses_at_death(carrier_of(session), session.statuses))
 		{

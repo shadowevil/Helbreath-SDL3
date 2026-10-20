@@ -70,7 +70,8 @@ namespace hb::server
 		static_assert(hb::shared::net::max_shop_sold <= std::numeric_limits<std::uint8_t>::max() &&
 		                  world_config::default_buyback_pool_max <= static_cast<int>(hb::shared::net::max_shop_sold),
 		              "the buy-back cap must fit the shop message's sold rows");
-		// A stat cap below what a new character is made with would refuse every character.
+		// A stat cap below what a level-1 character can reach (base + every creation point, e.g. after a reset spends its
+		// pool on one stat) would refuse that character.
 		constexpr double stat_cap_per_low =
 			static_cast<double>(hb::shared::net::character_stat_base + hb::shared::net::character_creation_points);
 

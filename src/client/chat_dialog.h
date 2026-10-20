@@ -48,6 +48,9 @@ namespace hb::client
 		void render_cursor_overlay(renderer& target, screen_context& ctx) override;
 		// Escape, the X or a whitespace right-click: a focused Messages input is put down first, as the chat line is
 		void dismiss() override;
+		// HB-0633: the Social tab's page index, for the Friends hotkey
+		[[nodiscard]] static constexpr int social_page_index() { return social_page; }
+		[[nodiscard]] bool showing_social() const { return active_page() == social_page; }
 		[[nodiscard]] std::optional<size_px> min_size() const override
 		{
 			return size_px{min_panel_width, min_panel_height};

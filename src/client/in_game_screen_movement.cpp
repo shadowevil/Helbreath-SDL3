@@ -528,8 +528,9 @@ namespace hb::client
 		{
 			return;
 		}
-		// The original's right-click stop: halt at this tile boundary while the right button is held.
-		if (m_right_held)
+		// The original's right-click stop: halt at this tile boundary while the right button is held. A right-click
+		// strike walks in to its node (HB-0648).
+		if (m_right_held && m_strike_object_id == 0)
 		{
 			m_player.start_rest(); // settle into the current stance's stand pose (combat keeps combat)
 			m_path.clear();
@@ -571,9 +572,9 @@ namespace hb::client
 		const int from_x = m_player.tile_x();
 		const int from_y = m_player.tile_y();
 		const game::direction dir = game::direction_from_delta(next.x - from_x, next.y - from_y);
-		// Run is decided at the tile boundary (shift or Ctrl+R); out of stamina a networked player walks, as the server
+		// Run is decided at the tile boundary (the held Run hotkey or the run latch); out of stamina a networked player walks, as the server
 		// does.
-		const bool running = (m_context.shift_down || m_context.game.run_toggle) &&
+		const bool running = (action_held(input_action::run) || m_context.game.run_toggle) &&
 		                     (!m_networked || m_vitals.sp > 0);
 		m_player.start_move(dir, running); // predict immediately (optimistic)
 		if (running)

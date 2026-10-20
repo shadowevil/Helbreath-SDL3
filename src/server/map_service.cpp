@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <array>
 #include <format>
+#include <initializer_list>
 #include <limits>
 #include <utility>
 
@@ -316,8 +317,9 @@ namespace hb::server
 	map_service::footprint_totals map_service::apply_map_footprints(loaded_map& entry, const std::string& name) const
 	{
 		footprint_totals totals;
-		for (const map_object_instance& object : entry.objects)
+		for (const map_object_instance* placed_object : placed_objects(entry))
 		{
+			const map_object_instance& object = *placed_object;
 			const gameobject_definition* definition = gameobject_of(object.gameobject_id);
 			if (definition == nullptr || definition->footprint.empty())
 			{
@@ -379,15 +381,9 @@ namespace hb::server
 	std::string map_service::placement_refusal(const loaded_map& entry, const std::string& name,
 	                                           const gameobject_catalog& fresh)
 	{
-		const auto is_entry_tile = [&entry](int x, int y)
+		for (const map_object_instance* placed_object : placed_objects(entry))
 		{
-			return std::ranges::any_of(entry.teleports, [x, y](const map_teleport& teleport)
-			                           { return teleport.x == x && teleport.y == y; }) ||
-			       std::ranges::any_of(entry.initial_points, [x, y](const spawn_point& point)
-			                           { return point.x == x && point.y == y; });
-		};
-		for (const map_object_instance& object : entry.objects)
-		{
+			const map_object_instance& object = *placed_object;
 			const gameobject_definition* definition = fresh.definition_of(object.gameobject_id);
 			if (definition == nullptr)
 			{
@@ -397,7 +393,7 @@ namespace hb::server
 			}
 			for (const hb::shared::game::footprint_offset& tile : definition->footprint)
 			{
-				if (is_entry_tile(object.x + tile.dx, object.y + tile.dy))
+				if (is_entry_tile(entry, object.x + tile.dx, object.y + tile.dy))
 				{
 					return std::format("on '{}' the new footprint of gameobject id {} placed at ({},{}) would block "
 					                   "the teleport source or spawn point at ({},{})",
@@ -445,8 +441,18 @@ namespace hb::server
 		for (auto& [name, entry] : m_active)
 		{
 			// Instances keep their ids and tiles (m_objects_by_id points at them); only what the type decides moves.
+			std::vector<map_object_instance*> placed;
 			for (map_object_instance& object : entry.objects)
 			{
+				placed.push_back(&object);
+			}
+			for (map_object_instance& node : entry.runtime_objects)
+			{
+				placed.push_back(&node);
+			}
+			for (map_object_instance* placed_object : placed)
+			{
+				map_object_instance& object = *placed_object;
 				const gameobject_definition* definition = gameobject_of(object.gameobject_id);
 				if (definition == nullptr)
 				{
@@ -492,11 +498,170 @@ namespace hb::server
 	const map_object_instance* map_service::object_on(std::int64_t map_id, std::uint32_t object_id) const
 	{
 		const auto found = m_objects_by_id.find(object_id);
-		if (found == m_objects_by_id.end() || found->second.map_id != map_id)
+		if (found != m_objects_by_id.end())
+		{
+			return found->second.map_id == map_id ? found->second.object : nullptr;
+		}
+		const auto node_map = m_runtime_map_by_id.find(object_id);
+		const loaded_map* entry = node_map != m_runtime_map_by_id.end() && node_map->second == map_id
+		                              ? active_of(map_id)
+		                              : nullptr;
+		if (entry == nullptr)
 		{
 			return nullptr;
 		}
-		return found->second.object;
+		const auto node = std::ranges::find(entry->runtime_objects, object_id, &map_object_instance::object_id);
+		return node != entry->runtime_objects.end() ? &*node : nullptr;
+	}
+
+	std::vector<const map_object_instance*> map_service::placed_objects(const loaded_map& entry)
+	{
+		std::vector<const map_object_instance*> placed;
+		placed.reserve(entry.objects.size() + entry.runtime_objects.size());
+		for (const std::vector<map_object_instance>* group : {&entry.objects, &entry.runtime_objects})
+		{
+			for (const map_object_instance& object : *group)
+			{
+				placed.push_back(&object);
+			}
+		}
+		return placed;
+	}
+
+	map_service::loaded_map* map_service::active_of_mutable(std::int64_t map_id)
+	{
+		for (auto& [name, entry] : m_active)
+		{
+			if (entry.id == map_id)
+			{
+				return &entry;
+			}
+		}
+		return nullptr;
+	}
+
+	bool map_service::is_entry_tile(const loaded_map& entry, int x, int y)
+	{
+		return std::ranges::any_of(entry.teleports, [x, y](const map_teleport& teleport)
+		                           { return teleport.x == x && teleport.y == y; }) ||
+		       std::ranges::any_of(entry.initial_points, [x, y](const spawn_point& point)
+		                           { return point.x == x && point.y == y; });
+	}
+
+	bool map_service::is_resource_node(std::uint32_t object_id) const
+	{
+		const auto node_map = m_runtime_map_by_id.find(object_id);
+		const map_object_instance* node = node_map != m_runtime_map_by_id.end() ? object_on(node_map->second, object_id) : nullptr;
+		const gameobject_definition* definition = node != nullptr ? gameobject_of(node->gameobject_id) : nullptr;
+		return definition != nullptr && definition->resource.has_value();
+	}
+
+	bool map_service::resource_tile_free(std::int64_t map_id, std::int64_t gameobject_id, int x, int y) const
+	{
+		const gameobject_definition* definition = gameobject_of(gameobject_id);
+		if (definition == nullptr || !definition->resource.has_value())
+		{
+			return false;
+		}
+		return footprint_tiles_free(map_id, *definition, x, y);
+	}
+
+	bool map_service::placed_object_tile_free(std::int64_t map_id, std::int64_t gameobject_id, int x, int y) const
+	{
+		const gameobject_definition* definition = gameobject_of(gameobject_id);
+		if (definition == nullptr || definition->category != hb::shared::game::gameobject_category::station)
+		{
+			return false;
+		}
+		return footprint_tiles_free(map_id, *definition, x, y);
+	}
+
+	bool map_service::footprint_tiles_free(std::int64_t map_id, const gameobject_definition& definition, int x, int y) const
+	{
+		const loaded_map* entry = active_of(map_id);
+		if (entry == nullptr)
+		{
+			return false;
+		}
+		const auto tile_free = [entry](int tile_x, int tile_y)
+		{
+			return entry->data.is_passable(tile_x, tile_y) && !is_entry_tile(*entry, tile_x, tile_y);
+		};
+		if (!tile_free(x, y))
+		{
+			return false;
+		}
+		return std::ranges::all_of(definition.footprint, [&tile_free, x, y](const hb::shared::game::footprint_offset& tile)
+		                           { return tile_free(x + tile.dx, y + tile.dy); });
+	}
+
+	std::optional<std::uint32_t> map_service::place_resource_node(std::int64_t map_id, std::int64_t gameobject_id,
+	                                                              int x, int y)
+	{
+		if (!resource_tile_free(map_id, gameobject_id, x, y))
+		{
+			return std::nullopt;
+		}
+		return add_runtime_object(map_id, gameobject_id, x, y, hb::shared::game::resource_strike_range_tiles);
+	}
+
+	std::optional<std::uint32_t> map_service::place_placed_object(std::int64_t map_id, std::int64_t gameobject_id,
+	                                                              int x, int y)
+	{
+		if (!placed_object_tile_free(map_id, gameobject_id, x, y))
+		{
+			return std::nullopt;
+		}
+		const gameobject_definition* definition = gameobject_of(gameobject_id);
+		const int use_range = definition != nullptr && definition->use_rule.has_value() ? definition->use_rule->use_range : 0;
+		return add_runtime_object(map_id, gameobject_id, x, y, use_range);
+	}
+
+	std::optional<std::uint32_t> map_service::add_runtime_object(std::int64_t map_id, std::int64_t gameobject_id, int x,
+	                                                             int y, int use_range)
+	{
+		loaded_map* entry = active_of_mutable(map_id);
+		const gameobject_definition* definition = gameobject_of(gameobject_id);
+		if (entry == nullptr || definition == nullptr)
+		{
+			return std::nullopt;
+		}
+		map_object_instance object;
+		object.object_id = m_next_object_id++;
+		object.gameobject_id = gameobject_id;
+		object.display_id = definition->display_id;
+		object.x = x;
+		object.y = y;
+		object.stream_radius_tiles = hb::shared::game::gameobject_stream_radius_tiles(definition->category, use_range);
+		static_cast<void>(hb::shared::game::apply_object_footprint(entry->data, x, y, definition->footprint));
+		entry->runtime_objects.push_back(object);
+		m_runtime_map_by_id.emplace(object.object_id, map_id);
+		return object.object_id;
+	}
+
+	bool map_service::remove_runtime_object(std::uint32_t object_id)
+	{
+		const auto node_map = m_runtime_map_by_id.find(object_id);
+		loaded_map* entry = node_map != m_runtime_map_by_id.end() ? active_of_mutable(node_map->second) : nullptr;
+		if (entry == nullptr)
+		{
+			return false;
+		}
+		const auto node = std::ranges::find(entry->runtime_objects, object_id, &map_object_instance::object_id);
+		if (node == entry->runtime_objects.end())
+		{
+			return false;
+		}
+		// the footprint it was placed with: a reload re-applied the current type's, so remove that one
+		if (const gameobject_definition* definition = gameobject_of(node->gameobject_id))
+		{
+			static_cast<void>(
+				hb::shared::game::remove_object_footprint(entry->data, node->x, node->y, definition->footprint));
+		}
+		*node = entry->runtime_objects.back();
+		entry->runtime_objects.pop_back();
+		m_runtime_map_by_id.erase(node_map);
+		return true;
 	}
 
 	void map_service::load_map_objects(loaded_map& entry, hb::shared::db::database& world)
@@ -542,6 +707,7 @@ namespace hb::server
 			return;
 		}
 		within_radius(found->objects, cx, cy, radius, out);
+		within_radius(found->runtime_objects, cx, cy, radius, out);
 	}
 
 	void map_service::objects_streamed_to(std::int64_t map_id, int cx, int cy,
@@ -552,11 +718,14 @@ namespace hb::server
 		{
 			return;
 		}
-		for (const map_object_instance& object : found->objects)
+		for (const std::vector<map_object_instance>* placed : {&found->objects, &found->runtime_objects})
 		{
-			if (hb::shared::game::chebyshev_distance(object.x, object.y, cx, cy) <= object.stream_radius_tiles)
+			for (const map_object_instance& object : *placed)
 			{
-				out.push_back(object);
+				if (hb::shared::game::chebyshev_distance(object.x, object.y, cx, cy) <= object.stream_radius_tiles)
+				{
+					out.push_back(object);
+				}
 			}
 		}
 	}
@@ -634,6 +803,32 @@ namespace hb::server
 		return dests;
 	}
 
+	std::vector<hb::shared::game::tile_coord> map_service::rock_entry_tiles(std::int64_t map_id) const
+	{
+		std::vector<hb::shared::game::tile_coord> tiles;
+		const loaded_map* found = active_of(map_id);
+		if (found == nullptr)
+		{
+			return tiles;
+		}
+		for (const map_teleport& teleport : found->teleports)
+		{
+			tiles.push_back(hb::shared::game::tile_coord{.x = teleport.x, .y = teleport.y});
+		}
+		// A teleport onto -1/-1 lands on the map's initial point, which is no fixed arrival tile (the render tool's rule).
+		for (const auto& [name, entry] : m_active)
+		{
+			for (const map_teleport& teleport : entry.teleports)
+			{
+				if (teleport.dest_map_id == map_id && teleport.dest_x >= 0 && teleport.dest_y >= 0)
+				{
+					tiles.push_back(hb::shared::game::tile_coord{.x = teleport.dest_x, .y = teleport.dest_y});
+				}
+			}
+		}
+		return tiles;
+	}
+
 	void map_service::teleports_in_interest(std::int64_t map_id, int cx, int cy, int radius,
 	                                        std::vector<map_teleport>& out) const
 	{
@@ -657,6 +852,7 @@ namespace hb::server
 		constexpr std::size_t u16_bytes = 2;
 		constexpr std::size_t u32_bytes = 4;
 		constexpr std::size_t tile_bytes = 2;
+		constexpr std::size_t flag_bytes = 1; // the trailing no_see_through byte (HB-0655)
 		constexpr std::uint32_t wide_type = 0x00A1B2C3;
 		constexpr std::uint32_t tree_type = 17;
 		constexpr std::int64_t catalog_type = 5;
@@ -709,18 +905,19 @@ namespace hb::server
 		          game::compute_map_content_hash(map.tile_id, map.attributes) == hash_before,
 		      "object footprints: clearing leaves the planes hashing as the file did");
 
-		// 2. THE CACHE BLOB: u16 count, then u32 id, u16 tile count, (i8 dx, i8 dy) per tile.
+		// 2. THE CACHE BLOB: u16 count, then u32 id, u16 tile count, (i8 dx, i8 dy) per tile, u8 no_see_through.
 		const std::vector<net::object_footprint_cache_row> rows = {
 			{.gameobject_id = tree_type, .tiles = {{.dx = -17, .dy = -2}, {.dx = 0, .dy = 0}, {.dx = 18, .dy = 1}}},
-			{.gameobject_id = wide_type, .tiles = {{.dx = -128, .dy = 127}}}};
+			{.gameobject_id = wide_type, .tiles = {{.dx = -128, .dy = 127}}, .no_see_through = 1}};
 		const std::vector<std::uint8_t> blob = net::serialize_object_footprints_blob(rows);
 		const std::vector<net::object_footprint_cache_row> parsed = net::parse_object_footprints_blob(blob);
-		const std::size_t first_row_bytes = u32_bytes + u16_bytes + rows[0].tiles.size() * tile_bytes;
-		const std::size_t expected_bytes = u16_bytes + first_row_bytes + u32_bytes + u16_bytes + tile_bytes;
+		const std::size_t first_row_bytes = u32_bytes + u16_bytes + rows[0].tiles.size() * tile_bytes + flag_bytes;
+		const std::size_t expected_bytes = u16_bytes + first_row_bytes + u32_bytes + u16_bytes + tile_bytes + flag_bytes;
 		const std::vector<std::uint8_t> truncated(blob.begin(), blob.end() - 1);
 		check(blob.size() == expected_bytes && parsed.size() == rows.size() &&
 		          parsed[0].gameobject_id == tree_type && parsed[0].tiles == rows[0].tiles &&
 		          parsed[1].gameobject_id == wide_type && parsed[1].tiles == rows[1].tiles &&
+		          parsed[0].no_see_through == 0 && parsed[1].no_see_through == 1 &&
 		          blob[u16_bytes + first_row_bytes + u32_bytes + u16_bytes] == i8_min_byte &&
 		          net::parse_object_footprints_blob(truncated).empty() &&
 		          net::serialize_object_footprints_blob({}).size() == u16_bytes,
@@ -916,9 +1113,11 @@ namespace hb::server
 		}
 		check(counts_exact, "object footprints: every tile's count and bit match the placements covering it");
 
-		// 3. ONE SOURCE (HB-0334): resources 7 and 8 are served from the catalog the server applied, and that catalog
-		// serializes to exactly what the tables project.
+		// 3. ONE SOURCE (HB-0334): resources 7 and 8 are served from the catalog the server applied. Resource 7's
+		// catalog serializes to exactly what the tables project; resource 8 has no table projection (HB-0645): the
+		// catalog is its only builder.
 		const std::array owned = {net::cache_resource::object_footprints, net::cache_resource::gameobject_interactions};
+		const std::array projected_owned = {net::cache_resource::object_footprints};
 		const std::array<std::string, 1> locales = {std::string(net::cache_default_locale)};
 		net::cache_sync_request request;
 		request.locale = std::string(net::cache_default_locale);
@@ -926,15 +1125,17 @@ namespace hb::server
 		{
 			request.resources.push_back({.resource = static_cast<std::uint16_t>(resource), .client_hash = 0});
 		}
+		net::cache_sync_request projected_request;
+		projected_request.locale = request.locale;
+		projected_request.resources.push_back(request.resources.front());
 		net::cache_service from_tables;
-		const bool cache_loaded = from_tables.load(world, owned, locales);
-		const net::cache_sync_response projected = from_tables.handle(request);
+		const bool cache_loaded = from_tables.load(world, projected_owned, locales);
+		const net::cache_sync_response projected = from_tables.handle(projected_request);
 		const std::vector<std::uint8_t> applied_footprints = m_gameobjects.footprints_blob();
 		const std::vector<std::uint8_t> applied_interactions = m_gameobjects.interactions_blob();
-		check(cache_loaded && projected.resources.size() == owned.size() &&
-		          projected.resources[0].bytes == applied_footprints &&
-		          projected.resources[1].bytes == applied_interactions,
-		      "object footprints: the applied catalog serializes to the same resources 7 and 8 the tables project");
+		check(cache_loaded && projected.resources.size() == projected_owned.size() &&
+		          projected.resources[0].bytes == applied_footprints,
+		      "object footprints: the applied catalog serializes to the same resource 7 the tables project");
 		net::cache_service served;
 		const bool footprints_supplied =
 			served.supply_structure(net::cache_resource::object_footprints, applied_footprints).has_value();

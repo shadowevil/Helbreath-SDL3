@@ -82,6 +82,7 @@ namespace hb::server
 		unit.ops.push_back(stats_statement(session));
 		take_worn_durability(session, unit);
 		take_mastery_progress(session, unit); // HB-0490: gains not yet flushed land with the save
+		take_profession_progress(session, unit); // HB-0645
 		const std::size_t statements = unit.ops.size();
 		enqueue_player_unit(session.character_id, std::move(unit));
 		log::debug("save queued: character {} -> '{}' ({},{}) dir {}{} - {} statement(s)", session.character_id,
@@ -219,6 +220,11 @@ namespace hb::server
 		if (!m_command_log_ids.seed(command_log_max))
 		{
 			log::error("world: could not read the highest chat_command_log id - the world will not serve");
+			return false;
+		}
+		if (!m_placed_object_ids.seed(player.max_of(std::string(placed_gameobjects_table), std::string(placed_gameobjects_key))))
+		{
+			log::error("world: could not read the highest placed_gameobjects id - the world will not serve");
 			return false;
 		}
 		if (!m_item_guids.seed(item_max) || !m_buyback_ids.seed(buyback_max))

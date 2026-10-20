@@ -1,5 +1,6 @@
 #pragma once
 
+#include "content_box.h" // kit_button: a row's button control (the Hotkeys page)
 #include "settings_catalog.h"
 #include "ui_controls.h"
 #include "ui_layout.h"    // the section heading bands both surfaces lay out
@@ -156,6 +157,11 @@ namespace hb::client
 		segmented_control* seg = nullptr;
 		toggle* mute = nullptr; // a sound row's on/off tick, in the rightmost column
 		bool info = false;      // a System read-out: the label plus a value right-aligned
+		// a kit button right-aligned as the row's control (the Hotkeys page's binding, HB-0633), its live label and
+		// the buttons sheet it is cut from
+		kit_button* button = nullptr;
+		std::string_view button_label;
+		sprite* button_sheet = nullptr;
 	};
 
 	// A surface's row metrics and ink, fixed for its life.

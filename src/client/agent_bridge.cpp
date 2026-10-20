@@ -985,10 +985,11 @@ namespace hb::client
 		std::string name;
 		bool shift = false;
 		bool ctrl = false;
+		bool alt = false;
 		bool repeat = false;
 		if (!read_arg(args, "name", std::string{}, name, error) ||
 		    !read_arg(args, "shift", false, shift, error) || !read_arg(args, "ctrl", false, ctrl, error) ||
-		    !read_arg(args, "repeat", false, repeat, error))
+		    !read_arg(args, "alt", false, alt, error) || !read_arg(args, "repeat", false, repeat, error))
 		{
 			return;
 		}
@@ -1003,8 +1004,15 @@ namespace hb::client
 		ev.key = *code;
 		ev.shift = shift;
 		ev.ctrl = ctrl;
+		ev.alt = alt;
 		ev.repeat = repeat;
 		active_game.handle_event(ev);
+		// a press is a press and a release (HB-0633: bound actions fire on the release); an auto-repeat has none
+		if (!repeat)
+		{
+			ev.type = event_type::key_up;
+			active_game.handle_event(ev);
+		}
 	}
 
 	void agent_bridge::run_text(const json& args, game& active_game, std::string& error)

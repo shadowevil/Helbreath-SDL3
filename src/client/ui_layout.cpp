@@ -52,6 +52,16 @@ namespace hb::client
 		target.fill_rect(rect{x, rule_y, width, section_rule_thickness}, ui_colors::section_rule);
 	}
 
+	void draw_titled_section(renderer& target, font& face, std::string_view title, const rect& box, const rect& band,
+	                         int title_inset)
+	{
+		draw_pane_box(target, box, ui_colors::pane_fill_faint);
+		target.fill_rect(band, ui_colors::pane_fill);
+		target.fill_rect(rect{band.x, band.y + band.height, band.width, section_rule_thickness}, ui_colors::section_rule);
+		face.draw_text_shadowed(target, title, band.x + title_inset, band.y + (band.height - face.get_line_height()) / 2,
+		                        ui_colors::section_heading, ui_colors::text_shadow);
+	}
+
 	section_band_walk::placement section_band_walk::next(std::string_view section)
 	{
 		placement where;
@@ -451,6 +461,7 @@ namespace hb::client
 		case progress_bar_size::thin:
 			return thin_bar_height;
 		case progress_bar_size::thick:
+		case progress_bar_size::labelled: // sized by its font instead (measure_labelled_progress_bar)
 			return thick_bar_height;
 		default:
 			return normal_bar_height;
@@ -474,8 +485,23 @@ namespace hb::client
 		return bar;
 	}
 
+	int labelled_progress_bar_height(font& label_font)
+	{
+		return label_font.get_line_height() + 2 * (labelled_bar_pad + bar_rim_thickness);
+	}
+
+	progress_bar_layout measure_labelled_progress_bar(const rect& row, font& label_font)
+	{
+		progress_bar_layout bar;
+		bar.size = progress_bar_size::labelled;
+		const int height = labelled_progress_bar_height(label_font);
+		bar.track = rect{row.x, row.y + (row.height - height) / 2, row.width, height};
+		return bar;
+	}
+
 	void draw_progress_bar(renderer& target, const progress_bar_layout& bar, double fraction,
-	                       const progress_bar_palette& palette, font* readout_font, double sub_fraction)
+	                       const progress_bar_palette& palette, font* readout_font, double sub_fraction,
+	                       std::string_view centre_label)
 	{
 		const rect& track = bar.track;
 		const int radius = ui_corner_radius_tight; // clamped to half the height by the helpers: a thin bar stays a pill
@@ -516,6 +542,13 @@ namespace hb::client
 			                 palette.sub_progress);
 		}
 		stroke_rounded_rect(target, track, radius, palette.rim);
+		if (!centre_label.empty() && readout_font != nullptr)
+		{
+			readout_font->draw_text_shadowed(target, centre_label,
+			                                 track.x + (track.width - readout_font->measure_text(centre_label)) / 2,
+			                                 track.y + (track.height - readout_font->get_line_height()) / 2,
+			                                 palette.readout, ui_colors::text_shadow);
+		}
 		if (bar.readout && readout_font != nullptr)
 		{
 			const std::string text = std::format("{}%", std::lround(clamped * progress_percent_whole));

@@ -1,0 +1,11 @@
+-- release: 0.4.0-alpha
+-- content sha256: PENDING
+-- content sha256 (name form): PENDING
+-- (the world content after this file runs: extract_world_seed.py --hash / --hash-names of a fresh
+-- baseline + every file up to this one; PENDING because the new column changes the hash and the file cannot know it
+-- before a server builds the model - a later no-op migration states it, the 0028 / 0100 precedent)
+-- HB-0655 (user, 2026-10-19): an object can be marked so the player never fades behind it (the see-through bubble,
+-- HB-0648). The model adds `gameobjects.no_see_through` (0/1, default 0), which the schema pass fills with 0 on every
+-- row. The minable rocks (HB-0645, 0112: category 5 resource, ids 1033-1037) are too small to cover a player, so they
+-- are flagged here. Re-running converges: the statement sets a value.
+UPDATE `gameobjects` SET `no_see_through` = 1 WHERE `id` BETWEEN 1033 AND 1037 AND `category` = 5;
