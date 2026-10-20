@@ -249,7 +249,8 @@ namespace hb::client
 
 	void in_game_screen::draw_perf_overlay(renderer& target)
 	{
-		const perf_fonts fonts{m_context.font_regular, m_context.font_bold, m_context.font_title};
+		// one size throughout (user, 2026-10-20); only the headings and the FPS figure are bold
+		const perf_fonts fonts{m_context.font_regular, m_context.font_bold, m_context.font_bold};
 		m_perf_panel.observe_frame(target.last_draw_stats());
 		if (m_perf_panel.refresh_due())
 		{

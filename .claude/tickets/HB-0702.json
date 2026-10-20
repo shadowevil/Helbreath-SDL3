@@ -1,14 +1,14 @@
 {
   "id": "HB-0702",
   "summary": "Reduce local docs where the new global CLAUDE.md covers them",
-  "status": "in_progress",
+  "status": "done",
   "severity": "low",
   "owner_area": "project",
   "target_patch": "next",
   "tags": [],
   "author": "pm",
   "created": "2026-10-20T19:47:05Z",
-  "updated": "2026-10-20T19:47:05Z",
+  "updated": "2026-10-20T20:01:09Z",
   "links": {
     "commits": [],
     "files": [],

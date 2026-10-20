@@ -72,10 +72,12 @@ for the parent file's stem. This was already the house style at `.claude/design/
 
 ## 4. Binding rules are never demoted to a pointer
 
-Anything whose violation causes damage or cannot be undone stays stated **in full** in `CLAUDE.md`,
-which is the only file loaded automatically every session. The test: **if a session never opened the
-linked file, could it do damage?** If yes, the rule stays in `CLAUDE.md` and the detail file carries
-only the mechanism.
+Anything whose violation causes damage or cannot be undone stays stated **in full** in a file that
+loads automatically every session. Two do (amended 2026-10-20): the global `~/.claude/CLAUDE.md` and the
+project `CLAUDE.md`. The test: **if a session never opened the linked file, could it do damage?** If
+yes, the rule must be readable in one of those two, and the detail file carries only the mechanism. A
+pointer to the global file passes the test; a pointer to a doc does not. A rule the global file states
+in full is not restated locally - the project `CLAUDE.md` keeps only its local narrowing.
 
 A rule that lives behind a pointer is optional reading, and optional reading gets skipped.
 

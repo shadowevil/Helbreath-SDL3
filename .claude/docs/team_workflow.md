@@ -109,7 +109,6 @@ The PM alone:
   either side is written).
 - Independent agents are launched **in the same message** so they run concurrently. Dependent
   ones run in sequence.
-- Agents do not spawn agents. Only the PM dispatches.
 - The PM gives each agent the whole contract it needs up front - column names, packet layout,
   migration numbers - so the agent is not left guessing at a boundary it cannot cross.
 - **Pick each agent's model by the job, and keep briefs token conscious** (user rule, 2026-09-11).
@@ -150,11 +149,10 @@ The PM alone:
   RETURN:      what to report back
   ```
 
-  - Never orient in the main session: write WHERE when the PM already knows it; an Explore agent only for a broad,
-    multi-file search feeding an expensive builder; otherwise "unknown - start at <area>".
-  - **Review and test stay cold**: the diff, GOAL and DONE WHEN; naming risk areas is fine, the builder's reasoning
-    is not.
-  - Within a ticket, resume the same agent with `SendMessage`; start fresh at a ticket boundary.
+  - WHERE when the PM already knows it; an Explore agent only for a broad, multi-file search feeding an
+    expensive builder; otherwise "unknown - start at <area>" (global rule: no orienting in the main session).
+  - Review and test stay cold (diff, GOAL, DONE WHEN; risk areas may be named). Resume within a ticket with
+    `SendMessage`; start fresh at a ticket boundary.
 - **Tool lists are trimmed to measured use** (user, 2026-10-20: "create a list of tools each agent would need. To
   avoid loading all tools at once"). Each `.claude/agents/*.md` `tools:` line holds only what that role was seen
   using across 900 transcripts, and its `# Tools` section says why. The client role has two definitions:
@@ -221,8 +219,7 @@ to let it finish and redo the work, not to assume the message landed in time.
 
 **`test` is dispatched AFTER the change it verifies is built and deployed**, never alongside the
 agent writing it - there is nothing to verify yet, and both would be driving the same client. Give
-it what to check and what a pass looks like, not how to conclude. It reports `verified`, `failed` or
-`unverified (and why)`; an `unverified` is never rounded up to a pass, by it or by the PM.
+it what to check and what a pass looks like, not how to conclude.
 
 The PM does not implement inside an agent's area just because it would be quicker. A one-line
 change still goes to its owner - the ownership map is what keeps the areas honest, and the
@@ -349,7 +346,7 @@ entry itself. Format and rules: `.claude/docs/changelog_format.md`.
 4a. **Review gate** (user rule, 2026-10-14: "a required review after any change to any code or SQL. Even if
    it's a simple sonnet review check"). Every change to code (`src/**`, `external/**` source, tool scripts) or SQL
    (`stage/server/db/**`, `src/schema/**`) is read by a separate `review` agent BEFORE it is built for the live
-   pair, booted, or committed. The reviewer is read-only and is never the author. It gets the diff (or file list)
+   pair, booted, or committed. The reviewer gets the diff (or file list)
    and the ticket, and returns `pass` or `changes requested` with file:line findings. A `changes requested` goes
    back to the authoring agent, and the fix is reviewed again. Exception (user, 2026-10-14: "Simple fixes do not need a review"): a
    few lines in one place with obvious intent; protocol, economy, permissions, persistence, security, concurrency and
@@ -363,8 +360,7 @@ entry itself. Format and rules: `.claude/docs/changelog_format.md`.
 6. PM writes `user-changelog.md` and `dev-changelog.md` - MERGING into the branch's living entry
    when one is already there, which after the first change on a branch it always is.
 7. The PM may commit locally once the change set is coherent and verified - never mid-agent, never
-   a half-finished tree, never on `dev` (the default branch PRs target). **Pushes and pull requests happen ONLY when the user asks
-   in chat** (2026-09-11) - never on the PM's own initiative - and no history is ever rewritten. Agents never touch git at all. **The commit does NOT
+   a half-finished tree, never on `dev`. Agents never touch git at all. **The commit does NOT
    clear the changelogs** (user rule, 2026-09-05) - they are cleared only when a new branch is cut,
    so the entry accumulates across the branch and is complete by the time it is PR'd.
 8. After the user confirms, PM purges the backup set. The changelogs stay as they are.

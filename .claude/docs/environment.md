@@ -1,6 +1,6 @@
 # Working environment (read before running anything)
 
-*SPLIT 2026-10-20 (HB-0701): this file is the INDEX; the rules live in `.claude/docs/environment/`, one sidecar per topic. Judgment (documentation_standards.md sect. 1): readers arrive for ONE section (a delete rule, the build line, a DB query), and the sections stand alone, so a lookup now costs this index plus one target instead of 30 KB. Section 6 is small and stays here in full. **Section numbers are unchanged** - "environment.md sect. N" still resolves, to the sidecar named below. Binding rules stay in full in `CLAUDE.md`; the sidecars carry the mechanism.*
+*SPLIT 2026-10-20 (HB-0701): this file is the INDEX; the rules live in `.claude/docs/environment/`, one sidecar per topic. Judgment (documentation_standards.md sect. 1): readers arrive for ONE section (a delete rule, the build line, a DB query), and the sections stand alone, so a lookup now costs this index plus one target instead of 30 KB. Section 6 is small and stays here in full. **Section numbers are unchanged** - "environment.md sect. N" still resolves, to the sidecar named below. Binding rules stay in full in `CLAUDE.md` or the global `~/.claude/CLAUDE.md` (the two auto-loaded files; `documentation_standards.md` sect. 4); the sidecars carry the mechanism.*
 
 How to build, run, verify and inspect this project. Facts in the sidecars are checked against the source,
 not remembered - each one is cited so it can be re-checked when it rots.
@@ -9,7 +9,7 @@ not remembered - each one is cited so it can be re-checked when it rots.
 
 **Sect. 1 - shells, write scope, backups, deletes** (four sub-sidecars; a brief can name just one)
 
-- **1.1 shells** - PowerShell 5.1 has no `&&` / `||`, double-quoted strings eat backticks, the Bash tool mangles MSBuild switches, `python` never `python3`, inline Python goes in a file. Read before your first command of a session, or when a command fails for a parse or quoting reason.
+- **1.1 shells** - PowerShell 5.1 has no `&&` / `||`, double-quoted strings eat backticks, the Bash tool mangles MSBuild switches. Read before your first command of a session, or when a command fails for a parse or quoting reason.
   -> [`environment/1.1-shells.md`](environment/1.1-shells.md)
 - **1.2 write scope** - writes stay inside the repo (`W3`), nothing under `working/` is tracked (`G1`), scratch goes in `working/.claude-working/<role>/`. Read before writing, copying or moving anything outside `src/` and `stage/`, or when a hook rejects a write.
   -> [`environment/1.2-write-scope.md`](environment/1.2-write-scope.md)

@@ -39,7 +39,7 @@ namespace hb::client
 	{
 		font& label;    // labels, values and units
 		font& heading;  // the category headings
-		font& headline; // the big FPS number
+		font& headline; // the FPS figure (bold, the row size)
 	};
 
 	// What the owner knows and the panel does not: the world's counts, the link's totals and the display.

@@ -26,11 +26,9 @@ damage, plus an index of what to read and when. Everything else lives one pointe
 
 ## git, backups, and the changelogs (user rules, binding)
 
-- **Git: local commits are allowed; pushes and pull requests ONLY when the user asks in chat**
-  (granted 2026-09-03, widened 2026-09-11). Commit a coherent, verified change set, never a half-finished one
-  and never while a sub-agent is still editing. **Never push or open a PR on your own initiative, and
-  NEVER pull, reset --hard, force, or rewrite history**, and never commit on `dev`: branch first. Editing
-  `.gitignore` is allowed.
+- **Git: local commits are allowed** (granted 2026-09-03, widened 2026-09-11). Commit a coherent, verified
+  change set, never a half-finished one and never while a sub-agent is still editing. Never commit on `dev`:
+  branch first. Editing `.gitignore` is allowed. (Push, PR and history rules: global CLAUDE.md.)
 - **`dev` is the default branch** - PRs target it, new branches are cut from it, work happens on the current
   feature branch (user, 2026-10-07: "the project names should point at dev by default, and the current feature
   branch"). **New branches are named `dev-##-<specific name>`** (user rule, 2026-09-11) - a two-digit sequence
@@ -48,16 +46,13 @@ damage, plus an index of what to read and when. Everything else lives one pointe
   then `user-changelog.md` (what a player would notice). Each holds exactly **one living entry**, cleared **when a
   NEW BRANCH is cut, never at a commit** (user rule, 2026-09-05); the commit message is assembled from
   `user-changelog.md`. Format and the merge-not-stack test: `.claude/docs/changelog_format.md`.
-- **Writes stay inside the repo** (user rule, 2026-09-28): "any write outside of the
-  `C:\Users\ShadowEvil\source\Helbreath-SDL\Helbreath` is rejected" - "or in our case, the working
-  directory claude has referenced" (`$CLAUDE_PROJECT_DIR`, enforced by hook). Scratch goes in
-  `working/.claude-working/<role>/`, never the system temp scratchpad. Also allowed: all of
-  `C:\Users\ShadowEvil\.claude` ("this entire folder should be allowed"). Detail: `environment.md` sect. 1.2.
-- **Delete by fully qualified path only** (user rule, 2026-09-28) - every `rm` / `Remove-Item` / `del`
-  target is a literal absolute path; a wildcard only in the final file-name segment, never recursive.
-  Detail: `environment.md` sect. 1.4.
-- **Never blanket-kill `client_d.exe` (Debug) or `client.exe` (Release)** - a running one may be the user testing. Stop only the PIDs you
-  launched; `LNK1168` means the exe is locked - check `Get-Process` before asking the user to close it.
+- **Scratch** is this project's documented scratch folder (the one the global Scratch rule refers to):
+  `working/.claude-working/<role>/`, never the system temp scratchpad. Writes under
+  `C:\Users\ShadowEvil\.claude` are also allowed. Detail: `environment.md` sect. 1.2.
+- **Deletes:** global rule; the W2 hook mechanics (single-quoted literals, the `.claude*` workaround):
+  `environment.md` sect. 1.4.
+- **Never blanket-kill `client_d.exe` (Debug) or `client.exe` (Release)** - a running one may be the user testing.
+  `LNK1168` means the exe is locked - check `Get-Process` before asking the user to close it.
 - **One `.hba` open at a time, and the Workbench STAYS OPEN** (user, 2026-10-14: "once the workshop is open, do
   not close the workshop. Leave it open, open the hba files in the same workshop."): reuse the running instance,
   `close_archive` / `open_archive` between files, launch it only if it is not running, never `quit` or `taskkill`
@@ -85,15 +80,13 @@ dispatches, builds, and owns everything the user sees. Briefs: `.claude/agents/{
 - **Every code or SQL change is reviewed** (user rule, 2026-10-14: "a required review after any change to any
   code or SQL. Even if it's a simple sonnet review check"), narrowed 2026-10-14: "Simple fixes do not need a
   review" (a few lines, one place, obvious intent; protocol, economy, permissions, persistence, security,
-  concurrency or a migration is never "simple"). A separate read-only `review` agent, never the author, reads it before deploy, boot or commit.
+  concurrency or a migration is never "simple"). The review happens before deploy, boot or commit.
   Model choice and lifecycle step 4a: `team_workflow.md`.
-- **`test` never fixes what it finds**; it is dispatched AFTER the change is built and deployed, and reports
-  `verified` / `failed` / `unverified (and why)` - an `unverified` is never rounded up to a pass.
+- **`test` is dispatched AFTER the change is built and deployed.**
 - **Two coordination pairs, and only two**: client <-> server (packet contract) and server <-> sql (schema
   contract), each agreed BEFORE either side is written; client and SQL have no direct channel. Detail:
   `team_workflow.md`.
-- Agents do not spawn agents; only the PM dispatches, and independent agents go out in one message so they run
-  concurrently. If two agents disagree on a contract, neither implements - it goes to the PM.
+- Independent agents go out in one message so they run concurrently. If two agents disagree on a contract, neither implements - it goes to the PM.
 - Agents report **dev-changelog bullets**; only the PM writes the changelogs.
 - **PM-only, never delegated**: the user conversation and any blocking question, the `backup.ps1` change set
   (taken BEFORE dispatching), the build and its honest result, and both changelogs.

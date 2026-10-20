@@ -180,7 +180,7 @@ Traps it has already caught:
   100-walk p50 45 ms at 15:16 and 636 ms at 19:00 the same day, with the probe's own floor doubled - this
   hybrid-core laptop's speed drifts, and a pegged Debug world turns that into queueing. Save the "before"
   exes and run both arms back to back with one probe: `load_measure.ps1 -WorldExe -LoginExe -ProbeExe -Label`.
-  Check `Get-Process MSBuild,cl,cmake` and running clients before and after every arm; a contended run is invalid.
+  Check builds with `powershell -ExecutionPolicy Bypass -File src/tools/scripts/build_status.ps1` and running clients with `Get-Process` as its own call (its exit code is 1 when nothing matches), before and after every arm; a contended run is invalid.
 
 ### Why load_probe is built the way it is (filed 2026-09-29 from its code comments)
 

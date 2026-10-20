@@ -31,7 +31,7 @@ three files and has to be reassembled.
 
 **Two constraints that outrank the structure.** A binding rule - one whose violation causes damage or
 cannot be undone - is never demoted to a pointer; it stays stated in full in `CLAUDE.md`, the only
-file every session loads. And nothing is duplicated: an index points, it never restates, because two
+file every session loads (*amended 2026-10-20, HB-0702: the global `~/.claude/CLAUDE.md` also loads in every session and agent, so two files auto-load and a binding rule must be readable in one of them - `documentation_standards.md` sect. 4*). And nothing is duplicated: an index points, it never restates, because two
 copies of a fact disagree within a week and nobody can tell which is current.
 
 **A plan leaves `.claude/design/plans/` when its work is done**, with anything durable extracted to

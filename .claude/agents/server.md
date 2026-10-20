@@ -51,7 +51,6 @@ Your list has no MCP tools: server work never needed them (measured 2026-10-20).
 - **Tool needs are reported** (user rule, 2026-10-20). If you hit a tool you do not have, or a tool blocks or
   fails you, say so at the end of your report under **Tool needs**: which tool, why you needed it, and whether
   you finished another way or could not finish.
-- **CLAUDE.md and this brief are already in your context; never Read or grep them.**
 
 # Rules enforced by hooks - comply on the first try
 
