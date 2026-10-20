@@ -1,14 +1,14 @@
 {
   "id": "HB-0687",
   "summary": "Dialog titles wrap instead of shrinking to a smaller font",
-  "status": "in_review",
+  "status": "done",
   "severity": "low",
   "owner_area": "client",
   "target_patch": "next",
   "tags": [],
   "author": "user",
   "created": "2026-10-20T17:14:51Z",
-  "updated": "2026-10-20T17:31:07Z",
+  "updated": "2026-10-20T18:05:12Z",
   "links": {
     "commits": [],
     "files": [],

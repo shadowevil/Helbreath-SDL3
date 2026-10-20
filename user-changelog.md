@@ -6,7 +6,7 @@
 - Confirmation boxes grow to fit a long message, so the text no longer runs under the Yes/No buttons.
 
 **Changed**
-- Buttons are redrawn from new art that stays crisp at any size and UI scale.
+- Buttons are redrawn from new art that stays crisp at any size and UI scale, and the window close button is sharper.
 - A long window title wraps onto two lines at its normal size instead of shrinking to small print.
 
 Summary: Dyed items keep their colour when dropped, and pasted chat commands behave as if typed. (2026-10-20)
