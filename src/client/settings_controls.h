@@ -225,6 +225,10 @@ namespace hb::client
 		              const settings_row_fonts& fonts, const rect& area, const section_band_walk::placement& at,
 		              std::string_view info_value = {});
 
+		// Whether the row at `at` (its heading included) overlaps `view` vertically: a row even partly inside draws, one
+		// wholly outside is skipped (HB-0685). Layout and hover never consult this.
+		[[nodiscard]] bool row_visible(const section_band_walk::placement& at, const rect& view) const;
+
 		// Row `index`'s label width in `face`, cached against the face's bake.
 		[[nodiscard]] int label_width(std::size_t index, std::string_view label, font& face);
 
@@ -237,6 +241,10 @@ namespace hb::client
 			std::string text; // the text measured (a language switch re-measures)
 			int width = 0;
 		};
+
+		// row_visible's slack past the view: the clip rounds outward to whole pixels and a label shadow sits 1 px low,
+		// so a row this close to the edge may still put pixels inside it
+		static constexpr int cull_margin = 2;
 
 		settings_row_style m_style;
 		std::vector<label_slot> m_labels;

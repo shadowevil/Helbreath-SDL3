@@ -609,7 +609,11 @@ namespace hb::client
 		{
 			const settings_row_view view = view_of(rows[index]);
 			const section_band_walk::placement at = walk.next(view.section);
-			m_rows.draw_row(target, scrollbar, index, view, fonts, m_page_area, at);
+			// m_page_area spans the page's viewport vertically, so a row it does not touch is clipped away whole
+			if (m_rows.row_visible(at, m_page_area))
+			{
+				m_rows.draw_row(target, scrollbar, index, view, fonts, m_page_area, at);
+			}
 			// only inside the visible page: a row scrolled out of view keeps its y and would otherwise claim the hover
 			if (cursor_on_page && m_rows.hint_area(index, view, fonts, m_page_area, at).contains(cursor_x, cursor_y))
 			{
@@ -707,7 +711,10 @@ namespace hb::client
 		{
 			const settings_row_view view = sound_view(index);
 			const section_band_walk::placement at = walk.next({});
-			m_sound_rows.draw_row(target, scrollbar, index, view, fonts, m_page_area, at);
+			if (m_sound_rows.row_visible(at, m_page_area))
+			{
+				m_sound_rows.draw_row(target, scrollbar, index, view, fonts, m_page_area, at);
+			}
 			if (cursor_on_page &&
 			    m_sound_rows.hint_area(index, view, fonts, m_page_area, at).contains(cursor_x, cursor_y))
 			{

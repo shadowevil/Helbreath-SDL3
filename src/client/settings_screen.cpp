@@ -322,8 +322,13 @@ namespace hb::client
 		{
 			const setting_row& row = rows[index];
 			const section_band_walk::placement at = walk.next(row.section);
-			const std::string value = row.is_info() ? info_value(row.def->id) : std::string{};
-			m_rows.draw_row(target, scrollbar, index, view_of(row), fonts, area, at, value);
+			// a row the scroll viewport does not touch is clipped away whole; the Preview button may overhang its row,
+			// so it keeps drawing as before
+			if (m_rows.row_visible(at, m_scroll.viewport()))
+			{
+				const std::string value = row.is_info() ? info_value(row.def->id) : std::string{};
+				m_rows.draw_row(target, scrollbar, index, view_of(row), fonts, area, at, value);
+			}
 			if (row.has_preview && index < m_row_previews.size())
 			{
 				m_row_previews[index].render(target, m_context.ui_widgets[ui_widgets::buttons],

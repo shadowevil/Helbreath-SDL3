@@ -434,6 +434,13 @@ namespace hb::client
 		            label_width(index, row.label, fonts.label) + hint_marker_width(fonts.icon), m_style.row_h};
 	}
 
+	bool settings_row_painter::row_visible(const section_band_walk::placement& at, const rect& view) const
+	{
+		const int top = (at.opens_section ? at.heading_y : at.row_y) - cull_margin;
+		const int bottom = at.row_y + m_style.row_h + cull_margin;
+		return bottom > view.y && top < view.y + view.height;
+	}
+
 	void settings_row_painter::draw_label(renderer& target, font& face, std::string_view text, int x, int y) const
 	{
 		if (m_style.shadowed_labels)

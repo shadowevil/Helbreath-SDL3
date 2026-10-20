@@ -7,6 +7,8 @@
 
 **Changed**
 - Buttons are redrawn from new art that stays crisp at any size and UI scale, and the window close button is sharper.
+- Settings, Character Selection and other windows draw with a fraction of the work they used to, looking exactly the same.
+- The selected character's glow on Character Selection is smooth and rounded at any window size and stays inside its card.
 - A long window title wraps onto two lines at its normal size instead of shrinking to small print.
 
 Summary: Dyed items keep their colour when dropped, and pasted chat commands behave as if typed. (2026-10-20)

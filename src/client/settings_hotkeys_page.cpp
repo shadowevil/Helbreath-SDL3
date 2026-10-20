@@ -115,7 +115,12 @@ namespace hb::client
 		{
 			const settings_row_view view = view_of(index, ctx);
 			m_buttons[static_cast<std::size_t>(defs[index].action)].set_latched(m_capturing == defs[index].action);
-			m_rows.draw_row(target, scrollbar, index, view, fonts, m_area, walk.next(defs[index].section));
+			const section_band_walk::placement at = walk.next(defs[index].section);
+			// m_area spans the page's viewport vertically, so a row it does not touch is clipped away whole
+			if (m_rows.row_visible(at, m_area))
+			{
+				m_rows.draw_row(target, scrollbar, index, view, fonts, m_area, at);
+			}
 		}
 	}
 

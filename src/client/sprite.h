@@ -8,6 +8,7 @@
 #include "shared/util/claude_testing.h"
 
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -140,7 +141,13 @@ namespace hb::client
 			std::size_t bytes = 0;
 			std::uint64_t first_frame = 0; // renderer::frame_serial() when made
 			std::uint64_t last_frame = 0;  // renderer::frame_serial() when last drawn
+			std::uint8_t uniform = 0;      // the uniform_columns / uniform_rows these pixels were checked to have
 		};
+
+		// which way a frame's (or a resample's) pixels repeat unchanged; a tiled axis that does is drawn stretched
+		static constexpr std::uint8_t uniform_columns = 1; // every column identical: one draw spans its width
+		static constexpr std::uint8_t uniform_rows = 2;    // every row identical: one draw spans its height
+		static constexpr std::uint8_t uniform_known = 4;   // m_frame_uniform: this frame has been checked
 
 		// cache-key flags: how a frame was resampled besides its size
 		static constexpr std::uint8_t sharp_premultiplied = 1; // the screen overlays' premultiplied art
@@ -153,9 +160,18 @@ namespace hb::client
 
 		// The frame's frame-local `region` resampled to `width` x `height` (cached), or nullptr when sharp mode is
 		// off or it is empty. Only a sharp_cover draw passes less than the whole frame.
+		// `check_uniform` asks a NEW resample to test those uniform_* axes; `uniform`, when given, receives the axes
+		// the cached resample was found to have (0 for one made without the check).
 		const texture* sharp_texture(renderer& target, std::size_t frame_index,
 		                             const hb::shared::sprite_sheet::sprite_frame& frame, const rect& region, int width,
-		                             int height, std::uint8_t flags);
+		                             int height, std::uint8_t flags, std::uint8_t check_uniform = 0,
+		                             std::uint8_t* uniform = nullptr);
+		// The frame's uniform_* axes in the atlas, checked on first use and cached (m_frame_uniform).
+		[[nodiscard]] std::uint8_t frame_uniform(std::size_t frame_index,
+		                                         const hb::shared::sprite_sheet::sprite_frame& frame);
+		// The uniform_* axes of `region` in tightly packed RGBA rows `row_pixels` wide; 0 when it lies outside.
+		[[nodiscard]] static std::uint8_t uniform_axes(std::span<const std::uint8_t> rgba, int row_pixels,
+		                                               const rect& region);
 		// The frame's UI anti-aliasing pair at `width` x `height` (HB-0396), or nullptr while it is not baked yet: a
 		// size drawn for pair_settle_frames asks the pair worker for it, and later draws collect it.
 		const texture* paired_texture(renderer& target, std::size_t frame_index,
@@ -198,6 +214,7 @@ namespace hb::client
 		int m_atlas_height = 0;
 		sharp_resampler* m_resampler = nullptr; // non-owning; the game owns it for the process
 		enlarge_filter m_enlarge = enlarge_filter::catmull_rom;
+		std::vector<std::uint8_t> m_frame_uniform; // per frame: uniform_known plus its uniform_* axes in the atlas
 		std::unordered_map<std::uint64_t, sharp_entry> m_sharp_cache;
 		std::size_t m_sharp_cache_bytes = 0;
 		std::unordered_map<std::uint64_t, std::uint64_t> m_pair_tickets; // pair cache key -> the resampler's ticket

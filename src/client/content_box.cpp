@@ -767,7 +767,6 @@ namespace hb::client
 		{
 			return;
 		}
-		const nine_slice_frames frames = ui_widgets::label_plate_nine();
 		// the parchment centre behind the border's opaque body, inset clear of its anti-aliased rim
 		const rect fill{plate.x + label_fill_inset, plate.y + label_fill_inset,
 		                plate.width - 2 * label_fill_inset, plate.height - 2 * label_fill_inset};
@@ -775,7 +774,15 @@ namespace hb::client
 		{
 			box.draw_scaled(target, frame_label_c, fill);
 		}
-		draw_nine_slice(target, box, frames, plate);
+		// the border only: the fill above already paints the centre (one opaque texel), so tiling it again over the
+		// fill drew the same pixels a second time, one draw per tile (HB-0685)
+		using ui_widgets::label_plate_frame;
+		using ui_widgets::nine_slice;
+		const eight_slice_frames border{label_plate_frame(nine_slice::tl), label_plate_frame(nine_slice::t),
+		                                label_plate_frame(nine_slice::tr), label_plate_frame(nine_slice::l),
+		                                label_plate_frame(nine_slice::r),  label_plate_frame(nine_slice::bl),
+		                                label_plate_frame(nine_slice::b),  label_plate_frame(nine_slice::br)};
+		draw_eight_slice(target, box, border, plate);
 	}
 
 	int content_box_label_height(sprite& /*box*/)
