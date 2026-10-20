@@ -81,11 +81,11 @@ dispatches, builds, and owns everything the user sees. Briefs: `.claude/agents/{
   code or SQL. Even if it's a simple sonnet review check"), narrowed 2026-10-14: "Simple fixes do not need a
   review" (a few lines, one place, obvious intent; protocol, economy, permissions, persistence, security,
   concurrency or a migration is never "simple"). The review happens before deploy, boot or commit.
-  Model choice and lifecycle step 4a: `team_workflow.md`.
+  Model choice: `team_workflow/3.1-one-agent-per-role-and-model.md`; step 4a: `team_workflow/8-lifecycle.md`.
 - **`test` is dispatched AFTER the change is built and deployed.**
 - **Two coordination pairs, and only two**: client <-> server (packet contract) and server <-> sql (schema
   contract), each agreed BEFORE either side is written; client and SQL have no direct channel. Detail:
-  `team_workflow.md`.
+  `team_workflow/4-coordination-pairs.md`.
 - Independent agents go out in one message so they run concurrently. If two agents disagree on a contract, neither implements - it goes to the PM.
 - Agents report **dev-changelog bullets**; only the PM writes the changelogs.
 - **PM-only, never delegated**: the user conversation and any blocking question, the `backup.ps1` change set
@@ -94,7 +94,7 @@ dispatches, builds, and owns everything the user sees. Briefs: `.claude/agents/{
   2026-09-03 and 2026-09-11): nothing bumps mid-branch, per change or per push; versions change only when the user
   cuts a NEW branch, per component. Agents never propose bumps.
 
-Dispatch mechanics, the deadlock rule, the change-set lifecycle: `.claude/docs/team_workflow.md`.
+Dispatch mechanics: `.claude/docs/team_workflow/3.1-one-agent-per-role-and-model.md` (3.2-3.4 alongside); the deadlock rule: `team_workflow/4-coordination-pairs.md`; the change-set lifecycle: `team_workflow/8-lifecycle.md`.
 
 ## versioning and the databases (binding)
 

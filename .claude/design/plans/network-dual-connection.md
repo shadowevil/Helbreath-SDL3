@@ -49,7 +49,7 @@ Measured 2026-09-15 with `load_probe` against a Release world server on the dev 
 ## 3. The contract - DRAFT, not yet agreed with the user
 
 From a planning review on 2026-09-15 (read only; nothing edited, built or run). It is agreed with the user before
-the client and server agents write anything (the packet contract rule, `.claude/docs/team_workflow.md`). Line
+the client and server agents write anything (the packet contract rule, `.claude/docs/team_workflow/4-coordination-pairs.md`). Line
 numbers were taken while `world_runtime.cpp` held uncommitted edits, so this section cites names, not lines;
 re-measure when that branch opens.
 

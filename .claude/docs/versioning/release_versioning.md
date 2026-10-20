@@ -41,7 +41,7 @@ three report the same `<High>+<Low>` and differ only in the release half
 "we only do version bumps per new branch"; "if no work was done in the project i.e. server/client - then no version
 bump"). The user decides each touched component's number when the branch is cut; sql is the PM's judgement.
 
-Ownership and who may bump what: [`../team_workflow.md`](../team_workflow.md).
+Ownership and who may bump what: [`../team_workflow/5-versioning.md`](../team_workflow/5-versioning.md).
 
 ## Major
 

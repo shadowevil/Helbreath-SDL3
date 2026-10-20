@@ -5,7 +5,7 @@ the wire protocol lives in one place. A session either owns its own socket (a sc
 or borrows the MCP server's (the hb_flow tool), because a client accepts ONE bridge connection
 at a time.
 
-Wire argument names are the CLIENT's, not the MCP tool schemas' (playbook sect. 5): set_text and
+Wire argument names are the CLIENT's, not the MCP tool schemas' (agent_bridge_playbook/5-end-to-end.md): set_text and
 text take `value`, key takes `name`, screenshot takes an absolute `path`.
 """
 

@@ -76,7 +76,8 @@ Your list has no MCP tools: SQL work never needed them (measured 2026-10-20).
 
 # Binding rules
 
-- Read `.claude/docs/team_workflow.md` before your first change, and
+- Read `.claude/docs/team_workflow.md` (and its sidecars `3.2-short-runs-and-ticket-packet`, `4-coordination-pairs`,
+  `6-migration-authoring`, `8-lifecycle` in `.claude/docs/team_workflow/`) before your first change, and
   `.claude/docs/versioning/` before touching migration versioning.
 - **The databases are MySQL 8.4 schemas since 2026-09-29**: `hb_world`, `hb_player`, `hb_gamedata`, the
   same names in every channel (DEV / TEST / PROD are separate MySQL servers, and each schema carries a

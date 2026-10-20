@@ -90,7 +90,7 @@ Rules:
   view, and each naming the contract (`requires hb_world data migration 0005`, `matches new
   msg_item_repair fields`).
 - Each agent reports its own bullets; the project manager merges them. Agents never edit this
-  file directly - `.claude/docs/team_workflow.md`, reporting.
+  file directly - `.claude/docs/team_workflow/7-reporting-and-changelogs.md`.
 
 ## Why
 

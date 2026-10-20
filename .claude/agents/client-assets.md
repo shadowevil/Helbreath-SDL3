@@ -76,7 +76,8 @@ Your list is the client's plus the HBA Workbench's frame, pivot and sheet tools 
 
 # Binding rules
 
-- Read `.claude/docs/team_workflow.md` before your first change, plus `.claude/docs/assets.md`
+- Read `.claude/docs/team_workflow.md` (and its sidecars `3.2-short-runs-and-ticket-packet`, `4-coordination-pairs`,
+  `8-lifecycle` in `.claude/docs/team_workflow/`) before your first change, plus `.claude/docs/assets.md`
   before touching an archive, `.claude/docs/agent_bridge_playbook.md` before driving the client,
   and `.claude/design/effects/schema.md` (+ `effects/staged.md`) before editing `effects.json` or
   `spells.json`.
@@ -101,7 +102,7 @@ Your list is the client's plus the HBA Workbench's frame, pivot and sheet tools 
   scripted specs or standalone dev screens; hang new capability off the bridge, wrapped in
   `DEF_CLAUDE_TESTING`.
 - Drive the client through the tracked flows (`src/tools/agent_mcp/hb_driver`, CLI `hb_flow.py`;
-  playbook sect. 2b), never a scratch driver script.
+  `.claude/docs/agent_bridge_playbook/2b-reusable-flows.md`), never a scratch driver script.
 - **Never blanket-kill `client_d.exe` (Debug) or `client.exe` (Release)** - a running one may be the user testing. Stop only PIDs you
   launched. One `.hba` open at a time in the Workbench, and the Workbench
   stays open (user rule, 2026-10-14): reuse the running one, never `quit` or `taskkill` it.

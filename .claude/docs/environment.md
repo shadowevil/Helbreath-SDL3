@@ -59,11 +59,12 @@ Registered in `.mcp.json`; each only answers while its backing process runs.
 Their tools load into the agent's toolset only at session start. If they are absent, you do not need a
 restart: both speak a documented raw protocol you can drive from a script - a newline-delimited JSON
 socket for the client bridge, JSON-RPC over HTTP for the workbench. The client bridge's is written up in
-`agent_bridge_playbook.md` (sect. 1 bullet and sect. 8 snippet). The workbench's is NOT written up as a
-procedure: `hba-workbench-mcp.md` sect. 1 gives only the endpoint and bearer token and says to call it as
+`agent_bridge_playbook/2-launch-a-client.md` (the raw-socket bullet) and
+`agent_bridge_playbook/8-test-fixtures-and-direct-wire.md` (the snippet). The workbench's is NOT written up as a
+procedure: `hba-workbench-mcp/1-connect.md` gives only the endpoint and bearer token and says to call it as
 JSON-RPC over HTTP (checked 2026-09-29; the upstream `hba-workshop` copy of that doc has no such section either).
 
 One caveat on the client bridge: it accepts a **single** connection at a time (kept by user decision,
 2026-10-05). If the MCP server is already attached, a second raw socket just waits, and so does the
 `hb_flow.py` CLI (it times out on `ping`): once a client is registered, run flows with the MCP `hb_flow` tool
-(`agent_bridge_playbook.md` sect. 2b).
+(`agent_bridge_playbook/2b-reusable-flows.md`).

@@ -20,14 +20,14 @@ from hooklib.shell import (CMD_FLAG, DELETE_VERBS, MAX_COMMAND_CHARS, VAR_OR_SUB
                            command_word, delete_verb_targets, mask_quotes, shell_tokens, split_top_level)
 
 MSG = {
-    "W3": "Write outside the project root (user rule 2026-09-28, environment.md sect. 1: \"any write "
+    "W3": "Write outside the project root (user rule 2026-09-28, environment.md sect. 1.2: \"any write "
           "outside of the [project directory] is rejected\", \"Or in our case, the working directory "
           "claude has referenced\"). Rewrite the target as a path under the project root, e.g. "
           "working/.claude-working/<role>/... - or under C:\\Users\\<you>\\.claude\\ (memory, "
           "config), the one exempt location outside the root.",
     "W3-unresolved": "Write target not statically resolvable ($variable, a substitution) - W3 cannot "
           "prove it is inside or outside the project root, so it is logged, never rejected here "
-          "(user rule 2026-09-28, environment.md sect. 1). Prefer a literal path when you can.",
+          "(user rule 2026-09-28, environment.md sect. 1.2). Prefer a literal path when you can.",
 }
 
 # "copy"/"move"/"ren" added here for cmd.exe's own builtins (positional-only, no -Destination

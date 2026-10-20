@@ -449,7 +449,7 @@ a restart - unless it's because they are in their own worktree to which fair." R
 User, 2026-09-28: "Can we make sure when we do `rm` commands we do fully qualified paths not
 static-unresolvable targets?", refined the same day: "wildcards are allowed, but only for files.
 Directories and paths up to the file need to be fully qualified." Recorded in `CLAUDE.md` and
-`environment.md` sect. 1.
+`environment.md` sect. 1.4.
 
 - Hookable. Every target of a typed `rm`/`rmdir`/`del`/`erase`/`rd`/`Remove-Item`(`ri`) is judged
   against the command text alone - no filesystem access needed, so it is fast and side-effect-free
@@ -1034,7 +1034,7 @@ User, 2026-09-28: "any write outside of the C:\Users\ShadowEvil\source\Helbreath
 rejected", then "Or in our case, the working directory claude has referenced" - generalizing it from
 a hard-coded path to whatever project the session is in. Allow-list widened the same day: "Memory
 folders should be allowed by default" and "C:\Users\ShadowEvil\.claude this entire folder should be
-allowed". Recorded in `CLAUDE.md` and `environment.md` sect. 1.
+allowed". Recorded in `CLAUDE.md` and `environment.md` sect. 1.2.
 
 - Hookable, and generalized on purpose - nothing about Helbreath is hard-coded, so lifting this to a
   global hook later is a copy, not a rewrite (see the scope discussion in the PM's report).

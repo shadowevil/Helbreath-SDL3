@@ -36,7 +36,7 @@ from hooklib.shell import (DELETE_VERBS, MAX_COMMAND_CHARS, VAR_OR_SUBST, collap
                           strip_comment)
 
 MSG = {
-    "W2": "Delete with a non-static-resolvable target (user rule 2026-09-28, environment.md sect. 1: "
+    "W2": "Delete with a non-static-resolvable target (user rule 2026-09-28, environment.md sect. 1.4: "
           "\"fully qualified paths not static-unresolvable targets\"). Rewrite the target as a literal "
           "absolute path (C:\\... , \\\\server\\... , or /c/...) naming every directory - never a "
           "relative path, $variable, ${...}, $env:, %VAR%, ~, $(...) or backtick substitution (a '...' "
@@ -47,7 +47,7 @@ MSG = {
 }
 
 # "wildcards are allowed, but only for files. Directories and paths up to the file need to be fully
-# qualified" (user, 2026-09-28, environment.md sect. 1). A wildcard is fine ONLY in the final,
+# qualified" (user, 2026-09-28, environment.md sect. 1.4). A wildcard is fine ONLY in the final,
 # file-name segment of an otherwise literal absolute path - never in a directory segment, and never
 # together with a recursive flag or on rmdir/rd (either could sweep whole directories).
 RMDIR_VERBS = {"rmdir", "rd"}

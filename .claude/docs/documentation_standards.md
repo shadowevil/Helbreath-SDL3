@@ -26,7 +26,7 @@ Ask these, not "how big is it":
 
 Record the outcome in the file itself, in one italic line under the title - see the KEPT WHOLE notes
 in `.claude/design/effects/staged.md` and `.claude/design/decisions/world-objects/movement-and-pathfinding.md`, and
-the Contents notes in `.claude/docs/agent_bridge_playbook.md` and `.claude/design/combat_design.md`.
+the Contents note in `.claude/design/combat_design.md`.
 
 **Cohesion beats every size target.** The failure modes, worst first:
 
@@ -115,9 +115,11 @@ State this as plainly as the threshold, because it is the half that gets forgott
 - **Sections small enough that the sidecar files would be a few hundred bytes each.** The index plus
   a hop then costs more than it saves - `.claude/design/combat_design.md` is 11 sections averaging 1.5 KB
   that resolve each other's edge cases, so it stays whole.
-- **Operational docs read start-to-finish before acting.** `.claude/docs/agent_bridge_playbook.md` and
-  `.claude/docs/hba-workbench-mcp.md` stay whole: their gotcha sections are the expensive part, and a
-  split invites reading only the tool list. They get a Contents block for navigation instead.
+- **Operational docs may split, if no rule can be skipped by the split** (user-directed HB-0701,
+  2026-10-20). Each area's sidecar carries that area's own gotchas, and the index states the binding rules in
+  full, so reading one sidecar never skips a rule. Examples: `.claude/docs/agent_bridge_playbook.md` and
+  `.claude/docs/hba-workbench-mcp.md` (each an index plus a sidecar directory). A split that leaves a gotcha
+  only in a different sidecar than the tool it bites has failed.
 
 A Contents block costs a little and buys navigability. Do not add one to a file nobody navigates.
 

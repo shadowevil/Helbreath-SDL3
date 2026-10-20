@@ -134,7 +134,7 @@ This is the whole job, so it is spelled out.
     `spell_cast_resolved`, `vitals_update` (measured 2026-09-28) - but a double-click on the list item arms
     TWICE (the second arm cancels the first) and ends armed, not cast (measured 2026-09-29); close the book
     and click your own sprite to release it. To cast at a creature or NPC use `hb_cast_at {object_id, spell?}`
-    (HB-0361, playbook sect. 3c): it arms through the book, clicks the entity's live point and reports `consumed_by`
+    (HB-0361, `.claude/docs/agent_bridge_playbook/3c-finding-and-reaching-things.md`): it arms through the book, clicks the entity's live point and reports `consumed_by`
     and the cast events - do not aim a spell at a tile by hand (3 of 22 landed). A LANDED cast (`spell_hit`) has
     not been shown live: the kit has no attack spell (HB-0356), so report it `unverified`. Moving visuals stay the
     user's to judge.
@@ -144,7 +144,7 @@ This is the whole job, so it is spelled out.
     overlap. Non issue") - do not report them; pick a drag target by its visible pixels, not its slot.
   - **The journal reads LIVE, newest first** (`hb_journal_drain` with no window), and a read consumes
     nothing. Judge an action by noting the header's `newest_seq` before it and reading `after_seq`
-    after, or with `hb_wait_for` on its `packet_out` (playbook sect. 3b). The old cursor drain once
+    after, or with `hb_wait_for` on its `packet_out` (`.claude/docs/agent_bridge_playbook/3b-the-journal.md`). The old cursor drain once
     produced a false "clicks land 2-7 minutes late"; real click-to-packet latency is ~0.02 s.
   - Anything audible cannot be heard. You can verify the trigger path in the log; the user judges
     how it sounds.
@@ -160,10 +160,10 @@ This is the whole job, so it is spelled out.
 - **The MCP bridge** (`mcp__helbreath-client__hb_*`) - drives a running DEBUG client. Only answers
   while one is up, and accepts **one connection at a time** (a user decision, 2026-10-05: it stays), so the
   `hb_flow.py` CLI and the MCP server cannot share a client: once a client is registered, run flows with the MCP
-  `hb_flow` tool (playbook sect. 2b). The playbook has a raw-socket fallback for when the tools were not loaded
+  `hb_flow` tool (`.claude/docs/agent_bridge_playbook/2b-reusable-flows.md`). The playbook has a raw-socket fallback (`agent_bridge_playbook/2-launch-a-client.md`, snippet in `8-test-fixtures-and-direct-wire.md`) for when the tools were not loaded
   at session start.
 - **`hb_driver` / `hb_flow.py`** (`src/tools/agent_mcp/`) - the tracked flows for launch, mute, account,
-  login, characters, enter, switch, move, entry timing, and the guarded position write (playbook sect. 2b).
+  login, characters, enter, switch, move, entry timing, and the guarded position write (`agent_bridge_playbook/2b-reusable-flows.md`).
   Use them instead of a scratch `drv.py`. A gap in them is a harness finding, not a reason to fork a
   private copy.
 - **The verify scripts** (`src/tools/scripts/`), each standing up throwaway MySQL schemas
@@ -177,7 +177,7 @@ This is the whole job, so it is spelled out.
   there is - do it before anything elaborate.
 - **Frame times** (HB-0349): `hb_probe {x,y,frame_times:true}` returns p50 / p99 / max per frame section, the
   over-budget counts and the 12 worst frames over a window that opens when the `perf.frame` channel is turned on
-  (playbook sect. 4). Quote frame times from it, not from the Settings overlay (an EMA of render CPU time that
+  (`agent_bridge_playbook/4-coordinates.md`). Quote frame times from it, not from the Settings overlay (an EMA of render CPU time that
   hides spikes); measure Debug AND Release.
 - **The server databases** (MySQL, 2026-09-29): schemas `hb_world`, `hb_player`, `hb_gamedata` on
   `127.0.0.1:3306`. Dot-source `src/tools/scripts/db_schemas.ps1` and run
@@ -200,7 +200,7 @@ This is the whole job, so it is spelled out.
   wrong otherwise. The testing exe is `bin/client/client_d.exe` (the Debug build; the Release
   `client.exe` beside it has no bridge - it answers `--agent-bridge-port` with `unknown argument`). If
   `client_d.exe` is missing, run `build/bin/x64/debug/client_d.exe` with the working directory `bin/client`
-  and `--asset-root bin/client` (playbook sect. 2).
+  and `--asset-root bin/client` (`agent_bridge_playbook/2-launch-a-client.md`).
 - **`bin/client` can be stale.** If the build was skipped, an edited archive never reached the
   running game and you will verify the wrong bytes. Confirm with a hash of the `stage/` and
   `bin/client` copy before trusting an asset-dependent result. Archives mount once at startup, so an
@@ -211,7 +211,7 @@ This is the whole job, so it is spelled out.
   move), `hb_get_state` keys, what a click reaches (`consumed_by`, `covered_by`), `hb_entities` / `hb_click_entity` /
   `hb_walk_to` / `hb_flow step`, widgets, mute, journal facts, `hb_set_time_of_day` (set it back to `"off"`), the
   Debug toggle keys (`c h g v p` - put them back), `hb_wait_for` (fires on ANY condition), status timers, screenshot
-  bursts, the logout save proof and the loading screen: `agent_bridge_playbook.md` sects. 2-7. Read it before driving.
+  bursts, the logout save proof and the loading screen: `agent_bridge_playbook.md` (the index; sidecars for sects. 2-7 are in `agent_bridge_playbook/`). Read it before driving.
 
 # Fixtures
 

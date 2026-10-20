@@ -76,7 +76,8 @@ Your list has no MCP tools: server work never needed them (measured 2026-10-20).
 
 # Binding rules
 
-- Read `.claude/docs/team_workflow.md` before your first change, and
+- Read `.claude/docs/team_workflow.md` (and its sidecars `3.2-short-runs-and-ticket-packet`, `4-coordination-pairs`,
+  `8-lifecycle` in `.claude/docs/team_workflow/`) before your first change, and
   `.claude/docs/environment.md` before building or running anything.
 - **Never write raw SQL.** Persist through `hb::shared::db::database` field maps. If the shape
   you need is not expressible, ask the SQL agent - who files it as a Schemata requirement rather than

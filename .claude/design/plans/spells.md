@@ -811,7 +811,7 @@ fields. It does - `protocol.h:1286` and `protocol.cpp:1836` ship them. A spell a
 fields is the end-burst block size, and it reads none of the `line_*` fields at all.
 
 **4.34 PENDING SEED VALUES - live rows only, not yet in any migration.** Blizzard is being tuned by
-editing `world.db` directly rather than by writing a migration per change (`team_workflow.md`,
+editing `world.db` directly rather than by writing a migration per change (`.claude/docs/team_workflow/6-migration-authoring.md`,
 migration authoring). **These values exist only as live rows.** Migration 0055 still seeds the
 originals, so any rebuild, wipe or fresh clone reverts every one of them. When the numbers are
 settled they land in ONE follow-up migration - append-only, so a new file, never an edit to 0055.
@@ -1541,7 +1541,7 @@ rooted and its beats land on tiles), `create_dynamic`, and the other 64 spells.
   spell-row click arms and starts the wind-up, the target click aims DURING it and is no longer
   swallowed, and the whole thing no longer has to sit inside one `hb_batch`. `cast_click_ignored`
   now carries a three-value `reason` (`charging` / `cancel_too_early` / `aim_sent`). Current
-  mechanics: `.claude/docs/agent_bridge_playbook.md` sect. 7.
+  mechanics: `.claude/docs/agent_bridge_playbook/7-gotchas.md`.
 - **`entity_status_changed` is specified in `combat_design.md` sect. 8 but was never built** - the
   name is taken by something that does not exist. **This is now ON the critical path:** Blizzard
   applies a freeze, so the status broadcast has to be real for phase 4 to finish. It was avoidable

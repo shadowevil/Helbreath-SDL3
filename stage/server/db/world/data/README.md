@@ -380,7 +380,7 @@ database records only the newest baseline; dev has recorded 0004 to 0007, so eve
 
 A migration here is `NNNN_<snake_case_description>.sql` with the next unused number and a
 `-- release:` header line, and is never edited or deleted once it has shipped
-(`.claude/docs/team_workflow.md`, migration authoring).
+(`.claude/docs/team_workflow/6-migration-authoring.md`, migration authoring).
 
 ## Changing the shape of a seeded table
 

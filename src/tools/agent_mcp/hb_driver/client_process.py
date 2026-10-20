@@ -1,6 +1,6 @@
 """Launch a debug client, wait for its bridge, stop ONLY that process.
 
-Rules this module enforces (CLAUDE.md, environment.md sect. 3.1, playbook sect. 2):
+Rules this module enforces (CLAUDE.md, environment.md sect. 3.1, agent_bridge_playbook/2-launch-a-client.md):
 - The exe runs from its EXISTING path; a copy elsewhere is a new path and a new firewall prompt.
 - The working directory is bin/client, so assets and client.json resolve.
 - `bin/client/client_d.exe` is the Debug client (Release is client.exe and has NO bridge), so the

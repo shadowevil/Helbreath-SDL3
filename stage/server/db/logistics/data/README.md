@@ -11,4 +11,4 @@ the character and account it names. It is disposable: dropping it and letting th
 
 What WOULD go in here is a migration a schema differ cannot work out on its own - a backfill after a column changes
 meaning, a rename. Name it `NNNN_<snake_case_description>.sql` with the next unused number, give it a `-- release:`
-header line, and never edit or delete it once it has shipped (`.claude/docs/team_workflow.md`, migration authoring).
+header line, and never edit or delete it once it has shipped (`.claude/docs/team_workflow/6-migration-authoring.md`, migration authoring).

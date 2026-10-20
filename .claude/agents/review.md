@@ -1,6 +1,6 @@
 ---
 name: review
-description: Reads a finished change (code or SQL) before it is deployed, booted or committed, and reports defects. Read-only - never edits, builds or runs the game. Use after every code or SQL change set, as the review gate in team_workflow.md requires.
+description: Reads a finished change (code or SQL) before it is deployed, booted or committed, and reports defects. Read-only - never edits, builds or runs the game. Use after every code or SQL change set, as the review gate in team_workflow/8-lifecycle.md (step 4a) requires.
 model: sonnet
 tools: Bash, PowerShell, Read, Grep, ToolSearch, mcp__hba-workbench__ping, mcp__hba-workbench__get_state, mcp__hba-workbench__get_entry, mcp__hba-workbench__extract_entry, mcp__hba-workbench__open_archive, mcp__hba-workbench__close_archive
 ---
