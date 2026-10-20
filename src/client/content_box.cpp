@@ -103,10 +103,12 @@ namespace hb::client
 		// the close ornament at the top-right corner, and the round X seated in its recess
 		void close_geometry(sprite& box, sprite& close, const rect& area, rect& ornament, rect& button)
 		{
-			constexpr float close_recess_x_fraction = 24.0f / 45.0f; // recess centre as a fraction of the ornament
-			constexpr float close_recess_y_fraction = 22.0f / 55.0f; // size, so it tracks any rescaling of the art
-			constexpr int close_offset_x = 7; // nudge the close button right
-			constexpr int close_offset_y = -2; // and up
+			// the thin gold rim's centre in the 68x83 ornament frame (circle fit to the rim pixels: r 22, centre 35.3, 32.4),
+			// as a fraction of the frame so it tracks any rescaling of the art
+			constexpr float close_ring_x_fraction = 35.3f / 68.0f;
+			constexpr float close_ring_y_fraction = 32.4f / 83.0f;
+			constexpr int close_offset_x = 7; // the ornament hangs this far past the panel's right edge
+			constexpr int close_offset_y = -2; // and this far above its top edge
 
 			const int ornament_w = box.get_frame(ui_widgets::content_close_ornament_frame).logical_width();
 			const int ornament_h = box.get_frame(ui_widgets::content_close_ornament_frame).logical_height();
@@ -115,10 +117,11 @@ namespace hb::client
 			const int button_h = x_frame.logical_height();
 			ornament = rect{area.x + area.width - ornament_w + close_offset_x, area.y + close_offset_y, ornament_w,
 			                ornament_h};
-			const int recess_x = static_cast<int>(static_cast<float>(ornament_w) * close_recess_x_fraction);
-			const int recess_y = static_cast<int>(static_cast<float>(ornament_h) * close_recess_y_fraction);
-			button = rect{ornament.x + recess_x - button_w / 2, ornament.y + recess_y - button_h / 2, button_w,
-			              button_h};
+			// ring centre minus half the button, rounded to the nearest pixel (the best an integer placement reaches)
+			const float button_x = static_cast<float>(ornament_w) * close_ring_x_fraction - static_cast<float>(button_w) / 2.0f;
+			const float button_y = static_cast<float>(ornament_h) * close_ring_y_fraction - static_cast<float>(button_h) / 2.0f;
+			button = rect{ornament.x + static_cast<int>(std::lround(button_x)),
+			              ornament.y + static_cast<int>(std::lround(button_y)), button_w, button_h};
 		}
 
 		// the inset of a `radius`-px rounded corner `row` rows in from an edge: 0 on the straight, `radius` at the tip
