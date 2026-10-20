@@ -9,7 +9,7 @@ identity (account + password), the pid file (what this tooling launched), the cl
 (client.json byte copy) and the logout proof (for a position write). Output is JSON on stdout, ASCII
 only; a failure prints `ERROR: ...` on stderr and exits 1. A password is never printed.
 
-Typical run (scratch = working/.claude-working/<role>):
+Typical run (scratch = .claude/scratch/<role>/<task>):
 	hb_flow.py identity-new   --file <scratch>/ident.json
 	hb_flow.py launch         --port 8799 --pid-file <scratch>/pids.txt --backup-dir <scratch>/client_files
 	hb_flow.py create-account --port 8799 --identity <scratch>/ident.json
@@ -44,7 +44,7 @@ bridge.agent_mcp.log = lambda message: None
 
 def repo_path(value):
 	"""A path argument as an absolute path: a relative one is resolved against the repo root (not the
-	cwd), so `working/.claude-working/x/backup` works from anywhere."""
+	cwd), so `.claude/scratch/x/backup` works from anywhere."""
 	return value if os.path.isabs(value) else os.path.normpath(os.path.join(common.repo_root, value))
 
 

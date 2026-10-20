@@ -221,7 +221,7 @@ The current client makes a cast TWO phases, added 2026-09-03 (commit `9ec8c67`):
 A bridge script that clicks the spell row and then clicks the ground fires the second click well
 inside the charge window, so the click is consumed and nothing casts - and because the branch
 returns before the movement code, the player does not move either. That is precisely the symptom
-recorded in `.claude/docs/agent_bridge_playbook/7-gotchas.md` and the `bridge-spell-cast-gotcha`
+recorded in `.claude/docs/agent_bridge_playbook/3c-finding-and-reaching-things.md` and the `bridge-spell-cast-gotcha`
 memory: *"the click is consumed but the cast never fires"*.
 
 **The recipe that should work:** arm the spell, `hb_wait` at least 1400 ms, then `hb_click` the
@@ -737,7 +737,7 @@ above `max_beam_light_intensity`). Harmless
 (unknown keys are ignored) but it is a promise the code does not keep, sitting in the file authors
 copy from.
 
-**H4. `.claude/docs/agent_bridge_playbook/7-gotchas.md` contradicts `CLAUDE.md` on the screenshot
+**H4. `.claude/docs/agent_bridge_playbook/3-the-tools.md` contradicts `CLAUDE.md` on the screenshot
 cap.** The playbook says *"the 20 MB hygiene rule is suspended during a shot-heavy session"*;
 `CLAUDE.md` states the 20 MB cap is a hard user rule restated 2026-09-03, *"not a threshold with an
 exemption for shot-heavy tasks"*. The playbook predates the restatement.

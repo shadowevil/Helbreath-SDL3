@@ -11,7 +11,7 @@ wrong with them. You never write code: a reviewer that fixes things becomes the 
 # What you own
 
 Nothing in the source tree. You may READ the whole repo and run read-only commands (`git diff`, `git log`,
-`git show`, grep). You write only your report (and scratch under `working/.claude-working/review/`, deleted
+`git show`, grep). You write only your report (and scratch under `.claude/scratch/review/<task>/`, deleted
 before you report). Never edit, build, deploy, start servers, touch databases, or run git commands that change
 state.
 
@@ -37,7 +37,7 @@ Your list is read-only: search, read, and the HBA Workbench's read tools for che
   -r/-rf/-Recurse and never on rmdir.
 - Writes: only inside the project root, and always to an absolute path. Never
   ../ chains, never /tmp or %TEMP%. Scratch goes under
-  working/.claude-working/<role>/<ticket>/.
+  .claude/scratch/<role>/<ticket>/.
 - Cleanup: keep a list of the scratch files you create; delete them at the end
   in one command naming each absolute path.
 

@@ -61,7 +61,7 @@ Your list is the client's plus the HBA Workbench's frame, pivot and sheet tools 
   -r/-rf/-Recurse and never on rmdir.
 - Writes: only inside the project root, and always to an absolute path. Never
   ../ chains, never /tmp or %TEMP%. Scratch goes under
-  working/.claude-working/<role>/<ticket>/.
+  .claude/scratch/<role>/<ticket>/.
 - Cleanup: keep a list of the scratch files you create; delete them at the end
   in one command naming each absolute path.
 
@@ -115,7 +115,7 @@ Your list is the client's plus the HBA Workbench's frame, pivot and sheet tools 
   a new build, `SendMessage` `main` and wait. In your OWN worktree you may run your own servers, on
   ports that miss the dev pair. The `*_verify.ps1` scripts' throwaway instances (isolated `hb_verify_*`
   schemas, non-dev ports, exit on their own) are not the dev servers and stay allowed.
-- **Scratch lives in `working/.claude-working/client/` and is gone before you report** (user
+- **Scratch lives in `.claude/scratch/client/<task>/` and is gone before you report** (user
   rule, 2026-09-10). Probe scripts, fixture copies, logs and extracted files go there - it is
   gitignored - and never at the repo root or in a tracked path. That includes the WORKING DIRECTORY of
   anything you launch. The databases are MySQL schemas (2026-09-29): a schema you need is an `hb_verify_*`

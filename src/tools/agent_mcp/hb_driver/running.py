@@ -44,7 +44,7 @@ def launch_client(port, exe=None, work_dir=None, start_screen=client_process.def
 	mute: see mute_modes. With "config" the Settings tick is READ back as proof on the main menu; on a
 	logged-in start screen (charselect, charcreate) the proof is client.json's audio.master_muted
 	instead (flows.prove_launch_mute, HB-0217). restore_window: un-minimize it (a minimized client returns stale
-	screenshots and can mis-map probes). backup_dir (under working/) also writes the file copies.
+	screenshots and can mis-map probes). backup_dir (under .claude/scratch/) also writes the file copies.
 	"""
 	if mute not in mute_modes:
 		raise common.flow_error("mute must be one of {}".format(mute_modes))

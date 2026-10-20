@@ -133,8 +133,8 @@ def deny(reason):
 
 def combine_deny(*verdicts):
     """One PreToolUse deny combining every non-None verdict's reason, or None if none denied. A
-    PreToolUse hook returns a single decision, so std_guard's C++-standards deny and W3's
-    write-outside-root deny (independent checks on the same Write/Edit/MultiEdit/NotebookEdit call)
+    PreToolUse hook returns a single decision, so std_guard's C++-standards deny and another rule's
+    deny (independent checks on the same call)
     are merged here rather than one silently overwriting the other."""
     reasons = [v["hookSpecificOutput"]["permissionDecisionReason"] for v in verdicts if v]
     if not reasons:

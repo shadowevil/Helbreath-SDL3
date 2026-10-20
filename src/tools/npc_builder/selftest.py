@@ -179,7 +179,7 @@ def check_doll(comp, store):
 
 def check_tint_drafts(comp, catalog):
 	"""Drafts round-trip through drafts.json, take the next free ids, export a proposal and recolour like a live id."""
-	root = os.path.join(cfg.REPO, "working", ".claude-working")
+	root = os.path.join(cfg.REPO, ".claude", "scratch", "npc_builder_selftest")
 	os.makedirs(root, exist_ok=True)
 	scratch = tempfile.mkdtemp(prefix="selftest_tints_", dir=root)
 	try:

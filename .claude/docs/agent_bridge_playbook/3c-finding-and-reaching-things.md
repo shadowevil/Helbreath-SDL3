@@ -45,7 +45,7 @@ and take a closed key set (an unknown key is refused, naming the valid ones).
   `map_light: "cycle"` map** (`indoor` and `night` maps hold their own light). `hb_get_state` reports
   `sky_time_override` (null while following the server). Put it back with `"off"` when you are done.
 - **Cast at an entity: `hb_cast_at {object_id, spell?, timeout_ms?}`** (HB-0361; replaces aiming a spell at a tile,
-  where 3 of 22 casts landed). It does the two clicks of a cast (sect. 7) with no pixel: arms `spell` through the
+  where 3 of 22 casts landed). It does the two clicks of a cast (Gotchas below) with no pixel: arms `spell` through the
   spell book (opens it, finds the circle page, clicks the row, closes it again so it does not cover the aim), resolves
   the entity's CURRENT point through `entities`, clicks it and waits for the cast (`timeout_ms` default 6000, max
   60000). `spell` is the internal name (`heal`), `spell_heal` or the label. **Pass `spell` only when none is armed**:
@@ -57,3 +57,84 @@ and take a closed key set (an unknown key is refused, naming the valid ones).
   no attack spell (HB-0356; Pool01 knows heal, stamina_recovery, defense_shield, recall, and a heal on an NPC comes
   back `spell_cast_cancelled`), so `spell_hit` is covered only by the fake-bridge smoke test. Ran live on Pool01: the
   arm, the aim and the cancelled outcome; call a LANDED cast `unverified` until a kit has an attack spell.
+
+## Gotchas
+
+*Moved here from sect. 7 (HB-0703): the attack, cast, click-result, facing and pickup gotchas.*
+
+- **Attack modes in the probe and journal are `safe_mode` and `force_held`** (HB-0378, 2026-10-06). They replace
+  `safe_attack`, `safe_attack_spell`, `safe_attack_toggle` and `ctrl_down`.
+  - `safe_mode` is the Ctrl+A latch, raw.
+  - `force_held` is Ctrl held at that moment.
+  - The same two bits travel on the wire as `attack_modes` (bit0 safe, bit1 force) on `attack_request` and
+    `spell_release_request`, and on the `attack_request_sent` / `spell_release_sent` journal rows.
+  - `attackable` follows the shared `game::may_strike(permission, safe_mode, force_held)`:
+    - a hostile target (permission `allowed`: an enemy faction, an enemy-nation player or a criminal) is always
+      attackable;
+    - a non-hostile target (`needs_force`) needs Ctrl with safe mode OFF, and is never attackable with safe mode ON;
+    - `forbidden` never is.
+  - Safe mode defaults to OFF. Cast targeting still reads the latch alone; Ctrl changes melee and shots only.
+  - History: the 2026-09-06 armed-value fix and the 2026-09-07 rename and split (`spells.md` 4.58) are superseded by
+    this entry.
+- **A spell cast is TWO clicks, and the wind-up sits between them.** Rewritten 2026-09-06; every
+  earlier version of this entry is wrong, including the "arm, then wait for the wind-up, then click"
+  advice, which is now backwards.
+  1. **Click the spell row.** That alone sends `spell_arm_request` - no local pose, circle or voice.
+     The server answers `spell_cast_begin` ~30 ms later carrying the authoritative `cast_ms`, and the
+     wind-up starts. `spell_charge_seconds` is no longer the source of truth for its length.
+  2. **Click the target.** The aim is EXPECTED during the wind-up and is no longer swallowed; a
+     release landing mid-wind-up does not fire early, the server waits its own `cast_ms` out and then
+     sends `spell_cast_resolved`. That resolve is what consumes the arm.
+  A measured clean run, aiming out of range first (client-uptime ms):
+  ```
+  370242  packet_out spell_arm_request      <- the SPELL ROW click, no world click
+  370288  packet_in  spell_cast_begin cast_ms=1280
+  370591  packet_out spell_release_request  <- aim 303 ms INTO the wind-up, not swallowed
+  370622  packet_in  action_notice          <- "That is out of range." - STILL ARMED
+  370975  packet_out spell_release_request  <- second aim, no second arm
+  371571  packet_in  spell_cast_resolved    <- exactly cast_ms after begin; one arm, one mana
+  ```
+  **A refused aim leaves the spell armed**, so `out_of_range` / `no_valid_target` / `magic_forbidden`
+  cost you a click, not the cast. `cast_interrupted` / `cast_failed` disarm. To cast at a creature, NPC or player,
+  use `hb_cast_at` (sect. 3c) - it does both clicks and reports the outcome; `hb_get_state` `armed_spell` says what is
+  armed, so no probe or screenshot is needed to find out. Aiming at a TILE by hand is still possible but unreliable.
+- **No spell fizzles yet** (user ruling, 2026-10-06, HB-0261). Magic failure is not built: `spell_success_chance` is 100
+  at every INT (the lowest spell requirement is INT 12). When it lands, the roll is made once at the RELEASE (the target
+  click), never during the wind-up, against INT and later a skill value; release timing will not change the odds. A
+  `cast_failed` ("Your casting failed.") today therefore means the spell was unimplemented when armed, not a roll.
+- **`cast_click_ignored` now has a THREE-value `reason`**, not two: `"charging"` (a local dev-page
+  cast still predicting its own wind-up), `"cancel_too_early"` (a right click after the aim is on the
+  wire - that cast is committed), and `"aim_sent"` (a further world click while a release is already
+  in flight; the server drops a second release as an anti-cheat signal, so the client will not send
+  one). Same channel, same type, same fields.
+- **The wind-up need not live inside one `hb_batch`**: the aim is expected during the wind-up, so a model round
+  trip between the row click and the target click is harmless. What still must be batched is anything measuring the
+  wind-up's own timing.
+- **A world click that resolves to NOTHING is silent.** `hb_click` reports `ok` whether it attacked,
+  walked, started a pickup or did nothing (`consumed by world` says only that nothing in front took it). Worst case, measured 2026-09-06: a click on the
+  player's own click box starts a pickup and returns before entity targeting, and the box covers the tile NORTH
+  of the foot tile (and reaches 2 tiles up) - so a ground click there is a pickup, and `hb_probe` at that pixel
+  reported `attackable: true`. Twenty clicks produced zero `attack_event`s before this was spotted. **Retired by
+  batch 2 as a trap, not as a fact:** the probe's `on_self_box` says it in advance, `hb_entities` finds a point on
+  the target's own art that a click really reaches (or says `blocked_by: self`), `hb_click_entity` refuses a blocked
+  one, and `hb_walk_to` / a `step` fallback walk to the tile north without a click. The tile itself is still not
+  clickable.
+- **An aim click that lands on an open dialog leaves NO trace.** The dialog consumes it before the cast
+  code sees it, so there is no `packet_out` and not even the `client.warnings` / `cast_click_ignored` a
+  genuinely ignored world click records. Measured 2026-09-15: a self-cast aimed at screen centre (427,240)
+  fell inside the still-open spell book (~(315,76)-(537,394)) and produced zero journal events. Since batch 1
+  (2026-10-05) the click itself is no longer silent: its reply says `consumed by window dialog:spell_book` and
+  `ui.window/click_consumed` is journalled, and the probe's `covered_by` names the dialog before you click. The cast
+  code still sees nothing, so close any dialog covering the tile you aim at.
+- **Turning in place (`facing_change_request`) is a right-button HOLD, not a click.** `hb_mouse_down`
+  with `right:true` on a tile other than your own, wait at least 0.1 s (`facing_throttle_seconds` in
+  `in_game_screen.cpp`, which fires `face_cursor`), then `hb_mouse_up`. The journal shows
+  `state.player/facing_requested`. Measured 2026-09-28. A click target north of the player is also
+  swallowed by the player's own click box at 2 tiles, not just 1 (`on_self_box` in the probe says so;
+  `self_hides_pick` cannot: it is true on any uncontested ground). To face a tile, hold the right button on a point
+  `hb_tile_to_screen` reports as not `on_self`.
+- **Picking up is a click on your OWN sprite, standing still ON the item's tile.** For example,
+  `hb_click {960,500, space:"window"}` at 1920x1080. `begin_pickup` silently does nothing while you
+  are moving or busy (`in_game_screen_interaction.cpp:423-427`), and sends no request when your tile holds no item (`:451`).
+  Walk onto the tile (`hb_walk_to {x, y, wait:true}`; an item row in `hb_entities` gives the tile), then click.
+  Measured 2026-09-28: `pickup_request` 17 ms after the click.

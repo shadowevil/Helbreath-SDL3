@@ -114,7 +114,7 @@ what has actually bitten someone. All of it was measured 2026-09-03.
 - **Several conditions mean ANY, not ALL** (HB-0160, decided: there is NO all-of mode). The first condition to
   match ends the wait and is named in the reply (`index`); up to 16, `timeout_ms` up to 60000. To require two
   things, chain waits in one `hb_batch` (`hb_wait_for` is a batch step), each with its own condition, and mind the
-  registration rule in sect. 7. The reply lists the last 10 trail events by default; `trail` = `true` (all),
+  registration rule in the Gotchas below. The reply lists the last 10 trail events by default; `trail` = `true` (all),
   `false` (none) or N (the last N). The event that fired is always shown.
 - **`hb_wait_for {conditions, timeout_ms, max_events:N}` COUNTS** (HB-0361; N 1..500, 1 or omitted = the first).
   It keeps waiting for N matching events and returns all of them, oldest first, each with the index of the condition
@@ -130,3 +130,15 @@ what has actually bitten someone. All of it was measured 2026-09-03.
   registers, so register it BEFORE its trigger (`hb_walk_to wait:true` and `hb_flow` already do).
 - **`hb_journal_drain` refuses an unknown key** and names the ones it takes (a misspelt `channel`, say), instead of
   silently running a different query. `hb_journal_config` is batchable, so a quiet-the-flood step can open a batch.
+
+## Gotchas
+
+*Moved here from sect. 7 (HB-0703): the wait-ordering gotcha.*
+
+- **A `hb_wait_for` placed AFTER its own trigger in one `hb_batch` can miss the event.** Measured
+  2026-09-05: an `hb_click` step that fired a cast, followed immediately by
+  `hb_wait_for {channel: "visual.effect", type: "spell_start"}`, reported TIMED OUT - while the
+  reply's own `since` trail contained that exact `spell_start`. This is the documented contract (a
+  wait matches from `next_seq()` at REGISTRATION, so anything that already happened is behind it),
+  but it reads as a broken tool and has now cost one session. Put the wait BEFORE the action, or
+  read the returned trail instead of trusting the verdict.

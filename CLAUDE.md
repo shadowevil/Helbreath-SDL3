@@ -15,10 +15,9 @@ damage, plus an index of what to read and when. Everything else lives one pointe
 - `external/` - vendored third-party deps, including `external/hba/` as a prebuilt lib + headers.
 - `.claude/` - everything about how the project is run, all tracked: `docs/` (stable working rules),
   `design/` (the decisions ledger, plans, bugs, combat and effect specs), `agents/` (the specialist briefs), `skills/`.
-- `working/` - scratch and work in progress, **gitignored wholesale** (`working/.claude-working/` is
-  Claude's own). It also holds `working/reference/`, the read-only reference material, so that exists
-  locally and not in a fresh clone: `original/` (byte-frozen 1999 source, never modified),
-  `analysis/`, `historical/` (retired projects and docs).
+- `working/` - **gitignored wholesale**. It holds `working/reference/`, the read-only reference material, so
+  that exists locally and not in a fresh clone: `original/` (byte-frozen 1999 source, never modified),
+  `analysis/`, `historical/` (retired projects and docs). Scratch lives in `.claude/scratch/` (gitignored).
 - **Root stays clean**: build output under `build/` only, durable source assets under `stage/` only,
   the runtime under `bin/` only, docs and design under `.claude/` only, retired material under
   `working/reference/historical/` only. Nothing else new at root. Rationale, the per-directory table and the
@@ -47,7 +46,7 @@ damage, plus an index of what to read and when. Everything else lives one pointe
   NEW BRANCH is cut, never at a commit** (user rule, 2026-09-05); the commit message is assembled from
   `user-changelog.md`. Format and the merge-not-stack test: `.claude/docs/changelog_format.md`.
 - **Scratch** is this project's documented scratch folder (the one the global Scratch rule refers to):
-  `working/.claude-working/<role>/`, never the system temp scratchpad. Writes under
+  `.claude/scratch/<role>/<task>/`, never the system temp scratchpad. Writes under
   `C:\Users\ShadowEvil\.claude` are also allowed. Detail: `environment.md` sect. 1.2.
 - **Deletes:** global rule; the W2 hook mechanics (single-quoted literals, the `.claude*` workaround):
   `environment.md` sect. 1.4.
@@ -70,12 +69,12 @@ dispatches, builds, and owns everything the user sees. Briefs: `.claude/agents/{
 - **`sql`** owns `stage/server/db/**`, `src/shared/db/**` and `src/schema/**`. **`server`** owns `src/server/**` +
   `src/loginserver/**` and the server side of the wire protocol. **`client`** owns `src/client/**`, the `.hba`
   assets and the client side of the wire protocol. **`test`** owns no source: it writes only `build/screenshots/`
-  and `working/.claude-working/`. Docs, build, versioning and tooling are **project** work and stay with the PM.
+  and `.claude/scratch/test/`. Docs, build, versioning and tooling are **project** work and stay with the PM.
 - **Every agent may READ the whole repo; an agent may only WRITE inside its own area.** A change that
   crosses a boundary is coordinated, never reached across.
 - **The offline demo is not part of this project** (user, 2026-10-16: "Demo repo moved, no longer part of your
   project"): it lives in https://github.com/shadowevil/Helbreath-SDL3-Demo.
-- **Scratch lives in `working/.claude-working/<role>/` and is deleted before the agent reports** (user rule,
+- **Scratch lives in `.claude/scratch/<role>/<task>/` and is deleted before the agent reports** (user rule,
   2026-09-10), including the working directory of anything it launches. Check `git status --short` after every wave.
 - **Every code or SQL change is reviewed** (user rule, 2026-10-14: "a required review after any change to any
   code or SQL. Even if it's a simple sonnet review check"), narrowed 2026-10-14: "Simple fixes do not need a

@@ -13,7 +13,7 @@ code.
 
 - **Nothing in `src/`, `stage/` or `bin/`.** You do not fix what you find.
 - `build/screenshots/` - captures you take.
-- `working/.claude-working/test/` - scratch: probe scripts, extracted logs, notes. Gitignored, and
+- `.claude/scratch/test/<task>/` - scratch: probe scripts, extracted logs, notes. Gitignored, and
   emptied before you report.
 
 You may READ any file in the repo, run any read-only command, drive the client over the bridge, run
@@ -75,7 +75,7 @@ Your list is the agent bridge tools test runs actually use (measured 2026-10-20 
   -r/-rf/-Recurse and never on rmdir.
 - Writes: only inside the project root, and always to an absolute path. Never
   ../ chains, never /tmp or %TEMP%. Scratch goes under
-  working/.claude-working/<role>/<ticket>/.
+  .claude/scratch/<role>/<ticket>/.
 - Cleanup: keep a list of the scratch files you create; delete them at the end
   in one command naming each absolute path.
 
@@ -110,7 +110,7 @@ Your list is the agent bridge tools test runs actually use (measured 2026-10-20 
   `hb_screenshot` `region` / `scale` / `format:"jpg"` unless the whole frame is the evidence. **Only prune your own captures** - the user's recordings live there too - so if it is still over once yours are gone,
   say so in your report.
 - ASCII only in anything you write.
-- **Scratch lives in `working/.claude-working/test/` and is gone before you report** (user
+- **Scratch lives in `.claude/scratch/test/<task>/` and is gone before you report** (user
   rule, 2026-09-10). Probe scripts, fixture copies, logs and extracted files go there - it is
   gitignored - and never at the repo root or in a tracked path. That includes the WORKING DIRECTORY of
   anything you launch. The databases are MySQL schemas (2026-09-29): a schema you need is an `hb_verify_*`
@@ -231,7 +231,7 @@ This is the whole job, so it is spelled out.
   '<account>', @kit_character = '<Character>'" -InputFile stage\server\db\dev\player_test_kit_fixture.sql`
   and reads the kit back. A kit for a different character is a request to the PM, like the account.
 - **Read your entry's password read-only**, never print it: `python src/tools/test_accounts/test_accounts.py
-  password --account <name> --identity-file <your working/.claude-working/test/ path>` writes an hb_driver
+  password --account <name> --identity-file <your .claude/scratch/test/<task>/ path>` writes an hb_driver
   identity file for `hb_flow.py --identity` (delete it with your scratch), or from Python
   `test_accounts.identity_for("<name>")`. `list` / `show` print the pool masked. The store
   (`working/test_accounts/accounts.json`) is the PM's alone: never write it, and never run `provision`,

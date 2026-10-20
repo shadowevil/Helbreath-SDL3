@@ -16,7 +16,7 @@ flows" lists the API). With the MCP host, the `hb_flow` tool runs the same flows
   probe-measured calibration - cached per client connection, `recalibrate:true` re-measures it after a camera
   zoom - for an off-screen tile or a client without the command. A CLI path argument (`--backup-dir`, `--pid-file`, `--proof-file`, `--identity`) may be
   relative: it resolves against the repo root. So may the MCP `identity_file` (HB-0625): relative = from the repo
-  root, e.g. `hb_flow {flow:"login", identity_file:"working/.claude-working/<role>/pool02.json"}`.
+  root, e.g. `hb_flow {flow:"login", identity_file:".claude/scratch/<role>/<task>/pool02.json"}`.
 - **`logout` ends on the main menu by default; `to:"login"`** (CLI `--to login`) goes on to the login screen
   (HB-0625).
 - `click_tile` / `step` judge a walk by its progress and report `ended` (`arrived` / `stopped` / `timeout`),

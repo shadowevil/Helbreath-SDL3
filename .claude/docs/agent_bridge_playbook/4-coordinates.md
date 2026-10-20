@@ -68,3 +68,16 @@ exact pixel of a tile when a test needs to click one.
 **The tile pitch is not 32 logical px square:** measured 34 x 25.5 at `ui_width` 853 (2026-09-30). Do not measure
 or calibrate it to aim: `hb_tile_to_screen` reports a tile's pixel and whether a click there round-trips to it
 (`hb_driver`'s `world.aim_tile` still probes, for the flows that click).
+
+## Gotchas
+
+*Moved here from sect. 7 (HB-0703): the camera-lock and HUD-click gotchas.*
+
+- **Camera-locked coordinates.** See above - do not reuse a screen pixel between moves; resolve the tile or
+  entity again (`hb_tile_to_screen`, `hb_entities`) or skip the pixel (`hb_walk_to`, `hb_click_entity`).
+- **HUD clicks are consumed** before world commands; a click just outside a button falls through to the
+  world (probe reports `on_hud` / `on_stance_button` so you can tell). **The hit region is far wider
+  than the visible panel** - measured 2026-09-06 at `ui_width` 853, window (672,900) and (300,990)
+  both probe `on_hud:true` and silently swallow a world click, while (200,1000) - lower AND further
+  left - does not. The chat overlay counts as HUD. Practically: **probe before every world click
+  below roughly y=780 output px**, or a move batch does nothing and says nothing.

@@ -1,0 +1,18 @@
+{
+  "id": "HB-0703",
+  "summary": "Hook citations + drop project W3; spread playbook gotchas into area sidecars",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-20T20:17:46Z",
+  "updated": "2026-10-20T20:47:48Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User 2026-10-20: (1) hook change - repoint stale team_workflow/playbook/environment citations in .claude/hooks (w1, d1, RULES.md 393/411/1117/2316, hooklib/paths.py:11) and drop the project W3 (writes outside the project root), which moves to the global write guard; staged, reviewed, installed. (2) spread agent_bridge_playbook sect. 7 gotchas into the per-area sidecars.\n"
+}

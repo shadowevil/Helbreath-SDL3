@@ -25,7 +25,7 @@ import tempfile
 ARCHIVE_REL = ("stage", "client", "data", "general.hba")
 ENTRY = "data/lang.json"
 HBACLI_REL = ("..", "hba-lib", "build", "bin", "x64", "release", "hbacli.exe")
-SCRATCH_REL = ("working", ".claude-working", "tools")
+SCRATCH_REL = (".claude", "scratch", "tools", "check_lang_keys")
 SOURCE_DIR = ("src", "client")
 SOURCE_EXT = (".cpp", ".h")
 WAIVER = re.compile(r"//\s*lang-ok:\s*\S")

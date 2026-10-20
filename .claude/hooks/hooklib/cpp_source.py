@@ -31,7 +31,7 @@ DIFF_SPAN_MAX_LINES = 50_000
 HEADER_EXT = (".h", ".hpp", ".hh", ".inl")
 SOURCE_EXT = (".cpp", ".cc", ".cxx")
 SRC_AREAS = ("client", "server", "shared", "loginserver", "tools", "schema")
-SKIP_SEGMENTS = ("/external/", "/reference/", "/working/", "/build/", "/.backups/")
+SKIP_SEGMENTS = ("/external/", "/reference/", "/working/", "/.claude/scratch/", "/build/", "/.backups/")
 
 
 def repo_rel(path):

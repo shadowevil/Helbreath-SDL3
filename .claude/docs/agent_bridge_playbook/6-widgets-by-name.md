@@ -76,3 +76,15 @@ and `char_select.slot0` to (136,142), matching the figures below exactly.
   Create ~(374,382), Clear ~(460,382), Cancel ~(546,382).
 
 In-world, do NOT use hardcoded logical coords - use `space:"window"` + `hb_probe`.
+
+## Gotchas
+
+*Moved here from sect. 7 (HB-0703): the stale-bounds gotcha.*
+
+- **`hb_widgets` can report STALE BOUNDS for a dialog that re-centres.** Measured 2026-09-06: the
+  Spell Book was reported at logical (315,91) while it was actually drawn at ~(707,131). The hit area
+  follows the DRAWING, not the report, so `hb_click_widget` on a row silently no-ops - it returns
+  `ok`, nothing happens, and a `hb_wait_for` on the effect it should have produced then times out and
+  reads as "the arm never landed". It cost a large share of one agent's verification budget. If a
+  widget click does nothing, screenshot and compare the drawn position against the reported one
+  before believing the report.

@@ -22,7 +22,7 @@ Repo root = `$(SolutionDir)`, contains `helbreath.slnx`.
 | `stage/` | source assets, split for 100% client/server separation: `client/data/*.hba` (the archive set), `server/db/` (migrations), `shared/maps/` (`.map` tiles - each side deploys its own copy). Pipeline/analysis intermediates live under `working/reference/analysis/`, never here |
 | `bin/` | self-contained runtime (`bin/client`, `bin/server`): each build deploys assets here and pulls the built exe + dlls out of `build/`; configs/logs persist across rebuilds |
 | `working/reference/` | read-only reference, local only because `working/` is gitignored: `original/` (byte-frozen 1999 source, keeps original casing), `analysis/` (original-game docs), `historical/` (retired tooling/docs - see its `README.md`), plus prior-work art/metadata (`png_sprites.7z`, `sprites_final/`, `item_sprite_metadata.json`, `pak_editor_settings/`) |
-| `working/` | scratch / work-in-progress, gitignored wholesale (`working/.claude-working/` is Claude's own scratch) |
+| `working/` | reference material, gitignored wholesale (scratch moved to `.claude/scratch/` on 2026-10-20, HB-0704) |
 | `build/` | ALL transient output - bin, obj, tool runs; git-ignored; fully regenerable |
 
 **Root hygiene rule**: build output goes only under `build/`; durable source assets only under

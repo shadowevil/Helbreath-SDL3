@@ -58,7 +58,7 @@ Highlights:
   map from the player's tile: a short and a long walk, an unreachable click and a click on a creature, each under
   A* (shipped), A* flat and Jump Point Search, pre-check off then on. The reply is a table (first ms = cold scratch,
   warm median ms, nodes, tiles scanned, steps, cost, verdict) plus the rows whose path cost or end differs from the
-  shipped A* (the correctness check). `fixture` (inside the repo; scratch goes in `working/.claude-working/<role>/`)
+  shipped A* (the correctness check). `fixture` (inside the repo; scratch goes in `.claude/scratch/<role>/<task>/`)
   also saves the timed map for `path_bench.exe --fixture` to replay in Release. The client's frame is held while it
   runs (seconds in Debug). Each real click also journals `state.player path_planned`, and `hb_get_state`'s `path`
   object holds the Debug tab's picks and the last 16 requests. A session whose MCP host predates the tool runs the
@@ -95,3 +95,66 @@ Highlights:
   is click-only**, so anything needing sustained directional input (walking into a wall to provoke
   a server `move_reject`) has no reachable input path: click-to-move pre-filters against the
   client's own collision copy and never sends a step onto a blocked tile.
+
+## Gotchas
+
+*Moved here from sect. 7 (HB-0703): the state, modifier, drag, screenshot and batch gotchas.*
+
+- **`hb_get_state` carries the world's own keys, but no positions or creatures.** Everywhere: `screen`,
+  `transitioning`, `cursor_visible`, `mouse_x/y`, `latch_*`, `server_ping_ms` (in-world), `frame_rendered`. In
+  the world also `character`, `object_id`, `spawned` (the first world frame has run - wait for it before a
+  probe), `sky_time01`, `sky_time_override` (null unless `hb_set_time_of_day` froze it), `self_box`, `map {id,
+  name, light, weather}` plus the flat `map_id` (a `wait_for` state condition reads
+  only top-level keys), `hp` / `hp_max` / `mp` / `mp_max` and `armed_spell` (HB-0361, in the entered world only; flat, so
+  `{"state":"hp","equals":..}` works; `armed_spell` is `{id, name, display_id, state: armed|released}` or null once the
+  cast resolves - measured defense_shield armed, null after the resolve, mp 82 -> 63), `modal_open` and `windows[]` (`{name, modal, x, y, w, h}`, back to front); a menu has
+  `spawned:false` and none of those. `audio` and `memory` are on every screen (sect. 3). The font-cache fields are gone. Creatures and ground items are
+  `hb_entities`, a tile's pixel `hb_tile_to_screen`, and what is under one point `hb_probe`. `hb_probe` only returns world detail IN THE WORLD - the in-game
+  screen is the only one that implements it, so probing a menu returns an empty `detail` (only `frame_times`
+  comes back). Its fields are nested under `detail`, and are conditional: `on_stance_button` appears only when
+  `on_hud`, `world_tile`/`entity_id` only when not, and `creature_id` only when the pick is a creature.
+- **Held modifiers go through `hb_modifiers`** - and ONLY through it. `screen_context::shift_down` /
+  `ctrl_down` / `alt_down` are refreshed every frame from `SDL_GetModState()`
+  (`window::current_modifiers`, `src/client/window.cpp:124-131`), so a bridge event's `shift`/`ctrl` flags decorate that one event
+  and are erased everywhere else; there is no `key_up` in the client's vocabulary either. The latch
+  is ORed over the hardware state in `set_input_modifiers`, which is what makes Alt criticals, Shift
+  run/dash and held-Ctrl force attack reachable at all. Built 2026-09-05 - this entry previously said
+  no held modifier could be injected, which was true until then.
+  - Only the keys you name change, so `{"alt":true}` does not release a held shift; `false` RELEASES
+    the latch rather than forcing the key off, so a person typing at the real keyboard still works.
+  - **Release what you latch, in the same batch.** A forgotten alt makes every later attack critical
+    and the next test inherits a client that is lying to it. Bare `hb_modifiers` reads the latch back,
+    and `hb_get_state` carries it as `latch_shift` / `latch_ctrl` / `latch_alt` - FLAT keys, so
+    the condition `{"state":"latch_alt","equals":true}` resolves (a nested object would not). Every
+    `hb_wait_for` takes `{"conditions": [ ...conditions ], "timeout_ms": N}`; a bare condition is refused.
+  - A key chord still works and is still preferable where it fits: `hb_key {name:"a", ctrl:true}` is
+    delivered, which is why force attack is a latched Ctrl+A.
+- **A drag is `hb_mouse_down` -> `hb_mouse_move` -> `hb_mouse_up`, in ONE `hb_batch`.** `click` still
+  injects move + button-down + button-up atomically, so it can never express a drag; the two halves
+  are their own commands (`mouse_down` / `mouse_up` on the wire, same `x,y,space,right,shift,ctrl`).
+  Batch the whole gesture: between two tool calls the client sits holding the button, and a release
+  that never arrives leaves the next test driving a client mid-drag. Nothing tracks the button on the
+  bridge side - the screens hold that state, exactly as they do for a real mouse - so an unmatched
+  `mouse_down` is YOUR unmatched press to release. This is what makes the drag-only surfaces
+  reachable: the chat resize grip (drag the corner, watch the clamps), and the BAG window's item
+  tooltip, which `inventory_dialog.cpp::render_cursor_overlay` draws only while `m_drag_guid != 0`
+  (plain hover just lights a highlight). Example, dragging the chat grip 60 logical px right and down:
+  ```json
+  [{"tool":"hb_mouse_down","arguments":{"x":381,"y":110}},
+   {"tool":"hb_mouse_move","arguments":{"x":411,"y":140}},
+   {"tool":"hb_mouse_move","arguments":{"x":441,"y":170}},
+   {"tool":"hb_mouse_up","arguments":{"x":441,"y":170}}]
+  ```
+  Move in SEVERAL steps, not one: a grip that tracks the pointer per motion event gets one sample from
+  a single jump, and a drag that must cross a threshold may never register it.
+- **Screenshots are 4-6 MB** full-window PNGs (measured 3.7 MB in 2026-09, 4.4-5.7 MB since), so four of them
+  exhaust a quarter of the budget. `hb_screenshot` takes `region`, `scale` and `format:"jpg"` now (sect. 3): use them.
+  **The 20 MB cap on `build/screenshots` is HARD** (CLAUDE.md). Crop to the region you are asserting on rather than
+  keeping full frames, and prune as you go rather than at the end - passes have peaked at 190 MB and
+  300 MB by deferring it.
+- **Two back-to-back `hb_click` steps in ONE `hb_batch` register as a double-click.** There is no
+  double-click action and none is needed - that is how a potion gets used. Undocumented until
+  2026-09-06; it works, and it is the only way to express one.
+- **`hb_batch` has a 180 s sequence budget.** A batch of 20 x `hb_wait 10000` aborted at step 18 with
+  `sequence exceeded its 180s budget`, leaving the client partway through the sequence. Batching long
+  waits to sit out a regen window does not work; break it into several batches.

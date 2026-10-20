@@ -1,5 +1,5 @@
 """Self-test for test_accounts.py: the store, the lock, leases and masking, with hb_player, the world log,
-the kit and the client stubbed. Runs against a temp store under working/.claude-working/pm/ (deleted after).
+the kit and the client stubbed. Runs against a temp store under .claude/scratch/test_accounts_selftest/ (deleted after).
 
 	python src/tools/test_accounts/test_accounts_selftest.py
 
@@ -19,7 +19,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import test_accounts as ta  # noqa: E402
 
-scratch_root = os.path.join(ta.repo_root, "working", ".claude-working", "pm")
+scratch_root = os.path.join(ta.repo_root, ".claude", "scratch", "test_accounts_selftest")
 concurrent_checkouts = 4
 # The stub kit sleeps this long, so concurrent checkouts overlap for real.
 stub_kit_s = 0.2

@@ -86,7 +86,7 @@ def _checked_name(name):
 
 def logout_proof_around(action, proof_file, name, timeout_s=server_logs.logout_save_wait_s, db_config=None):
 	"""Run `action()` (a logout, switch or quit); with `proof_file`, wait for `name`'s logout save in the world
-	log and write the proof there (under working/). The log watch is marked BEFORE the action, and the file
+	log and write the proof there (under .claude/scratch/). The log watch is marked BEFORE the action, and the file
 	and name are checked before it too, so a bad argument never costs a logout. Returns the action's result
 	dict with `logout_proof` added (and `logout_proof_file`)."""
 	watch = None

@@ -1,5 +1,12 @@
 # hook rules
 
+> **2026-10-20 (HB-0703): the project now runs ONE hook rule, LK1 (LK1c, LK1k: a lang key without a `lang.json`
+> entry), log-only.** User: "Remove [local W2], duplicate of global W2 rule", "[W3] Retire now", and "The read only
+> hooks that are local we can scrap except for lang key without a lang.json". W2 (deletes) and W3 (writes outside the
+> project) are enforced by the global write guard (`~/.claude/hooks/write_guard.py`); W1, W5, G1, D1, every C rule, A1,
+> F1, P1, P2, PT1, S1 and WK1 were retired, their modules and the shell and agent entry points deleted. Everything below
+> is history; each retired section keeps its heading and number because they are cited elsewhere.
+
 One section per rule the user has stated, whether or not a hook can check it. Each rule's text in its
 owning doc points here by id.
 
@@ -11,63 +18,52 @@ self-test cases. Split out of the one-file `hb_hooks.py` on 2026-09-29 as a pure
 messages, rule ids and `ENFORCE`; replay counts, self-test total and deny output byte-identical.
 
     .claude/hooks/
-      audit_filters.py    offline CLI: the whole-file filter audit (sect. 32), not a hook
-      std_guard.py        PreToolUse Write|Edit|MultiEdit|NotebookEdit  -> action write
-      shell_guard.py      PreToolUse Bash|PowerShell                    -> actions execute, delete, write, read
-      agent_guard.py      PreToolUse Agent|Task                         -> action dispatch
-      replay.py           offline: the same rule modules over recorded transcripts
-      replay_dump.py      offline: D1 over transcripts, with the tool results and what the agent did next (sect. 36); default data file working/.claude-working/hooks/d1_candidates.jsonl
-      analyze_dump.py     offline: D1 hit counts, extra-turn cost model and threshold sweep over that file (sect. 36)
-      hooklib/            output.py      hit log (build/hooks/hits.jsonl), the deny JSON, excerpt() (HB-0353, below)
-                          policy.py      ENFORCE
-                          paths.py       project root, allow-list, MSYS/8.3/junction resolution
-                          shell.py       command segmentation, tokenizing, every delete's targets
-                          cpp_source.py  C++ lexer, Source, the rule registry, evaluate()
-                          py_source.py   Python lexer-light helpers: masking, call arguments (A1)
+      std_guard.py        PreToolUse Write|Edit|MultiEdit|NotebookEdit  -> action write (the only entry point)
+      hooklib/            output.py      hit log (build/hooks/hits.jsonl), the deny JSON, excerpt()
+                          policy.py      ENFORCE (empty)
+                          cpp_source.py  C++ lexer and Source (LK1 reads changed lines through it)
+                          py_source.py   Python lexer-light helpers the waiver parser uses
                           lang_keys.py   lang.json ids read from general.hba through hbacli, cached (LK1, sect. 35)
-                          waiver.py      the one waiver parser, its WAIVER_COMMENT_LINES and its own self-test: P1 popup-ok, P2 centre-ok, A1 scale-ok, LK1 lang-ok (sect. 28-30, 35)
-                          runner.py      the PreToolUse flow every entry point shares
-                          fixtures.py, selftest.py   the `--self-test` collector
-      rules/write/        w3_outside_root.py (W3); s1_schemata_gap.py (S1q, S1n); a1_sharp_scaling.py (A1c,
-                          A1b, A1d); p1_popup_buttons.py (P1d, P1k); p2_popup_centre.py (P2h,
-                          P2m, P2p, P2o); f1_vs_filters.py (F1f, F1p, F1s, F1r, F1u, F1e, F1d);
-                          wk1_database_values.py (WK1e, WK1l, WK1c); pt1_player_text.py (PT1); lk1_lang_keys.py (LK1c, LK1k); cpp/ - one module per
-                          C++ rule section below,
-                          cpp/__init__.py the aggregate that runs them over one shared Source
-      rules/delete/       w2_literal_delete_paths.py (W2)
-      rules/execute/      w1_dev_servers.py (W1); g1_working_untracked.py (G1)
-      rules/dispatch/     w5_agent_spawns_agent.py (W5)
-      rules/read/         d1_whole_file_dump.py (D1c, D1s)
+                          waiver.py      the waiver parser: `lang-ok` (sect. 35)
+                          runner.py      the PreToolUse flow
+                          selftest.py    the `--self-test` collector
+      rules/write/        lk1_lang_keys.py (LK1c, LK1k)
+
+Removed by HB-0703 (2026-10-20), kept below as history only: shell_guard.py, agent_guard.py, replay.py,
+replay_dump.py, analyze_dump.py, audit_filters.py, hooklib/{shell,nested,paths,fixtures}.py, and every module under
+rules/delete, rules/dispatch, rules/execute, rules/read, rules/write/cpp and the other rules/write modules. The
+offline tools went because each was built around the retired rules; LK1 is measured by its own self-test and, at build
+time, by `src/tools/scripts/check_lang_keys.py`.
 
 | sect. | ids | module |
 | --- | --- | --- |
-| 1 | C1n, C1d | `rules/write/cpp/c01_scope_indent.py` |
-| 2 | C2 | `rules/write/cpp/c02_short_comments.py` |
-| 3 | C3 | `rules/write/cpp/c03_constant_placement.py` |
-| 4 | C4 | `rules/write/cpp/c04_types_in_headers.py` |
-| 5 | C5p, C5i | `rules/write/cpp/c05_pragma_and_includes.py` |
-| 7 | C7h, C7c | `rules/write/cpp/c07_using_namespace.py` |
-| 8 | C8 | `rules/write/cpp/c08_anonymous_namespace.py` |
-| 10 | C10r, C10b | `rules/write/cpp/c10_switch.py` |
-| 11 | C11 | `rules/write/cpp/c11_initialized.py` |
-| 12 | C12 | `rules/write/cpp/c12_magic_numbers.py` |
-| 15 | C15 | `rules/write/cpp/c15_c_strings.py` |
-| 16 | C16 | `rules/write/cpp/c16_anonymous_structs.py` |
-| 17 | C17 | `rules/write/cpp/c17_raw_arrays.py` |
-| 18 | C18s, C18w | `rules/write/cpp/c18_fixed_width_integers.py` |
-| 21 | C21 | `rules/write/cpp/c21_true_path_line.py` |
-| 23 | W1 | `rules/execute/w1_dev_servers.py` |
-| 24 | W2 | `rules/delete/w2_literal_delete_paths.py` |
-| 25 | W3, W3-unresolved | `rules/write/w3_outside_root.py` |
-| 26 | W5 | `rules/dispatch/w5_agent_spawns_agent.py` |
-| 27 | S1q, S1n | `rules/write/s1_schemata_gap.py` |
-| 28 | A1c, A1b, A1d | `rules/write/a1_sharp_scaling.py` |
-| 29 | P1d, P1k | `rules/write/p1_popup_buttons.py` |
-| 30 | P2h, P2m, P2p, P2o | `rules/write/p2_popup_centre.py` |
-| 31 | G1 | `rules/execute/g1_working_untracked.py` |
-| 32 | F1f, F1p, F1s, F1r, F1u, F1e, F1d | `rules/write/f1_vs_filters.py` |
-| 33 | WK1e, WK1l, WK1c | `rules/write/wk1_database_values.py` |
-| 34 | PT1 | `rules/write/pt1_player_text.py` |
+| 1 | C1n, C1d | retired 2026-10-20 (HB-0703) |
+| 2 | C2 | retired 2026-10-20 (HB-0703) |
+| 3 | C3 | retired 2026-10-20 (HB-0703) |
+| 4 | C4 | retired 2026-10-20 (HB-0703) |
+| 5 | C5p, C5i | retired 2026-10-20 (HB-0703) |
+| 7 | C7h, C7c | retired 2026-10-20 (HB-0703) |
+| 8 | C8 | retired 2026-10-20 (HB-0703) |
+| 10 | C10r, C10b | retired 2026-10-20 (HB-0703) |
+| 11 | C11 | retired 2026-10-20 (HB-0703) |
+| 12 | C12 | retired 2026-10-20 (HB-0703) |
+| 15 | C15 | retired 2026-10-20 (HB-0703) |
+| 16 | C16 | retired 2026-10-20 (HB-0703) |
+| 17 | C17 | retired 2026-10-20 (HB-0703) |
+| 18 | C18s, C18w | retired 2026-10-20 (HB-0703) |
+| 21 | C21 | retired 2026-10-20 (HB-0703) |
+| 23 | W1 | retired 2026-10-20 (HB-0703) |
+| 24 | W2 | retired 2026-10-20 (HB-0703) |
+| 25 | W3, W3-unresolved | retired 2026-10-20 (HB-0703) |
+| 26 | W5 | retired 2026-10-20 (HB-0703) |
+| 27 | S1q, S1n | retired 2026-10-20 (HB-0703) |
+| 28 | A1c, A1b, A1d | retired 2026-10-20 (HB-0703) |
+| 29 | P1d, P1k | retired 2026-10-20 (HB-0703) |
+| 30 | P2h, P2m, P2p, P2o | retired 2026-10-20 (HB-0703) |
+| 31 | G1 | retired 2026-10-20 (HB-0703) |
+| 32 | F1f, F1p, F1s, F1r, F1u, F1e, F1d | retired 2026-10-20 (HB-0703) |
+| 33 | WK1e, WK1l, WK1c | retired 2026-10-20 (HB-0703) |
+| 34 | PT1 | retired 2026-10-20 (HB-0703) |
 | 35 | LK1c, LK1k | `rules/write/lk1_lang_keys.py` |
 
 - Entry points: each is wired in `.claude/settings.json` as
@@ -95,14 +91,14 @@ messages, rule ids and `ENFORCE`; replay counts, self-test total and deny output
 - A new rule is a new module in its action's directory plus one line in its entry point's rule table
   (a C++ rule: one line in `rules/write/cpp/__init__.py`). A new action is a new `rules/` directory
   and a new `ACTIONS_FOR_TOOL` entry.
-- The deny path: `ENFORCE` (`hooklib/policy.py`) is `{"W2", "W3"}`, the user's call (2026-09-28). A
+- The deny path: `ENFORCE` (`hooklib/policy.py`) is EMPTY since 2026-10-20 (HB-0703: W2 and W3 moved to the global write guard; it was `{"W2", "W3"}`), the user's call (2026-09-28). A
   hit whose id is in it makes the module's `decide()` build a PreToolUse `permissionDecision: "deny"`
   as ASCII JSON, naming the rule, its first line (or command excerpt) and the fix. Every other id is
   log-only and prints nothing. The self-test proves an enforced id denies and a log-only id does not,
   for both the C++ path and the shell path.
 - `--self-test` on any entry point (`python -I -S .claude/hooks/std_guard.py --self-test`) runs every
   rule module's own cases and checks, then the few that span modules (every message ASCII, `ENFORCE`
-  holds only the user's ids, one call's C++ and W3 denies merged). 607 cases, 0 failures (2026-09-29); 789 with
+  holds only the user's ids, one call's C++ and W2 denies merged). 607 cases, 0 failures (2026-09-29); 789 with
   sect. 28's A1 module (182 cases), 0 failures (2026-10-03); 845 with sect. 29's P1 module (56 cases), 0 failures
   (2026-10-03); 948 with sect. 30's P2 module (103 cases), 0 failures (2026-10-05); 997 with the shared waiver parser's cases (+49: P1 17, A1 23, P2 9),
   0 failures (2026-10-05); 1072 with the review lows (+75: the waiver module's own 43, A1 22, P1 6, P2 4), 0 failures (2026-10-05);
@@ -118,11 +114,11 @@ messages, rule ids and `ENFORCE`; replay counts, self-test total and deny output
   length), and A1 tokenized the case's one 200 KB word twice. `hooklib.shell.word_spans` reads the same words in one
   linear pass (sect. 24 "round 4"), and the case now takes 0.14-0.20 s (20 runs, median 0.15 s) against the unchanged
   2.0 s bound, where live took 1.42-2.23 s (10 runs, median 1.97 s);
-  the "23 rules" it prints is the C++ ids plus W1, W2 and W3, as the monolith counted it. Sect. 33's WK1 module adds 99
+  the rules figure it prints is the C++ ids plus W1 and W2 (plus W3 until HB-0703: 2454 cases / 23 rules before, 2234 / 22 after HB-0703 and HB-0704 with the review fixes, 0 failures; 2026-10-20). Since the LK1-only cut (HB-0703, 2026-10-20) the collector runs LK1, the waiver and the framework checks only: 202 cases / 2 rules, 0 failures. Everything above in this bullet is history. Sect. 33's WK1 module adds 99
   cases and sect. 34's PT1 module 147 (2058 -> 2304 on the round-6 stage, 0 failures; 2026-10-14).
 - `replay.py`: runs the same rule modules over past transcripts (`--pre-move` adds the
   `repos4-Helbreath` history; `--show <id> --sample N` prints hits, including `--show W1`,
-  `--show W2`, `--show W3`, `--show W5`, `--show S1q`, `--show S1n`, `--show A1c`, `--show A1b`, `--show A1d`, `--show P1d`, `--show P1k`, `--show P2h`, `--show P2m`, `--show P2p`, `--show P2o`, `--show WK1e` (also WK1l, WK1c), `--show PT1`, `--show LK1c` / `--show LK1k` (all key uses; `-missing` for those whose id is absent from lang.json today) and `--show G1`; G1 reads paths against the recorded cwd and takes `--project-root`).
+  `--show W2`, `--show W5`, `--show S1q`, `--show S1n`, `--show A1c`, `--show A1b`, `--show A1d`, `--show P1d`, `--show P1k`, `--show P2h`, `--show P2m`, `--show P2p`, `--show P2o`, `--show WK1e` (also WK1l, WK1c), `--show PT1`, `--show LK1c` / `--show LK1k` (all key uses; `-missing` for those whose id is absent from lang.json today) and `--show G1`; G1 reads paths against the recorded cwd and takes `--project-root`).
 - **`output.excerpt(s)`** (HB-0353, 2026-10-06) is the text of every logged sample and every deny's command excerpt:
   the first `EXCERPT_MAX` (160) characters of `s` with each whitespace run collapsed to one space. It used to
   normalise the WHOLE string per hit, so a 200 KB one-line command with thousands of hits (every A1 hit on a line
@@ -168,6 +164,8 @@ rule's own words.
 
 ## 1. indentation means scope - C1n, C1d (class c)
 
+**Retired 2026-10-20 (HB-0703).** The project keeps only LK1 (user, 2026-10-20: the read-only hooks scrap except the lang key without a lang.json). History below; the rule no longer runs from the project hooks.
+
 "indent when we first enter the scope"; "Avoid double indenting" (formatting-and-naming.md sect. 2).
 
 - C1n: the first line inside a namespace brace is not indented past the `namespace` line.
@@ -182,6 +180,8 @@ rule's own words.
 
 ## 2. short comments - C2 (class b)
 
+**Retired 2026-10-20 (HB-0703).** The project keeps only LK1 (user, 2026-10-20: the read-only hooks scrap except the lang key without a lang.json). History below; the rule no longer runs from the project hooks.
+
 "Comments need to be short and sweet and concise" (code-structure.md sect. 7).
 
 - Fires on a run of 3 or more comment lines (`//`, or a `/* */` spanning 3+ lines). Section dividers
@@ -191,6 +191,8 @@ rule's own words.
 - Real hits, at very high volume. Enforcing it changes how every agent writes.
 
 ## 3. constant placement - C3 (class c)
+
+**Retired 2026-10-20 (HB-0703).** The project keeps only LK1 (user, 2026-10-20: the read-only hooks scrap except the lang key without a lang.json). History below; the rule no longer runs from the project hooks.
 
 "scoped to the header file if possible as private const variables" (formatting-and-naming.md sect. 3).
 
@@ -202,6 +204,8 @@ rule's own words.
 
 ## 4. types and class state in headers - C4 (class c)
 
+**Retired 2026-10-20 (HB-0703).** The project keeps only LK1 (user, 2026-10-20: the read-only hooks scrap except the lang key without a lang.json). History below; the rule no longer runs from the project hooks.
+
 "Structs and general class variables need to live in the header file" (code-structure.md sect. 4).
 
 - C4: a `struct`, `class` or `union` defined in a `.cpp`.
@@ -210,6 +214,8 @@ rule's own words.
 - File-scope mutable state in a `.cpp` is left to the checker.
 
 ## 5. pragma first, includes at the top - C5p, C5i (class b)
+
+**Retired 2026-10-20 (HB-0703).** The project keeps only LK1 (user, 2026-10-20: the read-only hooks scrap except the lang key without a lang.json). History below; the rule no longer runs from the project hooks.
 
 "All includes should be at the top pragma's come first" (code-structure.md sect. 4).
 
@@ -227,6 +233,8 @@ rule's own words.
 
 ## 7. using namespace - C7h, C7c (class b)
 
+**Retired 2026-10-20 (HB-0703).** The project keeps only LK1 (user, 2026-10-20: the read-only hooks scrap except the lang key without a lang.json). History below; the rule no longer runs from the project hooks.
+
 "only in CPP files and ideally only inside the function that uses them" (code-structure.md sect. 4).
 
 - C7h: any `using namespace` in a header.
@@ -236,6 +244,8 @@ rule's own words.
 - Using-declarations (`using std::string;`) and aliases are not flagged.
 
 ## 8. anonymous namespaces - C8 (class b, advisory)
+
+**Retired 2026-10-20 (HB-0703).** The project keeps only LK1 (user, 2026-10-20: the read-only hooks scrap except the lang key without a lang.json). History below; the rule no longer runs from the project hooks.
 
 "This should be used VERY sparingly" (code-structure.md sect. 8).
 
@@ -255,6 +265,8 @@ rule's own words.
 
 ## 10. no large switches - C10r, C10b (class c)
 
+**Retired 2026-10-20 (HB-0703).** The project keeps only LK1 (user, 2026-10-20: the read-only hooks scrap except the lang key without a lang.json). History below; the rule no longer runs from the project hooks.
+
 "deferring to a properly named function. Enums should be used instead of raw values" (code-structure.md
 sect. 9).
 
@@ -270,6 +282,8 @@ sect. 9).
 
 ## 11. initialized, no unused - C11 (class c)
 
+**Retired 2026-10-20 (HB-0703).** The project keeps only LK1 (user, 2026-10-20: the read-only hooks scrap except the lang key without a lang.json). History below; the rule no longer runs from the project hooks.
+
 "Any variable declared needs to be set to the default or our default value" (formatting-and-naming.md
 sect. 3).
 
@@ -280,6 +294,8 @@ sect. 3).
   in `common.props`.
 
 ## 12. no magic numbers or values - C12 (class c, noisy)
+
+**Retired 2026-10-20 (HB-0703).** The project keeps only LK1 (user, 2026-10-20: the read-only hooks scrap except the lang key without a lang.json). History below; the rule no longer runs from the project hooks.
 
 "No magic numbers or values" (formatting-and-naming.md sect. 3).
 
@@ -306,6 +322,8 @@ sect. 3).
 
 ## 15. std::string, no C strings - C15 (class b)
 
+**Retired 2026-10-20 (HB-0703).** The project keeps only LK1 (user, 2026-10-20: the read-only hooks scrap except the lang key without a lang.json). History below; the rule no longer runs from the project hooks.
+
 "raw char* or char arrays are not desired" (code-structure.md sect. 8).
 
 - C15 flags `char*`/`const char*`, a `char name[N]`, and calls to the C string family (strcpy, strlen,
@@ -317,6 +335,8 @@ sect. 3).
 
 ## 16. no anonymous C-style structs - C16 (class b)
 
+**Retired 2026-10-20 (HB-0703).** The project keeps only LK1 (user, 2026-10-20: the read-only hooks scrap except the lang key without a lang.json). History below; the rule no longer runs from the project hooks.
+
 "Modern C++ is desired" (code-structure.md sect. 8).
 
 - C16: `typedef struct|union`, or an unnamed `struct {` / `union {`.
@@ -325,6 +345,8 @@ sect. 3).
 
 ## 17. no raw arrays - C17 (class b)
 
+**Retired 2026-10-20 (HB-0703).** The project keeps only LK1 (user, 2026-10-20: the read-only hooks scrap except the lang key without a lang.json). History below; the rule no longer runs from the project hooks.
+
 "raw `[]` arrays are not" (code-structure.md sect. 8).
 
 - C17: an array declaration or an array parameter. Not flagged: subscripts, `delete[]`, structured
@@ -332,6 +354,8 @@ sect. 3).
 - Replay: 14 calls, 28 lines, 16 of 16 sampled real.
 
 ## 18. fixed-width integers - C18s, C18w (class c)
+
+**Retired 2026-10-20 (HB-0703).** The project keeps only LK1 (user, 2026-10-20: the read-only hooks scrap except the lang key without a lang.json). History below; the rule no longer runs from the project hooks.
 
 "no project alias ... DWORD, WORD, BYTE are fine, but only in the scope of the Windows OS"
 (code-structure.md sect. 8).
@@ -358,6 +382,8 @@ localization file" (CLAUDE.md, localization).
   client literals that reach text-drawing calls other than through `lang::get`.
 
 ## 21. the true path on its own line - C21 (class b)
+
+**Retired 2026-10-20 (HB-0703).** The project keeps only LK1 (user, 2026-10-20: the read-only hooks scrap except the lang key without a lang.json). History below; the rule no longer runs from the project hooks.
 
 "for one-line if statements, the true path should be on it's own line. Makes it easier to put a
 breakpoint for only the true path instead of checking it over and over again."
@@ -390,7 +416,7 @@ breakpoint for only the true path instead of checking it over and over again."
 ## 22. bulk changes: script first, never skip the checks (class d)
 
 "the agents should be testing if it is possible to save usage by using python scripts to make bulk
-changes. But dryruns and reviews and tests are a must." (team_workflow.md "Dispatching", lines 91-103).
+changes. But dryruns and reviews and tests are a must." (`team_workflow/3.3-bulk-changes-and-dispatch-discipline.md`).
 
 - Not hookable. A hook sees one tool call at a time. It cannot see whether an agent considered a
   script, or whether it read the dry run. Nor can it tell whether a skipped script was right: the rule
@@ -406,9 +432,11 @@ changes. But dryruns and reviews and tests are a must." (team_workflow.md "Dispa
 
 ## 23. the dev servers are the PM's - W1 (class b, log-only)
 
+**Retired 2026-10-20 (HB-0703).** The project keeps only LK1 (user, 2026-10-20: the read-only hooks scrap except the lang key without a lang.json). History below; the rule no longer runs from the project hooks.
+
 User, 2026-09-28: "As the project manager why are other agents launching servers? They should request
 a restart - unless it's because they are in their own worktree to which fair." Recorded in
-`team_workflow.md` ("is the only one who starts, stops or restarts the dev servers") and in each
+`team_workflow/2-project-manager.md` ("is the only one who starts, stops or restarts the dev servers") and in each
 `.claude/agents/*.md` ("The dev servers are the PM's").
 
 - Hookable, in log-only mode. A PreToolUse hook on `Bash|PowerShell` sees the exact command text
@@ -445,6 +473,8 @@ a restart - unless it's because they are in their own worktree to which fair." R
   restart") rather than a hard block.
 
 ## 24. delete by fully qualified path only - W2 (class b/c, enforced)
+
+**Retired 2026-10-20 (HB-0703).** W2 is enforced by the global write guard (`~/.claude/hooks/write_guard.py`) (user, 2026-10-20: "Remove [local W2], duplicate of global W2 rule"). History below; the rule no longer runs from the project hooks.
 
 User, 2026-09-28: "Can we make sure when we do `rm` commands we do fully qualified paths not
 static-unresolvable targets?", refined the same day: "wildcards are allowed, but only for files.
@@ -1028,7 +1058,12 @@ start, which apply in every mode.
   replay: only the W2 and W3 lines differ (plus C3 / S1 counts that grew with the corpus between the two runs). The
   worst guard time under the cap is 2.3 s. E2E is unchanged.
 
-## 25. writes stay inside the project root - W3 (class b, enforced)
+## 25. writes stay inside the project root - W3 (class b, RETIRED from the project hooks)
+
+**Retired 2026-10-20 (HB-0703), from the project hooks: enforced by the global write guard (`~/.claude/hooks/write_guard.py`).**
+The module `rules/write/w3_outside_root.py`, its wiring in `std_guard.py` / `shell_guard.py`, its `ENFORCE` id and its
+self-test cases are gone; the path helpers it shared (`w3_root`, `w3_is_inside`, ... in `hooklib/paths.py`) stay, because
+G1 and F1 use them. Everything below is the history of the rule as it ran here.
 
 User, 2026-09-28: "any write outside of the C:\Users\ShadowEvil\source\Helbreath-SDL\Helbreath is
 rejected", then "Or in our case, the working directory claude has referenced" - generalizing it from
@@ -1114,7 +1149,10 @@ allowed". Recorded in `CLAUDE.md` and `environment.md` sect. 1.2.
 
 ## 26. agents do not spawn agents - W5 (class b, staged log-only)
 
-CLAUDE.md "the team": "Agents do not spawn agents; only the PM dispatches" (`team_workflow.md`). Incident,
+**Retired 2026-10-20 (HB-0703).** The project keeps only LK1 (user, 2026-10-20: the read-only hooks scrap except the lang key without a lang.json). History below; the rule no longer runs from the project hooks.
+
+CLAUDE.md "the team": "Agents do not spawn agents; only the PM dispatches" (`team_workflow/3.1-one-agent-per-role-and-model.md`, "Only the PM dispatches"; and the global
+`~/.claude/CLAUDE.md`, When dispatching agents). Incident,
 2026-09-28: a filer sub-agent spawned 8 agents (the 8 `Triage G3 rationale` calls in the replay).
 
 - Hookable, log-only. A PreToolUse hook on the Agent tool sees the call before it runs, and the one fact
@@ -1155,6 +1193,8 @@ CLAUDE.md "the team": "Agents do not spawn agents; only the PM dispatches" (`tea
 - Enforce candidate on the mechanics alone; the two open points above are the user's to weigh.
 
 ## 27. lean on Schemata, never fill a gap ourselves - S1q, S1n (class c, log-only permanently)
+
+**Retired 2026-10-20 (HB-0703).** The project keeps only LK1 (user, 2026-10-20: the read-only hooks scrap except the lang key without a lang.json). History below; the rule no longer runs from the project hooks.
 
 User, 2026-09-29: "We should always lean on Schemata to fill gaps, not fill gaps ourselves. This makes the
 schemata library more robust". Recorded in `.claude/agents/sql.md` ("Lean on Schemata to fill every gap") and
@@ -1403,6 +1443,8 @@ below, and a further shape could still find a gap.
 
 ## 28. art scaling is nearest neighbour or a high-sharpness resample - A1c, A1b, A1d (class c, log-only)
 
+**Retired 2026-10-20 (HB-0703).** The project keeps only LK1 (user, 2026-10-20: the read-only hooks scrap except the lang key without a lang.json). History below; the rule no longer runs from the project hooks.
+
 User, 2026-10-03: "no art scaling without using nearest neighbor or a high sharpness upscale/reduction to
 ensure quality". Recorded in CLAUDE.md (code section, "Any art scaling is nearest neighbour or a high-sharpness
 resample, never plain linear") and `coding_standards/ui-kit.md` ("How art is scaled"): offline bakes and in-client
@@ -1555,6 +1597,8 @@ draws alike, Lanczos-class for reductions, plain bilinear/box not acceptable, th
 
 ## 29. every popup has a button, and a waiting popup gets its Cancel late - P1d, P1k (class c, log-only)
 
+**Retired 2026-10-20 (HB-0703).** The project keeps only LK1 (user, 2026-10-20: the read-only hooks scrap except the lang key without a lang.json). History below; the rule no longer runs from the project hooks.
+
 User, 2026-10-03: "all popup dialogs need to have an OK or some kind of button, not "esc to do action" type of
 thing. Escape should be an option, and any action button requested by the user should be boldened to represent an
 action the user should take. But when disconnected or unable to login, a button would be nice along side the ESC
@@ -1656,6 +1700,8 @@ has a button", "Waiting popups get their Cancel late").
   it) has something to check.
 
 ## 30. popups sit dead centre of the whole window - P2h, P2m, P2p, P2o (class c, log-only)
+
+**Retired 2026-10-20 (HB-0703).** The project keeps only LK1 (user, 2026-10-20: the read-only hooks scrap except the lang key without a lang.json). History below; the rule no longer runs from the project hooks.
 
 User, 2026-10-05: "all popup/alert dialogs should sit in the exact center of the width and height of the window,
 regardless of UI content unless with reason, which no popups currently do today." Recorded in
@@ -1788,6 +1834,13 @@ button").
 
 ## 31. nothing under working/ is ever tracked - G1 (class b for the typed commands, log-only)
 
+**Retired 2026-10-20 (HB-0703).** The project keeps only LK1 (user, 2026-10-20: the read-only hooks scrap except the lang key without a lang.json). History below; the rule no longer runs from the project hooks.
+
+2026-10-20 (HB-0704): G1 also guards `.claude/scratch/` (project scratch moved there from `working/.claude-working/`; gitignored).
+Same id and reasons: an add, forced add (`.claude` itself is a broad pathspec), glob, `update-index --add`, `git mv` into it or a
+checkout from another revision of it is flagged; a broad add, glob or whole-tree checkout counts as excluded only when the
+exclusions cover BOTH folders (`:!working` with `:!.claude/scratch` or `:!.claude`); one alone still fires.
+
 User, 2026-10-06: "all of working should be untracked by git". Recorded in `.gitignore` (the `working/` rule); all
 642 files that were tracked there were untracked in commit 8707e28 and kept on disk. Before it, only
 `working/.claude-working/` and `working/tahoma.ttf` were ignored.
@@ -1916,6 +1969,8 @@ User, 2026-10-06: "all of working should be untracked by git". Recorded in `.git
 
 ## 32. Visual Studio filters: sub-families, no needless filters, entry points at the root - F1f, F1p, F1s, F1r, F1u, F1e, F1d (class c, log-only)
 
+**Retired 2026-10-20 (HB-0703).** The project keeps only LK1 (user, 2026-10-20: the read-only hooks scrap except the lang key without a lang.json). History below; the rule no longer runs from the project hooks.
+
 User, 2026-10-07: "I want that to be a requirement for subfamilies"; "Make sure the filters look good and organized. I
 don't want filters for no reason."; "the main.cpp can live outside of the filter, since that's the entry point. As well as
 the specific application class entry point". Recorded in `coding_standards/project-organization.md` sect. 16 and
@@ -2041,6 +2096,8 @@ text, so a write to it can be judged.
 
 ## 33. every database magic value goes to the wiki - WK1e, WK1l, WK1c (class c, log-only)
 
+**Retired 2026-10-20 (HB-0703).** The project keeps only LK1 (user, 2026-10-20: the read-only hooks scrap except the lang key without a lang.json). History below; the rule no longer runs from the project hooks.
+
 User, 2026-10-06: "Going forward any magic value in the database such as a item type, npc faction npc flag etc... Should
 have that understanding sent to the wiki agent to avoid misunderstanding how things work." Recorded in `CLAUDE.md`
 ("Every database magic value goes to the wiki", under "findings, and work that is not ours").
@@ -2141,6 +2198,8 @@ log-only permanently, as S1 is. Review the hit log before deciding anything: a p
 (above) is the better home for any harder edge. `ENFORCE` is untouched; the self-test asserts no WK1 id is in it.
 
 ## 34. player-seen text describes the feature as implemented - PT1 (class c, log-only)
+
+**Retired 2026-10-20 (HB-0703).** The project keeps only LK1 (user, 2026-10-20: the read-only hooks scrap except the lang key without a lang.json). History below; the rule no longer runs from the project hooks.
 
 User, 2026-10-06: "Going forward, avoid writing messages like that in player seen area's - assume the feature is
 implemented". Refined the same day: "A short comment in the spell creation is fine - or in the code where it might be
@@ -2310,10 +2369,12 @@ same change that first uses it; a change that shows a raw key is not done.
 
 ## 36. read a long file in parts, never dump it whole - D1c, D1s (class b, log-only)
 
+**Retired 2026-10-20 (HB-0703).** The project keeps only LK1 (user, 2026-10-20: the read-only hooks scrap except the lang key without a lang.json). History below; the rule no longer runs from the project hooks.
+
 User, 2026-10-19, in a usage-review brief: "A PreToolUse hook on Bash/PowerShell: when a `cat` targets a file over ~300
 lines, or a `sed -n a,bp` range is over ~200 lines, block it and tell the agent to `grep -n` first and then read a narrow
 range", and "Replay it against past transcripts to check that the thresholds don't cause extra turns (each extra turn pays
-setup again)". Recorded in `.claude/docs/team_workflow.md`, Dispatching, "Keep agent runs short", Reading files.
+setup again)". Recorded in `.claude/docs/team_workflow/3.2-short-runs-and-ticket-packet.md`, "Keep agent runs short", Reading files.
 
 - **Classification: (b) hookable.** The command text names the files and the range, and the file length is one read
   away at hook time. Not covered by an existing id. A build-time or git check does not fit (a dump is a moment in a

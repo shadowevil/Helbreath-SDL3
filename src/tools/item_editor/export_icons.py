@@ -4,7 +4,7 @@ READS stage/client/data/items.hba only through hba-lib's hbacli on a COPY in bui
 Workbench). The display registry is data/items.json inside the archive (what client/item_catalog.cpp loads);
 the icons are cropped verbatim (no resampling) from the inventory atlas sheet under sprites/item_atlases.
 
-Output: working/.claude-working/pm/item_editor/icons.png + icons.json.
+Output: .claude/scratch/item_editor/icons.png + icons.json.
 """
 
 import json
@@ -16,7 +16,7 @@ import sys
 REPO = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
 ITEMS_HBA = os.path.join(REPO, "stage", "client", "data", "items.hba")
 CACHE_DIR = os.path.join(REPO, "build", "item_editor")
-OUT_DIR = os.path.join(REPO, "working", ".claude-working", "pm", "item_editor")
+OUT_DIR = os.path.join(REPO, ".claude", "scratch", "item_editor")
 HBACLI_ENV = "HBACLI"
 HBACLI_DEFAULT = os.path.abspath(os.path.join(REPO, "..", "hba-lib", "build", "bin", "x64", "release", "hbacli.exe"))
 

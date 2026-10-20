@@ -6,7 +6,7 @@ a driver over the same wire the MCP server speaks, sharing its transport (agent_
 	import sys; sys.path.insert(0, r"<repo>/src/tools/agent_mcp")
 	from hb_driver import *
 
-	ident = identity.new_identity(r"<repo>/working/.claude-working/<role>/ident.json")
+	ident = identity.new_identity(r"<repo>/.claude/scratch/<role>/<task>/ident.json")
 	with running.launch_client(port=8799) as run:           # launched, bridge up, muted
 		sess = run.session
 		flows.create_account(sess, ident)

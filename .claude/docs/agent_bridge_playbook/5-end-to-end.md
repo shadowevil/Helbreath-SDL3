@@ -39,3 +39,11 @@ The verified sequence (menu-screen coords are logical; in-world uses `space:"win
    ["creature"]}` lists what is near with its `object_id`; `hb_click_entity {object_id}` clicks a point on it that
    the client says reaches it - the player auto-paths into reach and swings, and green damage numbers pop over the
    target. (Probing a pixel, `creature_id` + `attackable:true`, still works for a hand-aimed click.)
+
+## Gotchas
+
+*Moved here from sect. 7 (HB-0703): the stance and login-field gotchas.*
+
+- **Peace vs combat stance.** Peace stance plays a BOW motion and deals ZERO damage; only combat stance
+  lands hits. Toggle with **Tab** (or the HUD stance button). Confirm via `hb_probe` `combat_stance`.
+- **Prefilled login field** -> `hb_set_text` (not `hb_text`, which appends and a full field ignores).

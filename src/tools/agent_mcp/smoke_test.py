@@ -26,7 +26,7 @@ import zlib
 
 REPO = os.environ.get("HB_REPO") or os.getcwd()  # run from the repo root
 # the MCP server under test saves its screenshots here (inside the repo, gitignored), deleted at the end
-SHOT_DIR = os.path.join(REPO, "working", ".claude-working", "agent_mcp_smoke_shots")
+SHOT_DIR = os.path.join(REPO, ".claude", "scratch", "agent_mcp_smoke_shots")
 SERVER = None
 PORT = 8799  # not 8791: never collide with a real debug client the user may be running
 
@@ -852,7 +852,7 @@ bad_day = rpc("tools/call", {"name": "hb_set_time_of_day", "arguments": {"t01": 
 check("an out-of-range time is refused before the wire", bad_day["result"].get("isError") is True, bad_day)
 
 bench = rpc("tools/call", {"name": "hb_path_bench", "arguments": {
-    "fixture": "working/.claude-working/client/smoke.fixture", "repeats": 2}})
+    "fixture": ".claude/scratch/client/smoke.fixture", "repeats": 2}})
 bench_wire = [r for r in bridge.seen if r["cmd"] == "path_bench"][-1]["args"]
 check("hb_path_bench tabulates the rows and reports the correctness check", not bench["result"].get("isError")
       and "jump_point" in bench["result"]["content"][0]["text"]
@@ -1087,7 +1087,7 @@ class stub_target:
         return "stub"
 
 
-cap_dir = os.path.join(REPO, "working", ".claude-working", "agent_mcp_smoke_cap")
+cap_dir = os.path.join(REPO, ".claude", "scratch", "agent_mcp_smoke_cap")
 shutil.rmtree(cap_dir, ignore_errors=True)
 os.makedirs(cap_dir)
 frame = os.path.join(cap_dir, "probe.png")

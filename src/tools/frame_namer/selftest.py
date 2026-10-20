@@ -1,6 +1,6 @@
 """Self-test for the frame namer: python src/tools/frame_namer/selftest.py
 
-Every write goes to a scratch COPY of general.hba under working/.claude-working/frame_namer/selftest/, deleted
+Every write goes to a scratch COPY of general.hba under .claude/scratch/frame_namer/selftest/, deleted
 afterwards. The real stage archives are only read (and their stamp is checked unchanged at the end). backup.ps1 is
 replaced by a recorder, and the Workbench by fake transports, so no change set and no live Workbench call happens.
 """

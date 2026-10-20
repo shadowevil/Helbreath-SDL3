@@ -1529,7 +1529,7 @@ TOOLS = [
 		               "then on. Replies with a table (first run ms - a cold scratch -, warm median ms, nodes expanded, "
 		               "tiles scanned, steps, path cost, the pre-check's verdict) and the rows whose path cost or end "
 		               "differs from the shipped A*'s (the correctness check). 'fixture' (a path inside the repo, e.g. "
-		               "working/.claude-working/client/default.fixture) also saves the timed map, for the path_bench "
+		               ".claude/scratch/client/default.fixture) also saves the timed map, for the path_bench "
 		               "tool to replay in Release. Debug only; the client's frame is held while it runs.",
 		"inputSchema": {
 			"type": "object",
@@ -2945,7 +2945,7 @@ def path_bench_problem(arguments):
 		if not isinstance(fixture, str) or not fixture.strip():
 			return "hb_path_bench fixture must be a file path"
 		if not inside_any(fixture_path(fixture), [repo_root()]):
-			return "hb_path_bench fixture must be inside the repo (scratch: working/.claude-working/<role>/)"
+			return "hb_path_bench fixture must be inside the repo (scratch: .claude/scratch/<role>/<task>/)"
 	return None
 
 

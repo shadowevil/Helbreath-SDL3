@@ -41,7 +41,7 @@ the performance cores, and keep the same pin on both arms of an A/B.
   logical processor, and the higher class is the performance core. Here logical 0-11 report class 1 (the P-cores, two
   threads each) and 12-19 report class 0 (the E-cores). That makes the mask `0xFFF`; `0x555` is one thread per P-core.
   Another machine, or a BIOS change, can differ, so re-read it before reusing the mask. Save this to
-  `working/.claude-working/<role>/cpusets.ps1` and run it with `powershell -NoProfile -File`:
+  `.claude/scratch/<role>/<task>/cpusets.ps1` and run it with `powershell -NoProfile -File`:
 
 ```powershell
 Add-Type -TypeDefinition @'

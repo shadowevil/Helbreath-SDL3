@@ -40,7 +40,7 @@
   synthetic input only, so a server message the client cannot be provoked into causing - a
   `chat_rejected` whose reason the client gates locally - can be seen on a raw socket but never seen
   RENDERING. A standalone game-wire client is the workaround:
-  `working/.claude-working/raw_wire_client.py` is one, built by reverse-engineering the login ->
+  `.claude/scratch/test/raw_wire_client.py` is one (untracked; moved 2026-10-20, HB-0704), built by reverse-engineering the login ->
   enter_game -> world_enter handshake and the `fixed_string` vs length-prefixed `string` framing out
   of `protocol.cpp`.
 - **Character-select slot order is NOT the order anyone lists the characters in.** Read it from
@@ -94,3 +94,16 @@ print(call("probe_point", {"x": 960, "y": 540, "space": "window"}))
 Client-side command names map to the tools (`probe_point` = `hb_probe`, `set_text` = `hb_set_text`,
 `kill_player` = `hb_kill_player` (no arguments; replies `{"sent": true}`),
 `mouse_move`/`click`/`wheel`/`key`/`text`/`screenshot`/`get_state`/`ping`).
+
+## Gotchas
+
+*Moved here from sect. 7 (HB-0703): the map, account-password and practice-dummy gotchas.*
+
+- **Town vs monster maps.** The starting spawn (map 1, "Traveler Zone") is a safe town with NPCs and a
+  practice `dummy` at tile **(141,35)** (attackable, great for combat tests). Real monsters
+  (slime/orc/skeleton/...) spawn on OTHER maps (see `hb_world.creature_spawns`).
+- **Passwords are hashed** in `hb_player` - you cannot recover an existing account's password. Make a
+  fresh account via the New Account page when you need known credentials.
+- **The practice dummy is a RANGED spawn, not a fixed tile.** This playbook, `CLAUDE.md` and
+  `.claude/agents/test.md` all say (141,35); the live instance was at (141,35) and its successors
+  respawned at (141,35) then (136,38). Read it as "near (141,35)" and ask `hb_entities` each time.

@@ -8,7 +8,7 @@
 | SQL | `sql` | `stage/server/db/**`, `src/shared/db/**`, `src/schema/**` (`hb_schema`), schema, migrations, seed data |
 | Server | `server` | `src/server/**`, `src/loginserver/**`, server-side shared code and wire protocol |
 | Client | `client` | `src/client/**`, `stage/client/data/*.hba`, client-side shared code and wire protocol |
-| Test | `test` | Nothing in `src/`, `stage/` or `bin/` - it verifies and reports. Writes only `build/screenshots/` and `working/.claude-working/test/` |
+| Test | `test` | Nothing in `src/`, `stage/` or `bin/` - it verifies and reports. Writes only `build/screenshots/` and `.claude/scratch/test/` |
 
 Definitions live in `.claude/agents/{sql,server,client,test}.md`. Each file is the agent's own
 standing brief; `team_workflow.md` and its sidecars are the contract between them.
@@ -24,7 +24,7 @@ change needs to cross a boundary, it is coordinated (sect. 4, `4-coordination-pa
 
 **Scratch is not an area, and it does not outlive the task** (user rule, 2026-09-10). Each agent's
 throwaway files - probe scripts, fixture copies, logs - live in
-`working/.claude-working/<role>/`, which is gitignored, and are deleted before the report. The
+`.claude/scratch/<role>/<task>/`, which is gitignored, and are deleted before the report. The
 same holds for the working directory of anything an agent launches: a server or runner started from
 the repo root can leave files there (under SQLite it created `data/*.db` stubs that were committed at
 the root twice; since the MySQL switch, 2026-09-29, the servers hold no local database file). A

@@ -6,7 +6,7 @@ The PM reads usage with the app's get_usage tool (a script cannot) and passes th
     python src/tools/scripts/usage_pace.py record --pct 88 --resets-at 2026-09-29T06:09:59Z --agents 4
     python src/tools/scripts/usage_pace.py status
 
-Samples live in working/.claude-working/pm/usage/usage_log.jsonl (gitignored). Output is ASCII.
+Samples live in .claude/scratch/usage/usage_log.jsonl (gitignored). Output is ASCII.
 """
 
 import argparse
@@ -42,7 +42,7 @@ seconds_per_minute = 60.0
 minutes_per_hour = 60.0
 
 repo_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
-default_log = os.path.join(repo_root, "working", ".claude-working", "pm", "usage", "usage_log.jsonl")
+default_log = os.path.join(repo_root, ".claude", "scratch", "usage", "usage_log.jsonl")
 
 
 def parse_time(text):

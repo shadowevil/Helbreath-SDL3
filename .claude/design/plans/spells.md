@@ -1541,7 +1541,7 @@ rooted and its beats land on tiles), `create_dynamic`, and the other 64 spells.
   spell-row click arms and starts the wind-up, the target click aims DURING it and is no longer
   swallowed, and the whole thing no longer has to sit inside one `hb_batch`. `cast_click_ignored`
   now carries a three-value `reason` (`charging` / `cancel_too_early` / `aim_sent`). Current
-  mechanics: `.claude/docs/agent_bridge_playbook/7-gotchas.md`.
+  mechanics: `.claude/docs/agent_bridge_playbook/3c-finding-and-reaching-things.md`.
 - **`entity_status_changed` is specified in `combat_design.md` sect. 8 but was never built** - the
   name is taken by something that does not exist. **This is now ON the critical path:** Blizzard
   applies a freeze, so the status broadcast has to be real for phase 4 to finish. It was avoidable

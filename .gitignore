@@ -24,7 +24,10 @@ __pycache__/
 # cannot.
 working/tahoma.ttf
 
-# Claude's own scratch area under working/ (never versioned)
+# Claude's scratch and untracked tool output: .claude/scratch/<role or tool>/<task>/ (global ruling,
+# 2026-10-20, HB-0704). Never versioned.
+.claude/scratch/
+# the old scratch area, kept ignored until it is archived
 working/.claude-working/
 
 # working/ is the scratch and work-in-progress area: source PNGs, font downloads, capture logs,

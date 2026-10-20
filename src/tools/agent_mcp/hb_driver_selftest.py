@@ -9,7 +9,7 @@ on a mute change. It checks the LIBRARY's logic, not the client's side of the co
 live run does that (.claude/docs/agent_bridge_playbook.md).
 
 Run from anywhere:  python src/tools/agent_mcp/hb_driver_selftest.py
-Scratch goes under working/.claude-working/hb_driver_selftest/ and is deleted at the end.
+Scratch goes under .claude/scratch/hb_driver_selftest/ and is deleted at the end.
 Exits non-zero on any failure.
 """
 
@@ -38,7 +38,7 @@ from hb_driver import player_db  # noqa: E402
 from hb_driver import server_logs  # noqa: E402
 from hb_driver import world  # noqa: E402
 
-scratch = os.path.join(common.repo_root, "working", ".claude-working", "hb_driver_selftest")
+scratch = os.path.join(common.repo_root, ".claude", "scratch", "hb_driver_selftest")
 failures = []
 
 frame_s = 0.01
@@ -742,8 +742,8 @@ def test_units():
 	check("random names differ", len(set(names)) == len(names))
 	password = identity.random_password()
 	check("password is 10 printable alnum", len(password) == 10 and password.isalnum(), password)
-	expect_error("identity file outside working/ is refused",
-	             lambda: identity.new_identity(os.path.join(common.repo_root, "ident.json")), "working")
+	expect_error("identity file outside .claude/scratch/ is refused",
+	             lambda: identity.new_identity(os.path.join(common.repo_root, "ident.json")), "scratch")
 	expect_error("identity file must be absolute", lambda: identity.new_identity("ident.json"), "absolute")
 
 	path = os.path.join(scratch, "ident_unit.json")
@@ -805,8 +805,8 @@ def test_client_files():
 		handle.write("changed after")
 	restored = client_files.restore_from_backup(backup)
 	check("restore_from_backup (a crashed run) also restores", client_files.read_bytes(json_path) == original, restored)
-	expect_error("a backup dir outside working/ is refused",
-	             lambda: client_files.client_files_guard([json_path], os.path.join(common.repo_root, "x")).save(), "working")
+	expect_error("a backup dir outside .claude/scratch/ is refused",
+	             lambda: client_files.client_files_guard([json_path], os.path.join(common.repo_root, "x")).save(), "scratch")
 
 
 def test_logs():
@@ -1259,7 +1259,7 @@ def test_flows():
 			      and written["x"] == game.player[0] and sess.screen() == "main_menu_screen", (result, written))
 			flows.log_in(sess, ident)
 			flows.enter_world(sess, name)
-			relative = os.path.join("working", ".claude-working", "hb_driver_selftest", "mcp_switch_proof.json")
+			relative = os.path.join(".claude", "scratch", "hb_driver_selftest", "mcp_switch_proof.json")
 			switched = mcp_flows.run_flow("switch", {"flow": "switch", "proof_file": relative, "name": name,
 			                                          "save_timeout": 3}, sess)
 			check("switch takes a repo-relative proof_file and an explicit name",
@@ -1306,7 +1306,7 @@ def test_flows():
 		      run.stdout + run.stderr)
 		run = subprocess.run(cli + ["--help"], capture_output=True, text=True, timeout=60)
 		check("--help lists the flows", run.returncode == 0 and "time-entry" in run.stdout and "position-write" in run.stdout)
-		relative_backup = os.path.join("working", ".claude-working", "hb_driver_selftest", "files_backup")
+		relative_backup = os.path.join(".claude", "scratch", "hb_driver_selftest", "files_backup")
 		run = subprocess.run(cli + ["restore-client-files", "--backup-dir", relative_backup], capture_output=True,
 		                     text=True, timeout=60, cwd=os.path.dirname(common.repo_root))
 		check("--backup-dir takes a path relative to the repo root, from any cwd", run.returncode == 0
