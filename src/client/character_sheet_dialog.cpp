@@ -649,7 +649,7 @@ namespace hb::client
 		}
 		const stat_category& cat = cats[static_cast<std::size_t>(category_index)];
 		font& f = ctx.dialog_font_label;
-		sprite& kit = ctx.ui_widgets[ui_widgets::content_box];
+		sprite& scrollbar = ctx.ui_widgets[ui_widgets::scrollbar];
 		m_stat_panes.begin(target, side);
 		const rect cr = m_stat_panes.content_rect(side);
 		int y = cr.y - m_stat_panes.scroll(side).scroll_offset() + stat_column_top_pad;
@@ -659,7 +659,7 @@ namespace hb::client
 			               row.value);
 			y += stat_row_h;
 		}
-		m_stat_panes.end(target, side, kit);
+		m_stat_panes.end(target, side, scrollbar);
 	}
 
 	int character_sheet_dialog::page_content_height(int /*page*/) const
@@ -822,10 +822,9 @@ namespace hb::client
 		draw_pane_box(target, m_stats_box, ui_colors::pane_fill_faint);
 		draw_stat_column(target, ctx, pane_side::left, m_cat_left.selected());
 		draw_stat_column(target, ctx, pane_side::right, m_cat_right.selected());
-		sprite& kit = ctx.ui_widgets[ui_widgets::content_box];
 		font& f = ctx.dialog_font_label;
-		m_cat_left.render_closed(target, kit, f);
-		m_cat_right.render_closed(target, kit, f);
+		m_cat_left.render_closed(target, f);
+		m_cat_right.render_closed(target, f);
 	}
 
 	void character_sheet_dialog::render_page_overlay(renderer& target, int page, screen_context& ctx)
@@ -835,10 +834,9 @@ namespace hb::client
 			return; // the dropdowns are the Character tab's
 		}
 		// the open dropdown's option list draws LAST, unclipped, so it sits over everything
-		sprite& kit = ctx.ui_widgets[ui_widgets::content_box];
 		font& f = ctx.dialog_font_label;
-		m_cat_left.render_popup(target, kit, f);
-		m_cat_right.render_popup(target, kit, f);
+		m_cat_left.render_popup(target, f);
+		m_cat_right.render_popup(target, f);
 	}
 
 	void character_sheet_dialog::render_cursor_overlay(renderer& target, screen_context& ctx)

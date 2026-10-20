@@ -221,7 +221,7 @@ namespace hb::client
 
 		// Draws the heading the row opens, then its label, control and hint marker; `info_value` is a read-out's value,
 		// right-aligned to the controls' margin. A row with no control and no `info` draws only its heading.
-		void draw_row(renderer& target, sprite& kit, std::size_t index, const settings_row_view& row,
+		void draw_row(renderer& target, sprite& scrollbar_sheet, std::size_t index, const settings_row_view& row,
 		              const settings_row_fonts& fonts, const rect& area, const section_band_walk::placement& at,
 		              std::string_view info_value = {});
 

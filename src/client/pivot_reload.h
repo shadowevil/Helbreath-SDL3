@@ -36,6 +36,9 @@ namespace hb::client
 		shadow_caster* shadows = nullptr; // optional derived art, re-pointed with its pivots; null when none
 		// a group of NAMED sheets (HB-0458): "<prefix>/<sheet_names[i]>" is slot i; empty = numbered "<prefix>/NN"
 		std::vector<std::string_view> sheet_names;
+		// the collection slot of the group's first sheet (HB-0546): a family sheet "sprites/ui/<family>/00" is loaded
+		// into a slot past the other groups' sheets, and the sheet number is added to this to find it
+		std::size_t first_slot = 0;
 	};
 
 	// What one reload did, serialized verbatim by the bridge so a no-op is distinguishable from a reload.

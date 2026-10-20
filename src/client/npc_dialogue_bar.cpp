@@ -362,10 +362,14 @@ namespace hb::client
 		sprite& buttons = m_context.ui_widgets[ui_widgets::buttons];
 
 		// the kit owns the border slice thickness; the interior is inset past it, then content_pad
-		const int border_l = box.get_frame(ui_widgets::cb_thick_tl).logical_width();
-		const int border_t = box.get_frame(ui_widgets::cb_thick_tl).logical_height();
-		const int border_r = box.get_frame(ui_widgets::cb_thick_br).logical_width();
-		const int border_b = box.get_frame(ui_widgets::cb_thick_br).logical_height();
+		const auto thick_tl = box.get_frame(
+			ui_widgets::content_border_frame(ui_widgets::border_weight::thick, ui_widgets::eight_slice::tl));
+		const auto thick_br = box.get_frame(
+			ui_widgets::content_border_frame(ui_widgets::border_weight::thick, ui_widgets::eight_slice::br));
+		const int border_l = thick_tl.logical_width();
+		const int border_t = thick_tl.logical_height();
+		const int border_r = thick_br.logical_width();
+		const int border_b = thick_br.logical_height();
 
 		// the medallion takes the face's OWN aspect so the contain-fit fills it with no empty space; an
 		// NPC without portrait art gets a square well so the layout never collapses

@@ -63,8 +63,6 @@ namespace hb::client
 		bool close_button = false;   // replace the top-right corner ornament with an actionable close button
 		bool close_disabled = false; // draw the close button greyed out and treat it as non-actionable
 		int close_state = content_box_close_normal; // ignored when close_disabled
-		bool defer_close_draw = false; // the caller draws the close button later (draw_content_box_close_button),
-		                               // so a scrollbar passes behind it
 		float fill_opacity = 1.0f;   // interior fill opacity (1 = opaque; < 1 lets the background show through)
 		float fill_darken = 0.0f;    // darken the interior fill by this fraction (0 = unchanged, 0.25 = 25% darker)
 	};
@@ -77,11 +75,12 @@ namespace hb::client
 	// for no header. The drawn box is this much taller than `area`, so centring it counts the rise.
 	[[nodiscard]] int content_box_header_rise(sprite& box, int header);
 
-	// the close button's hit rect for a box drawn at `area` (close_button = true)
-	[[nodiscard]] rect content_box_close_rect(sprite& box, const rect& area);
+	// the close button's hit rect for a box drawn at `area` (close_button = true); `close` is the close_button sheet
+	[[nodiscard]] rect content_box_close_rect(sprite& box, sprite& close, const rect& area);
 
-	// just the close ornament + X, for a caller that set defer_close_draw; pass the box's own style
-	void draw_content_box_close_button(renderer& target, sprite& box, const rect& area,
+	// the close ornament (from `box`) + the round X (from the close_button sheet `close`); the dialog draws it after
+	// its contents so a scrollbar passes behind it. Pass the box's own style.
+	void draw_content_box_close_button(renderer& target, sprite& box, sprite& close, const rect& area,
 	                                   const content_box_style& style);
 
 	// the header-2 label plate's rect, for centring a title; `label_min_width` is the floor the box was drawn with

@@ -20,7 +20,9 @@ namespace hb::client
 		m_button_width = frame.width;
 		m_button_height = frame.height;
 		sprite& box = m_context.ui_widgets[ui_widgets::content_box];
-		m_border_height = box.get_frame(ui_widgets::cb_thick_bl).logical_height();
+		m_border_height = box.get_frame(ui_widgets::content_border_frame(ui_widgets::border_weight::thick,
+		                                                                 ui_widgets::eight_slice::bl))
+		                      .logical_height();
 		m_header_rise = content_box_header_rise(box, label_header_style);
 	}
 

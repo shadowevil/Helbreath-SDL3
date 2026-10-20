@@ -57,7 +57,7 @@ is not acceptable. The UI is authored for 1440p at 150% scale (`working/UI Asset
 ## Slicing art is baked too - no client-side slicing
 
 9-slice / 3-slice widget art (panels, tabs, scrollbars) is baked as **individual slice frames
-(rectangles) in the pak**, exactly like the content-box slices live under the ui_kit sprite. Slice
+(rectangles) in the pak**, exactly like the content-box slices live in the sprites/ui/content_box sheet. Slice
 art is authored **9-patch style**: 1px **fully-transparent guide rows/columns** mark the slice
 boundaries. The recipe declares `"slice": "horizontal" | "vertical" | "grid"` and the baker (assetc, now retired - see the note above) read the
 guides - dropping the guide lines and emitting one frame per opaque span (left..right / top..bottom /

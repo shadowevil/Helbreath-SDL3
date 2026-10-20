@@ -1,7 +1,7 @@
 """Seeds manifests from the enumerators in src/client/asset_ids.h, mapped to their sheets.
 
 Reads the header as text: strips comments, tracks `namespace` and `enum`, takes `name = <integer>` members.
-Aliases (`content_box = ui_kit`) are not frames and are skipped. The enum -> sheet table below is the one place the
+Aliases (`hud = hud_set`) are not frames and are skipped. The enum -> sheet table below is the one place the
 mapping lives; a new enum in the header that is missing here is reported as unmapped, never guessed.
 """
 
@@ -16,15 +16,8 @@ ENUM_SHEETS = {
 	"ui_widgets.interaction_indicator_frame": ("ui_widgets", "interaction_indicator"),
 	"ui_widgets.inventory_frame": ("ui_widgets", "inventory"),
 	"ui_widgets.bigmap_frame": ("ui_widgets", "bigmap"),
-	"ui_widgets.stepper_frame": ("ui_widgets", "ui_kit"),
-	"ui_widgets.select_glow_frame": ("ui_widgets", "ui_kit"),
 	"ui_widgets.hud_frame": ("ui_widgets", "hud_set"),
-	"ui_widgets.tab_frame": ("ui_widgets", "ui_kit"),
-	"ui_widgets.scrollbar_frame": ("ui_widgets", "ui_kit"),
-	"ui_widgets.label_frame": ("ui_widgets", "ui_kit"),
-	"ui_widgets.content_box_frame": ("ui_widgets", "ui_kit"),
 	"ui_widgets.loading_bar_frame": ("ui_widgets", "loading_bar"),
-	"ui_widgets.button_frame": ("ui_widgets", "ui_kit"),
 	"mastery_icons.frame": ("mastery_icons", None, 0),
 	"status_icons.frame": ("status_icons", None, 0),
 }

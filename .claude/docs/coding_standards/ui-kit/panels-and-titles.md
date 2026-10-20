@@ -19,11 +19,13 @@ helpers draw 3-slice / 9-slice / 8-slice art from baked frames.
 ## API (`content_box.h`)
 
 - `content_box_style{thick_frame, header, show_label, label_min_width, bottom_ornament, close_button,
-  close_disabled, close_state, defer_close_draw, fill_opacity, fill_darken}`; headers
+  close_disabled, close_state, fill_opacity, fill_darken}`; headers
   `content_box_header_none | _ornate | _bar`.
 - `draw_content_box(target, box_sprite, area, style)`; `content_box_header_rise` (how far the header reaches above
-  `area`: counts when centring); `content_box_close_rect`; `draw_content_box_close_button` (with
-  `defer_close_draw`, so a scrollbar can pass behind it).
+  `area`: counts when centring); `content_box_close_rect(box, close, area)` and
+  `draw_content_box_close_button(target, box, close, area, style)`: the ornament comes from the content_box sheet and
+  the round X from the close_button sheet (`close`). `draw_content_box` never draws the X itself; the dialog draws
+  it after its contents so a scrollbar can pass behind it.
 - Titles: `draw_content_box_title(target, box, area, title_font, title)` (header-2 plate);
   `draw_content_box_header1_title(..., fonts, title_height, title)` (ornate band, takes the font cache);
   `draw_standalone_title_plate(target, box, title_font, title, center_x, panel_top, gap)` returns the plate rect

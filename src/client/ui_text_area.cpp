@@ -925,7 +925,7 @@ namespace hb::client
 		                          full ? ui_colors::dialog_bad : ui_colors::input_placeholder);
 	}
 
-	void text_area::render(renderer& target, sprite& kit)
+	void text_area::render(renderer& target, sprite& scrollbar_sheet)
 	{
 		sync_scroll();
 		target.fill_rect(m_field, ui_colors::text_field_fill);
@@ -945,7 +945,7 @@ namespace hb::client
 			target.fill_rect(rect{text_x + here.x, text_y + here.row * line_height(), caret_width, line_height()},
 			                 ui_colors::text_field_caret);
 		}
-		m_scroll.end(target, kit);
+		m_scroll.end(target, scrollbar_sheet);
 		render_counter(target);
 	}
 

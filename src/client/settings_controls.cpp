@@ -6,7 +6,7 @@
 #include "lang.h"
 #include "renderer.h"          // the display query behind detect_resolutions / detect_refresh_rates
 #include "screen.h"            // screen_context: the apply/persist callbacks run_applies drives
-#include "sprite.h"            // the kit sheet the row painter's controls draw from
+#include "sprite.h"            // the scrollbar sheet the row painter's slider draws from
 #include "ui_colors.h"         // the row painter's label, read-out and marker inks
 
 #include "shared/util/log.h"
@@ -446,7 +446,7 @@ namespace hb::client
 		}
 	}
 
-	void settings_row_painter::draw_row(renderer& target, sprite& kit, std::size_t index, const settings_row_view& row,
+	void settings_row_painter::draw_row(renderer& target, sprite& scrollbar_sheet, std::size_t index, const settings_row_view& row,
 	                                    const settings_row_fonts& fonts, const rect& area,
 	                                    const section_band_walk::placement& at, std::string_view info_value)
 	{
@@ -477,11 +477,11 @@ namespace hb::client
 			draw_label(target, body, row.label, label_x, label_y);
 			if (row.drop != nullptr)
 			{
-				row.drop->render_closed(target, kit, body);
+				row.drop->render_closed(target, body);
 			}
 			else if (row.sld != nullptr)
 			{
-				row.sld->render(target, kit, body);
+				row.sld->render(target, scrollbar_sheet, body);
 			}
 			else if (row.seg != nullptr)
 			{

@@ -181,7 +181,7 @@ namespace hb::client
 				draw_row(target, m_list.item_rect(item), m_rows[static_cast<std::size_t>(item)], ctx);
 			}
 		}
-		m_scroll.end(target, ctx.ui_widgets[ui_widgets::content_box]);
+		m_scroll.end(target, ctx.ui_widgets[ui_widgets::scrollbar]);
 	}
 
 	void profession_page::measure_groups()

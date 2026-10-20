@@ -32,6 +32,16 @@ Moved, by piece:
 - Segmented control: `ui-kit/toggles-sliders-and-choices.md`. Read before adding a settings row or any
   pick-one-of-few control.
 
+### Widget family sheets (HB-0546)
+
+Each widget family is its own sheet, `sprites/ui/<family>/00` (buttons, content_box, close_button, steppers,
+select_glow, tab, scrollbar), loaded into `ui_widgets::index` slots by the `family_sheets` table in `asset_ids.h`.
+A frame's place is a convention, not a constant: `nine_slice`, `eight_slice`, `three_slice`, `widget_state` and
+the per-family helpers (`button_frame`, `content_border_frame`, `scrollbar_frame`, `tab_frame`, `stepper_frame`,
+`close_frame`, `label_plate_frame`) turn a role into an index. A control takes the sprite of its own family
+(`scroll_view::end` the scrollbar sheet, `tab_strip` the tab sheet), never the content_box sheet by default. A new
+family is a new sheet, a new `family_sheets` row and a helper; irregular sheets (hud, bigmap, icons) keep named frames.
+
 ### Layout pieces (`ui_layout.h`, HB-0459)
 
 Moved, by piece:

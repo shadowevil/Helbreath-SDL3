@@ -31,7 +31,7 @@ shared focus rules), and `editable_text`, the small interface the emoji picker e
   the same filters: these keep invalid input from being sent.
 - `ui_text_area.h`: `text_area(face, max_bytes)`; options set where it is made (`set_emoji_face`, `set_syntax`,
   `set_visible_limit`, `set_line_break_limit`, `set_placeholder`, `set_counter(face, template)`); `set_bounds(whole)`,
-  `set_value`, `set_active`, `update`, `render(target, kit, placeholder_face)`, `render_overlay(...)` last,
+  `set_value`, `set_active`, `update`, `render(target, scrollbar_sheet, placeholder_face)`, `render_overlay(...)` last,
   `handle_event`, `close_picker`, `cancel_press`.
 - `ui_message_input.h`: `message_input(font, max_length)`; `set_placeholder` (from lang.json, never the kit),
   `set_send_icon(codepoint)`, `set_bounds(whole)`, `field()`, `take_value()`, `render(target, placeholder_face,

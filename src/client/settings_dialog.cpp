@@ -559,7 +559,7 @@ namespace hb::client
 		m_panes.draw_box(target, pane_side::right);
 		m_panes.begin(target, pane_side::right);
 		render_page(target, ctx);
-		m_panes.end(target, pane_side::right, ctx.ui_widgets[ui_widgets::content_box]);
+		m_panes.end(target, pane_side::right, ctx.ui_widgets[ui_widgets::scrollbar]);
 		render_footer(target, ctx);
 	}
 
@@ -594,7 +594,7 @@ namespace hb::client
 
 	void settings_dialog::render_rows(renderer& target, const std::vector<bound_setting>& rows, screen_context& ctx)
 	{
-		sprite& kit = ctx.ui_widgets[ui_widgets::content_box];
+		sprite& scrollbar = ctx.ui_widgets[ui_widgets::scrollbar];
 		const settings_row_fonts fonts = row_fonts(ctx);
 		m_rows.bind_rows(&rows, rows.size());
 		// layout_rows' walk from the same origin, so headings land in its bands (toggles expose no bounds)
@@ -609,7 +609,7 @@ namespace hb::client
 		{
 			const settings_row_view view = view_of(rows[index]);
 			const section_band_walk::placement at = walk.next(view.section);
-			m_rows.draw_row(target, kit, index, view, fonts, m_page_area, at);
+			m_rows.draw_row(target, scrollbar, index, view, fonts, m_page_area, at);
 			// only inside the visible page: a row scrolled out of view keeps its y and would otherwise claim the hover
 			if (cursor_on_page && m_rows.hint_area(index, view, fonts, m_page_area, at).contains(cursor_x, cursor_y))
 			{
@@ -696,7 +696,7 @@ namespace hb::client
 	{
 		// the catalog rows first: render_rows starts the hover hint over, and the volume rows may claim it after
 		render_rows(target, active_rows(), ctx);
-		sprite& kit = ctx.ui_widgets[ui_widgets::content_box];
+		sprite& scrollbar = ctx.ui_widgets[ui_widgets::scrollbar];
 		const settings_row_fonts fonts = row_fonts(ctx);
 		int cursor_x = 0;
 		int cursor_y = 0;
@@ -707,7 +707,7 @@ namespace hb::client
 		{
 			const settings_row_view view = sound_view(index);
 			const section_band_walk::placement at = walk.next({});
-			m_sound_rows.draw_row(target, kit, index, view, fonts, m_page_area, at);
+			m_sound_rows.draw_row(target, scrollbar, index, view, fonts, m_page_area, at);
 			if (cursor_on_page &&
 			    m_sound_rows.hint_area(index, view, fonts, m_page_area, at).contains(cursor_x, cursor_y))
 			{
@@ -798,14 +798,13 @@ namespace hb::client
 
 	void settings_dialog::render_page_overlay(renderer& target, int /*page*/, screen_context& ctx)
 	{
-		sprite& kit = ctx.ui_widgets[ui_widgets::content_box];
 		font& body = ctx.dialog_font_regular;
 		// render_popup is a no-op while closed, and only one list is ever open
 		for (const bound_setting& row : active_rows())
 		{
 			if (row.drop != nullptr)
 			{
-				row.drop->render_popup(target, kit, body);
+				row.drop->render_popup(target, body);
 			}
 		}
 	}

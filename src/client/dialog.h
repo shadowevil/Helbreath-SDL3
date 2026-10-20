@@ -322,7 +322,7 @@ namespace hb::client
 		static constexpr int content_side_pad = 4;      // left inset inside the border, before the content
 		static constexpr int content_right_pad = 3;     // right inset: small, so the scrollbar hugs the border
 		static constexpr int header_to_content_gap = 2;
-		// with a close button, the content starts below its housing: the HB-0295 housing art (ui_kit 28) reaches
+		// with a close button, the content starts below its housing: the HB-0295 housing art (content_box 28) reaches
 		// 11.5 px under the content top inside the content column (over the scrollbar and right-aligned values)
 		static constexpr int close_housing_clearance = 13;
 		static constexpr int content_bottom_gap = 4;    // content keeps clear of the bottom border
@@ -345,7 +345,7 @@ namespace hb::client
 
 		void ensure_pages();
 		// Lays the tab strip out under the panel, hung from its left corner.
-		void layout_tabs(int tabs_top, font& label_font, sprite& kit);
+		void layout_tabs(int tabs_top, font& label_font, sprite& tab_sheet);
 		// Chrome geometry derived from the content-box slice sizes (so it tracks the baked chrome scale). Fills
 		// the full content rect + the bottom-tab anchor, and updates the title/tab hit bands.
 		void compute_layout(screen_context& ctx, rect& content_area, int& tabs_top);

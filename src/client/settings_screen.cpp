@@ -314,7 +314,7 @@ namespace hb::client
 
 	void settings_screen::render_rows(renderer& target, const rect& area, const std::vector<setting_row>& rows)
 	{
-		sprite& kit = m_context.ui_widgets[ui_widgets::content_box];
+		sprite& scrollbar = m_context.ui_widgets[ui_widgets::scrollbar];
 		const settings_row_fonts fonts = row_fonts();
 		// the same walk layout_rows used, from the same origin (toggles expose no bounds to derive it from)
 		section_band_walk walk = m_rows.walk(area.y);
@@ -323,7 +323,7 @@ namespace hb::client
 			const setting_row& row = rows[index];
 			const section_band_walk::placement at = walk.next(row.section);
 			const std::string value = row.is_info() ? info_value(row.def->id) : std::string{};
-			m_rows.draw_row(target, kit, index, view_of(row), fonts, area, at, value);
+			m_rows.draw_row(target, scrollbar, index, view_of(row), fonts, area, at, value);
 			if (row.has_preview && index < m_row_previews.size())
 			{
 				m_row_previews[index].render(target, m_context.ui_widgets[ui_widgets::buttons],
@@ -345,13 +345,12 @@ namespace hb::client
 
 	void settings_screen::render_popups(renderer& target, const std::vector<setting_row>& rows)
 	{
-		sprite& kit = m_context.ui_widgets[ui_widgets::content_box];
 		font& body = m_context.font_general;
 		for (const setting_row& row : rows)
 		{
 			if (row.drop != nullptr)
 			{
-				row.drop->render_popup(target, kit, body);
+				row.drop->render_popup(target, body);
 			}
 		}
 	}
@@ -586,7 +585,7 @@ namespace hb::client
 			const rect bnd = s.bounds();
 			body.draw_text_shadowed(target, text, bnd.x - preview_track_label_w, bnd.y + (control_h - line_h) / 2,
 			                        ui_colors::gold_label, ui_colors::text_shadow);
-			s.render(target, kit, body);
+			s.render(target, m_context.ui_widgets[ui_widgets::scrollbar], body);
 		};
 		// the track bars name the same two settings as the rows they mirror
 		track(m_preview_bar, lang::get("settings.row_bar_scale"));
@@ -901,7 +900,7 @@ namespace hb::client
 		m_scroll.begin(target);
 		render_rows(target, rect{content.x, content.y - m_scroll.scroll_offset(), content.width, content.height},
 		            rows);
-		m_scroll.end(target, kit); // pops the clip, then draws the scrollbar when it overflows
+		m_scroll.end(target, m_context.ui_widgets[ui_widgets::scrollbar]); // pops the clip, then draws the scrollbar when it overflows
 		render_popups(target, rows); // dropdown lists last + UNCLIPPED, so a list may escape the viewport
 		if (!any_popup_open(rows))
 		{

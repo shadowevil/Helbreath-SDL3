@@ -70,13 +70,13 @@ def test_seed():
 	sheets = result["sheets"]
 	check("seed: every frame enum in the header is mapped", not result["unmapped"], str(result["unmapped"]))
 	kit = sheets.get(SHEET, {}).get("frames", {})
-	check("seed: ui_kit button frame has its header index", kit.get("kit_btn_xl_normal") == 33)
-	check("seed: ui_kit holds the stepper, tab, scrollbar, label and button enums", len(sheets[SHEET]["enums"]) == 7)
-	check("seed: hud_set is sheet 01", "ui_widgets.hud_frame" in sheets.get("sprites/ui_widgets/01", {}).get("enums", []))
+	check("seed: hud_set frame has its header index", kit.get("hud_exp_fill") == 13)
+	check("seed: hud_set (sheet 00) holds the hud enum only", sheets[SHEET]["enums"] == ["ui_widgets.hud_frame"])
+	check("seed: bigmap is sheet 04", "ui_widgets.bigmap_frame" in sheets.get("sprites/ui_widgets/04", {}).get("enums", []))
 	check("seed: mastery and status icons are on their own sheets",
 		"sprites/mastery_icons/00" in sheets and "sprites/status_icons/00" in sheets)
-	check("seed: about 200+ frames in all", sum(len(v["frames"]) for v in sheets.values()) > 200)
-	check("seed: 9-slice runs are suggested as ranges", len(sheets[SHEET]["suggested_ranges"]) >= 1)
+	check("seed: about 100 frames in all (the family sheets are addressed by helpers, not named)", sum(len(v["frames"]) for v in sheets.values()) > 90)
+	check("seed: suggested ranges are a list (the hud sheet has no 9-slice run)", isinstance(sheets[SHEET]["suggested_ranges"], list))
 	check("seed: aliases are not frames", "content_box" not in kit and "buttons" not in kit)
 	check("manifest_entry: per sheet", cfg.manifest_entry(SHEET) == "data/frames/ui_widgets_00.json")
 
@@ -278,7 +278,7 @@ def test_save_round_trip():
 	entry = cfg.manifest_entry(SHEET)
 
 	meta, png = store.sheet(name, SHEET)
-	check("sheet: PNG signature and frame rects", png[:8] == PNG_SIGNATURE and len(meta["frames"]) == meta["frame_count"] > 100)
+	check("sheet: PNG signature and frame rects", png[:8] == PNG_SIGNATURE and len(meta["frames"]) == meta["frame_count"] > 50)
 	check("sheet: manifest not present yet", store.read_manifest(name, entry) == (None, None))
 	check("sheet list: includes the sheet", any(s["entry"] == SHEET for s in store.sheet_entries(name)))
 
@@ -291,8 +291,8 @@ def test_save_round_trip():
 	def expected():
 		return {"stamp": store.stamp(name), "manifest_hash": store.manifest_hash(name, entry)}
 
-	manifest = {"frames": {"kit_btn_xl_normal": 33}, "ranges": {"scrollbar_thumb_normal": {
-		"start": 84, "count": 9, "order": cfg.ORDER_PRESETS["nine_slice"]}}}
+	manifest = {"frames": {"sample_frame": 33}, "ranges": {"sample_run": {
+		"start": 40, "count": 9, "order": cfg.ORDER_PRESETS["nine_slice"]}}}
 	archive_path = store.path_of(name)
 
 	# refusals leave the archive byte-identical
@@ -315,14 +315,14 @@ def test_save_round_trip():
 	text, content_hash = store.read_manifest(name, entry)
 	written = json.loads(text)
 	check("save: entry exists and re-reads to the saved content",
-		written["sheet"] == SHEET and written["frames"] == {"kit_btn_xl_normal": 33}
-		and written["ranges"]["scrollbar_thumb_normal"]["count"] == 9)
+		written["sheet"] == SHEET and written["frames"] == {"sample_frame": 33}
+		and written["ranges"]["sample_run"]["count"] == 9)
 	check("save: backup was taken once, on the archive", backups == [archive_path])
 	check("save: result carries the new stamp and hash", first["stamp"] == store.stamp(name) and content_hash == first["manifest_hash"])
 	check("save: manifest text is ASCII", text.isascii())
 
 	# replace in place: confirm_closed lets an 'unknown' guard through; exactly one entry remains
-	second_manifest = {"frames": {"kit_btn_xl_normal": 33, "kit_btn_xl_hover": 34}, "ranges": {}}
+	second_manifest = {"frames": {"sample_frame": 33, "sample_other": 34}, "ranges": {}}
 	second = hba_frames.save_manifest(store, name, SHEET, second_manifest, expected(), fixed_guard("unknown"),
 		confirm_closed=True, backup=record_backup)
 	text2, hash2 = store.read_manifest(name, entry)

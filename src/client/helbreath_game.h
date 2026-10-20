@@ -123,7 +123,6 @@ namespace hb::client
 		static constexpr std::string_view music_path = "data/music.json";
 		static constexpr std::string_view ui_screens_group = "sprites/ui_screens";
 		static constexpr std::string_view ui_widgets_group = "sprites/ui_widgets";
-		static constexpr std::string_view ui_buttons_group = "sprites/ui/buttons"; // the kit buttons, one family sheet
 		static constexpr std::string_view objects_group = "sprites/objects";
 		static constexpr std::size_t first_group_slot = 0;
 		// the item atlas sheets drawn sharp: the inventory icons only (item_catalog::inventory_atlas_sprite)

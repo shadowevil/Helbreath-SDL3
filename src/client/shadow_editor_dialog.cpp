@@ -269,7 +269,7 @@ namespace hb::client
 
 		body.draw_text(target, lang::get("shadow_editor.time"), area.x + pad,
 		               m_time.bounds().y + (row_h - body.get_line_height()) / 2, ui_colors::panel_body);
-		m_time.render(target, ctx.ui_widgets[ui_widgets::content_box], label);
+		m_time.render(target, ctx.ui_widgets[ui_widgets::scrollbar], label);
 
 		const int status_y = m_time.bounds().y + row_h + line_gap;
 		label.draw_text_centered(target, m_status, area.x, area.width, status_y, ui_colors::panel_hint);

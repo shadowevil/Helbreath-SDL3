@@ -24,15 +24,15 @@ positions it and feeds it events. A settings row gets the right one by declaring
 - Checkbox draw: `checkbox_font(fonts, draw_scale)` then `draw_checkbox(target, box_font, x, y, checked,
   checkbox_look)`; `checkbox_size`, `checkbox_label_gap` (every checkbox row shares it so label columns line up).
 - `slider`: `set_range`, `set_value`, `set_step_readouts`, `fit_readout`, `natural_width`, `set_bounds`,
-  `render(target, kit, label_font)`, `handle_event(event, changed)`, `cancel_press`.
+  `render(target, scrollbar_sheet, label_font)` (the slider draws its rail and knob from the scrollbar sheet), `handle_event(event, changed)`, `cancel_press`.
 - `segmented_control`: `set_options`, `set_selected`, `measure(label_font)` once, `natural_width`, `set_bounds`,
   `segment_rect`, `render(target, label_font)`, `handle_event(event, changed)`. Selected fill is
   `ui_colors::segment_selected_fill`; 1 px dividers; labels clipped to their own segment.
 - `dropdown`: `set_options`, `set_selected`, `set_bounds`, `natural_width`, `set_visible_count`, `set_enabled`,
-  `captures_point`, `close`, `render_closed`, `render_popup` (last: it draws unclipped), `handle_event(event,
+  `captures_point`, `close`, `render_closed(target, label_font)`, `render_popup(target, label_font)` (last: it draws unclipped; neither takes a sprite), `handle_event(event,
   changed)`.
-- `tab_strip`: `set_tabs`, `set_badge(index, count)`, `layout(left, top, label_font, kit)`, `measure_total_width`
-  (size the panel to seat its tabs), `render`, `handle_event` (true when the selection changed).
+- `tab_strip`: `set_tabs`, `set_badge(index, count)`, `layout(left, top, label_font, tab_sheet)`, `measure_total_width`
+  (size the panel to seat its tabs), `render(target, tab_sheet, label_font)`, `handle_event` (true when the selection changed).
 - `draw_field_box(target, box, hot, fill)`: the flat dark field with a 1 px border (dropdown box and list,
   segmented frame).
 
@@ -77,7 +77,7 @@ Preview buttons, the in-game Sound volume rows and System read-outs page) and it
   surface maps its own row type to it (`view_of`).
 - `walk(top_y)` and `height(walk)`: the one walk layout, render and the scroll extent all run, so they agree.
 - `layout_row(index, row, fonts, area, at, control_w)` seats the control(s); `hint_area(index, row, fonts, area, at)`
-  is the label plus marker (empty without a hint); `draw_row(target, kit, index, row, fonts, area, at, info_value =
+  is the label plus marker (empty without a hint); `draw_row(target, scrollbar_sheet, index, row, fonts, area, at, info_value =
   {})` draws the heading the row opens, then its label, control and marker (a row with no control and no `info`
   draws only its heading; `info_value` is a read-out's value, right-aligned).
 - `bind_rows(identity, count)` / `reset_labels(count)` and `label_width(index, label, face)`: label widths are

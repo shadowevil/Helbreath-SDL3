@@ -391,9 +391,8 @@ namespace hb::client
 		ensure_controls(ctx);
 		layout_header_controls(header);
 		m_search->render(target); // its placeholder while empty and unfocused
-		sprite& kit = ctx.ui_widgets[ui_widgets::content_box];
-		m_type_filter.render_closed(target, kit, ctx.dialog_font_label);
-		m_subtype_filter.render_closed(target, kit, ctx.dialog_font_label);
+		m_type_filter.render_closed(target, ctx.dialog_font_label);
+		m_subtype_filter.render_closed(target, ctx.dialog_font_label);
 	}
 
 	bool shop_dialog::handle_page_header_event(const event& incoming, int page, const rect& header, screen_context& ctx)
@@ -461,9 +460,8 @@ namespace hb::client
 		{
 			return;
 		}
-		sprite& kit = ctx.ui_widgets[ui_widgets::content_box];
-		m_type_filter.render_popup(target, kit, ctx.dialog_font_label); // the open list, unclipped, over the content
-		m_subtype_filter.render_popup(target, kit, ctx.dialog_font_label);
+		m_type_filter.render_popup(target, ctx.dialog_font_label); // the open list, unclipped, over the content
+		m_subtype_filter.render_popup(target, ctx.dialog_font_label);
 	}
 
 	bool shop_dialog::page_has_open_popup(int page) const

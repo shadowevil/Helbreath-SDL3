@@ -411,7 +411,7 @@ namespace hb::client
 				draw_skill_row(target, row, m_skills[static_cast<std::size_t>(item)], ctx);
 			}
 		}
-		panes.end(target, pane_side::left, ctx.ui_widgets[ui_widgets::content_box]);
+		panes.end(target, pane_side::left, ctx.ui_widgets[ui_widgets::scrollbar]);
 	}
 
 	void skills_dialog::draw_mastery_row(renderer& target, const rect& row, const mastery_text& text,

@@ -670,7 +670,7 @@ namespace hb::client
 		{
 			render_rows(target, ctx);
 		}
-		m_panes.end(target, pane_side::left, ctx.ui_widgets[ui_widgets::content_box]);
+		m_panes.end(target, pane_side::left, ctx.ui_widgets[ui_widgets::scrollbar]);
 
 		// the list's footer: how many letters, and the refresh
 		font& small = ctx.dialog_font_label;
@@ -804,7 +804,7 @@ namespace hb::client
 				}
 				top += paragraph.height + paragraph_gap;
 			}
-			m_body_scroll.end(target, ctx.ui_widgets[ui_widgets::content_box]);
+			m_body_scroll.end(target, ctx.ui_widgets[ui_widgets::scrollbar]);
 
 			for (std::size_t index = 0; index < m_letter_slots.size(); ++index)
 			{
@@ -888,7 +888,7 @@ namespace hb::client
 			               ui_colors::gold_label);
 		}
 		m_subject->render(target);
-		m_body->render(target, ctx.ui_widgets[ui_widgets::content_box]);
+		m_body->render(target, ctx.ui_widgets[ui_widgets::scrollbar]);
 
 		label.draw_text_shadowed(target, m_attach_heading, m_attach_label.x, m_attach_label.y,
 		                         m_heading_used == 0 ? ui_colors::input_placeholder : ui_colors::gold_label,

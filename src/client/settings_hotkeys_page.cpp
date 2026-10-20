@@ -107,7 +107,7 @@ namespace hb::client
 
 	void settings_hotkeys_page::render(renderer& target, screen_context& ctx)
 	{
-		sprite& kit = ctx.ui_widgets[ui_widgets::content_box];
+		sprite& scrollbar = ctx.ui_widgets[ui_widgets::scrollbar];
 		const settings_row_fonts fonts = fonts_of(ctx);
 		const std::span<const action_def> defs = action_defs();
 		section_band_walk walk = m_rows.walk(m_top_y);
@@ -115,7 +115,7 @@ namespace hb::client
 		{
 			const settings_row_view view = view_of(index, ctx);
 			m_buttons[static_cast<std::size_t>(defs[index].action)].set_latched(m_capturing == defs[index].action);
-			m_rows.draw_row(target, kit, index, view, fonts, m_area, walk.next(defs[index].section));
+			m_rows.draw_row(target, scrollbar, index, view, fonts, m_area, walk.next(defs[index].section));
 		}
 	}
 

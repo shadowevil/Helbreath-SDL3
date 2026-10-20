@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <cassert>
 #include <cstddef>
 #include <string_view>
 
@@ -39,19 +40,27 @@ namespace hb::client::ui_widgets
 {
 	enum index : std::size_t
 	{
-		ui_kit = 0,      // the merged front-end kit: content_box + steppers + select_glow + tab + scrollbar + label plate
-		hud_set = 1,     // the merged in-game set: the HUD bar + minimap frame + player marker
-		cursor = 2,      // the mouse cursor (its own texture, RGBA with soft alpha edges, drawn over every screen)
-		loading_bar = 3, // the loading-screen bar (its own texture, shown only during the load transition)
-		inventory = 4,   // the in-game inventory panel background (the wooden chest, its own texture)
-		bigmap = 5,      // the big-map dialog chrome (the wide parchment panel + 3-slice banner + close button)
-		interaction_indicator = 6, // the speech bubble bobbing over an NPC with something for the player (HB-0636)
-		buttons = 7,     // the kit buttons, loaded from sprites/ui/buttons/00 into slot 7 (HB-0546)
+		hud_set = 0,     // the merged in-game set: the HUD bar + minimap frame + player marker
+		cursor = 1,      // the mouse cursor (its own texture, RGBA with soft alpha edges, drawn over every screen)
+		loading_bar = 2, // the loading-screen bar (its own texture, shown only during the load transition)
+		inventory = 3,   // the in-game inventory panel background (the wooden chest, its own texture)
+		bigmap = 4,      // the big-map dialog chrome (the wide parchment panel + 3-slice banner + close button)
+		interaction_indicator = 5, // the speech bubble bobbing over an NPC with something for the player (HB-0636)
+
+		// the sprites/ui_widgets group fills the slots below this one; the loader checks it produced exactly this many
+		legacy_sheet_count = interaction_indicator + 1,
+
+		// widget FAMILY sheets (HB-0546): one sprites/ui/<family>/00 each, loaded into these slots by family_sheets,
+		// contiguous from legacy_sheet_count in this order (static_assert below)
+		buttons = legacy_sheet_count, // the kit buttons
+		content_box,  // the panel chrome: borders, corners, headers, bottom ornament, close ornament, label plate
+		close_button, // the round X in its states
+		steppers,     // the character-creation arrow and plus/minus buttons
+		select_glow,  // the 8-slice select glow
+		tab,          // the bottom tab button
+		scrollbar,    // the scrollbar thumb, active thumb and rail (the slider shares it)
 
 		// former per-widget sprites, now frames of a merged sheet: the names resolve to that sheet
-		content_box = ui_kit,
-		steppers = ui_kit,
-		select_glow = ui_kit,
 		hud = hud_set,
 		minimap_frame = hud_set,
 		player_marker = hud_set,
@@ -81,41 +90,7 @@ namespace hb::client::ui_widgets
 		bigmap_header_left = 1,  // name banner: horizontal 3-slice (left cap 1:1 | mid TILED | right cap 1:1)
 		bigmap_header_mid = 2,
 		bigmap_header_right = 3,
-		bigmap_close_normal = 4, // top-right close button: one frame per state (normal/hover/pressed), like cb_close_*
-		bigmap_close_hover = 5,
-		bigmap_close_pressed = 6,
-	};
-
-	// frames within ui_kit for the character-creation steppers (arrow + plus/minus buttons), at ui_kit indices
-	// 33-44; see character_create_screen
-	enum stepper_frame : std::size_t
-	{
-		step_arrow_left_n = 33,  // appearance cycler: previous
-		step_arrow_left_h = 34,
-		step_arrow_left_p = 35,
-		step_arrow_right_n = 36, // appearance cycler: next
-		step_arrow_right_h = 37,
-		step_arrow_right_p = 38,
-		step_minus_n = 39,       // stat stepper: decrement
-		step_minus_h = 40,
-		step_minus_p = 41,
-		step_plus_n = 42,        // stat stepper: increment
-		step_plus_h = 43,
-		step_plus_p = 44,
-	};
-
-	// frames within ui_kit for the 8-slice select glow (transparent centre), at ui_kit indices 45-52; see
-	// character_select_screen
-	enum select_glow_frame : std::size_t
-	{
-		glow_tl = 45,
-		glow_t = 46,
-		glow_tr = 47,
-		glow_l = 48,
-		glow_r = 49,
-		glow_bl = 50,
-		glow_b = 51,
-		glow_br = 52,
+		bigmap_close_first = 4, // top-right close button: normal / hover / pressed, in widget_state order
 	};
 
 	// frames within the hud sprite (the in-game bottom bar; see in_game_screen HUD rendering)
@@ -174,10 +149,6 @@ namespace hb::client::ui_widgets
 		hud_coords_up_right = 56,
 	};
 
-	// the select glow in draw_eight_slice order (tl,t,tr,l,r,bl,b,br)
-	inline constexpr std::array<std::size_t, 8> select_glow_frames{glow_tl, glow_t,  glow_tr, glow_l,
-	                                                               glow_r,  glow_bl, glow_b,  glow_br};
-
 	// the minimap frame in draw_eight_slice order (tl,t,tr,l,r,bl,b,br)
 	inline constexpr std::array<std::size_t, 8> hud_minimap_frame_frames{
 	    hud_minimap_frame,    hud_minimap_frame_t,  hud_minimap_frame_tr, hud_minimap_frame_l,
@@ -190,92 +161,6 @@ namespace hb::client::ui_widgets
 	// the panel the trim frames, HUD-local px: the retired scrollwork inset's footprint, so the map name keeps its seat
 	inline constexpr int hud_info_panel_width = 213;
 	inline constexpr int hud_info_panel_height = 49;
-
-	// frames within ui_kit for the bottom tab button, at indices 53-61: a baked horizontal 3-slice per state
-	// n/h/s (caps blit, the 1px middle tiles)
-	enum tab_frame : std::size_t
-	{
-		tab_n_left = 53, tab_n_mid = 54, tab_n_right = 55,
-		tab_h_left = 56, tab_h_mid = 57, tab_h_right = 58,
-		tab_s_left = 59, tab_s_mid = 60, tab_s_right = 61,
-	};
-
-	// frames within ui_kit for the content scrollbar, at indices 62-88: baked 9-slices (tl,t,tr,l,c,r,bl,b,br)
-	// for the thumb normal (62-70) and active (71-79), over the rail (80-88)
-	enum scrollbar_frame : std::size_t
-	{
-		thumb_n_tl = 62, thumb_n_t = 63, thumb_n_tr = 64,
-		thumb_n_l = 65, thumb_n_c = 66, thumb_n_r = 67,
-		thumb_n_bl = 68, thumb_n_b = 69, thumb_n_br = 70,
-
-		thumb_a_tl = 71, thumb_a_t = 72, thumb_a_tr = 73, // active = hover / pressed (dragging)
-		thumb_a_l = 74, thumb_a_c = 75, thumb_a_r = 76,
-		thumb_a_bl = 77, thumb_a_b = 78, thumb_a_br = 79,
-
-		rail_tl = 80, rail_t = 81, rail_tr = 82,
-		rail_l = 83, rail_c = 84, rail_r = 85,
-		rail_bl = 86, rail_b = 87, rail_br = 88,
-	};
-
-	// frames within ui_kit for the HD 9-slice title-label plate, at indices 89-97 (tl,t,tr,l,c,r,bl,b,br);
-	// lbl_c backs the plate, the border overlays it
-	enum label_frame : std::size_t
-	{
-		lbl_tl = 89, lbl_t = 90, lbl_tr = 91,
-		lbl_l = 92, lbl_c = 93, lbl_r = 94,
-		lbl_bl = 95, lbl_b = 96, lbl_br = 97,
-	};
-
-	// frames within content_box: only the slices; draw_content_box derives all geometry from their sizes
-	enum content_box_frame : std::size_t
-	{
-		cb_base = 0, // dark fill, stretched into the interior
-
-		// thin 8-slice border: corners blit 1:1, edges stretch between them
-		cb_thin_tl = 1,
-		cb_thin_t = 2,
-		cb_thin_tr = 3,
-		cb_thin_l = 4,
-		cb_thin_r = 5,
-		cb_thin_bl = 6,
-		cb_thin_b = 7,
-		cb_thin_br = 8,
-
-		// thick 8-slice border (same order)
-		cb_thick_tl = 9,
-		cb_thick_t = 10,
-		cb_thick_tr = 11,
-		cb_thick_l = 12,
-		cb_thick_r = 13,
-		cb_thick_bl = 14,
-		cb_thick_b = 15,
-		cb_thick_br = 16,
-
-		// corner ornaments, blit 1:1 flush on the frame corners
-		cb_corner_tl = 17,
-		cb_corner_tr = 18,
-		cb_corner_bl = 19,
-		cb_corner_br = 20,
-
-		// header type 1 (ornate): the 132px ends blit 1:1 and the mid strip fills between (a ~264px-wide minimum)
-		cb_header1_left = 21,
-		cb_header1_mid = 22,
-		cb_header1_right = 23,
-
-		// header type 2 (bar, freely stretchable)
-		cb_header2_left = 24,
-		cb_header2_mid = 25,
-		cb_header2_right = 26,
-
-		cb_bottom = 27, // bottom-center ornament, blit 1:1
-
-		// optional close button (replaces the top-right corner ornament): the bracket plus the round X per state
-		cb_close_ornament = 28,
-		cb_close_normal = 29,
-		cb_close_hover = 30,
-		cb_close_pressed = 31,
-		cb_close_disabled = 32,
-	};
 
 	// frames within loading_bar (one sprite, three layers)
 	enum loading_bar_frame : std::size_t
@@ -311,6 +196,210 @@ namespace hb::client::ui_widgets
 	[[nodiscard]] constexpr std::size_t button_frame(button_width width, widget_state state)
 	{
 		return static_cast<std::size_t>(width) * widget_state_count + static_cast<std::size_t>(state);
+	}
+
+	// The bigmap sheet's close button: normal / hover / pressed frames in widget_state order. It has NO disabled
+	// frame, so `disabled` is not a valid argument (asserted: past the three frames it would index a foreign frame).
+	[[nodiscard]] constexpr std::size_t bigmap_close_frame(widget_state state)
+	{
+		assert(state != widget_state::disabled && "the bigmap close button has no disabled frame");
+		return bigmap_close_first + static_cast<std::size_t>(state);
+	}
+
+	// --- family sheets (HB-0546): one sprites/ui/<family>/00 each, frames in the shared conventions below ---
+
+	// nine-slice order: the corners, the edges and the centre
+	enum class nine_slice : std::size_t
+	{
+		tl, t, tr,
+		l, c, r,
+		bl, b, br,
+		count,
+	};
+	// eight-slice order: nine_slice without the open centre
+	enum class eight_slice : std::size_t
+	{
+		tl, t, tr,
+		l, r,
+		bl, b, br,
+		count,
+	};
+	// three-slice order: the left cap, the middle strip, the right cap
+	enum class three_slice : std::size_t
+	{
+		left,
+		mid,
+		right,
+		count,
+	};
+	inline constexpr std::size_t nine_slice_parts = static_cast<std::size_t>(nine_slice::count);
+	inline constexpr std::size_t eight_slice_parts = static_cast<std::size_t>(eight_slice::count);
+	inline constexpr std::size_t three_slice_parts = static_cast<std::size_t>(three_slice::count);
+
+	// the group a family sheet loads from and the ui_widgets slot it lands in; the loader walks this table
+	struct family_sheet
+	{
+		std::string_view group;
+		std::size_t slot = 0;
+	};
+	inline constexpr std::array family_sheets{
+	    family_sheet{"sprites/ui/buttons", buttons},
+	    family_sheet{"sprites/ui/content_box", content_box},
+	    family_sheet{"sprites/ui/close_button", close_button},
+	    family_sheet{"sprites/ui/steppers", steppers},
+	    family_sheet{"sprites/ui/select_glow", select_glow},
+	    family_sheet{"sprites/ui/tab", tab},
+	    family_sheet{"sprites/ui/scrollbar", scrollbar},
+	};
+
+	// the slots are unique and run contiguously from legacy_sheet_count, in table order
+	[[nodiscard]] constexpr bool family_slots_contiguous()
+	{
+		for (std::size_t i = 0; i < family_sheets.size(); ++i)
+		{
+			if (family_sheets[i].slot != legacy_sheet_count + i)
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+	static_assert(family_slots_contiguous(), "family_sheets slots must be unique and contiguous from legacy_sheet_count");
+	static_assert(scrollbar == legacy_sheet_count + family_sheets.size() - 1,
+	              "the index enum and family_sheets must list the same families");
+
+	// content_box sheet (38 frames): base, thin and thick eight-slice borders, the four corner ornaments, the two
+	// header three-slices, the bottom ornament, the close ornament, then the label plate nine-slice
+	enum class border_weight : std::size_t
+	{
+		thin,
+		thick,
+	};
+	enum class box_corner : std::size_t
+	{
+		tl,
+		tr,
+		bl,
+		br,
+	};
+	enum class header_type : std::size_t
+	{
+		ornate, // header type 1: 132px ends and a tiled mid
+		bar,    // header type 2: a freely stretchable bar
+	};
+	inline constexpr std::size_t content_base_frame = 0;            // dark fill, stretched into the interior
+	inline constexpr std::size_t content_border_first = 1;          // thin run; the thick run follows it
+	inline constexpr std::size_t content_corner_first = 17;
+	inline constexpr std::size_t content_header_first = 21;         // ornate run; the bar run follows it
+	inline constexpr std::size_t content_bottom_frame = 27;         // bottom-centre ornament, blit 1:1
+	inline constexpr std::size_t content_close_ornament_frame = 28; // the bracket the round X sits in
+	inline constexpr std::size_t label_plate_first = 29;
+
+	[[nodiscard]] constexpr std::size_t content_border_frame(border_weight weight, eight_slice part)
+	{
+		return content_border_first + static_cast<std::size_t>(weight) * eight_slice_parts +
+		       static_cast<std::size_t>(part);
+	}
+	[[nodiscard]] constexpr std::size_t content_corner_frame(box_corner corner)
+	{
+		return content_corner_first + static_cast<std::size_t>(corner);
+	}
+	[[nodiscard]] constexpr std::size_t content_header_frame(header_type type, three_slice part)
+	{
+		return content_header_first + static_cast<std::size_t>(type) * three_slice_parts +
+		       static_cast<std::size_t>(part);
+	}
+	[[nodiscard]] constexpr std::size_t label_plate_frame(nine_slice part)
+	{
+		return label_plate_first + static_cast<std::size_t>(part);
+	}
+
+	// close_button sheet (4 frames): the round X per widget_state
+	[[nodiscard]] constexpr std::size_t close_frame(widget_state state)
+	{
+		return static_cast<std::size_t>(state);
+	}
+
+	// steppers sheet (12 frames): four kinds, each normal / hover / pressed (no disabled frame, so a stride of 3)
+	enum class stepper_kind : std::size_t
+	{
+		arrow_left,  // appearance cycler: previous
+		arrow_right, // appearance cycler: next
+		minus,       // stat stepper: decrement
+		plus,        // stat stepper: increment
+	};
+	inline constexpr std::size_t stepper_state_count = 3;
+	[[nodiscard]] constexpr std::size_t stepper_frame(stepper_kind kind, widget_state state)
+	{
+		return static_cast<std::size_t>(kind) * stepper_state_count + static_cast<std::size_t>(state);
+	}
+
+	// select_glow sheet (8 frames): an eight-slice with a transparent centre
+	[[nodiscard]] constexpr std::size_t select_glow_frame(eight_slice part)
+	{
+		return static_cast<std::size_t>(part);
+	}
+
+	// tab sheet (9 frames): a baked three-slice per state (caps blit, the 1px middle tiles)
+	enum class tab_state : std::size_t
+	{
+		normal,
+		hover,
+		selected,
+	};
+	[[nodiscard]] constexpr std::size_t tab_frame(tab_state state, three_slice part)
+	{
+		return static_cast<std::size_t>(state) * three_slice_parts + static_cast<std::size_t>(part);
+	}
+
+	// scrollbar sheet (27 frames): three nine-slices; the slider shares the rail and thumbs
+	enum class scrollbar_part : std::size_t
+	{
+		thumb,
+		thumb_active, // hover / pressed (dragging)
+		rail,
+	};
+	[[nodiscard]] constexpr std::size_t scrollbar_frame(scrollbar_part part, nine_slice slice)
+	{
+		return static_cast<std::size_t>(part) * nine_slice_parts + static_cast<std::size_t>(slice);
+	}
+
+	// whole runs as the draw_nine_slice / draw_eight_slice frame lists, in the conventions above
+	[[nodiscard]] constexpr std::array<std::size_t, nine_slice_parts> scrollbar_nine(scrollbar_part part)
+	{
+		std::array<std::size_t, nine_slice_parts> frames{};
+		for (std::size_t i = 0; i < nine_slice_parts; ++i)
+		{
+			frames[i] = scrollbar_frame(part, static_cast<nine_slice>(i));
+		}
+		return frames;
+	}
+	[[nodiscard]] constexpr std::array<std::size_t, nine_slice_parts> label_plate_nine()
+	{
+		std::array<std::size_t, nine_slice_parts> frames{};
+		for (std::size_t i = 0; i < nine_slice_parts; ++i)
+		{
+			frames[i] = label_plate_frame(static_cast<nine_slice>(i));
+		}
+		return frames;
+	}
+	[[nodiscard]] constexpr std::array<std::size_t, eight_slice_parts> select_glow_eight()
+	{
+		std::array<std::size_t, eight_slice_parts> frames{};
+		for (std::size_t i = 0; i < eight_slice_parts; ++i)
+		{
+			frames[i] = select_glow_frame(static_cast<eight_slice>(i));
+		}
+		return frames;
+	}
+	[[nodiscard]] constexpr std::array<std::size_t, eight_slice_parts> content_border_eight(border_weight weight)
+	{
+		std::array<std::size_t, eight_slice_parts> frames{};
+		for (std::size_t i = 0; i < eight_slice_parts; ++i)
+		{
+			frames[i] = content_border_frame(weight, static_cast<eight_slice>(i));
+		}
+		return frames;
 	}
 }
 

@@ -105,11 +105,28 @@ namespace hb::client
 		{
 			return false;
 		}
-		// the kit buttons are their own family sheet, loaded into the ui_widgets collection's next slot (HB-0546)
-		if (!m_ui_widgets.load_sharp_group(target, *m_assets, ui_buttons_group, ui_widgets::buttons,
-		                                   ui_widgets::bake_density, m_sharp_resampler, &m_ui_frame_sizes))
+		// the family slots start where the group ends: a sheet added to or dropped from sprites/ui_widgets would
+		// otherwise shift every named slot silently
+		if (m_ui_widgets.slot_count() != ui_widgets::legacy_sheet_count)
 		{
+			log::error("sprites/ui_widgets produced {} sheets, asset_ids.h expects {}", m_ui_widgets.slot_count(),
+			           static_cast<std::size_t>(ui_widgets::legacy_sheet_count));
 			return false;
+		}
+		// each widget family is its own sheet (sprites/ui/<family>/00), loaded into the slot asset_ids.h names (HB-0546)
+		for (const ui_widgets::family_sheet& family : ui_widgets::family_sheets)
+		{
+			if (!m_ui_widgets.load_sharp_group(target, *m_assets, family.group, family.slot, ui_widgets::bake_density,
+			                                   m_sharp_resampler, &m_ui_frame_sizes))
+			{
+				return false;
+			}
+			const sprite* loaded = m_ui_widgets.find(family.slot);
+			if (loaded == nullptr || loaded->is_empty())
+			{
+				log::error("widget family sheet '{}' is missing or empty", family.group);
+				return false;
+			}
 		}
 
 		// the world-text and emoji faces at SCREEN density: world text sits on the display's pixel grid, and
@@ -559,7 +576,7 @@ namespace hb::client
 	std::vector<pivot_reload_group> helbreath_game::pivot_groups()
 	{
 		// the map object art (with its shadow bakes, in the same anchor space), the two UI groups, the item icons
-		return {
+		std::vector<pivot_reload_group> groups{
 			pivot_reload_group{std::string(objects_group), &m_object_sprites, &m_object_shadows},
 			pivot_reload_group{std::string(tree_frames_group), &m_tree_sprites, &m_tree_shadows},
 			pivot_reload_group{std::string(ui_widgets_group), &m_ui_widgets, nullptr},
@@ -567,6 +584,12 @@ namespace hb::client
 			pivot_reload_group{std::string(item_catalog::item_atlas_group), &m_item_atlases, nullptr,
 			                   {item_catalog::atlas_sheet_names.begin(), item_catalog::atlas_sheet_names.end()}},
 		};
+		// each widget family sheet lives in its own slot of the ui_widgets collection (HB-0546)
+		for (const ui_widgets::family_sheet& family : ui_widgets::family_sheets)
+		{
+			groups.push_back(pivot_reload_group{std::string(family.group), &m_ui_widgets, nullptr, {}, family.slot});
+		}
+		return groups;
 	}
 
 	std::string helbreath_game::agent_reload_pivots(std::string_view archive, std::string_view entry,

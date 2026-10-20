@@ -1,5 +1,6 @@
 #pragma once
 
+#include "asset_ids.h" // stepper_kind
 #include "events.h"
 #include "renderer.h"
 #include "ui_press_state.h"
@@ -95,8 +96,8 @@ namespace hb::client
 		void cancel_press();
 		void clear_hover();
 
-		// `kit` is the ui_kit sheet carrying the stepper frames; each stud is drawn into its placed rect
-		void render(renderer& target, sprite& kit) const;
+		// `steppers` is the steppers sheet (ui_widgets::steppers); each stud is drawn into its placed rect
+		void render(renderer& target, sprite& steppers) const;
 
 	private:
 		struct stud
@@ -107,12 +108,8 @@ namespace hb::client
 			press_state pointer;
 		};
 
-		// the frame offsets after a stud's normal frame
-		static constexpr std::size_t hover_frame_offset = 1;
-		static constexpr std::size_t pressed_frame_offset = 2;
-
 		bool handle_stud(stud& target, const event& incoming, int direction, stepper_step& fired);
-		void render_stud(renderer& target, sprite& kit, const stud& which, std::size_t normal_frame) const;
+		void render_stud(renderer& target, sprite& steppers, const stud& which, ui_widgets::stepper_kind kind) const;
 
 		stepper_glyphs m_glyphs = stepper_glyphs::minus_plus;
 		bool m_hold_repeat = false;

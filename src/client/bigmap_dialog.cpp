@@ -144,22 +144,22 @@ namespace hb::client
 
 		draw_header_banner(target, ctx,
 		                   m_map_name.empty() ? std::string(lang::get("world.bigmap_unnamed_title")) : m_map_name);
-		const std::size_t close_frame = ui_widgets::bigmap_close_normal + static_cast<std::size_t>(close_look());
+		const std::size_t close_frame = ui_widgets::bigmap_close_frame(close_look());
 		chrome.draw_scaled(target, close_frame, close_button_rect(ctx, close_frame));
 	}
 
-	bigmap_dialog::close_state bigmap_dialog::close_look() const
+	ui_widgets::widget_state bigmap_dialog::close_look() const
 	{
 		if (m_close.pressed())
 		{
-			return close_state::pressed;
+			return ui_widgets::widget_state::pressed;
 		}
-		return m_close.hot() ? close_state::hover : close_state::normal;
+		return m_close.hot() ? ui_widgets::widget_state::hover : ui_widgets::widget_state::normal;
 	}
 
 	bool bigmap_dialog::handle_page_event(const event& incoming, int /*page*/, screen_context& ctx)
 	{
-		const rect close_rect = close_button_rect(ctx, ui_widgets::bigmap_close_normal);
+		const rect close_rect = close_button_rect(ctx, ui_widgets::bigmap_close_first);
 		const rect open_area = open_area_rect();
 		// the X: the kit's pointer convention, firing on a release inside its own press
 		bool close_fired = false;

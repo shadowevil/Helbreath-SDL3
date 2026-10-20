@@ -123,7 +123,7 @@ namespace hb::client
 				{
 					continue;
 				}
-				const std::size_t slot = static_cast<std::size_t>(index);
+				const std::size_t slot = group.first_slot + static_cast<std::size_t>(index);
 				sprite* live = group.sprites->find(slot);
 				if (live == nullptr || live->is_empty())
 				{

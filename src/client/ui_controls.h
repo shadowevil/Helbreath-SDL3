@@ -29,18 +29,11 @@ namespace hb::client
 	inline constexpr int checkbox_label_gap = 8;
 
 	// the baked 9-patch frame sets (tl,t,tr,l,c,r,bl,b,br) for draw_nine_slice; the scrollbar and the slider share them
-	inline constexpr std::array<std::size_t, 9> rail_frames{
-	    ui_widgets::rail_tl, ui_widgets::rail_t, ui_widgets::rail_tr,
-	    ui_widgets::rail_l,  ui_widgets::rail_c, ui_widgets::rail_r,
-	    ui_widgets::rail_bl, ui_widgets::rail_b, ui_widgets::rail_br};
-	inline constexpr std::array<std::size_t, 9> thumb_normal_frames{
-	    ui_widgets::thumb_n_tl, ui_widgets::thumb_n_t, ui_widgets::thumb_n_tr,
-	    ui_widgets::thumb_n_l,  ui_widgets::thumb_n_c, ui_widgets::thumb_n_r,
-	    ui_widgets::thumb_n_bl, ui_widgets::thumb_n_b, ui_widgets::thumb_n_br};
-	inline constexpr std::array<std::size_t, 9> thumb_active_frames{
-	    ui_widgets::thumb_a_tl, ui_widgets::thumb_a_t, ui_widgets::thumb_a_tr,
-	    ui_widgets::thumb_a_l,  ui_widgets::thumb_a_c, ui_widgets::thumb_a_r,
-	    ui_widgets::thumb_a_bl, ui_widgets::thumb_a_b, ui_widgets::thumb_a_br};
+	inline constexpr std::array<std::size_t, 9> rail_frames = ui_widgets::scrollbar_nine(ui_widgets::scrollbar_part::rail);
+	inline constexpr std::array<std::size_t, 9> thumb_normal_frames =
+		ui_widgets::scrollbar_nine(ui_widgets::scrollbar_part::thumb);
+	inline constexpr std::array<std::size_t, 9> thumb_active_frames =
+		ui_widgets::scrollbar_nine(ui_widgets::scrollbar_part::thumb_active);
 
 	// A flat dark form field in `fill` with a 1px border, brighter while `hot` (the dropdown's box and list, the
 	// segmented control's frame).
@@ -121,8 +114,8 @@ namespace hb::client
 		// Clips drawing to the viewport. Draw content at content_rect().y - scroll_offset().
 		void begin(renderer& target) const;
 		// Pops the clip; when the content overflows, scrims the edges that have more to show, then draws the
-		// scrollbar hugging the viewport's right edge.
-		void end(renderer& target, sprite& kit) const;
+		// scrollbar (drawn from the scrollbar sheet) hugging the viewport's right edge.
+		void end(renderer& target, sprite& scrollbar_sheet) const;
 
 		// Wheel (cursor over the viewport), thumb drag, rail paging. Returns true when consumed. Wheel/paging
 		// move the target and the displayed offset eases toward it; a thumb drag tracks instantly.
@@ -175,7 +168,7 @@ namespace hb::client
 		[[nodiscard]] std::size_t count() const { return m_labels.size(); }
 
 		// Measures + positions the tabs with their top-left at (left, top). Call when the dialog moves.
-		void layout(int left, int top, font& label_font, sprite& kit);
+		void layout(int left, int top, font& label_font, sprite& tab_sheet);
 		// One tab's laid-out hit rect (empty before layout or out of range) and label, for a caller that
 		// reports the strip rather than draws it (the agent bridge's widget discovery).
 		[[nodiscard]] rect rect_at(std::size_t index) const
@@ -192,9 +185,9 @@ namespace hb::client
 		// The width a strip of these labels WOULD take, so a tabbed window sizes its panel to seat its tabs
 		// rather than hardcoding a width.
 		[[nodiscard]] static int measure_total_width(const std::vector<std::string>& labels,
-		                                             font& label_font, sprite& kit);
+		                                             font& label_font, sprite& tab_sheet);
 
-		void render(renderer& target, sprite& kit, font& label_font) const;
+		void render(renderer& target, sprite& tab_sheet, font& label_font) const;
 		// Click selects a tab; hover tracked for art. Returns true when the selection changed.
 		bool handle_event(const event& incoming);
 
@@ -256,8 +249,8 @@ namespace hb::client
 		// field to its content (measure once; the options are static).
 		[[nodiscard]] int natural_width(font& label_font) const;
 
-		void render_closed(renderer& target, sprite& kit, font& label_font) const;
-		void render_popup(renderer& target, sprite& kit, font& label_font) const; // a no-op while closed
+		void render_closed(renderer& target, font& label_font) const;
+		void render_popup(renderer& target, font& label_font) const; // a no-op while closed
 
 		// Toggles open, picks an option, or closes on an outside click. Returns consumed; sets `changed`
 		// true when the selection changed.
@@ -351,7 +344,7 @@ namespace hb::client
 		void set_bounds(const rect& box) { m_box = box; } // the track plus the right-hand value readout
 		[[nodiscard]] const rect& bounds() const { return m_box; }
 
-		void render(renderer& target, sprite& kit, font& label_font) const;
+		void render(renderer& target, sprite& scrollbar_sheet, font& label_font) const;
 		// A click on the track jumps to that step; dragging the thumb tracks the mouse and snaps. Returns
 		// consumed; sets `changed` true when the snapped value changed.
 		bool handle_event(const event& incoming, bool& changed);
