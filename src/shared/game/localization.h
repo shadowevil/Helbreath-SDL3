@@ -18,6 +18,7 @@ namespace hb::shared::game::localization
 	inline constexpr std::string_view ns_creature = "creature";
 	inline constexpr std::string_view ns_dialogue = "dialogue"; // NPC greetings / talk nodes / choice labels
 	inline constexpr std::string_view ns_spell = "spell"; // spell names + tooltip descriptions (loc_spell)
+	inline constexpr std::string_view ns_gameobject = "gameobject"; // placeable / world object names, keyed by gameobject id (HB-0666)
 	inline constexpr std::string_view ns_status_effect = "status_effect"; // status names + descriptions (loc_status)
 
 	// fields (WHICH text within an entry)

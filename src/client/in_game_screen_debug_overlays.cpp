@@ -474,18 +474,21 @@ namespace hb::client
 		};
 
 		// each streamed object's display id, hugging the bottom-right corner of its art bounds
-		for (const auto& [object_id, object] : m_map_objects)
+		if (m_context.game.debug_object_ids)
 		{
-			const object_art_ref art_ref = object_art_of(object.display_id);
-			const hb::shared::sprite_sheet::sprite_frame frame = art_ref.art->get_frame(art_ref.frame);
-			const double art_left = object.tile_x * tile_pixels - object_anchor_offset + frame.pivot_x;
-			const double art_top = object.tile_y * tile_pixels - object_anchor_offset + frame.pivot_y;
-			const std::string text = std::to_string(object.display_id);
-			const float x = to_ui_x(art_left + frame.width)
-			    - static_cast<float>(label_font.measure_text(text) + object_id_label_padding);
-			const float y =
-				to_ui_y(art_top + frame.height) - static_cast<float>(line_height + object_id_label_padding);
-			draw_plated_text(text, x, y);
+			for (const auto& [object_id, object] : m_map_objects)
+			{
+				const object_art_ref art_ref = object_art_of(object.display_id);
+				const hb::shared::sprite_sheet::sprite_frame frame = art_ref.art->get_frame(art_ref.frame);
+				const double art_left = object.tile_x * tile_pixels - object_anchor_offset + frame.pivot_x;
+				const double art_top = object.tile_y * tile_pixels - object_anchor_offset + frame.pivot_y;
+				const std::string text = std::to_string(object.display_id);
+				const float x = to_ui_x(art_left + frame.width)
+				    - static_cast<float>(label_font.measure_text(text) + object_id_label_padding);
+				const float y =
+					to_ui_y(art_top + frame.height) - static_cast<float>(line_height + object_id_label_padding);
+				draw_plated_text(text, x, y);
+			}
 		}
 
 		// The middle-click target: outline its bounds and probe the cursor's art-local pixel inside them.
@@ -512,6 +515,11 @@ namespace hb::client
 		target.fill_rect(rect{left, bottom - 1, right - left, 1}, object_target_outline_color);
 		target.fill_rect(rect{left, top, 1, bottom - top}, object_target_outline_color);
 		target.fill_rect(rect{right - 1, top, 1, bottom - top}, object_target_outline_color);
+
+		if (!m_context.game.debug_object_ids)
+		{
+			return; // the art-local probe belongs to the object-ids overlay
+		}
 
 		// the cursor -> world mapping the click-to-move picker uses, then into the frame's own pixels
 		int world_ui_x = m_context.mouse_x;

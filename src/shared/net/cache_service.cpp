@@ -9,6 +9,7 @@
 #include "shared/game/gameobject.h"
 #include "shared/game/item.h"
 #include "shared/game/object_footprint.h"
+#include "shared/game/profession.h"
 #include "shared/game/shop.h"
 #include "shared/game/spell.h"
 #include "shared/game/spell_magnitude.h"
@@ -25,6 +26,7 @@
 #include <limits>
 #include <map>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -74,6 +76,12 @@ namespace hb::shared::net
 			return record.text(column);
 		}
 
+		// whether a stored value fits the wire's u8
+		[[nodiscard]] constexpr bool fits_u8(std::int64_t value)
+		{
+			return value >= 0 && value <= std::numeric_limits<std::uint8_t>::max();
+		}
+
 		// the per-locale localization slices (protocol.h's explicit list)
 		[[nodiscard]] constexpr bool is_localized(cache_resource resource)
 		{
@@ -92,6 +100,25 @@ namespace hb::shared::net
 			default:
 				return {};
 			}
+		}
+
+		// the loc_* resources that each name their namespace(s); loc_other serves every namespace none of them claims
+		inline constexpr std::array claiming_resources = {
+			cache_resource::loc_archetype, cache_resource::loc_item,    cache_resource::loc_effect,
+			cache_resource::loc_map,       cache_resource::loc_creature, cache_resource::loc_dialogue,
+			cache_resource::loc_spell,     cache_resource::loc_status,   cache_resource::loc_chat_command,
+			cache_resource::loc_mastery,   cache_resource::loc_profession};
+		// namespaces deliberately kept off the wire (none today)
+		inline constexpr std::array<std::string_view, 0> unshipped_namespaces = {};
+
+		[[nodiscard]] std::string_view namespace_of(cache_resource resource);
+
+		[[nodiscard]] bool is_claimed_namespace(std::string_view name_space)
+		{
+			return std::ranges::any_of(claiming_resources, [name_space](cache_resource resource)
+			                           { return namespace_of(resource) == name_space ||
+			                                    second_namespace_of(resource) == name_space; }) ||
+			       std::ranges::find(unshipped_namespaces, name_space) != unshipped_namespaces.end();
 		}
 
 		// the localization key NAMESPACE a loc_* resource serves (the segment before its keys' first '.'); empty for a
@@ -120,6 +147,8 @@ namespace hb::shared::net
 				return "chatcmd";
 			case cache_resource::loc_mastery:
 				return "mastery";
+			case cache_resource::loc_profession:
+				return "profession";
 			case cache_resource::archetype_presets:
 			default:
 				return {};
@@ -128,6 +157,57 @@ namespace hb::shared::net
 
 		// one locale's localization rows, keyed by namespace (the key's segment before its first '.').
 		using localization_by_namespace = std::unordered_map<std::string, std::vector<localization_row>>;
+
+		// Files one row under its namespace; a key with no namespace (no dot, or a leading dot) is served by no slice.
+		void group_localization_row(localization_by_namespace& grouped, std::string_view key, std::string_view text)
+		{
+			const std::size_t separator = key.find('.');
+			if (separator == std::string_view::npos || separator == 0)
+			{
+				return;
+			}
+			localization_row row;
+			row.key = key;
+			row.text = text;
+			grouped[std::string(key.substr(0, separator))].push_back(std::move(row));
+		}
+
+		// The rows one localized resource serves from a locale's grouped rows, sorted by key so the hash is stable:
+		// its namespace and second namespace, or for loc_other every namespace no other slice claims.
+		[[nodiscard]] std::vector<localization_row> slice_rows(const localization_by_namespace& grouped,
+		                                                       cache_resource resource)
+		{
+			std::vector<localization_row> slice;
+			const auto take = [&grouped, &slice](std::string_view name_space)
+			{
+				const auto found = grouped.find(std::string(name_space));
+				if (found != grouped.end())
+				{
+					slice.insert(slice.end(), found->second.begin(), found->second.end());
+				}
+			};
+			if (resource == cache_resource::loc_other)
+			{
+				for (const auto& [group_name, group_rows] : grouped)
+				{
+					if (!is_claimed_namespace(group_name))
+					{
+						take(group_name);
+					}
+				}
+			}
+			else
+			{
+				take(namespace_of(resource));
+				if (!second_namespace_of(resource).empty())
+				{
+					take(second_namespace_of(resource));
+				}
+			}
+			std::sort(slice.begin(), slice.end(),
+			          [](const localization_row& a, const localization_row& b) { return a.key < b.key; });
+			return slice;
+		}
 
 		// ONE READ of a locale's localization rows for every loc_* resource (db_off_tick P5; each resource used
 		// to read all of them). Each namespace's rows are sorted by key, so the bytes and hash are stable.
@@ -139,16 +219,8 @@ namespace hb::shared::net
 			               [&grouped, &rows_read](const live_row& record)
 			{
 				++rows_read;
-				const std::string_view key = cell_text(record, localization_columns::key);
-				const std::size_t separator = key.find('.');
-				if (separator == std::string_view::npos || separator == 0)
-				{
-					return true; // no namespace, so no resource serves it
-				}
-				localization_row row;
-				row.key = key;
-				row.text = cell_text(record, localization_columns::text);
-				grouped[std::string(key.substr(0, separator))].push_back(std::move(row));
+				group_localization_row(grouped, cell_text(record, localization_columns::key),
+				                       cell_text(record, localization_columns::text));
 				return true;
 			});
 			for (auto& [name_space, rows] : grouped)
@@ -159,12 +231,13 @@ namespace hb::shared::net
 			return grouped;
 		}
 
-		// the creation archetype presets, validated against the creation rules and sorted by name for a stable hash; a
+		// the creation archetype presets: each row stores only the points allocated per stat (0..4, HB-0644); they are
+		// validated against the creation rules, the base is added, and the list is sorted by name for a stable hash. A
 		// malformed row is logged and skipped. The name rides raw.
 		[[nodiscard]] std::vector<archetype_preset> load_archetype_presets(cache_catalog_reader& world)
 		{
 			constexpr int base = character_stat_base;
-			constexpr int span_points = character_creation_points;
+			constexpr int stat_points_max = character_creation_stat_points_max;
 			using columns = archetype_preset_columns;
 			static_assert(columns::names.size() == columns::first_stat + character_stat_count,
 			              "archetype_preset_columns holds the code and one column per stat");
@@ -179,18 +252,18 @@ namespace hb::shared::net
 				bool valid = !preset.name.empty();
 				for (std::size_t i = 0; i < character_stat_count; ++i)
 				{
-					const int value = static_cast<int>(cell_int(record, columns::first_stat + i));
-					if (value < base || value > base + span_points)
+					const int allocated = static_cast<int>(cell_int(record, columns::first_stat + i));
+					if (allocated < 0 || allocated > stat_points_max)
 					{
 						valid = false;
 					}
-					preset.stats[i] = static_cast<std::uint16_t>(value);
-					sum += value;
+					preset.stats[i] = static_cast<std::uint16_t>(base + allocated);
+					sum += allocated;
 				}
-				if (!valid || sum != character_stat_creation_sum)
+				if (!valid || sum != character_creation_points)
 				{
-					log::warning("cache: archetype preset '{}' invalid (stat sum {} != {}) - skipped", preset.name,
-					             sum, character_stat_creation_sum);
+					log::warning("cache: archetype preset '{}' invalid (allocated {} != {}, or a stat outside 0..{}) - skipped",
+					             preset.name, sum, character_creation_points, character_creation_stat_points_max);
 					return true;
 				}
 				presets.push_back(std::move(preset));
@@ -224,8 +297,19 @@ namespace hb::shared::net
 				row.id = static_cast<std::uint16_t>(cell_int(record, effect_columns::id));
 				row.kind = static_cast<std::uint8_t>(cell_int(record, effect_columns::kind));
 				row.trigger = static_cast<std::uint8_t>(cell_int(record, effect_columns::trigger_type));
-				row.value_min = static_cast<std::int32_t>(cell_int(record, effect_columns::value_min));
-				row.value_max = static_cast<std::int32_t>(cell_int(record, effect_columns::value_max));
+				// HB-0665: the named columns fold back into the same wire pair, so the client is unchanged.
+				const auto named_int = [&record](hb::shared::db::column_index column)
+				{ return static_cast<int>(cell_int(record, column)); };
+				const game::effect_named_values named{.spell_id = named_int(effect_columns::spell_id),
+				                                      .pet_id = named_int(effect_columns::pet_id),
+				                                      .pet_tier = named_int(effect_columns::pet_tier),
+				                                      .gameobject_id = named_int(effect_columns::gameobject_id),
+				                                      .color_id = named_int(effect_columns::color_id),
+				                                      .lifetime_seconds = named_int(effect_columns::lifetime_seconds)};
+				const auto [wire_min, wire_max] = game::effect_wire_values(
+					row.kind, named, named_int(effect_columns::value_min), named_int(effect_columns::value_max));
+				row.value_min = wire_min;
+				row.value_max = wire_max;
 				catalog.effects.push_back(row);
 				return true;
 			});
@@ -359,49 +443,6 @@ namespace hb::shared::net
 			return rows;
 		}
 
-		// The click-to-use object types (HB-0326): a type is listed when it has use rules AND an action row (today the
-		// one action is a dialog). Sorted by id for a stable hash. Requirements and cooldowns stay server-only.
-		[[nodiscard]] std::vector<gameobject_interaction_cache_row> load_gameobject_interactions(
-			cache_catalog_reader& world)
-		{
-			namespace game = hb::shared::game;
-			using rule_column = gameobject_use_rule_columns;
-			using dialog_column = gameobject_dialog_columns;
-			std::unordered_map<std::int64_t, std::int64_t> range_by_type;
-			world.for_each("gameobject_use_rules", column_list(rule_column::names), {},
-			               [&range_by_type](const live_row& record)
-			{
-				range_by_type.emplace(cell_int(record, rule_column::gameobject_id), cell_int(record, rule_column::use_range));
-				return true;
-			});
-			std::vector<gameobject_interaction_cache_row> rows;
-			world.for_each("gameobject_dialog", column_list(dialog_column::names), {},
-			               [&range_by_type, &rows](const live_row& record)
-			{
-				const std::int64_t gameobject_id = cell_int(record, dialog_column::gameobject_id);
-				const std::int64_t dialog_id = cell_int(record, dialog_column::dialog_id);
-				const auto rule = range_by_type.find(gameobject_id);
-				// the dialog's key into gameobject_use_rules and the CHECKs make a miss unreachable
-				if (rule == range_by_type.end() || !game::is_valid_gameobject_use_range(rule->second) ||
-				    !game::is_valid_gameobject_dialog_kind(dialog_id) || gameobject_id <= 0 ||
-				    gameobject_id > std::numeric_limits<std::uint32_t>::max())
-				{
-					return true;
-				}
-				gameobject_interaction_cache_row row;
-				row.gameobject_id = static_cast<std::uint32_t>(gameobject_id);
-				row.use_range = static_cast<std::uint8_t>(rule->second);
-				row.action = static_cast<std::uint8_t>(game::gameobject_action::dialog);
-				row.action_kind = static_cast<std::uint8_t>(dialog_id);
-				rows.push_back(row);
-				return true;
-			});
-			std::sort(rows.begin(), rows.end(),
-			          [](const gameobject_interaction_cache_row& a, const gameobject_interaction_cache_row& b)
-			          { return a.gameobject_id < b.gameobject_id; });
-			return rows;
-		}
-
 		// The blocked tiles of each object type (HB-0321), types sorted by id and tiles by (dy, dx) for a stable hash. A
 		// type with an offset outside the wire's i8 is left out whole, never truncated; the world server refuses to boot
 		// on one, so this is unreachable while it runs.
@@ -431,6 +472,24 @@ namespace hb::shared::net
 			{
 				tiles_by_type.erase(refused);
 			}
+			// HB-0655: a flagged type is listed even with no tile, so the flag reaches the client
+			std::set<std::int64_t> flagged_types;
+			world.for_each("gameobjects", column_list(gameobject_type_columns::names), {},
+			               [&flagged_types](const live_row& record)
+			{
+				if (cell_int(record, gameobject_type_columns::no_see_through) != 0)
+				{
+					flagged_types.insert(cell_int(record, gameobject_type_columns::id));
+				}
+				return true;
+			});
+			for (const std::int64_t flagged : flagged_types)
+			{
+				if (flagged > 0 && flagged <= std::numeric_limits<std::uint32_t>::max())
+				{
+					tiles_by_type.try_emplace(flagged);
+				}
+			}
 			std::vector<object_footprint_cache_row> rows;
 			rows.reserve(tiles_by_type.size());
 			for (auto& [gameobject_id, tiles] : tiles_by_type)
@@ -441,6 +500,7 @@ namespace hb::shared::net
 				object_footprint_cache_row row;
 				row.gameobject_id = static_cast<std::uint32_t>(gameobject_id);
 				row.tiles = std::move(tiles);
+				row.no_see_through = flagged_types.contains(gameobject_id) ? 1 : 0;
 				rows.push_back(std::move(row));
 			}
 			return rows; // std::map iterates by id, so the rows are already sorted
@@ -472,8 +532,11 @@ namespace hb::shared::net
 				case hb::shared::game::offering_kind::spell_shop:
 					column = offering::spell_shop_id;
 					break;
+				case hb::shared::game::offering_kind::profession_trainer:
+					column = offering::profession_id;
+					break;
 				default:
-					break; // quest / repair / unknown: no typed key, so the wire says 0 = none
+					break; // quest / repair / citizenship / engagement / path_choice: no typed key, so the wire says 0
 				}
 				row.ref_id = static_cast<std::uint32_t>(cell_int(record, column)); // no column or NULL -> 0
 				row.sort_order = static_cast<std::uint16_t>(cell_int(record, offering::sort_order));
@@ -1035,8 +1098,6 @@ namespace hb::shared::net
 					return true; // not a mastery: never on the wire (HB-0490)
 				}
 				const std::int64_t sort_order = cell_int(record, columns::sort_order);
-				const auto fits_u8 = [](std::int64_t value)
-				{ return value >= 0 && value <= std::numeric_limits<std::uint8_t>::max(); };
 				const bool element_ok = record.is_null(columns::element) || fits_u8(cell_int(record, columns::element));
 				if (!fits_u8(id) || !fits_u8(cell_int(record, columns::mastery_group)) ||
 				    !fits_u8(cell_int(record, columns::gain_type)) || !element_ok ||
@@ -1094,6 +1155,183 @@ namespace hb::shared::net
 			return rows;
 		}
 
+		// The archetypes with their starter items and spells (HB-0629), sorted by (sort_order, id); items by item_id and
+		// spells by id. A row outside the wire's ranges is skipped with a warning.
+		[[nodiscard]] std::vector<archetype_cache_row> load_archetypes(cache_catalog_reader& world)
+		{
+			using columns = archetype_columns;
+			constexpr auto fits_u8 = [](std::int64_t value)
+			{ return value > 0 && value <= std::numeric_limits<std::uint8_t>::max(); };
+			constexpr auto fits_u16 = [](std::int64_t value)
+			{ return value > 0 && value <= std::numeric_limits<std::uint16_t>::max(); };
+			std::vector<archetype_cache_row> rows;
+			world.for_each("archetypes", column_list(columns::names), {}, [&](const live_row& record)
+			{
+				const std::int64_t id = cell_int(record, columns::id);
+				const std::int64_t sort_order = cell_int(record, columns::sort_order);
+				if (!fits_u8(id) || sort_order < 0 || sort_order > std::numeric_limits<std::uint16_t>::max())
+				{
+					log::warning("cache: archetype id {} is outside the wire's ranges - skipped", id);
+					return true;
+				}
+				archetype_cache_row row;
+				row.id = static_cast<std::uint8_t>(id);
+				row.internal_name = cell_text(record, columns::internal_name);
+				row.sort_order = static_cast<std::uint16_t>(sort_order);
+				if (cell_int(record, columns::granted_at_creation) != 0)
+				{
+					row.flags |= archetype_flag_granted_at_creation;
+				}
+				rows.push_back(std::move(row));
+				return true;
+			});
+			const auto row_of = [&rows](std::int64_t archetype_id) -> archetype_cache_row*
+			{
+				const auto found = std::ranges::find_if(rows, [archetype_id](const archetype_cache_row& row)
+				                                        { return row.id == archetype_id; });
+				return found != rows.end() ? &*found : nullptr;
+			};
+			using item_columns = starter_item_columns;
+			world.for_each("starter_items", column_list(item_columns::names), {}, [&](const live_row& record)
+			{
+				archetype_cache_row* owner = row_of(cell_int(record, item_columns::archetype_id));
+				const std::int64_t item_id = cell_int(record, item_columns::item_id);
+				const std::int64_t count = cell_int(record, item_columns::count);
+				if (owner == nullptr || !fits_u16(item_id) || !fits_u16(count))
+				{
+					log::warning("cache: starter item {} x{} of archetype {} is outside the wire's ranges - skipped", item_id,
+					             count, cell_int(record, item_columns::archetype_id));
+					return true;
+				}
+				owner->items.push_back({.item_id = static_cast<std::uint16_t>(item_id),
+				                        .count = static_cast<std::uint16_t>(count),
+				                        .is_equipped = cell_int(record, item_columns::is_equipped) != 0 ? std::uint8_t{1}
+				                                                                                        : std::uint8_t{0}});
+				return true;
+			});
+			using spell_columns = starter_spell_columns;
+			world.for_each("starter_spells", column_list(spell_columns::names), {}, [&](const live_row& record)
+			{
+				archetype_cache_row* owner = row_of(cell_int(record, spell_columns::archetype_id));
+				const std::int64_t spell_id = cell_int(record, spell_columns::spell_id);
+				if (owner == nullptr || !fits_u16(spell_id))
+				{
+					log::warning("cache: starter spell {} of archetype {} is outside the wire's ranges - skipped", spell_id,
+					             cell_int(record, spell_columns::archetype_id));
+					return true;
+				}
+				owner->spell_ids.push_back(static_cast<std::uint16_t>(spell_id));
+				return true;
+			});
+			for (archetype_cache_row& row : rows)
+			{
+				std::ranges::sort(row.items, {}, &archetype_item_cache_row::item_id);
+				std::ranges::sort(row.spell_ids);
+			}
+			std::ranges::sort(rows, [](const archetype_cache_row& a, const archetype_cache_row& b)
+			                  { return a.sort_order != b.sort_order ? a.sort_order < b.sort_order : a.id < b.id; });
+			return rows;
+		}
+
+		// The profession roster (HB-0645), sorted by id for a stable hash. top_step_cost stays server-only.
+		[[nodiscard]] std::vector<profession_cache_row> load_professions(cache_catalog_reader& world)
+		{
+			using columns = profession_columns;
+			std::vector<profession_cache_row> rows;
+			world.for_each("professions", column_list(columns::names), {}, [&rows](const live_row& record)
+			{
+				const std::int64_t id = cell_int(record, columns::id);
+				const std::int64_t skill_max = cell_int(record, columns::skill_max);
+				const std::int64_t cost = cell_int(record, columns::learn_cost_gold);
+				const std::int64_t kind = cell_int(record, columns::kind);
+				if (kind < hb::shared::game::profession_kind_first || kind > hb::shared::game::profession_kind_last)
+				{
+					log::warning("cache: profession id {} has kind {}, outside the roster's kinds - skipped", id, kind);
+					return true;
+				}
+				if (id <= 0 || id > std::numeric_limits<std::uint16_t>::max() || skill_max <= 0 ||
+				    skill_max > std::numeric_limits<std::uint16_t>::max() || cost < 0 ||
+				    cost > std::numeric_limits<std::uint32_t>::max())
+				{
+					log::warning("cache: profession id {} is outside the wire's ranges - skipped", id);
+					return true;
+				}
+				profession_cache_row row;
+				row.id = static_cast<std::uint16_t>(id);
+				row.internal_name = std::string(cell_text(record, columns::internal_name));
+				row.skill_max = static_cast<std::uint16_t>(skill_max);
+				row.learn_cost_gold = static_cast<std::uint32_t>(cost);
+				row.kind = static_cast<std::uint8_t>(kind);
+				rows.push_back(std::move(row));
+				return true;
+			});
+			std::ranges::sort(rows, [](const profession_cache_row& a, const profession_cache_row& b) { return a.id < b.id; });
+			return rows;
+		}
+
+		// The recipes (HB-0661) with their input and output lines, sorted by id. skill_gain_percent stays server-only.
+		[[nodiscard]] std::vector<recipe_cache_row> load_recipes(cache_catalog_reader& world)
+		{
+			constexpr std::int64_t qty_max = std::numeric_limits<std::uint16_t>::max();
+			std::vector<recipe_cache_row> rows;
+			const hb::shared::db::row_set recipes =
+				world.select("recipes", {"id", "profession_id", "required_skill", "station_type", "cook_ms"}, {});
+			std::unordered_map<std::int64_t, std::size_t> row_of;
+			for (const hb::shared::db::row_set::row_view record : recipes)
+			{
+				const std::int64_t id = record.int64(0);
+				const std::int64_t profession_id = record.int64(1);
+				const std::int64_t required_skill = record.int64(2);
+				const std::int64_t station = record.int64(3);
+				const std::int64_t cook_ms = record.int64(4);
+				if (id <= 0 || id > std::numeric_limits<std::uint32_t>::max() || profession_id <= 0 ||
+				    profession_id > std::numeric_limits<std::uint16_t>::max() || required_skill <= 0 ||
+				    required_skill > std::numeric_limits<std::uint16_t>::max() ||
+				    !hb::shared::game::is_valid_station_type(station) || cook_ms <= 0 ||
+				    cook_ms > std::numeric_limits<std::uint16_t>::max())
+				{
+					log::warning("cache: recipe id {} is outside the wire's ranges - skipped", id);
+					continue;
+				}
+				recipe_cache_row row;
+				row.id = static_cast<std::uint32_t>(id);
+				row.profession_id = static_cast<std::uint16_t>(profession_id);
+				row.required_skill = static_cast<std::uint16_t>(required_skill);
+				row.station_type = static_cast<std::uint8_t>(station);
+				row.cook_ms = static_cast<std::uint16_t>(cook_ms);
+				row_of.emplace(id, rows.size());
+				rows.push_back(std::move(row));
+			}
+			const auto add_lines = [&world, &rows, &row_of](const char* table, bool inputs)
+			{
+				const hb::shared::db::row_set lines = world.select(table, {"recipe_id", "item_id", "qty"}, {});
+				for (const hb::shared::db::row_set::row_view record : lines)
+				{
+					const auto owner = row_of.find(record.int64(0));
+					const std::int64_t item_id = record.int64(1);
+					const std::int64_t qty = record.int64(2);
+					if (owner == row_of.end() || item_id <= 0 || item_id > std::numeric_limits<std::uint32_t>::max() ||
+					    qty <= 0 || qty > qty_max)
+					{
+						continue;
+					}
+					recipe_cache_row& row = rows[owner->second];
+					(inputs ? row.inputs : row.outputs)
+						.push_back(recipe_item_cache_row{.item_id = static_cast<std::uint32_t>(item_id),
+					                                     .qty = static_cast<std::uint16_t>(qty)});
+				}
+			};
+			add_lines("recipe_inputs", true);
+			add_lines("recipe_outputs", false);
+			for (recipe_cache_row& row : rows)
+			{
+				std::ranges::sort(row.inputs, {}, &recipe_item_cache_row::item_id);
+				std::ranges::sort(row.outputs, {}, &recipe_item_cache_row::item_id);
+			}
+			std::ranges::sort(rows, {}, &recipe_cache_row::id);
+			return rows;
+		}
+
 		// serialize one locale-free STRUCTURE resource to its canonical bytes (each has its own loader + codec).
 		// Returns an empty blob for an unknown structure resource (never happens with the registered owned set).
 		[[nodiscard]] std::vector<std::uint8_t> serialize_structure(cache_catalog_reader& world, const cache_build_options& options,
@@ -1113,14 +1351,18 @@ namespace hb::shared::net
 				return serialize_spells_blob(load_spells(world));
 			case cache_resource::status_effects:
 				return serialize_status_effects_blob(load_status_effects(world));
-			case cache_resource::gameobject_interactions:
-				return serialize_gameobject_interactions_blob(load_gameobject_interactions(world));
 			case cache_resource::object_footprints:
 				return serialize_object_footprints_blob(load_object_footprints(world));
 			case cache_resource::appearance_colors:
 				return serialize_appearance_colors_blob(load_appearance_colors(world));
 			case cache_resource::masteries:
 				return serialize_masteries_blob(load_masteries(world));
+			case cache_resource::archetypes:
+				return serialize_archetypes_blob(load_archetypes(world));
+			case cache_resource::professions:
+				return serialize_professions_blob(load_professions(world));
+			case cache_resource::recipes:
+				return serialize_recipes_blob(load_recipes(world));
 			case cache_resource::animation:
 			{
 				// an invalid table serializes as nothing: every boot that parses it refuses (HB-0544)
@@ -1264,7 +1506,6 @@ namespace hb::shared::net
 			}
 		}
 
-		const std::vector<localization_row> no_rows;
 		rebuilt.resources.reserve(owned.size());
 		for (const cache_resource resource : owned)
 		{
@@ -1277,24 +1518,10 @@ namespace hb::shared::net
 				continue;
 			}
 			// ALL OF A RESOURCE'S LOCALES TOGETHER, so `changed` means its data moved in any of them.
-			const std::string name_space(namespace_of(resource));
 			for (const std::string& locale : locales)
 			{
 				const localization_by_namespace& grouped = localization[locale];
-				const auto rows = grouped.find(name_space);
-				const auto second_rows = grouped.find(std::string(second_namespace_of(resource)));
-				if (second_rows == grouped.end())
-				{
-					built.entries.emplace_back(
-						locale, make_entry(serialize_localization_blob(rows != grouped.end() ? rows->second : no_rows)));
-					continue;
-				}
-				// two namespaces in one blob, still sorted by key so the hash is stable
-				std::vector<localization_row> merged = rows != grouped.end() ? rows->second : no_rows;
-				merged.insert(merged.end(), second_rows->second.begin(), second_rows->second.end());
-				std::sort(merged.begin(), merged.end(),
-				          [](const localization_row& a, const localization_row& b) { return a.key < b.key; });
-				built.entries.emplace_back(locale, make_entry(serialize_localization_blob(merged)));
+				built.entries.emplace_back(locale, make_entry(serialize_localization_blob(slice_rows(grouped, resource))));
 			}
 			rebuilt.resources.push_back(std::move(built));
 		}
@@ -1385,6 +1612,46 @@ namespace hb::shared::net
 	}
 
 #ifdef DEF_CLAUDE_TESTING
+	bool cache_service::self_test_loc_other()
+	{
+		hb::shared::util::self_test_checks check;
+		// two locales; each holds a gameobject row, a role row (claimed by loc_chat_command), a mastery_bonus row
+		// (claimed by loc_mastery), an item row and a key with no dot (served by no slice)
+		const std::array<std::string_view, 2> locales = {"enUS", "frFR"};
+		bool exact = true;
+		bool disjoint = true;
+		for (const std::string_view locale : locales)
+		{
+			localization_by_namespace grouped;
+			group_localization_row(grouped, "gameobject.1038.name", std::string("Campfire ") + std::string(locale));
+			group_localization_row(grouped, "gameobject.1039.name", "Forge");
+			group_localization_row(grouped, "role.gm.name", "GM");
+			group_localization_row(grouped, "mastery_bonus.haste", "Haste");
+			group_localization_row(grouped, "item.sword.name", "Sword");
+			group_localization_row(grouped, "nodot", "Orphan");
+			const std::vector<localization_row> other = slice_rows(grouped, cache_resource::loc_other);
+			exact = exact && other.size() == 2 && other[0].key == "gameobject.1038.name" &&
+			        other[1].key == "gameobject.1039.name";
+			std::map<std::string, int> seen;
+			for (const cache_resource resource : claiming_resources)
+			{
+				for (const localization_row& row : slice_rows(grouped, resource))
+				{
+					++seen[row.key];
+				}
+			}
+			for (const localization_row& row : other)
+			{
+				++seen[row.key];
+			}
+			disjoint = disjoint && seen.size() == 5 && !seen.contains("nodot") &&
+			           std::ranges::all_of(seen, [](const auto& entry) { return entry.second == 1; });
+		}
+		check(exact, "loc_other holds exactly the unclaimed namespaces' rows (gameobject.*), in both locales");
+		check(disjoint, "no localization key lands in two slices, and a key with no dot lands in none");
+		return check.ok();
+	}
+
 	bool cache_service::self_test_status_effect_projection()
 	{
 		hb::shared::util::self_test_checks check;

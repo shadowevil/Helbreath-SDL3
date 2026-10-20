@@ -1,0 +1,20 @@
+{
+  "id": "HB-0670",
+  "summary": "Cooking dialog polish: chat focus, kit gate, success chance, burn message, count layout, Disassemble label",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-19T23:19:53Z",
+  "updated": "2026-10-20T04:21:59Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0661"
+    ]
+  },
+  "body": "User report 2026-10-19 on the cooking dialog (HB-0661 follow-up):\n1. Chat input is unusable while the dialog is open: the amount input box keeps keyboard focus.\n2. A character who has not learned Cooking can still use the Cooking Kit to spawn the campfire; it must refuse.\n3. No crafting success-chance visualization.\n4. The failure notice reads 'You have ruined \"Cooked Walleye\".' Instead say 'You have burned the <food type>' (Fish, Meat, ...), from the input's food type.\n5. The amount available to cook needs better formatting, right-aligned.\n6. The Disassemble button shows no text (empty label).\n\nShipped in the 18:32 build and verified in game by the test agent (2026-10-19); awaiting the user's confirmation.\n\n## Done (2026-10-19)\nUser hand-test: confirmed working as intended.\n"
+}

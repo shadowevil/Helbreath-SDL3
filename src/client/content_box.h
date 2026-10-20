@@ -8,6 +8,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <string_view>
 
 namespace hb::client
@@ -175,6 +176,10 @@ namespace hb::client
 		// the pair's width (the answer row is a modal's widest fixed element, so it sizes the panel)
 		[[nodiscard]] static int pair_width(sprite& buttons, const kit_button& first, const kit_button& second,
 		                                    int gap = pair_gap);
+		// an action row of any length: `row` left to right, `gap` apart, centred as a group in `area` with their tops at `y`
+		static void place_centred_row(sprite& buttons, std::span<kit_button* const> row, const rect& area, int y, int gap);
+		// the row's width (a window's footer sizes to its widest fixed element)
+		[[nodiscard]] static int row_width(sprite& buttons, std::span<kit_button* const> row, int gap);
 		[[nodiscard]] const rect& bounds() const { return m_bounds; }
 		[[nodiscard]] bool hot() const { return m_press.hot(); }
 

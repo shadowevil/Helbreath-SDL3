@@ -603,7 +603,7 @@ namespace hb::server
 		namespace game = hb::shared::game;
 
 		// A keeper is never harmed, whatever the rule (user, 2026-10-07).
-		const bool keeper = victim_npc != nullptr && victim_npc->entity.is_invulnerable();
+		const bool keeper = victim_npc != nullptr && refuses_harm(*victim_npc);
 		if (pending.target_rule == cast_target_rule::everyone)
 		{
 			return !(harms && keeper);

@@ -1,0 +1,20 @@
+{
+  "id": "HB-0643",
+  "summary": "Staff of Resurrection: spell granted while wielded",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [],
+  "author": "server",
+  "created": "2026-10-19T12:37:58Z",
+  "updated": "2026-10-19T18:03:15Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "working/forge/data/item/items/0134.json"
+    ],
+    "tickets": []
+  },
+  "body": "User request 2026-10-19: the Staff of Resurrection (forge item 134, draft) is the only source of the Resurrection spell. Wielding it grants the spell; unequipping revokes it. Resurrection requirements become INT 130 / SPI 80; every learn source is removed; existing holders keep it; the staff is GM-spawn only.\n\nPhase 1: server contract proposal (new item_effect kind 13 grants_spell_while_equipped, trigger on_equip; session-only granted set; new full-state wire message for grants).\n\n## Verified (2026-10-19)\nUser hand-test passed on the dev servers.\n"
+}

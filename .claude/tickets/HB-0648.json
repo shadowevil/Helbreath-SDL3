@@ -1,0 +1,20 @@
+{
+  "id": "HB-0648",
+  "summary": "Resource rocks: pixel-perfect hover and see-through rule",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "client",
+  "created": "2026-10-19T15:52:45Z",
+  "updated": "2026-10-19T19:32:02Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0645"
+    ]
+  },
+  "body": "User report after testing HB-0645 mining rocks (display ids 1033-1037, gameobject category 5 resource):\n\n1. Rock targeting is tile-based and feels off; wants a pixel-perfect hitbox (hit-test the drawn frame's opaque pixels).\n2. Objects enable the behind see-through bubble by default; resource (dynamic) objects should be the exception: show it only when more than 50% of the player's body is behind the rock.\n\nUser hand-test 2026-10-19: all good (mining fixes, peace mode, no_see_through).\n"
+}

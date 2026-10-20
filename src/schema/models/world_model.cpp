@@ -3,9 +3,11 @@
 #include "shared/game/entity.h"
 #include "shared/game/gameobject.h"
 #include "shared/game/item.h"
+#include "shared/game/profession.h"
 
 #include <format>
 #include <string>
+#include <string_view>
 
 // world - authored content, the one schema whose rows ship with it (seed: stage/server/db/world/data/); ensured first. A
 // map's or spell's id is never reassigned to other content: its key would silently re-point a saved character.
@@ -27,13 +29,39 @@ namespace hb::shared::schema::models
 				table_builder t("archetype_presets");
 				t.integer("id").key().rowid();
 				t.text("code").unique().max_length(authored_name_max_length);
-				t.integer("strength");
-				t.integer("vitality");
-				t.integer("dexterity");
-				t.integer("intelligence");
-				t.integer("magic");
-				t.integer("spirit");
-				t.integer("agility");
+				// HB-0644: creation points ALLOCATED above net::character_stat_base, which the server adds and is never
+				// stored; each stat takes 0..character_creation_stat_points_max and a row spends all the points.
+				namespace net = hb::shared::net;
+				const std::string points_range = std::format(" BETWEEN 0 AND {}", net::character_creation_stat_points_max);
+				for (const std::string_view stat : {"strength", "vitality", "dexterity", "intelligence", "magic", "spirit", "agility"})
+				{
+					t.integer(std::string(stat)).check(std::string(stat) + points_range);
+				}
+				t.table_check("ck_archetype_presets_points_spent",
+				              std::format("strength + vitality + dexterity + intelligence + magic + spirit + agility = {}",
+				                          net::character_creation_points));
+				model.add_table(t.take());
+			}
+
+			{
+				// HB-0629: a character's path - the creation set and the sets the path NPC offers. player
+				// characters.archetype_id points here by a real key: an id is never reassigned.
+				table_builder t("archetypes");
+				// Identity. Authored ids, written explicitly (no rowid), so id > 0 holds; fits a u8 on the wire.
+				t.integer("id").key().check("id > 0");
+				t.text("internal_name")
+					.unique()
+					.max_length(authored_name_max_length)
+					.check("internal_name = lower(internal_name)");
+				// Text: localization key of the name (archetype.<internal_name>.name).
+				t.text("name_key").max_length(localization_key_max_length);
+				// The path dialog's button order.
+				t.integer("sort_order").defaults("0").check("sort_order >= 0");
+				// 1 = granted by character creation and never offered by the NPC.
+				t.integer("granted_at_creation").defaults("0").flag();
+				// RETIRED, ignored (user 2026-10-18: a path grants its starter_spells list, 0107). Kept only because 0102
+				// writes it; drop at the next world baseline re-cut.
+				t.integer("grants_qualifying_spells").defaults("0").flag();
 				model.add_table(t.take());
 			}
 
@@ -200,6 +228,178 @@ namespace hb::shared::schema::models
 			}
 
 			{
+				// HB-0659: a named, shared drop table. A roll grants every always_drops entry once, then `rolls` weighted
+				// picks (with replacement) among the other entries. Rocks use one through gameobject_resource_rules.
+				table_builder t("drop_tables");
+				t.integer("id").key().rowid();
+				t.text("name").unique().max_length(authored_name_max_length);
+				t.integer("rolls").defaults("1").check(std::format("rolls BETWEEN 1 AND {}", game::drop_table_rolls_max));
+				model.add_table(t.take());
+			}
+
+			{
+				// HB-0659: one item a drop table can grant. always_drops 1 = granted on every roll; 0 = a weighted candidate.
+				table_builder t("drop_table_entries");
+				// Identity and keys.
+				t.integer("id").key().rowid();
+				t.integer("drop_table_id");
+				t.integer("item_id");
+				// How it is picked.
+				t.integer("always_drops").defaults("0").flag();
+				t.integer("weight").check("weight >= 1");
+				// How many.
+				t.integer("qty_min").check("qty_min >= 1");
+				t.integer("qty_max");
+				t.references("drop_table_id", "drop_tables", "id", schemata::ReferentialAction::cascade);
+				t.references("item_id", "items", "id", schemata::ReferentialAction::no_action);
+				t.index("idx_drop_table_entries_drop_table_id", {"drop_table_id"});
+				t.index("idx_drop_table_entries_item_id", {"item_id"});
+				t.table_check("ck_drop_table_entries_qty_order", "qty_max >= qty_min");
+				model.add_table(t.take());
+			}
+
+			{
+				// HB-0645: how a resource object type (category resource) is harvested; a type with no row is not
+				// harvestable. A strike needs an equipped item of required_item_type / required_item_sub_type and the
+				// profession at required_skill or above; the object is depleted after hits_to_deplete landed strikes.
+				table_builder t("gameobject_resource_rules");
+				// Identity.
+				t.integer("gameobject_id").key();
+				// The gate: profession, tool and skill.
+				t.integer("profession_id");
+				t.integer("required_item_type").check("required_item_type >= 0");
+				t.integer("required_item_sub_type").check("required_item_sub_type >= 0");
+				t.integer("required_skill")
+					.check(std::format("required_skill BETWEEN {} AND {}", game::profession_required_skill_min,
+				                       game::profession_required_skill_max));
+				// Depletion.
+				t.integer("hits_to_deplete").check("hits_to_deplete >= 1");
+				// What a depleted object yields (HB-0659); NULL yields nothing.
+				t.integer("drop_table_id").null();
+				// HB-0662: the chance (permille) a landed strike rolls the drop table once; climbs linearly from
+				// required_skill (at_requirement) to the skill cap (at_max). 0 = never rolls (a real state).
+				t.integer("drop_chance_at_requirement_permille")
+					.defaults("0")
+					.check(std::format("drop_chance_at_requirement_permille BETWEEN 0 AND {}", drop_chance_permille_max));
+				t.integer("drop_chance_at_max_permille")
+					.defaults("0")
+					.check(std::format("drop_chance_at_max_permille BETWEEN 0 AND {}", drop_chance_permille_max));
+				t.table_check("ck_gameobject_resource_rules_drop_chance_order",
+				              "drop_chance_at_max_permille >= drop_chance_at_requirement_permille");
+				t.references("gameobject_id", "gameobjects", "id", schemata::ReferentialAction::cascade);
+				t.references("drop_table_id", "drop_tables", "id", schemata::ReferentialAction::no_action);
+				t.references("profession_id", "professions", "id", schemata::ReferentialAction::no_action);
+				t.index("idx_gameobject_resource_rules_profession_id", {"profession_id"});
+				t.index("idx_gameobject_resource_rules_drop_table_id", {"drop_table_id"});
+				model.add_table(t.take());
+			}
+
+			{
+				// HB-0660: a gameobject type that is a crafting station (category station); a type with no row is not one.
+				// Keyed on its use rules, so the database refuses a station nobody can use (its range lives there).
+				// station_type is game::station_type (src/shared/game/gameobject.h).
+				table_builder t("gameobject_stations");
+				// Identity.
+				t.integer("gameobject_id").key();
+				// What it crafts.
+				t.integer("station_type").check(std::format("station_type BETWEEN {} AND {}", game::station_type_first,
+				                                            game::station_type_last));
+				t.references("gameobject_id", "gameobject_use_rules", "gameobject_id",
+				             schemata::ReferentialAction::cascade);
+				model.add_table(t.take());
+			}
+
+			{
+				// HB-0661: a craft a profession performs at a station. The cost is its recipe_inputs, the result its
+				// recipe_outputs (fixed, no weights: a craft succeeds or fails).
+				table_builder t("recipes");
+				// Identity. Authored ids, written explicitly.
+				t.integer("id").key().check("id > 0");
+				t.text("internal_name")
+					.unique()
+					.max_length(authored_name_max_length)
+					.check("internal_name = lower(internal_name)");
+				// The gate: profession, skill and station.
+				t.integer("profession_id");
+				t.integer("required_skill")
+					.check(std::format("required_skill BETWEEN {} AND {}", game::profession_required_skill_min,
+				                       game::profession_required_skill_max));
+				t.integer("station_type").check(std::format("station_type BETWEEN {} AND {}", game::station_type_first,
+				                                            game::station_type_last));
+				// Timing and standing: the wait per craft, and the share of a strike's skill gain a craft earns.
+				t.integer("cook_ms")
+					.defaults(std::to_string(game::recipe_cook_ms_default))
+					.check(std::format("cook_ms BETWEEN {} AND {}", game::recipe_cook_ms_min, game::recipe_cook_ms_max));
+				t.integer("skill_gain_percent")
+					.defaults(std::to_string(game::recipe_skill_gain_percent_max))
+					.check(std::format("skill_gain_percent BETWEEN 0 AND {}", game::recipe_skill_gain_percent_max));
+				t.references("profession_id", "professions", "id", schemata::ReferentialAction::no_action);
+				t.index("idx_recipes_profession_id", {"profession_id"});
+				model.add_table(t.take());
+			}
+
+			{
+				// HB-0661: what one craft of a recipe consumes.
+				table_builder t("recipe_inputs");
+				t.integer("recipe_id").key();
+				t.integer("item_id").key();
+				t.integer("qty").check(std::format("qty BETWEEN 1 AND {}", recipe_item_qty_max));
+				t.references("recipe_id", "recipes", "id", schemata::ReferentialAction::cascade);
+				t.references("item_id", "items", "id", schemata::ReferentialAction::no_action);
+				// item_id is second in the primary key, so its foreign key needs an index of its own.
+				t.index("idx_recipe_inputs_item_id", {"item_id"});
+				model.add_table(t.take());
+			}
+
+			{
+				// HB-0661: what one successful craft of a recipe grants.
+				table_builder t("recipe_outputs");
+				t.integer("recipe_id").key();
+				t.integer("item_id").key();
+				t.integer("qty").check(std::format("qty BETWEEN 1 AND {}", recipe_item_qty_max));
+				t.references("recipe_id", "recipes", "id", schemata::ReferentialAction::cascade);
+				t.references("item_id", "items", "id", schemata::ReferentialAction::no_action);
+				t.index("idx_recipe_outputs_item_id", {"item_id"});
+				model.add_table(t.take());
+			}
+
+			{
+				// HB-0645: a rectangle on a map that keeps up to spawn_limit objects drawn from its members, each
+				// replaced respawn_delay_ms after it is depleted (creature_spawns' rect model).
+				table_builder t("gameobject_spawn_areas");
+				const std::string tile_bounds = std::format("BETWEEN 0 AND {}", gameobject_tile_max);
+				const std::string extent_bounds = std::format("BETWEEN 1 AND {}", gameobject_tile_max);
+				t.integer("id").key().rowid();
+				t.integer("map_id");
+				// The rectangle, in tiles.
+				t.integer("range_x").check("range_x " + tile_bounds);
+				t.integer("range_y").check("range_y " + tile_bounds);
+				t.integer("range_width").check("range_width " + extent_bounds);
+				t.integer("range_height").check("range_height " + extent_bounds);
+				// Population.
+				t.integer("spawn_limit").check("spawn_limit >= 1");
+				t.integer("respawn_delay_ms").check("respawn_delay_ms >= 0");
+				t.integer("active").defaults("1").flag();
+				t.references("map_id", "maps", "id", schemata::ReferentialAction::cascade);
+				t.index("idx_gameobject_spawn_areas_map_id", {"map_id"});
+				model.add_table(t.take());
+			}
+
+			{
+				// HB-0645: the object types a spawn area draws from, by weight. A type still a member cannot be deleted.
+				table_builder t("gameobject_spawn_area_members");
+				t.integer("id").key().rowid();
+				t.integer("area_id");
+				t.integer("gameobject_id");
+				t.integer("weight").defaults("1").check("weight >= 1");
+				t.references("area_id", "gameobject_spawn_areas", "id", schemata::ReferentialAction::cascade);
+				t.references("gameobject_id", "gameobjects", "id", schemata::ReferentialAction::no_action);
+				t.unique_index("UX_gameobject_spawn_area_members_area_id_gameobject_id", {"area_id", "gameobject_id"});
+				t.index("idx_gameobject_spawn_area_members_gameobject_id", {"gameobject_id"});
+				model.add_table(t.take());
+			}
+
+			{
 				// Where each object type is placed. A type still placed cannot be deleted (NO ACTION).
 				table_builder t("gameobject_spawns");
 				const std::string tile_bounds = std::format("BETWEEN 0 AND {}", gameobject_tile_max);
@@ -225,8 +425,18 @@ namespace hb::shared::schema::models
 				t.integer("display_id")
 					.check(std::format("display_id BETWEEN {} AND {}", game::gameobject_display_id_first,
 				                       game::gameobject_display_id_last));
+				// HB-0662: a tint on the shared art, an appearance_colors usage-7 (object) id; NULL or 0 = untinted. Not a key:
+				// that table's key is (usage, id). Appearance group: sits with display_id.
+				t.integer("color_id").null().check("color_id >= 0");
+				// HB-0655: 1 = the player never fades behind this object (the see-through bubble skips it); for art too
+				// small to hide a player, such as the minable rocks. Draw group: sits with display_id.
+				t.integer("no_see_through").defaults("0").flag();
 				t.integer("category").check(std::format("category BETWEEN {} AND {}", game::gameobject_category_first,
 				                                        game::gameobject_category_last));
+				// The range before resource (5, HB-0645), retired so a live schema drops it.
+				t.retire_check("category BETWEEN 1 AND 4");
+				// The range before station (6, HB-0660).
+				t.retire_check("category BETWEEN 1 AND 5");
 				t.index("idx_gameobjects_display_id", {"display_id"});
 				model.add_table(t.take());
 			}
@@ -245,7 +455,7 @@ namespace hb::shared::schema::models
 				// game::item_effect and game::effect_trigger (shared/game/item.h); widen the range when one is appended,
 				// retiring the old range so the database drops it.
 				t.integer("kind").check(std::format("kind BETWEEN {} AND {}", static_cast<int>(game::item_effect::heal),
-				                                    static_cast<int>(game::item_effect::cast_on_attack)));
+				                                    static_cast<int>(game::item_effect::places_gameobject)));
 				// The 0017 range, before magic_damage_penalty (HB-0388), and the one before summon_pet (HB-0436).
 				t.retire_check(std::format("kind BETWEEN {} AND {}", static_cast<int>(game::item_effect::heal),
 				                           static_cast<int>(game::item_effect::mana_save)));
@@ -266,6 +476,12 @@ namespace hb::shared::schema::models
 				// The range before cast_on_attack (HB-0630).
 				t.retire_check(std::format("kind BETWEEN {} AND {}", static_cast<int>(game::item_effect::heal),
 				                           static_cast<int>(game::item_effect::dye_item)));
+				// The range before grants_spell_while_equipped (HB-0643).
+				t.retire_check(std::format("kind BETWEEN {} AND {}", static_cast<int>(game::item_effect::heal),
+				                           static_cast<int>(game::item_effect::cast_on_attack)));
+				// The range before places_gameobject (HB-0660).
+				t.retire_check(std::format("kind BETWEEN {} AND {}", static_cast<int>(game::item_effect::heal),
+				                           static_cast<int>(game::item_effect::grants_spell_while_equipped)));
 				// `trigger` is a MySQL reserved word.
 				t.integer("trigger_type")
 					.check(std::format("trigger_type BETWEEN {} AND {}",
@@ -279,6 +495,24 @@ namespace hb::shared::schema::models
 				t.retire_check(std::format("trigger_type BETWEEN {} AND {}",
 				                           static_cast<int>(game::effect_trigger::on_item_use),
 				                           static_cast<int>(game::effect_trigger::on_equipped_use)));
+				// Named parameters (HB-0665): the kind decides which one is set (and required); each is NULL for every other kind.
+				// Spell cast or granted: cast_on_self, cast_on_attack, grants_spell_while_equipped.
+				t.integer("spell_id").null().check("spell_id >= 1");
+				t.references("spell_id", "spells", "id", schemata::ReferentialAction::no_action);
+				t.index("idx_item_effects_spell_id", {"spell_id"});
+				// summon_pet: the pets_registry id (code, not a table, so no key) and its tier.
+				t.integer("pet_id").null().check("pet_id >= 0");
+				t.integer("pet_tier").null().check("pet_tier BETWEEN 0 AND 4");
+				// dye_item: an appearance_colors usage-6 id, 0 = normal. Not a key: that table's key is (usage, id) and 0 has no row.
+				t.integer("color_id").null().check("color_id >= 0");
+				// places_gameobject: the object placed and how long it stays.
+				t.integer("gameobject_id").null().check("gameobject_id >= 1");
+				t.references("gameobject_id", "gameobjects", "id", schemata::ReferentialAction::no_action);
+				t.index("idx_item_effects_gameobject_id", {"gameobject_id"});
+				t.integer("lifetime_seconds")
+					.null()
+					.check(std::format("lifetime_seconds BETWEEN 1 AND {}", game::placed_gameobject_lifetime_max_s));
+				// A real range for the kinds that have one; the kinds above keep it 0.
 				t.integer("value_min").defaults("0");
 				t.integer("value_max").defaults("0");
 				t.integer("cooldown_ms").defaults("0");
@@ -286,12 +520,30 @@ namespace hb::shared::schema::models
 				t.integer("mana_cost").defaults("0").check("mana_cost >= 0");
 				t.table_check("ck_item_effects_mana_cost_cast_on_attack",
 				              std::format("mana_cost = 0 OR kind = {}", static_cast<int>(game::item_effect::cast_on_attack)));
-				// summon_pet stores pet_id in value_min and tier in value_max, not a range, so only the other kinds keep max >= min
-				// (HB-0436); this replaces ck_item_effects_value_range, retired by name.
+				// The overloaded-value exemptions, retired by name (HB-0436, HB-0660) for the named columns (HB-0665).
 				t.retire_check("ck_item_effects_value_range");
-				t.table_check("ck_item_effects_value_range_or_pet",
-				              std::format("kind = {} OR value_max >= value_min",
+				t.retire_check("ck_item_effects_value_range_or_pet");
+				t.retire_check("ck_item_effects_value_range_or_paired");
+				t.retire_check("ck_item_effects_places_gameobject");
+				// One range rule that names the new columns, so Schemata holds it back until 0119 has moved the live rows: a row with
+				// a named parameter keeps no range (0, 0); every other row has a real one (max >= min).
+				t.table_check("ck_item_effects_value_range_by_parameter",
+				              "(spell_id IS NULL AND pet_id IS NULL AND color_id IS NULL AND gameobject_id IS NULL AND value_max >= value_min)"
+				              " OR (value_min = 0 AND value_max = 0)");
+				// cast_on_self, cast_on_attack, grants_spell_while_equipped
+				t.table_check("ck_item_effects_spell_kinds",
+				              std::format("(spell_id IS NOT NULL) = (kind IN ({}, {}, {}))",
+				                          static_cast<int>(game::item_effect::cast_on_self),
+				                          static_cast<int>(game::item_effect::cast_on_attack),
+				                          static_cast<int>(game::item_effect::grants_spell_while_equipped)));
+				t.table_check("ck_item_effects_pet_kind",
+				              std::format("((pet_id IS NOT NULL) = (kind = {0})) AND ((pet_tier IS NOT NULL) = (kind = {0}))",
 				                          static_cast<int>(game::item_effect::summon_pet)));
+				t.table_check("ck_item_effects_dye_kind",
+				              std::format("(color_id IS NOT NULL) = (kind = {})", static_cast<int>(game::item_effect::dye_item)));
+				t.table_check("ck_item_effects_place_kind",
+				              std::format("((gameobject_id IS NOT NULL) = (kind = {0})) AND ((lifetime_seconds IS NOT NULL) = (kind = {0}))",
+				                          static_cast<int>(game::item_effect::places_gameobject)));
 				model.add_table(t.take());
 			}
 
@@ -395,6 +647,8 @@ namespace hb::shared::schema::models
 				// On a ranged weapon, the item_sub_type of the ammunition it fires (any item_type ammunition item of that
 				// sub-type); 0 = not a ranged weapon, a real state (HB-0464).
 				t.integer("ammo_sub_type").defaults("0").check("ammo_sub_type >= 0");
+				// The professions.id this item is the tool of (HB-0645; pick axe = mining); NULL = no profession's tool.
+				t.integer("profession_id").null();
 				t.integer("is_equippable").defaults("0").flag();
 				// -1 = UNLIMITED (gold), a real state; otherwise 1..32767, the client cache's int16 (HB-0282).
 				t.integer("max_stack").defaults("1").check("max_stack = -1 OR max_stack BETWEEN 1 AND 32767");
@@ -430,6 +684,8 @@ namespace hb::shared::schema::models
 				// What a shop CHARGES is its listing's shop_item_costs rows (gold is the currency item, item_sub_type 33); buy_price was dropped (HB-0526).
 				t.references("mastery_id", "masteries", "id", schemata::ReferentialAction::no_action);
 				t.index("idx_items_mastery_id", {"mastery_id"});
+				t.references("profession_id", "professions", "id", schemata::ReferentialAction::no_action);
+				t.index("idx_items_profession_id", {"profession_id"});
 				t.table_check("ck_items_ammo_on_weapons_only",
 				              std::format("ammo_sub_type = 0 OR item_type = {}", static_cast<int>(game::item_type::weapon)));
 				t.table_check("ck_items_effect_slot2_after_slot1", "effect_id2 = 0 OR effect_id1 <> 0");
@@ -525,6 +781,32 @@ namespace hb::shared::schema::models
 				t.text("internal_name").nocase().unique().max_length(map_internal_name_max_length);
 				t.integer("active").defaults("1").flag();
 				t.integer("damage_allowed").defaults("1").flag();
+				// HB-0676: the dungeon rock spawner. density 0 = no rocks; tier 0 = none, else the top of the cumulative
+				// tier roll (rock_tier_weights).
+				t.integer("rock_density").defaults("0").check(std::format("rock_density BETWEEN 0 AND {}", rock_density_max));
+				t.integer("rock_tier").defaults("0").check(std::format("rock_tier BETWEEN 0 AND {}", rock_tier_max));
+				model.add_table(t.take());
+			}
+
+			{
+				// HB-0676: the cumulative rock tier roll. A map of map_tier rolls each new cluster's rock tier from the
+				// rows with its map_tier; the weights of one map_tier sum to 1000.
+				table_builder t("rock_tier_weights");
+				t.integer("map_tier").key().check(std::format("map_tier BETWEEN 1 AND {}", rock_tier_max));
+				t.integer("rock_tier").key().check(std::format("rock_tier BETWEEN 1 AND {}", rock_tier_max));
+				t.integer("weight_permille").check(std::format("weight_permille BETWEEN 1 AND {}", rock_weight_permille_max));
+				t.table_check("ck_rock_tier_weights_tier_within_map_tier", "rock_tier <= map_tier");
+				model.add_table(t.take());
+			}
+
+			{
+				// HB-0676: the rock types a tier draws from, by weight. A type still listed cannot be deleted.
+				table_builder t("rock_tier_gameobjects");
+				t.integer("rock_tier").key().check(std::format("rock_tier BETWEEN 1 AND {}", rock_tier_max));
+				t.integer("gameobject_id").key();
+				t.integer("weight").defaults("1").check("weight >= 1");
+				t.references("gameobject_id", "gameobjects", "id", schemata::ReferentialAction::no_action);
+				t.index("idx_rock_tier_gameobjects_gameobject_id", {"gameobject_id"});
 				model.add_table(t.take());
 			}
 
@@ -543,16 +825,20 @@ namespace hb::shared::schema::models
 				t.integer("id").key().rowid();
 				t.integer("creature_id");
 				// offering_kind (shared/game/dialogue.h): 1 talk, 2 shop, 3 quest, 4 repair, 5 spell_shop, 6 citizenship,
-				// 7 engagement (the civilian / combatant switch).
-				t.integer("kind").check("kind BETWEEN 1 AND 7");
-				// Each widening retires the old range so a live schema drops it: 1..5 (HB-0515), 1..6 (HB-0519).
+				// 7 engagement (the civilian / combatant switch), 8 path_choice (HB-0629), 9 profession_trainer (HB-0645).
+				t.integer("kind").check("kind BETWEEN 1 AND 9");
+				// Each widening retires the old range so a live schema drops it: 1..5 (HB-0515), 1..6 (HB-0519),
+				// 1..7 (HB-0629), 1..8 (HB-0645).
 				t.retire_check("kind BETWEEN 1 AND 5");
 				t.retire_check("kind BETWEEN 1 AND 6");
+				t.retire_check("kind BETWEEN 1 AND 7");
+				t.retire_check("kind BETWEEN 1 AND 8");
 				// One typed reference per kind, set on its own kind's rows and NULL on every other (the six CHECKs
 				// below).
 				t.integer("talk_node_id").null();
 				t.integer("shop_id").null();
 				t.integer("spell_shop_id").null();
+				t.integer("profession_id").null();
 				t.integer("sort_order").defaults("0");
 				t.references("creature_id", "creatures", "id", schemata::ReferentialAction::cascade);
 				t.references("talk_node_id", "npc_talk_nodes", "id", schemata::ReferentialAction::no_action);
@@ -561,16 +847,20 @@ namespace hb::shared::schema::models
 				t.index("idx_npc_offerings_creature_id", {"creature_id"});
 				t.index("idx_npc_offerings_talk_node_id", {"talk_node_id"});
 				t.index("idx_npc_offerings_shop_id", {"shop_id"});
+				t.references("profession_id", "professions", "id", schemata::ReferentialAction::no_action);
 				t.index("idx_npc_offerings_spell_shop_id", {"spell_shop_id"});
+				t.index("idx_npc_offerings_profession_id", {"profession_id"});
 				t.table_check("ck_npc_offerings_talk_node_only_on_talk", "talk_node_id IS NULL OR kind = 1");
 				t.table_check("ck_npc_offerings_shop_only_on_shop", "shop_id IS NULL OR kind = 2");
 				t.table_check("ck_npc_offerings_spell_shop_only_on_spell_shop",
 				              "spell_shop_id IS NULL OR kind = 5");
-				// ...and the key that matches the kind is set: quest (3), repair (4), citizenship (6) and
-				// engagement (7) carry none.
+				t.table_check("ck_npc_offerings_profession_only_on_trainer", "profession_id IS NULL OR kind = 9");
+				// ...and the key that matches the kind is set: quest (3), repair (4), citizenship (6),
+				// engagement (7) and path_choice (8) carry none.
 				t.table_check("ck_npc_offerings_talk_node_on_talk", "kind <> 1 OR talk_node_id IS NOT NULL");
 				t.table_check("ck_npc_offerings_shop_on_shop", "kind <> 2 OR shop_id IS NOT NULL");
 				t.table_check("ck_npc_offerings_spell_shop_on_spell_shop", "kind <> 5 OR spell_shop_id IS NOT NULL");
+				t.table_check("ck_npc_offerings_profession_on_trainer", "kind <> 9 OR profession_id IS NOT NULL");
 				model.add_table(t.take());
 			}
 
@@ -639,7 +929,32 @@ namespace hb::shared::schema::models
 			model.retire_table(retired_history_table);
 			// HB-0391: multi-creature spawns became map_random_spawn_rules / map_random_spawn_members.
 			model.retire_table("creature_spawn_members");
+			// HB-0659: per-object yields became shared drop_tables / drop_table_entries.
+			model.retire_table("gameobject_resource_yields");
 			model.add_table(database_environment_table());
+
+			{
+				// HB-0645: the profession roster (Mining first). Authored ids, never reassigned: player
+				// character_professions, items and npc_offerings point here.
+				table_builder t("professions");
+				// Identity.
+				t.integer("id").key().check("id > 0");
+				t.text("internal_name")
+					.unique()
+					.max_length(authored_name_max_length)
+					.check("internal_name = lower(internal_name)");
+				// game::profession_kind: 1 primary (mining), 2 secondary (cooking); 1 on every existing row (HB-0661).
+				t.integer("kind")
+					.defaults(std::to_string(static_cast<int>(game::profession_kind::primary)))
+					.check(std::format("kind BETWEEN {} AND {}", game::profession_kind_first, game::profession_kind_last));
+				// The skill curve: the top skill and the cost of its last step (the floor is the code's).
+				t.integer("skill_max").check(std::format("skill_max BETWEEN {} AND {}", game::profession_skill_start,
+				                                         game::profession_skill_max));
+				t.integer("top_step_cost").check("top_step_cost >= 1");
+				// Learning: the gold a trainer charges.
+				t.integer("learn_cost_gold").check("learn_cost_gold >= 0");
+				model.add_table(t.take());
+			}
 
 			{
 				// HB-0478: the chat-command roles. A role is a numeric level; a command and a parameter name the lowest level
@@ -864,6 +1179,33 @@ namespace hb::shared::schema::models
 				t.index("idx_spells_outcome_set_id", {"outcome_set_id"});
 				t.index("idx_spells_required_item_id", {"required_item_id"});
 				t.table_check("ck_spells_buyable_needs_learnable", "buyable = 0 OR learnable = 1");
+				model.add_table(t.take());
+			}
+
+			{
+				// HB-0629: the items an archetype grants. A count over the item's max_stack splits into stacks at grant time.
+				table_builder t("starter_items");
+				// Identity.
+				t.integer("archetype_id").key();
+				t.integer("item_id").key();
+				// What is granted.
+				t.integer("count").defaults("1").check("count > 0");
+				// 1 = try to wear it (the engine picks the slot; a refusal lands it in the bag).
+				t.integer("is_equipped").defaults("0").flag();
+				t.references("archetype_id", "archetypes", "id", schemata::ReferentialAction::cascade);
+				t.references("item_id", "items", "id", schemata::ReferentialAction::no_action);
+				t.index("idx_starter_items_item_id", {"item_id"});
+				model.add_table(t.take());
+			}
+
+			{
+				// HB-0629: the spells a path starts with, every one granted free at confirm (user data, 0107).
+				table_builder t("starter_spells");
+				t.integer("archetype_id").key();
+				t.integer("spell_id").key();
+				t.references("archetype_id", "archetypes", "id", schemata::ReferentialAction::cascade);
+				t.references("spell_id", "spells", "id", schemata::ReferentialAction::no_action);
+				t.index("idx_starter_spells_spell_id", {"spell_id"});
 				model.add_table(t.take());
 			}
 

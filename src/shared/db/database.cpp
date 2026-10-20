@@ -165,6 +165,27 @@ namespace hb::shared::db
 			return declared;
 		}
 
+		// One side of a join as Schemata's, aimed at `schema`. Its columns are resolved here (empty is the model's), so
+		// a modelled side keeps its columns on the model-less path too; each is appended to `names` as "<alias>.<column>"
+		// and its model column (or nullptr) to `declared`.
+		schemata::JoinTable resolve_side(const join_table& asked, const std::string& schema, const schemata::Table* modelled,
+		                                 std::vector<std::string>& names, std::vector<const schemata::Column*>& declared)
+		{
+			schemata::JoinTable aimed;
+			aimed.target.schema = schema;
+			aimed.table = asked.table;
+			aimed.columns = read_columns(modelled, asked.columns);
+			aimed.alias = asked.alias;
+			const std::string& alias = asked.alias.empty() ? asked.table : asked.alias;
+			for (const std::string& column : aimed.columns)
+			{
+				names.push_back(std::format("{}.{}", alias, column));
+			}
+			const std::vector<const schemata::Column*> typed = declared_columns(modelled, aimed.columns);
+			declared.insert(declared.end(), typed.begin(), typed.end());
+			return aimed;
+		}
+
 		// The rows a condition names. No condition is every row to a read; a NULL value matches no row, as `= NULL`.
 		schemata::RowFilter matching(const where& condition)
 		{
@@ -595,6 +616,65 @@ namespace hb::shared::db
 	                                    int limit)
 	{
 		return for_each_filtered(table, columns, matching(condition, list), visit, limit);
+	}
+
+	row_set database::select_rows(const join_spec& join, const where& condition, int limit)
+	{
+		const std::string subject = std::format("{} join {}", join.left.table, join.right.table);
+		return attempt("select from", subject, false, row_set{}, [&](schemata::driver::Connection& live)
+		{
+			std::vector<std::string> names;
+			std::vector<const schemata::Column*> declared;
+			const bool left_own = !join.left.schema.has_value() || *join.left.schema == m_kind;
+			const bool right_own = !join.right.schema.has_value() || *join.right.schema == m_kind;
+			const bool both_own = left_own && right_own;
+			if (!both_own && limit > 0 && join.order_by.empty())
+			{
+				throw std::invalid_argument("a limited join across schemas needs an order_by: no model key orders it");
+			}
+			schemata::JoinSpec spec;
+			spec.left = resolve_side(join.left, left_own ? schema_name() : m_owner.schema_name(*join.left.schema),
+			                         left_own ? m_model.find_table(join.left.table) : nullptr, names, declared);
+			spec.right = resolve_side(join.right, right_own ? schema_name() : m_owner.schema_name(*join.right.schema),
+			                          right_own ? m_model.find_table(join.right.table) : nullptr, names, declared);
+			spec.kind = join.kind == join_kind::left ? schemata::JoinKind::left : schemata::JoinKind::inner;
+			for (const join_on& term : join.on)
+			{
+				spec.on.push_back({term.left, term.right});
+			}
+			if (!join.on_filter.empty())
+			{
+				spec.on_filter = matching(join.on_filter);
+			}
+			schemata::JoinReadOptions options;
+			for (const std::string& column : join.order_by)
+			{
+				options.order_by.push_back(schemata::OrderBy::asc(column));
+			}
+			if (limit > 0)
+			{
+				options.limit = static_cast<std::size_t>(limit);
+			}
+			row_set results(std::move(names));
+			const auto append = [&](const schemata::RowView& row)
+			{
+				for (std::size_t column = 0; column < declared.size(); ++column)
+				{
+					append_cell(results.m_cells, row, column, declared[column]);
+				}
+				++results.m_row_count;
+			};
+			// The model only where it holds both sides: a table of another schema may share a name with one of ours.
+			if (both_own)
+			{
+				schemata::for_each_row(live, m_model, spec, matching(condition), options, append);
+			}
+			else
+			{
+				schemata::for_each_row(live, spec, matching(condition), options, append);
+			}
+			return results;
+		});
 	}
 
 	std::int64_t database::count(const std::string& table, const where& condition)

@@ -7,6 +7,8 @@
 #include "npc.h"
 #include "pending_entries.h"
 #include "persistence.h"
+#include "recipe_catalog.h"
+#include "rock_spawner.h"
 #include "server_services.h"
 #include "tile_index.h"
 #include "world_config.h"
@@ -26,6 +28,7 @@
 #include "shared/game/direction.h"
 #include "shared/game/item.h"
 #include "shared/game/player.h"
+#include "shared/game/profession.h"
 #include "shared/game/relationship.h"
 #include "shared/game/shop.h"
 #include "shared/game/spell.h"
@@ -206,6 +209,10 @@ namespace hb::server
 		// Sets it and tells the character and everyone who sees it (entity_gm_mode_changed); false when the
 		// character is not in the world.
 		bool set_gm_mode(std::int64_t character_id, bool on);
+		// HB-0678, for the /teleport command: an entered character's click-teleport toggle, nullopt when it is not in
+		// the world; and the setter, false when the character is not in the world.
+		[[nodiscard]] std::optional<bool> gm_teleport_of(std::int64_t character_id) const;
+		bool set_gm_teleport(std::int64_t character_id, bool on);
 
 		// --- world controls (HB-0568: the offline demo's commands) ---
 		// Each runs the game's own path, so its effects and packets match play. World thread only: call them from a
@@ -229,10 +236,20 @@ namespace hb::server
 		// counted against the map's random cap). `with_modifiers` keeps the usual modifier roll; false spawns them
 		// plain. Returns creatures placed; 0 for an unknown character or creature.
 		int spawn_creature(std::int64_t character_id, int creature_id, int count, bool with_modifiers);
+		// HB-0634: /r and /reply - whispers `text` to whoever last whispered the character, through the whisper's
+		// own gates and delivery. The result names the recipient, or why nothing was sent.
+		[[nodiscard]] chat_commands::chat_command_result reply_whisper(std::int64_t character_id, std::string_view text);
 		// A creature template by id (digits) or internal name; nullptr when none matches (HB-0587).
 		[[nodiscard]] const creature_template* creature_by_ref(std::string_view text) const;
 		// Takes every creature but summons out of the world (their saved rows too); spawns refill on their timers.
 		int clear_creatures();
+		// HB-0676, for /rocks: logs the map's rock spawner (pool, cap, live, clusters, respawns, cooling tiles) to the
+		// console. False when the map has no rock spawner.
+		bool report_rocks(std::int64_t map_id) const;
+		// A map's internal name as log text and the wire carry it (map_service::label_of).
+		[[nodiscard]] std::string_view map_label(std::int64_t map_id) const { return m_maps.label_of(map_id); }
+		// A map by id (digits) or internal name, as a map_ref argument names it; nullopt when hb_world has none.
+		[[nodiscard]] std::optional<std::int64_t> map_by_ref(std::string_view text) const;
 		// The respawn speed in percent of normal (100 = as configured, 200 = twice as fast); false when <= 0.
 		// Running countdowns restart at the new rate.
 		bool set_spawn_rate(double percent);
@@ -322,6 +339,14 @@ namespace hb::server
 		static constexpr std::string_view unit_player_save = "player save";
 		static constexpr std::string_view unit_player_stats = "stat allocation";
 		static constexpr std::string_view unit_citizenship = "citizenship";
+		static constexpr std::string_view unit_path_choice = "path choice";       // HB-0629
+		static constexpr std::string_view unit_profession_learn = "profession learn";     // HB-0645: row + gold
+		static constexpr std::string_view unit_profession_unlearn = "profession unlearn"; // HB-0645
+		static constexpr std::string_view unit_profession_progress = "profession progress"; // HB-0645: gains
+		static constexpr std::string_view unit_place_object = "place object";               // HB-0660: row replace
+		static constexpr std::string_view unit_placed_object_remove = "placed object remove"; // HB-0660: expiry, Despawn
+		static constexpr std::string_view unit_cook = "cook";                               // HB-0661: inputs and output
+		static constexpr std::string_view unit_starter_items = "starter items";   // HB-0629: the creation set
 		static constexpr std::string_view unit_engagement_switch = "engagement switch";
 		static constexpr std::string_view unit_inventory_move = "inventory move";
 		static constexpr std::string_view unit_equip = "equip";
@@ -785,6 +810,15 @@ namespace hb::server
 			double next_critical_strike_seconds = 0.0;
 			// HB-0519: the last civilian <-> combatant switch, unix seconds; nullopt = never (no cooldown).
 			std::optional<std::int64_t> engagement_changed_at;
+			// HB-0629: the chosen path (hb_world archetypes.id, always > 0); 0 = not chosen. Set at the confirm, before
+			// its write lands, so a second confirm is refused at once.
+			std::uint8_t archetype_id = 0;
+			// HB-0629: the creation set was granted (characters.starter_items_granted); false grants it at this entry.
+			bool starter_items_granted = false;
+			// HB-0629: creation or path grant units not yet completed. Items may not leave the character (drop, sell,
+			// mail) until it is 0, so a refused grant cannot leave a copy behind. Each grant adds one; its settle,
+			// queued behind its unit (landed or refused), takes one.
+			int starter_grants_pending = 0;
 			int sent_critical_strikes = 0;
 			int sent_max_critical_strikes = 0;
 			double next_hp_regen_seconds = 0.0;
@@ -857,6 +891,21 @@ namespace hb::server
 			// The placed object whose window is open (HB-0326; 0 = none), never persisted. One at a time; ended by
 			// range, a warp, death, the player closing it, or another interaction opening.
 			std::uint32_t dialog_object_id = 0;
+			// HB-0661: the open window is a crafting station's. A station use locks movement like an item-use state;
+			// a hit, Cancel, closing, a warp or death ends it. Never persisted.
+			bool station_locked = false;
+			// HB-0660: when this session last had a placement accepted (monotonic seconds); throttles place requests.
+			std::optional<double> last_place_accepted_seconds;
+			// The craft in hand at the open station (HB-0661): its recipe, the crafts left (the running one included)
+			// and when the running one completes (monotonic seconds). Inputs are consumed only at completion.
+			struct cook_job
+			{
+				std::int64_t recipe_id = 0;
+				int remaining = 0;
+				int cook_ms = 0;
+				double finishes_at_seconds = 0.0;
+			};
+			std::optional<cook_job> cook;
 			// When each placed object may next be used by this player (monotonic seconds), for types with a
 			// cooldown only; in memory, so a relog clears it. An entry is dropped once read past its time.
 			std::unordered_map<std::uint32_t, double> object_ready_at_seconds;
@@ -874,6 +923,9 @@ namespace hb::server
 			bool presence_query_started = false;
 			double presence_query_tokens = 0.0;
 			double presence_query_tokens_seconds = 0.0;
+			// HB-0634: who last whispered this player, for /r and /reply; never persisted. 0 = no one yet.
+			std::int64_t last_whisperer_id = 0;
+			std::string last_whisperer_name;
 			// HB-0478: the role as the world enter read it (hb_player character_roles, validated against hb_world
 			// roles) and the account's gate (accounts.is_gm_available). Never re-read on the tick: a database change
 			// applies at the next world enter. Read only through effective_role.
@@ -914,6 +966,8 @@ namespace hb::server
 			// HB-0479: GM mode (the gm_tag, world chat to everyone). On at every world enter when the effective role
 			// is >= gm_role_level, off until /gm on or the next enter; never persisted.
 			bool gm_mode = false;
+			// HB-0678: /teleport on - a middle click moves this GM (gm_teleport_request). Off at every login, never persisted.
+			bool gm_teleport = false;
 			// HB-0568: set_invulnerable; every harmful health change lands as zero. Never persisted.
 			bool invulnerable = false;
 			// Who attacked this player recently, and until when (aggression_mark); read when a player kills a player.
@@ -927,9 +981,22 @@ namespace hb::server
 			std::unordered_set<std::uint8_t> masteries_unsaved;
 			bool masteries_unsent = false;
 
+			// --- professions (HB-0645): one entry per learned profession, sorted by id; absent = not learned ---
+			// step_cost is filled on send. Gains only mark these; flush_profession_sends / take_profession_progress
+			// bundle them, as the masteries do.
+			std::vector<hb::shared::net::profession_skill_entry> professions;
+			std::unordered_set<std::uint16_t> professions_unsaved;
+			bool professions_unsent = false;
+			// Landed resource strikes this session: every profession_strikes_per_wear-th wears the tool. Never stored.
+			int profession_strikes = 0;
+
 			// --- spells (.claude/design/plans/spells.md) ---
 			// The book as hb_world spell ids (4.14/4.17: vanished spells' rows deleted, unmet ones kept).
 			std::vector<int> known_spells;
+			// HB-0643: the spells the worn items grant (grants_spell_while_equipped), apart from the book and never
+			// persisted. grants_stale asks settle_spell_grants to rebuild it; set by equip and the unequip funnel.
+			std::vector<int> granted_spells;
+			bool grants_stale = false;
 			// A cast in flight, in two steps (spells.md 4.32): arm starts the wind-up, release aims and fires. The
 			// arm never expires (4.35); every way out is cancel_cast, the involuntary ones with cast_interrupted.
 			bool cast_armed = false;    // a spell is selected and winding up / waiting for its aim
@@ -1368,16 +1435,29 @@ namespace hb::server
 			double impact_at_seconds = 0.0;
 		};
 
-		// AN ON-ATTACK BOLT WAITING FOR ITS SWING TO FINISH (HB-0630): chosen at the swing, re-judged and paid when it
-		// fires. Ids only, since the wielder or the target may be gone by then; one per wielder.
-		struct pending_on_attack_bolt
+		// The bolt a battle staff's swing chose (HB-0630), carried by its pending swing and paid when it fires.
+		struct pending_bolt
 		{
-			std::uint32_t target_id = 0;
 			std::uint64_t staff_guid = 0; // the swung staff: another weapon, or this one broken, fires nothing
 			int spell_id = 0;
 			int mana_cost = 0;            // priced at the choice, paid at the fire
-			int reach_tiles = 0;          // the swing's reach: a target that left it is not struck
-			double fire_at_seconds = 0.0;
+		};
+		// A MELEE SWING WAITING FOR ITS IMPACT (HB-0637), a player's or a creature's: accepted and animated at the
+		// request, harm applied at resolve_at_seconds, cancelled by a flinch, a death, a step or a warp. Ids only, since
+		// either side may be gone by then; one per attacker, keyed by the attacker's entity id.
+		struct pending_swing
+		{
+			std::uint32_t target_id = 0;
+			std::uint8_t attack_type = 0;     // echoed on the resolution (after the no-critical-held downgrade)
+			std::uint8_t rolled_type = 0;     // the type the player's damage rolls as (a staff critical rolls basic)
+			bool harmless = false;            // peace stance or a no-damage zone at the request: animation only
+			bool adds_critical_bonus = true;  // a creature's critical adds the flat bonus (HB-0413)
+			int reach_tiles = 0;              // the swing's reach: a target that left it is not struck
+			std::uint64_t weapon_guid = 0;    // the player's swung melee weapon (0 = bare hand): another one misses
+			double output_scale = 1.0;        // the player's output factor at the request (Berserk, a set's bonus)
+			std::optional<pending_bolt> bolt; // HB-0630: this swing chose the bolt (0 melee damage)
+			bool resource_strike = false;     // HB-0645: a strike at a resource node; weapon_guid holds the tool
+			double resolve_at_seconds = 0.0;
 		};
 
 		// ONE OUTCOME LANDING ON ONE TILE, waiting for its beat. A cast's footprint is decomposed into these at
@@ -1677,6 +1757,9 @@ namespace hb::server
 		// tile the caster may stand on (passable, not water), free of any living body, and not the caster's own?
 		[[nodiscard]] bool destination_open(const client_session& caster, const spell_definition& spell, int x,
 		                                    int y) const;
+		// The content-free tile rule behind Teleport's gate and the GM click-teleport (HB-0678): (x, y) is not the
+		// caster's own tile, is passable, and holds no living body. Reads only map and body data, never a spell.
+		[[nodiscard]] bool destination_tile_open(const client_session& caster, int x, int y) const;
 		// Completes any teleport whose mover has now finished sliding fully onto the tile (now >= the session's
 		// teleport_resolve_seconds): allowed -> warp; rejected -> clear the lock and log once. Players only.
 		void resolve_pending_teleports(double now);
@@ -2242,8 +2325,10 @@ namespace hb::server
 		                       double now);
 		// A just-rolled creature: active for its window, and shown to every observer in range.
 		void show_fresh_creature(npc& fresh, double now, bool map_has_player);
-		// HB-0390 (user, 2026-10-07): a map respawns while a player is on it, and every map inside the boot window.
-		[[nodiscard]] bool map_respawns(bool map_has_player, double now) const;
+		// HB-0390 (user, 2026-10-07): a map respawns while a player is on it, and inside its boot round's window.
+		[[nodiscard]] bool map_respawns(std::int64_t map_id, bool map_has_player, double now) const;
+		// The end of that map's boot round window, or 0 when it has none.
+		[[nodiscard]] double boot_window_end_of(std::int64_t map_id, double now) const;
 		// The maps an entered player stands on, alive or dead.
 		[[nodiscard]] std::unordered_set<std::int64_t> player_maps() const;
 		// A fresh spawn simulates for creatures.spawn_active_seconds, seen or not; one born on a map with no player
@@ -2251,9 +2336,14 @@ namespace hb::server
 		void activate_fresh_spawn(npc& fresh, double now, bool map_has_player);
 		// Awake until `until`, seen or not; past it the sleep rules apply as to any creature.
 		void activate_creature(npc& subject, double now, double until);
-		// HB-0390 (user, 2026-10-07): every map respawns and every creature placed at boot simulates until the boot
-		// window closes; then an unseen one freezes.
+		// HB-0390 (user, 2026-10-07): every map respawns and every creature placed at boot simulates until its boot
+		// window closes; then an unseen one freezes. HB-0647 (user, 2026-10-19): woken in rounds - default and the
+		// two homes, the other town maps, then the rest by map id in creature-budget groups - each with a full window.
 		void open_boot_window(double now);
+		// Splits the maps into boot rounds from `now`, boot_round_interval_seconds() apart.
+		void plan_boot_rounds(double now);
+		// Starts every boot round due by `now`: its maps' live creatures wake until its own window ends.
+		void wake_boot_rounds(double now);
 		// Times the boot window's sim ticks and, once, the seconds after it; one log line when that is done.
 		void note_boot_window_tick(double now, double sim_seconds);
 		// The shutdown save: one unit overwriting the row of every live persisted creature the save gate passes,
@@ -2572,10 +2662,43 @@ namespace hb::server
 		                 double now);
 		// Lands every arrow whose time has come; called on the resolver poll, as casts are.
 		void resolve_pending_arrows(double now);
-		// Fires each on-attack bolt whose swing reached its fire point and still lands (HB-0630); drops the rest unpaid.
-		void resolve_pending_bolts(double now);
-		// The world tick's half of one bolt: every swing-time check asked again, then paid and scheduled. True if fired.
-		bool fire_pending_bolt(client_session& session, const pending_on_attack_bolt& pending, double now);
+		// HB-0637: lands every pending swing whose impact has come, earliest first; one cancelled by an earlier landing
+		// in the same pass is skipped. Called on the resolver poll, as arrows are.
+		void resolve_pending_swings(double now);
+		// Resolves the attacker's pending swing now, if one waits: a new swing never drops the last one.
+		void flush_pending_swing(std::uint32_t attacker_id, double now);
+		// Cancels the attacker's pending swing, if one waits: nothing lands, wears, trains or fires, and observers get
+		// a cancelled resolution. The flinch, death, step and warp paths call it.
+		void cancel_pending_swing(std::uint32_t attacker_id);
+		// One pending swing at its impact, by the attacker's kind; an attacker gone resolves to nothing.
+		void land_pending_swing(std::uint32_t attacker_id, const pending_swing& swing, double now);
+		// A player's swing at impact: attacker, weapon, target, reach, zone and permission asked again, then the blow
+		// (or the bolt), wear and mastery. Anything failed is a miss that trains nothing.
+		void land_player_swing(client_session& session, const pending_swing& swing, double now);
+		// A creature's swing at impact: the attacker and the target alive, on its map and in reach, then the blow.
+		void land_creature_swing(npc& subject, const pending_swing& swing, double now);
+		// The seconds from a player's swing request to its impact: attack_impact_fraction of the swing, stretched by a
+		// slowing status, never past the swing floor.
+		[[nodiscard]] double player_impact_delay_seconds(double speed_scale, double swing_floor_seconds) const;
+		// The seconds from a creature's swing to its impact: attack_impact_fraction of the attack action the client
+		// animates, stretched by a slowing status, never past the creature's next swing.
+		[[nodiscard]] double creature_impact_delay_seconds(const npc& subject, double now) const;
+		// The guid of the melee weapon the player swings (equipped, unbroken, a melee weapon slot); 0 = bare hand.
+		[[nodiscard]] std::uint64_t swung_weapon_guid(const client_session& session) const;
+		// Queues one resolution to the attacker, the target and everyone streaming either, into each connection's
+		// swing_resolutions bundle.
+		void broadcast_swing_resolution(const hb::shared::net::swing_resolution& resolution);
+		// A resolution with no harm (missed or cancelled) for that swing.
+		void broadcast_swing_without_harm(std::uint32_t attacker_id, const pending_swing& swing,
+		                                  hb::shared::net::swing_outcome outcome);
+		// The funnels' announcement of a swing: a pending one resolves (landed or evaded), any other is an attack_event
+		// carrying its number, as before HB-0637.
+		void announce_swing(const hb::shared::net::attack_event& swing, bool evaded, int damage, bool killed);
+		// HB-0637 (user, 2026-10-18: "when taking DoT we should not flinch"): a status tick or a field tick never
+		// flinches its victim, so it never cancels a swing or a cast.
+		[[nodiscard]] static bool delivery_flinches(damage_delivery delivery);
+		// The bolt of a swing at its impact: every swing-time check asked again, then paid and scheduled. True if fired.
+		bool fire_pending_bolt(client_session& session, const pending_swing& swing, double now);
 		// One arrow lands: on its target wherever it now stands, if it is alive on the shot's map, the shooter is
 		// still here and no no-damage zone covers either of them; else wasted.
 		void land_arrow(const pending_arrow& arrow, double now);
@@ -2602,6 +2725,9 @@ namespace hb::server
 		health_outcome apply_health_delta(npc& victim, int delta, const health_source& source,
 		                                  const hb::shared::net::attack_event* swing, double now,
 		                                  damage_delivery delivery = damage_delivery::other);
+		// HB-0638: an invulnerable creature (a keeper, a guide) is no target for harm of any kind. Asked where a
+		// target is chosen (spell and field victims, prey) and again in the health and status funnels.
+		[[nodiscard]] static bool refuses_harm(const npc& victim) { return victim.entity.is_invulnerable(); }
 		// The one entry point for an MP or SP change: clamp, stream the bars, return what was applied. hp is
 		// refused (0, logged): it keeps apply_health_delta's funnel, so restore_pool on hp routes there.
 		int apply_pool_delta(client_session& subject, hb::shared::game::stat_pool pool, int delta);
@@ -2679,16 +2805,18 @@ namespace hb::server
 		                                                                        std::uint8_t attack_type);
 		// The HP the Revive button stands a player up with: a share of the maximum, at least 1.
 		[[nodiscard]] static int revive_hp_of(int max_hp, double fraction);
-		// A creature strikes its player target in reach: cadence, facing, damage, wear, then apply_health_delta. The
-		// attack type is basic, or critical when a script asked for one (HB-0401).
+		// A creature's blow LANDS on its player target (HB-0637: the impact of creature_strike's swing): damage, wear,
+		// then apply_health_delta, announced as a swing resolution. The attack type is basic, or critical when a
+		// script asked for one (HB-0401). A target still loading the map is missed.
 		void creature_attack(npc& subject, client_session& target, double now,
 		                     std::uint8_t attack_type = attack_type_basic, bool adds_critical_bonus = true);
-		// A creature strikes another creature (a guard on a monster): cadence, facing, damage minus defense, then
+		// A creature's blow lands on another creature (a guard on a monster): damage minus defense, then
 		// apply_health_delta, which also lets the victim retaliate.
 		void creature_attack_creature(npc& subject, npc& victim, double now,
 		                              std::uint8_t attack_type = attack_type_basic, bool adds_critical_bonus = true);
-		// A creature strikes whichever kind its gate resolved.
-		void creature_strike(npc& subject, const creature_victim& victim, double now,
+		// A creature swings at whichever kind its gate resolved: cadence, facing and the pending attack_event now, the
+		// blow at its impact (HB-0637). `reach_tiles` is the swing's reach, judged again at the impact.
+		void creature_strike(npc& subject, const creature_victim& victim, double now, int reach_tiles,
 		                     std::uint8_t attack_type = attack_type_basic, bool adds_critical_bonus = true);
 		// Sends an attack_event to everyone who knows the attacker or the target, plus those two: a union of
 		// streamed sets, not geometry, which could name an entity the observer never saw.
@@ -2698,6 +2826,9 @@ namespace hb::server
 		// The one audience rule behind both: the attacker, the target, and everyone streamed either.
 		void broadcast_to_combatants(const hb::shared::net::message& packed, std::uint32_t attacker_id,
 		                             std::uint32_t target_id);
+		// That audience rule for one observer: a participant, or streaming either side.
+		[[nodiscard]] static bool observes_combat(const client_session& observer, std::uint32_t attacker_id,
+		                                          std::uint32_t target_id);
 		// Marks a creature dead at `now` for reap_dead_creatures (the event's killed flag drives the animation),
 		// shedding the statuses that do not persist through death and announcing the set if it changed.
 		void kill_creature(npc& subject, double now, std::uint32_t killer_id = 0);
@@ -2853,6 +2984,272 @@ namespace hb::server
 		// about and not served, and an unmet requirement never unlearns (spells.md 4.14).
 		void load_character_spells(client_session& session, const std::vector<stored_spell>& spells);
 
+		// --- professions (HB-0645; world_runtime_professions.cpp) ---
+		// One hb_world professions row as the server holds it; top_step_cost never leaves the server.
+		struct profession_definition
+		{
+			std::uint16_t id = 0;
+			std::string internal_name;
+			hb::shared::game::profession_kind kind = hb::shared::game::profession_kind::primary;
+			int skill_max = hb::shared::game::profession_skill_max; // its own span: Cooking 100, Mining 400
+			int top_step_cost = 0;
+			std::int64_t learn_cost_gold = 0;
+		};
+		// archetypes.internal_name of the Traveler start path (HB-0661): matched by name, never by id.
+		static constexpr std::string_view traveler_archetype_name = "traveler";
+		static constexpr std::uint8_t no_path_chosen = 0; // client_session::archetype_id of a character with no path
+		// May this character learn a profession? A GM always; otherwise only with a path chosen that is not Traveler.
+		[[nodiscard]] bool path_may_learn_professions(const client_session& session) const;
+		// Reads hb_world professions whole; a failed read or a row with no positive top_step_cost refuses the boot,
+		// and so does an item or a resource rule naming a profession the roster lacks.
+		void load_profession_roster(hb::shared::db::database& world);
+		[[nodiscard]] const profession_definition* profession_of(std::int64_t profession_id) const;
+		// Restores the preloaded rows; a row whose profession the roster lacks is kept in the table, warned about
+		// and not served (as the masteries do).
+		void load_character_professions(client_session& session, const std::vector<stored_profession>& professions);
+		// The character's professions, complete, to the owner alone (profession_skills).
+		void send_profession_skills(client_session& session);
+		// The learned entry, or nullptr.
+		[[nodiscard]] static hb::shared::net::profession_skill_entry* learned_profession(client_session& session,
+		                                                                                std::int64_t profession_id);
+		// THE ONE GAIN PATH: adds `hundredths` on the profession curve; marks the session (bundled send and save).
+		// False when nothing moved (not learned, 0 units, at the top).
+		bool raise_profession(client_session& session, std::int64_t profession_id, std::uint32_t hundredths);
+		void flush_profession_sends();
+		// Appends one row update per unsaved profession to `unit` and clears the set (the save and the timer).
+		void take_profession_progress(client_session& session, write_unit& unit);
+		// The timer's flush: a unit per session with unsaved profession progress.
+		void flush_profession_progress();
+		// profession_learn_request: at the open trainer of that profession, charged learn_cost_gold in the row's unit.
+		void handle_profession_learn(client_session& session, const hb::shared::net::profession_learn_request& request);
+		// profession_unlearn_request: anywhere; the row and its skill go.
+		void handle_profession_unlearn(client_session& session,
+		                               const hb::shared::net::profession_unlearn_request& request);
+
+		// --- resource nodes (HB-0645; world_runtime_resources.cpp) ---
+		// One hb_world gameobject_spawn_areas row with its members, and its live state.
+		struct resource_area
+		{
+			std::int64_t id = 0;
+			std::int64_t map_id = 0;
+			int range_x = 0;
+			int range_y = 0;
+			int range_width = 0;
+			int range_height = 0;
+			int spawn_limit = 0;
+			double respawn_delay_seconds = 0.0;
+			// (gameobject_id, weight), weight > 0
+			std::vector<std::pair<std::int64_t, int>> members;
+			std::vector<std::uint32_t> alive; // placed node instance ids
+			// When each depleted node's slot may refill (a slot is held until then).
+			std::vector<double> respawn_due;
+			// Candidate tiles refused as dead_spots (the node would cut the only route through), since boot.
+			int dead_spots_rejected = 0;
+		};
+		// A live node's remaining strikes and what placed it: a spawn area, or (HB-0676) a map's rock spawner.
+		struct resource_node_state
+		{
+			std::size_t area_index = 0;
+			int hits_left = 0;
+			std::int64_t rock_map_id = no_map_id; // the rock spawner's map; no_map_id = an area's node (area_index)
+		};
+		// The most tile draws one area makes per tick while filling (a crowded rectangle retries next tick).
+		static constexpr int resource_place_attempts_per_tick = 32;
+		// The dead_spot search box, tiles each way from the anchor. A footprint spans a few tiles, so any local detour
+		// around it fits; a detour that must leave the box counts as cut, which only ever spawns fewer rocks.
+		static constexpr int dead_spot_search_radius_tiles = 4;
+		// HB-0676: how the detour flood moves. eight_way allows corner cuts (the default: areas, stations, nodes);
+		// four_way forbids them, so a rock is refused where the route past it survives only as a diagonal squeeze.
+		enum class dead_spot_flood
+		{
+			eight_way,
+			four_way,
+		};
+		// A DEAD_SPOT: blocking the anchor and its footprint would split the passable tiles around it from each other
+		// (within dead_spot_search_radius_tiles; the flood is 8-way by default, 4-way for rocks), cutting the only route
+		// in or out. A bounded local flood fill.
+		[[nodiscard]] static bool is_dead_spot(const hb::shared::game::map_data& map, int x, int y,
+		                                       std::span<const hb::shared::game::footprint_offset> footprint,
+		                                       dead_spot_flood flood = dead_spot_flood::eight_way);
+		// Reads hb_world gameobject_spawn_areas + members; an area naming no resource type is a fault (left out).
+		void load_resource_areas(hb::shared::db::database& world);
+		// Fills every area toward spawn_limit; slots of depleted nodes wait for their respawn time.
+		void tick_resource_areas(double now);
+		// One placement attempt for the area: a weighted member at a free random tile in its rectangle.
+		[[nodiscard]] bool place_area_node(std::size_t area_index);
+		// An attack_request whose target is a resource node: the strike gates, then a pending swing (HB-0637) that
+		// lands at now + impact_delay_seconds. Called by handle_attack past its swing floor.
+		void handle_resource_strike(client_session& session, const hb::shared::net::attack_request& request,
+		                            double now, double impact_delay_seconds);
+		// A pending resource strike at its impact: the gates again, then the harvest roll, the gain, the wear and the
+		// depletion, announced as the swing's resolution.
+		void land_resource_strike(client_session& session, const pending_swing& swing, double now);
+		// HB-0662: after a successful harvest, walks rule.yields rarest first: the first tier whose chance (at the
+		// miner's skill) hits drops its table's result on the miner's tile and ends the strike; a miss falls through.
+		// Void: a hit can still lose its item on a full tile, so callers observe the ground. drop_resource_items
+		// returns whether anything was placed.
+		void roll_resource_drop(client_session& session, const gameobject_resource_rule& rule, int skill,
+		                        std::int64_t gameobject_id);
+		bool drop_resource_items(client_session& session, const resource_yield& tier,
+		                         std::int64_t gameobject_id, int permille);
+		// The strike gates on `node_id` for `session`: the node on their map within reach, the tool, the learned
+		// profession and its skill. Sends the refusal notice when `notify`. Null when a gate refuses.
+		struct resource_strike_gates
+		{
+			const map_object_instance* node = nullptr;
+			const gameobject_resource_rule* rule = nullptr;
+			hb::shared::net::inventory_item* tool = nullptr;
+			int skill = 0;
+		};
+		[[nodiscard]] std::optional<resource_strike_gates> pass_resource_strike_gates(client_session& session,
+		                                                                              std::uint32_t node_id, bool notify);
+		// The equipped, unbroken item that serves `rule` (type, sub-type and profession), or nullptr.
+		[[nodiscard]] hb::shared::net::inventory_item* resource_tool_of(client_session& session,
+		                                                                const gameobject_resource_rule& rule);
+		// Removes a depleted node, tells everyone who knew it, and holds its area slot for the respawn delay.
+		void deplete_resource_node(std::uint32_t object_id, double now);
+		// Re-streams objects to every entered player on the map (a node appeared or went).
+		void restream_objects_on(std::int64_t map_id);
+		// Why a checked resource placement refused a tile (the caller counts dead_spots).
+		enum class resource_place_refusal
+		{
+			none,
+			tile,      // not a resource type, or the tile or its footprint is not free (map_service)
+			body,      // a living body or a corpse on the anchor or a footprint tile
+			dead_spot, // the node would cut the only route through
+		};
+		struct resource_placement
+		{
+			std::optional<std::uint32_t> object_id;
+			resource_place_refusal refusal = resource_place_refusal::none;
+		};
+		// Every placement check a node needs, then the placement; the caller registers it in m_resource_nodes.
+		[[nodiscard]] resource_placement place_checked_resource_node(std::int64_t map_id, std::int64_t gameobject_id,
+		                                                             int x, int y,
+		                                                             dead_spot_flood flood = dead_spot_flood::eight_way);
+
+		// --- the dungeon rock spawner (HB-0676; world_runtime_rocks.cpp) ---
+		// One map's spawner settings from hb_world: maps.rock_density / rock_tier and its draw tables.
+		struct rock_map_settings
+		{
+			std::int64_t map_id = 0;
+			int density = 0;
+			int map_tier = 0;
+			rock_tier_tables tables;
+		};
+		static constexpr std::string_view rock_tile_cooldowns_table = "rock_tile_cooldowns";
+		static constexpr std::string_view rock_nodes_table = "rock_nodes";
+		static constexpr std::string_view rock_clusters_table = "rock_clusters";
+		static constexpr std::string_view rock_respawns_table = "rock_respawns";
+		static constexpr std::string_view rock_respawns_key = "id";
+		static constexpr std::string_view unit_rock_boot = "rock boot";
+		static constexpr std::string_view unit_rock_change = "rock change";
+		// Constructor: reads every map with rock_density > 0 and its tier tables; a map whose tables name no resource
+		// type is left out (logged). Cheap: the pools are baked in build_rock_spawners.
+		void load_rock_settings(hb::shared::db::database& world);
+		// run(), before the creatures spawn: bakes each map's pool (cost logged), seeds the respawn ids and restores the
+		// hb_gamedata state; a map with no cooling tile and no live rock fills on the first tick.
+		void build_rock_spawners(hb::shared::db::database& gamedata);
+		// Every spawner's fill, due respawns and cooldown sweep; their writes go as one unit per map.
+		void tick_rock_spawners(hb::shared::util::unix_seconds now);
+		// The world's half of a rock placement: the checked placement, registered as the spawner's node.
+		[[nodiscard]] std::optional<std::uint32_t> place_rock_node(std::int64_t map_id, int x, int y,
+		                                                           std::int64_t gameobject_id);
+		// place_rock_node bound to one map, as the spawner calls it.
+		[[nodiscard]] rock_place_fn rock_placer(std::int64_t map_id);
+		// A rock node was mined out (its node already gone): its spawner cools the tile and queues the respawn.
+		void rock_mined(std::int64_t map_id, std::uint32_t object_id, hb::shared::util::unix_seconds now);
+		// The spawner's journal as one atomic gamedata unit (nothing when it is empty).
+		void persist_rock_writes(rock_spawner& spawner, std::string_view label);
+		[[nodiscard]] static write_op rock_write_op(std::int64_t map_id, const rock_write& write);
+		[[nodiscard]] static const row_shape& rock_node_row_shape();
+		[[nodiscard]] static const row_shape& rock_cluster_row_shape();
+		[[nodiscard]] static const row_shape& rock_cooldown_row_shape();
+		[[nodiscard]] static const row_shape& rock_respawn_row_shape();
+		[[nodiscard]] rock_spawner* rock_spawner_of(std::int64_t map_id);
+
+		// --- placed objects (HB-0660; world_runtime_placed_objects.cpp) ---
+		// A player-placed station: its owner, the placeable item it came from, and when it goes. Rows live in hb_player
+		// placed_gameobjects; the 5 s tail after a replace or Despawn is memory only (row_id 0 then).
+		struct placed_object_state
+		{
+			std::int64_t owner_character_id = 0;
+			std::int64_t source_item_id = 0; // hb_world items(id) of the placeable (the one-per-owner key)
+			std::int64_t map_id = 0;
+			std::int64_t row_id = 0;         // placed_gameobjects.id; 0 once the row is gone
+			double expires_at_seconds = 0.0; // monotonic, like every tick time
+			bool in_tail = false;
+		};
+		// The life a replaced or despawned object keeps.
+		static constexpr double placed_object_tail_seconds = 5.0;
+		// Least gap between two accepted placements by one session: each runs a DB unit and a map restream.
+		static constexpr double place_min_interval_seconds = 1.0;
+		// The expiry sweep's cadence.
+		static constexpr double placed_object_tick_seconds = 1.0;
+		// HB-0670: true (and the refusal sent: placement_requires_profession, subject = the profession id) when the
+		// placing item names a profession the character has not learned. GMs are NOT exempt unless they learned it.
+		[[nodiscard]] bool refuse_unlearned_placement(client_session& session, const item_definition& def);
+		// place_gameobject_request: the contract's validation order, the first failure answers.
+		void handle_place_gameobject(client_session& session, const hb::shared::net::place_gameobject_request& request,
+		                             double now);
+		// despawn_placed_object_request: the owner sends the object into its tail; anything else is dropped.
+		void handle_despawn_placed_object(client_session& session,
+		                                  const hb::shared::net::despawn_placed_object_request& request, double now);
+		// The refusal for putting `gameobject_id` at (x, y), or nullopt: not one of the 8 neighbours of the player's
+		// tile (placement_not_adjacent), then unwalkable / dead_spot / a body, ground item, object or footprint on the
+		// anchor or any footprint tile (placement_blocked).
+		[[nodiscard]] std::optional<hb::shared::net::notice_code> placement_refusal(const client_session& session,
+		                                                                           std::int64_t gameobject_id, int x,
+		                                                                           int y) const;
+		// Places the object and records it; the instance id, or nullopt when the tile is no longer free.
+		[[nodiscard]] std::optional<std::uint32_t> spawn_placed_object(const placed_object_state& state,
+		                                                               std::int64_t gameobject_id, int x, int y);
+		// Cuts the object's timer to the tail (never extends a shorter one) and tells every viewer.
+		void cut_placed_object_to_tail(std::uint32_t object_id, double now);
+		// Despawns it: station windows on it end, the footprint is lifted, viewers see it vanish, its row goes.
+		void remove_placed_object(std::uint32_t object_id);
+		// The once-a-second sweep: objects past their time are removed.
+		void tick_placed_objects(double now);
+		// Boot: logs (as errors) every placeable item whose effect names no station type or a lifetime past the cap.
+		void audit_placeable_items() const;
+		// Boot: reads placed_gameobjects, drops the expired, spawns the rest (the owner may be offline).
+		void load_placed_objects(hb::shared::db::database& player);
+		// placed_object_lifetimes for these object ids, to one viewer / to everyone who knows them.
+		void send_placed_lifetimes(client_session& viewer, const std::vector<std::uint32_t>& object_ids);
+		void broadcast_placed_lifetimes(const std::vector<std::uint32_t>& object_ids);
+		std::unordered_map<std::uint32_t, placed_object_state> m_placed_objects; // HB-0660, by instance id
+		row_id_sequence m_placed_object_ids; // placed_gameobjects.id, MAX + 1 at boot
+		double m_last_placed_tick_seconds = 0.0;
+
+		// --- cooking at stations (HB-0661; world_runtime_cooking.cpp) ---
+		// Reads hb_world recipes; a recipe above its profession's skill_max, or of an unknown profession, is a fault.
+		void load_recipe_catalog(hb::shared::db::database& world);
+		// The profession a station type serves (Cooking for a cooking station); 0 when none.
+		[[nodiscard]] static std::int64_t station_profession_of(hb::shared::game::station_type station);
+		// Opening a station's window: the profession must be learned (notice 49 otherwise). True when it may open.
+		[[nodiscard]] bool station_open_allowed(client_session& session, const gameobject_definition& station);
+		// cook_request: the gates, then the first craft starts (cook_progress started).
+		void handle_cook_request(client_session& session, const hb::shared::net::cook_request& request, double now);
+		// cook_cancel_request: the craft in hand stops, nothing consumed; the window stays open.
+		void handle_cook_cancel(client_session& session, const hb::shared::net::cook_cancel_request& request);
+		// Completes every craft whose wait is over: roll, consume, grant, gain, then the next craft or the end.
+		void step_cooking(double now);
+		// Ends the craft in hand (if any): cook_progress with `state` and, when given, the notice. Nothing consumed.
+		void stop_cooking(client_session& session, hb::shared::net::cook_state state,
+		                  std::optional<hb::shared::net::notice_code> notice);
+		// A hit, an attack or a cast ends a station use: the craft stops (notice cook_interrupted) and the window closes.
+		void interrupt_station_use(client_session& session);
+		// Units of one item the bag holds (the bag only, not worn or stored).
+		[[nodiscard]] static int bag_units_of(const client_session& session, std::int64_t item_id);
+		// Whether the bag takes a recipe's outputs now (each fits, and the new slots they need fit together).
+		[[nodiscard]] bool recipe_outputs_fit(const client_session& session, const recipe_definition& recipe) const;
+		// The first reason a craft of `recipe` cannot start or finish for this session, or nullopt.
+		[[nodiscard]] std::optional<hb::shared::net::notice_code> cook_refusal(const client_session& session,
+		                                                                      const recipe_definition& recipe) const;
+		// One craft completing: roll, consume the inputs and grant the output (or lose the inputs), gain skill.
+		void complete_cook_craft(client_session& session, const recipe_definition& recipe, double now);
+		recipe_catalog m_recipes; // HB-0661; boot only
+
 		// --- masteries (HB-0489; world_runtime_masteries.cpp) ---
 		// The roster from the world-enter cache's masteries resource, read once at boot.
 		void load_mastery_roster();
@@ -2881,8 +3278,9 @@ namespace hb::server
 		static constexpr std::uint32_t mastery_units_attempt = 1;
 		// The curve: step n -> n+1 costs max(floor, ceil(top_step_cost * ((n+1)/curve_span)^curve_power)).
 		static constexpr std::uint32_t mastery_step_cost_floor = 5;
-		// Steep, cubed (user, 2026-10-13), in integers: (n+1)^3 over 100^3, so the step into 100 costs top_step_cost.
-		static constexpr std::uint64_t mastery_curve_divisor = 100ULL * 100ULL * 100ULL;
+		// HB-0645: the shared curve (shared/game/skill_curve.h) over the mastery span, progress in whole units.
+		static constexpr hb::shared::game::skill_curve mastery_curve{
+			.span = hb::shared::net::mastery_max, .step_cost_floor = mastery_step_cost_floor, .progress_scale = 1};
 		static constexpr int hand_to_hand_mastery_id = 0;   // an unarmed swing's mastery (masteries id 0)
 		// What one advance did: the new value and its carried-over progress.
 		struct mastery_advance
@@ -2925,6 +3323,15 @@ namespace hb::server
 		// Whether the character has LEARNED this spell. Castability is derived on top of this at cast time and
 		// is never stored - a stored flag is wrong the instant a stat moves through equipment.
 		[[nodiscard]] bool knows_spell(const client_session& session, int spell_id) const;
+		// Whether the character may cast this spell: learned, or granted by a worn item (HB-0643).
+		[[nodiscard]] static bool has_spell(const client_session& session, int spell_id);
+		// The spells the session's worn items grant, sorted and unique (HB-0643).
+		[[nodiscard]] std::vector<int> worn_spell_grants(const client_session& session) const;
+		// Rebuilds every entered grants_stale session's granted set; a change sends spell_grants and ends an armed
+		// cast of a spell the character no longer has. On the 2 ms poll.
+		void settle_spell_grants(double now);
+		// The session's granted set as one spell_grants, to the owner.
+		static void send_spell_grants(client_session& session);
 		// Grants a spell: queues the row, adds it to the book, pushes spell_learned; never revokes (4.17). A
 		// gold_cost > 0 charges in the SAME atomic unit (magic-shop.md sect. 8), inventory_update first.
 		bool grant_spell(client_session& session, const spell_definition& spell, std::int64_t gold_cost);
@@ -2950,6 +3357,10 @@ namespace hb::server
 		// route (no notice). Nothing armed is a no-op, not an error - a right-click racing the resolution is innocent.
 		void handle_spell_cancel(client_session& session, const hb::shared::net::spell_cancel_request& request,
 		                         double now);
+		// HB-0678, a GM's middle click: the Teleport spell's own cast (same resolve broadcast, same exact landing rule)
+		// with no arm, wind-up, mana, cooldown or range, and no Magic gain. The role and the /teleport toggle are asked
+		// on EVERY request; a refused one is dropped silently. A tile the spell's rule closes answers no_valid_target.
+		void handle_gm_teleport(client_session& session, const hb::shared::net::gm_teleport_request& request);
 		// A player's resolution: the aim tolerance, the mana fixed at the arm and the cooldown, spent once, then the
 		// caster snapshot handed to schedule_spell_cast.
 		void resolve_spell_cast(client_session& session, const spell_definition& spell, double now);
@@ -3003,9 +3414,6 @@ namespace hb::server
 		[[nodiscard]] bool bolt_gates_pass(client_session& session, const spell_definition& spell, int mana_cost,
 		                                   const client_session* target_player, const npc* target_npc, bool safe_attack,
 		                                   bool force_held, double now);
-		// A new swing's backstop (user, 2026-10-18: a bolt every swing): a bolt still waiting fires now if its gates pass,
-		// else it is dropped unpaid, so the swing chooses its own.
-		void flush_due_bolt(client_session& session, double now);
 		// Pays the bolt's mana and schedules it from the wielder at the target's tile, every gate already passed. No
 		// wind-up or cooldown; trains Magic and earns a kill's exp like any cast.
 		void fire_on_attack_cast(client_session& session, const spell_definition& spell, int mana_cost,
@@ -3653,6 +4061,14 @@ namespace hb::server
 		[[nodiscard]] static bool self_test_dyes(hb::shared::db::database& world, map_service& maps);
 		// HB-0630: a hit casts the weapon's spell; no target, a kill or a peace swing does not; Magic and exp are earned.
 		[[nodiscard]] static bool self_test_cast_on_attack(hb::shared::db::database& world, map_service& maps);
+		// HB-0638: an invulnerable creature refuses a forced swing, a staff bolt, a single-target and an area spell,
+		// a harmful status and creature prey, with no hit, number or aggro.
+		[[nodiscard]] static bool self_test_invulnerable_target(hb::shared::db::database& world, map_service& maps);
+		// HB-0629: the path wire (request, result, world_enter tail, archetypes blob) round trips and ids.
+		[[nodiscard]] static bool self_test_path_choice_wire();
+		// HB-0629: the creation set at a first entry, every choice refusal, the free low-INT spell grant, the bag-only
+		// rule, a second confirm, and a refused unit given back.
+		[[nodiscard]] static bool self_test_paths(hb::shared::db::database& world, map_service& maps);
 		// HB-0562: the five whisper messages, delivery with its echo (the dead may whisper), to_self, an invalid
 		// name, the text gates, channel 2 refused on chat, presence and its bucket, and the chat log queue.
 		[[nodiscard]] static bool self_test_whispers(hb::shared::db::database& world, map_service& maps);
@@ -3772,6 +4188,20 @@ namespace hb::server
 		// The messages queued on a session's connection from byte `from` on (a self-test runs no flush).
 		[[nodiscard]] static std::vector<hb::shared::net::message> self_test_queued_messages(
 			const client_session& session, std::size_t from);
+		// HB-0637: every swing resolution queued on a session's connection from byte `from` on, in order; closes the
+		// open batch first so its entries are counted.
+		[[nodiscard]] static std::vector<hb::shared::net::swing_resolution> self_test_swing_resolutions(
+			client_session& session, std::size_t from);
+		// --- HB-0637: pending melee swings (world_runtime_self_test_swings.cpp) ---
+		// The swing_resolutions wire: round trip, the layout, every refusal.
+		[[nodiscard]] static bool self_test_swing_resolution_wire();
+		// The lifecycle: impact timing, landing, cancel by flinch and death, DoT never flinching, the re-checks at
+		// impact, criticals, peace, creature swings, and the kill's ordering.
+		[[nodiscard]] static bool self_test_pending_swings(hb::shared::db::database& world, map_service& maps);
+		// A creature's gate swing as the observer saw it, landed: the attacker's pending swing lands at `now`, and the
+		// last attack_event since `from` takes its resolution's hit, damage and killed. nullopt with no attack_event.
+		[[nodiscard]] static std::optional<hb::shared::net::attack_event> self_test_landed_gate_swing(
+			world_runtime& sim, client_session& observer, std::uint32_t attacker_id, double now, std::size_t from);
 		// --- HB-0399: the motion bundle (world_runtime_self_test_motion.cpp) ---
 		// The wire: round trip, every strict refusal, and the byte layout.
 		[[nodiscard]] static bool self_test_motion_bundle_wire();
@@ -3916,6 +4346,28 @@ namespace hb::server
 		// HB-0436: a worn summon_pet pendant shows its pet to the owner and its observers on the owner's tile; it
 		// vanishes on unequip and death, returns on revive, is never a target, and its two wire bytes round-trip.
 		[[nodiscard]] static bool self_test_pets(hb::shared::db::database& world, map_service& maps);
+		// HB-0643: a worn grants_spell_while_equipped item grants its spell through equip, swap, break, drop and entry,
+		// never touches the learned book, and ends an armed cast of the spell it took away.
+		[[nodiscard]] static bool self_test_spell_grants(hb::shared::db::database& world, map_service& maps);
+		// HB-0645: the strike gates (tool, learned, skill), depletion and respawn, the gain falloff, wear every second
+		// strike, learn and unlearn, and the masteries curve unchanged by the shared lift.
+		[[nodiscard]] static bool self_test_professions(hb::shared::db::database& world, map_service& maps);
+		// HB-0676: the rock pool filters on a synthetic map, the cap, cluster decay and closure, one roll per spawn, the
+		// tier weights (seeded), the 24 h tile cooldown, the boot decision and restore, and the depletion hook in a world.
+		[[nodiscard]] static bool self_test_rocks(hb::shared::db::database& world, map_service& maps);
+		// The rock tests' stand-in world: takes every tile it is offered (unless refused) and remembers what went where.
+		struct self_test_rock_world
+		{
+			std::uint32_t next_id = 1;
+			std::unordered_map<int, std::int64_t> type_at; // tile -> gameobject placed
+			std::unordered_set<int> refused;
+		};
+		// HB-0660: placement validation (adjacent, walkable, dead_spot, bodies, objects), the one-per-owner 5 s tail, the
+		// Despawn, expiry on the 1 s tick, the lifetimes bundle and the persisted rows' boot reload.
+		[[nodiscard]] static bool self_test_placed_objects(hb::shared::db::database& world, map_service& maps);
+		// HB-0661: the cook state machine (start, craft completion, batch, cancel, interrupt), station open gates, the
+		// movement lock, recipes served, the profession curve per skill_max and the Traveler / GM learn rule.
+		[[nodiscard]] static bool self_test_cooking(hb::shared::db::database& world, map_service& maps);
 		// HB-0412: the owner's leaving lays every summon of theirs down dead with the kill's look and none of its pay
 		// (no experience, no drop), releases their count, and the reaping despawns each as summon_owner_left.
 		[[nodiscard]] static bool self_test_summon_logout(hb::shared::db::database& world, map_service& maps);
@@ -4336,6 +4788,55 @@ namespace hb::server
 		// The player picked an offering: `talk` enters the tree at talk_node_id; shops arrive as their own open
 		// requests, and quest rows are inert until their slices land.
 		void handle_npc_offering(client_session& session, const hb::shared::net::npc_offering_request& request);
+		// --- paths (HB-0629): the creation set and the path NPC's choice ---
+		// The archetypes as the cache serves them, so the grant is what the client was shown: parsed at boot and
+		// after every cache sweep (load_archetype_roster).
+		[[nodiscard]] const std::vector<hb::shared::net::archetype_cache_row>& archetype_roster() const
+		{
+			return m_archetype_roster;
+		}
+		void load_archetype_roster();
+		// May an item leave this character now? False while a starter grant is pending (logged with `what`).
+		[[nodiscard]] static bool items_may_leave(const client_session& session, std::string_view what);
+		// Queues the settle behind a grant's unit and counts the session pending until it runs.
+		void hold_items_until_grant_settles(client_session& session);
+		void settle_starter_grant(std::int64_t character_id);
+		// One starter item, planned against the live bag: the units into the held stack, the new rows, and whether
+		// the first new row is to be worn.
+		struct starter_item_plan
+		{
+			const item_definition* def = nullptr;
+			int topped_up = 0;
+			int minted = 0;
+			int new_rows = 0;
+			bool wear = false;
+		};
+		// What a grant changed in the session, so a refused unit can take it back.
+		struct starter_grant_record
+		{
+			std::vector<std::uint64_t> minted_guids;
+			std::vector<item_row_change> topped_up; // guid + the units added to a held stack
+			std::vector<int> spell_ids;
+		};
+		// Plans `set`'s items into the bag; `honour_equip` lets is_equipped rows be worn (the creation set only - path
+		// items go to the bag, user 2026-10-18). False when an item is unknown or the rows do not fit under the
+		// bag's ceiling (slots_under_ceiling): nothing may be granted then.
+		[[nodiscard]] bool plan_starter_items(const client_session& session,
+		                                      const hb::shared::net::archetype_cache_row& set, bool honour_equip,
+		                                      std::vector<starter_item_plan>& plan) const;
+		// Applies a plan and every listed spell the character lacks (free, INT ignored: user 2026-10-18) to the
+		// session, appending the statements to `unit`. Equip refusals stay in the bag with a warning.
+		starter_grant_record apply_starter_grant(client_session& session,
+		                                        const hb::shared::net::archetype_cache_row& set,
+		                                        const std::vector<starter_item_plan>& plan, write_unit& unit);
+		// Takes a refused grant back out of the session (the database holds none of it).
+		void revert_starter_grant(std::int64_t character_id, const starter_grant_record& record, bool was_path);
+		// At world entry, before the response: the granted_at_creation set(s), once, with the flag in the same unit.
+		void grant_creation_set(client_session& session);
+		// path_choice_request: the validated choice, granted whole or refused whole (path_choice_result).
+		void handle_path_choice(client_session& session, const hb::shared::net::path_choice_request& request);
+		static void send_path_choice_result(client_session& session, hb::shared::net::path_choice_outcome outcome,
+		                                    std::vector<std::uint16_t> spell_ids);
 		// HB-0515: a citizenship offering, confirmed on the client. A traveler at traveler_level_cap in range of the
 		// officer becomes a citizen of the hall's town; every refusal has its own notice. No GM bypass.
 		void handle_citizenship_request(client_session& session, const npc& officer);
@@ -4634,6 +5135,12 @@ namespace hb::server
 		static constexpr std::string_view chat_messages_table = "chat_messages";
 		static constexpr std::string_view job_chat_log = "chat log";
 		static constexpr std::string_view job_whisper_lookup = "whisper lookup";
+		// HB-0634: /r's answers, hb_world localization keys the client resolves from its cache
+		// contract key: the client matches it on an ok result to enter the whisper channel ({0} the recipient)
+		static constexpr std::string_view reply_ok_key = "chatcmd.reply.ok";
+		static constexpr std::string_view reply_message_name_key = "chatcmd.reply.param.message"; // bad_value's name
+		static constexpr std::string_view reply_fail_none_key = "chatcmd.reply.fail.none";
+		static constexpr std::string_view reply_fail_offline_key = "chatcmd.reply.fail.offline"; // {0} the name
 
 		// --- friends and ignores (HB-0563; world_runtime_social.cpp) ---
 		// The preloaded lists and visibility onto the session at world enter. A traveler holds no friends (its rows
@@ -4846,6 +5353,7 @@ namespace hb::server
 		static constexpr std::string_view unit_mail_take_revert = "mail take revert";
 		static constexpr std::string_view unit_mail_park = "mail park";
 		static constexpr std::string_view job_mail_take_settle = "mail take settle";
+		static constexpr std::string_view job_starter_grant_settle = "starter grant settle"; // HB-0629
 		static constexpr std::string_view unit_mail_delete = "mail delete";
 		static constexpr std::string_view unit_mail_open = "mail open";
 		static constexpr std::string_view unit_mail_return = "mail return";
@@ -4984,7 +5492,14 @@ namespace hb::server
 		creature_service& m_creatures; // static creature templates + spawn definitions
 		item_service& m_items;         // static base item definitions (resolves item_id -> display_id at entry)
 		std::vector<hb::shared::net::mastery_cache_row> m_mastery_roster; // HB-0489, by (sort_order, id); boot only
+		std::vector<hb::shared::net::archetype_cache_row> m_archetype_roster; // HB-0629, parsed per cache refresh
 		std::unordered_map<int, int> m_mastery_top_step_cost; // HB-0490: masteries.top_step_cost by id; boot only
+		std::vector<profession_definition> m_profession_roster; // HB-0645, by id; boot only
+		std::vector<resource_area> m_resource_areas;            // HB-0645; boot only
+		std::unordered_map<std::uint32_t, resource_node_state> m_resource_nodes; // HB-0645: live nodes by instance id
+		std::vector<rock_map_settings> m_rock_settings; // HB-0676: boot only
+		std::vector<rock_spawner> m_rock_spawners;      // HB-0676: one per map with rocks, built in run()
+		row_id_sequence m_rock_respawn_ids;             // HB-0676: hb_gamedata rock_respawns ids, MAX + 1
 		dialogue_service& m_dialogue;  // static NPC dialogue definitions (offerings / greetings / talk tree)
 		shop_service& m_shops;         // static shop definitions (capability flags + buyable listings)
 		spell_service& m_spells;       // static spell catalog + outcome sets + the shared status catalog
@@ -5112,8 +5627,8 @@ namespace hb::server
 		bool m_advancing_casts = false; // advance_pending_casts is running: a nested call leaves the work to it (HB-0407)
 		// Bow shots still in the air (HB-0375); retired by resolve_pending_arrows as each lands.
 		std::vector<pending_arrow> m_pending_arrows;
-		// On-attack bolts waiting for their swing's mid-point, by wielder entity id: at most one each (HB-0630).
-		std::unordered_map<std::uint32_t, pending_on_attack_bolt> m_pending_bolts;
+		// Melee swings waiting for their impact, by attacker entity id: at most one each (HB-0637; carries HB-0630's bolt).
+		std::unordered_map<std::uint32_t, pending_swing> m_pending_swings;
 #ifdef DEF_CLAUDE_TESTING
 		// What the HB-0395 funnels last saw, for their self-tests only.
 		struct funnel_record
@@ -5145,8 +5660,29 @@ namespace hb::server
 		double m_last_world_save_seconds = 0.0; // monotonic time of the last periodic world save
 		double m_last_respawn_seconds = 0.0;    // monotonic time of the last respawn refill pass
 		double m_last_world_second_seconds = 0.0; // monotonic time of the last world_every_second point (HB-0395)
-		// HB-0390: until this every map respawns, a player on it or not (creatures.boot_spawn_window_seconds).
+		// HB-0390: until this the boot window is open somewhere - the last boot round's window end (HB-0647).
 		double m_boot_spawn_window_end_seconds = 0.0;
+		// HB-0647: rounds start window / this far apart, so at most this many windows overlap and about a third of the
+		// world simulates at once instead of all of it.
+		static constexpr int boot_max_overlapping_rounds = 3;
+		[[nodiscard]] double boot_round_interval_seconds() const
+		{
+			return m_creature_tuning.boot_spawn_window_seconds / static_cast<double>(boot_max_overlapping_rounds);
+		}
+		// HB-0647: the creatures a later round wakes, about one full map's creature cap (decisions/server-tuning.md):
+		// one 1000-creature round measured a 29-33 ms wake tick in Debug, under the 50 ms hitch warning.
+		static constexpr std::size_t boot_round_creature_budget = 1000;
+		// One boot round: the maps it opens, at its start, for creatures.boot_spawn_window_seconds.
+		struct boot_round
+		{
+			double start_seconds = 0.0;
+			std::vector<std::int64_t> map_ids;
+			std::size_t creatures = 0; // live on its maps when the rounds were planned
+			std::size_t woken = 0;     // creatures it activated when it started
+		};
+		std::vector<boot_round> m_boot_rounds;
+		std::size_t m_boot_next_round = 0; // the first round not started yet
+		std::unordered_map<std::int64_t, double> m_boot_map_start_seconds; // map id -> its round's start
 		// How long after the boot window its cost line waits, so the line carries the window's close as well.
 		static constexpr double boot_window_report_after_seconds = 10.0;
 		struct sim_tick_cost
@@ -5220,6 +5756,8 @@ namespace hb::server
 		// The attack pick's own rolls (HB-0413: the cast roll, the swing pick, a random aim), apart so they never move
 		// the sequence m_roll's seeds replay.
 		hb::shared::util::rng m_attack_roll;
+		// The rock spawner's own rolls (HB-0676), apart so they never move the sequence m_roll's seeds replay.
+		hb::shared::util::rng m_rock_roll;
 #ifdef DEF_CLAUDE_TESTING
 		std::optional<int> m_forced_attack_roll; // the self-tests' cast roll (0..99) in place of m_attack_roll's
 #endif

@@ -2,8 +2,7 @@
 
 #include "content_box.h" // kit_button
 #include "dialog.h"
-#include "text_box.h"
-#include "ui_stepper.h"
+#include "ui_count_stepper.h"
 
 #include <cstddef>
 #include <functional>
@@ -43,24 +42,18 @@ namespace hb::client
 #endif
 
 	private:
-		[[nodiscard]] int current_value() const; // the field parsed + clamped to [1, m_max]
-		void set_value(int value);                // clamp to [1, m_max] + write it back into the field
 		bool handle_key_down(const event& incoming);
 		void finish(bool confirmed, int quantity); // deliver the outcome and close
 
 		// panel geometry, shared by on_open (fitting) and layout_page (placing) so the two never drift apart
-		static constexpr std::size_t field_max_digits = 6; // field capacity; the VALUE is clamped to [1, max]
 		static constexpr int field_w = 60;
 		static constexpr int field_h = 20;
-		static constexpr int stepper_size = 16; // the -/+ button footprint (drawn from the ui_kit stepper frames)
-		static constexpr int stepper_gap = 8;   // gap between a stepper and the field
 		// vertical rhythm - the rows stack top to bottom with these gaps; the sum is the content height
 		static constexpr int pad_y = 6;
 		static constexpr int gap_prompt_field = 6;
 		static constexpr int gap_field_hint = 3;
 		static constexpr int gap_hint_buttons = 10;
 		static constexpr int prompt_line_gap = 2; // extra px between wrapped prompt lines
-		static constexpr int decimal_radix = 10;  // the field is parsed as base-10 digits
 		static constexpr int placeholder_width = 210; // the size minted with, before on_open fits it
 		static constexpr int placeholder_height = 150;
 		static constexpr int placeholder_content_h = 100;
@@ -72,11 +65,7 @@ namespace hb::client
 		int m_max = 1;
 		int m_content_h = placeholder_content_h; // computed in on_open to fit the rows; drives page_content_height + the panel size
 
-		text_box m_field;
-		text_box_group m_boxes;
-
-		rect m_field_rect{};
-		kit_stepper m_stepper;
+		count_stepper m_count; // the numeric field between its -/+ studs
 		kit_button m_confirm{ui_widgets::kit_btn_l_normal, kit_button_role::primary};
 		kit_button m_cancel{ui_widgets::kit_btn_l_normal};
 	};

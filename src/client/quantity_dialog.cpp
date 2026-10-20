@@ -20,10 +20,8 @@ namespace hb::client
 	quantity_dialog::quantity_dialog(font& field_font)
 		: notification_dialog(dialog_id::quantity, std::string(lang::get("world.quantity_title"))),
 		  m_confirm_label(std::string(lang::get("world.drop_confirm_yes"))),
-		  m_field(rect{}, field_font, false, field_max_digits)
+		  m_count(field_font)
 	{
-		m_field.set_digits_only(true);
-		m_boxes.add(m_field);
 		set_size(placeholder_width, placeholder_height);
 	}
 
@@ -32,7 +30,8 @@ namespace hb::client
 		m_prompt = std::move(prompt);
 		m_confirm_label = std::move(confirm_label);
 		m_max = std::max(1, max);
-		set_value(m_max); // default to the whole stack (a single Drop click drops it all; step down to split)
+		m_count.set_range(1, m_max);
+		m_count.set_value(m_max); // default to the whole stack (a single Drop click drops it all; step down to split)
 	}
 
 	void quantity_dialog::set_on_result(std::function<void(bool, int)> on_result)
@@ -49,13 +48,13 @@ namespace hb::client
 		m_content_h = pad_y + prompt_h + gap_prompt_field + field_h + gap_field_hint + hint_h + gap_hint_buttons +
 		              m_confirm.frame_size(buttons).height + pad_y;
 		set_content_size(kit_button::pair_width(buttons, m_confirm, m_cancel), m_content_h, ctx);
-		m_boxes.activate(0); // focus the field so typing lands immediately
+		m_count.focus(); // focus the field so typing lands immediately
 	}
 
 	void quantity_dialog::update(double step_seconds)
 	{
 		dialog::update(step_seconds);
-		m_boxes.update(step_seconds); // caret blink
+		m_count.update(step_seconds); // caret blink
 	}
 
 	int quantity_dialog::page_content_height(int /*page*/) const
@@ -70,14 +69,7 @@ namespace hb::client
 		y += ctx.dialog_font_regular.get_line_height() + gap_prompt_field; // past the prompt line
 
 		// the numeric field, centred, flanked by the -/+ steppers
-		const int field_x = area.x + (area.width - field_w) / 2;
-		m_field_rect = rect{field_x, y, field_w, field_h};
-		m_field.set_bounds(m_field_rect);
-		const int stepper_y = y + (field_h - stepper_size) / 2;
-		m_stepper.place(rect{field_x - stepper_gap - stepper_size, stepper_y, stepper_size, stepper_size},
-		                rect{field_x + field_w + stepper_gap, stepper_y, stepper_size, stepper_size});
-		const int value = current_value();
-		m_stepper.set_enabled(value > 1, value < m_max); // inert at the range ends
+		m_count.place(rect{area.x + (area.width - field_w) / 2, y, field_w, field_h});
 		y += field_h + gap_field_hint;
 		y += ctx.dialog_font_label.get_line_height() + gap_hint_buttons; // past the range hint
 
@@ -91,44 +83,18 @@ namespace hb::client
 		rich_text::draw_centred(target, m_body, m_prompt, {}, rich_text::all_syntax, body, prompt_line_gap, area.x,
 		                        area.width, area.y + pad_y, ui_colors::panel_body);
 
-		// the -/+ steppers either side of the numeric field
-		m_stepper.render(target, ctx.ui_widgets[ui_widgets::steppers]);
-		m_boxes.render(target); // the numeric field (its own fill + border + text + caret)
+		// the numeric field (its own fill + border + text + caret) and the -/+ steppers either side of it
+		m_count.render(target, ctx.ui_widgets[ui_widgets::steppers]);
 
 		// the range hint, centred just under the field: "1 - <max>"
 		const std::string range = std::vformat(lang::get("world.quantity_range"), std::make_format_args(m_max));
 		ctx.dialog_font_label.draw_text_centered(target, range, area.x, area.width,
-		                                         m_field_rect.y + field_h + gap_field_hint, ui_colors::panel_hint);
+		                                         m_count.field_bounds().y + field_h + gap_field_hint, ui_colors::panel_hint);
 
 		// the confirm / Cancel buttons: confirm is the action asked for (bold)
 		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
 		m_confirm.render(target, buttons, ctx.dialog_button_faces(), m_confirm_label);
 		m_cancel.render(target, buttons, ctx.dialog_button_faces(), lang::get("world.drop_confirm_no"));
-	}
-
-	int quantity_dialog::current_value() const
-	{
-		// parse the digits, clamping as we go so an over-long entry can never overflow; empty -> 1
-		int value = 0;
-		for (const char character : m_field.get_value())
-		{
-			if (character < '0' || character > '9')
-			{
-				continue;
-			}
-			value = value * decimal_radix + (character - '0');
-			if (value >= m_max)
-			{
-				return m_max;
-			}
-		}
-		return value < 1 ? 1 : value;
-	}
-
-	void quantity_dialog::set_value(int value)
-	{
-		value = std::clamp(value, 1, std::max(1, m_max));
-		m_field.set_value(std::to_string(value));
 	}
 
 	void quantity_dialog::finish(bool confirmed, int quantity)
@@ -144,7 +110,7 @@ namespace hb::client
 	{
 		if (incoming.key == key_code::enter)
 		{
-			finish(true, current_value());
+			finish(true, m_count.value());
 			return true;
 		}
 		if (incoming.key == key_code::escape)
@@ -152,7 +118,7 @@ namespace hb::client
 			finish(false, 0); // Escape is Cancel
 			return true;
 		}
-		return m_boxes.handle_event(incoming); // backspace / arrows / etc.
+		return m_count.handle_key(incoming); // backspace / arrows / etc.
 	}
 
 	bool quantity_dialog::handle_page_event(const event& incoming, int /*page*/, screen_context& ctx)
@@ -162,7 +128,7 @@ namespace hb::client
 		{
 			if (activated)
 			{
-				finish(true, current_value());
+				finish(true, m_count.value());
 			}
 			return true;
 		}
@@ -174,28 +140,14 @@ namespace hb::client
 			}
 			return true;
 		}
-		stepper_step step;
-		const bool stepper_took = m_stepper.handle_event(incoming, step);
-		if (step.direction != 0)
-		{
-			set_value(current_value() + step.direction);
-		}
 		switch (incoming.type)
 		{
-		case event_type::mouse_move:
-			m_boxes.handle_event(incoming); // let the field extend a drag-selection
-			return false;
-		case event_type::mouse_button_down:
-			// otherwise a click in the field focuses it / places the caret
-			return stepper_took || (incoming.button == mouse_button::left && m_boxes.handle_event(incoming));
-		case event_type::mouse_button_up:
-			return m_boxes.handle_event(incoming) || stepper_took;
 		case event_type::key_down:
 			return handle_key_down(incoming);
 		case event_type::text_input:
-			return m_boxes.handle_event(incoming); // typed digits (filtered to 0-9 by the field)
+			return m_count.handle_key(incoming); // typed digits (filtered to 0-9 by the field)
 		default:
-			return false;
+			return m_count.handle_event(incoming); // the studs and the field's pointer
 		}
 	}
 
@@ -204,11 +156,10 @@ namespace hb::client
 	{
 		static_cast<void>(ctx);
 		// the field carries the amount a stepper click changed; the steppers report inert at the range ends
-		const int value = current_value();
-		add_widget_value(out, "amount", widget_kind::text_field, m_prompt, m_field_rect,
-		                 field_value(m_field.get_value(), m_field.is_masked()));
-		add_widget(out, "minus", widget_kind::button, {}, m_stepper.decrement_bounds(), value > 1);
-		add_widget(out, "plus", widget_kind::button, {}, m_stepper.increment_bounds(), value < m_max);
+		add_widget_value(out, "amount", widget_kind::text_field, m_prompt, m_count.field_bounds(),
+		                 field_value(m_count.field().get_value(), m_count.field().is_masked()));
+		add_widget(out, "minus", widget_kind::button, {}, m_count.decrement_bounds(), m_count.can_decrement());
+		add_widget(out, "plus", widget_kind::button, {}, m_count.increment_bounds(), m_count.can_increment());
 		add_widget(out, "confirm", widget_kind::button, m_confirm_label, m_confirm.bounds());
 		add_widget(out, "cancel", widget_kind::button, lang::get("world.drop_confirm_no"), m_cancel.bounds());
 	}
@@ -218,8 +169,7 @@ namespace hb::client
 	{
 		m_confirm.cancel_press();
 		m_cancel.cancel_press();
-		m_field.cancel_press();
-		m_stepper.cancel_press();
+		m_count.cancel_press();
 	}
 
 } // namespace hb::client

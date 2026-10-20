@@ -164,7 +164,10 @@ namespace hb::server
 			hb::shared::net::cache_resource::loc_spell,      hb::shared::net::cache_resource::loc_status,
 			hb::shared::net::cache_resource::appearance_colors, hb::shared::net::cache_resource::loc_chat_command,
 			hb::shared::net::cache_resource::masteries,      hb::shared::net::cache_resource::loc_mastery,
-			hb::shared::net::cache_resource::animation};
+			hb::shared::net::cache_resource::animation,      hb::shared::net::cache_resource::archetypes,
+			hb::shared::net::cache_resource::loc_archetype,  hb::shared::net::cache_resource::professions,
+			hb::shared::net::cache_resource::loc_profession,
+			hb::shared::net::cache_resource::recipes,        hb::shared::net::cache_resource::loc_other};
 		const std::array<std::string, 1> cache_locales = {std::string(hb::shared::net::cache_default_locale)};
 		if (!m_cache.load(world, cache_owned, cache_locales,
 		                  hb::shared::net::cache_build_options{.city_tax_percent = m_city_tax_percent}))
@@ -190,7 +193,12 @@ namespace hb::server
 		}
 		// An item naming no mastery would train nothing (HB-0489): refused at boot, as the tints are.
 		load_mastery_roster();
+		load_archetype_roster(); // HB-0629: re-parsed after every cache sweep (apply_cache_sweep)
 		load_mastery_step_costs(world); // HB-0490: the gain curve's top step per mastery
+		load_profession_roster(world);  // HB-0645: refuses the boot on an item or a rule naming no profession
+		load_recipe_catalog(world);     // HB-0661: after the roster, which judges each recipe's skill
+		load_resource_areas(world);     // HB-0645: the areas fill on the first tick
+		load_rock_settings(world);      // HB-0676: the rock maps; their pools are baked in run()
 		std::string mastery_fault;
 		if (!item_masteries_resolve(mastery_fault))
 		{
@@ -651,6 +659,11 @@ namespace hb::server
 		m_mana_roll.seed((mana_high_word << std::numeric_limits<std::uint32_t>::digits) | entropy());
 		const std::uint64_t attack_high_word = entropy();
 		m_attack_roll.seed((attack_high_word << std::numeric_limits<std::uint32_t>::digits) | entropy());
+		const std::uint64_t rock_high_word = entropy();
+		m_rock_roll.seed((rock_high_word << std::numeric_limits<std::uint32_t>::digits) | entropy());
+
+		// HB-0676: the rock pools baked and the rock state restored before any creature stands on a stored rock's tile.
+		build_rock_spawners(gamedata);
 
 		// Build the creature population from hb_world spawns, resuming persisted instances (the NPC gap noted
 		// by the user on 2026-06-14 is closed).
@@ -659,6 +672,8 @@ namespace hb::server
 		// resume persisted ground items; not regenerable from hb_world, so a wiped gamedata starts clean
 		load_ground_items(gamedata);
 		load_town_treasuries(gamedata);
+		audit_placeable_items();
+		load_placed_objects(player); // HB-0660: the campfires placed before the restart that have not yet expired
 
 		// The boot reads end here: from the loop on, every database call is a persistence job (db_off_tick P4).
 
@@ -701,6 +716,7 @@ namespace hb::server
 				advance_entities(m_last_sim_seconds > 0.0
 				                     ? std::min(now - m_last_sim_seconds, max_advance_step_seconds)
 				                     : 0.0);
+				wake_boot_rounds(now); // HB-0647: the next boot round, when one is due
 				tick_npcs(now);
 				reap_dead_creatures(now); // finished corpses, and summons whose conjured lifetime ran out
 				// Resurrection offers expire here (spells.md 4.50 item 8): 50 ms jitter on a 30 s window is invisible.
@@ -712,6 +728,10 @@ namespace hb::server
 					m_last_respawn_seconds = now;
 				}
 				step_world_second(now);
+				tick_resource_areas(now); // HB-0645: depleted nodes return after their area's delay
+				tick_rock_spawners(hb::shared::util::now_unix_seconds()); // HB-0676: wall clock, as the rows store it
+				tick_placed_objects(now); // HB-0660: placed objects past their time go, on a 1 s cadence
+				step_cooking(now);        // HB-0661: crafts whose 2 s wait is over complete
 				regen_players(now);             // slow base HP regen (entity_hp pushes flush in service_clients)
 				// The one status sweep: due ticks, expiries, broadcasts; free while nothing is afflicted.
 				tick_status_effects(now);
@@ -727,6 +747,7 @@ namespace hb::server
 				{
 					flush_worn_durability(); // the dirty-item snapshot: a unit per player whose gear wore
 					flush_mastery_progress(); // HB-0490: mastery gains ride the same cadence
+					flush_profession_progress(); // HB-0645: and profession gains
 					m_last_durability_flush_seconds = now;
 				}
 				// Script text set this tick: the strings pushed once, then the lines and notices that name them.
@@ -793,13 +814,15 @@ namespace hb::server
 			settle_stopped_players(now);
 			// Pets follow equip, death and revive on the same poll, so a pendant shows its pet at once.
 			settle_pets();
+			// Granted spells follow equip on the same poll, ahead of the casts it may end (HB-0643).
+			settle_spell_grants(now);
 
 			// Casts resolve on the 2 ms poll, so the spell lands as the wind-up animation ends.
 			resolve_pending_casts(now);
 			// Arrows land on the same poll, so the number shows as the drawn arrow arrives (HB-0375).
 			resolve_pending_arrows(now);
-			// On-attack bolts leave the staff mid-swing, on the same poll (HB-0630).
-			resolve_pending_bolts(now);
+			// Melee swings land at their impact on the same poll, a staff's bolt with them (HB-0637).
+			resolve_pending_swings(now);
 			m_phase_resolver_seconds = monotonic_seconds() - resolvers_started;
 
 			// The one hand-over per pass to each worker: what was queued since the last pass goes over, and the
@@ -811,6 +834,7 @@ namespace hb::server
 
 			flush_durability_sends(); // HB-0335: one 0x00AB per owner per pass, last value per item
 			flush_mastery_sends(); // HB-0490: one 0x0205 per owner per pass, however many gains it held
+			flush_profession_sends(); // HB-0645: one 0x0222 per owner per pass
 			service_clients(now); // flush queued messages + read/dispatch incoming client packets, every iteration
 			if (now - m_last_world_save_seconds >= world_save_interval_seconds)
 			{

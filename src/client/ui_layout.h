@@ -44,6 +44,11 @@ namespace hb::client
 	void draw_section_header(renderer& target, font& face, std::string_view text, int x, int y, int width,
 	                         const section_metrics& metrics, section_ink ink);
 
+	// A titled section box: a bordered pane (draw_pane_box) with `band` the header band on top holding `title` in
+	// `face` (pass the bold font), so the title reads as owning the content inside. The owner draws the content.
+	void draw_titled_section(renderer& target, font& face, std::string_view title, const rect& box, const rect& band,
+	                         int title_inset);
+
 	// A row stack with a heading band wherever the section changes; measure, position and draw all run this one
 	// walk so they agree to the pixel.
 	class section_band_walk
@@ -285,6 +290,7 @@ namespace hb::client
 	inline constexpr int normal_bar_height = 3;
 	inline constexpr int thick_bar_height = 5;
 	inline constexpr int bar_rim_thickness = 1;
+	inline constexpr int labelled_bar_pad = 2; // air above and below the text of a labelled bar, inside the rim
 	inline constexpr int sub_progress_thickness = 1; // the mockup's 2px line, in logical px
 	inline constexpr int readout_gap = 6;            // between the track's end and the readout
 	inline constexpr int progress_percent_whole = 100;
@@ -294,7 +300,8 @@ namespace hb::client
 	{
 		thin,
 		normal,
-		thick
+		thick,
+		labelled // as tall as its centred label plus labelled_bar_pad each side (measure_labelled_progress_bar)
 	};
 
 	struct progress_bar_palette
@@ -330,9 +337,16 @@ namespace hb::client
 	[[nodiscard]] progress_bar_layout measure_progress_bar(const rect& row, progress_bar_size size,
 	                                                       font* readout_font = nullptr);
 
-	// `fraction` and `sub_fraction` are 0..1; a negative sub_fraction draws no sub line (thick bars only).
+	// A bar sized to `label_font`'s line, for a label drawn inside it (draw_progress_bar's `centre_label`).
+	[[nodiscard]] progress_bar_layout measure_labelled_progress_bar(const rect& row, font& label_font);
+	// that bar's height alone, for a row or footer sized before its width is known
+	[[nodiscard]] int labelled_progress_bar_height(font& label_font);
+
+	// `fraction` and `sub_fraction` are 0..1; a negative sub_fraction draws no sub line (thick bars only). A
+	// non-empty `centre_label` is drawn shadowed in the middle of the track, over fill and empty part alike, in
+	// `readout_font` and the palette's readout colour.
 	void draw_progress_bar(renderer& target, const progress_bar_layout& bar, double fraction,
 	                       const progress_bar_palette& palette, font* readout_font = nullptr,
-	                       double sub_fraction = -1.0);
+	                       double sub_fraction = -1.0, std::string_view centre_label = {});
 
 } // namespace hb::client

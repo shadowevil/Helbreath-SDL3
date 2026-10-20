@@ -1,14 +1,14 @@
 {
   "id": "HB-0540",
-  "summary": "Gameobject flags (shadow, tree, mailbox ids) move to the gameobjects table",
-  "status": "open",
+  "summary": "Object shadow flags (and mailbox ids) move from generated code into a json in the archive",
+  "status": "done",
   "severity": "high",
-  "owner_area": "sql",
+  "owner_area": "client",
   "target_patch": "next",
   "tags": [],
   "author": "pm",
   "created": "2026-10-14T15:23:40Z",
-  "updated": "2026-10-14T15:23:40Z",
+  "updated": "2026-10-20T14:48:16Z",
   "links": {
     "commits": [],
     "files": [],
@@ -16,5 +16,5 @@
       "HB-0470"
     ]
   },
-  "body": "HB-0470 group A (findings 2, 3, 4; re-audit 2026-10-14).\n- client/object_shadow_table.h:13 and object_tree_table.h are generated arrays of 1031 entries, so display ids 1031 and up (the mailboxes) fall off the end.\n- client/object_display_ids.h:15-21 holds the mailbox ids and their sheet/frame.\nData home: gameobjects columns casts_shadow and is_tree, plus the sheet/frame cell, delivered through the gameobject cache; retire the generated tables and gen_object_shadow_table.ps1. The object cursor frame (H/#19) can join as a column.\nPath: sql -> server -> client. Top priority: broken past display 1030.\n"
+  "body": "HB-0470 group A (findings 2, 3, 4; re-audit 2026-10-14).\n- client/object_shadow_table.h:13 and object_tree_table.h are generated arrays of 1031 entries, so display ids 1031 and up (the mailboxes) fall off the end.\n- client/object_display_ids.h:15-21 holds the mailbox ids and their sheet/frame.\nData home: gameobjects columns casts_shadow and is_tree, plus the sheet/frame cell, delivered through the gameobject cache; retire the generated tables and gen_object_shadow_table.ps1. The object cursor frame (H/#19) can join as a column.\nPath: sql -> server -> client. Top priority: broken past display 1030.\n\n## Re-scoped (user, 2026-10-20)\nUser: \"I wouldn't say shadows need to go into a database, but into a json file in the archive would be ideal\".\n\nThe data home is now a client json inside the archive, beside data/object_animations.json in tiles.hba (HB-0660), not gameobjects columns. That makes this a client-only change, with no sql or server work.\n\nScope:\n- Per-display-id shadow flags in the json, replacing object_shadow_table.h and gen_object_shadow_table.ps1.\n- The same json can carry the hover-cursor frame and retire object_display_ids.h's hard-coded mailbox ids, with the PM to confirm with the user.\n\nAlready done: the tree half (HB-0660 object_animations.json).\n\nCurrent defect: ids past 1030 default to casting a shadow, which covers mailboxes 1031-1032, rocks 1033-1037 and 1039-1056, and the campfire 1038.\n\n**Milestone 1, 2026-10-20:** object_shadows.json in tiles.hba + loader + knobs; review passed after fixes (bounds, integer knobs, unknown-key warning); client builds clean. In game (test agent): 601 casters loaded, no warnings; trees, lamp posts and a signpost cast and follow the sun; no errors over a walk. Building/mailbox/campfire shadows not confirmed by the agent - user hand-test.\n\nUser 2026-10-20: \"It looks like it is working.\"\n"
 }

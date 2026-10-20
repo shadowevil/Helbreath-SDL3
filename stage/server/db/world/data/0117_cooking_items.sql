@@ -1,0 +1,116 @@
+-- release: 0.4.0-alpha
+-- content sha256: PENDING
+-- content sha256 (name form): PENDING
+-- (PENDING as 0113-0116: the world content changes the hash; a later no-op migration states it)
+-- HB-0661 / HB-0660 (user, 2026-10-19: "You may publish them from the forge now"): publishes Item Forge drafts 135-156,
+-- explicit ids (HB-0639), each mapped column for column from working/forge/data/item/items/0135..0156.json:
+--   135 raw_meat (display 390); 136-145 raw fish, 146-155 cooked fish in the same order (walleye, crucian carp,
+--   sardines, red carp, tench, golden carp, blue sea bream, salmon, red sea bream, gray mullet); 156 cooking_kit.
+--   Food items: item_type 6, sub-type 7, stack 25, value 2, sellable, material 6 (meat) / 8 (fish). The drafts' open
+--   proposal profession_id 'cooking' is applied as profession_id 2; the Cooking Kit already states 2.
+--   cooking_kit (type 8, display 391): effect_id1 = item_effects 71 places_campfire (migration 0115, campfire 1038 for
+--   300 s); no duplicate effect. Its value 100 is a placeholder the draft notes for the user to set.
+--   The enUS names are the forge names; the descriptions are authored here (the drafts carry none).
+-- The cooking recipes are 0118 (recipe_inputs / outputs are foreign keys to these rows).
+-- Re-running converges: every row upserts by key.
+
+INSERT INTO `items` (`id`, `item_name`, `display_id`, `is_dyable`, `color_id`, `equip_position`, `material_type`, `item_type`, `item_sub_type`, `ammo_sub_type`, `is_equippable`, `max_stack`, `effect_id1`, `effect_id2`, `effect_id3`, `effect_id4`, `max_usage`, `max_durability`, `damage_min`, `damage_max`, `defense`, `mastery_id`, `sex_restriction`, `faction_restriction`, `unique_equipped_limit`, `is_unique`, `bind_type`, `value`, `is_sellable`, `profession_id`) VALUES
+	(135, 'raw_meat', 390, 0, 0, 0, 6, 6, 7, 0, 0, 25, 0, 0, 0, 0, 0, 0, 0, 0, 0, -1, 0, 0, 0, 0, 0, 2, 1, 2),
+	(136, 'raw_walleye', 41, 0, 0, 0, 8, 6, 7, 0, 0, 25, 0, 0, 0, 0, 0, 0, 0, 0, 0, -1, 0, 0, 0, 0, 0, 2, 1, 2),
+	(137, 'raw_crucian_carp', 187, 0, 0, 0, 8, 6, 7, 0, 0, 25, 0, 0, 0, 0, 0, 0, 0, 0, 0, -1, 0, 0, 0, 0, 0, 2, 1, 2),
+	(138, 'raw_sardines', 310, 0, 0, 0, 8, 6, 7, 0, 0, 25, 0, 0, 0, 0, 0, 0, 0, 0, 0, -1, 0, 0, 0, 0, 0, 2, 1, 2),
+	(139, 'raw_red_carp', 42, 0, 0, 0, 8, 6, 7, 0, 0, 25, 0, 0, 0, 0, 0, 0, 0, 0, 0, -1, 0, 0, 0, 0, 0, 2, 1, 2),
+	(140, 'raw_tench', 43, 0, 0, 0, 8, 6, 7, 0, 0, 25, 0, 0, 0, 0, 0, 0, 0, 0, 0, -1, 0, 0, 0, 0, 0, 2, 1, 2),
+	(141, 'raw_golden_carp', 44, 0, 0, 0, 8, 6, 7, 0, 0, 25, 0, 0, 0, 0, 0, 0, 0, 0, 0, -1, 0, 0, 0, 0, 0, 2, 1, 2),
+	(142, 'raw_blue_sea_bream', 188, 0, 0, 0, 8, 6, 7, 0, 0, 25, 0, 0, 0, 0, 0, 0, 0, 0, 0, -1, 0, 0, 0, 0, 0, 2, 1, 2),
+	(143, 'raw_salmon', 189, 0, 0, 0, 8, 6, 7, 0, 0, 25, 0, 0, 0, 0, 0, 0, 0, 0, 0, -1, 0, 0, 0, 0, 0, 2, 1, 2),
+	(144, 'raw_red_sea_bream', 190, 0, 0, 0, 8, 6, 7, 0, 0, 25, 0, 0, 0, 0, 0, 0, 0, 0, 0, -1, 0, 0, 0, 0, 0, 2, 1, 2),
+	(145, 'raw_gray_mullet', 191, 0, 0, 0, 8, 6, 7, 0, 0, 25, 0, 0, 0, 0, 0, 0, 0, 0, 0, -1, 0, 0, 0, 0, 0, 2, 1, 2),
+	(146, 'cooked_walleye', 380, 0, 0, 0, 8, 6, 7, 0, 0, 25, 0, 0, 0, 0, 0, 0, 0, 0, 0, -1, 0, 0, 0, 0, 0, 2, 1, 2),
+	(147, 'cooked_crucian_carp', 384, 0, 0, 0, 8, 6, 7, 0, 0, 25, 0, 0, 0, 0, 0, 0, 0, 0, 0, -1, 0, 0, 0, 0, 0, 2, 1, 2),
+	(148, 'cooked_sardines', 385, 0, 0, 0, 8, 6, 7, 0, 0, 25, 0, 0, 0, 0, 0, 0, 0, 0, 0, -1, 0, 0, 0, 0, 0, 2, 1, 2),
+	(149, 'cooked_red_carp', 382, 0, 0, 0, 8, 6, 7, 0, 0, 25, 0, 0, 0, 0, 0, 0, 0, 0, 0, -1, 0, 0, 0, 0, 0, 2, 1, 2),
+	(150, 'cooked_tench', 381, 0, 0, 0, 8, 6, 7, 0, 0, 25, 0, 0, 0, 0, 0, 0, 0, 0, 0, -1, 0, 0, 0, 0, 0, 2, 1, 2),
+	(151, 'cooked_golden_carp', 383, 0, 0, 0, 8, 6, 7, 0, 0, 25, 0, 0, 0, 0, 0, 0, 0, 0, 0, -1, 0, 0, 0, 0, 0, 2, 1, 2),
+	(152, 'cooked_blue_sea_bream', 386, 0, 0, 0, 8, 6, 7, 0, 0, 25, 0, 0, 0, 0, 0, 0, 0, 0, 0, -1, 0, 0, 0, 0, 0, 2, 1, 2),
+	(153, 'cooked_salmon', 387, 0, 0, 0, 8, 6, 7, 0, 0, 25, 0, 0, 0, 0, 0, 0, 0, 0, 0, -1, 0, 0, 0, 0, 0, 2, 1, 2),
+	(154, 'cooked_red_sea_bream', 388, 0, 0, 0, 8, 6, 7, 0, 0, 25, 0, 0, 0, 0, 0, 0, 0, 0, 0, -1, 0, 0, 0, 0, 0, 2, 1, 2),
+	(155, 'cooked_gray_mullet', 389, 0, 0, 0, 8, 6, 7, 0, 0, 25, 0, 0, 0, 0, 0, 0, 0, 0, 0, -1, 0, 0, 0, 0, 0, 2, 1, 2),
+	(156, 'cooking_kit', 391, 0, 0, 0, 1, 8, 0, 0, 0, 1, 71, 0, 0, 0, 0, 0, 0, 0, 0, -1, 0, 0, 0, 0, 0, 100, 1, 2)
+AS n ON DUPLICATE KEY UPDATE
+	`item_name` = n.`item_name`,
+	`display_id` = n.`display_id`,
+	`is_dyable` = n.`is_dyable`,
+	`color_id` = n.`color_id`,
+	`equip_position` = n.`equip_position`,
+	`material_type` = n.`material_type`,
+	`item_type` = n.`item_type`,
+	`item_sub_type` = n.`item_sub_type`,
+	`ammo_sub_type` = n.`ammo_sub_type`,
+	`is_equippable` = n.`is_equippable`,
+	`max_stack` = n.`max_stack`,
+	`effect_id1` = n.`effect_id1`,
+	`effect_id2` = n.`effect_id2`,
+	`effect_id3` = n.`effect_id3`,
+	`effect_id4` = n.`effect_id4`,
+	`max_usage` = n.`max_usage`,
+	`max_durability` = n.`max_durability`,
+	`damage_min` = n.`damage_min`,
+	`damage_max` = n.`damage_max`,
+	`defense` = n.`defense`,
+	`mastery_id` = n.`mastery_id`,
+	`sex_restriction` = n.`sex_restriction`,
+	`faction_restriction` = n.`faction_restriction`,
+	`unique_equipped_limit` = n.`unique_equipped_limit`,
+	`is_unique` = n.`is_unique`,
+	`bind_type` = n.`bind_type`,
+	`value` = n.`value`,
+	`is_sellable` = n.`is_sellable`,
+	`profession_id` = n.`profession_id`;
+
+INSERT INTO `localization` (`key`, `locale`, `text`) VALUES
+	('item.raw_meat.name', 'enUS', 'Raw Meat'),
+	('item.raw_meat.description', 'enUS', 'A raw cut of meat, ready for a cooking fire.'),
+	('item.raw_walleye.name', 'enUS', 'Raw Walleye'),
+	('item.raw_walleye.description', 'enUS', 'A freshly caught walleye, ready for a cooking fire.'),
+	('item.raw_crucian_carp.name', 'enUS', 'Raw Crucian Carp'),
+	('item.raw_crucian_carp.description', 'enUS', 'A freshly caught crucian carp, ready for a cooking fire.'),
+	('item.raw_sardines.name', 'enUS', 'Raw Sardines'),
+	('item.raw_sardines.description', 'enUS', 'A freshly caught sardines, ready for a cooking fire.'),
+	('item.raw_red_carp.name', 'enUS', 'Raw Red Carp'),
+	('item.raw_red_carp.description', 'enUS', 'A freshly caught red carp, ready for a cooking fire.'),
+	('item.raw_tench.name', 'enUS', 'Raw Tench'),
+	('item.raw_tench.description', 'enUS', 'A freshly caught tench, ready for a cooking fire.'),
+	('item.raw_golden_carp.name', 'enUS', 'Raw Golden Carp'),
+	('item.raw_golden_carp.description', 'enUS', 'A freshly caught golden carp, ready for a cooking fire.'),
+	('item.raw_blue_sea_bream.name', 'enUS', 'Raw Blue Sea Bream'),
+	('item.raw_blue_sea_bream.description', 'enUS', 'A freshly caught blue sea bream, ready for a cooking fire.'),
+	('item.raw_salmon.name', 'enUS', 'Raw Salmon'),
+	('item.raw_salmon.description', 'enUS', 'A freshly caught salmon, ready for a cooking fire.'),
+	('item.raw_red_sea_bream.name', 'enUS', 'Raw Red Sea Bream'),
+	('item.raw_red_sea_bream.description', 'enUS', 'A freshly caught red sea bream, ready for a cooking fire.'),
+	('item.raw_gray_mullet.name', 'enUS', 'Raw Gray Mullet'),
+	('item.raw_gray_mullet.description', 'enUS', 'A freshly caught gray mullet, ready for a cooking fire.'),
+	('item.cooked_walleye.name', 'enUS', 'Cooked Walleye'),
+	('item.cooked_walleye.description', 'enUS', 'A walleye cooked over a fire.'),
+	('item.cooked_crucian_carp.name', 'enUS', 'Cooked Crucian Carp'),
+	('item.cooked_crucian_carp.description', 'enUS', 'A crucian carp cooked over a fire.'),
+	('item.cooked_sardines.name', 'enUS', 'Cooked Sardines'),
+	('item.cooked_sardines.description', 'enUS', 'A sardines cooked over a fire.'),
+	('item.cooked_red_carp.name', 'enUS', 'Cooked Red Carp'),
+	('item.cooked_red_carp.description', 'enUS', 'A red carp cooked over a fire.'),
+	('item.cooked_tench.name', 'enUS', 'Cooked Tench'),
+	('item.cooked_tench.description', 'enUS', 'A tench cooked over a fire.'),
+	('item.cooked_golden_carp.name', 'enUS', 'Cooked Golden Carp'),
+	('item.cooked_golden_carp.description', 'enUS', 'A golden carp cooked over a fire.'),
+	('item.cooked_blue_sea_bream.name', 'enUS', 'Cooked Blue Sea Bream'),
+	('item.cooked_blue_sea_bream.description', 'enUS', 'A blue sea bream cooked over a fire.'),
+	('item.cooked_salmon.name', 'enUS', 'Cooked Salmon'),
+	('item.cooked_salmon.description', 'enUS', 'A salmon cooked over a fire.'),
+	('item.cooked_red_sea_bream.name', 'enUS', 'Cooked Red Sea Bream'),
+	('item.cooked_red_sea_bream.description', 'enUS', 'A red sea bream cooked over a fire.'),
+	('item.cooked_gray_mullet.name', 'enUS', 'Cooked Gray Mullet'),
+	('item.cooked_gray_mullet.description', 'enUS', 'A gray mullet cooked over a fire.'),
+	('item.cooking_kit.name', 'enUS', 'Cooking Kit'),
+	('item.cooking_kit.description', 'enUS', 'A kit of pots, a spit and kindling. It sets up a campfire to cook at.')
+AS n ON DUPLICATE KEY UPDATE `text` = n.`text`;

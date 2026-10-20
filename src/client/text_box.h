@@ -103,6 +103,23 @@ namespace hb::client
 			return m_active;
 		}
 
+		// The typed digits as a number, clamped to [low, high] as they accumulate so a long entry cannot overflow;
+		// an empty field reads as `low`. One parser for every digits-only count field.
+		[[nodiscard]] int number_value(int low, int high) const;
+		static constexpr int digit_radix = 10;
+		// the typed-length cap (set when a count field's range is known); the value is not re-cut
+		void set_max_length(std::size_t max_length) { m_max_length = max_length; }
+		// Characters a digits-only field needs to hold `max_value`.
+		[[nodiscard]] static constexpr std::size_t digit_capacity(int max_value)
+		{
+			std::size_t digits = 1;
+			for (int rest = max_value / digit_radix; rest > 0; rest /= digit_radix)
+			{
+				++digits;
+			}
+			return digits;
+		}
+
 		[[nodiscard]] const std::string& get_value() const override
 		{
 			return m_edit.value;
@@ -287,12 +304,11 @@ namespace hb::client
 		void render(renderer& target);
 
 		void activate(std::size_t index);
+		void deactivate_all(); // no box holds the keys
 		[[nodiscard]] text_box* get_active();
 
 	private:
 		static constexpr int no_active_box = -1;
-
-		void deactivate_all();
 
 		std::vector<text_box*> m_boxes;
 		int m_active_index = no_active_box;

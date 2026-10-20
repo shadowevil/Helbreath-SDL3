@@ -60,6 +60,8 @@ namespace hb::client
 		// Why this row cannot be cast right now. A locked row is drawn GREY WITH ITS REASON, never hidden: losing
 		// the INT disables a spell, it never unlearns it (4.17).
 		spell_text::spell_lock lock = spell_text::spell_lock::none;
+		// Granted by worn gear and not learned (HB-0643): the row carries the "From equipment" marker.
+		bool from_equipment = false;
 		// The interim/raw description used when the cache holds no 'spell.<id>.description'. Empty for a real
 		// row today (there is no spell cache resource yet), which simply draws no description section.
 		std::string description;

@@ -419,7 +419,7 @@ namespace hb::client::settings_catalog
 		}};
 
 		constexpr std::array<entry, 4> gameplay_entries{{
-			// the run LATCH (Ctrl+R drives the same field and saves it too): kept between sessions
+			// the run LATCH (the Toggle run hotkey drives the same field and saves it too): kept between sessions
 			{setting_id::run_toggle, kind::toggle, "settings.row_run_toggle", "settings.hint_run_toggle",
 			 section_movement,
 			 [](const settings_bundle& values) { return setting_value::from_bool(values.game.run_toggle); },
@@ -459,7 +459,7 @@ namespace hb::client::settings_catalog
 
 #ifdef DEF_CLAUDE_TESTING
 		// the dev diagnostics: every row session-only except the shadow copy of the real graphics setting
-		constexpr std::array<entry, 18> debug_entries{{
+		constexpr std::array<entry, 19> debug_entries{{
 			{setting_id::debug_perf, kind::toggle, "settings.row_debug_perf", "settings.hint_debug_perf", {},
 			 [](const settings_bundle& values) { return setting_value::from_bool(values.game.debug_perf); },
 			 [](settings_bundle& values, setting_value chosen) { values.game.debug_perf = chosen.as_bool(); },
@@ -480,6 +480,11 @@ namespace hb::client::settings_catalog
 			 "settings.hint_debug_object_ids", {},
 			 [](const settings_bundle& values) { return setting_value::from_bool(values.game.debug_object_ids); },
 			 [](settings_bundle& values, setting_value chosen) { values.game.debug_object_ids = chosen.as_bool(); },
+			 session_only},
+			{setting_id::debug_shadow_editor, kind::toggle, "settings.row_debug_shadow_editor",
+			 "settings.hint_debug_shadow_editor", {},
+			 [](const settings_bundle& values) { return setting_value::from_bool(values.game.debug_shadow_editor); },
+			 [](settings_bundle& values, setting_value chosen) { values.game.debug_shadow_editor = chosen.as_bool(); },
 			 session_only},
 			{setting_id::debug_overview, kind::toggle, "settings.row_debug_overview", "settings.hint_debug_overview", {},
 			 [](const settings_bundle& values) { return setting_value::from_bool(values.game.debug_overview); },
@@ -712,6 +717,8 @@ namespace hb::client::settings_catalog
 			return "settings.tab_gameplay";
 		case category::sound:
 			return "settings.tab_sound";
+		case category::hotkeys:
+			return "settings.tab_hotkeys";
 		case category::debug:
 			return "settings.tab_debug";
 		default:
@@ -725,6 +732,23 @@ namespace hb::client::settings_catalog
 		static constexpr std::array<category, 6> all_categories{{category::system, category::graphics,
 		                                                         category::user_interface, category::gameplay,
 		                                                         category::sound, category::debug}};
+		static_assert(all_categories.back() == category::debug,
+		              "release hides Debug by dropping the last entry - keep it last");
+
+#ifdef DEF_CLAUDE_TESTING
+		return all_categories;
+#else
+		constexpr std::size_t release_category_count = all_categories.size() - 1;
+		return std::span<const category>{all_categories.data(), release_category_count};
+#endif
+	}
+
+	std::span<const category> in_game_categories()
+	{
+		// display order; DEBUG STAYS LAST, as in active_categories
+		static constexpr std::array<category, 7> all_categories{{category::system, category::graphics,
+		                                                         category::user_interface, category::gameplay,
+		                                                         category::sound, category::hotkeys, category::debug}};
 		static_assert(all_categories.back() == category::debug,
 		              "release hides Debug by dropping the last entry - keep it last");
 

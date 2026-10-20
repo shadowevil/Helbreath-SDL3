@@ -1,6 +1,7 @@
 #pragma once
 
 #include "graphics_settings.h" // default_camera_zoom (the debug camera-zoom default)
+#include "keybindings.h"       // the hotkeys, saved beside this section as client.json "hotkeys"
 
 #include "shared/util/claude_testing.h"
 
@@ -113,7 +114,7 @@ namespace hb::client
 		exp_value_format exp_format = exp_value_format::percentage;
 		// FPS read-out: which of the three lines (current / average / 1% low) the on-screen counter shows.
 		fps_display fps_readout = fps_display::none;
-		// the corner minimap, shown when on AND the map has minimap data (Game tab, Ctrl+M)
+		// the corner minimap, shown when on AND the map has minimap data (Game tab, the Mini map hotkey)
 		bool show_minimap = true;
 		// how the Alt key reveals ground-item name labels (hold while pressed, or toggle on each press).
 		ground_names_mode ground_names = ground_names_mode::hold;
@@ -136,7 +137,7 @@ namespace hb::client
 		// the Home-key latch sparing allies and the caster from your area spells (spells.md 4.58; see
 		// decisions/creatures-and-npcs/combat-ui-and-controls.md)
 		bool safe_attack = false;
-		// the run latch (Ctrl+R and the Gameplay row): walk vs run when no shift is held; saved between sessions
+		// the run latch (the Toggle run hotkey and the Gameplay row): walk vs run when Run is not held; saved between sessions
 		bool run_toggle = false;
 
 		// study auto-advances to the next learnable circle when one runs out (plans/completed/magic-shop.md 5c.1)
@@ -145,12 +146,16 @@ namespace hb::client
 		// HB-0480: how long a status feed line stays before it fades out
 		double status_feed_seconds = 4.0;
 
+		// HB-0633: the hotkey table, saved as its own client.json section "hotkeys" (action name -> "ctrl+r")
+		keybindings hotkeys;
+
 		// --- dev-only view-state, never persisted: the Debug tab and the keys both drive these ---
 		bool debug_perf = false;     // the on-screen performance overlay (draw cost + tile count)
 		bool debug_grid = false;     // the tile-boundary lattice (key g)
 		bool debug_path = false;     // the planned-path overlay (key p)
 		bool debug_tints = false;    // teleport/object/non-walkable tile tints (key h)
 		bool debug_object_ids = false; // a display-id label at each map object's art corner
+		bool debug_shadow_editor = false; // left-click an object to outline it and edit its shadow (HB-0680)
 		bool debug_overview = false; // whole-map overview - every tile (key v)
 		bool debug_free_cam = false; // detach the camera and pan it with the arrow keys (key c)
 		float debug_camera_zoom = default_camera_zoom; // the camera zoom-out factor (key z)

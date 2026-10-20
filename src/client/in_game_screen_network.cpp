@@ -45,6 +45,7 @@ namespace hb::client
 		case msg::entity_status_changed:
 		case msg::entity_subtitle_changed: // names an entity the buffered appear may introduce
 		case msg::object_appeared:
+		case msg::placed_object_lifetimes: // names objects the buffered appear introduces
 		case msg::object_vanished:
 		case msg::ground_item_appeared:
 		case msg::ground_item_vanished:
@@ -167,7 +168,7 @@ namespace hb::client
 		if (is_self)
 		{
 			// Our own turn is adopted only while we are not driving the facing with a held right button.
-			if (!m_right_held)
+			if (!(m_right_held && m_strike_object_id == 0))
 			{
 				m_player.set_direction(entry.direction);
 			}
@@ -322,6 +323,24 @@ namespace hb::client
 						fields.add("count", m_character_masteries.size());
 					});
 #endif
+				}
+				continue;
+			}
+			// HB-0645: the learned professions arrive in the entry burst too; each message is complete
+			if (id == hb::shared::net::message_id::profession_skills)
+			{
+				if (auto skills = hb::shared::net::profession_skills::deserialize(incoming))
+				{
+					apply_profession_skills(std::move(*skills));
+				}
+				continue;
+			}
+			// Gear-granted spells (HB-0643) follow the spell_learned burst at entry, so they too land in any phase.
+			if (id == hb::shared::net::message_id::spell_grants)
+			{
+				if (const auto grants = hb::shared::net::spell_grants::deserialize(incoming))
+				{
+					apply_spell_grants(*grants);
 				}
 				continue;
 			}
@@ -711,6 +730,13 @@ namespace hb::client
 									target->tile_x() - attacker->tile_x(), target->tile_y() - attacker->tile_y());
 								attacker->set_direction(static_cast<std::uint8_t>(face));
 							}
+							else if (const auto node = m_map_objects.find(event->target_id); node != m_map_objects.end())
+							{
+								// HB-0645: a strike at a resource node faces its anchor tile
+								const game::direction face = game::direction_from_delta(
+									node->second.tile_x - attacker->tile_x(), node->second.tile_y - attacker->tile_y());
+								attacker->set_direction(static_cast<std::uint8_t>(face));
+							}
 							if (attacker_remote != nullptr && attacker_remote->is_creature)
 							{
 								attacker->start_action(static_cast<std::uint8_t>(game::creature_action::attack));
@@ -757,6 +783,11 @@ namespace hb::client
 						journal_attack_event(*event);
 #endif
 					}
+				}
+				// HB-0637: how pending melee swings ended, at their impact
+				else if (id == hb::shared::net::message_id::swing_resolutions)
+				{
+					apply_swing_resolutions(incoming);
 				}
 				// HB-0375: a bow shot's hit, sent as its arrow lands; shown no earlier than our drawn arrow does
 				else if (id == hb::shared::net::message_id::ranged_impact)
@@ -940,7 +971,20 @@ namespace hb::client
 						if (const auto found = m_map_objects.find(vanished->object_id); found != m_map_objects.end())
 						{
 							unblock_object_tiles(found->first, found->second);
-							m_map_objects.erase(found);
+							// HB-0645: a depleted node finishes its fade first (update_object_depletion erases it);
+							// HB-0666: so does a placed object (a campfire), which fades out instead of blinking away
+							if (found->second.placed && !found->second.depleted)
+							{
+								begin_object_depletion(found->first, 0.0);
+							}
+							else if (!found->second.depleted)
+							{
+								m_map_objects.erase(found);
+							}
+						}
+						if (vanished->object_id == m_strike_object_id)
+						{
+							m_strike_object_id = 0;
 						}
 						// an object out of view takes its window and any walk toward it with it
 						if (vanished->object_id == m_object_window_id)
@@ -952,6 +996,14 @@ namespace hb::client
 							set_pending_object_use(0, pending_use_object_vanished);
 						}
 					}
+				}
+				else if (id == hb::shared::net::message_id::placed_object_lifetimes)
+				{
+					handle_placed_object_lifetimes(incoming);
+				}
+				else if (id == hb::shared::net::message_id::cook_progress)
+				{
+					handle_cook_progress(incoming);
 				}
 				else if (id == hb::shared::net::message_id::object_dialog_open)
 				{
@@ -1091,6 +1143,14 @@ namespace hb::client
 						begin_warp(*warp);
 					}
 				}
+				else if (id == hb::shared::net::message_id::gm_teleport_visual)
+				{
+					// a GM click-teleport in view (HB-0678): its art is the client's own record, not a spell resolve
+					if (const auto visual = hb::shared::net::gm_teleport_visual::deserialize(incoming))
+					{
+						handle_gm_teleport_visual(*visual);
+					}
+				}
 				else if (id == hb::shared::net::message_id::teleport_tile_appeared)
 				{
 					// a teleport tile entered our interest area (server-authoritative; we only mark it)
@@ -1207,6 +1267,11 @@ namespace hb::client
 						if (m_dye_tool_guid != 0 && find_owned_item_by_guid(m_dye_tool_guid) == nullptr)
 						{
 							m_dye_tool_guid = 0; // the dye was spent or moved away: the pick ends
+						}
+						if (m_item_use_state == item_use_state::placing_object
+						    && find_owned_item_by_guid(m_placing_item_guid) == nullptr)
+						{
+							cancel_placing_object(false); // the kit left the bag: nothing to place
 						}
 						m_context.worn_item_ids.clear();
 						for (const panel_item& worn : m_equipped_items)
@@ -1326,11 +1391,35 @@ namespace hb::client
 						{
 							end_spell_study(false);
 						}
+						// ...and the path window (HB-0629): the guid clears first, so the close is not a second leave
+						if (m_path_npc_guid == end->npc_guid)
+						{
+							m_path_npc_guid = 0;
+							m_dialogs.close_by_id(dialog_id::path_choice);
+						}
+						// ...and a trainer's learn confirm (HB-0645): the conversation it would answer is over
+						if (m_profession_learn_npc_guid == end->npc_guid)
+						{
+							m_profession_learn_npc_guid = 0;
+							m_dialogs.close_by_id(dialog_id::profession_learn_confirm);
+						}
 					}
 				}
 				else if (id == hb::shared::net::message_id::shop_sell_offers)
 				{
 					handle_shop_sell_offers(incoming);
+				}
+				else if (id == hb::shared::net::message_id::path_choice_result)
+				{
+					handle_path_choice_result(incoming);
+				}
+				else if (id == hb::shared::net::message_id::profession_learn_result)
+				{
+					handle_profession_learn_result(incoming);
+				}
+				else if (id == hb::shared::net::message_id::profession_unlearn_result)
+				{
+					handle_profession_unlearn_result(incoming);
 				}
 				else if (id == hb::shared::net::message_id::spell_shop_open)
 				{

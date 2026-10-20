@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib> // std::abs(int)
 #include <filesystem>
@@ -130,6 +131,17 @@ namespace hb::client
 	[[nodiscard]] inline float effective_cursor_scale(float cursor_scale)
 	{
 		return std::clamp(cursor_scale, min_cursor_scale, max_cursor_scale) * cursor_scale_reference;
+	}
+
+	// A centre-anchored cursor frame's hotspot along one axis, in drawn pixels: the authored pivot (negative, the
+	// hotspot's offset into the atlas rect) when set, else the middle of the drawn box.
+	[[nodiscard]] inline int cursor_hotspot(std::int16_t pivot, std::uint16_t atlas_extent, int drawn_extent)
+	{
+		if (pivot == 0 || atlas_extent == 0)
+		{
+			return drawn_extent / 2;
+		}
+		return static_cast<int>(std::lround(static_cast<double>(-pivot) * drawn_extent / atlas_extent));
 	}
 
 	// The "graphics" section of client.json. The 640x480 logical size is an engine constant (application.h).

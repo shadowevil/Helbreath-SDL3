@@ -1,0 +1,22 @@
+{
+  "id": "HB-0650",
+  "summary": "Fish item art: 4 raw + 4 cooked",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "client",
+  "created": "2026-10-19T16:20:29Z",
+  "updated": "2026-10-19T17:57:16Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "working/recreation/fish_items/fish_cooked_fish.png"
+    ],
+    "tickets": [
+      "HB-0646"
+    ]
+  },
+  "body": "Bake the user's fish sheet (`working/recreation/fish_items/fish_cooked_fish.png`, 4 raw top row, 4 cooked bottom row) into `items.hba`: replace the current fish icon with the matching raw fish, append the other 7 as art-only item displays. No hb_world rows (SQL work, not asked).\n\n**Done when:** the 8 frames are in items.hba with alpha-detected bounds, unscaled pixels, pivots consistent with other inventory icons; verified from disk; deployed with matching hashes; Item Forge icons refreshed.\n\nSource: user request via PM, 2026-10-19.\n\n**Result, 2026-10-19:** \"the current fish\" was `hb_world.items` id 12 `red_carp`, display_id 42 -> inventory/ground frame 68 (48x24), whose mean colour equals the 1999 RedFish.png exactly; display 42 now points at the new raw Red Carp (frame 396). Frame 68 is now unused (no other display referenced it). 8 icons sliced by 8-connected alpha blobs (alpha is 0/255 only), unscaled, appended as frames 394-401 on a new row of both `inventory` (507x1973 -> 507x2003) and `ground` (600x686 -> 600x716), pivots round(-w/2), round(-h/2) as on the recently appended icons. Displays: 377 raw Pike, 378 raw Tench, 42 raw Red Carp, 379 raw Golden Carp, 380 cooked Pike, 381 cooked Tench, 382 cooked Red Carp, 383 cooked Golden Carp. Verified after reload from disk: sheets and frame tables equal to the bake, old region intact, icons pixel-exact, items.json equal. Deployed; stage and bin items.hba sha256 4A49908B...79D9F. Forge icons re-exported (382 displays). Backup set 20261019-112043-hb0650.\n\n**No-empty-frames pass, 2026-10-19:** the four transparent placeholder frames 394-397 were removed from both `inventory` and `ground` (402 -> 398 frames each). The cooked fish (old 398-401) are now frames 394-397, and displays 380-383 point at them. Pixels were packed: inventory 507x2003 -> 507x1973, with the cooked fish moved into the free space right of frame 393; ground 600x716 -> 600x686, with the fish row moved right of frame 393 (the rects of frames 65/68/69/70 changed position, but their pixels, sizes and pivots did not). The mask sheets (391 frames) are unchanged. Verified from disk: frames 0-393 are pixel-identical, the cooked fish are pixel-identical at 394-397, there are no empty frames, and every display is in range and non-empty. Deployed; sha256 8F0666B0...30B31E85. Forge icons refreshed. Backup set 20261019-123631-hb0650-no-empty.\n\n## Done (2026-10-19, PM)\nCooked ground sprites imported after user approval: ground frames 394-403 for displays 380-389 at each raw fish's 1999 ground size/pivot; 1999 ground sprites for 65/68/69/70 restored; no empty frames; deployed (items.hba sha256 b1be0053...e6415); Forge icons refreshed.\n"
+}

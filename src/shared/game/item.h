@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <optional>
 #include <string_view>
+#include <utility>
 
 namespace hb::shared::game
 {
@@ -170,6 +171,7 @@ namespace hb::shared::game
 		boots = 31,           // armor, feet slot (HB-0514)
 		scroll = 32,          // consumable read from the bag; its effect casts a spell (HB-0524)
 		gold = 33,            // currency: THE wallet currency (HB-0468); exactly one items row carries it
+		gem = 34,             // resource, a mined gem (HB-0662); refined by a future Jeweler
 		// sword, axe, plate, ... added as items need them
 	};
 
@@ -296,14 +298,50 @@ namespace hb::shared::game
 		magic_damage_bonus = 3, // on_cast: the wearer's spell damage gains value_min percent (15 = x1.15)
 		mana_save = 4,          // on_cast: the wearer's spells cost value_min percent less (caster_gear.h)
 		magic_damage_penalty = 5, // on_cast: the wearer's spell damage loses value_min percent (10 = x0.90)
-		summon_pet = 6,         // on_equip: the wearer's pet; value_min = pets_registry pet id, value_max = tier
+		summon_pet = 6,         // on_equip: the wearer's pet; pet_id = pets_registry pet id, pet_tier = tier
 		restore_mana = 7,       // on_item_use: restore MP by a rolled amount in [value_min, value_max] (HB-0450)
 		restore_stamina = 8,    // on_item_use: restore SP by a rolled amount in [value_min, value_max] (HB-0450)
 		cure_poison = 9,        // on_item_use: removes the poison status (HB-0466)
-		cast_on_self = 10,      // on_item_use: casts spell value_min on the user, free of mana and wind-up (HB-0524)
-		dye_item = 11,          // on_item_use: sets a held is_dyable item's color_id to value_min (usage 6 id; 0 = normal) (HB-0597)
-		cast_on_attack = 12,    // on_attack: casts spell value_min at the struck target for item_effects.mana_cost, no wind-up or cooldown (HB-0630)
+		cast_on_self = 10,      // on_item_use: casts spell_id on the user, free of mana and wind-up (HB-0524)
+		dye_item = 11,          // on_item_use: sets a held is_dyable item's color_id (usage 6 id; 0 = normal) (HB-0597)
+		cast_on_attack = 12,    // on_attack: casts spell_id at the struck target for item_effects.mana_cost, no wind-up or cooldown (HB-0630)
+		grants_spell_while_equipped = 13, // on_equip: the wearer may cast spell_id while the item is worn, unlearned (HB-0643)
+		// on_item_use: places gameobject_id for lifetime_seconds (not a range); the item is not consumed (HB-0660)
+		places_gameobject = 14,
 	};
+
+	// The named item_effects columns of one row (HB-0665); NULL reads as 0. The kind decides which are used.
+	struct effect_named_values
+	{
+		int spell_id = 0;          // kinds 10 / 12 / 13
+		int pet_id = 0;            // kind 6
+		int pet_tier = 0;          // kind 6
+		int gameobject_id = 0;     // kind 14
+		int color_id = 0;          // kind 11 (0 = normal)
+		int lifetime_seconds = 0;  // kind 14
+	};
+
+	// The wire's value pair for a row: the named columns folded back into the {value_min, value_max} the cache has
+	// always carried, so the client is unchanged. Other kinds pass their real band through.
+	[[nodiscard]] constexpr std::pair<int, int> effect_wire_values(int kind, const effect_named_values& named,
+	                                                              int value_min, int value_max)
+	{
+		switch (static_cast<item_effect>(kind))
+		{
+		case item_effect::summon_pet:
+			return {named.pet_id, named.pet_tier};
+		case item_effect::cast_on_self:
+		case item_effect::cast_on_attack:
+		case item_effect::grants_spell_while_equipped:
+			return {named.spell_id, named.spell_id};
+		case item_effect::dye_item:
+			return {named.color_id, named.color_id};
+		case item_effect::places_gameobject:
+			return {named.gameobject_id, named.lifetime_seconds};
+		default:
+			return {value_min, value_max};
+		}
+	}
 
 	// An item's effect slots (items.effect_id1..effect_id4), each an item_effects row id; 0 = an empty slot.
 	inline constexpr std::size_t item_effect_slot_count = 4;
@@ -314,7 +352,7 @@ namespace hb::shared::game
 		item_effect::heal, item_effect::satiate_hunger, item_effect::magic_damage_bonus, item_effect::mana_save,
 		item_effect::magic_damage_penalty, item_effect::summon_pet, item_effect::restore_mana,
 		item_effect::restore_stamina, item_effect::cure_poison, item_effect::cast_on_self, item_effect::dye_item,
-		item_effect::cast_on_attack};
+		item_effect::cast_on_attack, item_effect::grants_spell_while_equipped, item_effect::places_gameobject};
 
 	// The kind's localization key segment: 'effect.<key>.description'. Empty for none or an unknown code.
 	[[nodiscard]] constexpr std::string_view item_effect_key(item_effect kind)
@@ -345,6 +383,10 @@ namespace hb::shared::game
 			return "dye_item";
 		case item_effect::cast_on_attack:
 			return "cast_on_attack";
+		case item_effect::grants_spell_while_equipped:
+			return "grants_spell_while_equipped";
+		case item_effect::places_gameobject:
+			return "places_gameobject";
 		case item_effect::none:
 			break;
 		}

@@ -33,11 +33,10 @@ namespace hb::server
 		[[nodiscard]] virtual std::optional<hb::shared::db::row_set> select(
 			hb::shared::db::schema_kind schema, const std::string& table, const std::vector<std::string>& columns,
 			const hb::shared::db::where& condition) = 0;
-		// The same read narrowed to `list.column IN (list.values)` - a list of keys in one statement (HB-0624). An
-		// empty list is no rows.
+		// The join's rows `condition` matches, read through `schema`'s view, columns named "<alias>.<column>" (HB-0635).
 		[[nodiscard]] virtual std::optional<hb::shared::db::row_set> select(
-			hb::shared::db::schema_kind schema, const std::string& table, const std::vector<std::string>& columns,
-			const hb::shared::db::where& condition, const hb::shared::db::one_of& list) = 0;
+			hb::shared::db::schema_kind schema, const hb::shared::db::join_spec& join,
+			const hb::shared::db::where& condition) = 0;
 	};
 
 	// One character row, cells taken STRICTLY by name: a missing column or a wrong type throws, since a tolerant zero
@@ -66,8 +65,8 @@ namespace hb::server
 			hb::shared::db::schema_kind schema, const std::string& table, const std::vector<std::string>& columns,
 			const hb::shared::db::where& condition) override;
 		[[nodiscard]] std::optional<hb::shared::db::row_set> select(
-			hb::shared::db::schema_kind schema, const std::string& table, const std::vector<std::string>& columns,
-			const hb::shared::db::where& condition, const hb::shared::db::one_of& list) override;
+			hb::shared::db::schema_kind schema, const hb::shared::db::join_spec& join,
+			const hb::shared::db::where& condition) override;
 
 	private:
 		hb::shared::db::connection& m_connection;
@@ -107,6 +106,8 @@ namespace hb::server
 		std::int64_t faction = 0;
 		std::int64_t engagement = 0;
 		std::optional<std::int64_t> engagement_changed_at; // HB-0519: unix seconds; NULL = never switched
+		std::optional<std::int64_t> archetype_id; // HB-0629: the chosen path (hb_world archetypes); NULL = not chosen
+		bool starter_items_granted = false;       // HB-0629: the creation set was granted at a first entry
 		// HB-0563: who may see this character's level and map (net::social_visibility values)
 		std::int64_t level_visibility = static_cast<std::int64_t>(hb::shared::net::social_visibility_default);
 		std::int64_t map_visibility = static_cast<std::int64_t>(hb::shared::net::social_visibility_default);
@@ -160,6 +161,14 @@ namespace hb::server
 		std::int64_t progress = 0;
 	};
 
+	// One hb_player.character_professions row (HB-0645); a profession with no row is not learned.
+	struct stored_profession
+	{
+		std::int64_t profession_id = 0;
+		std::int64_t skill = 0;
+		std::int64_t progress = 0;
+	};
+
 	// One gamedata buyback_history row of a character's pool, held in the session from world enter on
 	// (db_off_tick P3): a sale queued write-behind must show in the very next shop view.
 	struct buyback_pool_row
@@ -190,6 +199,7 @@ namespace hb::server
 		std::vector<stored_item> items;
 		std::vector<stored_spell> spells;
 		std::vector<stored_mastery> masteries;
+		std::vector<stored_profession> professions; // HB-0645
 		std::vector<buyback_pool_row> buyback;
 		// HB-0478: the stored role and the account's gate, both as stored; the enter validates the level against
 		// hb_world roles and derives the effective role. A missing character_roles row is level 0.
@@ -224,18 +234,18 @@ namespace hb::server
 		[[nodiscard]] std::optional<hb::shared::db::row_set> select(
 			hb::shared::db::schema_kind schema, const std::string& table, const std::vector<std::string>& columns,
 			const hb::shared::db::where& condition) override;
+		// Inner and left joins over the held rows, left rows in stored order; an empty column list is refused (no
+		// model here to resolve it).
 		[[nodiscard]] std::optional<hb::shared::db::row_set> select(
-			hb::shared::db::schema_kind schema, const std::string& table, const std::vector<std::string>& columns,
-			const hb::shared::db::where& condition, const hb::shared::db::one_of& list) override;
+			hb::shared::db::schema_kind schema, const hb::shared::db::join_spec& join,
+			const hb::shared::db::where& condition) override;
 
 	private:
 		using table_key = std::pair<hb::shared::db::schema_kind, std::string>;
 
 		[[nodiscard]] static bool matches(const hb::shared::db::row& row, const hb::shared::db::where& condition);
-		[[nodiscard]] static bool matches(const hb::shared::db::row& row, const hb::shared::db::one_of& list);
-		[[nodiscard]] hb::shared::db::row_set select_matching(
-			hb::shared::db::schema_kind schema, const std::string& table, const std::vector<std::string>& columns,
-			const hb::shared::db::where& condition, const hb::shared::db::one_of* list) const;
+		[[nodiscard]] const std::vector<hb::shared::db::row>* held(hb::shared::db::schema_kind schema,
+		                                                           const std::string& table) const;
 
 		std::map<table_key, std::vector<hb::shared::db::row>> m_tables;
 	};
@@ -264,15 +274,15 @@ namespace hb::server
 		}
 
 		[[nodiscard]] std::optional<hb::shared::db::row_set> select(
-			hb::shared::db::schema_kind schema, const std::string& table, const std::vector<std::string>& columns,
-			const hb::shared::db::where& condition, const hb::shared::db::one_of& list) override
+			hb::shared::db::schema_kind schema, const hb::shared::db::join_spec& join,
+			const hb::shared::db::where& condition) override
 		{
 			++m_reads;
-			if (table == m_failing_table)
+			if (join.left.table == m_failing_table || join.right.table == m_failing_table)
 			{
 				return std::nullopt;
 			}
-			return m_inner.select(schema, table, columns, condition, list);
+			return m_inner.select(schema, join, condition);
 		}
 
 		[[nodiscard]] std::size_t reads() const
@@ -285,6 +295,10 @@ namespace hb::server
 		std::string m_failing_table;
 		std::size_t m_reads = 0;
 	};
+
+	// HB-0635: the social lists' join, run against the real player schema inside a never-committed guard; a verify
+	// run's full world boot calls it (the --self-test boot is world-only).
+	[[nodiscard]] bool self_test_social_join(hb::shared::db::connection& shared);
 #endif
 
 } // namespace hb::server

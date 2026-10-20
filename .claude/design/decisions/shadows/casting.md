@@ -183,3 +183,27 @@ _Moved from source comments by the 2026-09-28 short-comments sweep._
   foreshorten, kept near the common on-screen density so `draw()`'s rescale to the projection's actual length
   stays close to 1:1 where it matters - linear filtering only has to work hard at the extreme dawn/dusk
   stretches.
+
+## per-object shadow data and the in-game shadow editor (SETTLED 2026-10-20, HB-0540 / HB-0680)
+
+- **The sun stays global** (user, 2026-10-20: "We want a global sun angle, i.e. time of day. But we also want to
+  be able to author the knobs to adjust what each shadow looks like. As some objects do not cast a proper
+  shadow."). The per-object knobs shape how an object's shadow responds to the shared light; they never set a
+  per-object sun angle.
+- **The data is a client JSON in the archive, not a database table** (user: "I wouldn't say shadows need to go
+  into a database, but into a json file in the archive would be ideal"). The file is `data/object_shadows.json` in
+  `tiles.hba`, keyed by display id like `object_animations.json`. It replaces the generated
+  `object_shadow_table.h`, whose ids past 1030 defaulted to casting a shadow. An unlisted id casts no shadow.
+- **The knobs** (all optional; the defaults reproduce the old look): `casts`, `contact_row`, `offset_x` /
+  `offset_y`, `length`, `squash`, `strength`, `crop_top`.
+- **The editor is a debug-only authoring tool, an allowed exception to "no standalone dev screens"** (user,
+  2026-10-20, chose "Allowed as authoring tool"):
+  - The user's request: "a local flag in debug only, which enables me to select an object and adjust it's
+    shadow knobs ... add/remove shadows from objects. When in that mode, clicking on an object should outline
+    it and bring up a dialog, further ignoring world input until the dialog is closed", plus "a slider to
+    simulate the time of day - so we can see the shadows all over".
+  - It lives wholly inside `DEF_CLAUDE_TESTING`, so release builds contain none of it.
+  - It is an in-game dialog, not a separate screen, and it is drivable over the agent bridge.
+- **Saving writes a loose override file** (user chose this): `data/object_shadows.local.json` beside the client.
+  The debug client applies it live on top of the archive. The PM folds it into `tiles.hba` (review plus the
+  Workbench) once the user is happy. The editor never writes into an archive.

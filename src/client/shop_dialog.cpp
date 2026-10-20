@@ -15,6 +15,7 @@
 #include "sprite.h"
 #include "text_box.h"
 #include "ui_colors.h"
+#include "ui_item_row.h"
 
 #include <algorithm>
 #include <cctype>
@@ -127,43 +128,6 @@ namespace hb::client
 			return amount_width(f, lang::get("shop.free"));
 		}
 		return currency_width(ctx, ctx.content.gold_item_id(), item_text::grouped_number(price));
-	}
-
-	// --------------------------------------------------------------- shared helpers
-
-	void draw_shop_item_icon(renderer& target, screen_context& ctx, const rect& area, const panel_item& item,
-	                         int wearer_sex)
-	{
-		const int frame = item_catalog::frame_for(item.display_id, wearer_sex, false);
-		if (frame < 0)
-		{
-			return;
-		}
-		sprite& icons = ctx.item_atlases[item_catalog::inventory_atlas_sprite];
-		const hb::shared::sprite_sheet::sprite_frame f = icons.get_frame(static_cast<std::size_t>(frame));
-		const int iw = f.logical_width();
-		const int ih = f.logical_height();
-		if (iw <= 0 || ih <= 0)
-		{
-			return;
-		}
-		const item_art::frame_ref art =
-			item_art::resolve(target, ctx.item_atlases, item_catalog::inventory_atlas_sprite, item.display_id,
-			                  frame, item_art::color_of_item(ctx.content, item.item_id));
-		const int cx = area.x + area.width / 2;
-		const int cy = area.y + area.height / 2;
-		const int fit = std::min(area.width, area.height);
-		const double s = std::min(1.0, static_cast<double>(fit) / static_cast<double>(std::max(iw, ih)));
-		if (s >= 1.0)
-		{
-			art.art->draw(target, art.frame, cx - iw / 2 - f.pivot_x, cy - ih / 2 - f.pivot_y);
-		}
-		else
-		{
-			const int dw = std::max(1, static_cast<int>(std::lround(iw * s)));
-			const int dh = std::max(1, static_cast<int>(std::lround(ih * s)));
-			art.art->draw_scaled(target, art.frame, rect{cx - dw / 2, cy - dh / 2, dw, dh});
-		}
 	}
 
 	// ------------------------------------------------------------------ shop_dialog
@@ -599,11 +563,12 @@ namespace hb::client
 		                m_card_button_size.height};
 		if (with_stepper)
 		{
-			const int text_x = card.x + card_pad + icon_dim + icon_text_gap;
+			const int text_x = item_row::text_x(card);
 			const int qty_y = card.y + card.height - card_pad - qty_box_h;
-			c.minus = rect{text_x, qty_y + (qty_box_h - step_size) / 2, step_size, step_size};
 			c.qty = rect{text_x + step_size + stepper_gap, qty_y, qty_box_w, qty_box_h};
-			c.plus = rect{c.qty.x + qty_box_w + stepper_gap, qty_y + (qty_box_h - step_size) / 2, step_size, step_size};
+			const kit_stepper::flanking_studs studs = kit_stepper::flank(c.qty, step_size, stepper_gap);
+			c.minus = studs.decrement;
+			c.plus = studs.increment;
 		}
 		return c;
 	}
@@ -622,48 +587,6 @@ namespace hb::client
 		{
 			m_card_steppers[index].place(rect{}, rect{}); // a ware bought one at a time has no stepper to hit
 		}
-	}
-
-	std::string shop_dialog::truncate_ellipsis(font& f, std::string_view text, int max_width)
-	{
-		if (max_width <= 0 || f.measure_text(text) <= max_width)
-		{
-			return std::string(text);
-		}
-		const int ell_w = f.measure_text(ellipsis);
-		std::string out;
-		for (const char c : text)
-		{
-			std::string trial = out;
-			trial.push_back(c);
-			if (f.measure_text(trial) + ell_w > max_width)
-			{
-				break;
-			}
-			out = std::move(trial);
-		}
-		out += ellipsis;
-		return out;
-	}
-
-	const std::string& shop_dialog::fitted(font& f, std::string_view text, int max_width) const
-	{
-		return m_fitted.get(f, max_width, text, [&] { return truncate_ellipsis(f, text, max_width); });
-	}
-
-	std::string shop_dialog::entry_subtitle(const panel_item& item)
-	{
-		std::string type = item_text::type_name(item.item_type);
-		std::string sub = item_text::sub_type_name(item.item_sub_type);
-		if (type.empty())
-		{
-			return sub;
-		}
-		if (sub.empty())
-		{
-			return type;
-		}
-		return type + " - " + sub;
 	}
 
 	std::string shop_dialog::cost_text(const shop_cost_entry& cost, int quantity)
@@ -688,75 +611,63 @@ namespace hb::client
 	                              const kit_button& button, std::string_view button_label, bool card_hovered,
 	                              const std::vector<shop_cost_entry>* costs)
 	{
-		draw_pane_box(target, card, ui_colors::card_fill,
-		              card_hovered ? ui_colors::card_border_hover : ui_colors::card_border);
-
-		const rect icon_area{card.x + card_pad, card.y + (card.height - icon_dim) / 2, icon_dim, icon_dim};
-		draw_shop_item_icon(target, ctx, icon_area, item, m_wearer_sex);
-
-		font& name_font = ctx.dialog_font_bold;
 		font& small_font = ctx.dialog_font_label;
-		const int text_x = icon_area.x + icon_area.width + icon_text_gap;
 
 		// the price, top-right above the button; a Buy ware multiplies by the quantity (red when unaffordable)
 		const int display_price = unit_price < 0 ? -1 : unit_price * std::max(1, quantity);
 		const int price_w = gold_price::width(ctx, display_price);
-		const int price_x = card.x + card.width - card_pad - price_w;
-		gold_price::draw(target, ctx, price_x, card.y + card_text_top, display_price, affordable);
-		// the item costs (HB-0506) run leftward from the gold price (or the card edge when there is none)
-		int chips_left = price_w > 0 ? price_x - cost_chip_gap : card.x + card.width - card_pad;
+		const int price_x = item_row::inner_right(card) - price_w;
+		// the item costs (HB-0506) run leftward from the gold price (or the card edge when there is none); measured
+		// first, so the kit row knows where the name must stop
+		const int chips_right = price_w > 0 ? price_x - cost_chip_gap : item_row::inner_right(card);
+		int chips_left = chips_right;
+		if (costs != nullptr)
+		{
+			for (const shop_cost_entry& cost : *costs)
+			{
+				chips_left -= gold_price::currency_width(ctx, static_cast<std::uint32_t>(cost.currency.item_id),
+				                                         cost_text(cost, quantity)) +
+				              cost_chip_gap;
+			}
+		}
+		// the kit row: card, icon, the name (ellipsised so it never runs under the price) and "type - sub-type"
+		const int name_right = (price_w > 0 || (costs != nullptr && !costs->empty()))
+		                           ? chips_left + cost_chip_gap - name_price_gap
+		                           : item_row::inner_right(card);
+		m_item_row.draw(target, ctx, card, item, m_wearer_sex, card_hovered, name_right);
+
+		gold_price::draw(target, ctx, price_x, item_row::text_top(card), display_price, affordable);
 		if (costs != nullptr)
 		{
 			int hover_x = 0;
 			int hover_y = 0;
 			cursor_local_point(ctx, hover_x, hover_y);
+			int chip_x = chips_right;
 			for (auto it = costs->rbegin(); it != costs->rend(); ++it)
 			{
 				// every currency draws like gold: "<icon> <amount>", red when the bag cannot cover it
 				const std::string amount_text = cost_text(*it, quantity);
 				const std::uint32_t currency_id = static_cast<std::uint32_t>(it->currency.item_id);
 				const int chip_w = gold_price::currency_width(ctx, currency_id, amount_text);
-				chips_left -= chip_w;
+				chip_x -= chip_w;
 				const int total = it->amount * std::max(1, quantity);
-				gold_price::draw_currency(target, ctx, chips_left, card.y + card_text_top, currency_id, amount_text,
+				gold_price::draw_currency(target, ctx, chip_x, item_row::text_top(card), currency_id, amount_text,
 				                          it->held >= total ? ui_colors::gold_label : ui_colors::requirement_unmet);
-				const rect chip{chips_left, card.y + card_text_top, chip_w, small_font.get_line_height()};
+				const rect chip{chip_x, item_row::text_top(card), chip_w, small_font.get_line_height()};
 				if (chip.contains(hover_x, hover_y))
 				{
 					m_hover_cost = it->currency;
 					m_hover_cost.quantity = total; // the tooltip names it and shows the amount
 					m_hover_cost_valid = true;
 				}
-				chips_left -= cost_chip_gap;
+				chip_x -= cost_chip_gap;
 			}
-		}
-
-		// the name (localized like the tooltip, ellipsised so it never runs under the price) + the
-		// "type - sub-type" line a few px below it
-		const int name_right = (price_w > 0 || (costs != nullptr && !costs->empty()))
-		                           ? chips_left + cost_chip_gap - name_price_gap
-		                           : card.x + card.width - card_pad;
-		const std::string& name = fitted(name_font, item_text::display_name(ctx.content, item.name),
-		                                 std::max(0, name_right - text_x));
-		name_font.draw_text_shadowed(target, name, text_x, card.y + card_text_top, ui_colors::shop_name,
-		                             ui_colors::text_shadow);
-		if (const std::string subtitle = entry_subtitle(item); !subtitle.empty())
-		{
-			const std::string& sub =
-				fitted(small_font, subtitle, std::max(0, (card.x + card.width - card_pad) - text_x));
-			small_font.draw_text_shadowed(target, sub, text_x,
-			                              card.y + card_text_top + name_font.get_line_height() + subtitle_gap,
-			                              ui_colors::shop_subtitle, ui_colors::text_shadow);
 		}
 
 		if (stepper != nullptr)
 		{
 			stepper->render(target, ctx.ui_widgets[ui_widgets::steppers]);
-			const rect qty = layout_card_controls(card, true).qty;
-			draw_pane_box(target, qty, ui_colors::shop_qty_fill, ui_colors::shop_qty_border);
-			small_font.draw_text_centered(target, std::to_string(quantity), qty.x, qty.width,
-			                              qty.y + (qty.height - small_font.get_line_height()) / 2,
-			                              ui_colors::shop_qty_text);
+			draw_count_readout(target, small_font, layout_card_controls(card, true).qty, quantity);
 		}
 
 		// a full stack disables Buy: the kit's own disabled face
@@ -926,7 +837,7 @@ namespace hb::client
 				                              box.y + box.height + repair_hint_gap, ui_colors::shop_hint);
 				return;
 			}
-			draw_shop_item_icon(target, ctx,
+			draw_item_row_icon(target, ctx,
 			                    rect{box.x + repair_icon_inset, box.y + repair_icon_inset,
 			                         box.width - 2 * repair_icon_inset, box.height - 2 * repair_icon_inset},
 			                    m_repair_item, m_wearer_sex);

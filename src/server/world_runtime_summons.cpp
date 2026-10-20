@@ -464,6 +464,7 @@ namespace hb::server
 				           m_maps.label_of(summon->map_id), m_maps.label_of(owner.map_id));
 				continue;
 			}
+			cancel_pending_swing(summon->entity.id()); // a warped swing lands nowhere (HB-0637)
 			move_summon_to_owner(m_activity, *summon, owner.map_id, x, y, now);
 			sync_tile(*summon);
 			// Every observer is reconciled: gone from the map it left, appearing on this one.

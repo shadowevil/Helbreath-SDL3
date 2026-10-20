@@ -350,7 +350,7 @@ namespace hb::client
 				step_appearance(row, step.direction);
 			}
 		}
-		// stat steppers: each stat base..base+creation_points, drawing from the pool
+		// stat steppers: each stat base..creation_stat_max, drawing from the pool
 		for (std::size_t row = 0; row < m_stat_steppers.size(); ++row)
 		{
 			kit_stepper& stepper = m_stat_steppers[row];

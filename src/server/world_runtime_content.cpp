@@ -205,6 +205,7 @@ namespace hb::server
 			content_reload::apply(std::move(content), std::move(rebuilt), serving, m_cache,
 			                      std::string(hb::shared::net::cache_default_locale), hooks);
 		push_cache_updates(changed);
+		load_archetype_roster(); // HB-0629: the grant follows what the client is now shown
 		if (reason == cache_sweep_trigger_manual)
 		{
 			log::info("content: manual reload done - {} group(s) reloaded, {} refused, {} cache resource(s) pushed{}",
@@ -574,6 +575,7 @@ namespace hb::server
 			{
 				continue;
 			}
+			session.grants_stale = true; // a content push may change what a worn item grants (HB-0643)
 			pruned += std::erase_if(session.known_spells,
 			                        [this](int spell_id) { return m_spells.definition_of(spell_id) == nullptr; });
 		}

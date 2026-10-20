@@ -50,8 +50,10 @@ namespace hb::client
 		}
 	};
 
-	// The look over teleport tiles (HB-0348): a soft glowing patch, a faint haze, and motes that bloom on the ground
-	// and float away. The game never shows its tile grid, so neither does this: each tile contributes a ROUND soft
+	// The look over teleport tiles (HB-0348): motes that bloom on the ground and float away. A patch loaded with a
+	// named section (the Teleport aim patch, HB-0411) also wears a soft glowing patch and a faint haze; the teleport
+	// pads and map transitions do not - they draw the motes, their blooms and their light only.
+	// The game never shows its tile grid, so neither does the patch: each tile contributes a ROUND soft
 	// falloff whose edge is domain-warped by noise, so a group reads as an organic patch, never a square. The fields
 	// rebuild only when the teleport set changes; slow drifting shader noise then eats and gives back the glow's rim
 	// and moves bright patches through it, so the patch breathes like light through mist. Each mote is born at a spot inside a tile, grows in on the ground
@@ -63,7 +65,8 @@ namespace hb::client
 		static constexpr std::string_view data_entry = "data/teleport_smoke.json";
 
 		// Reads the tuning. A missing or broken file keeps the defaults and logs why; it never fails the caller.
-		// With a `section` (HB-0411: "aim_patch"), that object in the same file then overrides the keys it names.
+		// With a `section` (HB-0411: "aim_patch"), that object in the same file then overrides the keys it names, and
+		// is the only place the haze and glow keys are read from: a patch without a section has no fields.
 		void load(const asset_archives& archives, std::string_view section = {});
 
 		// The mist's colour (motes, blooms, lights, glow; the haze mixes it toward mist) and a 0..1 multiplier on
@@ -132,7 +135,8 @@ namespace hb::client
 		// spawn.
 		void advance(double seconds, int origin_x, int origin_y, int view_width, int view_height);
 
-		// The ground pass, beneath every object and character: the haze, the drawn glow and the motes' blooms.
+		// The ground pass, beneath every object and character: the haze and drawn glow (a sectioned patch only) and the
+		// motes' blooms.
 		void draw_ground(renderer& target, int origin_x, int origin_y, int view_width, int view_height);
 
 		// HB-0355: the same three again, straight after one large object, over that object's own pixels (`depth`,
@@ -172,21 +176,9 @@ namespace hb::client
 			return m_last_rebuild_microseconds;
 		}
 
-		[[nodiscard]] std::size_t group_count() const
-		{
-			return m_groups.size();
-		}
-
-		[[nodiscard]] std::size_t tile_count() const;
-
 		[[nodiscard]] std::size_t groups_drawn() const
 		{
 			return m_groups_drawn;
-		}
-
-		[[nodiscard]] bool shader_drawn() const
-		{
-			return m_shader_drawn;
 		}
 
 		[[nodiscard]] std::size_t mote_count() const
@@ -209,11 +201,6 @@ namespace hb::client
 			return m_lights_declared;
 		}
 
-		[[nodiscard]] std::size_t glows_drawn() const
-		{
-			return m_glows_drawn;
-		}
-
 		// large objects the smoke was repainted over this frame (HB-0355)
 		[[nodiscard]] std::size_t repaints() const
 		{
@@ -221,7 +208,9 @@ namespace hb::client
 		}
 
 	private:
-		// The data file's values; every one has a default, so an absent file still draws sensibly.
+		// The data file's values; every one has a default, so an absent file still draws sensibly. The haze, glow and
+		// edge keys are the field's: read for a sectioned patch only. A fieldless patch still groups its tiles by the
+		// default reach below, so its motes spawn as they always did.
 		struct tuning
 		{
 			bool enabled = true;
@@ -328,13 +317,6 @@ namespace hb::client
 			refused, // an over-art draw that could not be tested: nothing is drawn
 		};
 
-		// What one field pass drew.
-		struct pass_drawn
-		{
-			std::size_t count = 0;
-			bool shaded = false;
-		};
-
 		// the fields' resolution: smooth functions sampled LINEAR, so a few texels per tile are plenty
 		static constexpr int texels_per_tile = 8;
 		static constexpr int texel_pixels = hb::shared::game::tile_pixels / texels_per_tile;
@@ -420,8 +402,10 @@ namespace hb::client
 
 		// A mote whose tile is gone goes with it (swap-remove: the order of motes means nothing).
 		void drop_orphan_motes();
-		// Reads every tuning key present in `document` over the current values.
+		// Reads every mote / light / colour key present in `document` over the current values.
 		void read_tuning(const nlohmann::json& document);
+		// Reads the field's keys (edge, haze, glow) likewise; a sectioned patch only.
+		void read_field_tuning(const nlohmann::json& document);
 		// Clamps a (possibly hand-edited) tuning into its safe ranges.
 		void clamp_tuning();
 
@@ -455,7 +439,7 @@ namespace hb::client
 		// The culled groups' glow field drawn additively at one tint; returns how many drew.
 		std::size_t draw_glow_fields(renderer& target, int origin_x, int origin_y, const color& tint,
 		                             const ground_depth* depth) const;
-		[[nodiscard]] pass_drawn draw_haze(renderer& target, int origin_x, int origin_y, const ground_depth* depth) const;
+		[[nodiscard]] std::size_t draw_haze(renderer& target, int origin_x, int origin_y, const ground_depth* depth) const;
 		std::size_t draw_blooms(renderer& target, int origin_x, int origin_y, int view_width, int view_height,
 		                        const ground_depth* depth, const object_front_rows* front) const;
 		[[nodiscard]] color glow_tint(double strength) const;
@@ -491,6 +475,7 @@ namespace hb::client
 		std::unique_ptr<texture> m_mote_bloom;     // the ground bloom, likewise
 		bool m_dirty = true;
 		bool m_translate_single_tile = false;
+		bool m_fields = false;                   // haze and glow fields baked and drawn: a sectioned patch only
 		nlohmann::json m_section;               // the last load's named section, or null
 		double m_opacity = 1.0;                  // multiplies every alpha and light (HB-0411's fade)
 		double m_last_rebuild_microseconds = 0.0;
@@ -502,9 +487,7 @@ namespace hb::client
 		std::size_t m_motes_drawn = 0;
 		std::size_t m_blooms_drawn = 0;
 		std::size_t m_lights_declared = 0;
-		std::size_t m_glows_drawn = 0;
 		std::size_t m_repaints = 0;
-		bool m_shader_drawn = false;
 	};
 
 } // namespace hb::client

@@ -1,0 +1,20 @@
+{
+  "id": "HB-0655",
+  "summary": "Per-gameobject no_see_through flag",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "sql",
+  "target_patch": "next",
+  "tags": [],
+  "author": "sql",
+  "created": "2026-10-19T18:59:51Z",
+  "updated": "2026-10-19T19:32:03Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0648"
+    ]
+  },
+  "body": "The minable rocks (HB-0645, migration 0112, category 5) are too small to cover the player, so the player bubble fade (HB-0648) must never apply behind them.\n\nSQL side: new gameobjects.no_see_through flag (0/1, default 0) in the draw group, and a world migration setting it on gameobjects 1033-1037. Server and client sides reference this id.\n\nUser hand-test 2026-10-19: all good (mining fixes, peace mode, no_see_through).\n"
+}

@@ -55,6 +55,7 @@ namespace hb::client
 			m_cast_cancel_echo_pending = true;
 		}
 		// Selecting a spell only arms it and asks for the wind-up; everything visible is the server's answer.
+		m_last_spell = armed; // HB-0633: Ctrl+1..3 saves it to a slot, 4 recasts it
 		m_cast_spell_id = armed.display_id;
 		m_cast_spell_row_id = armed.spell_id;
 		m_cast_effect_id.clear();
@@ -221,6 +222,16 @@ namespace hb::client
 		{
 			return destination_aim::verdict::out_of_range;
 		}
+		return destination_tile_verdict(tile);
+	}
+
+	destination_aim::verdict in_game_screen::destination_tile_verdict(game::tile_coord tile) const
+	{
+		// mirrors the server's destination_tile_open: not our own tile, walkable, no living body
+		if (tile.x == m_player.tile_x() && tile.y == m_player.tile_y())
+		{
+			return destination_aim::verdict::own_tile;
+		}
 		if (!m_map.is_passable(tile.x, tile.y))
 		{
 			return destination_aim::verdict::not_walkable;
@@ -254,10 +265,58 @@ namespace hb::client
 		m_destination_aim.lock(m_context.target, tile);
 		m_released_destination = tile; // the warp that lands here is our Teleport (begin_warp)
 		m_released_destination_seconds = released_destination_window_seconds;
+		m_released_destination_is_gm = false;
 #ifdef DEF_CLAUDE_TESTING
 		journal_aim_patch("lock", destination_aim::verdict_name(verdict));
 #endif
 		m_cast_arm = spell_arm_state::released; // a refusal walks it back to armed
+	}
+
+	bool in_game_screen::gm_teleport_available() const
+	{
+		// The viewer is a GM when the role-filtered command list carries /teleport (by id); the toggle is the server's.
+		const auto& commands = m_context.content.chat_commands();
+		return std::any_of(commands.begin(), commands.end(),
+		                   [](const hb::shared::game::chat_command_def& entry)
+		                   { return entry.id == gm_teleport_command_id; });
+	}
+
+	void in_game_screen::request_gm_teleport(int screen_x, int screen_y)
+	{
+		if (!m_networked || !gm_teleport_available())
+		{
+			return;
+		}
+		// a released Teleport spell's claim is never replaced; the GM's own earlier claim is, once it is old enough
+		// that a silently dropped request (toggle off, refused tile) cannot lock the GM out
+		if (m_released_destination.has_value())
+		{
+			const double claim_age = released_destination_window_seconds - m_released_destination_seconds;
+			if (!m_released_destination_is_gm || claim_age < gm_teleport_retry_seconds)
+			{
+				return;
+			}
+		}
+		const game::tile_coord tile = tile_at_screen(screen_x, screen_y);
+		// the tile rule alone: a GM has no range, and no spell row is involved
+		const destination_aim::verdict verdict = destination_tile_verdict(tile);
+		if (verdict != destination_aim::verdict::valid)
+		{
+#ifdef DEF_CLAUDE_TESTING
+			journal_aim_patch("click_refused", destination_aim::verdict_name(verdict));
+#endif
+			return;
+		}
+		// face the target as the Teleport release does, so the art plays in the same direction
+		const game::direction dir = game::direction_to(m_player.tile_x(), m_player.tile_y(), tile.x, tile.y);
+		m_player.set_direction(static_cast<std::uint8_t>(dir));
+		hb::shared::net::gm_teleport_request request;
+		request.tile_x = static_cast<std::uint16_t>(tile.x);
+		request.tile_y = static_cast<std::uint16_t>(tile.y);
+		m_connection.queue(request.serialize());
+		m_released_destination = tile; // the warp that lands here is our own teleport (begin_warp): no fade, no reload
+		m_released_destination_seconds = released_destination_window_seconds;
+		m_released_destination_is_gm = true;
 	}
 
 	void in_game_screen::disarm_spell()
@@ -301,6 +360,11 @@ namespace hb::client
 
 	void in_game_screen::apply_cast_notice(hb::shared::net::notice_code code)
 	{
+		if (code == hb::shared::net::notice_code::no_valid_target)
+		{
+			// a GM click-teleport (HB-0678) has no arm to walk back; its refusal still ends the own-teleport claim
+			m_released_destination.reset();
+		}
 		// What a refusal does to the arm (spells.md 4.32); world cancels arrive as spell_cast_cancelled instead.
 		switch (code)
 		{
@@ -617,6 +681,32 @@ namespace hb::client
 		const double feet_x = wearer->tile_x() * tile_pixels + tile_pixels / 2.0;
 		const double feet_y = wearer->tile_y() * tile_pixels + tile_pixels / 2.0;
 		m_effects.spawn_once(hero_item_flameburst_effect, feet_x, feet_y, m_context.target, m_context.archives);
+	}
+
+	// GM click-teleport art (HB-0678). Deliberately duplicates what the Teleport spell plays (the gm_teleport record
+	// copies "recall" in spells.json) so GM tools never depend on player content: removing spell 65 or Recall leaves
+	// this intact. Decision: .claude/design/decisions/gm-tools.md "GM commands are self-contained".
+	void in_game_screen::handle_gm_teleport_visual(const hb::shared::net::gm_teleport_visual& visual)
+	{
+		const double origin_x = visual.from_x * tile_pixels + tile_pixels / 2.0;
+		const double origin_y = visual.from_y * tile_pixels + tile_pixels / 2.0;
+		const double to_x = visual.to_x * tile_pixels + tile_pixels / 2.0;
+		const double to_y = visual.to_y * tile_pixels + tile_pixels / 2.0;
+		// one beat at the landing tile: the authored art is the whole picture, as for a one-beat spell resolve
+		m_spells.cast_volley_beat(gm_teleport_display_id, static_cast<game::direction>(visual.direction), origin_x,
+		                          origin_y, to_x, to_y, cast_launch_fraction * caster_body_height, 0.0, 0, true, 0.0,
+		                          0.0, gm_teleport_cast_key);
+#ifdef DEF_CLAUDE_TESTING
+		journal_record(journal_channel::visual_effect, "gm_teleport_visual", [&](journal_fields& fields)
+		{
+			fields.add("mover", visual.mover_id)
+				.add("from_x", visual.from_x)
+				.add("from_y", visual.from_y)
+				.add("to_x", visual.to_x)
+				.add("to_y", visual.to_y)
+				.add("display", gm_teleport_display_id);
+		});
+#endif
 	}
 
 	void in_game_screen::handle_spell_cast_resolved(const hb::shared::net::spell_cast_resolved& resolved)
@@ -1016,9 +1106,7 @@ namespace hb::client
 	{
 		// The scan answer (spells.md 4.60): a snapshot drawn as a transient reading, composed here from values;
 		// the name resolves through the content cache or shows raw.
-		namespace loc = hb::shared::game::localization;
-		const std::string display_name = m_context.content.localization().resolve(
-			loc::ns_creature, result.target_name, loc::field_name, result.target_name);
+		const std::string display_name = titled_creature_name(result.target_name); // HB-0638: with its title
 		m_status_feed.push(status_kind::info, "world.spell_scan_result",
 		                   {display_name, std::to_string(result.hp), std::to_string(result.max_hp),
 		                    std::to_string(result.mp), std::to_string(result.max_mp)});

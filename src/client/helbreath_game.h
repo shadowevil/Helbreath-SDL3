@@ -112,6 +112,12 @@ namespace hb::client
 		static constexpr std::string_view items_path = "data/items.json";
 		static constexpr std::string_view light_emitters_path = "data/light_emitters.json";
 		static constexpr std::string_view map_environments_path = "data/map_environments.json";
+		static constexpr std::string_view object_animations_path = "data/object_animations.json";
+		static constexpr std::string_view object_shadows_path = "data/object_shadows.json";
+#ifdef DEF_CLAUDE_TESTING
+		// the shadow editor's loose override, beside the client under data_directory; never inside an archive
+		static constexpr std::string_view object_shadows_local_file = "object_shadows.local.json";
+#endif
 		static constexpr std::string_view entity_registry_path = "data/entity_registry.json";
 		static constexpr std::string_view sounds_path = "data/sounds.json";
 		static constexpr std::string_view music_path = "data/music.json";

@@ -53,16 +53,52 @@ namespace hb::shared::net
 		static constexpr hb::shared::db::column_index first_stat = position_of(names, "strength");
 	};
 
+	// hb_world archetypes (HB-0629): a path, or the creation set.
+	struct archetype_columns
+	{
+		static constexpr auto names = std::to_array<std::string_view>(
+			{"id", "internal_name", "sort_order", "granted_at_creation"});
+		static constexpr hb::shared::db::column_index id = position_of(names, "id");
+		static constexpr hb::shared::db::column_index internal_name = position_of(names, "internal_name");
+		static constexpr hb::shared::db::column_index sort_order = position_of(names, "sort_order");
+		static constexpr hb::shared::db::column_index granted_at_creation = position_of(names, "granted_at_creation");
+	};
+
+	// hb_world starter_items (HB-0629): what an archetype grants.
+	struct starter_item_columns
+	{
+		static constexpr auto names = std::to_array<std::string_view>({"archetype_id", "item_id", "count", "is_equipped"});
+		static constexpr hb::shared::db::column_index archetype_id = position_of(names, "archetype_id");
+		static constexpr hb::shared::db::column_index item_id = position_of(names, "item_id");
+		static constexpr hb::shared::db::column_index count = position_of(names, "count");
+		static constexpr hb::shared::db::column_index is_equipped = position_of(names, "is_equipped");
+	};
+
+	// hb_world starter_spells (HB-0629): an archetype's spells.
+	struct starter_spell_columns
+	{
+		static constexpr auto names = std::to_array<std::string_view>({"archetype_id", "spell_id"});
+		static constexpr hb::shared::db::column_index archetype_id = position_of(names, "archetype_id");
+		static constexpr hb::shared::db::column_index spell_id = position_of(names, "spell_id");
+	};
+
 	// hb_world item_effects (HB-0388): one configured effect - a kind, when it fires and its value band.
 	struct item_effect_columns
 	{
 		static constexpr auto names =
-			std::to_array<std::string_view>({"id", "kind", "trigger_type", "value_min", "value_max"});
+			std::to_array<std::string_view>({"id", "kind", "trigger_type", "value_min", "value_max", "spell_id", "pet_id",
+			                                 "pet_tier", "gameobject_id", "color_id", "lifetime_seconds"});
 		static constexpr hb::shared::db::column_index id = position_of(names, "id");
 		static constexpr hb::shared::db::column_index kind = position_of(names, "kind");
 		static constexpr hb::shared::db::column_index trigger_type = position_of(names, "trigger_type");
 		static constexpr hb::shared::db::column_index value_min = position_of(names, "value_min");
 		static constexpr hb::shared::db::column_index value_max = position_of(names, "value_max");
+		static constexpr hb::shared::db::column_index spell_id = position_of(names, "spell_id");
+		static constexpr hb::shared::db::column_index pet_id = position_of(names, "pet_id");
+		static constexpr hb::shared::db::column_index pet_tier = position_of(names, "pet_tier");
+		static constexpr hb::shared::db::column_index gameobject_id = position_of(names, "gameobject_id");
+		static constexpr hb::shared::db::column_index color_id = position_of(names, "color_id");
+		static constexpr hb::shared::db::column_index lifetime_seconds = position_of(names, "lifetime_seconds");
 	};
 
 	struct item_columns
@@ -144,6 +180,68 @@ namespace hb::shared::net
 		static constexpr hb::shared::db::column_index required_item_id = position_of(names, "required_item_id");
 	};
 
+	// hb_world gameobject_resource_rules (HB-0645): what striking a resource node needs and how long it lasts.
+	struct gameobject_resource_rule_columns
+	{
+		static constexpr auto names = std::to_array<std::string_view>({"gameobject_id", "profession_id",
+		                                                               "required_item_type", "required_item_sub_type",
+		                                                               "required_skill", "hits_to_deplete", "drop_table_id",
+		                                                               "drop_chance_at_requirement_permille",
+		                                                               "drop_chance_at_max_permille"});
+		static constexpr hb::shared::db::column_index gameobject_id = position_of(names, "gameobject_id");
+		static constexpr hb::shared::db::column_index profession_id = position_of(names, "profession_id");
+		static constexpr hb::shared::db::column_index required_item_type = position_of(names, "required_item_type");
+		static constexpr hb::shared::db::column_index required_item_sub_type =
+			position_of(names, "required_item_sub_type");
+		static constexpr hb::shared::db::column_index required_skill = position_of(names, "required_skill");
+		static constexpr hb::shared::db::column_index hits_to_deplete = position_of(names, "hits_to_deplete");
+		static constexpr hb::shared::db::column_index drop_table_id = position_of(names, "drop_table_id");
+		static constexpr hb::shared::db::column_index drop_chance_at_requirement_permille =
+			position_of(names, "drop_chance_at_requirement_permille");
+		static constexpr hb::shared::db::column_index drop_chance_at_max_permille =
+			position_of(names, "drop_chance_at_max_permille");
+	};
+
+	// hb_world gameobject_spawn_areas (HB-0645): a rectangle keeping up to spawn_limit resource nodes alive.
+	struct gameobject_spawn_area_columns
+	{
+		static constexpr auto names = std::to_array<std::string_view>({"id", "map_id", "range_x", "range_y",
+		                                                               "range_width", "range_height", "spawn_limit",
+		                                                               "respawn_delay_ms", "active"});
+		static constexpr hb::shared::db::column_index id = position_of(names, "id");
+		static constexpr hb::shared::db::column_index map_id = position_of(names, "map_id");
+		static constexpr hb::shared::db::column_index range_x = position_of(names, "range_x");
+		static constexpr hb::shared::db::column_index range_y = position_of(names, "range_y");
+		static constexpr hb::shared::db::column_index range_width = position_of(names, "range_width");
+		static constexpr hb::shared::db::column_index range_height = position_of(names, "range_height");
+		static constexpr hb::shared::db::column_index spawn_limit = position_of(names, "spawn_limit");
+		static constexpr hb::shared::db::column_index respawn_delay_ms = position_of(names, "respawn_delay_ms");
+		static constexpr hb::shared::db::column_index active = position_of(names, "active");
+	};
+
+	// hb_world gameobject_spawn_area_members (HB-0645): the node types an area picks from, by weight.
+	struct gameobject_spawn_area_member_columns
+	{
+		static constexpr auto names = std::to_array<std::string_view>({"id", "area_id", "gameobject_id", "weight"});
+		static constexpr hb::shared::db::column_index id = position_of(names, "id");
+		static constexpr hb::shared::db::column_index area_id = position_of(names, "area_id");
+		static constexpr hb::shared::db::column_index gameobject_id = position_of(names, "gameobject_id");
+		static constexpr hb::shared::db::column_index weight = position_of(names, "weight");
+	};
+
+	// hb_world professions (HB-0645): the profession roster.
+	struct profession_columns
+	{
+		static constexpr auto names = std::to_array<std::string_view>(
+			{"id", "internal_name", "kind", "skill_max", "top_step_cost", "learn_cost_gold"});
+		static constexpr hb::shared::db::column_index id = position_of(names, "id");
+		static constexpr hb::shared::db::column_index internal_name = position_of(names, "internal_name");
+		static constexpr hb::shared::db::column_index kind = position_of(names, "kind");
+		static constexpr hb::shared::db::column_index skill_max = position_of(names, "skill_max");
+		static constexpr hb::shared::db::column_index top_step_cost = position_of(names, "top_step_cost");
+		static constexpr hb::shared::db::column_index learn_cost_gold = position_of(names, "learn_cost_gold");
+	};
+
 	// hb_world gameobject_dialog (HB-0326): the window a click-to-use type opens (gameobject_dialog_kind).
 	struct gameobject_dialog_columns
 	{
@@ -215,16 +313,25 @@ namespace hb::shared::net
 		static constexpr hb::shared::db::column_index dy = position_of(names, "dy");
 	};
 
+	// hb_world gameobjects (HB-0655): the per-type appearance flags the object_footprints cache carries.
+	struct gameobject_type_columns
+	{
+		static constexpr auto names = std::to_array<std::string_view>({"id", "no_see_through"});
+		static constexpr hb::shared::db::column_index id = position_of(names, "id");
+		static constexpr hb::shared::db::column_index no_see_through = position_of(names, "no_see_through");
+	};
+
 	struct npc_offering_columns
 	{
 		static constexpr auto names = std::to_array<std::string_view>(
-			{"id", "creature_id", "kind", "talk_node_id", "shop_id", "spell_shop_id", "sort_order"});
+			{"id", "creature_id", "kind", "talk_node_id", "shop_id", "spell_shop_id", "profession_id", "sort_order"});
 		static constexpr hb::shared::db::column_index id = position_of(names, "id");
 		static constexpr hb::shared::db::column_index creature_id = position_of(names, "creature_id");
 		static constexpr hb::shared::db::column_index kind = position_of(names, "kind");
 		static constexpr hb::shared::db::column_index talk_node_id = position_of(names, "talk_node_id");
 		static constexpr hb::shared::db::column_index shop_id = position_of(names, "shop_id");
 		static constexpr hb::shared::db::column_index spell_shop_id = position_of(names, "spell_shop_id");
+		static constexpr hb::shared::db::column_index profession_id = position_of(names, "profession_id"); // HB-0645
 		static constexpr hb::shared::db::column_index sort_order = position_of(names, "sort_order");
 	};
 

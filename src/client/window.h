@@ -62,6 +62,7 @@ namespace hb::client
 		[[nodiscard]] static event mouse_button_event(const SDL_Event& native);
 		[[nodiscard]] static event text_input_event(const SDL_Event& native);
 		[[nodiscard]] static event mouse_wheel_event(const SDL_Event& native);
+		[[nodiscard]] static event key_event(const SDL_Event& native, event_type type);
 		void on_key_down(const SDL_Event& native, std::vector<event>& out_events);
 
 		SDL_Window* m_window = nullptr;

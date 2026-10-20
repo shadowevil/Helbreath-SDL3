@@ -84,6 +84,7 @@ namespace hb::server
 			*stat = hb::shared::net::character_stat_base;
 		}
 		row.level = first_level;
+		row.starter_items_granted = true; // HB-0629: an existing character, so the entry grants no creation set
 		entry.character.items = std::move(items);
 		hb::shared::net::world_enter_request request;
 		request.character = entry.character_name;

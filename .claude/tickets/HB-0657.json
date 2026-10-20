@@ -1,0 +1,20 @@
+{
+  "id": "HB-0657",
+  "summary": "Profession tooltip line breaks lost",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "client",
+  "created": "2026-10-19T19:35:01Z",
+  "updated": "2026-10-19T21:15:12Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0649"
+    ]
+  },
+  "body": "Hovering a Professions-tab row shows the tooltip on one line (\"MiningSkill 26 / 400Next point: 89.2%%\") instead of three lines (name / Skill x / y / Next point). Cause under investigation: rich_text layout (split_pieces) treats a newline as an ordinary character, so draw_hint_tooltip, which lays the text out through rich_text, cannot break a line.\n\n**Done when:** the tooltip reads as three lines in the running client.\n\nSource: user report with screenshot, 2026-10-19.\n\n**Fix, 2026-10-19:** cause was rich_text layout treating a newline as a plain character (lang.json key was fine). rich_text now honours a newline as a hard row break (blank row per extra newline). Built Debug and deployed; user to confirm in game.\n\nUser 2026-10-19: confirmed.\n"
+}

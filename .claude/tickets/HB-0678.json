@@ -1,0 +1,18 @@
+{
+  "id": "HB-0678",
+  "summary": "GM click-teleport: /teleport on|off, middle-click a tile, Teleport spell animation",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-20T03:34:19Z",
+  "updated": "2026-10-20T04:21:58Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User 2026-10-19: \"I would also like to enable GM teleportation via middle mouse click on the tile - using the same teleportation animation the spell uses. Enabled via /teleport on/off\".\n\n- /teleport on|off: a GM chat command, gated by role through the chat_commands table like the other GM commands.\n- While it is on, a middle click on a tile moves the GM there on the current map. The server is authoritative and checks the role and the toggle.\n- Uses the same depart/arrive animation the Teleport spell plays, so other players see it the same way.\n- PM defaults, to confirm with the user: the toggle is per session and off at login; same map only; the destination must pass the same validity rule as the Teleport spell; no range limit, no mana cost, no wind-up.\n\nCrosses three areas: sql (command row and localization keys), server (command and handler), client (middle-click input and packet). The packet and schema contracts are agreed before any side is written.\n\n## User confirmed (2026-10-19)\n- Toggle resets to off at each login: \"Correct\".\n- Current map only: \"Correct\".\n- No range limit, mana cost or casting delay: \"Correct\".\n- Server checks the GM rank and the toggle on every click: \"Absolutely. Required\".\n- Destination uses the Teleport spell validity rule: PM default, not commented on.\n\n- Destination uses the Teleport spell validity rule: user confirmed, \"Absolutely\".\n\nUser 2026-10-19 on the design: \"a GM tool should be a flag which just casts the spell bypassing any checks - or even just does it without any spell\". As built, this is the first option: one grants_mastery=false flag on schedule_spell_cast, with no mana, cooldown, arm, wind-up, range or Magic gain. The tile rule stays, per the earlier confirmation.\n\nUser 2026-10-19: \"If we were to remove the teleport spell, would it break the gm teleport? If yes, then we need to author it so it does not\". It would: the server looks the spell up by name, and the depart/arrive art arrives through spell 65. Rework: do the warp directly with the spell tile rule, and send the animation without the spell row. The server agent is proposing the shape.\n\n## Built and tested (2026-10-19)\nReviews: full, v2 security, delta. Self-tests and db_migrate_verify 10/10 pass; 0126 applied.\n\nIn game (test agent, temporary GM on pool04, since reverted): verified\n- silent while off\n- the on/off/toggle replies\n- exact landings at 5 and 14 tiles, with the in-place slide\n- refusals for wall, NPC and own tile\n- HUD and dialog block the click\n- no mana or Magic change\n- off after relogin\n- no raw keys\n\nIts finding (a dropped request locked middle-click for 10 s) is fixed with an owner-aware claim and a 0.5 s retry; client rebuilt.\n\nUnverified: the art on screen, facing, and the double-click guard (the bridge cannot reach it). Note: the account needs accounts.is_gm_available = 1 as well as character_roles.\n\n## Done (2026-10-19)\nUser hand-test: confirmed working as intended.\n"
+}

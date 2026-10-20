@@ -347,6 +347,11 @@ namespace hb::server
 		{
 			return; // a dead player cannot drop items onto the world - only revive
 		}
+		if (!items_may_leave(session, "drop"))
+		{
+			send_inventory_snapshot(session); // the client puts the item back
+			return;
+		}
 		// Any owned item may be dropped, equipped ones included (the slot is freed implicitly).
 		const auto found = find_inventory_item(session, request.guid);
 		if (found == session.inventory.end())

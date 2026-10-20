@@ -54,6 +54,7 @@
     <ClCompile Include="game\object_footprint.cpp" />
     <ClCompile Include="game\path_candidates.cpp" />
     <ClCompile Include="game\path_planner.cpp" />
+    <ClCompile Include="game\rock_pool.cpp" />
     <ClCompile Include="game\pathfinding.cpp" />
     <ClCompile Include="game\relationship.cpp" />
     <ClCompile Include="util\compression.cpp">
@@ -116,9 +117,12 @@
     <ClInclude Include="game\sprite_sheet.h" />
     <ClInclude Include="game\path_candidates.h" />
     <ClInclude Include="game\path_planner.h" />
+    <ClInclude Include="game\rock_pool.h" />
     <ClInclude Include="game\pathfinding.h" />
     <ClInclude Include="game\player.h" />
     <ClInclude Include="game\attack_reach.h" />
+    <ClInclude Include="game\profession.h" />
+    <ClInclude Include="game\skill_curve.h" />
     <ClInclude Include="game\ranged_attack.h" />
     <ClInclude Include="game\relationship.h" />
     <ClInclude Include="game\spell.h" />

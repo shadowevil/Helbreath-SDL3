@@ -764,6 +764,8 @@ namespace hb::shared::net
 		writer.write_u8(damage_allowed);
 		writer.write_u8(critical_strikes); // appended (HB-0424)
 		writer.write_u8(max_critical_strikes);
+		writer.write_u8(archetype_id); // appended (HB-0629, HB-0633)
+		writer.write_u32(character_id);
 		return writer.take();
 	}
 
@@ -801,6 +803,13 @@ namespace hb::shared::net
 			response.damage_allowed = reader.read_u8();
 			response.critical_strikes = reader.read_u8();
 			response.max_critical_strikes = reader.read_u8();
+			// the trailing pair is optional: absent on a server without it, so both stay 0
+			constexpr std::size_t identity_tail_bytes = sizeof(std::uint8_t) + sizeof(std::uint32_t);
+			if (reader.remaining() >= identity_tail_bytes)
+			{
+				response.archetype_id = reader.read_u8();
+				response.character_id = reader.read_u32();
+			}
 		});
 	}
 
@@ -2025,6 +2034,369 @@ namespace hb::shared::net
 			value.recipient_name = reader.read_fixed_string(character_name_size);
 			value.operation = static_cast<mail_operation>(operation);
 			return operation <= static_cast<std::uint8_t>(mail_operation::open);
+		});
+	}
+
+	message path_choice_request::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_u32(npc_guid);
+		writer.write_u8(archetype_id);
+		return writer.take();
+	}
+
+	std::optional<path_choice_request> path_choice_request::deserialize(const message& received)
+	{
+		return read_exact_message<path_choice_request>(received, [](payload_reader& reader, auto& value)
+		{
+			value.npc_guid = reader.read_u32();
+			value.archetype_id = reader.read_u8();
+			return true;
+		});
+	}
+
+	message path_choice_result::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_u8(static_cast<std::uint8_t>(result));
+		writer.write_u8(archetype_id);
+		const std::size_t count = std::min(spell_ids.size(), max_path_choice_spells);
+		writer.write_u8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i)
+		{
+			writer.write_u16(spell_ids[i]);
+		}
+		return writer.take();
+	}
+
+	std::optional<path_choice_result> path_choice_result::deserialize(const message& received)
+	{
+		return read_exact_message<path_choice_result>(received, [](payload_reader& reader, auto& value)
+		{
+			// the result passes unchecked: a client older than a new result falls back on it rather than hearing nothing
+			value.result = static_cast<path_choice_outcome>(reader.read_u8());
+			value.archetype_id = reader.read_u8();
+			const std::size_t count = reader.read_u8();
+			for (std::size_t i = 0; i < count && reader.is_valid(); ++i)
+			{
+				value.spell_ids.push_back(reader.read_u16());
+			}
+			return true;
+		});
+	}
+
+	message spell_grants::serialize() const
+	{
+		payload_writer writer(id);
+		const std::size_t count = std::min(spell_ids.size(), max_spell_grants);
+		writer.write_u8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i)
+		{
+			writer.write_u16(spell_ids[i]);
+		}
+		return writer.take();
+	}
+
+	std::optional<spell_grants> spell_grants::deserialize(const message& received)
+	{
+		return read_exact_message<spell_grants>(received, [](payload_reader& reader, auto& value)
+		{
+			const std::size_t count = reader.read_u8();
+			if (count > max_spell_grants)
+			{
+				return false;
+			}
+			for (std::size_t i = 0; i < count && reader.is_valid(); ++i)
+			{
+				value.spell_ids.push_back(reader.read_u16());
+			}
+			return true;
+		});
+	}
+
+	message profession_skills::serialize() const
+	{
+		payload_writer writer(id);
+		const std::size_t count = std::min(professions.size(), max_profession_skills);
+		writer.write_u8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i)
+		{
+			writer.write_u16(professions[i].profession_id);
+			writer.write_u16(professions[i].skill);
+			writer.write_u32(professions[i].progress);
+			writer.write_u32(professions[i].step_cost);
+		}
+		return writer.take();
+	}
+
+	std::optional<profession_skills> profession_skills::deserialize(const message& received)
+	{
+		return read_exact_message<profession_skills>(received, [](payload_reader& reader, auto& value)
+		{
+			const std::size_t count = reader.read_u8();
+			if (count > max_profession_skills)
+			{
+				return false;
+			}
+			for (std::size_t i = 0; i < count && reader.is_valid(); ++i)
+			{
+				profession_skill_entry entry;
+				entry.profession_id = reader.read_u16();
+				entry.skill = reader.read_u16();
+				entry.progress = reader.read_u32();
+				entry.step_cost = reader.read_u32();
+				value.professions.push_back(entry);
+			}
+			return true;
+		});
+	}
+
+	message profession_learn_request::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_u32(npc_guid);
+		writer.write_u16(profession_id);
+		return writer.take();
+	}
+
+	std::optional<profession_learn_request> profession_learn_request::deserialize(const message& received)
+	{
+		return read_exact_message<profession_learn_request>(received, [](payload_reader& reader, auto& value)
+		{
+			value.npc_guid = reader.read_u32();
+			value.profession_id = reader.read_u16();
+			return true;
+		});
+	}
+
+	message profession_unlearn_request::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_u16(profession_id);
+		return writer.take();
+	}
+
+	std::optional<profession_unlearn_request> profession_unlearn_request::deserialize(const message& received)
+	{
+		return read_exact_message<profession_unlearn_request>(received, [](payload_reader& reader, auto& value)
+		{
+			value.profession_id = reader.read_u16();
+			return true;
+		});
+	}
+
+	namespace
+	{
+		// The shared {u8 result, u16 profession_id} body of the learn and unlearn results.
+		void write_profession_outcome(payload_writer& writer, profession_outcome result, std::uint16_t profession_id)
+		{
+			writer.write_u8(static_cast<std::uint8_t>(result));
+			writer.write_u16(profession_id);
+		}
+
+		template <typename result_type>
+		[[nodiscard]] std::optional<result_type> read_profession_outcome(const message& received)
+		{
+			return read_exact_message<result_type>(received, [](payload_reader& reader, auto& value)
+			{
+				// the result passes unchecked: a client older than a new result falls back on it rather than hearing nothing
+				value.result = static_cast<profession_outcome>(reader.read_u8());
+				value.profession_id = reader.read_u16();
+				return true;
+			});
+		}
+	} // namespace
+
+	message profession_learn_result::serialize() const
+	{
+		payload_writer writer(id);
+		write_profession_outcome(writer, result, profession_id);
+		return writer.take();
+	}
+
+	std::optional<profession_learn_result> profession_learn_result::deserialize(const message& received)
+	{
+		return read_profession_outcome<profession_learn_result>(received);
+	}
+
+	message profession_unlearn_result::serialize() const
+	{
+		payload_writer writer(id);
+		write_profession_outcome(writer, result, profession_id);
+		return writer.take();
+	}
+
+	std::optional<profession_unlearn_result> profession_unlearn_result::deserialize(const message& received)
+	{
+		return read_profession_outcome<profession_unlearn_result>(received);
+	}
+
+	message place_gameobject_request::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_u64(item_guid);
+		writer.write_u16(static_cast<std::uint16_t>(x));
+		writer.write_u16(static_cast<std::uint16_t>(y));
+		return writer.take();
+	}
+
+	std::optional<place_gameobject_request> place_gameobject_request::deserialize(const message& received)
+	{
+		return read_exact_message<place_gameobject_request>(received, [](payload_reader& reader, auto& value)
+		{
+			value.item_guid = reader.read_u64();
+			value.x = static_cast<std::int16_t>(reader.read_u16());
+			value.y = static_cast<std::int16_t>(reader.read_u16());
+			return true;
+		});
+	}
+
+	message placed_object_lifetimes::serialize() const
+	{
+		payload_writer writer(id);
+		const std::size_t count = std::min(entries.size(), max_placed_object_lifetimes);
+		writer.write_u8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i)
+		{
+			writer.write_u32(entries[i].object_id);
+			writer.write_u32(entries[i].remaining_ms);
+			writer.write_u8(entries[i].flags);
+		}
+		return writer.take();
+	}
+
+	std::optional<placed_object_lifetimes> placed_object_lifetimes::deserialize(const message& received)
+	{
+		return read_exact_message<placed_object_lifetimes>(received, [](payload_reader& reader, auto& value)
+		{
+			const std::size_t count = reader.read_u8();
+			for (std::size_t i = 0; i < count && reader.is_valid(); ++i)
+			{
+				placed_object_lifetime_entry entry;
+				entry.object_id = reader.read_u32();
+				entry.remaining_ms = reader.read_u32();
+				entry.flags = reader.read_u8();
+				value.entries.push_back(entry);
+			}
+			return true;
+		});
+	}
+
+	message gm_teleport_visual::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_u32(mover_id);
+		writer.write_u16(from_x);
+		writer.write_u16(from_y);
+		writer.write_u16(to_x);
+		writer.write_u16(to_y);
+		writer.write_u8(direction);
+		return writer.take();
+	}
+
+	std::optional<gm_teleport_visual> gm_teleport_visual::deserialize(const message& received)
+	{
+		return read_exact_message<gm_teleport_visual>(received, [](payload_reader& reader, auto& value)
+		{
+			value.mover_id = reader.read_u32();
+			value.from_x = reader.read_u16();
+			value.from_y = reader.read_u16();
+			value.to_x = reader.read_u16();
+			value.to_y = reader.read_u16();
+			value.direction = reader.read_u8();
+			return true;
+		});
+	}
+
+	message gm_teleport_request::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_u16(tile_x);
+		writer.write_u16(tile_y);
+		return writer.take();
+	}
+
+	std::optional<gm_teleport_request> gm_teleport_request::deserialize(const message& received)
+	{
+		return read_exact_message<gm_teleport_request>(received, [](payload_reader& reader, auto& value)
+		{
+			value.tile_x = reader.read_u16();
+			value.tile_y = reader.read_u16();
+			return true;
+		});
+	}
+
+	message despawn_placed_object_request::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_u32(object_id);
+		return writer.take();
+	}
+
+	std::optional<despawn_placed_object_request> despawn_placed_object_request::deserialize(const message& received)
+	{
+		return read_exact_message<despawn_placed_object_request>(received, [](payload_reader& reader, auto& value)
+		{
+			value.object_id = reader.read_u32();
+			return true;
+		});
+	}
+
+	message cook_request::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_u32(object_id);
+		writer.write_u32(recipe_id);
+		writer.write_u16(count);
+		return writer.take();
+	}
+
+	std::optional<cook_request> cook_request::deserialize(const message& received)
+	{
+		return read_exact_message<cook_request>(received, [](payload_reader& reader, auto& value)
+		{
+			value.object_id = reader.read_u32();
+			value.recipe_id = reader.read_u32();
+			value.count = reader.read_u16();
+			return value.count >= 1 && value.count <= cook_count_max;
+		});
+	}
+
+	message cook_cancel_request::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_u32(object_id);
+		return writer.take();
+	}
+
+	std::optional<cook_cancel_request> cook_cancel_request::deserialize(const message& received)
+	{
+		return read_exact_message<cook_cancel_request>(received, [](payload_reader& reader, auto& value)
+		{
+			value.object_id = reader.read_u32();
+			return true;
+		});
+	}
+
+	message cook_progress::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_u8(static_cast<std::uint8_t>(state));
+		writer.write_u32(recipe_id);
+		writer.write_u16(remaining);
+		writer.write_u16(cook_ms);
+		return writer.take();
+	}
+
+	std::optional<cook_progress> cook_progress::deserialize(const message& received)
+	{
+		return read_exact_message<cook_progress>(received, [](payload_reader& reader, auto& value)
+		{
+			value.state = static_cast<cook_state>(reader.read_u8());
+			value.recipe_id = reader.read_u32();
+			value.remaining = reader.read_u16();
+			value.cook_ms = reader.read_u16();
+			return true;
 		});
 	}
 
@@ -3296,11 +3668,18 @@ namespace hb::shared::net
 			writer.write_u8(rows[i].use_range);
 			writer.write_u8(rows[i].action);
 			writer.write_u8(rows[i].action_kind);
+			writer.write_u8(rows[i].required_item_type);
+			writer.write_u8(rows[i].required_item_sub_type);
+			writer.write_u16(rows[i].required_skill);
+			writer.write_u16(rows[i].display_id);
+			writer.write_u16(rows[i].color_id);
 		}
 		return writer.take_bytes();
 	}
 
-	std::vector<gameobject_interaction_cache_row> parse_gameobject_interactions_blob(std::span<const std::uint8_t> bytes)
+	// one pass over the blob; `with_display` reads the trailing display_id (HB-0660), `with_color` the color_id after it
+	static std::vector<gameobject_interaction_cache_row> parse_gameobject_interactions_pass(
+		std::span<const std::uint8_t> bytes, bool with_display, bool with_color)
 	{
 		std::vector<gameobject_interaction_cache_row> rows;
 		payload_reader reader(bytes);
@@ -3313,13 +3692,34 @@ namespace hb::shared::net
 			row.use_range = reader.read_u8();
 			row.action = reader.read_u8();
 			row.action_kind = reader.read_u8();
+			row.required_item_type = reader.read_u8();
+			row.required_item_sub_type = reader.read_u8();
+			row.required_skill = reader.read_u16();
+			row.display_id = with_display ? reader.read_u16() : 0;
+			row.color_id = with_color ? reader.read_u16() : 0;
 			rows.push_back(row);
 		}
-		if (!reader.is_valid())
+		if (!reader.is_valid() || reader.remaining() != 0)
 		{
-			return {}; // corrupt blob -> no object is clickable until the next fetch (the server still validates)
+			return {}; // wrong layout or corrupt: the caller tries the other layout
 		}
 		return rows;
+	}
+
+	std::vector<gameobject_interaction_cache_row> parse_gameobject_interactions_blob(std::span<const std::uint8_t> bytes)
+	{
+		// the colour_id layout first, then the display_id one; a blob from before HB-0660 has no such field, so its rows read 0. An empty blob
+		// (zero types) parses the same either way.
+		std::vector<gameobject_interaction_cache_row> rows = parse_gameobject_interactions_pass(bytes, true, true);
+		if (rows.empty())
+		{
+			rows = parse_gameobject_interactions_pass(bytes, true, false);
+		}
+		if (rows.empty())
+		{
+			rows = parse_gameobject_interactions_pass(bytes, false, false);
+		}
+		return rows; // corrupt blob -> no object is clickable until the next fetch (the server still validates)
 	}
 
 	std::vector<std::uint8_t> serialize_object_footprints_blob(const std::vector<object_footprint_cache_row>& rows)
@@ -3339,6 +3739,7 @@ namespace hb::shared::net
 				writer.write_u8(static_cast<std::uint8_t>(row.tiles[tile].dx));
 				writer.write_u8(static_cast<std::uint8_t>(row.tiles[tile].dy));
 			}
+			writer.write_u8(row.no_see_through);
 		}
 		return writer.take_bytes();
 	}
@@ -3436,6 +3837,72 @@ namespace hb::shared::net
 		return table;
 	}
 
+	std::vector<std::uint8_t> serialize_archetypes_blob(const std::vector<archetype_cache_row>& rows)
+	{
+		payload_writer writer; // framing-free
+		const std::size_t count = std::min(rows.size(), max_archetype_entries);
+		writer.write_u8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i)
+		{
+			const archetype_cache_row& row = rows[i];
+			writer.write_u8(row.id);
+			writer.write_string(row.internal_name);
+			writer.write_u16(row.sort_order);
+			writer.write_u8(row.flags);
+			const std::size_t item_count = std::min(row.items.size(), max_archetype_entries);
+			writer.write_u8(static_cast<std::uint8_t>(item_count));
+			for (std::size_t item = 0; item < item_count; ++item)
+			{
+				writer.write_u16(row.items[item].item_id);
+				writer.write_u16(row.items[item].count);
+				writer.write_u8(row.items[item].is_equipped);
+			}
+			const std::size_t spell_count = std::min(row.spell_ids.size(), max_archetype_entries);
+			writer.write_u8(static_cast<std::uint8_t>(spell_count));
+			for (std::size_t spell = 0; spell < spell_count; ++spell)
+			{
+				writer.write_u16(row.spell_ids[spell]);
+			}
+		}
+		return writer.take_bytes();
+	}
+
+	std::vector<archetype_cache_row> parse_archetypes_blob(std::span<const std::uint8_t> bytes)
+	{
+		std::vector<archetype_cache_row> rows;
+		payload_reader reader(bytes);
+		const std::size_t count = reader.read_u8();
+		rows.reserve(count);
+		for (std::size_t i = 0; i < count && reader.is_valid(); ++i)
+		{
+			archetype_cache_row row;
+			row.id = reader.read_u8();
+			row.internal_name = reader.read_string();
+			row.sort_order = reader.read_u16();
+			row.flags = reader.read_u8();
+			const std::size_t item_count = reader.read_u8();
+			for (std::size_t item = 0; item < item_count && reader.is_valid(); ++item)
+			{
+				archetype_item_cache_row entry;
+				entry.item_id = reader.read_u16();
+				entry.count = reader.read_u16();
+				entry.is_equipped = reader.read_u8();
+				row.items.push_back(entry);
+			}
+			const std::size_t spell_count = reader.read_u8();
+			for (std::size_t spell = 0; spell < spell_count && reader.is_valid(); ++spell)
+			{
+				row.spell_ids.push_back(reader.read_u16());
+			}
+			rows.push_back(std::move(row));
+		}
+		if (!reader.is_valid() || reader.remaining() != 0)
+		{
+			return {};
+		}
+		return rows;
+	}
+
 	std::vector<std::uint8_t> serialize_masteries_blob(const std::vector<mastery_cache_row>& rows)
 	{
 		payload_writer writer; // framing-free
@@ -3496,6 +3963,128 @@ namespace hb::shared::net
 		return rows;
 	}
 
+	std::vector<std::uint8_t> serialize_professions_blob(const std::vector<profession_cache_row>& rows)
+	{
+		payload_writer writer; // framing-free
+		const std::size_t count = std::min(rows.size(), max_cache_rows);
+		writer.write_u16(static_cast<std::uint16_t>(count));
+		for (std::size_t i = 0; i < count; ++i)
+		{
+			writer.write_u16(rows[i].id);
+			writer.write_string(rows[i].internal_name);
+			writer.write_u16(rows[i].skill_max);
+			writer.write_u32(rows[i].learn_cost_gold);
+			writer.write_u8(rows[i].kind);
+		}
+		return writer.take_bytes();
+	}
+
+	// one pass over the blob; `with_kind` reads the trailing kind byte (HB-0661)
+	static std::vector<profession_cache_row> parse_professions_pass(std::span<const std::uint8_t> bytes, bool with_kind)
+	{
+		std::vector<profession_cache_row> rows;
+		payload_reader reader(bytes);
+		const std::size_t count = std::min<std::size_t>(reader.read_u16(), max_cache_rows);
+		rows.reserve(count);
+		for (std::size_t i = 0; i < count && reader.is_valid(); ++i)
+		{
+			profession_cache_row row;
+			row.id = reader.read_u16();
+			row.internal_name = reader.read_string();
+			row.skill_max = reader.read_u16();
+			row.learn_cost_gold = reader.read_u32();
+			row.kind = with_kind ? reader.read_u8() : 0;
+			rows.push_back(std::move(row));
+		}
+		if (!reader.is_valid() || reader.remaining() != 0)
+		{
+			return {}; // wrong layout or corrupt: the caller tries the other layout
+		}
+		return rows;
+	}
+
+	std::vector<profession_cache_row> parse_professions_blob(std::span<const std::uint8_t> bytes)
+	{
+		// the kind layout first; a blob from before HB-0661 has no kind byte, so its rows read 0. An empty blob parses
+		// the same either way.
+		std::vector<profession_cache_row> rows = parse_professions_pass(bytes, true);
+		if (rows.empty())
+		{
+			rows = parse_professions_pass(bytes, false);
+		}
+		return rows; // corrupt blob -> no roster until the next fetch
+	}
+
+	namespace
+	{
+		void write_recipe_items(payload_writer& writer, const std::vector<recipe_item_cache_row>& items)
+		{
+			constexpr std::size_t max_items = 0xff; // a u8 count
+			const std::size_t count = std::min(items.size(), max_items);
+			writer.write_u8(static_cast<std::uint8_t>(count));
+			for (std::size_t i = 0; i < count; ++i)
+			{
+				writer.write_u32(items[i].item_id);
+				writer.write_u16(items[i].qty);
+			}
+		}
+
+		void read_recipe_items(payload_reader& reader, std::vector<recipe_item_cache_row>& items)
+		{
+			const std::size_t count = reader.read_u8();
+			for (std::size_t i = 0; i < count && reader.is_valid(); ++i)
+			{
+				recipe_item_cache_row item;
+				item.item_id = reader.read_u32();
+				item.qty = reader.read_u16();
+				items.push_back(item);
+			}
+		}
+	} // namespace
+
+	std::vector<std::uint8_t> serialize_recipes_blob(const std::vector<recipe_cache_row>& rows)
+	{
+		payload_writer writer; // framing-free
+		const std::size_t count = std::min(rows.size(), max_cache_rows);
+		writer.write_u16(static_cast<std::uint16_t>(count));
+		for (std::size_t i = 0; i < count; ++i)
+		{
+			writer.write_u32(rows[i].id);
+			writer.write_u16(rows[i].profession_id);
+			writer.write_u16(rows[i].required_skill);
+			writer.write_u8(rows[i].station_type);
+			writer.write_u16(rows[i].cook_ms);
+			write_recipe_items(writer, rows[i].inputs);
+			write_recipe_items(writer, rows[i].outputs);
+		}
+		return writer.take_bytes();
+	}
+
+	std::vector<recipe_cache_row> parse_recipes_blob(std::span<const std::uint8_t> bytes)
+	{
+		std::vector<recipe_cache_row> rows;
+		payload_reader reader(bytes);
+		const std::size_t count = std::min<std::size_t>(reader.read_u16(), max_cache_rows);
+		rows.reserve(count);
+		for (std::size_t i = 0; i < count && reader.is_valid(); ++i)
+		{
+			recipe_cache_row row;
+			row.id = reader.read_u32();
+			row.profession_id = reader.read_u16();
+			row.required_skill = reader.read_u16();
+			row.station_type = reader.read_u8();
+			row.cook_ms = reader.read_u16();
+			read_recipe_items(reader, row.inputs);
+			read_recipe_items(reader, row.outputs);
+			rows.push_back(std::move(row));
+		}
+		if (!reader.is_valid())
+		{
+			return {}; // corrupt blob -> no recipes until the next fetch
+		}
+		return rows;
+	}
+
 	std::uint16_t appearance_color_or_first(std::span<const appearance_color_cache_row> palette,
 	                                        hb::shared::game::appearance_usage usage, std::uint16_t id)
 	{
@@ -3519,7 +4108,9 @@ namespace hb::shared::net
 		return first;
 	}
 
-	std::vector<object_footprint_cache_row> parse_object_footprints_blob(std::span<const std::uint8_t> bytes)
+	// one pass over the blob; `with_flag` reads the trailing no_see_through byte (HB-0655)
+	static std::vector<object_footprint_cache_row> parse_object_footprints_pass(std::span<const std::uint8_t> bytes,
+	                                                                           bool with_flag)
 	{
 		std::vector<object_footprint_cache_row> rows;
 		payload_reader reader(bytes);
@@ -3537,13 +4128,26 @@ namespace hb::shared::net
 				offset.dy = static_cast<std::int8_t>(reader.read_u8());
 				row.tiles.push_back(offset);
 			}
+			row.no_see_through = with_flag ? reader.read_u8() : 0;
 			rows.push_back(std::move(row));
 		}
-		if (!reader.is_valid())
+		if (!reader.is_valid() || reader.remaining() != 0)
 		{
-			return {}; // corrupt blob -> nothing blocks by footprint client-side until the next fetch (the server still does)
+			return {}; // wrong layout or corrupt: the caller tries the other layout
 		}
 		return rows;
+	}
+
+	std::vector<object_footprint_cache_row> parse_object_footprints_blob(std::span<const std::uint8_t> bytes)
+	{
+		// the flagged layout first; a blob from before HB-0655 has no flag byte, so its rows read with 0. An empty blob
+		// (zero types) parses the same either way.
+		std::vector<object_footprint_cache_row> rows = parse_object_footprints_pass(bytes, true);
+		if (rows.empty())
+		{
+			rows = parse_object_footprints_pass(bytes, false);
+		}
+		return rows; // corrupt blob -> nothing blocks by footprint client-side until the next fetch (the server still does)
 	}
 
 	std::vector<std::uint8_t> serialize_script_strings_blob(const std::vector<script_string_row>& rows)
@@ -4120,6 +4724,78 @@ namespace hb::shared::net
 			value.killed = reader.read_u8();
 			value.damage = reader.read_i32();
 		});
+	}
+
+	std::array<std::uint8_t, swing_resolution_entry_size> swing_resolution::encode() const
+	{
+		std::array<std::uint8_t, swing_resolution_entry_size> out{};
+		std::size_t at = 0;
+		const auto put = [&out, &at](std::uint32_t value, std::size_t bytes)
+		{
+			for (std::size_t i = 0; i < bytes; ++i)
+			{
+				out[at++] = static_cast<std::uint8_t>(value >> (i * units::bits_per_byte));
+			}
+		};
+		put(attacker_id, sizeof(std::uint32_t));
+		put(target_id, sizeof(std::uint32_t));
+		put(static_cast<std::uint8_t>(outcome), sizeof(std::uint8_t));
+		put(attack_type, sizeof(std::uint8_t));
+		put(static_cast<std::uint32_t>(damage), sizeof(std::int32_t));
+		put(killed, sizeof(std::uint8_t));
+		return out;
+	}
+
+	message swing_resolutions::serialize() const
+	{
+		payload_writer writer(id);
+		const std::size_t count = std::min(entries.size(), max_swing_resolution_entries);
+		writer.write_u8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i)
+		{
+			for (const std::uint8_t byte : entries[i].encode())
+			{
+				writer.write_u8(byte);
+			}
+		}
+		return writer.take();
+	}
+
+	std::optional<swing_resolutions> swing_resolutions::deserialize(const message& received)
+	{
+		payload_reader reader(received.payload);
+		if (static_cast<message_id>(reader.read_u16()) != id)
+		{
+			return std::nullopt;
+		}
+		const std::size_t count = reader.read_u8();
+		if (!reader.is_valid() || count == 0 || count > max_swing_resolution_entries)
+		{
+			return std::nullopt;
+		}
+		swing_resolutions bundle;
+		bundle.entries.reserve(count);
+		for (std::size_t i = 0; i < count; ++i)
+		{
+			swing_resolution entry;
+			entry.attacker_id = reader.read_u32();
+			entry.target_id = reader.read_u32();
+			const std::uint8_t outcome = reader.read_u8();
+			if (outcome > swing_outcome_last)
+			{
+				return std::nullopt;
+			}
+			entry.outcome = static_cast<swing_outcome>(outcome);
+			entry.attack_type = reader.read_u8();
+			entry.damage = reader.read_i32();
+			entry.killed = reader.read_u8();
+			bundle.entries.push_back(entry);
+		}
+		if (!reader.is_valid() || reader.remaining() != 0)
+		{
+			return std::nullopt; // short, or trailing bytes past the last entry
+		}
+		return bundle;
 	}
 
 	message entity_hp::serialize() const

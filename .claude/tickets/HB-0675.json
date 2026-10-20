@@ -1,0 +1,18 @@
+{
+  "id": "HB-0675",
+  "summary": "Farm dungeon entrance disabled on Elvine Farm (stairs lead nowhere)",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "sql",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-20T02:04:26Z",
+  "updated": "2026-10-20T02:04:26Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User 2026-10-19: the dungeon stairs on Elvine Farm are disabled (no teleport); likely the same on Aresden Farm. Wire them to the farm dungeon in a later fix.\n"
+}

@@ -241,7 +241,7 @@ namespace hb::client
 		}
 		if (item.object != nullptr)
 		{
-			if (!object_casts_shadow(item.object->display_id))
+			if (!object_shadows::casts(item.object->display_id))
 			{
 				return false; // decals, building parts and flat walk-on structures cast none
 			}
@@ -411,7 +411,7 @@ namespace hb::client
 		const int view_h = m_camera.view_height();
 		for (const auto& [object_id, object] : m_map_objects)
 		{
-			if (!object_is_tree(object.display_id))
+			if (!object_animations::is_tree(object.display_id))
 			{
 				continue;
 			}
@@ -579,10 +579,19 @@ namespace hb::client
 			}
 			else if (item.object != nullptr)
 			{
+				// only a listed object reaches here (caster_world_point); its knobs move and reshape the band
+				const object_shadows::caster* knobs = object_shadows::find(item.object->display_id);
+				if (knobs == nullptr)
+				{
+					return;
+				}
 				const object_art_ref art_ref = object_art_of(item.object->display_id);
-				const int anchor_x = origin_x + item.object->tile_x * tile_pixels - object_anchor_offset;
-				const int anchor_y = origin_y + item.object->tile_y * tile_pixels - object_anchor_offset;
-				art_ref.shadows->draw(target, shadow, art_ref.sheet, art_ref.frame, anchor_x, anchor_y, item.shadow_cast);
+				const int anchor_x =
+					origin_x + item.object->tile_x * tile_pixels - object_anchor_offset + knobs->offset_x;
+				const int anchor_y =
+					origin_y + item.object->tile_y * tile_pixels - object_anchor_offset + knobs->offset_y;
+				art_ref.shadows->draw(target, shadow, art_ref.sheet, art_ref.frame, anchor_x, anchor_y,
+				                      item.shadow_cast, object_shadows::bake_knobs_of(*knobs));
 			}
 			else if (item.entity != nullptr && item.status_casts_shadow)
 			{

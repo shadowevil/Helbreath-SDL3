@@ -1,0 +1,22 @@
+{
+  "id": "HB-0640",
+  "summary": "Import WoW-maker entity art: claygolem, anduindisguised, three chickens",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-19T02:51:02Z",
+  "updated": "2026-10-19T02:58:17Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "stage/client/data/entities.hba"
+    ],
+    "tickets": [
+      "HB-0638"
+    ]
+  },
+  "body": "User 2026-10-18: import WoW-maker entity art into entities.hba, art only (no creature or data rows), registered so a future creature can use the display id. Sources (hb-npc-wow-maker/sprite_output/npcs/): claygolem (00,01,03,04; no wound sheet), anduindisguised, chicken_black, chicken_lightbrown, chicken_white (00-04). Pivots = sprites.json offsets verbatim. Sounds: match how earlier WoW-maker entities were handled.\n\n## Evidence (done, 2026-10-18, client)\nPacked into stage/client/data/entities.hba with add_file + import_frames_json (direction-major, pivots = offsetX/offsetY verbatim, 64 frames per sheet); slot mapping as HB-0579/0580 (00->00, 01->01, 03->02 attack, 02->03 hit, 04->04). Registry: 88 clay_golem (00,01,02,04; no hit sheet), 89 anduin_disguised, 90 chicken_black, 91 chicken_light_brown, 92 chicken_white (all 00-04); entity_count 92; gap 84 untouched. Reloaded from disk: all 24 frame tables match sprites.json; clay_golem/02 and chicken_white/03 pixel-match their source PNGs. sha256 be64b213231f7b30cab2f740d8315f677ffa20fcc562841d67ee84fc198c4da5, 682 entries; deployed to bin/client (hash matches). Backup set 20261018-215056-wow-entities-batch. Sounds not imported: no earlier WoW-maker entity (black_cat, black_widow_spider, npc1) had its sounds imported; sounds.hba holds none.\n\n## Follow-up: clay golem v2 re-import (2026-10-18, client)\nThe user re-exported claygolem (00-04.png and sprites.json, timestamped 21:53:47-48; canvas 259, supersample 8). All five sheets were replaced in sprites/entities/clay_golem with replace_entry + import_frames_json, using pivots = offsetX/offsetY verbatim and the slot map 00->00, 01->01, 03->02 attack, 02->03 hit (02.png is \"fidget_glance\", the hit stand-in), 04->04. Each sheet now has 64 frames. After reloading from disk, all 5 frame tables match sprites.json, and clay_golem/03 frame 0 pixel-matches 02.png. Max frame heights: stand 92, walk 98, attack 125, hit 92, death 113. Max height above the pivot: 85, 89, 113, 85, 84. sha256 b36e2aa3f3b08ba1587d167540228a4925495f3dd26d21ec4a899681c59a49a7, 682 entries; deployed to bin/client (hash matches). Backup set 20261018-215432-hb0640-claygolem-v2.\nFINDING: entity_registry has display 13 AND display 88 both named \"clay_golem\", and the renderer resolves art by internal_name (sprites/entities/<name>/). The first HB-0640 import therefore overwrote the 1999 clay golem's 00/01/02/04 sheets, and this re-import also replaced its 03. Display 13 now draws the WoW golem. The 1999 art is in backup set 20261018-215056-wow-entities-batch. This needs a decision: rename display 88 (e.g. clay_golem_wow) and restore the 1999 sheets, or retire display 13.\n\n## Follow-up: golem split (2026-10-18, client)\nUser ruling: the two golems stay separate, and the new golem's internal name is `clay_golem_new`. In entity_registry.json, display 88 is now `clay_golem_new` and display 13 stays `clay_golem`. The v2 WoW art was moved with rename_entry to sprites/entities/clay_golem_new/00-04, keeping its frame tables (64 frames each). The 1999 sheets sprites/entities/clay_golem/00-04 were restored, slot 03 included, from backup set 20261018-215056-wow-entities-batch (32 frames each). The archive was reloaded from disk and checked. The 1999 sheets pixel-match the backup and their frame tables are identical. clay_golem_new sheets pixel-match the 21:53 export PNGs (slot map 00,01,03->02,02->03,04), and their frame tables match sprites.json. The archive has 687 entries, sha256 fa0deebd40fc42234b3aeacdddf4e0e301f88c59f99cfef94b45ee78fd75b4e1, deployed to bin/client with a matching hash. No references by name: src/client has none, lang.json has none, and the creature rows all point at display 13. Backup set 20261018-215637-hb0640-golem-split.\n"
+}

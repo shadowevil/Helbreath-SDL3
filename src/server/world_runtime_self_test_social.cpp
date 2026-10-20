@@ -1,12 +1,16 @@
 #include "world_runtime.h"
 
 #include "persistence_character.h"
+#include "persistence_player.h"
 #include "persistence_social.h"
 
+#include "shared/db/connection.h"
 #include "shared/net/protocol.h"
+#include "shared/util/log.h"
 #include "shared/util/self_test.h"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -574,6 +578,7 @@ namespace hb::server
 			}
 			values["id"] = character_id;
 			values["account_id"] = account_id;
+			values["starter_items_granted"] = std::int64_t{1}; // HB-0629: an existing character
 			values["name"] = name;
 			return write_op{write_kind::insert, schema_kind::player, std::string(characters_table), std::move(values),
 			                {{"id", character_id}}};
@@ -616,12 +621,10 @@ namespace hb::server
 		check(loaded.status == stored_character_status::loaded && same(loaded.friends, want_friends) &&
 		          same(loaded.ignores, {{ben_character, "Ben"}}),
 		      "social load: the lists keep their stored order, named by id, a listed character with no row skipped");
-		// an empty list is one read; a list of any length is two (HB-0624, was 1 + N)
-		constexpr std::size_t extra_reads = 2;
-		check(listed.reads() == bare_reads + extra_reads,
-		      "social load: each non-empty list costs two reads - its rows, then one read naming them all");
+		// HB-0635: every list is one read - its rows joined to their names - empty or not
+		check(listed.reads() == bare_reads, "social load: each list costs one read, its rows joined to their names");
 
-		// a stored list longer than a full one (written out of band) is named in chunks, every row still named
+		// a stored list longer than a full one (written out of band) is still one read, every row named
 		constexpr std::int64_t filler_base = 9400;
 		constexpr std::int64_t fillers = static_cast<std::int64_t>(hb::shared::net::max_social_ignores) + 5;
 		for (std::int64_t filler = 0; filler < fillers; ++filler)
@@ -631,17 +634,119 @@ namespace hb::server
 		}
 		probing_row_source long_list(store, "");
 		const stored_character crowded = load_stored_character(long_list, holder_character, holder_account);
-		constexpr std::size_t chunk_reads = 1;
 		check(crowded.status == stored_character_status::loaded &&
 		          crowded.ignores.size() == static_cast<std::size_t>(fillers) + 1 &&
 		          crowded.ignores.front().name == "Ben" && crowded.ignores.back().name == "Filler" + std::to_string(fillers - 1) &&
-		          long_list.reads() == listed.reads() + chunk_reads,
-		      "social load: a list past the cap is named in full-size chunks, padded IN lists naming each row once");
+		          long_list.reads() == listed.reads(),
+		      "social load: a list past the cap is one read, naming each row once");
 
 		probing_row_source failing(store, characters_table);
+		probing_row_source failing_list(store, character_friends_table);
 		check(load_stored_character(failing, holder_character, holder_account).status ==
-		          stored_character_status::read_failed,
+		              stored_character_status::read_failed &&
+		          load_stored_character(failing_list, holder_character, holder_account).status ==
+		              stored_character_status::read_failed,
 		      "social load: a failed read is read_failed, never a partial list");
+		return check.ok();
+	}
+
+	bool self_test_social_join(hb::shared::db::connection& shared)
+	{
+		using hb::shared::db::schema_kind;
+		if (!shared.attached(schema_kind::player) || !shared.attached(schema_kind::gamedata))
+		{
+			log::error("self-test: social list join needs the player and gamedata views attached");
+			return false;
+		}
+		hb::shared::util::self_test_checks check;
+		hb::shared::db::database& player = shared.view(schema_kind::player);
+		// Never committed: every probe row goes when the guard does.
+		hb::shared::db::database::transaction guard(player);
+		static constexpr std::int64_t probe_unix_seconds = 0;
+		static constexpr std::int64_t probe_appearance = 1; // appearance_colors ids start at 1
+		static constexpr std::int64_t probe_zero = 0;
+		static constexpr std::int64_t insert_failed = -1; // database::insert's failure value
+		static constexpr std::string_view probe_account = "hb0635prb";
+		static constexpr std::string_view probe_holder = "hb0635hold";
+		static constexpr std::string_view probe_first = "hb0635one";
+		static constexpr std::string_view probe_second = "hb0635two";
+		static constexpr std::string_view probe_email = "hb0635@probe.invalid";
+		static constexpr std::string_view probe_secret = "probe";
+		static constexpr std::array<std::string_view, 8> zero_columns{"sex",          "hair_style", "strength", "vitality",
+		                                                       "dexterity",    "intelligence", "magic",  "charisma"};
+		static constexpr std::array<std::string_view, 3> colour_columns{"skin", "hair_color", "underwear_color"};
+		static_assert(probe_account.size() <= hb::shared::net::account_name_size &&
+		                  probe_holder.size() <= hb::shared::net::character_name_size &&
+		                  probe_first.size() <= hb::shared::net::character_name_size &&
+		                  probe_second.size() <= hb::shared::net::character_name_size &&
+		                  probe_email.size() <= hb::shared::net::account_email_size,
+		              "the social join probe names must fit their columns");
+		const auto inserted = [](std::int64_t result, std::string_view what)
+		{
+			if (result == insert_failed)
+			{
+				log::error("self-test: social list join: inserting the probe {} failed", what);
+				return false;
+			}
+			return true;
+		};
+		const std::int64_t account_id = player.insert(std::string(accounts_table),
+		                                              {{"name", std::string(probe_account)},
+		                                               {"email", std::string(probe_email)},
+		                                               {"password_hash", std::string(probe_secret)},
+		                                               {"password_salt", std::string(probe_secret)},
+		                                               {"created_at", probe_unix_seconds}});
+		if (!inserted(account_id, "account"))
+		{
+			return false;
+		}
+		const auto character = [&player, account_id](std::string_view name)
+		{
+			hb::shared::db::fields values;
+			for (const std::string_view column : zero_columns)
+			{
+				values[std::string(column)] = probe_zero;
+			}
+			for (const std::string_view column : colour_columns)
+			{
+				values[std::string(column)] = probe_appearance;
+			}
+			values["account_id"] = account_id;
+			values["created_at"] = probe_unix_seconds;
+			values["name"] = std::string(name);
+			return player.insert(std::string(characters_table), values);
+		};
+		const std::int64_t holder = character(probe_holder);
+		const std::int64_t first = character(probe_first);
+		const std::int64_t second = character(probe_second);
+		if (!inserted(holder, "holder character") || !inserted(first, "first character") ||
+		    !inserted(second, "second character"))
+		{
+			return false;
+		}
+		const auto list_row = [&player, holder](std::string_view table, std::int64_t other)
+		{
+			return player.insert(std::string(table),
+			                     {{"character_id", holder}, {"other_character_id", other}, {"added_at", probe_unix_seconds}});
+		};
+		// written newest first: the list reads back in key order regardless
+		if (!inserted(list_row(character_friends_table, second), "second friend row") ||
+		    !inserted(list_row(character_friends_table, first), "first friend row") ||
+		    !inserted(list_row(character_ignores_table, second), "ignore row"))
+		{
+			return false;
+		}
+		connection_row_source source(shared);
+		const stored_character loaded = load_stored_character(source, holder, account_id);
+		const bool friends_named = loaded.friends.size() == 2 && loaded.friends[0].character_id == first &&
+		                           loaded.friends[0].name == probe_first && loaded.friends[1].character_id == second &&
+		                           loaded.friends[1].name == probe_second;
+		check(loaded.status == stored_character_status::loaded && friends_named && loaded.ignores.size() == 1 &&
+		          loaded.ignores[0].character_id == second && loaded.ignores[0].name == probe_second,
+		      "social join: the player schema's lists read in key order, each row named, one join a list");
+		const stored_character lonely = load_stored_character(source, first, account_id);
+		check(lonely.status == stored_character_status::loaded && lonely.friends.empty() && lonely.ignores.empty(),
+		      "social join: a character with no lists reads them empty");
 		return check.ok();
 	}
 

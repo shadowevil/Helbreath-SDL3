@@ -6,6 +6,7 @@
 
 #include "shared/game/item.h"
 #include "shared/game/ranged_attack.h"
+#include "shared/game/skill_curve.h"
 #include "shared/game/spell.h"
 
 #include <algorithm>
@@ -55,6 +56,8 @@ namespace hb::server
 		namespace game = hb::shared::game;
 		const int cast_on_attack = static_cast<int>(game::item_effect::cast_on_attack);
 		const int on_attack = static_cast<int>(game::effect_trigger::on_attack);
+		const int grants_spell = static_cast<int>(game::item_effect::grants_spell_while_equipped);
+		const int on_equip = static_cast<int>(game::effect_trigger::on_equip);
 		for (const auto& [id, item] : items.definitions())
 		{
 			for (const int effect_id : item.effect_ids)
@@ -77,6 +80,13 @@ namespace hb::server
 					                    item.item_name, item.id, effect->id, effect->kind, effect->trigger);
 					return false;
 				}
+				if (effect->kind == grants_spell && (effect->trigger != on_equip || !item.is_equippable))
+				{
+					fault = std::format("items: '{}' (id {}) effect {} grants a spell with trigger {}; "
+					                    "grants_spell_while_equipped needs on_equip on an equippable item",
+					                    item.item_name, item.id, effect->id, effect->trigger);
+					return false;
+				}
 				if (effect->kind == cast_on_attack &&
 				    !game::is_melee_weapon_slot(static_cast<game::equip_position>(item.equip_position)))
 				{
@@ -85,15 +95,16 @@ namespace hb::server
 					                    item.item_name, item.id, item.equip_position);
 					return false;
 				}
-				if (effect->kind != cast_on_attack && effect->kind != static_cast<int>(game::item_effect::cast_on_self))
+				if (effect->kind != cast_on_attack && effect->kind != grants_spell &&
+				    effect->kind != static_cast<int>(game::item_effect::cast_on_self))
 				{
 					continue;
 				}
-				const spell_definition* spell = spells.definition_of(effect->value_min);
+				const spell_definition* spell = spells.definition_of(effect->spell_id);
 				if (spell == nullptr || spell->behaviour == static_cast<int>(game::spell_behaviour::unimplemented))
 				{
 					fault = std::format("items: '{}' (id {}) effect {} casts spell {}, which is not castable",
-					                    item.item_name, item.id, effect->id, effect->value_min);
+					                    item.item_name, item.id, effect->id, effect->spell_id);
 					return false;
 				}
 			}
@@ -169,38 +180,16 @@ namespace hb::server
 
 	std::uint32_t world_runtime::mastery_step_cost(int from_mastery, int top_step_cost)
 	{
-		// Integer ceiling: a double rounds (n+1)^3/100^3 up by one at n = 9, 19, 39, 79, 89.
-		const auto reach = static_cast<std::uint64_t>(std::max(0, from_mastery + 1));
-		const auto top = static_cast<std::uint64_t>(std::max(0, top_step_cost));
-		const std::uint64_t cost = (top * reach * reach * reach + mastery_curve_divisor - 1) / mastery_curve_divisor;
-		return static_cast<std::uint32_t>(std::max<std::uint64_t>(mastery_step_cost_floor, cost));
+		// HB-0645: the curve is shared with professions (shared/game/skill_curve.h); masteries span 0..100.
+		return hb::shared::game::skill_step_cost(mastery_curve, from_mastery, top_step_cost);
 	}
 
 	world_runtime::mastery_advance world_runtime::advance_mastery(int mastery, std::uint32_t progress,
 	                                                             std::uint32_t units, int top_step_cost)
 	{
-		constexpr int top = hb::shared::net::mastery_max;
-		if (mastery >= top)
-		{
-			return mastery_advance{.mastery = top, .progress = 0};
-		}
-		// 64-bit while summing, so a progress near the u32 top cannot wrap.
-		std::uint64_t pool = static_cast<std::uint64_t>(progress) + units;
-		while (mastery < top)
-		{
-			const std::uint32_t cost = mastery_step_cost(mastery, top_step_cost);
-			if (pool < cost)
-			{
-				break;
-			}
-			pool -= cost;
-			++mastery;
-		}
-		if (mastery >= top)
-		{
-			pool = 0; // at 100 progress stops
-		}
-		return mastery_advance{.mastery = mastery, .progress = static_cast<std::uint32_t>(pool)};
+		const hb::shared::game::skill_advance after =
+			hb::shared::game::advance_skill(mastery_curve, mastery, progress, units, top_step_cost);
+		return mastery_advance{.mastery = after.value, .progress = after.progress};
 	}
 
 	void world_runtime::load_mastery_step_costs(hb::shared::db::database& world)

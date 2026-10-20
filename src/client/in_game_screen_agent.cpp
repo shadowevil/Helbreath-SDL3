@@ -2,6 +2,7 @@
 
 #include "agent_journal.h" // gated internally by DEF_CLAUDE_TESTING
 #include "content_cache.h"
+#include "object_shadows.h"
 #include "sprite.h"
 
 #include "shared/game/entity_action.h" // post_action_move_hold_seconds, shared with the server
@@ -42,6 +43,26 @@ namespace hb::client
 	namespace units = hb::shared::units;
 
 #ifdef DEF_CLAUDE_TESTING
+	namespace
+	{
+		// A swing_resolution's outcome as the journal names it.
+		std::string_view swing_outcome_name(hb::shared::net::swing_outcome outcome)
+		{
+			switch (outcome)
+			{
+			case hb::shared::net::swing_outcome::landed:
+				return "landed";
+			case hb::shared::net::swing_outcome::evaded:
+				return "evaded";
+			case hb::shared::net::swing_outcome::missed:
+				return "missed";
+			case hb::shared::net::swing_outcome::cancelled:
+				return "cancelled";
+			}
+			return "unknown";
+		}
+	}
+
 	// Streamed-entity journal records, so a two-client test can assert what each client saw.
 	void in_game_screen::journal_entity_moved(std::uint32_t object_id, int x, int y, bool running)
 	{
@@ -138,10 +159,25 @@ namespace hb::client
 				.add("stance", static_cast<int>(event.stance))
 				.add("hit", event.hit == hb::shared::net::attack_hit_landed)
 				.add("evaded", event.hit == hb::shared::net::attack_hit_evaded)
+				.add("pending", event.hit == hb::shared::net::attack_hit_pending)
 				.add("killed", event.killed != 0)
 				.add("damage", static_cast<int>(event.damage))
 				.add("delivery", delivery_name)
 				.add("no_ammo", event.no_ammo);
+		});
+	}
+
+	void in_game_screen::journal_swing_resolution(const hb::shared::net::swing_resolution& resolution)
+	{
+		const std::string_view outcome_name = swing_outcome_name(resolution.outcome);
+		journal_record(journal_channel::state_entity, "swing_resolution", [&](journal_fields& fields)
+		{
+			fields.add("attacker_id", resolution.attacker_id)
+				.add("target_id", resolution.target_id)
+				.add("outcome", outcome_name)
+				.add("attack_type", static_cast<int>(resolution.attack_type))
+				.add("killed", resolution.killed != 0)
+				.add("damage", static_cast<int>(resolution.damage));
 		});
 	}
 
@@ -297,7 +333,7 @@ namespace hb::client
 				.add("target_id", static_cast<std::int64_t>(target_id))
 				.add("on_self", on_self)
 				.add("safe_mode", spell_safe_attack_armed())
-				.add("force_held", m_context.ctrl_down)
+				.add("force_held", action_held(input_action::attack_friendly))
 				.add("tile_x", aim.x)
 				.add("tile_y", aim.y)
 				.add("cursor_tile_x", cursor_tile.x)
@@ -321,18 +357,13 @@ namespace hb::client
 		}
 		probe["combat_stance"] = m_player.is_combat_stance();
 		probe["player_dead"] = m_player_dead;
-		// HB-0348: the haze fields (shader or plain), and the live and drawn motes
+		// HB-0348: the live and drawn motes of the teleport pads
 		probe["teleport_smoke"] = {{"enabled", m_teleport_smoke.enabled()},
 		                           {"teleport_tiles", m_teleport_tiles.size()},
-		                           {"field_tiles", m_teleport_smoke.tile_count()},
-		                           {"fields", m_teleport_smoke.group_count()},
-		                           {"fields_drawn", m_teleport_smoke.groups_drawn()},
-		                           {"shader", m_teleport_smoke.shader_drawn()},
 		                           {"motes", m_teleport_smoke.mote_count()},
 		                           {"motes_drawn", m_teleport_smoke.motes_drawn()},
 		                           {"blooms_drawn", m_teleport_smoke.blooms_drawn()},
 		                           {"mote_lights", m_teleport_smoke.lights_declared()},
-		                           {"glows_drawn", m_teleport_smoke.glows_drawn()},
 		                           {"depth_tested", m_teleport_smoke_tested},
 		                           {"repaints", m_teleport_smoke.repaints()}};
 		// HB-0411: the teleport glide (progress 0..1 of its eased clock, 0 when none) and the camera it moves
@@ -390,7 +421,7 @@ namespace hb::client
 		                                       {"arcs", strike_cost.arcs}};
 		// The two attack_modes halves a request would carry now (HB-0378); a cast's targeting reads the latch alone.
 		probe["safe_mode"] = m_context.game.safe_attack; // the sticky Home-key latch
-		probe["force_held"] = m_context.ctrl_down;       // hardware Ctrl or the bridge's modifier latch
+		probe["force_held"] = action_held(input_action::attack_friendly);       // hardware Ctrl or the bridge's modifier latch
 
 		// The two Illusion states, neither answerable from a screenshot.
 		probe["illusion_disguises_factions"] = illusion_disguises_factions();
@@ -511,7 +542,9 @@ namespace hb::client
 						                              : rel == game::relationship::friendly ? "friendly"
 						                                                                    : "neutral";
 						// The plate's two lines as text, so a harness can assert the identity mask.
-						probe["plate_name"] = plate_name_of(*remote);
+						const plate_heading heading = plate_heading_of(*remote);
+						probe["plate_name"] = heading.name;
+						probe["plate_role"] = heading.role; // HB-0638 title line, empty when untitled
 						probe["plate_summon_countdown"] = plate_summon_countdown_of(*remote);
 						probe["plate_allegiance"] = plate_allegiance_of(subject, hit.is_player);
 						// the script subtitle lines between them, top to bottom, as drawn (HB-0395)
@@ -638,6 +671,13 @@ namespace hb::client
 		// set_time_of_day's freeze (lighting only), null while the sky follows the server; flat for wait_for
 		state["sky_time_override"] =
 			m_agent_sky_time_override ? nlohmann::json(*m_agent_sky_time_override) : nlohmann::json(nullptr);
+		// HB-0680: the shadow editor's mode, the picked object's display id (null when none) and the unsaved edits
+		state["shadow_editor"] = {{"on", m_context.game.debug_shadow_editor},
+		                          {"dialog_open", m_dialogs.is_open(dialog_id::shadow_editor)},
+		                          {"target_display_id", m_map_objects.contains(m_debug_target_object)
+		                                                    ? nlohmann::json(m_map_objects.at(m_debug_target_object).display_id)
+		                                                    : nlohmann::json(nullptr)},
+		                          {"unsaved_ids", object_shadows::session_edited_ids()}};
 		if (m_phase == phase::entered)
 		{
 			state["self_box"] = nlohmann::json::parse(agent_self_box_json());
@@ -1269,6 +1309,7 @@ namespace hb::client
 		m_attack_target_id = 0;
 		m_pending_interact_id = 0;
 		set_pending_object_use(0, pending_use_walk_to);
+		m_strike_object_id = 0; // HB-0645: and any resource strike
 		m_mouse_held = false;
 		m_agent_walk_outcome = agent_walk_outcome::none;
 		m_agent_walk_source = agent_walk_source_bridge;

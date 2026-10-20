@@ -1,18 +1,18 @@
 {
   "id": "HB-0634",
   "summary": "Chat /r and /reply <message> to the last whisperer",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "server",
   "target_patch": "next",
   "tags": [],
   "author": "user",
   "created": "2026-10-18T15:52:58Z",
-  "updated": "2026-10-18T15:52:58Z",
+  "updated": "2026-10-20T04:21:59Z",
   "links": {
     "commits": [],
     "files": [],
     "tickets": []
   },
-  "body": "/r <message> and /reply <message> whisper the last player who whispered you, and set the whisper state as /to <name> does. Lang keys for any new feedback go in lang.json in the same change.\n"
+  "body": "/r <message> and /reply <message> whisper the last player who whispered you, and set the whisper state as /to <name> does. Lang keys for any new feedback go in lang.json in the same change.\n\n## Test agent, 3 clients (2026-10-19)\nPool04/05/06 on the running servers. Seven cases verified:\n- no prior whisper: refused with \"No one has whispered you yet.\"\n- /r and /reply go to the whisperer\n- the reply target follows the latest whisperer, and an outgoing whisper does not change it\n- an offline target is refused with \"<name> is not online.\"\n- an empty /r is refused client-side with \"Missing argument: message\"\n\nNo raw keys seen on screen.\n\nOpen observation: the chatcmd.reply.ok row (\"Replying to {0}.\") never shows; only the \"[To X]: ...\" echo appears.\n\n## Done (2026-10-19)\nUser hand-test: confirmed working as intended.\n"
 }

@@ -1,5 +1,6 @@
 -- 2026-10-11: item ids remapped to the Item Forge rebuild (world data 0040; old -> new in its header). Prose below
 -- that names old ids or items (wizard_hat, slime_jelly, trousers, long_bow) predates it; the VALUES rows are current.
+-- 2026-10-19 (HB-0674): slot 6 is item 136 raw_walleye (the plain walleye, 11, is retired); item 10 is cooked_meat.
 -- hb_player DEV FIXTURE - the in-game test kit for ONE character, named by the caller. NOT A MIGRATION.
 --
 -- This file lives in stage/server/db/dev/, which is not a data-migration directory. hb_schema runs only
@@ -57,9 +58,9 @@
 --                                                            a destructible stored NULL (HB-0135)
 --   4    3  small_health_potion 5     bag        0 (none)    USE-EFFECT (heal 5-35), QUANTITY, sells
 --                                                            for 100
---   5    13 meat               5      bag        0 (none)    food USE-EFFECT (satiate 5-15%), and a
+--   5    10 cooked_meat        5      bag        0 (none)    food USE-EFFECT (satiate 10-20%), and a
 --                                                            not_sellable notice (sell_price 0)
---   6    10 slime_jelly        10     bag        0 (none)    the sellable non-equip stack (100 each),
+--   6    136 raw_walleye       10     bag        0 (none)    the sellable non-equip stack (max_stack 25),
 --                                                            partial-stack sale, buy-back
 --   7    12 gold               10000  bag        NULL (none) currency: Tom's smithy (180 / 320),
 --                                                            Marta (110..450) and the wizard tower
@@ -69,6 +70,8 @@
 --                                                            hand), then shoot; durability row (HB-0375)
 --   9    18 arrow              1000   bag        0 (none)    the ammunition, one full stack (max_stack 1000):
 --                                                            a shot spends one; Tom sells more at 1 gold
+--   10   14 pick_axe           1      bag       1000/1000   Mining's tool: EQUIP it, then strike the rocks
+--                                                            east of the Training Dummy (HB-0645)
 --
 -- ONE STACK PER ITEM (HB-0376, user rule 2026-10-06): the kit holds each item_id once (kit_items.item_id is UNIQUE
 -- below, so a second row of one item cannot be written into the kit), and a re-kit that finds drift deletes ALL
@@ -77,7 +80,7 @@
 -- 1000 is exactly it). To top up one held stack instead of resetting, use player_grant_bow_and_arrows.sql.
 --
 -- The limit counts SLOTS (HB-0282): a stack is one slot, worn pieces count, gold takes none. The kit
--- holds few slots (nine) against inventory_item_max 50, so purchases and pickups fit. hunger is set to 50 and
+-- holds few slots (ten) against inventory_item_max 50, so purchases and pickups fit. hunger is set to 50 and
 -- cur_hp to 30 so a potion, a meal and the Heal spell each move a bar visibly (a use at full still
 -- spends the item and restores 0 - apply_item_effect). HP regenerates, so use them early.
 --
@@ -156,6 +159,7 @@
 -- TO REMOVE THE KIT (leaves the account, character, level and stats in place; <Character> is its name):
 --   DELETE FROM player_items WHERE character_id = (SELECT id FROM characters WHERE name = '<Character>');
 --   DELETE FROM character_spells WHERE character_id = (SELECT id FROM characters WHERE name = '<Character>');
+--   DELETE FROM character_professions WHERE character_id = (SELECT id FROM characters WHERE name = '<Character>');
 --
 -- HOW TO RUN IT (PowerShell, from the repo root; the servers may stay up). -Query runs first, in the
 -- same session as -InputFile, so it is where the two parameters are set; -AllowWrite is required
@@ -167,7 +171,7 @@
 -- throws with mysql.exe's error text, which names the refusing CHECK. hb_world is named in the SQL: it
 -- is the world schema's name in every channel (a scratch run substitutes its own hb_verify_ name).
 --
--- AND VERIFY IT (read-only; put the character's name in the three places). Expect 10 item rows (3 at
+-- AND VERIFY IT (read-only; put the character's name in the three places). Expect 11 item rows (3 at
 -- location 1), the shield at 350 of 1000, the hat and the gold NULL, the four spells, and level 8 /
 -- int 26 / unspent 5:
 --   Invoke-HbMysql -Schema hb_player -Query "SELECT pi.guid, pi.item_id, i.item_name, pi.quantity, pi.location, pi.pos_x, pi.pos_y, pi.pos_z, pi.current_durability, i.max_durability FROM player_items pi JOIN characters ch ON ch.id = pi.character_id JOIN hb_world.items i ON i.id = pi.item_id WHERE ch.name = '<Character>' ORDER BY pi.pos_z; SELECT cs.spell_id, s.spell_name FROM character_spells cs JOIN characters ch ON ch.id = cs.character_id JOIN hb_world.spells s ON s.id = cs.spell_id WHERE ch.name = '<Character>' ORDER BY 2; SELECT level, strength, vitality, dexterity, intelligence, magic, spirit, agility, unspent_stat_points, experience, hunger, cur_hp, cur_mp, cur_sp FROM characters WHERE name = '<Character>'"
@@ -224,11 +228,12 @@ INSERT INTO kit_items (slot, item_id, quantity, location, pos_x, pos_y, pos_z, c
 	(2, 37,     1, 1, 157,  93, 3,  250), -- boots, worn
 	(3, 23,     1, 0, 173,  93, 4, NULL), -- aresdens_hero_cap, in the bag: the equip leg; a destructible stored NULL
 	(4, 41,     5, 0, 189,  93, 5,    0), -- small_health_potion x5
-	(5, 10,     5, 0, 125, 109, 6,    0), -- meat x5
-	(6, 11,    10, 0, 141, 109, 7,    0), -- walleye x10, the sellable stack
+	(5, 10,     5, 0, 125, 109, 6,    0), -- cooked_meat x5
+	(6, 136,   10, 0, 141, 109, 7,    0), -- raw_walleye x10, the sellable stack
 	(7,  1, 10000, 0, 157, 109, 8, NULL), -- gold; a stackable (max_durability 0) stored NULL
 	(8,  6,     1, 0, 173, 109, 9,  300), -- short_bow, in the bag: equip it, then shoot (HB-0375); full durability
-	(9,  7,  1000, 0, 189, 109, 10,   0); -- arrows x1000, one full stack (HB-0375); max_durability 0 stored 0 like the potions
+	(9,  7,  1000, 0, 189, 109, 10,   0), -- arrows x1000, one full stack (HB-0375); max_durability 0 stored 0 like the potions
+	(10, 14,    1, 0, 125, 125, 11, 1000); -- pick_axe, in the bag: equip it to mine (HB-0645); full durability
 
 -- The spell book, by name; each name resolved to hb_world's spells(id). A name hb_world does not hold
 -- stays NULL, and the guard after it refuses the run by name. The collation is spells.spell_name's, so
@@ -311,6 +316,14 @@ INSERT INTO character_spells (account_id, character_id, spell_id)
 	WHERE @kit_spells_drifted = 1
 	ORDER BY k.spell_name;
 
+-- 6b. Professions (HB-0645): Mining at skill 1, no progress, and no other profession. learned_at is kept when the
+--     row is already right, so an unchanged re-kit writes nothing.
+DELETE FROM character_professions
+	WHERE character_id = @kit_character_id
+	  AND NOT (profession_id = 1 AND skill = 1 AND progress = 0);
+INSERT IGNORE INTO character_professions (character_id, profession_id, skill, progress, learned_at)
+	VALUES (@kit_character_id, 1, 1, 0, UNIX_TIMESTAMP());
+
 -- 7. The character: level 8, int 26, 5 unspent (the arithmetic is in THE STAT BLOCK), hunger 50 and
 --    cur_hp 30 so the consumables show, full MP / SP. Written only when a column differs; <=> is
 --    MySQL's NULL-safe equality.
@@ -328,12 +341,15 @@ UPDATE characters
 	    hunger = 50,
 	    cur_hp = 30,
 	    cur_mp = NULL,
-	    cur_sp = NULL
+	    cur_sp = NULL,
+	    -- HB-0629: the kit IS the creation items; the world must not grant them again on first entry.
+	    starter_items_granted = 1
 	WHERE id = @kit_character_id
 	  AND NOT (level <=> 8 AND experience <=> 0
 	           AND strength <=> 16 AND vitality <=> 12 AND dexterity <=> 12 AND intelligence <=> 26
 	           AND magic <=> 10 AND spirit <=> 10 AND agility <=> 10 AND unspent_stat_points <=> 5
-	           AND hunger <=> 50 AND cur_hp <=> 30 AND cur_mp <=> NULL AND cur_sp <=> NULL);
+	           AND hunger <=> 50 AND cur_hp <=> 30 AND cur_mp <=> NULL AND cur_sp <=> NULL
+	           AND starter_items_granted <=> 1);
 
 DROP TEMPORARY TABLE kit_spell_guard;
 DROP TEMPORARY TABLE kit_spells;

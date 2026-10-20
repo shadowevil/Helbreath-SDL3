@@ -382,6 +382,13 @@ namespace hb::client
 					element_font.draw_text(target, reason, reason_x, sub_y, ui_colors::spell_disabled);
 				}
 			}
+			// a gear-granted row says where it came from, on the reason's spot when no reason holds it (HB-0643)
+			else if (!studying && entry.from_equipment)
+			{
+				const std::string_view marker = lang::get("spellbook.from_equipment");
+				element_font.draw_text(target, marker, mana_right - element_font.measure_text(marker), sub_y,
+				                       ui_colors::panel_hint);
+			}
 			if (studying)
 			{
 				render_study_tail(target, ctx, entry, mana_right, name_y, sub_y);

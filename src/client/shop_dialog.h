@@ -5,6 +5,8 @@
 #include "drag_payload.h"     // drag_payload + drag_source_kind (the Sell tab's drop gate)
 #include "inventory_panel.h"  // panel_item (the shared item-surface unit) + render_item_tooltip
 #include "item_drop_target.h" // the Sell tab opts INTO receiving a dropped bag item (-> sell)
+#include "ui_count_stepper.h" // draw_count_readout - a Buy ware's quantity box
+#include "ui_item_row.h"      // item_row - the card each ware and sold row draws on
 #include "ui_layout.h"        // row_list - the Buy and Sell card lists
 #include "ui_stepper.h"       // kit_stepper - a Buy ware's quantity
 #include "ui_text_memo.h"     // text_memo - the card names and price widths, measured once per bake
@@ -85,11 +87,6 @@ namespace hb::client
 		[[nodiscard]] static std::pair<int, int> coin_dims(screen_context& ctx, std::uint32_t currency_item_id);
 		static constexpr std::size_t amount_width_cache_cap = 512; // past this many the memo starts over
 	};
-
-	// Draws the item's pack sprite fitted inside `area` (down-only, aspect-kept, centred, unclipped), so an item
-	// reads at one size across the shop lists and the confirm.
-	void draw_shop_item_icon(renderer& target, screen_context& ctx, const rect& area, const panel_item& item,
-	                         int wearer_sex);
 
 	// The in-game Shop window: Buy (a search + filter header over the ware list, and a buy-back slot), Sell (a
 	// drop target listing the buy-back pool) and the optional Repair tab (a drop slot).
@@ -208,12 +205,9 @@ namespace hb::client
 		// the shortest panel the view fit may cut to: two fewer cards on show, the header, tabs and footer kept whole
 		static constexpr int fit_min_panel_height = panel_height - 2 * row_h;
 		static constexpr int card_gap = 4; // an even gap above + between cards (each card is row_h - card_gap tall)
-		static constexpr int card_pad = 6; // padding inside a card
-		static constexpr int card_text_top = 6;  // the price + name line, down from the card top
-		static constexpr int icon_dim = 40;
-		static constexpr int icon_text_gap = 8;  // between the card icon and its text column
+		static constexpr int card_pad = item_row::card_pad; // the kit row's padding, which the card controls share
 		static constexpr int name_price_gap = 6; // the name stops this short of the price
-		static constexpr int subtitle_gap = 3;   // between the name and the "type - sub-type" line
+		// the card's own tuned 15 / 3 (count_stepper's dialog fields use 16 / 8): kept so the card row's shipped look is unchanged
 		static constexpr int step_size = 15; // +/- stepper footprint
 		static constexpr int stepper_gap = 3; // between each stepper and the quantity box
 		static constexpr int qty_box_w = 26; // the numeric quantity box between the steppers
@@ -244,7 +238,6 @@ namespace hb::client
 		static constexpr int search_width_percent = 42; // the search field's share of the header row
 		static constexpr int percent_whole = 100;
 		static constexpr std::size_t search_max_chars = 24;
-		static constexpr std::string_view ellipsis = "..."; // truncate_ellipsis's trailing mark
 
 		// the drop cue reads as a banner over the darkened list, so it is drawn at twice the body-bold size
 		static constexpr float sell_overlay_text_scale = 2.0f;
@@ -280,15 +273,8 @@ namespace hb::client
 		{
 			return entry.stackable && entry.purchase_max > 0;
 		}
-		// truncates `text` with a trailing "..." so it fits within max_width; returns it whole when it already fits
-		[[nodiscard]] static std::string truncate_ellipsis(font& f, std::string_view text, int max_width);
 		static constexpr int search_hint_inset = 6; // the search placeholder, in from the field's left edge
-		// truncate_ellipsis, fitted once per (face bake, width, text) and reused while the list redraws
-		[[nodiscard]] const std::string& fitted(font& f, std::string_view text, int max_width) const;
-		static constexpr std::size_t fitted_cache_cap = 512; // past this many the memo starts over
-		mutable text_memo<std::string> m_fitted{fitted_cache_cap};
-		// "Weapon - Dagger" (type + sub-type), or just the type when there is no sub-type
-		[[nodiscard]] static std::string entry_subtitle(const panel_item& item);
+		item_row m_item_row; // the kit card under every ware and sold row (its fitted names are memoised there)
 
 		void ensure_controls(screen_context& ctx); // build the search field once
 		void layout_header_controls(const rect& header); // place the search field + dropdowns (render + event share)

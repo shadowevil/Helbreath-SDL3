@@ -1,0 +1,20 @@
+{
+  "id": "HB-0681",
+  "summary": "See-through bubble morphs around an object's unwalkable footprint tiles",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-20T14:06:29Z",
+  "updated": "2026-10-20T14:48:16Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/client/in_game_screen_occlusion.cpp"
+    ],
+    "tickets": []
+  },
+  "body": "User request 2026-10-20: \"block the see through object bubble when the player is behind, if the tile is unwalkable\" - \"similar to buildings or tree's, we want to keep the object's opacity where the object has unwalkable tiles, maybe even slightly more with a fade effect instead of a harsh line.\" Clarified: \"the unwalkable tiles would morph the bubble so that the bubble doesn't intrude on the unwalkable tiles\". Approved against the mockups (\"That exactly!\"): build/screenshots/bubble_mock_tree.png, bubble_mock_building.png.\n\nDesign:\n- The see-through bubble's fade weight is multiplied by (1 - footprint mask). The mask is the screen area of the object's unwalkable footprint tiles, grown a small margin (~8 px) with a soft feathered edge (~7 px), so art over those tiles keeps full opacity and the bubble blends around it.\n- Applies to every object the bubble fades (buildings, trees, ...).\n- Current bubble: in_game_screen_occlusion.cpp (bubble_strength 0.6, margin 32, feather 48, edge 80).\n\nCaveat: the footprints (object_footprints.json) are editor proposals marked unreviewed; the building mockup showed a rough diamond. Measure which footprint source the client uses (map blocked flags vs authored footprints) and report footprint quality before relying on it.\n\n- 2026-10-20 user addition: \"Instead of harsh corners, we can smooth the corners to be less square or hrash\" - the mask's corners are rounded, not tile-square.\n\n**2026-10-20:** built; review passed after nits. In game (Debug): tree base stays solid with a rounded soft edge; no errors. Mask sized to the footprint bounds: 20x21 texels, build 130-157 us + upload 312-343 us per frame while a footprint is under the bubble (was ~3000 us at 63x74). Release has no probe (DEF_CLAUDE_TESTING), so the Release cost is unmeasured. Buildings untested (no reachable tile behind one on 'default'). Edge flicker is pre-existing -> HB-0682. Awaiting user test.\n\nUser 2026-10-20: \"It looks like it is working.\"\n"
+}

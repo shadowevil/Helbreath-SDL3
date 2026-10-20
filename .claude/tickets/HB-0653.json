@@ -1,0 +1,25 @@
+{
+  "id": "HB-0653",
+  "summary": "Mining hand-test fixes: pick priority, bubble flicker, profession bar fill",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "client",
+  "created": "2026-10-19T18:03:13Z",
+  "updated": "2026-10-19T19:32:02Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/client/in_game_screen_objects.cpp",
+      "src/client/in_game_screen_occlusion.cpp",
+      "src/client/profession_page.cpp"
+    ],
+    "tickets": [
+      "HB-0648",
+      "HB-0649"
+    ]
+  },
+  "body": "\n\nUser hand-test 2026-10-19: all good (mining fixes, peace mode, no_see_through).\n"
+}

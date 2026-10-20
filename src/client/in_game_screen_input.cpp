@@ -57,6 +57,18 @@ namespace hb::client
 #endif
 	}
 
+	bool in_game_screen::pointer_on_hud(int screen_x, int screen_y) const
+	{
+		if (m_mail_icon_rect.width > 0 && m_mail_icon_rect.contains(screen_x, screen_y))
+		{
+			return true;
+		}
+		int hud_px = 0;
+		int hud_py = 0;
+		hud_local_point(screen_x, screen_y, hud_px, hud_py);
+		return hud_bar_rect().contains(hud_px, hud_py);
+	}
+
 	bool in_game_screen::handle_hud_press(const event& incoming)
 	{
 		// A press on the HUD bar is consumed; the stance button toggles, a grid cell opens its window.
@@ -102,7 +114,7 @@ namespace hb::client
 				}
 				if (cell == hud_settings_cell)
 				{
-					// the bottom-right action button is the ONLY way to open Settings (user rule)
+					// the bottom-right action button opens Settings (and the Settings hotkey, HB-0633)
 					if (!m_dialogs.is_open(dialog_id::settings))
 					{
 						m_dialogs.open(dialog_id::settings);
@@ -110,18 +122,18 @@ namespace hb::client
 				}
 				else if (cell == hud_inventory_cell)
 				{
-					// the (0,1) action button shows/hides the inventory window (now a dialog)
-					m_dialogs.toggle(dialog_id::inventory);
+					// the (0,1) action button shows/hides the inventory window, as its hotkey does
+					run_action(input_action::inventory);
 				}
 				else if (cell == hud_character_cell)
 				{
 					// the (0,0) action button toggles the Character window (equipment + stats)
-					m_dialogs.toggle(dialog_id::character_sheet);
+					run_action(input_action::character);
 				}
 				else if (cell == hud_spellbook_cell)
 				{
 					// the (0,2) action button opens the spell-book: the effect-preview list (.claude/design/effects.md)
-					m_dialogs.toggle(dialog_id::spell_book);
+					run_action(input_action::spellbook);
 				}
 				else if (cell == hud_skills_cell)
 				{
@@ -161,12 +173,21 @@ namespace hb::client
 			// releasing the button ends a hold-to-attack sequence. A swing already queued (m_pending_attack_id)
 			// still fires once, so even a quick click lands exactly one swing.
 			m_attack_target_id = 0;
+			// HB-0645: likewise a resource strike once it has swung; one still walking in swings once on arrival
+			if (m_strike_swung)
+			{
+				m_strike_object_id = 0;
+			}
 		}
 		else if (incoming.button == mouse_button::right)
 		{
 			m_right_held = false;
 			m_pickup_held = false;  // releasing ends a hold-to-pickup
 			m_attack_target_id = 0; // ending a right-hold stationary attack disengages too
+			if (m_strike_swung)
+			{
+				m_strike_object_id = 0; // HB-0648: a right-held strike ends with its button, as the left one does
+			}
 		}
 	}
 
@@ -224,11 +245,13 @@ namespace hb::client
 		// A release clears its button's held state FIRST, whoever consumes it below: a world press whose release a
 		// window ate (the big map, HB-0362) used to leave the button held and the player walking after the cursor.
 		release_held_button(incoming);
+		track_key_state(incoming); // HB-0633: the held-key table sees every key, whoever takes it
 		// HB-0612: a left press anywhere outside the chat dialog's input and its open lists blurs it, text kept
 		if (chat_dialog* chat = m_dialogs.find_as<chat_dialog>(dialog_id::chat); chat != nullptr)
 		{
 			chat->blur_on_outside_press(m_context, incoming);
 		}
+		m_dialogs.release_focus_outside(incoming, m_context); // any window's text box lets go of a press outside it
 		if (m_phase == phase::disconnected)
 		{
 			// The connection-lost notice is modal and owns every event: OK, Enter and Escape leave to the menu.
@@ -264,12 +287,47 @@ namespace hb::client
 			take_press(incoming, press_owner::dialogs);
 			return;
 		}
+		// HB-0660: an armed placement owns Escape, right-click and a left-click on the world, as a dye pick does
+		if (m_item_use_state == item_use_state::placing_object && !m_dialogs.has_modal() && !m_dialogs.any_capturing()
+		    && !m_dialogs.broker().active() && handle_placing_event(incoming))
+		{
+			take_press(incoming, press_owner::dialogs);
+			return;
+		}
 		if (m_phase == phase::entered && !m_dialogs.has_modal() && !m_dialogs.any_capturing()
 		    && !m_dialogs.broker().active() && !m_dialogs.covers_bar_at_cursor(m_context)
 		    && handle_hud_press(incoming))
 		{
 			take_press(incoming, press_owner::hud);
 			return;
+		}
+		// HB-0627: the NPC bar draws above the normal windows, so a pointer event on it goes to the bar before the
+		// dialog stack (hover, press, release, wheel); a modal, a capturing window, a live drag and a window lifted
+		// over the bar (HB-0286) still answer first.
+		if (m_phase == phase::entered && is_mouse_event(incoming) && m_npc_bar.covers_point(incoming.x, incoming.y) &&
+		    !m_dialogs.has_modal() && !m_dialogs.any_capturing() && !m_dialogs.broker().active() &&
+		    !m_dialogs.covers_bar_at_cursor(m_context))
+		{
+			// the bar answers hover as it always has; a move is also kept from the windows beneath it
+			if (!m_npc_bar_holds_pointer)
+			{
+				// the windows beneath never see the pointer leave, so they drop their hover (and tooltip) once on entry
+				m_dialogs.clear_all_hovers();
+				m_npc_bar_holds_pointer = true;
+			}
+			const bool consumed = m_npc_bar.handle_event(incoming) || incoming.type == event_type::mouse_move;
+			if (consumed)
+			{
+				if (incoming.type != event_type::mouse_move)
+				{
+					take_press(incoming, press_owner::npc_bar);
+				}
+				return;
+			}
+		}
+		else if (incoming.type == event_type::mouse_move)
+		{
+			m_npc_bar_holds_pointer = false; // the pointer left the bar: the next entry clears again
 		}
 		// HB-0612: the chat dialog's focused input owns Escape ahead of the window close, as the input line does (the
 		// emoji list first, then the line is put away); a second Escape then closes the window. Only while the chat
@@ -287,9 +345,9 @@ namespace hb::client
 			take_press(incoming, press_owner::dialogs);
 			return;
 		}
-		// an armed dye's left-click on no item neither walks nor attacks; the pick stays armed
-		if (m_dye_tool_guid != 0 && incoming.type == event_type::mouse_button_down &&
-		    incoming.button == mouse_button::left)
+		// an armed dye's (or placement's) left-click on nothing neither walks nor attacks; the pick stays armed
+		if ((m_dye_tool_guid != 0 || m_item_use_state == item_use_state::placing_object) &&
+		    incoming.type == event_type::mouse_button_down && incoming.button == mouse_button::left)
 		{
 			return;
 		}
@@ -308,94 +366,13 @@ namespace hb::client
 			return;
 		}
 		// Escape cancels and does nothing else (spells.md 4.50 item 6); its consumers all returned above.
-		// Ctrl+R latches running (the original's toggle), taking effect at the next step; saved between sessions.
-		if (incoming.type == event_type::key_down && incoming.key == key_code::r && incoming.ctrl)
+		// HB-0633: every bound action - the old hard-coded keys included - runs through the hotkey table
+		if (handle_hotkey_event(incoming))
 		{
-			m_context.game.run_toggle = !m_context.game.run_toggle;
-			if (m_context.persist_game_settings)
-			{
-				m_context.persist_game_settings();
-			}
-			hb::log::info("run toggle {}", m_context.game.run_toggle ? "on" : "off");
-			return;
-		}
-		// Home latches safe attack mode (HB-0426; it was Ctrl+A); it starts off (user, 2026-09-08).
-		if (incoming.type == event_type::key_down && incoming.key == key_code::home)
-		{
-			toggle_safe_attack();
-			return;
-		}
-		// M (no Ctrl) toggles the near-full-screen big map (Ctrl+M, below, is the corner-minimap show/hide).
-		if (incoming.type == event_type::key_down && incoming.key == key_code::m && !incoming.ctrl)
-		{
-			m_dialogs.toggle(dialog_id::big_map);
-			return;
-		}
-		// Ctrl+M shows/hides the corner minimap (a persisted Game setting; update() reconciles the actual window).
-		if (incoming.type == event_type::key_down && incoming.key == key_code::m && incoming.ctrl)
-		{
-			m_context.game.show_minimap = !m_context.game.show_minimap;
-			if (m_context.persist_game_settings)
-			{
-				m_context.persist_game_settings();
-			}
-			hb::log::info("minimap {}", m_context.game.show_minimap ? "shown" : "hidden");
-			return;
-		}
-		// Tab asks the server for the other stance and renders its broadcast; an auto-repeat is not a new press.
-		if (incoming.type == event_type::key_down && incoming.key == key_code::tab && !incoming.repeat)
-		{
-			toggle_stance();
 			return;
 		}
 #ifdef DEF_CLAUDE_TESTING
-		// 'z' steps the dev camera zoom out a quarter, wrapping; not a user setting and never persisted.
-		if (incoming.type == event_type::key_down && incoming.key == key_code::z)
-		{
-			float next = m_context.game.debug_camera_zoom + camera_zoom_step;
-			if (next > max_camera_zoom + camera_zoom_step / 2.0f)
-			{
-				next = min_camera_zoom; // past 4x-area: wrap around to the close-up view
-			}
-			m_context.game.debug_camera_zoom = next; // applied by update()'s dev view-state sync
-			hb::log::info("camera zoom {:.2f}x (dev, not persisted)", next);
-			return;
-		}
-#endif
-		// 'o' cycles the persisted shadow style; casters rebuild lazily on their next draw.
-		if (incoming.type == event_type::key_down && incoming.key == key_code::o)
-		{
-			const shadow_mode next = next_shadow_mode(m_context.graphics.shadow);
-			m_context.graphics.shadow = next;
-			m_context.persist_graphics_settings();
-			m_shadow_label_seconds = shadow_label_seconds;
-			hb::log::info("{}", shadow_mode_label(next));
-			return;
-		}
-		// The damage-number face is a Settings row now; do not reintroduce a hidden key for a persisted setting.
-#ifdef DEF_CLAUDE_TESTING
-		// the dev view toggles flip the live game_settings (the Settings Debug tab drives the same fields); the
-		// effects with side effects - free-cam attach/detach, camera/minimap zoom - are applied in update()'s sync.
-		if (incoming.type == event_type::key_down && incoming.key == key_code::g)
-		{
-			m_context.game.debug_grid = !m_context.game.debug_grid;
-		}
-		if (incoming.type == event_type::key_down && incoming.key == key_code::v)
-		{
-			m_context.game.debug_overview = !m_context.game.debug_overview;
-		}
-		if (incoming.type == event_type::key_down && incoming.key == key_code::p)
-		{
-			m_context.game.debug_path = !m_context.game.debug_path;
-		}
-		if (incoming.type == event_type::key_down && incoming.key == key_code::h)
-		{
-			m_context.game.debug_tints = !m_context.game.debug_tints; // teleport/object/non-walkable tile tints
-		}
-		if (incoming.type == event_type::key_down && incoming.key == key_code::c)
-		{
-			m_context.game.debug_free_cam = !m_context.game.debug_free_cam; // detach/attach applied in update()'s sync
-		}
+		// the detached dev camera pans with the arrow keys (not bindable: a navigation mode, not an action)
 		if (m_free_cam && incoming.type == event_type::key_down)
 		{
 			switch (incoming.key)
@@ -417,20 +394,6 @@ namespace hb::client
 			}
 		}
 #endif
-		// (the wheel-over-minimap zoom now lives in minimap_dialog, which consumes it before this point.)
-		// the + / - keys zoom the minimap too (no cursor position needed); ignored when this map has no minimap
-		if (incoming.type == event_type::key_down && incoming.key == key_code::plus && !m_minimap.is_empty())
-		{
-			m_minimap.cycle_zoom(1);
-			m_context.game.debug_minimap_zoom = static_cast<int>(m_minimap.zoom());
-			return;
-		}
-		if (incoming.type == event_type::key_down && incoming.key == key_code::minus && !m_minimap.is_empty())
-		{
-			m_minimap.cycle_zoom(-1);
-			m_context.game.debug_minimap_zoom = static_cast<int>(m_minimap.zoom());
-			return;
-		}
 
 		if (m_phase != phase::entered)
 		{
@@ -440,6 +403,20 @@ namespace hb::client
 		// (the HUD action bar's own press is offered BEFORE the dialog stack, at the top of this function -
 		// it draws above every normal-tier window, so it must be hit-tested above them too.)
 
+#ifdef DEF_CLAUDE_TESTING
+		// HB-0680: with the shadow editor on, a left click on a map object picks it for editing, ahead of click-to-move
+		if (m_context.game.debug_shadow_editor && incoming.type == event_type::mouse_button_down
+		    && incoming.button == mouse_button::left && !m_dialogs.blocks_world_input())
+		{
+			const std::uint32_t picked = object_at(incoming.x, incoming.y, object_pick_filter::any);
+			if (picked != 0)
+			{
+				open_shadow_editor(picked);
+				take_press(incoming, press_owner::dialogs); // the release must not reach the world either
+				return;
+			}
+		}
+#endif
 		// an open NPC conversation: the bar hit-tests its own buttons and CONSUMES every other world click
 		// (the world stays visible but not clickable), while the HUD - handled above - keeps working.
 		if (m_npc_bar.active() && m_npc_bar.handle_event(incoming))
@@ -451,6 +428,11 @@ namespace hb::client
 		// an open shop window locks the player in place until it is closed (like the conversation bar): swallow
 		// world move/attack/face clicks, while the shop window + HUD - handled above - keep working.
 		if (m_shop_npc_guid != 0)
+		{
+			return;
+		}
+		// HB-0661: an open crafting station pins the player the same way (the item-use state is the lock)
+		if (m_item_use_state == item_use_state::using_station)
 		{
 			return;
 		}
@@ -466,6 +448,16 @@ namespace hb::client
 		if (m_player_dead)
 		{
 			return;
+		}
+
+		// HB-0678: a GM's middle press on the world teleports to that tile. Dialogs consume presses on any frame
+		// (press_on_any_frame, HB-0618), and chat and the NPC bar took theirs above; the HUD bar does not claim a
+		// middle press, so it is excluded here.
+		if (incoming.type == event_type::mouse_button_down && incoming.button == mouse_button::middle &&
+		    !pointer_on_hud(incoming.x, incoming.y) && gm_teleport_available())
+		{
+			request_gm_teleport(incoming.x, incoming.y);
+			return; // non-GMs fall through to the debug probe below
 		}
 
 		// Left click paths to a destination; holding re-paths toward the cursor. Minimap clicks never reach here.
@@ -538,15 +530,12 @@ namespace hb::client
 				}
 			}
 			// a click-to-use object (the mailbox): use it, walking in first when out of range. Our own drawn body
-			// in front of it keeps the click, as the hover cursor does.
-			if (!self.on_sprite)
+			// in front of it keeps the click, as the hover cursor does, unless it is a strike node (HB-0653).
+			if (const std::uint32_t object_id = interactive_object_past_self(incoming.x, incoming.y, self.on_sprite);
+			    object_id != 0)
 			{
-				if (const std::uint32_t object_id = object_at(incoming.x, incoming.y, object_pick_filter::interactive);
-				    object_id != 0)
-				{
-					begin_object_use(object_id);
-					return;
-				}
+				begin_object_use(object_id);
+				return;
 			}
 			// clicking your OWN character (silhouette, sprite box or foot tile) initiates a pickup, never a move.
 			if (self.on_sprite || pointer_on_self(incoming.x, incoming.y))
@@ -559,6 +548,7 @@ namespace hb::client
 			m_attack_target_id = 0;    // ...and disengages the hold-to-attack target
 			m_pending_interact_id = 0; // ...and abandons a walk-to-talk intent (the player changed their mind)
 			set_pending_object_use(0, pending_use_ground_click); // ...and a walk-to-use intent
+			m_strike_object_id = 0; // HB-0645: and any resource strike
 			// A PLAIN GROUND CLICK IS PLAYER INTENT, so it is one of the two places Illusion Movement's
 			// mirror applies (illusion_mirror_goal; a no-op when no inverting status is live).
 			const game::tile_coord target = illusion_mirror_goal(tile_at_screen(incoming.x, incoming.y));
@@ -604,6 +594,15 @@ namespace hb::client
 			if (right_target != nullptr && right_target->sim != nullptr)
 			{
 				engage_target(*right_target->sim, false); // right click: stationary - no path, no dash
+				return;
+			}
+			// HB-0648: a strike node mines as the left click does (walk in, strike, hold keeps striking); other
+			// click-to-use objects stay left-click only
+			// HB-0653: our own drawn body in front never hides the node
+			if (const std::uint32_t object_id = object_at(incoming.x, incoming.y, object_pick_filter::interactive);
+			    object_id != 0 && resource_interaction(object_id) != nullptr)
+			{
+				begin_object_strike(object_id);
 				return;
 			}
 			// a right click on your own character also initiates a pickup (consumed, never a facing/move)

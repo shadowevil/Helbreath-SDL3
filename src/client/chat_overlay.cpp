@@ -484,10 +484,15 @@ namespace hb::client
 		m_whisper_chip = lang::format(id_chip_whisper, {m_whisper_target});
 	}
 
-	void chat_overlay::enter_whisper(const std::string& target)
+	void chat_overlay::retarget_whisper(const std::string& target, std::string_view reason)
 	{
 		set_whisper_target(target);
-		set_channel(chat_channel::whisper, "to_command");
+		set_channel(chat_channel::whisper, reason);
+	}
+
+	void chat_overlay::enter_whisper(const std::string& target)
+	{
+		retarget_whisper(target, "to_command");
 		// the command line becomes an empty whisper line, still open, so the first message can be typed at once
 		m_command_mode = false;
 		m_command_error.clear();
@@ -1576,6 +1581,12 @@ namespace hb::client
 				.add("matched", waited_on);
 		});
 #endif
+		// HB-0634: a sent /reply latches the whisper channel on its target, as /to does; keyed on the result key.
+		// Deliberately before the stale check: the player did send /r, so a late ok still retargets (the input is kept)
+		if (code == command_code_ok && args.size() > reply_ok_target_index && args[0] == command_key_reply_ok)
+		{
+			retarget_whisper(args[reply_ok_target_index], "reply_command");
+		}
 		if (!waited_on)
 		{
 			// stale (an older request, or the input was closed meanwhile): an ok still lands on the status feed,

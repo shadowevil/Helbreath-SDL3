@@ -1,0 +1,18 @@
+{
+  "id": "HB-0674",
+  "summary": "Retire the old plain fish items walleye (11) and red_carp (12); everything uses the raw/cooked versions",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "sql",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-20T01:56:17Z",
+  "updated": "2026-10-20T04:21:58Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User 2026-10-19 (screenshot of the item roster: Walleye, Cooked Walleye, Raw Walleye): \"we should make sure that the old non raw/cooked versions are gone.\"\nOld items: 11 walleye (display 41) and 12 red_carp (display 42). Their replacements are 136 raw_walleye and 139 raw_red_carp, which already reuse displays 41/42.\nRepoint every reference to the raw version, then delete 11 and 12:\n- shops, drop tables, creature drops, recipes, item_sets, localization\n- player rows (hb_player player_items) and ground_items (hb_gamedata)\n- the dev test kit fixture (slot 6 'walleye x10, the sellable stack')\n- any server or client code that names those ids\n- the Forge drafts 0011/0012\nItem 10 meat (cooked meat) and 9 baguette stay.\n\n## Built and live (2026-10-19)\n0124 applied. The Forge drafts for 11/12 were removed (backup 20261019-223206), and forge_drift shows only the 115 Dye difference. Waiting on the user hand-test.\n\n## Done (2026-10-19)\nUser hand-test: confirmed working as intended.\n"
+}

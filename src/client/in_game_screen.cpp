@@ -17,7 +17,7 @@
 #include "game_settings.h"
 #include "lang.h"
 #include "main_menu_screen.h"
-#include "object_display_ids.h" // no symbol used here - included so its cell static_asserts are BUILT
+#include "object_tint.h"
 #include "portrait.h"
 #include "renderer.h"
 #include "screen_manager.h"
@@ -108,7 +108,7 @@ namespace hb::client
 		reset_session_view_state(); // a clean dev view-state + run latch for this enter
 		apply_camera_zoom(default_camera_zoom); // seat the hard-coded zoom (view size + radii); not a user setting
 		register_dialogs();        // before any open() (load_world_map opens the minimap, capture hooks open more)
-		m_teleport_smoke.load(m_context.archives); // the smoke's tuning (HB-0348); defaults when the entry is absent
+		m_teleport_smoke.load(m_context.archives); // the pads' mote tuning (HB-0348); defaults when the entry is absent
 		m_destination_aim.load(m_context.archives); // the aim patch's own smoke, from the same file (HB-0411)
 		m_critical_static.load(m_context.archives); // the critical strike's static (HB-0365); defaults the same way
 		m_dialogs.open(dialog_id::entering); // the "entering the world" popup, shown until we spawn (or entry fails)
@@ -137,11 +137,31 @@ namespace hb::client
 				ask_engagement(guid, id);
 				return;
 			}
+			if (kind == game::offering_kind::path_choice)
+			{
+				open_path_choice(guid); // HB-0629: the window opens from the cache; the server sends nothing
+				return;
+			}
+			if (kind == game::offering_kind::profession_trainer)
+			{
+				ask_profession_learn(guid, id); // HB-0645: a confirm naming the cost, then profession_learn_request
+				return;
+			}
 			send_npc_offering_request(guid, id);
 		};
 		// HB-0515: the citizenship offering shows only to a Traveler at the level cap (the server re-checks)
-		m_npc_bar.m_offering_shown = [this](game::offering_kind kind)
+		m_npc_bar.m_offering_shown = [this](const hb::shared::net::npc_offering_row& offering)
 		{
+			const auto kind = static_cast<game::offering_kind>(offering.kind);
+			if (kind == game::offering_kind::profession_trainer)
+			{
+				// HB-0645: a trainer offers only a profession the character has not learned (the server re-checks)
+				return !profession_learned(static_cast<std::uint16_t>(offering.ref_id));
+			}
+			if (kind == game::offering_kind::path_choice)
+			{
+				return optional_interest_waiting(kind); // HB-0629: a character who chose a path is not offered one again
+			}
 			if (kind == game::offering_kind::engagement)
 			{
 				// HB-0519: the civilian / combatant switch is a citizen's (the server re-checks the town)
@@ -159,7 +179,11 @@ namespace hb::client
 		{ send_npc_choice_request(guid, id); };
 		m_npc_bar.m_on_leave = [this](std::uint32_t guid) { send_npc_leave_request(guid); };
 		// HB-0618: a modal opening takes the pointer from the layers outside the manager too
-		m_dialogs.set_on_modal_opened([this]() { cancel_layer_presses(); });
+		m_dialogs.set_on_modal_opened([this]()
+		                              {
+			                              cancel_layer_presses();
+			                              release_all_keys(); // HB-0633: a modal takes the keyboard; nothing stays held
+		                              });
 		// the chat input line goes straight to the wire; nothing is echoed locally, so a sent line only
 		// appears once the server broadcasts it back (.claude/design/plans/completed/chat_system.md)
 		m_chat.m_on_send = [this](hb::shared::net::chat_channel channel, const std::string& text)
@@ -330,6 +354,8 @@ namespace hb::client
 		m_context.wearer_sex = m_player.look().sex;
 		m_player.set_id(spawn.object_id);
 		m_player.set_direction(spawn.direction);
+		load_spell_slots(spawn.character_id); // HB-0633: this character's saved spell slots (0 = none kept)
+		m_archetype_id = spawn.archetype_id;  // HB-0629: the path chosen at the path NPC (0 = none yet)
 		m_player.set_tile(static_cast<std::int16_t>(spawn.x), static_cast<std::int16_t>(spawn.y));
 		m_player.start_action(game::entity_action::stand_peace);
 		m_vitals = {spawn.hp,          spawn.max_hp,           spawn.mp,
@@ -393,6 +419,7 @@ namespace hb::client
 		// No queued intent crosses a map boundary; set explicitly here as on a warp.
 		m_pending_interact_id = 0;
 		set_pending_object_use(0, pending_use_map_left);
+		m_strike_object_id = 0; // HB-0645: and any resource strike
 		close_object_window_locally("map_left");
 		m_pending_attack_id = 0;
 		m_attack_target_id = 0;
@@ -460,6 +487,8 @@ namespace hb::client
 	void in_game_screen::apply_warp(const hb::shared::net::world_warp& warp, bool reload_map)
 	{
 		cancel_dye_target(); // HB-0597: a map change or teleport ends an armed dye pick
+		cancel_placing_object(true);   // HB-0660: and an armed placement
+		close_object_window_dialogs(); // HB-0661: and an open station (the movement lock goes with it)
 		// Snap to the destination behind full black, then drop the old map's AOI; the buffered new AOI is
 		// flagged for replay, which drains in this same frame's pump before the draw.
 		clear_map_objects();
@@ -472,6 +501,7 @@ namespace hb::client
 		// Queued intents are anchored to guids on the map just left; abandon them (the "talk survives a warp" bug).
 		m_pending_interact_id = 0;
 		set_pending_object_use(0, pending_use_map_left);
+		m_strike_object_id = 0; // HB-0645: and any resource strike
 		close_object_window_locally("map_left"); // its object streamed out with the map
 		m_pending_attack_id = 0;
 		m_attack_target_id = 0;
@@ -694,8 +724,8 @@ namespace hb::client
 		{
 			return;
 		}
-		static_cast<void>(
-			m_context.object_sprites.load_group(m_context.target, m_context.archives, "sprites/objects"));
+		static_cast<void>(object_tint::load_object_art(m_context.target, m_context.archives, m_context.object_sprites,
+		                                               "sprites/objects"));
 		static_cast<void>(m_context.object_shadows.load(m_context.archives, "sprites/objects"));
 		// HB-0613: the tree wind frames ride the same fallback, decoded once for masks and sprites (HB-0173); a
 		// missing group leaves the trees static
@@ -885,6 +915,39 @@ namespace hb::client
 			break;
 		case hb::shared::net::notice_code::item_already_that_colour:
 			id = "world.notice.item_already_that_colour";
+			break;
+		// HB-0645 resource strikes (47 / 48 / 49): the profession is the one the last strike named
+		case hb::shared::net::notice_code::profession_skill_too_low:
+			m_status_feed.push(status_kind::warning, "world.notice.profession_skill_too_low",
+			                   {m_context.content.profession_name(m_last_strike_profession_id),
+			                    std::to_string(m_last_strike_required_skill)});
+			return;
+		case hb::shared::net::notice_code::profession_tool_required:
+			id = "world.notice.profession_tool_required";
+			break;
+		case hb::shared::net::notice_code::profession_not_learned:
+			m_status_feed.push(status_kind::warning, "world.notice.profession_not_learned",
+			                   {m_context.content.profession_name(m_last_strike_profession_id)});
+			return;
+		// HB-0660 placing an object (50 / 51) and HB-0661 cooking (52 / 53 / 54)
+		case hb::shared::net::notice_code::placement_blocked:
+			id = "world.notice.placement_blocked";
+			break;
+		case hb::shared::net::notice_code::placement_not_adjacent:
+			id = "world.notice.placement_not_adjacent";
+			break;
+		case hb::shared::net::notice_code::placement_requires_profession:
+			m_status_feed.push(status_kind::warning, "world.notice.placement_requires_profession",
+			                   {m_context.content.profession_name(static_cast<std::uint16_t>(subject_item_id))});
+			return;
+		case hb::shared::net::notice_code::cook_missing_ingredients:
+			id = "world.notice.cook_missing_ingredients";
+			break;
+		case hb::shared::net::notice_code::cook_bag_full:
+			id = "world.notice.cook_bag_full";
+			break;
+		case hb::shared::net::notice_code::cook_interrupted:
+			id = "world.notice.cook_interrupted";
 			break;
 		case hb::shared::net::notice_code::none:
 		default:
@@ -1117,6 +1180,7 @@ namespace hb::client
 		// The screen keeps polling through its fade-out; this marks the closed link as ours, not a drop.
 		m_connection_closed_on_purpose = true;
 		m_dye_tool_guid = 0; // HB-0597: leaving the world drops an armed dye pick
+		cancel_placing_object(false);
 		m_connection.close();
 		// the ping belonged to the world link we just dropped; leaving it would report a stale value after a
 		// logout or a character switch until the next world's first probe lands
@@ -1131,6 +1195,8 @@ namespace hb::client
 		}
 		m_player_dead = true;
 		cancel_dye_target(); // HB-0597: a dead player picks nothing
+		cancel_placing_object(true);
+		close_object_window_dialogs(); // a dead player has no station window; the server ends it too
 		// play the death animation (one-shot: it runs then holds its final frame) and drop every in-flight intent
 		// so the body holds still - no queued path, no queued/held attack, no held pickup, no lingering flinch.
 		m_player.start_action(game::entity_action::dying);
@@ -1143,6 +1209,7 @@ namespace hb::client
 		m_pending_attack_id = 0;
 		m_pending_interact_id = 0; // a dying click-to-talk intent dies with us
 		set_pending_object_use(0, pending_use_dead); // ...and a walk-to-use one (the server ends an open object window itself)
+		m_strike_object_id = 0; // HB-0645: and any resource strike
 		m_attack_target_id = 0;
 		m_swing_busy_seconds = 0.0;
 		m_player_flinch_seconds = 0.0;
@@ -1337,6 +1404,11 @@ namespace hb::client
 	{
 		// The frame's cursor pick, resolved once here for everything downstream.
 		update_cursor_pick();
+		// HB-0642: the item tooltip judges a cast-on-attack spell's gate against these
+		m_context.wearer_intelligence = m_stats.attributes[stat_intelligence_index];
+		m_context.wearer_spirit = m_stats.attributes[stat_spirit_index];
+		m_context.wearer_level = m_vitals.level;
+		m_context.wearer_int_gate_waived = m_spell_int_requirement_ignored;
 		// The audio listener rides the camera centre; hearing range follows the view's larger half-extent.
 		const double view_half_extent_tiles =
 			std::max(m_camera.view_width(), m_camera.view_height()) / 2.0 / tile_pixels;
@@ -1374,6 +1446,7 @@ namespace hb::client
 		{
 			m_sky_time01 = *m_agent_sky_time_override; // set_time_of_day: the lighting holds this t
 		}
+		shadow_editor_watch();
 #endif
 		m_ambient_life_seconds += step_seconds;  // the tree wind / firefly clock
 		note_tree_sway_setting();
@@ -1471,6 +1544,11 @@ namespace hb::client
 			}
 			sheet_stats.status_defense_bonus = status_defense;
 			sheet->set_stats(sheet_stats);
+			// HB-0645: the Professions tab rebuilds only when the roster, its names or the learned skills moved
+			const std::uint64_t professions_roster = m_context.content.generation_of(
+				{hb::shared::net::cache_resource::professions, hb::shared::net::cache_resource::loc_profession});
+			sheet->set_professions(m_context.content, m_profession_skills,
+			                       professions_roster + m_profession_skills_revision);
 		}
 		// feed the open Skills window the roster + the character's masteries; it rebuilds only when either moved
 		if (auto* skills = m_dialogs.find_as<skills_dialog>(dialog_id::skills))
@@ -1507,6 +1585,12 @@ namespace hb::client
 			// The user closed the shop window: leave the keeper. Server ends clear the guid first.
 			send_npc_leave_request(m_shop_npc_guid);
 			clear_shop_state();
+		}
+		// HB-0629: the path window closed (the X, Escape, or a result): leave the NPC. Server ends clear the guid first.
+		if (m_path_npc_guid != 0 && !m_dialogs.is_open(dialog_id::path_choice))
+		{
+			send_npc_leave_request(m_path_npc_guid);
+			m_path_npc_guid = 0;
 		}
 		// The user closed a studying book: leave the teacher (magic-shop.md 5c.1).
 		if (m_spell_shop_npc_guid != 0 && !m_dialogs.is_open(dialog_id::spell_book))
@@ -1629,6 +1713,8 @@ namespace hb::client
 		{
 			m_grab_anim_timer -= grab_anim_frame_interval * 2.0;
 		}
+		m_interaction_indicator_timer =
+			std::fmod(m_interaction_indicator_timer + step_seconds, interaction_indicator_cycle_seconds);
 		// Ground labels: toggle mode flips on a clean Alt tap only, never on an Alt+click.
 		const bool alt_now = m_context.alt_down;
 		if (alt_now && !m_prev_alt_down)
@@ -1832,6 +1918,10 @@ namespace hb::client
 			}
 		}
 		update_pending_object_use();
+		update_object_strike(); // HB-0645: walk to a struck node, then swing while the button is held
+		update_object_depletion(step_seconds);
+		tick_placed_objects(step_seconds); // HB-0660: the placed objects' clocks
+		refresh_cooking_view(step_seconds); // HB-0661: the open station's bag counts, craft and despawn clock
 
 
 		// Hold-to-attack: the next swing as soon as the player is ready.
@@ -1938,6 +2028,10 @@ namespace hb::client
 						m_pending_hit_sounds.push_back(pending_hit_sounds{it->target_id, 0.0, gap, true});
 					}
 				}
+			}
+			else if (it->on_object)
+			{
+				land_object_impact(*it);
 			}
 			it = m_pending_impacts.erase(it);
 		}
@@ -2087,7 +2181,7 @@ namespace hb::client
 			}
 
 			// Right-hold faces the cursor only while stopped and not engaging a target.
-			if (m_right_held && !m_player.is_moving() && m_attack_target_id == 0)
+			if (m_right_held && !m_player.is_moving() && m_attack_target_id == 0 && m_strike_object_id == 0)
 			{
 				m_facing_timer_seconds += step_seconds;
 				if (m_facing_timer_seconds >= facing_throttle_seconds)
@@ -2186,7 +2280,7 @@ namespace hb::client
 #ifdef DEF_CLAUDE_TESTING
 				lap.split(frame_section::render_map);
 #endif
-				// HB-0348: the teleport smoke's field and motes move on here; it draws once the occluder stamp exists
+				// HB-0348: the teleport motes (and the aim patch's smoke) move on here; it draws once the occluder stamp exists
 				if (m_map_ready)
 				{
 					update_teleport_smoke(target, frame_seconds);
@@ -2426,7 +2520,7 @@ namespace hb::client
 #ifdef DEF_CLAUDE_TESTING
 				lap.split(frame_section::render_depth);
 #endif
-				// HB-0348: the teleport haze, glow and mote blooms on the ground, beneath every object and character.
+				// HB-0348: the teleport mote blooms (and the aim patch's haze and glow) on the ground, beneath every object and character.
 				// HB-0355: each large object then has the tiles on or in front of its anchor row drawn again over its
 				// own art, straight after it in the sorted pass (draw_teleport_smoke_over).
 				m_teleport_smoke_tested = m_walk_behind_live && target.ground_depth_available();
@@ -2441,6 +2535,7 @@ namespace hb::client
 				lap.split(frame_section::render_smoke);
 #endif
 				draw_world_sprites(target, extra_seconds);
+				draw_placement_ghost(target, extra_seconds);
 #ifdef DEF_CLAUDE_TESTING
 				lap.split(frame_section::render_sprites);
 				journal_bubble();
@@ -2629,16 +2724,13 @@ namespace hb::client
 						}
 					}
 				}
-				// HB-0348: the teleport patch's own soft, moving glow, added into the light layer for the night.
+				// HB-0411: the aim patch's own soft, moving glow, added into the light layer for the night.
 				// HB-0355: the open ground takes it all; a large object only the light of the tiles on or in front of
 				// its anchor row, over its own art.
 				if (m_map_ready)
 				{
 					ground_depth open;
 					const bool masked = teleport_ground_depth(target, ground_cover::open, open);
-					m_teleport_smoke.draw_light_glow(target, m_camera.origin_x(), m_camera.origin_y(),
-					                                 m_camera.view_width(), m_camera.view_height(),
-					                                 masked ? &open : nullptr);
 					m_destination_aim.smoke().draw_light_glow(target, m_camera.origin_x(), m_camera.origin_y(),
 					                                          m_camera.view_width(), m_camera.view_height(),
 					                                          masked ? &open : nullptr);
@@ -2803,6 +2895,7 @@ namespace hb::client
 
 				// combat-feedback overlay (creature names + floating damage numbers) on top of the composited
 				// world, drawn crisp in the UI layer (positioned from the world view via the camera)
+				draw_interaction_indicators(target, extra_seconds);
 				draw_entity_overlays(target, extra_seconds);
 				// Alt-revealed ground-item name labels, in the same crisp UI overlay layer
 				draw_ground_item_labels(target);
@@ -2812,7 +2905,7 @@ namespace hb::client
 				{ return say_anchor(speaker_id, extra_seconds, center_x, foot_y); },
 				             world_text_scale());
 #ifdef DEF_CLAUDE_TESTING
-				if (m_context.game.debug_object_ids)
+				if (m_context.game.debug_object_ids || m_context.game.debug_shadow_editor)
 				{
 					draw_object_id_labels(target); // per-object display ids, same crisp UI overlay layer
 				}
@@ -2996,7 +3089,7 @@ namespace hb::client
 				const rect stance_face = hud_scale_rect(
 					t, rect{hud_x + hud_stance_face_x, hud_y + hud_stance_y, hud_stance_face_size, hud_stance_face_size});
 				hud.draw_scaled(target, stance_frame, stance_face);
-				if (m_context.alt_down && critical_strike_held())
+				if (action_held(input_action::critical_strike) && critical_strike_held())
 				{
 					hud.draw_tinted_scaled_screen(target, ui_widgets::hud_stance_critical, stance_face, untinted_color);
 				}

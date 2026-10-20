@@ -28,6 +28,7 @@ namespace hb::client::settings_catalog
 		user_interface, // the UI's own size, the HUD read-outs and chat (HB-0610; never "interface", a Win32 macro)
 		gameplay,
 		sound, // the volume rows are generated per channel; the specific-sound toggles below them are table rows
+		hotkeys, // HB-0633: the in-game window's binding page, drawn from keybindings.h (no catalog rows)
 		debug,
 
 		count, // the number of categories (a per-category table's size), never a category itself
@@ -96,6 +97,7 @@ namespace hb::client::settings_catalog
 		debug_path,
 		debug_tints,
 		debug_object_ids,
+		debug_shadow_editor,
 		debug_overview,
 		debug_free_cam,
 		debug_shadow,
@@ -255,5 +257,7 @@ namespace hb::client::settings_catalog
 
 	// the categories this build shows, in display order (Debug only under DEF_CLAUDE_TESTING)
 	[[nodiscard]] std::span<const category> active_categories();
+	// the in-game window's list: active_categories plus Hotkeys, which only an entered world can use (HB-0633)
+	[[nodiscard]] std::span<const category> in_game_categories();
 
 } // namespace hb::client::settings_catalog

@@ -23,7 +23,11 @@ shared focus rules), and `editable_text`, the small interface the emoji picker e
   `set_active`, `get_value` / `set_value` / `clear`, `set_bounds`, `set_font`, `set_alphanumeric_only`,
   `set_digits_only`, `set_chromeless(on, ink)` (text over a transparent overlay), `set_boxed_ink`,
   `set_emoji_face(face)` (pass each frame), `set_syntax(rich_text::allowed_syntax)` (live formatting; off by
-  default), `set_visible_limit`, `caret_x()`, `cancel_press`. `trimmed(text)` strips the ends. The server enforces
+  default), `set_visible_limit`, `caret_x()`, `cancel_press`.
+  `number_value(low, high)` reads a digits-only field as a number clamped to `[low, high]` while it accumulates (an
+  empty field reads as `low`); `text_box::digit_capacity(max_value)` is the `max_length` a field needs to hold
+  `max_value`. The one parser for every count field (never `std::stoi` on `get_value()`); the ready-made count field
+  is `count_stepper` ([buttons](buttons.md#count_stepper-a-number-field-between---studs-hb-0672)). `trimmed(text)` strips the ends. The server enforces
   the same filters: these keep invalid input from being sent.
 - `ui_text_area.h`: `text_area(face, max_bytes)`; options set where it is made (`set_emoji_face`, `set_syntax`,
   `set_visible_limit`, `set_line_break_limit`, `set_placeholder`, `set_counter(face, template)`); `set_bounds(whole)`,
@@ -75,6 +79,18 @@ it, and reuses `text_box`'s colours (`ui_colors::text_field_*`).
 - A focused field takes every key (so world hotkeys never fire mid-word); a press elsewhere blurs it.
 - Drag-selects need `cancel_press()` when a modal opens (`message_input` and `pane_input` forward it).
 - Placeholders and counter templates are lang.json strings supplied by the dialog.
+
+## Focus released by a press outside (HB-0672)
+
+A focused field takes every key, so something must hand the keys back when the player clicks elsewhere.
+`dialog::on_press_outside()` (virtual, default no-op) is called on a window when a left press landed outside it (the
+world, the HUD, another window); the window overrides it to drop its text focus
+(`void on_press_outside() override { m_count.release_focus(); }`, the cooking window). The in-game screen calls
+`dialog_manager::release_focus_outside(event, ctx)` on every input event ahead of routing, which offers a left
+press to every window it missed (`dialog::hit` on the cursor's local point). A press INSIDE the window is the
+window's own business: it releases or keeps focus in its event handler (cooking: a click off the amount box). The
+chat window keeps its own rule (`chat_dialog::blur_on_outside_press`, which also spares its open lists). A window
+holding a text field and no override leaves the field focused until a key or click inside releases it.
 
 ## Edit core and placeholder (HB-0620)
 

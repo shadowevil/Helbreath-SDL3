@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ambient_director.h"
+#include "asset_ids.h" // ui_widgets::interaction_indicator_frame_count - the indicator cycle length
 #include "camera.h"
 #include "chat_overlay.h"
 #include "social_book.h" // the friends and ignore lists the chat dialog's Social tab reads (HB-0563)
@@ -11,6 +12,9 @@
 #include "destination_aim.h" // the aim patch of a destination spell (HB-0411)
 #include "dialog.h"
 #include "dialogs.h" // spell_book_entry (the rows the screen builds from the cache + spell_learned)
+#include "item_use_state.h"
+#include "object_animations.h" // the map-object animation table (trees, campfire)
+#include "object_shadows.h"    // which map objects cast and the knobs shaping each shadow (HB-0540)
 #include "effect_player.h" // spell/combat effect playback + effect_handle (the stoppable wind-up)
 #include "entity_hitmask.h"
 #include "entity_renderer.h" // equipped_visual (the worn-piece unit build_worn yields)
@@ -19,6 +23,9 @@
 #include "font_cache.h" // font_face - the floating readouts name the face they resolve their atlas from
 #include "game_settings.h" // stat_value_format / exp_value_format (the HUD bar text formatters)
 #include "graphics_settings.h"
+#include "client_logistics.h" // the saved spell slots (HB-0633)
+#include "keybindings.h" // input_action, key_combo (HB-0633 hotkeys)
+#include "cooking_dialog.h" // cooking_station_view (the open station's window state)
 #include "inventory_panel.h" // panel_item (the shared item-surface unit) + the static item tooltip
 #include "light_controller.h" // the frame's emitter list - what every light declares itself to
 #include "light_field.h"      // the per-sprite sampling of the same emitters the light layer draws
@@ -54,6 +61,7 @@
 #include "shared/game/dialogue.h" // offering_kind (the talk-vs-shop offering click routing)
 #include "shared/game/gameobject.h" // gameobject_action / gameobject_dialog_kind (the object hover cursor + window)
 #include "shared/game/holiday.h"
+#include "shared/game/item.h" // item_effect (the quick-potion hotkeys)
 #include "shared/game/map_file.h"
 #include "shared/game/object_footprint.h" // footprint_offset - the tiles a streamed object blocks (HB-0321)
 #include "shared/game/path_candidates.h" // the Debug tab's pathfinder candidates (HB-0398); gated internally
@@ -98,6 +106,16 @@ namespace hb::client
 		// The footprint tiles this placement set on the map (HB-0321): a copy, so a vanish clears exactly what was
 		// applied even if the cache changed since.
 		std::vector<hb::shared::game::footprint_offset> footprint;
+		// HB-0645: a resource node's last blow (killed = 1) depletes it: it takes no clicks and fades out over
+		// depletion_seconds, then leaves; a struck node flashes for hit_flash_seconds
+		bool depleted = false;
+		double depletion_seconds = 0.0;
+		double hit_flash_seconds = 0.0;
+		// HB-0660: a placed object (a campfire) counts its life down; the server sends the remaining time once and
+		// again when it is cut to the tail, so the clock runs here
+		bool placed = false;
+		bool placed_yours = false;
+		double placed_remaining_seconds = 0.0;
 	};
 
 	// One row of the object hover-cursor table: an interaction (action + its kind) and the cursor frame it shows.
@@ -294,9 +312,9 @@ namespace hb::client
 		// Agent-bridge world commands: entities, tile_to_screen, walk_to and set_time_of_day.
 		[[nodiscard]] bool agent_world(const agent_world_request& request, std::string& reply_json,
 		                               std::string& error) override;
-		// HB-0613, once at load: every wind tree is a tree and each of its wind frames has its object frame's size
+		// Once at load: every animated object's frames have its static object frame's size
 		// and pivot; warns per mismatch, silent when they agree.
-		static void check_animated_trees(sprite_collection& object_sprites, sprite_collection& tree_sprites);
+		static void check_object_animations(sprite_collection& object_sprites, sprite_collection& tree_sprites);
 #endif
 
 	private:
@@ -341,7 +359,8 @@ namespace hb::client
 		static constexpr int nameplate_line_gap_pixels = 1;
 
 		// cursor sprite frames (ui_widgets::cursor) by intent, per .claude/design/combat_design.md section 7. Frames 0-11
-		// are the original interface cursor sheet (these are the meaningful ones for combat); 12 is the mailbox.
+		// are the original interface cursor sheet (these are the meaningful ones for combat); 12 is the mailbox,
+		// 13 the interaction bubble.
 		static constexpr int cursor_frame_default = 0;     // plain pointer
 		static constexpr int cursor_frame_grab_1 = 1;      // grab hand, animation frame A (over a ground item)
 		static constexpr int cursor_frame_grab_2 = 2;      // grab hand, animation frame B
@@ -401,8 +420,10 @@ namespace hb::client
 		static constexpr std::string_view cast_ignored_charging = "charging";
 #endif
 		static constexpr int cursor_frame_actionable = 6;  // an interactable keeper (shop/quest)
+		static constexpr int cursor_frame_teleport = 6;    // the blue-outline hand over a teleport pad or map transition (HB-0679)
 		static constexpr int cursor_frame_hourglass = 8;   // input blocked (warps/transitions)
 		static constexpr int cursor_frame_mailbox = 12;    // a mailbox object: a click opens the Mailbox (HB-0326)
+		static constexpr int cursor_frame_interact = 13;   // an NPC with a chat script or a shop (HB-0636)
 		// The object hover cursor is DERIVED from the cache row's (action, action_kind), never stored (user,
 		// 2026-10-03); an interactive pair not listed here shows cursor_frame_actionable.
 		static constexpr std::array<object_cursor_rule, 1> object_cursor_rules{{
@@ -411,6 +432,15 @@ namespace hb::client
 		}};
 		// the grab hand flips between its two frames every this many seconds while hovering a ground item
 		static constexpr double grab_anim_frame_interval = 0.2;
+		// The interaction indicator (HB-0636): 250 ms a frame (PM default, ticket), so the four-frame fill is 1 s.
+		static constexpr double interaction_indicator_frame_seconds = 0.25;
+		static constexpr double interaction_indicator_cycle_seconds =
+			interaction_indicator_frame_seconds
+			* static_cast<double>(ui_widgets::interaction_indicator_frame_count);
+		// A gentle bob: this many world pixels of sine travel, one full swing per fill cycle.
+		static constexpr double interaction_indicator_bob_pixels = 2.0;
+		// The bubble's tail sits this many world pixels above the silhouette top.
+		static constexpr double interaction_indicator_head_gap_pixels = 4.0;
 
 		// anti-spam: a ground-item pickup may only be attempted this often (the original's ~200ms pickup tail)
 		static constexpr double pickup_cooldown_seconds = 0.2;
@@ -773,6 +803,44 @@ namespace hb::client
 		static constexpr int bubble_sample_step = 6;
 		// Hidden means at least this many body samples under art: one alone is an anti-aliased fringe.
 		static constexpr int bubble_min_covered_samples = 2;
+		// HB-0648: a strike node fades only once it hides MORE than this share of the body: a rock the player brushes
+		// stays solid, so the node being mined still reads as the thing being struck.
+		static constexpr double resource_bubble_hidden_share = 0.5;
+		// HB-0653: a faded node turns solid again only once it hides LESS than this share: the swing moves the body
+		// a little each frame, and the gap keeps it from crossing the enter share back and forth (no flicker).
+		static constexpr double resource_bubble_leave_share = 0.35;
+
+		// HB-0681 footprint mask: the bubble never fades art over an object's unwalkable tiles. Draw px unless noted.
+		// A quarter-resolution coverage map, built on the CPU each frame the bubble is up; the shaders blend it smooth.
+		static constexpr int bubble_mask_texel_pixels = 4;  // coarse is enough: the edge is feathered wider than this
+		static constexpr int bubble_mask_side_texels = bubble_mask_max_texels; // a side; bigger is clipped
+		static constexpr float bubble_footprint_grow_pixels = 8.0f;   // the kept area reaches this far past the tiles
+		static constexpr float bubble_footprint_corner_radius_pixels = 16.0f; // convex corners round to this radius
+		static constexpr float bubble_footprint_feather_pixels = 7.0f; // then eases out over this (smoothstep)
+		// The tile union is eroded by (corner radius - grow), then grown by the corner radius: a net grow of `grow`
+		// whose convex corners are circular arcs, so no tile square or diamond point reads. One box blur softens the rest.
+		static constexpr float bubble_footprint_erode_pixels =
+			bubble_footprint_corner_radius_pixels - bubble_footprint_grow_pixels;
+		static constexpr float bubble_footprint_reach_pixels =
+			bubble_footprint_corner_radius_pixels + bubble_footprint_feather_pixels;
+		// Chamfer distance weights (5-7-11 over a 5-per-texel axis step): within about 2% of Euclidean.
+		static constexpr int chamfer_axial = 5;
+		static constexpr int chamfer_diagonal = 7;
+		static constexpr int chamfer_knight = 11;
+		static constexpr std::uint16_t chamfer_far = 20000; // "no source yet"; + a step never wraps a u16
+		// Builds the footprint mask of the objects the bubble fades and hands it to the renderer (empty = none).
+		void build_bubble_mask(renderer& target);
+		std::vector<std::uint16_t> m_bubble_mask_to_tiles;   // chamfer distance (units of 1/5 texel) to a tile texel
+		std::vector<std::uint16_t> m_bubble_mask_to_clear;   // ... to a clear texel, for the erosion
+		std::vector<std::uint8_t> m_bubble_mask_texels;      // the finished coverage, row-major, 255 = keep whole
+		std::vector<std::uint8_t> m_bubble_mask_blurred;     // the blur's output, swapped in
+		int m_bubble_mask_tiles = 0;                          // footprint tiles inside the mask this frame
+		int m_bubble_mask_w = 0;
+		int m_bubble_mask_h = 0;
+#ifdef DEF_CLAUDE_TESTING
+		long long m_bubble_mask_build_micros = 0;  // this frame's mask build time, for the probe
+		long long m_bubble_mask_upload_micros = 0; // ... and the renderer's set_bubble_mask (repack + upload)
+#endif
 
 		// Objects anchor at the tile's top-left, as the original drew them at (tile centre - 16).
 		static constexpr int object_anchor_offset = 0;
@@ -942,10 +1010,6 @@ namespace hb::client
 
 		[[nodiscard]] static double local_shadow_claim(const light_emitter& emitter, double caster_x, double caster_y);
 
-		// Whether a map object is a TREE (registry category, baked like the shadow table) - trees get the
-		// ambient life treatments: the wind frames (for the wind trees) and the circling fireflies.
-		[[nodiscard]] static bool object_is_tree(std::uint16_t display_id);
-
 		// The band wave: two non-harmonic rates (rad/s) so it never visibly repeats, weighted to peak at 1.
 		static constexpr double band_wave_speed_a = 0.9;
 		static constexpr double band_wave_speed_b = 1.47;
@@ -958,57 +1022,18 @@ namespace hb::client
 		static constexpr double tree_phase_per_tile_x = 13.7;
 		static constexpr double tree_phase_per_tile_y = 7.3;
 
-		// HB-0613: trees drawn from authored wind frames on the trees sheet, animated_tree_frame_count frames each in
-		// display-id order (tree i's frames start at i * animated_tree_frame_count), pivots equal to the object art's.
-		// Sorted, so the per-tree lookup is a binary search.
-		static constexpr std::size_t animated_tree_sheet = 0;
-		static constexpr int animated_tree_frame_count = 6;
-		static constexpr std::array<std::uint16_t, 19> animated_tree_ids{
-			11,  // sprites/objects/00 frame 10
-			17,  // 00 frame 16
-			20,  // 00 frame 19
-			24,  // 00 frame 23
-			36,  // 00 frame 35
-			41,  // 00 frame 40
-			42,  // 00 frame 41
-			46,  // 00 frame 45
-			54,  // 00 frame 53
-			60,  // 00 frame 59
-			64,  // 00 frame 63
-			70,  // 00 frame 69
-			88,  // 00 frame 87
-			95,  // 00 frame 94
-			130, // 00 frame 129
-			212, // 00 frame 211
-			213, // 00 frame 212
-			241, // 00 frame 240
-			259, // sprites/objects/01 frame 2, the start map's most planted tree
-		};
-		static_assert(std::ranges::is_sorted(animated_tree_ids), "animated_tree_ids must stay sorted for the lookup");
-		// A breeze: a 6-frame cycle in about 1.5 s, each tree's rate within +-25% of it so neighbours drift apart.
-		static constexpr double animated_tree_frames_per_second = 4.0;
-		static constexpr double animated_tree_rate_spread = 0.25;
-		// Scrambles tree_phase into the rate jitter, so the rate and the start frame vary independently.
-		static constexpr double animated_tree_rate_seed = 2.71;
-		// Wind frames of start offset per unit of tree_phase: searched so every tree within two tiles starts at
-		// least 1.16 frames (of 6) from its neighbour, against ~1 frame for the plain phase-to-cycle mapping.
-		static constexpr double animated_tree_start_frames_per_phase = 1.484;
-		// The slowest tree's whole cycle: every Tree sway stop or start has settled this long after its toggle.
-		static constexpr double animated_tree_settle_seconds =
-			animated_tree_frame_count / (animated_tree_frames_per_second * (1.0 - animated_tree_rate_spread));
+		// Map-object animation (data/object_animations.json -> object_animations): the wind trees and the campfire
+		// cycle their frames through one path. A tree-sway animation settles smoothly on the Tree sway toggle.
+		static constexpr std::size_t animated_tree_sheet = 0; // sprites/trees/00 in the tree sprite group
 		// Tree sway toggles remembered, so a toggle made while trees are still settling from the last stays smooth;
 		// more than the toggle can be mashed within one settle window.
 		static constexpr std::size_t tree_sway_toggle_memory = 16;
 		// Tree sway toggles alternate on and off, so a toggle's state follows from its parity counted from the newest.
 		static constexpr std::size_t tree_sway_toggle_states = 2;
-		// The trees sheet's first wind frame for this display id, or none (not one of the wind trees).
-		[[nodiscard]] static std::optional<std::size_t> animated_tree_first_frame(std::uint16_t display_id);
-		// A tree's own wind rate in frames per second, jittered from tree_phase.
-		[[nodiscard]] static double animated_tree_rate(double tree_phase);
-		// The wind frame (0 .. count-1) a position falls on.
-		[[nodiscard]] static int animated_tree_frame_at(double position);
-		// Which of a tree's wind frames shows now, honouring the Tree sway toggles (smooth stop and start).
-		[[nodiscard]] int animated_tree_frame_offset(double time, double tree_phase) const;
+		// Which of an animation's frames shows now (offset from its first), honouring the Tree sway toggles for the
+		// animations that follow them (smooth stop and start).
+		[[nodiscard]] int animation_frame_offset(const object_animations::animation& anim, double time,
+		                                         double phase) const;
 		// Records a Tree sway change against the ambient clock; called each update.
 		void note_tree_sway_setting();
 
@@ -1020,9 +1045,11 @@ namespace hb::client
 			shadow_caster* shadows = nullptr;
 			std::size_t sheet = 0;
 			std::size_t frame = 0;
-			bool wind_tree = false; // drawn from the wind sheet: cycles its frames from `frame`
+			const object_animations::animation* animation = nullptr; // cycles its frames from `frame`
 		};
 		[[nodiscard]] object_art_ref object_art_of(std::uint16_t display_id) const;
+		// HB-0662: the recoloured art of an object whose type carries a tint (gameobjects.color_id), else nullptr
+		[[nodiscard]] sprite* object_tinted_art(const map_object& object) const;
 		// The frame an object shows at `time`: a wind tree's current wind frame, anything else ref.frame. The ground
 		// shadow stays on ref.frame; the draw, the silhouette stamp and the bubble cover test follow the canopy.
 		[[nodiscard]] std::size_t object_frame_now(const map_object& object, const object_art_ref& ref,
@@ -1195,6 +1222,9 @@ namespace hb::client
 
 		// True when the cursor's tile holds a ground item - drives the animated grab-hand cursor.
 		[[nodiscard]] bool is_hovering_ground_item() const;
+		// True when the pointer is over the world (not a window or the HUD) on a teleport pad or map-transition tile
+		// from m_teleport_tiles, the set the teleport smoke draws (HB-0679).
+		[[nodiscard]] bool is_hovering_teleport_tile() const;
 		enum class phase : std::uint8_t
 		{
 			connecting,
@@ -1589,6 +1619,10 @@ namespace hb::client
 		// Whether one object's art hides the view pixel from the local player at `player_row`.
 		[[nodiscard]] bool bubble_point_hidden(const bubble_candidate& candidate, int view_x, int view_y,
 		                                       double player_row) const;
+		// HB-0648: whether more than `share` of the body's solid samples sit under this one candidate's opaque
+		// pixels; `anchor_x/y` is the player's foot on screen.
+		[[nodiscard]] bool resource_hides_body(const bubble_candidate& candidate, int anchor_x, int anchor_y,
+		                                       double player_row, double share);
 		// Eases the bubble's weight and box toward this frame's measurement.
 		void advance_bubble(double step_seconds);
 #ifdef DEF_CLAUDE_TESTING
@@ -1756,6 +1790,36 @@ namespace hb::client
 		[[nodiscard]] bool spell_safe_attack_armed() const;
 		// Flips the persisted safe-attack latch with its notice (Home key, right-click on the combat button; HB-0426).
 		void toggle_safe_attack();
+
+		// --- HB-0633 hotkeys (in_game_screen_hotkeys.cpp) ---
+		// Tracks every key's down state and fires a RELEASE action on the release of the key that armed it.
+		// true = the event was a hotkey's and is consumed.
+		bool handle_hotkey_event(const event& incoming);
+		// Keeps the held-key table current for every key event, whoever consumes it.
+		void track_key_state(const event& incoming);
+		// forgets every held key and armed release (focus lost, a modal opened)
+		void release_all_keys();
+		// a chat input has the keyboard: every key is the player's text
+		[[nodiscard]] bool typing() const;
+		// A HOLD action is down now; never while the player types (all input goes to chat then).
+		[[nodiscard]] bool action_held(input_action action) const;
+		// Runs one RELEASE action.
+		void run_action(input_action action);
+		void toggle_run_latch();
+		void toggle_minimap_shown();
+		void cycle_shadow_mode();
+		void zoom_minimap(int steps);
+		void toggle_friends();
+		// Uses the first bag item whose use effect is `kind` (Q / W / E); a notice when the bag holds none.
+		void use_quick_potion(hb::shared::game::item_effect kind, std::string_view none_notice);
+		void cast_spell_slot(int slot);
+		// adopts the entered character's stable id and its saved slots
+		void load_spell_slots(std::uint32_t character_id);
+		void save_spell_slot(int slot);
+		void recast_last_spell();
+#ifdef DEF_CLAUDE_TESTING
+		void run_debug_action(input_action action);
+#endif
 		// Whether a swing would be no-op'd by the zone: the whole map's damage flag, or a no-damage pad under
 		// either party. The server is the real authority; this keeps the cursor and the click honest.
 		[[nodiscard]] bool zone_blocks_damage(const hb::shared::game::entity& target) const;
@@ -1791,6 +1855,9 @@ namespace hb::client
 		                        const hb::shared::game::entity* attacker,
 		                        const hb::shared::game::entity* target, const remote_entity* attacker_remote,
 		                        const remote_entity* target_remote);
+		// A landed melee blow's impact sounds on `target` (null: none), read from the attacker's weapon class.
+		void play_melee_impact_sounds(std::uint32_t attacker_id, const hb::shared::game::entity* target,
+		                              const remote_entity* target_remote);
 		// A landed blow's impact (from the attacker's weapon class) on the target, then the target's pain voice.
 		void play_impact_sounds(sound_bindings::weapon_class weapon, const hb::shared::game::entity& target,
 		                        const remote_entity* target_remote);
@@ -1879,7 +1946,21 @@ namespace hb::client
 			const hb::shared::game::entity& subject, bool is_player) const;
 		// The hover nameplate's two lines as text, shared by the draw and the probe.
 		// Line 1: the name, or the masked placeholder under `masks_identity`.
-		[[nodiscard]] std::string plate_name_of(const remote_entity& remote) const;
+		// HB-0638: plus a creature's title (creature.<internal>.role), empty for players and untitled kinds.
+		struct plate_heading
+		{
+			std::string name;
+			std::string role;
+		};
+		[[nodiscard]] plate_heading plate_heading_of(const remote_entity& remote) const;
+		// the hovered plate's title width, re-measured only when its text or scale changes
+		std::string m_plate_role_text;
+		float m_plate_role_scale = 0.0f;
+		int m_plate_role_width = 0;
+		// A creature's template internal name, falling back to its registry art name; empty for a player.
+		[[nodiscard]] std::string creature_internal_of(const remote_entity& remote) const;
+		// HB-0638: a creature's name with its title on one line ("Kestra, The Guide"), or the name alone.
+		[[nodiscard]] std::string titled_creature_name(const std::string& internal) const;
 		// HB-0430: a summon's remaining lifetime as m:ss - only on the summoner's own copy, empty otherwise.
 		[[nodiscard]] static std::string plate_summon_countdown_of(const remote_entity& remote);
 		// Whether the entity carries the Berserk status (HB-0433): the plate's 'Berserked' subtitle.
@@ -1954,6 +2035,7 @@ namespace hb::client
 		void journal_entity_equipment(std::uint32_t object_id, std::size_t worn_count);
 		void journal_entity_status(const hb::shared::net::entity_status_changed& status, bool is_self);
 		void journal_attack_event(const hb::shared::net::attack_event& event);
+		void journal_swing_resolution(const hb::shared::net::swing_resolution& resolution);
 		// Agent journal: the attack_modes bits a swing put on the wire (HB-0378).
 		void journal_attack_request(std::uint32_t target_id, std::uint8_t attack_type, std::uint8_t attack_modes);
 		// Agent journal: the stance just switched to (un-networked fallback only).
@@ -1978,6 +2060,16 @@ namespace hb::client
 		// the object-ids overlay's middle-click target: the streamed object instance whose bounds are
 		// outlined and whose art-local pixels the cursor probe reads. 0 = none; cleared when it streams out.
 		std::uint32_t m_debug_target_object = 0;
+
+		// HB-0680, the shadow editor (debug_shadow_editor): a left click on a map object outlines it and opens the
+		// editor dialog; the watch discards unsaved edits when the mode goes off and gives the sky back on close.
+		[[nodiscard]] std::unique_ptr<dialog> make_shadow_editor_dialog();
+		void open_shadow_editor(std::uint32_t object_id);
+		void shadow_editor_watch();
+		bool m_shadow_editor_was_on = false;          // the mode as last seen, to catch it switching off
+		bool m_shadow_editor_dialog_was_open = false; // the dialog as last seen, to catch it closing
+		bool m_shadow_editor_sky_touched = false;     // the time slider froze the sky
+		std::optional<double> m_shadow_editor_prior_sky; // the sky override to restore on close
 		double m_smoothed_render_seconds = 0.0; // exponential average of per-frame draw cost ("draw X ms")
 		std::size_t m_last_tiles_drawn = 0;
 		// Lit effects this frame, tallied where the work happens; only the perf overlay reads it.
@@ -2117,6 +2209,12 @@ namespace hb::client
 		std::uint64_t m_footprint_cache_generation = 0;
 		// HB-0340: art rects by display id, measured on first sight (agent_pivots_reloaded re-measures)
 		std::vector<object_art_extent> m_object_art_extents;
+#ifdef DEF_CLAUDE_TESTING
+		// HB-0540: the object_shadows revision the shadow reaches and bands were derived from; a reload (the shadow
+		// editor's overlay) re-measures the reaches and drops the orphaned bands
+		std::uint64_t m_object_shadows_revision = 0;
+		void adopt_object_shadow_edits();
+#endif
 		// HB-0341: walk-behind columns by type, (gameobject_id << 16) | display_id; refresh_object_footprints clears
 		std::unordered_map<std::uint64_t, object_depth_columns> m_object_depth_columns;
 		// this frame's large objects in view, in draw order (collect_walk_behind_occluders)
@@ -2142,6 +2240,9 @@ namespace hb::client
 		int m_bubble_samples = 0;          // body samples tested this frame
 		int m_bubble_faded = 0;            // occluders the fade wrapped this frame
 		int m_bubble_revealed = 0;         // hidden characters drawn through the bubble this frame
+		// HB-0653: the strike nodes faded last frame, so each one leaves at the lower share (compared, never read)
+		std::vector<const map_object*> m_bubble_faded_resources;
+		std::vector<const map_object*> m_bubble_faded_before; // last frame's set, swapped in so capacity is kept
 		rect m_bubble_body{};              // the body box occlusion was sampled over this frame (view px)
 		rect m_bubble_grown{};             // the bubble's outer bounds this frame (view px)
 		rect m_bubble_box_drawn{};         // the eased drawn box the bubble is centred on (view px)
@@ -2178,14 +2279,15 @@ namespace hb::client
 #endif
 		// This map's teleport tiles as packed keys, streamed; the teleport decision is server-side.
 		std::unordered_set<std::uint32_t> m_teleport_tiles;
-		// The smoke drawn over them (HB-0348); told whenever the set above changes.
+		// The motes rising from them (HB-0348); told whenever the set above changes.
 		teleport_smoke m_teleport_smoke;
-		// The Teleport aim patch (HB-0411): a one-tile smoke of its own, drawn beside the one above.
+		// The Teleport aim patch (HB-0411): a one-tile smoke of its own (the only part with haze and glow), drawn beside the one above.
 		destination_aim m_destination_aim;
 		// The tile our own destination cast was released at, kept until its warp lands or the cast ends: the
 		// aim patch's fade is shorter than the cast, so this is what tells a Teleport from a Recall.
 		std::optional<hb::shared::game::tile_coord> m_released_destination;
 		double m_released_destination_seconds = 0.0; // how long that memory may still claim a warp
+		bool m_released_destination_is_gm = false;   // the claim is a GM click's (HB-0678), not a released Teleport spell's
 		// How long a released destination may wait for its warp (the wind-up's beats plus network slack).
 		static constexpr double released_destination_window_seconds = 10.0;
 		// HB-0400: the ring on the ground where a walk click landed.
@@ -2264,12 +2366,21 @@ namespace hb::client
 		bool m_hunger_low_armed = true;               // re-armed when hunger rises back above the threshold
 		bool m_hunger_starving_armed = true;
 		double m_grab_anim_timer = 0.0;  // grab-hand cursor animation clock (wraps every two frame intervals)
+		double m_interaction_indicator_timer = 0.0; // the indicator's frame + bob clock (wraps every cycle)
 		bool m_ground_names_toggled = false;  // toggle-mode latch for Alt-revealed ground-item labels
 		// a label's text width at the scale it was measured for: measured once per text and scale, not per frame
 		std::unordered_map<std::string, float> m_ground_label_widths;
 		float m_ground_label_width_scale = 0.0f;
 		std::vector<placed_label> m_ground_label_plates; // the last frame's plates, for the click and hover hit-test
 		bool m_prev_alt_down = false;         // previous-frame Alt state, for toggle-mode edge detection
+		// HB-0633: which keys are down (from key events), and the release action each pressed key armed
+		std::array<bool, key_code_count> m_keys_down{};
+		std::array<std::optional<input_action>, key_code_count> m_armed_release{};
+		// the last spell armed (Ctrl+1..3 saves it, 4 recasts it; session-lived) and the three slots' spell ids (0 =
+		// empty), kept per character in logistics.json under the stable id world entry carries (0 = session only)
+		std::optional<spell_arm> m_last_spell;
+		client_logistics::spell_slots m_spell_slots{};
+		std::uint32_t m_character_id = 0;
 		bool m_alt_click_since_press = false; // a click during this Alt hold: an Alt+click, not a label toggle
 		// Safe attack mode is the Home-key / combat-button latch in game_settings::safe_attack, persisted (2026-09-08).
 
@@ -2319,7 +2430,7 @@ namespace hb::client
 		std::vector<panel_item> m_owned_items;
 		std::vector<panel_item> m_equipped_items;
 		bool m_inventory_received = false; // an inventory_update has landed, so m_equipped_items is the real worn set
-		// Run = shift or the Ctrl+R toggle, read only at step start.
+		// Run = the held Run hotkey or the run latch, read only at step start.
 		// Flips each running step so the dust alternates sides.
 		bool m_run_dust_left_foot = false;
 		double m_repath_timer_seconds = 0.0;
@@ -2353,14 +2464,62 @@ namespace hb::client
 		void send_use_item(std::uint64_t guid);
 		// HB-0597 dyes: using a dye arms a pick; a left-click on a bag or paper-doll item sends
 		// use_item_on_item_request, Escape or right-click cancels. The server re-checks everything.
-		[[nodiscard]] const hb::shared::net::item_effect_cache_row* dye_effect_of(const panel_item& item) const;
-		[[nodiscard]] bool is_dye(const panel_item& item) const { return dye_effect_of(item) != nullptr; }
+		[[nodiscard]] const hb::shared::net::item_effect_cache_row* effect_of_kind(const panel_item& item,
+		                                                                           hb::shared::game::item_effect kind) const;
+		[[nodiscard]] bool is_dye(const panel_item& item) const
+		{
+			return effect_of_kind(item, hb::shared::game::item_effect::dye_item) != nullptr;
+		}
 		void begin_dye_target(const panel_item& dye);
 		void cancel_dye_target(); // drops an armed pick with a "cancelled" line (death, warp, leaving the world)
 		bool handle_dye_target_event(const event& incoming);
 		[[nodiscard]] std::uint64_t item_under_cursor(int screen_x, int screen_y);
 		void pick_dye_target(std::uint64_t target_guid);
 		std::uint64_t m_dye_tool_guid = 0; // the armed dye (0 = no pick armed)
+
+		// --- HB-0660 placeable objects: using the cooking kit arms a ghost on the player's eight neighbours ---
+		// What the local player is doing with an item or an object; the station lock rides it too (HB-0661).
+		item_use_state m_item_use_state = item_use_state::none;
+		std::uint64_t m_placing_item_guid = 0;       // the armed placeable (0 = none)
+		std::uint16_t m_placing_display_id = 0;      // its object art (0 = the cache has no art: no ghost)
+		std::uint32_t m_placing_gameobject_id = 0;   // its catalog type: the footprint the ghost checks
+		void begin_placing_object(const panel_item& item, const hb::shared::net::item_effect_cache_row& effect);
+		// Drops the armed placement; `announce` adds the "cancelled" feed line (a player's own cancel).
+		void cancel_placing_object(bool announce);
+		// Escape / right-click cancel, a left click on the world places; true = the event is consumed.
+		bool handle_placing_event(const event& incoming);
+		// The tile the ghost sits on: the hovered tile pulled onto the player's eight neighbours.
+		[[nodiscard]] hb::shared::game::tile_coord placement_snap_tile() const;
+		// The ghost's verdict, computed once per look: the snapped tile, whether it is one of the eight neighbours, and
+		// whether the whole footprint is free of terrain, objects, items and bodies.
+		struct placement_verdict
+		{
+			hb::shared::game::tile_coord tile{};
+			bool adjacent = false;
+			bool valid = false;
+		};
+		[[nodiscard]] placement_verdict placement_check() const;
+		[[nodiscard]] bool placement_free_tile(int tile_x, int tile_y) const;
+		void send_place_gameobject_request(hb::shared::game::tile_coord tile);
+		void draw_placement_ghost(renderer& target, double extra_seconds);
+		// The kit's tint colours for the ghost (valid / refused) live in world_colors.
+
+		// --- HB-0661 cooking stations: the window, the craft in hand and the placed-object clocks ---
+		cooking_station_view m_cooking;
+		std::uint8_t m_object_window_kind = 0; // the open object window's dialog kind (gameobject_dialog_kind)
+		std::uint16_t m_cooking_profession_id = 0; // the profession the open station trains
+		void open_cooking_station(std::uint32_t object_id);
+		void refresh_cooking_view(double step_seconds);
+		void handle_cook_progress(const hb::shared::net::message& incoming);
+		void handle_placed_object_lifetimes(const hb::shared::net::message& incoming);
+		void send_cook_request(std::uint32_t recipe_id, int count);
+		void send_cook_cancel_request();
+		void send_despawn_placed_object_request();
+		[[nodiscard]] std::unique_ptr<dialog> make_cooking_dialog();
+		// Closes whichever object window is open (the mailbox or a station) and frees the movement lock.
+		void close_object_window_dialogs();
+		void tick_placed_objects(double step_seconds);
+		std::vector<std::uint32_t> m_placed_object_ids; // the placed objects' ids: the only ones the clock ticks
 		// Ask the server for a stance; the pose moves only on its entity_status_changed; refusals are silent.
 		void request_stance_change(bool combat);
 		// Tab / the HUD button: ask for the opposite of the stance last asked for (or shown, once that ask lapsed).
@@ -2395,6 +2554,13 @@ namespace hb::client
 		// --- NPC dialogue (.claude/design/decisions/npc-dialogue.md) ---
 		// A talkable NPC: a live creature with cached dialogue offerings and a non-hostile relationship.
 		[[nodiscard]] bool npc_interactable(const remote_entity& remote) const;
+		// HB-0636: the typing bubble marks a talkable NPC holding an optional point of interest for this player
+		// (an offering optional_interest_waiting accepts); the interaction cursor reads cursor_pick::interactable.
+		[[nodiscard]] bool npc_shows_interaction_indicator(const remote_entity& remote) const;
+		// An offering kind that is optional and still open for this player (HB-0629: path_choice until chosen).
+		[[nodiscard]] bool optional_interest_waiting(hb::shared::game::offering_kind kind) const;
+		// Draws the bobbing indicator over every visible NPC npc_shows_interaction_indicator names.
+		void draw_interaction_indicators(renderer& target, double extra_seconds);
 		// Click-to-talk: request now when in range, else path toward the NPC and fire on arrival.
 		void begin_npc_interact(const hb::shared::game::entity& target);
 		// id-only request senders (no-ops when not networked, like every other send_*)
@@ -2420,6 +2586,8 @@ namespace hb::client
 		// the conversation bar itself (non-modal, rides above the HUD action bar); driven by the
 		// npc_interact_open / npc_talk_state / npc_interact_end handlers in poll_network
 		npc_dialogue_bar m_npc_bar{m_context};
+		// HB-0627: the pointer is over the bar and the windows beneath have dropped their hover (once per entry)
+		bool m_npc_bar_holds_pointer = false;
 
 		// --- click-to-use game objects (HB-0326) ---
 		// Which streamed objects object_at considers: every one (the debug probe) or click-to-use ones only.
@@ -2431,8 +2599,18 @@ namespace hb::client
 		// The topmost streamed object whose drawn art rect holds the UI-logical point (draw order: greater tile y,
 		// then x, wins). 0 when the point hits none.
 		[[nodiscard]] std::uint32_t object_at(int ui_x, int ui_y, object_pick_filter filter) const;
-		// The click-to-use row of a streamed object instance, or nullptr (not streamed, or not interactive).
+		// The click-to-use row of a streamed object instance, or nullptr (not streamed, not interactive, a depleted
+		// node, or a strike node the equipped tool does not fit: HB-0645, the normal cursor then shows).
 		[[nodiscard]] const hb::shared::net::gameobject_interaction_cache_row* object_interaction(
+			std::uint32_t object_id) const;
+		// HB-0648: whether the placement's type is a strike node (depleted or not): picked by its opaque pixels and
+		// faded by the bubble only when it hides most of the player.
+		[[nodiscard]] bool object_is_resource(const map_object& object) const;
+		// HB-0653: the click-to-use object under the point; our own drawn body in front hides any object but a
+		// strike node, which the player standing against it must still be able to mine.
+		[[nodiscard]] std::uint32_t interactive_object_past_self(int ui_x, int ui_y, bool self_on_sprite) const;
+		// A strike node's raw row whatever the player holds (nullptr for anything else, or a depleted node).
+		[[nodiscard]] const hb::shared::net::gameobject_interaction_cache_row* resource_interaction(
 			std::uint32_t object_id) const;
 		// The click-to-use object the pointer is over AND shows its cursor for (0 = none): a warp, a cast, death or a
 		// streamed entity in front takes the pointer first. The hover cursor and the hover brightening both read it.
@@ -2446,6 +2624,38 @@ namespace hb::client
 		                                    hb::shared::game::tile_coord& tile) const;
 		// The walk-in's arrival check, once per update: request in range, give up when the walk ended short.
 		void update_pending_object_use();
+
+		// --- resource strikes (HB-0645) ---
+		// Whether an EQUIPPED item has the node's tool type and sub-type (the items cache has no profession; the
+		// server re-checks the tool, the profession and the skill).
+		[[nodiscard]] bool strike_tool_equipped(const hb::shared::net::gameobject_interaction_cache_row& row) const;
+		// A click on a strike node: walk next to it, then strike; a held button keeps striking.
+		void begin_object_strike(std::uint32_t object_id);
+		// Once per update: walk in, strike when ready, drop the node when it is gone or the walk ended short.
+		void update_object_strike();
+		// One swing at the node: face it, play the pose, send attack_request with the object id.
+		void strike_object(std::uint32_t object_id, const map_object& object);
+		// The node's last blow was dealt: no more clicks now, its fade begins at the blow's impact `delay_seconds`
+		// from now, and object_vanished lifts its footprint while it fades.
+		void begin_object_depletion(std::uint32_t object_id, double delay_seconds);
+		// A blow's impact on a node: its flash (and, when it depleted the node, the fade already set).
+		void flash_struck_object(std::uint32_t object_id);
+		void track_animating_object(std::uint32_t object_id); // once per node in m_animating_objects
+		// the draw alpha of a node (opaque unless depleted and past its impact)
+		[[nodiscard]] std::uint8_t object_alpha(const map_object& object) const;
+		// Ages the hit flashes and the fades; a finished fade leaves the map.
+		void update_object_depletion(double step_seconds);
+		// the node a click is striking (0 = none); cleared by mouse-up after its swing, another click, or its loss
+		std::uint32_t m_strike_object_id = 0;
+		bool m_strike_walk_issued = false; // its walk-in was ordered, so a stop out of reach gives up
+		bool m_strike_swung = false;       // a swing went out, so the button's release ends the strike
+		// the nodes with a flash or a fade running, so the per-frame ageing touches only them
+		std::vector<std::uint32_t> m_animating_objects;
+		std::uint16_t m_last_strike_profession_id = 0; // names the profession in a refusal notice
+		std::uint16_t m_last_strike_required_skill = 0; // HB-0648: the minimum a "skill too low" refusal states
+		// a depleted node fades out over this long; a struck one flashes this long
+		static constexpr double object_depletion_fade_seconds = 0.6;
+		static constexpr double object_hit_flash_seconds = 0.15;
 		// id-only senders (no-ops when not networked)
 		void send_object_interact_request(std::uint32_t object_id);
 		void send_object_dialog_close_request();
@@ -2473,6 +2683,7 @@ namespace hb::client
 		static constexpr std::string_view pending_use_dead = "dead";
 		static constexpr std::string_view pending_use_ground_click = "ground_click";
 		static constexpr std::string_view pending_use_walk_to = "walk_to"; // the bridge's walk_to order
+		static constexpr std::string_view pending_use_strike = "strike";   // HB-0645: a resource node took the click
 		// the object whose window is open (0 = none): set by object_dialog_open, cleared by object_dialog_end
 		std::uint32_t m_object_window_id = 0;
 #ifdef DEF_CLAUDE_TESTING
@@ -2565,6 +2776,9 @@ namespace hb::client
 		// An offering's kind from the dialogue cache; talk when unresolvable (the server validates regardless).
 		[[nodiscard]] hb::shared::game::offering_kind offering_kind_of(std::uint32_t npc_guid,
 		                                                               std::uint32_t offering_id) const;
+		// The offering row itself, or nullptr when unresolvable.
+		[[nodiscard]] const hb::shared::net::npc_offering_row* offering_of(std::uint32_t npc_guid,
+		                                                                   std::uint32_t offering_id) const;
 		// Builds and wires the Shop window; every handler routes to a wire sender.
 		[[nodiscard]] std::unique_ptr<dialog> make_shop_dialog();
 		[[nodiscard]] std::unique_ptr<dialog> make_spell_book_dialog(); // dev: the effect-preview list
@@ -2585,6 +2799,18 @@ namespace hb::client
 		// Why a tile cannot be a destination, or valid: the range rule the server uses, the terrain, a live body.
 		[[nodiscard]] destination_aim::verdict destination_verdict(hb::shared::game::tile_coord tile,
 		                                                           const hb::shared::net::spell_cache_row& row) const;
+		// GM click-teleport (HB-0678): true when the role-filtered command list holds /teleport (the viewer is a GM).
+		[[nodiscard]] bool gm_teleport_available() const;
+		// A middle press on a world tile: verdict with no range, then gm_teleport_request and the own-teleport claim.
+		void request_gm_teleport(int screen_x, int screen_y);
+		// True when the pointer is over the HUD bar or the mail icon (a middle press there is never a world click).
+		[[nodiscard]] bool pointer_on_hud(int screen_x, int screen_y) const;
+		// A GM click may replace the GM's own earlier claim after this long: it stops a double click firing twice, yet a
+		// request the server silently dropped (toggle off, refused tile) cannot lock the GM out for the whole window.
+		static constexpr double gm_teleport_retry_seconds = 0.5;
+		static constexpr std::uint16_t gm_teleport_command_id = 10; // chat command /teleport; its presence marks a GM
+		// The destination rule without a range: not our tile, walkable, no living body (the server's destination_tile_open).
+		[[nodiscard]] destination_aim::verdict destination_tile_verdict(hb::shared::game::tile_coord tile) const;
 		// Step 1: ask the server to start the wind-up; nothing local happens until spell_cast_begin.
 		void arm_spell(const spell_arm& armed);
 		// Start our own wind-up from spell_cast_begin: root, charge pose, rune circle and natural-length voice.
@@ -2627,6 +2853,10 @@ namespace hb::client
 		void handle_spell_cast_begin(const hb::shared::net::spell_cast_begin& begin);
 		// A cast landed: play its beat schedule; a beat's target_id is an anchor, never a hit list.
 		void handle_spell_cast_resolved(const hb::shared::net::spell_cast_resolved& resolved);
+		// HB-0678: a GM click-teleport's art, from the client-owned gm_teleport spells.json record (no spells-cache row).
+		void handle_gm_teleport_visual(const hb::shared::net::gm_teleport_visual& visual);
+		static constexpr std::string_view gm_teleport_display_id = "gm_teleport";
+		static constexpr std::uint32_t gm_teleport_cast_key = 0; // no cast behind it: no hits follow to place
 		// A worn set's visual bonus (game::item_set_bonus) on the attacker or caster; none plays nothing.
 		void play_set_bonus(std::uint32_t object_id, std::uint8_t set_bonus);
 		// A caster's wind-up ended without firing (0x00C6): take down its circle, pose, voice and name.
@@ -2656,9 +2886,9 @@ namespace hb::client
 		// Push freshly built rows into an OPEN book (a no-op when it is closed), so a spell learned - or the
 		// spell cache arriving - shows without the player closing and reopening the window.
 		void refresh_spell_book();
-		// One shop ware / buy-back row as a display item, resolved from the items cache (raw internal name -
-		// the shop surfaces localize at render exactly like the inventory tooltip).
-		[[nodiscard]] panel_item make_shop_panel_item(std::uint32_t item_id, int quantity) const;
+		// One catalogue item as a display item (a shop ware, a buy-back row, a path's starter item), resolved from the
+		// items cache at full durability (raw internal name - the surfaces localize at render like the tooltip).
+		[[nodiscard]] panel_item make_catalog_item(std::uint32_t item_id, int quantity) const;
 		// Re-feeds the open Shop window the stock + buy-back lists rebuilt from the last wire state (after
 		// shop_open / shop_state). A no-op while no shop window is open.
 		void refresh_shop_lists();
@@ -2690,6 +2920,27 @@ namespace hb::client
 		int m_player_gold = 0;     // summed bag gold stacks (the shop wallet read-out + affordability tints)
 		int m_repair_all_cost = 0; // summed shared repair cost over every damaged owned + equipped item
 		hb::shared::game::shop_rates m_shop_rates; // the world_rules shop rates; shared defaults until they arrive
+
+		// --- paths (HB-0629): the path NPC's choice window ---
+		// The path_choice offering: builds the window's paths from the archetypes cache and opens it (the server keeps
+		// the conversation open and sends nothing).
+		void open_path_choice(std::uint32_t npc_guid);
+		[[nodiscard]] std::unique_ptr<dialog> make_path_choice_dialog();
+		// false when nothing went on the wire (not networked, no path NPC open)
+		bool send_path_choice_request(std::uint8_t archetype_id);
+		// path_choice_result: the granted spells, the chosen path, or the refusal's status line
+		void handle_path_choice_result(const hb::shared::net::message& incoming);
+		std::uint8_t m_archetype_id = 0;   // the character's path (0 = not chosen): world entry, then each result
+		std::uint32_t m_path_npc_guid = 0; // the NPC whose path window is open (0 = none); its close leaves the NPC
+		std::vector<path_choice_entry> m_path_entries; // built by open_path_choice, handed to the window's factory
+		std::size_t m_path_default_index = 0;           // the path the window highlights first
+		std::vector<std::uint16_t> m_path_granted_spells; // spells the last grant ADDED, dropped again if it rolls back
+		// the path the window highlights first, by archetypes.internal_name (the user's default, 2026-10-18). Keys on
+		// server content: a renamed archetype row falls back to the first path.
+		static constexpr std::string_view default_path_name = "traveler";
+		// the path NPC's heading, NPC dialogue (server content: loc_dialogue), shown raw when un-localized. Keys on
+		// server content: the key is authored in world migration 0102.
+		static constexpr std::string_view path_heading_key = "dialogue.path_guide_path.body";
 
 		// --- the magic shop: the spell book studying (magic-shop.md sect. 5c.1) ---
 		// A spell_shop offering puts the book into study mode; ending it restores what the player had.
@@ -3181,10 +3432,16 @@ namespace hb::client
 		                                         const hb::shared::game::entity& shooter);
 		// The release point of a shot the shooter has just started, on its own animation clock.
 		[[nodiscard]] static double own_release_seconds(const hb::shared::game::entity& shooter);
-		// A melee blow's aftermath, at its attack_event: sounds, stagger, impact number, critical static, death.
+		// A melee blow at its attack_event: the swing sound and critical static; a pending swing (HB-0637) stops there,
+		// an immediate one also applies its harm at the impact.
 		void resolve_melee_event(const hb::shared::net::attack_event& event, hb::shared::game::entity* attacker,
 		                         hb::shared::game::entity* target, remote_entity* attacker_remote,
 		                         remote_entity* target_remote);
+		// A blow's harm on `target` (null: absent), `impact_seconds` from now: stagger, number or evade word, death.
+		void apply_melee_harm(const hb::shared::net::swing_resolution& harm, const hb::shared::game::entity* target,
+		                      double impact_seconds);
+		// HB-0637: a swing_resolutions bundle, each entry's harm applied at arrival; cancelled ones show nothing.
+		void apply_swing_resolutions(const hb::shared::net::message& incoming);
 		// A killing blow lands on `target_id`: the dying pose and cry, or the local revive flow.
 		void apply_attack_kill(std::uint32_t target_id);
 #ifdef DEF_CLAUDE_TESTING
@@ -3227,11 +3484,15 @@ namespace hb::client
 			std::uint32_t cast_id = 0;
 			// Set when the target evaded the blow: the label is the evade word (gated like a number).
 			evade_source evade = evade_source::none;
+			// HB-0645: the target is a streamed map object (a resource node): the number rises off its art, no flinch
+			bool on_object = false;
 			// An arrow's strike already sounded: the target's voice follows its flinch by one recoil frame, so the
 			// two never land together and bury the strike (1999 spaced them a frame apart).
 			bool voice_after_flinch = false;
 		};
 		std::vector<pending_impact> m_pending_impacts;
+		// HB-0645: an impact on a resource node: its number off the art's top, centred on the anchor tile, and its flash
+		void land_object_impact(const pending_impact& impact);
 		// A resist or an immunity reads out as a word and does not stagger (spells.md 4.75).
 		static void mark_spell_word(pending_impact& impact, std::string_view line_id, bool local_is_involved);
 		// Whether a blow's readout (number or word) is ours to see: the local player, or a creature the local player
@@ -3262,6 +3523,16 @@ namespace hb::client
 		//=========================================================================
 		// Every learned spell by hb_world id, additive and never revoked (4.17); castability is derived.
 		std::unordered_set<std::uint16_t> m_learned_spells;
+		// Spells granted by worn gear (spell_grants 0x0221, HB-0643): the complete set per message, kept apart from the
+		// learned set so a revoke never touches a learned spell. The book shows the union.
+		std::unordered_set<std::uint16_t> m_granted_spells;
+		// Learned or granted right now: whether the character may cast it.
+		[[nodiscard]] bool knows_spell(std::uint16_t spell_id) const
+		{
+			return m_learned_spells.contains(spell_id) || m_granted_spells.contains(spell_id);
+		}
+		// Replace the granted set; a spell no longer known drops its arm (the server cancels an in-flight cast).
+		void apply_spell_grants(const hb::shared::net::spell_grants& grants);
 		// The character's masteries (character_masteries, HB-0489), complete per message; an id absent is 0. The
 		// revision bumps on each arrival so the Skills window rebuilds only then.
 		std::vector<hb::shared::net::character_mastery_entry> m_character_masteries;
@@ -3270,6 +3541,32 @@ namespace hb::client
 		// HB-0503: a mastery the new snapshot holds higher than the last one gets the skill-up sound and a feed line
 		void announce_mastery_gains(const std::vector<hb::shared::net::character_mastery_entry>& before,
 		                            const std::vector<hb::shared::net::character_mastery_entry>& after);
+		// --- professions (HB-0645) ---
+		// The learned professions (profession_skills), complete per message; an absent id is not learned. The
+		// revision bumps on each arrival so the Professions tab rebuilds only then.
+		std::vector<hb::shared::net::profession_skill_entry> m_profession_skills;
+		std::uint64_t m_profession_skills_revision = 0;
+		bool m_profession_skills_known = false; // the entry snapshot is never announced as gains
+		[[nodiscard]] const hb::shared::net::profession_skill_entry* profession_entry(std::uint16_t profession_id) const;
+		[[nodiscard]] bool profession_learned(std::uint16_t profession_id) const
+		{
+			return profession_entry(profession_id) != nullptr;
+		}
+		void apply_profession_skills(hb::shared::net::profession_skills skills);
+		// a profession the new snapshot holds higher than the last one gets the skill-up sound and a feed line
+		void announce_profession_gains(const std::vector<hb::shared::net::profession_skill_entry>& before,
+		                               const std::vector<hb::shared::net::profession_skill_entry>& after);
+		void handle_profession_learn_result(const hb::shared::net::message& incoming);
+		void handle_profession_unlearn_result(const hb::shared::net::message& incoming);
+		// the trainer offering's confirm (it names the cost), then profession_learn_request
+		void ask_profession_learn(std::uint32_t npc_guid, std::uint32_t offering_id);
+		void on_profession_learn_confirm(bool confirmed);
+		// the Professions tab's Unlearn: a confirm (the skill is lost), then profession_unlearn_request
+		void ask_profession_unlearn(std::uint16_t profession_id);
+		void on_profession_unlearn_confirm(bool confirmed);
+		std::uint32_t m_profession_learn_npc_guid = 0; // the trainer the open learn confirm asks about (0 = none)
+		std::uint16_t m_profession_learn_id = 0;
+		std::uint16_t m_profession_unlearn_id = 0;     // the profession the open unlearn confirm asks about
 		// Our own spells' cooldowns, started where the server starts them (the cast's release, spell_cast_resolved).
 		struct spell_cooldown
 		{

@@ -22,7 +22,8 @@ namespace hb::server
 		std::size_t offering_count = 0;
 		const hb::shared::db::row_set offering_rows =
 			m_report.read(world, "npc_offerings",
-			                  {"id", "creature_id", "kind", "talk_node_id", "shop_id", "spell_shop_id", "sort_order"}, {});
+			                  {"id", "creature_id", "kind", "talk_node_id", "shop_id", "spell_shop_id", "profession_id", "sort_order"},
+			                  {});
 		const named_columns offering_columns(offering_rows);
 		for (const hb::shared::db::row_set::row_view row : offering_rows)
 		{
@@ -34,6 +35,7 @@ namespace hb::server
 			offering.talk_node_id = static_cast<int>(offering_columns.integer(row, "talk_node_id"));
 			offering.shop_id = static_cast<int>(offering_columns.integer(row, "shop_id"));
 			offering.spell_shop_id = static_cast<int>(offering_columns.integer(row, "spell_shop_id"));
+			offering.profession_id = static_cast<int>(offering_columns.integer(row, "profession_id"));
 			offering.sort_order = static_cast<int>(offering_columns.integer(row, "sort_order"));
 			m_offerings[offering.creature_id].push_back(offering);
 			++offering_count;

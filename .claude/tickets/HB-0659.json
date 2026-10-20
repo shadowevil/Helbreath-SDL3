@@ -1,0 +1,20 @@
+{
+  "id": "HB-0659",
+  "summary": "Shared drop tables; mining yields move onto them",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "sql",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-19T20:14:21Z",
+  "updated": "2026-10-19T20:22:49Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0645"
+    ]
+  },
+  "body": "User approved 2026-10-19: one shared drop-table system (drop_tables + drop_table_entries) with one server roller. Rocks get drop_table_id on gameobject_resource_rules; gameobject_resource_yields retired. Creatures adopt later. Contract below (PM).\n\nContract:\n- drop_tables: id INT key, name VARCHAR unique not null, rolls INT not null default 1 (CHECK rolls >= 1).\n- drop_table_entries: id rowid, drop_table_id FK drop_tables CASCADE, item_id FK items NO ACTION, weight INT >= 1, qty_min >= 1, qty_max >= qty_min, always_drops flag 0/1 default 0. Index on drop_table_id and item_id.\n- Roll semantics: every always_drops entry is granted once (qty in [min,max]); then `rolls` weighted picks among the non-always entries (with replacement). A table with no non-always entries does only the always part.\n- gameobject_resource_rules.drop_table_id INT NULL, FK drop_tables NO ACTION, placed next to the other rule columns (not appended). NULL = yields nothing.\n- Migration converts each gameobject's existing yields into one drop table (name \"<gameobject name> yields\"), sets drop_table_id, then drops gameobject_resource_yields.\n- Server: one roller module used by the mining strike; mining behaviour unchanged (still no item granted; result logged to the console only).\n\nBuilt, reviewed (pass + low fixes applied), booted 15:22 with --allow-destructive-schema: yields table retired (0 rows), 0114 applied, catalog loads 0 tables.\n"
+}

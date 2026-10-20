@@ -22,6 +22,7 @@ namespace hb::server
 		int talk_node_id = 0;  // kind talk: npc_talk_nodes.id (0 = NULL)
 		int shop_id = 0;       // kind shop: shops.id (0 = NULL)
 		int spell_shop_id = 0; // kind spell_shop: spell_shops.id (0 = NULL)
+		int profession_id = 0; // kind profession_trainer: professions.id (0 = NULL), HB-0645
 		int sort_order = 0;
 	};
 

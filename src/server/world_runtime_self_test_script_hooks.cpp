@@ -492,6 +492,7 @@ namespace hb::server
 			far_player.current_hp = pool_hp;
 			take_target(hunter, near_id);
 			sim.run_attack_gate(hunter, now);
+			sim.flush_pending_swing(hunter.entity.id(), now); // HB-0637: the blow lands at its impact
 		};
 
 		// creature_before_attack: told the target, the gap and the attack it would use; cancel is no action.

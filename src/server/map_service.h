@@ -7,6 +7,7 @@
 #include "shared/game/gameobject.h"
 #include "shared/game/map_file.h"
 #include "shared/game/object_footprint.h"
+#include "shared/game/pathfinding.h"
 #include "shared/util/claude_testing.h"
 
 #include <cstdint>
@@ -117,8 +118,35 @@ namespace hb::server
 		catalog_swap replace_gameobjects(gameobject_catalog fresh);
 		[[nodiscard]] const catalog_swap& last_catalog_swap() const { return m_last_catalog_swap; }
 
-		// The placed object with this server instance id on map_id; nullptr when unknown or on another map.
+		// The placed object with this server instance id on map_id; nullptr when unknown or on another map. A resource
+		// node's pointer lives only until the next place or remove on its map.
 		[[nodiscard]] const map_object_instance* object_on(std::int64_t map_id, std::uint32_t object_id) const;
+
+		// --- resource nodes (HB-0645): placed and removed at runtime by the spawn areas, never stored ---
+		// Whether a node of this type may stand at (x, y): the map is active, the type is a resource with a rule, and
+		// the anchor and every footprint tile are in bounds, unblocked, and neither a teleport source nor a spawn
+		// point. Entities standing there are the runtime's check.
+		[[nodiscard]] bool resource_tile_free(std::int64_t map_id, std::int64_t gameobject_id, int x, int y) const;
+		// Places a node (resource_tile_free first) and blocks its footprint; its new instance id, or nullopt.
+		[[nodiscard]] std::optional<std::uint32_t> place_resource_node(std::int64_t map_id, std::int64_t gameobject_id,
+		                                                               int x, int y);
+		// HB-0660: whether a player-placed station of this type may stand at (x, y): the map is active, the type is
+		// station-category, and the anchor and every footprint tile are in bounds, unblocked, and neither a teleport
+		// source nor a spawn point. Entities, dead_spots and ground items are the runtime's check.
+		[[nodiscard]] bool placed_object_tile_free(std::int64_t map_id, std::int64_t gameobject_id, int x, int y) const;
+		// Places a station (placed_object_tile_free first) and blocks its footprint; its instance id, or nullopt.
+		[[nodiscard]] std::optional<std::uint32_t> place_placed_object(std::int64_t map_id, std::int64_t gameobject_id,
+		                                                               int x, int y);
+		// Unblocks the footprint and drops a runtime object (a resource node or a placed station); false when no such
+		// object is placed.
+		bool remove_runtime_object(std::uint32_t object_id);
+		// Whether this instance id is a live resource node (on any map).
+		[[nodiscard]] bool is_resource_node(std::uint32_t object_id) const;
+		// Whether this instance id is a live runtime object of either kind.
+		[[nodiscard]] bool is_runtime_object(std::uint32_t object_id) const
+		{
+			return m_runtime_map_by_id.contains(object_id);
+		}
 
 		// Resolves a stored position into a validated spawn (map active/loaded, sentinel x/y resolved to the
 		// map's first initial point, tile in-bounds and not blocked). nullopt (logged) when invalid.
@@ -152,6 +180,10 @@ namespace hb::server
 		// The distinct destination maps this map's teleports lead to, excluding the map itself. Used to
 		// classify buildings for weather inheritance: exactly one distinct dest is a single door out.
 		[[nodiscard]] std::vector<std::int64_t> dest_maps_of(std::int64_t map_id) const;
+
+		// HB-0676: the tiles a rock keeps its distance from: this map's teleport exit tiles, and every fixed arrival tile
+		// (dest x/y >= 0) of a teleport on any active map leading here.
+		[[nodiscard]] std::vector<hb::shared::game::tile_coord> rock_entry_tiles(std::int64_t map_id) const;
 
 		// The per-player teleport-tile AOI query (the client renders these, e.g. a debug tint).
 		void teleports_in_interest(std::int64_t map_id, int cx, int cy, int radius,
@@ -208,6 +240,9 @@ namespace hb::server
 			hb::shared::game::map_data data;
 			std::vector<spawn_point> initial_points;  // ordered by point_index
 			std::vector<map_object_instance> objects; // static objects on this map (streamed to clients in AOI)
+			// HB-0645: the live resource nodes and HB-0660 placed stations, placed and removed at runtime (small; found
+			// by a scan)
+			std::vector<map_object_instance> runtime_objects;
 			std::vector<map_teleport> teleports;      // teleport tiles on this map (server-authoritative warps)
 			bool damage_allowed = true;               // hb_world maps.damage_allowed (false = safe zone/building)
 		};
@@ -218,6 +253,13 @@ namespace hb::server
 			int blocking_placements = 0; // placements whose type has a footprint
 			int tiles = 0;               // in-map footprint tiles applied, counting a shared tile once per object
 		};
+
+		// Whether the anchor and every footprint tile of `definition` at (x, y) are open on the active map.
+		[[nodiscard]] bool footprint_tiles_free(std::int64_t map_id, const gameobject_definition& definition, int x,
+		                                        int y) const;
+		// Appends a runtime object (instance id, footprint applied); shared by resource nodes and placed stations.
+		[[nodiscard]] std::optional<std::uint32_t> add_runtime_object(std::int64_t map_id, std::int64_t gameobject_id,
+		                                                              int x, int y, int use_range);
 
 		// Sets map_flags::object_blocked on every placement's footprint (before the region map is built); warns per
 		// placement whose footprint falls partly off the map.
@@ -242,6 +284,12 @@ namespace hb::server
 
 		// The active map with this id, or nullptr: the one lookup every runtime query goes through.
 		[[nodiscard]] const loaded_map* active_of(std::int64_t map_id) const;
+		// The same, writable: for the resource node place / remove (a scan of the few maps).
+		[[nodiscard]] loaded_map* active_of_mutable(std::int64_t map_id);
+		// Every placement on the map: the static objects, then the live resource nodes (HB-0645).
+		[[nodiscard]] static std::vector<const map_object_instance*> placed_objects(const loaded_map& entry);
+		// Whether (x, y) is a teleport source or an initial spawn point of the map.
+		[[nodiscard]] static bool is_entry_tile(const loaded_map& entry, int x, int y);
 
 		// hb_world gameobject_spawns rows for the map; each gameobject_id resolves through the catalog to the
 		// display_id streamed to clients, and each placement gets a server instance id. A spawn whose catalog id
@@ -275,6 +323,7 @@ namespace hb::server
 			const map_object_instance* object = nullptr;
 		};
 		std::unordered_map<std::uint32_t, object_ref> m_objects_by_id;
+		std::unordered_map<std::uint32_t, std::int64_t> m_runtime_map_by_id; // HB-0645: runtime object instance id -> map id
 		std::uint32_t m_next_object_id = map_object_id_base;
 	};
 

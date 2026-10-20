@@ -407,7 +407,7 @@ namespace hb::server
 
 	// --- statuses (.claude/design/plans/spell_effects.md sect. 7) ---
 
-	bool world_runtime::apply_status([[maybe_unused]] status_carrier carrier, std::vector<active_status>& statuses,
+	bool world_runtime::apply_status(status_carrier carrier, std::vector<active_status>& statuses,
 	                                 const status_effect_definition& status, int magnitude, int duration_ms,
 	                                 int tick_ms, const status_source& source, double now)
 	{
@@ -419,6 +419,12 @@ namespace hb::server
 		// Zero is INDEFINITE (user, 2026-09-08: Invisibility "doesn't expire"); a negative duration is an
 		// authoring mistake and lands nothing.
 		if (duration_ms < 0)
+		{
+			return false;
+		}
+		// HB-0638: an affliction never lands on an invulnerable creature, whatever route it came by.
+		if (const npc* subject = carrier.creature ? find_npc(carrier.id) : nullptr;
+		    !status.positive && subject != nullptr && refuses_harm(*subject))
 		{
 			return false;
 		}
@@ -724,6 +730,11 @@ namespace hb::server
 					{
 						continue;
 					}
+				}
+				// HB-0638: an invulnerable creature is skipped here as the resolver skips it, so no mana is spent on one.
+				if (who.creature != nullptr && !status->positive && refuses_harm(*who.creature))
+				{
+					continue;
 				}
 				++reachable;
 

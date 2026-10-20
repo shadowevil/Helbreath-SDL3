@@ -1,0 +1,18 @@
+{
+  "id": "HB-0669",
+  "summary": "Lang key check covers server-delivered localization keys",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-19T22:44:30Z",
+  "updated": "2026-10-19T22:50:46Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "From the 2026-10-19 failure audit (user: 'It should be'). HB-0660 shipped effect kind places_gameobject without its server localization rows (effect.places_gameobject.description, gameobject.1038.name), so the tooltip showed the raw key. check_lang_keys.py covers only client lang.json. Extend it, or add a sibling, to server-delivered keys: every effect kind / enum-code key the client asks the localization cache for must have a row in the world data migrations or baseline. Exit 1 on a missing key.\n\nDone: src/tools/scripts/check_server_lang_keys.py; review PASS (2nd pass), PM fixed the two nits (ASCII literal in the self-test, empty effect_kinds now raises). --self-test 9/9. Live run exit 1 with 6 real data gaps: profession.mining/cooking.description, status_effect.poisonous_aura/berserk_aura name+description -> sql migration after 0121.\n"
+}

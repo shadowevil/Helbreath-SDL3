@@ -186,16 +186,7 @@ namespace hb::server
 			gate_mark = player.conn.queued_bytes().size();
 			sim.m_now_seconds = now;
 			sim.run_attack_gate(hunter, now);
-			std::optional<hb::shared::net::attack_event> swing;
-			for (const hb::shared::net::message& sent : self_test_queued_messages(player, gate_mark))
-			{
-				if (const std::optional<hb::shared::net::attack_event> event =
-				        hb::shared::net::attack_event::deserialize(sent))
-				{
-					swing = event;
-				}
-			}
-			return swing;
+			return self_test_landed_gate_swing(sim, player, hunter.entity.id(), now, gate_mark);
 		};
 		constexpr auto spell_delivery = static_cast<std::uint8_t>(hb::shared::net::attack_delivery::spell);
 		const auto is_spell_swing = [](const std::optional<hb::shared::net::attack_event>& swing)

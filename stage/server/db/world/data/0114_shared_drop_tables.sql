@@ -1,0 +1,16 @@
+-- release: 0.4.0-alpha
+-- content sha256: PENDING
+-- content sha256 (name form): PENDING
+-- (the world content after this file runs: extract_world_seed.py --hash / --hash-names of a fresh
+-- baseline + every file up to this one; PENDING because the model gains tables and a column, which changes the hash
+-- and the file cannot know it before a server builds the model - a later no-op migration states it, the 0028 /
+-- 0100 / 0113 precedent)
+-- HB-0659 (user, 2026-10-19): one shared drop-table system. The model adds `drop_tables` and `drop_table_entries`
+-- and `gameobject_resource_rules.drop_table_id` (NULL = yields nothing), and retires `gameobject_resource_yields`.
+-- A rock's yields were therefore meant to move onto a drop table named "<gameobject name> yields" (entries
+-- always_drops 0, same weight and qty). There was nothing to move: 0112 left `gameobject_resource_yields` empty on
+-- purpose and no later file filled it, so no rule has a drop table and every rock still yields nothing. The schema
+-- pass retires the table BEFORE any data migration can read it, so a row-carrying conversion cannot exist here; a
+-- database that held yield rows would have to snapshot them first. The statement below only states the resulting
+-- state and converges on re-run.
+UPDATE `gameobject_resource_rules` SET `drop_table_id` = NULL WHERE `drop_table_id` IS NULL;

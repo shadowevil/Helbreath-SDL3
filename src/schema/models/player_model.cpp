@@ -1,4 +1,11 @@
 #include "schema/models/models.h"
+#include "shared/game/gameobject.h"
+#include "shared/game/profession.h"
+
+#include <cstdint>
+#include <format>
+#include <limits>
+#include <string>
 
 // player - accounts, characters and their belongings: schema only, no seed, rebuilt by dropping it in development. Points
 // into world (ensured after it); gamedata points in here (.claude/design/plans/mysql_transition.md sect. 2.6).
@@ -12,6 +19,7 @@ namespace hb::shared::schema::models
 
 		schemata::Model build()
 		{
+			namespace game = hb::shared::game;
 			schemata::Model model;
 			declare_collations(model);
 
@@ -142,6 +150,58 @@ namespace hb::shared::schema::models
 			}
 
 			{
+				// HB-0645: the professions a character has learned. Deleting the row is unlearning it, skill and all.
+				table_builder t("character_professions");
+				// Identity.
+				t.integer("character_id").key();
+				// world professions(id). CASCADE: a profession removed from the world leaves every character.
+				t.integer("profession_id").key();
+				// Standing. progress counts hundredths of a unit toward the next point (profession_progress_scale) and
+				// travels as a u32 (profession_skills).
+				t.integer("skill")
+					.defaults(std::to_string(game::profession_skill_start))
+					.check(std::format("skill BETWEEN {} AND {}", game::profession_skill_start, game::profession_skill_max));
+				t.integer("progress")
+					.defaults("0")
+					.check(std::format("progress BETWEEN 0 AND {}", std::numeric_limits<std::uint32_t>::max()));
+				// Bookkeeping: Unix seconds.
+				t.integer("learned_at");
+				t.references("character_id", "characters", "id", schemata::ReferentialAction::cascade);
+				t.references_in("profession_id", "world", "professions", "id", schemata::ReferentialAction::cascade);
+				// profession_id is second in the primary key, so its foreign key needs an index of its own.
+				t.index("idx_character_professions_profession_id", {"profession_id"});
+				model.add_table(t.take());
+			}
+
+			{
+				// HB-0660: a game object a character placed (a campfire from a cooking kit). One per owner per source
+				// item: placing again replaces the row. Boot reloads the rows and drops the expired.
+				table_builder t("placed_gameobjects");
+				// Identity and keys.
+				t.integer("id").key().rowid();
+				t.integer("owner_character_id");
+				// world gameobjects(id), maps(id), items(id): the type, where it stands, and the item that placed it
+				// (X18, X19, X20). The object and the map take the row with them; the item cannot be deleted from under it.
+				t.integer("gameobject_id");
+				t.integer("map_id");
+				t.integer("x_pos").check(std::format("x_pos BETWEEN 0 AND {}", gameobject_tile_max));
+				t.integer("y_pos").check(std::format("y_pos BETWEEN 0 AND {}", gameobject_tile_max));
+				t.integer("source_item_id");
+				// Bookkeeping: Unix seconds.
+				t.integer("expires_at").check("expires_at > 0");
+				t.references("owner_character_id", "characters", "id", schemata::ReferentialAction::cascade);
+				t.references_in("gameobject_id", "world", "gameobjects", "id", schemata::ReferentialAction::cascade);
+				t.references_in("map_id", "world", "maps", "id", schemata::ReferentialAction::cascade);
+				t.references_in("source_item_id", "world", "items", "id", schemata::ReferentialAction::no_action);
+				t.unique_index("UX_placed_gameobjects_owner_character_id_source_item_id",
+				               {"owner_character_id", "source_item_id"});
+				t.index("idx_placed_gameobjects_map_id", {"map_id"});
+				t.index("idx_placed_gameobjects_gameobject_id", {"gameobject_id"});
+				t.index("idx_placed_gameobjects_source_item_id", {"source_item_id"});
+				model.add_table(t.take());
+			}
+
+			{
 				table_builder t("character_position");
 				// One row per character, keyed BY it: always characters.id, written explicitly, so key() and
 				// no rowid() (no AUTO_INCREMENT on MySQL; plan sect. 2.3).
@@ -186,6 +246,8 @@ namespace hb::shared::schema::models
 				t.integer("account_id");
 				t.text("name").nocase().unique().max_length(character_name_max_length);
 				t.integer("sex");
+				// HB-0629: 1 once the world has granted the creation items (only the world mints player_items guids).
+				t.integer("starter_items_granted").defaults("0").flag();
 				// appearance_colors ids, from 1 (HB-0442); 0 is never a colour here.
 				t.integer("skin").check("skin > 0");
 				t.integer("hair_style");
@@ -211,6 +273,8 @@ namespace hb::shared::schema::models
 				// HB-0424: critical strikes banked; a count, so never negative.
 				t.integer("critical_strikes").defaults("0").check("critical_strikes >= 0");
 				t.integer("faction").defaults("0");
+				// HB-0629: the path chosen at the path NPC (hb_world archetypes); NULL = not chosen yet.
+				t.integer("archetype_id").null();
 				// The PvP opt-in, hb::shared::game::engagement: 0 civilian, 1 combatant - an on/off flag, and
 				// .claude/design/combat_design.md documents no third value.
 				t.integer("engagement").defaults("0").flag();
@@ -227,6 +291,8 @@ namespace hb::shared::schema::models
 				t.integer("created_at");
 				t.references("account_id", "accounts", "id", schemata::ReferentialAction::no_action);
 				t.index("idx_characters_account", {"account_id"});
+				t.references_in("archetype_id", "world", "archetypes", "id", schemata::ReferentialAction::no_action);
+				t.index("idx_characters_archetype_id", {"archetype_id"});
 				// The parent key of every (character_id, account_id) reference below. A composite foreign key
 				// needs a unique key over exactly its parent columns.
 				t.unique_index("UX_characters_id_account_id", {"id", "account_id"});

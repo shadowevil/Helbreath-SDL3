@@ -446,6 +446,20 @@ namespace hb::server
 			m_spells.insert_or_assign(spell.id, std::move(spell));
 		}
 
+		// Removes a spell from this in-memory catalog by name (HB-0678: the GM click-teleport must work with no
+		// 'teleport' spell loaded); false when none by that name. The rig's catalog is its own, so nothing persists.
+		bool self_test_erase(std::string_view spell_name)
+		{
+			const auto found = m_by_name.find(std::string(spell_name));
+			if (found == m_by_name.end())
+			{
+				return false;
+			}
+			m_spells.erase(found->second);
+			m_by_name.erase(found);
+			return true;
+		}
+
 		// The validator's table over synthetic rows, pinning the conditional `none` rule by name.
 		[[nodiscard]] static bool self_test_outcome_validator();
 

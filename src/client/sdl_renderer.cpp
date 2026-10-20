@@ -652,6 +652,7 @@ namespace hb::client
 		if (m_bubble_state != nullptr)
 		{
 			SDL_DestroyGPURenderState(m_bubble_state);
+			m_bubble_state = nullptr; // before the mask texture it samples goes (below)
 		}
 		if (m_smoke_state != nullptr)
 		{
@@ -738,6 +739,11 @@ namespace hb::client
 		if (m_depth.texture != nullptr)
 		{
 			SDL_DestroyTexture(m_depth.texture);
+		}
+		if (m_bubble_mask_texture != nullptr)
+		{
+			SDL_DestroyTexture(m_bubble_mask_texture);
+			m_bubble_mask_texture = nullptr;
 		}
 		if (m_occluder.texture != nullptr)
 		{
@@ -1228,26 +1234,30 @@ namespace hb::client
 	}
 
 	SDL_GPURenderState* sdl_renderer::create_render_state(SDL_GPUShader* shader, SDL_Texture* sampled,
-	                                                      std::string_view what)
+	                                                      std::string_view what, SDL_Texture* sampled_second)
 	{
-		SDL_GPUTextureSamplerBinding binding{};
+		std::array<SDL_GPUTextureSamplerBinding, 2> bindings{};
 		SDL_GPURenderStateCreateInfo state_info{};
 		state_info.fragment_shader = shader;
-		if (sampled != nullptr)
+		for (SDL_Texture* const texture : {sampled, sampled_second})
 		{
-			// the stamp's own GPU texture, which is what the shader samples at t1
+			if (texture == nullptr)
+			{
+				continue;
+			}
+			// the texture's own GPU texture, which is what the shader samples at t1 (then t2)
 			auto* const sampled_gpu = static_cast<SDL_GPUTexture*>(SDL_GetPointerProperty(
-				SDL_GetTextureProperties(sampled), SDL_PROP_TEXTURE_GPU_TEXTURE_POINTER, nullptr));
+				SDL_GetTextureProperties(texture), SDL_PROP_TEXTURE_GPU_TEXTURE_POINTER, nullptr));
 			if (sampled_gpu == nullptr)
 			{
 				log::warning("{}: the stamp exposes no GPU texture", what);
 				return nullptr;
 			}
-			binding.texture = sampled_gpu;
-			binding.sampler = m_point_sampler;
-			state_info.num_sampler_bindings = depth_state_sampler_bindings;
-			state_info.sampler_bindings = &binding;
+			bindings[state_info.num_sampler_bindings].texture = sampled_gpu;
+			bindings[state_info.num_sampler_bindings].sampler = m_point_sampler;
+			++state_info.num_sampler_bindings;
 		}
+		state_info.sampler_bindings = state_info.num_sampler_bindings > 0 ? bindings.data() : nullptr;
 		SDL_GPURenderState* const state = SDL_CreateGPURenderState(m_renderer, &state_info);
 #ifdef DEF_CLAUDE_TESTING
 		frame_timing::get().note(frame_mark::gpu_state_creates);
@@ -1443,7 +1453,13 @@ namespace hb::client
 				m_walk_behind_failed = true;
 				return false;
 			}
-			m_walk_state = create_render_state(m_walk_shader, m_occluder.texture, "walk-behind test");
+			if (!ensure_bubble_mask_texture())
+			{
+				m_walk_behind_failed = true;
+				return false;
+			}
+			m_walk_state = create_render_state(m_walk_shader, m_occluder.texture, "walk-behind test",
+			                                   m_bubble_mask_texture);
 			if (m_walk_state == nullptr)
 			{
 				m_walk_behind_failed = true;
@@ -1484,6 +1500,60 @@ namespace hb::client
 		m_bubble_uniforms_stale = true;
 	}
 
+	bool sdl_renderer::ensure_bubble_mask_texture()
+	{
+		if (m_bubble_mask_texture != nullptr)
+		{
+			return true;
+		}
+		m_bubble_mask_texture = SDL_CreateTexture(m_renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC,
+		                                          bubble_mask_texture_size, bubble_mask_texture_size);
+		if (m_bubble_mask_texture == nullptr)
+		{
+			log::warning("bubble footprint mask texture failed: {}", SDL_GetError());
+			return false;
+		}
+		SDL_SetTextureScaleMode(m_bubble_mask_texture, SDL_SCALEMODE_NEAREST);
+		// defined contents from the start: the shader never samples outside the used corner, but VRAM is not zero
+		const std::vector<std::uint8_t> blank(static_cast<std::size_t>(bubble_mask_texture_size)
+		                                          * bubble_mask_texture_size * bubble_mask_bytes_per_texel,
+		                                      0);
+		SDL_UpdateTexture(m_bubble_mask_texture, nullptr, blank.data(),
+		                  bubble_mask_texture_size * bubble_mask_bytes_per_texel);
+		return true;
+	}
+
+	void sdl_renderer::set_bubble_mask(const bubble_mask& mask)
+	{
+		m_bubble_uniforms_stale = true;
+		m_bubble_mask_active = false;
+		const std::size_t texel_count = static_cast<std::size_t>(std::max(mask.width, 0))
+		                                * static_cast<std::size_t>(std::max(mask.height, 0));
+		if (m_bubble_failed || texel_count == 0 || mask.texels.size() < texel_count
+		    || mask.width > bubble_mask_texture_size || mask.height > bubble_mask_texture_size
+		    || !ensure_bubble_mask_texture())
+		{
+			return;
+		}
+		// one value to four channels, into a buffer that is kept: only the first frames ever grow it
+		m_bubble_mask_upload.resize(texel_count * bubble_mask_bytes_per_texel);
+		for (std::size_t index = 0; index < texel_count; ++index)
+		{
+			std::fill_n(m_bubble_mask_upload.begin() + static_cast<std::ptrdiff_t>(index * bubble_mask_bytes_per_texel),
+			            bubble_mask_bytes_per_texel, mask.texels[index]);
+		}
+		const SDL_Rect used{0, 0, mask.width, mask.height};
+		if (!SDL_UpdateTexture(m_bubble_mask_texture, &used, m_bubble_mask_upload.data(),
+		                       mask.width * bubble_mask_bytes_per_texel))
+		{
+			log::warning("bubble footprint mask upload failed: {}", SDL_GetError());
+			return;
+		}
+		m_bubble_mask = mask;
+		m_bubble_mask.texels = {};
+		m_bubble_mask_active = true;
+	}
+
 	std::array<float, sdl_renderer::bubble_uniform_floats> sdl_renderer::bubble_uniforms(float reveal,
 	                                                                                      float whole) const
 	{
@@ -1491,9 +1561,15 @@ namespace hb::client
 		float scale_x = 1.0f;
 		float scale_y = 1.0f;
 		SDL_GetRenderScale(m_renderer, &scale_x, &scale_y);
+		const float mask_texel = 1.0f / static_cast<float>(bubble_mask_texture_size);
 		return {m_bubble.centre_x * scale_x, m_bubble.centre_y * scale_y, m_bubble.core_x * scale_x,
 		        m_bubble.core_y * scale_y,   m_bubble.margin * scale_x,   m_bubble.feather * scale_x,
-		        reveal,                      whole};
+		        reveal,                      whole,
+		        // the footprint mask (HB-0681): origin, px per texel, enabled; then the used size and 1 / texture size
+		        m_bubble_mask.origin_x * scale_x, m_bubble_mask.origin_y * scale_y,
+		        m_bubble_mask.texel_pixels * scale_x, m_bubble_mask_active ? 1.0f : 0.0f,
+		        static_cast<float>(m_bubble_mask.width), static_cast<float>(m_bubble_mask.height), mask_texel,
+		        mask_texel};
 	}
 
 	bool sdl_renderer::begin_bubble_fade()
@@ -1509,8 +1585,9 @@ namespace hb::client
 				m_bubble_shader = create_fragment_shader(bubble_fade_blobs, bubble_shader_samplers,
 				                                         depth_shader_uniform_buffers, "see-through bubble");
 			}
-			m_bubble_state = m_bubble_shader != nullptr
-			                     ? create_render_state(m_bubble_shader, nullptr, "see-through bubble")
+			m_bubble_state = m_bubble_shader != nullptr && ensure_point_sampler("see-through bubble")
+			                         && ensure_bubble_mask_texture()
+			                     ? create_render_state(m_bubble_shader, m_bubble_mask_texture, "see-through bubble")
 			                     : nullptr;
 			if (m_bubble_state == nullptr)
 			{

@@ -59,6 +59,8 @@ namespace hb::client
 		// Drop live hover state; the manager calls it on a window a window in front covers at the cursor, so an
 		// occluded window never shows a hover through the one on top. Default no-op.
 		virtual void clear_hover() {}
+		// a left press landed outside this window (the world, the HUD, another window): drop any text focus
+		virtual void on_press_outside() {}
 		// Returns true when the dialog consumed the event. The manager raises the dialog on a consumed press.
 		bool handle_event(const event& incoming, screen_context& ctx);
 		virtual void update(double step_seconds);
@@ -144,6 +146,9 @@ namespace hb::client
 		// Whether this window covers the play field so the world behind it should be dimmed and NOT receive
 		// clicks (the action bar still works). Default no; the near-full-screen big map overrides to yes.
 		[[nodiscard]] virtual bool blocks_world_input() const { return false; }
+		// Whether a world-blocking window also dims the world behind it. A window that must show the world
+		// undimmed (the shadow editor) answers no. Default yes.
+		[[nodiscard]] virtual bool dims_world() const { return true; }
 		// Whether this window is scaled by the user's small-dialog UI scale. Default yes; a full-screen window
 		// (the big map) overrides to no so it renders at its baked size regardless of the UI scale.
 		[[nodiscard]] virtual bool scales_with_ui_scale() const { return true; }
@@ -535,6 +540,8 @@ namespace hb::client
 			return static_cast<T*>(find(id));
 		}
 		[[nodiscard]] bool has_modal() const;
+		// Offers a left press to every window it missed so a focused text box can release.
+		void release_focus_outside(const event& incoming, screen_context& ctx);
 		// HB-0612: `id` is the window Escape would reach first - the front-most dismissable one, with no modal up
 		[[nodiscard]] bool is_front_dismissable(dialog_id id) const;
 		// The window a click at a LOGICAL screen point reaches first: the front-most window under it, any modal when
@@ -552,6 +559,7 @@ namespace hb::client
 		// True when an open window covers the play field (the big map): the screen suppresses world clicks while
 		// it is up, and render_under_hud dims the world behind it.
 		[[nodiscard]] bool blocks_world_input() const;
+		[[nodiscard]] bool dims_world() const; // a world-blocking window that dims asks for the veil
 
 		// Item drag/drop broker (owned). A source reaches it through dialog::begin_item_drag; the in-game screen
 		// reaches it here to wire the world-drop seam.
@@ -575,6 +583,8 @@ namespace hb::client
 		[[nodiscard]] bool windows_cover_bar(const screen_context& ctx) const;
 		// The cursor is over an open window while windows_cover_bar holds: the bar must not pre-empt the press.
 		[[nodiscard]] bool covers_bar_at_cursor(screen_context& ctx) const;
+		// HB-0627: a layer above the windows took the pointer: every window drops its hover (and so its tooltip)
+		void clear_all_hovers();
 
 		// normal-tier dialogs; draws none of them while windows_cover_bar holds (render_over_bar does)
 		void render_under_hud(renderer& target, screen_context& ctx);

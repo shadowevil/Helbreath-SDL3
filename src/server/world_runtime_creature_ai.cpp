@@ -363,7 +363,8 @@ namespace hb::server
 	bool world_runtime::creature_is_prey(const npc& subject, const npc& candidate, const prey_terms& terms) const
 	{
 		namespace game = hb::shared::game;
-		if (&candidate == &subject || candidate.dead || candidate.map_id != subject.map_id ||
+		// HB-0638: an invulnerable creature is never prey, even as the one that struck first.
+		if (&candidate == &subject || candidate.dead || candidate.map_id != subject.map_id || refuses_harm(candidate) ||
 		    target_ignored(subject, candidate.entity.id(), terms.now))
 		{
 			return false;
@@ -1409,8 +1410,8 @@ namespace hb::server
 		}
 		if (reach.holds(gap))
 		{
-			creature_strike(subject, victim, now, swing->critical ? attack_type_critical : attack_type_basic,
-			                swing->critical_bonus);
+			creature_strike(subject, victim, now, reach.max_tiles,
+			                swing->critical ? attack_type_critical : attack_type_basic, swing->critical_bonus);
 		}
 	}
 
@@ -1570,6 +1571,7 @@ namespace hb::server
 						pace_step(subject);
 						subject.entity.start_move(dir, false);
 						sync_tile(subject);
+						cancel_pending_swing(subject.entity.id()); // a step cancels its swing (HB-0637)
 						++subject.path_index;
 						// Next step after the glide and the rest; only the rest is slowed (the client owns the glide).
 						subject.next_step_time = now + subject.step_interval + subject.step_pause * pace;

@@ -10,7 +10,8 @@
 #include "lang.h"
 #include "panel.h"         // draw_outline
 #include "screen.h"        // screen_context
-#include "shop_dialog.h"   // draw_shop_item_icon + gold_price: an attachment reads as it does in the shop
+#include "shop_dialog.h"   // gold_price: an attachment reads as it does in the shop
+#include "ui_item_row.h"   // draw_item_row_icon
 #include "sound_manager.h"
 #include "sprite.h"
 #include "ui_colors.h"
@@ -831,7 +832,7 @@ namespace hb::client
 		draw_item_slot(target, slot.box, hot ? item_slot_state::hot : item_slot_state::filled);
 		const rect inner{slot.box.x + slot_icon_inset, slot.box.y + slot_icon_inset, slot.box.width - 2 * slot_icon_inset,
 		                 slot.box.height - 2 * slot_icon_inset};
-		draw_shop_item_icon(target, ctx, inner, slot.item, m_book.wearer_sex());
+		draw_item_row_icon(target, ctx, inner, slot.item, m_book.wearer_sex());
 		if (!slot.count_text.empty())
 		{
 			// the stack's count at the slot's foot, right-aligned like the bag's

@@ -106,6 +106,21 @@ namespace hb::client
 		float amount = 0.0f;  // how much of the art fades where the fade is whole
 	};
 
+	// The most texels a bubble footprint mask spans on a side; the renderer's texture and the builder share it.
+	inline constexpr int bubble_mask_max_texels = 256;
+
+	// The bubble's footprint mask (HB-0681), in draw space: a quarter-resolution coverage map (255 = the faded art
+	// stays whole there) that scales the bubble's fade by 1 - coverage. Empty `texels` = no mask, the bubble as before.
+	struct bubble_mask
+	{
+		float origin_x = 0.0f;       // draw px of texel (0, 0)
+		float origin_y = 0.0f;
+		float texel_pixels = 0.0f;   // draw px per texel
+		int width = 0;               // texels used, row-major in `texels`
+		int height = 0;
+		std::span<const std::uint8_t> texels; // width * height coverage values; valid for the set call only
+	};
+
 	// The teleport smoke's noise for one frame (HB-0348), in draw space: where it sits, how it drifts, its shape.
 	struct smoke_noise
 	{
@@ -381,6 +396,8 @@ namespace hb::client
 		[[nodiscard]] virtual bool bubble_available() const = 0;
 		// This frame's bubble, read by the fade and the walk-behind test; set before either opens.
 		virtual void set_bubble(const see_through_bubble& bubble) = 0;
+		// This frame's footprint mask (HB-0681), copied at once; an empty one clears it. Set after set_bubble.
+		virtual void set_bubble_mask(const bubble_mask& mask) = 0;
 		// Wraps one occluder's TEXTURED draws: its alpha fades inside the bubble. False = draw it as before.
 		[[nodiscard]] virtual bool begin_bubble_fade() = 0;
 		virtual void end_bubble_fade() = 0;

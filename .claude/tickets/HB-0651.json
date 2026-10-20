@@ -1,0 +1,20 @@
+{
+  "id": "HB-0651",
+  "summary": "Audit: duplicated artwork in the client archives",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "client",
+  "created": "2026-10-19T16:35:29Z",
+  "updated": "2026-10-19T21:10:15Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0650"
+    ]
+  },
+  "body": "User request 2026-10-19: check the client archives for duplicated artwork, after HB-0650 appended fish icons to items.hba that duplicate 1999 fish frames 68-70 (fish mapping is HB-0646). Read-only audit of every stage/client/data/*.hba: exact duplicates (hash of cropped RGBA), near-duplicates (perceptual measure, threshold stated), and orphan frames no display/model/entity references. Output: groups with references and keeper, contact sheet in working/.claude-working/client/dupe_audit/, and a reference-safe cleanup proposal.\n\n**Done when:** the audit report and contact sheet are delivered to the PM; cleanup is a separate change.\n\nSource: user request via PM, 2026-10-19.\n\n**Audit result, 2026-10-19:** read-only scan of items/entities/tiles/general/effects (197,924 frames). Exact = md5 of trimmed RGBA (alpha-0 zeroed); near = premultiplied RGBA mean abs diff <= 6/255 with opaque-mask mismatch <= 3% within a +-2 px shift. Findings: fish 394=65, 395=69, 397=70, 396=68 (68 orphan); ground 394-401 and 192/193 copy the inventory icons; orphans 276-278 in both atlases; robe 225==257 (display 192 M/F); near 113~122 (displays 311/119); 702 item-model direction sheets share one 'unused' placeholder frame; gail/00==kennedy/00; tutelary_angel5/05 vs 6/05 three frames; ui_widgets/00 1==9; objects/02 vs 03 17 near-identical pairs (map refs not checked). Contact sheet: working/.claude-working/client/dupe_audit/dupe_contact_sheet.png.\n\n## User ruling (2026-10-19)\n\"Some of them are duplicates, and some of them are not, duplication also includes color. Some things are recolors not necessarily duplicates. But those should also be evaluated later.\"\n\n- A frame is a duplicate only when its pixels AND colours match. A recolour (same shape, different colour) is NOT a duplicate; keep it.\n- Recolours are their own category, evaluated later in a separate pass (shape match, colour differs), and cleaned up only on the user's call.\n- The near-duplicate groups in this audit must be re-sorted into true duplicates vs recolours before any cleanup.\n\nSuperseded by HB-0652 (full audit, exact matches only).\n"
+}

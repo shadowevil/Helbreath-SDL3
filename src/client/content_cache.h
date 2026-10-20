@@ -16,6 +16,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace hb::client
@@ -33,7 +34,7 @@ namespace hb::client
 			hb::shared::net::cache_resource::appearance_colors,
 			// HB-0544: animation timings + the hair roster, before any entity is built
 			hb::shared::net::cache_resource::animation};
-		inline constexpr std::array<hb::shared::net::cache_resource, 21> world_enter = {
+		inline constexpr std::array<hb::shared::net::cache_resource, 27> world_enter = {
 			hb::shared::net::cache_resource::items, hb::shared::net::cache_resource::creatures,
 			hb::shared::net::cache_resource::npc_dialogue, hb::shared::net::cache_resource::spells,
 			hb::shared::net::cache_resource::status_effects, hb::shared::net::cache_resource::object_footprints,
@@ -46,8 +47,16 @@ namespace hb::client
 			hb::shared::net::cache_resource::chat_commands, hb::shared::net::cache_resource::loc_chat_command,
 			// HB-0489: the mastery roster and its strings
 			hb::shared::net::cache_resource::masteries, hb::shared::net::cache_resource::loc_mastery,
-			hb::shared::net::cache_resource::animation};
-		inline constexpr std::array<hb::shared::net::cache_resource, 23> all = {
+			hb::shared::net::cache_resource::animation,
+			// HB-0629: the paths (the path dialog) and their names, which the world serves at entry too
+			hb::shared::net::cache_resource::archetypes, hb::shared::net::cache_resource::loc_archetype,
+			// HB-0645: the profession roster (the Professions tab, the trainer offering) and its names
+			hb::shared::net::cache_resource::professions, hb::shared::net::cache_resource::loc_profession,
+			// HB-0661: the recipes (the cooking station window); names ride loc_item
+			hb::shared::net::cache_resource::recipes,
+			// HB-0666: every localization namespace no other slice claims (gameobject names today)
+			hb::shared::net::cache_resource::loc_other};
+		inline constexpr std::array<hb::shared::net::cache_resource, 28> all = {
 			hb::shared::net::cache_resource::archetype_presets, hb::shared::net::cache_resource::loc_archetype,
 			hb::shared::net::cache_resource::items, hb::shared::net::cache_resource::creatures,
 			hb::shared::net::cache_resource::npc_dialogue, hb::shared::net::cache_resource::spells,
@@ -59,7 +68,9 @@ namespace hb::client
 			hb::shared::net::cache_resource::script_strings, hb::shared::net::cache_resource::appearance_colors,
 			hb::shared::net::cache_resource::chat_commands, hb::shared::net::cache_resource::loc_chat_command,
 			hb::shared::net::cache_resource::masteries, hb::shared::net::cache_resource::loc_mastery,
-			hb::shared::net::cache_resource::animation};
+			hb::shared::net::cache_resource::animation, hb::shared::net::cache_resource::archetypes,
+			hb::shared::net::cache_resource::professions, hb::shared::net::cache_resource::loc_profession,
+			hb::shared::net::cache_resource::recipes, hb::shared::net::cache_resource::loc_other};
 	} // namespace cache_resources
 
 	// The key -> text table merged from the loc_* resources; resolve() falls back to the raw internal name, so
@@ -150,6 +161,34 @@ namespace hb::client
 		[[nodiscard]] const chat_command_defs& chat_commands() const { return m_chat_commands; }
 		// the mastery roster (HB-0489), sorted by (sort_order, id); empty before delivery
 		[[nodiscard]] const std::vector<hb::shared::net::mastery_cache_row>& masteries() const { return m_masteries; }
+		// the archetypes (HB-0629: the paths and the creation set), sorted by (sort_order, id); empty before delivery
+		[[nodiscard]] const std::vector<hb::shared::net::archetype_cache_row>& archetypes() const
+		{
+			return m_archetypes;
+		}
+		// one archetype by id, or nullptr (an unknown id, or the cache has not arrived)
+		[[nodiscard]] const hb::shared::net::archetype_cache_row* archetype_of(std::uint8_t archetype_id) const;
+		// the profession roster (HB-0645), sorted by id; empty before delivery
+		[[nodiscard]] const std::vector<hb::shared::net::profession_cache_row>& professions() const
+		{
+			return m_professions;
+		}
+		// the recipes (HB-0661), sorted by id; empty before delivery
+		[[nodiscard]] const std::vector<hb::shared::net::recipe_cache_row>& recipes() const
+		{
+			return m_recipes;
+		}
+		// one recipe by id, or nullptr
+		[[nodiscard]] const hb::shared::net::recipe_cache_row* recipe_of(std::uint32_t recipe_id) const;
+		// the profession a station type's recipes train, 0 when no recipe names the station
+		[[nodiscard]] std::uint16_t station_profession(std::uint8_t station_type) const;
+		// one profession by id, or nullptr (an unknown id, or the cache has not arrived)
+		[[nodiscard]] const hb::shared::net::profession_cache_row* profession_of(std::uint16_t profession_id) const;
+		// its display name ('profession.<internal_name>.name' in loc_profession): the raw internal name when
+		// un-localized, the id when the roster has not arrived
+		[[nodiscard]] std::string profession_name(std::uint16_t profession_id) const;
+		// its 'profession.<internal_name>.description' in loc_profession; EMPTY when the cache carries none
+		[[nodiscard]] std::string profession_description(std::uint16_t profession_id) const;
 		// for the boot audit of tables keyed by status name (statuses.json, status_icon_bar): a misspelled key
 		// is otherwise silently inert
 		[[nodiscard]] std::size_t status_effect_count() const { return m_status_effects.size(); }
@@ -175,6 +214,8 @@ namespace hb::client
 		// type blocks nothing or the cache has not arrived (the server's own grid is the authority regardless)
 		[[nodiscard]] std::span<const hb::shared::game::footprint_offset> object_footprint_of(
 			std::uint32_t gameobject_id) const;
+		// HB-0655: true when the type never goes see-through behind the player (false when unlisted or not yet cached)
+		[[nodiscard]] bool object_no_see_through(std::uint32_t gameobject_id) const;
 
 	private:
 		struct blob
@@ -207,6 +248,9 @@ namespace hb::client
 		void rebuild_npc_dialogue();
 		void rebuild_chat_commands();
 		void rebuild_masteries();
+		void rebuild_archetypes();
+		void rebuild_professions();
+		void rebuild_recipes();
 		// the bytes held for a resource, or nullptr
 		[[nodiscard]] const std::vector<std::uint8_t>* bytes_of(hb::shared::net::cache_resource resource) const;
 		[[nodiscard]] std::filesystem::path path_of(hb::shared::net::cache_resource resource) const;
@@ -261,6 +305,9 @@ namespace hb::client
 		std::unordered_map<std::uint16_t, std::string> m_script_strings;
 		chat_command_defs m_chat_commands; // in server order (HB-0478)
 		std::vector<hb::shared::net::mastery_cache_row> m_masteries; // in roster order (HB-0489)
+		std::vector<hb::shared::net::archetype_cache_row> m_archetypes; // in (sort_order, id) order (HB-0629)
+		std::vector<hb::shared::net::recipe_cache_row> m_recipes; // in id order (HB-0661)
+		std::vector<hb::shared::net::profession_cache_row> m_professions; // in id order (HB-0645)
 		// NPC dialogue lookups: offerings under their creature id and choices under their node id (each sorted
 		// by sort_order), greetings and nodes by their own id
 		std::unordered_map<std::uint16_t, std::vector<hb::shared::net::npc_offering_row>> m_npc_offerings;
@@ -271,6 +318,8 @@ namespace hb::client
 		std::unordered_map<std::uint32_t, hb::shared::net::gameobject_interaction_cache_row> m_gameobject_interactions;
 		// object footprints by gameobject catalog id (click-to-move routes around them)
 		std::unordered_map<std::uint32_t, std::vector<hb::shared::game::footprint_offset>> m_object_footprints;
+		// gameobject catalog ids flagged no_see_through (HB-0655), from the same cache rows
+		std::unordered_set<std::uint32_t> m_no_see_through_objects;
 		std::uint64_t m_generation = 0; // bumped on each rebuild_views, the stamp generation_of reports
 	};
 

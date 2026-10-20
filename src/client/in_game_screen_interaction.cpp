@@ -62,13 +62,13 @@ namespace hb::client
 			game::attack_permission_of(identity_of(m_player, true), target_identity);
 		// HB-0378: the server's own table, creatures and players alike - hostile always; non-hostile needs Ctrl,
 		// and never with safe mode on
-		return game::may_strike(permission, m_context.game.safe_attack, m_context.ctrl_down);
+		return game::may_strike(permission, m_context.game.safe_attack, action_held(input_action::attack_friendly));
 	}
 
 	std::uint8_t in_game_screen::attack_modes_now() const
 	{
 		// HB-0378: both halves raw, the Home-key latch and a held Ctrl; the server reads them through may_strike
-		return hb::shared::net::pack_attack_modes(m_context.game.safe_attack, m_context.ctrl_down);
+		return hb::shared::net::pack_attack_modes(m_context.game.safe_attack, action_held(input_action::attack_friendly));
 	}
 
 	bool in_game_screen::spell_safe_attack_armed() const
@@ -110,6 +110,11 @@ namespace hb::client
 		{
 			return cursor_frame_select_item;
 		}
+		// HB-0660: an armed placement shows the same item-use reticle everywhere
+		if (m_item_use_state == item_use_state::placing_object)
+		{
+			return cursor_frame_select_item;
+		}
 		// an armed spell-book effect OR spell: show the casting cursor everywhere, so a click casts (not a move)
 		if (!m_cast_effect_id.empty() || !m_cast_spell_id.empty())
 		{
@@ -127,7 +132,7 @@ namespace hb::client
 				}
 				if (m_cursor_pick.interactable)
 				{
-					return cursor_frame_actionable; // a talkable NPC: a click opens the conversation
+					return cursor_frame_interact; // HB-0636: a talkable NPC: a click opens the conversation
 				}
 				if (hovered->sim != nullptr && hovered->sim->is_invulnerable())
 				{
@@ -146,7 +151,26 @@ namespace hb::client
 		{
 			return m_grab_anim_timer < grab_anim_frame_interval ? cursor_frame_grab_1 : cursor_frame_grab_2;
 		}
+		// HB-0679: last, so an entity, object or item on the tile keeps its own cursor
+		if (is_hovering_teleport_tile())
+		{
+			return cursor_frame_teleport;
+		}
 		return cursor_frame_default;
+	}
+
+	bool in_game_screen::is_hovering_teleport_tile() const
+	{
+		if (m_phase != phase::entered || m_teleport_tiles.empty())
+		{
+			return false;
+		}
+		if (m_dialogs.point_over_any_open_window(m_context) || pointer_on_hud(m_context.mouse_x, m_context.mouse_y))
+		{
+			return false; // over UI, not the world
+		}
+		const game::tile_coord tile = tile_at_screen(m_context.mouse_x, m_context.mouse_y);
+		return m_teleport_tiles.contains(pack_tile(tile.x, tile.y));
 	}
 
 	bool in_game_screen::is_hovering_ground_item() const
@@ -288,11 +312,11 @@ namespace hb::client
 		m_cursor_self = self_pick_at(m_context.mouse_x, m_context.mouse_y, m_cursor_pick);
 		reveal_under_self(m_context.mouse_x, m_context.mouse_y, m_cursor_pick, m_cursor_self);
 		m_hovered_creature_id = m_cursor_pick.id;
-		// our own drawn body and an open window both sit in front of any object
-		const bool object_covered =
-			m_cursor_self.on_sprite || m_dialogs.point_over_any_open_window(m_context);
-		m_cursor_object_id =
-			object_covered ? 0 : object_at(m_context.mouse_x, m_context.mouse_y, object_pick_filter::interactive);
+		// an open window sits in front of any object; our own drawn body in front of all but a strike node
+		m_cursor_object_id = m_dialogs.point_over_any_open_window(m_context)
+		                         ? 0
+		                         : interactive_object_past_self(m_context.mouse_x, m_context.mouse_y,
+		                                                        m_cursor_self.on_sprite);
 	}
 
 	void in_game_screen::send_attack_request(std::uint32_t target_id, std::uint8_t attack_type,
@@ -437,6 +461,17 @@ namespace hb::client
 			}
 			return;
 		}
+		// HB-0645: held over the node being struck, keep striking (update_object_strike swings); off it, stop
+		if (m_strike_object_id != 0)
+		{
+			if (hovered_object_id() == m_strike_object_id)
+			{
+				m_pickup_held = false;
+				m_mouse_held = false;
+				return;
+			}
+			m_strike_object_id = 0;
+		}
 		// over open ground -> walk toward the cursor. Coming FROM pickup / a just-cleared attack (or not yet moving),
 		// start the move; the repath block then keeps walking to the cursor while held.
 		if (m_pickup_held || !m_mouse_held)
@@ -474,6 +509,16 @@ namespace hb::client
 				engage_target(*enemy->sim, false); // stationary: right click never paths or dashes
 			}
 			return;
+		}
+		// HB-0648: held over the node being struck, keep striking (update_object_strike swings); off it, stop
+		if (m_strike_object_id != 0)
+		{
+			if (hovered_object_id() == m_strike_object_id)
+			{
+				m_pickup_held = false;
+				return;
+			}
+			m_strike_object_id = 0;
 		}
 		// over open ground / no target: no attack, no pickup. The right-hold facing block turns us to the cursor.
 		m_pickup_held = false;
@@ -562,6 +607,7 @@ namespace hb::client
 		}
 		m_pending_interact_id = 0; // choosing a fight abandons any walk-to-talk intent
 		set_pending_object_use(0, pending_use_attack); // ...and any walk-to-use intent
+		m_strike_object_id = 0; // HB-0645: and any resource strike
 		const std::uint32_t target_id = target.id();
 		const int reach = game::chebyshev_distance(m_player.tile_x(), m_player.tile_y(), target.tile_x(),
 		                                           target.tile_y());
@@ -573,11 +619,11 @@ namespace hb::client
 		const bool ranged = wields_ranged_weapon();
 		const bool peace_bow = ranged && !shoots_arrows();
 		std::uint8_t type = attack_type_basic;
-		if (m_context.alt_down && !peace_bow && critical_strike_held()) // HB-0424: none held -> basic
+		if (action_held(input_action::critical_strike) && !peace_bow && critical_strike_held()) // HB-0424: none held -> basic
 		{
 			type = attack_type_critical;
 		}
-		else if (!ranged && allow_move && m_context.shift_down && reach == dash_distance_tiles)
+		else if (!ranged && allow_move && action_held(input_action::run) && reach == dash_distance_tiles)
 		{
 			type = attack_type_dash;
 		}
@@ -704,40 +750,114 @@ namespace hb::client
 	                                         game::entity* target, remote_entity* attacker_remote,
 	                                         remote_entity* target_remote)
 	{
+		namespace net = hb::shared::net;
+		const double swing_duration = attacker != nullptr ? attacker->action_duration(attacker->action()) : 0.0;
+		const double impact_seconds = hb::shared::game::attack_impact_fraction * swing_duration;
+		// HB-0365: a critical swing crackles along its path from the impact, whatever it did
+		start_critical_static(event, impact_seconds);
+		if (event.hit == net::attack_hit_pending)
+		{
+			// HB-0637: the swing only; its harm arrives in a swing_resolutions entry at the impact
+			play_swing_sound(event, attacker, attacker_remote);
+			return;
+		}
+
 		// the swing, the impact and the victim's voice - all bound in data, all positional so the mixer pans them
 		// against the camera-centre listener
 		play_attack_sounds(event, attacker, target, attacker_remote, target_remote);
+		const net::swing_outcome outcome = event.hit == net::attack_hit_landed   ? net::swing_outcome::landed
+		                                   : event.hit == net::attack_hit_evaded ? net::swing_outcome::evaded
+		                                                                         : net::swing_outcome::missed;
+		apply_melee_harm(net::swing_resolution{.attacker_id = event.attacker_id,
+		                                       .target_id = event.target_id,
+		                                       .outcome = outcome,
+		                                       .attack_type = event.attack_type,
+		                                       .damage = event.damage,
+		                                       .killed = event.killed},
+		                 target, impact_seconds);
+	}
+
+	void in_game_screen::apply_melee_harm(const hb::shared::net::swing_resolution& harm, const game::entity* target,
+	                                      double impact_seconds)
+	{
+		namespace net = hb::shared::net;
 		// HB-0354: a surviving blow with damage staggers us on the server from now, ahead of the impact
-		if (event.target_id == m_player.id() && event.damage > 0 && event.killed == 0)
+		if (harm.target_id == m_player.id() && harm.damage > 0 && harm.killed == 0)
 		{
 			note_local_stagger();
 		}
 
 		// The damage number appears at the strike's impact, and only when the local player dealt or took it; the
 		// impact is still queued for others, since the same queue plays the flinch.
-		const double swing_duration = attacker != nullptr ? attacker->action_duration(attacker->action()) : 0.0;
-		const bool local_is_involved = readout_is_local(event.attacker_id, event.target_id);
-		if (event.hit == hb::shared::net::attack_hit_landed && event.damage > 0 && target != nullptr)
+		const bool local_is_involved = readout_is_local(harm.attacker_id, harm.target_id);
+		// HB-0645: a blow at a resource node: its number and flash at the impact; the last blow depletes it now
+		if (target == nullptr && m_map_objects.contains(harm.target_id))
 		{
-			m_pending_impacts.push_back(
-				{event.target_id, event.damage, hb::shared::game::attack_impact_fraction * swing_duration, local_is_involved});
+			if (harm.outcome == net::swing_outcome::landed)
+			{
+				pending_impact impact;
+				impact.target_id = harm.target_id;
+				impact.amount = harm.damage;
+				impact.remaining_seconds = impact_seconds;
+				impact.show_number = local_is_involved && harm.damage > 0;
+				impact.flinch = false;
+				impact.on_object = true;
+				m_pending_impacts.push_back(impact);
+			}
+			if (harm.killed != 0)
+			{
+				begin_object_depletion(harm.target_id, impact_seconds);
+			}
+			return;
 		}
-		else if (event.hit == hb::shared::net::attack_hit_evaded && target != nullptr)
+		if (harm.outcome == net::swing_outcome::landed && harm.damage > 0 && target != nullptr)
+		{
+			m_pending_impacts.push_back({harm.target_id, harm.damage, impact_seconds, local_is_involved});
+		}
+		else if (harm.outcome == net::swing_outcome::evaded && target != nullptr)
 		{
 			// The word lands where the blow would have; no flinch and no impact or pain sound.
 			pending_impact impact;
-			impact.target_id = event.target_id;
-			impact.remaining_seconds = hb::shared::game::attack_impact_fraction * swing_duration;
+			impact.target_id = harm.target_id;
+			impact.remaining_seconds = impact_seconds;
 			mark_evaded(impact, evade_source::melee, local_is_involved);
 			m_pending_impacts.push_back(impact);
 		}
-		// HB-0365: a critical swing crackles along its path from the same impact, whatever it did
-		start_critical_static(event, hb::shared::game::attack_impact_fraction * swing_duration);
 
 		// Killed: the target plays and holds its dying pose; the local player's death opens the revive flow.
-		if (event.killed != 0 && target != nullptr)
+		if (harm.killed != 0 && target != nullptr)
 		{
-			apply_attack_kill(event.target_id);
+			apply_attack_kill(harm.target_id);
+		}
+	}
+
+	void in_game_screen::apply_swing_resolutions(const hb::shared::net::message& incoming)
+	{
+		namespace net = hb::shared::net;
+		const std::optional<net::swing_resolutions> bundle = net::swing_resolutions::deserialize(incoming);
+		if (!bundle.has_value())
+		{
+			return;
+		}
+		// the harm is due now: the server sends each entry at its swing's impact
+		constexpr double at_arrival = 0.0;
+		for (const net::swing_resolution& entry : bundle->entries)
+		{
+#ifdef DEF_CLAUDE_TESTING
+			journal_swing_resolution(entry);
+#endif
+			if (entry.outcome == net::swing_outcome::cancelled)
+			{
+				// the cancelling flinch already cut the swing short; its critical static goes with it
+				m_critical_static.cancel(entry.attacker_id, entry.target_id);
+				continue;
+			}
+			const game::entity* target = world_entity_of(entry.target_id);
+			if (entry.outcome == net::swing_outcome::landed)
+			{
+				play_melee_impact_sounds(entry.attacker_id, target, remote_of(entry.target_id));
+			}
+			apply_melee_harm(entry, target, at_arrival);
 		}
 	}
 
@@ -1153,6 +1273,29 @@ namespace hb::client
 		return rel != game::relationship::enemy;
 	}
 
+	bool in_game_screen::npc_shows_interaction_indicator(const remote_entity& remote) const
+	{
+		// the cheap per-offering test first; the relationship check only for an NPC that has one waiting
+		for (const hb::shared::net::npc_offering_row& offering : m_context.content.offerings_of(remote.creature_id))
+		{
+			if (optional_interest_waiting(static_cast<game::offering_kind>(offering.kind)))
+			{
+				return npc_interactable(remote);
+			}
+		}
+		return false;
+	}
+
+	bool in_game_screen::optional_interest_waiting(game::offering_kind kind) const
+	{
+		// HB-0636: a later optional point of interest adds its kind here; quest status uses its own icons
+		if (kind == game::offering_kind::path_choice)
+		{
+			return m_archetype_id == 0; // HB-0629: open until the character chooses a path
+		}
+		return false;
+	}
+
 	void in_game_screen::begin_npc_interact(const game::entity& target)
 	{
 		if (m_player_dead)
@@ -1163,6 +1306,7 @@ namespace hb::client
 		m_pending_attack_id = 0;
 		m_attack_target_id = 0;
 		set_pending_object_use(0, pending_use_talk); // a walk to an object is abandoned too
+		m_strike_object_id = 0; // HB-0645: and any resource strike
 		m_left_held = false;  // not a held action-follow (update_held_left_action)
 		m_mouse_held = false; // not a held repath-to-cursor
 		const int reach = game::chebyshev_distance(m_player.tile_x(), m_player.tile_y(), target.tile_x(),

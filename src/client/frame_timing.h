@@ -28,7 +28,7 @@ namespace hb::client
 		network,           // the once-per-frame network pump
 		render,            // the whole game render (every render_* row below is inside it)
 		render_map,        // world layer bind and clear, ground tiles, debug ground overlays
-		render_smoke,      // the HB-0348 teleport smoke: a field rebuild when the set changed, then its draws
+		render_smoke,      // the HB-0348 teleport motes and the HB-0411 aim patch smoke: a rebuild when the set changed, then their draws
 		render_items,      // splashes, light gathering, the depth-sorted draw list
 		render_occluders,  // the HB-0341 occluder stamp
 		render_bubble,     // the HB-0342 bubble prepare: the CPU alpha sampling of the body against nearer art

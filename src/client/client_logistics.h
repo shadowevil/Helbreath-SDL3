@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -31,5 +32,12 @@ namespace hb::client::client_logistics
 	// The bare ':' pins: the last used emoji, then up to `top_count` more by usage count (ties to the more recently
 	// used), never repeating. Empty with no usage yet.
 	[[nodiscard]] std::vector<std::string> pinned_emoji(std::size_t top_count);
+
+	// HB-0633: a character's saved spell slots (Ctrl+1..3), by its stable id; each a spell id, 0 = empty. A character
+	// with nothing saved reads all empty. Section "spell_slots": {"<character_id>": [id, id, id]}.
+	inline constexpr std::size_t spell_slot_count = 3;
+	using spell_slots = std::array<std::uint16_t, spell_slot_count>;
+	[[nodiscard]] spell_slots saved_spell_slots(std::uint32_t character_id);
+	void save_spell_slots(std::uint32_t character_id, const spell_slots& slots);
 
 } // namespace hb::client::client_logistics

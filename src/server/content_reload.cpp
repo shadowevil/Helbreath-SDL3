@@ -159,9 +159,12 @@ namespace hb::server
 		                            {"shop_item_costs", {}},
 		                            {"items", {"id", "item_type"}}},
 			std::vector<table_read>{{"spell_shops", {}}, {"spell_shop_spells", {}}},
-			std::vector<table_read>{{"gameobjects", {"id", "display_id", "category"}},
+			std::vector<table_read>{{"gameobjects", {"id", "display_id", "category", "no_see_through"}},
 		                            {"gameobject_use_rules", {}},
 		                            {"gameobject_dialog", {}},
+		                            {"gameobject_resource_rules", {}},
+		                            {"drop_tables", {}},
+		                            {"drop_table_entries", {}},
 		                            {"gameobject_footprints", {}}},
 		};
 		return tables[content_group_index(group)];

@@ -357,6 +357,17 @@ namespace hb::client
 			begin_dye_target(*item);
 			return;
 		}
+		// HB-0660: a placeable (the cooking kit) is not used on its own; it arms the ghost, and the click places it
+		if (const panel_item* item = find_owned_item_by_guid(guid); item != nullptr)
+		{
+			if (const hb::shared::net::item_effect_cache_row* place =
+			        effect_of_kind(*item, game::item_effect::places_gameobject);
+			    place != nullptr)
+			{
+				begin_placing_object(*item, *place);
+				return;
+			}
+		}
 		hb::shared::net::use_item_request request;
 		request.guid = guid;
 		m_connection.queue(request.serialize());
@@ -371,13 +382,14 @@ namespace hb::client
 		}
 	}
 
-	const hb::shared::net::item_effect_cache_row* in_game_screen::dye_effect_of(const panel_item& item) const
+	const hb::shared::net::item_effect_cache_row* in_game_screen::effect_of_kind(const panel_item& item,
+	                                                                             game::item_effect kind) const
 	{
 		for (const std::uint16_t effect_id : item.effect_ids)
 		{
 			const hb::shared::net::item_effect_cache_row* effect =
 				effect_id != game::no_item_effect ? m_context.content.item_effect_of(effect_id) : nullptr;
-			if (effect != nullptr && static_cast<game::item_effect>(effect->kind) == game::item_effect::dye_item)
+			if (effect != nullptr && static_cast<game::item_effect>(effect->kind) == kind)
 			{
 				return effect;
 			}
@@ -460,7 +472,7 @@ namespace hb::client
 		// the same colour again spends a dye for nothing (Clear on an undyed item included)
 		if (const panel_item* dye = find_owned_item_by_guid(m_dye_tool_guid); dye != nullptr)
 		{
-			const hb::shared::net::item_effect_cache_row* effect = dye_effect_of(*dye);
+			const hb::shared::net::item_effect_cache_row* effect = effect_of_kind(*dye, game::item_effect::dye_item);
 			if (effect != nullptr && static_cast<int>(target->color_id) == effect->value_min)
 			{
 				show_notice(hb::shared::net::notice_code::item_already_that_colour);

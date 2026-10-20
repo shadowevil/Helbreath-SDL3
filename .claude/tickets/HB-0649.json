@@ -1,0 +1,22 @@
+{
+  "id": "HB-0649",
+  "summary": "Professions tab row: shorter row, thicker bar, value centred",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "client",
+  "created": "2026-10-19T15:55:15Z",
+  "updated": "2026-10-19T19:32:02Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/client/profession_page.cpp"
+    ],
+    "tickets": [
+      "HB-0645"
+    ]
+  },
+  "body": "User asked (2026-10-19) to shorten each Professions tab row (height only, width unchanged), thicken the progress bar, and draw the \"N / M\" value centred inside the bar. Today a row shows the name top-left, \"14 / 400\" top-right, a \"3%\" readout overlapping it, and a thin bar at the bottom of a tall row.\n\nPlan: one compact line per row (name left, bar right with the value centred inside); drop the \"NN%\" readout; kit gets a labelled progress-bar mode (bar sized to its text, centred shadowed label).\n\n**Done when:** the Professions tab shows the shorter rows with the value centred in a thick bar, readable over fill and track, and the client builds in Debug.\n\nSource: user request relayed by PM, 2026-10-19.\n\n**Built, 2026-10-19:** one-line rows (name left, labelled bar right with the skill centred inside), \"NN%\" readout removed, hover tooltip (name, skill, progress to next point, description when the cache carries one). Debug client builds clean. Not yet checked on screen.\n\nUser hand-test 2026-10-19: all good (mining fixes, peace mode, no_see_through).\n"
+}

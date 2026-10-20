@@ -279,6 +279,14 @@ namespace hb::client::item_text
 					: std::string{};
 			lang::inject(body, spell_placeholder, rich_text::escape(spell_name));
 		}
+		const std::string object_placeholder = rich_text::escape("{gameobject}");
+		if (body.find(object_placeholder) != std::string::npos)
+		{
+			// HB-0666: kind 14 names the placed object (gameobject id in value_min) by its cached 'gameobject.<id>.name', raw id until delivered
+			const std::string object_key = std::to_string(effect.value_min);
+			lang::inject(body, object_placeholder,
+			             rich_text::escape(content.localization().resolve(loc::ns_gameobject, object_key, loc::field_name, object_key)));
+		}
 		lang::inject(body, rich_text::escape("{value_min}"), filled(value_key, "{n}", std::to_string(effect.value_min)));
 		lang::inject(body, rich_text::escape("{value_max}"), filled(value_key, "{n}", std::to_string(effect.value_max)));
 		const std::string trigger = effect_trigger_label(effect.trigger);

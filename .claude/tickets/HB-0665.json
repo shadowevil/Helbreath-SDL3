@@ -1,0 +1,20 @@
+{
+  "id": "HB-0665",
+  "summary": "item_effects: named columns per kind instead of overloaded value_min/value_max",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "sql",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-19T21:18:19Z",
+  "updated": "2026-10-20T04:21:59Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0660"
+    ]
+  },
+  "body": "User 2026-10-19: name the columns explicitly instead of the value_min/value_max catch-all; the kind (and trigger) decides which column is used. Keep value_min/value_max for real ranges and one-offs.\n\nContract (PM):\n- item_effects gets nullable columns spell_id (FK spells), pet_id (FK pets or wherever summon_pet resolves), gameobject_id (FK gameobjects), color_id (FK the item colour table if one exists, else CHECK bounds), lifetime_seconds (1..placed_gameobject_lifetime_max_s), pet_tier. Grouped by purpose, not appended.\n- Per-kind CHECKs: each named column is set only for its kinds and required for them:\n  - kinds 10/12/13 -> spell_id;\n  - 6 -> pet_id + pet_tier;\n  - 11 -> color_id (0 = normal is allowed);\n  - 14 -> gameobject_id + lifetime_seconds.\n  For these kinds value_min/value_max must be 0 (or NULL), so the old exemption CHECKs are retired.\n- One migration copies the existing rows' value_min/value_max into the named columns, then zeroes them. Migrations 0115-0118 are unapplied, so 0115's effect 71 is written with the new columns directly.\n- Server reads the named columns. The WIRE does not change: the server maps them onto whatever the item/effect cache rows send today, so no client work is needed. Confirm that or report.\n- Item Forge: per-kind fields replace min/max for these kinds (PM).\n\nBooted dev 16:39: 0119 + 0115-0118 applied, deferred CHECKs added. Baseline 0120 cut; db_migrate_verify passed all 10 steps. Awaiting the user's test of the effects (staff, dye, pets, kit).\n\n## Done (2026-10-19)\nUser hand-test: confirmed working as intended.\n"
+}

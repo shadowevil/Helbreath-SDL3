@@ -670,6 +670,11 @@ namespace hb::server
 		{
 			return; // logged by validate_shop_action (a dead-session or stale request closes the window; a faction refusal leaves it open)
 		}
+		if (!items_may_leave(session, "sell"))
+		{
+			send_inventory_snapshot(session); // HB-0629: only while a starter grant is written; the item stays
+			return;
+		}
 		// Every refusal below tells the player and logs which it was (HB-0133).
 		if (!shop->can_sell)
 		{

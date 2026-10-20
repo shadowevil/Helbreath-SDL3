@@ -26,6 +26,8 @@ glyph in a small well), and `press_state`, the pointer core both share.
   size, read from the sheet. `unplace()` takes a hidden button off screen.
 - `kit_button::place_centred_pair(buttons, first, second, area, y, gap = pair_gap)` and `pair_width(...)`: a
   modal's answer row, centred, and its width (the row sizes the panel).
+- `kit_button::place_centred_row(buttons, span<kit_button* const>, area, y, gap)` and `row_width(buttons, span, gap)`:
+  the same for a row of any length (the cooking window's Cook / Cancel / Despawn); the pair functions stay for two.
 - `handle_event(event, sound_manager&, bool& activated)`: true = consumed; `activated` is set on the firing
   release, and the click has already played. `cancel_press()` lets go of an armed press. `clear_hover()`.
 - `render(target, buttons, kit_button_faces, label)`: a popup button, the role picks the regular or bold face.
@@ -121,7 +123,37 @@ glyph is `set_icon`, another look is a property.
 `kit_stepper` (`ui_stepper.h`) is the one -/+ (or arrow) pair: `place(dec, inc[, dec_hit, inc_hit])`, `set_enabled`,
 `handle_event(event, stepper_step&)` fires a single step on a left release inside the press, and
 `kit_stepper{glyphs, true}` adds the middle-hold repeat (`update(dt)` returns the signed repeat steps; `holding()`).
-`cancel_press` / `clear_hover` for modals. Users: quantity, stat allocate, character create, shop cards.
+`cancel_press` / `clear_hover` for modals. Users: quantity, cooking, stat allocate, character create, shop cards.
+`kit_stepper::flank(field, size, gap)` / `place_around(field, size, gap)` seat the two studs either side of a field,
+square and centred on its height (the one -/+ box layout: quantity, cooking, shop cards).
+
+## count_stepper: a number field between -/+ studs (HB-0672)
+
+`count_stepper` (`ui_count_stepper.h`) is the editable count: a digits-only `text_box` between a `kit_stepper` pair,
+one number in `[low, high]`. It owns the box, the group and the studs, so a window holds ONE member instead of
+`text_box` + `text_box_group` + `kit_stepper` + the clamping and the pointer routing (quantity picker, cooking
+count).
+
+- Make: `count_stepper(font)`. `set_range(low, high)` (also sizes the field to `text_box::digit_capacity(high)`; it does
+  not re-clamp the typed value), `set_value(v)` (clamps), `value()` (empty reads as `low`), `commit()` (Enter), `set_locked`
+  (studs inert, field still editable: a craft in hand).
+- Lay out: `place(field_rect)` (the studs flank it at `stud_size` / `stud_gap`); `count_stepper::group_width(field_w)`
+  is the whole group's width for centring or sizing.
+- Events: `handle_event(event)` routes the studs (release-inside step) and the field's pointer (press focuses, move
+  extends a drag-select); `handle_key(event)` forwards a key / typed character; `update(dt)` blinks the caret.
+- Focus: `focus()`, `release_focus()`, `focused()`; a window that lets go of a press elsewhere also overrides
+  `dialog::on_press_outside` ([text-fields](text-fields.md#focus-released-by-a-press-outside-hb-0672)).
+- Draw: `render(target, steppers_sheet)`; forward `cancel_press()` / `clear_hover()`; the agent bridge reads
+  `field()`, `field_bounds()`, `decrement_bounds()`, `increment_bounds()`.
+- `draw_count_readout(target, face, box, value)`: the same box as a READ-ONLY number (a shop card between its studs;
+  inks `ui_colors::count_readout_*`).
+
+```cpp
+// cooking_dialog: one member, the Max button beside it
+m_count.place(rect{group_x + count_stepper::stud_size + count_stepper::stud_gap, row_y, field_w, field_h});
+m_max.place(buttons, group_x + count_stepper::group_width(field_w) + max_gap, row_y);
+const int amount = m_count.value();
+```
 
 `kit_button::track_pointer(x, y)` sets the hover from a known pointer, for buttons minted under a resting cursor
 (the npc dialogue bar's re-list).

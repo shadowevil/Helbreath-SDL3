@@ -1,5 +1,7 @@
 #include "world_runtime.h"
 
+#include "chat_commands/chat_command_manager.h"
+#include "chat_commands/cmd_teleport.h"
 #include "shared/db/connection.h"
 #include "shared/game/dialogue.h"
 #include "shared/game/item.h"
@@ -2443,7 +2445,7 @@ namespace hb::server
 			return swung.event.has_value() &&
 			       swung.event->delivery == static_cast<std::uint8_t>(net::attack_delivery::melee) &&
 			       swung.event->attack_type == attack_type_basic && swung.event->damage == 0 &&
-			       swung.event->hit == net::attack_hit_missed && !swung.event->no_ammo &&
+			       swung.event->hit == net::attack_hit_pending && !swung.event->no_ammo &&
 			       quantity_of(second_stack_guid) == arrows && bow_durability() == bow_was &&
 			       target.current_hp == hp_was && sim.m_pending_arrows.empty() && !swung.inventory_sent;
 		};
@@ -7483,7 +7485,8 @@ namespace hb::server
 		for (const std::string_view column : std::initializer_list<std::string_view>{
 		         "sex", "skin", "hair_style", "hair_color", "underwear_color", "strength", "vitality", "dexterity",
 		         "intelligence", "magic", "spirit", "agility", "unspent_stat_points", "hunger", "faction", "engagement",
-		         "criminal_count", "critical_strikes", "experience", "level_visibility", "map_visibility"})
+		         "criminal_count", "critical_strikes", "experience", "level_visibility", "map_visibility",
+		         "starter_items_granted"})
 		{
 			character_values.emplace(std::string(column), one);
 		}
@@ -10025,6 +10028,7 @@ namespace hb::server
 					sim.self_test_tick(now, tick_seconds);
 					swung_after = freed.next_attack_time != swing_before ? now - released_at : 0.0;
 				}
+				sim.flush_pending_swing(slime_guid, now); // HB-0637: the swing lands, striking its target down
 				log::info("chase give-up walled in ({}): a creature ringed by 8 standing creatures, a player {} tiles off on "
 				          "open ground for {:.0f}s -> {} give-up(s), {}, {} path search(es) ({:.2f} a second, one per "
 				          "blocked step at a {:.2f}s rest); a body removed -> it swung at the player after {:.1f}s, {} "
@@ -10789,6 +10793,7 @@ namespace hb::server
 		now += seconds;
 		advance_entities(seconds);
 		tick_npcs(now);
+		resolve_pending_swings(now); // HB-0637: swings land on the tick, as on the world loop's resolver poll
 	}
 
 	bool world_runtime::scan_tile_occupied(std::int64_t map_id, int x, int y, std::uint32_t exclude_id) const
@@ -12745,7 +12750,14 @@ namespace hb::server
 		constexpr std::size_t gameobject_id_at = net::message_id_size + u32_bytes + appeared_u16_fields * u16_bytes;
 		constexpr std::size_t appeared_bytes = gameobject_id_at + u32_bytes; // 16
 		constexpr std::uint32_t low_byte_mask = 0xFF;
-		constexpr std::size_t blob_row_bytes = u32_bytes + u8_bytes + u8_bytes + u8_bytes; // id, range, action, kind
+		// id, range, action, kind, then (HB-0645) the strike tool's type and sub-type and the required skill
+		constexpr std::size_t action_kind_at = u32_bytes + u8_bytes + u8_bytes;
+		// and (HB-0660) the type's art id, last
+		constexpr std::size_t blob_row_bytes = action_kind_at + u8_bytes + u8_bytes + u8_bytes + u16_bytes + u16_bytes + u16_bytes;
+		constexpr std::size_t display_blob_row_bytes = blob_row_bytes - u16_bytes;
+		constexpr std::size_t old_blob_row_bytes = display_blob_row_bytes - u16_bytes;
+		constexpr std::uint16_t rock_color_id = 3;
+		constexpr std::uint16_t campfire_art_id = 1038;
 		constexpr std::uint32_t object_id = 0x40000123;
 		constexpr std::uint32_t gameobject_id = 0x00A1B2C3;
 		constexpr std::uint16_t display_id = 1031;
@@ -12813,24 +12825,63 @@ namespace hb::server
 		          end_back->object_id == object_id && end_back->reason == end.reason,
 		      "object wire: object_dialog_open and object_dialog_end are 7 bytes and round-trip");
 
-		// 4. THE CACHE BLOB: a u16 count, then 6-byte rows; a truncated blob parses as nothing.
+		// 4. THE CACHE BLOB: a u16 count, then 11-byte rows; a truncated blob parses as nothing.
 		const auto dialog_action = static_cast<std::uint8_t>(game::gameobject_action::dialog);
+		const auto strike_action = static_cast<std::uint8_t>(game::gameobject_action::strike);
 		const auto mailbox_kind = static_cast<std::uint8_t>(game::gameobject_dialog_kind::mailbox);
+		constexpr std::uint8_t strike_profession = 1;
+		constexpr std::uint8_t tool_type = 8;
+		constexpr std::uint8_t tool_sub_type = 16;
+		constexpr std::uint16_t strike_skill = 300; // above a byte: the u16 must carry it whole
 		const std::vector<net::gameobject_interaction_cache_row> rows = {
 			{.gameobject_id = gameobject_id, .use_range = mailbox_range, .action = dialog_action,
 			 .action_kind = mailbox_kind},
-			{.gameobject_id = second_type, .use_range = widest_range, .action = dialog_action, .action_kind = 0}};
+			{.gameobject_id = second_type, .use_range = widest_range, .action = strike_action,
+			 .action_kind = strike_profession, .required_item_type = tool_type, .required_item_sub_type = tool_sub_type,
+			 .required_skill = strike_skill, .display_id = campfire_art_id, .color_id = rock_color_id}};
 		const std::vector<std::uint8_t> blob = net::serialize_gameobject_interactions_blob(rows);
 		const std::vector<net::gameobject_interaction_cache_row> parsed = net::parse_gameobject_interactions_blob(blob);
 		const std::vector<std::uint8_t> truncated(blob.begin(), blob.end() - 1);
+		std::vector<std::uint8_t> trailing = blob;
+		trailing.push_back(0); // one stray byte past the last row
+		// the layout from before the art id: the same rows without their last two bytes, which read display_id 0
+		std::vector<std::uint8_t> old_blob(blob.begin(), blob.begin() + u16_bytes);
+		for (std::size_t row_at = 0; row_at < rows.size(); ++row_at)
+		{
+			const auto row_begin = blob.begin() + u16_bytes + static_cast<std::ptrdiff_t>(row_at * blob_row_bytes);
+			old_blob.insert(old_blob.end(), row_begin, row_begin + static_cast<std::ptrdiff_t>(old_blob_row_bytes));
+		}
+		// the layout from before the colour: the same rows without their last two bytes, which read color_id 0
+		std::vector<std::uint8_t> display_blob(blob.begin(), blob.begin() + u16_bytes);
+		for (std::size_t row_at = 0; row_at < rows.size(); ++row_at)
+		{
+			const auto row_begin = blob.begin() + u16_bytes + static_cast<std::ptrdiff_t>(row_at * blob_row_bytes);
+			display_blob.insert(display_blob.end(), row_begin,
+			                    row_begin + static_cast<std::ptrdiff_t>(display_blob_row_bytes));
+		}
+		const std::vector<net::gameobject_interaction_cache_row> display_parsed =
+			net::parse_gameobject_interactions_blob(display_blob);
+		check(parsed.size() == rows.size() && parsed[1].color_id == rock_color_id && parsed[0].color_id == 0 &&
+		          display_parsed.size() == rows.size() && display_parsed[1].display_id == campfire_art_id &&
+		          display_parsed[1].color_id == 0,
+		      "object wire: the gameobject_interactions color_id rides after display_id, and a blob from before it reads 0");
+		const std::vector<net::gameobject_interaction_cache_row> old_parsed =
+			net::parse_gameobject_interactions_blob(old_blob);
+		check(old_parsed.size() == rows.size() && old_parsed[1].required_skill == strike_skill &&
+		          old_parsed[1].display_id == 0 && parsed[1].display_id == campfire_art_id && parsed[0].display_id == 0,
+		      "object wire: the gameobject_interactions display_id rides last on a row, and a blob from before it reads 0");
 		check(blob.size() == u16_bytes + rows.size() * blob_row_bytes && parsed.size() == rows.size() &&
 		          parsed[0].gameobject_id == gameobject_id && parsed[0].use_range == mailbox_range &&
 		          parsed[0].action == dialog_action && parsed[0].action_kind == mailbox_kind &&
 		          parsed[1].gameobject_id == second_type && parsed[1].use_range == widest_range &&
-		          parsed[1].action_kind == 0 && blob[u16_bytes + blob_row_bytes - u8_bytes] == mailbox_kind &&
-		          net::parse_gameobject_interactions_blob(truncated).empty(),
-		      "object wire: the gameobject_interactions blob (7-byte rows, action_kind last) round-trips and a "
-		      "truncated one parses as nothing");
+		          parsed[1].action == strike_action && parsed[1].action_kind == strike_profession &&
+		          parsed[1].required_item_type == tool_type && parsed[1].required_item_sub_type == tool_sub_type &&
+		          parsed[1].required_skill == strike_skill && parsed[0].required_skill == 0 &&
+		          blob[u16_bytes + action_kind_at] == mailbox_kind &&
+		          net::parse_gameobject_interactions_blob(truncated).empty() &&
+		          net::parse_gameobject_interactions_blob(trailing).empty(),
+		      "object wire: the gameobject_interactions blob (15-byte rows, the strike gates appended) round-trips, and a "
+		      "truncated one or one with trailing bytes parses as nothing");
 		return check.ok();
 	}
 
@@ -13308,7 +13359,7 @@ namespace hb::server
 		}
 		world_runtime& sim = *rig.sim;
 		sim.m_clients.reserve(1);
-		check(!sim.map_respawns(false, start) && sim.map_respawns(true, start),
+		check(!sim.map_respawns(no_map_id, false, start) && sim.map_respawns(no_map_id, true, start),
 		      "map respawn: outside the boot window only a map with a player respawns");
 
 		// A spawn whose whole search area sits beyond the activation radius of a far corner of its map.
@@ -13472,18 +13523,34 @@ namespace hb::server
 				boot_placed_id = guid;
 			}
 		}
-		const std::size_t live_before_boot = static_cast<std::size_t>(alive());
+		std::size_t live_before_boot = 0;
+		for (const npc& subject : sim.m_npcs)
+		{
+			live_before_boot += subject.dead ? 0 : 1;
+		}
 		sim.open_boot_window(boot_visit);
-		const double window_end = boot_visit + defaults.boot_spawn_window_seconds;
+		// HB-0647: the spawn's map opens at its own round's start, with the full window from there.
+		const auto round_start = sim.m_boot_map_start_seconds.find(spawn.map_id);
+		check(round_start != sim.m_boot_map_start_seconds.end() && round_start->second >= boot_visit,
+		      "map respawn: the boot rounds give the spawn's map a start");
+		const double map_start = round_start != sim.m_boot_map_start_seconds.end() ? round_start->second : boot_visit;
+		const double window_end = map_start + defaults.boot_spawn_window_seconds;
 		npc* boot_placed = sim.find_npc(boot_placed_id);
-		check(boot_placed != nullptr && boot_placed->awake && boot_placed->active_until_seconds == window_end &&
-		          sim.m_boot_window_cost.activated >= live_before_boot,
-		      "map respawn: a creature placed at boot is awake, unseen, until the boot window closes");
-		check(sim.m_boot_spawn_window_end_seconds == window_end && sim.map_respawns(false, window_end - short_of) &&
-		          !sim.map_respawns(false, window_end),
-		      "map respawn: the boot window opens every map until its end and no longer");
+		if (map_start > boot_visit)
+		{
+			check(boot_placed != nullptr && !boot_placed->awake && !sim.map_respawns(spawn.map_id, false, boot_visit),
+			      "map respawn: before its boot round a map stays asleep and does not respawn");
+		}
+		sim.wake_boot_rounds(map_start);
+		boot_placed = sim.find_npc(boot_placed_id);
+		check(boot_placed != nullptr && boot_placed->awake && boot_placed->active_until_seconds == window_end,
+		      "map respawn: a creature placed at boot is awake, unseen, until its round's window closes");
+		check(sim.m_boot_spawn_window_end_seconds >= window_end && sim.boot_window_end_of(spawn.map_id, map_start) == window_end &&
+		          sim.map_respawns(spawn.map_id, false, window_end - short_of) &&
+		          !sim.map_respawns(spawn.map_id, false, window_end),
+		      "map respawn: the boot window opens a map until its round's end and no longer");
 		const std::uint32_t before_boot = sim.m_next_creature_guid;
-		const double boot_born = run_out_countdown(boot_visit);
+		const double boot_born = run_out_countdown(map_start);
 		npc* boot_fresh = newest_since(before_boot);
 		check(boot_born < window_end && alive() == spawn.spawn_limit && boot_fresh != nullptr,
 		      "map respawn: inside the boot window a map with no player respawns");
@@ -13513,6 +13580,81 @@ namespace hb::server
 		pass(window_end + long_wait);
 		check(alive() == spawn.spawn_limit - 1,
 		      "map respawn: once the boot window closes a map with no player respawns nothing");
+
+		// 7. THE BOOT ROUNDS (HB-0647): ORDER, SPACING, ONE ROUND PER MAP, EVERY CREATURE WOKEN ONCE.
+		sim.wake_boot_rounds(sim.m_boot_spawn_window_end_seconds);
+		const std::vector<boot_round>& rounds = sim.m_boot_rounds;
+		const auto home = [&sim](std::int64_t map_id)
+		{
+			return map_id == sim.m_starting_map_id || map_id == sim.m_aresden_home_map_id ||
+			       map_id == sim.m_elvine_home_map_id;
+		};
+		check(!rounds.empty() && sim.m_boot_next_round == rounds.size(), "boot rounds: every round has started");
+		std::size_t woken = 0;
+		std::size_t maps_in_rounds = 0;
+		bool spaced = true;
+		bool ordered = true;
+		bool within_budget = true;
+		std::int64_t last_later_map = no_map_id;
+		int last_phase = 0;
+		// The phase of a round's first map: 0 the homes, 1 the other towns, 2 the rest.
+		const auto round_phase = [&sim, &home](const boot_round& round)
+		{
+			const std::int64_t first = round.map_ids.front();
+			return home(first) ? 0 : (sim.town_of_map(first).has_value() ? 1 : 2);
+		};
+		for (std::size_t index = 0; index < rounds.size(); ++index)
+		{
+			const boot_round& round = rounds[index];
+			woken += round.woken;
+			maps_in_rounds += round.map_ids.size();
+			spaced = spaced && round.start_seconds == boot_visit + static_cast<double>(index) * sim.boot_round_interval_seconds();
+			within_budget = within_budget && (round.map_ids.size() == 1 || index < 2 ||
+			                                  round.creatures <= boot_round_creature_budget);
+			for (const std::int64_t map_id : round.map_ids)
+			{
+				const bool is_home = home(map_id);
+				const bool is_town = !is_home && sim.town_of_map(map_id).has_value();
+				const int phase = is_home ? 0 : (is_town ? 1 : 2);
+				// Phases never go back, and a home or town round holds only its own kind (empty rounds are skipped).
+				ordered = ordered && phase >= last_phase && (phase == 2 || round_phase(round) == phase);
+				last_phase = phase;
+				if (!is_home && !is_town)
+				{
+					ordered = ordered && map_id > last_later_map;
+					last_later_map = map_id;
+				}
+			}
+		}
+		check(home(rounds.empty() ? no_map_id : rounds.front().map_ids.front()) && ordered,
+		      "boot rounds: default and the two homes first, then the other town maps, then the rest by map id");
+		check(spaced, "boot rounds: each round starts one interval after the one before");
+		check(within_budget, "boot rounds: a later round keeps to its creature budget unless one map alone exceeds it");
+		check(maps_in_rounds == sim.m_boot_map_start_seconds.size() && maps_in_rounds == maps.loaded_maps().size(),
+		      "boot rounds: every loaded map sits in exactly one round");
+		check(woken == live_before_boot && sim.m_boot_window_cost.activated == live_before_boot,
+		      "boot rounds: every creature alive at boot is woken exactly once");
+		sim.wake_boot_rounds(sim.m_boot_spawn_window_end_seconds + long_wait);
+		check(sim.m_boot_window_cost.activated == live_before_boot, "boot rounds: a started round never wakes again");
+		// A map added after the rounds were planned belongs to no round: as after the window, asleep until a player.
+		constexpr std::int64_t late_map_id = 987654321;
+		check(!sim.m_boot_map_start_seconds.contains(late_map_id) && !sim.map_respawns(late_map_id, false, boot_visit) &&
+		          !sim.map_respawns(late_map_id, false, sim.m_boot_spawn_window_end_seconds - short_of) &&
+		          sim.map_respawns(late_map_id, true, boot_visit) && sim.boot_window_end_of(late_map_id, boot_visit) == 0.0,
+		      "boot rounds: a map outside every round behaves as after the window closes");
+		const boot_round& last = rounds.back();
+		const double last_end = last.start_seconds + defaults.boot_spawn_window_seconds;
+		check(sim.m_boot_spawn_window_end_seconds == last_end,
+		      "boot rounds: the boot window (and its hitch threshold) lasts until the last round's window ends");
+		for (const npc& subject : sim.m_npcs)
+		{
+			if (!subject.dead && subject.map_id == last.map_ids.front() && subject.spawn_id != spawn.id)
+			{
+				check(subject.active_until_seconds == last_end,
+				      "boot rounds: a last-round creature is active for the full window from its own round's start");
+				break;
+			}
+		}
 		return check.ok();
 	}
 
@@ -13752,10 +13894,12 @@ namespace hb::server
 
 		const double boot_at = start + 2.0 * long_wait;
 		const double window_end = boot_at + defaults.boot_spawn_window_seconds;
+		// The field map's boot round opens at boot_at (HB-0647: each map's window runs from its own round's start).
+		sim.m_boot_map_start_seconds[field.id] = boot_at;
 		sim.m_boot_spawn_window_end_seconds = window_end;
 		const std::uint32_t before_boot = sim.m_next_creature_guid;
 		const double boot_born = run_out_countdown(boot_at);
-		// Every map's real rule runs in the boot window too, so only this map's bodies are the group asked about.
+		// Only this map's bodies are the group asked about.
 		std::vector<npc*> boot_group = placed_since(before_boot);
 		std::erase_if(boot_group, [&field](const npc* body) { return body->map_id != field.id; });
 		check(boot_born < window_end && boot_group.size() == static_cast<std::size_t>(one_follower + 1),
@@ -13764,6 +13908,7 @@ namespace hb::server
 		                  { return body->awake && body->active_until_seconds == window_end; }),
 		      "random spawns: born unseen in the boot window, leader and follower are active until it closes");
 
+		sim.m_boot_map_start_seconds.clear();
 		sim.m_boot_spawn_window_end_seconds = 0.0;
 		player.entered = true;
 		sim.sync_tile(player);
@@ -14553,6 +14698,7 @@ namespace hb::server
 			{
 				values.emplace(std::string(column), zero);
 			}
+			values.emplace("starter_items_granted", std::int64_t{1}); // HB-0629: an existing character
 			write_unit created = atomic_unit("recall round trip create");
 			created.ops.push_back(write_op{write_kind::insert, db::schema_kind::player, std::string(characters_table),
 			                               values, {{"id", seed.id}}});
@@ -15242,6 +15388,171 @@ namespace hb::server
 		check(sim.perform_warp(player, onto_blocker) &&
 		          !stands_on(blocker.entity.tile_x(), blocker.entity.tile_y()),
 		      "teleport casts: the default warp onto the same tile does not stand on the held tile (it slides)");
+
+		// 6. THE GM CLICK (HB-0678): a direct exact warp on a request, gated by role and toggle on every request, with
+		//    no range, mana, cooldown or Magic gain, and NO spell involved: the Teleport spell is removed from the
+		//    catalog first, so a pass proves the click reads no spell row.
+		constexpr std::string_view shipped_teleport_name = "teleport";
+		rig.spells.self_test_erase(shipped_teleport_name);
+		rig.spells.self_test_erase(teleport.spell_name); // the synthetic destination spell, id 60000, as well
+		check(rig.spells.definition_of_name(shipped_teleport_name) == nullptr &&
+		          rig.spells.definition_of(synthetic_spell_id) == nullptr,
+		      "gm teleport: the test runs with no 'teleport' spell and no destination-kind spell loaded");
+		// the click's role gate is the /teleport row: absent, it refuses; present at role 50, a GM passes
+		game::chat_command_def teleport_row;
+		teleport_row.id = static_cast<std::uint16_t>(chat_commands::chat_command_id::teleport);
+		teleport_row.invoker = "teleport";
+		teleport_row.role_level = game::gm_role_level;
+		teleport_row.parameters.push_back(game::chat_command_parameter_def{
+			0, game::chat_value_kind::boolean, true, game::gm_role_level, "chatcmd.teleport.param.state", ""});
+		static_cast<void>(sim.m_chat_commands.link({}));
+		sim.self_test_place(player, centre.x, centre.y);
+		sim.self_test_place(blocker, centre.x + blocker_offset, centre.y + blocker_offset);
+		player.gm_available = true;
+		player.role_level = game::gm_role_level;
+		const int mana_before = player.current_mp;
+		const std::size_t mastery_marks = player.masteries_unsaved.size();
+		const auto click = [&](int x, int y)
+		{
+			net::gm_teleport_request request;
+			request.tile_x = static_cast<std::uint16_t>(x);
+			request.tile_y = static_cast<std::uint16_t>(y);
+			const std::size_t mark = player.conn.queued_bytes().size();
+			sim.handle_gm_teleport(player, request);
+			at += past_wind_up;
+			sim.resolve_pending_casts(at);
+			return notices_since(mark);
+		};
+		const std::optional<net::gm_teleport_request> wire =
+			net::gm_teleport_request::deserialize(net::gm_teleport_request{7, 9}.serialize());
+		check(wire.has_value() && wire->tile_x == 7 && wire->tile_y == 9,
+		      "gm teleport: the request round-trips its tile");
+		player.gm_teleport = false;
+		click(landing_x, centre.y);
+		check(stands_on(centre.x, centre.y), "gm teleport: a GM with the toggle off is dropped, unmoved");
+		player.gm_teleport = true;
+		click(landing_x, centre.y);
+		check(stands_on(centre.x, centre.y), "gm teleport: with no /teleport row loaded the click is refused");
+		static_cast<void>(sim.m_chat_commands.link({teleport_row}));
+		player.gm_teleport = false;
+		click(landing_x, centre.y);
+		check(stands_on(centre.x, centre.y), "gm teleport: with the row loaded, a GM with the toggle off is still dropped");
+		player.gm_teleport = true;
+		player.gm_available = false;
+		click(landing_x, centre.y);
+		check(stands_on(centre.x, centre.y), "gm teleport: a player's request is dropped even with the toggle on");
+		player.gm_available = true;
+		const std::size_t watch_mark = watcher.conn.queued_bytes().size();
+		const std::size_t mover_mark = player.conn.queued_bytes().size();
+		codes = click(landing_x, centre.y);
+		check(stands_on(landing_x, centre.y) && codes.empty(), "gm teleport: a GM with the toggle on lands exactly on the tile");
+		check(player.current_mp == mana_before && player.spell_cooldown_until.empty() && !player.cast_armed &&
+		          player.masteries_unsaved.size() == mastery_marks && sim.m_pending_casts.empty(),
+		      "gm teleport: no mana, no cooldown, no arm and no Magic gain");
+		const auto visuals_since = [](client_session& session, std::size_t mark)
+		{
+			std::vector<net::gm_teleport_visual> found;
+			for (const net::message& sent : self_test_queued_messages(session, mark))
+			{
+				if (const std::optional<net::gm_teleport_visual> visual = net::gm_teleport_visual::deserialize(sent))
+				{
+					found.push_back(*visual);
+				}
+			}
+			return found;
+		};
+		const std::vector<net::gm_teleport_visual> seen_by_watcher = visuals_since(watcher, watch_mark);
+		const std::vector<net::gm_teleport_visual> seen_by_mover = visuals_since(player, mover_mark);
+		check(seen_by_watcher.size() == 1 && seen_by_mover.size() == 1 && seen_by_watcher[0].mover_id == caster_id &&
+		          seen_by_watcher[0].from_x == centre.x && seen_by_watcher[0].from_y == centre.y &&
+		          seen_by_watcher[0].to_x == landing_x && seen_by_watcher[0].to_y == centre.y,
+		      "gm teleport: the mover and an observer each get gm_teleport_visual exactly once, with both ends");
+		std::optional<game::tile_coord> far_tile;
+		for (int y = 0; y < map->height && !far_tile.has_value(); ++y)
+		{
+			for (int x = 0; x < map->width && !far_tile.has_value(); ++x)
+			{
+				if (game::chebyshev_distance(landing_x, centre.y, x, y) > teleport.cast_range_tiles &&
+				    map->is_passable(x, y) && !sim.tile_occupied(found_field->identity.id, x, y, caster_id))
+				{
+					far_tile = game::tile_coord{x, y};
+				}
+			}
+		}
+		check(far_tile.has_value(), "gm teleport: the test map holds a free tile past the spell's range");
+		if (far_tile.has_value())
+		{
+			click(far_tile->x, far_tile->y);
+			check(stands_on(far_tile->x, far_tile->y), "gm teleport: there is no range limit");
+		}
+		sim.self_test_place(player, centre.x, centre.y);
+		codes = click(centre.x, centre.y);
+		check(said(codes, net::notice_code::no_valid_target) && stands_on(centre.x, centre.y),
+		      "gm teleport: the caster's own tile is refused (code 14)");
+		codes = click(blocker.entity.tile_x(), blocker.entity.tile_y());
+		check(said(codes, net::notice_code::no_valid_target) && stands_on(centre.x, centre.y),
+		      "gm teleport: a tile held by a living body is refused (code 14)");
+		codes = click(wall->x, wall->y);
+		check(said(codes, net::notice_code::no_valid_target) && stands_on(centre.x, centre.y),
+		      "gm teleport: a wall is refused (code 14)");
+
+		// 7. THE /teleport COMMAND (HB-0678): on, off, a bare toggle, a fresh login off, a player refused.
+		constexpr std::uint32_t login_object = 0x7F000501;
+		constexpr std::int64_t login_character = 9501;
+		chat_commands::cmd_teleport command;
+		chat_commands::chat_command_context context{sim, caster_character, 0, game::gm_role_level, "gm"};
+		const auto run = [&](std::vector<game::parsed_argument> args) { return command.execute(context, args); };
+		const auto word = [](bool on)
+		{
+			game::parsed_argument argument;
+			argument.value_kind = game::chat_value_kind::boolean;
+			argument.text = on ? "on" : "off";
+			argument.number = on ? 1 : 0;
+			return argument;
+		};
+		player.gm_teleport = false;
+		const chat_commands::chat_command_result turned_on = run({word(true)});
+		const bool on_held = player.gm_teleport;
+		const chat_commands::chat_command_result turned_off = run({word(false)});
+		const bool off_held = !player.gm_teleport;
+		check(turned_on.code == net::chat_command_notice::ok && on_held &&
+		          turned_on.args == std::vector<std::string>{"chatcmd.teleport.on"} &&
+		          turned_off.code == net::chat_command_notice::ok && off_held &&
+		          turned_off.args == std::vector<std::string>{"chatcmd.teleport.off"},
+		      "teleport command: on and off set the toggle and answer their keys");
+		const chat_commands::chat_command_result toggled_up = run({});
+		const bool toggled_on = player.gm_teleport;
+		const chat_commands::chat_command_result toggled_down = run({});
+		check(toggled_up.args == std::vector<std::string>{"chatcmd.teleport.on"} && toggled_on &&
+		          toggled_down.args == std::vector<std::string>{"chatcmd.teleport.off"} && !player.gm_teleport,
+		      "teleport command: a bare /teleport toggles");
+		chat_commands::chat_command_context absent{sim, login_character, 0, game::gm_role_level, "nobody"};
+		check(command.execute(absent, {}).code == net::chat_command_notice::command_failed,
+		      "teleport command: a caller not in the world fails without a change");
+		static_cast<void>(run({word(true)}));
+		chat_commands::chat_command_manager manager;
+		manager.add<chat_commands::cmd_teleport>(chat_commands::chat_command_id::teleport);
+		game::chat_command_def row;
+		row.id = static_cast<std::uint16_t>(chat_commands::chat_command_id::teleport);
+		row.invoker = "teleport";
+		row.role_level = game::gm_role_level;
+		row.parameters.push_back(game::chat_command_parameter_def{
+			0, game::chat_value_kind::boolean, true, game::gm_role_level, "chatcmd.teleport.param.state", ""});
+		check(manager.link({row}) == 1, "teleport command: the row links to its class");
+		net::chat_command_request request;
+		request.command_id = row.id;
+		const chat_commands::chat_command_manager::resolution refused =
+			manager.resolve(request, game::player_role_level);
+		const chat_commands::chat_command_manager::resolution allowed = manager.resolve(request, game::gm_role_level);
+		check(refused.reason == chat_commands::chat_command_reason::role_too_low &&
+		          refused.reply.code == net::chat_command_notice::unknown_command &&
+		          allowed.reason == chat_commands::chat_command_reason::ok,
+		      "teleport command: a player (role below 50) is answered unknown_command, a GM runs it");
+		// a fresh login: a new session starts with the toggle off, however the last one ended (checked last: the
+		// roster may move the sessions held above)
+		client_session& relogged =
+			sim.self_test_enter_player(login_object, login_character, found_field->identity, centre.x, centre.y);
+		check(!relogged.gm_teleport, "teleport command: a fresh login starts with the toggle off");
 
 		return check.ok();
 	}
@@ -16012,18 +16323,14 @@ namespace hb::server
 		check(sim.creature_outgoing_damage(attacker, unarmoured) == expected,
 		      std::format("creature damage: the outgoing point turns a fixed {} into {}", fixed_roll, expected));
 
-		// A PLAYER victim takes it, and the swing it is told about carries the same number.
+		// A PLAYER victim takes it, and the swing's resolution it is told about (HB-0637) carries the same number.
 		const std::size_t mark = player.conn.queued_bytes().size();
 		sim.creature_attack(attacker, player, start);
-		std::optional<net::attack_event> swing;
-		for (const net::message& sent : self_test_queued_messages(player, mark))
-		{
-			if (const std::optional<net::attack_event> event = net::attack_event::deserialize(sent))
-			{
-				swing = event;
-			}
-		}
+		const std::vector<net::swing_resolution> resolved = self_test_swing_resolutions(player, mark);
+		const std::optional<net::swing_resolution> swing =
+			resolved.empty() ? std::nullopt : std::optional<net::swing_resolution>(resolved.back());
 		check(pool_hp - player.current_hp == expected && swing.has_value() && swing->damage == expected &&
+		          swing->outcome == net::swing_outcome::landed &&
 		          swing->attacker_id == attacker_guid && sim.m_funnel_record.last_delivery == damage_delivery::melee,
 		      std::format("creature damage: a player takes {} and is shown it (took {})", expected,
 		                  pool_hp - player.current_hp));
@@ -16097,6 +16404,7 @@ namespace hb::server
 		// A PLAYER: struck at reach, untouched one tile past it.
 		take_target(attacker, player_id);
 		sim.run_attack_gate(attacker, start);
+		sim.flush_pending_swing(attacker_guid, start); // HB-0637: the blow lands at its impact
 		const bool player_struck = player.current_hp < pool_hp;
 		player.current_hp = pool_hp;
 		sim.self_test_place(player, centre.x + beyond_reach, centre.y);
@@ -16107,6 +16415,7 @@ namespace hb::server
 		// A CREATURE: the same gate, the same answers.
 		take_target(attacker, victim_guid);
 		sim.run_attack_gate(attacker, start);
+		sim.flush_pending_swing(attacker_guid, start);
 		const bool creature_struck = victim.current_hp < pool_hp;
 		victim.current_hp = pool_hp;
 		sim.self_test_place(victim, centre.x - beyond_reach, centre.y);

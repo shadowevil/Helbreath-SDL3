@@ -94,3 +94,5 @@ emoji. A new markup element is added to the parser once, and every caller gets i
 - A pinned face re-baked in place by a UI rescale keeps its address but not its metrics: `paragraph` handles that,
   a hand-rolled cache would not.
 - The wrap cache is the paragraph; don't keep your own plain-text wrap cache (the audit found five).
+- A newline (`\n`) is a hard row break (HB-0657): each extra one leaves a blank row, leading and trailing ones are dropped, and
+  styles carry across the break. Chat never carries one (the server rejects non-printable bytes).

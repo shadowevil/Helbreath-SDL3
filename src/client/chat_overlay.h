@@ -486,6 +486,10 @@ namespace hb::client
 		static constexpr std::uint16_t command_code_ok = 0;       // chat_command_notice::ok
 		// HB-0479: an ok whose arguments[0] carries this prefix names its own loc key in place of chatcmd.notice.0
 		static constexpr std::string_view command_key_prefix = "chatcmd.";
+		// HB-0634: the server's contract key for a /reply ok, with the target's name in arguments[1]; the channel
+		// retargets to whisper them
+		static constexpr std::string_view command_key_reply_ok = "chatcmd.reply.ok";
+		static constexpr std::size_t reply_ok_target_index = 1;
 		static constexpr std::uint16_t command_code_unknown = 1;  // chat_command_notice::unknown_command
 		static constexpr std::uint16_t command_code_failed = 6;   // chat_command_notice::command_failed
 		static constexpr std::string_view id_command_failed_reason = "chatcmd.notice.6_reason"; // "... failed: {0}"
@@ -593,6 +597,8 @@ namespace hb::client
 		void submit_command(const std::string& typed);
 		// HB-0562: /to <name> - the whisper channel latches on that name, and the line stays open on it
 		void enter_whisper(const std::string& target);
+		// the channel half of enter_whisper; HB-0634 /reply uses it alone, leaving the input as it is
+		void retarget_whisper(const std::string& target, std::string_view reason);
 		// the whisper target and its chip text, formatted once per target
 		void set_whisper_target(std::string target);
 		// the shared send gate: the local cooldown (said on the status feed when `announce`)

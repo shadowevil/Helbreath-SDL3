@@ -27,6 +27,7 @@ namespace hb::shared::game
 		armor = 4,
 		weapon = 5,
 		item = 6, // an item DEFINITION's fixed tint (items.color_id, HB-0450), e.g. a potion's colour
+		object = 7, // a map-object type's runtime tint (gameobjects.color_id, HB-0662), e.g. a gem rock
 	};
 	// How an appearance_colors row tints art (HB-0569): signed offsets added per pixel (the 1999 item colours), or the
 	// luminance recolor (authored tints, e.g. potions). Stored as appearance_colors.blend_mode.
@@ -37,7 +38,7 @@ namespace hb::shared::game
 	};
 
 	constexpr appearance_usage appearance_usage_first = appearance_usage::skin;
-	constexpr appearance_usage appearance_usage_last = appearance_usage::item;
+	constexpr appearance_usage appearance_usage_last = appearance_usage::object;
 
 	constexpr std::uint8_t appearance_sex_count = 2;
 

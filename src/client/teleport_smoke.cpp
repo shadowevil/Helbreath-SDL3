@@ -121,6 +121,20 @@ namespace hb::client
 			m_tuning.enabled = enabled->get<bool>();
 		}
 		read_color(document, "color", m_tuning.tint);
+		read_number(document, "mote_density", m_tuning.mote_density);
+		read_number(document, "mote_peak_brightness", m_tuning.mote_peak_brightness);
+		read_number(document, "mote_ground_seconds", m_tuning.mote_ground_seconds);
+		read_number(document, "mote_rise_seconds", m_tuning.mote_rise_seconds);
+		read_number(document, "mote_rise_height", m_tuning.mote_rise_height);
+		read_number(document, "mote_bloom_radius", m_tuning.mote_bloom_radius);
+		read_number(document, "mote_bloom_strength", m_tuning.mote_bloom_strength);
+		read_number(document, "light_strength", m_tuning.light_strength);
+		read_number(document, "speed", m_tuning.speed);
+		read_number(document, "max_motes", m_tuning.max_motes);
+	}
+
+	void teleport_smoke::read_field_tuning(const nlohmann::json& document)
+	{
 		read_number(document, "edge_warp_tiles", m_tuning.edge_warp_tiles);
 		read_number(document, "haze_strength", m_tuning.haze_strength);
 		read_number(document, "haze_spill_tiles", m_tuning.haze_spill_tiles);
@@ -135,16 +149,6 @@ namespace hb::client
 		read_number(document, "tile_glow_edge_motion", m_tuning.tile_glow_edge_motion);
 		read_number(document, "tile_glow_shimmer", m_tuning.tile_glow_shimmer);
 		read_number(document, "tile_glow_noise_tiles", m_tuning.tile_glow_noise_tiles);
-		read_number(document, "mote_density", m_tuning.mote_density);
-		read_number(document, "mote_peak_brightness", m_tuning.mote_peak_brightness);
-		read_number(document, "mote_ground_seconds", m_tuning.mote_ground_seconds);
-		read_number(document, "mote_rise_seconds", m_tuning.mote_rise_seconds);
-		read_number(document, "mote_rise_height", m_tuning.mote_rise_height);
-		read_number(document, "mote_bloom_radius", m_tuning.mote_bloom_radius);
-		read_number(document, "mote_bloom_strength", m_tuning.mote_bloom_strength);
-		read_number(document, "light_strength", m_tuning.light_strength);
-		read_number(document, "speed", m_tuning.speed);
-		read_number(document, "max_motes", m_tuning.max_motes);
 	}
 
 	void teleport_smoke::clamp_tuning()
@@ -174,6 +178,7 @@ namespace hb::client
 
 	void teleport_smoke::load(const asset_archives& archives, std::string_view section)
 	{
+		m_fields = !section.empty(); // even with no file: the aim patch draws its fields on the defaults
 		const std::vector<std::uint8_t> bytes = archives.read_data(data_entry);
 		if (bytes.empty())
 		{
@@ -201,6 +206,7 @@ namespace hb::client
 						{
 							m_section = *found;
 							read_tuning(*found);
+							read_field_tuning(*found);
 						}
 					}
 				}
@@ -216,15 +222,8 @@ namespace hb::client
 		m_motes.clear();
 		m_motes.reserve(static_cast<std::size_t>(m_tuning.max_motes));
 		m_dirty = true;
-		log::info("teleport smoke: tuning ({}; glow spill {} tiles, haze {}, motes {}/tile/s cap {})",
-		          m_tuning.enabled ? "on" : "off", m_tuning.tile_glow_spill_tiles, m_tuning.haze_strength,
-		          m_tuning.mote_density, m_tuning.max_motes);
-	}
-
-	std::size_t teleport_smoke::tile_count() const
-	{
-		return std::accumulate(m_groups.begin(), m_groups.end(), std::size_t{0},
-		                       [](std::size_t sum, const field_group& group) { return sum + group.keys.size(); });
+		log::info("teleport smoke: tuning ({}; fields {}, motes {}/tile/s cap {})", m_tuning.enabled ? "on" : "off",
+		          m_fields ? "on" : "off", m_tuning.mote_density, m_tuning.max_motes);
 	}
 
 	std::uint32_t teleport_smoke::tile_key(int x, int y)
@@ -339,7 +338,8 @@ namespace hb::client
 		group.world_y = (min_y - margin_tiles) * hb::shared::game::tile_pixels;
 		group.texels_wide = (max_x - min_x + 1 + 2 * margin_tiles) * texels_per_tile;
 		group.texels_high = (max_y - min_y + 1 + 2 * margin_tiles) * texels_per_tile;
-		return bake_fields(target, group, group.keys, group.haze, group.glow);
+		// a fieldless patch keeps the extents (its motes spawn by them) and bakes nothing
+		return !m_fields || bake_fields(target, group, group.keys, group.haze, group.glow);
 	}
 
 	const teleport_smoke::front_fields* teleport_smoke::front_for(renderer& target, field_group& group,
@@ -477,8 +477,12 @@ namespace hb::client
 		for (std::vector<std::uint32_t>& keys : grouped)
 		{
 			// an unchanged group keeps its textures; a moved-from one has none, so it cannot match twice
-			const auto same = std::ranges::find_if(m_groups, [&keys](const field_group& old)
-			                                       { return old.haze != nullptr && old.keys == keys; });
+			const bool fields = m_fields;
+			const auto same = std::ranges::find_if(m_groups, [&keys, fields](const field_group& old)
+			                                       {
+				                                       return !old.keys.empty() && (!fields || old.haze != nullptr)
+				                                              && old.keys == keys;
+			                                       });
 			if (same != m_groups.end())
 			{
 				next.push_back(std::move(*same));
@@ -619,10 +623,13 @@ namespace hb::client
 	{
 		const double step = std::clamp(seconds, 0.0, max_step_seconds);
 		m_clock_seconds = wrap_period(m_clock_seconds + step, fallback_breath_seconds);
-		advance_drift(m_haze_drift, m_tuning.haze_drift_speed, m_tuning.haze_drift_degrees, m_tuning.haze_noise_tiles,
-		              step);
-		advance_drift(m_glow_drift, m_tuning.tile_glow_motion_speed,
-		              m_tuning.haze_drift_degrees + glow_heading_turn_degrees, m_tuning.tile_glow_noise_tiles, step);
+		if (m_fields)
+		{
+			advance_drift(m_haze_drift, m_tuning.haze_drift_speed, m_tuning.haze_drift_degrees,
+			              m_tuning.haze_noise_tiles, step);
+			advance_drift(m_glow_drift, m_tuning.tile_glow_motion_speed,
+			              m_tuning.haze_drift_degrees + glow_heading_turn_degrees, m_tuning.tile_glow_noise_tiles, step);
+		}
 		if (!m_tuning.enabled)
 		{
 			return;
@@ -737,6 +744,10 @@ namespace hb::client
 	                                 const ground_depth* depth, const object_front_rows* front)
 	{
 		m_visible.clear();
+		if (!m_fields)
+		{
+			return; // nothing baked, so nothing to draw
+		}
 		for (field_group& group : m_groups)
 		{
 			if (!group_in_view(group, origin_x, origin_y, view_width, view_height, 0)
@@ -812,20 +823,20 @@ namespace hb::client
 		return m_visible.size();
 	}
 
-	teleport_smoke::pass_drawn teleport_smoke::draw_haze(renderer& target, int origin_x, int origin_y,
+	std::size_t teleport_smoke::draw_haze(renderer& target, int origin_x, int origin_y,
 	                                                     const ground_depth* depth) const
 	{
 		// culled first (m_visible), so the shader scope opens only when a field will actually draw
 		if (m_tuning.haze_strength <= 0.0 || m_visible.empty())
 		{
-			return {};
+			return 0;
 		}
 		const smoke_noise noise =
 			noise_for(m_haze_drift, m_tuning.haze_noise_tiles, m_tuning.haze_noise, 0.0, origin_x, origin_y);
 		const scope_opened scope = open_scope(target, &noise, depth);
 		if (scope == scope_opened::refused)
 		{
-			return {};
+			return 0;
 		}
 		const bool shaded = scope == scope_opened::shader;
 		double alpha = m_tuning.haze_strength * m_opacity;
@@ -851,7 +862,7 @@ namespace hb::client
 		{
 			target.end_smoke();
 		}
-		return {m_visible.size(), shaded};
+		return m_visible.size();
 	}
 
 	std::size_t teleport_smoke::draw_blooms(renderer& target, int origin_x, int origin_y, int view_width,
@@ -927,7 +938,6 @@ namespace hb::client
 	void teleport_smoke::draw_ground(renderer& target, int origin_x, int origin_y, int view_width, int view_height)
 	{
 		m_groups_drawn = 0;
-		m_shader_drawn = false;
 		m_blooms_drawn = 0;
 		m_repaints = 0;
 		if (!m_tuning.enabled || m_groups.empty())
@@ -936,9 +946,7 @@ namespace hb::client
 		}
 		ensure_sprites(target);
 		cull_groups(target, origin_x, origin_y, view_width, view_height, nullptr, nullptr);
-		const pass_drawn haze = draw_haze(target, origin_x, origin_y, nullptr);
-		m_groups_drawn = haze.count;
-		m_shader_drawn = haze.shaded;
+		m_groups_drawn = draw_haze(target, origin_x, origin_y, nullptr);
 		// the drawn glow shows by day, when the light layer is already near full and extra light shows nothing
 		if (m_tuning.tile_glow_emissive > 0.0)
 		{
@@ -956,7 +964,7 @@ namespace hb::client
 		}
 		// only what reaches the object's art from tiles in front of it in their column: most objects cost nothing
 		cull_groups(target, origin_x, origin_y, view_width, view_height, &depth, &front);
-		std::size_t drawn = draw_haze(target, origin_x, origin_y, &depth).count;
+		std::size_t drawn = draw_haze(target, origin_x, origin_y, &depth);
 		if (m_tuning.tile_glow_emissive > 0.0)
 		{
 			drawn += draw_glow_fields(target, origin_x, origin_y, glow_tint(m_tuning.tile_glow_emissive), &depth);
@@ -971,13 +979,12 @@ namespace hb::client
 	void teleport_smoke::draw_light_glow(renderer& target, int origin_x, int origin_y, int view_width,
 	                                     int view_height, const ground_depth* depth)
 	{
-		m_glows_drawn = 0;
 		if (!m_tuning.enabled || m_groups.empty() || m_tuning.tile_glow_strength <= 0.0)
 		{
 			return;
 		}
 		cull_groups(target, origin_x, origin_y, view_width, view_height, depth, nullptr);
-		m_glows_drawn = draw_glow_fields(target, origin_x, origin_y, glow_tint(m_tuning.tile_glow_strength), depth);
+		draw_glow_fields(target, origin_x, origin_y, glow_tint(m_tuning.tile_glow_strength), depth);
 	}
 
 	void teleport_smoke::draw_light_glow_over(renderer& target, int origin_x, int origin_y, int view_width,
@@ -989,8 +996,7 @@ namespace hb::client
 			return;
 		}
 		cull_groups(target, origin_x, origin_y, view_width, view_height, &depth, &front);
-		m_glows_drawn +=
-			draw_glow_fields(target, origin_x, origin_y, glow_tint(m_tuning.tile_glow_strength), &depth);
+		draw_glow_fields(target, origin_x, origin_y, glow_tint(m_tuning.tile_glow_strength), &depth);
 	}
 
 	void teleport_smoke::gather_lights(light_controller& lights, int origin_x, int origin_y, int view_width,

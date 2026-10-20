@@ -77,7 +77,10 @@ namespace hb::client
 		// The item's tooltip near the cursor, clamped to the view (layout B, HB-0493): a header band, the stats grid,
 		// requirements, effects, the set block, the footer and last the description, skipping empty sections. Drawn
 		// inside the owning window's UI scale about the cursor; `held` clears the held sprite as well as the cursor art.
-		static void render_item_tooltip(renderer& target, screen_context& ctx, const panel_item& item, bool held = false);
+		// `avoid` (LOGICAL screen space, optional): a region the box must not cover (a window's footer buttons); the
+		// box moves above it, else beside it.
+		static void render_item_tooltip(renderer& target, screen_context& ctx, const panel_item& item, bool held = false,
+		                                const rect* avoid = nullptr);
 
 		// the tooltip of the item with held_guid (what is on the cursor); nothing for 0 or a guid not in items
 		static void render_held_tooltip(renderer& target, screen_context& ctx, std::span<const panel_item> items,
@@ -132,6 +135,10 @@ namespace hb::client
 			int wearer_sex = 0;
 			int wearer_faction = 0;
 			bool wearer_gm_mode = false;
+			int wearer_intelligence = 0;
+			int wearer_spirit = 0;
+			int wearer_level = 0;
+			bool wearer_int_gate_waived = false;
 			// the worn set (set bonuses) folded to one value so building the key never allocates; a collision would
 			// only reuse a stale tooltip until the next change
 			std::uint64_t worn_items_hash = 0;
@@ -167,6 +174,8 @@ namespace hb::client
 		static void add_stat_rows(std::vector<row_spec>& rows, screen_context& ctx, const panel_item& item);
 		static void add_requirement_rows(std::vector<row_spec>& rows, screen_context& ctx, const panel_item& item);
 		static void add_effect_rows(std::vector<row_spec>& rows, screen_context& ctx, const panel_item& item);
+		static void add_cast_gate_rows(std::vector<row_spec>& rows, screen_context& ctx,
+		                               const hb::shared::net::item_effect_cache_row& effect);
 		static void add_set_rows(std::vector<row_spec>& rows, screen_context& ctx, const panel_item& item);
 		// measures every row and stacks them; fills `layout` from `specs`
 		static void lay_out(tooltip_layout& layout, const tooltip_style::item_fonts& faces);

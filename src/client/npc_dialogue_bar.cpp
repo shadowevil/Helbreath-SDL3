@@ -170,7 +170,7 @@ namespace hb::client
 		const hb::shared::net::creature_cache_row* creature = content.creature_of(m_creature_id);
 		std::string npc_internal = creature != nullptr ? creature->internal_name : std::string{};
 		std::string name_text = strings.resolve(loc::ns_creature, npc_internal, loc::field_name, npc_internal);
-		std::string role_text = strings.resolve(loc::ns_creature, npc_internal, loc::field_role, npc_internal);
+		std::string role_text = strings.resolve(loc::ns_creature, npc_internal, loc::field_role, {}); // untitled: name only
 
 		// the message body: the rolled greeting (menu) or the current node (talk), by cache id
 		std::string body_entity;
@@ -245,6 +245,10 @@ namespace hb::client
 			return "npc.offering.citizenship";
 		case hb::shared::game::offering_kind::engagement:
 			return combatant ? "npc.offering.engagement_return" : "npc.offering.engagement_enlist";
+		case hb::shared::game::offering_kind::path_choice:
+			return "npc.offering.path_choice";
+		case hb::shared::game::offering_kind::profession_trainer:
+			return "npc.offering.profession_learn"; // HB-0645: "Learn {0}", the profession named by the offering
 		default:
 			return {};
 		}
@@ -253,8 +257,9 @@ namespace hb::client
 	std::uint64_t npc_dialogue_bar::content_revision() const
 	{
 		using resource = hb::shared::net::cache_resource;
-		return m_context.content.generation_of(
-			{resource::creatures, resource::npc_dialogue, resource::loc_creature, resource::loc_dialogue});
+		return m_context.content.generation_of({resource::creatures, resource::npc_dialogue, resource::loc_creature,
+		                                        resource::loc_dialogue, resource::professions,
+		                                        resource::loc_profession});
 	}
 
 	std::vector<npc_dialogue_bar::bar_button> npc_dialogue_bar::resolve_button_specs() const
@@ -269,12 +274,16 @@ namespace hb::client
 			{
 				const auto kind = static_cast<hb::shared::game::offering_kind>(offering.kind);
 				const std::string_view label_id = offering_label_id(kind, m_last_combatant);
-				if (label_id.empty() || (m_offering_shown && !m_offering_shown(kind)))
+				if (label_id.empty() || (m_offering_shown && !m_offering_shown(offering)))
 				{
 					continue;
 				}
 				bar_button button;
-				button.label = std::string(lang::get(label_id));
+				// a trainer's button names its profession (server content, from the cache); the rest are fixed labels
+				button.label = kind == hb::shared::game::offering_kind::profession_trainer
+				                   ? lang::format(label_id, {content.profession_name(
+				                                                static_cast<std::uint16_t>(offering.ref_id))})
+				                   : std::string(lang::get(label_id));
 				button.action = button_action::offering;
 				button.id = offering.id;
 				specs.push_back(std::move(button));
@@ -490,6 +499,16 @@ namespace hb::client
 		}
 	}
 
+	bool npc_dialogue_bar::covers_point(int point_x, int point_y) const
+	{
+		if (!active())
+		{
+			return false;
+		}
+		const auto over = [&](const rect& area) { return area.width > 0 && area.height > 0 && area.contains(point_x, point_y); };
+		return over(m_layout.panel) || over(m_layout.medallion);
+	}
+
 	bool npc_dialogue_bar::handle_event(const event& incoming)
 	{
 		if (!active())
@@ -519,6 +538,8 @@ namespace hb::client
 		case event_type::mouse_button_down:
 		case event_type::mouse_button_up:
 			return true; // every world click is consumed while open (the HUD and dialogs were offered it first)
+		case event_type::mouse_wheel:
+			return covers_point(incoming.x, incoming.y); // a wheel over the bar never reaches a window beneath it
 		default:
 			return false; // hover never blocks other hover tracking; keys pass through (the owner handles Escape)
 		}

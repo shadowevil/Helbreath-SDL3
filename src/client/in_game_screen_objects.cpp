@@ -3,18 +3,21 @@
 #include "agent_journal.h" // gated internally by DEF_CLAUDE_TESTING
 #include "content_cache.h"
 #include "dialogs.h"
+#include "entity_hitmask.h" // hitmask_alpha_solid_threshold: objects and entities share one solid cut
 #include "sprite.h"
 
 #include "shared/game/tile_geometry.h"
 #include "shared/net/protocol.h"
 #include "shared/util/log.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <memory>
 #include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 // The in-game screen's game objects: picking, footprints, object use and the object window.
 // Members declared in in_game_screen.h.
@@ -34,8 +37,7 @@ namespace hb::client
 		int best_tile_x = 0;
 		for (const auto& [object_id, object] : m_map_objects)
 		{
-			if (filter == object_pick_filter::interactive
-			    && m_context.content.gameobject_interaction_of(object.gameobject_id) == nullptr)
+			if (filter == object_pick_filter::interactive && object_interaction(object_id) == nullptr)
 			{
 				continue;
 			}
@@ -48,6 +50,17 @@ namespace hb::client
 			    || world_y >= art_top + frame.height)
 			{
 				continue;
+			}
+			// HB-0648: a strike node takes the pointer only on its opaque pixels (one lookup, rect-gated above)
+			if (art_ref.shadows != nullptr && object_is_resource(object))
+			{
+				const std::size_t frame_now = object_frame_now(object, art_ref, m_ambient_life_seconds);
+				const int frame_x = static_cast<int>(std::floor(world_x - art_left));
+				const int frame_y = static_cast<int>(std::floor(world_y - art_top));
+				if (art_ref.shadows->alpha_at(art_ref.sheet, frame_now, frame_x, frame_y) <= hitmask_alpha_solid_threshold)
+				{
+					continue;
+				}
 			}
 			// the topmost hit = the one drawn LAST (greater tile y, then greater tile x)
 			if (best == 0 || object.tile_y > best_tile_y
@@ -63,6 +76,10 @@ namespace hb::client
 
 	void in_game_screen::block_object_tiles([[maybe_unused]] std::uint32_t object_id, map_object& object)
 	{
+		if (object.depleted)
+		{
+			return; // HB-0645: a depleted node fading out blocks nothing (a footprint refresh must not restore it)
+		}
 		const std::span<const game::footprint_offset> tiles =
 			m_context.content.object_footprint_of(object.gameobject_id);
 		object.footprint.assign(tiles.begin(), tiles.end());
@@ -101,6 +118,8 @@ namespace hb::client
 			note_path_footprint_changed(entry.second);
 		}
 		m_map_objects.clear();
+		m_placed_object_ids.clear();
+		m_animating_objects.clear(); // HB-0645: their flashes and fades left with them
 	}
 
 	void in_game_screen::refresh_object_footprints()
@@ -144,11 +163,50 @@ namespace hb::client
 			return nullptr;
 		}
 		const auto found = m_map_objects.find(object_id);
-		if (found == m_map_objects.end())
+		if (found == m_map_objects.end() || found->second.depleted)
 		{
 			return nullptr;
 		}
-		return m_context.content.gameobject_interaction_of(found->second.gameobject_id);
+		const hb::shared::net::gameobject_interaction_cache_row* row =
+			m_context.content.gameobject_interaction_of(found->second.gameobject_id);
+		// HB-0645: a strike node is interactive only with its tool equipped; otherwise the plain cursor, no target
+		if (row != nullptr && row->action == static_cast<std::uint8_t>(game::gameobject_action::strike)
+		    && !strike_tool_equipped(*row))
+		{
+			return nullptr;
+		}
+		return row;
+	}
+
+	bool in_game_screen::object_is_resource(const map_object& object) const
+	{
+		const hb::shared::net::gameobject_interaction_cache_row* row =
+			m_context.content.gameobject_interaction_of(object.gameobject_id);
+		return row != nullptr && row->action == static_cast<std::uint8_t>(game::gameobject_action::strike);
+	}
+
+	const hb::shared::net::gameobject_interaction_cache_row* in_game_screen::resource_interaction(
+		std::uint32_t object_id) const
+	{
+		const auto found = m_map_objects.find(object_id);
+		if (found == m_map_objects.end() || found->second.depleted)
+		{
+			return nullptr;
+		}
+		const hb::shared::net::gameobject_interaction_cache_row* row =
+			m_context.content.gameobject_interaction_of(found->second.gameobject_id);
+		return row != nullptr && row->action == static_cast<std::uint8_t>(game::gameobject_action::strike) ? row
+		                                                                                                     : nullptr;
+	}
+
+	std::uint32_t in_game_screen::interactive_object_past_self(int ui_x, int ui_y, bool self_on_sprite) const
+	{
+		const std::uint32_t object_id = object_at(ui_x, ui_y, object_pick_filter::interactive);
+		if (self_on_sprite && resource_interaction(object_id) == nullptr)
+		{
+			return 0;
+		}
+		return object_id;
 	}
 
 	std::uint32_t in_game_screen::hovered_object_id() const
@@ -168,6 +226,11 @@ namespace hb::client
 
 	int in_game_screen::object_cursor_frame(const hb::shared::net::gameobject_interaction_cache_row& row)
 	{
+		// HB-0645: a strike node's kind is a profession id, not a cursor key; striking reads as an attack
+		if (row.action == static_cast<std::uint8_t>(game::gameobject_action::strike))
+		{
+			return cursor_frame_sword;
+		}
 		for (const object_cursor_rule& rule : object_cursor_rules)
 		{
 			if (static_cast<std::uint8_t>(rule.action) == row.action && rule.action_kind == row.action_kind)
@@ -189,6 +252,17 @@ namespace hb::client
 		if (found == m_map_objects.end() || row == nullptr)
 		{
 			return;
+		}
+		if (row->action == static_cast<std::uint8_t>(game::gameobject_action::strike))
+		{
+			begin_object_strike(object_id); // HB-0645: struck like a target, not used through a window
+			return;
+		}
+		m_strike_object_id = 0;
+		if (row->action == static_cast<std::uint8_t>(game::gameobject_action::station))
+		{
+			// a refusal notice (Cooking not learned) names the profession the station trains
+			m_last_strike_profession_id = m_context.content.station_profession(row->action_kind);
 		}
 		// Using an object replaces every other intent; the held flags go too, as the window may eat the mouse-up.
 		m_pending_attack_id = 0;
@@ -300,6 +374,200 @@ namespace hb::client
 		}
 	}
 
+	bool in_game_screen::strike_tool_equipped(const hb::shared::net::gameobject_interaction_cache_row& row) const
+	{
+		for (const panel_item& piece : m_equipped_items)
+		{
+			if (piece.item_type == row.required_item_type && piece.item_sub_type == row.required_item_sub_type)
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
+	void in_game_screen::begin_object_strike(std::uint32_t object_id)
+	{
+		const hb::shared::net::gameobject_interaction_cache_row* row = object_interaction(object_id);
+		if (m_player_dead || row == nullptr)
+		{
+			return;
+		}
+		// a strike replaces every other intent; the left button stays held so a held click keeps striking
+		m_pending_attack_id = 0;
+		m_attack_target_id = 0;
+		m_pending_interact_id = 0;
+		m_mouse_held = false;
+		m_pickup_held = false;
+		set_pending_object_use(0, pending_use_strike);
+		m_strike_object_id = object_id;
+		m_strike_walk_issued = false;
+		m_strike_swung = false;
+		m_last_strike_profession_id = row->action_kind;
+		m_last_strike_required_skill = row->required_skill;
+		update_object_strike();
+	}
+
+	void in_game_screen::update_object_strike()
+	{
+		if (m_strike_object_id == 0)
+		{
+			return;
+		}
+		const auto found = m_map_objects.find(m_strike_object_id);
+		if (found == m_map_objects.end() || object_interaction(m_strike_object_id) == nullptr)
+		{
+			m_strike_object_id = 0; // gone, depleted, or the tool came off
+			return;
+		}
+		const map_object& object = found->second;
+		const int reach =
+			game::chebyshev_distance(m_player.tile_x(), m_player.tile_y(), object.tile_x, object.tile_y);
+		if (reach <= game::resource_strike_range_tiles)
+		{
+			if (m_player.is_moving() || m_swing_busy_seconds > 0.0)
+			{
+				return; // the next swing waits for the step or the last swing to finish
+			}
+			m_path.clear();
+			m_path_index = 0;
+			m_has_move_goal = false;
+			strike_object(m_strike_object_id, object);
+			if (!m_left_held && !m_right_held)
+			{
+				m_strike_object_id = 0; // a click strikes once; a held button (either) keeps striking
+			}
+			return;
+		}
+		if (!m_strike_walk_issued)
+		{
+			game::tile_coord goal{};
+			if (!nearest_use_tile(object, game::resource_strike_range_tiles, goal))
+			{
+				m_strike_object_id = 0; // nowhere beside it to stand
+				return;
+			}
+			m_strike_walk_issued = true;
+			m_repath_timer_seconds = 0.0;
+			issue_move_to(goal.x, goal.y);
+			return;
+		}
+		if (!m_player.is_moving() && m_path_index >= m_path.size() && !m_has_move_goal)
+		{
+			m_strike_object_id = 0; // walked as close as possible but still out of reach: give up
+		}
+	}
+
+	void in_game_screen::strike_object(std::uint32_t object_id, const map_object& object)
+	{
+		// face the node's anchor and play the stance's swing, as a basic attack does (begin_attack)
+		const game::direction face =
+			game::direction_from_delta(object.tile_x - m_player.tile_x(), object.tile_y - m_player.tile_y());
+		m_player.set_direction(static_cast<std::uint8_t>(face));
+		m_player.start_action(m_player.is_combat_stance() ? game::entity_action::attack_combat
+		                                                  : game::entity_action::attack_peace);
+		m_swing_busy_seconds = m_player.action_duration(m_player.action());
+		m_strike_swung = true;
+		if (m_networked)
+		{
+			send_attack_request(object_id, attack_type_basic, m_player.is_combat_stance() ? stance_combat : stance_peace);
+		}
+	}
+
+	void in_game_screen::begin_object_depletion(std::uint32_t object_id, double delay_seconds)
+	{
+		const auto found = m_map_objects.find(object_id);
+		if (found == m_map_objects.end() || found->second.depleted)
+		{
+			return;
+		}
+		found->second.depleted = true;
+		found->second.depletion_seconds = delay_seconds + object_depletion_fade_seconds;
+		track_animating_object(object_id);
+		if (object_id == m_strike_object_id)
+		{
+			m_strike_object_id = 0;
+		}
+		if (object_id == m_pending_object_use_id)
+		{
+			set_pending_object_use(0, pending_use_object_gone);
+		}
+	}
+
+	void in_game_screen::flash_struck_object(std::uint32_t object_id)
+	{
+		const auto found = m_map_objects.find(object_id);
+		if (found == m_map_objects.end())
+		{
+			return;
+		}
+		found->second.hit_flash_seconds = object_hit_flash_seconds;
+		track_animating_object(object_id);
+	}
+
+	void in_game_screen::land_object_impact(const pending_impact& impact)
+	{
+		const auto found = m_map_objects.find(impact.target_id);
+		if (found == m_map_objects.end())
+		{
+			return; // streamed out before the blow landed
+		}
+		const map_object& object = found->second;
+		if (impact.show_number)
+		{
+			const object_art_ref art_ref = object_art_of(object.display_id);
+			const hb::shared::sprite_sheet::sprite_frame frame = art_ref.art->get_frame(art_ref.frame);
+			const double centre_x = object.tile_x * tile_pixels + tile_pixels / 2.0;
+			const double art_top = object.tile_y * tile_pixels - object_anchor_offset + frame.pivot_y;
+			spawn_damage_number(impact.target_id, impact.amount, centre_x, art_top);
+		}
+		flash_struck_object(impact.target_id);
+	}
+
+	void in_game_screen::track_animating_object(std::uint32_t object_id)
+	{
+		if (std::ranges::find(m_animating_objects, object_id) == m_animating_objects.end())
+		{
+			m_animating_objects.push_back(object_id);
+		}
+	}
+
+	std::uint8_t in_game_screen::object_alpha(const map_object& object) const
+	{
+		if (!object.depleted || object.depletion_seconds >= object_depletion_fade_seconds)
+		{
+			return opaque_alpha;
+		}
+		const double share = std::clamp(object.depletion_seconds / object_depletion_fade_seconds, 0.0, 1.0);
+		return static_cast<std::uint8_t>(std::lround(share * channel_max_double));
+	}
+
+	void in_game_screen::update_object_depletion(double step_seconds)
+	{
+		// each node is listed once (track_animating_object); it leaves the list once idle or gone
+		std::erase_if(m_animating_objects, [&](std::uint32_t object_id)
+		{
+			const auto found = m_map_objects.find(object_id);
+			if (found == m_map_objects.end())
+			{
+				return true;
+			}
+			map_object& object = found->second;
+			object.hit_flash_seconds = std::max(0.0, object.hit_flash_seconds - step_seconds);
+			if (object.depleted)
+			{
+				object.depletion_seconds -= step_seconds;
+				if (object.depletion_seconds <= 0.0)
+				{
+					unblock_object_tiles(object_id, object);
+					m_map_objects.erase(found);
+					return true;
+				}
+			}
+			return !object.depleted && object.hit_flash_seconds <= 0.0;
+		});
+	}
+
 	void in_game_screen::send_object_interact_request(std::uint32_t object_id)
 	{
 		if (!m_networked)
@@ -350,7 +618,10 @@ namespace hb::client
 		m_object_request_in_flight = 0;
 		journal_object_use("object_dialog_opened", open.object_id, std::to_string(open.dialog_kind));
 #endif
-		if (open.dialog_kind != static_cast<std::uint8_t>(game::gameobject_dialog_kind::mailbox))
+		const bool is_mailbox = open.dialog_kind == static_cast<std::uint8_t>(game::gameobject_dialog_kind::mailbox);
+		const bool is_cooking =
+			open.dialog_kind == static_cast<std::uint8_t>(game::gameobject_dialog_kind::cooking_station);
+		if (!is_mailbox && !is_cooking)
 		{
 			// a window this client cannot show: say so, and hand it straight back so the server closes it
 			hb::log::warning("object window: object {} opened unknown dialog kind {}", open.object_id,
@@ -361,7 +632,13 @@ namespace hb::client
 		}
 		// one object window at a time: the server already ended the previous one (superseded)
 		m_object_window_id = open.object_id;
+		m_object_window_kind = open.dialog_kind;
 		end_held_move(); // the window may eat the mouse-up: no held move outlives its opening (HB-0576)
+		if (is_cooking)
+		{
+			open_cooking_station(open.object_id);
+			return;
+		}
 		m_dialogs.open(dialog_id::mailbox); // replaces an open instance in place, with a fresh Close
 		hb::log::info("object window: mailbox opened at object {}", open.object_id);
 	}
@@ -378,7 +655,7 @@ namespace hb::client
 			return; // a window this client already dropped (it left our view or the map)
 		}
 		m_object_window_id = 0;
-		m_dialogs.close_by_id(dialog_id::mailbox);
+		close_object_window_dialogs();
 		hb::log::info("object window: object {} ended (reason {})", end.object_id, end.reason);
 	}
 
@@ -393,7 +670,7 @@ namespace hb::client
 #endif
 		hb::log::info("object window: object {} closed locally ({})", m_object_window_id, reason);
 		m_object_window_id = 0;
-		m_dialogs.close_by_id(dialog_id::mailbox);
+		close_object_window_dialogs();
 	}
 
 	std::unique_ptr<dialog> in_game_screen::make_mailbox_dialog()

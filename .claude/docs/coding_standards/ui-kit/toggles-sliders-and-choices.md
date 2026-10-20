@@ -98,6 +98,8 @@ for (std::size_t index = 0; index < rows.size(); ++index)
 A new Settings row needs no painter change: declare it in `settings_catalog`. A new row LOOK is a property on the
 style or the view, never a second painter.
 
+A row's control may instead be a kit button (HB-0633): set `button` (a `kit_button` the surface owns), `button_label` (its live text) and `button_sheet` (the buttons sheet). `layout_row` seats it right-aligned at its own frame size, vertically centred in the row; `draw_row` draws the label, then the button in the segment face. The surface feeds the button its events and acts on activation, as any kit button. Used by the Settings Hotkeys page (`settings_hotkeys_page`), one per bound action in the XL frame.
+
 ## Properties and variants
 
 The toggle's differences are properties: `set_box_on_right`, `set_enabled`, label colour. The slider's readout is a

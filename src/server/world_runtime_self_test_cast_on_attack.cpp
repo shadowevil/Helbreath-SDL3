@@ -80,7 +80,7 @@ namespace hb::server
 		cast.effect_name = "self_test_cast_on_attack";
 		cast.kind = static_cast<int>(game::item_effect::cast_on_attack);
 		cast.trigger = static_cast<int>(game::effect_trigger::on_attack);
-		cast.value_min = missile->id;
+		cast.spell_id = missile->id;
 		rig.items.self_test_define_effect(cast);
 		effect_definition bonus;
 		bonus.id = bonus_effect_id;
@@ -163,7 +163,7 @@ namespace hb::server
 			request.attack_modes = attack_modes;
 			const std::size_t before = sim.m_pending_casts.size();
 			sim.handle_attack(player, request, at);
-			sim.resolve_pending_bolts(at + swing_seconds);
+			sim.resolve_pending_swings(at + swing_seconds);
 			return sim.m_pending_casts.size() - before;
 		};
 		const auto mastery_points = [&player, progress_per_level](int mastery_id)
@@ -345,7 +345,7 @@ namespace hb::server
 		check(refused(staff, wrong_trigger), "cast on attack: boot refuses cast_on_attack on another trigger");
 		check(refused(cast_ring, cast), "cast on attack: boot refuses cast_on_attack off a melee weapon slot");
 		effect_definition no_spell = cast;
-		no_spell.value_min = missing_spell_id;
+		no_spell.spell_id = missing_spell_id;
 		check(refused(staff, no_spell), "cast on attack: boot refuses a cast_on_attack spell that is not castable");
 		// 4. Exp: a target the bolt kills pays the wielder's kill exp, as a normal cast's kill does.
 		const std::uint64_t exp_before = player.experience;
@@ -525,10 +525,10 @@ namespace hb::server
 			at += between_swings;
 			std::size_t casts = sim.m_pending_casts.size();
 			raw_swing(adjacent, at);
-			const bool waiting = sim.m_pending_bolts.contains(player.entity.id());
-			sim.resolve_pending_bolts(at + fire_after - just_before);
+			const bool waiting = sim.m_pending_swings.contains(player.entity.id());
+			sim.resolve_pending_swings(at + fire_after - just_before);
 			const bool early = sim.m_pending_casts.size() != casts;
-			sim.resolve_pending_bolts(at + fire_after);
+			sim.resolve_pending_swings(at + fire_after);
 			check(waiting && !early && sim.m_pending_casts.size() == casts + 1 && player.current_mp == bolt_cost * 2,
 			      "cast on attack: the bolt waits for the swing's fire point, then fires and pays");
 
@@ -540,9 +540,9 @@ namespace hb::server
 			const int hp_back_to_back = hp_of(adjacent);
 			raw_swing(adjacent, at + swing_floor);
 			const bool second_swung = player.last_attack_seconds == at + swing_floor;
-			const bool one_waiting = sim.m_pending_bolts.size() == 1;
+			const bool one_waiting = sim.m_pending_swings.size() == 1;
 			const bool first_fired = sim.m_pending_casts.size() == casts + 1;
-			sim.resolve_pending_bolts(at + swing_floor + swing_seconds);
+			sim.resolve_pending_swings(at + swing_floor + swing_seconds);
 			check(second_swung && one_waiting && first_fired && sim.m_pending_casts.size() == casts + 2 &&
 			          hp_of(adjacent) == hp_back_to_back,
 			      "cast on attack: back-to-back swings at the floor each bolt, no melee, one waiting at a time");
@@ -553,11 +553,11 @@ namespace hb::server
 			const int mp_pad = player.current_mp;
 			casts = sim.m_pending_casts.size();
 			raw_swing(adjacent, at);
-			const bool pad_waiting = sim.m_pending_bolts.contains(player.entity.id());
+			const bool pad_waiting = sim.m_pending_swings.contains(player.entity.id());
 			const npc* padded = sim.find_npc(adjacent);
 			const bool pad_on = maps.self_test_set_nodamage(field->identity.id, padded->entity.tile_x(),
 			                                                padded->entity.tile_y(), true);
-			sim.resolve_pending_bolts(at + swing_seconds);
+			sim.resolve_pending_swings(at + swing_seconds);
 			const bool pad_off = maps.self_test_set_nodamage(field->identity.id, padded->entity.tile_x(),
 			                                                 padded->entity.tile_y(), false);
 			check(pad_waiting && pad_on && pad_off && sim.m_pending_casts.size() == casts && player.current_mp == mp_pad,
@@ -574,10 +574,10 @@ namespace hb::server
 			player.current_mp = bolt_cost * 3;
 			casts = sim.m_pending_casts.size();
 			raw_swing(friend_id, at, net::attack_mode_force);
-			const bool friend_waiting = sim.m_pending_bolts.contains(player.entity.id());
+			const bool friend_waiting = sim.m_pending_swings.contains(player.entity.id());
 			player.last_attack_modes = net::attack_mode_safe; // the player's next request said: safe mode on
 			const int mp_safe = player.current_mp;
-			sim.resolve_pending_bolts(at + swing_seconds);
+			sim.resolve_pending_swings(at + swing_seconds);
 			player.entity.set_faction(game::faction::traveler);
 			check(friend_waiting && sim.m_pending_casts.size() == casts && player.current_mp == mp_safe,
 			      "cast on attack: safe mode turned on before the fire point refuses the bolt at a friendly, unpaid");
@@ -588,10 +588,10 @@ namespace hb::server
 			const int mp_kept = player.current_mp;
 			casts = sim.m_pending_casts.size();
 			raw_swing(adjacent, at);
-			const bool dead_waiting = sim.m_pending_bolts.contains(player.entity.id());
+			const bool dead_waiting = sim.m_pending_swings.contains(player.entity.id());
 			sim.find_npc(adjacent)->current_hp = 0;
 			sim.find_npc(adjacent)->dead = true;
-			sim.resolve_pending_bolts(at + swing_seconds);
+			sim.resolve_pending_swings(at + swing_seconds);
 			check(dead_waiting && sim.m_pending_casts.size() == casts && player.current_mp == mp_kept,
 			      "cast on attack: a target dead before the fire point gets no bolt, no mana spent");
 
@@ -600,9 +600,9 @@ namespace hb::server
 			at += between_swings;
 			casts = sim.m_pending_casts.size();
 			raw_swing(walker, at);
-			const bool walker_waiting = sim.m_pending_bolts.contains(player.entity.id());
+			const bool walker_waiting = sim.m_pending_swings.contains(player.entity.id());
 			sim.self_test_place(*sim.find_npc(walker), centre.x - battle_staff_critical_reach_tiles, centre.y - 1);
-			sim.resolve_pending_bolts(at + swing_seconds);
+			sim.resolve_pending_swings(at + swing_seconds);
 			check(walker_waiting && sim.m_pending_casts.size() == casts && player.current_mp == mp_kept,
 			      "cast on attack: a target out of reach by the fire point gets no bolt, no mana spent");
 
@@ -611,12 +611,12 @@ namespace hb::server
 			at += between_swings;
 			casts = sim.m_pending_casts.size();
 			raw_swing(walker, at);
-			const bool hit_waiting = sim.m_pending_bolts.contains(player.entity.id());
+			const bool hit_waiting = sim.m_pending_swings.contains(player.entity.id());
 			constexpr int interrupting_blow = -1;
 			static_cast<void>(sim.apply_health_delta(player, interrupting_blow, sim.struck_by(*sim.find_npc(walker)),
 			                                         nullptr, at, damage_delivery::melee));
-			sim.resolve_pending_bolts(at + swing_seconds);
-			check(hit_waiting && !sim.m_pending_bolts.contains(player.entity.id()) && sim.m_pending_casts.size() == casts &&
+			sim.resolve_pending_swings(at + swing_seconds);
+			check(hit_waiting && !sim.m_pending_swings.contains(player.entity.id()) && sim.m_pending_casts.size() == casts &&
 			          player.current_mp == mp_kept,
 			      "cast on attack: a wielder hit before the fire point gets no bolt and pays no mana");
 		}

@@ -124,6 +124,19 @@ The PM alone:
   -> Opus 5.5 (restructuring code, designing a contract, a hot path, a vague lead, or a failed earlier
   attempt). The `sonnet` alias resolves to Sonnet 5.5; an omitted `model` inherits the PM's Opus, so
   always set it.
+- **Keep agent runs short** (user brief, 2026-10-19, from the session cc1739f4 usage review). Every turn re-reads
+  the agent's whole context, so a run costs roughly turns x context. The median agent took 21 turns, but the ten
+  costliest took 120-344, with context peaking at 275-465k.
+  - **Scope.** Give one agent 2-3 bullets of a ticket, not 8. Split a large ticket into sequential agents along its
+    natural seams.
+  - **Milestones.** Ask the agent to stop at a milestone and report a short summary. The next piece goes to a fresh
+    agent started from that summary, not to the long-running one.
+  - **The 100-turn hand-off.** An agent past about 100 turns is handed off the same way. Its summary becomes the
+    next brief.
+  - **Reading files.** Briefs tell agents to `grep -n` and then read a narrow range, never `cat` a whole large file
+    or `sed -n` a wide span. One 20k-character dump stays in context for every later turn. Hook D1c (`cat` /
+    `Get-Content` of a file over 300 lines) and D1s (`sed -n` over 200 lines) log these, log-only;
+    `.claude/hooks/RULES.md` sect. 36.
 - **Bulk changes: try a script first, never skip the checks** (user rule, 2026-09-28): "the agents
   should be testing if it is possible to save usage by using python scripts to make bulk changes. But
   dryruns and reviews and tests are a must." When a change repeats one pattern across many sites, the

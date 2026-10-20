@@ -1,0 +1,18 @@
+{
+  "id": "HB-0644",
+  "summary": "Character creation: stats 10-14",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "sql",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-19T13:32:03Z",
+  "updated": "2026-10-19T18:03:15Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User rule 2026-10-19: at character creation each stat ranges 10-14, 10 points to spend, or a preset chosen with a button. Three presets exceed 14 today. SQL side: world data migration 0110 retunes archetype_presets (warrior 14/13/13 STR/VIT/DEX, mage INT14 MAG14 VIT12, archer AGI14 DEX14 VIT12, support SPI14 INT14 VIT12, battlemage unchanged). Server side: character_creation_stat_max = 14 and validators.\n\n## Verified (2026-10-19)\nUser hand-test passed on the dev servers.\n"
+}

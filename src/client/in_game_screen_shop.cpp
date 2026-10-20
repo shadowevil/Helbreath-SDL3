@@ -106,25 +106,34 @@ namespace hb::client
 		return shop;
 	}
 
+	const hb::shared::net::npc_offering_row* in_game_screen::offering_of(std::uint32_t npc_guid,
+	                                                                     std::uint32_t offering_id) const
+	{
+		const auto remote = m_remote_entities.find(npc_guid);
+		if (remote == m_remote_entities.end())
+		{
+			return nullptr;
+		}
+		for (const hb::shared::net::npc_offering_row& offering :
+		     m_context.content.offerings_of(remote->second.creature_id))
+		{
+			if (offering.id == offering_id)
+			{
+				return &offering;
+			}
+		}
+		return nullptr;
+	}
+
 	hb::shared::game::offering_kind in_game_screen::offering_kind_of(std::uint32_t npc_guid,
 	                                                                 std::uint32_t offering_id) const
 	{
-		const auto remote = m_remote_entities.find(npc_guid);
-		if (remote != m_remote_entities.end())
-		{
-			for (const hb::shared::net::npc_offering_row& offering :
-			     m_context.content.offerings_of(remote->second.creature_id))
-			{
-				if (offering.id == offering_id)
-				{
-					return static_cast<game::offering_kind>(offering.kind);
-				}
-			}
-		}
-		return game::offering_kind::talk; // unresolvable: fall through to the talk path (server re-validates)
+		const hb::shared::net::npc_offering_row* offering = offering_of(npc_guid, offering_id);
+		// unresolvable: fall through to the talk path (server re-validates)
+		return offering != nullptr ? static_cast<game::offering_kind>(offering->kind) : game::offering_kind::talk;
 	}
 
-	panel_item in_game_screen::make_shop_panel_item(std::uint32_t item_id, int quantity) const
+	panel_item in_game_screen::make_catalog_item(std::uint32_t item_id, int quantity) const
 	{
 		panel_item entry;
 		entry.item_id = static_cast<int>(item_id);
@@ -134,11 +143,11 @@ namespace hb::client
 		{
 			// a cache miss (an item authored after the last sync): a placeholder icon rather than a crash -
 			// the same recovery the inventory stream uses
-			hb::log::warning("shop: item_id {} not in the items cache (placeholder ware)", item_id);
+			hb::log::warning("item_id {} not in the items cache (placeholder icon)", item_id);
 			return entry;
 		}
 		apply_item_definition(entry, *def);
-		// a shop ware displays whole: full durability of the definition's max (0/0 = indestructible)
+		// a catalogue item displays whole: full durability of the definition's max (0/0 = indestructible)
 		entry.max_durability = static_cast<int>(def->max_durability);
 		entry.current_durability = static_cast<int>(def->max_durability);
 		return entry;
@@ -169,14 +178,14 @@ namespace hb::client
 		for (const hb::shared::net::shop_stock_row& row : m_shop_stock)
 		{
 			shop_stock_entry entry;
-			entry.item = make_shop_panel_item(row.item_id, 1);
+			entry.item = make_catalog_item(row.item_id, 1);
 			// HB-0506: the gold part shows only when it is more than 0 - or the ware has no item cost at all (Free)
 			entry.buy_price = (row.buy_price == 0 && !row.costs.empty()) ? -1 : row.buy_price;
 			entry.item.shop_buy_price = static_cast<int>(row.buy_price);
 			for (const hb::shared::net::shop_cost_row& cost : row.costs)
 			{
 				shop_cost_entry cost_entry;
-				cost_entry.currency = make_shop_panel_item(cost.currency_item_id, 1);
+				cost_entry.currency = make_catalog_item(cost.currency_item_id, 1);
 				cost_entry.amount = static_cast<int>(cost.amount);
 				cost_entry.held = bag_quantity_of(cost.currency_item_id);
 				entry.costs.push_back(std::move(cost_entry));
@@ -200,7 +209,7 @@ namespace hb::client
 		for (const hb::shared::net::shop_sold_row& row : m_shop_sold)
 		{
 			shop_sold_entry entry;
-			entry.item = make_shop_panel_item(row.item_id, static_cast<int>(row.quantity));
+			entry.item = make_catalog_item(row.item_id, static_cast<int>(row.quantity));
 			entry.sale_value = row.sale_value;
 			entry.item.shop_buy_price = hb::shared::game::shop_buyback_price(row.sale_value, m_shop_rates);
 			sold.push_back(std::move(entry));

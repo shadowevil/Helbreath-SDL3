@@ -38,6 +38,24 @@ namespace hb::client
 		m_edit.reset_blink();
 	}
 
+	int text_box::number_value(int low, int high) const
+	{
+		int value = 0;
+		for (const char character : m_edit.value)
+		{
+			if (character < '0' || character > '9')
+			{
+				continue;
+			}
+			value = value * digit_radix + (character - '0');
+			if (value >= high)
+			{
+				return high;
+			}
+		}
+		return std::max(value, low);
+	}
+
 	void text_box::set_value(std::string value)
 	{
 		m_edit.value = std::move(value);

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "drop_tables.h"
 #include "service_util.h"
 
 #include "shared/db/database.h"
@@ -29,21 +30,66 @@ namespace hb::server
 		std::optional<std::int64_t> required_item_id; // hb_world items(id), carried in the bag or worn
 	};
 
+	// One tier of a node's yield (HB-0662): a drop table rolled with a chance that climbs linearly with the player's
+	// skill, from the first value at required_skill to the second at the skill cap, in permille.
+	struct resource_yield
+	{
+		std::int64_t drop_table_id = 0; // hb_world drop_tables(id)
+		int chance_at_requirement_permille = 0;
+		int chance_at_max_permille = 0;
+	};
+
+	// One hb_world gameobject_resource_rules row (HB-0645): what striking a resource node needs and how many landed
+	// strikes deplete it. Generic over gathering (ore today, trees next).
+	struct gameobject_resource_rule
+	{
+		std::int64_t profession_id = 0; // hb_world professions(id) the node trains
+		int required_item_type = 0;     // the EQUIPPED tool's items.item_type
+		int required_item_sub_type = 0; // and items.item_sub_type
+		int required_skill = 1;         // the least profession skill (1..400)
+		int hits_to_deplete = 1;        // landed strikes until the node vanishes
+		// HB-0662: the yield tiers, RAREST FIRST. A landed strike rolls them in order; the first to hit drops its table
+		// and ends the strike (a strike never yields two tiers), and a miss falls through to the next. Today the
+		// rule's own columns fill the single rare tier; a common tier (ore) is a later entry with chance 1000.
+		std::vector<resource_yield> yields;
+	};
+
 	// One hb_world gameobjects row (the object-type catalog): the client art id the server streams and what kind
 	// of object it is. Keyed by the catalog's own id, never the display id: variants share art, so several rows
 	// may carry one display_id. A type is click-to-use when it has use rules AND an action (today: a dialog).
 	struct gameobject_definition
 	{
 		std::uint16_t display_id = 0;
+		std::uint16_t color_id = 0; // gameobjects.color_id (HB-0662): appearance_colors usage `object`; 0 = untinted
 		hb::shared::game::gameobject_category category = hb::shared::game::gameobject_category::tree;
 		std::optional<gameobject_use_rule> use_rule;
 		std::optional<hb::shared::game::gameobject_dialog_kind> dialog;
+		// HB-0661: set on a station-category type with a gameobject_stations row; its window follows the station type
+		std::optional<hb::shared::game::station_type> station;
+		// HB-0645: set on a resource-category type with a gameobject_resource_rules row (struck, not used)
+		std::optional<gameobject_resource_rule> resource;
 		// hb_world gameobject_footprints (HB-0321): the tiles a placement blocks, sorted by (dy, dx); empty = none.
 		std::vector<hb::shared::game::footprint_offset> footprint;
+		// hb_world gameobjects.no_see_through (HB-0655): the player's see-through fade never applies behind it.
+		bool no_see_through = false;
 
 		[[nodiscard]] bool interactive() const
 		{
-			return use_rule.has_value() && dialog.has_value();
+			return use_rule.has_value() && (dialog.has_value() || station.has_value());
+		}
+
+		// The window a use opens: the dialog row's, or the station type's.
+		[[nodiscard]] std::optional<hb::shared::game::gameobject_dialog_kind> dialog_kind() const
+		{
+			if (dialog.has_value())
+			{
+				return dialog;
+			}
+			if (station.has_value())
+			{
+				return hb::shared::game::station_dialog_kind(*station);
+			}
+			return std::nullopt;
 		}
 	};
 
@@ -63,6 +109,11 @@ namespace hb::server
 		[[nodiscard]] const std::unordered_map<std::int64_t, gameobject_definition>& definitions() const
 		{
 			return m_definitions;
+		}
+		// HB-0659: the shared drop tables, loaded with the catalog so a reload swaps rules and tables together.
+		[[nodiscard]] const drop_table_catalog& drop_tables() const
+		{
+			return m_drop_tables;
 		}
 		[[nodiscard]] std::size_t size() const
 		{
@@ -86,6 +137,7 @@ namespace hb::server
 #ifdef DEF_CLAUDE_TESTING
 		// A synthetic type for the self-tests, which build a catalog without hb_world.
 		void self_test_define(std::int64_t gameobject_id, gameobject_definition definition);
+		void self_test_define_drop_table(std::int64_t drop_table_id, drop_table table);
 #endif
 
 	private:
@@ -98,6 +150,10 @@ namespace hb::server
 		// inert (an authoring step in progress, not a fault).
 		void load_use_rules(hb::shared::db::database& world);
 		void load_dialogs(hb::shared::db::database& world);
+		// HB-0645: a rule on a type that is not resource-category, or outside the table's CHECKs, is a fault.
+		void load_resource_rules(hb::shared::db::database& world);
+		// HB-0661: a station row on a type that is not station-category or has no use rules is a fault (left out).
+		void load_stations(hb::shared::db::database& world);
 		// Each footprint sorted by (dy, dx). False on an offset outside the wire's i8; an empty table is a warning.
 		[[nodiscard]] bool load_footprints(hb::shared::db::database& world);
 
@@ -105,6 +161,7 @@ namespace hb::server
 		[[nodiscard]] static bool is_player_faction(std::int64_t stored);
 
 		std::unordered_map<std::int64_t, gameobject_definition> m_definitions; // every gameobjects row
+		drop_table_catalog m_drop_tables;
 		load_report m_report;
 	};
 

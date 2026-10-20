@@ -1,0 +1,20 @@
+{
+  "id": "HB-0672",
+  "summary": "UI kit sweep: lift hand-written UI pieces from this wave into the kit",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-19T23:22:57Z",
+  "updated": "2026-10-20T04:21:59Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0671"
+    ]
+  },
+  "body": "User 2026-10-19: \"Once you are done, we need to make sure we are using the UI kit and authoring any hand-written UI parts to the kit\".\nAfter the HB-0670/0671 wave lands, audit every UI drawn in this branch:\n- cooking_dialog: success-chance bar, count row, buttons;\n- the placement hint and patch;\n- profession_page: the new category section box (draw_groups, hand-built from fill_rounded_rect + stroke);\n- character_sheet tabs.\nAny hand-written draw that the kit covers gets replaced. Any reusable piece (for example a titled section box) is lifted into the kit with its ui-kit doc page and catalogue entry (coding_standards/ui-kit.md), then used in place. Follow up with the 2026-10-16 audit standard: a second copy gets lifted.\n\nCarried from the HB-0670/0671 re-review: the new focus/number APIs (dialog::on_press_outside, dialog_manager::release_focus_outside, text_box::number_value/digit_capacity) need kit catalogue entries; the self-test find_inventory_item deref nit.\n\nStarted 2026-10-19 (user: 'Yes lets start that while I test').\n\nReview PASS; lows fixed (doc anchors, field-only pointer path, digit capacity from range, pass-throughs removed). Syntax-checked with cl /Zs; full build waits for the user's test session to end.\n\n## Done (2026-10-19)\nUser hand-test: confirmed working as intended.\n"
+}

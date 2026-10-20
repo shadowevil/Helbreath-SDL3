@@ -17,6 +17,10 @@ namespace hb::server::chat_commands
 		create_item = 4, // HB-0593: /createitem <item> [amount] [player] [force]
 		remove_item = 5, // HB-0593: /removeitem <player> <item> [amount]
 		to = 6,          // HB-0562: /to <player> - enters the client's whisper channel; a no-op on the server
+		reply = 7,       // HB-0634: /r <message>
+		reply_long = 8,  // HB-0634: /reply <message> - the same command
+		rocks = 9,       // HB-0676: /rocks [map] - the map's rock spawner, to the console log
+		teleport = 10,   // HB-0678: /teleport [on|off] - a GM's middle click teleports them
 #ifdef DEF_CLAUDE_TESTING
 		// the self-tests' command: no hb_world row ever carries it
 		self_test_probe = 0xFFFF,

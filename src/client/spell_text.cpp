@@ -146,6 +146,17 @@ namespace hb::client::spell_text
 		return text;
 	}
 
+	std::string required_level_line(int required_level)
+	{
+		if (required_level <= 0)
+		{
+			return {};
+		}
+		std::string text = lang::localized("spell.tooltip.required_level");
+		lang::inject(text, "{n}", std::to_string(required_level));
+		return text;
+	}
+
 	std::string required_item_line(std::string_view item_name)
 	{
 		if (item_name.empty())

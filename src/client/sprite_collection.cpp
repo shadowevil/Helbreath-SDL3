@@ -49,10 +49,11 @@ namespace hb::client
 
 	bool sprite_collection::load_group(renderer& target, const asset_archives& archives,
 	                                   std::string_view prefix, std::size_t first_slot, bool smooth,
-	                                   float render_density, ui_smoothing smoothing, bool keep_pixels)
+	                                   float render_density, ui_smoothing smoothing, bool keep_pixels,
+	                                   std::span<const std::size_t> keep_pixel_slots)
 	{
 		return load_slots(target, archives.load_group(prefix), prefix, first_slot, smooth, render_density, nullptr,
-		                  nullptr, enlarge_filter::catmull_rom, {}, smoothing, {}, keep_pixels);
+		                  nullptr, enlarge_filter::catmull_rom, {}, smoothing, {}, keep_pixels, keep_pixel_slots);
 	}
 
 	bool sprite_collection::load_sharp_group(renderer& target, const asset_archives& archives, std::string_view prefix,
@@ -94,7 +95,7 @@ namespace hb::client
 	                                   sharp_resampler* resampler, const ui_frame_sizes* sizes,
 	                                   enlarge_filter enlarge, std::span<const std::size_t> sharp_slots,
 	                                   ui_smoothing smoothing, std::span<const std::size_t> smoothed_slots,
-	                                   bool keep_pixels)
+	                                   bool keep_pixels, std::span<const std::size_t> keep_pixel_slots)
 	{
 		if (sprites.empty())
 		{
@@ -139,7 +140,7 @@ namespace hb::client
 			{
 				made->enable_sharp(std::move(source.rgba), source.width, source.height, *resampler, enlarge);
 			}
-			else if (keep_pixels)
+			else if (keep_pixels || std::ranges::find(keep_pixel_slots, i) != keep_pixel_slots.end())
 			{
 				made->keep_atlas_pixels(std::move(source.rgba), source.width, source.height, slot_smoothing);
 			}

@@ -1,0 +1,20 @@
+{
+  "id": "HB-0658",
+  "summary": "Retire duplicate fish displays 377-379",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "client",
+  "created": "2026-10-19T19:58:49Z",
+  "updated": "2026-10-19T20:00:58Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0650"
+    ]
+  },
+  "body": "Remove displays 377-379 from items.json (redundant repoints of 41/43/44). Repoint references.\n\n**Result, 2026-10-19:** displays 377-379 removed from data/items.json (389 -> 386 entries; array keyed by explicit display_id, so 380+ keep their ids). No hb_world.items row used them; forge drafts 0136 (41) and 0137 (187) already pointed at the right displays. Verified byte-identical after re-extract; deployed (sha256 B2831423...666E); forge icons re-exported (386). Backup set 20261019-150002-hb0658.\n"
+}

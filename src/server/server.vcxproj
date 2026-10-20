@@ -51,6 +51,9 @@
     <ClCompile Include="world_runtime_self_test_chat_commands.cpp" />
     <ClCompile Include="world_runtime_self_test_item_commands.cpp" />
     <ClCompile Include="world_runtime_self_test_cast_on_attack.cpp" />
+    <ClCompile Include="world_runtime_self_test_invulnerable.cpp" />
+    <ClCompile Include="world_runtime_self_test_paths.cpp" />
+    <ClCompile Include="world_runtime_self_test_swings.cpp" />
     <ClCompile Include="world_runtime_self_test_dyes.cpp" />
     <ClCompile Include="world_runtime_self_test_whispers.cpp" />
     <ClCompile Include="world_runtime_self_test_social.cpp" />
@@ -64,7 +67,10 @@
     <ClCompile Include="chat_commands\cmd_gm.cpp" />
     <ClCompile Include="chat_commands\cmd_reload.cpp" />
     <ClCompile Include="chat_commands\cmd_spawn.cpp" />
+    <ClCompile Include="chat_commands\cmd_rocks.cpp" />
+    <ClCompile Include="chat_commands\cmd_teleport.cpp" />
     <ClCompile Include="chat_commands\cmd_to.cpp" />
+    <ClCompile Include="chat_commands\cmd_reply.cpp" />
     <ClCompile Include="chat_commands\cmd_create_item.cpp" />
     <ClCompile Include="chat_commands\cmd_remove_item.cpp" />
     <ClCompile Include="app.cpp" />
@@ -74,6 +80,7 @@
     <ClCompile Include="creature_service.cpp" />
     <ClCompile Include="tile_index.cpp" />
     <ClCompile Include="dialogue_service.cpp" />
+    <ClCompile Include="drop_tables.cpp" />
     <ClCompile Include="gameobject_catalog.cpp" />
     <ClCompile Include="item_service.cpp" />
     <ClCompile Include="leveling.cpp" />
@@ -104,6 +111,17 @@
     <ClCompile Include="world_runtime_login_link.cpp" />
     <ClCompile Include="world_runtime_movement.cpp" />
     <ClCompile Include="world_runtime_npc_interaction.cpp" />
+    <ClCompile Include="world_runtime_paths.cpp" />
+    <ClCompile Include="world_runtime_professions.cpp" />
+    <ClCompile Include="world_runtime_placed_objects.cpp" />
+    <ClCompile Include="world_runtime_cooking.cpp" />
+    <ClCompile Include="recipe_catalog.cpp" />
+    <ClCompile Include="world_runtime_self_test_stations.cpp" />
+    <ClCompile Include="rock_spawner.cpp" />
+    <ClCompile Include="world_runtime_resources.cpp" />
+    <ClCompile Include="world_runtime_rocks.cpp" />
+    <ClCompile Include="world_runtime_self_test_rocks.cpp" />
+    <ClCompile Include="world_runtime_self_test_professions.cpp" />
     <ClCompile Include="world_runtime_persistence.cpp" />
     <ClCompile Include="world_runtime_sessions.cpp" />
     <ClCompile Include="world_runtime_shops.cpp" />
@@ -122,7 +140,10 @@
     <ClCompile Include="world_runtime_hook_points.cpp" />
     <ClCompile Include="world_runtime_self_test_groundwork_b.cpp" />
     <ClCompile Include="world_runtime_scripts.cpp" />
-    <ClCompile Include="world_runtime_self_test_scripts.cpp" />
+    <ClCompile Include="world_runtime_self_test_scripts.cpp">
+      <!-- HB-0645: the file passed the 65,279 COFF section limit as world_runtime.h grew; /bigobj lifts it -->
+      <AdditionalOptions>/bigobj %(AdditionalOptions)</AdditionalOptions>
+    </ClCompile>
     <ClCompile Include="world_runtime_self_test_modifiers.cpp" />
     <ClCompile Include="world_runtime_self_test_motion.cpp" />
     <ClCompile Include="world_runtime_self_test_test_spawns.cpp" />
@@ -158,7 +179,10 @@
     <ClInclude Include="chat_commands\cmd_gm.h" />
     <ClInclude Include="chat_commands\cmd_reload.h" />
     <ClInclude Include="chat_commands\cmd_spawn.h" />
+    <ClInclude Include="chat_commands\cmd_rocks.h" />
+    <ClInclude Include="chat_commands\cmd_teleport.h" />
     <ClInclude Include="chat_commands\cmd_to.h" />
+    <ClInclude Include="chat_commands\cmd_reply.h" />
     <ClInclude Include="chat_commands\cmd_create_item.h" />
     <ClInclude Include="chat_commands\cmd_remove_item.h" />
     <ClInclude Include="active_status.h" />
@@ -169,10 +193,13 @@
     <ClInclude Include="creature_service.h" />
     <ClInclude Include="tile_index.h" />
     <ClInclude Include="dialogue_service.h" />
+    <ClInclude Include="drop_tables.h" />
     <ClInclude Include="gameobject_catalog.h" />
+    <ClInclude Include="recipe_catalog.h" />
     <ClInclude Include="item_service.h" />
     <ClInclude Include="leveling.h" />
     <ClInclude Include="map_service.h" />
+    <ClInclude Include="rock_spawner.h" />
     <ClInclude Include="named_columns.h" />
     <ClInclude Include="npc.h" />
     <ClInclude Include="pending_entries.h" />

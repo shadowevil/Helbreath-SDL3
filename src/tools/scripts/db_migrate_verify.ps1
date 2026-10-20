@@ -15,13 +15,13 @@
 #
 #   1  static lints - the frozen legacy chain (numbering, headers, and a CHECKSUM of every file against
 #      db_legacy_chain.sha256 beside this script) AND the live data migrations (unique prefix,
-#      leading-block headers, the only phase line is `-- phase: before_schema`). The chain is no longer
+#      leading-block headers, a phase line is `-- phase: before_schema` or `after_columns`). The chain is no longer
 #      run, so the lint is the only thing that keeps it honest.
 #   2  build both servers.
 #   3  a cold pair boot on fresh hb_verify_ schemas: both SERVE with no ERROR, and all three are built from the
 #      model - collation, stamp, the retired SQLite-era schema_migrations table absent (HB-0227), the data migrations derived from the files.
 #   4  an unchanged reboot is a no-op: no DDL (table CREATE_TIMEs), no history row, no fingerprint change.
-#   5  the cross-schema keys: X1-X11 + X13 in information_schema.REFERENTIAL_CONSTRAINTS with the agreed
+#   5  the cross-schema keys: X1-X11 + X13-X24 in information_schema.REFERENTIAL_CONSTRAINTS with the agreed
 #      ON DELETE and nothing else crossing schemas; one refused orphan insert per schema pair; one cascade
 #      (delete a character -> its buy-backs gone).
 #   6  a destructive model drift in player is refused BY NAME on an ordinary boot (schema untouched, no
@@ -124,7 +124,16 @@ $crossSchemaKeys = @(
 	@('X10', 'gamedata', 'spawned_creatures', 'spawn_id', 'world', 'creature_spawns', 'id', 'CASCADE'),
 	@('X11', 'gamedata', 'spawned_creatures', 'creature_id', 'world', 'creatures', 'id', 'CASCADE'),
 	@('X13', 'gamedata', 'sky_state', 'map_id', 'world', 'maps', 'id', 'CASCADE'),
-	@('X14', 'player', 'character_masteries', 'mastery_id', 'world', 'masteries', 'id', 'CASCADE')
+	@('X14', 'player', 'character_masteries', 'mastery_id', 'world', 'masteries', 'id', 'CASCADE'),
+	@('X16', 'player', 'characters', 'archetype_id', 'world', 'archetypes', 'id', 'NO ACTION'),
+	@('X17', 'player', 'character_professions', 'profession_id', 'world', 'professions', 'id', 'CASCADE'),
+	@('X18', 'player', 'placed_gameobjects', 'gameobject_id', 'world', 'gameobjects', 'id', 'CASCADE'),
+	@('X19', 'player', 'placed_gameobjects', 'map_id', 'world', 'maps', 'id', 'CASCADE'),
+	@('X20', 'player', 'placed_gameobjects', 'source_item_id', 'world', 'items', 'id', 'NO ACTION'),
+	@('X21', 'gamedata', 'rock_tile_cooldowns', 'map_id', 'world', 'maps', 'id', 'CASCADE'),
+	@('X22', 'gamedata', 'rock_clusters', 'map_id', 'world', 'maps', 'id', 'CASCADE'),
+	@('X23', 'gamedata', 'rock_nodes', 'gameobject_id', 'world', 'gameobjects', 'id', 'CASCADE'),
+	@('X24', 'gamedata', 'rock_respawns', 'map_id', 'world', 'maps', 'id', 'CASCADE')
 )
 
 function Fail([string]$message) {
@@ -348,8 +357,8 @@ try {
 		$legacyCountFor[$kind] = $files.Count
 
 		# The live data migrations: a shared NNNN prefix is refused by the loader, a header below the first
-		# statement is recorded 'unspecified' (a warning at boot), and the ONLY phase line is
-		# `-- phase: before_schema` (Q6; no line = after_schema).
+		# statement is recorded 'unspecified' (a warning at boot), and a phase line is `-- phase: before_schema`
+		# or `-- phase: after_columns` (Schemata rc.23, HB-0665; no line = after_schema).
 		$dataDir = Join-Path $dir 'data'
 		$data = @()
 		if (Test-Path $dataDir) { $data = @(Get-ChildItem $dataDir -Filter '*.sql' | Sort-Object Name) }
@@ -363,8 +372,8 @@ try {
 				Fail "$kind/data/$($step.Name) has no '-- release:' header in its LEADING comment block"
 			}
 			foreach ($phase in [regex]::Matches($leading, '(?m)^\s*--\s*phase:\s*(.*)$')) {
-				if ($phase.Groups[1].Value.Trim() -ne 'before_schema') {
-					Fail "$kind/data/$($step.Name) has '-- phase: $($phase.Groups[1].Value.Trim())' - the only phase line is '-- phase: before_schema'"
+				if ($phase.Groups[1].Value.Trim() -notin @('before_schema', 'after_columns')) {
+					Fail "$kind/data/$($step.Name) has '-- phase: $($phase.Groups[1].Value.Trim())' - a phase line is '-- phase: before_schema' or '-- phase: after_columns'"
 				}
 			}
 		}
@@ -510,7 +519,7 @@ try {
 	Write-Output '      no DDL, no history row, no fingerprint change in any schema'
 
 	# -----------------------------------------------------------------------------------------------
-	Write-Output '[5/10] cross-schema keys: X1-X11, X13-X15, one refused orphan per schema pair, two cascades'
+	Write-Output '[5/10] cross-schema keys: X1-X11, X13-X24, one refused orphan per schema pair, two cascades'
 
 	$kindOf = @{ $names.world = 'world'; $names.player = 'player'; $names.gamedata = 'gamedata'; $names.logistics = 'logistics' }
 	$found = @{}

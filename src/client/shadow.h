@@ -8,6 +8,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string_view>
 #include <unordered_map>
 #include <vector>
@@ -47,6 +48,14 @@ namespace hb::client
 		tile_left,
 	};
 
+	// Per-caster overrides of the BAKED band, in the frame's own rows (data/object_shadows.json): each changes the
+	// bake, so each is part of its cache key. Empty = the auto-detected look.
+	struct shadow_bake_knobs
+	{
+		std::optional<int> contact_row; // the ground line; rows above it are the band
+		std::optional<int> crop_top;    // rows above this leave the silhouette
+	};
+
 	// The LIGHT-INVARIANT shadow band (after PutShadowSprite), laid as a sheared quad at draw time. Built
 	// lazily per (sheet, frame); a mode change drops the cache.
 	class shadow_caster
@@ -63,7 +72,7 @@ namespace hb::client
 		// The shadow of (sheet, frame) at the sprite's own (sx, sy), laid along `projection`. A no-op when the
 		// mode is off, the strength is zero, the index is out of range, or the silhouette is empty.
 		void draw(renderer& target, shadow_mode mode, std::size_t sheet, std::size_t frame, int sx, int sy,
-		          const shadow_projection& projection);
+		          const shadow_projection& projection, const shadow_bake_knobs& knobs = {});
 
 		// THE UPRIGHT SILHOUETTE of (sheet, frame) at the sprite's own (sx, sy): a flat WHITE footprint the
 		// caller tints (a shadow-mask hole, a depth stamp). Additive status overlays pass `blend` additive.
@@ -84,6 +93,10 @@ namespace hb::client
 		// False, changing nothing, when the frame count differs.
 		bool set_pivots(std::size_t sheet_index,
 		                const std::vector<hb::shared::sprite_sheet::sprite_frame>& source);
+
+		// Drops every built band (the shadow editor changed the knobs, so the old bakes are orphaned); they
+		// rebuild lazily.
+		void drop_bakes();
 #endif
 
 	private:
@@ -121,29 +134,43 @@ namespace hb::client
 		static constexpr std::uint8_t white_channel = 255;
 		static constexpr int channel_max = 255;
 		static constexpr float channel_max_f = 255.0f;
-		// A cache key is (sheet << 32) | frame.
+		// A cell key is (sheet << 32) | frame.
 		static constexpr int cache_key_sheet_shift = 32;
+		// A band key's knob field when the knob is unset (a real row is never negative).
+		static constexpr int unset_knob_row = -1;
 		static constexpr std::string_view band_sprite_name = "shadow";
 		static constexpr std::string_view silhouette_sprite_name = "silhouette";
 
 		[[nodiscard]] static int tip_blur_for(shadow_mode mode);
 		[[nodiscard]] static std::uint64_t cache_key(std::size_t sheet, std::size_t frame);
 
-		// Builds and caches the band for (sheet, frame) under m_cache_mode; nullptr when the silhouette is empty.
-		baked_shadow* build(renderer& target, std::size_t sheet, std::size_t frame);
+		// A band is keyed by its cell AND the knobs that shaped its bake.
+		struct band_key
+		{
+			std::uint64_t cell = 0;
+			int contact_row = unset_knob_row;
+			int crop_top = unset_knob_row;
+			bool operator==(const band_key&) const = default;
+		};
+		struct band_key_hash
+		{
+			[[nodiscard]] std::size_t operator()(const band_key& key) const;
+		};
+		[[nodiscard]] static band_key band_key_of(std::size_t sheet, std::size_t frame,
+		                                          const shadow_bake_knobs& knobs);
+
+		// Builds and caches the band for (sheet, frame, knobs) under m_cache_mode; nullptr when the silhouette is
+		// empty.
+		baked_shadow* build(renderer& target, std::size_t sheet, std::size_t frame, const shadow_bake_knobs& knobs);
 
 		// Builds and memoizes the white silhouette; nullptr when empty. Survives a mode change, unlike m_cache.
 		sprite* build_silhouette(renderer& target, std::size_t sheet, std::size_t frame);
 
 		std::vector<alpha_sheet> m_sheets;
-		std::unordered_map<std::uint64_t, baked_shadow> m_cache; // key = (sheet << 32) | frame
+		std::unordered_map<band_key, baked_shadow, band_key_hash> m_cache;
 		std::unordered_map<std::uint64_t, sprite> m_silhouettes; // same key; see build_silhouette
 		shadow_mode m_cache_mode = shadow_mode::off;             // the mode m_cache holds; a change drops it
 		shadow_anchor m_anchor = shadow_anchor::foot_center;
 	};
-
-	// Whether a streamed map object casts a shadow, from the generated object_shadow_table.h ('object' and
-	// 'tree' cast; decals, buildings and walk-ons do not). Regenerate it when the object registry changes.
-	[[nodiscard]] bool object_casts_shadow(std::uint16_t display_id);
 
 } // namespace hb::client

@@ -402,6 +402,11 @@ namespace hb::client
 		{
 			row.sld->set_bounds(rect{control_x, control_y, row_control_w, m_style.control_h});
 		}
+		else if (row.button != nullptr && row.button_sheet != nullptr)
+		{
+			const rect frame = row.button->frame_size(*row.button_sheet);
+			row.button->place(*row.button_sheet, right - frame.width, y + (m_style.row_h - frame.height) / 2);
+		}
 		else if (row.seg != nullptr)
 		{
 			const int label_end = row_x + label_width(index, row.label, fonts.label) + hint_marker_width(fonts.icon);
@@ -447,7 +452,7 @@ namespace hb::client
 	{
 		font& body = fonts.label;
 		const bool has_control =
-			row.tog != nullptr || row.drop != nullptr || row.sld != nullptr || row.seg != nullptr;
+			row.tog != nullptr || row.drop != nullptr || row.sld != nullptr || row.seg != nullptr || row.button != nullptr;
 		if (at.opens_section)
 		{
 			draw_section_header(target, body, lang::get(row.section), area.x, at.heading_y, area.width,
@@ -481,6 +486,10 @@ namespace hb::client
 			else if (row.seg != nullptr)
 			{
 				row.seg->render(target, fonts.segment);
+			}
+			else if (row.button != nullptr && row.button_sheet != nullptr)
+			{
+				row.button->render(target, *row.button_sheet, fonts.segment, row.button_label);
 			}
 			else if (row.info)
 			{

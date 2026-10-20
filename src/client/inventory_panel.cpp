@@ -9,6 +9,7 @@
 #include "lang.h"
 #include "mastery_display.h" // loc_namespace: the Mastery row names the roster entry
 #include "screen.h"
+#include "spell_text.h" // the book's requirement lines, reused for a cast-on-attack spell
 #include "tooltip_style.h"
 #include "ui_colors.h"
 #include "ui_icons.h" // check: the tick on a worn set piece
@@ -153,7 +154,41 @@ namespace hb::client
 				rows.push_back(row_spec{row_kind::line, item_text::dye_color_markup(effect->value_min), {},
 				                        ui_colors::tooltip_effect});
 			}
+			const auto kind = static_cast<hb::shared::game::item_effect>(effect->kind);
+			if (kind == hb::shared::game::item_effect::cast_on_attack ||
+			    kind == hb::shared::game::item_effect::grants_spell_while_equipped)
+			{
+				add_cast_gate_rows(rows, ctx, *effect);
+			}
 		}
+	}
+
+	void inventory_panel::add_cast_gate_rows(std::vector<row_spec>& rows, screen_context& ctx,
+	                                         const hb::shared::net::item_effect_cache_row& effect)
+	{
+		// HB-0642/HB-0643: the spell a swing casts or the gear grants keeps its own cast gate; the book's requirement lines, red while unmet
+		const hb::shared::net::spell_cache_row* spell =
+			ctx.content.spell_of(static_cast<std::uint16_t>(std::max(0, effect.value_min)));
+		if (spell == nullptr)
+		{
+			return;
+		}
+		const auto add_gate = [&rows](std::string line, int have, int need, bool waived)
+		{
+			if (line.empty())
+			{
+				return;
+			}
+			const bool unmet = !waived && have != unknown_wearer_stat && have < need;
+			rows.push_back(row_spec{row_kind::line, rich_text::escape(line), {},
+			                        unmet ? ui_colors::requirement_unmet : ui_colors::tooltip_stat});
+		};
+		const int need_int = static_cast<int>(spell->required_int);
+		const int need_spirit = static_cast<int>(spell->required_spirit);
+		const int need_level = static_cast<int>(spell->required_level);
+		add_gate(spell_text::required_int_line(need_int), ctx.wearer_intelligence, need_int, ctx.wearer_int_gate_waived);
+		add_gate(spell_text::required_spirit_line(need_spirit), ctx.wearer_spirit, need_spirit, false);
+		add_gate(spell_text::required_level_line(need_level), ctx.wearer_level, need_level, false);
 	}
 
 	void inventory_panel::add_set_rows(std::vector<row_spec>& rows, screen_context& ctx, const panel_item& item)
@@ -199,12 +234,17 @@ namespace hb::client
 		key.wearer_sex = ctx.wearer_sex;
 		key.wearer_faction = ctx.wearer_faction;
 		key.wearer_gm_mode = ctx.wearer_gm_mode;
+		key.wearer_intelligence = ctx.wearer_intelligence;
+		key.wearer_spirit = ctx.wearer_spirit;
+		key.wearer_level = ctx.wearer_level;
+		key.wearer_int_gate_waived = ctx.wearer_int_gate_waived;
 		key.worn_items_hash = worn_items_hash(ctx.worn_item_ids);
 		const std::size_t slot = static_cast<std::size_t>(std::max(0, item.mastery_id));
 		key.mastery_pct = item.mastery_id >= 0 && slot < ctx.wearer_mastery_pct.size() ? ctx.wearer_mastery_pct[slot]
 		                                                                                 : no_mastery_pct;
 		key.content_generation = ctx.content.generation_of({resource::items, resource::loc_item, resource::loc_effect,
-		                                                    resource::masteries, resource::loc_mastery});
+		                                                    resource::masteries, resource::loc_mastery,
+		                                                    resource::spells, resource::loc_spell});
 		return key;
 	}
 
@@ -396,7 +436,8 @@ namespace hb::client
 		}
 	}
 
-	void inventory_panel::render_item_tooltip(renderer& target, screen_context& ctx, const panel_item& item, bool held)
+	void inventory_panel::render_item_tooltip(renderer& target, screen_context& ctx, const panel_item& item, bool held,
+	                                          const rect* avoid)
 	{
 		const float overlay_scale = target.active_ui_scale();
 		const tooltip_style::item_fonts faces = tooltip_style::bind_item_fonts(ctx, overlay_scale);
@@ -437,6 +478,36 @@ namespace hb::client
 		}
 		box_x = std::clamp(box_x, x_range.low, x_range.high);
 		box_y = std::clamp(box_y, y_range.low, y_range.high);
+		if (avoid != nullptr && avoid->width > 0 && avoid->height > 0)
+		{
+			// the region into the pre-image of the scale-about-cursor scope the box is placed in
+			const auto pre = [&](int screen, int cursor)
+			{ return cursor + static_cast<int>(std::lround(static_cast<float>(screen - cursor) / overlay_scale)); };
+			const rect keep_clear{pre(avoid->x, ctx.mouse_x), pre(avoid->y, ctx.mouse_y),
+			                      static_cast<int>(std::lround(static_cast<float>(avoid->width) / overlay_scale)),
+			                      static_cast<int>(std::lround(static_cast<float>(avoid->height) / overlay_scale))};
+			const auto overlaps = [&](int x, int y)
+			{
+				return x < keep_clear.x + keep_clear.width && x + layout.width > keep_clear.x &&
+				       y < keep_clear.y + keep_clear.height && y + layout.height > keep_clear.y;
+			};
+			if (overlaps(box_x, box_y))
+			{
+				// above the region first, then beside it (left, else right), each kept inside the view
+				const int above = std::max(y_range.low, keep_clear.y - layout.height - tooltip_style::cursor_art_gap);
+				if (!overlaps(box_x, above))
+				{
+					box_y = above;
+				}
+				else
+				{
+					const int left = keep_clear.x - layout.width - tooltip_style::cursor_art_gap;
+					box_x = left >= x_range.low
+					            ? left
+					            : std::min(x_range.high, keep_clear.x + keep_clear.width + tooltip_style::cursor_art_gap);
+				}
+			}
+		}
 		draw_layout(target, layout, faces, box_x, box_y);
 	}
 

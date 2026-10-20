@@ -37,6 +37,8 @@ namespace hb::client::spell_text
 	[[nodiscard]] std::string required_int_line(int required_int);
 	// "" when the spell has no SPI gate, rather than printing a zero
 	[[nodiscard]] std::string required_spirit_line(int required_spirit);
+	// "" when the spell has no level gate, rather than printing a zero
+	[[nodiscard]] std::string required_level_line(int required_level);
 	// "Requires: Resurrection Wand" from the item's display name; "" when the spell needs no item
 	[[nodiscard]] std::string required_item_line(std::string_view item_name);
 	// "Cast with free hands or a wand" for a requires_wand spell; "" otherwise

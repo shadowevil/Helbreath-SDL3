@@ -233,6 +233,28 @@ namespace hb::shared::net
 		mail_send_request = 0x021B,   // client: send this letter
 		mail_result = 0x021C,         // server -> the CALLER ONLY: how a send, take, delete or open went
 		mail_unread = 0x021D,         // server -> the OWNER ONLY: the unread count, at entry and on every change
+		// HB-0637 melee resolutions, bundled (layout at swing_resolutions). Id MEASURED free on 2026-10-18.
+		swing_resolutions = 0x021E, // server -> observers: how pending melee swings ended (landed/evaded/missed/cancelled)
+		// HB-0629 the path choice (layouts at the structs). Ids MEASURED free on 2026-10-18.
+		path_choice_request = 0x021F, // client: I choose this path at the open path NPC
+		path_choice_result = 0x0220,  // server -> the CALLER ONLY: how the choice went, and the spells it granted
+		// HB-0643 (layout at the struct). Id MEASURED free on 2026-10-19.
+		spell_grants = 0x0221, // server -> the OWNER ONLY: the complete set of spells worn items grant
+		// HB-0645 professions (layouts at the structs). Ids MEASURED free on 2026-10-19.
+		profession_skills = 0x0222,          // server -> the OWNER ONLY: every learned profession, complete
+		profession_learn_request = 0x0223,   // client: teach me this profession (at the open trainer NPC)
+		profession_learn_result = 0x0224,    // server -> the CALLER ONLY: how the learn went
+		profession_unlearn_request = 0x0225, // client: forget this profession (its skill is lost)
+		profession_unlearn_result = 0x0226,  // server -> the CALLER ONLY: how the unlearn went
+		// HB-0660 placeable objects and HB-0661 cooking (layouts at the structs). Ids MEASURED free on 2026-10-19.
+		place_gameobject_request = 0x0227,   // client: place my item's object on this tile
+		placed_object_lifetimes = 0x0228,    // server -> viewers: remaining life of placed objects, bundled
+		cook_request = 0x0229,               // client: cook this recipe N times at the open station
+		cook_cancel_request = 0x022A,        // client: stop cooking at this station
+		cook_progress = 0x022B,              // server -> the CALLER ONLY: where the cooking stands
+		despawn_placed_object_request = 0x022C, // client: my placed object goes (it lingers its 5 s tail)
+		gm_teleport_request = 0x022D,           // client: GM click-teleport to this tile on my map (HB-0678)
+		gm_teleport_visual = 0x022E,            // server -> observers: a GM stepped from one tile to another (HB-0678)
 	};
 
 	// The inter-server block: [0x0100, 0x0200). Every id in it travels ONLY on the login <-> world link.
@@ -261,6 +283,9 @@ namespace hb::shared::net
 	// client and login; the per-level limits are server config streamed by world_rules.
 	inline constexpr int character_stat_base = 10;         // floor + starting value of every stat
 	inline constexpr int character_creation_points = 10;   // points distributed across stats at creation
+	inline constexpr int character_creation_stat_points_max = 4; // most creation points one stat may take (HB-0644)
+	inline constexpr int character_creation_stat_max =     // most one stat may hold at creation
+		character_stat_base + character_creation_stat_points_max;
 	inline constexpr int character_stat_creation_sum =     // total of all stats a valid new character has
 		static_cast<int>(character_stat_count) * character_stat_base + character_creation_points;
 	// single-use enter-game ticket (lowercase hex, 16 bytes -> 32 chars) binding the world preload to the
@@ -697,6 +722,10 @@ namespace hb::shared::net
 		// APPENDED (HB-0424): critical strikes held now and the most the level allows (floor(level / 10)).
 		std::uint8_t critical_strikes = 0;
 		std::uint8_t max_critical_strikes = 0;
+		// APPENDED (HB-0629, then HB-0633), optional on read: an older server leaves both 0. The character's
+		// archetype, then its stable database id (the client keys per-character bookkeeping by it; 0 = unknown).
+		std::uint8_t archetype_id = 0;
+		std::uint32_t character_id = 0;
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<world_enter_response> deserialize(const message& received);
@@ -1739,6 +1768,19 @@ namespace hb::shared::net
 		// structure (HB-0544): every animation's timing + the hair style count (serialize_animation_blob) -
 		// char-select AND world-enter phase, served by both servers from the same rows. Not /reload-able (restart).
 		animation = 23,
+		// structure (HB-0629): the archetypes (paths) with their starter items and spells (serialize_archetypes_blob)
+		// - world-enter phase. Names: 'archetype.<internal_name>.name' in loc_archetype.
+		archetypes = 24,
+		// structure (HB-0645): the profession roster (serialize_professions_blob) - world-enter phase.
+		professions = 25,
+		// strings (HB-0645): 'profession.*' names - world-enter phase.
+		loc_profession = 26,
+		// structure (HB-0661): the recipes (serialize_recipes_blob) - world-enter phase. A recipe's name is its first
+		// output's item name (loc_item).
+		recipes = 27,
+		// strings (HB-0666): EVERY localization namespace no other loc_* resource claims ('gameobject.*', ...), so a new
+		// namespace ships without a new resource - world-enter phase.
+		loc_other = 28,
 	};
 	// Whether a resource is a per-locale localization slice. An explicit list: the old id bands (structure 1..9,
 	// strings 10..19) ran out, so the id alone no longer says.
@@ -1757,6 +1799,8 @@ namespace hb::shared::net
 		case cache_resource::script_strings:
 		case cache_resource::loc_chat_command:
 		case cache_resource::loc_mastery:
+		case cache_resource::loc_profession:
+		case cache_resource::loc_other:
 			return true;
 		default:
 			return false;
@@ -1919,16 +1963,30 @@ namespace hb::shared::net
 		std::uint8_t use_range = 0;      // Chebyshev tiles to the object's anchor (1..gameobject_use_range_max)
 		std::uint8_t action = 0;         // hb::shared::game::gameobject_action
 		// the action's own kind, from which the client derives the hover cursor: for `dialog` the
-		// gameobject_dialog_kind (mailbox = 1); 0 = the action has no kind
+		// gameobject_dialog_kind (mailbox = 1); for `strike` the professions id the node trains; 0 = no kind
 		std::uint8_t action_kind = 0;
+		// APPENDED (HB-0645), `strike` only (0 otherwise): the tool the node needs EQUIPPED (items.item_type /
+		// item_sub_type) and the least profession skill. Display gates: the server re-checks all of them.
+		std::uint8_t required_item_type = 0;
+		std::uint8_t required_item_sub_type = 0;
+		std::uint16_t required_skill = 0;
+		// APPENDED (HB-0660), last on the row: gameobjects.display_id, the type's art id, so the client can draw the
+		// placement ghost of a placeable before the object exists. A blob from before it reads 0.
+		std::uint16_t display_id = 0;
+		// APPENDED (HB-0662), after display_id: gameobjects.color_id, the type's appearance_colors tint (usage
+		// `object`); 0 = untinted. A blob from before it reads 0.
+		std::uint16_t color_id = 0;
 	};
 
 	// One object TYPE's footprint as the object_footprints cache carries it (HB-0321): the tiles a placement of it
-	// blocks, as offsets from the placement tile, sorted by (dy, dx). Only types with a tile are listed, sorted by id.
+	// blocks, as offsets from the placement tile, sorted by (dy, dx). Types with a tile or the no_see_through flag are listed, by id.
 	struct object_footprint_cache_row
 	{
 		std::uint32_t gameobject_id = 0; // hb_world gameobjects(id) - what object_appeared.gameobject_id carries
 		std::vector<hb::shared::game::footprint_offset> tiles;
+		// APPENDED (HB-0655), last on the row: 1 = the player's see-through fade never applies behind this type. A type
+		// with this flag and no tile is listed with an empty tile list.
+		std::uint8_t no_see_through = 0;
 	};
 
 	// The NPC dialogue STRUCTURE as its cache carries it (.claude/design/decisions/npc-dialogue.md); internal names
@@ -2013,7 +2071,7 @@ namespace hb::shared::net
 		const std::vector<gameobject_interaction_cache_row>& rows);
 	[[nodiscard]] std::vector<gameobject_interaction_cache_row> parse_gameobject_interactions_blob(
 		std::span<const std::uint8_t> bytes);
-	// u16 type_count, then per type: u32 gameobject_id, u16 tile_count, tile_count x (i8 dx, i8 dy).
+	// u16 type_count, then per type: u32 gameobject_id, u16 tile_count, tile_count x (i8 dx, i8 dy), u8 no_see_through.
 	[[nodiscard]] std::vector<std::uint8_t> serialize_object_footprints_blob(
 		const std::vector<object_footprint_cache_row>& rows);
 	[[nodiscard]] std::vector<object_footprint_cache_row> parse_object_footprints_blob(
@@ -2089,6 +2147,92 @@ namespace hb::shared::net
 	[[nodiscard]] std::vector<std::uint8_t> serialize_masteries_blob(const std::vector<mastery_cache_row>& rows);
 	// Empty on a corrupt blob.
 	[[nodiscard]] std::vector<mastery_cache_row> parse_masteries_blob(std::span<const std::uint8_t> bytes);
+
+	// One profession as the professions cache carries it (hb_world professions, HB-0645). Name:
+	// 'profession.<internal_name>.name' in loc_profession.
+	struct profession_cache_row
+	{
+		std::uint16_t id = 0; // professions.id, 1 = Mining
+		std::string internal_name;
+		std::uint16_t skill_max = 0;
+		std::uint32_t learn_cost_gold = 0; // what the trainer charges
+		// APPENDED (HB-0661), last on the row: professions.kind (game::profession_kind: 1 primary, 2 secondary). A blob
+		// from before it reads 0, which the client treats as primary.
+		std::uint8_t kind = 0;
+
+		[[nodiscard]] bool operator==(const profession_cache_row&) const = default;
+	};
+	// u16 row_count, then per row sorted by id: u16 id, string internal_name, u16 skill_max, u32 learn_cost_gold,
+	// u8 kind.
+	[[nodiscard]] std::vector<std::uint8_t> serialize_professions_blob(const std::vector<profession_cache_row>& rows);
+	// Empty on a corrupt blob.
+	[[nodiscard]] std::vector<profession_cache_row> parse_professions_blob(std::span<const std::uint8_t> bytes);
+
+	// One recipe item line as the recipes cache carries it.
+	struct recipe_item_cache_row
+	{
+		std::uint32_t item_id = 0; // hb_world items(id)
+		std::uint16_t qty = 1;
+
+		[[nodiscard]] bool operator==(const recipe_item_cache_row&) const = default;
+	};
+
+	// One recipe as the recipes cache carries it (hb_world recipes + recipe_inputs + recipe_outputs, HB-0661). The
+	// display name is the first output's item name. skill_gain_percent stays server-only.
+	struct recipe_cache_row
+	{
+		std::uint32_t id = 0;
+		std::uint16_t profession_id = 0;
+		std::uint16_t required_skill = 0;
+		std::uint8_t station_type = 0; // game::station_type
+		std::uint16_t cook_ms = 0;
+		std::vector<recipe_item_cache_row> inputs;  // sorted by item_id
+		std::vector<recipe_item_cache_row> outputs; // sorted by item_id
+
+		[[nodiscard]] bool operator==(const recipe_cache_row&) const = default;
+	};
+	// u16 count, sorted by id: u32 id, u16 profession_id, u16 required_skill, u8 station_type, u16 cook_ms, u8
+	// input_count x {u32 item_id, u16 qty}, u8 output_count x {u32 item_id, u16 qty}.
+	[[nodiscard]] std::vector<std::uint8_t> serialize_recipes_blob(const std::vector<recipe_cache_row>& rows);
+	// Empty on a corrupt blob.
+	[[nodiscard]] std::vector<recipe_cache_row> parse_recipes_blob(std::span<const std::uint8_t> bytes);
+
+	// HB-0629: archetypes.flags bits on the archetypes cache wire.
+	inline constexpr std::uint8_t archetype_flag_granted_at_creation = 0x01;   // the creation set, never offered
+	// The most rows, items or spells per row the archetypes blob carries (u8 counts).
+	inline constexpr std::size_t max_archetype_entries = 0xff;
+
+	// One starter item of an archetype (hb_world starter_items).
+	struct archetype_item_cache_row
+	{
+		std::uint16_t item_id = 0;
+		std::uint16_t count = 1;
+		std::uint8_t is_equipped = 0; // 1 = worn at the grant when a slot is free (the creation set only)
+
+		[[nodiscard]] bool operator==(const archetype_item_cache_row&) const = default;
+	};
+
+	// One archetype as the archetypes cache carries it (hb_world archetypes + starter_items + starter_spells).
+	struct archetype_cache_row
+	{
+		std::uint8_t id = 0;
+		std::string internal_name;
+		std::uint16_t sort_order = 0;
+		std::uint8_t flags = 0; // archetype_flag_*
+		std::vector<archetype_item_cache_row> items; // sorted by item_id
+		std::vector<std::uint16_t> spell_ids;        // sorted; a confirm grants every one, INT ignored (user, 2026-10-18)
+
+		[[nodiscard]] bool granted_at_creation() const
+		{
+			return (flags & archetype_flag_granted_at_creation) != 0;
+		}
+		[[nodiscard]] bool operator==(const archetype_cache_row&) const = default;
+	};
+	// u8 row_count, then per row, sorted by (sort_order, id): u8 id, string internal_name, u16 sort_order, u8 flags,
+	// u8 item_count, item_count x {u16 item_id, u16 count, u8 is_equipped}, u8 spell_count, spell_count x u16 spell_id.
+	[[nodiscard]] std::vector<std::uint8_t> serialize_archetypes_blob(const std::vector<archetype_cache_row>& rows);
+	// Empty on a corrupt blob.
+	[[nodiscard]] std::vector<archetype_cache_row> parse_archetypes_blob(std::span<const std::uint8_t> bytes);
 
 	// One script string as the script_strings cache carries it for one locale (HB-0395).
 	struct script_string_row
@@ -2510,6 +2654,9 @@ namespace hb::shared::net
 	inline constexpr std::uint8_t attack_hit_missed = 0;
 	inline constexpr std::uint8_t attack_hit_landed = 1;
 	inline constexpr std::uint8_t attack_hit_evaded = 2;
+	// HB-0637: a melee swing whose harm is still to come. Its attack_event plays the swing only (damage 0, killed 0);
+	// the outcome follows in a swing_resolutions entry at the swing's impact.
+	inline constexpr std::uint8_t attack_hit_pending = 3;
 
 	// attack_event.delivery: how the blow travels (HB-0375). An arrow is drawn in flight from attacker to target.
 	// A spell swing (HB-0401) is the motion of a creature's cast: attack_type 0, hit/killed/damage 0; the client plays
@@ -2531,7 +2678,7 @@ namespace hb::shared::net
 		std::uint32_t attacker_id = 0;
 		std::uint32_t target_id = 0;
 		std::uint8_t attack_type = 0;
-		std::uint8_t hit = 0;    // attack_hit_missed / attack_hit_landed / attack_hit_evaded
+		std::uint8_t hit = 0;    // attack_hit_missed / attack_hit_landed / attack_hit_evaded / attack_hit_pending
 		std::uint8_t killed = 0; // 1 = this blow dropped the target to 0 HP
 		// the attacker's echoed STANCE (0 = peace, 1 = combat): a peace swing makes no weapon sound and the client
 		// cannot infer it. A combat swing in a no-damage zone also reports hit 0.
@@ -2560,6 +2707,204 @@ namespace hb::shared::net
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<ranged_impact> deserialize(const message& received);
+	};
+
+	// HB-0637: how one pending melee swing (attack_event hit = attack_hit_pending) ended. Its own enum: the
+	// attack_hit_* values belong to attack_event alone.
+	enum class swing_outcome : std::uint8_t
+	{
+		landed = 0,    // struck: damage (0 is possible, e.g. a battle staff's bolt swing) and killed apply
+		evaded = 1,    // a leash-pulled creature turned it aside: damage 0, the client draws the word
+		missed = 2,    // found nothing at impact (target gone or out of reach, a safe tile, peace stance)
+		cancelled = 3, // the attacker was flinched, killed, stepped or warped first: draws nothing on its own
+	};
+	inline constexpr std::uint8_t swing_outcome_last = static_cast<std::uint8_t>(swing_outcome::cancelled);
+	// u32 attacker + u32 target + u8 outcome + u8 attack_type + i32 damage + u8 killed
+	inline constexpr std::size_t swing_resolution_entry_size = 15;
+	// a full bundle fits one 1460 B segment (96 x 15 + 3 = 1443)
+	inline constexpr std::size_t max_swing_resolution_entries = 96;
+
+	struct swing_resolution
+	{
+		std::uint32_t attacker_id = 0;
+		std::uint32_t target_id = 0;
+		swing_outcome outcome = swing_outcome::missed;
+		std::uint8_t attack_type = 0; // echoed from the swing: 0 basic, 1 dash, 2 critical
+		std::int32_t damage = 0;      // 0 unless landed
+		std::uint8_t killed = 0;      // 1 = this blow dropped the target to 0 HP
+
+		// The entry's wire bytes, swing_resolution_entry_size of them.
+		[[nodiscard]] std::array<std::uint8_t, swing_resolution_entry_size> encode() const;
+
+		[[nodiscard]] bool operator==(const swing_resolution&) const = default;
+	};
+
+	// Server -> observers (HB-0637), bundled through the connection's batch: u16 id = 0x021E, u8 count
+	// (1..max_swing_resolution_entries), then `count` entries of swing_resolution_entry_size bytes, little-endian:
+	//   u32 attacker_id, u32 target_id, u8 outcome (swing_outcome), u8 attack_type, i32 damage, u8 killed.
+	// Entries are in the order the swings resolved. A killing entry is queued BEFORE the target's entity_hp,
+	// death and despawn messages, and any other message closes the open bundle, so the stream order is the
+	// server's. Sent to the attacker, the target and everyone streaming either. Deserialize refuses count 0, a
+	// count over the cap, an unknown outcome, and any short or trailing byte.
+	struct swing_resolutions
+	{
+		static constexpr message_id id = message_id::swing_resolutions;
+
+		std::vector<swing_resolution> entries; // 1..max_swing_resolution_entries, in resolve order
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<swing_resolutions> deserialize(const message& received);
+	};
+
+	// Client -> server (HB-0629): choose a path at the path NPC whose conversation is open. Layout: u32 npc_guid,
+	// u8 archetype_id. A forged request (no open conversation, no path offering, an unknown or creation-only
+	// archetype) is dropped with no reply. Deserialize refuses trailing bytes.
+	struct path_choice_request
+	{
+		static constexpr message_id id = message_id::path_choice_request;
+
+		std::uint32_t npc_guid = 0;
+		std::uint8_t archetype_id = 0;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<path_choice_request> deserialize(const message& received);
+	};
+
+	// path_choice_result.result. Stable: the client keys its text on it.
+	enum class path_choice_outcome : std::uint8_t
+	{
+		granted = 0,
+		already_chosen = 1,
+		bag_full = 2, // nothing granted, nothing chosen: free space and choose again
+		failed = 3,
+	};
+
+	// The most spells one path_choice_result names (u8 count).
+	inline constexpr std::size_t max_path_choice_spells = 0xff;
+
+	// Server -> the CALLER ONLY (HB-0629), queued AFTER the inventory_update a grant sends. Layout: u8 result
+	// (path_choice_outcome), u8 archetype_id (the character's path after the call: the new one on granted, the held
+	// one on already_chosen, 0 otherwise), u8 spell_count, spell_count x u16 spell_id (granted only; the spells
+	// learned, in place of one spell_learned each). Deserialize refuses trailing bytes; the result passes unchecked.
+	struct path_choice_result
+	{
+		static constexpr message_id id = message_id::path_choice_result;
+
+		path_choice_outcome result = path_choice_outcome::failed;
+		std::uint8_t archetype_id = 0;
+		std::vector<std::uint16_t> spell_ids;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<path_choice_result> deserialize(const message& received);
+	};
+
+	// The most spells one spell_grants names (u8 count).
+	inline constexpr std::size_t max_spell_grants = 0xff;
+
+	// Server -> the OWNER ONLY (HB-0643): the COMPLETE set of spells the worn items grant (item_effect
+	// grants_spell_while_equipped), apart from the learned book. Sent at entry after the spell_learned burst and on
+	// every change; an empty set revokes them all. Layout: u8 count, count x u16 spell_id. Deserialize refuses
+	// trailing bytes and a count above max_spell_grants.
+	struct spell_grants
+	{
+		static constexpr message_id id = message_id::spell_grants;
+
+		std::vector<std::uint16_t> spell_ids;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<spell_grants> deserialize(const message& received);
+	};
+
+	// The most professions one profession_skills message may carry (a u8 count).
+	inline constexpr std::size_t max_profession_skills = 0xff;
+
+	// One profession a character has learned (hb_player character_professions). progress and step_cost are in
+	// hundredths of a curve unit (game::profession_progress_scale): the bar is progress / step_cost.
+	struct profession_skill_entry
+	{
+		std::uint16_t profession_id = 0;
+		std::uint16_t skill = 0;     // game::profession_skill_start..skill_max
+		std::uint32_t progress = 0;  // toward the next point
+		std::uint32_t step_cost = 0; // the next point's cost; 0 at the top
+
+		[[nodiscard]] bool operator==(const profession_skill_entry&) const = default;
+	};
+
+	// Server -> the OWNER ONLY (HB-0645): every profession the character has learned, COMPLETE - at world entry and
+	// after a learn, an unlearn or a gain (at most one per strike). An absent profession is not learned. Layout: u8
+	// count, count x {u16 profession_id, u16 skill, u32 progress, u32 step_cost}, sorted by profession_id.
+	// Deserialize refuses a count over the cap and any short or trailing byte.
+	struct profession_skills
+	{
+		static constexpr message_id id = message_id::profession_skills;
+
+		std::vector<profession_skill_entry> professions;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<profession_skills> deserialize(const message& received);
+	};
+
+	// Client -> server (HB-0645): learn a profession at the trainer whose conversation is open. Layout: u32 npc_guid,
+	// u16 profession_id. Deserialize refuses trailing bytes.
+	struct profession_learn_request
+	{
+		static constexpr message_id id = message_id::profession_learn_request;
+
+		std::uint32_t npc_guid = 0;
+		std::uint16_t profession_id = 0;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<profession_learn_request> deserialize(const message& received);
+	};
+
+	// Client -> server (HB-0645): forget a learned profession, anywhere (the Professions tab). Layout: u16
+	// profession_id. Deserialize refuses trailing bytes.
+	struct profession_unlearn_request
+	{
+		static constexpr message_id id = message_id::profession_unlearn_request;
+
+		std::uint16_t profession_id = 0;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<profession_unlearn_request> deserialize(const message& received);
+	};
+
+	// profession_learn_result / profession_unlearn_result .result. Stable: the client keys its text on it.
+	enum class profession_outcome : std::uint8_t
+	{
+		done = 0,            // learned (skill game::profession_skill_start) / forgotten
+		already_learned = 1, // learn: held already
+		not_learned = 2,     // unlearn: nothing to forget
+		not_a_trainer = 3,   // learn: no open conversation with a trainer of this profession
+		cannot_afford = 4,   // learn: not enough gold (professions.learn_cost_gold)
+		failed = 5,          // unknown profession, or the write failed: nothing changed
+		path_required = 6,   // learn: a Traveler (or no path yet) may learn no profession (HB-0661)
+	};
+
+	// Server -> the CALLER ONLY (HB-0645), queued AFTER the inventory_update a paid learn sends and BEFORE the
+	// profession_skills it causes. Layout: u8 result (profession_outcome), u16 profession_id. Deserialize refuses
+	// trailing bytes; the result passes unchecked.
+	struct profession_learn_result
+	{
+		static constexpr message_id id = message_id::profession_learn_result;
+
+		profession_outcome result = profession_outcome::failed;
+		std::uint16_t profession_id = 0;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<profession_learn_result> deserialize(const message& received);
+	};
+
+	// Server -> the CALLER ONLY (HB-0645), before the profession_skills it causes. Layout as profession_learn_result.
+	struct profession_unlearn_result
+	{
+		static constexpr message_id id = message_id::profession_unlearn_result;
+
+		profession_outcome result = profession_outcome::failed;
+		std::uint16_t profession_id = 0;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<profession_unlearn_result> deserialize(const message& received);
 	};
 
 	// Server -> client: an entity's current/max HP changed (took damage, healed, respawned). Sent for the
@@ -2730,6 +3075,19 @@ namespace hb::shared::net
 		item_not_dyable = 44,     // refused: the target is not dyeable, or the tool is not a dye; nothing spent
 		dye_target_missing = 45,  // refused: the target is not an item you hold (bag or worn), or is the dye itself
 		item_already_that_colour = 46, // refused: the target already has the dye's colour (Clear on undyed); nothing spent
+		// HB-0645 resource strikes (attack_request on a resource node):
+		profession_skill_too_low = 47, // refused: the profession skill is below the node's required_skill
+		profession_tool_required = 48, // refused: the node's tool is not equipped
+		profession_not_learned = 49,   // refused: the node's profession is not learned
+		// HB-0660 placing an object (place_gameobject_request):
+		placement_blocked = 50,        // refused: unwalkable, occupied, a dead_spot, an object or a footprint tile
+		placement_not_adjacent = 51,   // refused: not one of the 8 tiles around the player
+		// HB-0661 cooking (cook_request):
+		cook_missing_ingredients = 52, // refused or stopped: the inputs are not all held
+		cook_bag_full = 53,            // refused or stopped: the output has no room in the bag
+		cook_interrupted = 54,         // the craft in hand ended (moved, hit, attacked or cast): nothing consumed
+		// HB-0670: subject_item_id carries the PROFESSION id the placing item needs (not an item id).
+		placement_requires_profession = 55, // refused: the placing item's profession is not learned
 	};
 
 	// Server -> client: a brief reason an action was rejected (drop onto a full tile, pickup with a full bag,
@@ -3196,6 +3554,154 @@ namespace hb::shared::net
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<object_dialog_end> deserialize(const message& received);
+	};
+
+	//============================================================================
+	// placed game objects (HB-0660) and cooking at stations (HB-0661)
+	//============================================================================
+
+	// Client -> server: place the item's gameobject on the tile. Layout: u64 item_guid, i16 x, i16 y. Deserialize
+	// refuses trailing bytes. A refusal is an action_notice (placement_blocked / placement_not_adjacent); success has
+	// no notice, the object streams in.
+	struct place_gameobject_request
+	{
+		static constexpr message_id id = message_id::place_gameobject_request;
+
+		std::uint64_t item_guid = 0;
+		std::int16_t x = 0;
+		std::int16_t y = 0;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<place_gameobject_request> deserialize(const message& received);
+	};
+
+	// placed_object_lifetime_entry.flags bits.
+	inline constexpr std::uint8_t placed_object_flag_yours = 0x01;
+
+	// The most entries one placed_object_lifetimes message carries (a u8 count).
+	inline constexpr std::size_t max_placed_object_lifetimes = 0xff;
+
+	// One placed object's remaining life; the client counts it down locally.
+	struct placed_object_lifetime_entry
+	{
+		std::uint32_t object_id = 0;    // object_appeared.object_id
+		std::uint32_t remaining_ms = 0; // until it despawns; the tail after a replace or Despawn is 5000
+		std::uint8_t flags = 0;         // placed_object_flag_*
+
+		[[nodiscard]] bool operator==(const placed_object_lifetime_entry&) const = default;
+	};
+
+	// Server -> a viewer: bundled. Layout: u8 count, count x {u32 object_id, u32 remaining_ms, u8 flags}. Sent with
+	// each appear batch for placed objects, and again to every viewer when a timer is cut to the tail. No periodic
+	// resync.
+	struct placed_object_lifetimes
+	{
+		static constexpr message_id id = message_id::placed_object_lifetimes;
+
+		std::vector<placed_object_lifetime_entry> entries;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<placed_object_lifetimes> deserialize(const message& received);
+	};
+
+	// Client -> server (HB-0678): a GM middle-clicked this tile - step me there, as the Teleport spell does. Layout:
+	// u16 tile_x, u16 tile_y; trailing bytes refused. The server checks the role and the /teleport toggle on every
+	// request and drops a refused one silently; a bad tile answers action_notice no_valid_target.
+	struct gm_teleport_request
+	{
+		static constexpr message_id id = message_id::gm_teleport_request;
+
+		std::uint16_t tile_x = 0;
+		std::uint16_t tile_y = 0;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<gm_teleport_request> deserialize(const message& received);
+	};
+
+	// Server -> everyone who sees either end, each exactly once, the mover included (HB-0678): a GM click-teleport moved
+	// <mover_id> from one tile to another on the same map - play the depart art at `from` and the arrive art at `to`.
+	// Carries no effect id: the art is the client's own (its gm_teleport effects record). Layout: u32 mover_id,
+	// u16 from_x, u16 from_y, u16 to_x, u16 to_y, u8 direction (the mover's facing, kept by the exact landing);
+	// trailing bytes refused. The move itself streams as for any warp.
+	struct gm_teleport_visual
+	{
+		static constexpr message_id id = message_id::gm_teleport_visual;
+
+		std::uint32_t mover_id = 0;
+		std::uint16_t from_x = 0;
+		std::uint16_t from_y = 0;
+		std::uint16_t to_x = 0;
+		std::uint16_t to_y = 0;
+		std::uint8_t direction = 0;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<gm_teleport_visual> deserialize(const message& received);
+	};
+
+	// Client -> server: the OWNER sends the placed object into its tail. Layout: u32 object_id. Trailing bytes
+	// refused. Dropped silently when not the owner's or already in the tail.
+	struct despawn_placed_object_request
+	{
+		static constexpr message_id id = message_id::despawn_placed_object_request;
+
+		std::uint32_t object_id = 0;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<despawn_placed_object_request> deserialize(const message& received);
+	};
+
+	// cook_request.count is 1..this.
+	inline constexpr std::uint16_t cook_count_max = 999;
+
+	// Client -> server: cook a recipe `count` times at the open station. Layout: u32 object_id, u32 recipe_id, u16
+	// count. Deserialize refuses trailing bytes and a count outside 1..cook_count_max.
+	struct cook_request
+	{
+		static constexpr message_id id = message_id::cook_request;
+
+		std::uint32_t object_id = 0;
+		std::uint32_t recipe_id = 0;
+		std::uint16_t count = 1;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<cook_request> deserialize(const message& received);
+	};
+
+	// Client -> server: stop the craft in hand. Layout: u32 object_id. Trailing bytes refused.
+	struct cook_cancel_request
+	{
+		static constexpr message_id id = message_id::cook_cancel_request;
+
+		std::uint32_t object_id = 0;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<cook_cancel_request> deserialize(const message& received);
+	};
+
+	// cook_progress.state. Wire enum: stable values.
+	enum class cook_state : std::uint8_t
+	{
+		started = 0,   // a craft began (remaining counts it); the bar runs cook_ms
+		succeeded = 1, // one craft finished and its output was granted
+		failed = 2,    // one craft finished and its inputs were lost
+		finished = 3,  // the batch is done
+		cancelled = 4, // the batch ended early (cancel, interrupt, a gate failed); the craft in hand consumed nothing
+	};
+
+	// Server -> the CALLER ONLY. Layout: u8 state (cook_state), u32 recipe_id, u16 remaining (crafts left, the one
+	// now running included for `started`), u16 cook_ms. Sent at the start, after each craft (before the
+	// inventory_update it causes) and at the end. Trailing bytes refused; the state passes unchecked.
+	struct cook_progress
+	{
+		static constexpr message_id id = message_id::cook_progress;
+
+		cook_state state = cook_state::started;
+		std::uint32_t recipe_id = 0;
+		std::uint16_t remaining = 0;
+		std::uint16_t cook_ms = 0;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<cook_progress> deserialize(const message& received);
 	};
 
 	// The server warped the player to another map: load it, reset world state and snap to (x, y). Coords are

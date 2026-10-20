@@ -167,6 +167,82 @@ namespace hb::server
 		       session.known_spells.end();
 	}
 
+	bool world_runtime::has_spell(const client_session& session, int spell_id)
+	{
+		return std::ranges::find(session.known_spells, spell_id) != session.known_spells.end() ||
+		       std::ranges::find(session.granted_spells, spell_id) != session.granted_spells.end();
+	}
+
+	std::vector<int> world_runtime::worn_spell_grants(const client_session& session) const
+	{
+		namespace game = hb::shared::game;
+		std::vector<int> granted;
+		for (const hb::shared::net::inventory_item& item : session.inventory)
+		{
+			if (item.location != location_equipped)
+			{
+				continue;
+			}
+			const item_definition* def = m_items.definition_of(static_cast<int>(item.item_id));
+			if (def == nullptr)
+			{
+				continue;
+			}
+			for (const int effect_id : def->effect_ids)
+			{
+				const effect_definition* effect = m_items.effect_of(effect_id);
+				if (effect == nullptr ||
+				    effect->kind != static_cast<int>(game::item_effect::grants_spell_while_equipped) ||
+				    effect->trigger != static_cast<int>(game::effect_trigger::on_equip) ||
+				    m_spells.definition_of(effect->spell_id) == nullptr)
+				{
+					continue;
+				}
+				granted.push_back(effect->spell_id);
+			}
+		}
+		std::ranges::sort(granted);
+		const auto [first, last] = std::ranges::unique(granted);
+		granted.erase(first, last);
+		return granted;
+	}
+
+	void world_runtime::send_spell_grants(client_session& session)
+	{
+		hb::shared::net::spell_grants grants;
+		grants.spell_ids.reserve(session.granted_spells.size());
+		for (const int spell_id : session.granted_spells)
+		{
+			grants.spell_ids.push_back(static_cast<std::uint16_t>(spell_id));
+		}
+		session.conn.queue_message(grants.serialize());
+	}
+
+	void world_runtime::settle_spell_grants(double now)
+	{
+		for (client_session& session : m_clients)
+		{
+			if (!session.grants_stale || !session.entered)
+			{
+				continue; // an entry builds the set itself (send_entry_snapshot)
+			}
+			session.grants_stale = false;
+			std::vector<int> granted = worn_spell_grants(session);
+			if (granted == session.granted_spells)
+			{
+				continue;
+			}
+			session.granted_spells = std::move(granted);
+			send_spell_grants(session);
+			if (session.cast_armed && !has_spell(session, session.cast_spell_id))
+			{
+				log::debug("cast cancelled: player {} lost spell {} with the item that granted it",
+				           session.entity.id(), session.cast_spell_id);
+				cancel_cast(session, hb::shared::net::notice_code::spell_not_known, now);
+			}
+		}
+	}
+
 	bool world_runtime::grant_spell(client_session& session, const spell_definition& spell, std::int64_t gold_cost)
 	{
 		if (knows_spell(session, spell.id))
@@ -220,6 +296,7 @@ namespace hb::server
 
 		// A re-arm replaces the arm (spells.md 4.35d), cancelled before every gate: the client has already moved on.
 		cancel_cast(session, std::nullopt, now);
+		interrupt_station_use(session); // casting ends a station use (HB-0661)
 
 		// 1. alive, entered, not flinching - and not gated by a status
 		if (session.dead || now < session.flinch_until)
@@ -242,7 +319,7 @@ namespace hb::server
 			log::debug("cast dropped: player {} named unknown spell {}", session.entity.id(), request.spell_id);
 			return;
 		}
-		if (!knows_spell(session, spell->id))
+		if (!has_spell(session, spell->id))
 		{
 			// Silent and logged (the explicit rule of spells.md 4.32 wins over its spell_not_known code).
 			log::debug("cast dropped: player {} does not know '{}'", session.entity.id(), spell->spell_name);
@@ -500,7 +577,13 @@ namespace hb::server
 		{
 			return false;
 		}
-		if (x == caster.entity.tile_x() && y == caster.entity.tile_y())
+		return destination_tile_open(caster, x, y);
+	}
+
+	bool world_runtime::destination_tile_open(const client_session& caster, int x, int y) const
+	{
+		const hb::shared::game::map_data* map = m_maps.map_of(caster.map_id);
+		if (map == nullptr || (x == caster.entity.tile_x() && y == caster.entity.tile_y()))
 		{
 			return false;
 		}
@@ -892,6 +975,71 @@ namespace hb::server
 		cancel_cast(session, std::nullopt, now);
 	}
 
+	// HB-0678: DELIBERATELY duplicates the Teleport spell's warp (perform_warp, exact landing, the tile rule) so a GM
+	// tool never depends on player content: no spell row, definition or cast pipeline is read here, and the art is the
+	// client's own. See .claude/design/decisions/gm-tools.md, "GM commands are self-contained".
+	void world_runtime::handle_gm_teleport(client_session& session, const hb::shared::net::gm_teleport_request& request)
+	{
+		// Asked on every request, never cached: a role change or a toggle applies at once. Refused = silent. The role
+		// gate is the /teleport row's own role_level, so the command and the click always agree; no row, no click.
+		const hb::shared::game::chat_command_def* command =
+			m_chat_commands.find(static_cast<std::uint16_t>(chat_commands::chat_command_id::teleport));
+		if (!session.entered || session.dead || !session.gm_teleport || command == nullptr ||
+		    effective_role(session) < command->role_level)
+		{
+			log::debug("gm teleport dropped: player {} (role {}, toggle {}, command row {})", session.entity.id(),
+			           effective_role(session), session.gm_teleport, command != nullptr);
+			return;
+		}
+		const int to_x = request.tile_x;
+		const int to_y = request.tile_y;
+		if (!destination_tile_open(session, to_x, to_y))
+		{
+			log::debug("gm teleport refused: player {} aimed at ({}, {}) - not a free tile to stand on",
+			           session.entity.id(), to_x, to_y);
+			send_action_notice(session, hb::shared::net::notice_code::no_valid_target);
+			return;
+		}
+		const std::uint32_t mover_id = session.entity.id();
+		hb::shared::net::gm_teleport_visual visual;
+		visual.mover_id = mover_id;
+		visual.from_x = static_cast<std::uint16_t>(session.entity.tile_x());
+		visual.from_y = static_cast<std::uint16_t>(session.entity.tile_y());
+		visual.to_x = static_cast<std::uint16_t>(to_x);
+		visual.to_y = static_cast<std::uint16_t>(to_y);
+		visual.direction = session.entity.facing(); // the exact landing keeps it
+		const hb::shared::net::message packed = visual.serialize();
+		// Everyone who sees the origin now gets it BEFORE the warp (the mover included); everyone who sees the
+		// destination afterwards and did not already, once the warp has landed: one copy per recipient.
+		std::unordered_set<std::uint32_t> told;
+		for (client_session& observer : m_clients)
+		{
+			if (observer.entered && (observer.entity.id() == mover_id || known_contains(observer.known_ids, mover_id)))
+			{
+				observer.conn.queue_message(packed);
+				told.insert(observer.entity.id());
+			}
+		}
+		map_teleport destination{};
+		destination.dest_map_id = session.map_id;
+		destination.dest_x = to_x;
+		destination.dest_y = to_y;
+		if (!perform_warp(session, destination, warp_landing::exact))
+		{
+			log::warning("gm teleport: the warp refused player {} -> ({}, {})", mover_id, to_x, to_y);
+			return;
+		}
+		session.teleport_pending = false; // a step onto a teleport tile that was still sliding is void
+		for (client_session& observer : m_clients)
+		{
+			if (observer.entered && !told.contains(observer.entity.id()) && known_contains(observer.known_ids, mover_id))
+			{
+				observer.conn.queue_message(packed);
+			}
+		}
+		log::info("gm teleport: player {} ('{}') -> ({}, {})", mover_id, session.name, to_x, to_y);
+	}
+
 	bool world_runtime::end_cast(client_session& session, double now)
 	{
 		if (!session.cast_armed)
@@ -912,9 +1060,8 @@ namespace hb::server
 	void world_runtime::cancel_cast(client_session& session,
 	                                std::optional<hb::shared::net::notice_code> reason, double now)
 	{
-		// Whatever breaks a wind-up (a blow, a step, death, a warp) breaks a staff's waiting bolt too: unfired and
-		// unpaid (user, 2026-10-18; HB-0630). Silent: the swing already played, so there is nothing to retract.
-		m_pending_bolts.erase(session.entity.id());
+		// A staff's waiting bolt rides its pending swing (HB-0637), which the flinch, death, step and warp paths
+		// cancel themselves; an item use or a re-arm cancels neither.
 		if (!end_cast(session, now))
 		{
 			return;
@@ -957,6 +1104,13 @@ namespace hb::server
 			{
 				// the catalog changed under a live wind-up (a cache force-push after a content edit)
 				cancel_cast(session, hb::shared::net::notice_code::cast_interrupted, now);
+				continue;
+			}
+			// The book's last ask (HB-0643): settle_spell_grants already ends a cast whose granting item came off;
+			// this backstop holds should anything else take the spell away.
+			if (!has_spell(session, spell->id))
+			{
+				cancel_cast(session, hb::shared::net::notice_code::spell_not_known, now);
 				continue;
 			}
 			// The gear gates' last ask (HB-0388), where the mana is paid: a change of hands after the release ends the

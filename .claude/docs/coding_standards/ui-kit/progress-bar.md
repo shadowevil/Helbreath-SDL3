@@ -21,8 +21,15 @@ a pale sub-progress line along the bottom inside the track.
 - `measure_progress_bar(row, size, readout_font = nullptr)` -> `progress_bar_layout{size, track, readout,
   readout_right, readout_y}`: vertically centred in `row`; with a readout font the readout column takes the right
   end (its widest text, `widest_readout` "100%", sets the column) and the track the rest.
-- `draw_progress_bar(target, layout, fraction, palette, readout_font, sub_fraction)`: `fraction` and
+- `draw_progress_bar(target, layout, fraction, palette, readout_font, sub_fraction, centre_label)`: `fraction` and
   `sub_fraction` are 0..1; a negative `sub_fraction` draws no sub line (thick bars only).
+- `labelled_progress_bar_height(label_font)` (HB-0672): that bar's height alone, for a window or footer sized
+  before its width is known (cooking footer, profession rows).
+- `measure_labelled_progress_bar(row, label_font)` (HB-0649): a bar as tall as the font line plus
+  `labelled_bar_pad` and the rim each side (`progress_bar_size::labelled`), for a label drawn INSIDE it.
+  `draw_progress_bar(..., sub_fraction, centre_label)` with a non-empty `centre_label` draws it centred both ways,
+  shadowed (`ui_colors::text_shadow`) in the palette's readout ink, so it reads over fill and empty track alike
+  (`profession_page.cpp`).
 - `progress_bar_palette{track, rim, fill_top, fill_bottom, highlight, sub_progress, readout}`.
 
 ## Example

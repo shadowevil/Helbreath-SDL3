@@ -90,6 +90,7 @@ namespace hb::client
 		void end_walk_behind() override;
 		[[nodiscard]] bool bubble_available() const override;
 		void set_bubble(const see_through_bubble& bubble) override;
+		void set_bubble_mask(const bubble_mask& mask) override;
 		[[nodiscard]] bool begin_bubble_fade() override;
 		void end_bubble_fade() override;
 		[[nodiscard]] bool smoke_available() const override;
@@ -218,12 +219,16 @@ namespace hb::client
 		static constexpr std::uint32_t depth_state_sampler_bindings = 1; // one stamp at t1, for every stamp reader
 		// the walk-behind pair (HB-0341): the column stamp reads only its silhouette; the test reads the occluder too
 		static constexpr std::uint32_t column_shader_samplers = 1;        // the silhouette at t0
-		static constexpr std::uint32_t walk_shader_samplers = 2;          // the sprite at t0, the occluder at t1
+		static constexpr std::uint32_t walk_shader_samplers = 3;          // the sprite at t0, the occluder at t1, the mask at t2
 		static constexpr std::size_t column_header_floats = 4;            // origin, width, count, row step
 		static constexpr std::size_t walk_header_floats = 4;              // texel w, texel h, row, coverage cut
 		// the see-through bubble (HB-0342): the fade reads only its sprite; both shaders end with the same two lines
-		static constexpr std::uint32_t bubble_shader_samplers = 1;        // the sprite at t0
-		static constexpr std::size_t bubble_uniform_floats = 8;           // centre, core axes, margin, feather, amount, whole
+		static constexpr std::uint32_t bubble_shader_samplers = 2;        // the sprite at t0, the footprint mask at t1
+		// centre, core axes, margin, feather, amount, whole; then the mask's area and size lines (HB-0681)
+		static constexpr std::size_t bubble_uniform_floats = 16;
+		// HB-0681: the mask texture's fixed size in texels (the largest bubble, with room); the used part is uploaded
+		static constexpr int bubble_mask_texture_size = bubble_mask_max_texels;
+		static constexpr int bubble_mask_bytes_per_texel = 4; // RGBA32: SDL has no one-channel texture format
 		static constexpr std::size_t walk_uniform_floats = walk_header_floats + bubble_uniform_floats;
 		static constexpr float bubble_reveal_whole = 1.0f;                // the shaders' flag: draw a hidden pixel unfaded
 		// the teleport smoke (HB-0348): the shader reads only its density field; the noise is computed, not sampled
@@ -321,8 +326,10 @@ namespace hb::client
 		// The POINT sampler every stamp is read through; false when it cannot be created.
 		[[nodiscard]] bool ensure_point_sampler(std::string_view what);
 		// A render state for `shader` that also binds `sampled` (a stamp) at t1, or binds nothing extra when null.
+		// `sampled_second`, when set, is bound at t2 after it (the walk-behind test also reads the footprint mask).
 		[[nodiscard]] SDL_GPURenderState* create_render_state(SDL_GPUShader* shader, SDL_Texture* sampled,
-		                                                      std::string_view what);
+		                                                      std::string_view what,
+		                                                      SDL_Texture* sampled_second = nullptr);
 		// Pushes `params` at the uniform slot and binds the state; false on failure.
 		[[nodiscard]] bool bind_render_state(SDL_GPURenderState* state, std::span<const float> params,
 		                                     std::string_view what);
@@ -438,6 +445,12 @@ namespace hb::client
 		bool m_bubble_failed = false;
 		see_through_bubble m_bubble{};    // this frame's (set_bubble)
 		bool m_bubble_uniforms_stale = true; // the fade state's uniforms predate the last set_bubble
+		// HB-0681: the footprint mask, one fixed texture both shaders sample; only the used corner is rewritten
+		SDL_Texture* m_bubble_mask_texture = nullptr;
+		bubble_mask m_bubble_mask{};              // this frame's geometry (its `texels` span is not kept)
+		bool m_bubble_mask_active = false;        // this frame has a mask in the texture
+		std::vector<std::uint8_t> m_bubble_mask_upload; // the expanded RGBA rows, kept so an upload never allocates
+		[[nodiscard]] bool ensure_bubble_mask_texture();
 
 		// The teleport smoke (HB-0348): its shader and state, built once on first use; a failure latches it off.
 		SDL_GPUShader* m_smoke_shader = nullptr;

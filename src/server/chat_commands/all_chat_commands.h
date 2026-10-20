@@ -5,7 +5,10 @@
 #include "server/chat_commands/cmd_gm.h"
 #include "server/chat_commands/cmd_reload.h"
 #include "server/chat_commands/cmd_remove_item.h"
+#include "server/chat_commands/cmd_reply.h"
+#include "server/chat_commands/cmd_rocks.h"
 #include "server/chat_commands/cmd_spawn.h"
+#include "server/chat_commands/cmd_teleport.h"
 #include "server/chat_commands/cmd_to.h"
 
 // Every chat command's registration (HB-0478): one line per command, manager.add<cmd_x>(chat_command_id::x).
@@ -21,6 +24,10 @@ namespace hb::server::chat_commands
 		manager.add<cmd_create_item>(chat_command_id::create_item);
 		manager.add<cmd_remove_item>(chat_command_id::remove_item);
 		manager.add<cmd_to>(chat_command_id::to);
+		manager.add<cmd_reply>(chat_command_id::reply);
+		manager.add<cmd_reply>(chat_command_id::reply_long);
+		manager.add<cmd_rocks>(chat_command_id::rocks);
+		manager.add<cmd_teleport>(chat_command_id::teleport);
 	}
 
 } // namespace hb::server::chat_commands

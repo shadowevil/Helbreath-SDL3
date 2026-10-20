@@ -108,6 +108,10 @@ namespace hb::server
 			handle_engagement_request(session, *target, hb::shared::util::to_db(hb::shared::util::now_unix_seconds()));
 			return;
 		}
+		if (found->kind == static_cast<int>(game::offering_kind::path_choice))
+		{
+			return; // HB-0629: the client opens the path dialog from the cache; the choice is path_choice_request
+		}
 		if (found->kind != static_cast<int>(game::offering_kind::talk))
 		{
 			return; // shop/quest/repair are later slices: accepted-but-inert rows
@@ -438,6 +442,10 @@ namespace hb::server
 			           request.object_id, object->gameobject_id);
 			return;
 		}
+		if (session.station_locked && session.dialog_object_id == request.object_id)
+		{
+			return; // that station is already open: a re-click never re-sends the dialog mid-craft
+		}
 		const gameobject_use_rule& rule = *definition->use_rule;
 		object_use_input input;
 		input.distance = game::chebyshev_distance(session.entity.tile_x(), session.entity.tile_y(), object->x, object->y);
@@ -461,6 +469,11 @@ namespace hb::server
 			           request.object_id, object->gameobject_id, input.distance, static_cast<int>(*refusal));
 			return;
 		}
+		// a station opens only for those who learned its profession (HB-0661)
+		if (!station_open_allowed(session, *definition))
+		{
+			return;
+		}
 		// one interaction at a time: an NPC conversation or another object's window ends first
 		end_npc_interaction(session, true);
 		if (session.dialog_object_id != request.object_id)
@@ -472,9 +485,10 @@ namespace hb::server
 			session.object_ready_at_seconds[request.object_id] = now + static_cast<double>(rule.cooldown_seconds);
 		}
 		session.dialog_object_id = request.object_id;
+		session.station_locked = definition->station.has_value(); // a station use locks movement (HB-0661)
 		hb::shared::net::object_dialog_open open;
 		open.object_id = request.object_id;
-		open.dialog_kind = static_cast<std::uint8_t>(*definition->dialog);
+		open.dialog_kind = static_cast<std::uint8_t>(*definition->dialog_kind());
 		session.conn.queue_message(open.serialize());
 	}
 
@@ -494,6 +508,18 @@ namespace hb::server
 		{
 			return;
 		}
+		// a station window's end drops the craft in hand (nothing consumed) before the window closes (HB-0661)
+		if (session.cook.has_value())
+		{
+			if (notify)
+			{
+				stop_cooking(session, hb::shared::net::cook_state::cancelled, std::nullopt);
+			}
+			else
+			{
+				session.cook.reset();
+			}
+		}
 		if (notify)
 		{
 			hb::shared::net::object_dialog_end end;
@@ -502,6 +528,7 @@ namespace hb::server
 			session.conn.queue_message(end.serialize());
 		}
 		session.dialog_object_id = 0;
+		session.station_locked = false; // and frees the player
 	}
 
 	void world_runtime::enforce_object_dialog_range(client_session& session)

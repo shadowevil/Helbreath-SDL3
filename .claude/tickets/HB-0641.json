@@ -1,0 +1,20 @@
+{
+  "id": "HB-0641",
+  "summary": "Import WoW-maker creature sounds",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-19T02:54:41Z",
+  "updated": "2026-10-19T03:45:23Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "stage/client/data/sounds.hba"
+    ],
+    "tickets": []
+  },
+  "body": "\n\n## Progress 2026-10-18 (client)\nImported into stage/client/data/sounds.hba (saved sha256 36960ee2..., re-read from disk, deployed to bin/client):\n- 18 .ogg copied byte-for-byte to sounds/monster/<set>_<slot>.ogg, ids monster_<set>_<slot> in data/sounds.json.\n- data/monster_sounds.json rows: black_cat, training_cat (black_cat set), black_widow_spider, anduin_disguised, chicken_black, chicken_light_brown, chicken_white.\n- WoW slot map: Walk->move, Attack*->attack, CombatWound->damage, Death->dying; Stand dropped (no slot).\nRemaining (blocked): clay_golem_new set (display 88) waits for a .ogg re-export of the golem's walk/attack1/death (source is FLAC; client decodes Ogg Vorbis only). 1999 clay_golem_* untouched.\nGaps reported, not invented: chicken_white has no Death sound (export slip); chicken_black/light_brown have no move/attack; Kestra (87) has no sounds folder.\n\n## Done 2026-10-18 (client)\nclay_golem_new set imported into sounds.hba: sounds/monster/clay_golem_new_{move,attack,dying}.ogg (PM's Ogg Vorbis conversions, byte-identical), ids in data/sounds.json, monster_sounds.json row keyed clay_golem_new (no damage). Saved sha256 8ff4f191..., re-read from disk after close/reopen, deployed to bin/client (hash matches). 1999 clay_golem_* untouched. chicken_white has no death sound by design (user).\n"
+}
