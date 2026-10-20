@@ -352,14 +352,20 @@ namespace hb::client
 		[[nodiscard]] float run_font_to_window(const renderer& target, float scale) const;
 
 		// The glyph walk every draw_text* shares: positions in DEVICE pixels off one shared baseline, so a
-		// line snaps crisp. (x, y) is the text top-left in logical units.
-		// `style` draws from a style's atlas instead of the regular one.
-		void draw_glyph_run(renderer& target, std::string_view text, float x, float y, float scale,
-		                    const color& text_color, bool additive, const glyph_set* style = nullptr);
+		// line snaps crisp. (x, y) is the text top-left in logical units. Appends one quad per inked glyph to `out`
+		// and draws nothing; `style` takes a style's glyphs instead of the regular ones.
+		void append_glyph_run(renderer& target, std::string_view text, float x, float y, float scale,
+		                      const color& text_color, const glyph_set* style, std::vector<text_quad>& out);
 
-		// The original's three shadow passes (Game.cpp::PutString, cBGtype 1), one logical pixel at any scale.
-		void draw_shadow_passes(renderer& target, std::string_view text, float x, float y, float scale,
-		                        const color& shadow_color, const glyph_set* style = nullptr);
+		// The original's three shadow passes (Game.cpp::PutString, cBGtype 1), one logical pixel at any scale,
+		// appended in their drawing order.
+		void append_shadow_passes(renderer& target, std::string_view text, float x, float y, float scale,
+		                          const color& shadow_color, const glyph_set* style, std::vector<text_quad>& out);
+
+		// Draws `text` in ONE batch (HB-0685): the shadow passes first when `shadow_color` is given, then the run,
+		// from the regular atlas or `style`'s; `additive` blends the batch additively.
+		void draw_run(renderer& target, std::string_view text, float x, float y, float scale, const color& text_color,
+		              const color* shadow_color, bool additive, const glyph_set* style = nullptr);
 
 		// The style's atlas, baked on first use; nullptr for the regular style or a face that cannot bake one.
 		[[nodiscard]] const glyph_set* style_set(renderer& target, synthetic_style style);

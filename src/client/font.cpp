@@ -19,6 +19,17 @@
 
 namespace hb::client
 {
+	namespace
+	{
+		// every glyph run's quads, cleared per run: the render loop is single-threaded and the scratch keeps its
+		// capacity, so a warm run never allocates
+		std::vector<text_quad>& run_scratch()
+		{
+			static thread_local std::vector<text_quad> quads;
+			return quads;
+		}
+	} // namespace
+
 	std::vector<std::uint8_t> font::read_file(const std::filesystem::path& path)
 	{
 		std::ifstream file(path, std::ios::binary | std::ios::ate);
@@ -239,7 +250,7 @@ namespace hb::client
 		{
 			return; // not carried by this face: leave a gap rather than draw the wrong glyph
 		}
-		// placed off the shared baseline like draw_glyph_run, every term riding `scale`
+		// placed off the shared baseline like append_glyph_run, every term riding `scale`
 		const float baseline = y + m_ascent * scale;
 		const float glyph_x = x + found->x_offset * scale;
 		const float glyph_y = baseline + found->y_offset * scale;
@@ -574,15 +585,9 @@ namespace hb::client
 		return font_to_window;
 	}
 
-	void font::draw_glyph_run(renderer& target, std::string_view text, float x, float y, float scale,
-	                          const color& text_color, bool additive, const glyph_set* style)
+	void font::append_glyph_run(renderer& target, std::string_view text, float x, float y, float scale,
+	                            const color& text_color, const glyph_set* style, std::vector<text_quad>& out)
 	{
-		bake_if_pending();
-		if (m_atlas == nullptr || (style != nullptr && style->atlas == nullptr))
-		{
-			return; // a blank font (its first bake failed) draws nothing
-		}
-		const texture& atlas = style != nullptr ? *style->atlas : *m_atlas;
 		// Snap in the FINAL presented space (dialog push-scale included) and back-compute the logical dest, so
 		// every glyph lands on a window pixel off one baseline. Inside a UI-scale scope the size also snaps.
 		const float ui = target.active_ui_scale() > 0.0f ? target.active_ui_scale() : 1.0f; // dialog scale (1 = none)
@@ -629,19 +634,38 @@ namespace hb::client
 				const float dest_y = to_logical(glyph_window_y, pivot_y);
 				const float dest_w = glyph_window_w / to_window;
 				const float dest_h = glyph_window_h / to_window;
-				if (additive)
-				{
-					target.draw_tinted_scaled_additive(atlas, current->source, dest_x, dest_y, dest_w, dest_h,
-					                                   text_color);
-				}
-				else
-				{
-					target.draw_tinted_scaled(atlas, current->source, dest_x, dest_y, dest_w, dest_h,
-					                          text_color);
-				}
+				out.push_back(text_quad{current->source, dest_x, dest_y, dest_w, dest_h, text_color});
 			}
 			pen_window += current->advance * font_to_window;
 		}
+	}
+
+	void font::append_shadow_passes(renderer& target, std::string_view text, float x, float y, float scale,
+	                                const color& shadow_color, const glyph_set* style, std::vector<text_quad>& out)
+	{
+		append_glyph_run(target, text, x, y + shadow_offset_pixels, scale, shadow_color, style, out);
+		append_glyph_run(target, text, x + shadow_offset_pixels, y + shadow_offset_pixels, scale, shadow_color, style,
+		                 out);
+		append_glyph_run(target, text, x + shadow_offset_pixels, y, scale, shadow_color, style, out);
+	}
+
+	void font::draw_run(renderer& target, std::string_view text, float x, float y, float scale, const color& text_color,
+	                    const color* shadow_color, bool additive, const glyph_set* style)
+	{
+		bake_if_pending();
+		if (m_atlas == nullptr || (style != nullptr && style->atlas == nullptr))
+		{
+			return; // a blank font (its first bake failed) draws nothing
+		}
+		const texture& atlas = style != nullptr ? *style->atlas : *m_atlas;
+		std::vector<text_quad>& quads = run_scratch();
+		quads.clear();
+		if (shadow_color != nullptr)
+		{
+			append_shadow_passes(target, text, x, y, scale, *shadow_color, style, quads);
+		}
+		append_glyph_run(target, text, x, y, scale, text_color, style, quads);
+		target.draw_text_quads(atlas, quads, additive);
 	}
 
 	void font::draw_text_pixels(renderer& target, std::string_view text, int x, int y, const color& text_color)
@@ -655,6 +679,8 @@ namespace hb::client
 		const float to_pixels = m_atlas_scale;
 		const float baseline = static_cast<float>(y) + std::round(m_ascent * to_pixels);
 		float pen = static_cast<float>(x);
+		std::vector<text_quad>& quads = run_scratch();
+		quads.clear();
 		for (const char character : text)
 		{
 			const glyph* current = find_glyph(character);
@@ -666,12 +692,12 @@ namespace hb::client
 			{
 				const float glyph_x = std::round(pen + current->x_offset * to_pixels);
 				const float glyph_y = std::round(baseline + current->y_offset * to_pixels);
-				target.draw_tinted_scaled(*m_atlas, current->source, glyph_x, glyph_y,
-				                          static_cast<float>(current->source.width),
-				                          static_cast<float>(current->source.height), text_color);
+				quads.push_back(text_quad{current->source, glyph_x, glyph_y, static_cast<float>(current->source.width),
+				                          static_cast<float>(current->source.height), text_color});
 			}
 			pen += current->advance * to_pixels;
 		}
+		target.draw_text_quads(*m_atlas, quads, false);
 	}
 
 	int font::line_height_pixels() const
@@ -682,19 +708,19 @@ namespace hb::client
 
 	void font::draw_text(renderer& target, std::string_view text, int x, int y, const color& text_color)
 	{
-		draw_glyph_run(target, text, static_cast<float>(x), static_cast<float>(y), 1.0f, text_color, false);
+		draw_run(target, text, static_cast<float>(x), static_cast<float>(y), 1.0f, text_color, nullptr, false);
 	}
 
 	void font::draw_text_scaled(renderer& target, std::string_view text, float x, float y, float scale,
 	                            const color& text_color)
 	{
-		draw_glyph_run(target, text, x, y, scale, text_color, false);
+		draw_run(target, text, x, y, scale, text_color, nullptr, false);
 	}
 
 	void font::draw_text_scaled_additive(renderer& target, std::string_view text, float x, float y, float scale,
 	                                     const color& text_color)
 	{
-		draw_glyph_run(target, text, x, y, scale, text_color, true);
+		draw_run(target, text, x, y, scale, text_color, nullptr, true);
 	}
 
 	void font::draw_text_shadowed(renderer& target, std::string_view text, int x, int y,
@@ -707,25 +733,14 @@ namespace hb::client
 	void font::draw_text_scaled_shadowed(renderer& target, std::string_view text, float x, float y,
 	                                     float scale, const color& text_color, const color& shadow_color)
 	{
-		draw_shadow_passes(target, text, x, y, scale, shadow_color);
-		draw_glyph_run(target, text, x, y, scale, text_color, false);
-	}
-
-	void font::draw_shadow_passes(renderer& target, std::string_view text, float x, float y, float scale,
-	                              const color& shadow_color, const glyph_set* style)
-	{
-		draw_glyph_run(target, text, x, y + shadow_offset_pixels, scale, shadow_color, false, style);
-		draw_glyph_run(target, text, x + shadow_offset_pixels, y + shadow_offset_pixels, scale, shadow_color,
-		               false, style);
-		draw_glyph_run(target, text, x + shadow_offset_pixels, y, scale, shadow_color, false, style);
+		draw_run(target, text, x, y, scale, text_color, &shadow_color, false);
 	}
 
 	void font::draw_text_styled(renderer& target, std::string_view text, float x, float y, float scale,
 	                            const color& text_color, const color& shadow_color, synthetic_style style)
 	{
 		const glyph_set* set = style_set(target, style);
-		draw_shadow_passes(target, text, x, y, scale, shadow_color, set);
-		draw_glyph_run(target, text, x, y, scale, text_color, false, set);
+		draw_run(target, text, x, y, scale, text_color, &shadow_color, false, set);
 	}
 
 	const font::glyph_set* font::style_set(renderer& target, synthetic_style style)
@@ -933,7 +948,7 @@ namespace hb::client
 		{
 			return;
 		}
-		// the glyph walk's own window snapping (draw_glyph_run), so a rule lands on the glyphs' pixels
+		// the glyph walk's own window snapping (append_glyph_run), so a rule lands on the glyphs' pixels
 		const float ui = target.active_ui_scale() > 0.0f ? target.active_ui_scale() : 1.0f;
 		const float present = target.logical_scale();
 		const float pivot_x = target.active_ui_pivot_x();

@@ -90,6 +90,18 @@ namespace hb::client
 		float source_height = 0.0f;
 	};
 
+	// One glyph of a draw_text_quads batch: an atlas rect onto a float UI-logical rect (the dest draw_tinted_scaled
+	// takes), in its own colour.
+	struct text_quad
+	{
+		rect source{};
+		float x = 0.0f;
+		float y = 0.0f;
+		float width = 0.0f;
+		float height = 0.0f;
+		color tint{};
+	};
+
 	// The walk-behind column shader's row array (HB-0341): one row per 32-px tile column. The widest object art
 	// measured 2026-10-04 is 36 columns (1134 px); wider art keeps the single anchor row.
 	inline constexpr std::size_t column_depth_max_columns = 64;
@@ -326,6 +338,11 @@ namespace hb::client
 		// sampled with the pixel-art filter (sharp edges at any ratio, exact at 1:1) for this draw only.
 		virtual void draw_pixel_quads(const texture& source_texture, std::span<const pixel_quad> quads,
 		                              const color& tint, pixel_blend blend = pixel_blend::alpha) = 0;
+
+		// A glyph run (shadow passes included, in order) of ONE atlas in ONE draw (HB-0685): each quad lands exactly
+		// where draw_tinted_scaled (or, `additive`, draw_tinted_scaled_additive) would put it, unsnapped, sampled by
+		// the atlas's own filter, so the pixels match one draw per glyph.
+		virtual void draw_text_quads(const texture& atlas, std::span<const text_quad> quads, bool additive) = 0;
 
 		// Counts presented frames, so a cache can drop what no recent frame has drawn.
 		[[nodiscard]] virtual std::uint64_t frame_serial() const = 0;

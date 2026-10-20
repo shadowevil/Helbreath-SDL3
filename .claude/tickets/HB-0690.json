@@ -1,14 +1,14 @@
 {
   "id": "HB-0690",
   "summary": "Dialog close button not centred in its corner socket",
-  "status": "in_review",
+  "status": "done",
   "severity": "low",
   "owner_area": "client",
   "target_patch": "next",
   "tags": [],
   "author": "user",
   "created": "2026-10-20T18:39:55Z",
-  "updated": "2026-10-20T18:47:16Z",
+  "updated": "2026-10-20T18:50:39Z",
   "links": {
     "commits": [],
     "files": [],

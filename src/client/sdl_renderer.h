@@ -13,6 +13,7 @@
 
 struct SDL_Renderer;
 struct SDL_Texture;
+struct SDL_FColor;
 struct SDL_FRect;
 struct SDL_Vertex;
 // SDL GPU types forward-declared so this header does not pull SDL_gpu.h into every includer.
@@ -146,6 +147,7 @@ namespace hb::client
 		                         std::span<const tinted_quad> quads) override;
 		void draw_pixel_quads(const texture& source_texture, std::span<const pixel_quad> quads,
 		                      const color& tint, pixel_blend blend) override;
+		void draw_text_quads(const texture& atlas, std::span<const text_quad> quads, bool additive) override;
 		void fill_rect(const rect& area, const color& fill) override;
 
 		// clip and scale scopes
@@ -391,6 +393,30 @@ namespace hb::client
 		void quad_vertices(const quad_corners& corner_xs, const quad_corners& corner_ys, const color& tint,
 		                   const quad_corners& corner_us, const quad_corners& corner_vs, SDL_Vertex* out);
 
+		// SDL_BLENDMODE_BLEND, the ordinary alpha-over blend (this header does not include SDL; the .cpp asserts it)
+		static constexpr std::uint32_t sdl_blend_alpha = 1;
+		// How submit_quad_batch draws: the blend for this draw only, whether the pixel-art filter replaces the
+		// texture's own for it, and whether UI anti-aliasing may bind around it (as for one draw_tinted_scaled).
+		struct quad_batch_style
+		{
+			std::uint32_t blend = sdl_blend_alpha; // an SDL_BlendMode
+			bool pixel_art = false;
+			bool ui_aa = false;
+		};
+		// The ONE batched-quad draw behind draw_text_quads, draw_pixel_quads and draw_quads_additive: `write(index,
+		// texture_w, texture_h, out)` fills quad `index`'s four vertices (TL, TR, BR, BL), its bounds the caller's;
+		// this adds the two triangles each, sets the style, counts and submits ONE SDL_RenderGeometry, and restores the
+		// shared texture. False, with nothing drawn, when the texture has no size or the backend refuses the blend.
+		template <typename quad_writer>
+		bool submit_quad_batch(const sdl_texture& source, std::size_t quad_count, const quad_batch_style& style,
+		                       quad_writer&& write);
+		// A tint as the vertex colour SDL would use for it as a colour and alpha mod (each channel over 255).
+		[[nodiscard]] static SDL_FColor vertex_color_of(const color& tint);
+		// One axis-aligned quad's four vertices (TL, TR, BR, BL) from its corner positions and texture coordinates,
+		// laid out as SDL_RenderTexture lays out its own quad.
+		static void rect_vertices(float x0, float y0, float x1, float y1, float u0, float v0, float u1, float v1,
+		                          const SDL_FColor& tint, SDL_Vertex* out);
+
 		// (re)computes m_ui_width for the current output, aspect, and fill mode, and applies the UI presentation
 		void apply_ui_present();
 
@@ -428,7 +454,7 @@ namespace hb::client
 		SDL_GPUShader* m_depth_shader = nullptr;
 		std::array<SDL_GPURenderState*, depth_state_pool_size> m_depth_states{};
 		std::size_t m_depth_state_next = 0; // the pool's next turn
-		// draw_quads_additive's vertex and index scratch, kept so a batch never allocates once warm
+		// submit_quad_batch's vertex and index scratch, kept so a batch never allocates once warm
 		std::vector<SDL_Vertex> m_quad_batch_vertices;
 		std::vector<int> m_quad_batch_indices;
 		SDL_GPUSampler* m_point_sampler = nullptr; // shared by every stamp reader
