@@ -35,7 +35,7 @@ Moved, by piece:
 ### Widget family sheets (HB-0546)
 
 Each widget family is its own sheet, `sprites/ui/<family>/00` (buttons, content_box, close_button, steppers,
-select_glow, tab, scrollbar), loaded into `ui_widgets::index` slots by the `family_sheets` table in `asset_ids.h`.
+tab, scrollbar), loaded into `ui_widgets::index` slots by the `family_sheets` table in `asset_ids.h`.
 A frame's place is a convention, not a constant: `nine_slice`, `eight_slice`, `three_slice`, `widget_state` and
 the per-family helpers (`button_frame`, `content_border_frame`, `scrollbar_frame`, `tab_frame`, `stepper_frame`,
 `close_frame`, `label_plate_frame`) turn a role into an index. A control takes the sprite of its own family

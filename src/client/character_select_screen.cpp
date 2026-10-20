@@ -787,17 +787,13 @@ namespace hb::client
 		draw_standalone_title_plate(target, box, m_context.font_title, lang::get("charselect.title"),
 		                            grid_panel.x + grid_panel.width / 2, grid_panel.y, title_gap);
 
-		sprite& glow = m_context.ui_widgets[ui_widgets::select_glow];
-		constexpr eight_slice_frames glow_frames = ui_widgets::select_glow_eight();
-
 		// a faint hint of the selection glow on a hovered (non-selected, filled) card, under the doll and text
 		const int hover_slot = slot_at(m_context.mouse_x, m_context.mouse_y);
 		if (m_mode == panel_mode::none && hover_slot >= 0 && hover_slot != m_selected_slot &&
 		    static_cast<std::size_t>(hover_slot) < m_slot_dolls.size())
 		{
-			// the shared 8-slice, every piece modulated by the glow alpha
-			draw_eight_slice(target, glow, glow_frames, entry_rect(hover_slot),
-			                 ui_colors::at_alpha(untinted_color, hover_glow_alpha));
+			draw_inner_glow(target, entry_rect(hover_slot), ui_corner_radius_tooltip, glow_reach,
+			                ui_colors::at_alpha(ui_colors::select_card_glow, hover_glow_alpha));
 		}
 
 		// the selected card's pulsing glow, under the doll and text
@@ -805,8 +801,8 @@ namespace hb::client
 		{
 			const double pulse = glow_pulse_base + glow_pulse_depth * std::sin(m_anim_elapsed * glow_pulse_speed);
 			const auto alpha = static_cast<std::uint8_t>(std::clamp(pulse, 0.0, 1.0) * full_alpha + round_to_nearest);
-			draw_eight_slice(target, glow, glow_frames, entry_rect(m_selected_slot),
-			                 ui_colors::at_alpha(untinted_color, alpha));
+			draw_inner_glow(target, entry_rect(m_selected_slot), ui_corner_radius_tooltip, glow_reach,
+			                ui_colors::at_alpha(ui_colors::select_card_glow, alpha));
 		}
 
 		render_character_cards(target);

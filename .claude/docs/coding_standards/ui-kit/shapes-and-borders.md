@@ -27,6 +27,9 @@ border rule, so no widget keeps its own.
   thicker.
 - Composites: `draw_pill_frame(target, box, fill, line, border_px)` (chips, return pills); `draw_callout(...)` (a
   speech plate with its tail as one shape); `fill_pie_sweep` (a countdown veil).
+- Glow: `draw_inner_glow(target, area, radius, reach, tint)`, a soft falloff inside `area` from its edge inward over
+  `reach` logical px, one cached bake nine-sliced to any size; colour and strength come from `tint`, so hover and
+  pulse states cost no bake (HB-0689, the character-select card glow; it replaced the `select_glow` sheet).
 - `release_rounded_shapes()` frees the cached shape bitmaps at shutdown.
 
 ## Example

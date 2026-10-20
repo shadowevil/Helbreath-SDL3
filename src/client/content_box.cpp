@@ -153,12 +153,15 @@ namespace hb::client
 		constexpr std::uint64_t shape_recent_frames = 120; // a shape unused this long (~2 s) is stale
 		constexpr double shape_costly_ms = 2.0;          // a bake slower than this reports its cost
 		constexpr double pixels_per_megapixel = 1000000.0;
+		constexpr float smoothstep_a = 3.0f; // smoothstep(t) = t * t * (3 - 2t)
+		constexpr float smoothstep_b = 2.0f;
 
 		// which outline a cached bitmap traces: a rounded box, or a callout (a rounded box and its pointer as one)
 		enum class shape_kind : std::uint8_t
 		{
 			rounded_box,
 			callout,
+			glow, // a rounded box's inner glow: alpha 1 at the edge, easing to 0 over a reach (stroke_16)
 		};
 
 		// What one cached shape bitmap is: its kind, its pixel size, corner radius and ring width (0 = filled), the bottom
@@ -289,6 +292,34 @@ namespace hb::client
 			return out;
 		}
 
+		// The inner glow of a rounded box: white, alpha 1 at the edge easing (smoothstep) to 0 `reach` px inside it. The
+		// colour and strength come from the draw tint, so one bake serves every colour and pulse level.
+		[[nodiscard]] std::vector<std::uint8_t> raster_glow(const shape_key& key)
+		{
+			const float radius = static_cast<float>(key.radius_16) / shape_subpixels;
+			const float reach = std::max(static_cast<float>(key.stroke_16) / shape_subpixels, shape_edge_half);
+			const float half_w = static_cast<float>(key.width) * half;
+			const float half_h = static_cast<float>(key.height) * half;
+			std::vector<std::uint8_t> out(static_cast<std::size_t>(key.width) * key.height * rgba_channels, 0);
+			for (int row = 0; row < key.height; ++row)
+			{
+				const float py = static_cast<float>(row) + shape_edge_half;
+				for (int col = 0; col < key.width; ++col)
+				{
+					const float px = static_cast<float>(col) + shape_edge_half;
+					const float distance = rounded_box_distance(px, py, half_w, half_h, radius);
+					const float falloff = 1.0f - std::clamp(-distance / reach, 0.0f, 1.0f); // 1 at the edge, 0 at the reach
+					const float eased = falloff * falloff * (smoothstep_a - smoothstep_b * falloff);
+					const std::size_t at = (static_cast<std::size_t>(row) * key.width + col) * rgba_channels;
+					out[at] = static_cast<std::uint8_t>(channel_max_f);
+					out[at + 1] = out[at];
+					out[at + 2] = out[at];
+					out[at + 3] = channel_of(eased * edge_coverage(distance));
+				}
+			}
+			return out;
+		}
+
 		// One pixel's colour and alpha from a fill coverage and an outline coverage laid over it.
 		void put_two_tone(std::vector<std::uint8_t>& out, std::size_t at, const color& fill, float fill_cover,
 		                  const color& line, float line_cover)
@@ -393,8 +424,19 @@ namespace hb::client
 				}
 				const auto started = std::chrono::steady_clock::now();
 				// a tail's two colours are its fill and its edge; a box's are the top and bottom of its shade
-				const std::vector<std::uint8_t> rgba =
-					key.kind == shape_kind::callout ? raster_callout(key, top, bottom) : raster_shape(key, top, bottom);
+				std::vector<std::uint8_t> rgba;
+				switch (key.kind)
+				{
+				case shape_kind::callout:
+					rgba = raster_callout(key, top, bottom);
+					break;
+				case shape_kind::glow:
+					rgba = raster_glow(key);
+					break;
+				case shape_kind::rounded_box:
+					rgba = raster_shape(key, top, bottom);
+					break;
+				}
 				const double elapsed_ms =
 					std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
 				if (elapsed_ms >= shape_costly_ms)
@@ -428,7 +470,7 @@ namespace hb::client
 		[[nodiscard]] bool nine_slice_eligible(const shape_key& key)
 		{
 			const int corner = nine_slice_corner(key);
-			return key.kind == shape_kind::rounded_box && key.top == key.bottom && key.mouth_x1 <= key.mouth_x0 &&
+			return key.kind != shape_kind::callout && key.top == key.bottom && key.mouth_x1 <= key.mouth_x0 &&
 			       key.width > 2 * corner && key.height > 2 * corner;
 		}
 
@@ -1243,6 +1285,31 @@ namespace hb::client
 		key.top = packed(untinted_color);
 		key.bottom = key.top;
 		blit_shape(target, pixels, key, untinted_color, untinted_color, line);
+	}
+
+	void draw_inner_glow(renderer& target, const rect& area, int radius, int reach, const color& glow)
+	{
+		rect pixels{};
+		if (glow.a == 0 || area.width <= 0 || area.height <= 0 ||
+		    !target.ui_rect_to_pixels(static_cast<float>(area.x), static_cast<float>(area.y),
+		                              static_cast<float>(area.width), static_cast<float>(area.height), pixels) ||
+		    pixels.width <= 0 || pixels.height <= 0)
+		{
+			return; // a decoration: without the pixel path there is simply no glow
+		}
+		const float per_logical = static_cast<float>(pixels.width) / static_cast<float>(area.width);
+		const float max_radius = static_cast<float>(std::min(pixels.width, pixels.height)) * half;
+		shape_key key;
+		key.kind = shape_kind::glow;
+		key.width = pixels.width;
+		key.height = pixels.height;
+		key.radius_16 = static_cast<int>(
+			std::lround(std::clamp(static_cast<float>(radius) * per_logical, 0.0f, max_radius) * shape_subpixels));
+		key.stroke_16 = static_cast<int>(std::lround(static_cast<float>(reach) * per_logical * shape_subpixels));
+		// baked white and tinted at draw: a new colour or pulse level costs no bake, a new size only a stand-in
+		key.top = packed(untinted_color);
+		key.bottom = key.top;
+		blit_shape(target, pixels, key, untinted_color, untinted_color, glow);
 	}
 
 	void draw_pill_frame(renderer& target, const rect& box, const color& fill, const color& line, int border_px)

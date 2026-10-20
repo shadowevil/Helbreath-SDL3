@@ -305,6 +305,11 @@ namespace hb::client
 	void stroke_rounded_rect_crisp(renderer& target, const rect& area, int radius, const color& line,
 	                               int border_px = kit_border_px, rounded_corners corners = rounded_corners::all);
 
+	// A soft glow just INSIDE `area`: the tint's colour at the tint's alpha on the edge, easing to nothing `reach`
+	// logical px in, following a `radius` rounded corner. It never leaves `area`, so neighbouring boxes cannot overlap.
+	// One white bake nine-sliced to any size, tinted at draw (the pulse costs no bake).
+	void draw_inner_glow(renderer& target, const rect& area, int radius, int reach, const color& glow);
+
 	// The kit's pill frame (chips, return pills): a tight-radius `fill` (skipped when its alpha is 0) under a crisp
 	// outline of `border_px` output pixels.
 	void draw_pill_frame(renderer& target, const rect& box, const color& fill, const color& line,

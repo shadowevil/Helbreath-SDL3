@@ -129,6 +129,7 @@ namespace hb::client
 		static constexpr double glow_pulse_depth = 0.35;
 		static constexpr double full_alpha = 255.0;
 		static constexpr double round_to_nearest = 0.5;
+		static constexpr int glow_reach = 8; // logical px inside the card; the cards sit 1 px apart, so it stays inside
 		static constexpr std::uint8_t hover_glow_alpha = 60; // just a hint of the selection glow on hover
 		static constexpr double double_click_seconds = 0.35;
 		static constexpr double never_clicked_at = -10.0;    // far enough back that no first click is a double

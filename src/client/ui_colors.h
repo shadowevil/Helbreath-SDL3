@@ -379,6 +379,9 @@ namespace hb::client::ui_colors
 	// the HUD mail icon's arrival flash (HB-0605)
 	inline constexpr color mail_flash_glow{255, 232, 168, 255};
 
+	// the character-select card glow (hovered hint, selected pulse), HB-0689
+	inline constexpr color select_card_glow{255, 232, 168, 255};
+
 	// HB-0560: the rule above a window's footer band (draw_footer_rule: shop, character sheet, spell book, settings)
 	inline constexpr color footer_rule{90, 78, 60, 180};
 	// a faint see-through pane (draw_pane_box): the character sheet's equipment and stats boxes

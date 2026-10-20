@@ -56,7 +56,6 @@ namespace hb::client::ui_widgets
 		content_box,  // the panel chrome: borders, corners, headers, bottom ornament, close ornament, label plate
 		close_button, // the round X in its states
 		steppers,     // the character-creation arrow and plus/minus buttons
-		select_glow,  // the 8-slice select glow
 		tab,          // the bottom tab button
 		scrollbar,    // the scrollbar thumb, active thumb and rail (the slider shares it)
 
@@ -284,7 +283,6 @@ namespace hb::client::ui_widgets
 	    family_sheet{"sprites/ui/content_box", content_box},
 	    family_sheet{"sprites/ui/close_button", close_button},
 	    family_sheet{"sprites/ui/steppers", steppers},
-	    family_sheet{"sprites/ui/select_glow", select_glow},
 	    family_sheet{"sprites/ui/tab", tab},
 	    family_sheet{"sprites/ui/scrollbar", scrollbar},
 	};
@@ -371,12 +369,6 @@ namespace hb::client::ui_widgets
 		return static_cast<std::size_t>(kind) * stepper_state_count + static_cast<std::size_t>(state);
 	}
 
-	// select_glow sheet (8 frames): an eight-slice with a transparent centre
-	[[nodiscard]] constexpr std::size_t select_glow_frame(eight_slice part)
-	{
-		return static_cast<std::size_t>(part);
-	}
-
 	// tab sheet (9 frames): a baked three-slice per state (caps blit, the 1px middle tiles)
 	enum class tab_state : std::size_t
 	{
@@ -417,15 +409,6 @@ namespace hb::client::ui_widgets
 		for (std::size_t i = 0; i < nine_slice_parts; ++i)
 		{
 			frames[i] = label_plate_frame(static_cast<nine_slice>(i));
-		}
-		return frames;
-	}
-	[[nodiscard]] constexpr std::array<std::size_t, eight_slice_parts> select_glow_eight()
-	{
-		std::array<std::size_t, eight_slice_parts> frames{};
-		for (std::size_t i = 0; i < eight_slice_parts; ++i)
-		{
-			frames[i] = select_glow_frame(static_cast<eight_slice>(i));
 		}
 		return frames;
 	}
