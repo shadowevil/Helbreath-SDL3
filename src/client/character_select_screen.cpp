@@ -628,14 +628,15 @@ namespace hb::client
 		sprite& box = m_context.ui_widgets[ui_widgets::content_box];
 		const rect area = delete_area;
 		// the plate stretches to the title it carries (content_box.h), so a long one is never clipped
+		const title_plate plate =
+			content_box_title_plate(box, m_context.font_title, lang::get("charselect.delete_title"), area.width);
 		draw_content_box(target, box, area,
 		                 content_box_style{.thick_frame = true, .header = 2, .show_label = true,
-		                                   .label_min_width = content_box_title_plate_width(
-		                                       box, m_context.font_title, lang::get("charselect.delete_title")),
+		                                   .label_min_width = plate.plate_w, .label_extra_height = plate.extra_h,
 		                                   .bottom_ornament = false});
 
 		font& body = m_context.font_general;
-		draw_content_box_title(target, box, area, m_context.font_title, lang::get("charselect.delete_title"));
+		draw_content_box_title(target, box, area, m_context.font_title, plate);
 
 		// the name line and the question, vertically centred between the header plate and the buttons
 		const std::string_view name_label = lang::get("charselect.delete_name_label");
@@ -666,14 +667,15 @@ namespace hb::client
 		sprite& box = m_context.ui_widgets[ui_widgets::content_box];
 		const rect area = password_area;
 		// the plate stretches to the title it carries (content_box.h), so a long one is never clipped
+		const title_plate plate =
+			content_box_title_plate(box, m_context.font_title, lang::get("charselect.password_title"), area.width);
 		draw_content_box(target, box, area,
 		                 content_box_style{.thick_frame = true, .header = 2, .show_label = true,
-		                                   .label_min_width = content_box_title_plate_width(
-		                                       box, m_context.font_title, lang::get("charselect.password_title")),
+		                                   .label_min_width = plate.plate_w, .label_extra_height = plate.extra_h,
 		                                   .bottom_ornament = false});
 
 		font& body = m_context.font_general;
-		draw_content_box_title(target, box, area, m_context.font_title, lang::get("charselect.password_title"));
+		draw_content_box_title(target, box, area, m_context.font_title, plate);
 
 		for (std::size_t row = 0; row < password_row_count; ++row)
 		{

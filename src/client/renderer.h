@@ -79,6 +79,17 @@ namespace hb::client
 		[[nodiscard]] constexpr bool operator==(const rect&) const = default;
 	};
 
+	// One piece of a draw_pixel_quads batch: a texel rect of the texture onto a rect of whole target pixels
+	// (ui_rect_to_pixels' space). The source is fractional so a cut tile can crop proportionally.
+	struct pixel_quad
+	{
+		rect pixels{};
+		float source_x = 0.0f;
+		float source_y = 0.0f;
+		float source_width = 0.0f;
+		float source_height = 0.0f;
+	};
+
 	// The walk-behind column shader's row array (HB-0341): one row per 32-px tile column. The widest object art
 	// measured 2026-10-04 is 36 columns (1134 px); wider art keeps the single anchor row.
 	inline constexpr std::size_t column_depth_max_columns = 64;
@@ -309,6 +320,12 @@ namespace hb::client
 		// their centre by `angle_degrees`. Same-size source and pixels give a 1:1 copy.
 		virtual void draw_at_pixels(const texture& source_texture, const rect& source, const rect& pixels,
 		                            const color& tint, pixel_blend blend, double angle_degrees) = 0;
+
+		// Many pixel_quads of ONE texture, blended (alpha or additive), in ONE draw (HB-0546: a nine-slice built whole, then
+		// rendered at once). Positions are target pixels, so neighbouring pieces share edges exactly. The texture is
+		// sampled with the pixel-art filter (sharp edges at any ratio, exact at 1:1) for this draw only.
+		virtual void draw_pixel_quads(const texture& source_texture, std::span<const pixel_quad> quads,
+		                              const color& tint, pixel_blend blend = pixel_blend::alpha) = 0;
 
 		// Counts presented frames, so a cache can drop what no recent frame has drawn.
 		[[nodiscard]] virtual std::uint64_t frame_serial() const = 0;

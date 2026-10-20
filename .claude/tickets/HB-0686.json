@@ -1,0 +1,20 @@
+{
+  "id": "HB-0686",
+  "summary": "Yes/no confirm body overlaps its buttons when it wraps to 3+ lines",
+  "status": "in_review",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-20T16:49:09Z",
+  "updated": "2026-10-20T17:31:07Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0546"
+    ]
+  },
+  "body": "Found 2026-10-20 (HB-0546 M2 test): a yes/no confirm with a 3-line body (profession unlearn) draws its third line behind the buttons. Cause: yes_no_dialog hardcodes message_lines = 2 (yes_no_dialog.h:63) and sizes content in on_open before the message is set (ask_profession_unlearn). Pre-existing, not HB-0546. Fix: measure the wrapped body at the content width (same wrap as rich_text::draw_centred) when the message is set and grow the dialog. **Done when:** a confirm of any length shows all its lines above the buttons.\n"
+}

@@ -21,9 +21,11 @@ glyph in a small well), and `press_state`, the pointer core both share.
 
 ## API (`content_box.h`, `ui_icon_button.h`, `ui_press_state.h`)
 
-- `kit_button(button_width, role = kit_button_role::secondary)`; `set_width`, `set_role`, `set_enabled`.
-- `kit_button::frame_size(sprite& buttons, button_width)` and `place(buttons, x, y)`: the rect is the frame's own
-  size, read from the sheet. `unplace()` takes a hidden button off screen.
+- `kit_button(button_width | button_size, role = kit_button_role::secondary)`; `set_width` (a preset), `set_size` (any size,
+  clamped up to `ui_widgets::button_min_size`), `set_role`, `set_enabled`. The five `button_width` presets are named sizes
+  (`button_preset_size`) the layouts were built on; a new layout may pass any `button_size`.
+- `kit_button::frame_size(sprite& buttons, button_width)` and `place(buttons, x, y)`: the rect is the button's size (a
+  preset's or the one set); the `buttons` argument is kept for callers and no longer read. `unplace()` takes a hidden button off screen.
 - `kit_button::place_centred_pair(buttons, first, second, area, y, gap = pair_gap)` and `pair_width(...)`: a
   modal's answer row, centred, and its width (the row sizes the panel).
 - `kit_button::place_centred_row(buttons, span<kit_button* const>, area, y, gap)` and `row_width(buttons, span, gap)`:
@@ -35,11 +37,14 @@ glyph in a small well), and `press_state`, the pointer core both share.
 - `kit_button_role`: `secondary` (regular label: Cancel, No, Close) and `primary` (bold: OK, Yes, Buy).
   `kit_button_faces{regular, bold}` come from `screen_context::general_button_faces()` /
   `dialog_button_faces()`.
-- Underneath: `draw_kit_button(target, buttons, font, area, label, width, hovered, pressed)` (+ a faces/role
-  overload and `draw_kit_button_disabled`). The frame is `ui_widgets::button_frame(width, state)` in the
-  separate sheet `ui_widgets::buttons` (`sprites/ui/buttons/00`, width by state: normal / hover / pressed /
-  disabled). `widget_state` and `button_width` are shared enums in `asset_ids.h`; a future family sheet reuses
-  `widget_state` and orders its frames the same way.
+- Underneath: `draw_kit_button(target, buttons, font, area, label, hovered, pressed)` (+ a faces/role overload and
+  `draw_kit_button_disabled`). `area` IS the drawn size. The art is a nine-slice per state in `ui_widgets::buttons`
+  (`sprites/ui/buttons/00`: 36 frames, `widget_state` x `nine_slice`, `ui_widgets::button_frame(state, part)` /
+  `button_nine(state)`; 31x15 corners, 6 px and 1 px tiled middles). It is built whole and drawn in ONE call through
+  `draw_nine_slice_batched` (`nine_slice_batch.h`, generic: any nine-slice sheet at its bake density) and
+  `renderer::draw_pixel_quads`: pieces snap to output pixels, sample the sheet with the pixel-art filter, no texture
+  is baked per size. Disabled draws the sheet's own disabled frame. `widget_state` is the shared enum; a future family
+  sheet orders its frames the same way.
 - `icon_button`: `set_icon(codepoint)` (a `ui_icons.h` constant), `set_bounds`, `set_enabled`, `cancel_press`,
   `render(target, icon_face)`, `handle_event(event, audio, activated)`; `icon_button_font(fonts, draw_scale)`,
   `icon_button_size` (18), `icon_button_em`.
@@ -96,23 +101,21 @@ list rows).
 
 ## Properties and variants (extend, don't fork)
 
-Differences between kit buttons are PROPERTIES of `kit_button`: the frame width (`button_width`), the `role`, and
+Differences between kit buttons are PROPERTIES of `kit_button`: the size (a `button_width` preset or a `button_size`), the `role`, and
 `enabled`. A new look (a danger button, a round one) is a new property with its own render path inside
 `kit_button`, never a `button_round` or `button_yellow` sibling (user, 2026-10-16). Same for `icon_button`: another
 glyph is `set_icon`, another look is a property.
 
 ## Gotchas
 
-- **The rect must equal the frame's own size.** `draw_kit_button` blits the frame at its NATIVE size, no
-  stretching, and only centres the label on the rect you pass. Query the frame
-  (`buttons.get_frame(ui_widgets::button_frame(width, ui_widgets::widget_state::normal)).logical_width()/logical_height()`, or `kit_button::place`) and
-  never trust the size comments in `asset_ids.h`: they go stale when art is re-baked.
+- **Size is the rect.** The button draws at the rect you pass (at least `button_min_size`); place it through
+  `kit_button::place` so the rect and the draw agree.
 - **Activation is release-inside** (index, "Before writing UI"): fires on a left release inside a press that began
   inside; dragging off cancels. A disabled button still takes (and swallows) the press so it never reaches what is
   behind it.
 - **A held press needs a `cancel_press()`** and its owner's call (a dialog forwards in `cancel_page_press()`).
 - **Every popup has a button** and the primary label is bold: `popups.md`.
-- Colours: `ui_colors::button_label`, `button_label_shadow`, `button_label_disabled`, `button_disabled_tint`; icon
+- Colours: `ui_colors::button_label`, `button_label_shadow`, `button_label_disabled`; icon
   button inks `ui_colors::icon_button_*`. Never a literal.
 
 ## Latched and focused looks (HB-0620)

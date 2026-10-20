@@ -107,6 +107,12 @@ namespace hb::client
 			return m_sheet == nullptr;
 		}
 
+		// The sheet's GPU texture (nullptr when empty): for a batch that draws many frames of it in one call
+		[[nodiscard]] const texture* sheet_texture() const
+		{
+			return m_sheet.get();
+		}
+
 		[[nodiscard]] std::size_t get_frame_count() const
 		{
 			return m_frames.size();

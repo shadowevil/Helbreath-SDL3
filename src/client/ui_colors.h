@@ -71,8 +71,7 @@ namespace hb::client::ui_colors
 	// feedback greens/reds are the dark-panel siblings of form_good/form_bad above.
 	inline constexpr color button_label{245, 238, 222, 255};
 	inline constexpr color button_label_shadow{18, 12, 8, 255};
-	// REMAKE (HB-0104): a disabled kit button - its normal frame modulated darker, and a greyed label.
-	inline constexpr color button_disabled_tint{110, 104, 96, 255};
+	// REMAKE (HB-0104): a disabled kit button's greyed label (its frame is the sheet's disabled nine-slice).
 	inline constexpr color button_label_disabled = checkbox_ink_disabled;
 	inline constexpr color title_on_label{46, 38, 28, 255};
 	inline constexpr color dialog_good{120, 205, 120, 255};

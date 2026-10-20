@@ -10,6 +10,7 @@
 #include "doll_layout.h" // the on-doll overlay anchors, shared with the portrait
 #include "item_ui_constants.h" // item_double_click_window / _slop
 #include "lang.h"
+#include "nine_slice_batch.h" // the Level-Up glow: the button's own art, additive
 #include "screen.h"
 #include "sprite.h"
 #include "ui_colors.h"
@@ -709,8 +710,10 @@ namespace hb::client
 		{
 			color glow = ui_colors::level_up_glow;
 			glow.a = static_cast<std::uint8_t>(std::lround(level_up_glow_peak_alpha * m_points_pulse));
-			ctx.ui_widgets[ui_widgets::buttons].draw_tinted_additive(target, ui_widgets::button_frame(ui_widgets::button_width::l, ui_widgets::widget_state::normal), button.x,
-			                                                         button.y, glow);
+			// the batch declines only under the debug overview's render scale; skipping the pulse there is harmless
+			static_cast<void>(draw_nine_slice_batched(target, buttons,
+			                                          ui_widgets::button_nine(ui_widgets::widget_state::normal), button,
+			                                          ui_widgets::bake_density, glow, pixel_blend::additive));
 		}
 	}
 

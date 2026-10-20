@@ -17,6 +17,7 @@
 #include <array>
 #include <cmath>
 #include <format>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -2611,6 +2612,75 @@ namespace hb::client
 		SDL_RenderGeometry(m_renderer, native, m_quad_batch_vertices.data(),
 		                   static_cast<int>(m_quad_batch_vertices.size()), m_quad_batch_indices.data(),
 		                   static_cast<int>(m_quad_batch_indices.size()));
+		SDL_SetTextureBlendMode(native, SDL_BLENDMODE_BLEND); // restore (textures are shared/cached)
+	}
+
+	void sdl_renderer::draw_pixel_quads(const texture& source_texture, std::span<const pixel_quad> quads,
+	                                    const color& tint, pixel_blend blend)
+	{
+		if (quads.empty())
+		{
+			return;
+		}
+		SDL_Texture* native = to_sdl(source_texture).get_native();
+		float texture_w = 0.0f;
+		float texture_h = 0.0f;
+		if (!SDL_GetTextureSize(native, &texture_w, &texture_h) || texture_w <= 0.0f || texture_h <= 0.0f)
+		{
+			return;
+		}
+		// target pixels back into the coordinates the presentation maps onto them, as draw_at_pixels does
+		float offset_x = 0.0f, offset_y = 0.0f, scale_x = 1.0f, scale_y = 1.0f;
+		ui_pixel_transform(offset_x, offset_y, scale_x, scale_y);
+		const SDL_FColor vertex_color{
+			static_cast<float>(tint.r) / channel_max_f, static_cast<float>(tint.g) / channel_max_f,
+			static_cast<float>(tint.b) / channel_max_f, static_cast<float>(tint.a) / channel_max_f};
+		m_quad_batch_vertices.resize(quads.size() * quad_corner_count);
+		m_quad_batch_indices.resize(quads.size() * quad_index_count);
+		float min_x = std::numeric_limits<float>::max();
+		float min_y = min_x;
+		float max_x = std::numeric_limits<float>::lowest();
+		float max_y = max_x;
+		for (std::size_t index = 0; index < quads.size(); ++index)
+		{
+			const pixel_quad& quad = quads[index];
+			const float x0 = (static_cast<float>(quad.pixels.x) - offset_x) / scale_x;
+			const float y0 = (static_cast<float>(quad.pixels.y) - offset_y) / scale_y;
+			const float x1 = (static_cast<float>(quad.pixels.x + quad.pixels.width) - offset_x) / scale_x;
+			const float y1 = (static_cast<float>(quad.pixels.y + quad.pixels.height) - offset_y) / scale_y;
+			min_x = std::min(min_x, x0);
+			min_y = std::min(min_y, y0);
+			max_x = std::max(max_x, x1);
+			max_y = std::max(max_y, y1);
+			const float u0 = quad.source_x / texture_w;
+			const float v0 = quad.source_y / texture_h;
+			const float u1 = (quad.source_x + quad.source_width) / texture_w;
+			const float v1 = (quad.source_y + quad.source_height) / texture_h;
+			const std::size_t first_vertex = index * quad_corner_count;
+			// TL, TR, BR, BL, the order quad_indices expects
+			m_quad_batch_vertices[first_vertex + 0] = SDL_Vertex{SDL_FPoint{x0, y0}, vertex_color, SDL_FPoint{u0, v0}};
+			m_quad_batch_vertices[first_vertex + 1] = SDL_Vertex{SDL_FPoint{x1, y0}, vertex_color, SDL_FPoint{u1, v0}};
+			m_quad_batch_vertices[first_vertex + 2] = SDL_Vertex{SDL_FPoint{x1, y1}, vertex_color, SDL_FPoint{u1, v1}};
+			m_quad_batch_vertices[first_vertex + 3] = SDL_Vertex{SDL_FPoint{x0, y1}, vertex_color, SDL_FPoint{u0, v1}};
+			for (std::size_t corner = 0; corner < quad_indices.size(); ++corner)
+			{
+				m_quad_batch_indices[index * quad_index_count + corner] =
+					static_cast<int>(first_vertex) + quad_indices[corner];
+			}
+		}
+		note_draw_bounds(min_x, min_y, max_x - min_x, max_y - min_y);
+		// the sheet is shared: take the pixel-art filter for this one draw, then give it back
+		SDL_ScaleMode previous_mode = SDL_SCALEMODE_NEAREST;
+		SDL_GetTextureScaleMode(native, &previous_mode);
+		SDL_SetTextureBlendMode(native, blend == pixel_blend::additive ? SDL_BLENDMODE_ADD : SDL_BLENDMODE_BLEND);
+		SDL_SetTextureScaleMode(native, SDL_SCALEMODE_PIXELART);
+		SDL_SetTextureColorMod(native, channel_max, channel_max, channel_max); // a stale mod would tint the batch
+		SDL_SetTextureAlphaMod(native, channel_max);
+		COUNT_DRAW(native);
+		SDL_RenderGeometry(m_renderer, native, m_quad_batch_vertices.data(),
+		                   static_cast<int>(m_quad_batch_vertices.size()), m_quad_batch_indices.data(),
+		                   static_cast<int>(m_quad_batch_indices.size()));
+		SDL_SetTextureScaleMode(native, previous_mode);
 		SDL_SetTextureBlendMode(native, SDL_BLENDMODE_BLEND); // restore (textures are shared/cached)
 	}
 

@@ -416,16 +416,15 @@ namespace hb::client
 			button.width = kit_widths.back(); // widest as the fallback for very long labels
 			for (const ui_widgets::button_width width : kit_widths)
 			{
-				const auto candidate = buttons.get_frame(ui_widgets::button_frame(width, ui_widgets::widget_state::normal));
-				if (candidate.logical_width() >= label_w + 2 * button_label_pad)
+				if (ui_widgets::button_preset_size(width).width >= label_w + 2 * button_label_pad)
 				{
 					button.width = width;
 					break;
 				}
 			}
-			const auto chosen = buttons.get_frame(ui_widgets::button_frame(button.width, ui_widgets::widget_state::normal));
-			button.area.width = chosen.logical_width();
-			button.area.height = chosen.logical_height();
+			const ui_widgets::button_size chosen = ui_widgets::button_preset_size(button.width);
+			button.area.width = chosen.width;
+			button.area.height = chosen.height;
 			btn_h_max = std::max(btn_h_max, button.area.height);
 		}
 		// the buttons start at the text column and wrap to further rows when they overrun it: none is dropped

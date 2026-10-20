@@ -97,6 +97,7 @@
     <ClCompile Include="bigmap_dialog.cpp" />
     <ClCompile Include="entering_dialog.cpp" />
     <ClCompile Include="content_box.cpp" />
+    <ClCompile Include="nine_slice_batch.cpp" />
     <ClCompile Include="dialog.cpp" />
     <ClCompile Include="drag_broker.cpp" />
     <ClCompile Include="connection_lost_dialog.cpp" />
@@ -302,6 +303,7 @@
     <ClInclude Include="bigmap_dialog.h" />
     <ClInclude Include="entering_dialog.h" />
     <ClInclude Include="content_box.h" />
+    <ClInclude Include="nine_slice_batch.h" />
     <ClInclude Include="dialog.h" />
     <ClInclude Include="connection_lost_dialog.h" />
     <ClInclude Include="mailbox_dialog.h" />

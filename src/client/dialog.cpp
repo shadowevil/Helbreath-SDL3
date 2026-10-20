@@ -309,7 +309,8 @@ namespace hb::client
 
 		// the content seats just inside the TOP BORDER (top_h, not header_h): the header straddles above the panel
 		const int housing = shows_close_button() ? close_housing_clearance : 0;
-		const int content_top = m_panel.y + top_h + header_to_content_gap + housing;
+		const int title_extra = title_extra_height(m_panel.width, ctx);
+		const int content_top = m_panel.y + top_h + header_to_content_gap + housing + title_extra;
 		const int content_bottom = m_panel.y + m_panel.height - bottom - content_bottom_gap;
 		const int left_x = m_panel.x + side + content_side_pad;
 		const int right_x = m_panel.x + m_panel.width - side - content_right_pad;
@@ -321,7 +322,7 @@ namespace hb::client
 		                     : rect{};
 
 		// the title plate hangs above the panel; that header band is part of the draggable title bar
-		m_title_band = rect{m_panel.x, m_panel.y - header_h, m_panel.width, header_h + top_h};
+		m_title_band = rect{m_panel.x, m_panel.y - header_h, m_panel.width, header_h + top_h + title_extra};
 
 		// the tabs hang BELOW the bottom border like ornaments: tuck their top a few px under the edge
 		tabs_top = m_panel.y + m_panel.height - tab_overhang_tuck;
@@ -343,8 +344,36 @@ namespace hb::client
 		const int side = kit.get_frame(thick_l_frame).logical_width();
 		const int bottom = kit.get_frame(thick_b_frame).logical_height();
 		const int housing = shows_close_button() ? close_housing_clearance : 0;
-		set_size(content_w + 2 * side + content_side_pad + content_right_pad,
-		         content_h + top_h + header_to_content_gap + housing + bottom + content_bottom_gap);
+		const int panel_w = content_w + 2 * side + content_side_pad + content_right_pad;
+		set_size(panel_w, content_h + top_h + header_to_content_gap + housing + bottom + content_bottom_gap +
+		                      title_extra_height(panel_w, ctx));
+	}
+
+	int dialog::title_extra_height(int panel_w, screen_context& ctx) const
+	{
+		if (m_title.empty() || header_kind() != header_bar || !draws_content_box_chrome())
+		{
+			return 0;
+		}
+		return cached_title_plate(panel_w, ctx).extra_h;
+	}
+
+	const title_plate& dialog::cached_title_plate(int panel_w, screen_context& ctx) const
+	{
+		const font& title_font = ctx.dialog_font_title;
+		const bool fresh = m_title_plate_title == m_title &&
+		                   m_title_plate_width == panel_w && m_title_plate_font == &title_font &&
+		                   m_title_plate_font_height == title_font.get_pixel_height();
+		if (!fresh)
+		{
+			m_title_plate_title = m_title;
+			m_title_plate = content_box_title_plate(ctx.ui_widgets[ui_widgets::content_box], ctx.dialog_font_title,
+			                                        m_title_plate_title, panel_w);
+			m_title_plate_width = panel_w;
+			m_title_plate_font = &title_font;
+			m_title_plate_font_height = title_font.get_pixel_height();
+		}
+		return m_title_plate;
 	}
 
 	int dialog::content_width_for(int panel_w, screen_context& ctx) const
@@ -383,7 +412,9 @@ namespace hb::client
 		// the plate stretches to the title: a fixed-width plate clipped long titles, invisibly (dark ink on the bar)
 		if (style.show_label)
 		{
-			style.label_min_width = content_box_title_plate_width(kit, ctx.dialog_font_title, m_title);
+			const title_plate& plate = cached_title_plate(m_panel.width, ctx);
+			style.label_min_width = plate.plate_w;
+			style.label_extra_height = plate.extra_h;
 		}
 		style.bottom_ornament = false;
 		style.close_button = shows_close_button();
@@ -403,7 +434,7 @@ namespace hb::client
 			}
 			else
 			{
-				draw_content_box_title(target, kit, m_panel, title_font, m_title);
+				draw_content_box_title(target, kit, m_panel, title_font, cached_title_plate(m_panel.width, ctx));
 			}
 		}
 	}
@@ -1218,6 +1249,7 @@ namespace hb::client
 				window.set_position(std::clamp(saved.x, 0, max_x), std::clamp(saved.y, 0, max_y));
 			}
 		}
+		window.fit_content(ctx);
 		if (window.is_popup())
 		{
 			window.keep_centred(ctx); // before every draw: the first one, and again after a resize or a refit

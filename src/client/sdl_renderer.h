@@ -144,6 +144,8 @@ namespace hb::client
 		                        const quad_corners& corner_ys, const color& tint) override;
 		void draw_quads_additive(const texture& source_texture, const rect& source,
 		                         std::span<const tinted_quad> quads) override;
+		void draw_pixel_quads(const texture& source_texture, std::span<const pixel_quad> quads,
+		                      const color& tint, pixel_blend blend) override;
 		void fill_rect(const rect& area, const color& fill) override;
 
 		// clip and scale scopes

@@ -3,5 +3,10 @@
 **Fixed**
 - A dyed item you drop on the ground keeps its dye colour.
 - Pasting a whole /command line into chat works like typing it, with the command hints showing.
+- Confirmation boxes grow to fit a long message, so the text no longer runs under the Yes/No buttons.
+
+**Changed**
+- Buttons are redrawn from new art that stays crisp at any size and UI scale.
+- A long window title wraps onto two lines at its normal size instead of shrinking to small print.
 
 Summary: Dyed items keep their colour when dropped, and pasted chat commands behave as if typed. (2026-10-20)

@@ -177,15 +177,16 @@ namespace hb::client
 		font& body_font = m_context.font_general;
 		const rect area = panel_area();
 		// the plate stretches to the title it is about to carry (content_box.h), so a long one is never clipped
+		const title_plate plate = content_box_title_plate(box, title_font, m_title, area.width);
 		draw_content_box(target, box, area,
 		                 content_box_style{.thick_frame = true, .header = label_header_style, .show_label = true,
-		                                   .label_min_width = content_box_title_plate_width(box, title_font, m_title),
+		                                   .label_min_width = plate.plate_w, .label_extra_height = plate.extra_h,
 		                                   .bottom_ornament = false});
 
 		// the title on the header's label plate
 		if (!m_title.empty())
 		{
-			draw_content_box_title(target, box, area, title_font, m_title);
+			draw_content_box_title(target, box, area, title_font, plate);
 		}
 
 		// nothing escapes the panel even if a message is absurdly long

@@ -433,11 +433,10 @@ namespace hb::client
 
 	rect settings_screen::back_button_rect() const
 	{
-		const hb::shared::sprite_sheet::sprite_frame f =
-			m_context.ui_widgets[ui_widgets::buttons].get_frame(ui_widgets::button_frame(ui_widgets::button_width::l, ui_widgets::widget_state::normal));
+		const ui_widgets::button_size f = ui_widgets::button_preset_size(ui_widgets::button_width::l);
 		const int ui_w = m_context.target.ui_width();
-		return rect{(ui_w - f.logical_width()) / 2, content_bottom + back_button_gap, f.logical_width(),
-		            f.logical_height()};
+		return rect{(ui_w - f.width) / 2, content_bottom + back_button_gap, f.width,
+		            f.height};
 	}
 
 	rect settings_screen::sidebar_item_rect(std::size_t index) const
@@ -464,11 +463,10 @@ namespace hb::client
 		{
 			return rect{0, 0, 0, 0};
 		}
-		const hb::shared::sprite_sheet::sprite_frame f =
-			m_context.ui_widgets[ui_widgets::buttons].get_frame(ui_widgets::button_frame(ui_widgets::button_width::s, ui_widgets::widget_state::normal));
+		const ui_widgets::button_size f = ui_widgets::button_preset_size(ui_widgets::button_width::s);
 		// LEFT of the control, so the control keeps its place in the shared column
-		return rect{ctrl.x - preview_btn_gap - f.logical_width(),
-		            ctrl.y + (ctrl.height - f.logical_height()) / 2, f.logical_width(), f.logical_height()};
+		return rect{ctrl.x - preview_btn_gap - f.width,
+		            ctrl.y + (ctrl.height - f.height) / 2, f.width, f.height};
 	}
 
 	//-----------------------------------------------------------------------------
@@ -490,11 +488,10 @@ namespace hb::client
 
 	rect settings_screen::preview_done_rect() const
 	{
-		const hb::shared::sprite_sheet::sprite_frame f =
-			m_context.ui_widgets[ui_widgets::buttons].get_frame(ui_widgets::button_frame(ui_widgets::button_width::l, ui_widgets::widget_state::normal));
+		const ui_widgets::button_size f = ui_widgets::button_preset_size(ui_widgets::button_width::l);
 		const int ui_w = m_context.target.ui_width();
-		return rect{ui_w - side_margin - f.logical_width(), title_y + preview_done_y_offset, f.logical_width(),
-		            f.logical_height()};
+		return rect{ui_w - side_margin - f.width, title_y + preview_done_y_offset, f.width,
+		            f.height};
 	}
 
 	rect settings_screen::preview_slider_rect(int index) const
@@ -532,14 +529,13 @@ namespace hb::client
 			font& dialog_body = m_context.dialog_font_regular;
 			target.push_scale_about(s, ui_w / 2, preview_dialog_cy);
 			// the plate stretches to its title (content_box.h), as a real dialog's does
+			const title_plate plate = content_box_title_plate(
+				kit, m_context.dialog_font_title, lang::get("settings.preview_window_title"), native.width);
 			draw_content_box(target, kit, native,
 			                 content_box_style{.thick_frame = true, .header = 2, .show_label = true,
-			                                   .label_min_width = content_box_title_plate_width(
-			                                       kit, m_context.dialog_font_title,
-			                                       lang::get("settings.preview_window_title")),
+			                                   .label_min_width = plate.plate_w, .label_extra_height = plate.extra_h,
 			                                   .bottom_ornament = true});
-			draw_content_box_title(target, kit, native, m_context.dialog_font_title,
-			                       lang::get("settings.preview_window_title"));
+			draw_content_box_title(target, kit, native, m_context.dialog_font_title, plate);
 			for (int i = 0; i < preview_sample_rows; ++i)
 			{
 				const int ry = native.y + preview_sample_top + i * preview_sample_pitch;

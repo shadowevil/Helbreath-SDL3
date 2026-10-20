@@ -26,11 +26,15 @@ helpers draw 3-slice / 9-slice / 8-slice art from baked frames.
   `draw_content_box_close_button(target, box, close, area, style)`: the ornament comes from the content_box sheet and
   the round X from the close_button sheet (`close`). `draw_content_box` never draws the X itself; the dialog draws
   it after its contents so a scrollbar can pass behind it.
-- Titles: `draw_content_box_title(target, box, area, title_font, title)` (header-2 plate);
-  `draw_content_box_header1_title(..., fonts, title_height, title)` (ornate band, takes the font cache);
+- Titles: `content_box_title_plate(box, title_font, title, panel_width)` fits the title once (HB-0687: one native
+  line, else two native lines, else the two lines shrunk together) and returns a `title_plate` {fit, `plate_w`,
+  `extra_h`}; feed `plate_w` / `extra_h` to the style's `label_min_width` / `label_extra_height` and hand the same
+  plate to `draw_content_box_title(target, box, area, title_font, plate)` (header-2 plate). The plate's lines view
+  the title string, so keep that string alive while the plate is used. `draw_content_box_header1_title(..., fonts,
+  title_height, title)` (ornate band, same wrap order inside the band, takes the font cache);
   `draw_standalone_title_plate(target, box, title_font, title, center_x, panel_top, gap)` returns the plate rect
-  (headerless panel). Sizing: `content_box_title_plate_width`, `content_box_title_panel_width`,
-  `content_box_label_rect`, `draw_content_box_label`, `content_box_label_height`.
+  (headerless panel). Sizing: `content_box_title_panel_width`, `content_box_label_rect`, `draw_content_box_label`,
+  `content_box_label_height`. Dialogs get all of this from the base (`dialog::cached_title_plate`).
 - Slices: `draw_three_slice_h(target, kit, left, mid, right, dest)`; `draw_nine_slice(..., nine_slice_frames, dest)`;
   `draw_eight_slice(..., eight_slice_frames, dest, tint)`; `draw_eight_slice_scaled` (action-bar chrome; never
   inside a UI scale scope).
@@ -40,17 +44,19 @@ helpers draw 3-slice / 9-slice / 8-slice art from baked frames.
 The dialog pattern (one box, one title, measured once; names illustrative):
 
 ```cpp
-// on open / on resize: measure once
-m_title_plate_width = content_box_title_plate_width(box, ctx.dialog_font_title, lang::get("dialog.mail.title"));
+// on open / on resize: fit once (m_title is a std::string member the plate views)
+m_title = lang::get("dialog.mail.title");
+m_title_plate = content_box_title_plate(box, ctx.dialog_font_title, m_title, m_area.width);
 
 // per frame
 content_box_style style;
 style.header = content_box_header_bar;
 style.show_label = true;
-style.label_min_width = m_title_plate_width;
+style.label_min_width = m_title_plate.plate_w;
+style.label_extra_height = m_title_plate.extra_h;
 style.close_button = true;
 draw_content_box(target, box, m_area, style);
-draw_content_box_title(target, box, m_area, ctx.dialog_font_title, lang::get("dialog.mail.title"));
+draw_content_box_title(target, box, m_area, ctx.dialog_font_title, m_title_plate);
 ```
 
 A floating title over a headerless panel: `draw_standalone_title_plate(target, box, ctx.font_title, title,

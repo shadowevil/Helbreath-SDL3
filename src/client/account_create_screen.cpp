@@ -213,12 +213,13 @@ namespace hb::client
 
 		sprite& box = m_context.ui_widgets[ui_widgets::content_box];
 		// the plate stretches to the title it carries (content_box.h), so a long one is never clipped
+		const title_plate plate =
+			content_box_title_plate(box, m_context.font_title, lang::get("account.title"), panel_area.width);
 		draw_content_box(target, box, panel_area,
 		                 content_box_style{.thick_frame = true, .header = 2, .show_label = true,
-		                                   .label_min_width = content_box_title_plate_width(
-		                                       box, m_context.font_title, lang::get("account.title")),
+		                                   .label_min_width = plate.plate_w, .label_extra_height = plate.extra_h,
 		                                   .bottom_ornament = true});
-		draw_content_box_title(target, box, panel_area, m_context.font_title, lang::get("account.title"));
+		draw_content_box_title(target, box, panel_area, m_context.font_title, plate);
 
 		font& regular = m_context.font_general;
 		const std::array<std::string_view, field_count> labels{

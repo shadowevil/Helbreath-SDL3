@@ -243,6 +243,9 @@
     <ClCompile Include="content_box.cpp">
       <Filter>engine\ui</Filter>
     </ClCompile>
+    <ClCompile Include="nine_slice_batch.cpp">
+      <Filter>engine\ui</Filter>
+    </ClCompile>
     <ClCompile Include="dialog.cpp">
       <Filter>engine\ui</Filter>
     </ClCompile>
@@ -812,6 +815,9 @@
       <Filter>helbreath\dialogs</Filter>
     </ClInclude>
     <ClInclude Include="content_box.h">
+      <Filter>engine\ui</Filter>
+    </ClInclude>
+    <ClInclude Include="nine_slice_batch.h">
       <Filter>engine\ui</Filter>
     </ClInclude>
     <ClInclude Include="dialog.h">

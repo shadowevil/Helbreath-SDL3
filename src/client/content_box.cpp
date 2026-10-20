@@ -4,6 +4,7 @@
 #include "asset_ids.h"
 #include "font.h"
 #include "rich_text.h" // the hover hint is rich text, laid out once per hint
+#include "nine_slice_batch.h" // the kit button, built whole and drawn in one call
 #include "font_cache.h" // the glyph-atlas size cache: a shrunk header title takes its atlas from here
 #include "sound_manager.h" // the kit button's click
 #include "sprite.h"
@@ -75,7 +76,7 @@ namespace hb::client
 
 		// The label plate riding header type 2's centre. It keeps its default share of the panel until
 		// `min_width` asks for more, then stretches (9-slice, never a scaled bitmap).
-		void label_geometry(sprite& box, const rect& area, int min_width, rect& label)
+		void label_geometry(sprite& box, const rect& area, int min_width, rect& label, int extra_h = 0)
 		{
 			constexpr float label_width_fraction = 0.465f; // label width as a fraction of the panel width (header 2; -25%)
 			constexpr int label_lift = 11; // px the label plate sits above the header's vertical centre
@@ -96,7 +97,7 @@ namespace hb::client
 			const int label_x = area.x + (area.width - label_w) / 2;
 			const int label_y = header_y + (header_h - label_h) / 2 - label_lift
 			                    + static_cast<int>(static_cast<float>(label_h) * label_drop_fraction);
-			label = rect{label_x, label_y, label_w, label_h};
+			label = rect{label_x, label_y, label_w, label_h + extra_h}; // a wrapped title grows the plate downward
 		}
 
 		// the close ornament at the top-right corner, and the round X seated in its recess
@@ -512,6 +513,16 @@ namespace hb::client
 			return blit_shape(target, pixels, key, top, bottom);
 		}
 
+		// the button built to `area` in one batched draw; the per-piece nine-slice only when the batch is unavailable
+		void draw_kit_button_frame(renderer& target, sprite& buttons, const rect& area, ui_widgets::widget_state state)
+		{
+			if (!draw_nine_slice_batched(target, buttons, ui_widgets::button_nine(state), area,
+			                             ui_widgets::bake_density))
+			{
+				draw_nine_slice(target, buttons, ui_widgets::button_nine(state), area);
+			}
+		}
+
 		// a kit button's label centred on its frame, in `ink`
 		void draw_kit_button_label(renderer& target, font& label_font, const rect& area, std::string_view label,
 		                           const color& ink)
@@ -628,7 +639,7 @@ namespace hb::client
 				if (bar && style.show_label)
 				{
 					rect label;
-					label_geometry(box, area, style.label_min_width, label);
+					label_geometry(box, area, style.label_min_width, label, style.label_extra_height);
 					draw_content_box_label(target, box, label);
 				}
 			}
@@ -684,32 +695,22 @@ namespace hb::client
 		return button;
 	}
 
-	rect content_box_label_rect(sprite& box, const rect& area, int label_min_width)
+	rect content_box_label_rect(sprite& box, const rect& area, int label_min_width, int label_extra_height)
 	{
 		rect label;
-		label_geometry(box, area, label_min_width, label);
+		label_geometry(box, area, label_min_width, label, label_extra_height);
 		return label;
 	}
 
-	int content_box_title_plate_width(sprite& box, font& title_font, std::string_view title)
+	int content_box_title_panel_width(sprite& box, font& title_font, std::string_view title)
 	{
 		if (title.empty())
 		{
 			return 0;
 		}
-		// the cap widths come from the baked slices, so a re-baked plate moves this on its own
-		const int left_w = box.get_frame(frame_label_tl).logical_width();
-		const int right_w = box.get_frame(frame_label_tr).logical_width();
-		return title_font.measure_text(title) + left_w + right_w + 2 * label_text_margin;
-	}
-
-	int content_box_title_panel_width(sprite& box, font& title_font, std::string_view title)
-	{
-		const int plate = content_box_title_plate_width(box, title_font, title);
-		if (plate <= 0)
-		{
-			return 0;
-		}
+		// the one-line plate: the widest a panel can be asked to carry
+		const int caps = box.get_frame(frame_label_tl).logical_width() + box.get_frame(frame_label_tr).logical_width();
+		const int plate = title_font.measure_text(title) + caps + 2 * label_text_margin;
 		// the inverse of label_geometry's clamp: the plate plus the header's two end caps
 		return plate + box.get_frame(frame_bar_left).logical_width() +
 		       box.get_frame(frame_bar_right).logical_width();
@@ -740,31 +741,99 @@ namespace hb::client
 		return label_plate_height;
 	}
 
-	void draw_content_box_title(renderer& target, sprite& box, const rect& area, font& title_font,
-	                            std::string_view title)
+	title_fit fit_title_lines(font& title_font, std::string_view title, int max_width, int max_height)
 	{
-		// recomputes the floor the caller gave draw_content_box, so the two agree by construction
-		const rect label =
-			content_box_label_rect(box, area, content_box_title_plate_width(box, title_font, title));
-		const int left_w = box.get_frame(frame_label_tl).logical_width();
-		const int right_w = box.get_frame(frame_label_tr).logical_width();
-		const int inner = std::max(1, label.width - left_w - right_w - 2 * label_text_margin);
-		const int text_w = title_font.measure_text(title);
-		const int line_h = title_font.get_line_height();
-		if (text_w <= inner)
+		title_fit fit;
+		fit.line_height = title_font.get_line_height();
+		fit.widest = title_font.measure_text(title);
+		fit.lines[0] = title;
+		if (fit.widest <= max_width)
 		{
-			title_font.draw_text(target, title, label.x + (label.width - text_w) / 2,
-			                     label.y + (label.height - line_h) / 2, ui_colors::title_on_label);
-			return;
+			return fit; // step 1: fits on one line at the native size
 		}
-		// too long even for the stretched plate: shrink, as the ornate header does, rather than run off it
-		const float scale = static_cast<float>(inner) / static_cast<float>(text_w);
-		const float draw_w = static_cast<float>(text_w) * scale;
-		const float draw_h = static_cast<float>(line_h) * scale;
-		title_font.draw_text_scaled(
-			target, title, static_cast<float>(label.x) + (static_cast<float>(label.width) - draw_w) / 2.0f,
-			static_cast<float>(label.y) + (static_cast<float>(label.height) - draw_h) / 2.0f, scale,
-			ui_colors::title_on_label);
+		// step 2: two lines at the native size, split at the space that makes the widest line narrowest
+		int best_widest = fit.widest;
+		std::size_t best_split = std::string_view::npos;
+		for (std::size_t at = title.find(' '); at != std::string_view::npos; at = title.find(' ', at + 1))
+		{
+			const int left = title_font.measure_text(title.substr(0, at));
+			const int right = title_font.measure_text(title.substr(at + 1));
+			if (std::max(left, right) < best_widest)
+			{
+				best_widest = std::max(left, right);
+				best_split = at;
+			}
+		}
+		float scale = 1.0f;
+		if (best_split != std::string_view::npos)
+		{
+			fit.lines = {title.substr(0, best_split), title.substr(best_split + 1)};
+			fit.line_count = max_title_lines;
+			fit.widest = best_widest;
+			if (max_height > 0 && fit.line_height > 0)
+			{
+				const float two_lines = static_cast<float>(max_title_lines * fit.line_height);
+				scale = std::min(scale, static_cast<float>(max_height) / two_lines);
+			}
+		}
+		// step 3: still too wide (or too tall) as wrapped - shrink the wrapped lines, never collapse them to one
+		if (fit.widest > max_width)
+		{
+			scale = std::min(scale, static_cast<float>(max_width) / static_cast<float>(fit.widest));
+		}
+		fit.scale = scale;
+		return fit;
+	}
+
+	title_plate content_box_title_plate(sprite& box, font& title_font, std::string_view title, int panel_width)
+	{
+		title_plate plate;
+		if (title.empty())
+		{
+			return plate;
+		}
+		const int caps = box.get_frame(frame_label_tl).logical_width() + box.get_frame(frame_label_tr).logical_width();
+		// the widest plate label_geometry allows on this panel, less its caps and margins, is the text room
+		rect widest_plate;
+		label_geometry(box, rect{0, 0, panel_width, 0}, panel_width, widest_plate);
+		const int inner_max = std::max(1, widest_plate.width - caps - 2 * label_text_margin);
+		plate.fit = fit_title_lines(title_font, title, inner_max);
+		const int text_w = static_cast<int>(std::ceil(static_cast<float>(plate.fit.widest) * plate.fit.scale));
+		plate.plate_w = text_w + caps + 2 * label_text_margin;
+		if (plate.fit.line_count > 1)
+		{
+			// keep the one-line plate's vertical padding around the whole block
+			const int pad = std::max(0, label_plate_height - plate.fit.line_height);
+			const int scaled_line =
+				static_cast<int>(std::lround(static_cast<float>(plate.fit.line_height) * plate.fit.scale));
+			plate.extra_h = std::max(0, plate.fit.line_count * scaled_line + pad - label_plate_height);
+		}
+		return plate;
+	}
+
+	void draw_content_box_title(renderer& target, sprite& box, const rect& area, font& title_font,
+	                            const title_plate& plate)
+	{
+		const rect label = content_box_label_rect(box, area, plate.plate_w, plate.extra_h);
+		const title_fit& fit = plate.fit;
+		const float scaled_line = static_cast<float>(fit.line_height) * fit.scale;
+		const float block_h = scaled_line * static_cast<float>(fit.line_count);
+		const float top = static_cast<float>(label.y) + (static_cast<float>(label.height) - block_h) / 2.0f;
+		for (int row = 0; row < fit.line_count; ++row)
+		{
+			const std::string_view line = fit.lines[static_cast<std::size_t>(row)];
+			const float line_w = static_cast<float>(title_font.measure_text(line)) * fit.scale;
+			const float x = static_cast<float>(label.x) + (static_cast<float>(label.width) - line_w) / 2.0f;
+			const float y = top + scaled_line * static_cast<float>(row);
+			if (fit.scale >= 1.0f)
+			{
+				title_font.draw_text(target, line, static_cast<int>(x), static_cast<int>(y), ui_colors::title_on_label);
+			}
+			else
+			{
+				title_font.draw_text_scaled(target, line, x, y, fit.scale, ui_colors::title_on_label);
+			}
+		}
 	}
 
 	void draw_content_box_header1_title(renderer& target, sprite& box, const rect& area, font_cache& fonts,
@@ -790,29 +859,40 @@ namespace hb::client
 
 		// the renderer's active scope, so a window opted out of the UI scale resolves to 1.0
 		const float scope_scale = target.active_ui_scale();
-		int text_w = 0;
-		int line_height = 0;
+		const int band_h = static_cast<int>(static_cast<float>(header_h) *
+		                                    (header1_parchment_bottom_frac - header1_parchment_top_frac));
+		title_fit fit;
+		std::array<float, 2> native_w{};
 		{
 			// measured through the cache and immediately let go - the reference is never stored (font_cache.h)
 			font& measure_font = fonts.at(font_face::title, title_height, scope_scale);
-			text_w = measure_font.measure_text(title);
-			line_height = measure_font.get_line_height();
+			fit = fit_title_lines(measure_font, title, avail, band_h);
+			for (int row = 0; row < fit.line_count; ++row)
+			{
+				native_w[static_cast<std::size_t>(row)] =
+					static_cast<float>(measure_font.measure_text(fit.lines[static_cast<std::size_t>(row)]));
+			}
 		}
-		const float scale = text_w > avail ? static_cast<float>(avail) / static_cast<float>(text_w) : 1.0f;
-		const float draw_w = static_cast<float>(text_w) * scale;
-		const float line_h = static_cast<float>(line_height) * scale;
-		const float tx = static_cast<float>(area.x) + (static_cast<float>(area.width) - draw_w) / 2.0f;
-		const float ty = static_cast<float>(band_cy) - line_h / 2.0f;
+		const float scale = fit.scale;
+		const float line_h = static_cast<float>(fit.line_height) * scale;
+		const float top = static_cast<float>(band_cy) - line_h * static_cast<float>(fit.line_count) / 2.0f;
 		// a shrunk title draws from an atlas baked at its own density, not the measure atlas
 		font& draw_font = fonts.at(font_face::title, title_height, scope_scale * scale);
-		if (scale < unshrunk_scale)
+		for (int row = 0; row < fit.line_count; ++row)
 		{
-			draw_font.draw_text_scaled(target, title, tx, ty, scale, ui_colors::title_on_label);
-		}
-		else
-		{
-			draw_font.draw_text(target, title, static_cast<int>(tx), static_cast<int>(ty),
-			                    ui_colors::title_on_label);
+			const std::string_view line = fit.lines[static_cast<std::size_t>(row)];
+			const float draw_w = native_w[static_cast<std::size_t>(row)] * scale;
+			const float tx = static_cast<float>(area.x) + (static_cast<float>(area.width) - draw_w) / 2.0f;
+			const float ty = top + line_h * static_cast<float>(row);
+			if (scale < unshrunk_scale)
+			{
+				draw_font.draw_text_scaled(target, line, tx, ty, scale, ui_colors::title_on_label);
+			}
+			else
+			{
+				draw_font.draw_text(target, line, static_cast<int>(tx), static_cast<int>(ty),
+				                    ui_colors::title_on_label);
+			}
 		}
 	}
 
@@ -834,7 +914,7 @@ namespace hb::client
 	}
 
 	void draw_kit_button(renderer& target, sprite& buttons, font& label_font, const rect& area,
-	                     std::string_view label, ui_widgets::button_width width, bool hovered, bool pressed)
+	                     std::string_view label, bool hovered, bool pressed)
 	{
 		ui_widgets::widget_state state = ui_widgets::widget_state::normal;
 		if (pressed)
@@ -845,24 +925,22 @@ namespace hb::client
 		{
 			state = ui_widgets::widget_state::hover;
 		}
-		buttons.draw(target, ui_widgets::button_frame(width, state), area.x, area.y);
+		draw_kit_button_frame(target, buttons, area, state);
 		draw_kit_button_label(target, label_font, area, label, ui_colors::button_label);
 	}
 
 	void draw_kit_button_disabled(renderer& target, sprite& buttons, font& label_font, const rect& area,
-	                              std::string_view label, ui_widgets::button_width width)
+	                              std::string_view label)
 	{
-		buttons.draw_tinted(target, ui_widgets::button_frame(width, ui_widgets::widget_state::normal), area.x, area.y,
-		                    ui_colors::button_disabled_tint); // the normal frame tinted, as before the split
+		draw_kit_button_frame(target, buttons, area, ui_widgets::widget_state::disabled);
 		draw_kit_button_label(target, label_font, area, label, ui_colors::button_label_disabled);
 	}
 
 	void draw_kit_button(renderer& target, sprite& buttons, const kit_button_faces& faces, const rect& area,
-	                     std::string_view label, ui_widgets::button_width width, bool hovered, bool pressed,
-	                     kit_button_role role)
+	                     std::string_view label, bool hovered, bool pressed, kit_button_role role)
 	{
 		font& label_font = role == kit_button_role::primary ? faces.bold : faces.regular;
-		draw_kit_button(target, buttons, label_font, area, label, width, hovered, pressed);
+		draw_kit_button(target, buttons, label_font, area, label, hovered, pressed);
 	}
 
 	// ------------------------------------------------------------------ kit_button
@@ -876,10 +954,21 @@ namespace hb::client
 		}
 	}
 
-	rect kit_button::frame_size(sprite& buttons, ui_widgets::button_width width)
+	ui_widgets::button_size kit_button::clamp_size(ui_widgets::button_size size)
 	{
-		const auto frame = buttons.get_frame(ui_widgets::button_frame(width, ui_widgets::widget_state::normal));
-		return rect{0, 0, frame.logical_width(), frame.logical_height()};
+		return ui_widgets::button_size{std::max(size.width, ui_widgets::button_min_size.width),
+		                               std::max(size.height, ui_widgets::button_min_size.height)};
+	}
+
+	rect kit_button::frame_size(sprite& /*buttons*/, ui_widgets::button_width width)
+	{
+		const ui_widgets::button_size size = ui_widgets::button_preset_size(width);
+		return rect{0, 0, size.width, size.height};
+	}
+
+	rect kit_button::frame_size(sprite& /*buttons*/) const
+	{
+		return rect{0, 0, m_size.width, m_size.height};
 	}
 
 	void kit_button::place(sprite& buttons, int x, int y)
@@ -952,10 +1041,10 @@ namespace hb::client
 #endif
 		if (!m_enabled)
 		{
-			draw_kit_button_disabled(target, buttons, label_font, m_bounds, label, m_width);
+			draw_kit_button_disabled(target, buttons, label_font, m_bounds, label);
 			return;
 		}
-		draw_kit_button(target, buttons, label_font, m_bounds, label, m_width, m_focused || m_press.hot(),
+		draw_kit_button(target, buttons, label_font, m_bounds, label, m_focused || m_press.hot(),
 		                m_latched || m_press.pressed());
 	}
 

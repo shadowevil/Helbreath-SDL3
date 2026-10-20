@@ -67,6 +67,9 @@ namespace hb::client
 		// Called once on install, BEFORE the first render, so a dialog can size + place itself up front (no
 		// top-left flash). Default no-op.
 		virtual void on_open(screen_context& /*ctx*/) {}
+		// Run by the manager before every draw, ahead of the popup re-centre: a dialog whose content size depends on
+		// data set after on_open (a message) refits here, so the panel grows and stays centred. Default: nothing.
+		virtual void fit_content(screen_context& /*ctx*/) {}
 
 		// Child dialogs queued via spawn(), handed to the manager so a dialog can open another (e.g. the
 		// Settings Apply opening a confirm-revert modal). The manager drains this each frame.
@@ -285,6 +288,11 @@ namespace hb::client
 		// The CONTENT width the header-2 title plate needs (0 when none draws), so a window fitting itself to its
 		// content can let a long title WIDEN the panel instead of clipping on the plate.
 		[[nodiscard]] int title_content_width(screen_context& ctx) const;
+		// How much taller the header-2 plate gets when the title wraps onto two lines on a `panel_w`-wide panel (0 for one
+		// line). The content starts that much lower; set_content_size and compute_layout both add it.
+		[[nodiscard]] int title_extra_height(int panel_w, screen_context& ctx) const;
+		// the title plate for `panel_w`, measured once per (title, panel width, font) and reused by layout and draw
+		[[nodiscard]] const title_plate& cached_title_plate(int panel_w, screen_context& ctx) const;
 
 		[[nodiscard]] int active_page() const;
 		// an unread count shown as a badge after a tab's label (HB-0562); 0 or less shows none. Call it on a change only.
@@ -313,6 +321,12 @@ namespace hb::client
 
 		dialog_id m_id{};
 		std::string m_title;
+		// cached_title_plate's memo and the key it was measured under (the lines view m_title_plate_title)
+		mutable title_plate m_title_plate;
+		mutable std::string m_title_plate_title; // the plate's lines view this copy, never m_title's buffer
+		mutable int m_title_plate_width = -1;
+		mutable const font* m_title_plate_font = nullptr;
+		mutable float m_title_plate_font_height = 0.0f;
 		dialog_tier m_tier = dialog_tier::normal;
 		rect m_panel{};
 		bool m_wants_close = false;

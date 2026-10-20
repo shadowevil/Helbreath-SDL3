@@ -182,21 +182,41 @@ namespace hb::client::ui_widgets
 	};
 	inline constexpr std::size_t widget_state_count = static_cast<std::size_t>(widget_state::count);
 
-	// The kit button widths, widest first: the variant order of `sprites/ui/buttons/00` (20 frames, width by state)
+	// The kit button size presets, widest first. A button is a nine-slice that draws at ANY size at or above
+	// button_min_size (sprites/ui/buttons/00: widget_state x nine_slice, 36 frames); these are the named sizes the
+	// layouts were built on, so adopting the nine-slice moved nothing.
 	enum class button_width : std::size_t
 	{
-		xl, // 118x18
-		l,  // 74x17
-		m,  // 53x18
-		s,  // 50x14
-		xs, // 44x17
+		xl,
+		l,
+		m,
+		s,
+		xs,
 	};
 
-	// The frame of a kit button of `width` in `state` within the buttons sheet
-	[[nodiscard]] constexpr std::size_t button_frame(button_width width, widget_state state)
+	struct button_size
 	{
-		return static_cast<std::size_t>(width) * widget_state_count + static_cast<std::size_t>(state);
+		int width = 0;
+		int height = 0;
+	};
+
+	// logical px: the old fixed frames' atlas sizes over bake_density (234x35, 146x37, 106x37, 99x31, 88x35)
+	inline constexpr std::array<button_size, 5> button_preset_sizes{{
+	    {117, 18}, // xl
+	    {73, 19},  // l
+	    {53, 19},  // m
+	    {50, 16},  // s
+	    {44, 18},  // xs
+	}};
+
+	[[nodiscard]] constexpr button_size button_preset_size(button_width width)
+	{
+		return button_preset_sizes[static_cast<std::size_t>(width)];
 	}
+
+	// the smallest a nine-slice button draws, logical px: two 31x15 atlas corners side by side (62x30 atlas px, plus the
+	// 1 px middle row) at bake_density 2 are 31 wide and 16 high
+	inline constexpr button_size button_min_size{31, 16};
 
 	// The bigmap sheet's close button: normal / hover / pressed frames in widget_state order. It has NO disabled
 	// frame, so `disabled` is not a valid argument (asserted: past the three frames it would index a foreign frame).
@@ -233,6 +253,23 @@ namespace hb::client::ui_widgets
 		count,
 	};
 	inline constexpr std::size_t nine_slice_parts = static_cast<std::size_t>(nine_slice::count);
+
+	// The frame of a kit button's `part` in `state` within the buttons sheet: state-major, nine_slice order inside
+	[[nodiscard]] constexpr std::size_t button_frame(widget_state state, nine_slice part)
+	{
+		return static_cast<std::size_t>(state) * nine_slice_parts + static_cast<std::size_t>(part);
+	}
+
+	// a state's whole run, the draw_nine_slice frame list
+	[[nodiscard]] constexpr std::array<std::size_t, nine_slice_parts> button_nine(widget_state state)
+	{
+		std::array<std::size_t, nine_slice_parts> frames{};
+		for (std::size_t i = 0; i < nine_slice_parts; ++i)
+		{
+			frames[i] = button_frame(state, static_cast<nine_slice>(i));
+		}
+		return frames;
+	}
 	inline constexpr std::size_t eight_slice_parts = static_cast<std::size_t>(eight_slice::count);
 	inline constexpr std::size_t three_slice_parts = static_cast<std::size_t>(three_slice::count);
 

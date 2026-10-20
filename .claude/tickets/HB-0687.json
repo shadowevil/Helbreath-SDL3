@@ -1,0 +1,20 @@
+{
+  "id": "HB-0687",
+  "summary": "Dialog titles wrap instead of shrinking to a smaller font",
+  "status": "in_review",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-20T17:14:51Z",
+  "updated": "2026-10-20T17:31:07Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0686"
+    ]
+  },
+  "body": "User, 2026-10-20 (screenshot of the Unlearn Profession confirm): \"Titles that shrink instead of wrap - should wrap instead of shrink if it would keep it closer to native intended font size\".\n\nThe title on the content-box label plate drops to a smaller font when the text is too wide for the plate (\"Unlearn Profession\" draws smaller than \"Drop item\"). It should wrap onto a second line at the normal title font, with the plate growing to hold two lines, and shrink only if two lines still do not fit.\n"
+}

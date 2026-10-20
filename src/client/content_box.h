@@ -57,8 +57,11 @@ namespace hb::client
 		int header = content_box_header_none;
 		bool show_label = false;  // header type 2's optional label plate
 		// the narrowest header-2 label plate, logical px (0 = the default share); pass
-		// content_box_title_plate_width() so the plate stretches to its title
+		// content_box_title_plate().plate_w so the plate stretches to its title
 		int label_min_width = 0;
+		// extra plate height for a wrapped title (content_box_title_plate().extra_h); the plate grows DOWN from its
+		// one-line top, so the panel's content must start that much lower
+		int label_extra_height = 0;
 		bool bottom_ornament = true;
 		bool close_button = false;   // replace the top-right corner ornament with an actionable close button
 		bool close_disabled = false; // draw the close button greyed out and treat it as non-actionable
@@ -84,10 +87,35 @@ namespace hb::client
 	                                   const content_box_style& style);
 
 	// the header-2 label plate's rect, for centring a title; `label_min_width` is the floor the box was drawn with
-	[[nodiscard]] rect content_box_label_rect(sprite& box, const rect& area, int label_min_width = 0);
+	[[nodiscard]] rect content_box_label_rect(sprite& box, const rect& area, int label_min_width = 0,
+	                                          int label_extra_height = 0);
 
-	// the label plate `title` needs (text, caps and margins, measured off the slices); 0 for an empty title
-	[[nodiscard]] int content_box_title_plate_width(sprite& box, font& title_font, std::string_view title);
+	// The most lines a dialog title wraps onto before its lines shrink
+	inline constexpr int max_title_lines = 2;
+
+	// A title laid out for a width: one native line if it fits; else wrapped onto two native lines; only if those are
+	// still too wide (or too tall for max_height) are they scaled down. One unbreakable word shrinks on one line.
+	// Lines view `title`, which must outlive the fit.
+	struct title_fit
+	{
+		std::array<std::string_view, max_title_lines> lines{};
+		int line_count = 1;
+		float scale = 1.0f;  // 1 = native size
+		int widest = 0;      // the widest line at the native size, px
+		int line_height = 0; // one native line, px
+	};
+	[[nodiscard]] title_fit fit_title_lines(font& title_font, std::string_view title, int max_width, int max_height = 0);
+
+	// The header-2 plate a title needs on a panel `panel_width` wide: the fit, the plate width, and the height the plate
+	// gains over a one-line plate (0 for one line). Dialog sizing and the title draw both read this.
+	struct title_plate
+	{
+		title_fit fit;
+		int plate_w = 0;
+		int extra_h = 0;
+	};
+	[[nodiscard]] title_plate content_box_title_plate(sprite& box, font& title_font, std::string_view title,
+	                                                  int panel_width);
 
 	// the panel width that plate needs, header end caps included (dialog::title_content_width); 0 for no title
 	[[nodiscard]] int content_box_title_panel_width(sprite& box, font& title_font, std::string_view title);
@@ -96,12 +124,11 @@ namespace hb::client
 	void draw_content_box_label(renderer& target, sprite& box, const rect& plate);
 	[[nodiscard]] int content_box_label_height(sprite& box);
 
-	// `title` centred on the header-2 label plate, at the same plate floor draw_content_box used; shrinks the
-	// text only if it still overflows the fully stretched plate
+	// `title` centred on the header-2 label plate, laid out as `plate` (the one the box was drawn with)
 	void draw_content_box_title(renderer& target, sprite& box, const rect& area, font& title_font,
-	                            std::string_view title);
+	                            const title_plate& plate);
 
-	// `title` centred on the ornate header's parchment band, shrunk to fit; takes the font cache because the
+	// `title` centred on the ornate header's parchment band, wrapped then shrunk to fit; takes the font cache because the
 	// draw density is only known after measuring
 	void draw_content_box_header1_title(renderer& target, sprite& box, const rect& area, font_cache& fonts,
 	                                    float title_height, std::string_view title);
@@ -110,13 +137,14 @@ namespace hb::client
 	rect draw_standalone_title_plate(renderer& target, sprite& box, font& title_font, std::string_view title,
 	                                 int center_x, int panel_top, int gap);
 
-	// a kit button: the normal/hover/pressed frame of `width` and a centred label
+	// a kit button: the normal/hover/pressed nine-slice built to `area` (any size at or above button_min_size) and
+	// drawn in one call, with a centred label
 	void draw_kit_button(renderer& target, sprite& buttons, font& label_font, const rect& area,
-	                     std::string_view label, ui_widgets::button_width width, bool hovered, bool pressed);
+	                     std::string_view label, bool hovered, bool pressed);
 
-	// the same kit button drawn disabled: the normal frame darkened and a greyed label (it takes no hover or press)
+	// the same kit button in the disabled frame with a greyed label (it takes no hover or press)
 	void draw_kit_button_disabled(renderer& target, sprite& buttons, font& label_font, const rect& area,
-	                              std::string_view label, ui_widgets::button_width width);
+	                              std::string_view label);
 
 	// A popup's button label faces at one density: the regular face and its bold twin (screen_context hands them out).
 	struct kit_button_faces
@@ -134,8 +162,7 @@ namespace hb::client
 
 	// a popup's kit button; the role picks the label face, so the bold choice lives here alone
 	void draw_kit_button(renderer& target, sprite& buttons, const kit_button_faces& faces, const rect& area,
-	                     std::string_view label, ui_widgets::button_width width, bool hovered, bool pressed,
-	                     kit_button_role role);
+	                     std::string_view label, bool hovered, bool pressed, kit_button_role role);
 
 	// HB-0618: the kit's text button - one control for every kit text button, its differences properties (the frame
 	// width, the role, enabled). Its rect is always its frame's own size (place() reads it from the buttons sheet, so
@@ -145,12 +172,19 @@ namespace hb::client
 	class kit_button
 	{
 	public:
+		// a preset size (the named sizes the layouts were built on) ...
 		explicit kit_button(ui_widgets::button_width width, kit_button_role role = kit_button_role::secondary)
-			: m_width(width), m_role(role)
+			: m_size(ui_widgets::button_preset_size(width)), m_role(role)
+		{
+		}
+		// ... or any size, clamped up to button_min_size
+		explicit kit_button(ui_widgets::button_size size, kit_button_role role = kit_button_role::secondary)
+			: m_size(clamp_size(size)), m_role(role)
 		{
 		}
 
-		void set_width(ui_widgets::button_width width) { m_width = width; }
+		void set_width(ui_widgets::button_width width) { m_size = ui_widgets::button_preset_size(width); }
+		void set_size(ui_widgets::button_size size) { m_size = clamp_size(size); }
 		void set_role(kit_button_role role) { m_role = role; }
 		// a disabled button draws greyed and never fires; a press on it is still the button's
 		void set_enabled(bool enabled);
@@ -160,10 +194,11 @@ namespace hb::client
 		// the focused property: the keyboard's current button (a front-end menu's sticky focus) shows the hover frame
 		void set_focused(bool focused) { m_focused = focused; }
 
-		// the frame's own size (draw_kit_button blits it at native size), from the buttons sheet
+		// the button's size: a preset's, or the one set. `buttons` is kept so existing callers need no change; the
+		// size no longer comes from the sheet
 		[[nodiscard]] static rect frame_size(sprite& buttons, ui_widgets::button_width width);
-		[[nodiscard]] rect frame_size(sprite& buttons) const { return frame_size(buttons, m_width); }
-		// seats the button with its top-left at (x, y), at its frame's size
+		[[nodiscard]] rect frame_size(sprite& buttons) const;
+		// seats the button with its top-left at (x, y), at its size
 		void place(sprite& buttons, int x, int y);
 		// takes a hidden button off the screen: it neither draws a rect nor takes a press
 		void unplace();
@@ -197,7 +232,9 @@ namespace hb::client
 		void render(renderer& target, sprite& buttons, font& label_font, std::string_view label) const;
 
 	private:
-		ui_widgets::button_width m_width = ui_widgets::button_width::l;
+		[[nodiscard]] static ui_widgets::button_size clamp_size(ui_widgets::button_size size);
+
+		ui_widgets::button_size m_size = ui_widgets::button_preset_size(ui_widgets::button_width::l);
 		kit_button_role m_role = kit_button_role::secondary;
 		bool m_enabled = true;
 		bool m_latched = false;

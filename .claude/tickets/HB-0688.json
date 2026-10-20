@@ -1,0 +1,18 @@
+{
+  "id": "HB-0688",
+  "summary": "Character sheet opens partly under the HUD at UI scale 100%",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "test",
+  "created": "2026-10-20T17:17:19Z",
+  "updated": "2026-10-20T17:17:19Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "At UI scale 100%, the Character sheet opens with its tabs and Level-Up button hidden under the HUD; hb_widgets reports them 'COVERED by screen:in_game' and the dialog must be dragged up to reach them (test, 2026-10-20, build/screenshots/b0546_charsheet_100_full.jpg). Not yet checked against a build from before HB-0546.\n"
+}
