@@ -15,19 +15,33 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
+#include <condition_variable>
+#include <deque>
+#include <filesystem>
 #include <format>
+#include <fstream>
+#include <future>
 #include <limits>
+#include <memory>
+#include <mutex>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 
 // One textured draw for the HB-0546 draw/texture-change counters; nothing in a release build.
 #ifdef DEF_CLAUDE_TESTING
 #define COUNT_DRAW(drawn_texture) note_texture_draw(drawn_texture)
+// One solid fill, and one multi-quad batch, for the HB-0691 performance overlay.
+#define COUNT_FILL() ++m_draw_stats_building.fills
+#define COUNT_QUAD_BATCH() ++m_draw_stats_building.quad_batches
 #else
 #define COUNT_DRAW(drawn_texture) static_cast<void>(0)
+#define COUNT_FILL() static_cast<void>(0)
+#define COUNT_QUAD_BATCH() static_cast<void>(0)
 #endif
 
 namespace hb::client
@@ -580,6 +594,7 @@ namespace hb::client
 		SDL_SetRenderDrawBlendMode(m_renderer, SDL_BLENDMODE_BLEND);
 		SDL_SetRenderDrawColor(m_renderer, fill.r, fill.g, fill.b, fill.a);
 		const SDL_FRect dest{0.0f, 0.0f, static_cast<float>(w), static_cast<float>(h)};
+		COUNT_FILL();
 		SDL_RenderFillRect(m_renderer, &dest);
 		leave_output_space();
 	}
@@ -932,6 +947,7 @@ namespace hb::client
 		// covers the scroll margin too, but honours any clip, unlike the clear it replaced.
 		SDL_SetRenderDrawBlendMode(m_renderer, SDL_BLENDMODE_ADD);
 		SDL_SetRenderDrawColor(m_renderer, fill.r, fill.g, fill.b, light_layer_opaque);
+		COUNT_FILL();
 		SDL_RenderFillRect(m_renderer, nullptr);
 		// a light scope hands back NONE
 		SDL_SetRenderDrawBlendMode(m_renderer, SDL_BLENDMODE_NONE);
@@ -2352,6 +2368,11 @@ namespace hb::client
 		return m_draw_stats_last;
 	}
 
+	sdl_renderer::draw_stats sdl_renderer::building_draw_stats() const
+	{
+		return m_draw_stats_building;
+	}
+
 	void sdl_renderer::note_texture_draw(const SDL_Texture* drawn)
 	{
 		const bool changed = drawn != m_last_drawn_texture;
@@ -2615,6 +2636,7 @@ namespace hb::client
 		SDL_SetTextureAlphaMod(native, channel_max);
 		const bool smoothed = style.ui_aa && begin_ui_aa(source);
 		COUNT_DRAW(native);
+		COUNT_QUAD_BATCH();
 		SDL_RenderGeometry(m_renderer, native, m_quad_batch_vertices.data(),
 		                   static_cast<int>(m_quad_batch_vertices.size()), m_quad_batch_indices.data(),
 		                   static_cast<int>(m_quad_batch_indices.size()));
@@ -2740,6 +2762,7 @@ namespace hb::client
 		SDL_FRect dest{static_cast<float>(area.x), static_cast<float>(area.y),
 		               static_cast<float>(area.width), static_cast<float>(area.height)};
 		apply_ui_scale(dest.x, dest.y, dest.w, dest.h);
+		COUNT_FILL();
 		SDL_RenderFillRect(m_renderer, &dest);
 	}
 
@@ -2876,6 +2899,7 @@ namespace hb::client
 		                        static_cast<float>(m_circle_region.y) - margin,
 		                        static_cast<float>(m_circle_region.width) + margin * 2.0f,
 		                        static_cast<float>(m_circle_region.height) + margin * 2.0f};
+		COUNT_FILL();
 		SDL_RenderFillRect(m_renderer, &cleared);
 		SDL_SetRenderDrawBlendMode(m_renderer, SDL_BLENDMODE_BLEND); // restore for the draws that follow
 		m_circle_active = true;
@@ -3069,8 +3093,174 @@ namespace hb::client
 		ui_y = world_y;
 	}
 
-	bool sdl_renderer::save_screenshot(const std::filesystem::path& output_path)
+	namespace
 	{
+		// Screenshot encoding runs on a worker so a capture costs the main thread only the readback (HB-0692)
+		constexpr int screenshot_png_compression = 1;        // stb's default 8 is slow in Debug; the PNG stays lossless
+		constexpr double screenshot_ms_per_second = 1000.0;
+		constexpr std::string_view screenshot_partial_suffix = ".part"; // written whole, then renamed into place
+		constexpr std::string_view screenshot_failed_suffix = ".failed"; // marker an early-return caller polls for
+
+		struct surface_deleter
+		{
+			void operator()(SDL_Surface* surface) const
+			{
+				SDL_DestroySurface(surface);
+			}
+		};
+		using surface_ptr = std::unique_ptr<SDL_Surface, surface_deleter>;
+
+		struct screenshot_job
+		{
+			surface_ptr frame;
+			std::filesystem::path path;
+			double readback_ms = 0.0;
+			bool write_failed_marker = false;
+			std::promise<bool> done; // set once the file is in place (false on failure)
+		};
+
+		[[nodiscard]] double elapsed_ms(std::chrono::steady_clock::time_point since)
+		{
+			return std::chrono::duration<double>(std::chrono::steady_clock::now() - since).count() *
+			       screenshot_ms_per_second;
+		}
+
+		// One worker thread draining a queue. Destruction asks it to stop and joins; the job in flight finishes,
+		// queued ones are failed unprocessed, so shutdown waits for at most one encode. The worker only converts and
+		// frees CPU-side surfaces, which need no SDL subsystem, so it is safe even after SDL_Quit.
+		class screenshot_writer
+		{
+		public:
+			screenshot_writer() : m_thread([this](std::stop_token stop) { run(stop); })
+			{
+			}
+
+			void submit(screenshot_job job)
+			{
+				{
+					const std::lock_guard lock(m_mutex);
+					m_jobs.push_back(std::move(job));
+				}
+				m_wake.notify_one();
+			}
+
+		private:
+			void run(std::stop_token stop)
+			{
+				// the encoder's setting is a process global and only this thread encodes
+				stbi_write_png_compression_level = screenshot_png_compression;
+				while (true)
+				{
+					screenshot_job job;
+					{
+						std::unique_lock lock(m_mutex);
+						if (!m_wake.wait(lock, stop, [this] { return !m_jobs.empty(); }))
+						{
+							return;
+						}
+						job = std::move(m_jobs.front());
+						m_jobs.pop_front();
+						if (stop.stop_requested())
+						{
+							// shutting down: this job and every queued one fail unprocessed
+							job.done.set_value(false);
+							for (screenshot_job& queued : m_jobs)
+							{
+								queued.done.set_value(false);
+							}
+							m_jobs.clear();
+							return;
+						}
+					}
+					process(job);
+				}
+			}
+
+			// Never throws: an exception escaping the thread would terminate the process
+			static void process(screenshot_job& job)
+			{
+				bool ok = false;
+				try
+				{
+					ok = write(job);
+				}
+				catch (const std::exception& failure)
+				{
+					log::error("screenshot write threw: {}", failure.what());
+				}
+				if (!ok && job.write_failed_marker)
+				{
+					try
+					{
+						std::filesystem::path marker = job.path;
+						marker += screenshot_failed_suffix;
+						std::ofstream{marker};
+					}
+					catch (const std::exception&)
+					{
+						// the caller falls back to its own timeout
+					}
+				}
+				job.done.set_value(ok);
+			}
+
+			static bool write(const screenshot_job& job)
+			{
+				const auto convert_start = std::chrono::steady_clock::now();
+				surface_ptr converted{SDL_ConvertSurface(job.frame.get(), SDL_PIXELFORMAT_RGBA32)};
+				if (converted == nullptr)
+				{
+					log::error("screenshot conversion failed: {}", SDL_GetError());
+					return false;
+				}
+				const double convert_ms = elapsed_ms(convert_start);
+				const auto encode_start = std::chrono::steady_clock::now();
+				std::filesystem::path partial = job.path;
+				partial += screenshot_partial_suffix;
+				const std::string partial_text = partial.string();
+				const int written = stbi_write_png(partial_text.c_str(), converted->w, converted->h,
+				                                   rgba_bytes_per_pixel, converted->pixels, converted->pitch);
+				const double encode_ms = elapsed_ms(encode_start);
+				std::error_code rename_error;
+				if (written != 0)
+				{
+					std::filesystem::rename(partial, job.path, rename_error);
+				}
+				if (written == 0 || rename_error)
+				{
+					log::error("screenshot write failed: {}{}", job.path.string(),
+					           rename_error ? " (" + rename_error.message() + ")" : std::string{});
+					std::filesystem::remove(partial, rename_error);
+					return false;
+				}
+				log::info("screenshot saved: {} ({}x{}) readback {:.1f} ms (main), convert {:.1f} ms, encode+write "
+				          "{:.1f} ms (worker)",
+				          job.path.string(), converted->w, converted->h, job.readback_ms, convert_ms, encode_ms);
+				return true;
+			}
+
+			std::mutex m_mutex;
+			std::condition_variable_any m_wake;
+			std::deque<screenshot_job> m_jobs;
+			std::jthread m_thread; // last: joined first, while the members above are still alive
+		};
+	} // namespace
+
+	bool sdl_renderer::save_screenshot(const std::filesystem::path& output_path, const rect& region, bool return_early)
+	{
+		const auto readback_start = std::chrono::steady_clock::now();
+		int out_w = 0;
+		int out_h = 0;
+		SDL_GetRenderOutputSize(m_renderer, &out_w, &out_h);
+		// an empty region is the whole output; anything else must lie inside it (the MCP checks the same)
+		const bool cropped = region.width > 0 && region.height > 0;
+		SDL_Rect read_area{region.x, region.y, region.width, region.height};
+		if (cropped && (region.x < 0 || region.y < 0 || region.width > out_w - region.x || region.height > out_h - region.y))
+		{
+			log::error("screenshot region {},{} {}x{} lies outside the {}x{} output", region.x, region.y, region.width,
+			           region.height, out_w, out_h);
+			return false;
+		}
 		// the WHOLE output, bars included, so a screenshot pixel is an output pixel on a pillarboxed menu too (the
 		// space:"window" contract) and output-space corner art such as the version stamp is in the capture
 		const bool was_output_space = m_output_space;
@@ -3078,7 +3268,7 @@ namespace hb::client
 		{
 			enter_output_space();
 		}
-		SDL_Surface* frame = SDL_RenderReadPixels(m_renderer, nullptr);
+		surface_ptr frame{SDL_RenderReadPixels(m_renderer, cropped ? &read_area : nullptr)};
 		if (!was_output_space)
 		{
 			leave_output_space();
@@ -3088,24 +3278,22 @@ namespace hb::client
 			log::error("screenshot readback failed: {}", SDL_GetError());
 			return false;
 		}
-		SDL_Surface* converted = SDL_ConvertSurface(frame, SDL_PIXELFORMAT_RGBA32);
-		SDL_DestroySurface(frame);
-		if (converted == nullptr)
+		static screenshot_writer writer;
+		screenshot_job job{std::move(frame), output_path, elapsed_ms(readback_start), return_early, {}};
+		std::future<bool> done = job.done.get_future();
+		writer.submit(std::move(job));
+		if (return_early)
 		{
-			log::error("screenshot conversion failed: {}", SDL_GetError());
-			return false;
+			return true;
 		}
-		const std::string path_text = output_path.string();
-		const int written = stbi_write_png(path_text.c_str(), converted->w, converted->h, rgba_bytes_per_pixel,
-		                                   converted->pixels, converted->pitch);
-		SDL_DestroySurface(converted);
-		if (written == 0)
+		try
 		{
-			log::error("screenshot encode failed: {}", path_text);
-			return false;
+			return done.get();
 		}
-		log::info("screenshot saved: {}", path_text);
-		return true;
+		catch (const std::future_error&)
+		{
+			return false; // the worker was stopped at shutdown before it reached this capture
+		}
 	}
 
 	void sdl_renderer::set_render_scale(float scale_x, float scale_y)

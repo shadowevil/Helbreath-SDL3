@@ -1,0 +1,18 @@
+{
+  "id": "HB-0695",
+  "summary": "hb_clients register: an already-held port returns the existing handle",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-20T19:31:26Z",
+  "updated": "2026-10-20T19:31:26Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User brief 2026-10-20: when the port is already registered (often auto-registered right after launch), return the existing handle as success instead of an error; also stop a stale UNREACHABLE entry from becoming the default client."
+}

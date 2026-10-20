@@ -103,6 +103,7 @@ namespace hb::client
 		[[nodiscard]] bool end_draw_bounds(rect& bounds) override;
 #ifdef DEF_CLAUDE_TESTING
 		[[nodiscard]] draw_stats last_draw_stats() const override;
+		[[nodiscard]] draw_stats building_draw_stats() const override;
 		void debug_blit_depth() override;
 		[[nodiscard]] bool debug_read_occluder(int x, int y, color& out) override;
 #endif
@@ -161,7 +162,7 @@ namespace hb::client
 		void pop_translation() override;
 
 #ifdef DEF_CLAUDE_TESTING
-		bool save_screenshot(const std::filesystem::path& output_path) override;
+		bool save_screenshot(const std::filesystem::path& output_path, const rect& region, bool return_early) override;
 		void set_render_scale(float scale_x, float scale_y) override;
 		void set_shader_probe(bool enabled) override;
 		void agent_set_cursor(int logical_x, int logical_y) override;

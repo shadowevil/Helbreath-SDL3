@@ -3,9 +3,6 @@
 How work is divided, dispatched and reported on this project. This is binding: it governs who
 may change what, how the specialists coordinate, and how a change set reaches the changelogs.
 
-A project-neutral version of this workflow, for other repositories to adopt, is `portable_workflow.md`
-(user, 2026-09-30); this file and `CLAUDE.md` govern here.
-
 ## The team
 
 | Role | Agent id | Owns |
@@ -61,7 +58,7 @@ The PM alone:
 - keeps the dev servers up. The supervisor is a background task of the session, so a session restart
   or a Windows reboot takes it down; at the start of every session, and after any interruption, the
   PM checks and restarts `dev_servers.ps1` itself - never an OS autostart (user rule, 2026-09-11;
-  `environment.md` sect. 3);
+  `environment.md` sect. 3.2);
 - **is the only one who starts, stops or restarts the dev servers** (user rule, 2026-09-28: "They should
   request a restart - unless it's because they are in their own worktree to which fair"). An agent that
   needs them restarted or on a new build sends `main` a request; the PM restarts once, after the builds in
@@ -137,6 +134,40 @@ The PM alone:
     or `sed -n` a wide span. One 20k-character dump stays in context for every later turn. Hook D1c (`cat` /
     `Get-Content` of a file over 300 lines) and D1s (`sed -n` over 200 lines) log these, log-only;
     `.claude/hooks/RULES.md` sect. 36.
+- **Every dispatch is a ticket packet (v2)** (user brief, 2026-10-20, from the Oct 16-20 subagent analysis: 17.7% of
+  subagent turns went to orientation, 748 of 13,460 tool calls failed). Keep a packet under ~2k tokens:
+
+  ```
+  INTENT:      edit | read-only | propose-then-edit
+  GOAL:        the outcome, not the method
+  WHERE:       symbols with file:line; data members list write sites apart from reads;
+               each entry tagged CONFIDENCE: verified (read it / saw it on screen)
+               | located (search hit, not read) | guess
+               or "unknown - start at <area>"
+  CONTEXT:     only decisions and gotchas that apply
+  CONSTRAINTS: what must not change
+  DONE WHEN:   checkable criteria
+  RETURN:      what to report back
+  ```
+
+  - Never orient in the main session: write WHERE when the PM already knows it; an Explore agent only for a broad,
+    multi-file search feeding an expensive builder; otherwise "unknown - start at <area>".
+  - **Review and test stay cold**: the diff, GOAL and DONE WHEN; naming risk areas is fine, the builder's reasoning
+    is not.
+  - Within a ticket, resume the same agent with `SendMessage`; start fresh at a ticket boundary.
+- **Tool lists are trimmed to measured use** (user, 2026-10-20: "create a list of tools each agent would need. To
+  avoid loading all tools at once"). Each `.claude/agents/*.md` `tools:` line holds only what that role was seen
+  using across 900 transcripts, and its `# Tools` section says why. The client role has two definitions:
+  `client` (code: the bridge plus the Workbench text-entry tools for `lang.json`) and `client-assets` (adds the
+  Workbench frame, pivot and sheet tools and `hb_reload_pivots`). They are ONE role: never one of each at once.
+  **Tool needs are reported** (user rule, 2026-10-20: "If an agent runs into a tool blockage or a tool requirement,
+  it should report at the end why it needed that tool, if it completed it another way, or if it was not able to
+  complete it"): every report carries a "Tool needs" line when that happens, and the PM widens a list from those.
+- **Agents comply with the hook rules on the first try** (user brief, 2026-10-20): every `.claude/agents/*.md` body
+  carries the "Rules enforced by hooks" and "Working rules" blocks (absolute literal delete paths, writes inside the
+  project, scratch under `working/.claude-working/<role>/<ticket>/`, scripts via the Write tool and never heredocs,
+  the Grep tool for code search, `src/tools/scripts/build_status.ps1` for build status). The W2/W3 hooks had no false
+  positives, so these are stated up front rather than learned by refusal; no hook changes (the W5 ruling stands).
 - **Bulk changes: try a script first, never skip the checks** (user rule, 2026-09-28): "the agents
   should be testing if it is possible to save usage by using python scripts to make bulk changes. But
   dryruns and reviews and tests are a must." When a change repeats one pattern across many sites, the

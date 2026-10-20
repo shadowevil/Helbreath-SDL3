@@ -23,6 +23,7 @@
 #include "font_cache.h" // font_face - the floating readouts name the face they resolve their atlas from
 #include "game_settings.h" // stat_value_format / exp_value_format (the HUD bar text formatters)
 #include "graphics_settings.h"
+#include "perf_panel.h" // the Debug performance panel (gated internally by DEF_CLAUDE_TESTING)
 #include "client_logistics.h" // the saved spell slots (HB-0633)
 #include "keybindings.h" // input_action, key_combo (HB-0633 hotkeys)
 #include "cooking_dialog.h" // cooking_station_view (the open station's window state)
@@ -482,12 +483,11 @@ namespace hb::client
 		static constexpr int object_probe_gap_x = 2;
 		static constexpr int object_probe_gap_y = 6;
 
-		// Dev read-outs share one left column: perf lines first, the light block derived to start beneath them.
-		static constexpr int readout_x = 8;            // the column's left edge, shared by both blocks
+		// Dev read-outs: the light-state block runs down the left column under the FPS counter (the perf panel
+		// anchors top-right, so the two never share space).
+		static constexpr int readout_x = 8;            // the column's left edge
 		static constexpr int readout_line_height = 16; // one text line's step down the column
-		static constexpr int perf_readout_y = 24;      // the perf block's first line, one step under the FPS counter
-		static constexpr int perf_readout_lines = 4;   // draw cost / tile count / output size + view / last path
-		static constexpr int light_readout_y = perf_readout_y + readout_line_height * perf_readout_lines;
+		static constexpr int light_readout_y = 24;     // the first line, one step under the FPS counter
 #endif
 		// a tile with more than one item appends this hint to the top item's name (Diablo-style "...more here")
 		static constexpr std::string_view ground_label_stack_ellipsis = "...";
@@ -2003,8 +2003,8 @@ namespace hb::client
 		void draw_tile_grid(renderer& target);
 		// Debug perf view: the whole map scaled to the window with a player marker ('v'); returns tiles drawn.
 		std::size_t draw_map_overview(renderer& target);
-		// Top-left readout: frame rate (vsync-capped), the time spent drawing the frame (the real,
-		// uncapped cost), and how many tiles were drawn.
+		// HB-0691 performance panel (perf_panel): gathers the world's counts and, every perf_panel::refresh_period,
+		// refreshes it; draws the cached panel every frame.
 		void draw_perf_overlay(renderer& target);
 		// Debug path overlay: the planned path tiles (light green) and the tile the player is sliding into
 		// (darker green). Toggled with the 'p' key. (Requested/confirmed colors arrive with networking.)
@@ -2072,7 +2072,7 @@ namespace hb::client
 		bool m_shadow_editor_dialog_was_open = false; // the dialog as last seen, to catch it closing
 		bool m_shadow_editor_sky_touched = false;     // the time slider froze the sky
 		std::optional<double> m_shadow_editor_prior_sky; // the sky override to restore on close
-		double m_smoothed_render_seconds = 0.0; // exponential average of per-frame draw cost ("draw X ms")
+		perf_panel m_perf_panel; // the Debug performance panel (HB-0691)
 		std::size_t m_last_tiles_drawn = 0;
 		// Lit effects this frame, tallied where the work happens; only the perf overlay reads it.
 		std::size_t m_last_lit_effects = 0;

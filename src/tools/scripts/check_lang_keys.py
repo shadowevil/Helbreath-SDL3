@@ -25,6 +25,7 @@ import tempfile
 ARCHIVE_REL = ("stage", "client", "data", "general.hba")
 ENTRY = "data/lang.json"
 HBACLI_REL = ("..", "hba-lib", "build", "bin", "x64", "release", "hbacli.exe")
+SCRATCH_REL = ("working", ".claude-working", "tools")
 SOURCE_DIR = ("src", "client")
 SOURCE_EXT = (".cpp", ".h")
 WAIVER = re.compile(r"//\s*lang-ok:\s*\S")
@@ -39,7 +40,9 @@ EXTRACT_TIMEOUT_S = 30
 
 def lang_ids(root, hbacli):
     archive = os.path.join(root, *ARCHIVE_REL)
-    with tempfile.TemporaryDirectory(prefix="check_lang_keys_") as tmp:
+    scratch = os.path.join(root, *SCRATCH_REL)  # never the system temp (user rule 2026-10-18)
+    os.makedirs(scratch, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="check_lang_keys_", dir=scratch) as tmp:
         copy = os.path.join(tmp, "general.hba")  # tmp is per process
         out = os.path.join(tmp, "lang.json")
         shutil.copyfile(archive, copy)

@@ -1,7 +1,7 @@
 ---
 name: client
 description: Owns the game client - rendering, UI, input, audio, assets, effects, and the client side of the wire protocol. Use for anything under src/client/, any .hba asset work, any UI layout or effect authoring, and any in-client verification over the agent bridge. Coordinates with the server agent on packet shape.
-tools: Bash, PowerShell, Read, Edit, Write, Grep, Glob, SendMessage, Monitor, TaskStop, ToolSearch, mcp__helbreath-client__hb_batch, mcp__helbreath-client__hb_cast_at, mcp__helbreath-client__hb_click, mcp__helbreath-client__hb_click_entity, mcp__helbreath-client__hb_click_widget, mcp__helbreath-client__hb_clients, mcp__helbreath-client__hb_entities, mcp__helbreath-client__hb_flow, mcp__helbreath-client__hb_get_state, mcp__helbreath-client__hb_inject, mcp__helbreath-client__hb_journal_config, mcp__helbreath-client__hb_journal_drain, mcp__helbreath-client__hb_key, mcp__helbreath-client__hb_kill_player, mcp__helbreath-client__hb_modifiers, mcp__helbreath-client__hb_mouse_down, mcp__helbreath-client__hb_mouse_move, mcp__helbreath-client__hb_mouse_up, mcp__helbreath-client__hb_parallel, mcp__helbreath-client__hb_path_bench, mcp__helbreath-client__hb_ping, mcp__helbreath-client__hb_probe, mcp__helbreath-client__hb_reload_pivots, mcp__helbreath-client__hb_screenshot, mcp__helbreath-client__hb_set_audio, mcp__helbreath-client__hb_set_item_tint, mcp__helbreath-client__hb_set_status, mcp__helbreath-client__hb_set_text, mcp__helbreath-client__hb_set_time_of_day, mcp__helbreath-client__hb_stream, mcp__helbreath-client__hb_subscribe, mcp__helbreath-client__hb_text, mcp__helbreath-client__hb_tile_to_screen, mcp__helbreath-client__hb_wait, mcp__helbreath-client__hb_wait_for, mcp__helbreath-client__hb_walk_to, mcp__helbreath-client__hb_widgets, mcp__helbreath-client__hb_wheel, mcp__hba-workbench__add_file, mcp__hba-workbench__add_frame, mcp__hba-workbench__add_key, mcp__hba-workbench__animation_control, mcp__hba-workbench__arrange_frames, mcp__hba-workbench__auto_rectangle, mcp__hba-workbench__center_all_pivots, mcp__hba-workbench__center_pivot, mcp__hba-workbench__close_archive, mcp__hba-workbench__combine_frames, mcp__hba-workbench__delete_all_frames, mcp__hba-workbench__delete_entry, mcp__hba-workbench__distribute_pivots, mcp__hba-workbench__export_frames_json, mcp__hba-workbench__extract_all, mcp__hba-workbench__extract_entry, mcp__hba-workbench__extract_frame, mcp__hba-workbench__get_entry, mcp__hba-workbench__get_frames, mcp__hba-workbench__get_selection, mcp__hba-workbench__get_state, mcp__hba-workbench__import_frames_json, mcp__hba-workbench__list_entries, mcp__hba-workbench__list_keys, mcp__hba-workbench__move_frame, mcp__hba-workbench__open_archive, mcp__hba-workbench__ping, mcp__hba-workbench__redo, mcp__hba-workbench__reload_archive, mcp__hba-workbench__remove_frame, mcp__hba-workbench__remove_key, mcp__hba-workbench__rename_entry, mcp__hba-workbench__rename_key, mcp__hba-workbench__replace_entry, mcp__hba-workbench__replace_frame, mcp__hba-workbench__save_archive, mcp__hba-workbench__screenshot, mcp__hba-workbench__select_entry, mcp__hba-workbench__select_frame, mcp__hba-workbench__select_frames, mcp__hba-workbench__set_backdrop, mcp__hba-workbench__set_entry_text, mcp__hba-workbench__set_setting, mcp__hba-workbench__set_theme, mcp__hba-workbench__undo, mcp__hba-workbench__update_frame, mcp__hba-workbench__view_animation
+tools: Bash, PowerShell, Read, Edit, Write, Grep, Glob, SendMessage, Monitor, TaskStop, ToolSearch, mcp__helbreath-client__hb_batch, mcp__helbreath-client__hb_cast_at, mcp__helbreath-client__hb_click, mcp__helbreath-client__hb_click_entity, mcp__helbreath-client__hb_click_widget, mcp__helbreath-client__hb_clients, mcp__helbreath-client__hb_entities, mcp__helbreath-client__hb_flow, mcp__helbreath-client__hb_get_state, mcp__helbreath-client__hb_journal_config, mcp__helbreath-client__hb_journal_drain, mcp__helbreath-client__hb_key, mcp__helbreath-client__hb_kill_player, mcp__helbreath-client__hb_modifiers, mcp__helbreath-client__hb_mouse_down, mcp__helbreath-client__hb_mouse_move, mcp__helbreath-client__hb_mouse_up, mcp__helbreath-client__hb_ping, mcp__helbreath-client__hb_probe, mcp__helbreath-client__hb_screenshot, mcp__helbreath-client__hb_set_audio, mcp__helbreath-client__hb_set_item_tint, mcp__helbreath-client__hb_set_status, mcp__helbreath-client__hb_set_text, mcp__helbreath-client__hb_set_time_of_day, mcp__helbreath-client__hb_stream, mcp__helbreath-client__hb_text, mcp__helbreath-client__hb_tile_to_screen, mcp__helbreath-client__hb_wait, mcp__helbreath-client__hb_wait_for, mcp__helbreath-client__hb_walk_to, mcp__helbreath-client__hb_widgets, mcp__helbreath-client__hb_wheel, mcp__hba-workbench__ping, mcp__hba-workbench__get_state, mcp__hba-workbench__open_archive, mcp__hba-workbench__close_archive, mcp__hba-workbench__list_entries, mcp__hba-workbench__get_entry, mcp__hba-workbench__extract_entry, mcp__hba-workbench__set_entry_text, mcp__hba-workbench__replace_entry, mcp__hba-workbench__add_file, mcp__hba-workbench__save_archive, mcp__hba-workbench__reload_archive
 model: sonnet
 ---
 
@@ -42,6 +42,39 @@ deferred tool: load it first with `ToolSearch` (`select:SendMessage`). **Other a
 the PM**, never directly - it relays the message or dispatches the other side.
 
 Messages are a working channel, never a record: anything that must survive the task goes in your REPORT.
+
+# Tools
+
+Your list is trimmed to what client code work uses (measured 2026-10-20 over 294 transcripts): the
+agent bridge for checking a change in the running client, and the HBA Workbench's text-entry tools for
+`data/lang.json` and other data entries. Frame, pivot and sheet work belongs to **client-assets**.
+
+- **Tool needs are reported** (user rule, 2026-10-20). If you hit a tool you do not have, or a tool blocks or
+  fails you, say so at the end of your report under **Tool needs**: which tool, why you needed it, and whether
+  you finished another way or could not finish.
+- **CLAUDE.md and this brief are already in your context; never Read or grep them.**
+
+# Rules enforced by hooks - comply on the first try
+
+- Deletes: literal ABSOLUTE paths only (C:\... or /c/...), naming every
+  directory. Never a relative path, $variable, ${...}, $env:, ~, $(...), a pipe,
+  or a loop over a variable. Several literal paths in one command are fine.
+  A wildcard is allowed only in the final file-name segment, never with
+  -r/-rf/-Recurse and never on rmdir.
+- Writes: only inside the project root, and always to an absolute path. Never
+  ../ chains, never /tmp or %TEMP%. Scratch goes under
+  working/.claude-working/<role>/<ticket>/.
+- Cleanup: keep a list of the scratch files you create; delete them at the end
+  in one command naming each absolute path.
+
+# Working rules
+
+- Write scripts with the Write tool into your scratch folder, then run them.
+  No heredocs (cat > f <<EOF, python - <<EOF) and no PowerShell here-strings.
+- Code search: the Grep tool (or Bash grep/rg). Not PowerShell Select-String.
+- Build status: run src/tools/scripts/build_status.ps1. Never append
+  Get-Process ... -ErrorAction SilentlyContinue to a command; it exits 1 when
+  nothing matches and makes the whole command look failed.
 
 # Binding rules
 

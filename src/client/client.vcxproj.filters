@@ -171,6 +171,9 @@
     <ClCompile Include="frame_timing.cpp">
       <Filter>application\testing</Filter>
     </ClCompile>
+    <ClCompile Include="perf_panel.cpp">
+      <Filter>application\testing</Filter>
+    </ClCompile>
     <ClCompile Include="packet_journal.cpp">
       <Filter>application\testing</Filter>
     </ClCompile>
@@ -737,6 +740,9 @@
       <Filter>application\testing</Filter>
     </ClInclude>
     <ClInclude Include="frame_timing.h">
+      <Filter>application\testing</Filter>
+    </ClInclude>
+    <ClInclude Include="perf_panel.h">
       <Filter>application\testing</Filter>
     </ClInclude>
     <ClInclude Include="packet_journal.h">

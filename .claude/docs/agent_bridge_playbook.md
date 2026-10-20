@@ -60,7 +60,7 @@ section 2a. A single-client session never has to think about any of this.
    `-WindowStyle Minimized`: a window that starts minimized is forced back to shown before the renderer
    exists (a 0x0 start used to crash the NVIDIA driver), so minimize it as a separate step after launch.
    **Restore it before any screenshot you mean to look at, and before any click or probe you mean to
-   trust:** a minimized client skips render and present (`.claude/docs/environment.md` sect. 3), so
+   trust:** a minimized client skips render and present (`.claude/docs/environment.md` sect. 3.1), so
    `hb_screenshot` returns the last frame from BEFORE it was minimized, with no error (measured
    2026-09-15 - a capture of weather that had not been drawn yet). The same stall can also break the COORDINATE
    transform, which reads the presentation rect: in one run `hb_probe` reported `ui_width` 640 on a
@@ -98,7 +98,7 @@ section 2a. A single-client session never has to think about any of this.
    fallback above).
 4. Login / gameplay needs the **dev servers up** (`src/tools/scripts/dev_servers.ps1`), and those need
    **MySQL** running (2026-09-29, MySQL switch: the supervisor refuses to start without it and without the
-   three MySQL DLLs in `bin/server` - `environment.md` sect. 3). It is a blocking
+   three MySQL DLLs in `bin/server` - `environment.md` sect. 3.2). It is a blocking
    supervisor, not a launcher: it loops forever (background it, or a foreground call hangs to timeout),
    prints nothing to stdout (see `bin/server/supervisor.log`), and on startup force-kills any rival
    supervisor AND any running `worldserver`/`loginserver` - including the session the user is testing on.

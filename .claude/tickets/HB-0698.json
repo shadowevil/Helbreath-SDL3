@@ -1,0 +1,18 @@
+{
+  "id": "HB-0698",
+  "summary": "hb_probe: draw_stats_only option",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-20T19:31:26Z",
+  "updated": "2026-10-20T19:31:26Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User brief 2026-10-20: hb_probe draw_stats reads cost ~2 KB each (121 calls, 234k chars). Add draw_stats_only (or draw_stats on hb_get_state). Lower priority."
+}

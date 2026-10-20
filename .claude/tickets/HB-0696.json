@@ -1,0 +1,18 @@
+{
+  "id": "HB-0696",
+  "summary": "hb_key / hb_flow / hb_journal_drain: accept common aliases, list valid names in the schema",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-20T19:31:26Z",
+  "updated": "2026-10-20T19:31:26Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User brief 2026-10-20 (~70 param errors from guessed names): hb_key accepts Enter/Return/enter aliases and lists valid key names (F-keys are missing too); hb_flow lists valid flows in its schema and resolves a relative identity_file against the project root; hb_journal_drain accepts limit as an alias for max."
+}

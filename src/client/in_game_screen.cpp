@@ -2222,9 +2222,6 @@ namespace hb::client
 
 	void in_game_screen::render(renderer& target)
 	{
-#ifdef DEF_CLAUDE_TESTING
-		[[maybe_unused]] const auto render_start = std::chrono::steady_clock::now();
-#endif
 		// real time since the last render, for the camera's framerate-independent eased follow. Clamped so
 		// a stall (debugger break, window drag) does not fling the view across the map in one frame.
 		const auto render_time = std::chrono::steady_clock::now();
@@ -2918,26 +2915,8 @@ namespace hb::client
 #endif
 
 #ifdef DEF_CLAUDE_TESTING
-			// Draw cost is this render()'s time; the FPS moved to the user-facing counter.
-			const auto frame_end = std::chrono::steady_clock::now();
-			constexpr double smoothing = 0.1; // exponential moving average for the draw-cost readout
-			const double render_seconds = std::chrono::duration<double>(frame_end - render_start).count();
-			m_smoothed_render_seconds =
-				m_smoothed_render_seconds == 0.0
-					? render_seconds
-					: m_smoothed_render_seconds + smoothing * (render_seconds - m_smoothed_render_seconds);
 			m_last_tiles_drawn = tiles_drawn;
-			if (m_context.game.debug_perf) // toggled from the Settings Debug tab (off by default)
-			{
-				draw_perf_overlay(target);
-			}
-			if (m_context.game.debug_light_overlay)
-			{
-				draw_light_overlay_readout(target); // the fixed light-state text block
-			}
 #endif
-			draw_fps_counter(target); // user-facing FPS read-out (game_settings), independent of the debug overlay
-
 
 			// Only the transient shadow-mode label draws here, centred on the window.
 			const int ui_w = m_context.target.ui_width();
@@ -3258,6 +3237,26 @@ namespace hb::client
 				// the whole window, including any letterbox bars - not just the 640x480 logical view
 				target.fill_output(ui_colors::at_alpha(ui_colors::fade_black, alpha));
 			}
+			// The read-outs are the very last UI pass, above every dialog, popup, tooltip and the warp fade, so no
+			// window can cut a line off. Order: the perf panel, the light block, then the FPS counter.
+#ifdef DEF_CLAUDE_TESTING
+			hud_lap.split(frame_section::render_hud);
+			if (m_context.game.debug_perf) // toggled from the Settings Debug tab (off by default)
+			{
+				// the panel's own draw is its own section, carved out of the HUD's share above
+				draw_perf_overlay(target);
+				hud_lap.split(frame_section::render_perf_overlay);
+			}
+			else
+			{
+				m_perf_panel.release();
+			}
+			if (m_context.game.debug_light_overlay)
+			{
+				draw_light_overlay_readout(target); // the fixed light-state text block
+			}
+#endif
+			draw_fps_counter(target); // user-facing FPS read-out (game_settings), independent of the debug overlay
 #ifdef DEF_CLAUDE_TESTING
 			hud_lap.split(frame_section::render_hud);
 			// the one-off ready marker: the end of the frame that first drew the entered world (HB-0159)

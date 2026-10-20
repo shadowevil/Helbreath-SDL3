@@ -243,7 +243,7 @@ remove the row), `handle_drop` / `spawn_ground_item` (2718 / 2639), `handle_pick
 **Not deleted, although the brief expected it: the async presence query** (`service_delete_requests`,
 `loginserver/app.cpp` line 325; `world_link::send_presence_query`). It asks whether the character is IN
 PLAY, which is world-server memory, not a database fact. A live session re-saves its character about once a
-minute (`environment.md` sect. 5), so the check stays. What changes is the delete it gates.
+minute (`environment.md` sect. 5.3), so the check stays. What changes is the delete it gates.
 
 **Deleted in P4 from the facade (`database.cpp`):** `busy_timeout`, `text_timestamp_rows` +
 `convert_history_timestamps` + the history half of `plan_schema_pass` (there are no text timestamps on a

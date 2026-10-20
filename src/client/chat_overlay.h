@@ -489,6 +489,7 @@ namespace hb::client
 		static constexpr std::string_view command_key_prefix = "chatcmd.";
 		// HB-0634: the server's contract key for a /reply ok, with the target's name in arguments[1]; the channel
 		// retargets to whisper them
+		// lang-ok: matched against the server's key in arguments[0]; the server owns its text (migration 0108)
 		static constexpr std::string_view command_key_reply_ok = "chatcmd.reply.ok";
 		static constexpr std::size_t reply_ok_target_index = 1;
 		static constexpr std::uint16_t command_code_unknown = 1;  // chat_command_notice::unknown_command

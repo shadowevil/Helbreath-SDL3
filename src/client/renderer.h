@@ -494,11 +494,21 @@ namespace hb::client
 			std::uint32_t world_texture_changes = 0;
 			std::uint32_t ui_draws = 0;
 			std::uint32_t ui_texture_changes = 0;
+			// HB-0691: the solid fills (not textured, so outside the draw counts) and the multi-quad batches
+			// (draw_text_quads, draw_pixel_quads, additive quads; each is also one textured draw above)
+			std::uint32_t fills = 0;
+			std::uint32_t quad_batches = 0;
 		};
 		[[nodiscard]] virtual draw_stats last_draw_stats() const = 0;
+		// The counts of the frame still being drawn, so a caller can difference them around its own draws.
+		[[nodiscard]] virtual draw_stats building_draw_stats() const = 0;
 
-		// Saves the current frame to a PNG (the agent bridge's hb_screenshot command).
-		virtual bool save_screenshot(const std::filesystem::path& output_path) = 0;
+		// Saves the current frame to a PNG (the agent bridge's hb_screenshot command). A non-empty `region` (output
+		// pixels) reads back and encodes only that rect; an empty one is the whole output. The PNG is encoded and
+		// written off the main thread and renamed into place. With `return_early` the file appears shortly AFTER
+		// this returns true (a `.failed` marker appears instead on failure); otherwise the call waits for it.
+		virtual bool save_screenshot(const std::filesystem::path& output_path, const rect& region,
+		                             bool return_early) = 0;
 
 		// Scales all subsequent drawing by (scale_x, scale_y) until reset to 1,1 (the debug map overview).
 		virtual void set_render_scale(float scale_x, float scale_y) = 0;

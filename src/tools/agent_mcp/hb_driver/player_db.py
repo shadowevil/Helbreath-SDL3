@@ -1,6 +1,6 @@
 """Read a character's position from hb_player, and write it under the test.md guard.
 
-Access follows environment.md sect. 5 and db_schemas.ps1 exactly: mysql.exe, credentials from the
+Access follows environment.md sect. 5.1 and db_schemas.ps1 exactly: mysql.exe, credentials from the
 `database` block of bin/server/worldserver.json (HB_DB_USER / HB_DB_PASSWORD override), and the
 password handed to the CHILD process through MYSQL_PWD - never on a command line, never printed.
 

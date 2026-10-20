@@ -1,0 +1,285 @@
+{
+  "window": {
+    "since": "2026-10-16",
+    "until": null
+  },
+  "transcripts": 654,
+  "by_type": {
+    "Explore": {
+      "intent": "read-only",
+      "segments": 5,
+      "edited_pct": 0.0,
+      "turns_before_first_edit": {
+        "n": 0
+      },
+      "pre_edit_share_pct": 0.0,
+      "turns_per_segment": {
+        "n": 5,
+        "mean": 18.0,
+        "median": 17,
+        "p75": 27
+      },
+      "mandated_reads": 0
+    },
+    "claude": {
+      "intent": "edit-capable",
+      "segments": 28,
+      "edited_pct": 46.4,
+      "turns_before_first_edit": {
+        "n": 13,
+        "mean": 6.9,
+        "median": 5,
+        "p75": 9
+      },
+      "pre_edit_share_pct": 20.2,
+      "turns_per_segment": {
+        "n": 28,
+        "mean": 15.9,
+        "median": 11.5,
+        "p75": 16
+      },
+      "mandated_reads": 0
+    },
+    "client": {
+      "intent": "edit-capable",
+      "segments": 249,
+      "edited_pct": 37.3,
+      "turns_before_first_edit": {
+        "n": 93,
+        "mean": 14.4,
+        "median": 9,
+        "p75": 19
+      },
+      "pre_edit_share_pct": 23.8,
+      "turns_per_segment": {
+        "n": 249,
+        "mean": 22.6,
+        "median": 13,
+        "p75": 28
+      },
+      "mandated_reads": 17
+    },
+    "demo": {
+      "intent": "edit-capable",
+      "segments": 8,
+      "edited_pct": 50.0,
+      "turns_before_first_edit": {
+        "n": 4,
+        "mean": 7.5,
+        "median": 7.0,
+        "p75": 15
+      },
+      "pre_edit_share_pct": 9.0,
+      "turns_per_segment": {
+        "n": 8,
+        "mean": 41.5,
+        "median": 21.5,
+        "p75": 46
+      },
+      "mandated_reads": 0
+    },
+    "general-purpose": {
+      "intent": "edit-capable",
+      "segments": 48,
+      "edited_pct": 37.5,
+      "turns_before_first_edit": {
+        "n": 18,
+        "mean": 6.8,
+        "median": 6.0,
+        "p75": 7
+      },
+      "pre_edit_share_pct": 8.2,
+      "turns_per_segment": {
+        "n": 48,
+        "mean": 30.9,
+        "median": 13.0,
+        "p75": 43
+      },
+      "mandated_reads": 16
+    },
+    "review": {
+      "intent": "read-only",
+      "segments": 128,
+      "edited_pct": 0.0,
+      "turns_before_first_edit": {
+        "n": 0
+      },
+      "pre_edit_share_pct": 0.0,
+      "turns_per_segment": {
+        "n": 128,
+        "mean": 14.1,
+        "median": 9.0,
+        "p75": 15
+      },
+      "mandated_reads": 4
+    },
+    "server": {
+      "intent": "edit-capable",
+      "segments": 118,
+      "edited_pct": 32.2,
+      "turns_before_first_edit": {
+        "n": 38,
+        "mean": 17.0,
+        "median": 12.0,
+        "p75": 20
+      },
+      "pre_edit_share_pct": 25.9,
+      "turns_per_segment": {
+        "n": 118,
+        "mean": 21.2,
+        "median": 10.0,
+        "p75": 20
+      },
+      "mandated_reads": 6
+    },
+    "sql": {
+      "intent": "edit-capable",
+      "segments": 102,
+      "edited_pct": 31.4,
+      "turns_before_first_edit": {
+        "n": 32,
+        "mean": 9.5,
+        "median": 8.0,
+        "p75": 14
+      },
+      "pre_edit_share_pct": 22.7,
+      "turns_per_segment": {
+        "n": 102,
+        "mean": 13.1,
+        "median": 6.0,
+        "p75": 17
+      },
+      "mandated_reads": 3
+    },
+    "test": {
+      "intent": "edit-capable",
+      "segments": 33,
+      "edited_pct": 15.2,
+      "turns_before_first_edit": {
+        "n": 5,
+        "mean": 73.4,
+        "median": 54,
+        "p75": 89
+      },
+      "pre_edit_share_pct": 17.1,
+      "turns_per_segment": {
+        "n": 33,
+        "mean": 65.0,
+        "median": 49,
+        "p75": 84
+      },
+      "mandated_reads": 35
+    },
+    "unknown": {
+      "intent": "edit-capable",
+      "segments": 605,
+      "edited_pct": 28.3,
+      "turns_before_first_edit": {
+        "n": 171,
+        "mean": 13.7,
+        "median": 8,
+        "p75": 18
+      },
+      "pre_edit_share_pct": 17.8,
+      "turns_per_segment": {
+        "n": 605,
+        "mean": 21.7,
+        "median": 11,
+        "p75": 26
+      },
+      "mandated_reads": 61
+    }
+  },
+  "tools": {
+    "Bash": 16800,
+    "PowerShell": 3894,
+    "(heredoc)": 2939,
+    "Read": 1579,
+    "(Select-String)": 1563,
+    "mcp__helbreath-client__hb_batch": 1234,
+    "mcp__helbreath-client__hb_click_widget": 1127,
+    "Edit": 1098,
+    "Grep": 1036,
+    "mcp__helbreath-client__hb_screenshot": 994,
+    "Write": 812,
+    "mcp__helbreath-client__hb_widgets": 528,
+    "mcp__helbreath-client__hb_wait": 511,
+    "mcp__helbreath-client__hb_flow": 495,
+    "Monitor": 354,
+    "mcp__helbreath-client__hb_journal_drain": 350,
+    "SendMessage": 322,
+    "mcp__helbreath-client__hb_clients": 284,
+    "ToolSearch": 278,
+    "mcp__helbreath-client__hb_walk_to": 224,
+    "mcp__helbreath-client__hb_entities": 222,
+    "mcp__helbreath-client__hb_key": 203,
+    "mcp__helbreath-client__hb_mouse_move": 200,
+    "mcp__helbreath-client__hb_get_state": 186,
+    "mcp__helbreath-client__hb_click": 170,
+    "mcp__helbreath-client__hb_probe": 162,
+    "mcp__helbreath-client__hb_set_audio": 155,
+    "mcp__hba-workbench__extract_entry": 108,
+    "mcp__helbreath-client__hb_set_text": 73,
+    "mcp__hba-workbench__close_archive": 64,
+    "mcp__hba-workbench__open_archive": 57,
+    "mcp__helbreath-client__hb_click_entity": 57,
+    "mcp__helbreath-client__hb_text": 57,
+    "mcp__helbreath-client__hb_mouse_down": 51,
+    "mcp__helbreath-client__hb_mouse_up": 51,
+    "TaskStop": 48,
+    "mcp__helbreath-client__hb_tile_to_screen": 48,
+    "mcp__hba-workbench__save_archive": 41,
+    "mcp__helbreath-client__hb_wheel": 38,
+    "mcp__hba-workbench__get_state": 36,
+    "mcp__helbreath-client__hb_set_time_of_day": 35,
+    "mcp__hba-workbench__reload_archive": 30,
+    "mcp__hba-workbench__replace_entry": 30,
+    "mcp__helbreath-client__hb_journal_config": 28,
+    "mcp__hba-workbench__get_frames": 25,
+    "mcp__helbreath-client__hb_modifiers": 22,
+    "mcp__hba-workbench__get_entry": 21,
+    "mcp__helbreath-client__hb_cast_at": 18,
+    "mcp__hba-workbench__update_frame": 18,
+    "mcp__ccd_turn__update_plan": 17,
+    "mcp__hba-workbench__add_file": 17,
+    "mcp__helbreath-client__hb_parallel": 14,
+    "mcp__hba-workbench__import_frames_json": 14,
+    "mcp__helbreath-client__hb_find": 12,
+    "mcp__hba-workbench__ping": 10,
+    "Skill": 10,
+    "mcp__Claude_Browser__javascript_tool": 10,
+    "mcp__hba-workbench__list_entries": 10,
+    "Glob": 8,
+    "mcp__helbreath-client__hb_wait_for": 7,
+    "mcp__helbreath-client__hb_kill_player": 6,
+    "mcp__Claude_Browser__browser_batch": 6,
+    "mcp__hba-workbench__rename_entry": 6,
+    "mcp__hba-workbench__export_frames_json": 5,
+    "mcp__hba-workbench__set_entry_text": 4,
+    "mcp__hba-workbench__extract_frame": 4,
+    "mcp__helbreath-client__hb_ping": 3,
+    "mcp__hba-workbench__select_entry": 3,
+    "mcp__Claude_Browser__navigate": 3,
+    "mcp__hba-workbench__arrange_frames": 3,
+    "mcp__hba-workbench__undo": 3,
+    "mcp__helbreath-client__computer": 2,
+    "mcp__ccd_session__list_start_targets": 2,
+    "mcp__hba-workbench__screenshot": 2,
+    "mcp__helbreath-client__hb_find_placeholder": 2,
+    "bash": 2,
+    "mcp__Claude_Browser__computer": 1,
+    "mcp__hba-workbench__delete_all_frames": 1,
+    "mcp__hba-workbench__add_frame": 1,
+    "mcp__hba-workbench__delete_entry": 1
+  },
+  "failures": {
+    "all": 1718,
+    "other": 1411
+  },
+  "denials_by_rule": {
+    "W2": 270,
+    "W3": 35,
+    "LK1c": 2,
+    "LK1k": 2
+  }
+}

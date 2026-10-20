@@ -1,0 +1,18 @@
+{
+  "id": "HB-0697",
+  "summary": "hb_find: add it, or say in the schemas that hb_widgets / hb_entities do that job",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-20T19:31:26Z",
+  "updated": "2026-10-20T19:31:26Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User brief 2026-10-20: agents call hb_find, which does not exist. Either add a find (widget or entity by text/name) or point at hb_widgets / hb_entities in their descriptions."
+}

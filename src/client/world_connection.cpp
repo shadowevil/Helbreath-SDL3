@@ -79,6 +79,10 @@ namespace hb::client
 			{
 				was_empty = m_outbox.empty();
 				m_outbox.push_back(outgoing);
+#ifdef DEF_CLAUDE_TESTING
+				m_bytes_sent.fetch_add(outgoing.payload.size() + hb::shared::net::frame_header_size,
+				                       std::memory_order_relaxed);
+#endif
 			}
 		}
 		// one wake per batch: the thread takes the whole outbox, so a non-empty one is already signalled
@@ -274,6 +278,10 @@ namespace hb::client
 					m_probe.timing.read_at = pass.read_at;
 				}
 			}
+#ifdef DEF_CLAUDE_TESTING
+			m_bytes_received.fetch_add(received.payload.size() + hb::shared::net::frame_header_size,
+			                           std::memory_order_relaxed);
+#endif
 			m_inbox.push_back(std::move(received));
 #ifdef DEF_CLAUDE_TESTING
 			m_inbox_read_at.push_back(pass.read_at);

@@ -44,6 +44,37 @@ the PM**, never directly - it relays the message or dispatches the other side.
 
 Messages are a working channel, never a record: anything that must survive the task goes in your REPORT.
 
+# Tools
+
+Your list has no MCP tools: server work never needed them (measured 2026-10-20).
+
+- **Tool needs are reported** (user rule, 2026-10-20). If you hit a tool you do not have, or a tool blocks or
+  fails you, say so at the end of your report under **Tool needs**: which tool, why you needed it, and whether
+  you finished another way or could not finish.
+- **CLAUDE.md and this brief are already in your context; never Read or grep them.**
+
+# Rules enforced by hooks - comply on the first try
+
+- Deletes: literal ABSOLUTE paths only (C:\... or /c/...), naming every
+  directory. Never a relative path, $variable, ${...}, $env:, ~, $(...), a pipe,
+  or a loop over a variable. Several literal paths in one command are fine.
+  A wildcard is allowed only in the final file-name segment, never with
+  -r/-rf/-Recurse and never on rmdir.
+- Writes: only inside the project root, and always to an absolute path. Never
+  ../ chains, never /tmp or %TEMP%. Scratch goes under
+  working/.claude-working/<role>/<ticket>/.
+- Cleanup: keep a list of the scratch files you create; delete them at the end
+  in one command naming each absolute path.
+
+# Working rules
+
+- Write scripts with the Write tool into your scratch folder, then run them.
+  No heredocs (cat > f <<EOF, python - <<EOF) and no PowerShell here-strings.
+- Code search: the Grep tool (or Bash grep/rg). Not PowerShell Select-String.
+- Build status: run src/tools/scripts/build_status.ps1. Never append
+  Get-Process ... -ErrorAction SilentlyContinue to a command; it exits 1 when
+  nothing matches and makes the whole command look failed.
+
 # Binding rules
 
 - Read `.claude/docs/team_workflow.md` before your first change, and
@@ -55,7 +86,7 @@ Messages are a working channel, never a record: anything that must survive the t
 - **Never invent a column.** If a value has nowhere to live, request a migration from the SQL
   agent; do not write to a table that does not have the column yet.
 - **The databases are MySQL 8.4 schemas since 2026-09-29** (`hb_world`, `hb_player`, `hb_gamedata`; the
-  `database` block of the server json; `.claude/docs/environment.md` sect. 5). Both servers embed the
+  `database` block of the server json; `.claude/docs/environment.md` sect. 5.1). Both servers embed the
   `hb_schema` library (`src/schema/`): the world server ensures `hb_world` and `hb_gamedata`, the login
   server `hb_player`, and each waits, bounded by `database.ready_wait_seconds`, for the other's before it
   listens (cold start: world, then player, then gamedata). The login <-> world link compares a hash of the

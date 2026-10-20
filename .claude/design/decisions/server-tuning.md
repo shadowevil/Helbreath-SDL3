@@ -18,7 +18,7 @@ the rest of the file carries combined._
 key's default, unit, range, reload class and one-line description; the tracked `bin/server/worldserver.json` is
 GENERATED from it (`worldserver.exe --write-default-config <file>`, a Release build) with a `//` comment above each
 key, so read that file for the list. This section records only why the mechanism is the way it is. Layout and the
-operator's view: `.claude/docs/environment.md` sect. 3.
+operator's view: `.claude/docs/environment.md` sect. 3.2.
 
 - **Two files.** `worldserver.json` is every key at its default, tracked. `worldserver.local.json` beside it is
   untracked (`.gitignore`), holds only the keys this machine changes, and lies over the first: objects merge key by

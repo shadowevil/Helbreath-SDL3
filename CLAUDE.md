@@ -38,12 +38,12 @@ damage, plus an index of what to read and when. Everything else lives one pointe
   branch locally and on the remote** (user rule, 2026-10-20: "Whenever we merge into dev, always remove the local and
   remote feature branches"), then work from an updated `dev` until the next branch is cut.
 - **Backup before modifying**: before editing or deleting any existing file, save it into a change set with
-  `src/tools/scripts/backup.ps1` (verbs and the restore caveat: `environment.md` sect. 1). Keep the set until the
+  `src/tools/scripts/backup.ps1` (verbs and the restore caveat: `environment.md` sect. 1.3). Keep the set until the
   change builds and the user confirms it works, then purge it. **Sets older than 48 hours are purged without
   asking** (user rule, confirmed 2026-09-29: "48 hours").
 - **Leftover databases are dropped when found** (user rule, 2026-10-07: "Make sure we drop what is not needed
   when we detect that they are there"): `__pd_` copies once their change is confirmed (48 h sweep), stray
-  `hb_verify_*` schemas after 24 h. Mechanism: `environment.md` sect. 1.
+  `hb_verify_*` schemas after 24 h. Mechanism: `environment.md` sect. 1.3.
 - **Maintain the two changelogs** (repo root) for every completed change: `dev-changelog.md` (technical) first,
   then `user-changelog.md` (what a player would notice). Each holds exactly **one living entry**, cleared **when a
   NEW BRANCH is cut, never at a commit** (user rule, 2026-09-05); the commit message is assembled from
@@ -52,10 +52,10 @@ damage, plus an index of what to read and when. Everything else lives one pointe
   `C:\Users\ShadowEvil\source\Helbreath-SDL\Helbreath` is rejected" - "or in our case, the working
   directory claude has referenced" (`$CLAUDE_PROJECT_DIR`, enforced by hook). Scratch goes in
   `working/.claude-working/<role>/`, never the system temp scratchpad. Also allowed: all of
-  `C:\Users\ShadowEvil\.claude` ("this entire folder should be allowed"). Detail: `environment.md` sect. 1.
+  `C:\Users\ShadowEvil\.claude` ("this entire folder should be allowed"). Detail: `environment.md` sect. 1.2.
 - **Delete by fully qualified path only** (user rule, 2026-09-28) - every `rm` / `Remove-Item` / `del`
   target is a literal absolute path; a wildcard only in the final file-name segment, never recursive.
-  Detail: `environment.md` sect. 1.
+  Detail: `environment.md` sect. 1.4.
 - **Never blanket-kill `client_d.exe` (Debug) or `client.exe` (Release)** - a running one may be the user testing. Stop only the PIDs you
   launched; `LNK1168` means the exe is locked - check `Get-Process` before asking the user to close it.
 - **One `.hba` open at a time, and the Workbench STAYS OPEN** (user, 2026-10-14: "once the workshop is open, do
@@ -69,7 +69,8 @@ damage, plus an index of what to read and when. Everything else lives one pointe
 ## the team, and who may write where (binding)
 
 **You are the project manager.** Three specialist agents implement, a fourth verifies; the main session scopes,
-dispatches, builds, and owns everything the user sees. Briefs: `.claude/agents/{sql,server,client,test,review}.md`.
+dispatches, builds, and owns everything the user sees. Briefs: `.claude/agents/{sql,server,client,test,review}.md`
+(the client role also has `client-assets.md` for art and `.hba` work: same ownership, never both at once).
 
 - **`sql`** owns `stage/server/db/**`, `src/shared/db/**` and `src/schema/**`. **`server`** owns `src/server/**` +
   `src/loginserver/**` and the server side of the wire protocol. **`client`** owns `src/client/**`, the `.hba`
@@ -224,8 +225,6 @@ restructuring a doc.
 - `tickets.md` - read before filing, updating or closing a ticket.
 - `versioning/` - read before touching a version, a Build ID, or a migration's release header.
 - `documentation_standards.md` - read before adding or restructuring a doc.
-- `portable_workflow.md` - this workflow with Helbreath removed, for setting up another repo; it never governs
-  here (where it differs, the files above win).
 
 **Design (`.claude/design/`)**
 

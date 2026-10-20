@@ -1,0 +1,20 @@
+{
+  "id": "HB-0692",
+  "summary": "Agent-bridge screenshots hitch the client 0.5-1.2 s",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-20T19:23:34Z",
+  "updated": "2026-10-20T19:54:59Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0691"
+    ]
+  },
+  "body": "User, 2026-10-20: 'we do need to figure out how to make screenshots faster/better, every screenshot is like a 500ms-1s hitch'. Measured by test agents today: an hb_screenshot (even a small region crop) stalls the Debug client ~1.2 s, contaminating frame-time measurements (HB-0691 panel worst 1208 ms) and limiting burst sampling to ~1 frame per 1.2 s. Testing-only path (DEF_CLAUDE_TESTING).\n"
+}
