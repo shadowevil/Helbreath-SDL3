@@ -43,10 +43,8 @@ further reading.
   the root, and the top-level filters are `helbreath`, `engine`, `window`, `application`. Read before
   adding a file to a project. -> [`coding_standards/project-organization.md`](coding_standards/project-organization.md)
 
-**Enforcement.** The 2026-09-28 rules are checked by a log-only Claude Code hook on every
-Write/Edit (`.claude/hooks/`, wired in `.claude/settings.json`); `.claude/hooks/RULES.md` maps each
-rule to its hook id (C1n ... C21), or says why it needs a build-time checker instead. Hits land in
-`build/hooks/hits.jsonl`. Nothing blocks until the user moves an id into `ENFORCE`.
+**Enforcement.** No hook checks these; the review agent does. The only project hook is LK1 (lang keys,
+log-only). Machine-wide guards are global.
 
 ## Quick Reference
 

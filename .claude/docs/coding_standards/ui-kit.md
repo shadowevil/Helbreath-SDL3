@@ -1,6 +1,6 @@
 # reuse & the UI kit (section 14)
 
-_Split out of `.claude/docs/coding_standards.md` to keep lookups cheap, and since 2026-10-16 itself an INDEX with a sidecar directory `ui-kit/` (one entry file per kit piece; pattern: `.claude/docs/documentation_standards.md` sect. 2). Section numbers are UNCHANGED, so an existing citation like "coding_standards.md sect. 14" still resolves - here. The binding rules every UI writer must see stay below in full; the how-to-use detail of each piece lives in its entry. Index + quick reference: `.claude/docs/coding_standards.md`._
+_Index plus the kit catalogue (assessed 2026-10-20, HB-0705): this file is read on nearly every UI task, mostly to look up a piece or a rule, so it is an INDEX (path, what it covers, WHEN) with the catalogue kept in full below because agents grep it. Each piece's how-to lives in its entry under `ui-kit/` (pattern: `.claude/docs/documentation_standards.md` sect. 2; the kit was split 2026-10-16). Section numbers are UNCHANGED, so a citation like "coding_standards.md sect. 14" or "ui-kit.md sect. 14" still resolves - here. Index + quick reference: `.claude/docs/coding_standards.md`._
 
 ## 14. Reuse & the UI Kit
 
@@ -10,51 +10,56 @@ choice. This section codifies the `/simplify` consolidation pass, which removed 
 duplicated button-draw loops, six per-screen font loads, five copies of the title-plate math,
 and several screen-local color sets. Reusing the kit is now the standard, not an option.
 
+Entries (all in `ui-kit/`; read the one that matches the piece, never all):
+
+- `ui-kit/buttons.md` - `kit_button`, `icon_button`, `press_state`, steppers, the release-inside activation rule. Read before placing, drawing or handling any button or press-and-release control.
+- `ui-kit/panels-and-titles.md` - content boxes, title plates, slice compositing. Read before framing a panel, titling a dialog or laying out a panel's contents.
+- `ui-kit/toggles-sliders-and-choices.md` - toggles, sliders, segmented control, dropdown, tab strip, settings rows. Read before adding a settings row or any pick-a-value control.
+- `ui-kit/layout-pieces.md` - section headings, `row_list`, `two_pane`, item well, item row, footer rule. Read before building a list, split view or headed row stack.
+- `ui-kit/progress-bar.md` - progress bars. Read before drawing any bar that shows a fraction.
+- `ui-kit/popups.md` - the every-popup-has-a-button, waiting-Cancel and dead-centre rules. Read before writing or changing any popup, confirm, notice or error dialog.
+- `ui-kit/list-popups.md` - popup lists that hang from a field (palette, emoji, completions, dropdown list). Read before writing one.
+- `ui-kit/text-fields.md` - `edit_core`, `text_box`, `text_area`, `message_input`, focus handling. Read before adding any place the player types.
+- `ui-kit/chat-pieces.md` - chat bubbles, chat-log rows, the back-to-newest pill. Read before drawing a message list or chat row.
+- `ui-kit/scrolling.md` - `scroll_view`, scrollbar thumb, scrubber, fades. Read before giving anything a scrollbar.
+- `ui-kit/shapes-and-borders.md` - rounded boxes, pills, callouts, the three radii, border weights. Read before drawing any rounded shape or choosing a radius.
+- `ui-kit/tooltips.md` - hint tooltips, tooltip chrome and inks. Read before showing any hover text or building a tooltip.
+- `ui-kit/badges-and-chips.md` - unread badge, chips, presence dot. Read before drawing a small labelled marker.
+- `ui-kit/resize-grip.md` - the resize grip. Read before making a surface resizable.
+- `ui-kit/rich-text.md` - `rich_text` markup, wrapping, lang templates with arguments (HB-0481). Read before drawing any text that is more than one plain run.
+- `ui-kit/status-feed.md` - `status_feed::push` (HB-0480). Read before showing any notice, refusal, pickup, progress, cooldown or system line.
+- `ui-kit/colours-fonts-and-icons.md` - `ui_colors`, fonts, glyph icons, scaled lengths, the text memo. Read before using a colour, font, icon or scaled length.
+- `ui-kit/widget-family-sheets.md` - one sheet per widget family, frame-role helpers (HB-0546). Read before adding a widget family or a frame role to a sheet.
+- `ui-kit/art-on-the-asset.md` - resize, scale and slice art on the asset; the derived-bake cost report. Read before touching, scaling, slicing or deriving anything from sprite art.
+- `ui-kit/adding-an-entry.md` - how to add a kit piece and its doc, conventions, review. Read before adding or extending a kit piece.
+
 ### Status messages
 
-Moved to `ui-kit/status-feed.md`. Read it before showing any notice, refusal, pickup, progress, cooldown or
-system line. The rule in one line: general status messages go to the status feed (`status_feed::push`), never to
-the chat log and never to a screen's own notice line (user rule, 2026-10-12, HB-0480).
+General status messages go to the status feed (`status_feed::push`), never to the chat log and never to a screen's
+own notice line (user rule, 2026-10-12, HB-0480). Detail: `ui-kit/status-feed.md`.
 
 ### Text formatting (`rich_text.h`, HB-0481)
 
-Moved to `ui-kit/rich-text.md`. Read it before drawing any text that is more than one plain run: markup syntax,
-escapes, colours, wrapping, lang templates with arguments.
+Anything richer than one plain run goes through `rich_text`. Detail: `ui-kit/rich-text.md`.
 
 ### Shared draw helpers (`content_box.h`)
 
-Moved, by piece:
-
-- Kit buttons (`draw_kit_button`, `kit_button`, the label rect = frame size rule): `ui-kit/buttons.md`.
-  Read before placing or drawing any button.
-- Panel content inset, titles on a content-box plate: `ui-kit/panels-and-titles.md`. Read before laying out a
-  panel's contents or titling a dialog.
-- Segmented control: `ui-kit/toggles-sliders-and-choices.md`. Read before adding a settings row or any
-  pick-one-of-few control.
+Kit buttons (`draw_kit_button`, `kit_button`, the label rect = frame size rule): `ui-kit/buttons.md`. Panel content
+inset and titles on a content-box plate: `ui-kit/panels-and-titles.md`. Segmented control:
+`ui-kit/toggles-sliders-and-choices.md`.
 
 ### Widget family sheets (HB-0546)
 
-Each widget family is its own sheet, `sprites/ui/<family>/00` (buttons, content_box, close_button, steppers,
-tab, scrollbar), loaded into `ui_widgets::index` slots by the `family_sheets` table in `asset_ids.h`.
-A frame's place is a convention, not a constant: `nine_slice`, `eight_slice`, `three_slice`, `widget_state` and
-the per-family helpers (`button_frame`, `content_border_frame`, `scrollbar_frame`, `tab_frame`, `stepper_frame`,
-`close_frame`, `label_plate_frame`) turn a role into an index. A control takes the sprite of its own family
-(`scroll_view::end` the scrollbar sheet, `tab_strip` the tab sheet), never the content_box sheet by default. A new
-family is a new sheet, a new `family_sheets` row and a helper; irregular sheets (hud, bigmap, icons) keep named frames.
+Each widget family is its own sheet and a control takes the sprite of its own family: `ui-kit/widget-family-sheets.md`.
 
 ### Layout pieces (`ui_layout.h`, HB-0459)
 
-Moved, by piece:
-
-- Section headings, selectable rows (`row_list`), two panes, item well: `ui-kit/layout-pieces.md`. Read before
-  building a list, a split view or a headed row stack.
-- Progress bar: `ui-kit/progress-bar.md`. Read before drawing any bar.
-- Lock glyph (`ui_icons::lock`): `ui-kit/colours-fonts-and-icons.md`.
+Section headings, selectable rows (`row_list`), two panes, item well: `ui-kit/layout-pieces.md`. Progress bar:
+`ui-kit/progress-bar.md`. Lock glyph (`ui_icons::lock`): `ui-kit/colours-fonts-and-icons.md`.
 
 ### Every popup has a button (user rule, 2026-10-03)
 
-Moved to `ui-kit/popups.md`, with the full user quote. Read it before writing or changing any popup, confirm,
-notice or error dialog. The sub-rules, all in that entry and all still binding:
+Full user quote and detail in `ui-kit/popups.md`. The sub-rules, all still binding:
 
 - Every popup carries at least one clickable kit button; Esc is an alternative, never the only way out; the
   primary action's label is bold.
@@ -62,68 +67,38 @@ notice or error dialog. The sub-rules, all in that entry and all still binding:
   after one shared, named delay (5 s).
 - **Popups sit dead centre of the window** (user rule, 2026-10-05): the whole window's width AND height, through
   `dialog::center_in_window`.
-- Hooks P1 and P2 (log-only) police these; their waivers are `// popup-ok: <why>` and `// centre-ok: <why>`.
+- Both rules stand; reviewers check them.
 
 ### Shared resources
 
-Moved to `ui-kit/colours-fonts-and-icons.md`. Read it before using a colour, a font, an icon glyph or a scaled
-length. In one line each: colours live in `ui_colors.h` and are never redeclared in a screen; fonts come from
-`screen_context` and are never loaded per screen; panel and dialog titles use `font_title` (avqest), not the body
-face ("Panel and dialog titles use `font_title`").
+Colours live in `ui_colors.h` and are never redeclared in a screen; fonts come from `screen_context` and are never
+loaded per screen; panel and dialog titles use `font_title` (avqest), not the body face ("Panel and dialog titles use
+`font_title`"). Detail: `ui-kit/colours-fonts-and-icons.md`.
 
 ### Measure once, draw many
 
-Static layout - text metrics, auto-sized panels, button rectangles that never change for a
-screen's lifetime - is computed in the constructor and cached. `render()` only draws; it does
-not re-measure every frame. (`exit_screen` is the reference: it measures its farewell block
-and panel once in the constructor.)
+Static layout - text metrics, auto-sized panels, button rectangles that never change for a screen's lifetime - is
+computed in the constructor and cached; `render()` only draws and never re-measures every frame. The reference
+(`exit_screen`) and the rest: `ui-kit/adding-an-entry.md`, sect. 4.
 
 ### Before writing UI, and when a helper is missing (revised 2026-10-16)
 
-- **One-off surfaces may be bespoke.** A surface that will only ever appear in one place (the action bar's map/status
-  box, for instance) can be drawn by hand; the kit is for anything a second place uses or is likely to use (user,
-  2026-10-16). Its colours still come from ui_colors.h and it still measures once.
-- **Generic pieces go into the kit from their first use.** A button, field, list, popup or dialog design/layout is
-  generic: it is built in the kit even when one screen needs it today, because it will be reused (user, 2026-10-16).
-  The second-copy trigger is for anything else that turns out to repeat.
-- **Extend a control, never fork it.** When a kit control exists but cannot do what is needed, it gains a property (a
-  style, role, shape or behaviour) instead of a sibling such as button_round or button_yellow. Each property can have
-  its own render path where it must, and everything else is shared (user, 2026-10-16).
-- **Find it first.** Before drawing or handling a control, look it up in the kit catalogue below, then grep
-  `src/client` for the same draw or behaviour (a `fill_rect` + `draw_outline` well, a scrubber's position maths, a
-  list's row hit-test, a lang template with one argument). Use what you find.
-- **The second copy is the trigger.** If the draw or behaviour already exists anywhere in `src/client`, whether in
-  the kit or in another screen, reuse it. If it lives in a screen, lift it into the kit in the same change. Never
-  paste it from a sibling screen or pane. (This replaces the old "fourth screen" threshold.)
-- **A new kit piece gets its catalogue row in the same change.** That covers a new `ui_*` file, or any helper a
-  second screen can call. A kit piece missing from the catalogue is a review finding. How to add a piece, with the
-  entry template: `ui-kit/adding-an-entry.md`.
-- **One convention per control kind.** A new kit control follows the kit's existing conventions: activation (press
-  or release), field look, scrollbar and popup chrome. If it must differ, change the convention in the kit, once,
-  for every control.
-- **The kit's one activation rule is release-inside** (HB-0618, 2026-10-16). A pressable that runs an action fires on
-  a left RELEASE inside a press that began inside it, and draws its pressed frame while held. That covers the kit
-  button, the icon button, the toggle (every checkbox row), the chip, the return pill and the window close X.
-  Dragging off before the release cancels. The pointer state is `press_state`, never hand-written hover booleans.
-  Selectors (a tab, a segmented choice, a list row, opening a dropdown) still pick on the press, because a pick is
-  not an action. Every release reaches every window and, in a dialog, its header, footer and body controls
-  wherever it lands; only the control that took the press fires or consumes it, so nothing stays armed.
-  `press_state::handle` is the one pointer core (kit_button, icon_button), and the button plays its own click.
-  A modal opening cancels what is held beneath it without a release: every held control (pressables, slider
-  and scrollbar thumbs, text drag-selects, a window move or resize) has a `cancel_press()`, a dialog forwards its
-  own in `cancel_page_press()`, and the in-game screen's chat block and NPC bar let go through the manager's
-  `set_on_modal_opened`. A new held control gets its `cancel_press()` and its owner's call in the same change.
+Binding for every UI writer. The full text, with a worked example and the review rules, is
+`ui-kit/adding-an-entry.md` (sects. 1, 4 and 5); read it before adding or extending a kit piece.
 
-Why (the dev-22 audit, 2026-10-16): eight kit widgets added on that branch (HB-0560: `ui_dropdown`, `press_state`,
-`ui_badges`, `icon_button`, `message_input`, `return_pill`, `ui_conversation`, plus `tooltip_style`) never reached
-this file. Later work (the Social tab, mail) could not find them and wrote its own. The audit found:
-- four scrollbars, three list popups, four tooltip boxes and four item wells;
-- five plain-text wrap caches and four lang one-argument formatters;
-- a text area that re-implements half of `text_box`;
-- two click rules in one window;
-- one pane copied into its sibling.
-
-All of these passed twelve correctness reviews that had no kit check.
+- **One-off surfaces may be bespoke**; a generic piece (button, field, list, popup, dialog) goes into the kit from
+  its first use (user, 2026-10-16).
+- **Extend a control, never fork it**: a property (style, role, shape, behaviour), not `button_round` or `button_yellow`.
+- **Find it first** in the catalogue below, then grep `src/client`; **the second copy is the trigger** - reuse it, or
+  lift it from a screen into the kit in the same change. Never paste from a sibling screen or pane.
+- **A new kit piece gets its catalogue row and entry in the same change**; a piece missing from the catalogue is a
+  review finding.
+- **One convention per control kind**; if a new control must differ, change the convention in the kit, once.
+- **The kit's one activation rule is release-inside** (HB-0618): a pressable fires on a left release inside a press
+  that began inside, through `press_state`; selectors pick on the press; every held control has a `cancel_press()`.
+  Full rule: `ui-kit/buttons.md`, "The activation rule".
+- Why this exists (the dev-22 audit, 2026-10-16: kit widgets nobody could find, duplicated scrollbars, popups,
+  tooltips and wells): `ui-kit/adding-an-entry.md`, Gotchas.
 
 ### Kit catalogue
 
@@ -187,21 +162,18 @@ entry skeleton: [adding-an-entry](ui-kit/adding-an-entry.md).
 
 ### Resizing art is done ON THE ASSET, not in code
 
-Moved to `ui-kit/art-on-the-asset.md`, together with the next two headings. Read it before touching, scaling,
-slicing or deriving anything from sprite art. The rule in one line: the frames themselves must become the new
-size; never add render-time draw scaling to resize art unless explicitly asked (binding user rule). The
-resolution-dependent exception (user, 2026-09-07: art that scales with a bar, panel or window keeps a dense source
-and is scaled in-game) and **How art is scaled** (user rule, 2026-10-03: nearest neighbour or a high-sharpness
-resample, never plain linear; `// scale-ok: <why>` marks an exception) are in the same entry.
+The frames themselves must become the new size; never add render-time draw scaling to resize art unless explicitly
+asked (binding user rule). Art that scales with a bar, panel or window keeps a dense source (user, 2026-09-07), and
+**How art is scaled** (user rule, 2026-10-03: nearest neighbour or a high-sharpness resample, never plain linear;
+`// scale-ok: <why>` marks an exception). Detail and the exceptions: `ui-kit/art-on-the-asset.md`.
 
 ### Slicing art is baked too - no client-side slicing
 
-Moved to `ui-kit/art-on-the-asset.md`. Read it before drawing a 3-slice or 9-slice widget: slices are baked as
-frames in the pak, composited (corners placed, fills tiled with `draw_tiled`, never stretched) and never cut in
-client code (binding user rule).
+Slices are baked as frames in the pak, composited (corners placed, fills tiled with `draw_tiled`, never stretched)
+and never cut in client code (binding user rule). Detail: `ui-kit/art-on-the-asset.md`.
 
 ### A derived bake MUST report its cost (binding user rule, 2026-07-28)
 
-Moved to `ui-kit/art-on-the-asset.md`. Read it before adding any runtime pass that derives data from sprite art
-(a mask, a shadow band, a normal map, an atlas). It must report input megapixels, wall time and output bytes at
-`log::info`, but only past a named cost threshold (user ruling, 2026-10-07).
+Any runtime pass that derives data from sprite art (a mask, a shadow band, a normal map, an atlas) reports input
+megapixels, wall time and output bytes at `log::info`, but only past a named cost threshold (user ruling,
+2026-10-07). Detail: `ui-kit/art-on-the-asset.md`.

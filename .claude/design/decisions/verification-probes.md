@@ -5,8 +5,8 @@ _Split out of `.claude/design/decisions.md` to keep the ledger lean; this is sti
 _KEPT WHOLE: two small tools' design rationale, read together when touching either; too short to split._
 
 Design rationale cut from the `src/tools/{handoff_probe,load_probe}/main.cpp` comments during the 2026-09-29
-standards pass. `map_timing` and the measurement method live in `.claude/docs/performance_measurement.md`; the
-load_probe walk history and worker-thread reasoning are there too. Both probes are headless protocol clients,
+standards pass. `map_timing` and the measurement method live in `.claude/docs/performance_measurement.md` (`performance_measurement/map-timing-instrument.md`); the
+load_probe walk history and worker-thread reasoning are in `performance_measurement/server-latency-load-probe.md`. Both probes are headless protocol clients,
 their whole body gated behind `DEF_CLAUDE_TESTING` (no test capability in release builds).
 
 ## handoff_probe

@@ -41,10 +41,7 @@ The PM alone:
   sure we help optimize Schemata allowing us to write less code"): the report carries the same work done with
   plain SQL / the MySQL client, timed in the same session, broken down until the cause is named - so the ask
   says what is achievable, not a guess (R43 is the model: a guessed cause was wrong until measured). The raw
-  version is a measurement only; it never ships in our code. The hook rules
-  `S1q`/`S1n` stay LOG-ONLY for good (user, 2026-09-29: "leave it as log only and we can periodically check the log
-  for things we will want to pass to the Schemata agent"): at each checkpoint the PM reads their hits in
-  `build/hooks/hits.jsonl` and turns any real gap into a report;
+  version is a measurement only; it never ships in our code. Schemata gaps are caught in review (`.claude/agents/review.md` check 7) and reported by the agents (`.claude/agents/sql.md`);
 - answers an agent's message before starting anything new. Agents reach the PM mid-task with
   `SendMessage` to `main` and the message arrives on its own, but a blocking question left unanswered
   still leaves that agent's decision unmade - as unread mailbox messages did twice.

@@ -6,7 +6,7 @@
   the old accounts (`wave2test`, `syncacc01`..`08`, `botprobe`) are gone; `pool01`..`pool10` (characters
   `Pool01`..`Pool10`) replace them. **Request one from the PM** (SendMessage to `main`): it checks one out,
   which resets that character to the standard kit, and replies with the names; read the password through
-  `src/tools/test_accounts/test_accounts.py password` (`.claude/agents/test.md`, Fixtures). Make your own account through the client's
+  `src/tools/test_accounts/test_accounts.py password` (flags: `2b-reusable-flows.md`, "Test accounts"). Make your own account through the client's
   **New Account page** (or over the wire: `account_create_request` / `character_create_request`) only when the
   PM says the pool is exhausted, and say so in your report. Passwords are hashed, so an existing account's
   cannot be recovered. Never touch `ShadowEvil` if it exists - it is the user's.
@@ -104,6 +104,5 @@ Client-side command names map to the tools (`probe_point` = `hb_probe`, `set_tex
   (slime/orc/skeleton/...) spawn on OTHER maps (see `hb_world.creature_spawns`).
 - **Passwords are hashed** in `hb_player` - you cannot recover an existing account's password. Make a
   fresh account via the New Account page when you need known credentials.
-- **The practice dummy is a RANGED spawn, not a fixed tile.** This playbook, `CLAUDE.md` and
-  `.claude/agents/test.md` all say (141,35); the live instance was at (141,35) and its successors
+- **The practice dummy is a RANGED spawn, not a fixed tile.** This playbook says (141,35); the live instance was at (141,35) and its successors
   respawned at (141,35) then (136,38). Read it as "near (141,35)" and ask `hb_entities` each time.

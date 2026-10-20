@@ -8,8 +8,8 @@ baked, and any derived bake reports its cost.
 ## Use it when / don't
 
 - Resizing, scaling or slicing art, or adding a bake: read the section below that matches.
-- Don't add render-time draw scaling, linear filtering, client-side slicing or a silent bake. Hooks watch some of
-  these (A1 for scaling); a deliberate exception carries `// scale-ok: <why>`.
+- Don't add render-time draw scaling, linear filtering, client-side slicing or a silent bake. No hook checks
+  scaling; a deliberate exception carries `// scale-ok: <why>` for reviewers.
 - Asset edit loop and the retired baker: `.claude/docs/assets.md` (sect. 4).
 
 ## Resizing art is done ON THE ASSET, not in code
@@ -51,8 +51,8 @@ the note above.)
 **How art is scaled (user rule, 2026-10-03):** "no art scaling without using nearest neighbor or a high
 sharpness upscale/reduction to ensure quality". Whether art is scaled offline or at draw time, the
 filter is nearest neighbour or a high-sharpness resample (Lanczos-class); plain bilinear/box filtering
-is not acceptable. The UI is authored for 1440p at 150% scale (`working/UI Assets/index.md`, HB-0291). Hook A1
-(log-only, `.claude/hooks/RULES.md` sect. 28) flags violations; `// scale-ok: <why>` marks a deliberate exception.
+is not acceptable. The UI is authored for 1440p at 150% scale (`working/UI Assets/index.md`, HB-0291). `// scale-ok: <why>`
+marks a deliberate exception.
 
 ## Slicing art is baked too - no client-side slicing
 

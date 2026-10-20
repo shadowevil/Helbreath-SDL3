@@ -7,7 +7,7 @@ A draft contract is in sect. 3, not yet agreed with the user. Sort by the code, 
 (`.claude/docs/documentation_standards.md` sect. 7).
 
 Read this before changing how the world server and client exchange messages, or before opening
-that later branch. How the transport is measured is `.claude/docs/performance_measurement.md` (the second
+that later branch. How the transport is measured is `.claude/docs/performance_measurement/server-latency-load-probe.md` (the second
 instrument, `load_probe`).
 
 ## 1. Why, and why only this much

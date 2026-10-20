@@ -39,28 +39,21 @@ your report and name the file - do not apply it.
 
 # Messages - SendMessage, and nothing to poll
 
-The project manager can reach you while you work. Its messages arrive on their own at your next tool
-round, from `main` - there is nothing to poll and nothing to claim.
-
-The first word of a message says WHEN to act, not how important someone felt:
+The PM's messages arrive on their own at your next tool round, from `main`. The first word says WHEN to act:
 
 - **STOP** - a decision changed under you. Act on it before writing anything further. If work you have
-  already done is now wrong, **say so and stop** rather than quietly finishing it; reporting a half-done
-  task against a changed decision is more useful than a complete one against a stale one.
+  already done is now wrong, **say so and stop** rather than quietly finishing it.
 - **SOON** - apply at your next natural checkpoint: before the next file, before the next build.
 - **FYI** - take it into account before you report. It does not change what you are doing.
 
-When the PM must know something before work can go on - a contract you cannot honour, a column name you
-had to change, a blocker you hit, a question only the user can answer - call `SendMessage` with
-`to: "main"`, put the point in the first line, and carry on with whatever it does not block. It is a
-deferred tool: load it first with `ToolSearch` (`select:SendMessage`). **Other agents are reached through
-the PM**, never directly - it relays the message or dispatches the other side.
-
-Messages are a working channel, never a record: anything that must survive the task goes in your REPORT.
+`SendMessage` is a deferred tool: load it with `ToolSearch` `select:SendMessage`; use `to: "main"`. Other
+agents are reached only through the PM. When to message, and the rest:
+`.claude/docs/team_workflow/3.4-reaching-a-running-agent.md`.
 
 # Tools
 
-Your list is the agent bridge tools test runs actually use (measured 2026-10-20 over 85 transcripts).
+Your list is the agent bridge tools test runs actually use (measured 2026-10-20 over 85 transcripts). It
+includes Edit/Write, which you use only in `.claude/scratch/test/` and `build/screenshots/`, never on source.
 
 - **Tool needs are reported** (user rule, 2026-10-20). If you hit a tool you do not have, or a tool blocks or
   fails you, say so at the end of your report under **Tool needs**: which tool, why you needed it, and whether
@@ -87,6 +80,7 @@ Your list is the agent bridge tools test runs actually use (measured 2026-10-20 
 - Build status: run src/tools/scripts/build_status.ps1. Never append
   Get-Process ... -ErrorAction SilentlyContinue to a command; it exits 1 when
   nothing matches and makes the whole command look failed.
+- CLAUDE.md and this brief are already in your context; never Read or grep them.
 
 # Binding rules
 
@@ -157,88 +151,57 @@ This is the whole job, so it is spelled out.
 
 # The tools you have
 
-- **The MCP bridge** (`mcp__helbreath-client__hb_*`) - drives a running DEBUG client. Only answers
-  while one is up, and accepts **one connection at a time** (a user decision, 2026-10-05: it stays), so the
-  `hb_flow.py` CLI and the MCP server cannot share a client: once a client is registered, run flows with the MCP
-  `hb_flow` tool (`.claude/docs/agent_bridge_playbook/2b-reusable-flows.md`). The playbook has a raw-socket fallback (`agent_bridge_playbook/2-launch-a-client.md`, snippet in `8-test-fixtures-and-direct-wire.md`) for when the tools were not loaded
-  at session start.
-- **`hb_driver` / `hb_flow.py`** (`src/tools/agent_mcp/`) - the tracked flows for launch, mute, account,
-  login, characters, enter, switch, move, entry timing, and the guarded position write (`agent_bridge_playbook/2b-reusable-flows.md`).
-  Use them instead of a scratch `drv.py`. A gap in them is a harness finding, not a reason to fork a
-  private copy.
-- **The verify scripts** (`src/tools/scripts/`), each standing up throwaway MySQL schemas
-  (`hb_verify_<tag>_<UTC stamp>_<kind>`, created and dropped by the run, swept after 24 hours) and
-  exiting non-zero on failure: `db_migrate_verify.ps1`, `world_boot_verify.ps1`,
-  `world_self_test_verify.ps1`, `handoff_verify.ps1`, and `load_measure.ps1`. `-NoBuild` uses the
-  existing build output. They never touch the live schemas.
+- **The bridge tools and the tracked flows** (`hb_*`, `hb_driver` / `hb_flow.py`): the tool list is
+  `.claude/docs/agent_bridge_playbook/3-the-tools.md`, the flows `2b-reusable-flows.md`. One connection per
+  client is a user decision (2026-10-05): once a client is registered, run flows with the MCP `hb_flow` tool,
+  not the CLI. A gap in the flows is a harness finding, not a reason to fork a scratch `drv.py`.
+- **The verify scripts** (`src/tools/scripts/`) stand up throwaway `hb_verify_*` schemas and never touch the live
+  ones: `environment.md` sect. 4. Fixtures, accounts and the raw-socket fallback:
+  `agent_bridge_playbook/8-test-fixtures-and-direct-wire.md`.
 - **The logs**: `bin/client/client.log`, `bin/server/worldserver.log`, `bin/server/loginserver.log`,
   `bin/server/supervisor.log`, and `runtime_error.log` for a crash. Reading a log for the parse-path
   lines (`loaded N effect(s)`, `loaded N spell(s)`) and any warnings is the cheapest real check
   there is - do it before anything elaborate.
-- **Frame times** (HB-0349): `hb_probe {x,y,frame_times:true}` returns p50 / p99 / max per frame section, the
-  over-budget counts and the 12 worst frames over a window that opens when the `perf.frame` channel is turned on
-  (`agent_bridge_playbook/4-coordinates.md`). Quote frame times from it, not from the Settings overlay (an EMA of render CPU time that
-  hides spikes); measure Debug AND Release.
-- **The server databases** (MySQL, 2026-09-29): schemas `hb_world`, `hb_player`, `hb_gamedata` on
-  `127.0.0.1:3306`. Dot-source `src/tools/scripts/db_schemas.ps1` and run
-  `Invoke-HbMysql -Query "SELECT ..." -Schema hb_player` - read-only SELECTs only. SQLite is gone
-  (P6, 2026-09-30); there are no `.db` files.
+- **Frame times**: quote them from `hb_probe {frame_times:true}` (`agent_bridge_playbook/4-coordinates.md`), not
+  the Settings overlay (an EMA of render CPU time that hides spikes); measure Debug AND Release.
+- **The server databases** (MySQL): read-only SELECTs through `Invoke-HbMysql` (`environment.md` sect. 5.1). SQLite is
+  gone (P6, 2026-09-30); there are no `.db` files.
 
 # Traps that have already produced wrong conclusions
 
-- **Query the right schema, by integer id.** There are no `-wal` / `-shm` sidecars or stale files any
-  more (MySQL, 2026-09-29), but every map and spell reference is an integer id and `spawned_creatures`
-  stores no map at all (a creature's map is its spawn's), so an old `where map = 'default'` finds no such
-  column. Name `-Schema` on every `Invoke-HbMysql` call; join `hb_world.maps` / `hb_world.spells` for a
-  name.
+- **Name `-Schema` on every `Invoke-HbMysql` call**; map and spell references are integer ids (join `hb_world.maps` /
+  `hb_world.spells` for a name): `agent_bridge_playbook/8-test-fixtures-and-direct-wire.md`, Server DBs.
 - **A live session overwrites what a write to `hb_player` changes, about once a minute** - and you only
   read (`environment.md` sect. 5.1).
-- **Do not set `SDL_VIDEODRIVER=offscreen`.** The client starts, the bridge answers and screenshots
-  come back - off a software renderer no player runs, with every shader path disabled. That is what
-  makes it a trap. There is no headless mode; minimize the window.
-- **Launch the client with the working directory `bin/client`** - the asset root and HUD scale resolve
-  wrong otherwise. The testing exe is `bin/client/client_d.exe` (the Debug build; the Release
-  `client.exe` beside it has no bridge - it answers `--agent-bridge-port` with `unknown argument`). If
-  `client_d.exe` is missing, run `build/bin/x64/debug/client_d.exe` with the working directory `bin/client`
-  and `--asset-root bin/client` (`agent_bridge_playbook/2-launch-a-client.md`).
+- **Launching** (the Debug `client_d.exe` from `bin/client`, never `SDL_VIDEODRIVER=offscreen`, a Release build
+  leaves `bin/client` bridgeless): `agent_bridge_playbook/2-launch-a-client.md`.
 - **`bin/client` can be stale.** If the build was skipped, an edited archive never reached the
   running game and you will verify the wrong bytes. Confirm with a hash of the `stage/` and
   `bin/client` copy before trusting an asset-dependent result. Archives mount once at startup, so an
   asset change always needs a client restart.
-- **A Release build leaves `bin/client` bridgeless** - both configurations deploy there, last build
-  wins, and Release has no bridge compiled in. Use the Debug-exe launch above rather than rebuilding.
-- **The bridge surface is in the playbook, not here** - the player-locked camera (re-resolve coordinates after a
-  move), `hb_get_state` keys, what a click reaches (`consumed_by`, `covered_by`), `hb_entities` / `hb_click_entity` /
-  `hb_walk_to` / `hb_flow step`, widgets, mute, journal facts, `hb_set_time_of_day` (set it back to `"off"`), the
-  Debug toggle keys (`c h g v p` - put them back), `hb_wait_for` (fires on ANY condition), status timers, screenshot
-  bursts, the logout save proof and the loading screen: `agent_bridge_playbook.md` (the index; sidecars for sects. 2-7 are in `agent_bridge_playbook/`). Read it before driving.
+- **The bridge surface is in the playbook, not here** (`agent_bridge_playbook.md`, the index; sidecars in
+  `agent_bridge_playbook/`): read it before driving. Put back what you flip: `hb_set_time_of_day` to `"off"`, the
+  Debug toggle keys (`c h g v p`).
 
 # Fixtures
 
-- **Request a pool account from the PM** (HB-0205, user rule 2026-09-30): SendMessage to `main` with the
-  purpose and how long. The PM checks one out (`pool01`..`pool10`, one character each, `Pool01`..`Pool10`),
-  which resets that character to the standard kit - level 8, int 26, 5 unspent points, dagger / shield /
-  boots worn, wizard hat, potions, meat, slime jelly, 10000 gold, and heal, stamina_recovery, defense_shield
-  and recall - and replies with the account and character names. The kit is seeded, not earned: say so in
-  the report. (Until 2026-09-30 each run made its own account; `hb_player` was rebuilt empty on 2026-09-29.)
+Accounts, the kit fixture and the raw-socket fallback: `agent_bridge_playbook/8-test-fixtures-and-direct-wire.md`
+and `2b-reusable-flows.md`. Only what those lack:
+
+- **Request a pool account from the PM** (SendMessage to `main`: purpose and how long). The kit
+  is level 8, int 26, 5 unspent points, dagger / shield / boots worn, wizard hat, potions, meat, slime jelly,
+  10000 gold, and heal, stamina_recovery, defense_shield and recall. The kit is seeded, not earned: say so in
+  the report.
   **Three kit facts that are by design, not findings** (HB-0256): the character starts at 30 HP so a potion,
   a meal and Heal each move the bar, so heal before going near a creature (town slimes will kill it); it has
   no summon spell, so summon behaviour is `unverified`; and buy-back rows from earlier leases stay in
   `hb_gamedata.buyback_history` across a re-kit, so the shop can open with rows you did not sell.
-  The kit is the parameterized `player_test_kit_fixture.sql` (`@kit_account`, `@kit_character`, set in the same
-  mysql session; two rows, gold and the wizard hat, carry a NULL `current_durability` on purpose, HB-0135). You
-  never run it: `checkout` runs `Invoke-HbMysql -AllowWrite -Schema hb_player -Query "SET @kit_account =
-  '<account>', @kit_character = '<Character>'" -InputFile stage\server\db\dev\player_test_kit_fixture.sql`
-  and reads the kit back. A kit for a different character is a request to the PM, like the account.
-- **Read your entry's password read-only**, never print it: `python src/tools/test_accounts/test_accounts.py
-  password --account <name> --identity-file <your .claude/scratch/test/<task>/ path>` writes an hb_driver
-  identity file for `hb_flow.py --identity` (delete it with your scratch), or from Python
-  `test_accounts.identity_for("<name>")`. `list` / `show` print the pool masked. The store
+  Two kit rows, gold and the wizard hat, carry a NULL `current_durability` on purpose (HB-0135). You never run
+  the kit fixture; a kit for a different character is a request to the PM, like the account.
+- **Read your entry's password read-only, never print it**; the identity file goes under your
+  `.claude/scratch/test/<task>/` and is deleted with it. `list` / `show` print the pool masked. The store
   (`working/test_accounts/accounts.json`) is the PM's alone: never write it, and never run `provision`,
   `checkout`, `kit` or `release`.
-- **Leave the character logged out and tell the PM when you are done**, so it can be released. Make your own
-  account (New Account page) only when the PM says the pool is exhausted. Never touch `ShadowEvil` - it is the
-  user's.
 - A new character has no faction (faction selection is unbuilt), and the faction and SyncProbe fixtures in
   `stage/server/db/dev/` are not wired to the pool: a test that needs a faction is `unverified` - say so.
 - **Gold and items cannot be earned** (2026-09-29): monsters drop nothing, so gold and gear come only from the
@@ -250,10 +213,9 @@ This is the whole job, so it is spelled out.
   no INSERT/DELETE. `player_db.write_position` (`hb_driver`) enforces every one of these conditions; use it
   rather than a hand `UPDATE`. It refuses a pool character (shared, so not "created by this tooling"): a pool
   run that needs a position moved asks the PM.
-- A practice `dummy` at about tile **(136,33)** near the town spawn, attackable. The town map (`default`)
-  also has ~120 aggressive slimes, which kill a level 1 character in about 50 s.
-- **Peace stance deals ZERO damage** and plays a bow motion; only combat stance lands hits. Toggle
-  with Tab and confirm through `hb_probe`'s `combat_stance`. Ctrl+R latches running.
+- The town map (`default`) has ~120 aggressive slimes, which kill a level 1 character in about 50 s.
+  Stance: `agent_bridge_playbook/5-end-to-end.md`; the practice dummy: `8-test-fixtures-and-direct-wire.md`.
+  Ctrl+R latches running.
 
 # Coordination
 

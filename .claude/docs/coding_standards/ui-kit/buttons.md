@@ -110,13 +110,28 @@ glyph is `set_icon`, another look is a property.
 
 - **Size is the rect.** The button draws at the rect you pass (at least `button_min_size`); place it through
   `kit_button::place` so the rect and the draw agree.
-- **Activation is release-inside** (index, "Before writing UI"): fires on a left release inside a press that began
+- **Activation is release-inside** (section "The activation rule" below): fires on a left release inside a press that began
   inside; dragging off cancels. A disabled button still takes (and swallows) the press so it never reaches what is
   behind it.
 - **A held press needs a `cancel_press()`** and its owner's call (a dialog forwards in `cancel_page_press()`).
 - **Every popup has a button** and the primary label is bold: `popups.md`.
 - Colours: `ui_colors::button_label`, `button_label_shadow`, `button_label_disabled`; icon
   button inks `ui_colors::icon_button_*`. Never a literal.
+
+## The activation rule: release-inside (HB-0618)
+
+- **The kit's one activation rule is release-inside** (HB-0618, 2026-10-16). A pressable that runs an action fires on
+  a left RELEASE inside a press that began inside it, and draws its pressed frame while held. That covers the kit
+  button, the icon button, the toggle (every checkbox row), the chip, the return pill and the window close X.
+  Dragging off before the release cancels. The pointer state is `press_state`, never hand-written hover booleans.
+  Selectors (a tab, a segmented choice, a list row, opening a dropdown) still pick on the press, because a pick is
+  not an action. Every release reaches every window and, in a dialog, its header, footer and body controls
+  wherever it lands; only the control that took the press fires or consumes it, so nothing stays armed.
+  `press_state::handle` is the one pointer core (kit_button, icon_button), and the button plays its own click.
+  A modal opening cancels what is held beneath it without a release: every held control (pressables, slider
+  and scrollbar thumbs, text drag-selects, a window move or resize) has a `cancel_press()`, a dialog forwards its
+  own in `cancel_page_press()`, and the in-game screen's chat block and NPC bar let go through the manager's
+  `set_on_modal_opened`. A new held control gets its `cancel_press()` and its owner's call in the same change.
 
 ## Latched and focused looks (HB-0620)
 

@@ -21,15 +21,12 @@ _Entry of the UI kit index (`../ui-kit.md`, sect. 14). Read before writing or ch
   "waiting for..." screen should only have a button after N seconds, as a standard rule."). A busy / "waiting for" /
   "entering" popup shows no button at first; after one shared, named delay it shows a Cancel that returns to the
   screen the wait started from (character select or login). The delay is one constant (5 s, user 2026-10-03), never per-popup literals. The constant is `waiting_popup_cancel_delay_seconds` in `screen.h`; the reference is `entering_dialog`.
-- Hook P1 (log-only, `.claude/hooks/RULES.md` sect. 29) flags a popup-shaped `src/client` file with no button draw
-  (P1d) and an Esc/any-key prompt lang key (P1k); `// popup-ok: <why>` marks a file that only looks like a popup.
 - **Popups sit dead centre of the window** (user rule, 2026-10-05: "all popup/alert dialogs should sit in the exact
   center of the width and height of the window, regardless of UI content unless with reason, which no popups
   currently do today."). Centre on the whole window's width AND height, never on the view above the HUD band or
   the 640x480 classic view; the HUD, action bar and open windows do not shift it. An exception needs a stated reason
   in a comment at the placement call (none exists today). Placement goes through `dialog::center_in_window`; a popup
-  says so with `is_popup()` and the dialog manager keeps it centred. Hook P2 (log-only, `.claude/hooks/RULES.md`
-  sect. 30) flags view-height placement and hand-rolled centring in a popup; `// centre-ok: <why>` marks an exception.
+  says so with `is_popup()` and the dialog manager keeps it centred.
 
 ## Use it when / don't
 

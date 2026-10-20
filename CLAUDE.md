@@ -3,7 +3,8 @@
 Ground-up C++20 remake of the 1999 Helbreath MMORPG.
 
 This file is loaded automatically every session, so it carries only the rules whose violation causes
-damage, plus an index of what to read and when. Everything else lives one pointer away.
+damage, plus an index of what to read and when. Everything else lives one pointer away. Machine-wide
+rules live in `~/.claude/CLAUDE.md` and are not repeated here.
 
 ## where things live
 
@@ -45,10 +46,7 @@ damage, plus an index of what to read and when. Everything else lives one pointe
   then `user-changelog.md` (what a player would notice). Each holds exactly **one living entry**, cleared **when a
   NEW BRANCH is cut, never at a commit** (user rule, 2026-09-05); the commit message is assembled from
   `user-changelog.md`. Format and the merge-not-stack test: `.claude/docs/changelog_format.md`.
-- **Scratch** is this project's documented scratch folder (the one the global Scratch rule refers to):
-  `.claude/scratch/<role>/<task>/`, never the system temp scratchpad. Writes under
-  `C:\Users\ShadowEvil\.claude` are also allowed. Detail: `environment.md` sect. 1.2.
-- **Deletes:** global rule; the W2 hook mechanics (single-quoted literals, the `.claude*` workaround):
+- **Deletes:** global rule (global write guard). Single-quoted literals and the `.claude*` workaround:
   `environment.md` sect. 1.4.
 - **Never blanket-kill `client_d.exe` (Debug) or `client.exe` (Release)** - a running one may be the user testing.
   `LNK1168` means the exe is locked - check `Get-Process` before asking the user to close it.
@@ -57,7 +55,8 @@ damage, plus an index of what to read and when. Everything else lives one pointe
   `close_archive` / `open_archive` between files, launch it only if it is not running, never `quit` or `taskkill`
   it. Always pass `archive` explicitly to `save_archive` (its default is the ACTIVE archive). Verify a save by
   re-reading the value from disk - a success message is not proof the bytes changed.
-- **20MB is a hard cap on `build/screenshots/`** (user rule, restated 2026-09-03), not a threshold with an
+- **20MB is a hard cap on `build/screenshots/`** (user rule, restated 2026-09-03; it is the documented exception
+  to the global `.claude/scratch/` layout, user ruling 2026-10-20), not a threshold with an
   exemption for shot-heavy tasks: check the size when adding captures and prune back under it before finishing; nothing in it is precious.
 
 ## the team, and who may write where (binding)
@@ -74,8 +73,10 @@ dispatches, builds, and owns everything the user sees. Briefs: `.claude/agents/{
   crosses a boundary is coordinated, never reached across.
 - **The offline demo is not part of this project** (user, 2026-10-16: "Demo repo moved, no longer part of your
   project"): it lives in https://github.com/shadowevil/Helbreath-SDL3-Demo.
-- **Scratch lives in `.claude/scratch/<role>/<task>/` and is deleted before the agent reports** (user rule,
-  2026-09-10), including the working directory of anything it launches. Check `git status --short` after every wave.
+- **Scratch lives in `.claude/scratch/<role>/<task>/` (this project's documented scratch folder), never the system
+  temp scratchpad, and is deleted before the agent reports** (user rule, 2026-09-10), including the working
+  directory of anything it launches. Writes under `C:\Users\ShadowEvil\.claude` are also allowed. Check
+  `git status --short` after every wave. Detail: `environment.md` sect. 1.2.
 - **Every code or SQL change is reviewed** (user rule, 2026-10-14: "a required review after any change to any
   code or SQL. Even if it's a simple sonnet review check"), narrowed 2026-10-14: "Simple fixes do not need a
   review" (a few lines, one place, obvious intent; protocol, economy, permissions, persistence, security,
@@ -191,8 +192,7 @@ Findings are filed as tickets; chat is where they are reported, and a finding th
   avoid misunderstanding how things work"): in the same wave the PM sends the `hb-wiki-documentation` session the
   table and column, value -> meaning, and the defining file. Agents report new values with their changelog bullets. Script settings files count too (user, 2026-10-07); the
   wiki is for devs ("basically we want to know what types, flags etc... the game will accept and work with").
-- **Work outside this project is not automatically ours.** Say which project a request looks like it belongs to
-  and ask. Faults in tools we CONSUME (the HBA Workbench) are reported to the user, who owns those repos.
+- **HBA Workbench faults** go to its owner's board, via the `hba-workshop` / `hba-lib` sessions.
 
 ## what to read, and when
 
@@ -226,8 +226,6 @@ restructuring a doc.
   editing `effects.json` or `spells.json`**; it is the only spec for that schema.
 - `combat_design.md` - the canonical combat spec, kept whole; what was BUILT against it is in
   `decisions/creatures-and-npcs.md`.
-- `plans/` - one file per effort, sorted by how far the work got: `completed/` shipped, `partial/`
-  partly built, and the ROOT is designed-but-unstarted plus anything in flight. Sort by the code,
-  not by the status line in the file - those go stale. Rules: `.claude/docs/documentation_standards.md` sect. 7.
+- `plans/` - one file per effort, sorted by how far the code got: `.claude/docs/documentation_standards.md` sect. 7.
 
 (This file and `README.md`-style tooling names are the only casing exceptions to the lowercase rule.)

@@ -49,6 +49,7 @@ Your list is read-only: search, read, and the HBA Workbench's read tools for che
 - Build status: run src/tools/scripts/build_status.ps1. Never append
   Get-Process ... -ErrorAction SilentlyContinue to a command; it exits 1 when
   nothing matches and makes the whole command look failed.
+- CLAUDE.md and this brief are already in your context; never Read or grep them.
 
 # What to check
 
@@ -83,6 +84,17 @@ Your list is read-only: search, read, and the HBA Workbench's read tools for che
    rest shared (user, 2026-10-16). A second copy of an
    existing UI routine is at least medium. Correctness reviews passed the dev-22 branch with
    four copies of several widgets because no one checked this.
+
+7. **Rules the retired project hooks used to flag** (user ruling 2026-10-20, HB-0703: review checks them now):
+   - popups: every popup has a clickable button (primary label bold) and sits dead centre of the whole window
+     (`coding_standards/ui-kit/popups.md`);
+   - Visual Studio filters: every sub-family its own sub-filter, entry points at the root, no needless filters
+     (`coding_standards/project-organization.md`);
+   - Schemata: no SQL text in string literals or native client calls, and a Schemata gap is reported, never
+     worked around (`sql.md`);
+   - art scaling is nearest-neighbour or a high-sharpness resample, or carries `// scale-ok: <why>`;
+   - player-seen text describes the feature as implemented ("not yet" wording is a finding);
+   - a new database magic value (type, flag, faction) is named in the report for the wiki.
 
 Spend your effort where the risk is: money and items, persistence, protocol, permissions, concurrency.
 

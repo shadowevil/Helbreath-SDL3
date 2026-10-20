@@ -6,8 +6,8 @@ How to drive and inspect the **running** client for testing - screenshots, synth
 state - without relaunching it per check. This captures the hard-won specifics (coordinate model,
 combat quirks, screen layouts, test fixtures) so you do not rediscover them.
 
-- **Tool reference** (schemas, install): `src/tools/agent_mcp/README.md`.
-- **Architecture / why**: `.claude/design/decisions/agent-test-harness.md`.
+- **Tool reference** (schemas, install): `src/tools/agent_mcp/README.md`. Read when you need a tool's exact arguments or the MCP install steps.
+- **Architecture / why**: `.claude/design/decisions/agent-test-harness.md`. Read before changing the bridge or adding testing capability.
 - This file is the **operational playbook**: launch -> log in -> create a character -> play.
 
 ## Binding rules (stated here in full; the sidecars carry the detail)
@@ -27,7 +27,7 @@ combat quirks, screen layouts, test fixtures) so you do not rediscover them.
 
 ## Contents
 
-- **1 how it fits together** - below, in full.
+- **1 how it fits together** - this file, sect. 1 below, in full: the agent -> MCP -> client topology, the client as listener, ports and the debug-only build. Read when a connection fails, when a port or `--no-agent-bridge` question comes up, or before your first session.
 - **2 launch a client** - build Debug, run `client_d.exe` from `bin/client` in a real window (never `SDL_VIDEODRIVER=offscreen`), the closed `--start-screen` set, the loading screen is reachable, a minimized client returns stale frames, the `build/bin` fallback, dev servers and `.mcp.json` registration. Read before launching a client or when its first screenshots look stale.
   -> [`agent_bridge_playbook/2-launch-a-client.md`](agent_bridge_playbook/2-launch-a-client.md)
 - **2a several clients at once** - one port and one MCP connection per client, the `client` handle, `hb_clients`, `hb_parallel`, what "at the same moment" buys. Read before a test needing two or more characters together.
@@ -48,7 +48,7 @@ combat quirks, screen layouts, test fixtures) so you do not rediscover them.
   -> [`agent_bridge_playbook/5-end-to-end.md`](agent_bridge_playbook/5-end-to-end.md)
 - **6 widgets by name** - `hb_widgets` / `hb_click_widget`, widget ids, and the old logical 640x480 coordinates as a fallback. Read before clicking any menu or dialog control. Its `## Gotchas`: stale widget bounds.
   -> [`agent_bridge_playbook/6-widgets-by-name.md`](agent_bridge_playbook/6-widgets-by-name.md)
-- **7 gotchas (a map)** - the expensive discoveries now live at the end of the sidecar for their area, under `## Gotchas`: stance and login field (5), camera lock and HUD clicks (4), state keys, held modifiers, drags, screenshot size, double-click, batch budget (3), wait ordering (3b), attack modes, the two-click cast, silent world clicks, facing, pickup (3c), stale widget bounds (6), maps, hashed passwords, dummy placement (8). Sect. 7 holds the topic -> sidecar table for old citations; read the `## Gotchas` of the area you are driving, and before calling a feature broken.
+- **7 gotchas (a map)** - the expensive discoveries now live at the end of the sidecar for their area, under `## Gotchas`: stance and login field (5), camera lock and HUD clicks (4), state keys, held modifiers, drags, screenshot size, double-click, batch budget (3), wait ordering (3b), attack modes, the two-click cast, silent world clicks, facing, pickup (3c), stale widget bounds (6), maps, hashed passwords, dummy placement (8). Sect. 7 holds the topic -> sidecar table for old citations. Read it when resolving an old "playbook sect. 7" citation, read the `## Gotchas` of the area you are driving, and read before calling a feature broken.
   -> [`agent_bridge_playbook/7-gotchas.md`](agent_bridge_playbook/7-gotchas.md)
 - **8 test fixtures + direct-wire check** - the PM's account pool, the kit and other fixtures, shops, faction tests, the training dummy, `hb_text` first-character trap, slot order, multi-instance screenshots, server DBs, and the raw-socket Python snippet (reply nests fields under `result`). Read before using an account or fixture, or when the MCP tools are absent. Its `## Gotchas`: town vs monster maps, hashed passwords, the ranged dummy spawn.
   -> [`agent_bridge_playbook/8-test-fixtures-and-direct-wire.md`](agent_bridge_playbook/8-test-fixtures-and-direct-wire.md)

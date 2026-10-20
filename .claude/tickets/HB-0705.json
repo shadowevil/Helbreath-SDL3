@@ -1,0 +1,18 @@
+{
+  "id": "HB-0705",
+  "summary": "Adopt project standards: CLAUDE.md, briefs, docs, tool tickets",
+  "status": "in_progress",
+  "severity": "low",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-20T20:51:26Z",
+  "updated": "2026-10-20T20:51:26Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "adopt-project-standards run 2026-10-20 (user approved waves 1-4). Baseline .claude/metrics/adoption-baseline-2026-10-20.txt. Wave 1 CLAUDE.md, wave 2 agent briefs, wave 3 docs (retired-hook wording, ui-kit index, decisions index, performance_measurement split, playbook/workbench WHENs), wave 4 tool tickets. build/screenshots stays as the documented exception to the global scratch layout (user). Re-measure with --since 2026-10-20 after ~50 dispatches.\n"
+}

@@ -1,0 +1,18 @@
+{
+  "id": "HB-0706",
+  "summary": "hb_cast_at fails 72%: stale object ids; resolve target at call time",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-20T20:52:24Z",
+  "updated": "2026-10-20T20:52:24Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "Measured (adopt-project-standards baseline 2026-10-20, all retained subagent transcripts): mcp__helbreath-client__hb_cast_at failed 23 of 32 calls (72%). 12 of the 23 are 'no entity with object_id N is known' - the id came from an earlier hb_entities and went stale (the entity despawned, re-spawned or left view) before the cast; the rest are an unlearned spell, a blocked click and similar legitimate refusals.\n\nAsk: (1) let hb_cast_at resolve its target by object_id, by name, or 'nearest <name>' at call time, so the agent need not carry an id across calls; (2) when an id is unknown, say so with the hint that ids go stale between hb_entities and the cast, and list the nearest candidates by name. Area: src/tools/agent_mcp/agent_mcp.py (hb_cast_at) and the client bridge's cast_at if the resolution belongs client-side. Re-measure the error rate after.\n"
+}

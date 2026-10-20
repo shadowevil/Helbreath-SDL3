@@ -28,13 +28,13 @@ Why, and the history: [`5.1`](hba-workbench-mcp/5.1-saving-and-one-archive.md).
 
 - **1 connect** - endpoint (`127.0.0.1:4000`, not the 8787 default), bearer token, `--mcp` launch and single-instance forwarding, relaunch when closed, tools load at session start only. Read when the tools are absent or unresponsive.
   -> [`hba-workbench-mcp/1-connect.md`](hba-workbench-mcp/1-connect.md)
-- **2 permission modes** - below, in full.
-- **3 tools** - the full surface with arguments.
-  - **3.1 Observe tools** (read, navigate, screenshot, animation preview, `reload_archive`, `quit`) -> [`3.1-observe-tools.md`](hba-workbench-mcp/3.1-observe-tools.md)
-  - **3.2 Full tools** (frame edits, pivots, entries, `save_archive`, extract, settings) -> [`3.2-full-tools.md`](hba-workbench-mcp/3.2-full-tools.md)
+- **2 permission modes** - this file, sect. 2 below, in full: Off / Observe / Full and which tools each exposes. Read when a tool is hidden or refused, or before relying on a mutation tool.
+- **3 tools** - the full surface with arguments, in two sidecars. Read the one for the call you are about to make.
+  - **3.1 Observe tools** (read, navigate, screenshot, animation preview, `reload_archive`, `quit`) -> [`3.1-observe-tools.md`](hba-workbench-mcp/3.1-observe-tools.md). Read before calling an inspection tool you have not used this session.
+  - **3.2 Full tools** (frame edits, pivots, entries, `save_archive`, extract, settings) -> [`3.2-full-tools.md`](hba-workbench-mcp/3.2-full-tools.md). Read before any edit, save, delete or extract call.
 - **4 the loop** - perceive -> navigate -> screenshot -> edit/save, plus the recipe for aligning a multi-frame effect animation from the 1999 pak. Read before your first edit session.
   -> [`hba-workbench-mcp/4-the-loop.md`](hba-workbench-mcp/4-the-loop.md)
-- **5 notes and gotchas** (the archive-corrupting and animation-destroying mistakes live here)
+- **5 notes and gotchas** (the archive-corrupting and animation-destroying mistakes live here). Read the one matching your edit before saving or changing pivots:
   - **5.1 saving, one archive, paths** - atomic self-proving saves, the wrong-file save of 2026-07-25, `quit` vs `taskkill`, memory vs disk reads, no "save as", JSON path escaping. Read before ANY save or before opening a second archive. -> [`5.1-saving-and-one-archive.md`](hba-workbench-mcp/5.1-saving-and-one-archive.md)
   - **5.2 pivots and alignment** - frame edits target the current sheet, pivots are the motion path, `center_all_pivots` and `distribute_pivots` overwrite everything, reading a sheet's pivot state, Guides vs numeric measurement. Read before any bulk pivot change. -> [`5.2-pivots-and-alignment.md`](hba-workbench-mcp/5.2-pivots-and-alignment.md)
 

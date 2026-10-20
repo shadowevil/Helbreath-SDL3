@@ -1,5 +1,7 @@
 # database versioning
 
+*Kept whole (assessed 2026-10-20, HB-0705): one continuous argument (layers, the two numbers, bring-up, change, migrate) that each later section presupposes, read start to finish when touching schema versioning. Contents: The three layers, Two numbers, How a schema is brought up, Changing the schema, Authoring a data migration, The retired `schema_migrations` table, Upgrading an old-shape database, Verifying, History.*
+
 How the versioning standard reaches the databases, and how a database's shape is versioned at all.
 The release rules ([`release_versioning.md`](release_versioning.md)) and Build ID rules
 ([`build_id.md`](build_id.md)) are unchanged here - this page says how a database records which of

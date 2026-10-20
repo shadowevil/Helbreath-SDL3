@@ -11,11 +11,11 @@ not remembered - each one is cited so it can be re-checked when it rots.
 
 - **1.1 shells** - PowerShell 5.1 has no `&&` / `||`, double-quoted strings eat backticks, the Bash tool mangles MSBuild switches. Read before your first command of a session, or when a command fails for a parse or quoting reason.
   -> [`environment/1.1-shells.md`](environment/1.1-shells.md)
-- **1.2 write scope** - writes stay inside the repo (`W3`, global guard), nothing under `working/` or `.claude/scratch/` is tracked (`G1`), scratch goes in `.claude/scratch/<role>/<task>/` (gitignored). Read before writing, copying or moving anything outside `src/` and `stage/`, or when a hook rejects a write.
+- **1.2 write scope** - writes stay inside the repo (global write guard), nothing under `working/` or `.claude/scratch/` is tracked, scratch goes in `.claude/scratch/<role>/<task>/` (gitignored). Read before writing, copying or moving anything outside `src/` and `stage/`, or when a hook rejects a write.
   -> [`environment/1.2-write-scope.md`](environment/1.2-write-scope.md)
 - **1.3 backups and leftover databases** - `backup.ps1` verbs (`save` / `list` / `purge` / `restore`) and the restore caveat, the 48 h set purge, `__pd_` copies and `hb_verify_*` schemas. Read before editing or deleting an existing file, at a checkpoint, or on spotting a stray schema.
   -> [`environment/1.3-backups.md`](environment/1.3-backups.md)
-- **1.4 deletes** - fully qualified paths only, wildcards in the final file-name segment only, single-quoted targets are literal (`W2`), and the `.claude*` protected-path refusal with its Bash `rm` workaround. Read before typing any `rm` / `rmdir` / `del` / `Remove-Item`, or when `W2` refuses one.
+- **1.4 deletes** - fully qualified paths only, wildcards in the final file-name segment only, single-quoted targets are literal (global write guard), and the `.claude*` protected-path refusal with its Bash `rm` workaround. Read before typing any `rm` / `rmdir` / `del` / `Remove-Item`, or when the global write guard refuses one.
   -> [`environment/1.4-deletes.md`](environment/1.4-deletes.md)
 
 **Sect. 2 - build and deploy** (two sub-sidecars)
