@@ -4,7 +4,7 @@
 Reads each library's licence from its own folder under external/ (per the rule in
 external/readme.md that vendored files keep their upstream licence alongside them) and writes
 one banner-delimited document to stage/client/licenses/THIRD-PARTY-NOTICES.txt, which the client
-deploy copies next to client.exe.
+deploy copies next to the client exe (client.exe / client_d.exe).
 
 Change tracking is by CONTENT, not a sidecar hash file: the document is composed in memory and
 written only when it differs from what is already on disk. So the output's timestamp moves only
@@ -16,7 +16,7 @@ stale licence in a document that claims to describe what ships.
 
 Run after adding, removing or updating any vendored library:
     python src/tools/scripts/gen_third_party_notices.py
-The client deploy (deploy_assets.ps1 -Side client) runs it automatically.
+The client deploy (deploy_assets.py --side client) runs it automatically.
 """
 import hashlib
 import io

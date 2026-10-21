@@ -39,7 +39,7 @@ from PIL import Image, ImageDraw, ImageFont  # noqa: E402
 
 REPO = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
 DEFAULT_MAPS_DIR = os.path.join(REPO, "stage", "shared", "maps")
-DEFAULT_OUT_DIR = os.path.join(REPO, "working", ".claude-working", "pm", "rock_maps")
+DEFAULT_OUT_DIR = os.path.join(REPO, ".claude", "scratch", "rock_maps")
 SEED_DIR = os.path.join(REPO, "stage", "server", "db", "world", "data")
 SCALE = 4
 HEADER_HEIGHT = 40

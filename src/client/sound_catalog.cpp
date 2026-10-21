@@ -135,6 +135,13 @@ namespace hb::client::sound_catalog
 					out.reach_edge_db = authored;
 				}
 			}
+			if (node.contains("tags") && !node.at("tags").is_null())
+			{
+				for (const auto& tag : node.at("tags"))
+				{
+					out.tags.push_back(tag.get<std::string>());
+				}
+			}
 			return true;
 		}
 
@@ -205,8 +212,17 @@ namespace hb::client::sound_catalog
 		catalog_store& data = store();
 		data.sounds.clear();
 		data.by_name.clear();
+		data.by_tag.clear();
 		const bool sounds_ok = load_bytes(sounds_bytes, "sounds", false, data, "sounds.json");
 		const bool music_ok = load_bytes(music_bytes, "tracks", true, data, "music.json");
+		// the sounds vector has stopped growing, so these views stay put until the next load
+		for (const sound_def& sound : data.sounds)
+		{
+			for (const std::string& tag : sound.tags)
+			{
+				data.by_tag[tag].push_back(sound.id);
+			}
+		}
 		log_load_summary(data);
 		return sounds_ok && music_ok;
 	}
@@ -251,6 +267,17 @@ namespace hb::client::sound_catalog
 		const catalog_store& data = store();
 		const auto found = data.by_name.find(std::string{id});
 		return found != data.by_name.end() ? &data.sounds[found->second] : nullptr;
+	}
+
+	std::span<const std::string_view> ids_with_tag(std::string_view tag)
+	{
+		const catalog_store& data = store();
+		const auto found = data.by_tag.find(std::string{tag});
+		if (found == data.by_tag.end())
+		{
+			return {};
+		}
+		return found->second;
 	}
 
 } // namespace hb::client::sound_catalog

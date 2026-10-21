@@ -4,12 +4,12 @@
 	python src/tools/agent_mcp/hb_flow.py --help            # every flow
 	python src/tools/agent_mcp/hb_flow.py <flow> --help     # its options
 
-Each call is its own process, so state that must outlive it lives in files under working/: the
+Each call is its own process, so state that must outlive it lives in files under .claude/scratch/: the
 identity (account + password), the pid file (what this tooling launched), the client-file backup
 (client.json byte copy) and the logout proof (for a position write). Output is JSON on stdout, ASCII
 only; a failure prints `ERROR: ...` on stderr and exits 1. A password is never printed.
 
-Typical run (scratch = working/.claude-working/<role>):
+Typical run (scratch = .claude/scratch/<role>/<task>):
 	hb_flow.py identity-new   --file <scratch>/ident.json
 	hb_flow.py launch         --port 8799 --pid-file <scratch>/pids.txt --backup-dir <scratch>/client_files
 	hb_flow.py create-account --port 8799 --identity <scratch>/ident.json
@@ -44,7 +44,7 @@ bridge.agent_mcp.log = lambda message: None
 
 def repo_path(value):
 	"""A path argument as an absolute path: a relative one is resolved against the repo root (not the
-	cwd), so `working/.claude-working/x/backup` works from anywhere."""
+	cwd), so `.claude/scratch/x/backup` works from anywhere."""
 	return value if os.path.isabs(value) else os.path.normpath(os.path.join(common.repo_root, value))
 
 
@@ -268,7 +268,7 @@ def build_parser():
 		return sub
 
 	def add_proof(sub):
-		sub.add_argument("--proof-file", type=repo_path, help="write the logout-save proof here (under working/); needs --name")
+		sub.add_argument("--proof-file", type=repo_path, help="write the logout-save proof here (under .claude/scratch/); needs --name")
 		sub.add_argument("--name", help="the character that is logging out (for --proof-file)")
 		sub.add_argument("--save-timeout", type=float, default=server_logs.logout_save_wait_s)
 		sub.add_argument("--db-config", default=None, help="json with the database block (default worldserver.json)")
@@ -276,10 +276,10 @@ def build_parser():
 
 	sub = add("launch", run_launch, "launch a debug client (existing exe path), wait for its bridge, mute it")
 	sub.add_argument("--pid-file", required=True, type=repo_path,
-	                 help="append 'pid port' here (under working/; relative = from the repo root)")
+	                 help="append 'pid port' here (under .claude/scratch/; relative = from the repo root)")
 	sub.add_argument("--backup-dir", required=True, type=repo_path,
-	                 help="byte copies of client.json etc. (under working/; relative = from the repo root)")
-	sub.add_argument("--exe", help="client exe (default: bin/client/client.exe if Debug, else the Debug build)")
+	                 help="byte copies of client.json etc. (under .claude/scratch/; relative = from the repo root)")
+	sub.add_argument("--exe", help="client exe (default: bin/client/client_d.exe, else the Debug build output)")
 	sub.add_argument("--start-screen", default=client_process.default_start_screen)
 	sub.add_argument("--mute", choices=("config", "bridge", "none"), default="config",
 	                 help="config: master_muted written to client.json before launch (default); bridge: clicked")
@@ -308,7 +308,7 @@ def build_parser():
 
 	add("state", run_state, "get_state")
 	sub = add("path-bench", run_path_bench, "time the click-to-move pathfinder candidates on the live map (HB-0398)")
-	sub.add_argument("--fixture", type=repo_path, help="also save the timed map here (under working/), for path_bench.exe")
+	sub.add_argument("--fixture", type=repo_path, help="also save the timed map here (under .claude/scratch/), for path_bench.exe")
 	sub.add_argument("--repeats", type=int, help="timed runs per row (client default 3, max 20)")
 	add("widgets", run_widgets, "the widgets on screen")
 	sub = add("wait-screen", run_wait_screen, "wait for a screen id (settled)")
@@ -359,7 +359,7 @@ def build_parser():
 	sub.add_argument("--x", type=int, required=True)
 	sub.add_argument("--y", type=int, required=True)
 	sub.add_argument("--direction", type=int)
-	sub.add_argument("--snapshot-label", help="take a db_snapshot.ps1 set of hb_player with this label first")
+	sub.add_argument("--snapshot-label", help="take a db_snapshot.py set of hb_player with this label first")
 	sub.add_argument("--snapshot-set", help="or name an existing set")
 	sub.add_argument("--db-config", default=None)
 

@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Frame Namer</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header>
+	<h1>Frame Namer</h1>
+	<label>Archive <select id="archive"></select></label>
+	<span id="status" class="status"></span>
+	<span id="patched" class="patched" hidden></span>
+</header>
+<main>
+	<nav id="sheets" aria-label="Sheets"></nav>
+	<section id="stage">
+		<div class="toolbar">
+			<strong id="sheet_title">Pick a sheet</strong>
+			<span id="sheet_info" class="muted"></span>
+			<button id="save_button" type="button" class="primary" disabled>Save to archive</button>
+		</div>
+		<div id="grid" class="grid"></div>
+	</section>
+	<aside id="side">
+		<div id="selection"></div>
+		<div id="problems"></div>
+		<h3>Names</h3>
+		<div id="names"></div>
+	</aside>
+</main>
+<div id="confirm" class="confirm" hidden>
+	<p id="confirm_text"></p>
+	<button id="confirm_yes" type="button" class="primary">Confirm and save</button>
+	<button id="confirm_no" type="button">Cancel</button>
+</div>
+<script src="/app.js"></script>
+</body>
+</html>

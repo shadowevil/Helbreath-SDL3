@@ -402,6 +402,139 @@ namespace hb::shared::net
 	[[nodiscard]] std::optional<message_id> peek_message_id(const message& received);
 
 	//============================================================================
+	// build gate (HB-0573)
+	//============================================================================
+
+	// Contract v2: the release seed never crosses the wire. A token proves the sender holds it with a truncated
+	// HMAC-SHA256 over (domain tag, Build ID, clock window, the id of the request it rides on).
+
+	// 128 bits: far past guessing within one 60 s window, and half the wire cost of the full digest
+	inline constexpr std::size_t build_proof_bytes = 16;
+	using build_proof = std::array<std::uint8_t, build_proof_bytes>;
+
+	// Who built this client and its proof: the Build ID as (high << 16) | low, the clock window the proof is for, and
+	// the proof. 24 bytes LE, appended LAST on the seven login-server / world-entry requests and both hellos.
+	struct client_build_token
+	{
+		std::uint32_t build_id = 0;
+		std::uint32_t window = 0;
+		build_proof proof{};
+
+		[[nodiscard]] bool operator==(const client_build_token&) const = default;
+	};
+	inline constexpr std::size_t client_build_token_size = 24; // u32 + u32 + 16 proof bytes on the wire
+
+	// A proof is good for one minute: long enough for one request round trip, short enough that a captured one dies
+	inline constexpr std::int64_t build_proof_window_seconds = 60;
+	// One window either side absorbs a request straddling a minute edge and a small clock difference
+	inline constexpr std::int64_t build_proof_window_tolerance = 1;
+	// Separates this HMAC from any other use of the same key; bump the digit if the message layout ever changes
+	inline constexpr std::string_view build_proof_domain_tag = "HB-BUILD-PROOF-1";
+
+	// Release builds enforce the gate; Debug (DEF_CLAUDE_TESTING) admits everyone.
+#ifdef DEF_CLAUDE_TESTING
+	inline constexpr bool build_gate_enforced = false;
+#else
+	inline constexpr bool build_gate_enforced = true;
+#endif
+
+	// What a token is made with and checked against: a Build ID and the release seed (0 in Debug).
+	struct build_identity
+	{
+		std::uint32_t build_id = 0;
+		std::uint64_t seed = 0;
+	};
+
+	// This binary's own identity, one way for the client, the servers and the probes.
+	[[nodiscard]] build_identity local_build_identity();
+
+	// unix_seconds / build_proof_window_seconds, from the local clock.
+	[[nodiscard]] std::uint32_t current_build_window();
+
+	// The first build_proof_bytes of HMAC-SHA256(key = seed LE, domain tag || build_id LE || window LE || id LE).
+	[[nodiscard]] build_proof compute_build_proof(std::uint64_t seed, std::uint32_t build_id, std::uint32_t window,
+	                                              message_id request);
+
+	[[nodiscard]] client_build_token make_build_token(const build_identity& identity, std::uint32_t window,
+	                                                  message_id request);
+
+	// The client's helper: this binary's token for `request`, at the local window plus `window_offset` (the
+	// session's server_window - local window, learned from a clock_skew reply; 0 until then).
+	[[nodiscard]] client_build_token make_build_token(message_id request, std::int32_t window_offset = 0);
+
+	// Which check a token failed. absent / build_differs / proof_differs answer build_mismatch, window_skew answers
+	// clock_skew.
+	enum class build_check_result : std::uint8_t
+	{
+		admitted,
+		absent,
+		build_differs,
+		window_skew,
+		proof_differs,
+	};
+
+	struct build_check
+	{
+		build_check_result result = build_check_result::admitted;
+		std::int64_t window_delta = 0; // their window - ours; 0 when no token was read
+
+		[[nodiscard]] bool admitted() const { return result == build_check_result::admitted; }
+		[[nodiscard]] bool clock_skew() const { return result == build_check_result::window_skew; }
+	};
+
+	// The gate, in its fixed order: absent or another Build ID, then the window, then a constant-time proof compare
+	// for THEIR window and `request`. Admits everything when not enforced.
+	[[nodiscard]] build_check check_build_token(const std::optional<client_build_token>& theirs, message_id request,
+	                                            const build_identity& ours, std::uint32_t our_window, bool enforced);
+
+	// For the warning log: which check failed, the window delta, and THEIR Build ID only when it differs - never a
+	// seed or a proof.
+	[[nodiscard]] std::string describe_build_refusal(const std::optional<client_build_token>& theirs,
+	                                                 const build_check& check);
+
+	// HB-0573: refusal warnings are the one log line an unauthenticated peer can force, so they are capped: this many
+	// per interval, the rest counted and reported once by the first refusal of the next interval.
+	inline constexpr std::uint32_t refusal_log_max_per_interval = 5;
+	inline constexpr double refusal_log_interval_seconds = 60.0;
+
+	class refusal_log_limiter
+	{
+	public:
+		struct verdict
+		{
+			bool log = false;                // write this refusal's own line
+			std::uint32_t suppressed = 0;    // refusals dropped since the last report (nonzero only with log)
+		};
+
+		[[nodiscard]] verdict note(double now_seconds)
+		{
+			verdict result;
+			if (!m_started || now_seconds - m_interval_start >= refusal_log_interval_seconds)
+			{
+				m_started = true;
+				m_interval_start = now_seconds;
+				m_logged = 0;
+				result.suppressed = m_suppressed;
+				m_suppressed = 0;
+			}
+			if (m_logged < refusal_log_max_per_interval)
+			{
+				++m_logged;
+				result.log = true;
+				return result;
+			}
+			++m_suppressed;
+			return result;
+		}
+
+	private:
+		bool m_started = false;
+		double m_interval_start = 0.0;
+		std::uint32_t m_logged = 0;
+		std::uint32_t m_suppressed = 0;
+	};
+
+	//============================================================================
 	// account creation (the first protocol slice)
 	//============================================================================
 
@@ -412,6 +545,7 @@ namespace hb::shared::net
 		std::string name;     // <= account_name_size
 		std::string password; // <= account_password_size (hashed server-side, never stored)
 		std::string email;    // <= account_email_size
+		std::optional<client_build_token> build; // HB-0573: appended last; empty from a legacy client
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<account_create_request> deserialize(const message& received);
@@ -423,6 +557,8 @@ namespace hb::shared::net
 		name_taken = 1,
 		invalid_input = 2,
 		server_error = 3,
+		build_mismatch = 4, // HB-0573: the client's build is not admitted
+		clock_skew = 5, // HB-0573 v2: the token's window is too far from ours; the reply carries ours
 	};
 
 	struct account_create_response
@@ -430,6 +566,8 @@ namespace hb::shared::net
 		static constexpr message_id id = message_id::account_create_response;
 
 		account_create_result result = account_create_result::server_error;
+		// HB-0573 v2: our clock window, on the wire (trailing) only with clock_skew; 0 otherwise
+		std::uint32_t server_window = 0;
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<account_create_response> deserialize(const message& received);
@@ -478,6 +616,7 @@ namespace hb::shared::net
 
 		std::string name;     // <= account_name_size
 		std::string password; // <= account_password_size
+		std::optional<client_build_token> build; // HB-0573: appended last
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<login_request> deserialize(const message& received);
@@ -488,6 +627,8 @@ namespace hb::shared::net
 		ok = 0,
 		bad_credentials = 1,
 		server_error = 2,
+		build_mismatch = 3, // HB-0573
+		clock_skew = 4, // HB-0573 v2: the token's window is too far from ours; the reply carries ours
 	};
 
 	struct login_response
@@ -495,6 +636,8 @@ namespace hb::shared::net
 		static constexpr message_id id = message_id::login_response;
 
 		login_result result = login_result::server_error;
+		// HB-0573 v2: our clock window, on the wire (trailing) only with clock_skew; 0 otherwise
+		std::uint32_t server_window = 0;
 		std::vector<character_summary> characters; // <= character_slot_count
 
 		[[nodiscard]] message serialize() const;
@@ -516,6 +659,7 @@ namespace hb::shared::net
 		std::string name;     // <= character_name_size
 		hb::shared::game::appearance look{};
 		std::array<std::uint8_t, character_stat_count> stats{}; // str, vit, dex, int, mag, spi, agi
+		std::optional<client_build_token> build; // HB-0573: appended last
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<character_create_request> deserialize(const message& received);
@@ -529,6 +673,8 @@ namespace hb::shared::net
 		account_full = 3,
 		bad_credentials = 4,
 		server_error = 5,
+		build_mismatch = 6, // HB-0573
+		clock_skew = 7, // HB-0573 v2: the token's window is too far from ours; the reply carries ours
 	};
 
 	struct character_create_response
@@ -536,6 +682,8 @@ namespace hb::shared::net
 		static constexpr message_id id = message_id::character_create_response;
 
 		character_create_result result = character_create_result::server_error;
+		// HB-0573 v2: our clock window, on the wire (trailing) only with clock_skew; 0 otherwise
+		std::uint32_t server_window = 0;
 		std::vector<character_summary> characters; // the refreshed list on success
 
 		[[nodiscard]] message serialize() const;
@@ -553,6 +701,7 @@ namespace hb::shared::net
 		std::string account;      // <= account_name_size
 		std::string old_password; // <= account_password_size
 		std::string new_password; // <= account_password_size
+		std::optional<client_build_token> build; // HB-0573: appended last
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<change_password_request> deserialize(const message& received);
@@ -564,6 +713,8 @@ namespace hb::shared::net
 		bad_credentials = 1,
 		invalid_input = 2,
 		server_error = 3,
+		build_mismatch = 4, // HB-0573
+		clock_skew = 5, // HB-0573 v2: the token's window is too far from ours; the reply carries ours
 	};
 
 	struct change_password_response
@@ -571,6 +722,8 @@ namespace hb::shared::net
 		static constexpr message_id id = message_id::change_password_response;
 
 		change_password_result result = change_password_result::server_error;
+		// HB-0573 v2: our clock window, on the wire (trailing) only with clock_skew; 0 otherwise
+		std::uint32_t server_window = 0;
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<change_password_response> deserialize(const message& received);
@@ -587,6 +740,7 @@ namespace hb::shared::net
 		std::string account;  // <= account_name_size
 		std::string password; // <= account_password_size
 		std::string name;     // <= character_name_size
+		std::optional<client_build_token> build; // HB-0573: appended last
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<delete_character_request> deserialize(const message& received);
@@ -598,6 +752,8 @@ namespace hb::shared::net
 		bad_credentials = 1,
 		not_found = 2,
 		server_error = 3,
+		build_mismatch = 4, // HB-0573
+		clock_skew = 5, // HB-0573 v2: the token's window is too far from ours; the reply carries ours
 	};
 
 	struct delete_character_response
@@ -605,6 +761,8 @@ namespace hb::shared::net
 		static constexpr message_id id = message_id::delete_character_response;
 
 		delete_character_result result = delete_character_result::server_error;
+		// HB-0573 v2: our clock window, on the wire (trailing) only with clock_skew; 0 otherwise
+		std::uint32_t server_window = 0;
 		std::vector<character_summary> characters; // the refreshed list
 
 		[[nodiscard]] message serialize() const;
@@ -622,6 +780,7 @@ namespace hb::shared::net
 		std::string account;   // <= account_name_size (re-authenticated)
 		std::string password;  // <= account_password_size
 		std::string character; // <= character_name_size (must be owned by the account)
+		std::optional<client_build_token> build; // HB-0573: appended last
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<enter_game_request> deserialize(const message& received);
@@ -637,6 +796,8 @@ namespace hb::shared::net
 		already_in_game = 5,
 		world_unavailable = 6, // the world server did not answer in time
 		server_error = 7,
+		build_mismatch = 8, // HB-0573
+		clock_skew = 9, // HB-0573 v2: the token's window is too far from ours; the reply carries ours
 	};
 
 	// On ok the client leaves the login server and presents ticket at world_host:world_port; on failure the
@@ -646,6 +807,8 @@ namespace hb::shared::net
 		static constexpr message_id id = message_id::enter_game_response;
 
 		enter_game_result result = enter_game_result::server_error;
+		// HB-0573 v2: our clock window, on the wire (trailing) only with clock_skew; 0 otherwise
+		std::uint32_t server_window = 0;
 		std::string world_host; // <= host_name_size
 		std::uint16_t world_port = 0;
 		std::string ticket;     // ticket_hex_size
@@ -664,6 +827,7 @@ namespace hb::shared::net
 
 		std::string character; // <= character_name_size (must match the reserved entry)
 		std::string ticket;    // ticket_hex_size (single-use, from the enter-game response)
+		std::optional<client_build_token> build; // HB-0573: appended last
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<world_enter_request> deserialize(const message& received);
@@ -674,6 +838,8 @@ namespace hb::shared::net
 		ok = 0,
 		bad_ticket = 1,   // no matching reservation (wrong/expired/already-claimed ticket)
 		server_error = 2,
+		build_mismatch = 3, // HB-0573
+		clock_skew = 4, // HB-0573 v2: the token's window is too far from ours; the reply carries ours
 	};
 
 	// The world-entry blob: the spawned character's server-assigned object id, where it is, and
@@ -683,6 +849,8 @@ namespace hb::shared::net
 		static constexpr message_id id = message_id::world_enter_response;
 
 		world_enter_result result = world_enter_result::server_error;
+		// HB-0573 v2: our clock window, on the wire (trailing) only with clock_skew; 0 otherwise
+		std::uint32_t server_window = 0;
 		std::uint32_t object_id = 0;
 		std::string map_name; // <= map_name_size
 		std::int32_t x = 0;
@@ -2969,6 +3137,7 @@ namespace hb::shared::net
 		std::uint32_t owner_id = 0;            // owning OBJECT id while the owner is online (0 = nobody / free / offline)
 		std::uint64_t owner_protect_until = 0; // UTC epoch ms; before it, only owner_id may pick up (fade + gate)
 		std::uint32_t quantity = 1;            // stack quantity of this single instance (u32 so gold reaches millions)
+		std::uint16_t color_id = 0;            // the dropped copy's dye; 0 = the type's own colour
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<ground_item_appeared> deserialize(const message& received);
@@ -4132,12 +4301,14 @@ namespace hb::shared::net
 	// Both servers must run one hb_schema build (P4): well-formed and equal, never one side's word alone.
 	[[nodiscard]] bool schema_library_hashes_agree(std::string_view ours, std::string_view theirs);
 
-	// The login server's FIRST message on every new link. 66 bytes: id + the fixed 64-byte hash.
+	// The login server's FIRST message on every new link. 90 bytes: id + the fixed 64-byte hash + the build token
+	// proving for interserver_hello (HB-0573; a truncated hello is refused).
 	struct interserver_hello
 	{
 		static constexpr message_id id = message_id::interserver_hello;
 
 		std::string schema_hash; // schema_library_hash_size
+		client_build_token build{};
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<interserver_hello> deserialize(const message& received);
@@ -4147,27 +4318,36 @@ namespace hb::shared::net
 	{
 		accepted = 0,
 		refused_schema_mismatch = 1,
+		refused_build_mismatch = 2, // HB-0573
 	};
 
-	// The world's answer, carrying its own hash so the login server compares too. 67 bytes: id + u8 verdict +
-	// the fixed 64-byte hash. A refusal is followed by the world closing the link.
+	// The world's answer, carrying its own hash so the login server compares too. 91 bytes: id + u8 verdict +
+	// the fixed 64-byte hash + the build token. A refusal is followed by the world closing the link. The token is
+	// the world's proof for interserver_hello_response only on an accept; a refusal's is all zero.
 	struct interserver_hello_response
 	{
 		static constexpr message_id id = message_id::interserver_hello_response;
 
 		interserver_verdict verdict = interserver_verdict::refused_schema_mismatch; // refusing unless set
 		std::string schema_hash;                                                   // schema_library_hash_size
+		client_build_token build{};
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<interserver_hello_response> deserialize(const message& received);
 	};
 
-	// The world's verdict on a hello: accepted only when both hashes agree; always carries the world's own hash.
+	// The world's verdict on a hello: accepted only when both hashes agree AND `login_check` (check_build_token on the
+	// hello's token for interserver_hello) admits; always carries the world's own hash, and `world_token` (its proof
+	// for interserver_hello_response) only on an accept.
 	[[nodiscard]] interserver_hello_response answer_interserver_hello(const interserver_hello& hello,
-	                                                                  std::string_view world_hash);
+	                                                                  std::string_view world_hash,
+	                                                                  const build_check& login_check,
+	                                                                  const client_build_token& world_token);
 
-	// The login server's own check of the verdict: the world must accept AND echo a hash equal to ours.
-	[[nodiscard]] bool interserver_hello_accepted(const interserver_hello_response& response, std::string_view login_hash);
+	// The login server's own check of the verdict: the world must accept AND echo a hash equal to ours AND
+	// `world_check` (check_build_token on the response's token for interserver_hello_response) must admit.
+	[[nodiscard]] bool interserver_hello_accepted(const interserver_hello_response& response, std::string_view login_hash,
+	                                              const build_check& world_check);
 
 	// A wire hash made safe to log: the hash itself when well-formed, else a note of its length.
 	[[nodiscard]] std::string printable_schema_hash(std::string_view text);

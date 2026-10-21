@@ -129,6 +129,7 @@ namespace hb::client
 		static constexpr double glow_pulse_depth = 0.35;
 		static constexpr double full_alpha = 255.0;
 		static constexpr double round_to_nearest = 0.5;
+		static constexpr int glow_reach = 8; // logical px inside the card; the cards sit 1 px apart, so it stays inside
 		static constexpr std::uint8_t hover_glow_alpha = 60; // just a hint of the selection glow on hover
 		static constexpr double double_click_seconds = 0.35;
 		static constexpr double never_clicked_at = -10.0;    // far enough back that no first click is a double
@@ -215,6 +216,8 @@ namespace hb::client
 		// a wait's Cancel: abandons the request in flight and returns to the idle page
 		void cancel_request();
 		[[nodiscard]] std::string_view pending_title_id() const;
+		// HB-0573 v2: true = the clock_skew reply is consumed (resent, or the connect failed and was shown)
+		[[nodiscard]] bool resend_after_skew(std::uint32_t server_window);
 		// each returns false when `incoming` is not its response, so the caller keeps looking
 		bool on_delete_response(const hb::shared::net::message& incoming);
 		bool on_password_response(const hb::shared::net::message& incoming);
@@ -227,13 +230,13 @@ namespace hb::client
 
 		// the action row, then each dialog's answer pair; all fire on a release inside their own press
 		std::array<kit_button, button_count> m_nav_buttons{
-			kit_button{ui_widgets::kit_btn_xl_normal}, kit_button{ui_widgets::kit_btn_xl_normal},
-			kit_button{ui_widgets::kit_btn_xl_normal}, kit_button{ui_widgets::kit_btn_xl_normal},
-			kit_button{ui_widgets::kit_btn_xl_normal}};
-		kit_button m_delete_yes{ui_widgets::kit_btn_l_normal, kit_button_role::primary};
-		kit_button m_delete_no{ui_widgets::kit_btn_l_normal};
-		kit_button m_password_change{ui_widgets::kit_btn_l_normal, kit_button_role::primary};
-		kit_button m_password_cancel{ui_widgets::kit_btn_l_normal};
+			kit_button{ui_widgets::button_width::xl}, kit_button{ui_widgets::button_width::xl},
+			kit_button{ui_widgets::button_width::xl}, kit_button{ui_widgets::button_width::xl},
+			kit_button{ui_widgets::button_width::xl}};
+		kit_button m_delete_yes{ui_widgets::button_width::l, kit_button_role::primary};
+		kit_button m_delete_no{ui_widgets::button_width::l};
+		kit_button m_password_change{ui_widgets::button_width::l, kit_button_role::primary};
+		kit_button m_password_cancel{ui_widgets::button_width::l};
 
 		std::vector<hb::shared::game::player> m_characters; // one per filled slot
 		std::vector<doll> m_slot_dolls;

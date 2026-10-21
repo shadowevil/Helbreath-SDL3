@@ -1,6 +1,6 @@
 #include "profession_page.h"
 
-#include "asset_ids.h"
+#include "ui_slots.h"
 #include "content_box.h" // draw_hint_tooltip
 #include "dialog.h"      // dialog_view_height
 #include "content_cache.h"
@@ -119,7 +119,7 @@ namespace hb::client
 		m_label_line = ctx.dialog_font_label.get_line_height();
 		const int bar_height = labelled_progress_bar_height(ctx.dialog_font_label);
 		m_row_height = 2 * row_pad_y + std::max(m_name_line, bar_height);
-		m_footer_height = m_unlearn.frame_size(ctx.ui_widgets[ui_widgets::buttons]).height + 2 * footer_pad;
+		m_footer_height = m_unlearn.frame_size().height + 2 * footer_pad;
 		rebuild_list();
 	}
 
@@ -181,7 +181,7 @@ namespace hb::client
 				draw_row(target, m_list.item_rect(item), m_rows[static_cast<std::size_t>(item)], ctx);
 			}
 		}
-		m_scroll.end(target, ctx.ui_widgets[ui_widgets::content_box]);
+		m_scroll.end(target, ctx.ui_widgets[ui_widgets::scrollbar]);
 	}
 
 	void profession_page::measure_groups()
@@ -256,10 +256,10 @@ namespace hb::client
 		                                                                    : nullptr;
 	}
 
-	void profession_page::place_unlearn(const rect& footer, sprite& buttons)
+	void profession_page::place_unlearn(const rect& footer)
 	{
-		const rect size = m_unlearn.frame_size(buttons);
-		m_unlearn.place(buttons, footer.x + footer.width - size.width - footer_pad,
+		const rect size = m_unlearn.frame_size();
+		m_unlearn.place(footer.x + footer.width - size.width - footer_pad,
 		                footer.y + (footer.height - size.height) / 2);
 		m_unlearn.set_enabled(selected_row() != nullptr);
 	}
@@ -268,13 +268,13 @@ namespace hb::client
 	{
 		draw_footer_rule(target, footer);
 		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
-		place_unlearn(footer, buttons);
+		place_unlearn(footer);
 		m_unlearn.render(target, buttons, ctx.dialog_font_label, m_unlearn_label);
 	}
 
 	bool profession_page::handle_footer_event(const event& incoming, const rect& footer, screen_context& ctx)
 	{
-		place_unlearn(footer, ctx.ui_widgets[ui_widgets::buttons]);
+		place_unlearn(footer);
 		bool activated = false;
 		if (!m_unlearn.handle_event(incoming, ctx.audio, activated))
 		{
@@ -305,7 +305,7 @@ namespace hb::client
 	}
 
 #ifdef DEF_CLAUDE_TESTING
-	void profession_page::agent_widgets(std::vector<agent_widget>& out, const rect& footer, screen_context& ctx)
+	void profession_page::agent_widgets(std::vector<agent_widget>& out, const rect& footer)
 	{
 		for (int item = 0; item < m_list.item_count(); ++item)
 		{
@@ -318,7 +318,7 @@ namespace hb::client
 			add_widget_value(out, row.internal_name, widget_kind::list_item, row.name, m_list.item_rect(item),
 			                 std::string(checkbox_value(item == m_list.selected())));
 		}
-		place_unlearn(footer, ctx.ui_widgets[ui_widgets::buttons]);
+		place_unlearn(footer);
 		add_widget(out, "unlearn", widget_kind::button, m_unlearn_label, m_unlearn.bounds(), m_unlearn.enabled());
 	}
 #endif

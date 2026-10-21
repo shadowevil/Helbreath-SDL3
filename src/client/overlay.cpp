@@ -1,6 +1,6 @@
 #include "overlay.h"
 
-#include "asset_ids.h"
+#include "ui_slots.h"
 #include "content_box.h"
 #include "lang.h"
 #include "screen.h" // screen_context, waiting_popup_cancel_delay_seconds
@@ -16,11 +16,13 @@ namespace hb::client
 	overlay::overlay(screen_context& context)
 		: m_context(context)
 	{
-		const rect frame = m_button.frame_size(m_context.ui_widgets[ui_widgets::buttons]);
+		const rect frame = m_button.frame_size();
 		m_button_width = frame.width;
 		m_button_height = frame.height;
 		sprite& box = m_context.ui_widgets[ui_widgets::content_box];
-		m_border_height = box.get_frame(ui_widgets::cb_thick_bl).logical_height();
+		m_border_height = box.get_frame(ui_widgets::content_border_frame(ui_widgets::border_weight::thick,
+		                                                                 ui_widgets::eight_slice::bl))
+		                      .logical_height();
 		m_header_rise = content_box_header_rise(box, label_header_style);
 	}
 
@@ -49,7 +51,7 @@ namespace hb::client
 			return;
 		}
 		const rect button = button_rect();
-		m_button.place(m_context.ui_widgets[ui_widgets::buttons], button.x, button.y);
+		m_button.place(button.x, button.y);
 	}
 
 	void overlay::show(state new_state, std::string_view title, std::string_view text, std::function<void()> action)
@@ -175,15 +177,16 @@ namespace hb::client
 		font& body_font = m_context.font_general;
 		const rect area = panel_area();
 		// the plate stretches to the title it is about to carry (content_box.h), so a long one is never clipped
+		const title_plate plate = content_box_title_plate(box, title_font, m_title, area.width);
 		draw_content_box(target, box, area,
 		                 content_box_style{.thick_frame = true, .header = label_header_style, .show_label = true,
-		                                   .label_min_width = content_box_title_plate_width(box, title_font, m_title),
+		                                   .label_min_width = plate.plate_w, .label_extra_height = plate.extra_h,
 		                                   .bottom_ornament = false});
 
 		// the title on the header's label plate
 		if (!m_title.empty())
 		{
-			draw_content_box_title(target, box, area, title_font, m_title);
+			draw_content_box_title(target, box, area, title_font, plate);
 		}
 
 		// nothing escapes the panel even if a message is absurdly long

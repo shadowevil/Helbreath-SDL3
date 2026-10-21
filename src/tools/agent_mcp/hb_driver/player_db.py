@@ -1,6 +1,6 @@
 """Read a character's position from hb_player, and write it under the test.md guard.
 
-Access follows environment.md sect. 5 and db_schemas.ps1 exactly: mysql.exe, credentials from the
+Access follows environment.md sect. 5.1 and db_schemas.py exactly: mysql.exe, credentials from the
 `database` block of bin/server/worldserver.json (HB_DB_USER / HB_DB_PASSWORD override), and the
 password handed to the CHILD process through MYSQL_PWD - never on a command line, never printed.
 
@@ -10,7 +10,7 @@ The one write is test.md's exception, and write_position() refuses unless EVERY 
 2. it is logged out: a logout_proof from server_logs.wait_logout_saved (save queued -> session
    closed -> persistence batch), no `player entered:` for it since, and the DB row equal to that
    logged save;
-3. a db_snapshot.ps1 set of hb_player exists first - taken here from `snapshot_label`, or named by
+3. a db_snapshot.py set of hb_player exists first - taken here from `snapshot_label`, or named by
    `snapshot_set` and checked on disk;
 4. the row is re-read after the UPDATE and must equal the target.
 Only character_position (map_id, x, y, direction), one row, UPDATE only.
@@ -19,6 +19,7 @@ Only character_position (map_id, x, y, direction), one row, UPDATE only.
 import os
 import re
 import subprocess
+import sys
 
 from . import common
 from . import server_logs
@@ -49,7 +50,7 @@ def mysql_exe():
 
 
 class db_connection:
-	"""Credentials resolved like Get-HbDbConnection. The password is held, never printed."""
+	"""Credentials resolved like db_schemas.get_db_connection. The password is held, never printed."""
 
 	def __init__(self, config_path=None):
 		config_path = config_path or common.world_config_path
@@ -86,7 +87,7 @@ def _checked_name(name):
 
 def logout_proof_around(action, proof_file, name, timeout_s=server_logs.logout_save_wait_s, db_config=None):
 	"""Run `action()` (a logout, switch or quit); with `proof_file`, wait for `name`'s logout save in the world
-	log and write the proof there (under working/). The log watch is marked BEFORE the action, and the file
+	log and write the proof there (under .claude/scratch/). The log watch is marked BEFORE the action, and the file
 	and name are checked before it too, so a bad argument never costs a logout. Returns the action's result
 	dict with `logout_proof` added (and `logout_proof_file`)."""
 	watch = None
@@ -145,15 +146,14 @@ def read_position(db, name):
 
 
 def take_snapshot(label, schemas=(player_schema,)):
-	"""db_snapshot.ps1 save (through PowerShell, never Bash). Returns the set name."""
+	"""db_snapshot.py save. Returns the set name."""
 	if not label_pattern.match(label):
 		raise common.flow_error("snapshot label must be [A-Za-z0-9_.-]: {!r}".format(label))
-	command = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", common.db_snapshot_script,
-	           "save", "-Label", label, "-Schemas"] + list(schemas)
+	command = [sys.executable, common.db_snapshot_script, "save", "--label", label, "--schemas"] + list(schemas)
 	result = subprocess.run(command, capture_output=True, text=True, timeout=snapshot_timeout_s)
 	match = set_name_pattern.search(result.stdout or "")
 	if result.returncode != 0 or not match:
-		raise common.flow_error("db_snapshot.ps1 save failed: {}".format((result.stderr or result.stdout).strip()))
+		raise common.flow_error("db_snapshot.py save failed: {}".format((result.stderr or result.stdout).strip()))
 	set_name = match.group(1)
 	check_snapshot(set_name)
 	return set_name
@@ -209,7 +209,7 @@ def write_position(db, ident, name, map_ref, x, y, direction=None, logout_proof=
 	elif snapshot_label:
 		snapshot_set = take_snapshot(snapshot_label)
 	else:
-		raise common.flow_error("refused: pass snapshot_label (a db_snapshot.ps1 set is taken) or snapshot_set")
+		raise common.flow_error("refused: pass snapshot_label (a db_snapshot.py set is taken) or snapshot_set")
 	# the write
 	target_map, target_name = map_id(db, map_ref)
 	target_direction = current["direction"] if direction is None else int(direction)

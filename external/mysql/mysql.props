@@ -10,7 +10,7 @@
      The runtime DLLs (libmysql.dll plus the two OpenSSL 3 DLLs it loads) are deliberately NOT
      copied into $(OutDir). That directory is shared by every project, and the client's deploy
      copies every *.dll it finds there into bin/client - so a copy here would ship a GPL client
-     library beside the game. deploy_assets.ps1 -Side server puts them in bin/server instead.
+     library beside the game. deploy_assets.py (server side) puts them in bin/server instead.
 
      There is one libmysql.dll for both configurations - Oracle ships only a release build. That is
      safe across /MDd and /MD because the C API passes no CRT objects across the boundary.

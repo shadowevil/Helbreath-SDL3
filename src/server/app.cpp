@@ -422,6 +422,7 @@ namespace hb::server
 			check(item_service::self_test_item_sets(), "item sets: a full set grants its bonus, shared pieces count twice");
 			check(world_runtime::self_test_character_presence(), "character presence query: wire, id block and verdict");
 			check(world_runtime::self_test_interserver_hello(), "inter-server hb_schema hello: wire, ids and both verdicts");
+			check(world_runtime::self_test_build_gate(), "build gate: admission matrix, token wire and result numbers");
 			check(world_runtime::self_test_cache_update_batch(), "cache_update_batch: wire layout and round trip");
 			check(world_runtime::self_test_cache_sync_split(), "cache_sync_response: split under the payload cap");
 			check(world_runtime::self_test_chat_commands(), "chat commands: wire, parser, blob, resolve, link and audit");

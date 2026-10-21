@@ -1,9 +1,10 @@
 #include "content_box.h"
 
 #include "angles.h" // two_pi - fill_pie_sweep's hand angle
-#include "asset_ids.h"
+#include "ui_slots.h"
 #include "font.h"
 #include "rich_text.h" // the hover hint is rich text, laid out once per hint
+#include "nine_slice_batch.h" // the kit button, built whole and drawn in one call
 #include "font_cache.h" // the glyph-atlas size cache: a shrunk header title takes its atlas from here
 #include "sound_manager.h" // the kit button's click
 #include "sprite.h"
@@ -34,6 +35,27 @@ namespace hb::client
 	{
 		// free functions only (no class owns content-box drawing), so its file-local helpers share one namespace
 
+		// the content_box sheet's frames by role (ui_slots.h owns the order)
+		constexpr std::size_t frame_bar_left =
+			ui_widgets::content_header_frame(ui_widgets::header_type::bar, ui_widgets::three_slice::left);
+		constexpr std::size_t frame_bar_mid =
+			ui_widgets::content_header_frame(ui_widgets::header_type::bar, ui_widgets::three_slice::mid);
+		constexpr std::size_t frame_bar_right =
+			ui_widgets::content_header_frame(ui_widgets::header_type::bar, ui_widgets::three_slice::right);
+		constexpr std::size_t frame_ornate_left =
+			ui_widgets::content_header_frame(ui_widgets::header_type::ornate, ui_widgets::three_slice::left);
+		constexpr std::size_t frame_ornate_mid =
+			ui_widgets::content_header_frame(ui_widgets::header_type::ornate, ui_widgets::three_slice::mid);
+		constexpr std::size_t frame_ornate_right =
+			ui_widgets::content_header_frame(ui_widgets::header_type::ornate, ui_widgets::three_slice::right);
+		constexpr std::size_t frame_label_tl = ui_widgets::label_plate_frame(ui_widgets::nine_slice::tl);
+		constexpr std::size_t frame_label_tr = ui_widgets::label_plate_frame(ui_widgets::nine_slice::tr);
+		constexpr std::size_t frame_label_c = ui_widgets::label_plate_frame(ui_widgets::nine_slice::c);
+		constexpr std::size_t frame_corner_tl = ui_widgets::content_corner_frame(ui_widgets::box_corner::tl);
+		constexpr std::size_t frame_corner_tr = ui_widgets::content_corner_frame(ui_widgets::box_corner::tr);
+		constexpr std::size_t frame_corner_bl = ui_widgets::content_corner_frame(ui_widgets::box_corner::bl);
+		constexpr std::size_t frame_corner_br = ui_widgets::content_corner_frame(ui_widgets::box_corner::br);
+
 		// draws a sliced strip stretched into `dest` (edges, label middle, base fill)
 		void stretch(renderer& target, sprite& box, std::size_t frame, const rect& dest)
 		{
@@ -54,48 +76,52 @@ namespace hb::client
 
 		// The label plate riding header type 2's centre. It keeps its default share of the panel until
 		// `min_width` asks for more, then stretches (9-slice, never a scaled bitmap).
-		void label_geometry(sprite& box, const rect& area, int min_width, rect& label)
+		void label_geometry(sprite& box, const rect& area, int min_width, rect& label, int extra_h = 0)
 		{
 			constexpr float label_width_fraction = 0.465f; // label width as a fraction of the panel width (header 2; -25%)
 			constexpr int label_lift = 11; // px the label plate sits above the header's vertical centre
 			constexpr float label_drop_fraction = 0.25f; // then drop it back down this fraction of its own height
 
-			const int header_h = box.get_frame(ui_widgets::cb_header2_left).logical_height();
+			const int header_h = box.get_frame(frame_bar_left).logical_height();
 			const int header_y = area.y - header_h + header2_drop;
-			const int left_w = box.get_frame(ui_widgets::lbl_tl).logical_width();
-			const int right_w = box.get_frame(ui_widgets::lbl_tr).logical_width();
+			const int left_w = box.get_frame(frame_label_tl).logical_width();
+			const int right_w = box.get_frame(frame_label_tr).logical_width();
 			const int label_h = label_plate_height;
 			const int caps = left_w + right_w; // the two decorative ends: the narrowest plate that still has a shape
 			const int default_w = static_cast<int>(static_cast<float>(area.width) * label_width_fraction);
 			int label_w = std::max({default_w, min_width, caps});
 			// a stretched plate stops short of the header's end caps, never below the default plate
-			const int header_caps = box.get_frame(ui_widgets::cb_header2_left).logical_width() +
-			                        box.get_frame(ui_widgets::cb_header2_right).logical_width();
+			const int header_caps = box.get_frame(frame_bar_left).logical_width() +
+			                        box.get_frame(frame_bar_right).logical_width();
 			label_w = std::min(label_w, std::max({default_w, caps, area.width - header_caps}));
 			const int label_x = area.x + (area.width - label_w) / 2;
 			const int label_y = header_y + (header_h - label_h) / 2 - label_lift
 			                    + static_cast<int>(static_cast<float>(label_h) * label_drop_fraction);
-			label = rect{label_x, label_y, label_w, label_h};
+			label = rect{label_x, label_y, label_w, label_h + extra_h}; // a wrapped title grows the plate downward
 		}
 
 		// the close ornament at the top-right corner, and the round X seated in its recess
-		void close_geometry(sprite& box, const rect& area, rect& ornament, rect& button)
+		void close_geometry(sprite& box, sprite& close, const rect& area, rect& ornament, rect& button)
 		{
-			constexpr float close_recess_x_fraction = 24.0f / 45.0f; // recess centre as a fraction of the ornament
-			constexpr float close_recess_y_fraction = 22.0f / 55.0f; // size, so it tracks any rescaling of the art
-			constexpr int close_offset_x = 7; // nudge the close button right
-			constexpr int close_offset_y = -2; // and up
+			// the thin gold rim's centre in the 68x83 ornament frame (circle fit to the rim pixels: r 22, centre 35.3, 32.4),
+			// as a fraction of the frame so it tracks any rescaling of the art
+			constexpr float close_ring_x_fraction = 35.3f / 68.0f;
+			constexpr float close_ring_y_fraction = 32.4f / 83.0f;
+			constexpr int close_offset_x = 7; // the ornament hangs this far past the panel's right edge
+			constexpr int close_offset_y = -2; // and this far above its top edge
 
-			const int ornament_w = box.get_frame(ui_widgets::cb_close_ornament).logical_width();
-			const int ornament_h = box.get_frame(ui_widgets::cb_close_ornament).logical_height();
-			const int button_w = box.get_frame(ui_widgets::cb_close_normal).logical_width();
-			const int button_h = box.get_frame(ui_widgets::cb_close_normal).logical_height();
+			const int ornament_w = box.get_frame(ui_widgets::content_close_ornament_frame).logical_width();
+			const int ornament_h = box.get_frame(ui_widgets::content_close_ornament_frame).logical_height();
+			const auto x_frame = close.get_frame(ui_widgets::close_frame(ui_widgets::widget_state::normal));
+			const int button_w = x_frame.logical_width();
+			const int button_h = x_frame.logical_height();
 			ornament = rect{area.x + area.width - ornament_w + close_offset_x, area.y + close_offset_y, ornament_w,
 			                ornament_h};
-			const int recess_x = static_cast<int>(static_cast<float>(ornament_w) * close_recess_x_fraction);
-			const int recess_y = static_cast<int>(static_cast<float>(ornament_h) * close_recess_y_fraction);
-			button = rect{ornament.x + recess_x - button_w / 2, ornament.y + recess_y - button_h / 2, button_w,
-			              button_h};
+			// ring centre minus half the button, rounded to the nearest pixel (the best an integer placement reaches)
+			const float button_x = static_cast<float>(ornament_w) * close_ring_x_fraction - static_cast<float>(button_w) / 2.0f;
+			const float button_y = static_cast<float>(ornament_h) * close_ring_y_fraction - static_cast<float>(button_h) / 2.0f;
+			button = rect{ornament.x + static_cast<int>(std::lround(button_x)),
+			              ornament.y + static_cast<int>(std::lround(button_y)), button_w, button_h};
 		}
 
 		// the inset of a `radius`-px rounded corner `row` rows in from an edge: 0 on the straight, `radius` at the tip
@@ -130,12 +156,15 @@ namespace hb::client
 		constexpr std::uint64_t shape_recent_frames = 120; // a shape unused this long (~2 s) is stale
 		constexpr double shape_costly_ms = 2.0;          // a bake slower than this reports its cost
 		constexpr double pixels_per_megapixel = 1000000.0;
+		constexpr float smoothstep_a = 3.0f; // smoothstep(t) = t * t * (3 - 2t)
+		constexpr float smoothstep_b = 2.0f;
 
 		// which outline a cached bitmap traces: a rounded box, or a callout (a rounded box and its pointer as one)
 		enum class shape_kind : std::uint8_t
 		{
 			rounded_box,
 			callout,
+			glow, // a rounded box's inner glow: alpha 1 at the edge, easing to 0 over a reach (stroke_16)
 		};
 
 		// What one cached shape bitmap is: its kind, its pixel size, corner radius and ring width (0 = filled), the bottom
@@ -266,6 +295,34 @@ namespace hb::client
 			return out;
 		}
 
+		// The inner glow of a rounded box: white, alpha 1 at the edge easing (smoothstep) to 0 `reach` px inside it. The
+		// colour and strength come from the draw tint, so one bake serves every colour and pulse level.
+		[[nodiscard]] std::vector<std::uint8_t> raster_glow(const shape_key& key)
+		{
+			const float radius = static_cast<float>(key.radius_16) / shape_subpixels;
+			const float reach = std::max(static_cast<float>(key.stroke_16) / shape_subpixels, shape_edge_half);
+			const float half_w = static_cast<float>(key.width) * half;
+			const float half_h = static_cast<float>(key.height) * half;
+			std::vector<std::uint8_t> out(static_cast<std::size_t>(key.width) * key.height * rgba_channels, 0);
+			for (int row = 0; row < key.height; ++row)
+			{
+				const float py = static_cast<float>(row) + shape_edge_half;
+				for (int col = 0; col < key.width; ++col)
+				{
+					const float px = static_cast<float>(col) + shape_edge_half;
+					const float distance = rounded_box_distance(px, py, half_w, half_h, radius);
+					const float falloff = 1.0f - std::clamp(-distance / reach, 0.0f, 1.0f); // 1 at the edge, 0 at the reach
+					const float eased = falloff * falloff * (smoothstep_a - smoothstep_b * falloff);
+					const std::size_t at = (static_cast<std::size_t>(row) * key.width + col) * rgba_channels;
+					out[at] = static_cast<std::uint8_t>(channel_max_f);
+					out[at + 1] = out[at];
+					out[at + 2] = out[at];
+					out[at + 3] = channel_of(eased * edge_coverage(distance));
+				}
+			}
+			return out;
+		}
+
 		// One pixel's colour and alpha from a fill coverage and an outline coverage laid over it.
 		void put_two_tone(std::vector<std::uint8_t>& out, std::size_t at, const color& fill, float fill_cover,
 		                  const color& line, float line_cover)
@@ -370,8 +427,19 @@ namespace hb::client
 				}
 				const auto started = std::chrono::steady_clock::now();
 				// a tail's two colours are its fill and its edge; a box's are the top and bottom of its shade
-				const std::vector<std::uint8_t> rgba =
-					key.kind == shape_kind::callout ? raster_callout(key, top, bottom) : raster_shape(key, top, bottom);
+				std::vector<std::uint8_t> rgba;
+				switch (key.kind)
+				{
+				case shape_kind::callout:
+					rgba = raster_callout(key, top, bottom);
+					break;
+				case shape_kind::glow:
+					rgba = raster_glow(key);
+					break;
+				case shape_kind::rounded_box:
+					rgba = raster_shape(key, top, bottom);
+					break;
+				}
 				const double elapsed_ms =
 					std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
 				if (elapsed_ms >= shape_costly_ms)
@@ -405,7 +473,7 @@ namespace hb::client
 		[[nodiscard]] bool nine_slice_eligible(const shape_key& key)
 		{
 			const int corner = nine_slice_corner(key);
-			return key.kind == shape_kind::rounded_box && key.top == key.bottom && key.mouth_x1 <= key.mouth_x0 &&
+			return key.kind != shape_kind::callout && key.top == key.bottom && key.mouth_x1 <= key.mouth_x0 &&
 			       key.width > 2 * corner && key.height > 2 * corner;
 		}
 
@@ -490,6 +558,16 @@ namespace hb::client
 			return blit_shape(target, pixels, key, top, bottom);
 		}
 
+		// the button built to `area` in one batched draw; the per-piece nine-slice only when the batch is unavailable
+		void draw_kit_button_frame(renderer& target, sprite& buttons, const rect& area, ui_widgets::widget_state state)
+		{
+			if (!draw_nine_slice_batched(target, buttons, ui_widgets::button_nine(state), area,
+			                             ui_widgets::bake_density))
+			{
+				draw_nine_slice(target, buttons, ui_widgets::button_nine(state), area);
+			}
+		}
+
 		// a kit button's label centred on its frame, in `ink`
 		void draw_kit_button_label(renderer& target, font& label_font, const rect& area, std::string_view label,
 		                           const color& ink)
@@ -512,14 +590,16 @@ namespace hb::client
 		}
 
 		// pick the chosen border's eight slice frames
-		const std::size_t f_tl = style.thick_frame ? ui_widgets::cb_thick_tl : ui_widgets::cb_thin_tl;
-		const std::size_t f_t = style.thick_frame ? ui_widgets::cb_thick_t : ui_widgets::cb_thin_t;
-		const std::size_t f_tr = style.thick_frame ? ui_widgets::cb_thick_tr : ui_widgets::cb_thin_tr;
-		const std::size_t f_l = style.thick_frame ? ui_widgets::cb_thick_l : ui_widgets::cb_thin_l;
-		const std::size_t f_r = style.thick_frame ? ui_widgets::cb_thick_r : ui_widgets::cb_thin_r;
-		const std::size_t f_bl = style.thick_frame ? ui_widgets::cb_thick_bl : ui_widgets::cb_thin_bl;
-		const std::size_t f_b = style.thick_frame ? ui_widgets::cb_thick_b : ui_widgets::cb_thin_b;
-		const std::size_t f_br = style.thick_frame ? ui_widgets::cb_thick_br : ui_widgets::cb_thin_br;
+		const ui_widgets::border_weight weight =
+			style.thick_frame ? ui_widgets::border_weight::thick : ui_widgets::border_weight::thin;
+		const std::size_t f_tl = ui_widgets::content_border_frame(weight, ui_widgets::eight_slice::tl);
+		const std::size_t f_t = ui_widgets::content_border_frame(weight, ui_widgets::eight_slice::t);
+		const std::size_t f_tr = ui_widgets::content_border_frame(weight, ui_widgets::eight_slice::tr);
+		const std::size_t f_l = ui_widgets::content_border_frame(weight, ui_widgets::eight_slice::l);
+		const std::size_t f_r = ui_widgets::content_border_frame(weight, ui_widgets::eight_slice::r);
+		const std::size_t f_bl = ui_widgets::content_border_frame(weight, ui_widgets::eight_slice::bl);
+		const std::size_t f_b = ui_widgets::content_border_frame(weight, ui_widgets::eight_slice::b);
+		const std::size_t f_br = ui_widgets::content_border_frame(weight, ui_widgets::eight_slice::br);
 
 		// border thicknesses are simply the corner slice sizes
 		const int left_w = box.get_frame(f_tl).logical_width();
@@ -542,7 +622,7 @@ namespace hb::client
 			const std::uint8_t fill_alpha = channel_of(style.fill_opacity);
 			// a white tint leaves the dark base art unchanged; a darker tint multiplies it down (fill_darken)
 			const std::uint8_t fill_rgb = channel_of(1.0f - style.fill_darken);
-			box.draw_tinted_scaled(target, ui_widgets::cb_base, fill_rect,
+			box.draw_tinted_scaled(target, ui_widgets::content_base_frame, fill_rect,
 			                       color{fill_rgb, fill_rgb, fill_rgb, fill_alpha});
 		}
 
@@ -556,34 +636,34 @@ namespace hb::client
 		stretch(target, box, f_r, rect{axr - right_w, ay + top_h, right_w, mid_h});
 
 		// corner ornaments, flush in each corner
-		const int orn_tr_w = box.get_frame(ui_widgets::cb_corner_tr).logical_width();
-		const int orn_bl_h = box.get_frame(ui_widgets::cb_corner_bl).logical_height();
-		const int orn_br_w = box.get_frame(ui_widgets::cb_corner_br).logical_width();
-		const int orn_br_h = box.get_frame(ui_widgets::cb_corner_br).logical_height();
-		box.draw(target, ui_widgets::cb_corner_tl, ax, ay);
+		const int orn_tr_w = box.get_frame(frame_corner_tr).logical_width();
+		const int orn_bl_h = box.get_frame(frame_corner_bl).logical_height();
+		const int orn_br_w = box.get_frame(frame_corner_br).logical_width();
+		const int orn_br_h = box.get_frame(frame_corner_br).logical_height();
+		box.draw(target, frame_corner_tl, ax, ay);
 		if (!style.close_button) // the close button replaces the top-right corner ornament
 		{
-			box.draw(target, ui_widgets::cb_corner_tr, axr - orn_tr_w, ay);
+			box.draw(target, frame_corner_tr, axr - orn_tr_w, ay);
 		}
-		box.draw(target, ui_widgets::cb_corner_bl, ax, ayb - orn_bl_h);
-		box.draw(target, ui_widgets::cb_corner_br, axr - orn_br_w, ayb - orn_br_h);
+		box.draw(target, frame_corner_bl, ax, ayb - orn_bl_h);
+		box.draw(target, frame_corner_br, axr - orn_br_w, ayb - orn_br_h);
 
 		// bottom ornament: centered, mostly below the bottom edge, slightly overlapping up
 		if (style.bottom_ornament)
 		{
-			const hb::shared::sprite_sheet::sprite_frame orn = box.get_frame(ui_widgets::cb_bottom);
+			const hb::shared::sprite_sheet::sprite_frame orn = box.get_frame(ui_widgets::content_bottom_frame);
 			const int ox = ax + (area.width - orn.logical_width()) / 2;
 			const int oy = ayb - bottom_ornament_lift;
-			box.draw(target, ui_widgets::cb_bottom, ox, oy);
+			box.draw(target, ui_widgets::content_bottom_frame, ox, oy);
 		}
 
 		// header: a 3-slice banner spanning the panel width, straddling the top edge
 		if (style.header == content_box_header_ornate || style.header == content_box_header_bar)
 		{
 			const bool bar = style.header == content_box_header_bar;
-			const std::size_t h_l = bar ? ui_widgets::cb_header2_left : ui_widgets::cb_header1_left;
-			const std::size_t h_m = bar ? ui_widgets::cb_header2_mid : ui_widgets::cb_header1_mid;
-			const std::size_t h_r = bar ? ui_widgets::cb_header2_right : ui_widgets::cb_header1_right;
+			const std::size_t h_l = bar ? frame_bar_left : frame_ornate_left;
+			const std::size_t h_m = bar ? frame_bar_mid : frame_ornate_mid;
+			const std::size_t h_r = bar ? frame_bar_right : frame_ornate_right;
 			const int hl_w = box.get_frame(h_l).logical_width();
 			const int hr_w = box.get_frame(h_r).logical_width();
 			const int hh = box.get_frame(h_l).logical_height();
@@ -604,96 +684,81 @@ namespace hb::client
 				if (bar && style.show_label)
 				{
 					rect label;
-					label_geometry(box, area, style.label_min_width, label);
+					label_geometry(box, area, style.label_min_width, label, style.label_extra_height);
 					draw_content_box_label(target, box, label);
 				}
 			}
 		}
 
-		// the close button draws last, over everything - unless the caller defers it past its scroll view
-		if (style.close_button && !style.defer_close_draw)
-		{
-			draw_content_box_close_button(target, box, area, style);
-		}
 	}
 
 	int content_box_header_rise(sprite& box, int header)
 	{
 		if (header == content_box_header_ornate)
 		{
-			return box.get_frame(ui_widgets::cb_header1_left).logical_height() - header1_drop;
+			return box.get_frame(frame_ornate_left).logical_height() - header1_drop;
 		}
 		if (header == content_box_header_bar)
 		{
 			// the label plate rides above the bar's top edge, so it sets the top of what is drawn
 			rect label;
 			label_geometry(box, rect{}, 0, label);
-			const int bar_rise = box.get_frame(ui_widgets::cb_header2_left).logical_height() - header2_drop;
+			const int bar_rise = box.get_frame(frame_bar_left).logical_height() - header2_drop;
 			return std::max(bar_rise, -label.y);
 		}
 		return 0;
 	}
 
-	void draw_content_box_close_button(renderer& target, sprite& box, const rect& area,
+	void draw_content_box_close_button(renderer& target, sprite& box, sprite& close, const rect& area,
 	                                   const content_box_style& style)
 	{
 		rect ornament;
 		rect button;
-		close_geometry(box, area, ornament, button);
-		box.draw(target, ui_widgets::cb_close_ornament, ornament.x, ornament.y);
-		std::size_t x_frame = ui_widgets::cb_close_normal;
+		close_geometry(box, close, area, ornament, button);
+		box.draw(target, ui_widgets::content_close_ornament_frame, ornament.x, ornament.y);
+		ui_widgets::widget_state state = ui_widgets::widget_state::normal;
 		if (style.close_disabled)
 		{
-			x_frame = ui_widgets::cb_close_disabled;
+			state = ui_widgets::widget_state::disabled;
 		}
 		else if (style.close_state == content_box_close_pressed)
 		{
-			x_frame = ui_widgets::cb_close_pressed;
+			state = ui_widgets::widget_state::pressed;
 		}
 		else if (style.close_state == content_box_close_hover)
 		{
-			x_frame = ui_widgets::cb_close_hover;
+			state = ui_widgets::widget_state::hover;
 		}
-		box.draw(target, x_frame, button.x, button.y);
+		close.draw(target, ui_widgets::close_frame(state), button.x, button.y);
 	}
 
-	rect content_box_close_rect(sprite& box, const rect& area)
+	rect content_box_close_rect(sprite& box, sprite& close, const rect& area)
 	{
 		rect ornament;
 		rect button;
-		close_geometry(box, area, ornament, button);
+		close_geometry(box, close, area, ornament, button);
 		return button;
 	}
 
-	rect content_box_label_rect(sprite& box, const rect& area, int label_min_width)
+	rect content_box_label_rect(sprite& box, const rect& area, int label_min_width, int label_extra_height)
 	{
 		rect label;
-		label_geometry(box, area, label_min_width, label);
+		label_geometry(box, area, label_min_width, label, label_extra_height);
 		return label;
 	}
 
-	int content_box_title_plate_width(sprite& box, font& title_font, std::string_view title)
+	int content_box_title_panel_width(sprite& box, font& title_font, std::string_view title)
 	{
 		if (title.empty())
 		{
 			return 0;
 		}
-		// the cap widths come from the baked slices, so a re-baked plate moves this on its own
-		const int left_w = box.get_frame(ui_widgets::lbl_tl).logical_width();
-		const int right_w = box.get_frame(ui_widgets::lbl_tr).logical_width();
-		return title_font.measure_text(title) + left_w + right_w + 2 * label_text_margin;
-	}
-
-	int content_box_title_panel_width(sprite& box, font& title_font, std::string_view title)
-	{
-		const int plate = content_box_title_plate_width(box, title_font, title);
-		if (plate <= 0)
-		{
-			return 0;
-		}
+		// the one-line plate: the widest a panel can be asked to carry
+		const int caps = box.get_frame(frame_label_tl).logical_width() + box.get_frame(frame_label_tr).logical_width();
+		const int plate = title_font.measure_text(title) + caps + 2 * label_text_margin;
 		// the inverse of label_geometry's clamp: the plate plus the header's two end caps
-		return plate + box.get_frame(ui_widgets::cb_header2_left).logical_width() +
-		       box.get_frame(ui_widgets::cb_header2_right).logical_width();
+		return plate + box.get_frame(frame_bar_left).logical_width() +
+		       box.get_frame(frame_bar_right).logical_width();
 	}
 
 	void draw_content_box_label(renderer& target, sprite& box, const rect& plate)
@@ -705,49 +770,122 @@ namespace hb::client
 		{
 			return;
 		}
-		const nine_slice_frames frames{ui_widgets::lbl_tl, ui_widgets::lbl_t,  ui_widgets::lbl_tr,
-		                               ui_widgets::lbl_l,  ui_widgets::lbl_c,  ui_widgets::lbl_r,
-		                               ui_widgets::lbl_bl, ui_widgets::lbl_b,  ui_widgets::lbl_br};
 		// the parchment centre behind the border's opaque body, inset clear of its anti-aliased rim
 		const rect fill{plate.x + label_fill_inset, plate.y + label_fill_inset,
 		                plate.width - 2 * label_fill_inset, plate.height - 2 * label_fill_inset};
 		if (fill.width > 0 && fill.height > 0)
 		{
-			box.draw_scaled(target, ui_widgets::lbl_c, fill);
+			box.draw_scaled(target, frame_label_c, fill);
 		}
-		draw_nine_slice(target, box, frames, plate);
+		// the border only: the fill above already paints the centre (one opaque texel), so tiling it again over the
+		// fill drew the same pixels a second time, one draw per tile (HB-0685)
+		using ui_widgets::label_plate_frame;
+		using ui_widgets::nine_slice;
+		const eight_slice_frames border{label_plate_frame(nine_slice::tl), label_plate_frame(nine_slice::t),
+		                                label_plate_frame(nine_slice::tr), label_plate_frame(nine_slice::l),
+		                                label_plate_frame(nine_slice::r),  label_plate_frame(nine_slice::bl),
+		                                label_plate_frame(nine_slice::b),  label_plate_frame(nine_slice::br)};
+		draw_eight_slice(target, box, border, plate);
 	}
 
-	int content_box_label_height(sprite& /*box*/)
+	int content_box_label_height()
 	{
 		return label_plate_height;
 	}
 
-	void draw_content_box_title(renderer& target, sprite& box, const rect& area, font& title_font,
-	                            std::string_view title)
+	title_fit fit_title_lines(font& title_font, std::string_view title, int max_width, int max_height)
 	{
-		// recomputes the floor the caller gave draw_content_box, so the two agree by construction
-		const rect label =
-			content_box_label_rect(box, area, content_box_title_plate_width(box, title_font, title));
-		const int left_w = box.get_frame(ui_widgets::lbl_tl).logical_width();
-		const int right_w = box.get_frame(ui_widgets::lbl_tr).logical_width();
-		const int inner = std::max(1, label.width - left_w - right_w - 2 * label_text_margin);
-		const int text_w = title_font.measure_text(title);
-		const int line_h = title_font.get_line_height();
-		if (text_w <= inner)
+		title_fit fit;
+		fit.line_height = title_font.get_line_height();
+		fit.widest = title_font.measure_text(title);
+		fit.lines[0] = title;
+		if (fit.widest <= max_width)
 		{
-			title_font.draw_text(target, title, label.x + (label.width - text_w) / 2,
-			                     label.y + (label.height - line_h) / 2, ui_colors::title_on_label);
-			return;
+			return fit; // step 1: fits on one line at the native size
 		}
-		// too long even for the stretched plate: shrink, as the ornate header does, rather than run off it
-		const float scale = static_cast<float>(inner) / static_cast<float>(text_w);
-		const float draw_w = static_cast<float>(text_w) * scale;
-		const float draw_h = static_cast<float>(line_h) * scale;
-		title_font.draw_text_scaled(
-			target, title, static_cast<float>(label.x) + (static_cast<float>(label.width) - draw_w) / 2.0f,
-			static_cast<float>(label.y) + (static_cast<float>(label.height) - draw_h) / 2.0f, scale,
-			ui_colors::title_on_label);
+		// step 2: two lines at the native size, split at the space that makes the widest line narrowest
+		int best_widest = fit.widest;
+		std::size_t best_split = std::string_view::npos;
+		for (std::size_t at = title.find(' '); at != std::string_view::npos; at = title.find(' ', at + 1))
+		{
+			const int left = title_font.measure_text(title.substr(0, at));
+			const int right = title_font.measure_text(title.substr(at + 1));
+			if (std::max(left, right) < best_widest)
+			{
+				best_widest = std::max(left, right);
+				best_split = at;
+			}
+		}
+		float scale = 1.0f;
+		if (best_split != std::string_view::npos)
+		{
+			fit.lines = {title.substr(0, best_split), title.substr(best_split + 1)};
+			fit.line_count = max_title_lines;
+			fit.widest = best_widest;
+			if (max_height > 0 && fit.line_height > 0)
+			{
+				const float two_lines = static_cast<float>(max_title_lines * fit.line_height);
+				scale = std::min(scale, static_cast<float>(max_height) / two_lines);
+			}
+		}
+		// step 3: still too wide (or too tall) as wrapped - shrink the wrapped lines, never collapse them to one
+		if (fit.widest > max_width)
+		{
+			scale = std::min(scale, static_cast<float>(max_width) / static_cast<float>(fit.widest));
+		}
+		fit.scale = scale;
+		return fit;
+	}
+
+	title_plate content_box_title_plate(sprite& box, font& title_font, std::string_view title, int panel_width)
+	{
+		title_plate plate;
+		if (title.empty())
+		{
+			return plate;
+		}
+		const int caps = box.get_frame(frame_label_tl).logical_width() + box.get_frame(frame_label_tr).logical_width();
+		// the widest plate label_geometry allows on this panel, less its caps and margins, is the text room
+		rect widest_plate;
+		label_geometry(box, rect{0, 0, panel_width, 0}, panel_width, widest_plate);
+		const int inner_max = std::max(1, widest_plate.width - caps - 2 * label_text_margin);
+		plate.fit = fit_title_lines(title_font, title, inner_max);
+		const int text_w = static_cast<int>(std::ceil(static_cast<float>(plate.fit.widest) * plate.fit.scale));
+		plate.plate_w = text_w + caps + 2 * label_text_margin;
+		if (plate.fit.line_count > 1)
+		{
+			// keep the one-line plate's vertical padding around the whole block
+			const int pad = std::max(0, label_plate_height - plate.fit.line_height);
+			const int scaled_line =
+				static_cast<int>(std::lround(static_cast<float>(plate.fit.line_height) * plate.fit.scale));
+			plate.extra_h = std::max(0, plate.fit.line_count * scaled_line + pad - label_plate_height);
+		}
+		return plate;
+	}
+
+	void draw_content_box_title(renderer& target, sprite& box, const rect& area, font& title_font,
+	                            const title_plate& plate)
+	{
+		const rect label = content_box_label_rect(box, area, plate.plate_w, plate.extra_h);
+		const title_fit& fit = plate.fit;
+		const float scaled_line = static_cast<float>(fit.line_height) * fit.scale;
+		const float block_h = scaled_line * static_cast<float>(fit.line_count);
+		const float top = static_cast<float>(label.y) + (static_cast<float>(label.height) - block_h) / 2.0f;
+		for (int row = 0; row < fit.line_count; ++row)
+		{
+			const std::string_view line = fit.lines[static_cast<std::size_t>(row)];
+			const float line_w = static_cast<float>(title_font.measure_text(line)) * fit.scale;
+			const float x = static_cast<float>(label.x) + (static_cast<float>(label.width) - line_w) / 2.0f;
+			const float y = top + scaled_line * static_cast<float>(row);
+			if (fit.scale >= 1.0f)
+			{
+				title_font.draw_text(target, line, static_cast<int>(x), static_cast<int>(y), ui_colors::title_on_label);
+			}
+			else
+			{
+				title_font.draw_text_scaled(target, line, x, y, fit.scale, ui_colors::title_on_label);
+			}
+		}
 	}
 
 	void draw_content_box_header1_title(renderer& target, sprite& box, const rect& area, font_cache& fonts,
@@ -762,7 +900,7 @@ namespace hb::client
 		constexpr float unshrunk_scale = 0.999f; // a header title at or above this draws unscaled
 
 		// centred in the parchment band, not the whole frame (the rest is scrollwork), shrunk to its width
-		const hb::shared::sprite_sheet::sprite_frame cap = box.get_frame(ui_widgets::cb_header1_left);
+		const hb::shared::sprite_sheet::sprite_frame cap = box.get_frame(frame_ornate_left);
 		const int header_h = cap.logical_height();
 		const int header_y = area.y - header_h + header1_drop;
 		const int band_cy = header_y + static_cast<int>(static_cast<float>(header_h) *
@@ -773,29 +911,40 @@ namespace hb::client
 
 		// the renderer's active scope, so a window opted out of the UI scale resolves to 1.0
 		const float scope_scale = target.active_ui_scale();
-		int text_w = 0;
-		int line_height = 0;
+		const int band_h = static_cast<int>(static_cast<float>(header_h) *
+		                                    (header1_parchment_bottom_frac - header1_parchment_top_frac));
+		title_fit fit;
+		std::array<float, 2> native_w{};
 		{
 			// measured through the cache and immediately let go - the reference is never stored (font_cache.h)
 			font& measure_font = fonts.at(font_face::title, title_height, scope_scale);
-			text_w = measure_font.measure_text(title);
-			line_height = measure_font.get_line_height();
+			fit = fit_title_lines(measure_font, title, avail, band_h);
+			for (int row = 0; row < fit.line_count; ++row)
+			{
+				native_w[static_cast<std::size_t>(row)] =
+					static_cast<float>(measure_font.measure_text(fit.lines[static_cast<std::size_t>(row)]));
+			}
 		}
-		const float scale = text_w > avail ? static_cast<float>(avail) / static_cast<float>(text_w) : 1.0f;
-		const float draw_w = static_cast<float>(text_w) * scale;
-		const float line_h = static_cast<float>(line_height) * scale;
-		const float tx = static_cast<float>(area.x) + (static_cast<float>(area.width) - draw_w) / 2.0f;
-		const float ty = static_cast<float>(band_cy) - line_h / 2.0f;
+		const float scale = fit.scale;
+		const float line_h = static_cast<float>(fit.line_height) * scale;
+		const float top = static_cast<float>(band_cy) - line_h * static_cast<float>(fit.line_count) / 2.0f;
 		// a shrunk title draws from an atlas baked at its own density, not the measure atlas
 		font& draw_font = fonts.at(font_face::title, title_height, scope_scale * scale);
-		if (scale < unshrunk_scale)
+		for (int row = 0; row < fit.line_count; ++row)
 		{
-			draw_font.draw_text_scaled(target, title, tx, ty, scale, ui_colors::title_on_label);
-		}
-		else
-		{
-			draw_font.draw_text(target, title, static_cast<int>(tx), static_cast<int>(ty),
-			                    ui_colors::title_on_label);
+			const std::string_view line = fit.lines[static_cast<std::size_t>(row)];
+			const float draw_w = native_w[static_cast<std::size_t>(row)] * scale;
+			const float tx = static_cast<float>(area.x) + (static_cast<float>(area.width) - draw_w) / 2.0f;
+			const float ty = top + line_h * static_cast<float>(row);
+			if (scale < unshrunk_scale)
+			{
+				draw_font.draw_text_scaled(target, line, tx, ty, scale, ui_colors::title_on_label);
+			}
+			else
+			{
+				draw_font.draw_text(target, line, static_cast<int>(tx), static_cast<int>(ty),
+				                    ui_colors::title_on_label);
+			}
 		}
 	}
 
@@ -805,7 +954,7 @@ namespace hb::client
 		constexpr int standalone_plate_min_width = 180; // a standalone title plate's narrowest width
 		constexpr int standalone_plate_padding = 70; // the width it adds around its title
 
-		const int plate_h = content_box_label_height(box);
+		const int plate_h = content_box_label_height();
 		const int plate_w =
 			std::max(standalone_plate_min_width, title_font.measure_text(title) + standalone_plate_padding);
 		const rect plate{center_x - plate_w / 2, panel_top - plate_h - gap, plate_w, plate_h};
@@ -817,38 +966,33 @@ namespace hb::client
 	}
 
 	void draw_kit_button(renderer& target, sprite& buttons, font& label_font, const rect& area,
-	                     std::string_view label, std::size_t base_frame, bool hovered, bool pressed)
+	                     std::string_view label, bool hovered, bool pressed)
 	{
-		// button-state frames sit consecutively per width (normal / hover / pressed; asset_ids.h button_frame)
-		constexpr std::size_t button_frame_hover_offset = 1;
-		constexpr std::size_t button_frame_pressed_offset = 2;
-
-		std::size_t frame = base_frame;
+		ui_widgets::widget_state state = ui_widgets::widget_state::normal;
 		if (pressed)
 		{
-			frame = base_frame + button_frame_pressed_offset;
+			state = ui_widgets::widget_state::pressed;
 		}
 		else if (hovered)
 		{
-			frame = base_frame + button_frame_hover_offset;
+			state = ui_widgets::widget_state::hover;
 		}
-		buttons.draw(target, frame, area.x, area.y);
+		draw_kit_button_frame(target, buttons, area, state);
 		draw_kit_button_label(target, label_font, area, label, ui_colors::button_label);
 	}
 
 	void draw_kit_button_disabled(renderer& target, sprite& buttons, font& label_font, const rect& area,
-	                              std::string_view label, std::size_t base_frame)
+	                              std::string_view label)
 	{
-		buttons.draw_tinted(target, base_frame, area.x, area.y, ui_colors::button_disabled_tint);
+		draw_kit_button_frame(target, buttons, area, ui_widgets::widget_state::disabled);
 		draw_kit_button_label(target, label_font, area, label, ui_colors::button_label_disabled);
 	}
 
 	void draw_kit_button(renderer& target, sprite& buttons, const kit_button_faces& faces, const rect& area,
-	                     std::string_view label, std::size_t base_frame, bool hovered, bool pressed,
-	                     kit_button_role role)
+	                     std::string_view label, bool hovered, bool pressed, kit_button_role role)
 	{
 		font& label_font = role == kit_button_role::primary ? faces.bold : faces.regular;
-		draw_kit_button(target, buttons, label_font, area, label, base_frame, hovered, pressed);
+		draw_kit_button(target, buttons, label_font, area, label, hovered, pressed);
 	}
 
 	// ------------------------------------------------------------------ kit_button
@@ -862,15 +1006,26 @@ namespace hb::client
 		}
 	}
 
-	rect kit_button::frame_size(sprite& buttons, std::size_t base_frame)
+	ui_widgets::button_size kit_button::clamp_size(ui_widgets::button_size size)
 	{
-		const auto frame = buttons.get_frame(base_frame);
-		return rect{0, 0, frame.logical_width(), frame.logical_height()};
+		return ui_widgets::button_size{std::max(size.width, ui_widgets::button_min_size.width),
+		                               std::max(size.height, ui_widgets::button_min_size.height)};
 	}
 
-	void kit_button::place(sprite& buttons, int x, int y)
+	rect kit_button::frame_size(ui_widgets::button_width width)
 	{
-		const rect size = frame_size(buttons);
+		const ui_widgets::button_size size = ui_widgets::button_preset_size(width);
+		return rect{0, 0, size.width, size.height};
+	}
+
+	rect kit_button::frame_size() const
+	{
+		return rect{0, 0, m_size.width, m_size.height};
+	}
+
+	void kit_button::place(int x, int y)
+	{
+		const rect size = frame_size();
 		m_bounds = rect{x, y, size.width, size.height};
 	}
 
@@ -880,36 +1035,36 @@ namespace hb::client
 		m_press.clear();
 	}
 
-	void kit_button::place_centred_pair(sprite& buttons, kit_button& first, kit_button& second, const rect& area, int y,
+	void kit_button::place_centred_pair(kit_button& first, kit_button& second, const rect& area, int y,
 	                                    int gap)
 	{
-		const int x = area.x + (area.width - pair_width(buttons, first, second, gap)) / 2;
-		first.place(buttons, x, y);
-		second.place(buttons, x + first.bounds().width + gap, y);
+		const int x = area.x + (area.width - pair_width(first, second, gap)) / 2;
+		first.place(x, y);
+		second.place(x + first.bounds().width + gap, y);
 	}
 
-	int kit_button::pair_width(sprite& buttons, const kit_button& first, const kit_button& second, int gap)
+	int kit_button::pair_width(const kit_button& first, const kit_button& second, int gap)
 	{
-		return first.frame_size(buttons).width + gap + second.frame_size(buttons).width;
+		return first.frame_size().width + gap + second.frame_size().width;
 	}
 
-	void kit_button::place_centred_row(sprite& buttons, std::span<kit_button* const> row, const rect& area, int y,
+	void kit_button::place_centred_row(std::span<kit_button* const> row, const rect& area, int y,
 	                                   int gap)
 	{
-		int x = area.x + (area.width - row_width(buttons, row, gap)) / 2;
+		int x = area.x + (area.width - row_width(row, gap)) / 2;
 		for (kit_button* button : row)
 		{
-			button->place(buttons, x, y);
+			button->place(x, y);
 			x += button->bounds().width + gap;
 		}
 	}
 
-	int kit_button::row_width(sprite& buttons, std::span<kit_button* const> row, int gap)
+	int kit_button::row_width(std::span<kit_button* const> row, int gap)
 	{
 		int width = row.empty() ? 0 : gap * static_cast<int>(row.size() - 1);
 		for (const kit_button* button : row)
 		{
-			width += button->frame_size(buttons).width;
+			width += button->frame_size().width;
 		}
 		return width;
 	}
@@ -938,10 +1093,10 @@ namespace hb::client
 #endif
 		if (!m_enabled)
 		{
-			draw_kit_button_disabled(target, buttons, label_font, m_bounds, label, m_base_frame);
+			draw_kit_button_disabled(target, buttons, label_font, m_bounds, label);
 			return;
 		}
-		draw_kit_button(target, buttons, label_font, m_bounds, label, m_base_frame, m_focused || m_press.hot(),
+		draw_kit_button(target, buttons, label_font, m_bounds, label, m_focused || m_press.hot(),
 		                m_latched || m_press.pressed());
 	}
 
@@ -1140,6 +1295,31 @@ namespace hb::client
 		key.top = packed(untinted_color);
 		key.bottom = key.top;
 		blit_shape(target, pixels, key, untinted_color, untinted_color, line);
+	}
+
+	void draw_inner_glow(renderer& target, const rect& area, int radius, int reach, const color& glow)
+	{
+		rect pixels{};
+		if (glow.a == 0 || area.width <= 0 || area.height <= 0 ||
+		    !target.ui_rect_to_pixels(static_cast<float>(area.x), static_cast<float>(area.y),
+		                              static_cast<float>(area.width), static_cast<float>(area.height), pixels) ||
+		    pixels.width <= 0 || pixels.height <= 0)
+		{
+			return; // a decoration: without the pixel path there is simply no glow
+		}
+		const float per_logical = static_cast<float>(pixels.width) / static_cast<float>(area.width);
+		const float max_radius = static_cast<float>(std::min(pixels.width, pixels.height)) * half;
+		shape_key key;
+		key.kind = shape_kind::glow;
+		key.width = pixels.width;
+		key.height = pixels.height;
+		key.radius_16 = static_cast<int>(
+			std::lround(std::clamp(static_cast<float>(radius) * per_logical, 0.0f, max_radius) * shape_subpixels));
+		key.stroke_16 = static_cast<int>(std::lround(static_cast<float>(reach) * per_logical * shape_subpixels));
+		// baked white and tinted at draw: a new colour or pulse level costs no bake, a new size only a stand-in
+		key.top = packed(untinted_color);
+		key.bottom = key.top;
+		blit_shape(target, pixels, key, untinted_color, untinted_color, glow);
 	}
 
 	void draw_pill_frame(renderer& target, const rect& box, const color& fill, const color& line, int border_px)

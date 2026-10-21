@@ -144,6 +144,10 @@ SCREENSHOT_JPEG_QUALITY = 85
 SCREENSHOT_MIN_SCALE = 0.05
 SCREENSHOT_FORMATS = {"png": ("png", "image/png"), "jpg": ("jpg", "image/jpeg"), "jpeg": ("jpg", "image/jpeg")}
 SCREENSHOT_RAW_PREFIX = ".raw_"
+SCREENSHOT_WRITE_WAIT_S = 15.0   # the client encodes off-thread: how long to wait for the finished file (Debug is slow)
+SCREENSHOT_WRITE_POLL_S = 0.01
+SCREENSHOT_FAILED_SUFFIX = ".failed"  # the client writes <raw>.failed when its worker could not produce the file
+late_captures = []  # raw paths whose wait timed out: the client may still rename them in, so the next call sweeps them
 # hb_screenshot burst: the most frames one call takes, the default and the longest gap between two, the cap on
 # the screenshots folder (user rule: 20 MB, hard; HB_SCREENSHOT_CAP_BYTES lowers it for tests) and the room
 # one raw capture needs while it is being processed (a full-window PNG is 3.4-5.7 MB).
@@ -1525,7 +1529,7 @@ TOOLS = [
 		               "then on. Replies with a table (first run ms - a cold scratch -, warm median ms, nodes expanded, "
 		               "tiles scanned, steps, path cost, the pre-check's verdict) and the rows whose path cost or end "
 		               "differs from the shipped A*'s (the correctness check). 'fixture' (a path inside the repo, e.g. "
-		               "working/.claude-working/client/default.fixture) also saves the timed map, for the path_bench "
+		               ".claude/scratch/client/default.fixture) also saves the timed map, for the path_bench "
 		               "tool to replay in Release. Debug only; the client's frame is held while it runs.",
 		"inputSchema": {
 			"type": "object",
@@ -1660,9 +1664,9 @@ TOOLS = [
 		               "master volume - on the main menu through the Settings tick, logged in through set_audio with no "
 		               "logout; leave_session logs out and uses Settings), "
 		               "create_account / login / create_character / delete_character (need identity_file: an "
-		               "hb_driver identity JSON under working/, made with `hb_flow.py identity-new`; the password "
+		               "hb_driver identity JSON under .claude/scratch/, made with `hb_flow.py identity-new`; the password "
 		               "never appears in a reply), select / enter (name), switch, logout (both take proof_file, a path under "
-		               "working/, to also wait for the character's logout save in the world log and write that "
+		               ".claude/scratch/, to also wait for the character's logout save in the world log and write that "
 		               "proof there - the returned logout_proof / logout_proof_file; name defaults to the character "
 		               "being played; logout also takes to:'login' to end on the login screen instead of the main "
 		               "menu), player_tile, step "
@@ -1681,7 +1685,7 @@ TOOLS = [
 			"type": "object",
 			"properties": {
 				"flow": {"type": "string", "description": "which flow (see the description)"},
-				"identity_file": {"type": "string", "description": "hb_driver identity JSON under working/ (relative = "
+				"identity_file": {"type": "string", "description": "hb_driver identity JSON under .claude/scratch/ (relative = "
 				                                                   "from the repo root)"},
 				"to": {"type": "string", "enum": ["main_menu", "login"], "description": "logout: where to end - "
 				       "the main menu (default) or the login screen"},
@@ -1701,7 +1705,7 @@ TOOLS = [
 				"capture_logs": {"type": "boolean", "description": "time_entry: read the server/client logs "
 				                                                   "(default true)"},
 				"proof_file": {"type": "string", "description": "switch / logout: write the logout-save proof here "
-				                                                "(under working/; relative = from the repo root)"},
+				                                                "(under .claude/scratch/; relative = from the repo root)"},
 				"save_timeout": {"type": "number", "description": "switch / logout with proof_file: how long to "
 				                                                  "wait for the save (default 15 s)"},
 				"timeout_s": {"type": "number", "description": "per-step timeout (default 20)"},
@@ -2374,9 +2378,11 @@ def with_space(arguments, args):
 
 
 # --- hb_screenshot options ---------------------------------------------------------------------------
-# The client always writes a full-output PNG. region / scale / jpg are done HERE with Pillow, an
-# OPTIONAL import (the rest of this server is stdlib-only): the raw capture is processed into the
-# requested file and then removed, so the 20 MB screenshots folder only ever holds what was asked for.
+# The client writes the PNG (HB-0692: it reads back and encodes only `region` when one is given, and writes
+# off its main thread, renaming the finished file into place). scale / jpg - and region, for a client that
+# does not crop itself - are done HERE with Pillow, an OPTIONAL import (the rest of this server is
+# stdlib-only). The capture lands at a temporary raw name and is moved into place on success, so the
+# 20 MB screenshots folder only ever holds what was asked for and a caller's existing file is never lost.
 
 
 def pillow_problem(what):
@@ -2494,15 +2500,42 @@ def inside_any(path, roots):
 	return False
 
 
-def process_capture(raw_path, out_path, options):
-	"""Crop, Lanczos-shrink and re-encode a raw PNG capture into `out_path`. Returns (summary, error)."""
+def wait_for_capture(raw_path):
+	"""The client answers before the PNG exists (it encodes on a worker and renames it into place). Error text or None."""
+	deadline = time.monotonic() + SCREENSHOT_WRITE_WAIT_S
+	failed_path = raw_path + SCREENSHOT_FAILED_SUFFIX
+	while not os.path.exists(raw_path):
+		if os.path.exists(failed_path):
+			return "the client could not write the screenshot (see its log)"
+		if time.monotonic() > deadline:
+			late_captures.append(raw_path)
+			return "the client accepted the screenshot but {} did not appear within {:g} s (see its log)".format(
+				raw_path, SCREENSHOT_WRITE_WAIT_S)
+		time.sleep(SCREENSHOT_WRITE_POLL_S)
+	return None
+
+
+def sweep_late_captures():
+	"""Remove raw captures (and failure markers) that arrived after an earlier wait gave up."""
+	while late_captures:
+		late = late_captures.pop()
+		for leftover in (late, late + SCREENSHOT_FAILED_SUFFIX):
+			try:
+				os.remove(leftover)
+			except OSError:
+				pass
+
+
+def process_capture(raw_path, out_path, options, client_cropped=False):
+	"""Crop, Lanczos-shrink and re-encode a raw PNG capture into `out_path`. Returns (summary, error).
+	`client_cropped`: the client already cut the region, so the raw capture IS the crop."""
 	try:
 		with Image.open(raw_path) as opened:
 			picture = opened.copy()
 	except (OSError, ValueError) as error:
 		return None, "could not read the capture to process it: {}".format(error)
 	full = picture.size
-	if options["region"]:
+	if options["region"] and not client_cropped:
 		x, y, w, h = options["region"]
 		if x + w > full[0] or y + h > full[1]:
 			return None, "hb_screenshot region {{x:{}, y:{}, w:{}, h:{}}} lies outside the {}x{} capture".format(
@@ -2527,25 +2560,36 @@ def process_capture(raw_path, out_path, options):
 
 def capture_one(target, options, shot_path):
 	"""One capture saved at `shot_path` with the options applied. Returns (saved path, ' [summary]', error)."""
-	raw_path = shot_path
-	if options["processed"]:
-		raw_path = os.path.join(os.path.dirname(shot_path), "{}{}_{}.png".format(
-			SCREENSHOT_RAW_PREFIX, os.getpid(), time.time_ns()))
+	sweep_late_captures()
+	raw_path = os.path.join(os.path.dirname(shot_path), "{}{}_{}.png".format(
+		SCREENSHOT_RAW_PREFIX, os.getpid(), time.time_ns()))
 	summary = ""
 	try:
-		result, error = require_bridge(target, "screenshot", {"path": raw_path})
+		bridge_args = {"path": raw_path, "async": True}  # reply before the file exists; we wait for it
+		if options["region"]:
+			bridge_args.update(zip(("region_x", "region_y", "region_w", "region_h"), options["region"]))
+		result, error = require_bridge(target, "screenshot", bridge_args)
 		if error:
 			return None, "", error
-		saved = shot_path if options["processed"] else result.get("path", shot_path)
+		error = wait_for_capture(raw_path)
+		if error:
+			return None, "", error
+		client_cropped = bool(result.get("region"))
+		saved = shot_path
 		if options["processed"]:
-			detail, problem = process_capture(raw_path, shot_path, options)
+			detail, problem = process_capture(raw_path, shot_path, options, client_cropped)
 			if problem:
 				return None, "", problem
 			summary = " [{}]".format(detail)
-	finally:
-		if raw_path != shot_path:
+		else:
 			try:
-				os.remove(raw_path)
+				os.replace(raw_path, shot_path)  # only now does the caller's target change
+			except OSError as move_error:
+				return None, "", "could not move the capture to {}: {}".format(shot_path, move_error)
+	finally:
+		for leftover in (raw_path, raw_path + SCREENSHOT_FAILED_SUFFIX):
+			try:
+				os.remove(leftover)
 			except OSError:
 				pass
 	return saved, summary, None
@@ -2901,7 +2945,7 @@ def path_bench_problem(arguments):
 		if not isinstance(fixture, str) or not fixture.strip():
 			return "hb_path_bench fixture must be a file path"
 		if not inside_any(fixture_path(fixture), [repo_root()]):
-			return "hb_path_bench fixture must be inside the repo (scratch: working/.claude-working/<role>/)"
+			return "hb_path_bench fixture must be inside the repo (scratch: .claude/scratch/<role>/<task>/)"
 	return None
 
 

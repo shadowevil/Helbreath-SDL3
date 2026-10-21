@@ -22,7 +22,7 @@ every scrollbar uses.
 - `scroll_view`: `set_viewport`, `set_content_height`, `content_rect()` (the viewport less the scrollbar when
   overflowing), `scroll_offset()` (the EASED offset: render and hit-test both use it), `overflowing()`,
   `scroll_to_end()`, `at_end()`, `scroll_target()`, `shift_scroll(delta)`, `snap_to_top()`, `begin(target)`,
-  `end(target, kit)`, `handle_event(event)`, `update(step_seconds)`, `cancel_press()`.
+  `end(target, scrollbar_sheet)` (the scrollbar family sheet, `ui_widgets::scrollbar`), `handle_event(event)`, `update(step_seconds)`, `cancel_press()`.
 - `scroll_view::scrollbar_width` (8) is the gutter to subtract when you size content yourself.
 - `scroll_thumb_rect(track, visible, total, offset, min_length)`: length is the visible share of the track, floored
   at `min_length`, never past the track; any one unit (rows or px).

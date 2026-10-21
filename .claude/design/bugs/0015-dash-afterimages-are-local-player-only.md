@@ -55,8 +55,9 @@ dash-specific map - both are defensible, but making that choice by accident is n
 
 1. Two clients in the same visible range on `default` (the eight `SyncProbe` fixtures spawn together).
 2. Dash on client A - hold Shift and click two tiles away. **Note: a held modifier cannot be injected
-   over the agent bridge** (`.claude/docs/agent_bridge_playbook.md`, gotchas), so this step is
-   hand-driven; the test agent cannot reproduce it.
+   over the agent bridge** (`.claude/docs/agent_bridge_playbook/3-the-tools.md`, Gotchas, held modifiers), so this step is
+   hand-driven; the test agent cannot reproduce it. *Note 2026-10-20 (HB-0703): stale - `hb_modifiers {shift:true}`
+   latches Shift (built 2026-09-05), so a dash is reachable over the bridge; release it with `{shift:false}`.*
 3. Expect: A sees its own trail; B sees A slide two tiles with no afterimages.
 
 ## what is NOT known

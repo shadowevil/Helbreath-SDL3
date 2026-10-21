@@ -15,12 +15,34 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
+#include <condition_variable>
+#include <deque>
+#include <filesystem>
 #include <format>
+#include <fstream>
+#include <future>
+#include <limits>
+#include <memory>
+#include <mutex>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
+
+// One textured draw for the HB-0546 draw/texture-change counters; nothing in a release build.
+#ifdef DEF_CLAUDE_TESTING
+#define COUNT_DRAW(drawn_texture) note_texture_draw(drawn_texture)
+// One solid fill, and one multi-quad batch, for the HB-0691 performance overlay.
+#define COUNT_FILL() ++m_draw_stats_building.fills
+#define COUNT_QUAD_BATCH() ++m_draw_stats_building.quad_batches
+#else
+#define COUNT_DRAW(drawn_texture) static_cast<void>(0)
+#define COUNT_FILL() static_cast<void>(0)
+#define COUNT_QUAD_BATCH() static_cast<void>(0)
+#endif
 
 namespace hb::client
 {
@@ -572,6 +594,7 @@ namespace hb::client
 		SDL_SetRenderDrawBlendMode(m_renderer, SDL_BLENDMODE_BLEND);
 		SDL_SetRenderDrawColor(m_renderer, fill.r, fill.g, fill.b, fill.a);
 		const SDL_FRect dest{0.0f, 0.0f, static_cast<float>(w), static_cast<float>(h)};
+		COUNT_FILL();
 		SDL_RenderFillRect(m_renderer, &dest);
 		leave_output_space();
 	}
@@ -779,10 +802,19 @@ namespace hb::client
 		}
 		SDL_RenderPresent(m_renderer);
 		++m_frame_serial;
+#ifdef DEF_CLAUDE_TESTING
+		m_draw_stats_last = m_draw_stats_building;
+		m_draw_stats_building = draw_stats{};
+		m_last_drawn_texture = nullptr;
+		m_in_world_layer = false;
+#endif
 	}
 
 	void sdl_renderer::begin_world_layer(int view_width, int view_height)
 	{
+#ifdef DEF_CLAUDE_TESTING
+		m_in_world_layer = true;
+#endif
 		// end_world_layer composites at this view size (larger than logical when zoomed out)
 		m_world_view_w = view_width;
 		m_world_view_h = view_height;
@@ -825,6 +857,9 @@ namespace hb::client
 		}
 		if (m_world_target == nullptr)
 		{
+#ifdef DEF_CLAUDE_TESTING
+			m_in_world_layer = false;
+#endif
 			return; // target creation failed earlier; the world drew straight to the window
 		}
 		// one blit scales the integer-grid target to the window and applies the sub-pixel scroll shift
@@ -839,6 +874,7 @@ namespace hb::client
 		// 10..75% world anti-aliasing: the composite's seams eased by the shader (HB-0396)
 		const bool shaded = m_world_aa_shaded && !m_custom_state_bound && m_world_aa_state != nullptr &&
 		                    SDL_SetGPURenderState(m_renderer, m_world_aa_state);
+		COUNT_DRAW(m_world_target); // counted on the world side: the composite is the world pass's last draw
 		SDL_RenderTexture(m_renderer, m_world_target, nullptr, &dest);
 		if (shaded)
 		{
@@ -846,6 +882,9 @@ namespace hb::client
 		}
 		SDL_FlushRenderer(m_renderer);
 		SDL_SetRenderLogicalPresentation(m_renderer, m_ui_width, m_logical_height, ui_mode);
+#ifdef DEF_CLAUDE_TESTING
+		m_in_world_layer = false;
+#endif
 	}
 
 	void sdl_renderer::begin_light_layer()
@@ -908,6 +947,7 @@ namespace hb::client
 		// covers the scroll margin too, but honours any clip, unlike the clear it replaced.
 		SDL_SetRenderDrawBlendMode(m_renderer, SDL_BLENDMODE_ADD);
 		SDL_SetRenderDrawColor(m_renderer, fill.r, fill.g, fill.b, light_layer_opaque);
+		COUNT_FILL();
 		SDL_RenderFillRect(m_renderer, nullptr);
 		// a light scope hands back NONE
 		SDL_SetRenderDrawBlendMode(m_renderer, SDL_BLENDMODE_NONE);
@@ -928,6 +968,7 @@ namespace hb::client
 			return;
 		}
 		SDL_SetTextureBlendMode(m_light_target, SDL_BLENDMODE_MUL);
+		COUNT_DRAW(m_light_target);
 		SDL_RenderTexture(m_renderer, m_light_target, nullptr, nullptr);
 	}
 
@@ -1002,6 +1043,7 @@ namespace hb::client
 			return;
 		}
 		SDL_SetTextureBlendMode(m_overexpose_target, SDL_BLENDMODE_ADD);
+		COUNT_DRAW(m_overexpose_target);
 		SDL_RenderTexture(m_renderer, m_overexpose_target, nullptr, nullptr);
 	}
 
@@ -1903,9 +1945,11 @@ namespace hb::client
 		}};
 		if (!SDL_SetGPURenderState(m_renderer, m_circle_aa_state))
 		{
+			COUNT_DRAW(m_circle_compose);
 			SDL_RenderTexture(m_renderer, m_circle_compose, &source, &dest); // square, but nothing lost
 			return;
 		}
+		COUNT_DRAW(m_circle_compose);
 		SDL_RenderGeometry(m_renderer, m_circle_compose, corners.data(), static_cast<int>(corners.size()),
 		                   quad_indices.data(), quad_index_count);
 		SDL_SetGPURenderState(m_renderer, nullptr);
@@ -1962,6 +2006,7 @@ namespace hb::client
 		}
 		// alpha-blended, so the unstamped ground stays visible under the footprints
 		SDL_SetTextureBlendMode(m_depth.texture, SDL_BLENDMODE_BLEND);
+		COUNT_DRAW(m_depth.texture);
 		SDL_RenderTexture(m_renderer, m_depth.texture, nullptr, nullptr);
 	}
 
@@ -2052,6 +2097,7 @@ namespace hb::client
 			return;
 		}
 		SDL_SetTextureBlendMode(m_shadow_mask_target, SDL_BLENDMODE_MUL);
+		COUNT_DRAW(m_shadow_mask_target);
 		SDL_RenderTexture(m_renderer, m_shadow_mask_target, nullptr, nullptr);
 	}
 
@@ -2114,6 +2160,7 @@ namespace hb::client
 		}
 		// one additive blit of the masked pool onto the light layer
 		SDL_SetTextureBlendMode(m_light_merge_target, SDL_BLENDMODE_ADD);
+		COUNT_DRAW(m_light_merge_target);
 		SDL_RenderTexture(m_renderer, m_light_merge_target, nullptr, nullptr);
 	}
 
@@ -2158,6 +2205,7 @@ namespace hb::client
 		apply_ui_scale(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h);
 		note_draw_bounds(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h);
 		const bool smoothed = begin_ui_aa(to_sdl(source_texture));
+		COUNT_DRAW(native);
 		SDL_RenderTexture(m_renderer, native, &source_rect, &dest_rect);
 		end_ui_aa(smoothed);
 	}
@@ -2175,6 +2223,7 @@ namespace hb::client
 		apply_ui_scale(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h);
 		// center = nullptr rotates about the destination's center
 		note_draw_bounds(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h);
+		COUNT_DRAW(native);
 		SDL_RenderTextureRotated(m_renderer, native, &source_rect, &dest_rect, angle_degrees, nullptr,
 		                         SDL_FLIP_NONE);
 	}
@@ -2192,6 +2241,7 @@ namespace hb::client
 		apply_ui_scale(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h);
 		note_draw_bounds(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h);
 		const bool smoothed = begin_ui_aa(to_sdl(source_texture));
+		COUNT_DRAW(native);
 		SDL_RenderTexture(m_renderer, native, &source_rect, &dest_rect);
 		end_ui_aa(smoothed);
 	}
@@ -2236,6 +2286,7 @@ namespace hb::client
 		apply_ui_scale(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h, snap); // text/fill smooth; HD chrome snaps
 		note_draw_bounds(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h);
 		const bool smoothed = begin_ui_aa(to_sdl(source_texture));
+		COUNT_DRAW(native);
 		SDL_RenderTexture(m_renderer, native, &source_rect, &dest_rect);
 		end_ui_aa(smoothed);
 	}
@@ -2301,6 +2352,7 @@ namespace hb::client
 		apply_ui_scale(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h, snap);
 		note_draw_bounds(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h);
 		const bool smoothed = begin_ui_aa(to_sdl(source_texture));
+		COUNT_DRAW(native);
 		SDL_RenderTexture(m_renderer, native, &source_rect, &dest_rect);
 		end_ui_aa(smoothed);
 		SDL_SetTextureBlendMode(native, SDL_BLENDMODE_BLEND); // restore (textures are shared/cached)
@@ -2311,6 +2363,32 @@ namespace hb::client
 	}
 
 #ifdef DEF_CLAUDE_TESTING
+	sdl_renderer::draw_stats sdl_renderer::last_draw_stats() const
+	{
+		return m_draw_stats_last;
+	}
+
+	sdl_renderer::draw_stats sdl_renderer::building_draw_stats() const
+	{
+		return m_draw_stats_building;
+	}
+
+	void sdl_renderer::note_texture_draw(const SDL_Texture* drawn)
+	{
+		const bool changed = drawn != m_last_drawn_texture;
+		m_last_drawn_texture = drawn;
+		if (m_in_world_layer)
+		{
+			++m_draw_stats_building.world_draws;
+			m_draw_stats_building.world_texture_changes += changed ? 1U : 0U;
+		}
+		else
+		{
+			++m_draw_stats_building.ui_draws;
+			m_draw_stats_building.ui_texture_changes += changed ? 1U : 0U;
+		}
+	}
+
 	void sdl_renderer::note_blend_draw(std::uint32_t blend)
 	{
 		frame_mark mark = frame_mark::blend_additive;
@@ -2437,12 +2515,14 @@ namespace hb::client
 		                          static_cast<float>(pixels.height) / scale_y};
 		if (angle_degrees != 0.0)
 		{
+			COUNT_DRAW(native);
 			SDL_RenderTextureRotated(m_renderer, native, &source_rect, &dest_rect, angle_degrees, nullptr,
 			                         SDL_FLIP_NONE);
 		}
 		else
 		{
 			const bool smoothed = begin_ui_aa(to_sdl(source_texture));
+			COUNT_DRAW(native);
 			SDL_RenderTexture(m_renderer, native, &source_rect, &dest_rect);
 			end_ui_aa(smoothed);
 		}
@@ -2483,6 +2563,7 @@ namespace hb::client
 		const quad_corners corner_vs{v0, v0, v1, v1};
 		std::array<SDL_Vertex, quad_corner_count> vertices{};
 		quad_vertices(corner_xs, corner_ys, tint, corner_us, corner_vs, vertices.data());
+		COUNT_DRAW(native);
 		SDL_RenderGeometry(m_renderer, native, vertices.data(), static_cast<int>(vertices.size()), quad_indices.data(),
 		                   quad_index_count);
 		SDL_SetTextureBlendMode(native, SDL_BLENDMODE_BLEND); // restore (textures are shared/cached)
@@ -2491,9 +2572,7 @@ namespace hb::client
 	void sdl_renderer::quad_vertices(const quad_corners& corner_xs, const quad_corners& corner_ys, const color& tint,
 	                                 const quad_corners& corner_us, const quad_corners& corner_vs, SDL_Vertex* out)
 	{
-		const SDL_FColor vertex_color{
-			static_cast<float>(tint.r) / channel_max_f, static_cast<float>(tint.g) / channel_max_f,
-			static_cast<float>(tint.b) / channel_max_f, static_cast<float>(tint.a) / channel_max_f};
+		const SDL_FColor vertex_color = vertex_color_of(tint);
 		// an active UI-scale scope transforms each corner about its pivot
 		for (std::size_t corner = 0; corner < quad_corner_count; ++corner)
 		{
@@ -2513,45 +2592,167 @@ namespace hb::client
 		note_draw_bounds(min_x, min_y, max_x - min_x, max_y - min_y);
 	}
 
-	void sdl_renderer::draw_quads_additive(const texture& source_texture, const rect& source,
-	                                       std::span<const tinted_quad> quads)
+	template <typename quad_writer>
+	bool sdl_renderer::submit_quad_batch(const sdl_texture& source, std::size_t quad_count,
+	                                     const quad_batch_style& style, quad_writer&& write)
 	{
-		if (quads.empty())
-		{
-			return;
-		}
-		SDL_Texture* native = to_sdl(source_texture).get_native();
+		static_assert(sdl_blend_alpha == SDL_BLENDMODE_BLEND, "quad_batch_style's default blend must be BLEND");
+		SDL_Texture* native = source.get_native();
 		float texture_w = 0.0f;
 		float texture_h = 0.0f;
-		if (!SDL_GetTextureSize(native, &texture_w, &texture_h) || texture_w <= 0.0f || texture_h <= 0.0f)
+		if (quad_count == 0 || !SDL_GetTextureSize(native, &texture_w, &texture_h) || texture_w <= 0.0f ||
+		    texture_h <= 0.0f)
 		{
-			return;
+			return false;
 		}
-		const float u0 = static_cast<float>(source.x) / texture_w;
-		const float v0 = static_cast<float>(source.y) / texture_h;
-		const float u1 = static_cast<float>(source.x + source.width) / texture_w;
-		const float v1 = static_cast<float>(source.y + source.height) / texture_h;
-		const quad_corners corner_us{u0, u1, u1, u0};
-		const quad_corners corner_vs{v0, v0, v1, v1};
-		// every quad's own four vertices and its own two triangles, in order: one quad per draw, batched
-		m_quad_batch_vertices.resize(quads.size() * quad_corner_count);
-		m_quad_batch_indices.resize(quads.size() * quad_index_count);
-		for (std::size_t index = 0; index < quads.size(); ++index)
+		// every quad's own four vertices and its own two triangles, in order: the scratch keeps its capacity
+		m_quad_batch_vertices.resize(quad_count * quad_corner_count);
+		m_quad_batch_indices.resize(quad_count * quad_index_count);
+		for (std::size_t index = 0; index < quad_count; ++index)
 		{
-			const tinted_quad& quad = quads[index];
 			const std::size_t first_vertex = index * quad_corner_count;
-			quad_vertices(quad.xs, quad.ys, quad.tint, corner_us, corner_vs, &m_quad_batch_vertices[first_vertex]);
+			write(index, texture_w, texture_h, &m_quad_batch_vertices[first_vertex]);
 			for (std::size_t corner = 0; corner < quad_indices.size(); ++corner)
 			{
 				m_quad_batch_indices[index * quad_index_count + corner] =
 					static_cast<int>(first_vertex) + quad_indices[corner];
 			}
 		}
-		SDL_SetTextureBlendMode(native, SDL_BLENDMODE_ADD);
+		// the texture is shared: take the blend (and the pixel-art filter) for this one draw, then give them back
+		if (!SDL_SetTextureBlendMode(native, static_cast<SDL_BlendMode>(style.blend)))
+		{
+			SDL_SetTextureBlendMode(native, SDL_BLENDMODE_BLEND);
+			return false;
+		}
+		SDL_ScaleMode previous_mode = SDL_SCALEMODE_NEAREST;
+		if (style.pixel_art)
+		{
+			SDL_GetTextureScaleMode(native, &previous_mode);
+			SDL_SetTextureScaleMode(native, SDL_SCALEMODE_PIXELART);
+		}
+		// defensive: SDL_RenderGeometry modulates per vertex and is documented to ignore these, but neutral mods mean
+		// no backend could tint the batch twice
+		SDL_SetTextureColorMod(native, channel_max, channel_max, channel_max);
+		SDL_SetTextureAlphaMod(native, channel_max);
+		const bool smoothed = style.ui_aa && begin_ui_aa(source);
+		COUNT_DRAW(native);
+		COUNT_QUAD_BATCH();
 		SDL_RenderGeometry(m_renderer, native, m_quad_batch_vertices.data(),
 		                   static_cast<int>(m_quad_batch_vertices.size()), m_quad_batch_indices.data(),
 		                   static_cast<int>(m_quad_batch_indices.size()));
+		end_ui_aa(smoothed);
+		if (style.pixel_art)
+		{
+			SDL_SetTextureScaleMode(native, previous_mode);
+		}
 		SDL_SetTextureBlendMode(native, SDL_BLENDMODE_BLEND); // restore (textures are shared/cached)
+		return true;
+	}
+
+	SDL_FColor sdl_renderer::vertex_color_of(const color& tint)
+	{
+		// the value SDL_SetTextureColorMod / SDL_SetTextureAlphaMod store for a blit, so a vertex tints alike
+		return SDL_FColor{static_cast<float>(tint.r) / channel_max_f, static_cast<float>(tint.g) / channel_max_f,
+		                  static_cast<float>(tint.b) / channel_max_f, static_cast<float>(tint.a) / channel_max_f};
+	}
+
+	void sdl_renderer::rect_vertices(float x0, float y0, float x1, float y1, float u0, float v0, float u1, float v1,
+	                                 const SDL_FColor& tint, SDL_Vertex* out)
+	{
+		// TL, TR, BR, BL, the order quad_indices expects
+		out[0] = SDL_Vertex{SDL_FPoint{x0, y0}, tint, SDL_FPoint{u0, v0}};
+		out[1] = SDL_Vertex{SDL_FPoint{x1, y0}, tint, SDL_FPoint{u1, v0}};
+		out[2] = SDL_Vertex{SDL_FPoint{x1, y1}, tint, SDL_FPoint{u1, v1}};
+		out[3] = SDL_Vertex{SDL_FPoint{x0, y1}, tint, SDL_FPoint{u0, v1}};
+	}
+
+	void sdl_renderer::draw_quads_additive(const texture& source_texture, const rect& source,
+	                                       std::span<const tinted_quad> quads)
+	{
+		const quad_batch_style style{.blend = SDL_BLENDMODE_ADD};
+		// one source for the whole batch: its texture coordinates are worked out once, on the first quad
+		quad_corners corner_us{};
+		quad_corners corner_vs{};
+		submit_quad_batch(to_sdl(source_texture), quads.size(), style,
+		                  [&](std::size_t index, float texture_w, float texture_h, SDL_Vertex* out)
+		                  {
+			                  if (index == 0)
+			                  {
+				                  const float u0 = static_cast<float>(source.x) / texture_w;
+				                  const float v0 = static_cast<float>(source.y) / texture_h;
+				                  const float u1 = static_cast<float>(source.x + source.width) / texture_w;
+				                  const float v1 = static_cast<float>(source.y + source.height) / texture_h;
+				                  corner_us = quad_corners{u0, u1, u1, u0};
+				                  corner_vs = quad_corners{v0, v0, v1, v1};
+			                  }
+			                  const tinted_quad& quad = quads[index];
+			                  quad_vertices(quad.xs, quad.ys, quad.tint, corner_us, corner_vs, out);
+		                  });
+	}
+
+	void sdl_renderer::draw_pixel_quads(const texture& source_texture, std::span<const pixel_quad> quads,
+	                                    const color& tint, pixel_blend blend)
+	{
+		// target pixels back into the coordinates the presentation maps onto them, as draw_at_pixels does
+		float offset_x = 0.0f, offset_y = 0.0f, scale_x = 1.0f, scale_y = 1.0f;
+		ui_pixel_transform(offset_x, offset_y, scale_x, scale_y);
+		const SDL_FColor vertex_color = vertex_color_of(tint);
+		const quad_batch_style style{
+			.blend = blend == pixel_blend::additive ? SDL_BLENDMODE_ADD : SDL_BLENDMODE_BLEND, .pixel_art = true};
+		// the batch's bounds as one rect, noted once the walk has passed every quad
+		float min_x = std::numeric_limits<float>::max();
+		float min_y = min_x;
+		float max_x = std::numeric_limits<float>::lowest();
+		float max_y = max_x;
+		const bool drawn = submit_quad_batch(
+			to_sdl(source_texture), quads.size(), style,
+			[&](std::size_t index, float texture_w, float texture_h, SDL_Vertex* out)
+			{
+				const pixel_quad& quad = quads[index];
+				const float x0 = (static_cast<float>(quad.pixels.x) - offset_x) / scale_x;
+				const float y0 = (static_cast<float>(quad.pixels.y) - offset_y) / scale_y;
+				const float x1 = (static_cast<float>(quad.pixels.x + quad.pixels.width) - offset_x) / scale_x;
+				const float y1 = (static_cast<float>(quad.pixels.y + quad.pixels.height) - offset_y) / scale_y;
+				min_x = std::min(min_x, x0);
+				min_y = std::min(min_y, y0);
+				max_x = std::max(max_x, x1);
+				max_y = std::max(max_y, y1);
+				rect_vertices(x0, y0, x1, y1, quad.source_x / texture_w, quad.source_y / texture_h,
+				              (quad.source_x + quad.source_width) / texture_w,
+				              (quad.source_y + quad.source_height) / texture_h, vertex_color, out);
+			});
+		if (drawn)
+		{
+			note_draw_bounds(min_x, min_y, max_x - min_x, max_y - min_y);
+		}
+	}
+
+	void sdl_renderer::draw_text_quads(const texture& atlas, std::span<const text_quad> quads, bool additive)
+	{
+		// each quad is the draw_tinted_scaled(_additive) it replaces: the same unsnapped UI-scale transform, the same
+		// corners and atlas coordinates SDL_RenderTexture derives, and its colour mod as the vertex colour
+		const quad_batch_style style{.blend = additive ? SDL_BLENDMODE_ADD : SDL_BLENDMODE_BLEND, .ui_aa = true};
+		[[maybe_unused]] const bool drawn = submit_quad_batch(
+			to_sdl(atlas), quads.size(), style,
+			[&](std::size_t index, float texture_w, float texture_h, SDL_Vertex* out)
+			{
+				const text_quad& quad = quads[index];
+				SDL_FRect dest{quad.x, quad.y, quad.width, quad.height};
+				apply_ui_scale(dest.x, dest.y, dest.w, dest.h, false);
+				note_draw_bounds(dest.x, dest.y, dest.w, dest.h);
+				const SDL_FColor vertex_color = vertex_color_of(quad.tint);
+				const float source_x = static_cast<float>(quad.source.x);
+				const float source_y = static_cast<float>(quad.source.y);
+				rect_vertices(dest.x, dest.y, dest.x + dest.w, dest.y + dest.h, source_x / texture_w,
+				              source_y / texture_h, (source_x + static_cast<float>(quad.source.width)) / texture_w,
+				              (source_y + static_cast<float>(quad.source.height)) / texture_h, vertex_color, out);
+			});
+#ifdef DEF_CLAUDE_TESTING
+		if (drawn && additive)
+		{
+			note_blend_draw(SDL_BLENDMODE_ADD);
+		}
+#endif
 	}
 
 	void sdl_renderer::fill_rect(const rect& area, const color& fill)
@@ -2561,6 +2762,7 @@ namespace hb::client
 		SDL_FRect dest{static_cast<float>(area.x), static_cast<float>(area.y),
 		               static_cast<float>(area.width), static_cast<float>(area.height)};
 		apply_ui_scale(dest.x, dest.y, dest.w, dest.h);
+		COUNT_FILL();
 		SDL_RenderFillRect(m_renderer, &dest);
 	}
 
@@ -2697,6 +2899,7 @@ namespace hb::client
 		                        static_cast<float>(m_circle_region.y) - margin,
 		                        static_cast<float>(m_circle_region.width) + margin * 2.0f,
 		                        static_cast<float>(m_circle_region.height) + margin * 2.0f};
+		COUNT_FILL();
 		SDL_RenderFillRect(m_renderer, &cleared);
 		SDL_SetRenderDrawBlendMode(m_renderer, SDL_BLENDMODE_BLEND); // restore for the draws that follow
 		m_circle_active = true;
@@ -2780,11 +2983,13 @@ namespace hb::client
 		if (m_circle_mask != nullptr && m_alpha_mult_blend != 0)
 		{
 			SDL_SetTextureBlendMode(m_circle_mask, static_cast<SDL_BlendMode>(m_alpha_mult_blend));
+			COUNT_DRAW(m_circle_mask);
 			SDL_RenderTexture(m_renderer, m_circle_mask, nullptr, &region);
 		}
 		// composite the disc back to the same logical rect; the presentation scales it to the output
 		SDL_SetRenderTarget(m_renderer, m_circle_saved_target);
 		m_circle_saved_target = nullptr;
+		COUNT_DRAW(m_circle_compose);
 		SDL_RenderTexture(m_renderer, m_circle_compose, &region, &region);
 	}
 
@@ -2888,8 +3093,174 @@ namespace hb::client
 		ui_y = world_y;
 	}
 
-	bool sdl_renderer::save_screenshot(const std::filesystem::path& output_path)
+	namespace
 	{
+		// Screenshot encoding runs on a worker so a capture costs the main thread only the readback (HB-0692)
+		constexpr int screenshot_png_compression = 1;        // stb's default 8 is slow in Debug; the PNG stays lossless
+		constexpr double screenshot_ms_per_second = 1000.0;
+		constexpr std::string_view screenshot_partial_suffix = ".part"; // written whole, then renamed into place
+		constexpr std::string_view screenshot_failed_suffix = ".failed"; // marker an early-return caller polls for
+
+		struct surface_deleter
+		{
+			void operator()(SDL_Surface* surface) const
+			{
+				SDL_DestroySurface(surface);
+			}
+		};
+		using surface_ptr = std::unique_ptr<SDL_Surface, surface_deleter>;
+
+		struct screenshot_job
+		{
+			surface_ptr frame;
+			std::filesystem::path path;
+			double readback_ms = 0.0;
+			bool write_failed_marker = false;
+			std::promise<bool> done; // set once the file is in place (false on failure)
+		};
+
+		[[nodiscard]] double elapsed_ms(std::chrono::steady_clock::time_point since)
+		{
+			return std::chrono::duration<double>(std::chrono::steady_clock::now() - since).count() *
+			       screenshot_ms_per_second;
+		}
+
+		// One worker thread draining a queue. Destruction asks it to stop and joins; the job in flight finishes,
+		// queued ones are failed unprocessed, so shutdown waits for at most one encode. The worker only converts and
+		// frees CPU-side surfaces, which need no SDL subsystem, so it is safe even after SDL_Quit.
+		class screenshot_writer
+		{
+		public:
+			screenshot_writer() : m_thread([this](std::stop_token stop) { run(stop); })
+			{
+			}
+
+			void submit(screenshot_job job)
+			{
+				{
+					const std::lock_guard lock(m_mutex);
+					m_jobs.push_back(std::move(job));
+				}
+				m_wake.notify_one();
+			}
+
+		private:
+			void run(std::stop_token stop)
+			{
+				// the encoder's setting is a process global and only this thread encodes
+				stbi_write_png_compression_level = screenshot_png_compression;
+				while (true)
+				{
+					screenshot_job job;
+					{
+						std::unique_lock lock(m_mutex);
+						if (!m_wake.wait(lock, stop, [this] { return !m_jobs.empty(); }))
+						{
+							return;
+						}
+						job = std::move(m_jobs.front());
+						m_jobs.pop_front();
+						if (stop.stop_requested())
+						{
+							// shutting down: this job and every queued one fail unprocessed
+							job.done.set_value(false);
+							for (screenshot_job& queued : m_jobs)
+							{
+								queued.done.set_value(false);
+							}
+							m_jobs.clear();
+							return;
+						}
+					}
+					process(job);
+				}
+			}
+
+			// Never throws: an exception escaping the thread would terminate the process
+			static void process(screenshot_job& job)
+			{
+				bool ok = false;
+				try
+				{
+					ok = write(job);
+				}
+				catch (const std::exception& failure)
+				{
+					log::error("screenshot write threw: {}", failure.what());
+				}
+				if (!ok && job.write_failed_marker)
+				{
+					try
+					{
+						std::filesystem::path marker = job.path;
+						marker += screenshot_failed_suffix;
+						std::ofstream{marker};
+					}
+					catch (const std::exception&)
+					{
+						// the caller falls back to its own timeout
+					}
+				}
+				job.done.set_value(ok);
+			}
+
+			static bool write(const screenshot_job& job)
+			{
+				const auto convert_start = std::chrono::steady_clock::now();
+				surface_ptr converted{SDL_ConvertSurface(job.frame.get(), SDL_PIXELFORMAT_RGBA32)};
+				if (converted == nullptr)
+				{
+					log::error("screenshot conversion failed: {}", SDL_GetError());
+					return false;
+				}
+				const double convert_ms = elapsed_ms(convert_start);
+				const auto encode_start = std::chrono::steady_clock::now();
+				std::filesystem::path partial = job.path;
+				partial += screenshot_partial_suffix;
+				const std::string partial_text = partial.string();
+				const int written = stbi_write_png(partial_text.c_str(), converted->w, converted->h,
+				                                   rgba_bytes_per_pixel, converted->pixels, converted->pitch);
+				const double encode_ms = elapsed_ms(encode_start);
+				std::error_code rename_error;
+				if (written != 0)
+				{
+					std::filesystem::rename(partial, job.path, rename_error);
+				}
+				if (written == 0 || rename_error)
+				{
+					log::error("screenshot write failed: {}{}", job.path.string(),
+					           rename_error ? " (" + rename_error.message() + ")" : std::string{});
+					std::filesystem::remove(partial, rename_error);
+					return false;
+				}
+				log::info("screenshot saved: {} ({}x{}) readback {:.1f} ms (main), convert {:.1f} ms, encode+write "
+				          "{:.1f} ms (worker)",
+				          job.path.string(), converted->w, converted->h, job.readback_ms, convert_ms, encode_ms);
+				return true;
+			}
+
+			std::mutex m_mutex;
+			std::condition_variable_any m_wake;
+			std::deque<screenshot_job> m_jobs;
+			std::jthread m_thread; // last: joined first, while the members above are still alive
+		};
+	} // namespace
+
+	bool sdl_renderer::save_screenshot(const std::filesystem::path& output_path, const rect& region, bool return_early)
+	{
+		const auto readback_start = std::chrono::steady_clock::now();
+		int out_w = 0;
+		int out_h = 0;
+		SDL_GetRenderOutputSize(m_renderer, &out_w, &out_h);
+		// an empty region is the whole output; anything else must lie inside it (the MCP checks the same)
+		const bool cropped = region.width > 0 && region.height > 0;
+		SDL_Rect read_area{region.x, region.y, region.width, region.height};
+		if (cropped && (region.x < 0 || region.y < 0 || region.width > out_w - region.x || region.height > out_h - region.y))
+		{
+			log::error("screenshot region {},{} {}x{} lies outside the {}x{} output", region.x, region.y, region.width,
+			           region.height, out_w, out_h);
+			return false;
+		}
 		// the WHOLE output, bars included, so a screenshot pixel is an output pixel on a pillarboxed menu too (the
 		// space:"window" contract) and output-space corner art such as the version stamp is in the capture
 		const bool was_output_space = m_output_space;
@@ -2897,7 +3268,7 @@ namespace hb::client
 		{
 			enter_output_space();
 		}
-		SDL_Surface* frame = SDL_RenderReadPixels(m_renderer, nullptr);
+		surface_ptr frame{SDL_RenderReadPixels(m_renderer, cropped ? &read_area : nullptr)};
 		if (!was_output_space)
 		{
 			leave_output_space();
@@ -2907,24 +3278,22 @@ namespace hb::client
 			log::error("screenshot readback failed: {}", SDL_GetError());
 			return false;
 		}
-		SDL_Surface* converted = SDL_ConvertSurface(frame, SDL_PIXELFORMAT_RGBA32);
-		SDL_DestroySurface(frame);
-		if (converted == nullptr)
+		static screenshot_writer writer;
+		screenshot_job job{std::move(frame), output_path, elapsed_ms(readback_start), return_early, {}};
+		std::future<bool> done = job.done.get_future();
+		writer.submit(std::move(job));
+		if (return_early)
 		{
-			log::error("screenshot conversion failed: {}", SDL_GetError());
-			return false;
+			return true;
 		}
-		const std::string path_text = output_path.string();
-		const int written = stbi_write_png(path_text.c_str(), converted->w, converted->h, rgba_bytes_per_pixel,
-		                                   converted->pixels, converted->pitch);
-		SDL_DestroySurface(converted);
-		if (written == 0)
+		try
 		{
-			log::error("screenshot encode failed: {}", path_text);
-			return false;
+			return done.get();
 		}
-		log::info("screenshot saved: {}", path_text);
-		return true;
+		catch (const std::future_error&)
+		{
+			return false; // the worker was stopped at shutdown before it reached this capture
+		}
 	}
 
 	void sdl_renderer::set_render_scale(float scale_x, float scale_y)

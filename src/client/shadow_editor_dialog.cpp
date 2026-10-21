@@ -2,7 +2,7 @@
 
 #ifdef DEF_CLAUDE_TESTING
 
-#include "asset_ids.h"
+#include "ui_slots.h"
 #include "lang.h"
 #include "renderer.h"
 #include "screen.h" // screen_context
@@ -185,8 +185,7 @@ namespace hb::client
 	{
 		// the rows stack with layout_page's walk: id line, casts, the knobs, time, status, two button rows
 		const int label_h = ctx.dialog_font_label.get_line_height();
-		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
-		const int button_h = m_save.frame_size(buttons).height;
+		const int button_h = m_save.frame_size().height;
 		m_content_h = pad + label_h + line_gap + row_h + static_cast<int>(knob_count) * row_h + row_h + line_gap +
 		              label_h + line_gap + button_h + line_gap + button_h + pad;
 		set_content_size(content_w, m_content_h, ctx);
@@ -217,7 +216,6 @@ namespace hb::client
 
 	void shadow_editor_dialog::layout_page(int /*page*/, const rect& area, int /*top_y*/, screen_context& ctx)
 	{
-		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
 		int y = area.y + pad + ctx.dialog_font_label.get_line_height() + line_gap;
 
 		m_casts.set_bounds(rect{area.x + pad, y, area.width - 2 * pad, row_h});
@@ -240,12 +238,12 @@ namespace hb::client
 		y += row_h + line_gap;
 		y += ctx.dialog_font_label.get_line_height() + line_gap; // the status line
 
-		const int button_h = m_save.frame_size(buttons).height;
+		const int button_h = m_save.frame_size().height;
 		std::array<kit_button*, 2> first_row{&m_add, &m_remove};
-		kit_button::place_centred_row(buttons, std::span<kit_button* const>(first_row), area, y, kit_button::pair_gap);
+		kit_button::place_centred_row(std::span<kit_button* const>(first_row), area, y, kit_button::pair_gap);
 		y += button_h + line_gap;
 		std::array<kit_button*, 3> second_row{&m_revert, &m_save, &m_close};
-		kit_button::place_centred_row(buttons, std::span<kit_button* const>(second_row), area, y,
+		kit_button::place_centred_row(std::span<kit_button* const>(second_row), area, y,
 		                              kit_button::pair_gap);
 	}
 
@@ -269,7 +267,7 @@ namespace hb::client
 
 		body.draw_text(target, lang::get("shadow_editor.time"), area.x + pad,
 		               m_time.bounds().y + (row_h - body.get_line_height()) / 2, ui_colors::panel_body);
-		m_time.render(target, ctx.ui_widgets[ui_widgets::content_box], label);
+		m_time.render(target, ctx.ui_widgets[ui_widgets::scrollbar], label);
 
 		const int status_y = m_time.bounds().y + row_h + line_gap;
 		label.draw_text_centered(target, m_status, area.x, area.width, status_y, ui_colors::panel_hint);

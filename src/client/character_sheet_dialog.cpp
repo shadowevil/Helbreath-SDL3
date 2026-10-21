@@ -1,7 +1,7 @@
 #include "character_sheet_dialog.h"
 
 #include "appearance_colors.h"
-#include "asset_ids.h"
+#include "ui_slots.h"
 #include "sound_manager.h"
 #include "content_box.h" // kit_button (the Level-Up footer button), draw_hint_tooltip
 #include "item_art.h"
@@ -10,6 +10,7 @@
 #include "doll_layout.h" // the on-doll overlay anchors, shared with the portrait
 #include "item_ui_constants.h" // item_double_click_window / _slop
 #include "lang.h"
+#include "nine_slice_batch.h" // the Level-Up glow: the button's own art, additive
 #include "screen.h"
 #include "sprite.h"
 #include "ui_colors.h"
@@ -649,7 +650,7 @@ namespace hb::client
 		}
 		const stat_category& cat = cats[static_cast<std::size_t>(category_index)];
 		font& f = ctx.dialog_font_label;
-		sprite& kit = ctx.ui_widgets[ui_widgets::content_box];
+		sprite& scrollbar = ctx.ui_widgets[ui_widgets::scrollbar];
 		m_stat_panes.begin(target, side);
 		const rect cr = m_stat_panes.content_rect(side);
 		int y = cr.y - m_stat_panes.scroll(side).scroll_offset() + stat_column_top_pad;
@@ -659,7 +660,7 @@ namespace hb::client
 			               row.value);
 			y += stat_row_h;
 		}
-		m_stat_panes.end(target, side, kit);
+		m_stat_panes.end(target, side, scrollbar);
 	}
 
 	int character_sheet_dialog::page_content_height(int /*page*/) const
@@ -669,14 +670,14 @@ namespace hb::client
 
 	void character_sheet_dialog::on_open(screen_context& ctx)
 	{
-		m_level_up_h = m_level_up.frame_size(ctx.ui_widgets[ui_widgets::buttons]).height;
+		m_level_up_h = m_level_up.frame_size().height;
 		m_professions.measure(ctx);
 	}
 
-	void character_sheet_dialog::place_level_up(const rect& footer, sprite& buttons)
+	void character_sheet_dialog::place_level_up(const rect& footer)
 	{
-		const rect size = m_level_up.frame_size(buttons);
-		m_level_up.place(buttons, footer.x + footer.width - size.width - footer_pad,
+		const rect size = m_level_up.frame_size();
+		m_level_up.place(footer.x + footer.width - size.width - footer_pad,
 		                 footer.y + (footer.height - size.height) / 2);
 	}
 
@@ -700,7 +701,7 @@ namespace hb::client
 		// a separator, then the Level-Up button; its pulsing glow is the only "you have points" signal
 		draw_footer_rule(target, footer);
 		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
-		place_level_up(footer, buttons);
+		place_level_up(footer);
 		m_level_up.render(target, buttons, ctx.dialog_font_label, lang::get("charsheet.level_up"));
 		const rect& button = m_level_up.bounds();
 		// pulse the button's OWN art additively (not a flat rect) so the glow matches its exact shape + size;
@@ -709,8 +710,10 @@ namespace hb::client
 		{
 			color glow = ui_colors::level_up_glow;
 			glow.a = static_cast<std::uint8_t>(std::lround(level_up_glow_peak_alpha * m_points_pulse));
-			ctx.ui_widgets[ui_widgets::buttons].draw_tinted_additive(target, ui_widgets::kit_btn_l_normal, button.x,
-			                                                         button.y, glow);
+			// the batch declines only under the debug overview's render scale; skipping the pulse there is harmless
+			static_cast<void>(draw_nine_slice_batched(target, buttons,
+			                                          ui_widgets::button_nine(ui_widgets::widget_state::normal), button,
+			                                          ui_widgets::bake_density, glow, pixel_blend::additive));
 		}
 	}
 
@@ -721,7 +724,7 @@ namespace hb::client
 		{
 			return m_professions.handle_footer_event(incoming, footer, ctx);
 		}
-		place_level_up(footer, ctx.ui_widgets[ui_widgets::buttons]);
+		place_level_up(footer);
 		bool activated = false;
 		if (!m_level_up.handle_event(incoming, ctx.audio, activated))
 		{
@@ -822,10 +825,9 @@ namespace hb::client
 		draw_pane_box(target, m_stats_box, ui_colors::pane_fill_faint);
 		draw_stat_column(target, ctx, pane_side::left, m_cat_left.selected());
 		draw_stat_column(target, ctx, pane_side::right, m_cat_right.selected());
-		sprite& kit = ctx.ui_widgets[ui_widgets::content_box];
 		font& f = ctx.dialog_font_label;
-		m_cat_left.render_closed(target, kit, f);
-		m_cat_right.render_closed(target, kit, f);
+		m_cat_left.render_closed(target, f);
+		m_cat_right.render_closed(target, f);
 	}
 
 	void character_sheet_dialog::render_page_overlay(renderer& target, int page, screen_context& ctx)
@@ -835,10 +837,9 @@ namespace hb::client
 			return; // the dropdowns are the Character tab's
 		}
 		// the open dropdown's option list draws LAST, unclipped, so it sits over everything
-		sprite& kit = ctx.ui_widgets[ui_widgets::content_box];
 		font& f = ctx.dialog_font_label;
-		m_cat_left.render_popup(target, kit, f);
-		m_cat_right.render_popup(target, kit, f);
+		m_cat_left.render_popup(target, f);
+		m_cat_right.render_popup(target, f);
 	}
 
 	void character_sheet_dialog::render_cursor_overlay(renderer& target, screen_context& ctx)
@@ -1062,7 +1063,7 @@ namespace hb::client
 	{
 		if (active_page() == professions_page)
 		{
-			m_professions.agent_widgets(out, agent_footer_rect(ctx), ctx);
+			m_professions.agent_widgets(out, agent_footer_rect(ctx));
 			return;
 		}
 		// the 11 equip slots in layout order (the slot index); an empty one is reported too, disabled, because it is a
@@ -1086,7 +1087,7 @@ namespace hb::client
 			}
 		}
 		// the footer's Level-Up button (HB-0625), placed as the footer pass places it; `value` is the unspent points
-		place_level_up(agent_footer_rect(ctx), ctx.ui_widgets[ui_widgets::buttons]);
+		place_level_up(agent_footer_rect(ctx));
 		add_widget_value(out, "level_up", widget_kind::button, lang::get("charsheet.level_up"), m_level_up.bounds(),
 		                 std::to_string(m_stats.unspent_points), m_level_up.enabled());
 	}

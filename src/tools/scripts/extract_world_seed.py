@@ -50,7 +50,7 @@ this script REFUSES to overwrite an existing one unless told to:
                     previous seed has shipped.
   * --replace       overwrite --out. Correct ONLY while it has not been applied anywhere yet - which,
                     in practice, means while you are still iterating before the change is committed
-                    (.claude/docs/team_workflow.md: tune on the live rows, write ONE migration at
+                    (.claude/docs/team_workflow/6-migration-authoring.md: tune on the live rows, write ONE migration at
                     the end).
 
   * --hash          write nothing; print the CONTENT HASH of the schema and exit. The hash is taken

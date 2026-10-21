@@ -79,6 +79,29 @@ namespace hb::client
 		[[nodiscard]] constexpr bool operator==(const rect&) const = default;
 	};
 
+	// One piece of a draw_pixel_quads batch: a texel rect of the texture onto a rect of whole target pixels
+	// (ui_rect_to_pixels' space). The source is fractional so a cut tile can crop proportionally.
+	struct pixel_quad
+	{
+		rect pixels{};
+		float source_x = 0.0f;
+		float source_y = 0.0f;
+		float source_width = 0.0f;
+		float source_height = 0.0f;
+	};
+
+	// One glyph of a draw_text_quads batch: an atlas rect onto a float UI-logical rect (the dest draw_tinted_scaled
+	// takes), in its own colour.
+	struct text_quad
+	{
+		rect source{};
+		float x = 0.0f;
+		float y = 0.0f;
+		float width = 0.0f;
+		float height = 0.0f;
+		color tint{};
+	};
+
 	// The walk-behind column shader's row array (HB-0341): one row per 32-px tile column. The widest object art
 	// measured 2026-10-04 is 36 columns (1134 px); wider art keeps the single anchor row.
 	inline constexpr std::size_t column_depth_max_columns = 64;
@@ -310,6 +333,17 @@ namespace hb::client
 		virtual void draw_at_pixels(const texture& source_texture, const rect& source, const rect& pixels,
 		                            const color& tint, pixel_blend blend, double angle_degrees) = 0;
 
+		// Many pixel_quads of ONE texture, blended (alpha or additive), in ONE draw (HB-0546: a nine-slice built whole, then
+		// rendered at once). Positions are target pixels, so neighbouring pieces share edges exactly. The texture is
+		// sampled with the pixel-art filter (sharp edges at any ratio, exact at 1:1) for this draw only.
+		virtual void draw_pixel_quads(const texture& source_texture, std::span<const pixel_quad> quads,
+		                              const color& tint, pixel_blend blend = pixel_blend::alpha) = 0;
+
+		// A glyph run (shadow passes included, in order) of ONE atlas in ONE draw (HB-0685): each quad lands exactly
+		// where draw_tinted_scaled (or, `additive`, draw_tinted_scaled_additive) would put it, unsnapped, sampled by
+		// the atlas's own filter, so the pixels match one draw per glyph.
+		virtual void draw_text_quads(const texture& atlas, std::span<const text_quad> quads, bool additive) = 0;
+
 		// Counts presented frames, so a cache can drop what no recent frame has drawn.
 		[[nodiscard]] virtual std::uint64_t frame_serial() const = 0;
 
@@ -452,8 +486,29 @@ namespace hb::client
 		virtual void pop_translation() = 0;
 
 #ifdef DEF_CLAUDE_TESTING
-		// Saves the current frame to a PNG (the agent bridge's hb_screenshot command).
-		virtual bool save_screenshot(const std::filesystem::path& output_path) = 0;
+		// Textured draws and texture changes (a draw whose texture differs from the previous draw's) in the last
+		// presented frame, split at the world composite: world = inside the world layer, ui = everything else.
+		struct draw_stats
+		{
+			std::uint32_t world_draws = 0;
+			std::uint32_t world_texture_changes = 0;
+			std::uint32_t ui_draws = 0;
+			std::uint32_t ui_texture_changes = 0;
+			// HB-0691: the solid fills (not textured, so outside the draw counts) and the multi-quad batches
+			// (draw_text_quads, draw_pixel_quads, additive quads; each is also one textured draw above)
+			std::uint32_t fills = 0;
+			std::uint32_t quad_batches = 0;
+		};
+		[[nodiscard]] virtual draw_stats last_draw_stats() const = 0;
+		// The counts of the frame still being drawn, so a caller can difference them around its own draws.
+		[[nodiscard]] virtual draw_stats building_draw_stats() const = 0;
+
+		// Saves the current frame to a PNG (the agent bridge's hb_screenshot command). A non-empty `region` (output
+		// pixels) reads back and encodes only that rect; an empty one is the whole output. The PNG is encoded and
+		// written off the main thread and renamed into place. With `return_early` the file appears shortly AFTER
+		// this returns true (a `.failed` marker appears instead on failure); otherwise the call waits for it.
+		virtual bool save_screenshot(const std::filesystem::path& output_path, const rect& region,
+		                             bool return_early) = 0;
 
 		// Scales all subsequent drawing by (scale_x, scale_y) until reset to 1,1 (the debug map overview).
 		virtual void set_render_scale(float scale_x, float scale_y) = 0;

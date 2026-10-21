@@ -71,8 +71,7 @@ namespace hb::client::ui_colors
 	// feedback greens/reds are the dark-panel siblings of form_good/form_bad above.
 	inline constexpr color button_label{245, 238, 222, 255};
 	inline constexpr color button_label_shadow{18, 12, 8, 255};
-	// REMAKE (HB-0104): a disabled kit button - its normal frame modulated darker, and a greyed label.
-	inline constexpr color button_disabled_tint{110, 104, 96, 255};
+	// REMAKE (HB-0104): a disabled kit button's greyed label (its frame is the sheet's disabled nine-slice).
 	inline constexpr color button_label_disabled = checkbox_ink_disabled;
 	inline constexpr color title_on_label{46, 38, 28, 255};
 	inline constexpr color dialog_good{120, 205, 120, 255};
@@ -356,6 +355,22 @@ namespace hb::client::ui_colors
 	inline constexpr color tooltip_faint{125, 119, 104, 255};
 	inline constexpr color tooltip_hint_text{206, 202, 196, 255};
 
+	// The Debug performance panel (HB-0691, perf_panel), all from the tooltip look: the heading gold, label, value and
+	// unit inks, the green / amber / red a value reads against the frame budget, the faint alternate row band, the
+	// heading rule.
+	inline constexpr std::uint8_t perf_band_alpha = 70;
+	inline constexpr std::uint8_t perf_rule_alpha = 170;
+	inline constexpr color perf_heading = tooltip_accent;
+	inline constexpr color perf_label = tooltip_stat;
+	inline constexpr color perf_value = tooltip_name;
+	inline constexpr color perf_unit = tooltip_dim;
+	inline constexpr color perf_good = dialog_good;
+	inline constexpr color perf_warn = hp_label_burning; // the amber
+	inline constexpr color perf_bad = requirement_unmet;
+	inline constexpr color perf_band = at_alpha(tooltip_divider, perf_band_alpha);
+	inline constexpr color perf_rule = at_alpha(tooltip_divider, perf_rule_alpha);
+	inline constexpr color perf_shadow = button_label_shadow;
+
 	// The settings dropdown's closed field: its down caret, and the muted parchment of a disabled field's text
 	inline constexpr color dropdown_caret{182, 160, 120, 255};
 	inline constexpr color field_text_disabled{108, 99, 84, 255};
@@ -379,6 +394,9 @@ namespace hb::client::ui_colors
 	inline constexpr color drop_veil_inbox{drop_veil.r, drop_veil.g, drop_veil.b, 150};
 	// the HUD mail icon's arrival flash (HB-0605)
 	inline constexpr color mail_flash_glow{255, 232, 168, 255};
+
+	// the character-select card glow (hovered hint, selected pulse), HB-0689
+	inline constexpr color select_card_glow{255, 232, 168, 255};
 
 	// HB-0560: the rule above a window's footer band (draw_footer_rule: shop, character sheet, spell book, settings)
 	inline constexpr color footer_rule{90, 78, 60, 180};

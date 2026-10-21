@@ -1,7 +1,7 @@
 #pragma once
 
 #include "agent_widget.h" // gated internally by DEF_CLAUDE_TESTING
-#include "asset_ids.h"    // ui_widgets - the Unlearn button's kit frame
+#include "ui_slots.h"    // ui_widgets - the Unlearn button's kit frame
 #include "content_box.h"  // kit_button - the Unlearn button
 #include "rich_text.h"    // paragraph - the empty list's line, laid out once
 #include "settings_controls.h" // hover_dwell - the shared hint dwell the row tooltip rests on
@@ -56,7 +56,7 @@ namespace hb::client
 		void clear_hover() { m_list.clear_hover(); }
 #ifdef DEF_CLAUDE_TESTING
 		// each visible row (id = the internal name, value = selected) and the Unlearn button
-		void agent_widgets(std::vector<agent_widget>& out, const rect& footer, screen_context& ctx);
+		void agent_widgets(std::vector<agent_widget>& out, const rect& footer);
 #endif
 
 	private:
@@ -91,7 +91,7 @@ namespace hb::client
 		void build_rows(const content_cache& content,
 		                const std::vector<hb::shared::net::profession_skill_entry>& held);
 		void rebuild_list();
-		void place_unlearn(const rect& footer, sprite& buttons);
+		void place_unlearn(const rect& footer);
 		void measure_groups();
 		void draw_row(renderer& target, const rect& row, const row_text& text, screen_context& ctx) const;
 		[[nodiscard]] const row_text* selected_row() const;
@@ -114,7 +114,7 @@ namespace hb::client
 		scroll_view m_scroll;
 		row_list m_list;
 		rich_text::paragraph m_empty_paragraph;
-		kit_button m_unlearn{ui_widgets::kit_btn_l_normal};
+		kit_button m_unlearn{ui_widgets::button_width::l};
 		// a row's bar, measured once against a row at x 0 / y 0 and offset per row (progress-bar.md)
 		progress_bar_layout m_row_bar{};
 		int m_row_bar_width = -1;

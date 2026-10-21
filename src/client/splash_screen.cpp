@@ -1,7 +1,7 @@
 #include "splash_screen.h"
 #include "ui_colors.h"
 
-#include "asset_ids.h"
+#include "ui_slots.h"
 #include "loading_screen.h"
 #include "screen_manager.h"
 

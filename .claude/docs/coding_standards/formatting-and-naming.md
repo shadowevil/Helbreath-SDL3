@@ -1,5 +1,7 @@
 # formatting and naming (sections 1-3)
 
+*Kept whole (assessed 2026-10-20, HB-0705): three short sections read together whenever any code is written, and the brace rules lean on the indentation and naming rules; sidecars would be a few KB each. Contents: 1 Encoding, Indentation & Whitespace, 2 Braces, 3 Naming Conventions.*
+
 _Split out of `.claude/docs/coding_standards.md` to keep lookups cheap. Section numbers are UNCHANGED, so an existing citation like "coding_standards.md sect. 14" still resolves - here. Index + quick reference: `.claude/docs/coding_standards.md`._
 
 ## 1. Encoding, Indentation & Whitespace
@@ -79,7 +81,7 @@ if (ptr == nullptr)
 ```
 
 A single-statement body on its own line may omit its braces (PM reading - the rule is about the line, not
-the braces). Multi-line conditions or bodies always use braces. Hook: `C21` (log-only, `.claude/hooks/RULES.md`).
+the braces). Multi-line conditions or bodies always use braces.
 
 ---
 

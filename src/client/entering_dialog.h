@@ -64,10 +64,10 @@ namespace hb::client
 		bool m_failed = false;
 		bool m_left = false;      // one way back only: the screen is already on its way out
 		double m_elapsed = 0.0;   // since the popup opened, against the shared waiting delay
-		// the one button: a wait's Cancel (kit_btn_l, regular), then a failure's longer way back (kit_btn_xl, bold)
-		static constexpr std::size_t cancel_frame = ui_widgets::kit_btn_l_normal;
-		static constexpr std::size_t back_frame = ui_widgets::kit_btn_xl_normal;
-		kit_button m_button{cancel_frame};
+		// the one button: a wait's Cancel (button_width::l, regular), then a failure's longer way back (button_width::xl, bold)
+		static constexpr ui_widgets::button_width cancel_width = ui_widgets::button_width::l;
+		static constexpr ui_widgets::button_width back_width = ui_widgets::button_width::xl;
+		kit_button m_button{cancel_width};
 		int m_row_h = 0; // the taller of the two frames, measured once in on_open, so the panel never resizes
 	};
 

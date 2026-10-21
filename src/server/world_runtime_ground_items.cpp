@@ -42,6 +42,7 @@ namespace hb::server
 			message.owner_protect_until = unix_time::to_wire_millis(*item.owner_protect_until);
 		}
 		message.quantity = static_cast<std::uint32_t>(item.quantity);
+		message.color_id = item.color_id;
 		// display_id + internal name are DEFINITIONAL - the client resolves them from the items cache by item_id
 		return message;
 	}

@@ -1,6 +1,6 @@
 #include "shop_dialog.h"
 
-#include "asset_ids.h"  // ui_widgets frames (kit buttons, +/- steppers)
+#include "ui_slots.h"  // ui_widgets frames (kit buttons, +/- steppers)
 #include "sound_manager.h"
 #include "content_box.h" // kit_button
 #include "content_cache.h" // the items cache (gold coin display id) + name localization at render
@@ -197,7 +197,7 @@ namespace hb::client
 		m_search->set_placeholder(std::string(lang::get("shop.search_hint")), placeholder_shows::while_empty_unfocused,
 		                          &ctx.dialog_font_label, ui_colors::shop_search_hint);
 		m_search->set_placeholder_look(true, search_hint_inset); // shadowed on the dark header, as it always read
-		m_card_button_size = kit_button::frame_size(ctx.ui_widgets[ui_widgets::buttons], ui_widgets::kit_btn_m_normal);
+		m_card_button_size = kit_button::frame_size(ui_widgets::button_width::m);
 		m_controls_ready = true;
 		rebuild_filter_options(); // the Type / Sub-type options list only what THIS shop stocks, not every code
 	}
@@ -391,9 +391,8 @@ namespace hb::client
 		ensure_controls(ctx);
 		layout_header_controls(header);
 		m_search->render(target); // its placeholder while empty and unfocused
-		sprite& kit = ctx.ui_widgets[ui_widgets::content_box];
-		m_type_filter.render_closed(target, kit, ctx.dialog_font_label);
-		m_subtype_filter.render_closed(target, kit, ctx.dialog_font_label);
+		m_type_filter.render_closed(target, ctx.dialog_font_label);
+		m_subtype_filter.render_closed(target, ctx.dialog_font_label);
 	}
 
 	bool shop_dialog::handle_page_header_event(const event& incoming, int page, const rect& header, screen_context& ctx)
@@ -461,9 +460,8 @@ namespace hb::client
 		{
 			return;
 		}
-		sprite& kit = ctx.ui_widgets[ui_widgets::content_box];
-		m_type_filter.render_popup(target, kit, ctx.dialog_font_label); // the open list, unclipped, over the content
-		m_subtype_filter.render_popup(target, kit, ctx.dialog_font_label);
+		m_type_filter.render_popup(target, ctx.dialog_font_label); // the open list, unclipped, over the content
+		m_subtype_filter.render_popup(target, ctx.dialog_font_label);
 	}
 
 	bool shop_dialog::page_has_open_popup(int page) const
@@ -530,20 +528,19 @@ namespace hb::client
 		m_repair_hover = false;
 	}
 
-	void shop_dialog::place_footer_controls(int page, const rect& footer, screen_context& ctx)
+	void shop_dialog::place_footer_controls(int page, const rect& footer)
 	{
-		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
 		if (page == page_repair)
 		{
-			const int height = m_repair_all.frame_size(buttons).height;
+			const int height = m_repair_all.frame_size().height;
 			const int by = footer.y + repair_footer_top_pad + (footer.height - repair_footer_top_pad - height) / 2;
-			m_repair_all.place(buttons, footer.x + card_pad, by);
-			m_repair_one.place(buttons, footer.x + footer.width - card_pad - m_repair_one.frame_size(buttons).width, by);
+			m_repair_all.place(footer.x + card_pad, by);
+			m_repair_one.place(footer.x + footer.width - card_pad - m_repair_one.frame_size().width, by);
 			return;
 		}
 		m_buyback_slot = buyback_slot_rect(footer);
 		const rect button = layout_card_controls(m_buyback_slot, false).button;
-		m_buyback_button.place(buttons, button.x, button.y);
+		m_buyback_button.place(button.x, button.y);
 		m_buyback_button.set_enabled(!m_sold.empty());
 	}
 
@@ -573,11 +570,10 @@ namespace hb::client
 		return c;
 	}
 
-	void shop_dialog::place_card_controls(std::size_t index, const rect& card, bool with_stepper, bool button_enabled,
-	                                      sprite& buttons)
+	void shop_dialog::place_card_controls(std::size_t index, const rect& card, bool with_stepper, bool button_enabled)
 	{
 		const card_controls c = layout_card_controls(card, with_stepper);
-		m_card_buttons[index].place(buttons, c.button.x, c.button.y);
+		m_card_buttons[index].place(c.button.x, c.button.y);
 		m_card_buttons[index].set_enabled(button_enabled);
 		if (with_stepper)
 		{
@@ -679,7 +675,7 @@ namespace hb::client
 		if (page == page_repair)
 		{
 			draw_footer_rule(target, footer);
-			place_footer_controls(page, footer, ctx);
+			place_footer_controls(page, footer);
 			sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
 			font& f = ctx.dialog_font_label;
 			m_repair_all.render(target, buttons, f, lang::get("shop.repair_all"));
@@ -698,7 +694,7 @@ namespace hb::client
 			return;
 		}
 		draw_footer_rule(target, footer);
-		place_footer_controls(page, footer, ctx);
+		place_footer_controls(page, footer);
 		font& heading = ctx.dialog_font_bold;
 		const std::string_view label = lang::get("shop.buyback");
 		heading.draw_text_shadowed(target, label, m_buyback_slot.x - buyback_label_gap - gold_price::amount_width(heading, label),
@@ -724,7 +720,7 @@ namespace hb::client
 		bool activated = false;
 		if (page == page_repair)
 		{
-			place_footer_controls(page, footer, ctx);
+			place_footer_controls(page, footer);
 			if (m_repair_all.handle_event(incoming, ctx.audio, activated))
 			{
 				if (activated && m_on_repair_all)
@@ -748,7 +744,7 @@ namespace hb::client
 		{
 			return false;
 		}
-		place_footer_controls(page, footer, ctx);
+		place_footer_controls(page, footer);
 		if (incoming.type == event_type::mouse_move)
 		{
 			m_buyback_hover = !m_sold.empty() && m_buyback_slot.contains(incoming.x, incoming.y);
@@ -803,22 +799,21 @@ namespace hb::client
 		ensure_controls(ctx);
 		if (m_card_buttons.size() != count)
 		{
-			m_card_buttons.assign(count, kit_button{ui_widgets::kit_btn_m_normal});
+			m_card_buttons.assign(count, kit_button{ui_widgets::button_width::m});
 			m_card_steppers.assign(count, kit_stepper{});
 		}
-		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
 		for (std::size_t i = 0; i < count; ++i)
 		{
 			const rect card = rows.item_rect(static_cast<int>(i));
 			if (page != page_buy)
 			{
-				place_card_controls(i, card, false, true, buttons);
+				place_card_controls(i, card, false, true);
 				continue;
 			}
 			const std::size_t ware = m_filtered_stock[i];
 			const shop_stock_entry& entry = m_stock[ware];
 			const bool with_stepper = ware_has_stepper(entry);
-			place_card_controls(i, card, with_stepper, entry.purchase_max > 0, buttons);
+			place_card_controls(i, card, with_stepper, entry.purchase_max > 0);
 			m_card_steppers[i].set_enabled(m_stock_qty[ware] > 1, m_stock_qty[ware] < entry.purchase_max);
 		}
 	}
@@ -1185,7 +1180,7 @@ namespace hb::client
 			const rect footer = agent_footer_rect(ctx);
 			if (footer.height > 0)
 			{
-				place_footer_controls(page, footer, ctx);
+				place_footer_controls(page, footer);
 				add_widget(out, "repair_all", widget_kind::button, lang::get("shop.repair_all"), m_repair_all.bounds());
 				add_widget(out, "repair_one", widget_kind::button, lang::get("shop.repair"), m_repair_one.bounds(), filled);
 			}
@@ -1243,7 +1238,7 @@ namespace hb::client
 			const rect footer = agent_footer_rect(ctx);
 			if (footer.height > 0)
 			{
-				place_footer_controls(page, footer, ctx);
+				place_footer_controls(page, footer);
 				add_widget(out, "buyback_front", widget_kind::button, lang::get("shop.buyback"), m_buyback_button.bounds(),
 				           !m_sold.empty());
 			}

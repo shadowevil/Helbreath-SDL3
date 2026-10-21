@@ -18,7 +18,9 @@
     and PROD are defined so their rules exist and cannot leak into DEV, and neither can be built
     from a developer working directory. Override per build:
 
-      /p:HbEnvironment=TEST /p:Configuration=Release /p:HbFreshSourceSwitch=" -FreshSource"
+      /p:HbEnvironment=TEST /p:Configuration=Release /p:HbFreshSourceSwitch=" <gen_build_id.py fresh-source flag>"
+
+    (the flag is spelled out in gen_build_id.py's help; an XML comment cannot hold a double hyphen)
 
     HbFreshSourceSwitch is appended verbatim to the generator's command line - it is how the
     operator asserts the "source freshly obtained from Git" requirement that nothing on disk can

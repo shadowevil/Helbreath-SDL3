@@ -27,7 +27,7 @@ and it is easy to miss because little else links to it.
 
 ## 2. Editing an archive
 
-Through the HBA Workbench MCP server (`hba-workbench-mcp.md` for the tool surface). The loop:
+Through the HBA Workbench MCP server (`hba-workbench-mcp/3.1-observe-tools.md` and `3.2-full-tools.md` for the tool surface). The loop:
 
 1. `open_archive` on the **`stage/client/data/`** copy - never `bin/client`, which is build output.
 2. `get_entry {includeText: true}` or `extract_entry` to read.
@@ -46,7 +46,7 @@ Binding habits, both learned the hard way:
   not necessarily the one you just edited.
 - **The Workbench stays open** (user rule, 2026-10-14): reuse the running instance, `close_archive` /
   `open_archive` between files, never `quit` after an edit. Never `taskkill` it - a kill during a save can tear
-  the file (`hba-workbench-mcp.md` sect. 5).
+  the file (`hba-workbench-mcp/5.1-saving-and-one-archive.md`).
 
 Note the backup-before-edit rule applies to archives too, and these are 23-96 MB each, so a change set
 is not free. Purge it once the change is confirmed.

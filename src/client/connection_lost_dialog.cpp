@@ -1,6 +1,6 @@
 #include "connection_lost_dialog.h"
 
-#include "asset_ids.h"
+#include "ui_slots.h"
 #include "content_box.h" // kit_button
 #include "lang.h"
 #include "screen.h" // screen_context
@@ -23,7 +23,7 @@ namespace hb::client
 
 	void connection_lost_dialog::on_open(screen_context& ctx)
 	{
-		m_button_h = m_ok.frame_size(ctx.ui_widgets[ui_widgets::buttons]).height;
+		m_button_h = m_ok.frame_size().height;
 		font& body = ctx.dialog_font_regular;
 		const rich_text::block& laid =
 			m_body.layout(lang::get("world.connection_lost"), {}, rich_text::all_syntax,
@@ -42,10 +42,9 @@ namespace hb::client
 		return message_band_height + button_gap + m_button_h + bottom_gap;
 	}
 
-	void connection_lost_dialog::layout_page(int /*page*/, const rect& area, int /*top_y*/, screen_context& ctx)
+	void connection_lost_dialog::layout_page(int /*page*/, const rect& area, int /*top_y*/, screen_context& /*ctx*/)
 	{
-		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
-		m_ok.place(buttons, area.x + (area.width - m_ok.frame_size(buttons).width) / 2,
+		m_ok.place(area.x + (area.width - m_ok.frame_size().width) / 2,
 		           area.y + area.height - bottom_gap - m_button_h);
 	}
 

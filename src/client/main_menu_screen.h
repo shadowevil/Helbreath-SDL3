@@ -85,14 +85,7 @@ namespace hb::client
 
 		static constexpr std::uint8_t darkening_opacity = 255; // the bottom darkening overlay opacity
 
-		// The two wall lanterns, in SOURCE-IMAGE pixels of the 1920x1080 gate art, followed through the cover
-		// fit (estimated from the art). The style is backdrop_flame_style's defaults: other screens dim from it.
-		static constexpr std::array<backdrop_flame, 2> torches{{
-			{674, 450, 0.0},
-			{1246, 450, 2.5},
-		}};
 		static constexpr int glow_texture_size = 128;
-		static constexpr backdrop_flame_style torch_style{};
 
 		void activate(std::size_t button);
 		void layout_buttons(); // seat the row once (the 4:3 view never moves)
@@ -108,8 +101,8 @@ namespace hb::client
 		double m_elapsed = 0.0; // drives the torch flicker
 
 		std::array<kit_button, button_count> m_buttons{
-			kit_button{ui_widgets::kit_btn_l_normal}, kit_button{ui_widgets::kit_btn_l_normal},
-			kit_button{ui_widgets::kit_btn_l_normal}, kit_button{ui_widgets::kit_btn_l_normal}};
+			kit_button{ui_widgets::button_width::l}, kit_button{ui_widgets::button_width::l},
+			kit_button{ui_widgets::button_width::l}, kit_button{ui_widgets::button_width::l}};
 		std::size_t m_focus = button_login; // sticky focus: the hovered button, or the arrows' pick
 	};
 

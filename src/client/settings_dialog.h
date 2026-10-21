@@ -150,7 +150,7 @@ namespace hb::client
 		[[nodiscard]] bool has_session_actions() const { return m_on_switch_character && m_on_logout; }
 		// seats the footer's kit buttons (Apply bottom-right; Switch Character then Logout bottom-left), each centred
 		// on its own frame height, so render, events and widget discovery agree
-		void place_footer_buttons(const rect& footer, sprite& buttons);
+		void place_footer_buttons(const rect& footer);
 
 		// --- row layout metrics: compact, so a page carries no slack (HB-0610) ---------------------------
 		static constexpr int row_h = 24;
@@ -172,8 +172,8 @@ namespace hb::client
 		static constexpr section_metrics list_note_metrics{.heading_h = 16, .gap_above = 10, .rule_gap = 2, .indent = 0};
 
 		// --- footer metrics (inside the page pane) -----------------------------------------------------------
-		// the buttons are sized from their kit frames (kit_button): Apply kit_btn_m, Switch Character kit_btn_xl (it
-		// fits the long label), Logout kit_btn_l
+		// the buttons are sized from their kit frames (kit_button): Apply button_width::m, Switch Character button_width::xl (it
+		// fits the long label), Logout button_width::l
 		static constexpr int footer_pad = 6;    // padding around the footer's buttons
 		static constexpr int session_btn_gap = 8; // gap between the two System buttons
 		static constexpr int apply_prompt_gap = 12; // the prompt to the Apply button
@@ -240,13 +240,13 @@ namespace hb::client
 		settings_control_bank m_controls;
 		// the values behind the refresh-rate row's options, in the same order (entry 0 = 0 = "Unlimited")
 		std::vector<int> m_refresh_rates;
-		kit_button m_apply{ui_widgets::kit_btn_m_normal};
+		kit_button m_apply{ui_widgets::button_width::m};
 		int m_footer_band_h = 0; // the taller footer button plus its pad, from the frames (measure)
 		// System session actions (in-game only), wired via set_session_actions
 		std::function<void()> m_on_switch_character;
 		std::function<void()> m_on_logout;
-		kit_button m_switch{ui_widgets::kit_btn_xl_normal};
-		kit_button m_logout{ui_widgets::kit_btn_l_normal};
+		kit_button m_switch{ui_widgets::button_width::xl};
+		kit_button m_logout{ui_widgets::button_width::l};
 		// the staged rows' picks currently IN FORCE, in staged_display_ids order (Apply pending = one differs)
 		std::array<int, staged_display_ids.size()> m_committed{};
 		// the display's detected resolutions (width,height) backing the resolution row, built once at open

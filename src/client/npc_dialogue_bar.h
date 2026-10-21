@@ -86,7 +86,7 @@ namespace hb::client
 		struct bar_button
 		{
 			rect area{};
-			std::size_t base_frame = 0; // the kit *_normal frame this button draws at (native size)
+			ui_widgets::button_width width = ui_widgets::button_width::m; // the kit width this button draws at (native size)
 			std::string label;
 			button_action action = button_action::leave;
 			std::uint32_t id = 0; // offering/choice id (unused for leave)

@@ -1,14 +1,14 @@
 {
   "id": "HB-0551",
   "summary": "World self-test process grew to ~37 GB after PASSED",
-  "status": "blocked",
+  "status": "done",
   "severity": "critical",
   "owner_area": "server",
   "target_patch": "next",
   "tags": [],
   "author": "pm",
   "created": "2026-10-14T15:51:55Z",
-  "updated": "2026-10-15T17:35:39Z",
+  "updated": "2026-10-20T21:53:35Z",
   "links": {
     "commits": [],
     "files": [
@@ -16,5 +16,5 @@
     ],
     "tickets": []
   },
-  "body": "World self-test run at 2026-10-14 10:43:44 (build/worldselftest/worldserver.log) logged PASSED 2427/2427 with no shutdown lines; about 25 s later a session-spawned process grew to ~37 GB and exhausted 64 GB RAM, taking the Claude app down. Suspect worldserver hanging/growing after self-test pass. Mitigation: PM watchdog kills test servers over 8 GB (user cap). Find cause; consider building the cap into the verify scripts (job object).\n\nRepro attempt 2026-10-14 ~11:05 (HB-0415 self-test run, 2428/2428): peak 119 MB, process exited right after PASSED. Not reproduced; the log ending at PASSED is normal, so the 37 GB process may not have been the self-test.\n\nUser 2026-10-15: blocked until it happens again (not reproduced since).\n"
+  "body": "World self-test run at 2026-10-14 10:43:44 (build/worldselftest/worldserver.log) logged PASSED 2427/2427 with no shutdown lines; about 25 s later a session-spawned process grew to ~37 GB and exhausted 64 GB RAM, taking the Claude app down. Suspect worldserver hanging/growing after self-test pass. Mitigation: PM watchdog kills test servers over 8 GB (user cap). Find cause; consider building the cap into the verify scripts (job object).\n\nRepro attempt 2026-10-14 ~11:05 (HB-0415 self-test run, 2428/2428): peak 119 MB, process exited right after PASSED. Not reproduced; the log ending at PASSED is normal, so the 37 GB process may not have been the self-test.\n\nUser 2026-10-15: blocked until it happens again (not reproduced since).\n\n2026-10-20 closed by the user: no recurrence reported recently (\"Close, we have not seen any report of that anytime recently.\"). Reopen with a new report if it returns.\n"
 }

@@ -89,8 +89,8 @@ namespace hb::client
 
 		// one +/- stepper per row (the middle-button hold repeats), placed in layout_page; then Apply / Reset
 		std::array<kit_stepper, attribute_count> m_steppers{};
-		kit_button m_apply{ui_widgets::kit_btn_l_normal};
-		kit_button m_reset{ui_widgets::kit_btn_l_normal};
+		kit_button m_apply{ui_widgets::button_width::l};
+		kit_button m_reset{ui_widgets::button_width::l};
 	};
 
 } // namespace hb::client

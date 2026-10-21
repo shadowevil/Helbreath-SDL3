@@ -45,6 +45,7 @@ namespace hb::client
 		m_atlas_height = atlas_height;
 		m_resampler = &resampler;
 		m_enlarge = enlarge;
+		m_frame_uniform.clear();
 		m_sharp_cache.clear();
 		m_sharp_cache_bytes = 0;
 		m_pair_tickets.clear();
@@ -62,6 +63,7 @@ namespace hb::client
 		m_atlas_width = atlas_width;
 		m_atlas_height = atlas_height;
 		m_smoothing = smoothing;
+		m_frame_uniform.clear();
 		m_recolored.clear();
 	}
 
@@ -166,7 +168,8 @@ namespace hb::client
 
 	const texture* sprite::sharp_texture(renderer& target, std::size_t frame_index,
 	                                     const hb::shared::sprite_sheet::sprite_frame& frame, const rect& region,
-	                                     int width, int height, std::uint8_t flags)
+	                                     int width, int height, std::uint8_t flags, std::uint8_t check_uniform,
+	                                     std::uint8_t* uniform)
 	{
 		if (m_resampler == nullptr || width <= 0 || height <= 0 || region.width <= 0 || region.height <= 0)
 		{
@@ -177,6 +180,10 @@ namespace hb::client
 		if (const auto hit = m_sharp_cache.find(key); hit != m_sharp_cache.end())
 		{
 			hit->second.last_frame = now;
+			if (uniform != nullptr)
+			{
+				*uniform = hit->second.uniform;
+			}
 			return hit->second.pixels.get();
 		}
 		const resample_source source{m_atlas_pixels.data(), m_atlas_width, frame.x + region.x, frame.y + region.y,
@@ -195,11 +202,80 @@ namespace hb::client
 		entry.bytes = pixels.size();
 		entry.first_frame = now;
 		entry.last_frame = now;
+		// checked on the resampled bytes themselves, so a stretch only ever repeats what tiling would have drawn
+		if (check_uniform != 0)
+		{
+			entry.uniform =
+				static_cast<std::uint8_t>(uniform_axes(pixels, width, rect{0, 0, width, height}) & check_uniform);
+		}
+		if (uniform != nullptr)
+		{
+			*uniform = entry.uniform;
+		}
 		m_sharp_cache_bytes += entry.bytes;
 		const texture* made = entry.pixels.get();
 		m_sharp_cache.insert_or_assign(key, std::move(entry));
 		trim_sharp_cache(now);
 		return made;
+	}
+
+	std::uint8_t sprite::frame_uniform(std::size_t frame_index, const hb::shared::sprite_sheet::sprite_frame& frame)
+	{
+		if (m_frame_uniform.size() != m_frames.size())
+		{
+			m_frame_uniform.assign(m_frames.size(), 0);
+		}
+		std::uint8_t& known = m_frame_uniform[frame_index];
+		if ((known & uniform_known) == 0)
+		{
+			const rect source{frame.x, frame.y, frame.width, frame.height};
+			known = static_cast<std::uint8_t>(uniform_known | uniform_axes(m_atlas_pixels, m_atlas_width, source));
+		}
+		return static_cast<std::uint8_t>(known & (uniform_columns | uniform_rows));
+	}
+
+	std::uint8_t sprite::uniform_axes(std::span<const std::uint8_t> rgba, int row_pixels, const rect& region)
+	{
+		const std::size_t pixel_bytes = static_cast<std::size_t>(rgba_bytes_per_pixel);
+		if (region.width <= 0 || region.height <= 0 || region.x < 0 || region.y < 0 ||
+		    region.x + region.width > row_pixels)
+		{
+			return 0;
+		}
+		const std::size_t row_bytes = static_cast<std::size_t>(region.width) * pixel_bytes;
+		const auto row_at = [&](int y)
+		{
+			const std::size_t start =
+				(static_cast<std::size_t>(region.y + y) * static_cast<std::size_t>(row_pixels) +
+				 static_cast<std::size_t>(region.x)) * pixel_bytes;
+			return rgba.subspan(start, row_bytes);
+		};
+		const std::size_t region_end =
+			(static_cast<std::size_t>(region.y + region.height - 1) * static_cast<std::size_t>(row_pixels) +
+			 static_cast<std::size_t>(region.x + region.width)) * pixel_bytes;
+		if (region_end > rgba.size())
+		{
+			return 0;
+		}
+		std::uint8_t axes = uniform_columns | uniform_rows;
+		const std::span<const std::uint8_t> first_row = row_at(0);
+		for (int y = 0; y < region.height && axes != 0; ++y)
+		{
+			const std::span<const std::uint8_t> row = row_at(y);
+			if ((axes & uniform_rows) != 0 && !std::ranges::equal(row, first_row))
+			{
+				axes = static_cast<std::uint8_t>(axes & ~uniform_rows);
+			}
+			const std::span<const std::uint8_t> first_pixel = row.first(pixel_bytes);
+			for (std::size_t at = pixel_bytes; at < row_bytes && (axes & uniform_columns) != 0; at += pixel_bytes)
+			{
+				if (!std::ranges::equal(row.subspan(at, pixel_bytes), first_pixel))
+				{
+					axes = static_cast<std::uint8_t>(axes & ~uniform_columns);
+				}
+			}
+		}
+		return axes;
 	}
 
 	const texture* sprite::paired_texture(renderer& target, std::size_t frame_index,
@@ -349,21 +425,34 @@ namespace hb::client
 		{
 			flags |= sharp_wrap_y;
 		}
-		const texture* resampled = sharp_texture(target, frame_index, *frame, rect{0, 0, frame->width, frame->height}, tile.width,
-		                                               tile.height, flags);
+		// a repeating axis whose atlas texels are all alike is a candidate for one stretched draw (HB-0685)
+		const std::uint8_t repeating = static_cast<std::uint8_t>(((flags & sharp_wrap_x) != 0 ? uniform_columns : 0) |
+		                                                         ((flags & sharp_wrap_y) != 0 ? uniform_rows : 0));
+		const std::uint8_t candidates = static_cast<std::uint8_t>(repeating & frame_uniform(frame_index, *frame));
+		std::uint8_t uniform = 0;
+		const texture* resampled = sharp_texture(target, frame_index, *frame, rect{0, 0, frame->width, frame->height},
+		                                         tile.width, tile.height, flags, candidates, &uniform);
 		if (resampled == nullptr)
 		{
 			return true;
 		}
+		// along an axis whose resampled tile repeats one column (row), one draw stretches it across the span: every
+		// output pixel then reads a byte-identical texel to the tile it replaces, so the result is the same
+		const bool stretch_x = (uniform & uniform_columns) != 0;
+		const bool stretch_y = (uniform & uniform_rows) != 0;
+		const int pixel_step_x = stretch_x ? area.width : tile.width;
+		const int pixel_step_y = stretch_y ? area.height : tile.height;
 		const int right = area.x + area.width;
 		const int bottom = area.y + area.height;
-		for (int ty = area.y; ty < bottom; ty += tile.height)
+		for (int ty = area.y; ty < bottom; ty += pixel_step_y)
 		{
-			const int h = std::min(tile.height, bottom - ty);
-			for (int tx = area.x; tx < right; tx += tile.width)
+			const int h = std::min(pixel_step_y, bottom - ty);
+			const int source_h = stretch_y ? tile.height : h;
+			for (int tx = area.x; tx < right; tx += pixel_step_x)
 			{
-				const int w = std::min(tile.width, right - tx); // the last tile is cut, not squeezed
-				target.draw_at_pixels(*resampled, rect{0, 0, w, h}, rect{tx, ty, w, h}, tint,
+				const int w = std::min(pixel_step_x, right - tx); // the last tile is cut, not squeezed
+				const int source_w = stretch_x ? tile.width : w;
+				target.draw_at_pixels(*resampled, rect{0, 0, source_w, source_h}, rect{tx, ty, w, h}, tint,
 				                      pixel_blend::alpha, 0.0);
 			}
 		}

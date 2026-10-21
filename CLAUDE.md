@@ -3,7 +3,8 @@
 Ground-up C++20 remake of the 1999 Helbreath MMORPG.
 
 This file is loaded automatically every session, so it carries only the rules whose violation causes
-damage, plus an index of what to read and when. Everything else lives one pointer away.
+damage, plus an index of what to read and when. Everything else lives one pointer away. Machine-wide
+rules live in `~/.claude/CLAUDE.md` and are not repeated here.
 
 ## where things live
 
@@ -15,10 +16,9 @@ damage, plus an index of what to read and when. Everything else lives one pointe
 - `external/` - vendored third-party deps, including `external/hba/` as a prebuilt lib + headers.
 - `.claude/` - everything about how the project is run, all tracked: `docs/` (stable working rules),
   `design/` (the decisions ledger, plans, bugs, combat and effect specs), `agents/` (the specialist briefs), `skills/`.
-- `working/` - scratch and work in progress, **gitignored wholesale** (`working/.claude-working/` is
-  Claude's own). It also holds `working/reference/`, the read-only reference material, so that exists
-  locally and not in a fresh clone: `original/` (byte-frozen 1999 source, never modified),
-  `analysis/`, `historical/` (retired projects and docs).
+- `working/` - **gitignored wholesale**. It holds `working/reference/`, the read-only reference material, so
+  that exists locally and not in a fresh clone: `original/` (byte-frozen 1999 source, never modified),
+  `analysis/`, `historical/` (retired projects and docs). Scratch lives in `.claude/scratch/` (gitignored).
 - **Root stays clean**: build output under `build/` only, durable source assets under `stage/` only,
   the runtime under `bin/` only, docs and design under `.claude/` only, retired material under
   `working/reference/historical/` only. Nothing else new at root. Rationale, the per-directory table and the
@@ -26,79 +26,75 @@ damage, plus an index of what to read and when. Everything else lives one pointe
 
 ## git, backups, and the changelogs (user rules, binding)
 
-- **Git: local commits are allowed; pushes and pull requests ONLY when the user asks in chat**
-  (granted 2026-09-03, widened 2026-09-11). Commit a coherent, verified change set, never a half-finished one
-  and never while a sub-agent is still editing. **Never push or open a PR on your own initiative, and
-  NEVER pull, reset --hard, force, or rewrite history**, and never commit on `dev`: branch first. Editing
-  `.gitignore` is allowed.
+- **Git: local commits are allowed** (granted 2026-09-03, widened 2026-09-11). Commit a coherent, verified
+  change set, never a half-finished one and never while a sub-agent is still editing. Never commit on `dev`:
+  branch first. Editing `.gitignore` is allowed. (Push, PR and history rules: global CLAUDE.md.)
 - **`dev` is the default branch** - PRs target it, new branches are cut from it, work happens on the current
   feature branch (user, 2026-10-07: "the project names should point at dev by default, and the current feature
   branch"). **New branches are named `dev-##-<specific name>`** (user rule, 2026-09-11) - a two-digit sequence
-  number, NOT a version. Existing branches keep their names.
+  number, NOT a version. Existing branches keep their names. **After a merge into `dev`, delete the feature
+  branch locally and on the remote** (user rule, 2026-10-20: "Whenever we merge into dev, always remove the local and
+  remote feature branches"), then work from an updated `dev` until the next branch is cut.
 - **Backup before modifying**: before editing or deleting any existing file, save it into a change set with
-  `src/tools/scripts/backup.ps1` (verbs and the restore caveat: `environment.md` sect. 1). Keep the set until the
+  `src/tools/scripts/backup.py` (verbs and the restore caveat: `environment.md` sect. 1.3). Keep the set until the
   change builds and the user confirms it works, then purge it. **Sets older than 48 hours are purged without
   asking** (user rule, confirmed 2026-09-29: "48 hours").
 - **Leftover databases are dropped when found** (user rule, 2026-10-07: "Make sure we drop what is not needed
   when we detect that they are there"): `__pd_` copies once their change is confirmed (48 h sweep), stray
-  `hb_verify_*` schemas after 24 h. Mechanism: `environment.md` sect. 1.
+  `hb_verify_*` schemas after 24 h. Mechanism: `environment.md` sect. 1.3.
 - **Maintain the two changelogs** (repo root) for every completed change: `dev-changelog.md` (technical) first,
   then `user-changelog.md` (what a player would notice). Each holds exactly **one living entry**, cleared **when a
   NEW BRANCH is cut, never at a commit** (user rule, 2026-09-05); the commit message is assembled from
   `user-changelog.md`. Format and the merge-not-stack test: `.claude/docs/changelog_format.md`.
-- **Writes stay inside the repo** (user rule, 2026-09-28): "any write outside of the
-  `C:\Users\ShadowEvil\source\Helbreath-SDL\Helbreath` is rejected" - "or in our case, the working
-  directory claude has referenced" (`$CLAUDE_PROJECT_DIR`, enforced by hook). Scratch goes in
-  `working/.claude-working/<role>/`, never the system temp scratchpad. Also allowed: all of
-  `C:\Users\ShadowEvil\.claude` ("this entire folder should be allowed"). Detail: `environment.md` sect. 1.
-- **Delete by fully qualified path only** (user rule, 2026-09-28) - every `rm` / `Remove-Item` / `del`
-  target is a literal absolute path; a wildcard only in the final file-name segment, never recursive.
-  Detail: `environment.md` sect. 1.
-- **Never blanket-kill `client.exe`** - a running one may be the user testing. Stop only the PIDs you
-  launched; `LNK1168` means the exe is locked - check `Get-Process` before asking the user to close it.
+- **Deletes:** global rule (global write guard). Single-quoted literals and the `.claude*` workaround:
+  `environment.md` sect. 1.4.
+- **Never blanket-kill `client_d.exe` (Debug) or `client.exe` (Release)** - a running one may be the user testing.
+  `LNK1168` means the exe is locked - check `Get-Process` before asking the user to close it.
 - **One `.hba` open at a time, and the Workbench STAYS OPEN** (user, 2026-10-14: "once the workshop is open, do
   not close the workshop. Leave it open, open the hba files in the same workshop."): reuse the running instance,
   `close_archive` / `open_archive` between files, launch it only if it is not running, never `quit` or `taskkill`
   it. Always pass `archive` explicitly to `save_archive` (its default is the ACTIVE archive). Verify a save by
   re-reading the value from disk - a success message is not proof the bytes changed.
-- **20MB is a hard cap on `build/screenshots/`** (user rule, restated 2026-09-03), not a threshold with an
+- **20MB is a hard cap on `build/screenshots/`** (user rule, restated 2026-09-03; it is the documented exception
+  to the global `.claude/scratch/` layout, user ruling 2026-10-20), not a threshold with an
   exemption for shot-heavy tasks: check the size when adding captures and prune back under it before finishing; nothing in it is precious.
 
 ## the team, and who may write where (binding)
 
 **You are the project manager.** Three specialist agents implement, a fourth verifies; the main session scopes,
-dispatches, builds, and owns everything the user sees. Briefs: `.claude/agents/{sql,server,client,test,review}.md`.
+dispatches, builds, and owns everything the user sees. Briefs: `.claude/agents/{sql,server,client,test,review}.md`
+(the client role also has `client-assets.md` for art and `.hba` work: same ownership, never both at once).
 
 - **`sql`** owns `stage/server/db/**`, `src/shared/db/**` and `src/schema/**`. **`server`** owns `src/server/**` +
   `src/loginserver/**` and the server side of the wire protocol. **`client`** owns `src/client/**`, the `.hba`
   assets and the client side of the wire protocol. **`test`** owns no source: it writes only `build/screenshots/`
-  and `working/.claude-working/`. Docs, build, versioning and tooling are **project** work and stay with the PM.
+  and `.claude/scratch/test/`. Docs, build, versioning and tooling are **project** work and stay with the PM.
 - **Every agent may READ the whole repo; an agent may only WRITE inside its own area.** A change that
   crosses a boundary is coordinated, never reached across.
 - **The offline demo is not part of this project** (user, 2026-10-16: "Demo repo moved, no longer part of your
   project"): it lives in https://github.com/shadowevil/Helbreath-SDL3-Demo.
-- **Scratch lives in `working/.claude-working/<role>/` and is deleted before the agent reports** (user rule,
-  2026-09-10), including the working directory of anything it launches. Check `git status --short` after every wave.
+- **Scratch lives in `.claude/scratch/<role>/<task>/` (this project's documented scratch folder), never the system
+  temp scratchpad, and is deleted before the agent reports** (user rule, 2026-09-10), including the working
+  directory of anything it launches. Writes under `C:\Users\ShadowEvil\.claude` are also allowed. Check
+  `git status --short` after every wave. Detail: `environment.md` sect. 1.2.
 - **Every code or SQL change is reviewed** (user rule, 2026-10-14: "a required review after any change to any
   code or SQL. Even if it's a simple sonnet review check"), narrowed 2026-10-14: "Simple fixes do not need a
   review" (a few lines, one place, obvious intent; protocol, economy, permissions, persistence, security,
-  concurrency or a migration is never "simple"). A separate read-only `review` agent, never the author, reads it before deploy, boot or commit.
-  Model choice and lifecycle step 4a: `team_workflow.md`.
-- **`test` never fixes what it finds**; it is dispatched AFTER the change is built and deployed, and reports
-  `verified` / `failed` / `unverified (and why)` - an `unverified` is never rounded up to a pass.
+  concurrency or a migration is never "simple"). The review happens before deploy, boot or commit.
+  Model choice: `team_workflow/3.1-one-agent-per-role-and-model.md`; step 4a: `team_workflow/8-lifecycle.md`.
+- **`test` is dispatched AFTER the change is built and deployed.**
 - **Two coordination pairs, and only two**: client <-> server (packet contract) and server <-> sql (schema
   contract), each agreed BEFORE either side is written; client and SQL have no direct channel. Detail:
-  `team_workflow.md`.
-- Agents do not spawn agents; only the PM dispatches, and independent agents go out in one message so they run
-  concurrently. If two agents disagree on a contract, neither implements - it goes to the PM.
+  `team_workflow/4-coordination-pairs.md`.
+- Independent agents go out in one message so they run concurrently. If two agents disagree on a contract, neither implements - it goes to the PM.
 - Agents report **dev-changelog bullets**; only the PM writes the changelogs.
-- **PM-only, never delegated**: the user conversation and any blocking question, the `backup.ps1` change set
+- **PM-only, never delegated**: the user conversation and any blocking question, the `backup.py` change set
   (taken BEFORE dispatching), the build and its honest result, and both changelogs.
 - **A release bump is the USER'S call, never ours, and a version branch KEEPS ITS VERSION** (binding user rules,
   2026-09-03 and 2026-09-11): nothing bumps mid-branch, per change or per push; versions change only when the user
   cuts a NEW branch, per component. Agents never propose bumps.
 
-Dispatch mechanics, the deadlock rule, the change-set lifecycle: `.claude/docs/team_workflow.md`.
+Dispatch mechanics: `.claude/docs/team_workflow/3.1-one-agent-per-role-and-model.md` (3.2-3.4 alongside); the deadlock rule: `team_workflow/4-coordination-pairs.md`; the change-set lifecycle: `team_workflow/8-lifecycle.md`.
 
 ## versioning and the databases (binding)
 
@@ -143,7 +139,7 @@ table) and its sections - read the section you are about to write code in.
   `stage/client/data/general.hba`), never literals; server content (item / map / NPC names) is a client-cache
   deliverable, never in lang.json, never pre-resolved on the wire, shown RAW when un-localized.
 - **No raw keys** (user rule, 2026-10-17: "no raw keys, it should have been part of the process when you created
-  the raw key"): a new lang key gets its `lang.json` entry in the same change that first uses it (hook LK1, log-only; `src/tools/scripts/check_lang_keys.py` exits 1 on a raw key).
+  the raw key"): a new lang key gets its `lang.json` entry in the same change that first uses it (every client build runs `src/tools/scripts/check_lang_keys.py` and fails on a raw key).
 - **Strings have one owner** (user rule, 2026-09-28): "Avoid duplicating strings on the server and the client where
   possible. If the server must own it, it should be sent via cache. If the client must own it. It should be in a
   localization file."
@@ -171,6 +167,9 @@ table) and its sections - read the section you are about to write code in.
   draw in output space. 4:3 is the regression baseline.
 - Logic used by both client and server goes in `shared/`. Asset paths resolve from a runtime variable. Minimize
   Windows-proprietary APIs.
+- **Scripts and tooling are Python, not PowerShell, unless PowerShell is absolutely necessary** (user rule,
+  2026-10-20: "we prefer python over powershell unless absolutely necessary"). New scripts are Python; an
+  existing `.ps1` stays until it is next reworked. A `.ps1` that must stay says why in its header.
 
 ## tickets (user rules, 2026-09-29)
 
@@ -196,8 +195,7 @@ Findings are filed as tickets; chat is where they are reported, and a finding th
   avoid misunderstanding how things work"): in the same wave the PM sends the `hb-wiki-documentation` session the
   table and column, value -> meaning, and the defining file. Agents report new values with their changelog bullets. Script settings files count too (user, 2026-10-07); the
   wiki is for devs ("basically we want to know what types, flags etc... the game will accept and work with").
-- **Work outside this project is not automatically ours.** Say which project a request looks like it belongs to
-  and ask. Faults in tools we CONSUME (the HBA Workbench) are reported to the user, who owns those repos.
+- **HBA Workbench faults** go to its owner's board, via the `hba-workshop` / `hba-lib` sessions.
 
 ## what to read, and when
 
@@ -222,8 +220,6 @@ restructuring a doc.
 - `tickets.md` - read before filing, updating or closing a ticket.
 - `versioning/` - read before touching a version, a Build ID, or a migration's release header.
 - `documentation_standards.md` - read before adding or restructuring a doc.
-- `portable_workflow.md` - this workflow with Helbreath removed, for setting up another repo; it never governs
-  here (where it differs, the files above win).
 
 **Design (`.claude/design/`)**
 
@@ -233,8 +229,6 @@ restructuring a doc.
   editing `effects.json` or `spells.json`**; it is the only spec for that schema.
 - `combat_design.md` - the canonical combat spec, kept whole; what was BUILT against it is in
   `decisions/creatures-and-npcs.md`.
-- `plans/` - one file per effort, sorted by how far the work got: `completed/` shipped, `partial/`
-  partly built, and the ROOT is designed-but-unstarted plus anything in flight. Sort by the code,
-  not by the status line in the file - those go stale. Rules: `.claude/docs/documentation_standards.md` sect. 7.
+- `plans/` - one file per effort, sorted by how far the code got: `.claude/docs/documentation_standards.md` sect. 7.
 
 (This file and `README.md`-style tooling names are the only casing exceptions to the lowercase rule.)

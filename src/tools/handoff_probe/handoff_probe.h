@@ -68,8 +68,10 @@ namespace hb::tools
 		static int run_handshake(const settings& run);
 
 		static std::optional<hb::shared::net::connection> connect_to(const std::string& host, std::uint16_t port);
+		// Sends `outgoing` and waits for its response; logs "RESULT <label> <code>" for a verify script to assert.
 		template <typename response_type, typename request_type>
-		static std::optional<response_type> request(hb::shared::net::connection& conn, const request_type& outgoing);
+		static std::optional<response_type> request(hb::shared::net::connection& conn, const request_type& outgoing,
+		                                            std::string_view label);
 	};
 } // namespace hb::tools
 

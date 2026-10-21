@@ -1,5 +1,5 @@
 # db_legacy_chain.sha256 - the frozen legacy migration chain, stage/server/db/<db>/NNNN_*.sql.
-# Checked by db_migrate_verify.ps1 step 1. sha256 of each file with CRLF folded to LF (its
+# Checked by db_migrate_verify.py step 1. sha256 of each file with CRLF folded to LF (its
 # committed form). NEVER edit this file: the chain is frozen, a schema change goes in the model.
 f3480a1883d0645452530afdfa147812c0b081d837990dda4bf09e838470b4e1  gamedata/0001_spawned_creatures.sql
 b3afea5ecc4d18521dc6db2dd8581cf2af06c2bb0eea793d9fd4eb2a6ed31495  gamedata/0002_clear_stale_aresden_guards.sql

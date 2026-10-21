@@ -1,7 +1,8 @@
 #include "settings_screen.h"
+#include "backdrop_flames.h"
 
 #include "asset_archives.h"
-#include "asset_ids.h"
+#include "ui_slots.h"
 #include "content_box.h"
 #include "cover_fit.h"
 #include "font.h"
@@ -314,7 +315,7 @@ namespace hb::client
 
 	void settings_screen::render_rows(renderer& target, const rect& area, const std::vector<setting_row>& rows)
 	{
-		sprite& kit = m_context.ui_widgets[ui_widgets::content_box];
+		sprite& scrollbar = m_context.ui_widgets[ui_widgets::scrollbar];
 		const settings_row_fonts fonts = row_fonts();
 		// the same walk layout_rows used, from the same origin (toggles expose no bounds to derive it from)
 		section_band_walk walk = m_rows.walk(area.y);
@@ -322,8 +323,13 @@ namespace hb::client
 		{
 			const setting_row& row = rows[index];
 			const section_band_walk::placement at = walk.next(row.section);
-			const std::string value = row.is_info() ? info_value(row.def->id) : std::string{};
-			m_rows.draw_row(target, kit, index, view_of(row), fonts, area, at, value);
+			// a row the scroll viewport does not touch is clipped away whole; the Preview button may overhang its row,
+			// so it keeps drawing as before
+			if (m_rows.row_visible(at, m_scroll.viewport()))
+			{
+				const std::string value = row.is_info() ? info_value(row.def->id) : std::string{};
+				m_rows.draw_row(target, scrollbar, index, view_of(row), fonts, area, at, value);
+			}
 			if (row.has_preview && index < m_row_previews.size())
 			{
 				m_row_previews[index].render(target, m_context.ui_widgets[ui_widgets::buttons],
@@ -345,13 +351,12 @@ namespace hb::client
 
 	void settings_screen::render_popups(renderer& target, const std::vector<setting_row>& rows)
 	{
-		sprite& kit = m_context.ui_widgets[ui_widgets::content_box];
 		font& body = m_context.font_general;
 		for (const setting_row& row : rows)
 		{
 			if (row.drop != nullptr)
 			{
-				row.drop->render_popup(target, kit, body);
+				row.drop->render_popup(target, body);
 			}
 		}
 	}
@@ -434,11 +439,10 @@ namespace hb::client
 
 	rect settings_screen::back_button_rect() const
 	{
-		const hb::shared::sprite_sheet::sprite_frame f =
-			m_context.ui_widgets[ui_widgets::buttons].get_frame(ui_widgets::kit_btn_l_normal);
+		const ui_widgets::button_size f = ui_widgets::button_preset_size(ui_widgets::button_width::l);
 		const int ui_w = m_context.target.ui_width();
-		return rect{(ui_w - f.logical_width()) / 2, content_bottom + back_button_gap, f.logical_width(),
-		            f.logical_height()};
+		return rect{(ui_w - f.width) / 2, content_bottom + back_button_gap, f.width,
+		            f.height};
 	}
 
 	rect settings_screen::sidebar_item_rect(std::size_t index) const
@@ -465,11 +469,10 @@ namespace hb::client
 		{
 			return rect{0, 0, 0, 0};
 		}
-		const hb::shared::sprite_sheet::sprite_frame f =
-			m_context.ui_widgets[ui_widgets::buttons].get_frame(ui_widgets::kit_btn_s_normal);
+		const ui_widgets::button_size f = ui_widgets::button_preset_size(ui_widgets::button_width::s);
 		// LEFT of the control, so the control keeps its place in the shared column
-		return rect{ctrl.x - preview_btn_gap - f.logical_width(),
-		            ctrl.y + (ctrl.height - f.logical_height()) / 2, f.logical_width(), f.logical_height()};
+		return rect{ctrl.x - preview_btn_gap - f.width,
+		            ctrl.y + (ctrl.height - f.height) / 2, f.width, f.height};
 	}
 
 	//-----------------------------------------------------------------------------
@@ -481,7 +484,7 @@ namespace hb::client
 		const int ui_w = m_context.target.ui_width();
 		const float s = effective_action_bar_scale(m_context.graphics.action_bar_scale);
 		const hb::shared::sprite_sheet::sprite_frame hud =
-			m_context.ui_widgets[ui_widgets::hud].get_frame(ui_widgets::hud_background);
+			m_context.ui_widgets[ui_widgets::hud_bar].get_frame(ui_widgets::hud_bar_frame(ui_widgets::hud_bar_part::background));
 		const int hw = hud.logical_width() > 0 ? hud.logical_width() : hud_authored_width;
 		const int hh = hud.logical_height() > 0 ? hud.logical_height() : hud_authored_height;
 		const int w = static_cast<int>(static_cast<float>(hw) * s);
@@ -491,11 +494,10 @@ namespace hb::client
 
 	rect settings_screen::preview_done_rect() const
 	{
-		const hb::shared::sprite_sheet::sprite_frame f =
-			m_context.ui_widgets[ui_widgets::buttons].get_frame(ui_widgets::kit_btn_l_normal);
+		const ui_widgets::button_size f = ui_widgets::button_preset_size(ui_widgets::button_width::l);
 		const int ui_w = m_context.target.ui_width();
-		return rect{ui_w - side_margin - f.logical_width(), title_y + preview_done_y_offset, f.logical_width(),
-		            f.logical_height()};
+		return rect{ui_w - side_margin - f.width, title_y + preview_done_y_offset, f.width,
+		            f.height};
 	}
 
 	rect settings_screen::preview_slider_rect(int index) const
@@ -533,14 +535,13 @@ namespace hb::client
 			font& dialog_body = m_context.dialog_font_regular;
 			target.push_scale_about(s, ui_w / 2, preview_dialog_cy);
 			// the plate stretches to its title (content_box.h), as a real dialog's does
+			const title_plate plate = content_box_title_plate(
+				kit, m_context.dialog_font_title, lang::get("settings.preview_window_title"), native.width);
 			draw_content_box(target, kit, native,
 			                 content_box_style{.thick_frame = true, .header = 2, .show_label = true,
-			                                   .label_min_width = content_box_title_plate_width(
-			                                       kit, m_context.dialog_font_title,
-			                                       lang::get("settings.preview_window_title")),
+			                                   .label_min_width = plate.plate_w, .label_extra_height = plate.extra_h,
 			                                   .bottom_ornament = true});
-			draw_content_box_title(target, kit, native, m_context.dialog_font_title,
-			                       lang::get("settings.preview_window_title"));
+			draw_content_box_title(target, kit, native, m_context.dialog_font_title, plate);
 			for (int i = 0; i < preview_sample_rows; ++i)
 			{
 				const int ry = native.y + preview_sample_top + i * preview_sample_pitch;
@@ -555,16 +556,16 @@ namespace hb::client
 
 		// the action bar at action_bar_scale: the wooden bar, then the portrait and status insets within it
 		const rect b = preview_bar_rect();
-		sprite& hud = m_context.ui_widgets[ui_widgets::hud];
+		sprite& hud = m_context.ui_widgets[ui_widgets::hud_bar];
 		const float bs = b.width / static_cast<float>(hud_authored_width); // HUD-local -> preview-bar scale
-		hud.draw_scaled(target, ui_widgets::hud_background, b);
+		hud.draw_scaled(target, ui_widgets::hud_bar_frame(ui_widgets::hud_bar_part::background), b);
 		const auto inset = [&](int local_x, int local_y, std::size_t frame) {
 			const hb::shared::sprite_sheet::sprite_frame f = hud.get_frame(frame);
 			hud.draw_scaled(target, frame,
 			                rect{b.x + static_cast<int>(local_x * bs), b.y + static_cast<int>(local_y * bs),
 			                     static_cast<int>(f.logical_width() * bs), static_cast<int>(f.logical_height() * bs)});
 		};
-		inset(hud_portrait_x, hud_portrait_y, ui_widgets::hud_portrait_frame);
+		inset(hud_portrait_x, hud_portrait_y, ui_widgets::hud_bar_frame(ui_widgets::hud_bar_part::portrait_frame));
 		// the info panel's 8-slice trim, scaled with the bar exactly as the in-game HUD draws it
 		draw_eight_slice_scaled(target, hud, ui_widgets::hud_info_trim_frames,
 		                        rect{b.x + static_cast<int>((hud_status_x + hud_info_gap_after_bars) * bs),
@@ -586,7 +587,7 @@ namespace hb::client
 			const rect bnd = s.bounds();
 			body.draw_text_shadowed(target, text, bnd.x - preview_track_label_w, bnd.y + (control_h - line_h) / 2,
 			                        ui_colors::gold_label, ui_colors::text_shadow);
-			s.render(target, kit, body);
+			s.render(target, m_context.ui_widgets[ui_widgets::scrollbar], body);
 		};
 		// the track bars name the same two settings as the rows they mirror
 		track(m_preview_bar, lang::get("settings.row_bar_scale"));
@@ -607,7 +608,7 @@ namespace hb::client
 		if (m_rows_category != m_selected || m_row_previews.size() != rows.size())
 		{
 			m_rows_category = m_selected;
-			m_row_previews.assign(rows.size(), kit_button{ui_widgets::kit_btn_s_normal});
+			m_row_previews.assign(rows.size(), kit_button{ui_widgets::button_width::s});
 			m_rows.reset_labels(rows.size());
 		}
 		m_scroll.set_viewport(panel_inner_rect());
@@ -617,13 +618,12 @@ namespace hb::client
 		layout_rows(rect{content.x, content.y - m_scroll.scroll_offset(), content.width, content.height}, rows);
 
 		// each scale row's Preview button rides its row (minted above per category; a scroll only re-seats)
-		sprite& buttons = m_context.ui_widgets[ui_widgets::buttons];
 		for (std::size_t i = 0; i < rows.size(); ++i)
 		{
 			const rect preview = preview_btn_rect(rows[i]);
 			if (preview.width > 0)
 			{
-				m_row_previews[i].place(buttons, preview.x, preview.y);
+				m_row_previews[i].place(preview.x, preview.y);
 			}
 			else
 			{
@@ -635,11 +635,10 @@ namespace hb::client
 
 	void settings_screen::place_chrome_buttons()
 	{
-		sprite& buttons = m_context.ui_widgets[ui_widgets::buttons];
 		const rect back = back_button_rect();
-		m_back.place(buttons, back.x, back.y);
+		m_back.place(back.x, back.y);
 		const rect done = preview_done_rect();
-		m_preview_done.place(buttons, done.x, done.y);
+		m_preview_done.place(done.x, done.y);
 	}
 
 	void settings_screen::open_preview()
@@ -845,7 +844,10 @@ namespace hb::client
 
 		// lantern glows + dust + a dim veil all draw in OUTPUT space (full window), behind the UI
 		target.begin_overlay();
-		draw_backdrop_flames(target, m_glow.get(), m_glow_size, lanterns, fit, lantern_style, m_elapsed);
+		if (const backdrop_flames::backdrop* flames = m_context.backdrops.find(ui_screens::settings))
+		{
+			draw_backdrop_flames(target, m_glow.get(), m_glow_size, flames->flames, fit, flames->style, m_elapsed);
+		}
 		if (m_dust)
 		{
 			m_dust->render(target);
@@ -872,7 +874,7 @@ namespace hb::client
 
 		// the title plate, centred at the top, and the Back button at the bottom
 		draw_standalone_title_plate(target, kit, m_context.font_title, lang::get("settings.title"), ui_w / 2,
-		                            title_y + content_box_label_height(kit), 0);
+		                            title_y + content_box_label_height(), 0);
 		m_back.render(target, m_context.ui_widgets[ui_widgets::buttons], m_context.font_general_label,
 		              lang::get("settings.back"));
 
@@ -901,7 +903,7 @@ namespace hb::client
 		m_scroll.begin(target);
 		render_rows(target, rect{content.x, content.y - m_scroll.scroll_offset(), content.width, content.height},
 		            rows);
-		m_scroll.end(target, kit); // pops the clip, then draws the scrollbar when it overflows
+		m_scroll.end(target, m_context.ui_widgets[ui_widgets::scrollbar]); // pops the clip, then draws the scrollbar when it overflows
 		render_popups(target, rows); // dropdown lists last + UNCLIPPED, so a list may escape the viewport
 		if (!any_popup_open(rows))
 		{

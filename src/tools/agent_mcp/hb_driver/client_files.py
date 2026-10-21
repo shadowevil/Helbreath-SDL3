@@ -38,7 +38,7 @@ def default_client_files(work_dir=None):
 class client_files_guard:
 	"""Context manager: save on enter, restore + verify on exit (also on an exception).
 
-	`backup_dir` (optional, under working/) also writes the copies to disk, so a crashed driver can
+	`backup_dir` (optional, under .claude/scratch/) also writes the copies to disk, so a crashed driver can
 	be recovered with restore_from_backup().
 	"""
 

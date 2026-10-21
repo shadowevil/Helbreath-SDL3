@@ -243,7 +243,7 @@ remove the row), `handle_drop` / `spawn_ground_item` (2718 / 2639), `handle_pick
 **Not deleted, although the brief expected it: the async presence query** (`service_delete_requests`,
 `loginserver/app.cpp` line 325; `world_link::send_presence_query`). It asks whether the character is IN
 PLAY, which is world-server memory, not a database fact. A live session re-saves its character about once a
-minute (`environment.md` sect. 5), so the check stays. What changes is the delete it gates.
+minute (`environment.md` sect. 5.3), so the check stays. What changes is the delete it gates.
 
 **Deleted in P4 from the facade (`database.cpp`):** `busy_timeout`, `text_timestamp_rows` +
 `convert_history_timestamps` + the history half of `plan_schema_pass` (there are no text timestamps on a
@@ -383,7 +383,7 @@ default, collation aliases per dialect, TEXT/VARCHAR/LOB rendering and the LOB-k
 `CREATE DATABASE <schema>__pre_destructive_<UTC>`, then `CREATE TABLE ... LIKE` + `INSERT ... SELECT` per table,
 FK checks unaffected (LIKE does not copy foreign keys). The facade logs the name, and nothing drops it. No
 external executable in the server. For hand work, a PM tool (`db_snapshot.ps1`, `mysqldump
---single-transaction` into `.claude/.backups/<set>/mysql/`) is the companion to `backup.ps1`, which is
+--single-transaction` into `.claude/.backups/<set>/mysql/`) is the companion to `backup.py`, which is
 file-only.
 
 ### 5.7 Moving world.db's rows (the one-shot)
@@ -557,7 +557,7 @@ one index rebuilt. SQLite load baseline for the P4 gate: `build/loadtest_results
 - PM: `db_schemas.ps1`, every script in sect. 7's table except the fixtures, `extract_world_seed.py`
   `--mysql` reader + merge writer, `db_snapshot.ps1`, `bin/server/*.json`, `dev_servers.ps1`.
 - Verify: the hash proof (5.7); all verify scripts on `hb_verify_` schemas; the X1-X13 enforcement checks;
-  **performance gate:** `load_measure.ps1` at the counts `network-dual-connection.md` sect. 1 used, Debug AND
+  **performance gate:** `load_measure.py` at the counts `network-dual-connection.md` sect. 1 used, Debug AND
   Release (`.claude/docs/performance_measurement.md`), compared with the same run on SQLite at P3. A tick
   hitch from `save_all_players` decides the statement cache and per-player save transactions (R2). The test
   agent does a full session (create account, character, play, delete the character) against `hb_world` / `hb_player` / `hb_gamedata`.

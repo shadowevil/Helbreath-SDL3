@@ -907,10 +907,221 @@ namespace hb::server::login
 			}
 		}
 
-		// Handles one request: parks it behind the password worker when it still needs a hash, else runs it.
+		// HB-0573: how long a refused client's connection may wait for its build_mismatch / clock_skew reply to leave
+		// before it closes (a clock_skew retry therefore comes on a new connection).
+		constexpr double refusal_flush_grace_seconds = 2.0;
+
+		// HB-0573: caps the build-refusal warnings an unauthenticated peer can force.
+		hb::shared::net::refusal_log_limiter build_refusal_log;
+
+		// HB-0573: the build gate for the six password / enter requests. Returns the refusal when `received` is one of
+		// them and its token is not admitted - build_mismatch, or clock_skew carrying `our_window` - else nullopt. Logs
+		// which check failed, never a seed or a proof.
+		[[nodiscard]] std::optional<hb::shared::net::message> build_gate_reply(
+			const hb::shared::net::message& received, const hb::shared::net::build_identity& ours,
+			std::uint32_t our_window, bool enforced)
+		{
+			using namespace hb::shared::net;
+
+			const auto id = peek_message_id(received);
+			if (!id.has_value())
+			{
+				return std::nullopt;
+			}
+			// Reads the request's token and, when it is refused, builds the reply the request's own response type carries.
+			const auto gate = [&](auto request_tag, auto response_tag, auto mismatch, auto skew, std::string_view label)
+				-> std::optional<message>
+			{
+				using request_type = decltype(request_tag);
+				const auto request = request_type::deserialize(received);
+				if (!request.has_value())
+				{
+					return std::nullopt; // malformed is the handler's to log
+				}
+				const build_check check = check_build_token(request->build, request_type::id, ours, our_window, enforced);
+				if (check.admitted())
+				{
+					return std::nullopt;
+				}
+				const refusal_log_limiter::verdict logged = build_refusal_log.note(
+					std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count());
+				if (logged.suppressed > 0)
+				{
+					log::warning("login: {} further build refusal(s) not logged", logged.suppressed);
+				}
+				if (logged.log)
+				{
+					log::warning("login: {} refused - {}: {}", label, check.clock_skew() ? "clock skew" : "build mismatch",
+					             describe_build_refusal(request->build, check));
+				}
+				decltype(response_tag) reply{};
+				reply.result = check.clock_skew() ? skew : mismatch;
+				if (check.clock_skew())
+				{
+					reply.server_window = our_window;
+				}
+				return reply.serialize();
+			};
+			switch (*id)
+			{
+			case message_id::account_create_request:
+				return gate(account_create_request{}, account_create_response{}, account_create_result::build_mismatch,
+				            account_create_result::clock_skew, "account_create_request");
+			case message_id::login_request:
+				return gate(login_request{}, login_response{}, login_result::build_mismatch, login_result::clock_skew,
+				            "login_request");
+			case message_id::character_create_request:
+				return gate(character_create_request{}, character_create_response{},
+				            character_create_result::build_mismatch, character_create_result::clock_skew,
+				            "character_create_request");
+			case message_id::change_password_request:
+				return gate(change_password_request{}, change_password_response{}, change_password_result::build_mismatch,
+				            change_password_result::clock_skew, "change_password_request");
+			case message_id::delete_character_request:
+				return gate(delete_character_request{}, delete_character_response{},
+				            delete_character_result::build_mismatch, delete_character_result::clock_skew,
+				            "delete_character_request");
+			case message_id::enter_game_request:
+				return gate(enter_game_request{}, enter_game_response{}, enter_game_result::build_mismatch,
+				            enter_game_result::clock_skew, "enter_game_request");
+			default:
+				return std::nullopt;
+			}
+		}
+
+#ifdef DEF_CLAUDE_TESTING
+		// HB-0573: the gate's reply for each of the six requests, with the gate forced on (Debug never enforces).
+		bool self_test_build_gate()
+		{
+			using namespace hb::shared::net;
+			hb::shared::util::self_test_checks check;
+
+			const build_identity ours{.build_id = 0x00010002, .seed = 0x1122334455667788ULL};
+			const build_identity wrong_seed{.build_id = ours.build_id, .seed = ours.seed ^ 1};
+			const build_identity wrong_id{.build_id = ours.build_id ^ 1, .seed = ours.seed};
+			// a fixed window, so the test never depends on the clock
+			constexpr std::uint32_t our_window = 29000000;
+			constexpr std::uint32_t skew_past = static_cast<std::uint32_t>(build_proof_window_tolerance) + 1;
+
+			// The gate's reply to `request` carrying `build`, read back as its own response type (nullopt = admitted).
+			const auto expect_gate = [&](auto request, auto response_tag, auto mismatch, auto skew, std::string_view label)
+			{
+				using request_type = decltype(request);
+				using response_type = decltype(response_tag);
+				const auto reply_to = [&](std::optional<client_build_token> build, bool enforced)
+					-> std::optional<response_type>
+				{
+					request.build = build;
+					const std::optional<message> reply = build_gate_reply(request.serialize(), ours, our_window, enforced);
+					if (!reply.has_value())
+					{
+						return std::nullopt;
+					}
+					return response_type::deserialize(*reply);
+				};
+				const auto token = [&](const build_identity& who, std::uint32_t window, message_id id)
+				{
+					return std::optional<client_build_token>(make_build_token(who, window, id));
+				};
+				const auto refused_as = [&](const std::optional<response_type>& reply, auto expected)
+				{
+					return reply.has_value() && reply->result == expected;
+				};
+				const message_id other_id = message_id::cache_sync_request;
+				check(refused_as(reply_to(token(wrong_seed, our_window, request_type::id), true), mismatch) &&
+				          refused_as(reply_to(token(wrong_id, our_window, request_type::id), true), mismatch) &&
+				          refused_as(reply_to(token(ours, our_window, other_id), true), mismatch) &&
+				          refused_as(reply_to(std::nullopt, true), mismatch),
+				      label);
+				const auto ahead = reply_to(token(ours, our_window + skew_past, request_type::id), true);
+				const auto behind = reply_to(token(ours, our_window - skew_past, request_type::id), true);
+				check(refused_as(ahead, skew) && ahead->server_window == our_window && refused_as(behind, skew) &&
+				          behind->server_window == our_window,
+				      label);
+				check(!reply_to(token(ours, our_window, request_type::id), true).has_value() &&
+				          !reply_to(token(ours, our_window + 1, request_type::id), true).has_value() &&
+				          !reply_to(token(ours, our_window - 1, request_type::id), true).has_value() &&
+				          !reply_to(token(wrong_seed, our_window, request_type::id), false).has_value() &&
+				          !reply_to(std::nullopt, false).has_value(),
+				      label);
+			};
+			expect_gate(account_create_request{}, account_create_response{}, account_create_result::build_mismatch,
+			            account_create_result::clock_skew, "build gate: account_create_request");
+			expect_gate(login_request{}, login_response{}, login_result::build_mismatch, login_result::clock_skew,
+			            "build gate: login_request");
+			expect_gate(character_create_request{}, character_create_response{}, character_create_result::build_mismatch,
+			            character_create_result::clock_skew, "build gate: character_create_request");
+			expect_gate(change_password_request{}, change_password_response{}, change_password_result::build_mismatch,
+			            change_password_result::clock_skew, "build gate: change_password_request");
+			expect_gate(delete_character_request{}, delete_character_response{}, delete_character_result::build_mismatch,
+			            delete_character_result::clock_skew, "build gate: delete_character_request");
+			expect_gate(enter_game_request{}, enter_game_response{}, enter_game_result::build_mismatch,
+			            enter_game_result::clock_skew, "build gate: enter_game_request");
+			check(!build_gate_reply(cache_sync_request{}.serialize(), ours, our_window, true).has_value(),
+			      "build gate: a request outside the six is not gated");
+			return check.ok();
+		}
+#endif
+
+		// HB-0573: false (the refusal queued, the connection set to close) when an ARRIVING request's build token is not
+		// admitted. Called once, from handle_request; a request parked for its hash resumes through run_request and is
+		// never gated again (a later window would refuse an admitted request after its hash was spent).
+		[[nodiscard]] bool admit_arrival(login_client_session& client, const hb::shared::net::message& request,
+		                                 const hb::shared::net::build_identity& ours, std::uint32_t our_window, bool enforced)
+		{
+			const auto refusal = build_gate_reply(request, ours, our_window, enforced);
+			if (!refusal.has_value())
+			{
+				return true;
+			}
+			client.conn.queue_message(*refusal);
+			client.close_after_flush = true;
+			client.backlog.clear();
+			return false;
+		}
+
+#ifdef DEF_CLAUDE_TESTING
+		// The arrival gate refuses a stale-window request and admits a fresh one; the refusal log cap.
+		bool self_test_arrival_gate()
+		{
+			using namespace hb::shared::net;
+			hb::shared::util::self_test_checks check;
+
+			const build_identity ours{.build_id = 0x00010002, .seed = 0x1122334455667788ULL};
+			constexpr std::uint32_t our_window = 29000000;
+			login_request stale{};
+			constexpr std::uint32_t skew_past = static_cast<std::uint32_t>(build_proof_window_tolerance) + 1;
+			stale.build = make_build_token(ours, our_window - skew_past, login_request::id);
+			const message request = stale.serialize();
+
+			login_client_session arriving{connection(tcp_socket())};
+			check(!admit_arrival(arriving, request, ours, our_window, true) && arriving.close_after_flush,
+			      "arrival gate: a request outside the window is refused and its connection set to close");
+			login_client_session admitted{connection(tcp_socket())};
+			stale.build = make_build_token(ours, our_window, login_request::id);
+			check(admit_arrival(admitted, stale.serialize(), ours, our_window, true) && !admitted.close_after_flush,
+			      "arrival gate: a request inside the window is admitted");
+
+			// the refusal log cap: N lines per interval, the rest counted and reported once in the next interval
+			refusal_log_limiter limiter;
+			std::uint32_t written = 0;
+			for (std::uint32_t i = 0; i < refusal_log_max_per_interval + 3; ++i)
+			{
+				written += limiter.note(1.0).log ? 1 : 0;
+			}
+			check(written == refusal_log_max_per_interval, "refusal log cap: no more than the cap is written per interval");
+			const refusal_log_limiter::verdict next = limiter.note(1.0 + refusal_log_interval_seconds);
+			check(next.log && next.suppressed == 3, "refusal log cap: the next interval opens with the suppressed count");
+			check(limiter.note(2.0 + refusal_log_interval_seconds).suppressed == 0,
+			      "refusal log cap: the count is reported once");
+			return check.ok();
+		}
+#endif
+
+		// Runs an ADMITTED request: parks it behind the password worker when it still needs a hash, else dispatches it.
 		// A full worker queue refuses the request instead of growing.
-		void handle_request(login_client_session& client, hb::shared::net::message request, login_services& services,
-		                    login_world_work& work, unix_time::unix_millis now)
+		void run_request(login_client_session& client, hb::shared::net::message request, login_services& services,
+		                 login_world_work& work, unix_time::unix_millis now)
 		{
 			services.accounts.begin_request(client.id);
 			std::optional<slow_work> slow = next_slow_work_for(services.accounts, request);
@@ -931,11 +1142,24 @@ namespace hb::server::login
 			client.parked = parked_request{std::move(request), ticket, std::move(*slow)};
 		}
 
+		// Handles one request that just arrived. The build gate runs BEFORE any hashing, parking or world work: an
+		// unadmitted build costs the server nothing.
+		void handle_request(login_client_session& client, hb::shared::net::message request, login_services& services,
+		                    login_world_work& work, unix_time::unix_millis now)
+		{
+			if (!admit_arrival(client, request, hb::shared::net::local_build_identity(),
+			                   hb::shared::net::current_build_window(), hb::shared::net::build_gate_enforced))
+			{
+				return;
+			}
+			run_request(client, std::move(request), services, work, now);
+		}
+
 		// Handles queued requests in order until one parks or none is left.
 		void drain_backlog(login_client_session& client, login_services& services, login_world_work& work,
 		                   unix_time::unix_millis now)
 		{
-			while (!client.parked.has_value() && !client.backlog.empty())
+			while (!client.close_after_flush && !client.parked.has_value() && !client.backlog.empty())
 			{
 				hb::shared::net::message next = std::move(client.backlog.front());
 				client.backlog.pop_front();
@@ -963,7 +1187,8 @@ namespace hb::server::login
 				return;
 			}
 			services.accounts.apply_slow_result(claimed->parked.work, outcome);
-			handle_request(*claimed->client, std::move(claimed->parked.request), services, work, now);
+			// Admitted when it arrived (handle_request): run_request has no gate, so a later window cannot refuse it.
+			run_request(*claimed->client, std::move(claimed->parked.request), services, work, now);
 		}
 
 	} // namespace
@@ -1033,6 +1258,16 @@ namespace hb::server::login
 		if (!self_test_preload_refusals())
 		{
 			log::error("preload refusal self-test failed - refusing to start");
+			return 1;
+		}
+		if (!self_test_arrival_gate())
+		{
+			log::error("arrival-gate self-test failed - refusing to start");
+			return 1;
+		}
+		if (!self_test_build_gate())
+		{
+			log::error("build gate self-test failed - refusing to start");
 			return 1;
 		}
 		if (!self_test_async_world_requests())
@@ -1266,7 +1501,17 @@ namespace hb::server::login
 					             hb::shared::net::login_first_request_deadline_seconds, clients.size());
 					timed_out = true;
 				}
-				if (!alive || !client->conn.flush() || timed_out)
+				if (client->close_after_flush && !client->close_started_seconds.has_value())
+				{
+					client->close_started_seconds = tick_now_seconds;
+				}
+				const bool flushed = client->conn.flush();
+				// HB-0573: a refused build is closed once its reply has left, or after a short named grace.
+				const bool refusal_done =
+					client->close_after_flush && (!client->conn.has_pending_outbound() ||
+				                                  tick_now_seconds - client->close_started_seconds.value_or(tick_now_seconds) >=
+					                                      refusal_flush_grace_seconds);
+				if (!alive || !flushed || timed_out || refusal_done)
 				{
 					services.accounts.begin_request(client->id);
 					services.accounts.end_request();

@@ -7,7 +7,7 @@ A draft contract is in sect. 3, not yet agreed with the user. Sort by the code, 
 (`.claude/docs/documentation_standards.md` sect. 7).
 
 Read this before changing how the world server and client exchange messages, or before opening
-that later branch. How the transport is measured is `.claude/docs/performance_measurement.md` (the second
+that later branch. How the transport is measured is `.claude/docs/performance_measurement/server-latency-load-probe.md` (the second
 instrument, `load_probe`).
 
 ## 1. Why, and why only this much
@@ -49,7 +49,7 @@ Measured 2026-09-15 with `load_probe` against a Release world server on the dev 
 ## 3. The contract - DRAFT, not yet agreed with the user
 
 From a planning review on 2026-09-15 (read only; nothing edited, built or run). It is agreed with the user before
-the client and server agents write anything (the packet contract rule, `.claude/docs/team_workflow.md`). Line
+the client and server agents write anything (the packet contract rule, `.claude/docs/team_workflow/4-coordination-pairs.md`). Line
 numbers were taken while `world_runtime.cpp` held uncommitted edits, so this section cites names, not lines;
 re-measure when that branch opens.
 
@@ -170,10 +170,10 @@ re-measure when that branch opens.
 ### 3.8 Tools and tests
 
 - `handoff_probe`: bind after spawn and expect `BACKGROUND BOUND`, then cache sync on background; negative modes
-  `token_reuse`, `wrong_channel_message`, `wrong_frame_byte`, `no_bind`. `handoff_verify.ps1` asserts them and
+  `token_reuse`, `wrong_channel_message`, `wrong_frame_byte`, `no_bind`. `handoff_verify.py` asserts them and
   runs ~60 s to fit the timeout case.
 - `load_probe`: bots bind background; probes and steps stay on play so results compare with today's; new
-  `--cache-flood-interval` and `--background-stall` modes. `load_measure.ps1` passes them through.
+  `--cache-flood-interval` and `--background-stall` modes. `load_measure.py` passes them through.
 - Self-tests: the route table, frame-header validation as a pure function, token bind and expiry, the backlog cap.
 - Compare against today's build at 1, 100 and 500 bots in Debug and Release; under flood and stall, play
   `step_p99` must not move. In game: enter, walk, fight, cast, chat, warp (weather now right on arrival), die and
@@ -199,7 +199,7 @@ re-measure when that branch opens.
   files, `shared.vcxproj`. PM builds.
 - **Wave B, concurrent:** server - `world_runtime` and its self-test; client - `world_connection`,
   `in_game_screen`; PM - `handoff_probe`, `load_probe`, both scripts, `agent_bridge_playbook.md`, docs.
-- PM builds, runs `handoff_verify.ps1`, dispatches test; commit only once both sides are verified.
+- PM builds, runs `handoff_verify.py`, dispatches test; commit only once both sides are verified.
 
 ### 3.11 Found while reading (not this branch's work unless chosen)
 

@@ -20,6 +20,7 @@
 #include "agent_widget.h"
 #endif
 
+#include "shared/game/chat_command_id.h" // the command ids the client acts on itself
 #include "shared/game/entity.h"  // game::faction - the speaker's side, for the traveler's tag
 #include "shared/net/protocol.h" // chat_channel / chat_message / chat_text_size
 #include "shared/util/claude_testing.h"
@@ -488,6 +489,7 @@ namespace hb::client
 		static constexpr std::string_view command_key_prefix = "chatcmd.";
 		// HB-0634: the server's contract key for a /reply ok, with the target's name in arguments[1]; the channel
 		// retargets to whisper them
+		// lang-ok: matched against the server's key in arguments[0]; the server owns its text (migration 0108)
 		static constexpr std::string_view command_key_reply_ok = "chatcmd.reply.ok";
 		static constexpr std::size_t reply_ok_target_index = 1;
 		static constexpr std::uint16_t command_code_unknown = 1;  // chat_command_notice::unknown_command
@@ -522,9 +524,9 @@ namespace hb::client
 		// "/to" takes the name alone: the invoker and one word; more is refused with this hint (user, 2026-10-16)
 		static constexpr std::string_view id_whisper_to_name_only = "chat.whisper.to_name_only";
 		static constexpr std::size_t to_command_words = 2;
-		// the /to command's id: the server's chat_command_id::to (hb_world chat_commands.id 6). The client runs it
+		// the /to command's id: the server's chat_command_id::to (hb_world chat_commands.id). The client runs it
 		// itself - it only enters the whisper channel - so it never goes on the wire.
-		static constexpr std::uint16_t command_id_whisper_to = 6;
+		static constexpr std::uint16_t command_id_whisper_to = static_cast<std::uint16_t>(hb::shared::game::chat_command_id::to);
 		// the server's presence bucket refills one ask per 5 s; the client never asks faster
 		static constexpr double min_presence_query_seconds = 5.0;
 		static constexpr std::string_view id_clear_hint = "chat.input.clear_channel";

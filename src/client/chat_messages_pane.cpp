@@ -1,6 +1,6 @@
 #include "chat_messages_pane.h"
 
-#include "asset_ids.h"
+#include "ui_slots.h"
 #include "chat_overlay.h"
 #include "emoji_store.h"
 #include "font.h"
@@ -242,7 +242,7 @@ namespace hb::client
 				render_row(target, ctx, item);
 			}
 		}
-		m_panes.end(target, pane_side::left, ctx.ui_widgets[ui_widgets::content_box]);
+		m_panes.end(target, pane_side::left, ctx.ui_widgets[ui_widgets::scrollbar]);
 	}
 
 	void chat_messages_pane::render_row(renderer& target, screen_context& ctx, int item)
@@ -294,7 +294,7 @@ namespace hb::client
 		                std::max(1, view.height - 2 * view_pad)};
 		m_panes.begin(target, pane_side::right);
 		m_view.render(target, face_set, area, m_view.top_in(area, view_scroll.scroll_offset()));
-		m_panes.end(target, pane_side::right, ctx.ui_widgets[ui_widgets::content_box]);
+		m_panes.end(target, pane_side::right, ctx.ui_widgets[ui_widgets::scrollbar]);
 		if (message_input* typed = m_input.input())
 		{
 			typed->render(target, *faces(ctx).icons);

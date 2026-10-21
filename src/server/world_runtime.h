@@ -1593,6 +1593,10 @@ namespace hb::server
 		// landing on the nearest free one (server_error only if none is within tile_recovery_radius_tiles).
 		[[nodiscard]] hb::shared::net::world_enter_response handle_world_enter(
 			client_session& session, const hb::shared::net::world_enter_request& request);
+#ifdef DEF_CLAUDE_TESTING
+		// HB-0573: Debug never enforces the build gate; a self-test forces it on to exercise the refusal.
+		bool m_test_force_build_gate = false;
+#endif
 		// A pre-entry session's message: only a well-formed world_enter_request acts, anything else is ignored.
 		// Returns false for a refused enter (its reason is queued); the caller drops the session after the flush.
 		[[nodiscard]] bool admit_to_world(client_session& session, const hb::shared::net::message& incoming);
@@ -2134,7 +2138,7 @@ namespace hb::server
 		// plus a 1/bag_ceiling_headroom_divisor share), at least bag_ceiling_floor, never past the wire's bound.
 		[[nodiscard]] int bag_slot_ceiling() const;
 		// THE GATE for any grant allowed past the limit (a soulbound return, a quest reward that must land): the
-		// slots it may still fill under the ceiling. No such path exists yet; bag_intake_of stops at the limit.
+		// slots it may still fill under the ceiling. Used by plan_starter_items; bag_intake_of stops at the limit.
 		[[nodiscard]] int slots_under_ceiling(const client_session& session) const;
 		// Rows the snapshot can still carry (currency and storage included): what a new row needs, whatever slots say.
 		[[nodiscard]] static int rows_free(const client_session& session);
@@ -4039,6 +4043,8 @@ namespace hb::server
 		// The link's hb_schema check (P4): sizes, round trips, truncation refused, ids 0x0105 / 0x0106 in the
 		// block, and both directions' verdicts - a mismatch, a malformed hash and an accept with a wrong echo.
 		[[nodiscard]] static bool self_test_interserver_hello();
+		// HB-0573: the build gate's admission matrix, the seven requests' token round trips and the new result numbers.
+		[[nodiscard]] static bool self_test_build_gate();
 		// cache_update_batch (HB-0477): its id, the count + verbatim cache_update bodies, a round trip, a short payload.
 		[[nodiscard]] static bool self_test_cache_update_batch();
 		// HB-0555: a ~75 KB cache_sync answer splits into parts under the cap, every resource kept once.
@@ -5644,6 +5650,8 @@ namespace hb::server
 		// --- tick clock + the hitch report's per-phase timing ---
 		// Stamped once per tick for paths with no clock parameter (accept_clients, stream_to, stream_ground_fields).
 		double m_now_seconds = 0.0;
+		// HB-0573: caps the build-refusal warnings a token-less peer can force; per world, so its clock is this world's.
+		hb::shared::net::refusal_log_limiter m_build_refusal_log;
 		// HB-0562: delivered chat lines waiting for the next flush (chat_messages rows, in its shape's column order),
 		// and the flush and purge clocks (monotonic seconds; 0 = not yet).
 		std::vector<hb::shared::db::value_row> m_chat_log_rows;

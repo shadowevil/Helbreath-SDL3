@@ -181,8 +181,17 @@ namespace hb::server
 			log::warning("login link closed: malformed interserver_hello");
 			return false;
 		}
-		const interserver_hello_response response = answer_interserver_hello(*hello, schema_library_hash());
+		const build_check login_check = check_build_token(hello->build, interserver_hello::id, local_build_identity(),
+		                                                  current_build_window(), build_gate_enforced);
+		const interserver_hello_response response = answer_interserver_hello(
+			*hello, schema_library_hash(), login_check, make_build_token(interserver_hello_response::id));
 		peer.conn.queue_message(response.serialize());
+		if (response.verdict == interserver_verdict::refused_build_mismatch)
+		{
+			log::error("login link refused: build mismatch - {}; rebuild both servers from one release",
+			           describe_build_refusal(hello->build, login_check));
+			return false;
+		}
 		if (response.verdict != interserver_verdict::accepted)
 		{
 			log::error("login link refused: hb_schema mismatch - world {}, login {}; rebuild both servers from one "

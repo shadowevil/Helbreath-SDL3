@@ -1,0 +1,18 @@
+{
+  "id": "HB-0701",
+  "summary": "Index + sidecar pass on the high-traffic docs (environment, bridge playbook, workbench, team_workflow)",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-20T19:38:12Z",
+  "updated": "2026-10-20T21:07:42Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User brief 2026-10-20 (pasted ticket): index + sidecar pass on the high-traffic docs, usage-driven. Evidence over 1,482 subagent transcripts: doc reads are 5% of tool calls but 14.4% of tool-result chars (40.3M). agent_bridge_playbook.md 89 KB / 10.3M chars pulled / ~23k per read; environment.md 30 KB, 864 searches; team_workflow.md 27 KB; hba-workbench-mcp.md 21 KB; CLAUDE.md read 142x + searched 313x by agents. Work: (1) environment.md -> index + environment/ sidecars, preserving sect. numbers; (2) reassess KEPT WHOLE on agent_bridge_playbook.md (index of must-knows + per-area sidecars each carrying its own gotchas); (3) same for hba-workbench-mcp.md; (4) assess team_workflow.md (agent-facing parts split out); (5) DONE 2026-10-20: every agent definition says CLAUDE.md and its brief are already in context, never Read/grep them; (6) point mandated reading at sidecars. Done when: documentation_standards.md sect. 2-3 and sect. 5 reference repair, outcomes recorded under each title, backup + dev-changelog. Measure: index + one target vs the monolith per lookup after ~50 dispatches.\n"
+}

@@ -181,17 +181,16 @@
 -- ON DELETE CASCADE and go with them - including every row this file wrote.
 --
 -- HOW TO RUN IT (PowerShell, from the repo root; the servers may stay up):
---   . .\src\tools\scripts\db_schemas.ps1
---   Invoke-HbMysql -AllowWrite -Schema hb_player -InputFile stage\server\db\dev\player_multi_client_sync_gear_fixture.sql
+--   python src/tools/scripts/db_schemas.py --allow-write --schema hb_player --input-file stage\server\db\dev\player_multi_client_sync_gear_fixture.sql
 -- The file is its own transaction (START TRANSACTION ... COMMIT): a character's kit lands whole or not
--- at all. Invoke-HbMysql takes the credentials from bin/server/worldserver.json and throws with
+-- at all. db_schemas.py takes the credentials from bin/server/worldserver.json and throws with
 -- mysql.exe's error text, which names the refusing CHECK. The account_id reference, the
 -- (character_id, account_id) key into characters and the item_id key into hb_world items hold every
 -- row it writes.
 --
 -- AND VERIFY IT. Expect 48 rows, SIX per character: four at location 1 and two at location 0, every
 -- current_durability NULL (full), printed beside the max_durability the hb_world definition carries:
---   Invoke-HbMysql -Schema hb_player -Query "SELECT ch.name, pi.item_id, i.item_name, pi.quantity, pi.location, pi.pos_x, pi.pos_y, pi.pos_z, pi.current_durability, i.max_durability, pi.usage_count FROM player_items pi JOIN characters ch ON ch.id = pi.character_id JOIN hb_world.items i ON i.id = pi.item_id WHERE ch.name LIKE 'SyncProbe%' ORDER BY ch.name, pi.pos_z"
+--   python src/tools/scripts/db_schemas.py --schema hb_player --query "SELECT ch.name, pi.item_id, i.item_name, pi.quantity, pi.location, pi.pos_x, pi.pos_y, pi.pos_z, pi.current_durability, i.max_durability, pi.usage_count FROM player_items pi JOIN characters ch ON ch.id = pi.character_id JOIN hb_world.items i ON i.id = pi.item_id WHERE ch.name LIKE 'SyncProbe%' ORDER BY ch.name, pi.pos_z"
 
 START TRANSACTION;
 

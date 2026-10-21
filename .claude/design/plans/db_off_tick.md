@@ -420,7 +420,7 @@ required by this design until C6/C8 are agreed.
 
 ## 6. Phased plan
 
-Every phase is measured with `load_measure.ps1` in **Debug AND Release** (`performance_measurement.md`)
+Every phase is measured with `load_measure.py` in **Debug AND Release** (`performance_measurement.md`)
 against `build/loadtest_results/results-p3_sqlite-*.txt` (the SQLite baseline: Release 0 hitches) and
 `results-p4_mysql-*.txt` (Release 1-4 hitches per count; 100 walking CPU 51.8%, 250 walking p99 13.5 ms; Debug
 13-858 hitches). Remember 1.2: those runs are redo-only; the dev pair's log is the binlog-on check.

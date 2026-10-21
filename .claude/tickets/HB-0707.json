@@ -1,0 +1,18 @@
+{
+  "id": "HB-0707",
+  "summary": "Re-measure agent friction after the doc splits and standards adoption",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-20T21:07:42Z",
+  "updated": "2026-10-20T21:07:42Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "Re-run the adoption metrics after about 50 subagent dispatches (or a week of normal use) since 2026-10-20: python -B \"C:\\Users\\ShadowEvil\\.claude\\skills\\adopt-project-standards\\tools\\transcript_metrics.py\" --project <repo> --since 2026-10-20, and .claude/metrics/subagent_baseline.py --since 2026-10-20. Compare against .claude/metrics/adoption-baseline-2026-10-20.txt and baseline_2026-10-20.json like-for-like: docs share and per-read chars for the split docs (environment, team_workflow, agent_bridge_playbook, hba-workbench-mcp, performance_measurement), hook denials per rule (now global only), heredoc and PowerShell-search rates, CLAUDE.md / brief re-reads, orientation median and p75. Report deltas with sample sizes; a change that did not help is reported as such. Carries the re-measure step of HB-0701 and HB-0705.\n"
+}

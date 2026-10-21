@@ -41,6 +41,26 @@ namespace hb::client
 		return true;
 	}
 
+	bool server_request::begin_signed(request_builder build, client_session& session)
+	{
+		m_builder = std::move(build);
+		m_session = &session;
+		m_skew_retried = false;
+		return begin(m_builder(session.build_window_offset));
+	}
+
+	server_request::skew_retry server_request::retry_after_skew(std::uint32_t server_window)
+	{
+		if (m_skew_retried || m_session == nullptr || !m_builder)
+		{
+			return skew_retry::skew_again;
+		}
+		m_skew_retried = true;
+		m_session->learn_build_window(server_window);
+		finish(); // the server closes after a skew refusal; the resend is a fresh connection
+		return begin(m_builder(m_session->build_window_offset)) ? skew_retry::retried : skew_retry::connect_failed;
+	}
+
 	server_request::status server_request::update(double step_seconds,
 	                                              std::vector<hb::shared::net::message>& out_messages)
 	{

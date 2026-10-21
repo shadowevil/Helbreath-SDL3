@@ -1,0 +1,18 @@
+{
+  "id": "HB-0704",
+  "summary": "Adopt global scratch tree (.claude/scratch) and global doc standard",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-20T20:22:01Z",
+  "updated": "2026-10-20T20:49:01Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User 2026-10-20 (global rulings via claude-standards-agent, done here at the user's request): scratch moves from working/.claude-working/<role>/ to .claude/scratch/<role>/<task>/ (gitignored); durable untracked tool outputs to .claude/scratch/<tool>/; live files moved, the rest zipped to working/reference/historical/ and verified before removal. Local documentation_standards.md reduces to Helbreath additions + pointer to ~/.claude/docs/documentation_standards.md, cited section numbers kept. Historical refs (tickets, shipped SQL comments, RULES.md history) unchanged.\n"
+}

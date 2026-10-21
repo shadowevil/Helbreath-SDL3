@@ -12,7 +12,7 @@ OUTPUT_ROOT = os.path.join(REPO, "working", "npc_builds")
 CACHE_DIR = os.path.join(OUTPUT_ROOT, "_cache")
 RECIPE_DIR = os.path.join(OUTPUT_ROOT, "_recipes")
 TINT_DIR = os.path.join(OUTPUT_ROOT, "_tints")
-DB_SCRIPT = os.path.join(REPO, "src", "tools", "scripts", "db_schemas.ps1")
+DB_SCRIPT = os.path.join(REPO, "src", "tools", "scripts", "db_schemas.py")
 HBACLI_ENV = "HBACLI"
 HBACLI_DEFAULT = os.path.abspath(os.path.join(REPO, "..", "hba-lib", "build", "bin", "x64", "release", "hbacli.exe"))
 
@@ -86,12 +86,8 @@ LUMA_RED, LUMA_GREEN, LUMA_BLUE = 0.3, 0.59, 0.11
 MIN_LUMA_EXPONENT, MAX_LUMA_EXPONENT = 0.25, 4.0
 LUMA_EPSILON = 0.01
 
-# items.hba data/doll_layout.json was client/item_ui_constants.h doll_anchors (male x,y then female x,y per equip_position) and the reference point
-DOLL_ANCHORS = {1: (72, 135, 72, 139), 2: (171, 290, 171, 290), 3: (171, 290, 171, 290), 4: (171, 290, 171, 290),
-	5: (171, 290, 171, 290), 6: (35, 120, 35, 120), 7: (90, 170, 84, 175), 8: (57, 186, 60, 191),
-	9: (57, 186, 60, 191), 10: (32, 193, 32, 193), 11: (98, 182, 98, 182), 12: (41, 137, 45, 143),
-	13: (57, 186, 60, 191), 14: (171, 290, 171, 290), 15: (171, 290, 171, 290)}
-DOLL_REF = (171, 290)
+# the paper-doll anchors have one source: items.hba data/doll_layout.json (read by archive_store.doll_layout)
+DOLL_LAYOUT_ENTRY = "data/doll_layout.json"
 DOLL_GROUP = "sprites/equip_doll_{}"          # entities.hba: 00 body, 01 underwear, 02 hair (a frame per style)
 EQUIP_ATLAS = "equip"
 # character_sheet_dialog.h layer_* (lower draws first); an unlisted position is layer_undrawn = chest armour

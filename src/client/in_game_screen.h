@@ -1,7 +1,7 @@
 #pragma once
 
 #include "ambient_director.h"
-#include "asset_ids.h" // ui_widgets::interaction_indicator_frame_count - the indicator cycle length
+#include "ui_slots.h" // ui_widgets::interaction_indicator_frame_count - the indicator cycle length
 #include "camera.h"
 #include "chat_overlay.h"
 #include "social_book.h" // the friends and ignore lists the chat dialog's Social tab reads (HB-0563)
@@ -23,6 +23,7 @@
 #include "font_cache.h" // font_face - the floating readouts name the face they resolve their atlas from
 #include "game_settings.h" // stat_value_format / exp_value_format (the HUD bar text formatters)
 #include "graphics_settings.h"
+#include "perf_panel.h" // the Debug performance panel (gated internally by DEF_CLAUDE_TESTING)
 #include "client_logistics.h" // the saved spell slots (HB-0633)
 #include "keybindings.h" // input_action, key_combo (HB-0633 hotkeys)
 #include "cooking_dialog.h" // cooking_station_view (the open station's window state)
@@ -58,6 +59,7 @@
 #include "world_colors.h"
 
 #include "shared/game/caster_gear.h" // casting_hands - the hand rule the book greys requires_wand spells by
+#include "shared/game/chat_command_id.h" // chat_command_id::teleport marks a GM
 #include "shared/game/dialogue.h" // offering_kind (the talk-vs-shop offering click routing)
 #include "shared/game/gameobject.h" // gameobject_action / gameobject_dialog_kind (the object hover cursor + window)
 #include "shared/game/holiday.h"
@@ -138,7 +140,8 @@ namespace hb::client
 		std::uint32_t owner_id = 0;            // owning object id (0 = nobody / free-for-all)
 		std::uint64_t owner_protect_until = 0; // server epoch ms; before it, non-owners see the icon faded
 		std::uint32_t quantity = 1;            // u32 to match the wire (gold stacks reach millions)
-		std::string item_name;                 // internal name (title-cased for the Alt label)
+		std::uint16_t color_id = 0;            // the dropped copy's dye; 0 = the type's own colour
+		std::string item_name;                // internal name (title-cased for the Alt label)
 	};
 
 	// One entity's status body overlay mid-fade (spells.md 4.47; user, 2026-09-06: tints fade in and out).
@@ -480,12 +483,11 @@ namespace hb::client
 		static constexpr int object_probe_gap_x = 2;
 		static constexpr int object_probe_gap_y = 6;
 
-		// Dev read-outs share one left column: perf lines first, the light block derived to start beneath them.
-		static constexpr int readout_x = 8;            // the column's left edge, shared by both blocks
+		// Dev read-outs: the light-state block runs down the left column under the FPS counter (the perf panel
+		// anchors top-right, so the two never share space).
+		static constexpr int readout_x = 8;            // the column's left edge
 		static constexpr int readout_line_height = 16; // one text line's step down the column
-		static constexpr int perf_readout_y = 24;      // the perf block's first line, one step under the FPS counter
-		static constexpr int perf_readout_lines = 4;   // draw cost / tile count / output size + view / last path
-		static constexpr int light_readout_y = perf_readout_y + readout_line_height * perf_readout_lines;
+		static constexpr int light_readout_y = 24;     // the first line, one step under the FPS counter
 #endif
 		// a tile with more than one item appends this hint to the top item's name (Diablo-style "...more here")
 		static constexpr std::string_view ground_label_stack_ellipsis = "...";
@@ -1243,6 +1245,8 @@ namespace hb::client
 		// Entry could not complete: mark failed and swap the entering popup to the failure notice, whose body is the
 		// lang.json `reason_id` and whose bold button (or Escape) returns to character select.
 		void mark_enter_failed(std::string_view reason_id);
+		// Connects to the world and queues the cache prime + the signed world_enter claim (also the clock_skew resend).
+		[[nodiscard]] bool begin_world_entry();
 		// The failure notice's reason for a refused entry (world_enter_result); an unknown code gets the generic one.
 		[[nodiscard]] static std::string_view enter_refusal_reason_id(hb::shared::net::world_enter_result result);
 		// Input before entry: the entering popup is the whole screen (its button, and Escape when that shows).
@@ -2001,8 +2005,8 @@ namespace hb::client
 		void draw_tile_grid(renderer& target);
 		// Debug perf view: the whole map scaled to the window with a player marker ('v'); returns tiles drawn.
 		std::size_t draw_map_overview(renderer& target);
-		// Top-left readout: frame rate (vsync-capped), the time spent drawing the frame (the real,
-		// uncapped cost), and how many tiles were drawn.
+		// HB-0691 performance panel (perf_panel): gathers the world's counts and, every perf_panel::refresh_period,
+		// refreshes it; draws the cached panel every frame.
 		void draw_perf_overlay(renderer& target);
 		// Debug path overlay: the planned path tiles (light green) and the tile the player is sliding into
 		// (darker green). Toggled with the 'p' key. (Requested/confirmed colors arrive with networking.)
@@ -2070,7 +2074,7 @@ namespace hb::client
 		bool m_shadow_editor_dialog_was_open = false; // the dialog as last seen, to catch it closing
 		bool m_shadow_editor_sky_touched = false;     // the time slider froze the sky
 		std::optional<double> m_shadow_editor_prior_sky; // the sky override to restore on close
-		double m_smoothed_render_seconds = 0.0; // exponential average of per-frame draw cost ("draw X ms")
+		perf_panel m_perf_panel; // the Debug performance panel (HB-0691)
 		std::size_t m_last_tiles_drawn = 0;
 		// Lit effects this frame, tallied where the work happens; only the perf overlay reads it.
 		std::size_t m_last_lit_effects = 0;
@@ -2091,6 +2095,10 @@ namespace hb::client
 		world_connection m_connection;
 		bool m_connection_closed_on_purpose = false; // set by leaving the world; poll_network then stands down
 		std::string m_character;
+		std::string m_world_host;        // kept for the one clock_skew resend (HB-0573 v2)
+		std::uint16_t m_world_port = 0;
+		std::string m_ticket;
+		bool m_entry_skew_retried = false;
 		phase m_phase = phase::connecting;
 
 		// camera zoom (HARD-CODED to default_camera_zoom, not a user setting): the linear zoom factor scales
@@ -2808,7 +2816,7 @@ namespace hb::client
 		// A GM click may replace the GM's own earlier claim after this long: it stops a double click firing twice, yet a
 		// request the server silently dropped (toggle off, refused tile) cannot lock the GM out for the whole window.
 		static constexpr double gm_teleport_retry_seconds = 0.5;
-		static constexpr std::uint16_t gm_teleport_command_id = 10; // chat command /teleport; its presence marks a GM
+		static constexpr std::uint16_t gm_teleport_command_id = static_cast<std::uint16_t>(hb::shared::game::chat_command_id::teleport); // chat command /teleport; its presence marks a GM
 		// The destination rule without a range: not our tile, walkable, no living body (the server's destination_tile_open).
 		[[nodiscard]] destination_aim::verdict destination_tile_verdict(hb::shared::game::tile_coord tile) const;
 		// Step 1: ask the server to start the wind-up; nothing local happens until spell_cast_begin.

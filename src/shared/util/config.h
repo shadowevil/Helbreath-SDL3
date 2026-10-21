@@ -25,7 +25,7 @@ namespace hb::shared::config
 	                                            const nlohmann::json& defaults);
 
 	// What a server's process exits with when it refuses its config files at boot (sysexits' EX_CONFIG), so a
-	// supervisor can tell "fix the file" from a crash and not restart into it (dev_servers.ps1).
+	// supervisor can tell "fix the file" from a crash and not restart into it (dev_servers.py).
 	inline constexpr int config_refused_exit_code = 78;
 
 	// --- the key table: one row per config key, the source of defaults, checks, comments and the reload diff ---

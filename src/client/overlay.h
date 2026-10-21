@@ -89,7 +89,7 @@ namespace hb::client
 		void place_button();
 
 		screen_context& m_context;
-		kit_button m_button{ui_widgets::kit_btn_l_normal}; // a message's bold OK, or a wait's regular Cancel
+		kit_button m_button{ui_widgets::button_width::l}; // a message's bold OK, or a wait's regular Cancel
 		int m_button_width = 0;  // the kit frame's own size, measured once
 		int m_button_height = 0;
 		int m_border_height = 0; // the panel's bottom border slice, which the button clears

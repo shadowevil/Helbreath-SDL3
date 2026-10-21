@@ -1,6 +1,6 @@
 #include "spell_book_dialog.h"
 
-#include "asset_ids.h"   // ui_widgets frames (the dev kit buttons)
+#include "ui_slots.h"   // ui_widgets frames (the dev kit buttons)
 #include "content_box.h" // the shared rounded tooltip chrome
 #include "content_cache.h"
 #include "dialogs.h"     // study mode reuses the shop's confirm modal and gold price read-out
@@ -63,7 +63,7 @@ namespace hb::client
 		m_element_line = ctx.dialog_font_label.get_line_height();
 		m_circle_line = ctx.dialog_font_title.get_line_height();
 		m_row_height = row_pad_top + m_name_line + m_element_line + row_pad_bottom;
-		m_dev_button_size = kit_button::frame_size(ctx.ui_widgets[ui_widgets::buttons], ui_widgets::kit_btn_xs_normal);
+		m_dev_button_size = kit_button::frame_size(ui_widgets::button_width::xs);
 
 		// study mode's auto-advance row: the taller of the checkbox and the label line, plus padding; sized in
 		// every book, since a normal one simply never lays it out
@@ -658,7 +658,7 @@ namespace hb::client
 		if (page != book_page)
 		{
 			sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
-			layout_dev_buttons(footer, buttons);
+			layout_dev_buttons(footer);
 			for (std::size_t i = 0; i < dev_button_count; ++i)
 			{
 				const auto which = static_cast<dev_button>(i);
@@ -702,7 +702,7 @@ namespace hb::client
 #ifdef DEF_CLAUDE_TESTING
 		if (page != book_page)
 		{
-			layout_dev_buttons(footer, ctx.ui_widgets[ui_widgets::buttons]);
+			layout_dev_buttons(footer);
 			const bool blend_allowed = page != magic_page;
 			bool consumed = false;
 			for (std::size_t i = 0; i < dev_button_count; ++i)
@@ -1020,7 +1020,7 @@ namespace hb::client
 		return page == magic_page ? dev_slot_magic : dev_slot_effects;
 	}
 
-	void spell_book_dialog::layout_dev_buttons(const rect& footer, sprite& buttons)
+	void spell_book_dialog::layout_dev_buttons(const rect& footer)
 	{
 		const int button_w = m_dev_button_size.width;
 		const int row1_y = footer.y + dev_footer_pad;
@@ -1031,9 +1031,9 @@ namespace hb::client
 		const int first_blend = static_cast<int>(dev_button::blend_default);
 		for (int i = 0; i < blend_button_count; ++i)
 		{
-			m_dev_buttons[static_cast<std::size_t>(first_blend + i)].place(buttons, blend_x0 + i * stride, row1_y);
+			m_dev_buttons[static_cast<std::size_t>(first_blend + i)].place(blend_x0 + i * stride, row1_y);
 		}
-		m_dev_buttons[static_cast<std::size_t>(dev_button::clear)].place(buttons, footer.x + (footer.width - button_w) / 2,
+		m_dev_buttons[static_cast<std::size_t>(dev_button::clear)].place(footer.x + (footer.width - button_w) / 2,
 		                                                                  row2_y);
 	}
 
@@ -1132,7 +1132,7 @@ namespace hb::client
 		const rect footer = agent_footer_rect(ctx);
 		if (page != book_page)
 		{
-			layout_dev_buttons(footer, ctx.ui_widgets[ui_widgets::buttons]);
+			layout_dev_buttons(footer);
 			// dev rows are named by the id they arm (stable across a re-ordered catalog), clipped to the viewport
 			const std::vector<std::string>& items = dev_page_items(page);
 			const std::string_view row_prefix = page == magic_page ? "spell_" : "effect_";

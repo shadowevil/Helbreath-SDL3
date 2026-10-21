@@ -1,7 +1,7 @@
 #include "character_select_screen.h"
 #include "ui_colors.h"
 
-#include "asset_ids.h"
+#include "ui_slots.h"
 #include "character_create_screen.h"
 #include "content_box.h"
 #include "content_cache.h" // content_localization::resolve (localized map name on the card)
@@ -56,21 +56,20 @@ namespace hb::client
 
 	void character_select_screen::layout_buttons()
 	{
-		sprite& buttons = m_context.ui_widgets[ui_widgets::buttons];
-		const rect nav = kit_button::frame_size(buttons, ui_widgets::kit_btn_xl_normal);
+		const rect nav = kit_button::frame_size(ui_widgets::button_width::xl);
 		const int nav_total = button_count * nav.width + (button_count - 1) * nav_button_gap;
 		const int nav_first_x = (native_width - nav_total) / 2;
 		for (int i = 0; i < button_count; ++i)
 		{
-			m_nav_buttons[static_cast<std::size_t>(i)].place(buttons, nav_first_x + i * (nav.width + nav_button_gap),
+			m_nav_buttons[static_cast<std::size_t>(i)].place(nav_first_x + i * (nav.width + nav_button_gap),
 			                                                 nav_button_y);
 		}
 		// each dialog's answer pair, centred, its bottom a fixed margin off the panel's
-		const int answer_h = m_delete_yes.frame_size(buttons).height;
-		kit_button::place_centred_pair(buttons, m_delete_yes, m_delete_no, delete_area,
+		const int answer_h = m_delete_yes.frame_size().height;
+		kit_button::place_centred_pair(m_delete_yes, m_delete_no, delete_area,
 		                               delete_area.y + delete_area.height - dialog_button_bottom_margin - answer_h,
 		                               dialog_button_gap);
-		kit_button::place_centred_pair(buttons, m_password_change, m_password_cancel, password_area,
+		kit_button::place_centred_pair(m_password_change, m_password_cancel, password_area,
 		                               password_area.y + password_area.height - dialog_button_bottom_margin - answer_h,
 		                               dialog_button_gap);
 	}
@@ -362,7 +361,12 @@ namespace hb::client
 		request.password = m_context.session.password;
 		request.name = name;
 		m_pending = pending_request::delete_character;
-		if (!m_request.begin(request.serialize()))
+		const auto sign = [request](std::int32_t window_offset) mutable
+		{
+			request.build = hb::shared::net::make_build_token(hb::shared::net::delete_character_request::id, window_offset);
+			return request.serialize();
+		};
+		if (!m_request.begin_signed(sign, m_context.session))
 		{
 			finish_request("account.error_connect", false);
 			return;
@@ -400,7 +404,12 @@ namespace hb::client
 		request.old_password = old_password;
 		request.new_password = new_password;
 		m_pending = pending_request::change_password;
-		if (!m_request.begin(request.serialize()))
+		const auto sign = [request](std::int32_t window_offset) mutable
+		{
+			request.build = hb::shared::net::make_build_token(hb::shared::net::change_password_request::id, window_offset);
+			return request.serialize();
+		};
+		if (!m_request.begin_signed(sign, m_context.session))
 		{
 			finish_request("account.error_connect", false);
 			return;
@@ -428,7 +437,12 @@ namespace hb::client
 		request.password = m_context.session.password;
 		request.character = characters[static_cast<std::size_t>(m_selected_slot)].name;
 		m_pending = pending_request::enter_game;
-		if (!m_request.begin(request.serialize()))
+		const auto sign = [request](std::int32_t window_offset) mutable
+		{
+			request.build = hb::shared::net::make_build_token(hb::shared::net::enter_game_request::id, window_offset);
+			return request.serialize();
+		};
+		if (!m_request.begin_signed(sign, m_context.session))
 		{
 			finish_request("account.error_connect", false);
 			return;
@@ -519,6 +533,16 @@ namespace hb::client
 		}
 	}
 
+	bool character_select_screen::resend_after_skew(std::uint32_t server_window)
+	{
+		const auto retry = m_request.retry_after_skew(server_window);
+		if (retry == server_request::skew_retry::connect_failed)
+		{
+			finish_request("account.error_connect", false);
+		}
+		return retry != server_request::skew_retry::skew_again;
+	}
+
 	bool character_select_screen::on_delete_response(const hb::shared::net::message& incoming)
 	{
 		const auto response = hb::shared::net::delete_character_response::deserialize(incoming);
@@ -527,6 +551,10 @@ namespace hb::client
 			return false;
 		}
 		using result = hb::shared::net::delete_character_result;
+		if (response->result == result::clock_skew && resend_after_skew(response->server_window))
+		{
+			return true; // resent once with the server's window
+		}
 		if (response->result == result::ok)
 		{
 			m_context.session.characters = response->characters;
@@ -536,6 +564,10 @@ namespace hb::client
 		else if (response->result == result::bad_credentials)
 		{
 			finish_request("login.failed_credentials", false);
+		}
+		else if (response->result == result::build_mismatch || response->result == result::clock_skew)
+		{
+			finish_request("login.error_build_mismatch", false);
 		}
 		else if (response->result == result::not_found)
 		{
@@ -556,6 +588,10 @@ namespace hb::client
 			return false;
 		}
 		using result = hb::shared::net::change_password_result;
+		if (response->result == result::clock_skew && resend_after_skew(response->server_window))
+		{
+			return true; // resent once with the server's window
+		}
 		if (response->result == result::ok)
 		{
 			// remembered so subsequent requests re-authenticate correctly
@@ -566,6 +602,10 @@ namespace hb::client
 		else if (response->result == result::bad_credentials)
 		{
 			finish_request("login.failed_credentials", false);
+		}
+		else if (response->result == result::build_mismatch || response->result == result::clock_skew)
+		{
+			finish_request("login.error_build_mismatch", false);
 		}
 		else if (response->result == result::invalid_input)
 		{
@@ -584,6 +624,11 @@ namespace hb::client
 		if (!response.has_value())
 		{
 			return false;
+		}
+		if (response->result == hb::shared::net::enter_game_result::clock_skew &&
+		    resend_after_skew(response->server_window))
+		{
+			return true; // resent once with the server's window
 		}
 		if (response->result == hb::shared::net::enter_game_result::ok)
 		{
@@ -614,6 +659,9 @@ namespace hb::client
 			return "entergame.failed_world_full";
 		case enter_result::already_in_game:
 			return "entergame.failed_already_in_game";
+		case enter_result::build_mismatch:
+		case enter_result::clock_skew:
+			return "login.error_build_mismatch";
 		case enter_result::world_unavailable:
 			return "entergame.failed_unavailable";
 		case enter_result::ok:
@@ -628,14 +676,15 @@ namespace hb::client
 		sprite& box = m_context.ui_widgets[ui_widgets::content_box];
 		const rect area = delete_area;
 		// the plate stretches to the title it carries (content_box.h), so a long one is never clipped
+		const title_plate plate =
+			content_box_title_plate(box, m_context.font_title, lang::get("charselect.delete_title"), area.width);
 		draw_content_box(target, box, area,
 		                 content_box_style{.thick_frame = true, .header = 2, .show_label = true,
-		                                   .label_min_width = content_box_title_plate_width(
-		                                       box, m_context.font_title, lang::get("charselect.delete_title")),
+		                                   .label_min_width = plate.plate_w, .label_extra_height = plate.extra_h,
 		                                   .bottom_ornament = false});
 
 		font& body = m_context.font_general;
-		draw_content_box_title(target, box, area, m_context.font_title, lang::get("charselect.delete_title"));
+		draw_content_box_title(target, box, area, m_context.font_title, plate);
 
 		// the name line and the question, vertically centred between the header plate and the buttons
 		const std::string_view name_label = lang::get("charselect.delete_name_label");
@@ -666,14 +715,15 @@ namespace hb::client
 		sprite& box = m_context.ui_widgets[ui_widgets::content_box];
 		const rect area = password_area;
 		// the plate stretches to the title it carries (content_box.h), so a long one is never clipped
+		const title_plate plate =
+			content_box_title_plate(box, m_context.font_title, lang::get("charselect.password_title"), area.width);
 		draw_content_box(target, box, area,
 		                 content_box_style{.thick_frame = true, .header = 2, .show_label = true,
-		                                   .label_min_width = content_box_title_plate_width(
-		                                       box, m_context.font_title, lang::get("charselect.password_title")),
+		                                   .label_min_width = plate.plate_w, .label_extra_height = plate.extra_h,
 		                                   .bottom_ornament = false});
 
 		font& body = m_context.font_general;
-		draw_content_box_title(target, box, area, m_context.font_title, lang::get("charselect.password_title"));
+		draw_content_box_title(target, box, area, m_context.font_title, plate);
 
 		for (std::size_t row = 0; row < password_row_count; ++row)
 		{
@@ -785,16 +835,13 @@ namespace hb::client
 		draw_standalone_title_plate(target, box, m_context.font_title, lang::get("charselect.title"),
 		                            grid_panel.x + grid_panel.width / 2, grid_panel.y, title_gap);
 
-		sprite& glow = m_context.ui_widgets[ui_widgets::select_glow];
-
 		// a faint hint of the selection glow on a hovered (non-selected, filled) card, under the doll and text
 		const int hover_slot = slot_at(m_context.mouse_x, m_context.mouse_y);
 		if (m_mode == panel_mode::none && hover_slot >= 0 && hover_slot != m_selected_slot &&
 		    static_cast<std::size_t>(hover_slot) < m_slot_dolls.size())
 		{
-			// the shared 8-slice, every piece modulated by the glow alpha
-			draw_eight_slice(target, glow, ui_widgets::select_glow_frames, entry_rect(hover_slot),
-			                 ui_colors::at_alpha(untinted_color, hover_glow_alpha));
+			draw_inner_glow(target, entry_rect(hover_slot), ui_corner_radius_tooltip, glow_reach,
+			                ui_colors::at_alpha(ui_colors::select_card_glow, hover_glow_alpha));
 		}
 
 		// the selected card's pulsing glow, under the doll and text
@@ -802,8 +849,8 @@ namespace hb::client
 		{
 			const double pulse = glow_pulse_base + glow_pulse_depth * std::sin(m_anim_elapsed * glow_pulse_speed);
 			const auto alpha = static_cast<std::uint8_t>(std::clamp(pulse, 0.0, 1.0) * full_alpha + round_to_nearest);
-			draw_eight_slice(target, glow, ui_widgets::select_glow_frames, entry_rect(m_selected_slot),
-			                 ui_colors::at_alpha(untinted_color, alpha));
+			draw_inner_glow(target, entry_rect(m_selected_slot), ui_corner_radius_tooltip, glow_reach,
+			                ui_colors::at_alpha(ui_colors::select_card_glow, alpha));
 		}
 
 		render_character_cards(target);

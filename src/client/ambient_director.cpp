@@ -3,6 +3,7 @@
 #include "sound_bindings.h" // the daybreak / nightfall stings, bound in data like every other event
 
 #include "shared/game/tile_geometry.h" // tile_pixels: world px -> tiles for the thunder delay distance
+#include "shared/util/log.h"           // warns once when a sounds.json tag group comes up empty
 
 #include <algorithm>
 #include <array>
@@ -14,8 +15,29 @@
 
 namespace hb::client
 {
+	namespace
+	{
+		// An empty group silences its layer, so a typo in sounds.json is reported once at startup.
+		std::span<const std::string_view> resolve_group(std::string_view tag)
+		{
+			const std::span<const std::string_view> ids = sound_catalog::ids_with_tag(tag);
+			if (ids.empty())
+			{
+				log::warning("ambient: sound group '{}' has no sounds - its layer stays silent (check sounds.json)", tag);
+			}
+			return ids;
+		}
+	} // namespace
+
 	ambient_director::ambient_director()
-		: m_rng(std::random_device{}()) // audio variety only, not gameplay: a wall-entropy seed is fine
+		: m_early_morning_ids(resolve_group(early_morning_tag)),
+		  m_daytime_ids(resolve_group(daytime_tag)),
+		  m_night_ids(resolve_group(night_tag)),
+		  m_rain_outdoor_ids(resolve_group(rain_outdoor_tag)),
+		  m_rain_indoor_ids(resolve_group(rain_indoor_tag)),
+		  m_storm_rumble_ids(resolve_group(storm_rumble_tag)),
+		  m_thunderstrike_ids(resolve_group(thunderstrike_tag)),
+		  m_rng(std::random_device{}()) // audio variety only, not gameplay: a wall-entropy seed is fine
 	{
 	}
 
@@ -32,16 +54,16 @@ namespace hb::client
 		return phase::night;
 	}
 
-	std::span<const std::string_view> ambient_director::group_for(phase p)
+	std::span<const std::string_view> ambient_director::group_for(phase p) const
 	{
 		switch (p)
 		{
 		case phase::early_morning:
-			return early_morning_group;
+			return m_early_morning_ids;
 		case phase::daytime:
-			return daytime_group;
+			return m_daytime_ids;
 		case phase::night:
-			return night_group;
+			return m_night_ids;
 		case phase::none:
 		default:
 			return {};
@@ -49,14 +71,14 @@ namespace hb::client
 	}
 
 	// The indoor route is plumbed but dormant: the screen zeroes weather01 on skyless maps today.
-	std::span<const std::string_view> ambient_director::rain_group_for(map_environment::map_light map_kind)
+	std::span<const std::string_view> ambient_director::rain_group_for(map_environment::map_light map_kind) const
 	{
 		switch (map_kind)
 		{
 		case map_environment::map_light::cycle:
-			return rain_outdoor_group;
+			return m_rain_outdoor_ids;
 		case map_environment::map_light::indoor:
-			return rain_indoor_group;
+			return m_rain_indoor_ids;
 		case map_environment::map_light::night:
 		default:
 			return {};
@@ -319,7 +341,7 @@ namespace hb::client
 
 		if (want && !m_storm.active)
 		{
-			start_layer(m_storm, storm_rumble_group, storm_gain(inputs.weather01), audio);
+			start_layer(m_storm, m_storm_rumble_ids, storm_gain(inputs.weather01), audio);
 		}
 		else if (!want && m_storm.active)
 		{
@@ -327,7 +349,7 @@ namespace hb::client
 		}
 		else if (m_storm.active)
 		{
-			rotate_layer(m_storm, storm_rumble_group, step_seconds, audio);
+			rotate_layer(m_storm, m_storm_rumble_ids, step_seconds, audio);
 			set_layer_gain(m_storm, storm_gain(inputs.weather01), audio); // ramp with proximity
 		}
 	}
@@ -346,7 +368,7 @@ namespace hb::client
 			strike.countdown = delay;
 			strike.world_x = inputs.flash_x;
 			strike.world_y = inputs.flash_y;
-			strike.track_id = pick_track(thunderstrike_group, {});
+			strike.track_id = std::string(pick_track(m_thunderstrike_ids, {}));
 		}
 		m_prev_flash_active = inputs.flash_active;
 

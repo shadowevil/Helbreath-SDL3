@@ -1,0 +1,20 @@
+{
+  "id": "HB-0684",
+  "summary": "Dye cannot target a worn item in the Character window",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-20T15:46:23Z",
+  "updated": "2026-10-20T15:46:23Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0623"
+    ]
+  },
+  "body": "Found 2026-10-20 by the HB-0623 test agent: with a Dye armed, clicking a WORN item's slot in the Character window sends no use_item_on_item_request; the pick stays armed until Esc. Dyeing the same item in the bag works. Suspected (unconfirmed): in_game_screen_items.cpp item_under_cursor passes screen coordinates to character_sheet_dialog::worn_item_at, which takes dialog-local coordinates. First decide whether dyeing a worn item is meant to work (it should if the 1999 game allowed it).\n\n**Done when:** a dye (and any item-on-item use) can target a worn item from the Character window, or the cursor shows it cannot.\n"
+}

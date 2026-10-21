@@ -1,0 +1,20 @@
+{
+  "id": "HB-0708",
+  "summary": "Convert the PowerShell tool scripts to Python",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-20T21:23:05Z",
+  "updated": "2026-10-21T00:17:17Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0573"
+    ]
+  },
+  "body": "User 2026-10-20: \"Go ahead and back all of them up and send an agent on converting all of them\" (after the standing rule \"we prefer python over powershell unless absolutely necessary\", project CLAUDE.md \"code\").\n\nConvert all 15 tracked `src/tools/scripts/*.ps1` to Python and repoint every reference. Backup set `20261020-162241-ps1-to-python` holds the 15 scripts plus the 62 referencing files.\n\nBatches (fresh agent each, short runs):\n- A: gen_object_tree_table, build_status, backup, world_self_test_verify, world_boot_verify, verify_servers, load_measure, handoff_verify (HB-0573 later adds its Release/Debug matrix to the .py).\n- B: db_migrate_verify, db_schemas, db_snapshot.\n- C (build-wired, PM verifies with a build): gen_build_id (shared.vcxproj), server_config (server.vcxproj), deploy_assets (client + server vcxproj), dev_servers (PM restarts the supervisor on the .py).\n\nAlready done: gen_release_seed (HB-0573) was written in Python from the start.\n\n2026-10-20 batch A: gen_object_tree_table, build_status (ctypes), backup -> .py, verified, .ps1 deleted. New modules server_config.py, db_schemas.py (self-test passes), verify_servers.py. world_boot_verify, load_measure, world_self_test_verify, handoff_verify .py written (--help ok), NOT yet run: waiting for the HB-0573 server rebuild to finish. 33 reference files repointed; .gitignore repointed (PM). Left: stage/server/db/world/data/README.md (sql area), src/server/app.cpp:652, src/shared/util/self_test.h:18, .claude/skills/tickets/SKILL.md:27 (needs review). verify_servers.ps1 stays until db_migrate_verify is ported (batch B).\n\n2026-10-20 done: every `.ps1` under `src/` is ported to Python and deleted (batches A, B, C). Evidence: Debug server build exit 0 with gen_build_id.py + deploy_assets.py (server deploy to bin/server); Debug and Release client compile, client deploy correctly refused while the user's client_d.exe ran; Release world + login built on the rolled seed; dev servers running under dev_servers.py (world + login up, link agreed); review PASS, its two lows fixed (supervisor kill requires a `dev_servers.` command line, verified live True for the supervisor / False for worldserver; DLL purge failure now fails the deploy). Unverified: dev_servers.py exit-78 refusal path and rival-supervisor kill (not safe to drive against the live pair).\n"
+}

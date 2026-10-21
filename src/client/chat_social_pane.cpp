@@ -1,6 +1,6 @@
 #include "chat_social_pane.h"
 
-#include "asset_ids.h"
+#include "ui_slots.h"
 #include "content_box.h" // draw_hint_tooltip
 #include "dialog.h"      // dialog_view_height - the hint stays inside the view
 #include "content_cache.h"
@@ -470,7 +470,7 @@ namespace hb::client
 			                             name_x, centre_y - name_face.get_line_height() / 2, ink, ui_colors::text_shadow);
 			target.pop_clip();
 		}
-		m_panes.end(target, pane_side::left, ctx.ui_widgets[ui_widgets::content_box]);
+		m_panes.end(target, pane_side::left, ctx.ui_widgets[ui_widgets::scrollbar]);
 	}
 
 	void chat_social_pane::render_rows(renderer& target, screen_context& ctx)
@@ -485,7 +485,7 @@ namespace hb::client
 				render_row(target, ctx, item);
 			}
 		}
-		m_panes.end(target, pane_side::right, ctx.ui_widgets[ui_widgets::content_box]);
+		m_panes.end(target, pane_side::right, ctx.ui_widgets[ui_widgets::scrollbar]);
 	}
 
 	void chat_social_pane::render_row(renderer& target, screen_context& ctx, int item)
@@ -540,7 +540,7 @@ namespace hb::client
 		const int top = content.y - m_panes.scroll(pane_side::right).scroll_offset();
 		const int left = content.x + view_pad;
 		const rich_text::faces small_faces{ctx.dialog_font_label};
-		sprite& kit = ctx.ui_widgets[ui_widgets::content_box];
+		sprite& scrollbar = ctx.ui_widgets[ui_widgets::scrollbar];
 		m_panes.begin(target, pane_side::right);
 		rich_text::draw(target, m_intro, small_faces, left, m_privacy_width, static_cast<float>(top + view_pad),
 		                rich_text::align::left, ui_colors::input_placeholder, ui_colors::no_shadow, 1.0);
@@ -548,11 +548,11 @@ namespace hb::client
 		{
 			ctx.dialog_font_regular.draw_text_shadowed(target, row.label, left, top + row.label_y, ui_colors::panel_body,
 			                                           ui_colors::text_shadow);
-			row.choice.render_closed(target, kit, ctx.dialog_font_regular);
+			row.choice.render_closed(target, ctx.dialog_font_regular);
 			rich_text::draw(target, row.explain, small_faces, left, m_privacy_width, static_cast<float>(top + row.explain_y),
 			                rich_text::align::left, ui_colors::bubble_time, ui_colors::no_shadow, 1.0);
 		}
-		m_panes.end(target, pane_side::right, kit);
+		m_panes.end(target, pane_side::right, scrollbar);
 	}
 
 	void chat_social_pane::render_overlay(renderer& target, screen_context& ctx)
@@ -561,10 +561,9 @@ namespace hb::client
 		{
 			return;
 		}
-		sprite& kit = ctx.ui_widgets[ui_widgets::content_box];
 		for (const privacy_row& row : m_privacy)
 		{
-			row.choice.render_popup(target, kit, ctx.dialog_font_regular); // a no-op while closed
+			row.choice.render_popup(target, ctx.dialog_font_regular); // a no-op while closed
 		}
 	}
 

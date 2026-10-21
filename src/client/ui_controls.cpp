@@ -1,6 +1,6 @@
 #include "ui_controls.h"
 
-#include "asset_ids.h"
+#include "ui_slots.h"
 #include "content_box.h"
 #include "font.h"
 #include "sprite.h"
@@ -16,6 +16,15 @@
 
 namespace hb::client
 {
+	namespace
+	{
+		// the tab sheet's normal-state caps: the strip's height and cap widths are read off them
+		constexpr std::size_t tab_normal_left =
+			ui_widgets::tab_frame(ui_widgets::tab_state::normal, ui_widgets::three_slice::left);
+		constexpr std::size_t tab_normal_right =
+			ui_widgets::tab_frame(ui_widgets::tab_state::normal, ui_widgets::three_slice::right);
+	} // namespace
+
 	// ---------------------------------------------------------------- scroll_view
 
 	void scroll_view::set_viewport(const rect& viewport)
@@ -158,7 +167,7 @@ namespace hb::client
 		target.push_clip(m_viewport);
 	}
 
-	void scroll_view::end(renderer& target, sprite& kit) const
+	void scroll_view::end(renderer& target, sprite& scrollbar_sheet) const
 	{
 		target.pop_clip();
 		if (!overflowing())
@@ -166,8 +175,8 @@ namespace hb::client
 			return;
 		}
 		draw_edge_scrims(target); // under the scrollbar, so the rail never darkens
-		draw_nine_slice(target, kit, rail_frames, rail_rect());
-		draw_nine_slice(target, kit, m_thumb_hot ? thumb_active_frames : thumb_normal_frames, thumb_rect());
+		draw_nine_slice(target, scrollbar_sheet, rail_frames, rail_rect());
+		draw_nine_slice(target, scrollbar_sheet, m_thumb_hot ? thumb_active_frames : thumb_normal_frames, thumb_rect());
 	}
 
 	void scroll_view::draw_edge_scrims(renderer& target) const
@@ -365,16 +374,16 @@ namespace hb::client
 		return std::to_string(static_cast<int>(m_value * percent_scale + 0.5f)) + "%";
 	}
 
-	void slider::render(renderer& target, sprite& kit, font& label_font) const
+	void slider::render(renderer& target, sprite& scrollbar_sheet, font& label_font) const
 	{
 		constexpr int slider_rail_h = 8; // rail thickness (matches the scrollbar rail)
 
 		const rect track = track_rect();
 		// the rail: a thin horizontal 9-slice bar, vertically centred in the track band
 		const rect rail{track.x, track.y + (track.height - slider_rail_h) / 2, track.width, slider_rail_h};
-		draw_nine_slice(target, kit, rail_frames, rail);
+		draw_nine_slice(target, scrollbar_sheet, rail_frames, rail);
 		// the draggable knob (lit while hovered or dragged)
-		draw_nine_slice(target, kit, m_hot ? thumb_active_frames : thumb_normal_frames, thumb_rect());
+		draw_nine_slice(target, scrollbar_sheet, m_hot ? thumb_active_frames : thumb_normal_frames, thumb_rect());
 		// the value readout (e.g. "75%"), right-aligned in the reserved area
 		const std::string text = readout_text();
 		const int text_x = m_box.x + m_box.width - label_font.measure_text(text);
@@ -525,14 +534,14 @@ namespace hb::client
 		}
 	}
 
-	int tab_strip::measure_total_width(const std::vector<std::string>& labels, font& label_font, sprite& kit)
+	int tab_strip::measure_total_width(const std::vector<std::string>& labels, font& label_font, sprite& tab_sheet)
 	{
 		if (labels.empty())
 		{
 			return 0;
 		}
-		const int cap_w = kit.get_frame(ui_widgets::tab_n_left).logical_width() +
-		                  kit.get_frame(ui_widgets::tab_n_right).logical_width();
+		const int cap_w = tab_sheet.get_frame(tab_normal_left).logical_width() +
+		                  tab_sheet.get_frame(tab_normal_right).logical_width();
 		int total = 0;
 		for (const std::string& label : labels)
 		{
@@ -541,11 +550,11 @@ namespace hb::client
 		return total - tab_gap; // no gap after the last tab
 	}
 
-	void tab_strip::layout(int left, int top, font& label_font, sprite& kit)
+	void tab_strip::layout(int left, int top, font& label_font, sprite& tab_sheet)
 	{
-		m_height = kit.get_frame(ui_widgets::tab_n_left).logical_height();
+		m_height = tab_sheet.get_frame(tab_normal_left).logical_height();
 		const int cap_w =
-			kit.get_frame(ui_widgets::tab_n_left).logical_width() + kit.get_frame(ui_widgets::tab_n_right).logical_width();
+			tab_sheet.get_frame(tab_normal_left).logical_width() + tab_sheet.get_frame(tab_normal_right).logical_width();
 		m_rects.assign(m_labels.size(), rect{});
 		measure_runs(label_font);
 		int x = left;
@@ -558,27 +567,23 @@ namespace hb::client
 		m_total_width = (x - tab_gap) - left;
 	}
 
-	void tab_strip::render(renderer& target, sprite& kit, font& label_font) const
+	void tab_strip::render(renderer& target, sprite& tab_sheet, font& label_font) const
 	{
 		const bool measured = m_measured.current(label_font); // layout() measured in this face's bake
 		for (std::size_t i = 0; i < m_labels.size(); ++i)
 		{
-			std::size_t left_frame = ui_widgets::tab_n_left;
-			std::size_t mid_frame = ui_widgets::tab_n_mid;
-			std::size_t right_frame = ui_widgets::tab_n_right;
+			ui_widgets::tab_state state = ui_widgets::tab_state::normal;
 			if (static_cast<int>(i) == m_selected)
 			{
-				left_frame = ui_widgets::tab_s_left;
-				mid_frame = ui_widgets::tab_s_mid;
-				right_frame = ui_widgets::tab_s_right;
+				state = ui_widgets::tab_state::selected;
 			}
 			else if (static_cast<int>(i) == m_hover)
 			{
-				left_frame = ui_widgets::tab_h_left;
-				mid_frame = ui_widgets::tab_h_mid;
-				right_frame = ui_widgets::tab_h_right;
+				state = ui_widgets::tab_state::hover;
 			}
-			draw_three_slice_h(target, kit, left_frame, mid_frame, right_frame, m_rects[i]);
+			draw_three_slice_h(target, tab_sheet, ui_widgets::tab_frame(state, ui_widgets::three_slice::left),
+			                   ui_widgets::tab_frame(state, ui_widgets::three_slice::mid),
+			                   ui_widgets::tab_frame(state, ui_widgets::three_slice::right), m_rects[i]);
 
 			const color ink = (static_cast<int>(i) == m_selected) ? ui_colors::gold_title : ui_colors::button_label;
 			const int run_w = measured ? m_run_widths[i] : run_width(i, label_font);
@@ -740,9 +745,8 @@ namespace hb::client
 		sync_list();
 	}
 
-	void dropdown::render_closed(renderer& target, sprite& kit, font& label_font) const
+	void dropdown::render_closed(renderer& target, font& label_font) const
 	{
-		static_cast<void>(kit);
 		const int text_y = m_box.y + (m_box.height - label_font.get_line_height()) / 2;
 		if (!m_enabled)
 		{
@@ -756,9 +760,8 @@ namespace hb::client
 		draw_caret(target, m_box);
 	}
 
-	void dropdown::render_popup(renderer& target, sprite& kit, font& label_font) const
+	void dropdown::render_popup(renderer& target, font& label_font) const
 	{
-		static_cast<void>(kit);
 		if (!m_open)
 		{
 			return;

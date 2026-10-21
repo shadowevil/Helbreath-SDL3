@@ -839,6 +839,14 @@ namespace hb::client
 		}
 		// HB-0349: the frame-time window (p50 / p99 / max per section, the worst frames), on any screen
 		result["frame_times"] = json::parse(frame_timing::get().report_json());
+		// HB-0546: textured draws and texture changes in the last presented frame; the draw ms is frame_times' render row
+		const renderer::draw_stats draws = target.last_draw_stats();
+		result["draw_stats"] = {{"world_draws", draws.world_draws},
+		                        {"world_texture_changes", draws.world_texture_changes},
+		                        {"ui_draws", draws.ui_draws},
+		                        {"ui_texture_changes", draws.ui_texture_changes},
+		                        {"fills", draws.fills},
+		                        {"quad_batches", draws.quad_batches}};
 	}
 
 	void agent_bridge::run_reload_pivots(const json& args, game& active_game, json& result, std::string& error)
@@ -862,10 +870,24 @@ namespace hb::client
 		}
 	}
 
+	static bool region_outside_output(const rect& region, const renderer& target)
+	{
+		int out_w = 0;
+		int out_h = 0;
+		target.get_output_size(out_w, out_h);
+		return region.width > 0 && region.height > 0 &&
+		       (region.x < 0 || region.y < 0 || region.width > out_w - region.x || region.height > out_h - region.y);
+	}
+
 	void agent_bridge::run_screenshot(const json& args, renderer& target, json& result, std::string& error) const
 	{
 		std::string path;
-		if (!read_arg(args, "path", std::string{}, path, error))
+		rect region{};
+		bool return_early = false;
+		if (!read_arg(args, "path", std::string{}, path, error) || !read_arg(args, "async", false, return_early, error) ||
+		    !read_arg(args, "region_x", 0, region.x, error) ||
+		    !read_arg(args, "region_y", 0, region.y, error) || !read_arg(args, "region_w", 0, region.width, error) ||
+		    !read_arg(args, "region_h", 0, region.height, error))
 		{
 			return;
 		}
@@ -877,9 +899,23 @@ namespace hb::client
 		{
 			error = "window is minimized: no frame is being rendered, so a screenshot would be stale";
 		}
-		else if (target.save_screenshot(path))
+		else if (region_outside_output(region, target))
 		{
+			int out_w = 0;
+			int out_h = 0;
+			target.get_output_size(out_w, out_h);
+			error = std::format("screenshot region {{x:{}, y:{}, w:{}, h:{}}} lies outside the {}x{} capture", region.x,
+			                    region.y, region.width, region.height, out_w, out_h);
+		}
+		else if (target.save_screenshot(path, region, return_early))
+		{
+			// with 'async' the file lands a moment later (encoded off the main thread, renamed into place)
 			result["path"] = path;
+			if (region.width > 0 && region.height > 0)
+			{
+				// echoed so a caller knows THIS client cropped; an older client that ignores region_* does not
+				result["region"] = json{{"x", region.x}, {"y", region.y}, {"w", region.width}, {"h", region.height}};
+			}
 		}
 		else
 		{

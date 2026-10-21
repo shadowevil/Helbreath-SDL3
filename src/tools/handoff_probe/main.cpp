@@ -83,7 +83,8 @@ namespace hb::tools
 
 	// Sends a request and waits for its typed response, polling the connection.
 	template <typename response_type, typename request_type>
-	std::optional<response_type> handoff_probe::request(hb::shared::net::connection& conn, const request_type& outgoing)
+	std::optional<response_type> handoff_probe::request(hb::shared::net::connection& conn, const request_type& outgoing,
+	                                                    std::string_view label)
 	{
 		conn.queue_message(outgoing.serialize());
 		if (!conn.flush())
@@ -97,20 +98,21 @@ namespace hb::tools
 		while (std::chrono::steady_clock::now() < deadline)
 		{
 			received.clear();
-			if (!conn.pump_receive(received))
-			{
-				return std::nullopt;
-			}
+			// Frames that arrived together with the close still count: a refused build is answered, then closed, so
+			// the reply and the end of the stream land in one read (HB-0573).
+			const bool alive = conn.pump_receive(received);
 			for (const auto& incoming : received)
 			{
 				auto response = response_type::deserialize(incoming);
 				if (response.has_value())
 				{
+					hb::log::info("RESULT {} {}", label, static_cast<int>(response->result));
 					return response;
 				}
 			}
-			if (!conn.flush())
+			if (!alive || !conn.flush())
 			{
+				hb::log::warning("probe: the server closed the connection before answering {}", label);
 				return std::nullopt;
 			}
 			std::this_thread::sleep_for(poll_interval);
@@ -136,14 +138,24 @@ namespace hb::tools
 		account_request.name = run.account;
 		account_request.password = run.password;
 		account_request.email = probe_email;
-		const auto account_reply = request<account_create_response>(*login, account_request);
+		account_request.build = make_build_token(account_create_request::id);
+		const auto account_reply = request<account_create_response>(*login, account_request, "account_create_response");
 		if (!account_reply.has_value())
 		{
 			hb::log::error("probe: no account_create response");
 			return 1;
 		}
+		if (account_reply->result == account_create_result::build_mismatch ||
+		    account_reply->result == account_create_result::clock_skew)
+		{
+			hb::log::error("probe: the login server refused this build (account_create result {})",
+			               static_cast<int>(account_reply->result));
+			return 1;
+		}
 
-		const auto login_reply = request<login_response>(*login, login_request{run.account, run.password});
+		const auto login_reply =
+			request<login_response>(*login, login_request{run.account, run.password, make_build_token(login_request::id)},
+			                        "login_response");
 		if (!login_reply.has_value() || login_reply->result != login_result::ok)
 		{
 			hb::log::error("probe: login failed");
@@ -164,9 +176,14 @@ namespace hb::tools
 			create.account = run.account;
 			create.password = run.password;
 			create.name = run.character;
-			create.look = {}; // all-zero appearance is valid
+			// appearance_colors ids start at 1 (0 is never valid), so id 1 is a row every world holds
+			constexpr std::uint8_t first_palette_id = 1;
+			create.look.skin = first_palette_id;
+			create.look.hair_color = first_palette_id;
+			create.look.underwear_color = first_palette_id;
+			create.build = make_build_token(character_create_request::id);
 			create.stats = new_character_stats;
-			const auto create_reply = request<character_create_response>(*login, create);
+			const auto create_reply = request<character_create_response>(*login, create, "character_create_response");
 			if (!create_reply.has_value() || create_reply->result != character_create_result::ok)
 			{
 				hb::log::error("probe: character create failed (result {})",
@@ -176,8 +193,10 @@ namespace hb::tools
 			hb::log::info("probe: created character '{}'", run.character);
 		}
 
-		const auto enter =
-			request<enter_game_response>(*login, enter_game_request{run.account, run.password, run.character});
+		const auto enter = request<enter_game_response>(
+			*login,
+			enter_game_request{run.account, run.password, run.character, make_build_token(enter_game_request::id)},
+			"enter_game_response");
 		if (!enter.has_value())
 		{
 			hb::log::error("probe: no enter_game response");
@@ -207,7 +226,8 @@ namespace hb::tools
 		world_enter_request world_request;
 		world_request.character = run.character;
 		world_request.ticket = enter->ticket;
-		const auto spawn = request<world_enter_response>(*world, world_request);
+		world_request.build = make_build_token(world_enter_request::id);
+		const auto spawn = request<world_enter_response>(*world, world_request, "world_enter_response");
 		if (!spawn.has_value())
 		{
 			hb::log::error("probe: no world_enter response");

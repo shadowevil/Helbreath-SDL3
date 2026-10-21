@@ -1,6 +1,6 @@
 #include "mailbox_dialog.h"
 
-#include "asset_ids.h"
+#include "ui_slots.h"
 #include "content_cache.h" // gold_item_id - a dropped gold stack fills the gold field
 #include "content_box.h"   // kit_button, draw_hint_tooltip, checkbox_font
 #include "emoji_store.h"   // emoji_face_height - the body's emoji face
@@ -522,12 +522,11 @@ namespace hb::client
 		sync_letter(ctx, m_letter_box.width);
 
 		// from the foot up: the buttons, the answer line, the attachments; the body takes what is left
-		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
-		const rect letter_button = m_delete.frame_size(buttons);
+		const rect letter_button = m_delete.frame_size();
 		const int bottom = m_letter_box.y + m_letter_box.height;
 		const int buttons_y = bottom - letter_button.height;
-		m_delete.place(buttons, m_letter_box.x + m_letter_box.width - letter_button.width, buttons_y);
-		m_reply.place(buttons, m_delete.bounds().x - small_gap - letter_button.width, buttons_y);
+		m_delete.place(m_letter_box.x + m_letter_box.width - letter_button.width, buttons_y);
+		m_reply.place(m_delete.bounds().x - small_gap - letter_button.width, buttons_y);
 		const int label_line = ctx.dialog_font_label.get_line_height();
 		m_inbox_answer = rect{m_letter_box.x, buttons_y - small_gap - label_line, m_letter_box.width, label_line};
 		int body_bottom = m_inbox_answer.y - small_gap;
@@ -540,8 +539,8 @@ namespace hb::client
 				slot.box = rect{x, slots_y, slot_size, slot_size};
 				x += slot_size + slot_gap;
 			}
-			const rect take = m_take_all.frame_size(buttons);
-			m_take_all.place(buttons, m_letter_box.x + m_letter_box.width - take.width,
+			const rect take = m_take_all.frame_size();
+			m_take_all.place(m_letter_box.x + m_letter_box.width - take.width,
 			                 slots_y + (slot_size - take.height) / 2);
 			body_bottom = slots_y - pad;
 		}
@@ -617,12 +616,11 @@ namespace hb::client
 		m_gold_label = rect{gold_field.x - label_gap - gold_label_w, y + label_dy, gold_label_w, label.get_line_height()};
 
 		// from the foot up: the buttons (Clear, Send) with the postage on their left, the answer line over them
-		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
-		const rect write_button = m_send.frame_size(buttons);
+		const rect write_button = m_send.frame_size();
 		const int button_h = write_button.height;
 		const int buttons_y = area.y + area.height - pad - button_h;
-		m_send.place(buttons, right - write_button.width, buttons_y);
-		m_clear.place(buttons, m_send.bounds().x - small_gap - write_button.width, buttons_y);
+		m_send.place(right - write_button.width, buttons_y);
+		m_clear.place(m_send.bounds().x - small_gap - write_button.width, buttons_y);
 		m_postage_line = rect{left, buttons_y + (button_h - label.get_line_height()) / 2,
 		                      std::max(1, m_clear.bounds().x - left),
 		                      label.get_line_height()};
@@ -670,7 +668,7 @@ namespace hb::client
 		{
 			render_rows(target, ctx);
 		}
-		m_panes.end(target, pane_side::left, ctx.ui_widgets[ui_widgets::content_box]);
+		m_panes.end(target, pane_side::left, ctx.ui_widgets[ui_widgets::scrollbar]);
 
 		// the list's footer: how many letters, and the refresh
 		font& small = ctx.dialog_font_label;
@@ -804,7 +802,7 @@ namespace hb::client
 				}
 				top += paragraph.height + paragraph_gap;
 			}
-			m_body_scroll.end(target, ctx.ui_widgets[ui_widgets::content_box]);
+			m_body_scroll.end(target, ctx.ui_widgets[ui_widgets::scrollbar]);
 
 			for (std::size_t index = 0; index < m_letter_slots.size(); ++index)
 			{
@@ -888,7 +886,7 @@ namespace hb::client
 			               ui_colors::gold_label);
 		}
 		m_subject->render(target);
-		m_body->render(target, ctx.ui_widgets[ui_widgets::content_box]);
+		m_body->render(target, ctx.ui_widgets[ui_widgets::scrollbar]);
 
 		label.draw_text_shadowed(target, m_attach_heading, m_attach_label.x, m_attach_label.y,
 		                         m_heading_used == 0 ? ui_colors::input_placeholder : ui_colors::gold_label,

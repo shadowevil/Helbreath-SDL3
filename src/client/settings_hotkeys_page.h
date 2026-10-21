@@ -39,12 +39,12 @@ namespace hb::client
 		// the rows' scroll height, from the page's top padding to its last row
 		[[nodiscard]] int height() const;
 		// the footer's need: the Reset button and its pad
-		[[nodiscard]] int footer_need_width(screen_context& ctx) const;
-		[[nodiscard]] int footer_need_height(screen_context& ctx) const;
+		[[nodiscard]] int footer_need_width() const;
+		[[nodiscard]] int footer_need_height() const;
 
 		void layout(const rect& area, int top_y, screen_context& ctx);
 		void render(renderer& target, screen_context& ctx);
-		void place_reset(const rect& footer, screen_context& ctx);
+		void place_reset(const rect& footer);
 		void render_reset(renderer& target, screen_context& ctx);
 
 		// a capture takes every key and the next press anywhere (a press off the buttons cancels it)
@@ -77,7 +77,7 @@ namespace hb::client
 		std::vector<kit_button> m_buttons;  // indexed by input_action
 		std::vector<std::string> m_texts;   // each button's label, indexed by input_action
 		bool m_texts_built = false;
-		kit_button m_reset{ui_widgets::kit_btn_xl_normal};
+		kit_button m_reset{ui_widgets::button_width::xl};
 		rect m_area{};
 		int m_top_y = 0;
 		std::optional<input_action> m_capturing;

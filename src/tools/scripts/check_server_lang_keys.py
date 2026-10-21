@@ -31,7 +31,7 @@ import sys
 
 DATA_REL = ("stage", "server", "db", "world", "data")
 ITEM_H_REL = ("src", "shared", "game", "item.h")
-# the runner's test (verify_servers.ps1): a leading comment line that is exactly "-- baseline"
+# the runner's test (verify_servers.py): a leading comment line that is exactly "-- baseline"
 BASELINE_MARK = re.compile(r"^--\s*baseline\s*$", re.M)
 INSERT_ANY = re.compile(r"INSERT\s+(?:IGNORE\s+)?INTO\s+`(\w+)`", re.I)
 INSERT_HEAD = re.compile(r"INSERT\s+(?:IGNORE\s+)?INTO\s+`(\w+)`\s*\(([^)]*)\)\s*VALUES", re.I)

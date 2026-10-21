@@ -36,8 +36,10 @@ namespace hb::client
 		{
 			m_message = std::move(message);
 			m_arguments = std::move(arguments);
+			m_fitted = false; // fit_content re-measures the wrapped body before the next draw
 		}
 		void on_open(screen_context& ctx) override;
+		void fit_content(screen_context& ctx) override;
 		// no close (X) button - Yes / No (or Escape) are the way out
 		[[nodiscard]] bool shows_close_button() const override { return false; }
 
@@ -57,10 +59,10 @@ namespace hb::client
 		[[nodiscard]] bool has_dont_ask() const { return !m_spec.dont_ask_id.empty(); }
 
 		// panel geometry, shared by on_open (fitting) and layout_page (placing) so the two never drift apart; the
-		// buttons are kit_btn_l, sized from their frame
-		static constexpr std::size_t button_frame = ui_widgets::kit_btn_l_normal;
+		// buttons are button_width::l, sized from their frame
+		static constexpr ui_widgets::button_width answer_width = ui_widgets::button_width::l;
 		static constexpr int checkbox_h = 18;
-		static constexpr int message_lines = 2;         // sized for the worst case: the message is set after open
+		static constexpr int message_lines = 2;         // the shortest body the panel is sized for (a short confirm never shrinks)
 		static constexpr int content_top_pad = 6;
 		static constexpr int message_line_gap = 2;      // extra px between wrapped message lines
 		static constexpr int message_to_checkbox_gap = 8;
@@ -76,9 +78,12 @@ namespace hb::client
 		std::vector<std::string> m_arguments;
 		rich_text::paragraph m_body;
 		std::function<void(bool, bool)> m_on_result;
-		int m_content_h = placeholder_content_h; // fitted in on_open (message + optional checkbox + buttons); drives page_content_height + size
-		kit_button m_yes{button_frame, kit_button_role::primary};
-		kit_button m_no{button_frame, kit_button_role::secondary};
+		int m_content_h = placeholder_content_h; // fitted in fit_content (message + optional checkbox + buttons); drives page_content_height + size
+		kit_button m_yes{answer_width, kit_button_role::primary};
+		kit_button m_no{answer_width, kit_button_role::secondary};
+		bool m_fitted = false; // m_content_h matches the current message, line height and UI scale
+		int m_fitted_line = 0;
+		float m_fitted_scale = 0.0f;
 		toggle m_dont_ask; // the "Don't ask again" checkbox (applied only on a confirm)
 	};
 

@@ -171,6 +171,9 @@
     <ClCompile Include="frame_timing.cpp">
       <Filter>application\testing</Filter>
     </ClCompile>
+    <ClCompile Include="perf_panel.cpp">
+      <Filter>application\testing</Filter>
+    </ClCompile>
     <ClCompile Include="packet_journal.cpp">
       <Filter>application\testing</Filter>
     </ClCompile>
@@ -241,6 +244,9 @@
       <Filter>helbreath\dialogs</Filter>
     </ClCompile>
     <ClCompile Include="content_box.cpp">
+      <Filter>engine\ui</Filter>
+    </ClCompile>
+    <ClCompile Include="nine_slice_batch.cpp">
       <Filter>engine\ui</Filter>
     </ClCompile>
     <ClCompile Include="dialog.cpp">
@@ -641,6 +647,9 @@
     <ClCompile Include="sharp_resampler.cpp">
       <Filter>engine\scaling</Filter>
     </ClCompile>
+    <ClCompile Include="backdrop_flames.cpp">
+      <Filter>engine\ui</Filter>
+    </ClCompile>
     <ClCompile Include="ui_frame_sizes.cpp">
       <Filter>engine\ui</Filter>
     </ClCompile>
@@ -736,6 +745,9 @@
     <ClInclude Include="frame_timing.h">
       <Filter>application\testing</Filter>
     </ClInclude>
+    <ClInclude Include="perf_panel.h">
+      <Filter>application\testing</Filter>
+    </ClInclude>
     <ClInclude Include="packet_journal.h">
       <Filter>application\testing</Filter>
     </ClInclude>
@@ -814,6 +826,9 @@
     <ClInclude Include="content_box.h">
       <Filter>engine\ui</Filter>
     </ClInclude>
+    <ClInclude Include="nine_slice_batch.h">
+      <Filter>engine\ui</Filter>
+    </ClInclude>
     <ClInclude Include="dialog.h">
       <Filter>engine\ui</Filter>
     </ClInclude>
@@ -868,7 +883,7 @@
     <ClInclude Include="appearance_colors.h">
       <Filter>helbreath\content</Filter>
     </ClInclude>
-    <ClInclude Include="asset_ids.h">
+    <ClInclude Include="ui_slots.h">
       <Filter>helbreath\content</Filter>
     </ClInclude>
     <ClInclude Include="clipboard.h">
@@ -1282,6 +1297,9 @@
     </ClInclude>
     <ClInclude Include="sharp_resampler.h">
       <Filter>engine\scaling</Filter>
+    </ClInclude>
+    <ClInclude Include="backdrop_flames.h">
+      <Filter>engine\ui</Filter>
     </ClInclude>
     <ClInclude Include="ui_frame_sizes.h">
       <Filter>engine\ui</Filter>

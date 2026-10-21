@@ -95,6 +95,12 @@ shaped as it is._
   (`label_fill_inset`): behind the border's opaque body but NOT behind its 1 px anti-aliased outer rim, because filling
   the whole plate put bright parchment behind the rim, which read as a light sliver against the darker scene (worst on
   the right, at fractional scales). With the inset the rim anti-aliases against the scene, as intended.
+- **Superseded 2026-10-20 (HB-0687): the plate is fitted once and passed, not recomputed.** Once a title can wrap
+  ("Wrap first, wrap and shrink next", user, 2026-10-20), the box needs the plate's height as well as its width, so
+  recomputing it in the draw would let the box and the text disagree. `content_box_title_plate` returns one
+  `title_plate` {fit, `plate_w`, `extra_h`}; the caller feeds its width and height to the style and hands the same plate
+  to `draw_content_box_title`; `content_box_title_plate_width` is gone; dialogs cache the plate keyed on a copy of the
+  title. The bullet below records the earlier choice and why it held while titles were one line.
 - **The title helpers recompute the plate's floor instead of taking it as an argument.** `draw_content_box_title` derives
   the same `content_box_title_plate_width` that `draw_content_box` was handed, so the plate and the text agree by
   construction rather than by a caller remembering to pass it twice; a caller that set no floor keeps the narrow plate

@@ -79,6 +79,10 @@ namespace hb::shared
 	std::uint32_t build_id_high();
 	std::uint32_t build_id_low();
 
+	// HB-0573: the per-release secret a Release client and server share; 0 in Debug (DEF_CLAUDE_TESTING). It only keys
+	// the build proof's HMAC (protocol.h compute_build_proof); never sent or logged.
+	[[nodiscard]] std::uint64_t release_seed();
+
 	// "40648+50811"
 	std::string_view build_id();
 

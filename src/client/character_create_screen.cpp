@@ -1,7 +1,7 @@
 #include "character_create_screen.h"
 
 #include "appearance_colors.h"
-#include "asset_ids.h"
+#include "ui_slots.h"
 #include "character_select_screen.h"
 #include "content_box.h"
 #include "content_cache.h"
@@ -71,7 +71,7 @@ namespace hb::client
 		layout_steppers();
 
 		// Create / Cancel centred as a pair in the hint panel
-		kit_button::place_centred_pair(m_context.ui_widgets[ui_widgets::buttons], m_create, m_cancel, hint_panel,
+		kit_button::place_centred_pair(m_create, m_cancel, hint_panel,
 		                               button_y, action_gap);
 
 		apply_preview_appearance();
@@ -98,7 +98,7 @@ namespace hb::client
 
 	void character_create_screen::layout_preset_buttons()
 	{
-		m_preset_buttons.assign(m_presets.size(), kit_button{ui_widgets::kit_btn_l_normal});
+		m_preset_buttons.assign(m_presets.size(), kit_button{ui_widgets::button_width::l});
 		const int count = static_cast<int>(m_presets.size());
 		if (count == 0)
 		{
@@ -106,8 +106,7 @@ namespace hb::client
 		}
 		// a uniform grid: as many buttons per row as fit, wrapping to more rows, rows stacked up from the band's
 		// bottom; each button is its frame's own size
-		sprite& buttons = m_context.ui_widgets[ui_widgets::buttons];
-		const rect size = kit_button::frame_size(buttons, ui_widgets::kit_btn_l_normal);
+		const rect size = kit_button::frame_size(ui_widgets::button_width::l);
 		const int usable = form_panel.width - 2 * preset_band_edge;
 		const int per_row = std::max(1, (usable + preset_btn_gap) / (size.width + preset_btn_gap));
 		const int rows = (count + per_row - 1) / per_row;
@@ -120,7 +119,7 @@ namespace hb::client
 			const int in_row = std::min(per_row, count - row * per_row); // buttons on THIS row (last may be short)
 			const int row_total = in_row * size.width + (in_row - 1) * preset_btn_gap;
 			const int row_x = form_panel.x + (form_panel.width - row_total) / 2;
-			m_preset_buttons[static_cast<std::size_t>(i)].place(buttons, row_x + col * (size.width + preset_btn_gap),
+			m_preset_buttons[static_cast<std::size_t>(i)].place(row_x + col * (size.width + preset_btn_gap),
 			                                                    top_y + row * (size.height + preset_row_gap));
 		}
 	}
@@ -403,7 +402,13 @@ namespace hb::client
 		{
 			request.stats[i] = static_cast<std::uint8_t>(m_stats[i]);
 		}
-		if (!m_request.begin(request.serialize()))
+		const auto sign = [request](std::int32_t window_offset) mutable
+		{
+			request.build =
+				hb::shared::net::make_build_token(hb::shared::net::character_create_request::id, window_offset);
+			return request.serialize();
+		};
+		if (!m_request.begin_signed(sign, m_context.session))
 		{
 			finish_request("charcreate.failed_connect", false);
 			return;
@@ -455,6 +460,19 @@ namespace hb::client
 				continue;
 			}
 			using result = hb::shared::net::character_create_result;
+			if (response->result == result::clock_skew)
+			{
+				const auto retry = m_request.retry_after_skew(response->server_window);
+				if (retry == server_request::skew_retry::retried)
+				{
+					return; // resent once with the server's window
+				}
+				if (retry == server_request::skew_retry::connect_failed)
+				{
+					finish_request("charcreate.failed_connect", false);
+					return;
+				}
+			}
 			if (response->result == result::ok)
 			{
 				m_context.session.characters = response->characters;
@@ -475,6 +493,10 @@ namespace hb::client
 				break;
 			case result::bad_credentials:
 				finish_request("login.failed_credentials", false);
+				break;
+			case result::build_mismatch:
+			case result::clock_skew:
+				finish_request("login.error_build_mismatch", false);
 				break;
 			case result::server_error:
 			default:

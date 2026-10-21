@@ -273,10 +273,10 @@ namespace hb::client
 		rect m_letter_header{};
 		rect m_body_view{};
 		std::vector<slot_view> m_letter_slots;
-		// the letter's buttons: Take all (kit_btn_l, beside the attachments), Reply and Delete (kit_btn_m, at the foot)
-		kit_button m_take_all{ui_widgets::kit_btn_l_normal, kit_button_role::primary};
-		kit_button m_reply{ui_widgets::kit_btn_m_normal};
-		kit_button m_delete{ui_widgets::kit_btn_m_normal};
+		// the letter's buttons: Take all (button_width::l, beside the attachments), Reply and Delete (button_width::m, at the foot)
+		kit_button m_take_all{ui_widgets::button_width::l, kit_button_role::primary};
+		kit_button m_reply{ui_widgets::button_width::m};
+		kit_button m_delete{ui_widgets::button_width::m};
 		rect m_inbox_answer{};
 		// Take all goes one attachment at a time: each ok answer sends the next, a refusal stops the rest
 		std::uint64_t m_take_letter = 0;
@@ -298,8 +298,8 @@ namespace hb::client
 		rect m_attach_label{};
 		rect m_postage_line{};
 		rect m_write_answer{};
-		kit_button m_send{ui_widgets::kit_btn_l_normal, kit_button_role::primary};
-		kit_button m_clear{ui_widgets::kit_btn_l_normal};
+		kit_button m_send{ui_widgets::button_width::l, kit_button_role::primary};
+		kit_button m_clear{ui_widgets::button_width::l};
 		// the Write tab's derived lines (sync_write_text)
 		std::size_t m_heading_used = ~std::size_t{0};
 		std::string m_attach_heading;

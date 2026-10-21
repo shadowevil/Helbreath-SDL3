@@ -25,13 +25,13 @@ a 4.8 KB index over 10), `creatures-and-npcs.md` (9 phase files behind their own
 file splits is a judgment about what it is and how it is read, and that judgment is written into the
 file so it is not re-litigated - `.claude/design/combat_design.md` (11 interlocking sections at 1.5 KB
 mean), `.claude/docs/agent_bridge_playbook.md` and `.claude/docs/hba-workbench-mcp.md` (operational
-docs read start-to-finish) stay whole, with the reason stated in each. Cohesion outranks any size
+docs read start-to-finish) stay whole, with the reason stated in each. (Amended 2026-10-20, HB-0701: the playbook and the Workbench doc were split after all - each sidecar carries its own gotchas and each index states the binding rules in full; `documentation_standards.md` sect. 6.) Cohesion outranks any size
 saving: fragmenting a cohesive topic is worse than the monolith, because every question then spans
 three files and has to be reassembled.
 
 **Two constraints that outrank the structure.** A binding rule - one whose violation causes damage or
 cannot be undone - is never demoted to a pointer; it stays stated in full in `CLAUDE.md`, the only
-file every session loads. And nothing is duplicated: an index points, it never restates, because two
+file every session loads (*amended 2026-10-20, HB-0702: the global `~/.claude/CLAUDE.md` also loads in every session and agent, so two files auto-load and a binding rule must be readable in one of them - `documentation_standards.md` sect. 4*). And nothing is duplicated: an index points, it never restates, because two
 copies of a fact disagree within a week and nobody can tell which is current.
 
 **A plan leaves `.claude/design/plans/` when its work is done**, with anything durable extracted to

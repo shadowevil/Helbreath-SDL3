@@ -146,6 +146,9 @@
     <ClInclude Include="game\rich_text_parse.h">
       <Filter>helbreath\game\rich_text</Filter>
     </ClInclude>
+    <ClInclude Include="game\chat_command_id.h">
+      <Filter>helbreath\game\chat_commands</Filter>
+    </ClInclude>
     <ClInclude Include="game\chat_command_parse.h">
       <Filter>helbreath\game\chat_commands</Filter>
     </ClInclude>

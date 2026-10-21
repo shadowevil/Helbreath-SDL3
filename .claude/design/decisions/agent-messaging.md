@@ -1,7 +1,7 @@
 # agent messaging - SendMessage, and the retired mailbox
 
 *How the project manager and the specialist agents reach each other mid-task, and why. The working rules
-themselves are `.claude/docs/team_workflow.md` (Dispatching, and "Reaching a running agent").*
+themselves are `.claude/docs/team_workflow/3.4-reaching-a-running-agent.md`.*
 
 ## SendMessage and ListAgents - BUILT 2026-09-11
 

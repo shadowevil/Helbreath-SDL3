@@ -7,8 +7,8 @@ Input is a folder of <doc_id>.json files. Preferred: the local Forge store (src/
 Older route: the claude.ai artifact database, readable only by the PM session (ArtifactData, action list with
 out_dir). Pull it first, then point this script at the folder:
 
-	ArtifactData list  collection=items  out_dir=working/.claude-working/pm/forge/live
-	python src/tools/item_editor/forge_drift.py working/.claude-working/pm/forge/live/items
+	ArtifactData list  collection=items  out_dir=.claude/scratch/forge/live
+	python src/tools/item_editor/forge_drift.py .claude/scratch/forge/live/items
 
 Recipes: forge_drift.py --recipes working/forge/data/recipe/recipes compares recipe docs with hb_world recipes,
 recipe_inputs and recipe_outputs ("not in game" is expected until migration 0118 is applied).

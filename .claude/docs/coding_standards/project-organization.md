@@ -30,11 +30,9 @@ application, engine and game logic."
   application class (the server's `app.cpp/.h`, the client's `helbreath_game.cpp/.h`) are the only unfiltered files.
 - **Server scripts are scoped by type** (user, 2026-10-07): `helbreath\scripts\behavior`,
   `helbreath\scripts\entity\<entityname>`, and the later type filters mirror `src/server/scripts/<type>/`; they
-  exist even with a single unit and carry a `<!-- family-ok: ... -->` waiver for F1u. Layout:
+  exist even with a single unit. Layout:
   `.claude/design/plans/creature_scripting.md` sect. 3.
-- Checked by hook rule F1 (F1f/F1p/F1s/F1r/F1u/F1e/F1d, log-only; `.claude/hooks/RULES.md` sect. 32) and by
-  `python -I -S .claude/hooks/audit_filters.py <repo>` (exit 0 clean, 1 findings, 2 could not judge). Filter
-  names and duplicate purposes under different names stay a reviewer's judgement.
+- Reviewers check the filter layout, filter names, and duplicate purposes under different names.
 - A file that fits two filters is a sign it mixes two kinds of work; that is a design question for its
   owner, not a reason to invent a fifth filter.
 - Filters are virtual; they do not move files on disk. Physical folders are a separate decision the

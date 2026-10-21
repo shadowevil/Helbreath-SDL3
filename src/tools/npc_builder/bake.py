@@ -25,7 +25,7 @@ import recipe as recipe_module
 
 README_TEXT = """Importing '{name}' into entities.hba (HBA Workbench MCP, one archive open at a time)
 
-1. Backup first: src/tools/scripts/backup.ps1 save -Label npc_{name} -Files stage/client/data/entities.hba
+1. Backup first: python src/tools/scripts/backup.py save --label npc_{name} --files stage/client/data/entities.hba
 2. open_archive stage/client/data/entities.hba
 3. For each creature action N = 00 stand, 01 walk, 02 attack, 03 hit, 04 dying (files NN_<action>.png here):
      add_file      entryPath=sprites/entities/{name}/NN   sourceFilePath=<this dir>/NN_<action>.png

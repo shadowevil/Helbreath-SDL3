@@ -15,6 +15,33 @@ import numpy as np
 import npc_config as cfg
 
 
+def strip_line_comments(text):
+	"""The JSON text without // line comments (the shipped data files carry them); string contents are left alone."""
+	out = []
+	in_string = False
+	index = 0
+	while index < len(text):
+		char = text[index]
+		if in_string:
+			out.append(char)
+			if char == "\\":
+				out.append(text[index + 1])
+				index += 1
+			elif char == '"':
+				in_string = False
+		elif char == '"':
+			in_string = True
+			out.append(char)
+		elif text.startswith("//", index):
+			while index < len(text) and text[index] != "\n":
+				index += 1
+			continue
+		else:
+			out.append(char)
+		index += 1
+	return "".join(out)
+
+
 class sheet_data:
 	"""One spritesheet: RGBA pixels plus its frame table (x, y, w, h, pivot_x, pivot_y)."""
 
@@ -38,6 +65,7 @@ class archive_store:
 		self.paths = {}
 		self.entries = {}
 		self.sheets = {}
+		self.layout = None
 		self.extracted_bytes = 0
 		self.extracted_sheets = 0
 
@@ -84,6 +112,30 @@ class archive_store:
 				text = handle.read()
 			os.remove(out_path)
 		return text
+
+	def doll_layout(self):
+		"""(reference (x, y), {equip_position: (male_x, male_y, female_x, female_y)}) from items.hba doll_layout.json.
+
+		Read once per process. A missing archive or entry is an error, never a built-in copy.
+		"""
+		with self.lock:
+			cached = self.layout
+		if cached is not None:
+			return cached
+		name, entry = cfg.ITEMS_HBA, cfg.DOLL_LAYOUT_ENTRY
+		if not os.path.isfile(os.path.join(cfg.STAGE_DATA, name)):
+			raise RuntimeError("doll layout: archive {} not found under {}".format(name, cfg.STAGE_DATA))
+		if not self.has(name, entry):
+			raise RuntimeError("doll layout: entry {} missing from archive {}".format(entry, name))
+		document = json.loads(strip_line_comments(self.read_text(name, entry)))
+		reference = (document["reference"]["x"], document["reference"]["y"])
+		male, female = document["male"], document["female"]
+		anchors = {int(position): (point["x"], point["y"], female[position]["x"], female[position]["y"])
+			for position, point in male.items()}
+		layout = (reference, anchors)
+		with self.lock:
+			self.layout = layout
+		return layout
 
 	def sheet(self, name, entry):
 		"""The decoded sheet, or None when the entry is absent. Cached for the process."""

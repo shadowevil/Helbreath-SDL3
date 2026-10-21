@@ -228,8 +228,8 @@ namespace hb::client
 		// the appearance cyclers (< / >, wrapping) and the stat steppers (+ left, - right), one per row
 		std::array<kit_stepper, appearance_row_count> m_appearance_steppers{};
 		std::array<kit_stepper, hb::shared::net::character_stat_count> m_stat_steppers{};
-		kit_button m_create{ui_widgets::kit_btn_l_normal};
-		kit_button m_cancel{ui_widgets::kit_btn_l_normal};
+		kit_button m_create{ui_widgets::button_width::l};
+		kit_button m_cancel{ui_widgets::button_width::l};
 	};
 
 } // namespace hb::client

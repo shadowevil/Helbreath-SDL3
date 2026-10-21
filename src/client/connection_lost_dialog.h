@@ -52,7 +52,7 @@ namespace hb::client
 		rich_text::paragraph m_body;      // the message, laid out once in on_open
 		int m_block_height = 0;           // the wrapped message's height, centred in the message band
 		int m_button_h = 0; // the kit frame's own height, measured once in on_open
-		kit_button m_ok{ui_widgets::kit_btn_l_normal, kit_button_role::primary};
+		kit_button m_ok{ui_widgets::button_width::l, kit_button_role::primary};
 		bool m_acknowledged = false; // one acknowledgement only: the screen is already on its way out
 	};
 

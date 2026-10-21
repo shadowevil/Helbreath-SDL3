@@ -167,13 +167,14 @@ class compositor:
 		primary, fallback = ("female", "male") if recipe["sex"] == "female" else ("male", "female")
 		view = display.get(primary) or display.get(fallback)     # item_display::view_for
 		frame = (view or {}).get("equip_frame")
-		offset = cfg.DOLL_ANCHORS.get(piece["equip_position"])
+		reference, anchors = self.store.doll_layout()
+		offset = anchors.get(piece["equip_position"])
 		sheet = self.store.sheet(cfg.ITEMS_HBA, cfg.ITEM_ATLAS_GROUP + cfg.EQUIP_ATLAS)
 		if not isinstance(frame, int) or frame < 0 or offset is None or sheet is None or frame >= len(sheet.frames):
 			self.notes.add("{}: no doll art (skipped)".format(self.catalog.model_of(piece["display_id"])))
 			return None
-		dx, dy = (offset[2] - cfg.DOLL_REF[0], offset[3] - cfg.DOLL_REF[1]) if recipe["sex"] == "female" else (
-			offset[0] - cfg.DOLL_REF[0], offset[1] - cfg.DOLL_REF[1])
+		dx, dy = (offset[2] - reference[0], offset[3] - reference[1]) if recipe["sex"] == "female" else (
+			offset[0] - reference[0], offset[1] - reference[1])
 		f = sheet.frames[frame]
 		pixels = sheet.frame_image(frame)
 		if piece["color_id"] != 0:

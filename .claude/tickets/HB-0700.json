@@ -1,0 +1,18 @@
+{
+  "id": "HB-0700",
+  "summary": "build_status.ps1: one-line build status, always exit 0",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-20T19:31:26Z",
+  "updated": "2026-10-21T01:05:01Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User brief 2026-10-20: a build-status helper replacing the 126 ad-hoc 'is a build running' checks. DONE: src/tools/scripts/build_status.ps1 prints one line of JSON {building, processes:[{name,pid,cpu_s,build_dir}]} for MSBuild/cl/link/lib and always exits 0; named in every agent definition's Working rules. Verified: idle run -> {\"building\":false,\"processes\":[]} exit 0.\n\n2026-10-20 user hand test: confirmed working.\n"
+}

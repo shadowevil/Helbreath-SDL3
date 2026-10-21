@@ -1,6 +1,6 @@
 #include "cooking_dialog.h"
 
-#include "asset_ids.h" // ui_widgets frames (kit buttons, steppers)
+#include "ui_slots.h" // ui_widgets frames (kit buttons, steppers)
 #include "font.h"
 #include "lang.h"
 #include "renderer.h"
@@ -47,9 +47,8 @@ namespace hb::client
 
 	void cooking_dialog::on_open(screen_context& ctx)
 	{
-		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
-		const int button_h = m_cook.frame_size(buttons).height;
-		const int bottom_row_w = kit_button::row_width(buttons, action_row(), button_gap);
+		const int button_h = m_cook.frame_size().height;
+		const int bottom_row_w = kit_button::row_width(action_row(), button_gap);
 		m_content_w = std::max(min_content_width, bottom_row_w + 2 * footer_pad);
 		const int count = static_cast<int>(m_view.recipes.size());
 		const int list_h = content_pad + count * (card_height + card_gap) + content_pad;
@@ -296,7 +295,6 @@ namespace hb::client
 
 	void cooking_dialog::layout_footer(const rect& footer, screen_context& ctx)
 	{
-		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
 		const int label_h = ctx.dialog_font_label.get_line_height();
 		const int bar_h = labelled_progress_bar_height(ctx.dialog_font_label);
 		m_info_y = footer.y + footer_pad;
@@ -305,18 +303,18 @@ namespace hb::client
 		m_chance_bar = measure_labelled_progress_bar(rect{footer.x + footer_pad, chance_y, footer.width - 2 * footer_pad, bar_h},
 		                                             ctx.dialog_font_label);
 		const int count_row_y = chance_y + bar_h + footer_row_gap;
-		const int max_w = m_max.frame_size(buttons).width;
+		const int max_w = m_max.frame_size().width;
 		const int count_w = count_stepper::group_width(field_w);
 		const int group_x = footer.x + (footer.width - (count_w + max_gap + max_w)) / 2;
 		m_count.place(rect{group_x + count_stepper::stud_size + count_stepper::stud_gap, count_row_y, field_w, field_h});
-		m_max.place(buttons, group_x + count_w + max_gap, count_row_y + (field_h - m_max.frame_size(buttons).height) / 2);
+		m_max.place(group_x + count_w + max_gap, count_row_y + (field_h - m_max.frame_size().height) / 2);
 
 		const int bar_y = count_row_y + field_h + footer_row_gap;
 		m_bar = measure_labelled_progress_bar(rect{footer.x + footer_pad, bar_y, footer.width - 2 * footer_pad, bar_h},
 		                                      ctx.dialog_font_label);
 
 		const int button_y = bar_y + bar_h + footer_row_gap;
-		kit_button::place_centred_row(buttons, action_row(), footer, button_y, button_gap);
+		kit_button::place_centred_row(action_row(), footer, button_y, button_gap);
 	}
 
 	void cooking_dialog::render_page_footer(renderer& target, int /*page*/, const rect& footer, screen_context& ctx)

@@ -14,16 +14,16 @@ repo_root = os.path.dirname(os.path.dirname(os.path.dirname(agent_mcp_dir)))
 
 client_dir = os.path.join(repo_root, "bin", "client")
 server_dir = os.path.join(repo_root, "bin", "server")
-deployed_client_exe = os.path.join(client_dir, "client.exe")
-debug_client_exe = os.path.join(repo_root, "build", "bin", "x64", "debug", "client.exe")
+deployed_client_exe = os.path.join(client_dir, "client_d.exe")
+debug_client_exe = os.path.join(repo_root, "build", "bin", "x64", "debug", "client_d.exe")
 world_log_path = os.path.join(server_dir, "worldserver.log")
 login_log_path = os.path.join(server_dir, "loginserver.log")
 client_log_path = os.path.join(client_dir, "client.log")
 world_config_path = os.path.join(server_dir, "worldserver.json")
-db_snapshot_script = os.path.join(repo_root, "src", "tools", "scripts", "db_snapshot.ps1")
+db_snapshot_script = os.path.join(repo_root, "src", "tools", "scripts", "db_snapshot.py")
 backups_dir = os.path.join(repo_root, ".claude", ".backups")
 # Gitignored wholesale, so a throwaway password written under it never reaches a commit.
-scratch_root = os.path.join(repo_root, "working")
+scratch_root = os.path.join(repo_root, ".claude", "scratch")
 
 # Files the client writes into its working directory while it runs (client.json on any settings
 # change; login_screen.h remembered_file_name when "Remember username" is ticked or un-ticked).
@@ -56,7 +56,7 @@ def is_inside(path, root):
 
 
 def require_scratch_path(path, what):
-	"""Refuse a path that is not absolute or not under the gitignored working/ tree."""
+	"""Refuse a path that is not absolute or not under the gitignored .claude/scratch/ tree."""
 	if not os.path.isabs(path):
 		raise flow_error("{} must be an absolute path: {}".format(what, path))
 	if not is_inside(path, scratch_root):

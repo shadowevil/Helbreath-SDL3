@@ -1,6 +1,6 @@
 #include "settings_dialog.h"
 
-#include "asset_ids.h"
+#include "ui_slots.h"
 #include "sound_manager.h"
 #include "content_box.h" // draw_hint_tooltip (the shared hover hint)
 #include "font.h"
@@ -324,12 +324,11 @@ namespace hb::client
 
 	int settings_dialog::footer_need_width(screen_context& ctx) const
 	{
-		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
 		const int apply = ctx.dialog_font_regular.measure_text(lang::get("settings.apply_prompt")) + apply_prompt_gap +
-		                  m_apply.frame_size(buttons).width;
+		                  m_apply.frame_size().width;
 		const int session =
-			m_switch.frame_size(buttons).width + session_btn_gap + m_logout.frame_size(buttons).width;
-		return std::max({apply, session, m_hotkeys.footer_need_width(ctx)});
+			m_switch.frame_size().width + session_btn_gap + m_logout.frame_size().width;
+		return std::max({apply, session, m_hotkeys.footer_need_width()});
 	}
 
 	int settings_dialog::page_height(settings_catalog::category which) const
@@ -358,11 +357,10 @@ namespace hb::client
 
 	void settings_dialog::measure(screen_context& ctx)
 	{
-		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
-		m_footer_band_h = std::max({m_apply.frame_size(buttons).height + 2 * footer_pad,
-		                            m_switch.frame_size(buttons).height + 2 * footer_pad,
-		                            m_logout.frame_size(buttons).height + 2 * footer_pad,
-		                            m_hotkeys.footer_need_height(ctx)});
+		m_footer_band_h = std::max({m_apply.frame_size().height + 2 * footer_pad,
+		                            m_switch.frame_size().height + 2 * footer_pad,
+		                            m_logout.frame_size().height + 2 * footer_pad,
+		                            m_hotkeys.footer_need_height()});
 		m_control_w = measure_control_width(ctx);
 		// every page seats its rows across, so a test build's Debug page may widen the window (its segmented rows
 		// would clip otherwise); only the release categories set the height, the Debug page scrolls
@@ -440,17 +438,17 @@ namespace hb::client
 		return false;
 	}
 
-	void settings_dialog::place_footer_buttons(const rect& footer, sprite& buttons)
+	void settings_dialog::place_footer_buttons(const rect& footer)
 	{
-		const rect apply = m_apply.frame_size(buttons);
-		m_apply.place(buttons, footer.x + footer.width - footer_pad - apply.width,
+		const rect apply = m_apply.frame_size();
+		m_apply.place(footer.x + footer.width - footer_pad - apply.width,
 		              footer.y + (footer.height - apply.height) / 2);
 		// Switch Character then Logout, anchored bottom-left; each vertically centred on its own height
-		const rect switch_size = m_switch.frame_size(buttons);
+		const rect switch_size = m_switch.frame_size();
 		const int sx = footer.x + footer_pad;
-		m_switch.place(buttons, sx, footer.y + (footer.height - switch_size.height) / 2);
-		m_logout.place(buttons, sx + switch_size.width + session_btn_gap,
-		               footer.y + (footer.height - m_logout.frame_size(buttons).height) / 2);
+		m_switch.place(sx, footer.y + (footer.height - switch_size.height) / 2);
+		m_logout.place(sx + switch_size.width + session_btn_gap,
+		               footer.y + (footer.height - m_logout.frame_size().height) / 2);
 	}
 
 	const std::vector<bound_setting>& settings_dialog::active_rows() const
@@ -559,7 +557,7 @@ namespace hb::client
 		m_panes.draw_box(target, pane_side::right);
 		m_panes.begin(target, pane_side::right);
 		render_page(target, ctx);
-		m_panes.end(target, pane_side::right, ctx.ui_widgets[ui_widgets::content_box]);
+		m_panes.end(target, pane_side::right, ctx.ui_widgets[ui_widgets::scrollbar]);
 		render_footer(target, ctx);
 	}
 
@@ -594,7 +592,7 @@ namespace hb::client
 
 	void settings_dialog::render_rows(renderer& target, const std::vector<bound_setting>& rows, screen_context& ctx)
 	{
-		sprite& kit = ctx.ui_widgets[ui_widgets::content_box];
+		sprite& scrollbar = ctx.ui_widgets[ui_widgets::scrollbar];
 		const settings_row_fonts fonts = row_fonts(ctx);
 		m_rows.bind_rows(&rows, rows.size());
 		// layout_rows' walk from the same origin, so headings land in its bands (toggles expose no bounds)
@@ -609,7 +607,11 @@ namespace hb::client
 		{
 			const settings_row_view view = view_of(rows[index]);
 			const section_band_walk::placement at = walk.next(view.section);
-			m_rows.draw_row(target, kit, index, view, fonts, m_page_area, at);
+			// m_page_area spans the page's viewport vertically, so a row it does not touch is clipped away whole
+			if (m_rows.row_visible(at, m_page_area))
+			{
+				m_rows.draw_row(target, scrollbar, index, view, fonts, m_page_area, at);
+			}
 			// only inside the visible page: a row scrolled out of view keeps its y and would otherwise claim the hover
 			if (cursor_on_page && m_rows.hint_area(index, view, fonts, m_page_area, at).contains(cursor_x, cursor_y))
 			{
@@ -696,7 +698,7 @@ namespace hb::client
 	{
 		// the catalog rows first: render_rows starts the hover hint over, and the volume rows may claim it after
 		render_rows(target, active_rows(), ctx);
-		sprite& kit = ctx.ui_widgets[ui_widgets::content_box];
+		sprite& scrollbar = ctx.ui_widgets[ui_widgets::scrollbar];
 		const settings_row_fonts fonts = row_fonts(ctx);
 		int cursor_x = 0;
 		int cursor_y = 0;
@@ -707,7 +709,10 @@ namespace hb::client
 		{
 			const settings_row_view view = sound_view(index);
 			const section_band_walk::placement at = walk.next({});
-			m_sound_rows.draw_row(target, kit, index, view, fonts, m_page_area, at);
+			if (m_sound_rows.row_visible(at, m_page_area))
+			{
+				m_sound_rows.draw_row(target, scrollbar, index, view, fonts, m_page_area, at);
+			}
 			if (cursor_on_page &&
 			    m_sound_rows.hint_area(index, view, fonts, m_page_area, at).contains(cursor_x, cursor_y))
 			{
@@ -739,10 +744,10 @@ namespace hb::client
 		const rect footer = m_panes.footer_rect(pane_side::right);
 		// a subtle rule over the fixed footer, then its buttons
 		draw_footer_rule(target, footer);
-		place_footer_buttons(footer, ctx.ui_widgets[ui_widgets::buttons]);
+		place_footer_buttons(footer);
 		if (active_category() == settings_catalog::category::hotkeys)
 		{
-			m_hotkeys.place_reset(footer, ctx);
+			m_hotkeys.place_reset(footer);
 			m_hotkeys.render_reset(target, ctx);
 			return;
 		}
@@ -798,14 +803,13 @@ namespace hb::client
 
 	void settings_dialog::render_page_overlay(renderer& target, int /*page*/, screen_context& ctx)
 	{
-		sprite& kit = ctx.ui_widgets[ui_widgets::content_box];
 		font& body = ctx.dialog_font_regular;
 		// render_popup is a no-op while closed, and only one list is ever open
 		for (const bound_setting& row : active_rows())
 		{
 			if (row.drop != nullptr)
 			{
-				row.drop->render_popup(target, kit, body);
+				row.drop->render_popup(target, body);
 			}
 		}
 	}
@@ -993,10 +997,10 @@ namespace hb::client
 		{
 			return false;
 		}
-		place_footer_buttons(m_panes.footer_rect(pane_side::right), ctx.ui_widgets[ui_widgets::buttons]);
+		place_footer_buttons(m_panes.footer_rect(pane_side::right));
 		if (active_category() == settings_catalog::category::hotkeys)
 		{
-			m_hotkeys.place_reset(m_panes.footer_rect(pane_side::right), ctx);
+			m_hotkeys.place_reset(m_panes.footer_rect(pane_side::right));
 			return m_hotkeys.handle_reset_event(incoming, ctx);
 		}
 		if (active_category() == settings_catalog::category::system)

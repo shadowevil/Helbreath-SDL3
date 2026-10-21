@@ -29,7 +29,7 @@ the other's split set; C++ hbacli selftest covers a spanned round-trip + missing
 (`items`, `entity`, `tiles`, `minimaps`, `sound`, `general`) under `<out>/data/`, one spritesheet
 entry per pak sprite (`<prefix>/NN`, gaps kept), level 9, no encryption; only categories whose final
 compressed size exceeds the cap split (today just `minimaps.hba`). **Status: DONE (2026-07-08)** -
-the format + toolkit are built AND the game is wired onto them (new runtime layout `client.exe` +
+the format + toolkit are built AND the game is wired onto them (new runtime layout `client.exe` (Release; Debug is `client_d.exe`) +
 `/data/*.hba` + `/data/maps`). The client reads every shipped asset
 (sprites, tiles, entities, objects, UI, minimaps, fonts, audio, and all data JSON) from
 `data/*.hba` via a file-backed lazy VFS (`src/client/asset_archives.*`: `load_group`
@@ -37,7 +37,7 @@ rebuilds a pak's sprite slots from `<prefix>/NN` entries, gaps preserved; `read_
 json/ttf/ogg); the C++ `hb::hba::mount()`/`materialize()` keeps memory at on-demand-pak levels.
 Maps moved to `<runtime>/data/maps`; `stage/client` and `bin/client` are now hba-only (the
 loose `sprites/fonts/sounds/music/data` trees are gone, the transient `client_new` staging dir retired,
-`deploy_assets.ps1` ships `data/*.hba` + maps->`data/maps`, and `resolve_asset_root` keys on
+`deploy_assets.py` ships `data/*.hba` + maps->`data/maps`, and `resolve_asset_root` keys on
 `data/`). Verified pixel-identical end-to-end: the menu and the in-world General Shop render the
 same and the client logs a clean world entry from the hba-only build.
 

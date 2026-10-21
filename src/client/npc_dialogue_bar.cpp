@@ -1,7 +1,7 @@
 #include "npc_dialogue_bar.h"
 
 #include "asset_archives.h"
-#include "asset_ids.h"
+#include "ui_slots.h"
 #include "client_config.h"
 #include "sound_manager.h"
 #include "content_box.h"
@@ -359,13 +359,16 @@ namespace hb::client
 	{
 		bar_layout layout;
 		sprite& box = m_context.ui_widgets[ui_widgets::content_box];
-		sprite& buttons = m_context.ui_widgets[ui_widgets::buttons];
 
 		// the kit owns the border slice thickness; the interior is inset past it, then content_pad
-		const int border_l = box.get_frame(ui_widgets::cb_thick_tl).logical_width();
-		const int border_t = box.get_frame(ui_widgets::cb_thick_tl).logical_height();
-		const int border_r = box.get_frame(ui_widgets::cb_thick_br).logical_width();
-		const int border_b = box.get_frame(ui_widgets::cb_thick_br).logical_height();
+		const auto thick_tl = box.get_frame(
+			ui_widgets::content_border_frame(ui_widgets::border_weight::thick, ui_widgets::eight_slice::tl));
+		const auto thick_br = box.get_frame(
+			ui_widgets::content_border_frame(ui_widgets::border_weight::thick, ui_widgets::eight_slice::br));
+		const int border_l = thick_tl.logical_width();
+		const int border_t = thick_tl.logical_height();
+		const int border_r = thick_br.logical_width();
+		const int border_b = thick_br.logical_height();
 
 		// the medallion takes the face's OWN aspect so the contain-fit fills it with no empty space; an
 		// NPC without portrait art gets a square well so the layout never collapses
@@ -402,25 +405,25 @@ namespace hb::client
 
 		// each button is the smallest kit frame (m -> l -> xl) that fits its label: the art draws at native size
 		layout.buttons = m_button_specs;
-		static constexpr std::array<std::size_t, 3> kit_frames = {
-			ui_widgets::kit_btn_m_normal, ui_widgets::kit_btn_l_normal, ui_widgets::kit_btn_xl_normal};
+		static constexpr std::array<ui_widgets::button_width, 3> kit_widths = {
+			ui_widgets::button_width::m, ui_widgets::button_width::l, ui_widgets::button_width::xl};
 		int row_w = 0;
 		int btn_h_max = 0;
 		for (bar_button& button : layout.buttons)
 		{
 			const int label_w = m_context.font_label.measure_text(button.label);
-			button.base_frame = kit_frames.back(); // widest as the fallback for very long labels
-			for (const std::size_t frame : kit_frames)
+			button.width = kit_widths.back(); // widest as the fallback for very long labels
+			for (const ui_widgets::button_width width : kit_widths)
 			{
-				if (buttons.get_frame(frame).logical_width() >= label_w + 2 * button_label_pad)
+				if (ui_widgets::button_preset_size(width).width >= label_w + 2 * button_label_pad)
 				{
-					button.base_frame = frame;
+					button.width = width;
 					break;
 				}
 			}
-			const auto chosen = buttons.get_frame(button.base_frame);
-			button.area.width = chosen.logical_width();
-			button.area.height = chosen.logical_height();
+			const ui_widgets::button_size chosen = ui_widgets::button_preset_size(button.width);
+			button.area.width = chosen.width;
+			button.area.height = chosen.height;
 			btn_h_max = std::max(btn_h_max, button.area.height);
 		}
 		// the buttons start at the text column and wrap to further rows when they overrun it: none is dropped
@@ -476,8 +479,8 @@ namespace hb::client
 		layout.controls.reserve(layout.buttons.size());
 		for (const bar_button& button : layout.buttons)
 		{
-			kit_button& control = layout.controls.emplace_back(button.base_frame);
-			control.place(buttons, button.area.x, button.area.y);
+			kit_button& control = layout.controls.emplace_back(button.width);
+			control.place(button.area.x, button.area.y);
 			control.track_pointer(m_pointer_x, m_pointer_y); // a re-list under a resting cursor keeps its hover
 		}
 		m_layout = std::move(layout);

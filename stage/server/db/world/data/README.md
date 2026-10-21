@@ -126,7 +126,7 @@ Schemata cannot rename a table in the model, so the old table is reshaped in pla
 empty: 0007 (before the schema pass) deletes the placements, the schema pass reshapes it under the DEV
 `--allow-destructive-schema` opt-in, and 0006 (after it) states them again. 0007 is numbered AFTER the
 baseline on purpose - a file before the newest baseline is superseded and never runs. Take a
-`db_snapshot.ps1` snapshot of `hb_world` before that boot: the opt-in's `__pd_` copy is taken after 0007
+`db_snapshot.py` snapshot of `hb_world` before that boot: the opt-in's `__pd_` copy is taken after 0007
 has run (HB-0324). A boot WITHOUT the opt-in runs 0007 and then refuses the reshape, leaving no placements
 until a boot with it.
 
@@ -380,7 +380,7 @@ database records only the newest baseline; dev has recorded 0004 to 0007, so eve
 
 A migration here is `NNNN_<snake_case_description>.sql` with the next unused number and a
 `-- release:` header line, and is never edited or deleted once it has shipped
-(`.claude/docs/team_workflow.md`, migration authoring).
+(`.claude/docs/team_workflow/6-migration-authoring.md`, migration authoring).
 
 ## Changing the shape of a seeded table
 

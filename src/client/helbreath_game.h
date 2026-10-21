@@ -1,6 +1,7 @@
 #pragma once
 
 #include "asset_archives.h"
+#include "backdrop_flames.h"
 #include "client_session.h"
 #include "content_cache.h"
 #include "creature_renderer.h"
@@ -178,6 +179,7 @@ namespace hb::client
 		// collection that points at it, so it outlives them (HB-0295)
 		sharp_resampler m_sharp_resampler;
 		ui_frame_sizes m_ui_frame_sizes;
+		backdrop_flames m_backdrop_flames;
 		sprite_collection m_ui_screens;
 		sprite_collection m_ui_widgets;
 		sprite_collection m_item_atlases; // the item icon sheets: ground / inventory / equip (+ their tint masks)

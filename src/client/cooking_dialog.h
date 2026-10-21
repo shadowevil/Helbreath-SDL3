@@ -176,10 +176,10 @@ namespace hb::client
 		int m_page_top = 0;
 
 		count_stepper m_count; // the amount box between its -/+ studs
-		kit_button m_max{ui_widgets::kit_btn_m_normal};
-		kit_button m_cook{ui_widgets::kit_btn_m_normal, kit_button_role::primary};
-		kit_button m_cancel{ui_widgets::kit_btn_m_normal};
-		kit_button m_despawn{ui_widgets::kit_btn_l_normal};
+		kit_button m_max{ui_widgets::button_width::m};
+		kit_button m_cook{ui_widgets::button_width::m, kit_button_role::primary};
+		kit_button m_cancel{ui_widgets::button_width::m};
+		kit_button m_despawn{ui_widgets::button_width::l};
 		std::array<kit_button*, 3> m_action_row{&m_cook, &m_cancel, &m_despawn};
 		progress_bar_layout m_bar{};
 		bool m_close_requested = false;

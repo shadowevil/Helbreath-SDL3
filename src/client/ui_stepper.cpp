@@ -1,6 +1,6 @@
 #include "ui_stepper.h"
 
-#include "asset_ids.h"
+#include "ui_slots.h"
 #include "sprite.h"
 
 namespace hb::client
@@ -91,29 +91,32 @@ namespace hb::client
 		m_increment.pointer.clear();
 	}
 
-	void kit_stepper::render_stud(renderer& target, sprite& kit, const stud& which, std::size_t normal_frame) const
+	void kit_stepper::render_stud(renderer& target, sprite& steppers, const stud& which,
+	                              ui_widgets::stepper_kind kind) const
 	{
-		std::size_t frame = normal_frame;
+		ui_widgets::widget_state state = ui_widgets::widget_state::normal;
 		if (which.enabled)
 		{
 			const bool held = holding() && ((&which == &m_decrement) == (m_hold_direction < 0));
 			if (which.pointer.pressed() || held)
 			{
-				frame = normal_frame + pressed_frame_offset;
+				state = ui_widgets::widget_state::pressed;
 			}
 			else if (which.pointer.hot())
 			{
-				frame = normal_frame + hover_frame_offset;
+				state = ui_widgets::widget_state::hover;
 			}
 		}
-		kit.draw_scaled(target, frame, which.box);
+		steppers.draw_scaled(target, ui_widgets::stepper_frame(kind, state), which.box);
 	}
 
-	void kit_stepper::render(renderer& target, sprite& kit) const
+	void kit_stepper::render(renderer& target, sprite& steppers) const
 	{
 		const bool arrows = m_glyphs == stepper_glyphs::arrows;
-		render_stud(target, kit, m_decrement, arrows ? ui_widgets::step_arrow_left_n : ui_widgets::step_minus_n);
-		render_stud(target, kit, m_increment, arrows ? ui_widgets::step_arrow_right_n : ui_widgets::step_plus_n);
+		render_stud(target, steppers, m_decrement,
+		            arrows ? ui_widgets::stepper_kind::arrow_left : ui_widgets::stepper_kind::minus);
+		render_stud(target, steppers, m_increment,
+		            arrows ? ui_widgets::stepper_kind::arrow_right : ui_widgets::stepper_kind::plus);
 	}
 
 } // namespace hb::client

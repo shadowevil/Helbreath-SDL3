@@ -1,11 +1,11 @@
 """Launch a debug client, wait for its bridge, stop ONLY that process.
 
-Rules this module enforces (CLAUDE.md, environment.md sect. 3, playbook sect. 2):
+Rules this module enforces (CLAUDE.md, environment.md sect. 3.1, agent_bridge_playbook/2-launch-a-client.md):
 - The exe runs from its EXISTING path; a copy elsewhere is a new path and a new firewall prompt.
 - The working directory is bin/client, so assets and client.json resolve.
-- `bin/client/client.exe` is whichever configuration built last and Release has NO bridge, so the
-  exe is checked for the bridge's log string before launch; the Debug build exe is the fallback,
-  run with --asset-root bin/client.
+- `bin/client/client_d.exe` is the Debug client (Release is client.exe and has NO bridge), so the
+  exe is checked for the bridge's log string before launch; the Debug build output exe is the
+  fallback, run with --asset-root bin/client.
 - The PID is recorded and only that PID is ever stopped. Nothing is killed by image name.
 - A port some other client already answers on is refused (one bridge connection per client).
 """
@@ -30,6 +30,8 @@ port_check_timeout_s = 0.5
 sw_restore = 9
 sw_minimize = 6
 create_breakaway_from_job = 0x01000000
+# Images stop_recorded may stop: the Debug client, plus Release for an explicit --exe override.
+client_image_names = ("client_d.exe", "client.exe")
 
 
 def exe_has_bridge(path):
@@ -42,14 +44,14 @@ def exe_has_bridge(path):
 
 
 def pick_client_exe(preferred=None):
-	"""The exe to launch: `preferred` if given, else bin/client/client.exe when it is a Debug build,
+	"""The exe to launch: `preferred` if given, else bin/client/client_d.exe (the Debug client),
 	else the Debug build output. Raises when none carries the bridge."""
 	candidates = [preferred] if preferred else [common.deployed_client_exe, common.debug_client_exe]
 	for candidate in candidates:
 		if candidate and os.path.isfile(candidate) and exe_has_bridge(candidate):
 			return os.path.abspath(candidate)
-	raise common.flow_error("no client exe with the agent bridge among {} (bin/client/client.exe is a Release "
-	                        "build when Release built last; build Debug)".format(candidates))
+	raise common.flow_error("no client exe with the agent bridge among {} (bin/client/client_d.exe is the Debug client "
+	                        "build; build Debug)".format(candidates))
 
 
 def port_answers(port, host=bridge.default_host):
@@ -234,7 +236,7 @@ def recorded_pids(pid_file):
 def stop_recorded(pid_file, pid=None, timeout_s=stop_wait_s):
 	"""Stop PIDs listed in `pid_file` (one, or all) - never any other process. Returns what it did.
 
-	Checked before each kill: the PID is in the file AND its image is still client.exe, so a PID the
+	Checked before each kill: the PID is in the file AND its image is still client_d.exe (or client.exe, for an --exe override), so a PID the
 	OS reused for another program is left alone.
 	"""
 	report = []
@@ -245,7 +247,7 @@ def stop_recorded(pid_file, pid=None, timeout_s=stop_wait_s):
 		if image is None:
 			report.append({"pid": listed_pid, "port": port, "action": "already gone"})
 			continue
-		if image.lower() != "client.exe":
+		if image.lower() not in client_image_names:
 			report.append({"pid": listed_pid, "port": port, "action": "left alone (image is {})".format(image)})
 			continue
 		subprocess.run(["taskkill", "/PID", str(listed_pid)], capture_output=True, text=True)

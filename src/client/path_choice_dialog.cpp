@@ -1,6 +1,6 @@
 #include "path_choice_dialog.h"
 
-#include "asset_ids.h" // ui_widgets frames (kit buttons)
+#include "ui_slots.h" // ui_widgets frames (kit buttons)
 #include "font.h"
 #include "item_text.h" // grouped_number
 #include "lang.h"
@@ -25,7 +25,7 @@ namespace hb::client
 		  m_paths(std::move(paths)), m_on_confirm(std::move(on_confirm)), m_on_timeout(std::move(on_timeout)),
 		  m_wearer_sex(wearer_sex),
 		  m_focus(default_index < m_paths.size() ? default_index : 0),
-		  m_path_buttons(m_paths.size(), kit_button{ui_widgets::kit_btn_l_normal})
+		  m_path_buttons(m_paths.size(), kit_button{ui_widgets::button_width::l})
 	{
 		set_size(content_width, max_content_height);
 		// the counts are fixed for the window's life: built once, never per frame
@@ -68,10 +68,9 @@ namespace hb::client
 
 	void path_choice_dialog::fit(screen_context& ctx)
 	{
-		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
 		if (on_list())
 		{
-			const int button_h = kit_button::frame_size(buttons, ui_widgets::kit_btn_l_normal).height;
+			const int button_h = kit_button::frame_size(ui_widgets::button_width::l).height;
 			const int count = static_cast<int>(m_paths.size());
 			m_content_h = content_pad + count * button_h + std::max(0, count - 1) * path_button_gap + content_pad;
 			m_footer_h = 0;
@@ -90,7 +89,7 @@ namespace hb::client
 				h += sections.gap_above + sections.heading_h + static_cast<int>(entry.spells.size()) * line;
 			}
 			m_content_h = h + content_pad;
-			m_footer_h = footer_pad + m_confirm.frame_size(buttons).height + footer_pad;
+			m_footer_h = footer_pad + m_confirm.frame_size().height + footer_pad;
 		}
 		m_view_dirty = false;
 		set_content_size(content_width, std::min(m_content_h, max_content_height) + m_footer_h, ctx);
@@ -169,15 +168,14 @@ namespace hb::client
 		{
 			fit(ctx);
 		}
-		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
 		if (on_list())
 		{
 			int y = top_y + content_pad;
 			for (std::size_t i = 0; i < m_path_buttons.size(); ++i)
 			{
 				kit_button& button = m_path_buttons[i];
-				const rect size = button.frame_size(buttons);
-				button.place(buttons, area.x + (area.width - size.width) / 2, y);
+				const rect size = button.frame_size();
+				button.place(area.x + (area.width - size.width) / 2, y);
 				button.set_latched(i == m_focus); // the default (or keyboard) pick holds the kit's selected frame
 				y += size.height + path_button_gap;
 			}
@@ -270,7 +268,7 @@ namespace hb::client
 		}
 		draw_footer_rule(target, footer);
 		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
-		kit_button::place_centred_pair(buttons, m_back, m_confirm, footer, footer.y + footer_pad);
+		kit_button::place_centred_pair(m_back, m_confirm, footer, footer.y + footer_pad);
 		m_back.set_enabled(!m_waiting);
 		m_confirm.set_enabled(!m_waiting);
 		const rect& back = m_back.bounds();
@@ -287,7 +285,7 @@ namespace hb::client
 		{
 			return false;
 		}
-		kit_button::place_centred_pair(ctx.ui_widgets[ui_widgets::buttons], m_back, m_confirm, footer,
+		kit_button::place_centred_pair(m_back, m_confirm, footer,
 		                               footer.y + footer_pad);
 		bool activated = false;
 		if (m_back.handle_event(incoming, ctx.audio, activated))
@@ -411,7 +409,7 @@ namespace hb::client
 			add_widget(out, "item." + entry.items[i].name, widget_kind::button, entry.items[i].name, m_row_rects[i]);
 		}
 		const rect footer = agent_footer_rect(ctx);
-		kit_button::place_centred_pair(ctx.ui_widgets[ui_widgets::buttons], m_back, m_confirm, footer,
+		kit_button::place_centred_pair(m_back, m_confirm, footer,
 		                               footer.y + footer_pad);
 		add_widget(out, "back", widget_kind::button, lang::get("path.back"), m_back.bounds(), !m_waiting);
 		add_widget(out, "confirm", widget_kind::button, lang::get("path.confirm"), m_confirm.bounds(), !m_waiting);

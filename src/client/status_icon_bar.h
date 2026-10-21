@@ -1,7 +1,6 @@
 #pragma once
 
 #include "agent_widget.h" // gated internally by DEF_CLAUDE_TESTING (agent_widgets below)
-#include "asset_ids.h"    // status_icons::frame - a slot's symbol index
 #include "screen.h"       // screen_context (fonts, content cache) + renderer/rect
 #include "sprite_collection.h"
 
@@ -17,6 +16,53 @@
 #include <string_view>
 #include <utility>
 #include <vector>
+
+// The status icon sheet (`sprites/status_icons/00`): a backing plate plus a centred symbol per status. Members are
+// named for the art file, never the status; only status_icon_bar's table maps them (see decisions/status-display.md).
+namespace hb::client::status_icons
+{
+	enum frame : std::size_t
+	{
+		backing = 0, // the metal plate every occupied slot draws first; the symbol goes over it
+		// symbols in file-name order: inserted, not appended, since every consumer names its frame here
+		absolute_protection_from_magic = 1,
+		berserk = 2,
+		burning = 3, // hb_world row `burn` - one status, see the binding table
+		chilled = 4, // hb_world row was `freeze` until legacy world 0077 - see the binding table
+		confuse_language = 5, // the status is `babbling` (see the header's naming rule)
+		confusion = 6,        // the status is `confused`
+		defense_shield = 7,
+		electrocuted = 8,
+		greater_defense_shield = 9,
+		illusion = 10,
+		illusion_movement = 11,
+		immobile = 12, // shared with `paralyzed`; the binding table says why that is correct
+		inhibition_casting = 13, // the status is `inhibited`
+		invisibility = 14,
+		poisoned = 15,
+		protection_from_arrow = 16,
+		protection_from_magic = 17,
+	};
+
+	// the sheet's frame count, for reference only: a 4-wide grid, eighteen frames in five rows
+	inline constexpr std::size_t frame_count = 18;
+
+	// The icon's logical height and the bake density that recovers it (each frame reports 21x28), so the row's
+	// geometry is derived from the frames. 91x120 is the measured max draw size to 1440p (see decisions/art-derivations.md).
+	inline constexpr int icon_base_logical_height = 24; // the height the row shipped at
+	inline constexpr int icon_growth_percent = 115;     // the user's +15% (2026-09-07)
+	inline constexpr int percent_whole = 100; // the divisor icon_growth_percent is a percentage OF
+	inline constexpr int icon_logical_height =
+		(icon_base_logical_height * icon_growth_percent + percent_whole / 2) / percent_whole; // 27.6 -> 28
+	inline constexpr int icon_cell_height = 120; // the baked cell, 9% of the 1012x1332 source art
+	inline constexpr int icon_cell_width = 91;   // the same cell's width, holding the authored 253:333 shape
+	inline constexpr float bake_density =
+		static_cast<float>(icon_cell_height) / static_cast<float>(icon_logical_height);
+	// the plate's corner arc, alpha-scanned off the baked art, so the countdown pie never paints its corners
+	inline constexpr float plate_corner_radius_px = 25.4f;
+	inline constexpr float plate_corner_radius_fraction =
+		plate_corner_radius_px / static_cast<float>(icon_cell_width);
+}
 
 namespace hb::client
 {

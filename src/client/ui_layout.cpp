@@ -420,12 +420,12 @@ namespace hb::client
 		}
 	}
 
-	void two_pane::end(renderer& target, pane_side side, sprite& kit) const
+	void two_pane::end(renderer& target, pane_side side, sprite& scrollbar_sheet) const
 	{
 		const pane& which = m_panes[index(side)];
 		if (which.scrollable)
 		{
-			which.scroll.end(target, kit);
+			which.scroll.end(target, scrollbar_sheet);
 		}
 	}
 

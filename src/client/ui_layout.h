@@ -252,7 +252,7 @@ namespace hb::client
 		// A 1px rule down the middle of the gutter, for a split with no boxes (a list column beside a detail pane).
 		void draw_divider(renderer& target) const;
 		void begin(renderer& target, pane_side side) const;     // clip a scrollable pane (no-op otherwise)
-		void end(renderer& target, pane_side side, sprite& kit) const;
+		void end(renderer& target, pane_side side, sprite& scrollbar_sheet) const;
 
 		bool handle_event(const event& incoming); // either pane's scroll; true when consumed
 		void update(double step_seconds);

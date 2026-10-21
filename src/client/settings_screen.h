@@ -127,16 +127,7 @@ namespace hb::client
 			"settings.hint_sound_ambiance", "settings.hint_sound_effect", "settings.hint_sound_music",
 			"settings.hint_sound_ui"};
 
-		// The wall lanterns, in SOURCE-IMAGE pixels of the 1920x1080 settings art, followed through the cover
-		// fit (estimated from the art).
-		static constexpr std::array<backdrop_flame, 3> lanterns{{
-			{300, 220, 0.0},
-			{1090, 430, 1.7},
-			{1300, 470, 3.1},
-		}};
 		static constexpr int glow_texture_size = 128;
-		static constexpr backdrop_flame_style lantern_style{
-			.tint = ui_colors::backdrop_flame_tint, .min_intensity = 0.35, .max_intensity = 0.7, .image_radius = 210.0};
 
 		// This page's dust at the 640x480 reference; build_effects scales it to the output.
 		static constexpr float dust_count_at_view = 40.0f;
@@ -264,7 +255,7 @@ namespace hb::client
 		bool m_preview_mode = false; // showing the full-screen scale preview instead of the settings controls
 		slider m_preview_bar;        // the action-bar-size track bar shown in the preview
 		slider m_preview_ui;         // the UI-scale track bar shown in the preview
-		kit_button m_preview_done{ui_widgets::kit_btn_l_normal, kit_button_role::primary}; // leaves the preview
+		kit_button m_preview_done{ui_widgets::button_width::l, kit_button_role::primary}; // leaves the preview
 
 		// every catalog row's control, built and seeded from the config in the constructor
 		settings_control_bank m_controls;
@@ -285,7 +276,7 @@ namespace hb::client
 		int m_glow_size = 0;
 		int m_fx_out_w = 0;
 		int m_fx_out_h = 0;
-		kit_button m_back{ui_widgets::kit_btn_l_normal};
+		kit_button m_back{ui_widgets::button_width::l};
 		// the scale rows' inline Preview buttons, parallel to the selected category's rows (placed only where a row
 		// has one)
 		std::vector<kit_button> m_row_previews;

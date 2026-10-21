@@ -83,19 +83,19 @@ hand into a JSON string is where tickets break; the CLI takes the body from a fi
 ```
 python src/tools/tickets/tickets.py new --summary "Bag gold label loses its leading digit" \
     --severity medium --owner client --author test --tags client,ui,bug \
-    --body-file working/.claude-working/<role>/body.md \
+    --body-file .claude/scratch/<role>/<task>/body.md \
     --link-file src/client/inventory_dialog.cpp:164 --link-ticket HB-0104
 python src/tools/tickets/tickets.py set HB-0105 --status in_progress
 python src/tools/tickets/tickets.py set HB-0105 --status in_review
 python src/tools/tickets/tickets.py set HB-0105 --status done --link-commit 1a2b3c4
 python src/tools/tickets/tickets.py set 105 --add-tag game --remove-tag ui --severity low
-python src/tools/tickets/tickets.py set HB-0105 --body-file working/.claude-working/<role>/body.md
-python src/tools/tickets/tickets.py set HB-0105 --append-body-file working/.claude-working/<role>/addition.md
+python src/tools/tickets/tickets.py set HB-0105 --body-file .claude/scratch/<role>/<task>/body.md
+python src/tools/tickets/tickets.py set HB-0105 --append-body-file .claude/scratch/<role>/<task>/addition.md
 python src/tools/tickets/tickets.py list --active --owner client
 python src/tools/tickets/tickets.py list --tag bridge --severity high,medium --text widget
 python src/tools/tickets/tickets.py show HB-0105
 python src/tools/tickets/tickets.py validate
-python src/tools/tickets/tickets.py import working/.claude-working/<role>/records.json --dry-run
+python src/tools/tickets/tickets.py import .claude/scratch/<role>/<task>/records.json --dry-run
 ```
 
 - `new` takes the next free id; `--body-file -` reads the body from stdin. Defaults: `--status open`,
@@ -115,7 +115,7 @@ python src/tools/tickets/tickets.py import working/.claude-working/<role>/record
 - `validate` checks every file against the schema, file name = id, duplicate ids, tags defined in
   `tags.json`, ticket links that resolve, `updated` not before `created`. It exits 1 on any problem - run it
   after editing tickets, and before a commit that touches `.claude/tickets/`.
-- The body file lives in the author's scratch (`working/.claude-working/<role>/`), never among the tickets,
+- The body file lives in the author's scratch (`.claude/scratch/<role>/<task>/`), never among the tickets,
   and is deleted with it; `--body-file -` needs no file at all.
 
 ## 4. The viewer

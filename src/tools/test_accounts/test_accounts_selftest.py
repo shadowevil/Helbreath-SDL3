@@ -1,5 +1,5 @@
 """Self-test for test_accounts.py: the store, the lock, leases and masking, with hb_player, the world log,
-the kit and the client stubbed. Runs against a temp store under working/.claude-working/pm/ (deleted after).
+the kit and the client stubbed. Runs against a temp store under .claude/scratch/test_accounts_selftest/ (deleted after).
 
 	python src/tools/test_accounts/test_accounts_selftest.py
 
@@ -19,7 +19,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import test_accounts as ta  # noqa: E402
 
-scratch_root = os.path.join(ta.repo_root, "working", ".claude-working", "pm")
+scratch_root = os.path.join(ta.repo_root, ".claude", "scratch", "test_accounts_selftest")
 concurrent_checkouts = 4
 # The stub kit sleeps this long, so concurrent checkouts overlap for real.
 stub_kit_s = 0.2
@@ -350,9 +350,9 @@ def test_world_presence_and_store_path(c):
 
 	try:
 		ta.store(os.path.join(ta.repo_root, "accounts.json"))
-		c.expect(False, "a store outside working/ is refused")
+		c.expect(False, "a store outside .claude/scratch/ is refused")
 	except ta.common.flow_error:
-		c.expect(True, "a store outside working/ is refused")
+		c.expect(True, "a store outside .claude/scratch/ is refused")
 
 
 def test_kit_command(c):
@@ -361,13 +361,12 @@ def test_kit_command(c):
 	         "the fixture takes its target as variables and names no account")
 
 	command = ta.kit_command("pool04", "Pool04")
-	script = command[-1]
-	c.expect(command[0] == "powershell" and command[-2] == "-Command", "the kit runs through PowerShell -Command")
-	c.expect("Invoke-HbMysql -AllowWrite -Schema hb_player" in script, "the kit run allows the write, on hb_player")
-	c.expect("-Query 'SET @kit_account = ''pool04'', @kit_character = ''Pool04'''" in script,
-	         "-Query sets both variables from the validated names")
-	c.expect("-InputFile '{}'".format(ta.fixture_path) in script, "the fixture itself is the -InputFile, not a copy")
-	c.expect(script.index("-Query") < script.index("-InputFile"), "the variables are set before the fixture runs")
+	c.expect(command[0] == sys.executable and command[1] == ta.db_schemas_script, "the kit runs through db_schemas.py")
+	c.expect("--allow-write" in command and command[command.index("--schema") + 1] == "hb_player", "the kit run allows the write, on hb_player")
+	c.expect(command[command.index("--query") + 1] == "SET @kit_account = 'pool04', @kit_character = 'Pool04'",
+	         "--query sets both variables from the validated names")
+	c.expect(command[command.index("--input-file") + 1] == ta.fixture_path, "the fixture itself is the --input-file, not a copy")
+	c.expect(command.index("--query") < command.index("--input-file"), "the variables are set before the fixture runs")
 	for account, character in (("pool04'; DROP", "Pool04"), ("pool04", "Pool04'; DROP"), ("pool04", ""), ("ab", "Pool04")):
 		try:
 			ta.kit_command(account, character)
@@ -375,7 +374,7 @@ def test_kit_command(c):
 		except ta.pool_error:
 			c.expect(True, "an unsafe name is refused: {!r} / {!r}".format(account, character))
 
-	refusal = ("Invoke-HbMysql : mysql.exe exited 1: ERROR 3819 (HY000) at line 24: Check constraint "
+	refusal = ("db_schemas.py: mysql.exe exited 1: ERROR 3819 (HY000) at line 24: Check constraint "
 	           "'kit_character_missing_nothing_was_changed' is violated.\nAt line:1 char:1\n+ CategoryInfo : NotSpecified")
 	text = ta.kit_failure("Pool04", refusal)
 	c.expect("refused by the fixture: kit_character_missing_nothing_was_changed" in text, "a fixture refusal is named")
@@ -409,8 +408,8 @@ def test_kit_command(c):
 			c.expect("kit_character_missing_nothing_was_changed" in str(error), "a fixture refusal surfaces as an error")
 	finally:
 		ta.subprocess.run = real_run
-	c.expect(ta.kit_expected["null_durability"] == 2 and ta.kit_expected["items"] == 10 and ta.kit_expected["equipped"] == 3,
-	         "the expected kit: 10 rows, 3 worn, 2 stored NULL durability")
+	c.expect(ta.kit_expected["null_durability"] == 2 and ta.kit_expected["items"] == 11 and ta.kit_expected["equipped"] == 3,
+	         "the expected kit: 11 rows, 3 worn, 2 stored NULL durability")
 
 
 def main():

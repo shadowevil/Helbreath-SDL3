@@ -303,10 +303,9 @@
 -- characters ON DELETE CASCADE and go with them - including every row the gear fixture wrote.
 --
 -- HOW TO RUN IT (PowerShell, from the repo root; the servers may stay up):
---   . .\src\tools\scripts\db_schemas.ps1
---   Invoke-HbMysql -AllowWrite -Schema hb_player -InputFile stage\server\db\dev\player_multi_client_sync_fixture.sql
+--   python src/tools/scripts/db_schemas.py --allow-write --schema hb_player --input-file stage\server\db\dev\player_multi_client_sync_fixture.sql
 -- The file is its own transaction (START TRANSACTION ... COMMIT): a character and its position row
--- land together, the same rule accounts.cpp follows. Invoke-HbMysql takes the credentials from
+-- land together, the same rule accounts.cpp follows. db_schemas.py takes the credentials from
 -- bin/server/worldserver.json and throws with mysql.exe's error text, which names the refusing CHECK.
 -- The position row stores the starting map's hb_world maps(id), looked up by name and never written
 -- as a literal (integer keys, MySQL plan phase P1); hb_world is the world schema's name in every
@@ -315,7 +314,7 @@
 -- AND VERIFY IT. Expect faction 3,3,3,4,4,4,0,0 in name order; engagement 1 on all eight;
 -- criminal_count 0; cur_hp NULL (not stored yet) until the character's first save; map/x/y
 -- default/-1/-1, the sentinel; and 6 items each once the gear fixture has run:
---   Invoke-HbMysql -Schema hb_player -Query "SELECT c.name, c.faction, c.engagement, c.criminal_count, c.cur_hp, m.internal_name, p.x, p.y, (SELECT count(*) FROM player_items pi WHERE pi.character_id = c.id) FROM characters c JOIN character_position p ON p.character_id = c.id LEFT JOIN hb_world.maps m ON m.id = p.map_id WHERE c.name LIKE 'SyncProbe%' ORDER BY c.name"
+--   python src/tools/scripts/db_schemas.py --schema hb_player --query "SELECT c.name, c.faction, c.engagement, c.criminal_count, c.cur_hp, m.internal_name, p.x, p.y, (SELECT count(*) FROM player_items pi WHERE pi.character_id = c.id) FROM characters c JOIN character_position p ON p.character_id = c.id LEFT JOIN hb_world.maps m ON m.id = p.map_id WHERE c.name LIKE 'SyncProbe%' ORDER BY c.name"
 
 START TRANSACTION;
 

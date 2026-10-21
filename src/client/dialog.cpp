@@ -1,6 +1,6 @@
 #include "dialog.h"
 
-#include "asset_ids.h"
+#include "ui_slots.h"
 #include "sound_manager.h"
 #include "content_box.h"
 #include "font.h"
@@ -31,6 +31,17 @@
 
 namespace hb::client
 {
+	namespace
+	{
+		// the thick border's top, left and bottom slices: the panel's chrome thickness is read off them
+		constexpr std::size_t thick_t_frame =
+			ui_widgets::content_border_frame(ui_widgets::border_weight::thick, ui_widgets::eight_slice::t);
+		constexpr std::size_t thick_l_frame =
+			ui_widgets::content_border_frame(ui_widgets::border_weight::thick, ui_widgets::eight_slice::l);
+		constexpr std::size_t thick_b_frame =
+			ui_widgets::content_border_frame(ui_widgets::border_weight::thick, ui_widgets::eight_slice::b);
+	} // namespace
+
 	// ---------------------------------------------------------------------- dialog
 
 	dialog::dialog(dialog_id id, std::string title, dialog_tier tier)
@@ -248,9 +259,9 @@ namespace hb::client
 		            std::max(1, static_cast<int>(std::lround(y1)) - top)};
 	}
 
-	void dialog::layout_tabs(int tabs_top, font& label_font, sprite& kit)
+	void dialog::layout_tabs(int tabs_top, font& label_font, sprite& tab_sheet)
 	{
-		m_tabs.layout(m_panel.x + tab_left_inset, tabs_top, label_font, kit);
+		m_tabs.layout(m_panel.x + tab_left_inset, tabs_top, label_font, tab_sheet);
 	}
 
 	void dialog::ensure_pages()
@@ -284,17 +295,22 @@ namespace hb::client
 		}
 		sprite& kit = ctx.ui_widgets[ui_widgets::content_box];
 		const std::size_t header_cap =
-			header_kind() == header_banner ? ui_widgets::cb_header1_left : ui_widgets::cb_header2_left;
+			header_kind() == header_banner
+				? ui_widgets::content_header_frame(ui_widgets::header_type::ornate, ui_widgets::three_slice::left)
+				: ui_widgets::content_header_frame(ui_widgets::header_type::bar, ui_widgets::three_slice::left);
 		const int header_h = kit.get_frame(header_cap).logical_height();
-		const int top_h = kit.get_frame(ui_widgets::cb_thick_t).logical_height();
-		const int side = kit.get_frame(ui_widgets::cb_thick_l).logical_width();
-		const int bottom = kit.get_frame(ui_widgets::cb_thick_b).logical_height();
+		const int top_h = kit.get_frame(thick_t_frame).logical_height();
+		const int side = kit.get_frame(thick_l_frame).logical_width();
+		const int bottom = kit.get_frame(thick_b_frame).logical_height();
 		const bool has_tabs = !m_tabs.empty();
-		const int tab_h = has_tabs ? kit.get_frame(ui_widgets::tab_n_left).logical_height() : 0;
+		const int tab_h = has_tabs ? ctx.ui_widgets[ui_widgets::tab]
+			.get_frame(ui_widgets::tab_frame(ui_widgets::tab_state::normal, ui_widgets::three_slice::left))
+			.logical_height() : 0;
 
 		// the content seats just inside the TOP BORDER (top_h, not header_h): the header straddles above the panel
 		const int housing = shows_close_button() ? close_housing_clearance : 0;
-		const int content_top = m_panel.y + top_h + header_to_content_gap + housing;
+		const int title_extra = title_extra_height(m_panel.width, ctx);
+		const int content_top = m_panel.y + top_h + header_to_content_gap + housing + title_extra;
 		const int content_bottom = m_panel.y + m_panel.height - bottom - content_bottom_gap;
 		const int left_x = m_panel.x + side + content_side_pad;
 		const int right_x = m_panel.x + m_panel.width - side - content_right_pad;
@@ -306,7 +322,7 @@ namespace hb::client
 		                     : rect{};
 
 		// the title plate hangs above the panel; that header band is part of the draggable title bar
-		m_title_band = rect{m_panel.x, m_panel.y - header_h, m_panel.width, header_h + top_h};
+		m_title_band = rect{m_panel.x, m_panel.y - header_h, m_panel.width, header_h + top_h + title_extra};
 
 		// the tabs hang BELOW the bottom border like ornaments: tuck their top a few px under the edge
 		tabs_top = m_panel.y + m_panel.height - tab_overhang_tuck;
@@ -324,12 +340,40 @@ namespace hb::client
 		}
 		// mirror compute_layout()'s overhead so the resulting content area matches the requested size
 		sprite& kit = ctx.ui_widgets[ui_widgets::content_box];
-		const int top_h = kit.get_frame(ui_widgets::cb_thick_t).logical_height();
-		const int side = kit.get_frame(ui_widgets::cb_thick_l).logical_width();
-		const int bottom = kit.get_frame(ui_widgets::cb_thick_b).logical_height();
+		const int top_h = kit.get_frame(thick_t_frame).logical_height();
+		const int side = kit.get_frame(thick_l_frame).logical_width();
+		const int bottom = kit.get_frame(thick_b_frame).logical_height();
 		const int housing = shows_close_button() ? close_housing_clearance : 0;
-		set_size(content_w + 2 * side + content_side_pad + content_right_pad,
-		         content_h + top_h + header_to_content_gap + housing + bottom + content_bottom_gap);
+		const int panel_w = content_w + 2 * side + content_side_pad + content_right_pad;
+		set_size(panel_w, content_h + top_h + header_to_content_gap + housing + bottom + content_bottom_gap +
+		                      title_extra_height(panel_w, ctx));
+	}
+
+	int dialog::title_extra_height(int panel_w, screen_context& ctx) const
+	{
+		if (m_title.empty() || header_kind() != header_bar || !draws_content_box_chrome())
+		{
+			return 0;
+		}
+		return cached_title_plate(panel_w, ctx).extra_h;
+	}
+
+	const title_plate& dialog::cached_title_plate(int panel_w, screen_context& ctx) const
+	{
+		const font& title_font = ctx.dialog_font_title;
+		const bool fresh = m_title_plate_title == m_title &&
+		                   m_title_plate_width == panel_w && m_title_plate_font == &title_font &&
+		                   m_title_plate_font_height == title_font.get_pixel_height();
+		if (!fresh)
+		{
+			m_title_plate_title = m_title;
+			m_title_plate = content_box_title_plate(ctx.ui_widgets[ui_widgets::content_box], ctx.dialog_font_title,
+			                                        m_title_plate_title, panel_w);
+			m_title_plate_width = panel_w;
+			m_title_plate_font = &title_font;
+			m_title_plate_font_height = title_font.get_pixel_height();
+		}
+		return m_title_plate;
 	}
 
 	int dialog::content_width_for(int panel_w, screen_context& ctx) const
@@ -338,7 +382,7 @@ namespace hb::client
 		{
 			return panel_w;
 		}
-		const int side = ctx.ui_widgets[ui_widgets::content_box].get_frame(ui_widgets::cb_thick_l).logical_width();
+		const int side = ctx.ui_widgets[ui_widgets::content_box].get_frame(thick_l_frame).logical_width();
 		return std::max(0, panel_w - (2 * side + content_side_pad + content_right_pad));
 	}
 
@@ -351,7 +395,7 @@ namespace hb::client
 		sprite& kit = ctx.ui_widgets[ui_widgets::content_box];
 		const int panel = content_box_title_panel_width(kit, ctx.dialog_font_title, m_title);
 		// undo set_content_size's own overhead so the answer compares directly with a body's content width
-		const int side = kit.get_frame(ui_widgets::cb_thick_l).logical_width();
+		const int side = kit.get_frame(thick_l_frame).logical_width();
 		return std::max(0, panel - (2 * side + content_side_pad + content_right_pad));
 	}
 
@@ -368,13 +412,14 @@ namespace hb::client
 		// the plate stretches to the title: a fixed-width plate clipped long titles, invisibly (dark ink on the bar)
 		if (style.show_label)
 		{
-			style.label_min_width = content_box_title_plate_width(kit, ctx.dialog_font_title, m_title);
+			const title_plate& plate = cached_title_plate(m_panel.width, ctx);
+			style.label_min_width = plate.plate_w;
+			style.label_extra_height = plate.extra_h;
 		}
 		style.bottom_ornament = false;
 		style.close_button = shows_close_button();
 		style.close_disabled = !can_close();
 		style.close_state = close_look();
-		style.defer_close_draw = true; // the close button is drawn later (after the contents) by render()
 		draw_content_box(target, kit, m_panel, style);
 		if (!m_title.empty())
 		{
@@ -389,7 +434,7 @@ namespace hb::client
 			}
 			else
 			{
-				draw_content_box_title(target, kit, m_panel, title_font, m_title);
+				draw_content_box_title(target, kit, m_panel, title_font, cached_title_plate(m_panel.width, ctx));
 			}
 		}
 	}
@@ -424,6 +469,7 @@ namespace hb::client
 	{
 		ensure_pages();
 		sprite& kit = ctx.ui_widgets[ui_widgets::content_box];
+		sprite& close_sheet = ctx.ui_widgets[ui_widgets::close_button];
 
 		const page_bands bands = layout_active_page(ctx);
 
@@ -436,7 +482,7 @@ namespace hb::client
 		{
 			sv.begin(target);
 			render_contents(target, page, sv.content_rect(), ctx); // phase 2: the body
-			sv.end(target, kit);
+			sv.end(target, ctx.ui_widgets[ui_widgets::scrollbar]);
 		}
 		else
 		{
@@ -454,8 +500,8 @@ namespace hb::client
 
 		if (!m_tabs.empty())
 		{
-			layout_tabs(bands.tabs_top, ctx.dialog_font_label, kit);
-			m_tabs.render(target, kit, ctx.dialog_font_label);
+			layout_tabs(bands.tabs_top, ctx.dialog_font_label, ctx.ui_widgets[ui_widgets::tab]);
+			m_tabs.render(target, ctx.ui_widgets[ui_widgets::tab], ctx.dialog_font_label);
 		}
 
 		// the resize grip rides over the content's corner, held gold while dragged
@@ -474,7 +520,7 @@ namespace hb::client
 			close_style.close_button = true;
 			close_style.close_disabled = !can_close();
 			close_style.close_state = close_look();
-			draw_content_box_close_button(target, kit, m_panel, close_style);
+			draw_content_box_close_button(target, kit, close_sheet, m_panel, close_style);
 		}
 
 		// an open dropdown's list draws LAST, over the footer and the tabs it may drop past
@@ -537,7 +583,7 @@ namespace hb::client
 		const page_bands bands = layout_active_page(ctx);
 		if (!m_tabs.empty())
 		{
-			layout_tabs(bands.tabs_top, ctx.dialog_font_label, ctx.ui_widgets[ui_widgets::content_box]);
+			layout_tabs(bands.tabs_top, ctx.dialog_font_label, ctx.ui_widgets[ui_widgets::tab]);
 		}
 
 		// an open popup gets first refusal: the header's controls (a filter dropdown), then the body's; an in-window
@@ -601,7 +647,8 @@ namespace hb::client
 		if (can_close())
 		{
 			sprite& kit = ctx.ui_widgets[ui_widgets::content_box];
-			m_close.track(content_box_close_rect(kit, m_panel).contains(incoming.x, incoming.y));
+			sprite& close_sheet = ctx.ui_widgets[ui_widgets::close_button];
+			m_close.track(content_box_close_rect(kit, close_sheet, m_panel).contains(incoming.x, incoming.y));
 		}
 		m_tabs.handle_event(incoming);
 		const bool over_footer = bands.footer_area.height > 0 && bands.footer_area.contains(incoming.x, incoming.y);
@@ -661,7 +708,8 @@ namespace hb::client
 			return false;
 		}
 		sprite& kit = ctx.ui_widgets[ui_widgets::content_box];
-		if (can_close() && m_close.press(content_box_close_rect(kit, m_panel).contains(incoming.x, incoming.y)))
+		sprite& close_sheet = ctx.ui_widgets[ui_widgets::close_button];
+		if (can_close() && m_close.press(content_box_close_rect(kit, close_sheet, m_panel).contains(incoming.x, incoming.y)))
 		{
 			m_close.track(true);
 			return true; // closes on the release inside (route_release)
@@ -754,8 +802,9 @@ namespace hb::client
 		if (incoming.button == mouse_button::left && m_close.armed())
 		{
 			sprite& kit = ctx.ui_widgets[ui_widgets::content_box];
+			sprite& close_sheet = ctx.ui_widgets[ui_widgets::close_button];
 			bool fired = false;
-			m_close.release(content_box_close_rect(kit, m_panel).contains(incoming.x, incoming.y), fired);
+			m_close.release(content_box_close_rect(kit, close_sheet, m_panel).contains(incoming.x, incoming.y), fired);
 			if (fired && can_close())
 			{
 				ctx.audio.play_ui_click();
@@ -930,6 +979,7 @@ namespace hb::client
 	{
 		ensure_pages();
 		sprite& kit = ctx.ui_widgets[ui_widgets::content_box];
+		sprite& close_sheet = ctx.ui_widgets[ui_widgets::close_button];
 		// the same layout pass render runs: a window opened this frame has never laid its page out, and a row of
 		// zero rects would read as "the controls are gone"
 		const page_bands bands = layout_active_page(ctx);
@@ -946,7 +996,7 @@ namespace hb::client
 		// reported even when it cannot act: a dead X socket and a missing one are different findings
 		if (draws_content_box_chrome() && shows_close_button())
 		{
-			add_widget(out, prefix + "close", widget_kind::close, {}, content_box_close_rect(kit, m_panel),
+			add_widget(out, prefix + "close", widget_kind::close, {}, content_box_close_rect(kit, close_sheet, m_panel),
 			           can_close());
 		}
 
@@ -959,7 +1009,7 @@ namespace hb::client
 		if (!m_tabs.empty())
 		{
 			// the strip is laid out during render; do it here too so a window not drawn yet reports real rects
-			layout_tabs(bands.tabs_top, ctx.dialog_font_label, kit);
+			layout_tabs(bands.tabs_top, ctx.dialog_font_label, ctx.ui_widgets[ui_widgets::tab]);
 			for (std::size_t i = 0; i < m_tabs.count(); ++i)
 			{
 				add_widget_value(out, prefix + "tab" + std::to_string(i), widget_kind::tab, m_tabs.label_at(i),
@@ -1199,6 +1249,7 @@ namespace hb::client
 				window.set_position(std::clamp(saved.x, 0, max_x), std::clamp(saved.y, 0, max_y));
 			}
 		}
+		window.fit_content(ctx);
 		if (window.is_popup())
 		{
 			window.keep_centred(ctx); // before every draw: the first one, and again after a resize or a refit
@@ -2152,7 +2203,7 @@ namespace hb::client
 		const rich_text::block& laid =
 			m_body.layout(m_message, {}, rich_text::all_syntax,
 			              rich_text::faces{body, nullptr, nullptr, nullptr, 1.0f, line_row_gap}, content_w);
-		const int button_h = m_keep.frame_size(ctx.ui_widgets[ui_widgets::buttons]).height;
+		const int button_h = m_keep.frame_size().height;
 		m_content_h = content_top_margin + laid.height + countdown_top_gap + body.get_line_height() +
 		              countdown_to_button_gap + button_h + btn_bottom_margin;
 		set_content_size(content_w, m_content_h, ctx);
@@ -2163,11 +2214,10 @@ namespace hb::client
 		return m_content_h;
 	}
 
-	void confirm_dialog::layout_page(int /*page*/, const rect& area, int /*top_y*/, screen_context& ctx)
+	void confirm_dialog::layout_page(int /*page*/, const rect& area, int /*top_y*/, screen_context& /*ctx*/)
 	{
-		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
-		const int by = area.y + area.height - m_keep.frame_size(buttons).height - btn_bottom_margin;
-		kit_button::place_centred_pair(buttons, m_keep, m_revert, area, by);
+		const int by = area.y + area.height - m_keep.frame_size().height - btn_bottom_margin;
+		kit_button::place_centred_pair(m_keep, m_revert, area, by);
 	}
 
 	void confirm_dialog::render_contents(renderer& target, int /*page*/, const rect& area, screen_context& ctx)

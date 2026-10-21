@@ -70,8 +70,8 @@ namespace hb::client
 		bool close_picker();
 
 		void update(double step_seconds); // the caret's blink and the scroll's ease
-		// `kit` draws the scrollbar; the placeholder is the kit's, in the area's own face
-		void render(renderer& target, sprite& kit);
+		// `scrollbar_sheet` draws the scrollbar; the placeholder is the kit's, in the area's own face
+		void render(renderer& target, sprite& scrollbar_sheet);
 		// the emoji list, unclipped over everything else in the window: call it last
 		void render_overlay(renderer& target, const list_popup_metrics& metrics);
 		// A pointer event in the owner's space, or a key while focused. A press on the field focuses it and places the

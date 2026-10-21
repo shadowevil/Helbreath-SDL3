@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 
 namespace hb::client
 {
@@ -48,6 +49,8 @@ namespace hb::client
 			return "render_overlays";
 		case frame_section::render_hud:
 			return "render_hud";
+		case frame_section::render_perf_overlay:
+			return "render_perf_overlay";
 		case frame_section::bridge:
 			return "bridge";
 		case frame_section::present:
@@ -140,6 +143,8 @@ namespace hb::client
 			}
 			m_open.marks[static_cast<std::size_t>(frame_mark::journal_events)] +=
 				static_cast<std::uint32_t>(journal_seq - m_journal_seq_at_open);
+			m_texture_kib_total += m_open.marks[static_cast<std::size_t>(frame_mark::texture_kib)];
+			++m_frames_closed;
 			m_ring[m_next] = m_open;
 			m_next = (m_next + 1) % ring_capacity;
 			m_count = std::min(m_count + 1, ring_capacity);
@@ -215,6 +220,70 @@ namespace hb::client
 			}
 			out.push_back(index);
 		}
+	}
+
+	frame_timing::recent_stats frame_timing::recent_summary(std::size_t newest_frames) const
+	{
+		recent_stats stats;
+		stats.frames = std::min(newest_frames, m_count);
+		if (stats.frames == 0)
+		{
+			return stats;
+		}
+		std::vector<std::uint32_t> intervals;
+		intervals.reserve(stats.frames);
+		std::uint64_t interval_total = 0;
+		std::array<std::uint64_t, frame_section_count> section_totals{};
+		for (std::size_t back = 1; back <= stats.frames; ++back)
+		{
+			const frame_record& record = m_ring[(m_next + ring_capacity - back) % ring_capacity];
+			intervals.push_back(record.interval_us);
+			interval_total += record.interval_us;
+			for (std::size_t section = 0; section < frame_section_count; ++section)
+			{
+				section_totals[section] += record.section_us[section];
+			}
+			stats.textures_created += record.marks[static_cast<std::size_t>(frame_mark::textures_created)];
+			stats.sharp_resamples += record.marks[static_cast<std::size_t>(frame_mark::sharp_resamples)];
+			stats.log_lines += record.marks[static_cast<std::size_t>(frame_mark::log_lines)];
+		}
+		const double frame_count = static_cast<double>(stats.frames);
+		const auto mean_ms = [&](std::uint64_t total_us)
+		{
+			return static_cast<double>(total_us) / frame_count / microseconds_per_millisecond;
+		};
+		const auto section_mean_ms = [&](frame_section section)
+		{
+			return mean_ms(section_totals[static_cast<std::size_t>(section)]);
+		};
+		stats.average_ms = mean_ms(interval_total);
+		stats.update_ms = section_mean_ms(frame_section::update);
+		stats.network_ms = section_mean_ms(frame_section::network);
+		stats.render_ms = section_mean_ms(frame_section::render);
+		stats.present_ms = section_mean_ms(frame_section::present);
+		stats.pacing_ms = section_mean_ms(frame_section::pacing);
+
+		// slowest first, so the lows are a prefix sum and p99 is an index from the front
+		std::ranges::sort(intervals, std::greater<>());
+		stats.worst_ms = intervals.front() / microseconds_per_millisecond;
+		// slowest first: the 99th percentile is the frame just past the slowest 1%
+		const std::size_t slowest_one_percent = stats.frames / one_percent_divisor;
+		stats.p99_ms = intervals[std::min(slowest_one_percent, intervals.size() - 1)] / microseconds_per_millisecond;
+		const auto low_fps = [&](std::size_t divisor)
+		{
+			const std::size_t slowest = std::max<std::size_t>(1, stats.frames / divisor);
+			std::uint64_t slowest_us = 0;
+			for (std::size_t rank = 0; rank < slowest; ++rank)
+			{
+				slowest_us += intervals[rank];
+			}
+			return slowest_us > 0 ? static_cast<double>(slowest) * microseconds_per_second
+			                            / static_cast<double>(slowest_us)
+			                      : 0.0;
+		};
+		stats.low_one_percent_fps = low_fps(one_percent_divisor);
+		stats.low_tenth_percent_fps = low_fps(tenth_percent_divisor);
+		return stats;
 	}
 
 	std::string frame_timing::report_json() const

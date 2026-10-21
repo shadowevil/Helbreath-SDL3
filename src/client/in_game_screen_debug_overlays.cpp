@@ -2,16 +2,17 @@
 #include "world_colors.h"
 
 #include "angles.h"
-#include "asset_ids.h"
+#include "ui_slots.h"
+#include "frame_timing.h" // gated internally by DEF_CLAUDE_TESTING
 #include "graphics_settings.h"
 #include "lang.h"
 #include "renderer.h"
 #include "sprite.h"
 
 #include "shared/game/tile_geometry.h"
-#include "shared/util/units.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -29,7 +30,6 @@
 namespace hb::client
 {
 	namespace game = hb::shared::game;
-	namespace units = hb::shared::units;
 
 	std::string_view in_game_screen::shadow_mode_label(shadow_mode mode)
 	{
@@ -249,44 +249,39 @@ namespace hb::client
 
 	void in_game_screen::draw_perf_overlay(renderer& target)
 	{
-		font& body = m_context.font_regular;
-		const double draw_ms = m_smoothed_render_seconds * units::milliseconds_per_second;
-		// FPS is now the user-facing counter (draw_fps_counter, Game settings) at (8,8); the debug overlay
-		// keeps the dev-only diagnostics below it (draw cost, tiles, output/view).
-		body.draw_text_shadowed(target, std::format("draw {:.2f} ms", draw_ms), readout_x, perf_readout_y,
-		                        readout_text_color, readout_shadow_color);
-		// Show the frame's load beside its cost: emitters from the controller, lit counted where the work happens.
-		body.draw_text_shadowed(
-			target,
-			std::format("tiles {}  fx {}+{}  lit {}  emitters {}", m_last_tiles_drawn,
-		                m_effects.world_sprite_count(), m_spells.world_sprite_count(), m_last_lit_effects,
-		                m_lights.count()),
-			readout_x, perf_readout_y + readout_line_height, readout_text_color, readout_shadow_color);
-		// window output + the zoomed logical view + tile span, condensed onto one line below the counters
-		int out_w = 0;
-		int out_h = 0;
-		target.get_output_size(out_w, out_h);
-		const int view_w = m_camera.view_width();
-		const int view_h = m_camera.view_height();
-		const int tiles_w = (view_w + tile_pixels - 1) / tile_pixels;
-		const int tiles_h = (view_h + tile_pixels - 1) / tile_pixels;
-		body.draw_text_shadowed(target,
-		                        std::format("{}x{} @{:.2f}x  view {}x{} ({}x{}t)", out_w, out_h, m_camera_zoom,
-		                                    view_w, view_h, tiles_w, tiles_h),
-		                        readout_x, perf_readout_y + readout_line_height * 2, readout_text_color,
-		                        readout_shadow_color);
-		// HB-0398: the last click-to-move request, so the Debug tab's pathfinder rows can be compared by hand
-		std::string path_line = "path -";
-		if (!m_path_history.empty())
+		// one size throughout (user, 2026-10-20); only the headings and the FPS figure are bold
+		// HB-0711: a named smaller size (the panel covered most of the window); at() is the per-frame path
+		const float panel_height = m_context.font_regular.get_pixel_height() * perf_panel::font_size_factor;
+		const perf_fonts fonts{m_context.fonts.at(font_face::general, panel_height),
+		                       m_context.fonts.at(font_face::general_bold, panel_height),
+		                       m_context.fonts.at(font_face::general_bold, panel_height)};
+		m_perf_panel.observe_frame(target.last_draw_stats());
+		if (m_perf_panel.refresh_due())
 		{
-			const path_request_record& last = m_path_history.back();
-			path_line = std::format("path {:.2f} ms  nodes {}  scan {}  {}  {}", last.stats.milliseconds,
-			                        last.stats.expanded_nodes, last.stats.scanned_tiles,
-			                        game::path_candidate_name(last.candidate),
-			                        game::reach_verdict_name(last.stats.verdict));
+			perf_sample sample;
+			sample.tiles = m_last_tiles_drawn;
+			sample.entities = m_remote_entities.size();
+			sample.effects = m_effects.world_sprite_count() + m_spells.world_sprite_count();
+			sample.lights = m_last_lit_effects;
+			sample.emitters = m_lights.count();
+			sample.ping_ms = m_context.session.server_ping_ms;
+			sample.bytes_sent_total = m_connection.bytes_sent();
+			sample.bytes_received_total = m_connection.bytes_received();
+			target.get_output_size(sample.output_width, sample.output_height);
+			sample.view_width = m_camera.view_width();
+			sample.view_height = m_camera.view_height();
+			sample.zoom = m_camera_zoom;
+			// HB-0398: the last click-to-move request, so the Debug tab's pathfinder rows can be compared by hand
+			if (!m_path_history.empty())
+			{
+				const path_request_record& last = m_path_history.back();
+				sample.has_path = true;
+				sample.path_ms = last.stats.milliseconds;
+				sample.path_nodes = last.stats.expanded_nodes;
+			}
+			m_perf_panel.refresh(target, fonts, sample);
 		}
-		body.draw_text_shadowed(target, path_line, readout_x, perf_readout_y + readout_line_height * 3,
-		                        readout_text_color, readout_shadow_color);
+		m_perf_panel.draw(target, fonts);
 	}
 
 	void in_game_screen::draw_light_overlay_world(renderer& target)

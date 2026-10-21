@@ -41,7 +41,7 @@ aaeab43b1a6e940e17a1b12624fab1b212020fde0572efc088156d46ba48bac9  lib/x64/libmys
 ## where the DLLs go
 
 Not into the build's `$(OutDir)`: that directory is shared by every project, and the client's deploy
-copies every `*.dll` there into `bin/client`. `deploy_assets.ps1 -Side server` copies the three DLLs
+copies every `*.dll` there into `bin/client`. `deploy_assets.py --side server` copies the three DLLs
 into the server run folder, and `-Side client` removes them from a client run folder if they ever leak
 there. Until something calls a `mysql_*` function, `worldserver.exe` and `loginserver.exe` do not
 import `libmysql.dll` at all (the import library contributes nothing unreferenced).

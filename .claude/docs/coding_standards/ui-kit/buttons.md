@@ -21,12 +21,14 @@ glyph in a small well), and `press_state`, the pointer core both share.
 
 ## API (`content_box.h`, `ui_icon_button.h`, `ui_press_state.h`)
 
-- `kit_button(base_frame, role = kit_button_role::secondary)`; `set_frame`, `set_role`, `set_enabled`.
-- `kit_button::frame_size(sprite& buttons, base_frame)` and `place(buttons, x, y)`: the rect is the frame's own
-  size, read from the sheet. `unplace()` takes a hidden button off screen.
-- `kit_button::place_centred_pair(buttons, first, second, area, y, gap = pair_gap)` and `pair_width(...)`: a
+- `kit_button(button_width | button_size, role = kit_button_role::secondary)`; `set_width` (a preset), `set_size` (any size,
+  clamped up to `ui_widgets::button_min_size`), `set_role`, `set_enabled`. The five `button_width` presets are named sizes
+  (`button_preset_size`) the layouts were built on; a new layout may pass any `button_size`.
+- `kit_button::frame_size(button_width)` (static), `frame_size()` and `place(x, y)`: the rect is the button's size (a
+  preset's or the one set). `unplace()` takes a hidden button off screen.
+- `kit_button::place_centred_pair(first, second, area, y, gap = pair_gap)` and `pair_width(first, second, gap)`: a
   modal's answer row, centred, and its width (the row sizes the panel).
-- `kit_button::place_centred_row(buttons, span<kit_button* const>, area, y, gap)` and `row_width(buttons, span, gap)`:
+- `kit_button::place_centred_row(span<kit_button* const>, area, y, gap)` and `row_width(span, gap)`:
   the same for a row of any length (the cooking window's Cook / Cancel / Despawn); the pair functions stay for two.
 - `handle_event(event, sound_manager&, bool& activated)`: true = consumed; `activated` is set on the firing
   release, and the click has already played. `cancel_press()` lets go of an armed press. `clear_hover()`.
@@ -35,9 +37,14 @@ glyph in a small well), and `press_state`, the pointer core both share.
 - `kit_button_role`: `secondary` (regular label: Cancel, No, Close) and `primary` (bold: OK, Yes, Buy).
   `kit_button_faces{regular, bold}` come from `screen_context::general_button_faces()` /
   `dialog_button_faces()`.
-- Underneath: `draw_kit_button(target, buttons, font, area, label, base_frame, hovered, pressed)` (+ a faces/role
-  overload and `draw_kit_button_disabled`). Frames are consecutive per width: `base_frame` + 0 normal, +1 hover,
-  +2 pressed.
+- Underneath: `draw_kit_button(target, buttons, font, area, label, hovered, pressed)` (+ a faces/role overload and
+  `draw_kit_button_disabled`). `area` IS the drawn size. The art is a nine-slice per state in `ui_widgets::buttons`
+  (`sprites/ui/buttons/00`: 36 frames, `widget_state` x `nine_slice`, `ui_widgets::button_frame(state, part)` /
+  `button_nine(state)`; 31x15 corners, 6 px and 1 px tiled middles). It is built whole and drawn in ONE call through
+  `draw_nine_slice_batched` (`nine_slice_batch.h`, generic: any nine-slice sheet at its bake density) and
+  `renderer::draw_pixel_quads`: pieces snap to output pixels, sample the sheet with the pixel-art filter, no texture
+  is baked per size. Disabled draws the sheet's own disabled frame. `widget_state` is the shared enum; a future family
+  sheet orders its frames the same way.
 - `icon_button`: `set_icon(codepoint)` (a `ui_icons.h` constant), `set_bounds`, `set_enabled`, `cancel_press`,
   `render(target, icon_face)`, `handle_event(event, audio, activated)`; `icon_button_font(fonts, draw_scale)`,
   `icon_button_size` (18), `icon_button_em`.
@@ -49,15 +56,14 @@ glyph in a small well), and `press_state`, the pointer core both share.
 Adapted from `yes_no_dialog.cpp` (place in layout, render, route events, cancel on modal):
 
 ```cpp
-// header: kit_button m_yes{button_frame, kit_button_role::primary};
-//         kit_button m_no{button_frame, kit_button_role::secondary};
+// header: kit_button m_yes{answer_width, kit_button_role::primary};
+//         kit_button m_no{answer_width, kit_button_role::secondary};
 
 void my_dialog::layout_page(int /*page*/, const rect& area, int /*top_y*/, screen_context& ctx)
 {
-	sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
-	const rect button = m_yes.frame_size(buttons);
+	const rect button = m_yes.frame_size();
 	const int by = area.y + area.height - button.height - btn_bottom_pad;
-	kit_button::place_centred_pair(buttons, m_yes, m_no, area, by);
+	kit_button::place_centred_pair(m_yes, m_no, area, by);
 }
 
 void my_dialog::render_contents(renderer& target, int /*page*/, const rect& /*area*/, screen_context& ctx)
@@ -94,24 +100,37 @@ list rows).
 
 ## Properties and variants (extend, don't fork)
 
-Differences between kit buttons are PROPERTIES of `kit_button`: the frame width (`base_frame`), the `role`, and
+Differences between kit buttons are PROPERTIES of `kit_button`: the size (a `button_width` preset or a `button_size`), the `role`, and
 `enabled`. A new look (a danger button, a round one) is a new property with its own render path inside
 `kit_button`, never a `button_round` or `button_yellow` sibling (user, 2026-10-16). Same for `icon_button`: another
 glyph is `set_icon`, another look is a property.
 
 ## Gotchas
 
-- **The rect must equal the frame's own size.** `draw_kit_button` blits the frame at its NATIVE size, no
-  stretching, and only centres the label on the rect you pass. Query the frame
-  (`buttons.get_frame(ui_widgets::kit_btn_*_normal).logical_width()/logical_height()`, or `kit_button::place`) and
-  never trust the size comments in `asset_ids.h`: they go stale when art is re-baked.
-- **Activation is release-inside** (index, "Before writing UI"): fires on a left release inside a press that began
+- **Size is the rect.** The button draws at the rect you pass (at least `button_min_size`); place it through
+  `kit_button::place` so the rect and the draw agree.
+- **Activation is release-inside** (section "The activation rule" below): fires on a left release inside a press that began
   inside; dragging off cancels. A disabled button still takes (and swallows) the press so it never reaches what is
   behind it.
 - **A held press needs a `cancel_press()`** and its owner's call (a dialog forwards in `cancel_page_press()`).
 - **Every popup has a button** and the primary label is bold: `popups.md`.
-- Colours: `ui_colors::button_label`, `button_label_shadow`, `button_label_disabled`, `button_disabled_tint`; icon
+- Colours: `ui_colors::button_label`, `button_label_shadow`, `button_label_disabled`; icon
   button inks `ui_colors::icon_button_*`. Never a literal.
+
+## The activation rule: release-inside (HB-0618)
+
+- **The kit's one activation rule is release-inside** (HB-0618, 2026-10-16). A pressable that runs an action fires on
+  a left RELEASE inside a press that began inside it, and draws its pressed frame while held. That covers the kit
+  button, the icon button, the toggle (every checkbox row), the chip, the return pill and the window close X.
+  Dragging off before the release cancels. The pointer state is `press_state`, never hand-written hover booleans.
+  Selectors (a tab, a segmented choice, a list row, opening a dropdown) still pick on the press, because a pick is
+  not an action. Every release reaches every window and, in a dialog, its header, footer and body controls
+  wherever it lands; only the control that took the press fires or consumes it, so nothing stays armed.
+  `press_state::handle` is the one pointer core (kit_button, icon_button), and the button plays its own click.
+  A modal opening cancels what is held beneath it without a release: every held control (pressables, slider
+  and scrollbar thumbs, text drag-selects, a window move or resize) has a `cancel_press()`, a dialog forwards its
+  own in `cancel_page_press()`, and the in-game screen's chat block and NPC bar let go through the manager's
+  `set_on_modal_opened`. A new held control gets its `cancel_press()` and its owner's call in the same change.
 
 ## Latched and focused looks (HB-0620)
 
@@ -151,7 +170,7 @@ count).
 ```cpp
 // cooking_dialog: one member, the Max button beside it
 m_count.place(rect{group_x + count_stepper::stud_size + count_stepper::stud_gap, row_y, field_w, field_h});
-m_max.place(buttons, group_x + count_stepper::group_width(field_w) + max_gap, row_y);
+m_max.place(group_x + count_stepper::group_width(field_w) + max_gap, row_y);
 const int amount = m_count.value();
 ```
 

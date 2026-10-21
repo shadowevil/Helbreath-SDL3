@@ -1,6 +1,6 @@
 #include "account_create_screen.h"
 
-#include "asset_ids.h"
+#include "ui_slots.h"
 #include "content_box.h"
 #include "lang.h"
 #include "main_menu_screen.h"
@@ -35,10 +35,9 @@ namespace hb::client
 		m_boxes.activate(0);
 		m_password_hint = std::vformat(lang::get("account.password_hint"), std::make_format_args(password_max));
 		m_password_hint_x = field_x + field_width - context.font_general.measure_text(m_password_hint);
-		sprite& buttons = m_context.ui_widgets[ui_widgets::buttons];
 		for (std::size_t i = 0; i < m_buttons.size(); ++i)
 		{
-			m_buttons[i].place(buttons, button_xs[i], button_y);
+			m_buttons[i].place(button_xs[i], button_y);
 		}
 	}
 
@@ -125,7 +124,13 @@ namespace hb::client
 		request.name = m_username.get_value();
 		request.password = m_password.get_value();
 		request.email = m_email.get_value();
-		if (!m_request.begin(request.serialize()))
+		const auto sign = [request](std::int32_t window_offset) mutable
+		{
+			request.build =
+				hb::shared::net::make_build_token(hb::shared::net::account_create_request::id, window_offset);
+			return request.serialize();
+		};
+		if (!m_request.begin_signed(sign, m_context.session))
 		{
 			finish_request("account.error_connect", false);
 			return;
@@ -181,6 +186,19 @@ namespace hb::client
 			{
 				continue;
 			}
+			if (response->result == hb::shared::net::account_create_result::clock_skew)
+			{
+				const auto retry = m_request.retry_after_skew(response->server_window);
+				if (retry == server_request::skew_retry::retried)
+				{
+					return; // resent once with the server's window
+				}
+				if (retry == server_request::skew_retry::connect_failed)
+				{
+					finish_request("account.error_connect", false);
+					return;
+				}
+			}
 			switch (response->result)
 			{
 			case hb::shared::net::account_create_result::ok:
@@ -191,6 +209,10 @@ namespace hb::client
 				break;
 			case hb::shared::net::account_create_result::invalid_input:
 				finish_request("account.error_invalid", false);
+				break;
+			case hb::shared::net::account_create_result::build_mismatch:
+			case hb::shared::net::account_create_result::clock_skew:
+				finish_request("login.error_build_mismatch", false);
 				break;
 			case hb::shared::net::account_create_result::server_error:
 			default:
@@ -213,12 +235,13 @@ namespace hb::client
 
 		sprite& box = m_context.ui_widgets[ui_widgets::content_box];
 		// the plate stretches to the title it carries (content_box.h), so a long one is never clipped
+		const title_plate plate =
+			content_box_title_plate(box, m_context.font_title, lang::get("account.title"), panel_area.width);
 		draw_content_box(target, box, panel_area,
 		                 content_box_style{.thick_frame = true, .header = 2, .show_label = true,
-		                                   .label_min_width = content_box_title_plate_width(
-		                                       box, m_context.font_title, lang::get("account.title")),
+		                                   .label_min_width = plate.plate_w, .label_extra_height = plate.extra_h,
 		                                   .bottom_ornament = true});
-		draw_content_box_title(target, box, panel_area, m_context.font_title, lang::get("account.title"));
+		draw_content_box_title(target, box, panel_area, m_context.font_title, plate);
 
 		font& regular = m_context.font_general;
 		const std::array<std::string_view, field_count> labels{

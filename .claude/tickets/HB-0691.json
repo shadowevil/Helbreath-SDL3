@@ -1,0 +1,20 @@
+{
+  "id": "HB-0691",
+  "summary": "Debug performance overlay: draw calls and at-a-glance perf measurements",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-20T19:03:56Z",
+  "updated": "2026-10-20T19:54:58Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0685"
+    ]
+  },
+  "body": "User, 2026-10-20: 'Can we enhance the performance overlay to show draw calls, more information at a glance that are performance measurements a debug user might want to see'. Existing pieces: the user FPS read-out (draw_fps_counter, game_settings fps_readout) and the debug overlay (in_game_screen_debug_overlays.cpp); frame_timing.*; the testing-only draw counter (hb_probe draw_stats, sdl_renderer COUNT_DRAW). Sequenced after the HB-0685 text batch lands (sdl_renderer/renderer.h in flight).\n"
+}

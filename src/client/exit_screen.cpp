@@ -1,6 +1,6 @@
 #include "exit_screen.h"
 
-#include "asset_ids.h"
+#include "ui_slots.h"
 #include "content_box.h"
 #include "lang.h"
 #include "sprite.h"
@@ -79,7 +79,7 @@ namespace hb::client
 	void exit_screen::render(renderer& target)
 	{
 		target.clear(background_color);
-		m_context.ui_screens[ui_screens::quit].draw_screen_cover(target, ui_screens::quit_page);
+		m_context.ui_screens[ui_screens::quit].draw_screen_cover(target, only_frame);
 
 		sprite& box = m_context.ui_widgets[ui_widgets::content_box];
 		draw_content_box(target, box, m_panel,

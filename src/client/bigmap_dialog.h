@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ui_slots.h" // ui_widgets::widget_state
 #include "dialog.h"
 #include "ui_press_state.h"
 
@@ -59,14 +60,8 @@ namespace hb::client
 		[[nodiscard]] double clamp_zoom(const rect& open_area, double zoom) const; // into [fit .. min(max, finest LOD)]
 		void zoom_about(const rect& open_area, int cursor_x, int cursor_y, double factor); // zoom toward the cursor
 
-		// the close button's frame offsets from bigmap_close_normal
-		enum class close_state : std::uint8_t
-		{
-			normal,
-			hover,
-			pressed,
-		};
-		[[nodiscard]] close_state close_look() const;
+		// the close button's look: normal, hover or pressed (the bigmap sheet has no disabled frame)
+		[[nodiscard]] ui_widgets::widget_state close_look() const;
 
 		// the bar at 100% (in_game_screen's), the floor until the manager hands over the real one
 		static constexpr int action_bar_height = 82;

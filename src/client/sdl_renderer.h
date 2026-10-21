@@ -13,6 +13,7 @@
 
 struct SDL_Renderer;
 struct SDL_Texture;
+struct SDL_FColor;
 struct SDL_FRect;
 struct SDL_Vertex;
 // SDL GPU types forward-declared so this header does not pull SDL_gpu.h into every includer.
@@ -101,6 +102,8 @@ namespace hb::client
 		void begin_draw_bounds() override;
 		[[nodiscard]] bool end_draw_bounds(rect& bounds) override;
 #ifdef DEF_CLAUDE_TESTING
+		[[nodiscard]] draw_stats last_draw_stats() const override;
+		[[nodiscard]] draw_stats building_draw_stats() const override;
 		void debug_blit_depth() override;
 		[[nodiscard]] bool debug_read_occluder(int x, int y, color& out) override;
 #endif
@@ -143,6 +146,9 @@ namespace hb::client
 		                        const quad_corners& corner_ys, const color& tint) override;
 		void draw_quads_additive(const texture& source_texture, const rect& source,
 		                         std::span<const tinted_quad> quads) override;
+		void draw_pixel_quads(const texture& source_texture, std::span<const pixel_quad> quads,
+		                      const color& tint, pixel_blend blend) override;
+		void draw_text_quads(const texture& atlas, std::span<const text_quad> quads, bool additive) override;
 		void fill_rect(const rect& area, const color& fill) override;
 
 		// clip and scale scopes
@@ -156,7 +162,7 @@ namespace hb::client
 		void pop_translation() override;
 
 #ifdef DEF_CLAUDE_TESTING
-		bool save_screenshot(const std::filesystem::path& output_path) override;
+		bool save_screenshot(const std::filesystem::path& output_path, const rect& region, bool return_early) override;
 		void set_render_scale(float scale_x, float scale_y) override;
 		void set_shader_probe(bool enabled) override;
 		void agent_set_cursor(int logical_x, int logical_y) override;
@@ -375,6 +381,8 @@ namespace hb::client
 		// Logs a refused blend once per `flag`; the caller says what the player loses.
 		void warn_blend_unsupported(bool& flag, std::string_view blend_name, std::string_view consequence);
 #ifdef DEF_CLAUDE_TESTING
+		// Counts one textured draw and, when `drawn` is not the previous draw's texture, one texture change.
+		void note_texture_draw(const SDL_Texture* drawn);
 		// Counts one successful blended draw on the frame, by which blend it used (the perf.frame marks).
 		void note_blend_draw(std::uint32_t blend);
 #endif
@@ -385,6 +393,30 @@ namespace hb::client
 		// bounds noted, exactly as render_quad does for a single quad.
 		void quad_vertices(const quad_corners& corner_xs, const quad_corners& corner_ys, const color& tint,
 		                   const quad_corners& corner_us, const quad_corners& corner_vs, SDL_Vertex* out);
+
+		// SDL_BLENDMODE_BLEND, the ordinary alpha-over blend (this header does not include SDL; the .cpp asserts it)
+		static constexpr std::uint32_t sdl_blend_alpha = 1;
+		// How submit_quad_batch draws: the blend for this draw only, whether the pixel-art filter replaces the
+		// texture's own for it, and whether UI anti-aliasing may bind around it (as for one draw_tinted_scaled).
+		struct quad_batch_style
+		{
+			std::uint32_t blend = sdl_blend_alpha; // an SDL_BlendMode
+			bool pixel_art = false;
+			bool ui_aa = false;
+		};
+		// The ONE batched-quad draw behind draw_text_quads, draw_pixel_quads and draw_quads_additive: `write(index,
+		// texture_w, texture_h, out)` fills quad `index`'s four vertices (TL, TR, BR, BL), its bounds the caller's;
+		// this adds the two triangles each, sets the style, counts and submits ONE SDL_RenderGeometry, and restores the
+		// shared texture. False, with nothing drawn, when the texture has no size or the backend refuses the blend.
+		template <typename quad_writer>
+		bool submit_quad_batch(const sdl_texture& source, std::size_t quad_count, const quad_batch_style& style,
+		                       quad_writer&& write);
+		// A tint as the vertex colour SDL would use for it as a colour and alpha mod (each channel over 255).
+		[[nodiscard]] static SDL_FColor vertex_color_of(const color& tint);
+		// One axis-aligned quad's four vertices (TL, TR, BR, BL) from its corner positions and texture coordinates,
+		// laid out as SDL_RenderTexture lays out its own quad.
+		static void rect_vertices(float x0, float y0, float x1, float y1, float u0, float v0, float u1, float v1,
+		                          const SDL_FColor& tint, SDL_Vertex* out);
 
 		// (re)computes m_ui_width for the current output, aspect, and fill mode, and applies the UI presentation
 		void apply_ui_present();
@@ -423,7 +455,7 @@ namespace hb::client
 		SDL_GPUShader* m_depth_shader = nullptr;
 		std::array<SDL_GPURenderState*, depth_state_pool_size> m_depth_states{};
 		std::size_t m_depth_state_next = 0; // the pool's next turn
-		// draw_quads_additive's vertex and index scratch, kept so a batch never allocates once warm
+		// submit_quad_batch's vertex and index scratch, kept so a batch never allocates once warm
 		std::vector<SDL_Vertex> m_quad_batch_vertices;
 		std::vector<int> m_quad_batch_indices;
 		SDL_GPUSampler* m_point_sampler = nullptr; // shared by every stamp reader
@@ -534,6 +566,10 @@ namespace hb::client
 		bool m_output_space = false;       // between enter_output_space and leave_output_space
 		std::uint64_t m_frame_serial = 0;  // advanced by present()
 #ifdef DEF_CLAUDE_TESTING
+		draw_stats m_draw_stats_building;      // this frame, filled by note_texture_draw
+		draw_stats m_draw_stats_last;          // the last presented frame
+		const SDL_Texture* m_last_drawn_texture = nullptr;
+		bool m_in_world_layer = false;         // between begin_world_layer and the end_world_layer composite
 		bool m_render_scaled = false;      // set_render_scale is not 1:1 (the debug map overview)
 		// the bridge's injected cursor (logical) and the real mouse (window points) when it was injected; the
 		// injected one stands only while the real mouse has not moved since

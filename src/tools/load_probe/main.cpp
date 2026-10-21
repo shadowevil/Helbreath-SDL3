@@ -115,7 +115,8 @@ namespace hb::tools
 	// Sends a request and waits for its typed response, draining the entered bots while it waits.
 	template <typename response_type, typename request_type>
 	std::optional<response_type> load_probe::request(connection& conn, const request_type& outgoing,
-	                                                 std::vector<bot>& entered, std::vector<message>& scratch)
+	                                                 std::vector<bot>& entered, std::vector<message>& scratch,
+	                                                 std::string_view label, bool report)
 	{
 		conn.queue_message(outgoing.serialize());
 		const auto deadline = clock_type::now() + seconds_to_duration(request_timeout_seconds);
@@ -127,17 +128,24 @@ namespace hb::tools
 				return std::nullopt;
 			}
 			received.clear();
-			if (!conn.pump_receive(received))
-			{
-				return std::nullopt;
-			}
+			// Frames that arrived together with the close still count: a refused build is answered, then closed, so
+			// the reply and the end of the stream land in one read (HB-0573).
+			const bool alive = conn.pump_receive(received);
 			for (const auto& incoming : received)
 			{
 				auto response = response_type::deserialize(incoming);
 				if (response.has_value())
 				{
+					if (report)
+					{
+						hb::log::info("RESULT {} {}", label, static_cast<int>(response->result));
+					}
 					return response;
 				}
+			}
+			if (!alive)
+			{
+				return std::nullopt;
 			}
 			drain(entered, scratch);
 			std::this_thread::yield();
@@ -151,6 +159,7 @@ namespace hb::tools
 		using namespace hb::shared::net;
 
 		const std::string number = std::format("{:04}", index + 1);
+		const bool report = index == 0; // RESULT lines for the first bot only
 		const std::string account = run.prefix + "a" + number;
 		const std::string character = run.prefix + "c" + number;
 
@@ -166,7 +175,9 @@ namespace hb::tools
 		account_request.name = account;
 		account_request.password = bot_password;
 		account_request.email = bot_email;
-		const auto account_reply = request<account_create_response>(*login, account_request, entered, scratch);
+		account_request.build = make_build_token(account_create_request::id);
+		const auto account_reply = request<account_create_response>(*login, account_request, entered, scratch,
+		                                                             "account_create_response", report);
 		if (!account_reply.has_value() || (account_reply->result != account_create_result::ok &&
 		                                   account_reply->result != account_create_result::name_taken))
 		{
@@ -174,8 +185,9 @@ namespace hb::tools
 			return std::nullopt;
 		}
 
-		const auto login_reply =
-			request<login_response>(*login, login_request{account, std::string{bot_password}}, entered, scratch);
+		const auto login_reply = request<login_response>(
+			*login, login_request{account, std::string{bot_password}, make_build_token(login_request::id)}, entered, scratch,
+			"login_response", report);
 		if (!login_reply.has_value() || login_reply->result != login_result::ok)
 		{
 			hb::log::error("load: login failed for '{}'", account);
@@ -190,9 +202,15 @@ namespace hb::tools
 			create.account = account;
 			create.password = bot_password;
 			create.name = character;
-			create.look = {}; // all-zero appearance is valid
+			// appearance_colors ids start at 1 (0 is never valid), so id 1 is a row every world holds
+			constexpr std::uint8_t first_palette_id = 1;
+			create.look.skin = first_palette_id;
+			create.look.hair_color = first_palette_id;
+			create.look.underwear_color = first_palette_id;
+			create.build = make_build_token(character_create_request::id);
 			create.stats = new_character_stats;
-			const auto create_reply = request<character_create_response>(*login, create, entered, scratch);
+			const auto create_reply = request<character_create_response>(*login, create, entered, scratch,
+			                                                             "character_create_response", report);
 			if (!create_reply.has_value() || create_reply->result != character_create_result::ok)
 			{
 				hb::log::error("load: character '{}' could not be created (result {})", character,
@@ -201,8 +219,9 @@ namespace hb::tools
 			}
 		}
 
-		const auto enter = request<enter_game_response>(
-			*login, enter_game_request{account, std::string{bot_password}, character}, entered, scratch);
+		const auto enter_request =
+			enter_game_request{account, std::string{bot_password}, character, make_build_token(enter_game_request::id)};
+		const auto enter = request<enter_game_response>(*login, enter_request, entered, scratch, "enter_game_response", report);
 		if (!enter.has_value() || enter->result != enter_game_result::ok)
 		{
 			hb::log::error("load: enter-game denied for '{}' (result {})", character,
@@ -220,7 +239,8 @@ namespace hb::tools
 		world_enter_request world_request;
 		world_request.character = character;
 		world_request.ticket = enter->ticket;
-		const auto spawn = request<world_enter_response>(*world, world_request, entered, scratch);
+		world_request.build = make_build_token(world_enter_request::id);
+		const auto spawn = request<world_enter_response>(*world, world_request, entered, scratch, "world_enter_response", report);
 		if (!spawn.has_value() || spawn->result != world_enter_result::ok)
 		{
 			hb::log::error("load: world entry denied for '{}'", character);

@@ -1,14 +1,14 @@
 {
   "id": "HB-0602",
   "summary": "Retire unused bag ceiling helpers (slots_under_ceiling, bag_slot_ceiling)",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "server",
   "target_patch": "next",
   "tags": [],
   "author": "pm",
   "created": "2026-10-15T16:19:45Z",
-  "updated": "2026-10-15T16:19:45Z",
+  "updated": "2026-10-20T15:33:57Z",
   "links": {
     "commits": [],
     "files": [],
@@ -16,5 +16,5 @@
       "HB-0593"
     ]
   },
-  "body": "Found 2026-10-15 (HB-0593 review): slots_under_ceiling (world_runtime.h:1886, world_runtime_inventory.cpp:627) has no callers since HB-0593's force ceiling became 1.5x; stale comment at world_runtime.h:263. bag_slot_ceiling plus bag_ceiling_headroom_divisor / bag_ceiling_floor are kept alive only by self-tests (world_runtime_self_test.cpp:12542, world_runtime_self_test_item_commands.cpp:253). Retire them (retire-unused rule) and drop or rewrite those tests.\n"
+  "body": "Found 2026-10-15 (HB-0593 review): slots_under_ceiling (world_runtime.h:1886, world_runtime_inventory.cpp:627) has no callers since HB-0593's force ceiling became 1.5x; stale comment at world_runtime.h:263. bag_slot_ceiling plus bag_ceiling_headroom_divisor / bag_ceiling_floor are kept alive only by self-tests (world_runtime_self_test.cpp:12542, world_runtime_self_test_item_commands.cpp:253). Retire them (retire-unused rule) and drop or rewrite those tests.\n\nUser 2026-10-20: \"Closing is fine.\" Helpers are used by plan_starter_items; only the stale comment was fixed.\n"
 }

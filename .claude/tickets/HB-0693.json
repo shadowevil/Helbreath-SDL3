@@ -1,0 +1,18 @@
+{
+  "id": "HB-0693",
+  "summary": "hb_widgets: screen/prefix filter",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-20T19:31:26Z",
+  "updated": "2026-10-20T19:31:26Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User brief 2026-10-20 (Oct 16-20 subagent analysis): hb_widgets took 219 calls and 378k chars of output; agents use it to look up widget ids. Add a screen and id-prefix filter so a lookup returns a few rows."
+}

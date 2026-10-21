@@ -67,8 +67,8 @@ namespace hb::client
 		int m_content_h = placeholder_content_h; // fitted in on_open; drives page_content_height + the panel size
 
 		rect m_item_box{};
-		kit_button m_yes{ui_widgets::kit_btn_l_normal, kit_button_role::primary};
-		kit_button m_no{ui_widgets::kit_btn_l_normal};
+		kit_button m_yes{ui_widgets::button_width::l, kit_button_role::primary};
+		kit_button m_no{ui_widgets::button_width::l};
 		toggle m_skip; // the "skip this dialog" checkbox (applied only on a confirmed Yes)
 	};
 

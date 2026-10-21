@@ -1,6 +1,6 @@
 """Dev test-account pool (HB-0205): stored accounts, each with ONE kitted character, leased out by the PM.
 
-The store is working/test_accounts/accounts.json - gitignored with the rest of working/, never committed.
+The store is .claude/scratch/test_accounts/accounts.json - gitignored with the rest of .claude/scratch/, never committed.
 The PM (main session) is its only writer (user rule 2026-09-30): an agent asks the PM for an account
 (SendMessage to "main": purpose, how long), the PM checks one out, which resets its character to the
 standard kit (stage/server/db/dev/player_test_kit_fixture.sql), and replies with the names. The agent reads
@@ -9,7 +9,7 @@ done, and the PM releases it. The mutating commands need --pm: a speed bump agai
 
 	python src/tools/test_accounts/test_accounts.py list
 	python src/tools/test_accounts/test_accounts.py show --account pool03
-	python src/tools/test_accounts/test_accounts.py password --account pool03 --identity-file <working/.../ident.json>
+	python src/tools/test_accounts/test_accounts.py password --account pool03 --identity-file <.claude/scratch/.../ident.json>
 	python src/tools/test_accounts/test_accounts.py provision --pm [--count 10] [--port 8797]
 	python src/tools/test_accounts/test_accounts.py checkout --pm --by "test: HB-0190 sell check" [--account pool03]
 	python src/tools/test_accounts/test_accounts.py kit --pm --account pool03
@@ -17,11 +17,11 @@ done, and the PM releases it. The mutating commands need --pm: a speed bump agai
 	python src/tools/test_accounts/test_accounts.py release --pm --stale-hours 12
 
 Passwords never reach the console: every printed line goes through `out`, which masks every password the
-store holds, and the only CLI form of a password is an hb_driver identity file under working/. Store writes
+store holds, and the only CLI form of a password is an hb_driver identity file under .claude/scratch/. Store writes
 happen under an exclusive lock file, as a temp file + os.replace. Accounts and characters are made through the
 real client and login server (salted, peppered hashes), never written by hand. Stdlib only; ASCII output.
 
-Snapshots: `provision` takes one db_snapshot.ps1 set of hb_player before its FIRST kit, since that run writes
+Snapshots: `provision` takes one db_snapshot.py set of hb_player before its FIRST kit, since that run writes
 freshly minted characters in bulk. A checkout's kit does not: it rewrites one disposable pool character, the
 fixture is one transaction that refuses before writing, and a full hb_player dump per lease would pile up
 sets far faster than the 48-hour purge clears them.
@@ -51,9 +51,9 @@ from hb_driver import player_db  # noqa: E402
 from hb_driver import running  # noqa: E402
 from hb_driver import server_logs  # noqa: E402
 
-default_store_path = os.path.join(repo_root, "working", "test_accounts", "accounts.json")
+default_store_path = os.path.join(repo_root, ".claude", "scratch", "test_accounts", "accounts.json")
 fixture_path = os.path.join(repo_root, "stage", "server", "db", "dev", "player_test_kit_fixture.sql")
-db_schemas_script = os.path.join(repo_root, "src", "tools", "scripts", "db_schemas.ps1")
+db_schemas_script = os.path.join(repo_root, "src", "tools", "scripts", "db_schemas.py")
 
 store_version = 1
 account_prefix = "pool"
@@ -79,8 +79,8 @@ replace_retry_s = 0.05
 kit_timeout_s = 180.0
 stderr_tail_lines = 6
 
-# The fixture takes its target as two session variables (HB-0190). -Query sets them first, in the same mysql
-# session as -InputFile (Invoke-HbMysql pipes the query text, then the file, into one mysql.exe).
+# The fixture takes its target as two session variables (HB-0190). --query sets them first, in the same mysql
+# session as --input-file (python src/tools/scripts/db_schemas.py sends the query text, then the file, to one mysql.exe).
 kit_parameters_query = "SET @kit_account = '{}', @kit_character = '{}'"
 # Each guard's CHECK name is the fixture's refusal text ("... nothing_was_changed").
 kit_refusal_pattern = re.compile(r"\bkit_[a-z_]+_nothing_was_changed\b")
@@ -321,11 +321,10 @@ def world_presence(records, character, character_id):
 
 
 def kit_command(account, character):
-	"""The PowerShell argv that runs the fixture itself, its two parameters set by -Query in the same session."""
-	query = kit_parameters_query.format(checked_name(account), checked_name(character)).replace("'", "''")
-	script = ("$ErrorActionPreference = 'Stop'; . '{}'; Invoke-HbMysql -AllowWrite -Schema {} -Query '{}' "
-	          "-InputFile '{}' | Out-Null").format(db_schemas_script, player_db.player_schema, query, fixture_path)
-	return ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script]
+	"""The argv that runs the fixture itself, its two parameters set by --query in the same session."""
+	query = kit_parameters_query.format(checked_name(account), checked_name(character))
+	return [sys.executable, db_schemas_script, "--allow-write", "--schema", player_db.player_schema, "--query", query,
+	        "--input-file", fixture_path]
 
 
 def kit_failure(character, text):
@@ -742,7 +741,7 @@ def command_kit(args, the_pool):
 def build_parser():
 	parser = argparse.ArgumentParser(description="Dev test-account pool (HB-0205). Agents: ask the PM for an "
 	                                             "account; list / show / password are read-only.")
-	parser.add_argument("--store", default=default_store_path, help="the store (under working/); default %(default)s")
+	parser.add_argument("--store", default=default_store_path, help="the store (under .claude/scratch/); default %(default)s")
 	commands = parser.add_subparsers(dest="command", required=True)
 
 	def pm_flag(sub):
@@ -759,7 +758,7 @@ def build_parser():
 	password = commands.add_parser("password", help="write a CHECKED-OUT entry as an hb_driver identity file "
 	                                               "(read-only on the store; never prints the password)")
 	password.add_argument("--account", required=True)
-	password.add_argument("--identity-file", required=True, help="absolute path under working/")
+	password.add_argument("--identity-file", required=True, help="absolute path under .claude/scratch/")
 	password.set_defaults(handler=command_password)
 
 	provision = commands.add_parser("provision", help="create missing or stale accounts + characters, kit them")

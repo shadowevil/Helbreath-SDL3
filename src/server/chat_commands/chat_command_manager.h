@@ -1,9 +1,9 @@
 #pragma once
 
 #include "server/chat_commands/chat_command.h"
-#include "server/chat_commands/chat_command_id.h"
 
 #include "shared/db/database.h"
+#include "shared/game/chat_command_id.h"
 #include "shared/game/chat_command_parse.h"
 
 #include <cstddef>
@@ -17,6 +17,9 @@
 
 namespace hb::server::chat_commands
 {
+
+	// The ids live in shared/ (HB-0617); every command file here names them unqualified.
+	using hb::shared::game::chat_command_id;
 
 	// HB-0478: the chat commands the world runs, by id. The classes register at boot (all_chat_commands.h); the
 	// hb_world rows load beside them, and link() pairs the two: a row with no class, or a class with no usable row,

@@ -1,6 +1,6 @@
 #include "stat_allocate_dialog.h"
 
-#include "asset_ids.h"
+#include "ui_slots.h"
 #include "sound_manager.h"
 #include "content_box.h" // kit_button
 #include "font.h"
@@ -139,7 +139,7 @@ namespace hb::client
 		return 0; // fixed-size window, never scrolls (everything fits the content rect)
 	}
 
-	void stat_allocate_dialog::layout_page(int /*page*/, const rect& area, int /*top_y*/, screen_context& ctx)
+	void stat_allocate_dialog::layout_page(int /*page*/, const rect& area, int /*top_y*/, screen_context& /*ctx*/)
 	{
 		const int rows_top = area.y + content_pad + points_line_h + header_gap;
 		const int minus_x = area.x + area.width - content_pad - stepper_size;
@@ -156,9 +156,8 @@ namespace hb::client
 			m_steppers[idx].set_enabled(m_staged[idx] > 0, points_remaining() > 0 && projected < m_cap);
 		}
 		// Apply / Reset, centred as a pair along the bottom
-		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
-		const int by = area.y + area.height - m_apply.frame_size(buttons).height - btn_bottom_pad;
-		kit_button::place_centred_pair(buttons, m_apply, m_reset, area, by, btn_gap);
+		const int by = area.y + area.height - m_apply.frame_size().height - btn_bottom_pad;
+		kit_button::place_centred_pair(m_apply, m_reset, area, by, btn_gap);
 	}
 
 	void stat_allocate_dialog::render_contents(renderer& target, int /*page*/, const rect& area, screen_context& ctx)

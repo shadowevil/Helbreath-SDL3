@@ -40,6 +40,10 @@
   <PropertyGroup>
     <LocalDebuggerWorkingDirectory>$(SolutionDir)bin\client\</LocalDebuggerWorkingDirectory>
     <DebuggerFlavor>WindowsLocalDebugger</DebuggerFlavor>
+    <!-- Debug is client_d.exe, Release is client.exe (HB-0683): both live side by side in bin/client.
+         The linker's default PDB name follows TargetName, so client_d.pdb / client.pdb. -->
+    <TargetName Condition="'$(Configuration)'=='Debug'">client_d</TargetName>
+    <TargetName Condition="'$(Configuration)'!='Debug'">client</TargetName>
   </PropertyGroup>
   <ItemDefinitionGroup>
     <ClCompile>
@@ -56,6 +60,7 @@
     <ClCompile Include="agent_bridge.cpp" />
     <ClCompile Include="agent_journal.cpp" />
     <ClCompile Include="frame_timing.cpp" />
+    <ClCompile Include="perf_panel.cpp" />
     <ClCompile Include="packet_journal.cpp" />
     <ClCompile Include="process_memory.cpp" />
     <ClCompile Include="ambient_director.cpp" />
@@ -93,6 +98,7 @@
     <ClCompile Include="bigmap_dialog.cpp" />
     <ClCompile Include="entering_dialog.cpp" />
     <ClCompile Include="content_box.cpp" />
+    <ClCompile Include="nine_slice_batch.cpp" />
     <ClCompile Include="dialog.cpp" />
     <ClCompile Include="drag_broker.cpp" />
     <ClCompile Include="connection_lost_dialog.cpp" />
@@ -230,6 +236,7 @@
     <ClCompile Include="sprite_collection.cpp" />
     <ClCompile Include="pixel_art_upscaler.cpp" />
     <ClCompile Include="sharp_resampler.cpp" />
+    <ClCompile Include="backdrop_flames.cpp" />
     <ClCompile Include="ui_frame_sizes.cpp" />
     <ClCompile Include="tile_atlas.cpp" />
     <ClCompile Include="tile_sheet_cache.cpp" />
@@ -278,6 +285,7 @@
     <ClInclude Include="agent_bridge.h" />
     <ClInclude Include="agent_journal.h" />
     <ClInclude Include="frame_timing.h" />
+    <ClInclude Include="perf_panel.h" />
     <ClInclude Include="packet_journal.h" />
     <ClInclude Include="process_memory.h" />
     <ClInclude Include="agent_widget.h" />
@@ -298,6 +306,7 @@
     <ClInclude Include="bigmap_dialog.h" />
     <ClInclude Include="entering_dialog.h" />
     <ClInclude Include="content_box.h" />
+    <ClInclude Include="nine_slice_batch.h" />
     <ClInclude Include="dialog.h" />
     <ClInclude Include="connection_lost_dialog.h" />
     <ClInclude Include="mailbox_dialog.h" />
@@ -316,7 +325,7 @@
     <ClInclude Include="ui_typewriter.h" />
     <ClInclude Include="appearance_colors.h" />
     <ClInclude Include="attribute_labels.h" />
-    <ClInclude Include="asset_ids.h" />
+    <ClInclude Include="ui_slots.h" />
     <ClInclude Include="clipboard.h" />
     <ClInclude Include="events.h" />
     <ClInclude Include="exit_screen.h" />
@@ -457,6 +466,7 @@
     <ClInclude Include="sprite_collection.h" />
     <ClInclude Include="pixel_art_upscaler.h" />
     <ClInclude Include="sharp_resampler.h" />
+    <ClInclude Include="backdrop_flames.h" />
     <ClInclude Include="ui_frame_sizes.h" />
     <ClInclude Include="stb_config.h" />
     <ClInclude Include="tile_atlas.h" />
@@ -487,6 +497,21 @@
     </ProjectReference>
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <!-- No raw keys (user rule 2026-10-17; replaced the LK1 hook 2026-10-20): every lang id the client names must
+       exist in data/lang.json inside general.hba. Exit 1 lists each raw key as an error and fails the build;
+       exit 2 (the check could not run, e.g. no hbacli) is an error in Release and a warning in Debug; any other
+       code (python missing, a crash) is an error. Skipped when no client source and no
+       general.hba changed since the last pass (the stamp), so an unchanged build pays nothing (~1.8 s when it runs). -->
+  <Target Name="CheckLangKeys" BeforeTargets="ClCompile" Inputs="@(ClCompile);@(ClInclude);$(SolutionDir)stage\client\data\general.hba" Outputs="$(IntDir)lang_keys.stamp">
+    <Exec Command="python &quot;$(SolutionDir)src\tools\scripts\check_lang_keys.py&quot; --root &quot;$(SolutionDir).&quot;" IgnoreExitCode="true">
+      <Output TaskParameter="ExitCode" PropertyName="LangKeysExit" />
+    </Exec>
+    <Error Condition="'$(LangKeysExit)'=='1'" Text="Raw lang keys found (listed above): add each id to data/lang.json in general.hba." />
+    <Error Condition="'$(LangKeysExit)'=='2' and '$(Configuration)'=='Release'" Text="check_lang_keys could not run; a Release build must have its lang keys checked." />
+    <Warning Condition="'$(LangKeysExit)'=='2' and '$(Configuration)'!='Release'" Text="check_lang_keys could not run; lang keys were not checked." />
+    <Error Condition="'$(LangKeysExit)'!='0' and '$(LangKeysExit)'!='1' and '$(LangKeysExit)'!='2'" Text="check_lang_keys failed to run (exit $(LangKeysExit)); is python on PATH?" />
+    <Touch Condition="'$(LangKeysExit)'=='0'" Files="$(IntDir)lang_keys.stamp" AlwaysCreate="true" />
+  </Target>
   <!-- Deploy the client run folder (bin/client) after every build via the shared, idempotent
        per-side deploy: client-private assets (the data/*.hba archive set) plus the client's OWN
        copy of the shared .map files - and NOTHING else (no server db, no *.mapobj.json/
@@ -494,11 +519,11 @@
        and server share only compiled code, never a data tree. build/ is throw-away, so we also
        pull the freshly built exe + runtime dlls out of it to keep bin/client self-contained. -->
   <Target Name="DeployClientAssets" AfterTargets="Build">
-    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(SolutionDir)src\tools\scripts\deploy_assets.ps1&quot; -Side client -Dest &quot;$(SolutionDir)bin\client&quot;" />
+    <Exec Command="python &quot;$(SolutionDir)src\tools\scripts\deploy_assets.py&quot; --side client --dest &quot;$(SolutionDir)bin\client&quot;" />
     <ItemGroup>
       <!-- The client's own non-system run-time DLLs, named explicitly: $(OutDir) is shared with the
            servers, so a glob would ship any server-side DLL that lands there. Add a DLL here only
-           when client.exe imports it (dumpbin /dependents). -->
+           when the client exe imports it (dumpbin /dependents). -->
       <ClientRuntimeDll Include="$(OutDir)SDL3.dll" />
     </ItemGroup>
     <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(SolutionDir)bin\client" SkipUnchangedFiles="true" />

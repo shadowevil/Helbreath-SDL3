@@ -1,5 +1,5 @@
-"""check_lang_keys.py - the build-time half of "no raw keys" (user rule 2026-10-17). STAGED for review; install target
-src/tools/scripts/check_lang_keys.py.
+"""check_lang_keys.py - "no raw keys" (user rule 2026-10-17), run by every client build (client.vcxproj
+CheckLangKeys; it replaced the LK1 hook on 2026-10-20). A raw key fails the build.
 
 Reads every lang id src/client names and checks it exists in data/lang.json inside stage/client/data/general.hba (read
 through hbacli on a copy; the archive is never opened in place). Exit 0 = every id resolves, 1 = a raw key would show,
@@ -25,6 +25,7 @@ import tempfile
 ARCHIVE_REL = ("stage", "client", "data", "general.hba")
 ENTRY = "data/lang.json"
 HBACLI_REL = ("..", "hba-lib", "build", "bin", "x64", "release", "hbacli.exe")
+SCRATCH_REL = (".claude", "scratch", "tools", "check_lang_keys")
 SOURCE_DIR = ("src", "client")
 SOURCE_EXT = (".cpp", ".h")
 WAIVER = re.compile(r"//\s*lang-ok:\s*\S")
@@ -39,7 +40,9 @@ EXTRACT_TIMEOUT_S = 30
 
 def lang_ids(root, hbacli):
     archive = os.path.join(root, *ARCHIVE_REL)
-    with tempfile.TemporaryDirectory(prefix="check_lang_keys_") as tmp:
+    scratch = os.path.join(root, *SCRATCH_REL)  # never the system temp (user rule 2026-10-18)
+    os.makedirs(scratch, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="check_lang_keys_", dir=scratch) as tmp:
         copy = os.path.join(tmp, "general.hba")  # tmp is per process
         out = os.path.join(tmp, "lang.json")
         shutil.copyfile(archive, copy)
@@ -115,7 +118,8 @@ def main():
         return 2
     bad, prefix_literals = scan(root, keys)
     for f, ln, k, kind in bad:
-        print("RAW KEY %s:%d %s (%s) is not in lang.json" % (f, ln, k, kind))
+        # MSBuild's canonical error form, so the client build lists each raw key as an error
+        print("%s(%d): error RAWKEY: lang id '%s' (%s) is not in lang.json" % (os.path.join(root, f), ln, k, kind))
     print("check_lang_keys: %d lang ids, %d unresolved, %d prefix literals (built at run time, unchecked)"
           % (len(keys), len(bad), prefix_literals))
     return 1 if bad else 0

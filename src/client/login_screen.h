@@ -63,16 +63,7 @@ namespace hb::client
 		static constexpr color label_color = ui_colors::gold_label;
 		static constexpr color label_shadow_color = ui_colors::text_shadow;
 
-		// The two wall lanterns, in SOURCE-IMAGE pixels of the 1920x1080 login art, followed through the cover
-		// fit (estimated from the art); 25% dimmer than the menu's torches.
-		static constexpr std::array<backdrop_flame, 2> lanterns{{
-			{580, 250, 0.0},
-			{1340, 250, 2.5},
-		}};
 		static constexpr int glow_texture_size = 128;
-		static constexpr backdrop_flame_style lantern_style{.tint = ui_colors::backdrop_flame_tint,
-		                                                    .min_intensity = 0.375,           // the menu's 0.5 x 0.75
-		                                                    .max_intensity = 0.75};           // the menu's 1.0 x 0.75
 
 		// the remembered username, stored in the client's base directory (the asset root)
 		static constexpr std::string_view remembered_file_name = "remembered_account.txt";
@@ -118,8 +109,8 @@ namespace hb::client
 		bool m_waiting_shown = false; // the overlay advanced from Connecting to Waiting
 
 		// Login / Return, seated once in the constructor; the remember checkbox's pointer (it toggles on the release)
-		kit_button m_login{ui_widgets::kit_btn_l_normal};
-		kit_button m_return{ui_widgets::kit_btn_l_normal};
+		kit_button m_login{ui_widgets::button_width::l};
+		kit_button m_return{ui_widgets::button_width::l};
 		press_state m_remember_press;
 
 		bool m_remember = false;       // the remember-username checkbox state

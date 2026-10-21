@@ -18,7 +18,10 @@ User rulings, 2026-10-16 (binding):
 The decision list, top to bottom, first yes wins:
 
 1. Does the kit already do it? Look in the [catalogue](../ui-kit.md#kit-catalogue), then grep `src/client` for the
-   same draw or behaviour. Yes: use it. If the copy lives in a screen, lift it into the kit in this change.
+   same draw or behaviour (a `fill_rect` + `draw_outline` well, a scrubber's position maths, a list's row
+   hit-test, a lang template with one argument). Yes: use it, whether the copy is in the kit or in another
+   screen; if it lives in a screen, lift it into the kit in this change. Never paste it from a sibling screen or
+   pane (this replaced the old "fourth screen" threshold: the second copy is the trigger).
 2. Does a kit control exist that is "almost" it (a button that needs another look, a list that needs another
    row)? Yes: **extend it with a property** (section 2). Never a sibling class or function.
 3. Is it generic, i.e. will a second place use it or is it likely to (a button, field, list, popup, dialog design
@@ -51,7 +54,7 @@ const color& label_ink_for(kit_button_role role)
 Then: the new ink goes into `ui_colors.h` once; the hover, pressed, disabled, release-inside activation, click and
 `cancel_press()` are untouched because they were never copied; the catalogue row for `kit_button` gains the
 property in its text; and `buttons.md` gets the property listed under "Properties and variants". Callers write
-`kit_button m_delete{button_frame, kit_button_role::destructive};`.
+`kit_button m_delete{ui_widgets::button_width::m, kit_button_role::destructive};`.
 
 If the new look needs its own geometry or art, it still lives inside the control as a branch on the property with
 its own render path ("each property can have its own render path where it must").
@@ -73,7 +76,6 @@ its own render path ("each property can have its own render path where it must")
   widgets in `engine\ui\widgets` (`ui_icon_button`, `ui_badges`, `ui_return_pill`); list-popup family in
   `engine\ui\widgets\popups`. A new piece joins the filter of its siblings. A sub-filter needs a family (two or
   more units sharing a purpose) and a reason: no single-unit sub-filter, no two sub-filters for one purpose.
-  Check with `python -I -S .claude/hooks/audit_filters.py <repo>` (exit 0 clean).
 - Strings the piece shows are lang.json entries, supplied by the owning dialog; the kit holds no user-facing text.
 
 ## 4. Conventions the new piece must follow
@@ -89,14 +91,15 @@ its own render path ("each property can have its own render path where it must")
   `kit_border_px` / `kit_max_border_px`; never a literal radius or a thick border.
 - **Fonts from `screen_context`** (or the cache for a size none covers); titles use `font_title`.
 - **Measure once, draw many**: metrics, text widths and wraps are computed in the constructor or when the content or
-  width changes, cached, and `render()` only draws.
+  width changes, cached, and `render()` only draws. (`exit_screen` is the reference: it measures its farewell block and panel once in the constructor.)
 - **Formatted text goes through `rich_text`**; templates with arguments through `lang::format` / `lang::fill`.
 - **Strings are lang.json ids**, never literals; server content is data, never parsed.
 - **No magic numbers** (every literal a named `constexpr`), **ASCII only**, tabs, Allman braces, the true path on its
   own line, `unique_ptr` ownership, `hb::log` output.
 - **Reuse the kit**: buttons from `kit_button`, titles from the content-box helpers, panes from `two_pane`, lists
   from `row_list` / `list_popup_rows`, fields from `text_box`. One convention per control kind: if the new piece must
-  differ, change the convention in the kit, once, for every control.
+  differ, change the convention in the kit, once, for every control. Conventions: activation (press or release),
+  field look, scrollbar and popup chrome.
 - **Art is baked, never resized or sliced in code**: [art-on-the-asset](art-on-the-asset.md). A popup piece obeys
   [popups](popups.md).
 - Testing hooks (agent bridge widget reports) hang off `DEF_CLAUDE_TESTING` only.
@@ -104,7 +107,8 @@ its own render path ("each property can have its own render path where it must")
 ## 5. The doc steps (same change as the code)
 
 1. **Catalogue row** in [`../ui-kit.md`](../ui-kit.md) "Kit catalogue": job, piece (the type and the key
-   functions), file, and a link to the entry. A kit piece with no catalogue row is a review finding.
+   functions), file, and a link to the entry. A kit piece with no catalogue row is a review finding; that covers a new `ui_*` file or any helper a second
+   screen can call.
 2. **Entry file** `ui-kit/<entry>.md` from the skeleton below, or an added section in an existing entry when the
    piece is one control with its siblings (a new button look is `buttons.md`, not a new file). Lowercase,
    hyphenated; group where pieces are one control; do not create a file of a few hundred bytes.
@@ -165,3 +169,16 @@ inside a screen is a finding even with one user; a variant beside an existing co
 - Adding a control to the Settings window: add a `settings_catalog` row with the right `kind`; do not hand-place a
   widget in two Settings surfaces.
 - Adding a glyph: add its constant and its `baked_codepoints()` entry with the first draw call.
+
+### Why this file exists (the dev-22 audit)
+
+Why (the dev-22 audit, 2026-10-16): eight kit widgets added on that branch (HB-0560: `ui_dropdown`, `press_state`,
+`ui_badges`, `icon_button`, `message_input`, `return_pill`, `ui_conversation`, plus `tooltip_style`) never reached
+this file. Later work (the Social tab, mail) could not find them and wrote its own. The audit found:
+- four scrollbars, three list popups, four tooltip boxes and four item wells;
+- five plain-text wrap caches and four lang one-argument formatters;
+- a text area that re-implements half of `text_box`;
+- two click rules in one window;
+- one pane copied into its sibling.
+
+All of these passed twelve correctness reviews that had no kit check.

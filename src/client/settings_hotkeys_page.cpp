@@ -1,6 +1,6 @@
 #include "settings_hotkeys_page.h"
 
-#include "asset_ids.h"
+#include "ui_slots.h"
 #include "font.h"
 #include "game_settings.h"
 #include "lang.h"
@@ -15,13 +15,13 @@ namespace hb::client
 	namespace
 	{
 		// every binding shows in the widest kit frame, so "Ctrl+Shift+F12" fits
-		constexpr std::size_t binding_frame = ui_widgets::kit_btn_xl_normal;
+		constexpr ui_widgets::button_width binding_width = ui_widgets::button_width::xl;
 	} // namespace
 
 	settings_hotkeys_page::settings_hotkeys_page(const settings_row_style& style)
 		: m_rows(style)
 	{
-		m_buttons.assign(input_action_count, kit_button{binding_frame});
+		m_buttons.assign(input_action_count, kit_button{binding_width});
 		m_texts.assign(input_action_count, std::string{});
 	}
 
@@ -34,7 +34,7 @@ namespace hb::client
 	int settings_hotkeys_page::need_width(screen_context& ctx) const
 	{
 		font& body = ctx.dialog_font_regular;
-		const int button_w = kit_button::frame_size(ctx.ui_widgets[ui_widgets::buttons], binding_frame).width;
+		const int button_w = kit_button::frame_size(binding_width).width;
 		int need = 0;
 		for (const action_def& def : action_defs())
 		{
@@ -55,14 +55,14 @@ namespace hb::client
 		return m_rows.height(walk);
 	}
 
-	int settings_hotkeys_page::footer_need_width(screen_context& ctx) const
+	int settings_hotkeys_page::footer_need_width() const
 	{
-		return m_reset.frame_size(ctx.ui_widgets[ui_widgets::buttons]).width + 2 * footer_pad;
+		return m_reset.frame_size().width + 2 * footer_pad;
 	}
 
-	int settings_hotkeys_page::footer_need_height(screen_context& ctx) const
+	int settings_hotkeys_page::footer_need_height() const
 	{
-		return m_reset.frame_size(ctx.ui_widgets[ui_widgets::buttons]).height + 2 * footer_pad;
+		return m_reset.frame_size().height + 2 * footer_pad;
 	}
 
 	void settings_hotkeys_page::refresh_texts(screen_context& ctx)
@@ -107,7 +107,7 @@ namespace hb::client
 
 	void settings_hotkeys_page::render(renderer& target, screen_context& ctx)
 	{
-		sprite& kit = ctx.ui_widgets[ui_widgets::content_box];
+		sprite& scrollbar = ctx.ui_widgets[ui_widgets::scrollbar];
 		const settings_row_fonts fonts = fonts_of(ctx);
 		const std::span<const action_def> defs = action_defs();
 		section_band_walk walk = m_rows.walk(m_top_y);
@@ -115,15 +115,19 @@ namespace hb::client
 		{
 			const settings_row_view view = view_of(index, ctx);
 			m_buttons[static_cast<std::size_t>(defs[index].action)].set_latched(m_capturing == defs[index].action);
-			m_rows.draw_row(target, kit, index, view, fonts, m_area, walk.next(defs[index].section));
+			const section_band_walk::placement at = walk.next(defs[index].section);
+			// m_area spans the page's viewport vertically, so a row it does not touch is clipped away whole
+			if (m_rows.row_visible(at, m_area))
+			{
+				m_rows.draw_row(target, scrollbar, index, view, fonts, m_area, at);
+			}
 		}
 	}
 
-	void settings_hotkeys_page::place_reset(const rect& footer, screen_context& ctx)
+	void settings_hotkeys_page::place_reset(const rect& footer)
 	{
-		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
-		const rect size = m_reset.frame_size(buttons);
-		m_reset.place(buttons, footer.x + footer.width - footer_pad - size.width,
+		const rect size = m_reset.frame_size();
+		m_reset.place(footer.x + footer.width - footer_pad - size.width,
 		              footer.y + (footer.height - size.height) / 2);
 	}
 

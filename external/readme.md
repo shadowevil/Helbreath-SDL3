@@ -38,7 +38,7 @@ pinned to tag `v0.1.0-rc.24`. One thing about it differs from every other row he
   its backend at LINK time, not with a preprocessor switch. `sch_mariadb` is
   never built: upstream refuses both MySQL-family archives in one binary. `sch_mysql` needs
   `external/mysql` (Oracle's C client, `mysql/refresh.md`), whose DLLs reach `bin/server` through
-  `deploy_assets.ps1 -Side server`, never the shared build output the client deploy copies from.
+  `deploy_assets.py --side server`, never the shared build output the client deploy copies from.
 
 Its archives carry a `d` debug postfix, so `schemata.props` selects the file names per
 configuration rather than relying on the directory alone the way `hba.props` does.

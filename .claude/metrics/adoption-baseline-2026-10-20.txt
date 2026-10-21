@@ -1,0 +1,44 @@
+project: C:\Users\ShadowEvil\source\Helbreath-SDL\Helbreath
+transcripts: 10 main, 1179 subagent   unique tool calls: 102637   failed: 4196 (4.1%)
+
+A. ORIENTATION (subagent segments: each real dispatch or resume)
+   turns before first edit, segments that edited: n 551  median 19  p75 33  mean 25.1
+   segments with no edit (read-only work, or never reached an edit): 642
+
+B. DOCS (approximate for shell commands)  35.4M of 224.1M tool-output chars (15.8%)
+   file                                                  reads per read search srch chr
+   .claude/docs/agent_bridge_playbook.md                   363    22.8k    417     725k
+   .claude/docs/environment.md                             332     8.8k    613     909k
+   .claude/docs/team_workflow.md                           193    10.2k    190     426k
+   .claude/docs/hba-workbench-mcp.md                        97     8.6k    149     344k
+   .claude/agents/test.md                                   83    11.3k     75      53k
+   .claude/design                                           73     3.2k    479     749k
+   .claude/docs                                             56     4.3k    490     615k
+   .claude/docs/coding_standards/ui-kit.md                  84     6.6k    128     195k
+   .claude/design/plans/mysql_transition.md                 96     6.1k    105     135k
+   .claude/design/plans/db_off_tick.md                      30    18.3k     48      58k
+   .claude/docs/assets.md                                   74     5.0k    135     203k
+   CLAUDE.md                                                98     2.2k    265     334k
+
+C. FRICTION
+   hook denials: 529 (0.52 per 100 calls)
+     W2                 427 across 308 transcripts
+     W3                 102 across 82 transcripts
+   tool errors by tool (rate = errors per call of that tool):
+     PowerShell                                1604 of  12521 (12.8%)
+     Bash                                      1148 of  45837 (2.5%)
+     mcp__helbreath-client__hb_flow             158 of   1473 (10.7%)
+     mcp__helbreath-client__hb_batch            134 of   2721 (4.9%)
+     Edit                                       122 of   6653 (1.8%)
+     mcp__helbreath-client__hb_click_widget      40 of   1569 (2.5%)
+     mcp__hba-workbench__extract_entry           33 of    343 (9.6%)
+     mcp__helbreath-client__hb_clients           32 of    642 (5.0%)
+     Read                                        30 of   7600 (0.4%)
+     mcp__helbreath-client__hb_screenshot        26 of   1664 (1.6%)
+     mcp__hba-workbench__ping                    23 of     43 (53.5%)
+     mcp__helbreath-client__hb_cast_at           23 of     32 (71.9%)
+
+D. HABITS
+   heredoc-written scripts: 7490 (12.8 per 100 shell calls)
+   PowerShell code searches: 3932 (31.4 per 100 PowerShell calls); Grep tool calls: 3267
+   subagent reads of CLAUDE.md / agent briefs (already in context): 78

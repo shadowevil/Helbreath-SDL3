@@ -27,7 +27,7 @@ batch/injection harnesses; any new testing capability hangs off the bridge rathe
 
 1. Build + run a **debug** client (from `bin/client`), in a **real window** - not
    `SDL_VIDEODRIVER=offscreen`, which silently drops it onto the software renderer while the bridge keeps
-   answering (`.claude/docs/agent_bridge_playbook.md` section 2). It logs `agent bridge: listening on port 8791`.
+   answering (`.claude/docs/agent_bridge_playbook/2-launch-a-client.md`). It logs `agent bridge: listening on port 8791`.
 2. The server is registered in the repo-root `.mcp.json` (as `helbreath-client`); approve/enable it in
    the agent host, then **restart the host** so it launches `py -3 src/tools/agent_mcp/agent_mcp.py`.
    The tools then appear as `mcp__helbreath-client__hb_*`. (Project `.mcp.json` servers load as tools at
@@ -100,8 +100,8 @@ tool runs the in-session flows through the MCP server.
 ```python
 import sys; sys.path.insert(0, r"<repo>\src\tools\agent_mcp")
 from hb_driver import flows, identity, running, world
-ident = identity.new_identity(r"<repo>\working\.claude-working\<role>\ident.json")
-with running.launch_client(port=8799, exe=r"<repo>\build\bin\x64\debug\client.exe") as run:
+ident = identity.new_identity(r"<repo>\.claude\scratch\<role>\<task>\ident.json")
+with running.launch_client(port=8799, exe=r"<repo>\build\bin\x64\debug\client_d.exe") as run:
 	flows.create_account(run.session, ident)
 	flows.log_in(run.session, ident)
 	name = flows.create_character(run.session, ident, preset="Warrior")["name"]

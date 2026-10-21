@@ -63,9 +63,9 @@ flow_required = {
 # Where a model tends to put an argument that belongs elsewhere.
 key_hints = {
 	"args": "arguments go top-level (e.g. {flow:'click_tile', x:1, y:2}), not inside an 'args' object",
-	"identity": "the key is identity_file (a path under working/; relative = from the repo root)",
+	"identity": "the key is identity_file (a path under .claude/scratch/; relative = from the repo root)",
 	"dir": "the key is direction (n ne e se s sw w nw)",
-	"proof": "the key is proof_file (a path under working/); only the logout and switch flows write one",
+	"proof": "the key is proof_file (a path under .claude/scratch/); only the logout and switch flows write one",
 }
 # The cache key on the borrowed transport: one measured view per client connection.
 calibration_attribute = "hb_view_calibration"
@@ -102,7 +102,7 @@ def check_arguments(arguments):
 def _ident(arguments):
 	path = arguments.get("identity_file")
 	if not path:
-		raise common.flow_error("this flow needs identity_file (a path under working/; relative = from the repo root)")
+		raise common.flow_error("this flow needs identity_file (a path under .claude/scratch/; relative = from the repo root)")
 	return identity.load_identity(str(path))
 
 

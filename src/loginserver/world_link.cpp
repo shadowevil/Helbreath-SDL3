@@ -52,8 +52,11 @@ namespace hb::server::login
 		m_verified = false;
 		// FIRST on every link: connection::queue_message buffers until the connect settles, and any request queued
 		// behind it is handled by the world only after the hello agreed.
-		m_connection->queue_message(hb::shared::net::interserver_hello{.schema_hash = std::string(schema_library_hash())}
-		                                .serialize());
+		m_connection->queue_message(
+			hb::shared::net::interserver_hello{
+				.schema_hash = std::string(schema_library_hash()),
+				.build = hb::shared::net::make_build_token(hb::shared::net::interserver_hello::id)}
+				.serialize());
 		m_connect_deadline = unix_time::deadline_after(now, to_milliseconds(connect_settle_timeout_seconds));
 		return true;
 	}
@@ -207,8 +210,23 @@ namespace hb::server::login
 			return false;
 		}
 		m_verdict_seen = true;
-		if (!interserver_hello_accepted(*response, schema_library_hash()))
+		const build_check world_check = check_build_token(response->build, interserver_hello_response::id,
+		                                                  local_build_identity(), current_build_window(),
+		                                                  build_gate_enforced);
+		if (!interserver_hello_accepted(*response, schema_library_hash(), world_check))
 		{
+			// The one admission check is the call above; this only names the cause. An accept or a build refusal
+			// that still fails over a sound hash can only be the token.
+			if (response->verdict == interserver_verdict::refused_build_mismatch ||
+			    (response->verdict == interserver_verdict::accepted &&
+			     schema_library_hashes_agree(schema_library_hash(), response->schema_hash)))
+			{
+				log::error("world link refused: build mismatch ({}); rebuild both servers from one release",
+				           response->verdict == interserver_verdict::accepted
+				               ? describe_build_refusal(response->build, world_check)
+				               : std::string("the world server does not admit this build"));
+				return false;
+			}
 			log::error("world link refused: hb_schema mismatch - login {}, world {}; rebuild both servers from one "
 			           "source state",
 			           schema_library_hash(), printable_schema_hash(response->schema_hash));

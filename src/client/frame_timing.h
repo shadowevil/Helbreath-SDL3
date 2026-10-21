@@ -39,6 +39,7 @@ namespace hb::client
 		render_composite,  // the world layer composited onto the window
 		render_overlays,   // names, damage numbers, item labels, say bubbles
 		render_hud,        // chat, dialogs, the HUD bar, tooltips, the warp fade
+		render_perf_overlay, // the HB-0691 performance overlay's own draw, carved out of render_hud
 		bridge,            // the agent bridge pump (a probe's GPU readback lands here)
 		present,           // SDL_RenderPresent: submit plus the time blocked on the swapchain (vsync)
 		pacing,            // the frame-cap or minimized sleep
@@ -109,6 +110,39 @@ namespace hb::client
 		// The probe block: p50 / p99 / max per section over the window, the over-budget counts and the worst frames.
 		[[nodiscard]] std::string report_json() const;
 
+		// The newest closed frames, summarised for the on-screen performance overlay (HB-0691). Times are
+		// milliseconds, section figures are means per frame, the marks are totals over the frames.
+		struct recent_stats
+		{
+			std::size_t frames = 0;           // closed frames summarised (<= the request, fewer early on)
+			double average_ms = 0.0;
+			double p99_ms = 0.0;
+			double worst_ms = 0.0;
+			double low_one_percent_fps = 0.0; // mean rate over the slowest 1% of the frames
+			double low_tenth_percent_fps = 0.0;
+			double update_ms = 0.0;
+			double network_ms = 0.0;
+			double render_ms = 0.0;
+			double present_ms = 0.0;          // submit plus the vsync wait
+			double pacing_ms = 0.0;           // the frame-cap sleep
+			std::uint32_t textures_created = 0;
+			std::uint32_t sharp_resamples = 0;
+			std::uint32_t log_lines = 0;
+		};
+		[[nodiscard]] recent_stats recent_summary(std::size_t newest_frames) const;
+
+		// Frames closed since the session began; the difference between two reads is the frames in between.
+		[[nodiscard]] std::uint64_t frames_closed() const
+		{
+			return m_frames_closed;
+		}
+
+		// Kibibytes of textures created since the session began (creations, not live memory).
+		[[nodiscard]] std::uint64_t texture_kib_total() const
+		{
+			return m_texture_kib_total;
+		}
+
 	private:
 		frame_timing();
 
@@ -143,6 +177,9 @@ namespace hb::client
 		// the two percentiles reported
 		static constexpr double median_fraction = 0.50;
 		static constexpr double tail_fraction = 0.99;
+		// the "1% low" and "0.1% low" slices of the slowest frames
+		static constexpr std::size_t one_percent_divisor = 100;
+		static constexpr std::size_t tenth_percent_divisor = 1000;
 		static constexpr double microseconds_per_millisecond = 1000.0;
 		static constexpr double microseconds_per_second = 1000000.0;
 		// an RGBA8 texel, and a kibibyte, for note_texture
@@ -161,6 +198,8 @@ namespace hb::client
 		clock::time_point m_open_started{};
 		bool m_has_open = false;
 		std::uint64_t m_journal_seq_at_open = 0;
+		std::uint64_t m_texture_kib_total = 0; // texture_kib summed over every closed frame
+		std::uint64_t m_frames_closed = 0;     // every frame closed, however many the ring still holds
 
 		// the measurement window: frames numbered [m_window_first, m_window_end) - end 0 while open
 		std::uint64_t m_window_first = 0;

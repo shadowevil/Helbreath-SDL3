@@ -1,6 +1,6 @@
 #include "bigmap_dialog.h"
 
-#include "asset_ids.h"
+#include "ui_slots.h"
 #include "content_box.h" // draw_three_slice_h - the name banner
 #include "font.h"
 #include "lang.h"
@@ -36,7 +36,7 @@ namespace hb::client
 	{
 		// the panel fills the view above the bar, keeping the art's aspect, and never exceeds twice its pixel size
 		const hb::shared::sprite_sheet::sprite_frame panel =
-			ctx.ui_widgets[ui_widgets::bigmap].get_frame(ui_widgets::bigmap_panel);
+			ctx.ui_widgets[ui_widgets::bigmap].get_frame(ui_widgets::bigmap_panel_frame);
 		if (panel.width == 0 || panel.height == 0)
 		{
 			return;
@@ -98,16 +98,18 @@ namespace hb::client
 		sprite& chrome = ctx.ui_widgets[ui_widgets::bigmap];
 		// unscaled, so the screen-density face: bake density must equal draw density (decisions/fonts-and-text.md)
 		font& f = ctx.font_bold;
-		const hb::shared::sprite_sheet::sprite_frame left = chrome.get_frame(ui_widgets::bigmap_header_left);
-		const hb::shared::sprite_sheet::sprite_frame right = chrome.get_frame(ui_widgets::bigmap_header_right);
+		const hb::shared::sprite_sheet::sprite_frame left = chrome.get_frame(ui_widgets::bigmap_header_frame(ui_widgets::three_slice::left));
+		const hb::shared::sprite_sheet::sprite_frame right = chrome.get_frame(ui_widgets::bigmap_header_frame(ui_widgets::three_slice::right));
 		const int header_h = left.logical_height();
 		const int text_w = f.measure_text(text);
 		const int inner = text_w + banner_text_pad * 2; // the tiled mid spans the text + padding
 		const int banner_w = left.logical_width() + inner + right.logical_width();
 		const int banner_x = m_panel.x + (m_panel.width - banner_w) / 2;
 		const int banner_y = m_panel.y + banner_top_offset;
-		draw_three_slice_h(target, chrome, ui_widgets::bigmap_header_left, ui_widgets::bigmap_header_mid,
-		                   ui_widgets::bigmap_header_right, rect{banner_x, banner_y, banner_w, header_h});
+		draw_three_slice_h(target, chrome, ui_widgets::bigmap_header_frame(ui_widgets::three_slice::left),
+		                   ui_widgets::bigmap_header_frame(ui_widgets::three_slice::mid),
+		                   ui_widgets::bigmap_header_frame(ui_widgets::three_slice::right),
+		                   rect{banner_x, banner_y, banner_w, header_h});
 		f.draw_text_shadowed(target, text, banner_x + left.logical_width() + (inner - text_w) / 2,
 		                     banner_y + (header_h - f.get_line_height()) / 2, ui_colors::button_label,
 		                     ui_colors::button_label_shadow);
@@ -136,30 +138,30 @@ namespace hb::client
 			const double view_h_tiles = open_area.height / m_zoom_px_per_tile;
 			m_minimap->draw_view(target, open_area, m_centre_tile_x - view_w_tiles / 2.0,
 			                     m_centre_tile_y - view_h_tiles / 2.0, view_w_tiles, view_h_tiles,
-			                     &ctx.ui_widgets[ui_widgets::player_marker], m_player_x, m_player_y,
+			                     &ctx.ui_widgets[ui_widgets::minimap], m_player_x, m_player_y,
 			                     static_cast<double>(m_facing) * degrees_per_facing_step,
-			                     ui_widgets::hud_player_marker);
+			                     ui_widgets::minimap_marker_frame);
 		}
-		chrome.draw_scaled(target, ui_widgets::bigmap_panel, m_panel);
+		chrome.draw_scaled(target, ui_widgets::bigmap_panel_frame, m_panel);
 
 		draw_header_banner(target, ctx,
 		                   m_map_name.empty() ? std::string(lang::get("world.bigmap_unnamed_title")) : m_map_name);
-		const std::size_t close_frame = ui_widgets::bigmap_close_normal + static_cast<std::size_t>(close_look());
+		const std::size_t close_frame = ui_widgets::bigmap_close_frame(close_look());
 		chrome.draw_scaled(target, close_frame, close_button_rect(ctx, close_frame));
 	}
 
-	bigmap_dialog::close_state bigmap_dialog::close_look() const
+	ui_widgets::widget_state bigmap_dialog::close_look() const
 	{
 		if (m_close.pressed())
 		{
-			return close_state::pressed;
+			return ui_widgets::widget_state::pressed;
 		}
-		return m_close.hot() ? close_state::hover : close_state::normal;
+		return m_close.hot() ? ui_widgets::widget_state::hover : ui_widgets::widget_state::normal;
 	}
 
 	bool bigmap_dialog::handle_page_event(const event& incoming, int /*page*/, screen_context& ctx)
 	{
-		const rect close_rect = close_button_rect(ctx, ui_widgets::bigmap_close_normal);
+		const rect close_rect = close_button_rect(ctx, ui_widgets::bigmap_close_first);
 		const rect open_area = open_area_rect();
 		// the X: the kit's pointer convention, firing on a release inside its own press
 		bool close_fired = false;

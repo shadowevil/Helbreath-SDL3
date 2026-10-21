@@ -37,14 +37,14 @@ namespace hb::server
 		}
 		const std::string creature_name = plain.templates().begin()->second.internal_name;
 
-		// The fixture lives in the repo's server scratch (working/.claude-working/server), found above the run folder.
+		// The fixture lives in the repo's server scratch (.claude/scratch/server), found above the run folder.
 		std::filesystem::path scratch;
 		std::error_code probe;
 		for (std::filesystem::path at = std::filesystem::current_path(probe); !at.empty(); at = at.parent_path())
 		{
-			if (std::filesystem::is_directory(at / "working" / ".claude-working", probe))
+			if (std::filesystem::is_directory(at / ".claude" / "scratch", probe))
 			{
-				scratch = at / "working" / ".claude-working" / "server";
+				scratch = at / ".claude" / "scratch" / "server";
 				break;
 			}
 			if (at == at.parent_path())
@@ -58,7 +58,7 @@ namespace hb::server
 		}
 		if (scratch.empty() || probe)
 		{
-			log::info("self-test skip: the test spawns test found no working/.claude-working above '{}'",
+			log::info("self-test skip: the test spawns test found no .claude/scratch above '{}'",
 			          std::filesystem::current_path(probe).string());
 			return true;
 		}

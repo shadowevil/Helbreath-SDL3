@@ -8,6 +8,7 @@
 #include "shared/util/claude_testing.h"
 
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <mutex>
@@ -51,6 +52,17 @@ namespace hb::client
 		[[nodiscard]] bool pump(std::vector<hb::shared::net::message>& out);
 
 		[[nodiscard]] bool is_open() const;
+#ifdef DEF_CLAUDE_TESTING
+		// Framed bytes handed to / read off the wire since this object was made, for the performance overlay's rate (HB-0691).
+		[[nodiscard]] std::uint64_t bytes_sent() const
+		{
+			return m_bytes_sent.load(std::memory_order_relaxed);
+		}
+		[[nodiscard]] std::uint64_t bytes_received() const
+		{
+			return m_bytes_received.load(std::memory_order_relaxed);
+		}
+#endif
 		[[nodiscard]] bool is_established() const;
 
 		// Stops and joins the network thread, then closes the socket. Unsent messages are dropped.
@@ -99,6 +111,8 @@ namespace hb::client
 		std::vector<hb::shared::net::message> m_inbox;  // read by the network thread, drained by pump
 #ifdef DEF_CLAUDE_TESTING
 		std::vector<std::chrono::steady_clock::time_point> m_inbox_read_at; // m_inbox's read stamps, one each
+		std::atomic<std::uint64_t> m_bytes_sent{0};     // written by the game thread (queue)
+		std::atomic<std::uint64_t> m_bytes_received{0}; // written by the network thread (publish)
 #endif
 		bool m_alive = false;
 		bool m_established = false; // kept as it was at a drop, so the drop can say whether it ever connected

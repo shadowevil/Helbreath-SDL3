@@ -1,0 +1,18 @@
+{
+  "id": "HB-0702",
+  "summary": "Reduce local docs where the new global CLAUDE.md covers them",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-20T19:47:05Z",
+  "updated": "2026-10-20T20:01:09Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User brief 2026-10-20: audit Helbreath's CLAUDE.md, .claude/docs/**, .claude/agents/*.md and .claude/skills/** against the expanded global ~/.claude/CLAUDE.md (Safety, Working habits, When dispatching agents). Phase 1: read-only overlap table (duplicate / narrower / conflict / global gap), reported before editing. Phase 2 after user approval: apply duplicate and narrower rows, repair references, report bytes removed per file and CLAUDE.md size change. Out of scope: hook code, portable_workflow.md; agent 'Rules enforced by hooks' blocks stay until the friction re-count.\n"
+}

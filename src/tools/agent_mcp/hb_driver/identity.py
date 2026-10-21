@@ -1,6 +1,6 @@
 """Throwaway test identities: an account, its password and the characters made on it.
 
-The identity lives in a caller-given JSON file under working/ (gitignored), because a password is
+The identity lives in a caller-given JSON file under .claude/scratch/ (gitignored), because a password is
 needed again at every login and must never reach a tracked path or the console. `public()` is the
 only form any flow or the CLI prints. `created` flags record what THIS tooling made, which is the
 proof write_position() demands before touching a row.

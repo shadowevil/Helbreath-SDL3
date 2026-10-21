@@ -1,5 +1,7 @@
 # headers, ownership, errors, comments, modern C++, control flow, class design (sections 4-10)
 
+*Kept whole (assessed 2026-10-20, HB-0705): the rules are read together while writing code and cross-reference each other (ownership drives errors, errors drive control flow), so splitting would fragment a cohesive topic. Contents: 4 Header Files, 5 Memory Management & Ownership, 6 Error Handling, 7 Comments, 8 Modern C++ Usage, 9 Control Flow, 10 Class Design.*
+
 _Split out of `.claude/docs/coding_standards.md` to keep lookups cheap. Section numbers are UNCHANGED, so an existing citation like "coding_standards.md sect. 14" still resolves - here. Index + quick reference: `.claude/docs/coding_standards.md`._
 
 ## 4. Header Files
