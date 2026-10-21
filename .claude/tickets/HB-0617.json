@@ -1,7 +1,7 @@
 {
   "id": "HB-0617",
   "summary": "Client hardcodes the /to command id (6) instead of a shared command-id header",
-  "status": "in_review",
+  "status": "done",
   "severity": "low",
   "owner_area": "project",
   "target_patch": "next",
@@ -10,7 +10,7 @@
   ],
   "author": "pm",
   "created": "2026-10-16T05:01:12Z",
-  "updated": "2026-10-20T15:46:20Z",
+  "updated": "2026-10-21T01:05:01Z",
   "links": {
     "commits": [],
     "files": [],
@@ -18,5 +18,5 @@
       "HB-0562"
     ]
   },
-  "body": "The client handles `/to` locally by matching command id 6 through `command_id_whisper_to = 6` in `src/client/chat_overlay.h` (as of 2026-10-16). The id's owner is the server-only header `src/server/chat_commands/chat_command_id.h:19` (`chat_command_id::to`), and the row is `hb_world.chat_commands` id 6 (world data 0097). Nothing keeps the two in sync: if the id moves, the client silently stops intercepting `/to` and sends it to the server, where `cmd_to` does nothing.\n\nMeasured: one duplicated constant, flagged by the HB-0562 Opus reviews (passes 2 and 3).\n\n**Done when:** the command ids the client needs come from a shared header (or the client resolves `/to` by the command's cached name), and the client and server both use it.\n\nSource: HB-0562 review, 2026-10-15.\n\n**2026-10-20:** built, reviewed (pass); /to and GM teleport use the shared ids. Awaiting user test.\n"
+  "body": "The client handles `/to` locally by matching command id 6 through `command_id_whisper_to = 6` in `src/client/chat_overlay.h` (as of 2026-10-16). The id's owner is the server-only header `src/server/chat_commands/chat_command_id.h:19` (`chat_command_id::to`), and the row is `hb_world.chat_commands` id 6 (world data 0097). Nothing keeps the two in sync: if the id moves, the client silently stops intercepting `/to` and sends it to the server, where `cmd_to` does nothing.\n\nMeasured: one duplicated constant, flagged by the HB-0562 Opus reviews (passes 2 and 3).\n\n**Done when:** the command ids the client needs come from a shared header (or the client resolves `/to` by the command's cached name), and the client and server both use it.\n\nSource: HB-0562 review, 2026-10-15.\n\n**2026-10-20:** built, reviewed (pass); /to and GM teleport use the shared ids. Awaiting user test.\n\n2026-10-20 user: cannot hand-test /to without a second player; accepted as done since the change only moved the command ids to shared code.\n"
 }

@@ -62,7 +62,7 @@ Highlights:
   also saves the timed map for `path_bench.exe --fixture` to replay in Release. The client's frame is held while it
   runs (seconds in Debug). Each real click also journals `state.player path_planned`, and `hb_get_state`'s `path`
   object holds the Debug tab's picks and the last 16 requests. A session whose MCP host predates the tool runs the
-  same command as `python src/tools/agent_mcp/hb_flow.py path-bench --port N [--fixture working/...] [--repeats N]`.
+  same command as `python src/tools/agent_mcp/hb_flow.py path-bench --port N [--fixture .claude/scratch/...] [--repeats N]`.
 - **`hb_inject {type, ...}`** (HB-0395) dispatches server messages built by the client's own serializers as if the
   world socket had read them, for content nothing in play sends yet: `script_strings {rows:[{id,text}]}` (the whole
   table), `entity_subtitle_changed {object_id, slot, subtitle_id, colour?:[r,g,b]}`, `script_text {string_id,

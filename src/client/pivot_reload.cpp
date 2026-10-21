@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <exception>
+#include <future>
 #include <format>
 #include <utility>
 
@@ -100,16 +101,41 @@ namespace hb::client
 		return m_dir;
 	}
 
+	std::vector<pivot_reload::fresh_sheet> pivot_reload::read_sheets(const hb::hba::archive& fresh,
+	                                                                  std::string_view entry)
+	{
+		std::vector<fresh_sheet> sheets;
+		for (const hb::hba::entry* item : fresh.entries())
+		{
+			if (item->type() == hb::hba::entry_type::spritesheet && entry_selected(entry, item->path))
+			{
+				sheets.push_back({item->path, sheet_frames(std::get<hb::hba::spritesheet_meta>(item->meta))});
+			}
+		}
+		return sheets;
+	}
+
 	void pivot_reload::apply_archive(const hb::hba::archive& fresh, std::string_view archive_name,
 	                                 const std::vector<pivot_reload_group>& groups, std::string_view entry,
 	                                 pivot_reload_report& report)
 	{
-		for (const hb::hba::entry* item : fresh.entries())
+		apply_sheets(read_sheets(fresh, entry), archive_name, groups, report, first_sheet,
+		             std::chrono::steady_clock::time_point::max());
+	}
+
+	std::size_t pivot_reload::apply_sheets(const std::vector<fresh_sheet>& sheets, std::string_view archive_name,
+	                                       const std::vector<pivot_reload_group>& groups,
+	                                       pivot_reload_report& report, std::size_t first,
+	                                       std::chrono::steady_clock::time_point deadline)
+	{
+		std::size_t next = first;
+		for (; next < sheets.size(); ++next)
 		{
-			if (item->type() != hb::hba::entry_type::spritesheet || !entry_selected(entry, item->path))
+			if (std::chrono::steady_clock::now() >= deadline)
 			{
-				continue;
+				return next; // out of budget: the caller resumes here on its next call
 			}
+			const fresh_sheet& item_sheet = sheets[next];
 			for (const pivot_reload_group& group : groups)
 			{
 				if (group.sprites == nullptr)
@@ -117,8 +143,8 @@ namespace hb::client
 					continue;
 				}
 				const std::int32_t index = group.sheet_names.empty()
-				                               ? sprite_group_entry_index(item->path, group.prefix + "/")
-				                               : named_sheet_index(item->path, group);
+				                               ? sprite_group_entry_index(item_sheet.path, group.prefix + "/")
+				                               : named_sheet_index(item_sheet.path, group);
 				if (index < 0)
 				{
 					continue;
@@ -131,11 +157,10 @@ namespace hb::client
 				}
 				++report.sheets_scanned;
 
-				const std::vector<hb::shared::sprite_sheet::sprite_frame> fresh_frames =
-					sheet_frames(std::get<hb::hba::spritesheet_meta>(item->meta));
+				const std::vector<hb::shared::sprite_sheet::sprite_frame>& fresh_frames = item_sheet.frames;
 				if (fresh_frames.size() != live->get_frame_count())
 				{
-					report.skipped.push_back({std::string(archive_name), item->path,
+					report.skipped.push_back({std::string(archive_name), item_sheet.path,
 					                          std::format("frame count changed ({} loaded -> {} on disk) - "
 					                                      "that is a sheet rebuild, not a pivot change",
 					                                      live->get_frame_count(), fresh_frames.size())});
@@ -159,7 +184,7 @@ namespace hb::client
 					const hb::shared::sprite_sheet::sprite_frame current = live->get_frame(moved_rect);
 					const hb::shared::sprite_sheet::sprite_frame& incoming = fresh_frames[moved_rect];
 					report.skipped.push_back(
-						{std::string(archive_name), item->path,
+						{std::string(archive_name), item_sheet.path,
 						 std::format("frame {} rect changed ({}x{}+{}+{} -> {}x{}+{}+{}) - the atlas moved, so "
 						             "this needs a texture re-upload, not a pivot change",
 						             moved_rect, current.width, current.height, current.x, current.y,
@@ -169,7 +194,7 @@ namespace hb::client
 
 				pivot_reload_report::sheet touched;
 				touched.archive = std::string(archive_name);
-				touched.entry = item->path;
+				touched.entry = item_sheet.path;
 				touched.group = group.prefix;
 				touched.slot = slot;
 				touched.frames = fresh_frames.size();
@@ -203,6 +228,7 @@ namespace hb::client
 				break; // one group owns a given path
 			}
 		}
+		return next;
 	}
 
 	pivot_reload_report pivot_reload::reload(const std::vector<pivot_reload_group>& groups,
@@ -278,9 +304,76 @@ namespace hb::client
 		return report;
 	}
 
-	void pivot_reload::poll(const std::vector<pivot_reload_group>& groups)
+	pivot_reload::mount_result pivot_reload::mount_archive(const std::filesystem::path& file)
+	{
+		mount_result out;
+		try
+		{
+			// THE independent read: a private, short-lived, directory-only mount, never the client's own; closed here,
+			// so the file is free for the next save the moment the frames are copied out
+			const hb::hba::archive fresh = hb::hba::archive::mount(file, asset_archives::mount_key());
+			out.sheets = read_sheets(fresh, {});
+		}
+		catch (const std::exception& failure)
+		{
+			out.error = file.filename().string() + ": " + failure.what();
+		}
+		return out;
+	}
+
+	bool pivot_reload::advance_job(const std::function<std::vector<pivot_reload_group>()>& make_groups)
+	{
+		if (!m_job.has_value())
+		{
+			return false;
+		}
+		mount_job& job = *m_job;
+		if (!job.mounted.has_value())
+		{
+			if (job.result.wait_for(no_wait) != std::future_status::ready)
+			{
+				return true; // the worker is still reading the archive
+			}
+			job.mounted = job.result.get(); // the hand-over: the worker is finished with it, only this thread reads it
+			if (!job.mounted->error.empty())
+			{
+				// a save still landing reads as a failed open: keep the old baseline, so it is retried once it settles
+				log::warning("pivot watch: {}.hba not readable yet ({})", job.name, job.mounted->error);
+				m_job.reset();
+				return false;
+			}
+		}
+		if (!job.groups.has_value())
+		{
+			job.groups = make_groups(); // once per job: the slices share it
+		}
+		const auto deadline = std::chrono::steady_clock::now() + pivot_apply_budget;
+		job.cursor = apply_sheets(job.mounted->sheets, job.name, *job.groups, job.report, job.cursor, deadline);
+		if (job.cursor < job.mounted->sheets.size())
+		{
+			return true; // out of budget: the rest is applied on the next calls
+		}
+		m_stamps[job.name] = job.mark;
+		if (job.report.sheets_changed != 0)
+		{
+			log::info("pivot watch: {}.hba - {} pivot(s) moved across {} sheet(s)", job.name,
+			          job.report.pivots_changed, job.report.sheets_changed);
+		}
+		for (const pivot_reload_report::skip& item : job.report.skipped)
+		{
+			log::warning("pivot watch: skipped {} - {}", item.entry, item.reason);
+		}
+		m_job.reset();
+		return false;
+	}
+
+	void pivot_reload::poll(const std::function<std::vector<pivot_reload_group>()>& make_groups)
 	{
 		namespace fs = std::filesystem;
+		if (advance_job(make_groups))
+		{
+			return; // one archive at a time: the directory is looked at again once this one is done
+		}
 		const auto now = std::chrono::steady_clock::now();
 		if (m_last_poll.time_since_epoch().count() != 0 && now - m_last_poll < pivot_watch_interval)
 		{
@@ -294,6 +387,7 @@ namespace hb::client
 		}
 
 		std::vector<std::pair<std::string, stamp>> current;
+		std::vector<std::pair<std::string, fs::path>> paths;
 		try
 		{
 			for (const fs::directory_entry& item : fs::directory_iterator(root))
@@ -304,6 +398,7 @@ namespace hb::client
 				}
 				current.push_back({item.path().stem().string(),
 				                   stamp{item.last_write_time(), item.file_size()}});
+				paths.push_back({item.path().stem().string(), item.path()});
 			}
 		}
 		catch (const std::exception&)
@@ -323,38 +418,51 @@ namespace hb::client
 			return;
 		}
 
+		// an archive that has gone from the folder has nothing left to wait for
+		std::erase_if(m_pending, [&](const auto& waiting)
+		{
+			return std::none_of(current.begin(), current.end(),
+			                    [&](const auto& listed)
+			                    {
+				                    return listed.first == waiting.first;
+			                    });
+		});
+
 		for (const auto& [name, mark] : current)
 		{
 			const auto known = m_stamps.find(name);
 			if (known != m_stamps.end() && known->second.written == mark.written &&
 			    known->second.size == mark.size)
 			{
+				m_pending.erase(name);
 				continue;
 			}
-			const pivot_reload_report report = reload(groups, name, {}, {});
-			if (!report.error.empty())
+			// a changed stamp starts (or, if it moved again, restarts) the settle wait
+			pending_change& wait = m_pending[name];
+			if (wait.since.time_since_epoch().count() == 0 || wait.seen.written != mark.written ||
+			    wait.seen.size != mark.size)
 			{
-				// a save still landing reads as a failed open: keep the old baseline so the next poll retries
-				log::warning("pivot watch: {}.hba not readable yet ({})", name, report.error);
+				wait.seen = mark;
+				wait.since = now;
+				continue;
+			}
+			if (now - wait.since < pivot_settle_interval)
+			{
 				continue;
 			}
 			if (known == m_stamps.end())
 			{
-				m_stamps.insert({name, mark});
+				m_stamps.insert({name, mark}); // a new file: baselined, nothing of it is mounted yet
+				m_pending.erase(name);
+				continue;
 			}
-			else
+			const auto path = std::find_if(paths.begin(), paths.end(), [&](const auto& entry)
 			{
-				known->second = mark;
-			}
-			if (report.sheets_changed != 0)
-			{
-				log::info("pivot watch: {}.hba - {} pivot(s) moved across {} sheet(s)", name,
-				          report.pivots_changed, report.sheets_changed);
-			}
-			for (const pivot_reload_report::skip& item : report.skipped)
-			{
-				log::warning("pivot watch: skipped {} - {}", item.entry, item.reason);
-			}
+				return entry.first == name;
+			});
+			m_job = mount_job{name, mark, std::async(std::launch::async, mount_archive, path->second)};
+			m_pending.erase(name);
+			return;
 		}
 	}
 

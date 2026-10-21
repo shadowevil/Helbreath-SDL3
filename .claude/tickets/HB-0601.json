@@ -1,14 +1,14 @@
 {
   "id": "HB-0601",
   "summary": "Pasted /command line stays in SAY mode (no command hints)",
-  "status": "in_review",
+  "status": "open",
   "severity": "low",
   "owner_area": "client",
   "target_patch": "next",
   "tags": [],
   "author": "pm",
   "created": "2026-10-15T16:18:25Z",
-  "updated": "2026-10-20T15:46:20Z",
+  "updated": "2026-10-21T01:05:01Z",
   "links": {
     "commits": [],
     "files": [],
@@ -16,5 +16,5 @@
       "HB-0593"
     ]
   },
-  "body": "Found 2026-10-15 (HB-0593 test): pasting a whole '/...' line arrives as one text event; chat_overlay.cpp ~2062 only treats '/' as a command start when the event is exactly 1 char, so command mode stays off (SAY field, no hint strip) - though Enter still sends the command. Fix: when a multi-char text event arrives with the caret at 0, route its first char through handle_invoker_text and insert the rest.\n\n**2026-10-20:** built, reviewed (pass). In game: a pasted '/to' enters command mode with the hint strip, Enter runs it; 'hello /x' stays plain text. A paste with chat CLOSED does nothing (unchanged). Awaiting user test.\n"
+  "body": "Found 2026-10-15 (HB-0593 test): pasting a whole '/...' line arrives as one text event; chat_overlay.cpp ~2062 only treats '/' as a command start when the event is exactly 1 char, so command mode stays off (SAY field, no hint strip) - though Enter still sends the command. Fix: when a multi-char text event arrives with the caret at 0, route its first char through handle_invoker_text and insert the rest.\n\n**2026-10-20:** built, reviewed (pass). In game: a pasted '/to' enters command mode with the hint strip, Enter runs it; 'hello /x' stays plain text. A paste with chat CLOSED does nothing (unchanged). Awaiting user test.\n\n2026-10-20 user hand test: the pasted /command runs, but the input box does not update to show the command call (no command-mode display or hints after the paste). Back to open for that part.\n"
 }

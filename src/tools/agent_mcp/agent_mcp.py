@@ -1664,9 +1664,9 @@ TOOLS = [
 		               "master volume - on the main menu through the Settings tick, logged in through set_audio with no "
 		               "logout; leave_session logs out and uses Settings), "
 		               "create_account / login / create_character / delete_character (need identity_file: an "
-		               "hb_driver identity JSON under working/, made with `hb_flow.py identity-new`; the password "
+		               "hb_driver identity JSON under .claude/scratch/, made with `hb_flow.py identity-new`; the password "
 		               "never appears in a reply), select / enter (name), switch, logout (both take proof_file, a path under "
-		               "working/, to also wait for the character's logout save in the world log and write that "
+		               ".claude/scratch/, to also wait for the character's logout save in the world log and write that "
 		               "proof there - the returned logout_proof / logout_proof_file; name defaults to the character "
 		               "being played; logout also takes to:'login' to end on the login screen instead of the main "
 		               "menu), player_tile, step "
@@ -1685,7 +1685,7 @@ TOOLS = [
 			"type": "object",
 			"properties": {
 				"flow": {"type": "string", "description": "which flow (see the description)"},
-				"identity_file": {"type": "string", "description": "hb_driver identity JSON under working/ (relative = "
+				"identity_file": {"type": "string", "description": "hb_driver identity JSON under .claude/scratch/ (relative = "
 				                                                   "from the repo root)"},
 				"to": {"type": "string", "enum": ["main_menu", "login"], "description": "logout: where to end - "
 				       "the main menu (default) or the login screen"},
@@ -1705,7 +1705,7 @@ TOOLS = [
 				"capture_logs": {"type": "boolean", "description": "time_entry: read the server/client logs "
 				                                                   "(default true)"},
 				"proof_file": {"type": "string", "description": "switch / logout: write the logout-save proof here "
-				                                                "(under working/; relative = from the repo root)"},
+				                                                "(under .claude/scratch/; relative = from the repo root)"},
 				"save_timeout": {"type": "number", "description": "switch / logout with proof_file: how long to "
 				                                                  "wait for the save (default 15 s)"},
 				"timeout_s": {"type": "number", "description": "per-step timeout (default 20)"},

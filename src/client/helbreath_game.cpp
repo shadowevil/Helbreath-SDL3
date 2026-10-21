@@ -409,7 +409,10 @@ namespace hb::client
 		m_screen_manager.update(step_seconds);
 #ifdef DEF_CLAUDE_TESTING
 		// the live pivot reload's rate-limited mtime poll, running the same reload as the bridge command
-		m_pivot_reload.poll(pivot_groups());
+		m_pivot_reload.poll([this]()
+		{
+			return pivot_groups();
+		});
 #endif
 	}
 

@@ -32,15 +32,15 @@ flows" lists the API). With the MCP host, the `hb_flow` tool runs the same flows
   `walk_fallback:true` forces the walk for every such failure, `false` never walks. To go to a tile on purpose use
   `hb_walk_to` (sect. 3c), not `click_tile` chains; there is no `walk_to` flow over MCP any more (the CLI keeps
   `hb_flow.py walk-to`).
-- **The logout-save proof works over MCP** (HB-0361). `hb_flow {flow:"logout"|"switch", proof_file:"working/...", name?, save_timeout?}`
+- **The logout-save proof works over MCP** (HB-0361). `hb_flow {flow:"logout"|"switch", proof_file:".claude/scratch/...", name?, save_timeout?}`
   marks the world log, runs the flow, waits for the character's logout save and writes the proof there; it comes back
   as `logout_proof` / `logout_proof_file`. `name` defaults to the character being played. `proof_file` must be a path
-  under `working/` (relative = from the repo root) and is checked BEFORE the logout, so a path outside `working/` is
+  under `.claude/scratch/` (relative = from the repo root) and is checked BEFORE the logout, so a path outside `.claude/scratch/` is
   refused and costs no logout. Only `logout` and `switch` take it.
 - `running.launch_client(port)` launches the debug exe from its existing path with stdout and stderr to
   null (otherwise the Bash tool hangs), mutes through `client.json`, and on any exit stops only that PID and
   restores `client.json` and `remembered_account.txt` byte-identical.
-- Identities (account + password) live in a JSON file under `working/` and are never printed.
+- Identities (account + password) live in a JSON file under `.claude/scratch/` and are never printed.
 - Enter-world readiness is `screen_changed {to: in_game_screen}` plus `get_state.object_id`, never
   `window_closed entering` (it fires up to 83 ms before the in-game screen is active). The client also journals
   the `ui.screen` markers `screen_active` (the fade-in ended), `first_frame_presented` (first present after a screen
@@ -58,8 +58,8 @@ flows" lists the API). With the MCP host, the `hb_flow` tool runs the same flows
 **Test accounts (HB-0205).** Do not make an account per run: ask the PM (SendMessage to `main`: purpose, how
 long) for one of the pool's `pool01`..`pool10` (one kitted character each, `Pool01`..`Pool10`). The PM
 replies with the names; log in with `python src/tools/test_accounts/test_accounts.py password --account
-<name> --identity-file <absolute working/... path>` then `hb_flow.py login --identity <that file>` (relative = from the
-repo root) or MCP `hb_flow {flow:"login", identity_file:"working/..."}`, or from Python
+<name> --identity-file <absolute .claude/scratch/... path>` then `hb_flow.py login --identity <that file>` (relative = from the
+repo root) or MCP `hb_flow {flow:"login", identity_file:".claude/scratch/..."}`, or from Python
 `test_accounts.identity_for("<name>")` - the password is never printed. Log out and tell the PM when done.
 The store `.claude/scratch/test_accounts/accounts.json` is gitignored and the PM's alone. PM side, for reference:
 `provision --pm` / `checkout --pm --by "<who: why>"` (kits it; the character must be logged out) /

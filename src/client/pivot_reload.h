@@ -8,10 +8,15 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
+#include <future>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
 #include <vector>
+
+#include "shared/game/sprite_sheet.h"
 
 namespace hb::hba
 {
@@ -101,9 +106,12 @@ namespace hb::client
 		                                         std::string_view archive, std::string_view entry,
 		                                         std::string_view dir);
 
-		// A cheap mtime/size poll on its own timer that calls reload() - a trigger, never a second mechanism.
-		// The first call baselines the tree; a file that fails to open is retried next poll.
-		void poll(const std::vector<pivot_reload_group>& groups);
+		// A cheap mtime/size poll on its own timer - a trigger, never a second mechanism. The first call baselines
+		// the tree. A changed archive is left alone until its stamp has held still for pivot_settle_interval (an
+		// authoring tool rewriting it every few seconds is mid-write), then mounted on a worker thread; only the
+		// pivot comparison runs here. `make_groups` is called only when a mounted archive is ready to apply, so
+		// the frames between polls build nothing. A file that fails to open is retried after it settles again.
+		void poll(const std::function<std::vector<pivot_reload_group>()>& make_groups);
 
 	private:
 		// The source assets the Workbench edits, from the client's <repo>/bin/client root.
@@ -133,15 +141,77 @@ namespace hb::client
 		static constexpr std::int32_t not_owned = -1; // matches sprite_group_entry_index's "not this group"
 		[[nodiscard]] static std::int32_t named_sheet_index(std::string_view path, const pivot_reload_group& group);
 
-		// Applies one temporarily mounted archive to `groups`. `fresh` is an independent mount, never the
-		// client's own (re-mounting that would dangle every loaded sheet).
+		// One sprite sheet's frames as the fresh archive holds them: plain data, so the mount can be closed before
+		// anything is applied.
+		struct fresh_sheet
+		{
+			std::string path;
+			std::vector<hb::shared::sprite_sheet::sprite_frame> frames;
+		};
+
+		// The selected spritesheet entries of one temporarily mounted archive (`fresh` is an independent mount, never
+		// the client's own: re-mounting that would dangle every loaded sheet). Pure; safe on a worker thread.
+		[[nodiscard]] static std::vector<fresh_sheet> read_sheets(const hb::hba::archive& fresh, std::string_view entry);
+
+		// Applies read_sheets() of one archive to `groups`, all at once (the synchronous reload).
 		static void apply_archive(const hb::hba::archive& fresh, std::string_view archive_name,
 		                          const std::vector<pivot_reload_group>& groups, std::string_view entry,
 		                          pivot_reload_report& report);
 
+		// Applies `sheets` from index `first`, one whole sheet at a time (a sheet is never half-applied), stopping
+		// at `deadline`; returns the index to resume from (the sheet count when done).
+		static std::size_t apply_sheets(const std::vector<fresh_sheet>& sheets, std::string_view archive_name,
+		                                const std::vector<pivot_reload_group>& groups, pivot_reload_report& report,
+		                                std::size_t first, std::chrono::steady_clock::time_point deadline);
+
+		// A changed archive waiting for its stamp to hold still.
+		struct pending_change
+		{
+			stamp seen;
+			std::chrono::steady_clock::time_point since{};
+		};
+
+		// One archive read off the main thread: its sheets (the mount is already closed), or why it could not be read.
+		struct mount_result
+		{
+			std::vector<fresh_sheet> sheets;
+			std::string error;
+		};
+
+		// The one mount in flight, then its sliced apply.
+		struct mount_job
+		{
+			std::string name;
+			stamp mark;
+			std::future<mount_result> result;
+			std::optional<mount_result> mounted; // set once the worker is done; read on the main thread only
+			std::optional<std::vector<pivot_reload_group>> groups; // built when the first slice runs, then reused
+			std::size_t cursor = 0;              // the next sheet to apply
+			pivot_reload_report report;
+		};
+
+		// The main-thread time one call may spend applying a mounted archive: the rest waits for the next call.
+		static constexpr std::chrono::microseconds pivot_apply_budget{1000};
+
+		// a zero-length wait: a future's ready check that never blocks
+		static constexpr std::chrono::seconds no_wait{0};
+		// where a whole-archive apply starts
+		static constexpr std::size_t first_sheet = 0;
+
+		// A changed archive must hold the same stamp this long before it is read: a save in progress is not an edit.
+		static constexpr std::chrono::milliseconds pivot_settle_interval{1500};
+
+		// Mounts `file` on the worker; never throws (the failure rides in the result).
+		[[nodiscard]] static mount_result mount_archive(const std::filesystem::path& file);
+		// Applies the next slice of a finished mount to the live sheets; at the end logs what moved and records the
+		// stamp as the baseline. Returns true while the job still has work.
+		bool advance_job(const std::function<std::vector<pivot_reload_group>()>& make_groups);
+
 		std::filesystem::path m_asset_root;
 		std::filesystem::path m_dir; // resolved once, then remembered (an explicit `dir` replaces it)
 		std::unordered_map<std::string, stamp> m_stamps;
+		std::unordered_map<std::string, pending_change> m_pending;
+		std::optional<mount_job> m_job;
 		bool m_baselined = false;
 		std::chrono::steady_clock::time_point m_last_poll{};
 	};
