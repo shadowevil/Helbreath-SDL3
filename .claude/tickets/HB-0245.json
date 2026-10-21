@@ -6,13 +6,15 @@
   "owner_area": "sql",
   "target_patch": "next",
   "tags": [
-    "performance",
-    "database",
-    "server"
+    10,
+    5,
+    13,
+    14,
+    3
   ],
   "author": "server",
   "created": "2026-10-01T02:03:34Z",
-  "updated": "2026-10-01T05:58:11Z",
+  "updated": "2026-10-21T02:24:33Z",
   "links": {
     "commits": [],
     "files": [],

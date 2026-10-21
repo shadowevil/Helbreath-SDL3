@@ -5,10 +5,14 @@
   "severity": "low",
   "owner_area": "sql",
   "target_patch": "dev-24-beginning-gameplay-enhancements",
-  "tags": [],
+  "tags": [
+    14,
+    5,
+    7
+  ],
   "author": "pm",
   "created": "2026-10-18T16:22:05Z",
-  "updated": "2026-10-19T21:13:43Z",
+  "updated": "2026-10-21T02:25:32Z",
   "links": {
     "commits": [],
     "files": [],

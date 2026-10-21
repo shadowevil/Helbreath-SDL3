@@ -6,8 +6,8 @@
   "owner_area": "sql",
   "target_patch": "next",
   "tags": [
-    "sql",
-    "cleanup"
+    14,
+    3
   ],
   "author": "pm",
   "created": "2026-09-30T18:08:55Z",

@@ -6,13 +6,14 @@
   "owner_area": "project",
   "target_patch": "dev-08-fonts-and-config",
   "tags": [
-    "server",
-    "game",
-    "docs"
+    13,
+    8,
+    6,
+    7
   ],
   "author": "user",
   "created": "2026-10-01T13:29:27Z",
-  "updated": "2026-10-04T23:59:10Z",
+  "updated": "2026-10-21T02:24:35Z",
   "links": {
     "commits": [],
     "files": [

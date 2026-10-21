@@ -6,8 +6,8 @@
   "owner_area": "server",
   "target_patch": "backlog",
   "tags": [
-    "server",
-    "bug"
+    13,
+    2
   ],
   "author": "test",
   "created": "2026-10-03T22:55:46Z",

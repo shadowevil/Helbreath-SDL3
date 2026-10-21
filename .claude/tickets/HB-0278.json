@@ -5,10 +5,14 @@
   "severity": "low",
   "owner_area": "server",
   "target_patch": "dev-07-creature-activity",
-  "tags": [],
+  "tags": [
+    13,
+    8,
+    2
+  ],
   "author": "server",
   "created": "2026-10-01T20:55:08Z",
-  "updated": "2026-10-02T03:09:18Z",
+  "updated": "2026-10-21T02:24:37Z",
   "links": {
     "commits": [],
     "files": [],

@@ -6,13 +6,14 @@
   "owner_area": "client",
   "target_patch": "next",
   "tags": [
-    "client",
-    "performance",
-    "rendering"
+    4,
+    10,
+    12,
+    2
   ],
   "author": "client",
   "created": "2026-10-03T17:46:50Z",
-  "updated": "2026-10-04T23:59:10Z",
+  "updated": "2026-10-21T02:24:40Z",
   "links": {
     "commits": [],
     "files": [

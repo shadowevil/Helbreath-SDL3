@@ -5,10 +5,14 @@
   "severity": "low",
   "owner_area": "project",
   "target_patch": "backlog",
-  "tags": [],
+  "tags": [
+    16,
+    15,
+    2
+  ],
   "author": "pm",
   "created": "2026-10-15T16:16:02Z",
-  "updated": "2026-10-20T02:59:58Z",
+  "updated": "2026-10-21T02:25:27Z",
   "links": {
     "commits": [],
     "files": [],

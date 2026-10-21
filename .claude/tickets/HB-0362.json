@@ -6,12 +6,13 @@
   "owner_area": "client",
   "target_patch": "next",
   "tags": [
-    "bug",
-    "client"
+    2,
+    4,
+    1
   ],
   "author": "pm",
   "created": "2026-10-05T19:29:07Z",
-  "updated": "2026-10-05T20:31:34Z",
+  "updated": "2026-10-21T02:24:50Z",
   "links": {
     "commits": [],
     "files": [],

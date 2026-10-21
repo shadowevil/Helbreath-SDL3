@@ -6,12 +6,13 @@
   "owner_area": "project",
   "target_patch": "next",
   "tags": [
-    "docs",
-    "rendering"
+    6,
+    12,
+    3
   ],
   "author": "client",
   "created": "2026-09-30T20:02:00Z",
-  "updated": "2026-09-30T20:09:36Z",
+  "updated": "2026-10-21T02:24:31Z",
   "links": {
     "commits": [],
     "files": [

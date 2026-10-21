@@ -6,13 +6,15 @@
   "owner_area": "server",
   "target_patch": "next",
   "tags": [
-    "performance",
-    "server",
-    "client"
+    10,
+    13,
+    4,
+    11,
+    7
   ],
   "author": "pm",
   "created": "2026-10-07T23:22:51Z",
-  "updated": "2026-10-14T13:49:10Z",
+  "updated": "2026-10-21T02:24:56Z",
   "links": {
     "commits": [],
     "files": [],

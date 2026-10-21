@@ -5,10 +5,15 @@
   "severity": "low",
   "owner_area": "sql",
   "target_patch": "later",
-  "tags": [],
+  "tags": [
+    14,
+    5,
+    8,
+    7
+  ],
   "author": "server",
   "created": "2026-10-02T04:07:30Z",
-  "updated": "2026-10-04T23:59:10Z",
+  "updated": "2026-10-21T02:24:38Z",
   "links": {
     "commits": [],
     "files": [

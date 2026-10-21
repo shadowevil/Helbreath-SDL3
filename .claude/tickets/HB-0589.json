@@ -5,10 +5,14 @@
   "severity": "medium",
   "owner_area": "client",
   "target_patch": "next",
-  "tags": [],
+  "tags": [
+    4,
+    8,
+    7
+  ],
   "author": "user",
   "created": "2026-10-15T14:40:53Z",
-  "updated": "2026-10-15T14:49:44Z",
+  "updated": "2026-10-21T02:25:25Z",
   "links": {
     "commits": [],
     "files": [],

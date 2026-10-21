@@ -6,11 +6,14 @@
   "owner_area": "client",
   "target_patch": "next",
   "tags": [
-    "ui"
+    17,
+    4,
+    8,
+    7
   ],
   "author": "user",
   "created": "2026-10-14T16:39:06Z",
-  "updated": "2026-10-14T17:31:53Z",
+  "updated": "2026-10-21T02:25:20Z",
   "links": {
     "commits": [],
     "files": [],

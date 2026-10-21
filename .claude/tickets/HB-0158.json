@@ -6,14 +6,15 @@
   "owner_area": "client",
   "target_patch": "next",
   "tags": [
-    "bridge",
-    "client",
-    "ui",
-    "tooling"
+    1,
+    4,
+    17,
+    16,
+    2
   ],
   "author": "test",
   "created": "2026-09-30T05:23:50Z",
-  "updated": "2026-10-05T19:09:21Z",
+  "updated": "2026-10-21T02:24:25Z",
   "links": {
     "commits": [],
     "files": [],
