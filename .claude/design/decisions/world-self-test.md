@@ -1,6 +1,6 @@
 # world self-test - why each check exists (BUILT)
 
-_Part of the decisions ledger. Index: `.claude/design/decisions.md`. The checks live in `src/server/app.cpp` (`run_self_test`) and `world_runtime_self_test.cpp`; run them with `src/tools/scripts/world_self_test_verify.ps1`._
+_Part of the decisions ledger. Index: `.claude/design/decisions.md`. The checks live in `src/server/app.cpp` (`run_self_test`) and `world_runtime_self_test.cpp`; run them with `src/tools/scripts/world_self_test_verify.py`._
 
 Each check below was added for an incident or a user report; the notes say which, so a failing check can be read as "that bug is back".
 

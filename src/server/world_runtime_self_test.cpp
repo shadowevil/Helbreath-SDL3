@@ -12,6 +12,7 @@
 #include "shared/game/spell_magnitude.h"
 #include "shared/net/protocol.h"
 #include "shared/util/log.h"
+#include "shared/util/password.h"
 #include "shared/util/self_test.h"
 #include "shared/util/units.h"
 
@@ -29,6 +30,7 @@
 #include <memory>
 #include <numeric>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -6471,8 +6473,19 @@ namespace hb::server
 
 		constexpr std::size_t message_id_bytes = 2;
 		constexpr std::size_t u8_bytes = 1;
-		constexpr std::size_t hello_bytes = message_id_bytes + net::schema_library_hash_size;                // 66
-		constexpr std::size_t response_bytes = message_id_bytes + u8_bytes + net::schema_library_hash_size;  // 67
+		constexpr std::size_t hello_bytes =
+			message_id_bytes + net::schema_library_hash_size + net::client_build_token_size; // 90
+		constexpr std::size_t response_bytes =
+			message_id_bytes + u8_bytes + net::schema_library_hash_size + net::client_build_token_size; // 91
+		// Both servers share one identity; a fixed window keeps the test off the clock.
+		const net::build_identity identity{.build_id = 0x00050006, .seed = 0xabcdef0123456789ULL};
+		const net::build_identity other_seed{.build_id = identity.build_id, .seed = identity.seed ^ 1};
+		constexpr std::uint32_t window = 29000000;
+		constexpr std::uint32_t skew_past = static_cast<std::uint32_t>(net::build_proof_window_tolerance) + 1;
+		const net::client_build_token login_token = net::make_build_token(identity, window, net::interserver_hello::id);
+		const net::client_build_token world_token =
+			net::make_build_token(identity, window, net::interserver_hello_response::id);
+		const net::client_build_token other_build = net::make_build_token(other_seed, window, net::interserver_hello::id);
 
 		// two well-formed hashes that differ, and the malformed shapes a peer could send
 		const std::string world_hash(net::schema_library_hash_size, 'a');
@@ -6486,23 +6499,25 @@ namespace hb::server
 		          net::is_interserver_message(net::message_id::interserver_hello_response),
 		      "schema hello wire: ids 0x0105 / 0x0106 hold their values inside the inter-server block");
 
-		net::message hello_message = net::interserver_hello{.schema_hash = world_hash}.serialize();
+		net::message hello_message = net::interserver_hello{.schema_hash = world_hash, .build = login_token}.serialize();
 		const std::optional<net::interserver_hello> hello_back = net::interserver_hello::deserialize(hello_message);
 		check(hello_message.payload.size() == hello_bytes && hello_back.has_value() &&
-		          hello_back->schema_hash == world_hash,
-		      "schema hello wire: interserver_hello is 66 bytes and round-trips the whole hash");
+		          hello_back->schema_hash == world_hash && hello_back->build == login_token,
+		      "schema hello wire: interserver_hello is 90 bytes and round-trips the whole hash and build token");
 		hello_message.payload.pop_back();
 		check(!net::interserver_hello::deserialize(hello_message).has_value(),
 		      "schema hello wire: a truncated hello is refused");
 
 		const net::interserver_hello_response response{.verdict = net::interserver_verdict::accepted,
-		                                               .schema_hash = world_hash};
+		                                               .schema_hash = world_hash,
+		                                               .build = world_token};
 		net::message response_message = response.serialize();
 		const std::optional<net::interserver_hello_response> response_back =
 			net::interserver_hello_response::deserialize(response_message);
 		check(response_message.payload.size() == response_bytes && response_back.has_value() &&
-		          response_back->verdict == net::interserver_verdict::accepted && response_back->schema_hash == world_hash,
-		      "schema hello wire: interserver_hello_response is 67 bytes and round-trips verdict and hash");
+		          response_back->verdict == net::interserver_verdict::accepted && response_back->schema_hash == world_hash &&
+		          response_back->build == world_token,
+		      "schema hello wire: interserver_hello_response is 91 bytes and round-trips verdict, hash and build token");
 		response_message.payload.pop_back();
 		check(!net::interserver_hello_response::deserialize(response_message).has_value(),
 		      "schema hello wire: a truncated response is refused");
@@ -6510,38 +6525,310 @@ namespace hb::server
 		      "schema hello wire: a default response refuses");
 
 		// THE WORLD'S VERDICT. It always answers with its own hash, so the login server can name both.
-		const net::interserver_hello_response agreed =
-			net::answer_interserver_hello(net::interserver_hello{.schema_hash = world_hash}, world_hash);
+		// Debug never enforces the build gate, so the schema checks run with it off and the gate checks force it on.
+		const auto answer = [&](const net::interserver_hello& hello, std::string_view hash, bool enforced = false)
+		{
+			const net::build_check login_check =
+				net::check_build_token(hello.build, net::interserver_hello::id, identity, window, enforced);
+			return net::answer_interserver_hello(hello, hash, login_check, world_token);
+		};
+		const net::interserver_hello_response agreed = answer({.schema_hash = world_hash}, world_hash);
 		check(agreed.verdict == net::interserver_verdict::accepted && agreed.schema_hash == world_hash,
 		      "schema hello verdict: equal hashes are accepted");
-		const net::interserver_hello_response mismatched =
-			net::answer_interserver_hello(net::interserver_hello{.schema_hash = other_hash}, world_hash);
+		const net::interserver_hello_response mismatched = answer({.schema_hash = other_hash}, world_hash);
 		check(mismatched.verdict == net::interserver_verdict::refused_schema_mismatch &&
 		          mismatched.schema_hash == world_hash,
 		      "schema hello verdict: a mismatch is refused and carries the world's hash");
 		for (const std::string& malformed : {uppercase_hash, short_hash, std::string()})
 		{
-			check(net::answer_interserver_hello(net::interserver_hello{.schema_hash = malformed}, malformed).verdict ==
+			check(answer({.schema_hash = malformed}, malformed).verdict ==
 			          net::interserver_verdict::refused_schema_mismatch,
 			      "schema hello verdict: a malformed hash is refused even when both sides send the same bytes");
 		}
 
+		// HB-0573: the build gate on the link. Enforced: the login server's proof must verify for 0x0105; the accept
+		// carries the world's proof for 0x0106, a refusal a zeroed token.
+		const net::interserver_hello_response build_ok =
+			answer({.schema_hash = world_hash, .build = login_token}, world_hash, true);
+		const net::interserver_hello_response build_bad =
+			answer({.schema_hash = world_hash, .build = other_build}, world_hash, true);
+		check(build_ok.verdict == net::interserver_verdict::accepted && build_ok.build == world_token,
+		      "build gate link: a verifying proof is accepted and the world answers with its own");
+		check(build_bad.verdict == net::interserver_verdict::refused_build_mismatch &&
+		          build_bad.build == net::client_build_token{},
+		      "build gate link: a different seed is refused and the refusal carries a zeroed token");
+		check(answer({.schema_hash = world_hash, .build = world_token}, world_hash, true).verdict ==
+		          net::interserver_verdict::refused_build_mismatch,
+		      "build gate link: a proof made for 0x0106 does not pass as a hello (0x0105)");
+		check(answer({.schema_hash = world_hash,
+		              .build = net::make_build_token(identity, window + skew_past, net::interserver_hello::id)},
+		             world_hash, true)
+		              .verdict == net::interserver_verdict::refused_build_mismatch &&
+		          answer({.schema_hash = world_hash,
+		                  .build = net::make_build_token(identity, window + 1, net::interserver_hello::id)},
+		                 world_hash, true)
+		                  .verdict == net::interserver_verdict::accepted,
+		      "build gate link: a window off by one pairs, off by two refuses (no clock retry between servers)");
+		check(answer({.schema_hash = world_hash}, world_hash, true).verdict ==
+		          net::interserver_verdict::refused_build_mismatch,
+		      "build gate link: a zero token is refused when enforced");
+		check(answer({.schema_hash = world_hash, .build = other_build}, world_hash, false).verdict ==
+		          net::interserver_verdict::accepted,
+		      "build gate link: Debug (not enforced) pairs freely");
+		check(answer({.schema_hash = other_hash, .build = other_build}, world_hash, true).verdict ==
+		          net::interserver_verdict::refused_schema_mismatch,
+		      "build gate link: a schema mismatch is reported as such first");
+		check(static_cast<int>(net::interserver_verdict::refused_build_mismatch) == 2,
+		      "build gate link: refused_build_mismatch holds its number");
+
 		// THE LOGIN SERVER'S CHECK. An accept is not taken on the world's word: the echoed hash must equal ours.
-		check(net::interserver_hello_accepted(agreed, world_hash), "schema hello check: an agreed verdict is taken");
-		check(!net::interserver_hello_accepted(mismatched, other_hash), "schema hello check: a refusal is a refusal");
-		check(!net::interserver_hello_accepted(
-			      net::interserver_hello_response{.verdict = net::interserver_verdict::accepted, .schema_hash = other_hash},
-			      world_hash),
+		const auto accepted = [&](const net::interserver_hello_response& reply, std::string_view hash,
+		                          bool enforced = false)
+		{
+			const net::build_check world_check =
+				net::check_build_token(reply.build, net::interserver_hello_response::id, identity, window, enforced);
+			return net::interserver_hello_accepted(reply, hash, world_check);
+		};
+		check(accepted(agreed, world_hash), "schema hello check: an agreed verdict is taken");
+		check(!accepted(mismatched, other_hash), "schema hello check: a refusal is a refusal");
+		check(!accepted(net::interserver_hello_response{.verdict = net::interserver_verdict::accepted,
+		                                                .schema_hash = other_hash},
+		                world_hash),
 		      "schema hello check: an accept echoing a different hash is refused");
 		constexpr std::uint8_t unknown_verdict = 7;
-		check(!net::interserver_hello_accepted(
-			      net::interserver_hello_response{.verdict = static_cast<net::interserver_verdict>(unknown_verdict),
-			                                      .schema_hash = world_hash},
-			      world_hash),
+		check(!accepted(net::interserver_hello_response{.verdict = static_cast<net::interserver_verdict>(unknown_verdict),
+		                                                .schema_hash = world_hash},
+		                world_hash),
 		      "schema hello check: an unknown verdict byte is a refusal");
+		check(accepted(build_ok, world_hash, true) &&
+		          !accepted(net::interserver_hello_response{.verdict = net::interserver_verdict::accepted,
+		                                                    .schema_hash = world_hash},
+		                    world_hash, true),
+		      "build gate link: the login server wants the world's proof to verify when enforced");
+		check(!accepted(net::interserver_hello_response{.verdict = net::interserver_verdict::accepted,
+		                                                .schema_hash = world_hash,
+		                                                .build = net::make_build_token(
+		                                                    other_seed, window, net::interserver_hello_response::id)},
+		                world_hash, true) &&
+		          !accepted(net::interserver_hello_response{.verdict = net::interserver_verdict::accepted,
+		                                                    .schema_hash = world_hash,
+		                                                    .build = login_token},
+		                    world_hash, true),
+		      "build gate link: an accept with another seed's proof, or the hello's own proof echoed, is refused");
 		check(net::printable_schema_hash(world_hash) == world_hash &&
 		          net::printable_schema_hash(uppercase_hash) != uppercase_hash,
 		      "schema hello log: a well-formed hash is logged as-is, a malformed one never is");
+
+		return check.ok();
+	}
+
+	bool world_runtime::self_test_build_gate()
+	{
+		hb::shared::util::self_test_checks check;
+
+		namespace net = hb::shared::net;
+
+		// HMAC-SHA256 against RFC 4231 test cases 1-4 and 6 (6: a key longer than the block is hashed first).
+		const auto hex = [](std::span<const std::uint8_t> bytes)
+		{
+			std::string text;
+			for (const std::uint8_t byte : bytes)
+			{
+				text += std::format("{:02x}", byte);
+			}
+			return text;
+		};
+		const auto text_bytes = [](std::string_view text)
+		{ return std::vector<std::uint8_t>(text.begin(), text.end()); };
+		constexpr std::size_t rfc_short_key_bytes = 20;
+		constexpr std::size_t rfc_data_bytes = 50;
+		constexpr std::size_t rfc_counting_key_bytes = 25;
+		constexpr std::size_t rfc_long_key_bytes = 131;
+		std::vector<std::uint8_t> counting_key(rfc_counting_key_bytes);
+		for (std::size_t index = 0; index < counting_key.size(); ++index)
+		{
+			counting_key[index] = static_cast<std::uint8_t>(index + 1);
+		}
+		using hb::shared::password::hmac_sha256;
+		check(hex(hmac_sha256(std::vector<std::uint8_t>(rfc_short_key_bytes, 0x0b), text_bytes("Hi There"))) ==
+		              "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7" &&
+		          hex(hmac_sha256(text_bytes("Jefe"), text_bytes("what do ya want for nothing?"))) ==
+		              "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843" &&
+		          hex(hmac_sha256(std::vector<std::uint8_t>(rfc_short_key_bytes, 0xaa),
+		                          std::vector<std::uint8_t>(rfc_data_bytes, 0xdd))) ==
+		              "773ea91e36800e46854db8ebd09181a72959098b3ef8c122d9635514ced565fe" &&
+		          hex(hmac_sha256(counting_key, std::vector<std::uint8_t>(rfc_data_bytes, 0xcd))) ==
+		              "82558a389a443c0ea4cc819899f2083a85f0faa3e578f8077a2e3ff46729665b" &&
+		          hex(hmac_sha256(std::vector<std::uint8_t>(rfc_long_key_bytes, 0xaa),
+		                          text_bytes("Test Using Larger Than Block-Size Key - Hash Key First"))) ==
+		              "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54",
+		      "build proof: HMAC-SHA256 matches RFC 4231 test cases 1, 2, 3, 4 and 6");
+
+		// The proof is the digest's first 16 bytes over (tag, Build ID, window, message id), keyed by the seed LE.
+		const net::build_identity ours{.build_id = 0x00070008, .seed = 0x0102030405060708ULL};
+		const net::build_identity other_seed{.build_id = ours.build_id, .seed = ours.seed + 1};
+		const net::build_identity other_id{.build_id = ours.build_id + 1, .seed = ours.seed};
+		constexpr std::uint32_t window = 29000000; // fixed, so the test never depends on the clock
+		constexpr std::uint32_t skew_past = static_cast<std::uint32_t>(net::build_proof_window_tolerance) + 1;
+		{
+			const std::vector<std::uint8_t> key = {0x08, 0x07, 0x06, 0x05, 0x04, 0x03, 0x02, 0x01};
+			std::vector<std::uint8_t> text = text_bytes(net::build_proof_domain_tag);
+			const std::vector<std::uint8_t> tail = {0x08, 0x00, 0x07, 0x00, 0x40, 0x81, 0xba, 0x01, 0x20, 0x00};
+			text.insert(text.end(), tail.begin(), tail.end());
+			const auto digest = hmac_sha256(key, text);
+			const net::build_proof proof = net::compute_build_proof(ours.seed, ours.build_id, window,
+			                                                        net::message_id::login_request);
+			check(static_cast<int>(net::message_id::login_request) == 0x0020 &&
+			          std::equal(proof.begin(), proof.end(), digest.begin()),
+			      "build proof: the HMAC message is tag || Build ID LE || window LE || message id LE, key = seed LE");
+		}
+
+		// The gate's three checks in their order.
+		const auto token = [&](const net::build_identity& who, std::uint32_t at, net::message_id id)
+		{ return std::optional<net::client_build_token>(net::make_build_token(who, at, id)); };
+		const auto verdict = [&](const std::optional<net::client_build_token>& theirs, bool enforced = true)
+		{ return net::check_build_token(theirs, net::message_id::login_request, ours, window, enforced); };
+		const net::message_id login_id = net::message_id::login_request;
+		check(verdict(token(ours, window, login_id)).admitted() &&
+		          verdict(token(ours, window + 1, login_id)).admitted() &&
+		          verdict(token(ours, window - 1, login_id)).admitted(),
+		      "build gate: our proof round-trips, at our window and one either side");
+		check(verdict(std::nullopt).result == net::build_check_result::absent &&
+		          verdict(token(other_id, window, login_id)).result == net::build_check_result::build_differs &&
+		          verdict(token(other_seed, window, login_id)).result == net::build_check_result::proof_differs &&
+		          verdict(token(ours, window, net::message_id::enter_game_request)).result ==
+		              net::build_check_result::proof_differs,
+		      "build gate: no token, another Build ID, another seed and another message id are each refused");
+		const net::build_check ahead = verdict(token(ours, window + skew_past, login_id));
+		const net::build_check behind = verdict(token(ours, window - skew_past, login_id));
+		check(ahead.clock_skew() && ahead.window_delta == 2 && behind.clock_skew() && behind.window_delta == -2,
+		      "build gate: two windows off is clock_skew with the signed delta");
+		check(verdict(token(other_seed, window + skew_past, login_id)).clock_skew() &&
+		          verdict(token(other_id, window + skew_past, login_id)).result == net::build_check_result::build_differs,
+		      "build gate: the Build ID is checked before the window, the window before the proof");
+		check(verdict(std::nullopt, false).admitted() && verdict(token(other_seed, window, login_id), false).admitted() &&
+		          verdict(token(ours, window + skew_past, login_id), false).admitted(),
+		      "build gate: everything is admitted when not enforced");
+#ifdef DEF_CLAUDE_TESTING
+		check(!net::build_gate_enforced && net::local_build_identity().seed == 0,
+		      "build gate: Debug does not enforce and keys its proof with seed 0");
+#endif
+		const std::uint32_t now_window = net::current_build_window();
+		check(net::make_build_token(login_id).window == now_window &&
+		          net::make_build_token(login_id, 3).window == now_window + 3 &&
+		          net::make_build_token(login_id, -3).window == now_window - 3,
+		      "build gate: make_build_token applies the session's window offset");
+
+		// Each of the seven requests round-trips its token; legacy and 12-byte v1 bodies read as absent.
+		const std::optional<net::client_build_token> sample = token(ours, window, login_id);
+		const auto round_trip = [&](auto request, std::string_view label)
+		{
+			constexpr std::size_t v1_token_bytes = 12;
+			request.build = sample;
+			net::message with_token = request.serialize();
+			const auto back = decltype(request)::deserialize(with_token);
+			net::message legacy = with_token;
+			legacy.payload.resize(legacy.payload.size() - net::client_build_token_size);
+			const auto legacy_back = decltype(request)::deserialize(legacy);
+			net::message v1 = legacy;
+			v1.payload.insert(v1.payload.end(), v1_token_bytes, std::uint8_t{0x5a});
+			const auto v1_back = decltype(request)::deserialize(v1);
+			request.build.reset();
+			check(back.has_value() && back->build == sample && legacy_back.has_value() && !legacy_back->build.has_value() &&
+			          v1_back.has_value() && !v1_back->build.has_value() &&
+			          request.serialize().payload.size() == legacy.payload.size(),
+			      label);
+		};
+		round_trip(net::account_create_request{}, "build gate wire: account_create_request carries its token");
+		round_trip(net::login_request{}, "build gate wire: login_request carries its token");
+		round_trip(net::character_create_request{}, "build gate wire: character_create_request carries its token");
+		round_trip(net::change_password_request{}, "build gate wire: change_password_request carries its token");
+		round_trip(net::delete_character_request{}, "build gate wire: delete_character_request carries its token");
+		round_trip(net::enter_game_request{}, "build gate wire: enter_game_request carries its token");
+		round_trip(net::world_enter_request{}, "build gate wire: world_enter_request carries its token");
+
+		// The token is 24 bytes little-endian: the Build ID, the window, then the 16 proof bytes.
+		net::login_request probe;
+		probe.build = sample;
+		const net::message probe_message = probe.serialize();
+		const std::size_t token_at = probe_message.payload.size() - net::client_build_token_size;
+		constexpr std::size_t window_at = sizeof(std::uint32_t);
+		constexpr std::size_t proof_at = window_at + sizeof(std::uint32_t);
+		check(net::client_build_token_size == 24 && probe_message.payload[token_at] == 0x08 &&
+		          probe_message.payload[token_at + 2] == 0x07 && probe_message.payload[token_at + window_at] == 0x40 &&
+		          probe_message.payload[token_at + window_at + 1] == 0x81 &&
+		          probe_message.payload[token_at + window_at + 3] == 0x01 &&
+		          std::equal(sample->proof.begin(), sample->proof.end(), probe_message.payload.begin() +
+		                                                                    static_cast<std::ptrdiff_t>(token_at + proof_at)),
+		      "build gate wire: the token is 24 bytes, Build ID, window, then the proof, little-endian");
+
+		// The result values hold their numbers (existing values unchanged; clock_skew right after build_mismatch).
+		check(static_cast<int>(net::login_result::build_mismatch) == 3 &&
+		          static_cast<int>(net::enter_game_result::build_mismatch) == 8 &&
+		          static_cast<int>(net::world_enter_result::build_mismatch) == 3 &&
+		          static_cast<int>(net::account_create_result::build_mismatch) == 4 &&
+		          static_cast<int>(net::character_create_result::build_mismatch) == 6 &&
+		          static_cast<int>(net::change_password_result::build_mismatch) == 4 &&
+		          static_cast<int>(net::delete_character_result::build_mismatch) == 4,
+		      "build gate wire: every build_mismatch result holds its number");
+		check(static_cast<int>(net::login_result::clock_skew) == 4 &&
+		          static_cast<int>(net::enter_game_result::clock_skew) == 9 &&
+		          static_cast<int>(net::world_enter_result::clock_skew) == 4 &&
+		          static_cast<int>(net::account_create_result::clock_skew) == 5 &&
+		          static_cast<int>(net::character_create_result::clock_skew) == 7 &&
+		          static_cast<int>(net::change_password_result::clock_skew) == 5 &&
+		          static_cast<int>(net::delete_character_result::clock_skew) == 5,
+		      "build gate wire: every clock_skew result holds its number");
+
+		// server_window rides trailing on the seven responses, only with clock_skew.
+		const auto window_tail = [&](auto response, auto skew, auto other, std::string_view label)
+		{
+			constexpr std::uint32_t sent_window = 0x01020304;
+			response.server_window = sent_window;
+			response.result = other;
+			const net::message plain = response.serialize();
+			response.result = skew;
+			const net::message skewed = response.serialize();
+			const auto back = decltype(response)::deserialize(skewed);
+			const auto plain_back = decltype(response)::deserialize(plain);
+			check(skewed.payload.size() == plain.payload.size() + sizeof(std::uint32_t) && back.has_value() &&
+			          back->result == skew && back->server_window == sent_window && plain_back.has_value() &&
+			          plain_back->server_window == 0,
+			      label);
+		};
+		window_tail(net::account_create_response{}, net::account_create_result::clock_skew,
+		            net::account_create_result::build_mismatch, "build gate wire: account_create_response server_window");
+		window_tail(net::login_response{}, net::login_result::clock_skew, net::login_result::build_mismatch,
+		            "build gate wire: login_response server_window");
+		window_tail(net::character_create_response{}, net::character_create_result::clock_skew,
+		            net::character_create_result::build_mismatch, "build gate wire: character_create_response server_window");
+		window_tail(net::change_password_response{}, net::change_password_result::clock_skew,
+		            net::change_password_result::build_mismatch, "build gate wire: change_password_response server_window");
+		window_tail(net::delete_character_response{}, net::delete_character_result::clock_skew,
+		            net::delete_character_result::build_mismatch, "build gate wire: delete_character_response server_window");
+		window_tail(net::enter_game_response{}, net::enter_game_result::clock_skew, net::enter_game_result::build_mismatch,
+		            "build gate wire: enter_game_response server_window");
+		window_tail(net::world_enter_response{}, net::world_enter_result::clock_skew, net::world_enter_result::build_mismatch,
+		            "build gate wire: world_enter_response server_window");
+
+		// The log names the failed check and the delta; never a seed or a proof, and our Build ID never.
+		const std::string by_seed = net::describe_build_refusal(token(other_seed, window, login_id),
+		                                                        verdict(token(other_seed, window, login_id)));
+		const std::string by_id = net::describe_build_refusal(token(other_id, window, login_id),
+		                                                      verdict(token(other_id, window, login_id)));
+		const std::string by_window = net::describe_build_refusal(token(ours, window + skew_past, login_id), ahead);
+		const auto leaks = [&](const std::string& text, const net::build_identity& who)
+		{
+			const std::string proof_hex = hex(net::compute_build_proof(who.seed, who.build_id, window, login_id));
+			return text.find("0102030405060708") != std::string::npos || text.find("0102030405060709") != std::string::npos ||
+			       text.find("72623859790382856") != std::string::npos || text.find("72623859790382857") != std::string::npos ||
+			       text.find(proof_hex.substr(0, 8)) != std::string::npos || text.find("7+8") != std::string::npos;
+		};
+		check(!leaks(by_seed, other_seed) && !leaks(by_id, other_id) && !leaks(by_window, ours) &&
+		          by_seed.find("proof check") != std::string::npos &&
+		          by_id.find("their Build ID 7+9 differs") != std::string::npos &&
+		          by_window.find("window check") != std::string::npos && by_window.find("delta 2") != std::string::npos,
+		      "build gate log: names the failed check and the window delta, never a seed, a proof or our Build ID");
 
 		return check.ok();
 	}
@@ -12157,6 +12444,30 @@ namespace hb::server
 		net::world_enter_request request;
 		request.character = std::string(entering_name);
 		request.ticket = std::string(entering_ticket);
+		{
+			// HB-0573: with the build gate forced on, a missing or wrong token is refused BEFORE the ticket is claimed,
+			// so the reservation is still there for the legitimate entry below.
+			sim.m_test_force_build_gate = true;
+			const net::build_identity local = net::local_build_identity();
+			const net::build_identity wrong_seed{.build_id = local.build_id, .seed = local.seed ^ 1};
+			const std::uint32_t local_window = net::current_build_window();
+			const net::world_enter_result without_token = sim.handle_world_enter(entering, request).result;
+			request.build = net::make_build_token(wrong_seed, local_window, net::world_enter_request::id);
+			const net::world_enter_result with_wrong_token = sim.handle_world_enter(entering, request).result;
+			// one window past the tolerance plus one, so a minute edge between the two clock reads cannot admit it
+			constexpr std::int32_t skewed_offset = static_cast<std::int32_t>(net::build_proof_window_tolerance) + 2;
+			request.build = net::make_build_token(net::world_enter_request::id, skewed_offset);
+			const net::world_enter_response skewed = sim.handle_world_enter(entering, request);
+			request.build = net::make_build_token(net::world_enter_request::id);
+			sim.m_test_force_build_gate = false;
+			check(without_token == net::world_enter_result::build_mismatch &&
+			          with_wrong_token == net::world_enter_result::build_mismatch &&
+			          skewed.result == net::world_enter_result::clock_skew &&
+			          skewed.server_window - local_window <= 1 &&
+			          sim.m_pending.find(std::string(entering_ticket)) != nullptr && !entering.entered,
+			      "build gate world: with the gate on, no token / a wrong seed is build_mismatch, a skewed window is "
+			      "clock_skew carrying the world's window, and the reservation can still be claimed");
+		}
 		// The log lines written while the entry runs (the observer must outlive its removal; this frame does).
 		struct entry_log_capture
 		{

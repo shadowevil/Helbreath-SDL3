@@ -32,10 +32,9 @@ namespace hb::client
 	void resurrect_offer_dialog::fit(screen_context& ctx)
 	{
 		const int line = ctx.dialog_font_regular.get_line_height();
-		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
 		m_content_h = content_pad + message_lines * line + countdown_gap + line + content_pad +
-		              m_yes.frame_size(buttons).height + content_pad;
-		set_content_size(kit_button::pair_width(buttons, m_yes, m_no), m_content_h, ctx);
+		              m_yes.frame_size().height + content_pad;
+		set_content_size(kit_button::pair_width(m_yes, m_no), m_content_h, ctx);
 	}
 
 	void resurrect_offer_dialog::on_open(screen_context& ctx)
@@ -77,11 +76,10 @@ namespace hb::client
 		return m_content_h; // fitted in fit(); never scrolls
 	}
 
-	void resurrect_offer_dialog::layout_page(int /*page*/, const rect& area, int /*top_y*/, screen_context& ctx)
+	void resurrect_offer_dialog::layout_page(int /*page*/, const rect& area, int /*top_y*/, screen_context& /*ctx*/)
 	{
-		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
-		const int by = area.y + area.height - m_yes.frame_size(buttons).height - content_pad;
-		kit_button::place_centred_pair(buttons, m_yes, m_no, area, by);
+		const int by = area.y + area.height - m_yes.frame_size().height - content_pad;
+		kit_button::place_centred_pair(m_yes, m_no, area, by);
 	}
 
 	void resurrect_offer_dialog::render_contents(renderer& target, int /*page*/, const rect& area,

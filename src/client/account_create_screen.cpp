@@ -35,10 +35,9 @@ namespace hb::client
 		m_boxes.activate(0);
 		m_password_hint = std::vformat(lang::get("account.password_hint"), std::make_format_args(password_max));
 		m_password_hint_x = field_x + field_width - context.font_general.measure_text(m_password_hint);
-		sprite& buttons = m_context.ui_widgets[ui_widgets::buttons];
 		for (std::size_t i = 0; i < m_buttons.size(); ++i)
 		{
-			m_buttons[i].place(buttons, button_xs[i], button_y);
+			m_buttons[i].place(button_xs[i], button_y);
 		}
 	}
 
@@ -125,7 +124,13 @@ namespace hb::client
 		request.name = m_username.get_value();
 		request.password = m_password.get_value();
 		request.email = m_email.get_value();
-		if (!m_request.begin(request.serialize()))
+		const auto sign = [request](std::int32_t window_offset) mutable
+		{
+			request.build =
+				hb::shared::net::make_build_token(hb::shared::net::account_create_request::id, window_offset);
+			return request.serialize();
+		};
+		if (!m_request.begin_signed(sign, m_context.session))
 		{
 			finish_request("account.error_connect", false);
 			return;
@@ -181,6 +186,19 @@ namespace hb::client
 			{
 				continue;
 			}
+			if (response->result == hb::shared::net::account_create_result::clock_skew)
+			{
+				const auto retry = m_request.retry_after_skew(response->server_window);
+				if (retry == server_request::skew_retry::retried)
+				{
+					return; // resent once with the server's window
+				}
+				if (retry == server_request::skew_retry::connect_failed)
+				{
+					finish_request("account.error_connect", false);
+					return;
+				}
+			}
 			switch (response->result)
 			{
 			case hb::shared::net::account_create_result::ok:
@@ -191,6 +209,10 @@ namespace hb::client
 				break;
 			case hb::shared::net::account_create_result::invalid_input:
 				finish_request("account.error_invalid", false);
+				break;
+			case hb::shared::net::account_create_result::build_mismatch:
+			case hb::shared::net::account_create_result::clock_skew:
+				finish_request("login.error_build_mismatch", false);
 				break;
 			case hb::shared::net::account_create_result::server_error:
 			default:

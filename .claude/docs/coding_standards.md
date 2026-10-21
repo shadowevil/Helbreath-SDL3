@@ -43,8 +43,8 @@ further reading.
   the root, and the top-level filters are `helbreath`, `engine`, `window`, `application`. Read before
   adding a file to a project. -> [`coding_standards/project-organization.md`](coding_standards/project-organization.md)
 
-**Enforcement.** No hook checks these; the review agent does. The only project hook is LK1 (lang keys,
-log-only). Machine-wide guards are global.
+**Enforcement.** No hook checks these; the review agent does. The project has no hooks: raw lang keys fail the
+client build (`check_lang_keys.py`, 2026-10-20). Machine-wide guards are global.
 
 ## Quick Reference
 

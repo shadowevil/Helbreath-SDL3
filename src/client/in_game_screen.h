@@ -1245,6 +1245,8 @@ namespace hb::client
 		// Entry could not complete: mark failed and swap the entering popup to the failure notice, whose body is the
 		// lang.json `reason_id` and whose bold button (or Escape) returns to character select.
 		void mark_enter_failed(std::string_view reason_id);
+		// Connects to the world and queues the cache prime + the signed world_enter claim (also the clock_skew resend).
+		[[nodiscard]] bool begin_world_entry();
 		// The failure notice's reason for a refused entry (world_enter_result); an unknown code gets the generic one.
 		[[nodiscard]] static std::string_view enter_refusal_reason_id(hb::shared::net::world_enter_result result);
 		// Input before entry: the entering popup is the whole screen (its button, and Escape when that shows).
@@ -2093,6 +2095,10 @@ namespace hb::client
 		world_connection m_connection;
 		bool m_connection_closed_on_purpose = false; // set by leaving the world; poll_network then stands down
 		std::string m_character;
+		std::string m_world_host;        // kept for the one clock_skew resend (HB-0573 v2)
+		std::uint16_t m_world_port = 0;
+		std::string m_ticket;
+		bool m_entry_skew_retried = false;
 		phase m_phase = phase::connecting;
 
 		// camera zoom (HARD-CODED to default_camera_zoom, not a user setting): the linear zoom factor scales

@@ -1,7 +1,7 @@
 """Self-test for the frame namer: python src/tools/frame_namer/selftest.py
 
 Every write goes to a scratch COPY of general.hba under .claude/scratch/frame_namer/selftest/, deleted
-afterwards. The real stage archives are only read (and their stamp is checked unchanged at the end). backup.ps1 is
+afterwards. The real stage archives are only read (and their stamp is checked unchanged at the end). backup.py is
 replaced by a recorder, and the Workbench by fake transports, so no change set and no live Workbench call happens.
 """
 
@@ -261,9 +261,9 @@ def test_backup_command():
 	finally:
 		hba_frames.subprocess.run = real_run
 	command = captured.get("command", [])
-	check("backup: calls backup.ps1 save with the archive in -Files",
-		cfg.BACKUP_SCRIPT in command and "save" in command and "-Files" in command
-		and command[command.index("-Files") + 1].endswith("general.hba"))
+	check("backup: calls backup.py save with the archive in --files",
+		cfg.BACKUP_SCRIPT in command and "save" in command and "--files" in command
+		and command[command.index("--files") + 1].endswith("general.hba"))
 
 
 def test_save_round_trip():

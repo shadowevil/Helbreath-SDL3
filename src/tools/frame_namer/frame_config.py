@@ -6,7 +6,7 @@ import re
 REPO = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
 STAGE_DATA = os.path.join(REPO, "stage", "client", "data")
 ASSET_IDS_HEADER = os.path.join(REPO, "src", "client", "asset_ids.h")
-BACKUP_SCRIPT = os.path.join(REPO, "src", "tools", "scripts", "backup.ps1")
+BACKUP_SCRIPT = os.path.join(REPO, "src", "tools", "scripts", "backup.py")
 WORK_DIR = os.path.join(REPO, ".claude", "scratch", "frame_namer")   # scratch, never the system temp
 CACHE_DIR = os.path.join(WORK_DIR, "cache")
 OUT_DIR = os.path.join(WORK_DIR, "out")

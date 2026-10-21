@@ -56,7 +56,7 @@ namespace hb::client
 		void clear_hover() { m_list.clear_hover(); }
 #ifdef DEF_CLAUDE_TESTING
 		// each visible row (id = the internal name, value = selected) and the Unlearn button
-		void agent_widgets(std::vector<agent_widget>& out, const rect& footer, screen_context& ctx);
+		void agent_widgets(std::vector<agent_widget>& out, const rect& footer);
 #endif
 
 	private:
@@ -91,7 +91,7 @@ namespace hb::client
 		void build_rows(const content_cache& content,
 		                const std::vector<hb::shared::net::profession_skill_entry>& held);
 		void rebuild_list();
-		void place_unlearn(const rect& footer, sprite& buttons);
+		void place_unlearn(const rect& footer);
 		void measure_groups();
 		void draw_row(renderer& target, const rect& row, const row_text& text, screen_context& ctx) const;
 		[[nodiscard]] const row_text* selected_row() const;

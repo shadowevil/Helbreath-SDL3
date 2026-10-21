@@ -1,8 +1,14 @@
 #include "shared/util/version.h"
 
-// Generated before every compile by src/tools/scripts/gen_build_id.ps1; a missing header fails the build rather
+// Generated before every compile by src/tools/scripts/gen_build_id.py; a missing header fails the build rather
 // than ship an invented Build ID.
 #include "build_id_generated.h"
+#include "shared/util/claude_testing.h"
+
+// HB-0573: Release builds read the generated seed; Debug (DEF_CLAUDE_TESTING) has none and admits everyone.
+#ifndef DEF_CLAUDE_TESTING
+#include "release_seed_generated.h"
+#endif
 
 #include <format>
 #include <string>
@@ -99,6 +105,15 @@ namespace hb::shared
 	std::uint32_t build_id_low()
 	{
 		return generated::build_id_low;
+	}
+
+	std::uint64_t release_seed()
+	{
+#ifdef DEF_CLAUDE_TESTING
+		return 0;
+#else
+		return generated::release_seed;
+#endif
 	}
 
 	// The build line every component shares, built once.

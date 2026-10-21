@@ -32,9 +32,9 @@ A schema's content comes from three places, and only one of them is a versioned 
   (`references_in` in the models).
 - **The legacy `NNNN` chain is history.** It is never replayed, edited, renumbered or deleted, and
   **nothing is appended to it any more**. Nothing reads it at run time. Two static checks keep it honest,
-  `db_migrate_verify.ps1` step 1 (numbering from `0001`, no duplicate number, a `-- release:` header on
+  `db_migrate_verify.py` step 1 (numbering from `0001`, no duplicate number, a `-- release:` header on
   every file, and a sha256 of every file against `src/tools/scripts/db_legacy_chain.sha256`, which catches
-  an edited, added or deleted file by name) and `world_boot_verify.ps1`'s header re-lint.
+  an edited, added or deleted file by name) and `world_boot_verify.py`'s header re-lint.
 - **Data migrations** hold only what a schema differ cannot work out - seed content, backfills.
   Today only `world` ships any: `0001` to `0006_seed_world_content.sql` (all superseded; 0005 corrected 10 teleport
   destinations and btfield's start point, HB-0152, and 0006 stated the object catalog `gameobjects` +
@@ -96,7 +96,7 @@ For a schema it owns, `ensure_owned` does, in order:
    to take. On a brand-new schema they are recorded without running. They run BEFORE the schema pass, so
    before any `__pd_` copy (step 4): rows one of them rewrites or deletes are not in the copy. A boot that
    will run a row-rewriting `before_schema` migration should first take a snapshot with
-   `src/tools/scripts/db_snapshot.ps1 save -Label <name> -Schemas <schema...>` (HB-0324).
+   `python src/tools/scripts/db_snapshot.py save --label <name> --schemas <schema...>` (HB-0324).
 4. **Schema pass** (`schemata::ensure_schema`): additive and widening changes are applied; anything that
    could lose a row or a column is **refused by name** and the boot fails, unless the DEV opt-in is on. With
    the opt-in (an existing schema only) the live schema is read whatever the fingerprint says and, if any
@@ -124,8 +124,8 @@ Edit the **model**. Nothing else is versioned. A change is one of:
     copy keeps the old shape and carries no foreign keys), then logs its name and each destructive
     operation it applied. The copy is taken AFTER the `before_schema` data migrations (step 3 above), so it
     is the way back for the schema's shape and for rows those migrations did not touch - not for rows they
-    rewrote or deleted; take a `db_snapshot.ps1` snapshot first for those. The server never deletes it; the
-    verify scripts' stale sweep does, once it is older than 48 h (`db_schemas.ps1` `Remove-StaleLiveCopies`,
+    rewrote or deleted; take a `db_snapshot.py` snapshot first for those. The server never deletes it; the
+    verify scripts' stale sweep does, once it is older than 48 h (`db_schemas.py` `remove_stale_live_copies`,
     user rule 2026-10-07);
   - is a per-launch opt-in for the moment a model change needs one, never a setting to leave on.
 
@@ -217,7 +217,7 @@ by the schema pass and the destructive opt-in above.
 
 ## Verifying
 
-`src/tools/scripts/db_migrate_verify.ps1` (Debug only: `--run-seconds` is wrapped in
+`src/tools/scripts/db_migrate_verify.py` (Debug only: `--run-seconds` is wrapped in
 `DEF_CLAUDE_TESTING`) builds three throwaway schemas,
 `hb_verify_migrate_<UTC stamp>_{world,player,gamedata}`, runs a real server pair against them on ports that
 miss the dev pair, and drops them at the end (and sweeps any `hb_verify_` schema older than 24 hours first).
@@ -236,10 +236,10 @@ freshest precise description of the system.
 | 8 | two data migrations at one prefix abort the boot |
 | 9 | the name guard: a schema name outside the admitted set (the live three, or `hb_verify_*`) is refused before connecting |
 
-`src/tools/scripts/world_boot_verify.ps1` repeats the retired-table and data-migration-count checks for all
+`src/tools/scripts/world_boot_verify.py` repeats the retired-table and data-migration-count checks for all
 three schemas against a world-server boot, checks the world content hashes to the value its seed states,
-and re-lints every release header. The helpers the scripts share are `db_schemas.ps1` and
-`verify_servers.ps1`; `db_snapshot.ps1` is the `mysqldump` snapshot tool for hand work.
+and re-lints every release header. The helpers the scripts share are `db_schemas.py` and
+`verify_servers.py`; `db_snapshot.py` is the `mysqldump` snapshot tool for hand work.
 
 ## History (kept as history)
 

@@ -21,7 +21,7 @@ store holds, and the only CLI form of a password is an hb_driver identity file u
 happen under an exclusive lock file, as a temp file + os.replace. Accounts and characters are made through the
 real client and login server (salted, peppered hashes), never written by hand. Stdlib only; ASCII output.
 
-Snapshots: `provision` takes one db_snapshot.ps1 set of hb_player before its FIRST kit, since that run writes
+Snapshots: `provision` takes one db_snapshot.py set of hb_player before its FIRST kit, since that run writes
 freshly minted characters in bulk. A checkout's kit does not: it rewrites one disposable pool character, the
 fixture is one transaction that refuses before writing, and a full hb_player dump per lease would pile up
 sets far faster than the 48-hour purge clears them.
@@ -53,7 +53,7 @@ from hb_driver import server_logs  # noqa: E402
 
 default_store_path = os.path.join(repo_root, "working", "test_accounts", "accounts.json")
 fixture_path = os.path.join(repo_root, "stage", "server", "db", "dev", "player_test_kit_fixture.sql")
-db_schemas_script = os.path.join(repo_root, "src", "tools", "scripts", "db_schemas.ps1")
+db_schemas_script = os.path.join(repo_root, "src", "tools", "scripts", "db_schemas.py")
 
 store_version = 1
 account_prefix = "pool"
@@ -79,8 +79,8 @@ replace_retry_s = 0.05
 kit_timeout_s = 180.0
 stderr_tail_lines = 6
 
-# The fixture takes its target as two session variables (HB-0190). -Query sets them first, in the same mysql
-# session as -InputFile (Invoke-HbMysql pipes the query text, then the file, into one mysql.exe).
+# The fixture takes its target as two session variables (HB-0190). --query sets them first, in the same mysql
+# session as --input-file (python src/tools/scripts/db_schemas.py sends the query text, then the file, to one mysql.exe).
 kit_parameters_query = "SET @kit_account = '{}', @kit_character = '{}'"
 # Each guard's CHECK name is the fixture's refusal text ("... nothing_was_changed").
 kit_refusal_pattern = re.compile(r"\bkit_[a-z_]+_nothing_was_changed\b")
@@ -321,11 +321,10 @@ def world_presence(records, character, character_id):
 
 
 def kit_command(account, character):
-	"""The PowerShell argv that runs the fixture itself, its two parameters set by -Query in the same session."""
-	query = kit_parameters_query.format(checked_name(account), checked_name(character)).replace("'", "''")
-	script = ("$ErrorActionPreference = 'Stop'; . '{}'; Invoke-HbMysql -AllowWrite -Schema {} -Query '{}' "
-	          "-InputFile '{}' | Out-Null").format(db_schemas_script, player_db.player_schema, query, fixture_path)
-	return ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script]
+	"""The argv that runs the fixture itself, its two parameters set by --query in the same session."""
+	query = kit_parameters_query.format(checked_name(account), checked_name(character))
+	return [sys.executable, db_schemas_script, "--allow-write", "--schema", player_db.player_schema, "--query", query,
+	        "--input-file", fixture_path]
 
 
 def kit_failure(character, text):

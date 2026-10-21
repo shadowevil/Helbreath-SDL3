@@ -1,17 +1,17 @@
-# performance measurement: the second instrument: server latency against player count (`load_probe`, `load_measure.ps1`)
+# performance measurement: the second instrument: server latency against player count (`load_probe`, `load_measure.py`)
 
-*Part of [`../performance_measurement.md`](../performance_measurement.md) (the index). Read before measuring world-server latency or CPU against bot count, changing `load_probe` or `load_measure.ps1`, or comparing two server builds.*
+*Part of [`../performance_measurement.md`](../performance_measurement.md) (the index). Read before measuring world-server latency or CPU against bot count, changing `load_probe` or `load_measure.py`, or comparing two server builds.*
 
 
 `src/tools/load_probe` (`load_probe.exe`, Debug-only under `DEF_CLAUDE_TESTING`) driven by
-`src/tools/scripts/load_measure.ps1`. Added 2026-09-15.
+`src/tools/scripts/load_measure.py`. Added 2026-09-15.
 
 - **load_probe** logs N bots in through login + world (worker threads, 125 bots each, up to 8, so its own
   polling stays well under a millisecond), then runs an IDLE phase (server clock probes) and a WALK phase
   (east-west steps plus probes). Each phase prints a `RESULT` line: p50/p90/p99/max of the probe and step
   round trips, lost replies, move rejects by reason, messages received per second, and the tool's own loop
   period - its measurement floor, which belongs next to any number it reports.
-- **load_measure.ps1** runs a bot-count ladder against an isolated pair under `build/loadtest` (ports
+- **load_measure.py** runs a bot-count ladder against an isolated pair under `build/loadtest` (ports
   12196 / 12296 / 12396, never the dev pair), records world CPU per phase and tick-hitch warnings, and writes
   `results-<label>.txt` / `.csv`. The world is `-WorldConfiguration Debug|Release`, or
   `-WorldExe <copy> -Label <name>` for a saved pre-change binary. **Login runs the world's configuration by
@@ -28,7 +28,7 @@
   assumed.
 
 ```
-.\src\tools\scripts\load_measure.ps1 -WorldConfiguration Release -Bots 5,25,100,250,500,1000
+python src/tools/scripts/load_measure.py --world-configuration Release --bots 5 25 100 250 500 1000
 ```
 
 Traps it has already caught:
@@ -52,8 +52,8 @@ Traps it has already caught:
 - **Only a same-session A/B compares two builds** (measured 2026-09-29). The unchanged P2 Debug world gave
   100-walk p50 45 ms at 15:16 and 636 ms at 19:00 the same day, with the probe's own floor doubled - this
   hybrid-core laptop's speed drifts, and a pegged Debug world turns that into queueing. Save the "before"
-  exes and run both arms back to back with one probe: `load_measure.ps1 -WorldExe -LoginExe -ProbeExe -Label`.
-  Check builds with `powershell -ExecutionPolicy Bypass -File src/tools/scripts/build_status.ps1` and running clients with `Get-Process` as its own call (its exit code is 1 when nothing matches), before and after every arm; a contended run is invalid.
+  exes and run both arms back to back with one probe: `load_measure.py --world-exe --login-exe --probe-exe --label`.
+  Check builds with `python src/tools/scripts/build_status.py` and running clients with `Get-Process` as its own call (its exit code is 1 when nothing matches), before and after every arm; a contended run is invalid.
 
 ### Why load_probe is built the way it is (filed 2026-09-29 from its code comments)
 

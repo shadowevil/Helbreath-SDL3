@@ -37,7 +37,7 @@ rebuilds a pak's sprite slots from `<prefix>/NN` entries, gaps preserved; `read_
 json/ttf/ogg); the C++ `hb::hba::mount()`/`materialize()` keeps memory at on-demand-pak levels.
 Maps moved to `<runtime>/data/maps`; `stage/client` and `bin/client` are now hba-only (the
 loose `sprites/fonts/sounds/music/data` trees are gone, the transient `client_new` staging dir retired,
-`deploy_assets.ps1` ships `data/*.hba` + maps->`data/maps`, and `resolve_asset_root` keys on
+`deploy_assets.py` ships `data/*.hba` + maps->`data/maps`, and `resolve_asset_root` keys on
 `data/`). Verified pixel-identical end-to-end: the menu and the in-world General Shop render the
 same and the client logs a clean world entry from the hba-only build.
 

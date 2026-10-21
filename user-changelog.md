@@ -1,5 +1,8 @@
 ## Dyed items keep their colour on the ground, and pasted chat commands
 
+**Added**
+- A released game build only connects to servers from the same release, so a modified or outdated client is turned away. If your PC clock is off, the game corrects for it and tries once more on its own.
+
 **Fixed**
 - A dyed item you drop on the ground keeps its dye colour.
 - Pasting a whole /command line into chat works like typing it, with the command hints showing.

@@ -46,6 +46,6 @@ public static class HbCpuSets
   `powershell` reported `ProcessorAffinity` 4095). A process already running is pinned with
   `(Get-Process -Id <pid>).ProcessorAffinity = 0xFFF`. The `<exe>` path resolves against the directory the command
   is typed in, not against `/d`.
-- `load_measure.ps1` does not pin anything (it only raises the world to High priority). Whether to pin a ladder is
+- `load_measure.py` does not pin anything (it only raises the world to High priority). Whether to pin a ladder is
   a per-run choice, not measured: the probe's up-to-eight worker threads would share the same logical processors.
 

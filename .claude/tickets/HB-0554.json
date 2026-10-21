@@ -1,14 +1,14 @@
 {
   "id": "HB-0554",
   "summary": "load_probe bots cannot log in on dev-20, and never fight",
-  "status": "open",
+  "status": "done",
   "severity": "medium",
   "owner_area": "project",
   "target_patch": "next",
   "tags": [],
   "author": "pm",
   "created": "2026-10-14T15:59:34Z",
-  "updated": "2026-10-16T05:41:44Z",
+  "updated": "2026-10-20T23:40:25Z",
   "links": {
     "commits": [],
     "files": [
@@ -18,5 +18,5 @@
       "HB-0335"
     ]
   },
-  "body": "load_probe (Debug, built 2026-10-12) fails character create on dev-20 ('character create rejected (invalid input): lpc0001', loginserver accounts.cpp:464), so load_measure.ps1 enters 0 bots. Rebuild and, if still rejected, fix the probe's create request. Also: bots never fight, so the ladder cannot exercise combat paths (durability, damage); consider an optional melee phase. And load_measure has no way to stage a DB matching an older exe, so before/after A/B across a migration is impossible.\n\n**Server agent, 2026-10-16 (HB-0563 verification):** `handoff_verify.ps1` fails the same way with a freshly rebuilt `handoff_probe` (Debug): `character create rejected (invalid input): 'probehero'` (shared/game/character_creation.cpp:69), so the probe never reaches the world. The probe sends `create.look = {}` with the comment \"all-zero appearance is valid\", but `create_character` now also requires each picked colour to exist in `appearance_colors` (`colors_exist`, HB-0442), which an all-zero look likely fails. load_probe and handoff_probe probably share this cause; neither verify script can exercise world entry until the probes send a real colour id.\n"
+  "body": "load_probe (Debug, built 2026-10-12) fails character create on dev-20 ('character create rejected (invalid input): lpc0001', loginserver accounts.cpp:464), so load_measure.ps1 enters 0 bots. Rebuild and, if still rejected, fix the probe's create request. Also: bots never fight, so the ladder cannot exercise combat paths (durability, damage); consider an optional melee phase. And load_measure has no way to stage a DB matching an older exe, so before/after A/B across a migration is impossible.\n\n**Server agent, 2026-10-16 (HB-0563 verification):** `handoff_verify.ps1` fails the same way with a freshly rebuilt `handoff_probe` (Debug): `character create rejected (invalid input): 'probehero'` (shared/game/character_creation.cpp:69), so the probe never reaches the world. The probe sends `create.look = {}` with the comment \"all-zero appearance is valid\", but `create_character` now also requires each picked colour to exist in `appearance_colors` (`colors_exist`, HB-0442), which an all-zero look likely fails. load_probe and handoff_probe probably share this cause; neither verify script can exercise world entry until the probes send a real colour id.\n\n2026-10-20: probes send appearance colour id first_palette_id = 1 (0 is never valid, appearance.h is_valid) - handoff_probe and load_probe. handoff_verify.ps1 -NoBuild (Debug) passes end to end. Still open: load_probe run (not exercised), bots never fight, no DB staging for A/B.\n\n2026-10-20 verified: load_measure.py 5-bot Debug ladder - entered 5/5 in 1.6 s, character_create_response 0 (probes send first_palette_id). Login part fixed. The other two items (bots never fight; no DB staging for before/after across a migration) are split to their own ticket.\n"
 }

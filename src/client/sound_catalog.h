@@ -56,6 +56,7 @@ namespace hb::client::sound_catalog
 		// dB down at reach_tiles: small keeps a far sound clear, large makes a near one fall off fast (0 = the
 		// sound_manager default for a reach)
 		float reach_edge_db = 0.0f;
+		std::vector<std::string> tags;        // optional group names ("rain_outdoor_group"); see ids_with_tag
 	};
 
 	// The process-wide catalog the loader fills.
@@ -63,6 +64,9 @@ namespace hb::client::sound_catalog
 	{
 		std::vector<sound_def> sounds;
 		std::unordered_map<std::string, std::size_t> by_name;
+		// tag -> the ids carrying it, in file order; built once after both manifests load. The views point into
+		// `sounds`, so they live until the next load.
+		std::unordered_map<std::string, std::vector<std::string_view>> by_tag;
 	};
 
 	// Loads both manifests from the archive set (sounds.hba: data/sounds.json, data/music.json) into one
@@ -78,5 +82,8 @@ namespace hb::client::sound_catalog
 
 	// The definition behind a symbolic id, or nullptr when the id is not declared (callers no-op).
 	[[nodiscard]] const sound_def* get(std::string_view id);
+
+	// The ids tagged `tag` in file order (empty when none carries it). The span stays valid until the next load().
+	[[nodiscard]] std::span<const std::string_view> ids_with_tag(std::string_view tag);
 
 } // namespace hb::client::sound_catalog

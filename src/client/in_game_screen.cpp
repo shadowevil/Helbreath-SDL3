@@ -247,10 +247,20 @@ namespace hb::client
 		m_chat.m_gm_tag = &m_gm_tag; // HB-0479: the tag before a GM-mode speaker's line
 		// The dead speak on neither channel; a predicate, since death and revive are set in many places.
 		m_chat.m_viewer_dead = [this]() { return m_player_dead; };
-		if (!m_connection.begin(world_host, world_port))
+		m_world_host = std::move(world_host);
+		m_world_port = world_port;
+		m_ticket = std::move(ticket);
+		if (!begin_world_entry())
 		{
 			mark_enter_failed("world.enter_failed_connect");
-			return;
+		}
+	}
+
+	bool in_game_screen::begin_world_entry()
+	{
+		if (!m_connection.begin(m_world_host, m_world_port))
+		{
+			return false;
 		}
 		// Prime the content cache before the world_enter claim, so item and creature caches land first.
 		m_connection.queue(m_context.content
@@ -260,8 +270,11 @@ namespace hb::client
 		// then the world-entry claim
 		hb::shared::net::world_enter_request request;
 		request.character = m_character;
-		request.ticket = std::move(ticket);
+		request.ticket = m_ticket;
+		request.build = hb::shared::net::make_build_token(hb::shared::net::world_enter_request::id,
+		                                                  m_context.session.build_window_offset);
 		m_connection.queue(request.serialize());
+		return true;
 	}
 
 	in_game_screen::~in_game_screen()
@@ -323,6 +336,9 @@ namespace hb::client
 		{
 		case world_enter_result::bad_ticket:
 			return "world.enter_failed_ticket";
+		case world_enter_result::build_mismatch:
+		case world_enter_result::clock_skew:
+			return "login.error_build_mismatch";
 		case world_enter_result::server_error:
 			return "world.enter_failed_server";
 		case world_enter_result::ok:

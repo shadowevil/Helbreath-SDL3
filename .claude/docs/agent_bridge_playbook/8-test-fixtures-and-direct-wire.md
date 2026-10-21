@@ -15,10 +15,10 @@
   `@kit_character`, set in the same session, and refuses with
   `kit_account_and_character_not_set_nothing_was_changed` or `kit_character_missing_nothing_was_changed`.
   The PM's `checkout` / `kit` runs exactly this (never a substituted copy), with the character out of the world:
-  `. src/tools/scripts/db_schemas.ps1; Invoke-HbMysql -AllowWrite -Schema hb_player -Query "SET @kit_account = '<account>', @kit_character = '<Character>'" -InputFile stage\server\db\dev\player_test_kit_fixture.sql`.
+  `python src/tools/scripts/db_schemas.py --allow-write --schema hb_player --query "SET @kit_account = '<account>', @kit_character = '<Character>'" --input-file stage\server\db\dev\player_test_kit_fixture.sql`.
   You only read the result (SELECT). The other hand-run fixtures in `stage/server/db/dev/`
   (`player_chat_faction_fixture.sql`, `player_multi_client_sync_fixture.sql`, `..._gear_fixture.sql`) are MySQL
-  since P6, run with `Invoke-HbMysql -AllowWrite -Schema hb_player -InputFile <file>`; the sync one still copies a
+  since P6, run with `python src/tools/scripts/db_schemas.py --allow-write --schema hb_player --input-file <file>`; the sync one still copies a
   password from a `wave2test` account and refuses by name without it. A new character has no faction (faction
   selection is unbuilt and `characters.faction` has no writer), so a faction test uses the faction fixture.
 - **Shops are a walk away.** Every interactable NPC (`tom`, `gandalf`, `shopkeeper_weapon`, `marta`)
@@ -66,8 +66,8 @@
   `hb_parallel`'s `clients` + shared `steps` shorthand wrong for anything with a coordinate in it -
   use the `groups` form and give each client its own measured point.
 - **Server DBs:** MySQL schemas `hb_world`, `hb_player`, `hb_gamedata` (2026-09-29; the old SQLite
-  files are archived under `working/reference/historical/databases/`). Read them with `Invoke-HbMysql` from
-  `src/tools/scripts/db_schemas.ps1`, SELECT only - `environment.md` sect. 5. There is no WAL trap any
+  files are archived under `working/reference/historical/databases/`). Read them with `db_schemas.py --query` from
+  `src/tools/scripts/db_schemas.py`, SELECT only - `environment.md` sect. 5. There is no WAL trap any
   more. Every map and spell reference is an INTEGER id (`gamedata` `spawned_creatures` stores no map;
   `map_teleports` uses `source_map_id` / `dest_map_id`), so `where map = 'default'` finds no such column -
   join `hb_world.maps` for the name.

@@ -2203,7 +2203,7 @@ namespace hb::client
 		const rich_text::block& laid =
 			m_body.layout(m_message, {}, rich_text::all_syntax,
 			              rich_text::faces{body, nullptr, nullptr, nullptr, 1.0f, line_row_gap}, content_w);
-		const int button_h = m_keep.frame_size(ctx.ui_widgets[ui_widgets::buttons]).height;
+		const int button_h = m_keep.frame_size().height;
 		m_content_h = content_top_margin + laid.height + countdown_top_gap + body.get_line_height() +
 		              countdown_to_button_gap + button_h + btn_bottom_margin;
 		set_content_size(content_w, m_content_h, ctx);
@@ -2214,11 +2214,10 @@ namespace hb::client
 		return m_content_h;
 	}
 
-	void confirm_dialog::layout_page(int /*page*/, const rect& area, int /*top_y*/, screen_context& ctx)
+	void confirm_dialog::layout_page(int /*page*/, const rect& area, int /*top_y*/, screen_context& /*ctx*/)
 	{
-		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
-		const int by = area.y + area.height - m_keep.frame_size(buttons).height - btn_bottom_margin;
-		kit_button::place_centred_pair(buttons, m_keep, m_revert, area, by);
+		const int by = area.y + area.height - m_keep.frame_size().height - btn_bottom_margin;
+		kit_button::place_centred_pair(m_keep, m_revert, area, by);
 	}
 
 	void confirm_dialog::render_contents(renderer& target, int /*page*/, const rect& area, screen_context& ctx)

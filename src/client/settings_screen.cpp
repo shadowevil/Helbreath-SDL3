@@ -1,4 +1,5 @@
 #include "settings_screen.h"
+#include "backdrop_flames.h"
 
 #include "asset_archives.h"
 #include "asset_ids.h"
@@ -617,13 +618,12 @@ namespace hb::client
 		layout_rows(rect{content.x, content.y - m_scroll.scroll_offset(), content.width, content.height}, rows);
 
 		// each scale row's Preview button rides its row (minted above per category; a scroll only re-seats)
-		sprite& buttons = m_context.ui_widgets[ui_widgets::buttons];
 		for (std::size_t i = 0; i < rows.size(); ++i)
 		{
 			const rect preview = preview_btn_rect(rows[i]);
 			if (preview.width > 0)
 			{
-				m_row_previews[i].place(buttons, preview.x, preview.y);
+				m_row_previews[i].place(preview.x, preview.y);
 			}
 			else
 			{
@@ -635,11 +635,10 @@ namespace hb::client
 
 	void settings_screen::place_chrome_buttons()
 	{
-		sprite& buttons = m_context.ui_widgets[ui_widgets::buttons];
 		const rect back = back_button_rect();
-		m_back.place(buttons, back.x, back.y);
+		m_back.place(back.x, back.y);
 		const rect done = preview_done_rect();
-		m_preview_done.place(buttons, done.x, done.y);
+		m_preview_done.place(done.x, done.y);
 	}
 
 	void settings_screen::open_preview()
@@ -845,7 +844,10 @@ namespace hb::client
 
 		// lantern glows + dust + a dim veil all draw in OUTPUT space (full window), behind the UI
 		target.begin_overlay();
-		draw_backdrop_flames(target, m_glow.get(), m_glow_size, lanterns, fit, lantern_style, m_elapsed);
+		if (const backdrop_flames::backdrop* flames = m_context.backdrops.find(ui_screens::settings))
+		{
+			draw_backdrop_flames(target, m_glow.get(), m_glow_size, flames->flames, fit, flames->style, m_elapsed);
+		}
 		if (m_dust)
 		{
 			m_dust->render(target);
@@ -872,7 +874,7 @@ namespace hb::client
 
 		// the title plate, centred at the top, and the Back button at the bottom
 		draw_standalone_title_plate(target, kit, m_context.font_title, lang::get("settings.title"), ui_w / 2,
-		                            title_y + content_box_label_height(kit), 0);
+		                            title_y + content_box_label_height(), 0);
 		m_back.render(target, m_context.ui_widgets[ui_widgets::buttons], m_context.font_general_label,
 		              lang::get("settings.back"));
 

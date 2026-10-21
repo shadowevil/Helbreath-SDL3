@@ -46,7 +46,7 @@ Your list is read-only: search, read, and the HBA Workbench's read tools for che
 - Write scripts with the Write tool into your scratch folder, then run them.
   No heredocs (cat > f <<EOF, python - <<EOF) and no PowerShell here-strings.
 - Code search: the Grep tool (or Bash grep/rg). Not PowerShell Select-String.
-- Build status: run src/tools/scripts/build_status.ps1. Never append
+- Build status: run python src/tools/scripts/build_status.py. Never append
   Get-Process ... -ErrorAction SilentlyContinue to a command; it exits 1 when
   nothing matches and makes the whole command look failed.
 - CLAUDE.md and this brief are already in your context; never Read or grep them.

@@ -16,7 +16,7 @@ namespace hb::client
 	overlay::overlay(screen_context& context)
 		: m_context(context)
 	{
-		const rect frame = m_button.frame_size(m_context.ui_widgets[ui_widgets::buttons]);
+		const rect frame = m_button.frame_size();
 		m_button_width = frame.width;
 		m_button_height = frame.height;
 		sprite& box = m_context.ui_widgets[ui_widgets::content_box];
@@ -51,7 +51,7 @@ namespace hb::client
 			return;
 		}
 		const rect button = button_rect();
-		m_button.place(m_context.ui_widgets[ui_widgets::buttons], button.x, button.y);
+		m_button.place(button.x, button.y);
 	}
 
 	void overlay::show(state new_state, std::string_view title, std::string_view text, std::function<void()> action)

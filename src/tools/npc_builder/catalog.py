@@ -1,7 +1,7 @@
 """Game data the builder needs: the display registry, item equip positions and names, and the colour palette.
 
 - display registry: data/items.json inside items.hba (what client/item_catalog.cpp loads).
-- equip_position, color_id, names, palette: the hb_world database (read-only SELECT through Invoke-HbMysql),
+- equip_position, color_id, names, palette: the hb_world database (read-only SELECT through db_schemas.py --query),
   cached to working/npc_builds/_cache/db_catalog.json so the editor works with the database down.
   The palette falls back to the INSERTs in stage/server/db/world/data/*.sql when neither is available.
 """
@@ -12,6 +12,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 
 import numpy as np
 from PIL import Image
@@ -19,8 +20,6 @@ from PIL import Image
 import npc_config as cfg
 
 DB_CACHE = os.path.join(cfg.CACHE_DIR, "db_catalog.json")
-QUERY_FILE = os.path.join(cfg.CACHE_DIR, "db_query.ps1")
-POWERSHELL = "powershell"
 ITEM_QUERY = ("SELECT i.display_id, i.equip_position, i.color_id, i.item_name, COALESCE(l.text, '') "
 	"FROM items i LEFT JOIN localization l ON l.`key` = CONCAT('item.', i.item_name, '.name') "
 	"AND l.locale = 'enUS' ORDER BY i.id")
@@ -35,13 +34,8 @@ DB_TIMEOUT_SECONDS = 60
 
 def query_db(sql):
 	"""Run one SELECT on hb_world; returns tab-split rows."""
-	os.makedirs(cfg.CACHE_DIR, exist_ok=True)
-	script = ("[Console]::OutputEncoding = [System.Text.Encoding]::UTF8\n. '{}'\n"
-		"Invoke-HbMysql -Query @'\n{}\n'@ -Schema 'hb_world'\n").format(cfg.DB_SCRIPT, sql)
-	with open(QUERY_FILE, "w", encoding="utf-8") as handle:
-		handle.write(script)
-	result = subprocess.run([POWERSHELL, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File",
-		QUERY_FILE], capture_output=True, timeout=DB_TIMEOUT_SECONDS)
+	result = subprocess.run([sys.executable, cfg.DB_SCRIPT, "--schema", "hb_world", "--query", sql],
+		capture_output=True, timeout=DB_TIMEOUT_SECONDS)
 	if result.returncode != 0:
 		raise RuntimeError(result.stderr.decode("utf-8", "replace").strip()[:300])
 	text = result.stdout.decode("utf-8", "replace")

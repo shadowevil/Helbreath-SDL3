@@ -359,7 +359,6 @@ namespace hb::client
 	{
 		bar_layout layout;
 		sprite& box = m_context.ui_widgets[ui_widgets::content_box];
-		sprite& buttons = m_context.ui_widgets[ui_widgets::buttons];
 
 		// the kit owns the border slice thickness; the interior is inset past it, then content_pad
 		const auto thick_tl = box.get_frame(
@@ -481,7 +480,7 @@ namespace hb::client
 		for (const bar_button& button : layout.buttons)
 		{
 			kit_button& control = layout.controls.emplace_back(button.width);
-			control.place(buttons, button.area.x, button.area.y);
+			control.place(button.area.x, button.area.y);
 			control.track_pointer(m_pointer_x, m_pointer_y); // a re-list under a resting cursor keeps its hover
 		}
 		m_layout = std::move(layout);

@@ -45,9 +45,8 @@ namespace hb::client
 
 	void entering_dialog::on_open(screen_context& ctx)
 	{
-		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
-		m_row_h = std::max(kit_button::frame_size(buttons, cancel_width).height,
-		                   kit_button::frame_size(buttons, back_width).height);
+		m_row_h = std::max(kit_button::frame_size(cancel_width).height,
+		                   kit_button::frame_size(back_width).height);
 		set_content_size(content_width, page_content_height(0), ctx);
 	}
 
@@ -57,17 +56,16 @@ namespace hb::client
 		return message_band_height + button_gap + m_row_h + bottom_gap;
 	}
 
-	void entering_dialog::layout_page(int /*page*/, const rect& area, int /*top_y*/, screen_context& ctx)
+	void entering_dialog::layout_page(int /*page*/, const rect& area, int /*top_y*/, screen_context& /*ctx*/)
 	{
 		if (!offers_leave())
 		{
 			m_button.unplace(); // a wait shows no button until the shared delay has passed
 			return;
 		}
-		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
-		const rect size = m_button.frame_size(buttons);
+		const rect size = m_button.frame_size();
 		const int row_y = area.y + area.height - bottom_gap - m_row_h;
-		m_button.place(buttons, area.x + (area.width - size.width) / 2, row_y + (m_row_h - size.height) / 2);
+		m_button.place(area.x + (area.width - size.width) / 2, row_y + (m_row_h - size.height) / 2);
 	}
 
 	std::string_view entering_dialog::button_label() const

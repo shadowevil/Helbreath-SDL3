@@ -95,6 +95,9 @@ namespace hb::server::login
 		// request order.
 		std::deque<hb::shared::net::message> backlog;
 		std::optional<parked_request> parked;
+		// HB-0573: set when a request was refused for its build; the client gets the reply, then the connection closes.
+		bool close_after_flush = false;
+		std::optional<double> close_started_seconds; // when the loop first saw close_after_flush; empty = not yet
 	};
 
 	// The login server's per-process services, assembled once in run(). Passed as one reference

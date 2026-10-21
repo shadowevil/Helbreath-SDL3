@@ -28,11 +28,10 @@ namespace hb::client
 		return content_region_height; // under the viewport so it never overflows -> no scrollbar
 	}
 
-	void revive_dialog::layout_page(int /*page*/, const rect& area, int /*top_y*/, screen_context& ctx)
+	void revive_dialog::layout_page(int /*page*/, const rect& area, int /*top_y*/, screen_context& /*ctx*/)
 	{
-		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
-		const rect size = m_revive.frame_size(buttons);
-		m_revive.place(buttons, area.x + (area.width - size.width) / 2,
+		const rect size = m_revive.frame_size();
+		m_revive.place(area.x + (area.width - size.width) / 2,
 		               area.y + area.height - size.height - btn_bottom_pad);
 	}
 

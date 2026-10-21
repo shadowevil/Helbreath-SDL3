@@ -25,8 +25,7 @@
 -- named in the SQL; a scratch run substitutes its own hb_verify_ name.
 --
 -- HOW TO RUN IT (PowerShell, from the repo root):
---   . .\src\tools\scripts\db_schemas.ps1
---   Invoke-HbMysql -AllowWrite -Schema hb_player -Query "SET @grant_account = '<account>', @grant_character = '<Character>'" -InputFile stage\server\db\dev\player_grant_all_items.sql
+--   python src/tools/scripts/db_schemas.py --allow-write --schema hb_player --query "SET @grant_account = '<account>', @grant_character = '<Character>'" --input-file stage\server\db\dev\player_grant_all_items.sql
 
 START TRANSACTION;
 

@@ -216,6 +216,8 @@ namespace hb::client
 		// a wait's Cancel: abandons the request in flight and returns to the idle page
 		void cancel_request();
 		[[nodiscard]] std::string_view pending_title_id() const;
+		// HB-0573 v2: true = the clock_skew reply is consumed (resent, or the connect failed and was shown)
+		[[nodiscard]] bool resend_after_skew(std::uint32_t server_window);
 		// each returns false when `incoming` is not its response, so the caller keeps looking
 		bool on_delete_response(const hb::shared::net::message& incoming);
 		bool on_password_response(const hb::shared::net::message& incoming);

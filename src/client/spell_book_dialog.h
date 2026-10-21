@@ -271,7 +271,7 @@ namespace hb::client
 #ifdef DEF_CLAUDE_TESTING
 		[[nodiscard]] const std::vector<std::string>& dev_page_items(int page) const;
 		[[nodiscard]] static std::size_t dev_slot(int page); // the page's m_dev_selected_row index
-		void layout_dev_buttons(const rect& footer, sprite& buttons);
+		void layout_dev_buttons(const rect& footer);
 		// two rows of the kit XS buttons (their frame's size, measured in measure_metrics) and the pads
 		[[nodiscard]] int dev_footer_height() const
 		{

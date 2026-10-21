@@ -122,7 +122,7 @@ namespace hb::client
 
 	// just the label plate into `plate`, with no header bar; content_box_label_height() is its art height
 	void draw_content_box_label(renderer& target, sprite& box, const rect& plate);
-	[[nodiscard]] int content_box_label_height(sprite& box);
+	[[nodiscard]] int content_box_label_height();
 
 	// `title` centred on the header-2 label plate, laid out as `plate` (the one the box was drawn with)
 	void draw_content_box_title(renderer& target, sprite& box, const rect& area, font& title_font,
@@ -165,8 +165,8 @@ namespace hb::client
 	                     std::string_view label, bool hovered, bool pressed, kit_button_role role);
 
 	// HB-0618: the kit's text button - one control for every kit text button, its differences properties (the frame
-	// width, the role, enabled). Its rect is always its frame's own size (place() reads it from the buttons sheet, so
-	// a re-bake never strands a literal), its pointer state is press_state, and it fires on the kit's one activation
+	// width, the role, enabled). Its rect is always its frame's own size (a re-bake never
+	// strands a literal), its pointer state is press_state, and it fires on the kit's one activation
 	// rule: a left RELEASE inside a press that began inside (ui-kit.md sect. 14). It plays the click itself and shows
 	// the pressed frame while held.
 	class kit_button
@@ -194,26 +194,25 @@ namespace hb::client
 		// the focused property: the keyboard's current button (a front-end menu's sticky focus) shows the hover frame
 		void set_focused(bool focused) { m_focused = focused; }
 
-		// the button's size: a preset's, or the one set. `buttons` is kept so existing callers need no change; the
-		// size no longer comes from the sheet
-		[[nodiscard]] static rect frame_size(sprite& buttons, ui_widgets::button_width width);
-		[[nodiscard]] rect frame_size(sprite& buttons) const;
+		// the button's size: a preset's, or the one set
+		[[nodiscard]] static rect frame_size(ui_widgets::button_width width);
+		[[nodiscard]] rect frame_size() const;
 		// seats the button with its top-left at (x, y), at its size
-		void place(sprite& buttons, int x, int y);
+		void place(int x, int y);
 		// takes a hidden button off the screen: it neither draws a rect nor takes a press
 		void unplace();
 		// the gap between a pair's two buttons
 		static constexpr int pair_gap = 12;
 		// a modal's answer row: `first` then `second`, centred as a pair in `area` with their tops at `y`
-		static void place_centred_pair(sprite& buttons, kit_button& first, kit_button& second, const rect& area, int y,
+		static void place_centred_pair(kit_button& first, kit_button& second, const rect& area, int y,
 		                               int gap = pair_gap);
 		// the pair's width (the answer row is a modal's widest fixed element, so it sizes the panel)
-		[[nodiscard]] static int pair_width(sprite& buttons, const kit_button& first, const kit_button& second,
+		[[nodiscard]] static int pair_width(const kit_button& first, const kit_button& second,
 		                                    int gap = pair_gap);
 		// an action row of any length: `row` left to right, `gap` apart, centred as a group in `area` with their tops at `y`
-		static void place_centred_row(sprite& buttons, std::span<kit_button* const> row, const rect& area, int y, int gap);
+		static void place_centred_row(std::span<kit_button* const> row, const rect& area, int y, int gap);
 		// the row's width (a window's footer sizes to its widest fixed element)
-		[[nodiscard]] static int row_width(sprite& buttons, std::span<kit_button* const> row, int gap);
+		[[nodiscard]] static int row_width(std::span<kit_button* const> row, int gap);
 		[[nodiscard]] const rect& bounds() const { return m_bounds; }
 		[[nodiscard]] bool hot() const { return m_press.hot(); }
 

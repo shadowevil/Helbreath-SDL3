@@ -100,6 +100,7 @@ namespace hb::client
 		// ui_widgets art is baked at ui_widgets::bake_density x its on-screen size (or the size ui_frame_sizes.json
 		// declares) and drawn pre-resampled to its exact pixel size, never filtered by the GPU (HB-0295)
 		static_cast<void>(m_ui_frame_sizes.load(m_assets->read_data(ui_frame_sizes::data_entry)));
+		static_cast<void>(m_backdrop_flames.load(m_assets->read_data(backdrop_flames::data_entry)));
 		if (!m_ui_widgets.load_sharp_group(target, *m_assets, ui_widgets_group, first_group_slot,
 		                                   ui_widgets::bake_density, m_sharp_resampler, &m_ui_frame_sizes))
 		{
@@ -189,7 +190,7 @@ namespace hb::client
 			                                        [this]() { retarget_dialog_fonts(); },
 			                                        *m_sound_manager, sound_cfg, std::move(persist_sound),
 			                                        [this, &sound_cfg]() { m_sound_manager->apply_settings(sound_cfg); }, m_loading_stages,
-			                                        *m_world_assets, m_sharp_resampler});
+			                                        *m_world_assets, m_sharp_resampler, m_backdrop_flames});
 #ifdef DEF_CLAUDE_TESTING
 		m_screen_context->apply_item_upscaler = [this]() { apply_item_upscaler(); };
 #endif

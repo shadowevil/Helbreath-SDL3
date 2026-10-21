@@ -404,8 +404,8 @@ namespace hb::client
 		}
 		else if (row.button != nullptr && row.button_sheet != nullptr)
 		{
-			const rect frame = row.button->frame_size(*row.button_sheet);
-			row.button->place(*row.button_sheet, right - frame.width, y + (m_style.row_h - frame.height) / 2);
+			const rect frame = row.button->frame_size();
+			row.button->place(right - frame.width, y + (m_style.row_h - frame.height) / 2);
 		}
 		else if (row.seg != nullptr)
 		{

@@ -45,7 +45,7 @@ What this refresh brought in, for us:
   reads on those handles and is safe from several threads at once.
 - So a mount is a snapshot: a toolkit save that swaps the file by rename no longer breaks a running client's
   reads, and **copying over a mounted archive in place fails with a sharing violation** (measured: opening
-  `bin/client/data/sounds.hba` for writing under a running client is refused). `deploy_assets.ps1` reports that
+  `bin/client/data/sounds.hba` for writing under a running client is refused). `deploy_assets.py` reports that
   case; robocopy still skips an unchanged archive, so a build or deploy with a client running succeeds unless
   an archive changed.
 - `mount()` fails with a clear message when another process holds the file open for writing, and retries for

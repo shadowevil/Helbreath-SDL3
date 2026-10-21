@@ -114,10 +114,9 @@
 --     AND account_id = (SELECT id FROM accounts WHERE name = 'wave2test');
 --
 -- HOW TO RUN IT (PowerShell, from the repo root; the servers may stay up):
---   . .\src\tools\scripts\db_schemas.ps1
---   Invoke-HbMysql -AllowWrite -Schema hb_player -InputFile stage\server\db\dev\player_chat_faction_fixture.sql
+--   python src/tools/scripts/db_schemas.py --allow-write --schema hb_player --input-file stage\server\db\dev\player_chat_faction_fixture.sql
 -- The file is its own transaction (START TRANSACTION ... COMMIT): a character and its position row
--- land together, the same rule accounts.cpp follows. Invoke-HbMysql takes the credentials from
+-- land together, the same rule accounts.cpp follows. db_schemas.py takes the credentials from
 -- bin/server/worldserver.json and throws with mysql.exe's error text, which names the refusing CHECK.
 -- The position row stores the starting map's hb_world maps(id), looked up by name and never written
 -- as a literal; hb_world is the world schema's name in every channel (a scratch run substitutes its own
@@ -125,7 +124,7 @@
 --
 -- AND VERIFY IT. Expect four rows in slot order: Wave2Test 0, Corwin 4, Isolde 4, Sigrun 3, the three
 -- new ones on default/-1/-1 until they first enter:
---   Invoke-HbMysql -Schema hb_player -Query "SELECT c.id, c.name, c.faction, c.engagement, c.level, m.internal_name, p.x, p.y FROM characters c JOIN accounts a ON a.id = c.account_id LEFT JOIN character_position p ON p.character_id = c.id LEFT JOIN hb_world.maps m ON m.id = p.map_id WHERE a.name = 'wave2test' ORDER BY c.id"
+--   python src/tools/scripts/db_schemas.py --schema hb_player --query "SELECT c.id, c.name, c.faction, c.engagement, c.level, m.internal_name, p.x, p.y FROM characters c JOIN accounts a ON a.id = c.account_id LEFT JOIN character_position p ON p.character_id = c.id LEFT JOIN hb_world.maps m ON m.id = p.map_id WHERE a.name = 'wave2test' ORDER BY c.id"
 
 START TRANSACTION;
 

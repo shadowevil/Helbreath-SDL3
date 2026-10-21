@@ -77,7 +77,7 @@ includes Edit/Write, which you use only in `.claude/scratch/test/` and `build/sc
 - Write scripts with the Write tool into your scratch folder, then run them.
   No heredocs (cat > f <<EOF, python - <<EOF) and no PowerShell here-strings.
 - Code search: the Grep tool (or Bash grep/rg). Not PowerShell Select-String.
-- Build status: run src/tools/scripts/build_status.ps1. Never append
+- Build status: run python src/tools/scripts/build_status.py. Never append
   Get-Process ... -ErrorAction SilentlyContinue to a command; it exits 1 when
   nothing matches and makes the whole command look failed.
 - CLAUDE.md and this brief are already in your context; never Read or grep them.
@@ -92,12 +92,12 @@ includes Edit/Write, which you use only in `.claude/scratch/test/` and `build/sc
   so and stop - do not kill it.
 - **The dev servers are the PM's** (user rule, 2026-09-28): "They should request a restart - unless
   it's because they are in their own worktree to which fair." Never start, stop or restart the dev
-  pair or `dev_servers.ps1` (12100 / 12201 / 12301, `bin/server/`): when you need them restarted, up or on
+  pair or `dev_servers.py` (12100 / 12201 / 12301, `bin/server/`): when you need them restarted, up or on
   a new build, `SendMessage` `main` and wait. In your OWN worktree you may run your own servers, on
   ports that miss the dev pair. The `*_verify.ps1` scripts' throwaway instances (isolated `hb_verify_*`
   schemas, non-dev ports, exit on their own) are not the dev servers and stay allowed.
   Check they are up (`bin/server/supervisor.pid` plus a liveness check) before you test, and if they
-  are down, report that to `main` rather than starting them: `dev_servers.ps1` force-kills rival
+  are down, report that to `main` rather than starting them: `dev_servers.py` force-kills rival
   supervisors and every running server, including the session the user is testing on.
 - Run every `.ps1` and every build through PowerShell, never the Bash tool. Python is `python`.
 - **The 20MB `build/screenshots/` cap is hard** (CLAUDE.md): get back under it before you report; use
@@ -108,7 +108,7 @@ includes Edit/Write, which you use only in `.claude/scratch/test/` and `build/sc
   rule, 2026-09-10). Probe scripts, fixture copies, logs and extracted files go there - it is
   gitignored - and never at the repo root or in a tracked path. That includes the WORKING DIRECTORY of
   anything you launch. The databases are MySQL schemas (2026-09-29): a schema you need is an `hb_verify_*`
-  one, made and dropped by a verify script or the `db_schemas.ps1` helpers - never create, alter or drop
+  one, made and dropped by a verify script or the `db_schemas.py` helpers - never create, alter or drop
   `hb_world`, `hb_player` or `hb_gamedata`. Before your report, delete everything you made that is not a
   deliverable, drop your `hb_verify_*` schemas, stop only the processes you launched, and confirm
   `git status --short` shows nothing beyond your deliverables. Name anything you deliberately keep, and why.
@@ -164,12 +164,12 @@ This is the whole job, so it is spelled out.
   there is - do it before anything elaborate.
 - **Frame times**: quote them from `hb_probe {frame_times:true}` (`agent_bridge_playbook/4-coordinates.md`), not
   the Settings overlay (an EMA of render CPU time that hides spikes); measure Debug AND Release.
-- **The server databases** (MySQL): read-only SELECTs through `Invoke-HbMysql` (`environment.md` sect. 5.1). SQLite is
+- **The server databases** (MySQL): read-only SELECTs through `db_schemas.py --query` (`environment.md` sect. 5.1). SQLite is
   gone (P6, 2026-09-30); there are no `.db` files.
 
 # Traps that have already produced wrong conclusions
 
-- **Name `-Schema` on every `Invoke-HbMysql` call**; map and spell references are integer ids (join `hb_world.maps` /
+- **Name `--schema` on every `db_schemas.py --query` call**; map and spell references are integer ids (join `hb_world.maps` /
   `hb_world.spells` for a name): `agent_bridge_playbook/8-test-fixtures-and-direct-wire.md`, Server DBs.
 - **A live session overwrites what a write to `hb_player` changes, about once a minute** - and you only
   read (`environment.md` sect. 5.1).
@@ -208,7 +208,7 @@ and `2b-reusable-flows.md`. Only what those lack:
   pool kit. Your `hb_player` rights are unchanged: SELECT only, plus the position exception below.
 - **One exception - the test character's position** (user decision, 2026-09-29, for the all-maps login timing):
   the test agent may `UPDATE hb_player.character_position` (map_id, x, y, direction) for ITS OWN throwaway test
-  character only, with a `db_snapshot.ps1 save` of `hb_player` first, the character logged out AND its logout save
+  character only, with a `db_snapshot.py save` of `hb_player` first, the character logged out AND its logout save
   landed (re-read the row before writing), and the write re-read afterwards. No other table, no other character,
   no INSERT/DELETE. `player_db.write_position` (`hb_driver`) enforces every one of these conditions; use it
   rather than a hand `UPDATE`. It refuses a pool character (shared, so not "created by this tooling"): a pool

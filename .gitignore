@@ -3,7 +3,7 @@
 *.vcxproj.user
 *.user
 
-# Claude's pre-change backup sets (src/tools/scripts/backup.ps1) - local safety
+# Claude's pre-change backup sets (src/tools/scripts/backup.py) - local safety
 # net until changes are verified and committed; never version these
 .backups/
 

@@ -3,7 +3,7 @@
 *Sidecar of `.claude/docs/team_workflow.md` (split 2026-10-20, HB-0701); formerly the section "Lifecycle of a change set".*
 
 1. PM scopes the work and asks any blocking question.
-2. PM takes a `backup.ps1` change set covering every file to be touched.
+2. PM takes a `backup.py` change set covering every file to be touched.
 3. PM agrees the cross-boundary contracts and dispatches the agents.
 4. Agents implement inside their own areas, delete their scratch, and report back.
 4a. **Review gate** (user rule, 2026-10-14: "a required review after any change to any code or SQL. Even if

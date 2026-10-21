@@ -10,7 +10,7 @@ The PM alone:
 
 - talks to the user and asks the questions that block work;
 - writes `user-changelog.md` and merges the agents' bullets into `dev-changelog.md`;
-- takes the `backup.ps1` change set BEFORE dispatching, and purges it once the user confirms;
+- takes the `backup.py` change set BEFORE dispatching, and purges it once the user confirms;
 - runs the build and reports the result honestly, including failures, and verifies in the running
   game where the change is visible;
 - applies a release change ONLY when the user decides one as a new version branch is cut - a
@@ -18,7 +18,7 @@ The PM alone:
   the PM's or an agent's (`.claude/docs/versioning/`);
 - keeps the dev servers up. The supervisor is a background task of the session, so a session restart
   or a Windows reboot takes it down; at the start of every session, and after any interruption, the
-  PM checks and restarts `dev_servers.ps1` itself - never an OS autostart (user rule, 2026-09-11;
+  PM checks and restarts `dev_servers.py` itself - never an OS autostart (user rule, 2026-09-11;
   `environment.md` sect. 3.2);
 - **is the only one who starts, stops or restarts the dev servers** (user rule, 2026-09-28: "They should
   request a restart - unless it's because they are in their own worktree to which fair"). An agent that

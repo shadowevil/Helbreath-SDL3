@@ -249,6 +249,7 @@ namespace hb::client
 
 		std::vector<hb::shared::net::message> received;
 		const bool alive = m_connection.pump(received);
+		bool entry_resent = false; // a clock_skew refusal re-claimed on a new link: the old one's drop is expected
 #ifdef DEF_CLAUDE_TESTING
 		// the bridge's inject_message: dispatched exactly as if the socket had read them, after its own
 		received.insert(received.end(), m_agent_injected.begin(), m_agent_injected.end());
@@ -387,6 +388,19 @@ namespace hb::client
 				if (spawn->result == hb::shared::net::world_enter_result::ok)
 				{
 					apply_spawn(*spawn);
+					m_ticket.clear(); // single-use; no reason to keep it for the screen's life
+					m_ticket.shrink_to_fit();
+				}
+				else if (spawn->result == hb::shared::net::world_enter_result::clock_skew && !m_entry_skew_retried)
+				{
+					// HB-0573 v2: learn the world's window and re-claim once on a fresh connection
+					m_entry_skew_retried = true;
+					m_context.session.learn_build_window(spawn->server_window);
+					entry_resent = begin_world_entry();
+					if (!entry_resent)
+					{
+						mark_enter_failed("world.enter_failed_connect");
+					}
 				}
 				else
 				{
@@ -1615,7 +1629,7 @@ namespace hb::client
 		// entity_experience, an accepted allocate) instead of four hand-maintained emission sites
 		journal_stat_deltas();
 #endif
-		if (!alive && m_phase == phase::connecting)
+		if (!alive && m_phase == phase::connecting && !entry_resent)
 		{
 			hb::log::warning("world connection dropped before entry");
 			mark_enter_failed("world.enter_failed_connect");

@@ -236,6 +236,7 @@
     <ClCompile Include="sprite_collection.cpp" />
     <ClCompile Include="pixel_art_upscaler.cpp" />
     <ClCompile Include="sharp_resampler.cpp" />
+    <ClCompile Include="backdrop_flames.cpp" />
     <ClCompile Include="ui_frame_sizes.cpp" />
     <ClCompile Include="tile_atlas.cpp" />
     <ClCompile Include="tile_sheet_cache.cpp" />
@@ -465,6 +466,7 @@
     <ClInclude Include="sprite_collection.h" />
     <ClInclude Include="pixel_art_upscaler.h" />
     <ClInclude Include="sharp_resampler.h" />
+    <ClInclude Include="backdrop_flames.h" />
     <ClInclude Include="ui_frame_sizes.h" />
     <ClInclude Include="stb_config.h" />
     <ClInclude Include="tile_atlas.h" />
@@ -495,6 +497,21 @@
     </ProjectReference>
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <!-- No raw keys (user rule 2026-10-17; replaced the LK1 hook 2026-10-20): every lang id the client names must
+       exist in data/lang.json inside general.hba. Exit 1 lists each raw key as an error and fails the build;
+       exit 2 (the check could not run, e.g. no hbacli) is an error in Release and a warning in Debug; any other
+       code (python missing, a crash) is an error. Skipped when no client source and no
+       general.hba changed since the last pass (the stamp), so an unchanged build pays nothing (~1.8 s when it runs). -->
+  <Target Name="CheckLangKeys" BeforeTargets="ClCompile" Inputs="@(ClCompile);@(ClInclude);$(SolutionDir)stage\client\data\general.hba" Outputs="$(IntDir)lang_keys.stamp">
+    <Exec Command="python &quot;$(SolutionDir)src\tools\scripts\check_lang_keys.py&quot; --root &quot;$(SolutionDir).&quot;" IgnoreExitCode="true">
+      <Output TaskParameter="ExitCode" PropertyName="LangKeysExit" />
+    </Exec>
+    <Error Condition="'$(LangKeysExit)'=='1'" Text="Raw lang keys found (listed above): add each id to data/lang.json in general.hba." />
+    <Error Condition="'$(LangKeysExit)'=='2' and '$(Configuration)'=='Release'" Text="check_lang_keys could not run; a Release build must have its lang keys checked." />
+    <Warning Condition="'$(LangKeysExit)'=='2' and '$(Configuration)'!='Release'" Text="check_lang_keys could not run; lang keys were not checked." />
+    <Error Condition="'$(LangKeysExit)'!='0' and '$(LangKeysExit)'!='1' and '$(LangKeysExit)'!='2'" Text="check_lang_keys failed to run (exit $(LangKeysExit)); is python on PATH?" />
+    <Touch Condition="'$(LangKeysExit)'=='0'" Files="$(IntDir)lang_keys.stamp" AlwaysCreate="true" />
+  </Target>
   <!-- Deploy the client run folder (bin/client) after every build via the shared, idempotent
        per-side deploy: client-private assets (the data/*.hba archive set) plus the client's OWN
        copy of the shared .map files - and NOTHING else (no server db, no *.mapobj.json/
@@ -502,7 +519,7 @@
        and server share only compiled code, never a data tree. build/ is throw-away, so we also
        pull the freshly built exe + runtime dlls out of it to keep bin/client self-contained. -->
   <Target Name="DeployClientAssets" AfterTargets="Build">
-    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(SolutionDir)src\tools\scripts\deploy_assets.ps1&quot; -Side client -Dest &quot;$(SolutionDir)bin\client&quot;" />
+    <Exec Command="python &quot;$(SolutionDir)src\tools\scripts\deploy_assets.py&quot; --side client --dest &quot;$(SolutionDir)bin\client&quot;" />
     <ItemGroup>
       <!-- The client's own non-system run-time DLLs, named explicitly: $(OutDir) is shared with the
            servers, so a glob would ship any server-side DLL that lands there. Add a DLL here only

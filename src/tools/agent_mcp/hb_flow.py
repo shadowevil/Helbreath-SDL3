@@ -359,7 +359,7 @@ def build_parser():
 	sub.add_argument("--x", type=int, required=True)
 	sub.add_argument("--y", type=int, required=True)
 	sub.add_argument("--direction", type=int)
-	sub.add_argument("--snapshot-label", help="take a db_snapshot.ps1 set of hb_player with this label first")
+	sub.add_argument("--snapshot-label", help="take a db_snapshot.py set of hb_player with this label first")
 	sub.add_argument("--snapshot-set", help="or name an existing set")
 	sub.add_argument("--db-config", default=None)
 

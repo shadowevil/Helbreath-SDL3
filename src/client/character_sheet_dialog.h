@@ -287,7 +287,7 @@ namespace hb::client
 		// the lang id naming an EMPTY equip slot (Head, Body, Cape, ...), keyed by equip_position
 		[[nodiscard]] static std::string_view slot_lang_id(int equip_position);
 		// seats the Level-Up button bottom-right of the footer band
-		void place_level_up(const rect& footer, sprite& buttons);
+		void place_level_up(const rect& footer);
 
 		void ensure_doll(screen_context& ctx);
 		// item drag SOURCE: a worn item grabbed off a slot or the doll starts a brokered drag (dropped on the bag it

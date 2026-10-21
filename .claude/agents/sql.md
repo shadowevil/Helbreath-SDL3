@@ -59,7 +59,7 @@ Your list has no MCP tools: SQL work never needed them (measured 2026-10-20).
 - Write scripts with the Write tool into your scratch folder, then run them.
   No heredocs (cat > f <<EOF, python - <<EOF) and no PowerShell here-strings.
 - Code search: the Grep tool (or Bash grep/rg). Not PowerShell Select-String.
-- Build status: run src/tools/scripts/build_status.ps1. Never append
+- Build status: run python src/tools/scripts/build_status.py. Never append
   Get-Process ... -ErrorAction SilentlyContinue to a command; it exits 1 when
   nothing matches and makes the whole command look failed.
 - CLAUDE.md and this brief are already in your context; never Read or grep them.
@@ -74,7 +74,7 @@ Your list has no MCP tools: SQL work never needed them (measured 2026-10-20).
   `database_environment` stamp the servers check before any write). The schema is CODE - the models,
   built and healed by Schemata through the `hb_schema` library both servers embed - and what a migration
   carries is DATA only. The legacy `stage/server/db/<db>/NNNN_*.sql` chain is frozen history: never run,
-  never edited (`db_migrate_verify.ps1` step 1 checks it against a stored checksum manifest).
+  never edited (`db_migrate_verify.py` step 1 checks it against a stored checksum manifest).
 - **Migrations are append-only.** Never edit, renumber, or delete a data migration that already
   exists - it may have been applied to a live database. This is enforced: an applied file whose bytes
   change is refused, fatally, at boot (Schemata compares its `content_hash`). Correct a mistake with a
@@ -119,7 +119,7 @@ Your list has no MCP tools: SQL work never needed them (measured 2026-10-20).
   user-space is temporary, so can be lost". `hb_player` and `hb_gamedata` hold disposable data and may
   be dropped and rebuilt from the models instead of migrated (in DEV, dropping the schema is the rebuild:
   the servers recreate it); every `hb_world` change needs a path that keeps every row, proven on a copy
-  before it touches the real schema - a `db_snapshot.ps1` dump restored into a throwaway schema, or a
+  before it touches the real schema - a `db_snapshot.py` dump restored into a throwaway schema, or a
   verify script's `hb_verify_*` run.
 - **A database that breaks these rules is brought to the model; the model is never loosened to
   match it**, and the gap is never handed to Schemata to accommodate.
@@ -152,15 +152,15 @@ Your list has no MCP tools: SQL work never needed them (measured 2026-10-20).
 - Coding standards apply to the C++ you touch: `.claude/docs/coding_standards.md` quick reference.
 - **The dev servers are the PM's** (user rule, 2026-09-28): "They should request a restart - unless
   it's because they are in their own worktree to which fair." Never start, stop or restart the dev
-  pair or `dev_servers.ps1` (12100 / 12201 / 12301, `bin/server/`): when you need them restarted, up or on
+  pair or `dev_servers.py` (12100 / 12201 / 12301, `bin/server/`): when you need them restarted, up or on
   a new build, `SendMessage` `main` and wait. In your OWN worktree you may run your own servers, on
   ports that miss the dev pair. The `*_verify.ps1` scripts' throwaway instances (isolated `hb_verify_*`
   schemas, non-dev ports, exit on their own) are not the dev servers and stay allowed.
 - **Scratch lives in `.claude/scratch/sql/<task>/` and is gone before you report** (user
   rule, 2026-09-10). Probe scripts, fixture copies, logs and extracted files go there - it is
   gitignored - and never at the repo root or in a tracked path. That includes the WORKING DIRECTORY of
-  anything you launch. A scratch schema is an `hb_verify_*` one, made and dropped through the `db_schemas.ps1`
-  helpers or a verify script, and hand work on `hb_world` starts from a `db_snapshot.ps1` snapshot.
+  anything you launch. A scratch schema is an `hb_verify_*` one, made and dropped through the `db_schemas.py`
+  helpers or a verify script, and hand work on `hb_world` starts from a `db_snapshot.py` snapshot.
   Before your report, delete everything you made that is not a deliverable, drop your `hb_verify_*`
   schemas, stop only the processes you launched, and confirm `git status --short` shows nothing beyond
   your deliverables. Name anything you deliberately keep, and why.

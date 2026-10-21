@@ -1,5 +1,5 @@
-"""check_lang_keys.py - the build-time half of "no raw keys" (user rule 2026-10-17). STAGED for review; install target
-src/tools/scripts/check_lang_keys.py.
+"""check_lang_keys.py - "no raw keys" (user rule 2026-10-17), run by every client build (client.vcxproj
+CheckLangKeys; it replaced the LK1 hook on 2026-10-20). A raw key fails the build.
 
 Reads every lang id src/client names and checks it exists in data/lang.json inside stage/client/data/general.hba (read
 through hbacli on a copy; the archive is never opened in place). Exit 0 = every id resolves, 1 = a raw key would show,
@@ -118,7 +118,8 @@ def main():
         return 2
     bad, prefix_literals = scan(root, keys)
     for f, ln, k, kind in bad:
-        print("RAW KEY %s:%d %s (%s) is not in lang.json" % (f, ln, k, kind))
+        # MSBuild's canonical error form, so the client build lists each raw key as an error
+        print("%s(%d): error RAWKEY: lang id '%s' (%s) is not in lang.json" % (os.path.join(root, f), ln, k, kind))
     print("check_lang_keys: %d lang ids, %d unresolved, %d prefix literals (built at run time, unchecked)"
           % (len(keys), len(bad), prefix_literals))
     return 1 if bad else 0

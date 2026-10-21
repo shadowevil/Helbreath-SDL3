@@ -46,7 +46,7 @@ namespace hb::client
 		{
 			h += checkbox_h + gap;
 		}
-		h += m_yes.frame_size(ctx.ui_widgets[ui_widgets::buttons]).height + pad; // the button row + bottom pad
+		h += m_yes.frame_size().height + pad; // the button row + bottom pad
 		m_content_h = h;
 		set_content_size(content_w, m_content_h, ctx);
 	}
@@ -77,7 +77,7 @@ namespace hb::client
 			m_skip.set_bounds(rect{area.x + pad, y, area.width - 2 * pad, checkbox_h});
 			y += checkbox_h + gap;
 		}
-		kit_button::place_centred_pair(ctx.ui_widgets[ui_widgets::buttons], m_yes, m_no, area, y);
+		kit_button::place_centred_pair(m_yes, m_no, area, y);
 	}
 
 	void shop_confirm_dialog::render_contents(renderer& target, int /*page*/, const rect& area, screen_context& ctx)

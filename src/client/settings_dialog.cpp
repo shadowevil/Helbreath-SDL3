@@ -324,12 +324,11 @@ namespace hb::client
 
 	int settings_dialog::footer_need_width(screen_context& ctx) const
 	{
-		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
 		const int apply = ctx.dialog_font_regular.measure_text(lang::get("settings.apply_prompt")) + apply_prompt_gap +
-		                  m_apply.frame_size(buttons).width;
+		                  m_apply.frame_size().width;
 		const int session =
-			m_switch.frame_size(buttons).width + session_btn_gap + m_logout.frame_size(buttons).width;
-		return std::max({apply, session, m_hotkeys.footer_need_width(ctx)});
+			m_switch.frame_size().width + session_btn_gap + m_logout.frame_size().width;
+		return std::max({apply, session, m_hotkeys.footer_need_width()});
 	}
 
 	int settings_dialog::page_height(settings_catalog::category which) const
@@ -358,11 +357,10 @@ namespace hb::client
 
 	void settings_dialog::measure(screen_context& ctx)
 	{
-		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
-		m_footer_band_h = std::max({m_apply.frame_size(buttons).height + 2 * footer_pad,
-		                            m_switch.frame_size(buttons).height + 2 * footer_pad,
-		                            m_logout.frame_size(buttons).height + 2 * footer_pad,
-		                            m_hotkeys.footer_need_height(ctx)});
+		m_footer_band_h = std::max({m_apply.frame_size().height + 2 * footer_pad,
+		                            m_switch.frame_size().height + 2 * footer_pad,
+		                            m_logout.frame_size().height + 2 * footer_pad,
+		                            m_hotkeys.footer_need_height()});
 		m_control_w = measure_control_width(ctx);
 		// every page seats its rows across, so a test build's Debug page may widen the window (its segmented rows
 		// would clip otherwise); only the release categories set the height, the Debug page scrolls
@@ -440,17 +438,17 @@ namespace hb::client
 		return false;
 	}
 
-	void settings_dialog::place_footer_buttons(const rect& footer, sprite& buttons)
+	void settings_dialog::place_footer_buttons(const rect& footer)
 	{
-		const rect apply = m_apply.frame_size(buttons);
-		m_apply.place(buttons, footer.x + footer.width - footer_pad - apply.width,
+		const rect apply = m_apply.frame_size();
+		m_apply.place(footer.x + footer.width - footer_pad - apply.width,
 		              footer.y + (footer.height - apply.height) / 2);
 		// Switch Character then Logout, anchored bottom-left; each vertically centred on its own height
-		const rect switch_size = m_switch.frame_size(buttons);
+		const rect switch_size = m_switch.frame_size();
 		const int sx = footer.x + footer_pad;
-		m_switch.place(buttons, sx, footer.y + (footer.height - switch_size.height) / 2);
-		m_logout.place(buttons, sx + switch_size.width + session_btn_gap,
-		               footer.y + (footer.height - m_logout.frame_size(buttons).height) / 2);
+		m_switch.place(sx, footer.y + (footer.height - switch_size.height) / 2);
+		m_logout.place(sx + switch_size.width + session_btn_gap,
+		               footer.y + (footer.height - m_logout.frame_size().height) / 2);
 	}
 
 	const std::vector<bound_setting>& settings_dialog::active_rows() const
@@ -746,10 +744,10 @@ namespace hb::client
 		const rect footer = m_panes.footer_rect(pane_side::right);
 		// a subtle rule over the fixed footer, then its buttons
 		draw_footer_rule(target, footer);
-		place_footer_buttons(footer, ctx.ui_widgets[ui_widgets::buttons]);
+		place_footer_buttons(footer);
 		if (active_category() == settings_catalog::category::hotkeys)
 		{
-			m_hotkeys.place_reset(footer, ctx);
+			m_hotkeys.place_reset(footer);
 			m_hotkeys.render_reset(target, ctx);
 			return;
 		}
@@ -999,10 +997,10 @@ namespace hb::client
 		{
 			return false;
 		}
-		place_footer_buttons(m_panes.footer_rect(pane_side::right), ctx.ui_widgets[ui_widgets::buttons]);
+		place_footer_buttons(m_panes.footer_rect(pane_side::right));
 		if (active_category() == settings_catalog::category::hotkeys)
 		{
-			m_hotkeys.place_reset(m_panes.footer_rect(pane_side::right), ctx);
+			m_hotkeys.place_reset(m_panes.footer_rect(pane_side::right));
 			return m_hotkeys.handle_reset_event(incoming, ctx);
 		}
 		if (active_category() == settings_catalog::category::system)

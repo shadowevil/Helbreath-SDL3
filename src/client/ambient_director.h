@@ -1,5 +1,6 @@
 #pragma once
 
+#include "sound_catalog.h" // ids_with_tag: the track groups are tags in sounds.json
 #include "sound_manager.h" // voice_handle + the crossfade/fade API this drives
 
 #include "map_environment.h" // map_light: routes the rain layer (outdoor / indoor / underground)
@@ -71,7 +72,7 @@ namespace hb::client
 			double countdown = 0.0; // seconds until it fires
 			double world_x = 0.0;
 			double world_y = 0.0;
-			std::string_view track_id; // points into a static constexpr group - program lifetime
+			std::string track_id;
 		};
 
 		// Phase boundaries on the 0..1 day fraction: dawn is the first tenth, day runs to 0.72, then night.
@@ -119,25 +120,23 @@ namespace hb::client
 		// A rain / storm layer gain is only re-ramped when it moves by at least this much.
 		static constexpr float gain_change_epsilon = 0.02f;
 
-		// Catalog groups (ids match sounds.json, channel "ambiance").
-		static constexpr std::array<std::string_view, 1> early_morning_group{"early_morning_ambiance"};
-		static constexpr std::array<std::string_view, 2> daytime_group{"daytime_ambiance_01", "daytime_ambiance_02"};
-		static constexpr std::array<std::string_view, 2> night_group{"night_ambiance_01", "night_ambiance_02"};
-		static constexpr std::array<std::string_view, 4> rain_outdoor_group{"rain_01", "rain_02", "rain_03",
-		                                                                     "rain_04"};
-		static constexpr std::array<std::string_view, 2> rain_indoor_group{"rain_building_01", "rain_building_02"};
-		static constexpr std::array<std::string_view, 3> storm_rumble_group{
-			"thunder_rumble_ambiance_01", "thunder_rumble_ambiance_02", "thunder_rumble_ambiance_03"};
-		static constexpr std::array<std::string_view, 2> thunderstrike_group{"thunderstrike_01", "thunderstrike_02"};
+		// Catalog groups: tags on the sounds in sounds.json (channel "ambiance"), resolved once in the constructor.
+		static constexpr std::string_view early_morning_tag = "early_morning_group";
+		static constexpr std::string_view daytime_tag = "daytime_group";
+		static constexpr std::string_view night_tag = "night_group";
+		static constexpr std::string_view rain_outdoor_tag = "rain_outdoor_group";
+		static constexpr std::string_view rain_indoor_tag = "rain_indoor_group";
+		static constexpr std::string_view storm_rumble_tag = "storm_rumble_group";
+		static constexpr std::string_view thunderstrike_tag = "thunderstrike_group";
 		// The 1999 time-of-day stings (sound_bindings events).
 		static constexpr std::string_view daybreak_sting_event = "daybreak";
 		static constexpr std::string_view nightfall_sting_event = "nightfall";
 
 		// Track selection.
 		[[nodiscard]] static phase phase_for(double sky_time01);
-		[[nodiscard]] static std::span<const std::string_view> group_for(phase p);
+		[[nodiscard]] std::span<const std::string_view> group_for(phase p) const;
 		// Outdoor maps get the open curtain, indoor the muffled variant, underground none.
-		[[nodiscard]] static std::span<const std::string_view> rain_group_for(map_environment::map_light map_kind);
+		[[nodiscard]] std::span<const std::string_view> rain_group_for(map_environment::map_light map_kind) const;
 		[[nodiscard]] std::string_view pick_track(std::span<const std::string_view> group, std::string_view avoid);
 
 		// Gain curves.
@@ -165,6 +164,16 @@ namespace hb::client
 		                  sound_manager& audio);
 		void set_layer_gain(rotating_layer& layer, float gain, sound_manager& audio);
 		void stop_layer(rotating_layer& layer, sound_manager& audio);
+
+		// The track groups, looked up by tag once (the catalog is loaded before the world is entered).
+		// These spans point into sound_catalog's tag map: a sound_catalog::load() after construction invalidates them.
+		std::span<const std::string_view> m_early_morning_ids;
+		std::span<const std::string_view> m_daytime_ids;
+		std::span<const std::string_view> m_night_ids;
+		std::span<const std::string_view> m_rain_outdoor_ids;
+		std::span<const std::string_view> m_rain_indoor_ids;
+		std::span<const std::string_view> m_storm_rumble_ids;
+		std::span<const std::string_view> m_thunderstrike_ids;
 
 		// The bed.
 		phase m_phase = phase::none;

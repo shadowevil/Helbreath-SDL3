@@ -127,16 +127,7 @@ namespace hb::client
 			"settings.hint_sound_ambiance", "settings.hint_sound_effect", "settings.hint_sound_music",
 			"settings.hint_sound_ui"};
 
-		// The wall lanterns, in SOURCE-IMAGE pixels of the 1920x1080 settings art, followed through the cover
-		// fit (estimated from the art).
-		static constexpr std::array<backdrop_flame, 3> lanterns{{
-			{300, 220, 0.0},
-			{1090, 430, 1.7},
-			{1300, 470, 3.1},
-		}};
 		static constexpr int glow_texture_size = 128;
-		static constexpr backdrop_flame_style lantern_style{
-			.tint = ui_colors::backdrop_flame_tint, .min_intensity = 0.35, .max_intensity = 0.7, .image_radius = 210.0};
 
 		// This page's dust at the 640x480 reference; build_effects scales it to the output.
 		static constexpr float dust_count_at_view = 40.0f;

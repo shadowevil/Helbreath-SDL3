@@ -53,7 +53,7 @@
    Also: BOTH Debug and Release deploy to `bin/client` (last build wins), and Release has NO bridge - so
    if you build Release, build Debug again afterward or `bin/client` will hold a bridgeless exe (or use the
    fallback above).
-4. Login / gameplay needs the **dev servers up** (`src/tools/scripts/dev_servers.ps1`), and those need
+4. Login / gameplay needs the **dev servers up** (`src/tools/scripts/dev_servers.py`), and those need
    **MySQL** running (2026-09-29, MySQL switch: the supervisor refuses to start without it and without the
    three MySQL DLLs in `bin/server` - `environment.md` sect. 3.2). It is a blocking
    supervisor, not a launcher: it loops forever (background it, or a foreground call hangs to timeout),

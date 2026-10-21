@@ -24,11 +24,11 @@ glyph in a small well), and `press_state`, the pointer core both share.
 - `kit_button(button_width | button_size, role = kit_button_role::secondary)`; `set_width` (a preset), `set_size` (any size,
   clamped up to `ui_widgets::button_min_size`), `set_role`, `set_enabled`. The five `button_width` presets are named sizes
   (`button_preset_size`) the layouts were built on; a new layout may pass any `button_size`.
-- `kit_button::frame_size(sprite& buttons, button_width)` and `place(buttons, x, y)`: the rect is the button's size (a
-  preset's or the one set); the `buttons` argument is kept for callers and no longer read. `unplace()` takes a hidden button off screen.
-- `kit_button::place_centred_pair(buttons, first, second, area, y, gap = pair_gap)` and `pair_width(...)`: a
+- `kit_button::frame_size(button_width)` (static), `frame_size()` and `place(x, y)`: the rect is the button's size (a
+  preset's or the one set). `unplace()` takes a hidden button off screen.
+- `kit_button::place_centred_pair(first, second, area, y, gap = pair_gap)` and `pair_width(first, second, gap)`: a
   modal's answer row, centred, and its width (the row sizes the panel).
-- `kit_button::place_centred_row(buttons, span<kit_button* const>, area, y, gap)` and `row_width(buttons, span, gap)`:
+- `kit_button::place_centred_row(span<kit_button* const>, area, y, gap)` and `row_width(span, gap)`:
   the same for a row of any length (the cooking window's Cook / Cancel / Despawn); the pair functions stay for two.
 - `handle_event(event, sound_manager&, bool& activated)`: true = consumed; `activated` is set on the firing
   release, and the click has already played. `cancel_press()` lets go of an armed press. `clear_hover()`.
@@ -61,10 +61,9 @@ Adapted from `yes_no_dialog.cpp` (place in layout, render, route events, cancel 
 
 void my_dialog::layout_page(int /*page*/, const rect& area, int /*top_y*/, screen_context& ctx)
 {
-	sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
-	const rect button = m_yes.frame_size(buttons);
+	const rect button = m_yes.frame_size();
 	const int by = area.y + area.height - button.height - btn_bottom_pad;
-	kit_button::place_centred_pair(buttons, m_yes, m_no, area, by);
+	kit_button::place_centred_pair(m_yes, m_no, area, by);
 }
 
 void my_dialog::render_contents(renderer& target, int /*page*/, const rect& /*area*/, screen_context& ctx)
@@ -171,7 +170,7 @@ count).
 ```cpp
 // cooking_dialog: one member, the Max button beside it
 m_count.place(rect{group_x + count_stepper::stud_size + count_stepper::stud_gap, row_y, field_w, field_h});
-m_max.place(buttons, group_x + count_stepper::group_width(field_w) + max_gap, row_y);
+m_max.place(group_x + count_stepper::group_width(field_w) + max_gap, row_y);
 const int amount = m_count.value();
 ```
 

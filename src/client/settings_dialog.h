@@ -150,7 +150,7 @@ namespace hb::client
 		[[nodiscard]] bool has_session_actions() const { return m_on_switch_character && m_on_logout; }
 		// seats the footer's kit buttons (Apply bottom-right; Switch Character then Logout bottom-left), each centred
 		// on its own frame height, so render, events and widget discovery agree
-		void place_footer_buttons(const rect& footer, sprite& buttons);
+		void place_footer_buttons(const rect& footer);
 
 		// --- row layout metrics: compact, so a page carries no slack (HB-0610) ---------------------------
 		static constexpr int row_h = 24;

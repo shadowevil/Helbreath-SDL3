@@ -670,14 +670,14 @@ namespace hb::client
 
 	void character_sheet_dialog::on_open(screen_context& ctx)
 	{
-		m_level_up_h = m_level_up.frame_size(ctx.ui_widgets[ui_widgets::buttons]).height;
+		m_level_up_h = m_level_up.frame_size().height;
 		m_professions.measure(ctx);
 	}
 
-	void character_sheet_dialog::place_level_up(const rect& footer, sprite& buttons)
+	void character_sheet_dialog::place_level_up(const rect& footer)
 	{
-		const rect size = m_level_up.frame_size(buttons);
-		m_level_up.place(buttons, footer.x + footer.width - size.width - footer_pad,
+		const rect size = m_level_up.frame_size();
+		m_level_up.place(footer.x + footer.width - size.width - footer_pad,
 		                 footer.y + (footer.height - size.height) / 2);
 	}
 
@@ -701,7 +701,7 @@ namespace hb::client
 		// a separator, then the Level-Up button; its pulsing glow is the only "you have points" signal
 		draw_footer_rule(target, footer);
 		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
-		place_level_up(footer, buttons);
+		place_level_up(footer);
 		m_level_up.render(target, buttons, ctx.dialog_font_label, lang::get("charsheet.level_up"));
 		const rect& button = m_level_up.bounds();
 		// pulse the button's OWN art additively (not a flat rect) so the glow matches its exact shape + size;
@@ -724,7 +724,7 @@ namespace hb::client
 		{
 			return m_professions.handle_footer_event(incoming, footer, ctx);
 		}
-		place_level_up(footer, ctx.ui_widgets[ui_widgets::buttons]);
+		place_level_up(footer);
 		bool activated = false;
 		if (!m_level_up.handle_event(incoming, ctx.audio, activated))
 		{
@@ -1063,7 +1063,7 @@ namespace hb::client
 	{
 		if (active_page() == professions_page)
 		{
-			m_professions.agent_widgets(out, agent_footer_rect(ctx), ctx);
+			m_professions.agent_widgets(out, agent_footer_rect(ctx));
 			return;
 		}
 		// the 11 equip slots in layout order (the slot index); an empty one is reported too, disabled, because it is a
@@ -1087,7 +1087,7 @@ namespace hb::client
 			}
 		}
 		// the footer's Level-Up button (HB-0625), placed as the footer pass places it; `value` is the unspent points
-		place_level_up(agent_footer_rect(ctx), ctx.ui_widgets[ui_widgets::buttons]);
+		place_level_up(agent_footer_rect(ctx));
 		add_widget_value(out, "level_up", widget_kind::button, lang::get("charsheet.level_up"), m_level_up.bounds(),
 		                 std::to_string(m_stats.unspent_points), m_level_up.enabled());
 	}

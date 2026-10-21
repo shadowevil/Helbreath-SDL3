@@ -1,4 +1,5 @@
 #include "login_screen.h"
+#include "backdrop_flames.h"
 
 #include "asset_ids.h"
 #include "character_select_screen.h"
@@ -70,7 +71,7 @@ namespace hb::client
 		m_boxes.activate(0);
 
 		// Login / Return: a centred pair near the bottom of the panel
-		kit_button::place_centred_pair(m_context.ui_widgets[ui_widgets::buttons], m_login, m_return, panel_area,
+		kit_button::place_centred_pair(m_login, m_return, panel_area,
 		                               button_y, button_gap);
 
 		m_glow = make_glow(m_context.target, glow_texture_size);
@@ -180,7 +181,12 @@ namespace hb::client
 		hb::shared::net::login_request request;
 		request.name = m_account.get_value();
 		request.password = m_password.get_value();
-		if (!m_request.begin(request.serialize()))
+		const auto sign = [request](std::int32_t window_offset) mutable
+		{
+			request.build = hb::shared::net::make_build_token(hb::shared::net::login_request::id, window_offset);
+			return request.serialize();
+		};
+		if (!m_request.begin_signed(sign, m_context.session))
 		{
 			m_overlay.show_message(lang::get("login.title"), lang::get("account.error_connect"));
 			return;
@@ -289,6 +295,20 @@ namespace hb::client
 			{
 				continue;
 			}
+			if (response->result == hb::shared::net::login_result::clock_skew)
+			{
+				const auto retry = m_request.retry_after_skew(response->server_window);
+				if (retry == server_request::skew_retry::retried)
+				{
+					return; // resent once with the server's window; the wait overlay stays up
+				}
+				if (retry == server_request::skew_retry::connect_failed)
+				{
+					m_request.finish();
+					m_overlay.show_message(lang::get("login.title"), lang::get("account.error_connect"));
+					return;
+				}
+			}
 			m_request.finish();
 			if (response->result == hb::shared::net::login_result::ok)
 			{
@@ -296,6 +316,11 @@ namespace hb::client
 				m_context.session.password = m_password.get_value();
 				m_context.session.characters = response->characters;
 				begin_cache_sync();
+			}
+			else if (response->result == hb::shared::net::login_result::build_mismatch ||
+			         response->result == hb::shared::net::login_result::clock_skew)
+			{
+				m_overlay.show_message(lang::get("login.title"), lang::get("login.error_build_mismatch"));
 			}
 			else
 			{
@@ -347,7 +372,10 @@ namespace hb::client
 		const cover_fit fit = compute_cover_fit(bg.width, bg.height, out_w, out_h);
 
 		target.begin_overlay();
-		draw_backdrop_flames(target, m_glow.get(), m_glow_size, lanterns, fit, lantern_style, m_elapsed);
+		if (const backdrop_flames::backdrop* flames = m_context.backdrops.find(ui_screens::login))
+		{
+			draw_backdrop_flames(target, m_glow.get(), m_glow_size, flames->flames, fit, flames->style, m_elapsed);
+		}
 		if (m_dust)
 		{
 			m_dust->render(target);

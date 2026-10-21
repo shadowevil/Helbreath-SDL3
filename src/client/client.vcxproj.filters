@@ -647,6 +647,9 @@
     <ClCompile Include="sharp_resampler.cpp">
       <Filter>engine\scaling</Filter>
     </ClCompile>
+    <ClCompile Include="backdrop_flames.cpp">
+      <Filter>engine\ui</Filter>
+    </ClCompile>
     <ClCompile Include="ui_frame_sizes.cpp">
       <Filter>engine\ui</Filter>
     </ClCompile>
@@ -1294,6 +1297,9 @@
     </ClInclude>
     <ClInclude Include="sharp_resampler.h">
       <Filter>engine\scaling</Filter>
+    </ClInclude>
+    <ClInclude Include="backdrop_flames.h">
+      <Filter>engine\ui</Filter>
     </ClInclude>
     <ClInclude Include="ui_frame_sizes.h">
       <Filter>engine\ui</Filter>

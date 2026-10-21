@@ -44,10 +44,9 @@ namespace hb::client
 		// fit the panel to the content: the button row is the widest fixed element, and the rows stack tightly
 		const int prompt_h = ctx.dialog_font_regular.get_line_height();
 		const int hint_h = ctx.dialog_font_label.get_line_height();
-		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
 		m_content_h = pad_y + prompt_h + gap_prompt_field + field_h + gap_field_hint + hint_h + gap_hint_buttons +
-		              m_confirm.frame_size(buttons).height + pad_y;
-		set_content_size(kit_button::pair_width(buttons, m_confirm, m_cancel), m_content_h, ctx);
+		              m_confirm.frame_size().height + pad_y;
+		set_content_size(kit_button::pair_width(m_confirm, m_cancel), m_content_h, ctx);
 		m_count.focus(); // focus the field so typing lands immediately
 	}
 
@@ -74,7 +73,7 @@ namespace hb::client
 		y += ctx.dialog_font_label.get_line_height() + gap_hint_buttons; // past the range hint
 
 		// the confirm / Cancel buttons, centred as a pair
-		kit_button::place_centred_pair(ctx.ui_widgets[ui_widgets::buttons], m_confirm, m_cancel, area, y);
+		kit_button::place_centred_pair(m_confirm, m_cancel, area, y);
 	}
 
 	void quantity_dialog::render_contents(renderer& target, int /*page*/, const rect& area, screen_context& ctx)

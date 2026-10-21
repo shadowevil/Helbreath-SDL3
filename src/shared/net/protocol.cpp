@@ -1,11 +1,15 @@
 #include "shared/net/protocol.h"
 
+#include "shared/util/password.h"
 #include "shared/util/units.h"
+#include "shared/util/unix_time.h"
+#include "shared/util/version.h"
 
 #include <algorithm>
 #include <array>
 #include <bit>
 #include <format>
+#include <vector>
 
 namespace hb::shared::net
 {
@@ -191,6 +195,66 @@ namespace hb::shared::net
 				return std::nullopt;
 			}
 			return value;
+		}
+
+		// HB-0573: the build token rides LAST; a body too short for a whole v2 token (legacy, or a 12-byte v1 one) reads
+		// as absent.
+		void write_build_token_fields(payload_writer& writer, const client_build_token& build)
+		{
+			writer.write_u32(build.build_id);
+			writer.write_u32(build.window);
+			for (const std::uint8_t byte : build.proof)
+			{
+				writer.write_u8(byte);
+			}
+		}
+
+		void write_build_token(payload_writer& writer, const std::optional<client_build_token>& build)
+		{
+			if (build.has_value())
+			{
+				write_build_token_fields(writer, *build);
+			}
+		}
+
+		// The inter-server hellos always carry the token; a short body marks the reader invalid.
+		client_build_token read_build_token_required(payload_reader& reader)
+		{
+			client_build_token build;
+			build.build_id = reader.read_u32();
+			build.window = reader.read_u32();
+			for (std::uint8_t& byte : build.proof)
+			{
+				byte = reader.read_u8();
+			}
+			return build;
+		}
+
+		std::optional<client_build_token> read_build_token(payload_reader& reader)
+		{
+			if (reader.remaining() < client_build_token_size)
+			{
+				return std::nullopt;
+			}
+			return read_build_token_required(reader);
+		}
+
+		// HB-0573 v2: the seven gated responses end with our clock window, written only with clock_skew.
+		void write_server_window(payload_writer& writer, bool clock_skew, std::uint32_t server_window)
+		{
+			if (clock_skew)
+			{
+				writer.write_u32(server_window);
+			}
+		}
+
+		std::uint32_t read_server_window(payload_reader& reader)
+		{
+			if (reader.remaining() < sizeof(std::uint32_t))
+			{
+				return 0;
+			}
+			return reader.read_u32();
 		}
 
 		// A tile position on the wire: x then y, each a signed 16-bit.
@@ -460,6 +524,130 @@ namespace hb::shared::net
 	} // namespace
 
 	//============================================================================
+	// build gate (HB-0573)
+	//============================================================================
+
+	namespace
+	{
+		// The Build ID rides as (high << 16) | low.
+		constexpr unsigned build_id_half_bits = 16;
+		constexpr std::uint32_t build_id_half_mask = 0xffffu;
+
+		// Appends `value` little-endian, `byte_count` bytes of it.
+		void append_le(std::vector<std::uint8_t>& out, std::uint64_t value, std::size_t byte_count)
+		{
+			for (std::size_t index = 0; index < byte_count; ++index)
+			{
+				out.push_back(static_cast<std::uint8_t>(value >> (index * units::bits_per_byte)));
+			}
+		}
+
+		// Equal-time compare: the loop never stops early, so a forger learns nothing from how long a refusal took.
+		bool proofs_equal(const build_proof& first, const build_proof& second)
+		{
+			std::uint8_t difference = 0;
+			for (std::size_t index = 0; index < build_proof_bytes; ++index)
+			{
+				difference |= static_cast<std::uint8_t>(first[index] ^ second[index]);
+			}
+			return difference == 0;
+		}
+	} // namespace
+
+	build_identity local_build_identity()
+	{
+		return build_identity{
+			.build_id = (hb::shared::build_id_high() << build_id_half_bits) | hb::shared::build_id_low(),
+			.seed = hb::shared::release_seed()};
+	}
+
+	std::uint32_t current_build_window()
+	{
+		const std::int64_t seconds = hb::shared::util::now_unix_seconds().time_since_epoch().count();
+		return static_cast<std::uint32_t>(seconds / build_proof_window_seconds);
+	}
+
+	build_proof compute_build_proof(std::uint64_t seed, std::uint32_t build_id, std::uint32_t window, message_id request)
+	{
+		std::vector<std::uint8_t> key;
+		append_le(key, seed, sizeof(seed));
+		std::vector<std::uint8_t> text(build_proof_domain_tag.begin(), build_proof_domain_tag.end());
+		append_le(text, build_id, sizeof(build_id));
+		append_le(text, window, sizeof(window));
+		append_le(text, static_cast<std::uint16_t>(request), sizeof(std::uint16_t));
+		const hb::shared::password::sha256_digest digest = hb::shared::password::hmac_sha256(key, text);
+		build_proof proof{};
+		std::copy_n(digest.begin(), build_proof_bytes, proof.begin());
+		return proof;
+	}
+
+	client_build_token make_build_token(const build_identity& identity, std::uint32_t window, message_id request)
+	{
+		return client_build_token{.build_id = identity.build_id,
+		                          .window = window,
+		                          .proof = compute_build_proof(identity.seed, identity.build_id, window, request)};
+	}
+
+	client_build_token make_build_token(message_id request, std::int32_t window_offset)
+	{
+		const std::uint32_t window = current_build_window() + static_cast<std::uint32_t>(window_offset);
+		return make_build_token(local_build_identity(), window, request);
+	}
+
+	build_check check_build_token(const std::optional<client_build_token>& theirs, message_id request,
+	                              const build_identity& ours, std::uint32_t our_window, bool enforced)
+	{
+		build_check check;
+		if (theirs.has_value())
+		{
+			check.window_delta = static_cast<std::int64_t>(theirs->window) - static_cast<std::int64_t>(our_window);
+		}
+		if (!enforced)
+		{
+			return check;
+		}
+		if (!theirs.has_value())
+		{
+			check.result = build_check_result::absent;
+		}
+		else if (theirs->build_id != ours.build_id)
+		{
+			check.result = build_check_result::build_differs;
+		}
+		else if (check.window_delta > build_proof_window_tolerance || check.window_delta < -build_proof_window_tolerance)
+		{
+			check.result = build_check_result::window_skew;
+		}
+		else if (!proofs_equal(theirs->proof, compute_build_proof(ours.seed, ours.build_id, theirs->window, request)))
+		{
+			check.result = build_check_result::proof_differs;
+		}
+		return check;
+	}
+
+	std::string describe_build_refusal(const std::optional<client_build_token>& theirs, const build_check& check)
+	{
+		switch (check.result)
+		{
+		case build_check_result::absent:
+			return "build check: no token sent (a legacy or v1 client)";
+		case build_check_result::build_differs:
+			// only a DIFFERENT id is named, since an equal one would state ours
+			return std::format("build check: their Build ID {}+{} differs (window delta {})",
+			                   theirs->build_id >> build_id_half_bits, theirs->build_id & build_id_half_mask,
+			                   check.window_delta);
+		case build_check_result::window_skew:
+			return std::format("window check: window delta {} is past the tolerance of {}", check.window_delta,
+			                   build_proof_window_tolerance);
+		case build_check_result::proof_differs:
+			return std::format("proof check: the proof does not verify (window delta {})", check.window_delta);
+		case build_check_result::admitted:
+		default:
+			return "admitted";
+		}
+	}
+
+	//============================================================================
 	// account creation
 	//============================================================================
 
@@ -469,6 +657,7 @@ namespace hb::shared::net
 		writer.write_fixed_string(name, account_name_size);
 		writer.write_fixed_string(password, account_password_size);
 		writer.write_fixed_string(email, account_email_size);
+		write_build_token(writer, build);
 		return writer.take();
 	}
 
@@ -479,6 +668,7 @@ namespace hb::shared::net
 			request.name = reader.read_fixed_string(account_name_size);
 			request.password = reader.read_fixed_string(account_password_size);
 			request.email = reader.read_fixed_string(account_email_size);
+			request.build = read_build_token(reader);
 		});
 	}
 
@@ -486,6 +676,7 @@ namespace hb::shared::net
 	{
 		payload_writer writer(id);
 		writer.write_u8(static_cast<std::uint8_t>(result));
+		write_server_window(writer, result == account_create_result::clock_skew, server_window);
 		return writer.take();
 	}
 
@@ -494,6 +685,7 @@ namespace hb::shared::net
 		return read_message<account_create_response>(received, [](payload_reader& reader, auto& response)
 		{
 			response.result = static_cast<account_create_result>(reader.read_u8());
+			response.server_window = read_server_window(reader);
 		});
 	}
 
@@ -506,6 +698,7 @@ namespace hb::shared::net
 		payload_writer writer(id);
 		writer.write_fixed_string(name, account_name_size);
 		writer.write_fixed_string(password, account_password_size);
+		write_build_token(writer, build);
 		return writer.take();
 	}
 
@@ -515,6 +708,7 @@ namespace hb::shared::net
 		{
 			request.name = reader.read_fixed_string(account_name_size);
 			request.password = reader.read_fixed_string(account_password_size);
+			request.build = read_build_token(reader);
 		});
 	}
 
@@ -523,6 +717,7 @@ namespace hb::shared::net
 		payload_writer writer(id);
 		writer.write_u8(static_cast<std::uint8_t>(result));
 		write_character_list(writer, characters);
+		write_server_window(writer, result == login_result::clock_skew, server_window);
 		return writer.take();
 	}
 
@@ -532,6 +727,7 @@ namespace hb::shared::net
 		{
 			response.result = static_cast<login_result>(reader.read_u8());
 			response.characters = read_character_list(reader);
+			response.server_window = read_server_window(reader);
 		});
 	}
 
@@ -550,6 +746,7 @@ namespace hb::shared::net
 		{
 			writer.write_u8(stat);
 		}
+		write_build_token(writer, build);
 		return writer.take();
 	}
 
@@ -565,6 +762,7 @@ namespace hb::shared::net
 			{
 				stat = reader.read_u8();
 			}
+			request.build = read_build_token(reader);
 		});
 	}
 
@@ -573,6 +771,7 @@ namespace hb::shared::net
 		payload_writer writer(id);
 		writer.write_u8(static_cast<std::uint8_t>(result));
 		write_character_list(writer, characters);
+		write_server_window(writer, result == character_create_result::clock_skew, server_window);
 		return writer.take();
 	}
 
@@ -583,6 +782,7 @@ namespace hb::shared::net
 		{
 			response.result = static_cast<character_create_result>(reader.read_u8());
 			response.characters = read_character_list(reader);
+			response.server_window = read_server_window(reader);
 		});
 	}
 
@@ -596,6 +796,7 @@ namespace hb::shared::net
 		writer.write_fixed_string(account, account_name_size);
 		writer.write_fixed_string(old_password, account_password_size);
 		writer.write_fixed_string(new_password, account_password_size);
+		write_build_token(writer, build);
 		return writer.take();
 	}
 
@@ -606,6 +807,7 @@ namespace hb::shared::net
 			request.account = reader.read_fixed_string(account_name_size);
 			request.old_password = reader.read_fixed_string(account_password_size);
 			request.new_password = reader.read_fixed_string(account_password_size);
+			request.build = read_build_token(reader);
 		});
 	}
 
@@ -613,6 +815,7 @@ namespace hb::shared::net
 	{
 		payload_writer writer(id);
 		writer.write_u8(static_cast<std::uint8_t>(result));
+		write_server_window(writer, result == change_password_result::clock_skew, server_window);
 		return writer.take();
 	}
 
@@ -622,6 +825,7 @@ namespace hb::shared::net
 		return read_message<change_password_response>(received, [](payload_reader& reader, auto& response)
 		{
 			response.result = static_cast<change_password_result>(reader.read_u8());
+			response.server_window = read_server_window(reader);
 		});
 	}
 
@@ -635,6 +839,7 @@ namespace hb::shared::net
 		writer.write_fixed_string(account, account_name_size);
 		writer.write_fixed_string(password, account_password_size);
 		writer.write_fixed_string(name, character_name_size);
+		write_build_token(writer, build);
 		return writer.take();
 	}
 
@@ -645,6 +850,7 @@ namespace hb::shared::net
 			request.account = reader.read_fixed_string(account_name_size);
 			request.password = reader.read_fixed_string(account_password_size);
 			request.name = reader.read_fixed_string(character_name_size);
+			request.build = read_build_token(reader);
 		});
 	}
 
@@ -653,6 +859,7 @@ namespace hb::shared::net
 		payload_writer writer(id);
 		writer.write_u8(static_cast<std::uint8_t>(result));
 		write_character_list(writer, characters);
+		write_server_window(writer, result == delete_character_result::clock_skew, server_window);
 		return writer.take();
 	}
 
@@ -663,6 +870,7 @@ namespace hb::shared::net
 		{
 			response.result = static_cast<delete_character_result>(reader.read_u8());
 			response.characters = read_character_list(reader);
+			response.server_window = read_server_window(reader);
 		});
 	}
 
@@ -676,6 +884,7 @@ namespace hb::shared::net
 		writer.write_fixed_string(account, account_name_size);
 		writer.write_fixed_string(password, account_password_size);
 		writer.write_fixed_string(character, character_name_size);
+		write_build_token(writer, build);
 		return writer.take();
 	}
 
@@ -686,6 +895,7 @@ namespace hb::shared::net
 			request.account = reader.read_fixed_string(account_name_size);
 			request.password = reader.read_fixed_string(account_password_size);
 			request.character = reader.read_fixed_string(character_name_size);
+			request.build = read_build_token(reader);
 		});
 	}
 
@@ -696,6 +906,7 @@ namespace hb::shared::net
 		writer.write_fixed_string(world_host, host_name_size);
 		writer.write_u16(world_port);
 		writer.write_fixed_string(ticket, ticket_hex_size);
+		write_server_window(writer, result == enter_game_result::clock_skew, server_window);
 		return writer.take();
 	}
 
@@ -707,6 +918,7 @@ namespace hb::shared::net
 			response.world_host = reader.read_fixed_string(host_name_size);
 			response.world_port = reader.read_u16();
 			response.ticket = reader.read_fixed_string(ticket_hex_size);
+			response.server_window = read_server_window(reader);
 		});
 	}
 
@@ -719,6 +931,7 @@ namespace hb::shared::net
 		payload_writer writer(id);
 		writer.write_fixed_string(character, character_name_size);
 		writer.write_fixed_string(ticket, ticket_hex_size);
+		write_build_token(writer, build);
 		return writer.take();
 	}
 
@@ -728,6 +941,7 @@ namespace hb::shared::net
 		{
 			request.character = reader.read_fixed_string(character_name_size);
 			request.ticket = reader.read_fixed_string(ticket_hex_size);
+			request.build = read_build_token(reader);
 		});
 	}
 
@@ -766,6 +980,7 @@ namespace hb::shared::net
 		writer.write_u8(max_critical_strikes);
 		writer.write_u8(archetype_id); // appended (HB-0629, HB-0633)
 		writer.write_u32(character_id);
+		write_server_window(writer, result == world_enter_result::clock_skew, server_window);
 		return writer.take();
 	}
 
@@ -810,6 +1025,7 @@ namespace hb::shared::net
 				response.archetype_id = reader.read_u8();
 				response.character_id = reader.read_u32();
 			}
+			response.server_window = read_server_window(reader);
 		});
 	}
 
@@ -5430,6 +5646,7 @@ namespace hb::shared::net
 	{
 		payload_writer writer(id);
 		writer.write_fixed_string(schema_hash, schema_library_hash_size);
+		write_build_token(writer, build);
 		return writer.take();
 	}
 
@@ -5438,6 +5655,7 @@ namespace hb::shared::net
 		return read_message<interserver_hello>(received, [](payload_reader& reader, auto& hello)
 		{
 			hello.schema_hash = reader.read_fixed_string(schema_library_hash_size);
+			hello.build = read_build_token_required(reader);
 		});
 	}
 
@@ -5446,6 +5664,7 @@ namespace hb::shared::net
 		payload_writer writer(id);
 		writer.write_u8(static_cast<std::uint8_t>(verdict));
 		writer.write_fixed_string(schema_hash, schema_library_hash_size);
+		write_build_token(writer, build);
 		return writer.take();
 	}
 
@@ -5455,23 +5674,38 @@ namespace hb::shared::net
 		{
 			response.verdict = static_cast<interserver_verdict>(reader.read_u8());
 			response.schema_hash = reader.read_fixed_string(schema_library_hash_size);
+			response.build = read_build_token_required(reader);
 		});
 	}
 
-	interserver_hello_response answer_interserver_hello(const interserver_hello& hello, std::string_view world_hash)
+	interserver_hello_response answer_interserver_hello(const interserver_hello& hello, std::string_view world_hash,
+	                                                    const build_check& login_check,
+	                                                    const client_build_token& world_token)
 	{
 		interserver_hello_response response;
-		response.verdict = schema_library_hashes_agree(world_hash, hello.schema_hash)
-		                       ? interserver_verdict::accepted
-		                       : interserver_verdict::refused_schema_mismatch;
 		response.schema_hash = std::string(world_hash);
+		if (!schema_library_hashes_agree(world_hash, hello.schema_hash))
+		{
+			response.verdict = interserver_verdict::refused_schema_mismatch;
+		}
+		else if (!login_check.admitted())
+		{
+			// no clock retry between the servers: a window refusal is a build refusal here
+			response.verdict = interserver_verdict::refused_build_mismatch;
+		}
+		else
+		{
+			response.verdict = interserver_verdict::accepted;
+			response.build = world_token; // only an admitted peer gets the world's proof; a refusal's stays zero
+		}
 		return response;
 	}
 
-	bool interserver_hello_accepted(const interserver_hello_response& response, std::string_view login_hash)
+	bool interserver_hello_accepted(const interserver_hello_response& response, std::string_view login_hash,
+	                                const build_check& world_check)
 	{
 		return response.verdict == interserver_verdict::accepted &&
-		       schema_library_hashes_agree(login_hash, response.schema_hash);
+		       schema_library_hashes_agree(login_hash, response.schema_hash) && world_check.admitted();
 	}
 
 	std::string printable_schema_hash(std::string_view text)

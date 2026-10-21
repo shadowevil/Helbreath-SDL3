@@ -16,7 +16,7 @@ stale licence in a document that claims to describe what ships.
 
 Run after adding, removing or updating any vendored library:
     python src/tools/scripts/gen_third_party_notices.py
-The client deploy (deploy_assets.ps1 -Side client) runs it automatically.
+The client deploy (deploy_assets.py --side client) runs it automatically.
 """
 import hashlib
 import io

@@ -165,6 +165,13 @@
        props/common.props; TEST and PROD additionally require a clean tree, a Release configuration,
        and the explicit fresh-source assertion that $(HbFreshSourceSwitch) carries. -->
   <Target Name="GenerateBuildId" BeforeTargets="ClCompile">
-    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(SolutionDir)src\tools\scripts\gen_build_id.ps1&quot; -Environment $(HbEnvironment) -Configuration $(Configuration) -Output &quot;$(SolutionDir)build\generated\build_id_generated.h&quot;$(HbFreshSourceSwitch)" />
+    <Exec Command="python &quot;$(SolutionDir)src\tools\scripts\gen_build_id.py&quot; --environment $(HbEnvironment) --configuration $(Configuration) --output &quot;$(SolutionDir)build\generated\build_id_generated.h&quot;$(HbFreshSourceSwitch)" />
+  </Target>
+  <!-- Release seed (HB-0573). Release builds need build/generated/release_seed_generated.h; this
+       writes one only when it is missing, so a lone Release build reuses the current seed. Only
+       src/tools/scripts/build_release.py rolls a new seed, once, before it builds the client and both
+       servers. Debug never reads the header. -->
+  <Target Name="EnsureReleaseSeed" BeforeTargets="ClCompile" Condition="'$(Configuration)'=='Release'">
+    <Exec Command="python &quot;$(SolutionDir)src\tools\scripts\gen_release_seed.py&quot; --mode ensure --output &quot;$(SolutionDir)build\generated\release_seed_generated.h&quot;" />
   </Target>
 </Project>

@@ -306,11 +306,11 @@
        per-side deploy: the server's db migrations (player/world/...) plus its OWN copy of the
        shared .map files - and nothing client-side. Both servers run from bin/server and share
        this db/ + maps/; assets_dir defaults to "." so they resolve from here. NOTE: unlike the
-       client, the build does NOT copy the server EXE into bin/server - the dev_servers.ps1
+       client, the build does NOT copy the server EXE into bin/server - the dev_servers.py
        supervisor copies the freshly built worldserver/loginserver into bin/server and runs those
        COPIES, precisely so a rebuild is never blocked by a running server (the exe would be locked). -->
   <Target Name="DeployServerAssets" AfterTargets="Build">
-    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(SolutionDir)src\tools\scripts\deploy_assets.ps1&quot; -Side server -Dest &quot;$(SolutionDir)bin\server&quot;" />
+    <Exec Command="python &quot;$(SolutionDir)src\tools\scripts\deploy_assets.py&quot; --side server --dest &quot;$(SolutionDir)bin\server&quot;" />
   </Target>
 </Project>
 

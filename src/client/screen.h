@@ -4,6 +4,7 @@
 #include "content_box.h" // kit_button_faces
 #include "events.h"
 #include "font.h"
+#include "backdrop_flames.h"
 #include "renderer.h"
 #include "sprite_collection.h"
 
@@ -155,6 +156,9 @@ namespace hb::client
 		// draws UI art pre-resampled to its exact pixel size (sharp_resampler.h); a UI sheet a screen loads itself
 		// passes it to sprite_collection::load_sharp_group
 		sharp_resampler& resampler;
+
+		// the menu backdrops' torch / lantern layout, loaded once at startup (backdrop_flames.h)
+		const backdrop_flames& backdrops;
 #ifdef DEF_CLAUDE_TESTING
 		// re-applies the Debug tab's item-upscaler pick (HB-0396); may be empty
 		std::function<void()> apply_item_upscaler;

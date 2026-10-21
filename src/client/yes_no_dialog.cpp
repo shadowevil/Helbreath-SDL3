@@ -42,14 +42,13 @@ namespace hb::client
 		m_fitted = true;
 		m_fitted_line = line;
 		m_fitted_scale = scale;
-		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
-		const int content_w = kit_button::pair_width(buttons, m_yes, m_no);
+		const int content_w = kit_button::pair_width(m_yes, m_no);
 		// the same layout draw_centred runs (same face set and width), so render_contents reuses this cached block
 		const rich_text::faces face_set{ctx.dialog_font_regular, nullptr, nullptr, nullptr, 1.0f, message_line_gap};
 		const int wrapped_h = m_body.layout(m_message, m_arguments, rich_text::all_syntax, face_set, content_w).height;
 		const int body_h = std::max(wrapped_h, message_lines * line);
 		const int checkbox_row = has_dont_ask() ? checkbox_h + checkbox_to_button_gap : 0;
-		const rect button = kit_button::frame_size(buttons, answer_width);
+		const rect button = kit_button::frame_size(answer_width);
 		m_content_h = content_top_pad + body_h + message_to_checkbox_gap + checkbox_row + button.height + btn_bottom_pad;
 		set_content_size(content_w, m_content_h, ctx); // the manager re-centres a changed popup before the draw
 	}
@@ -59,12 +58,11 @@ namespace hb::client
 		return m_content_h; // fitted in fit_content; never scrolls
 	}
 
-	void yes_no_dialog::layout_page(int /*page*/, const rect& area, int /*top_y*/, screen_context& ctx)
+	void yes_no_dialog::layout_page(int /*page*/, const rect& area, int /*top_y*/, screen_context& /*ctx*/)
 	{
-		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
-		const rect button = m_yes.frame_size(buttons);
+		const rect button = m_yes.frame_size();
 		const int by = area.y + area.height - button.height - btn_bottom_pad;
-		kit_button::place_centred_pair(buttons, m_yes, m_no, area, by);
+		kit_button::place_centred_pair(m_yes, m_no, area, by);
 		// the "Don't ask again" checkbox row sits just above the buttons, left-aligned in the content
 		m_dont_ask.set_bounds(rect{area.x + checkbox_side_inset, by - checkbox_h - checkbox_to_button_gap,
 		                           area.width - 2 * checkbox_side_inset, checkbox_h});

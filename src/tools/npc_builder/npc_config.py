@@ -12,7 +12,7 @@ OUTPUT_ROOT = os.path.join(REPO, "working", "npc_builds")
 CACHE_DIR = os.path.join(OUTPUT_ROOT, "_cache")
 RECIPE_DIR = os.path.join(OUTPUT_ROOT, "_recipes")
 TINT_DIR = os.path.join(OUTPUT_ROOT, "_tints")
-DB_SCRIPT = os.path.join(REPO, "src", "tools", "scripts", "db_schemas.ps1")
+DB_SCRIPT = os.path.join(REPO, "src", "tools", "scripts", "db_schemas.py")
 HBACLI_ENV = "HBACLI"
 HBACLI_DEFAULT = os.path.abspath(os.path.join(REPO, "..", "hba-lib", "build", "bin", "x64", "release", "hbacli.exe"))
 

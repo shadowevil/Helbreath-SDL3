@@ -1,0 +1,22 @@
+{
+  "id": "HB-0711",
+  "summary": "Debug performance panel about 25% smaller",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    "performance"
+  ],
+  "author": "user",
+  "created": "2026-10-21T00:31:46Z",
+  "updated": "2026-10-21T00:31:46Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0691"
+    ]
+  },
+  "body": "User, 2026-10-20: \"can we reduce the performance measurement size by about 25%? It takes up 85% of the viewing screen\". The HB-0691 Debug performance panel (src/client/perf_panel.cpp, sized from its three fonts in perf_fonts plus row_pad / plate_pad / column_gap / table_gutter) covers most of a 1920x1080 window with an 800x600 view at zoom 1.25.\n\nDone when: the panel's width and height are about 75% of today's at the same window size (measured before and after from a bridge screenshot), it stays one font family with bold headings, every row still fits, and it stays readable.\n"
+}

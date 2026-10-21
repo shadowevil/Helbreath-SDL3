@@ -51,6 +51,36 @@ namespace hb::server
 		using hb::shared::net::world_enter_result;
 		hb::shared::net::world_enter_response response;
 
+		// HB-0573: the build gate comes before the ticket is touched, so a refused client leaves its reservation claimable.
+		bool gate_enforced = hb::shared::net::build_gate_enforced;
+#ifdef DEF_CLAUDE_TESTING
+		gate_enforced = gate_enforced || m_test_force_build_gate;
+#endif
+		const std::uint32_t world_window = hb::shared::net::current_build_window();
+		const hb::shared::net::build_check check =
+			hb::shared::net::check_build_token(request.build, hb::shared::net::world_enter_request::id,
+			                                   hb::shared::net::local_build_identity(), world_window, gate_enforced);
+		if (!check.admitted())
+		{
+			const hb::shared::net::refusal_log_limiter::verdict logged = m_build_refusal_log.note(m_now_seconds);
+			if (logged.suppressed > 0)
+			{
+				log::warning("world enter refused: {} further build refusal(s) not logged", logged.suppressed);
+			}
+			if (logged.log)
+			{
+				log::warning("world enter refused - {}: {} [character {}]",
+				             check.clock_skew() ? "clock skew" : "build mismatch",
+				             hb::shared::net::describe_build_refusal(request.build, check), request.character);
+			}
+			response.result = check.clock_skew() ? world_enter_result::clock_skew : world_enter_result::build_mismatch;
+			if (check.clock_skew())
+			{
+				response.server_window = world_window;
+			}
+			return response;
+		}
+
 		auto claimed = m_pending.claim(request.ticket);
 		if (!claimed.has_value() || claimed->character_name != request.character)
 		{

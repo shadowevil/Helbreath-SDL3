@@ -162,19 +162,18 @@
 --   DELETE FROM character_professions WHERE character_id = (SELECT id FROM characters WHERE name = '<Character>');
 --
 -- HOW TO RUN IT (PowerShell, from the repo root; the servers may stay up). -Query runs first, in the
--- same session as -InputFile, so it is where the two parameters are set; -AllowWrite is required
--- because Invoke-HbMysql is read-only by default (HB-0130):
---   . .\src\tools\scripts\db_schemas.ps1
---   Invoke-HbMysql -AllowWrite -Schema hb_player -Query "SET @kit_account = '<account>', @kit_character = '<Character>'" -InputFile stage\server\db\dev\player_test_kit_fixture.sql
+-- same session as --input-file, so it is where the two parameters are set; --allow-write is required
+-- because db_schemas.py is read-only by default (HB-0130):
+--   python src/tools/scripts/db_schemas.py --allow-write --schema hb_player --query "SET @kit_account = '<account>', @kit_character = '<Character>'" --input-file stage\server\db\dev\player_test_kit_fixture.sql
 -- The file is its own transaction (START TRANSACTION ... COMMIT): the reset and the re-mint land
--- together or not at all. Invoke-HbMysql takes the credentials from bin/server/worldserver.json and
+-- together or not at all. db_schemas.py takes the credentials from bin/server/worldserver.json and
 -- throws with mysql.exe's error text, which names the refusing CHECK. hb_world is named in the SQL: it
 -- is the world schema's name in every channel (a scratch run substitutes its own hb_verify_ name).
 --
 -- AND VERIFY IT (read-only; put the character's name in the three places). Expect 11 item rows (3 at
 -- location 1), the shield at 350 of 1000, the hat and the gold NULL, the four spells, and level 8 /
 -- int 26 / unspent 5:
---   Invoke-HbMysql -Schema hb_player -Query "SELECT pi.guid, pi.item_id, i.item_name, pi.quantity, pi.location, pi.pos_x, pi.pos_y, pi.pos_z, pi.current_durability, i.max_durability FROM player_items pi JOIN characters ch ON ch.id = pi.character_id JOIN hb_world.items i ON i.id = pi.item_id WHERE ch.name = '<Character>' ORDER BY pi.pos_z; SELECT cs.spell_id, s.spell_name FROM character_spells cs JOIN characters ch ON ch.id = cs.character_id JOIN hb_world.spells s ON s.id = cs.spell_id WHERE ch.name = '<Character>' ORDER BY 2; SELECT level, strength, vitality, dexterity, intelligence, magic, spirit, agility, unspent_stat_points, experience, hunger, cur_hp, cur_mp, cur_sp FROM characters WHERE name = '<Character>'"
+--   python src/tools/scripts/db_schemas.py --schema hb_player --query "SELECT pi.guid, pi.item_id, i.item_name, pi.quantity, pi.location, pi.pos_x, pi.pos_y, pi.pos_z, pi.current_durability, i.max_durability FROM player_items pi JOIN characters ch ON ch.id = pi.character_id JOIN hb_world.items i ON i.id = pi.item_id WHERE ch.name = '<Character>' ORDER BY pi.pos_z; SELECT cs.spell_id, s.spell_name FROM character_spells cs JOIN characters ch ON ch.id = cs.character_id JOIN hb_world.spells s ON s.id = cs.spell_id WHERE ch.name = '<Character>' ORDER BY 2; SELECT level, strength, vitality, dexterity, intelligence, magic, spirit, agility, unspent_stat_points, experience, hunger, cur_hp, cur_mp, cur_sp FROM characters WHERE name = '<Character>'"
 
 START TRANSACTION;
 

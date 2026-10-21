@@ -4,7 +4,7 @@ Reads never touch the live archive: each .hba (and its .hbapN sidecars) is copie
 hbacli reads the copy, so a Workbench save swapping the real file is never blocked by us.
 
 Writes are the only operation on a real archive, and only through `save_manifest`, which refuses unless the
-Workbench is shown not to hold the archive (see WorkbenchGuard), takes a backup.ps1 change set, writes with
+Workbench is shown not to hold the archive (see WorkbenchGuard), takes a backup.py change set, writes with
 `hbacli add`, then re-reads the entry and runs `hbacli verify`.
 """
 
@@ -15,6 +15,7 @@ import os
 import shutil
 import struct
 import subprocess
+import sys
 import threading
 import urllib.request
 import zlib
@@ -285,12 +286,12 @@ class workbench_guard:
 
 
 def make_backup(archive_path, label="frame_namer"):
-	"""Takes a backup.ps1 change set of the archive set. Raises when the script fails."""
-	command = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", cfg.BACKUP_SCRIPT, "save",
-		"-Label", label, "-Files", ",".join(archive_files(archive_path))]
+	"""Takes a backup.py change set of the archive set. Raises when the script fails."""
+	command = [sys.executable, cfg.BACKUP_SCRIPT, "save",
+		"--label", label, "--files", ",".join(archive_files(archive_path))]
 	result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8")
 	if result.returncode != 0:
-		raise frame_error("backup_failed", "backup.ps1 failed: " + (result.stderr or result.stdout).strip())
+		raise frame_error("backup_failed", "backup.py failed: " + (result.stderr or result.stdout).strip())
 	return result.stdout.strip()
 
 

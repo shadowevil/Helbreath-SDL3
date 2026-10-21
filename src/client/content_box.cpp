@@ -788,7 +788,7 @@ namespace hb::client
 		draw_eight_slice(target, box, border, plate);
 	}
 
-	int content_box_label_height(sprite& /*box*/)
+	int content_box_label_height()
 	{
 		return label_plate_height;
 	}
@@ -954,7 +954,7 @@ namespace hb::client
 		constexpr int standalone_plate_min_width = 180; // a standalone title plate's narrowest width
 		constexpr int standalone_plate_padding = 70; // the width it adds around its title
 
-		const int plate_h = content_box_label_height(box);
+		const int plate_h = content_box_label_height();
 		const int plate_w =
 			std::max(standalone_plate_min_width, title_font.measure_text(title) + standalone_plate_padding);
 		const rect plate{center_x - plate_w / 2, panel_top - plate_h - gap, plate_w, plate_h};
@@ -1012,20 +1012,20 @@ namespace hb::client
 		                               std::max(size.height, ui_widgets::button_min_size.height)};
 	}
 
-	rect kit_button::frame_size(sprite& /*buttons*/, ui_widgets::button_width width)
+	rect kit_button::frame_size(ui_widgets::button_width width)
 	{
 		const ui_widgets::button_size size = ui_widgets::button_preset_size(width);
 		return rect{0, 0, size.width, size.height};
 	}
 
-	rect kit_button::frame_size(sprite& /*buttons*/) const
+	rect kit_button::frame_size() const
 	{
 		return rect{0, 0, m_size.width, m_size.height};
 	}
 
-	void kit_button::place(sprite& buttons, int x, int y)
+	void kit_button::place(int x, int y)
 	{
-		const rect size = frame_size(buttons);
+		const rect size = frame_size();
 		m_bounds = rect{x, y, size.width, size.height};
 	}
 
@@ -1035,36 +1035,36 @@ namespace hb::client
 		m_press.clear();
 	}
 
-	void kit_button::place_centred_pair(sprite& buttons, kit_button& first, kit_button& second, const rect& area, int y,
+	void kit_button::place_centred_pair(kit_button& first, kit_button& second, const rect& area, int y,
 	                                    int gap)
 	{
-		const int x = area.x + (area.width - pair_width(buttons, first, second, gap)) / 2;
-		first.place(buttons, x, y);
-		second.place(buttons, x + first.bounds().width + gap, y);
+		const int x = area.x + (area.width - pair_width(first, second, gap)) / 2;
+		first.place(x, y);
+		second.place(x + first.bounds().width + gap, y);
 	}
 
-	int kit_button::pair_width(sprite& buttons, const kit_button& first, const kit_button& second, int gap)
+	int kit_button::pair_width(const kit_button& first, const kit_button& second, int gap)
 	{
-		return first.frame_size(buttons).width + gap + second.frame_size(buttons).width;
+		return first.frame_size().width + gap + second.frame_size().width;
 	}
 
-	void kit_button::place_centred_row(sprite& buttons, std::span<kit_button* const> row, const rect& area, int y,
+	void kit_button::place_centred_row(std::span<kit_button* const> row, const rect& area, int y,
 	                                   int gap)
 	{
-		int x = area.x + (area.width - row_width(buttons, row, gap)) / 2;
+		int x = area.x + (area.width - row_width(row, gap)) / 2;
 		for (kit_button* button : row)
 		{
-			button->place(buttons, x, y);
+			button->place(x, y);
 			x += button->bounds().width + gap;
 		}
 	}
 
-	int kit_button::row_width(sprite& buttons, std::span<kit_button* const> row, int gap)
+	int kit_button::row_width(std::span<kit_button* const> row, int gap)
 	{
 		int width = row.empty() ? 0 : gap * static_cast<int>(row.size() - 1);
 		for (const kit_button* button : row)
 		{
-			width += button->frame_size(buttons).width;
+			width += button->frame_size().width;
 		}
 		return width;
 	}

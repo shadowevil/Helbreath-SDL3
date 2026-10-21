@@ -148,7 +148,7 @@ their trunk tile, so 25% was chosen. An agent's art-first drafts came first and 
 - Verify: tile plane byte-identical; attributes identical except bit 0x01 on `S`; `S` subset of `F`; effective blocking
   after = before plus exactly the reviewed newly-blocked set; `--unstrip` restores the original planes; re-running is a
   no-op; boot hashes and region counts pass; tester walks into trees and buildings.
-- Rollback: `--unstrip` from the record, a `backup.ps1` set of the 79 maps (~1.1 MB), git.
+- Rollback: `--unstrip` from the record, a `backup.py` set of the 79 maps (~1.1 MB), git.
 
 ## 5. Phases
 

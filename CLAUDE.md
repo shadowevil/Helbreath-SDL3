@@ -36,7 +36,7 @@ rules live in `~/.claude/CLAUDE.md` and are not repeated here.
   branch locally and on the remote** (user rule, 2026-10-20: "Whenever we merge into dev, always remove the local and
   remote feature branches"), then work from an updated `dev` until the next branch is cut.
 - **Backup before modifying**: before editing or deleting any existing file, save it into a change set with
-  `src/tools/scripts/backup.ps1` (verbs and the restore caveat: `environment.md` sect. 1.3). Keep the set until the
+  `src/tools/scripts/backup.py` (verbs and the restore caveat: `environment.md` sect. 1.3). Keep the set until the
   change builds and the user confirms it works, then purge it. **Sets older than 48 hours are purged without
   asking** (user rule, confirmed 2026-09-29: "48 hours").
 - **Leftover databases are dropped when found** (user rule, 2026-10-07: "Make sure we drop what is not needed
@@ -88,7 +88,7 @@ dispatches, builds, and owns everything the user sees. Briefs: `.claude/agents/{
   `team_workflow/4-coordination-pairs.md`.
 - Independent agents go out in one message so they run concurrently. If two agents disagree on a contract, neither implements - it goes to the PM.
 - Agents report **dev-changelog bullets**; only the PM writes the changelogs.
-- **PM-only, never delegated**: the user conversation and any blocking question, the `backup.ps1` change set
+- **PM-only, never delegated**: the user conversation and any blocking question, the `backup.py` change set
   (taken BEFORE dispatching), the build and its honest result, and both changelogs.
 - **A release bump is the USER'S call, never ours, and a version branch KEEPS ITS VERSION** (binding user rules,
   2026-09-03 and 2026-09-11): nothing bumps mid-branch, per change or per push; versions change only when the user
@@ -139,7 +139,7 @@ table) and its sections - read the section you are about to write code in.
   `stage/client/data/general.hba`), never literals; server content (item / map / NPC names) is a client-cache
   deliverable, never in lang.json, never pre-resolved on the wire, shown RAW when un-localized.
 - **No raw keys** (user rule, 2026-10-17: "no raw keys, it should have been part of the process when you created
-  the raw key"): a new lang key gets its `lang.json` entry in the same change that first uses it (hook LK1, log-only; `src/tools/scripts/check_lang_keys.py` exits 1 on a raw key).
+  the raw key"): a new lang key gets its `lang.json` entry in the same change that first uses it (every client build runs `src/tools/scripts/check_lang_keys.py` and fails on a raw key).
 - **Strings have one owner** (user rule, 2026-09-28): "Avoid duplicating strings on the server and the client where
   possible. If the server must own it, it should be sent via cache. If the client must own it. It should be in a
   localization file."
@@ -167,6 +167,9 @@ table) and its sections - read the section you are about to write code in.
   draw in output space. 4:3 is the regression baseline.
 - Logic used by both client and server goes in `shared/`. Asset paths resolve from a runtime variable. Minimize
   Windows-proprietary APIs.
+- **Scripts and tooling are Python, not PowerShell, unless PowerShell is absolutely necessary** (user rule,
+  2026-10-20: "we prefer python over powershell unless absolutely necessary"). New scripts are Python; an
+  existing `.ps1` stays until it is next reworked. A `.ps1` that must stay says why in its header.
 
 ## tickets (user rules, 2026-09-29)
 

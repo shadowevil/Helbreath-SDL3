@@ -32,7 +32,7 @@ exactly; a client with zero object data on disk renders the streamed objects).
   `tile_registry.json`) moved OUT of `stage/` to `working/reference/analysis/map_data/` - build inputs that
   regenerate the paks + seeds, NEVER deployed.
 
-Deploy is automatic + idempotent via `src/tools/scripts/deploy_assets.ps1 -Side <client|server>
+Deploy is automatic + idempotent via `src/tools/scripts/deploy_assets.py --side <client|server>
 -Dest <dir>`, run by the client/server MSBuild targets after every build (and by the verify scripts to
 stage throwaway run dirs). A run dir receives exactly one side's assets plus its own `.map` copy; the
 maps copy is filtered to `*.map`, a hard invariant that no pipeline file can ever ride into a run dir.

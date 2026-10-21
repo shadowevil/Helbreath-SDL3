@@ -1,14 +1,14 @@
 {
   "id": "HB-0701",
   "summary": "Index + sidecar pass on the high-traffic docs (environment, bridge playbook, workbench, team_workflow)",
-  "status": "in_progress",
+  "status": "done",
   "severity": "medium",
   "owner_area": "project",
   "target_patch": "next",
   "tags": [],
   "author": "user",
   "created": "2026-10-20T19:38:12Z",
-  "updated": "2026-10-20T19:55:20Z",
+  "updated": "2026-10-20T21:07:42Z",
   "links": {
     "commits": [],
     "files": [],

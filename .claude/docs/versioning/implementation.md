@@ -19,7 +19,7 @@ exactly what [`build_id.md`](build_id.md) demands of an injected Build ID.
 ## The Moving Parts
 
 ```
-src/tools/scripts/gen_build_id.ps1        derives the id, writes the generated header
+src/tools/scripts/gen_build_id.py         derives the id, writes the generated header
   ^ run by
 src/shared/shared.vcxproj (GenerateBuildId, BeforeTargets=ClCompile)
   v produces
@@ -55,7 +55,7 @@ TEST and PROD, once either exists, additionally require a Release configuration 
 fresh-source assertion:
 
 ```
-/p:HbEnvironment=TEST /p:Configuration=Release /p:HbFreshSourceSwitch=" -FreshSource"
+/p:HbEnvironment=TEST /p:Configuration=Release /p:HbFreshSourceSwitch=" --fresh-source"
 ```
 
 `HbFreshSourceSwitch` is appended verbatim to the generator's command line. It exists because
@@ -63,6 +63,23 @@ nothing on disk can prove a checkout is fresh - the operator has to assert it, a
 assertion the build stops. That is the one required check from
 [`environment_test.md`](environment_test.md) / [`environment_prod.md`](environment_prod.md) that
 cannot be verified mechanically; every other one is.
+
+## The Release Seed (HB-0573)
+
+A Release server admits a client only when its Build ID AND release seed both match; Debug servers
+admit everyone, and a Debug client (seed 0) never matches a Release server. The seed lives in
+`build/generated/release_seed_generated.h` (gitignored), written by
+`src/tools/scripts/gen_release_seed.py`. It changes only on a FULL Release build:
+
+```
+python src/tools/scripts/build_release.py [extra MSBuild switches, e.g. the TEST properties above]
+```
+
+That wrapper rolls the seed once, then builds the client, world server and login server in Release.
+Every other Release build (the IDE, a single project) goes through `shared.vcxproj`'s
+`EnsureReleaseSeed` target, which writes a seed only when none exists, so it reuses the current one. Its Build
+ID still changes when the source did, so it is still refused by servers from the last full build.
+The seed is plain in the binary: this keeps builds in step, it is not anti-tamper.
 
 ## Clean And Dirty, Precisely
 

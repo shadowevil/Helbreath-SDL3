@@ -59,7 +59,7 @@ agent bridge for checking a change in the running client, and the HBA Workbench'
 - Write scripts with the Write tool into your scratch folder, then run them.
   No heredocs (cat > f <<EOF, python - <<EOF) and no PowerShell here-strings.
 - Code search: the Grep tool (or Bash grep/rg). Not PowerShell Select-String.
-- Build status: run src/tools/scripts/build_status.ps1. Never append
+- Build status: run python src/tools/scripts/build_status.py. Never append
   Get-Process ... -ErrorAction SilentlyContinue to a command; it exits 1 when
   nothing matches and makes the whole command look failed.
 - CLAUDE.md and this brief are already in your context; never Read or grep them.
@@ -101,7 +101,7 @@ agent bridge for checking a change in the running client, and the HBA Workbench'
 - Coding standards: the CLAUDE.md code rules, mechanism in `.claude/docs/coding_standards.md` quick reference.
 - **The dev servers are the PM's** (user rule, 2026-09-28): "They should request a restart - unless
   it's because they are in their own worktree to which fair." Never start, stop or restart the dev
-  pair or `dev_servers.ps1` (12100 / 12201 / 12301, `bin/server/`): when you need them restarted, up or on
+  pair or `dev_servers.py` (12100 / 12201 / 12301, `bin/server/`): when you need them restarted, up or on
   a new build, `SendMessage` `main` and wait. In your OWN worktree you may run your own servers, on
   ports that miss the dev pair. The `*_verify.ps1` scripts' throwaway instances (isolated `hb_verify_*`
   schemas, non-dev ports, exit on their own) are not the dev servers and stay allowed.
@@ -109,7 +109,7 @@ agent bridge for checking a change in the running client, and the HBA Workbench'
   rule, 2026-09-10). Probe scripts, fixture copies, logs and extracted files go there - it is
   gitignored - and never at the repo root or in a tracked path. That includes the WORKING DIRECTORY of
   anything you launch. The databases are MySQL schemas (2026-09-29): a schema you need is an `hb_verify_*`
-  one, made and dropped by a verify script or the `db_schemas.ps1` helpers - never create, alter or drop
+  one, made and dropped by a verify script or the `db_schemas.py` helpers - never create, alter or drop
   `hb_world`, `hb_player` or `hb_gamedata`. Before your report, delete everything you made that is not a
   deliverable, drop your `hb_verify_*` schemas, stop only the processes you launched, and confirm
   `git status --short` shows nothing beyond your deliverables. Name anything you deliberately keep, and

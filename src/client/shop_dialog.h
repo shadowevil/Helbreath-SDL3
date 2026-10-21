@@ -253,8 +253,7 @@ namespace hb::client
 		};
 		[[nodiscard]] card_controls layout_card_controls(const rect& card, bool with_stepper) const;
 		// seats a card's kit button (and stepper, when it has one) on the card's laid-out rect
-		void place_card_controls(std::size_t index, const rect& card, bool with_stepper, bool button_enabled,
-		                         sprite& buttons);
+		void place_card_controls(std::size_t index, const rect& card, bool with_stepper, bool button_enabled);
 
 		// One entry card: icon, name, "type - sub-type", the price (red when unaffordable), the action button and,
 		// for a Buy ware, the +/- stepper (null for none). Only the button and steppers act.
@@ -293,7 +292,7 @@ namespace hb::client
 		[[nodiscard]] int repair_cost() const;                       // gold to fully repair the slotted item
 		void clear_repair_slot();                                    // return the slotted item to its origin
 		// seats the footer's kit buttons: Repair All / Repair on the Repair tab, the buy-back card's on the Buy tab
-		void place_footer_controls(int page, const rect& footer, screen_context& ctx);
+		void place_footer_controls(int page, const rect& footer);
 
 #ifdef DEF_CLAUDE_TESTING
 		// The agent id suffix for one ware / sold row: the item's raw internal name (stable across a re-filter),

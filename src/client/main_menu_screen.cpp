@@ -1,4 +1,5 @@
 #include "main_menu_screen.h"
+#include "backdrop_flames.h"
 #include "ui_colors.h"
 
 #include "account_create_screen.h"
@@ -97,14 +98,13 @@ namespace hb::client
 
 	void main_menu_screen::layout_buttons()
 	{
-		sprite& buttons = m_context.ui_widgets[ui_widgets::buttons];
-		const rect size = kit_button::frame_size(buttons, ui_widgets::button_width::l);
+		const rect size = kit_button::frame_size(ui_widgets::button_width::l);
 		const int total = static_cast<int>(button_count) * size.width + (static_cast<int>(button_count) - 1) * button_gap;
 		const int start_x = (native_width - total) / 2;
 		const int y = native_height - button_bottom_margin - size.height;
 		for (std::size_t i = 0; i < button_count; ++i)
 		{
-			m_buttons[i].place(buttons, start_x + static_cast<int>(i) * (size.width + button_gap), y);
+			m_buttons[i].place(start_x + static_cast<int>(i) * (size.width + button_gap), y);
 		}
 	}
 
@@ -201,7 +201,10 @@ namespace hb::client
 		// output space, so the effects follow the widescreen scene; the buttons return to the 4:3 view after
 		target.begin_overlay();
 
-		draw_backdrop_flames(target, m_glow.get(), m_glow_size, torches, fit, torch_style, m_elapsed);
+		if (const backdrop_flames::backdrop* flames = m_context.backdrops.find(ui_screens::menu_backdrop))
+		{
+			draw_backdrop_flames(target, m_glow.get(), m_glow_size, flames->flames, fit, flames->style, m_elapsed);
+		}
 
 		if (m_dust)
 		{

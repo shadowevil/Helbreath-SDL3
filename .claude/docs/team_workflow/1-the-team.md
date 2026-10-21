@@ -29,7 +29,7 @@ same holds for the working directory of anything an agent launches: a server or 
 the repo root can leave files there (under SQLite it created `data/*.db` stubs that were committed at
 the root twice; since the MySQL switch, 2026-09-29, the servers hold no local database file). A
 throwaway database is a MySQL schema named `hb_verify_*`, created and dropped by a verify script or the
-`db_schemas.ps1` helpers and swept after 24 hours; no agent creates, alters or drops `hb_world`,
+`db_schemas.py` helpers and swept after 24 hours; no agent creates, alters or drops `hb_world`,
 `hb_player` or `hb_gamedata`. The PM checks `git status --short` after every wave, before building or
 committing, for anything left outside the deliverables.
 

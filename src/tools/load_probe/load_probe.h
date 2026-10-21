@@ -229,9 +229,11 @@ namespace hb::tools
 		static std::optional<bot> log_in_bot(const settings& run, int index, std::vector<bot>& entered,
 		                                     std::vector<message>& scratch);
 		static std::optional<connection> connect_to(const std::string& host, std::uint16_t port);
+		// Sends `outgoing` and waits for its response; with `report`, logs "RESULT <label> <code>" for a verify script
+		// (the first bot only, so a large ramp does not flood the log).
 		template <typename response_type, typename request_type>
 		static std::optional<response_type> request(connection& conn, const request_type& outgoing, std::vector<bot>& entered,
-		                                            std::vector<message>& scratch);
+		                                            std::vector<message>& scratch, std::string_view label, bool report);
 		static void drain(std::vector<bot>& bots, std::vector<message>& scratch);
 
 		// one bot's pass
