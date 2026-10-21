@@ -1,4 +1,4 @@
-## Dyed items keep their colour on the ground, pasted chat commands, Release build gate
+## Official builds only, crisper windows, and dyed items keep their colour
 
 ### Server (login/world)
 

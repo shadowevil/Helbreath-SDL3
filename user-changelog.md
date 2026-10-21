@@ -1,4 +1,4 @@
-## Dyed items keep their colour on the ground, and pasted chat commands
+## Official builds only, crisper windows, and dyed items keep their colour
 
 **Added**
 - A released game build only connects to servers from the same release, so a modified or outdated client is turned away. If your PC clock is off, the game corrects for it and tries once more on its own.
@@ -15,4 +15,4 @@
 - The selected character's glow on Character Selection is smooth and rounded at any window size and stays inside its card.
 - A long window title wraps onto two lines at its normal size instead of shrinking to small print.
 
-Summary: Dyed items keep their colour when dropped, and pasted chat commands behave as if typed. (2026-10-20)
+Summary: Released servers accept only matching official clients; windows are crisper and cheaper to draw; dyed items keep their colour when dropped, and pasted chat commands behave as if typed. (2026-10-20)
