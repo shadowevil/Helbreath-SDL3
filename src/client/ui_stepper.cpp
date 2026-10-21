@@ -1,6 +1,6 @@
 #include "ui_stepper.h"
 
-#include "asset_ids.h"
+#include "ui_slots.h"
 #include "sprite.h"
 
 namespace hb::client

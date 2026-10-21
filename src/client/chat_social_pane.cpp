@@ -1,6 +1,6 @@
 #include "chat_social_pane.h"
 
-#include "asset_ids.h"
+#include "ui_slots.h"
 #include "content_box.h" // draw_hint_tooltip
 #include "dialog.h"      // dialog_view_height - the hint stays inside the view
 #include "content_cache.h"

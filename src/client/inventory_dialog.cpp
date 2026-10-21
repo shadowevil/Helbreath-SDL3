@@ -1,6 +1,6 @@
 #include "inventory_dialog.h"
 
-#include "asset_ids.h"
+#include "ui_slots.h"
 #include "content_cache.h"
 #include "font.h"
 #include "font_cache.h"        // the glyph-atlas size cache: the post-scaled stack badge takes its atlas here
@@ -74,7 +74,7 @@ namespace hb::client
 	{
 		// size to the chest and centre the LOGICAL panel before the first render; it scales about its centre
 		const hb::shared::sprite_sheet::sprite_frame frame =
-			ctx.ui_widgets[ui_widgets::inventory].get_frame(ui_widgets::inventory_background);
+			ctx.ui_widgets[ui_widgets::inventory].get_frame(only_frame);
 		set_size(frame.logical_width(), frame.logical_height());
 		center_in(ctx.target.ui_width(), dialog_view_height);
 	}
@@ -167,7 +167,7 @@ namespace hb::client
 	{
 		// the chest sprite IS the panel (drawn inside the base's scale-about-centre scope, like any dialog body)
 		sprite& panel = ctx.ui_widgets[ui_widgets::inventory];
-		panel.draw(target, ui_widgets::inventory_background, m_panel.x, m_panel.y);
+		panel.draw(target, only_frame, m_panel.x, m_panel.y);
 	}
 
 	// (see .claude/design/decisions/inventory-interaction.md)

@@ -1,6 +1,6 @@
 #include "profession_page.h"
 
-#include "asset_ids.h"
+#include "ui_slots.h"
 #include "content_box.h" // draw_hint_tooltip
 #include "dialog.h"      // dialog_view_height
 #include "content_cache.h"

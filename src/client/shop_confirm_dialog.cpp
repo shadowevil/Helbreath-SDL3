@@ -1,6 +1,6 @@
 #include "shop_confirm_dialog.h"
 
-#include "asset_ids.h"  // ui_widgets frames (checkbox, buttons)
+#include "ui_slots.h"  // ui_widgets frames (checkbox, buttons)
 #include "sound_manager.h"
 #include "content_box.h" // kit_button
 #include "lang.h"

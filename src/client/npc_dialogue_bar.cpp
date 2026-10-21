@@ -1,7 +1,7 @@
 #include "npc_dialogue_bar.h"
 
 #include "asset_archives.h"
-#include "asset_ids.h"
+#include "ui_slots.h"
 #include "client_config.h"
 #include "sound_manager.h"
 #include "content_box.h"

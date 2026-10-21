@@ -13,8 +13,8 @@ const $ = (id) => document.getElementById(id);
 
 const S = {
 	archive: null, presets: {}, sheets: [], sheet: null, view: null, base: empty(), work: empty(),
-	seeded: new Set(), conflicts: new Set(), selected: new Set(), anchor: null, image: null,
-	stamp: null, manifestHash: null, problems: { errors: [], warnings: [] }, cells: [], suggestions: [],
+	conflicts: new Set(), selected: new Set(), anchor: null, image: null,
+	stamp: null, manifestHash: null, problems: { errors: [], warnings: [] }, cells: [],
 	saving: false, validateTimer: 0, draftTimer: 0, pendingConfirm: false,
 };
 
@@ -133,8 +133,7 @@ function renderSheets() {
 		const tags = [];
 		if (item.has_manifest) tags.push("saved");
 		if (item.has_draft) tags.push("draft");
-		if (item.seed_count) tags.push(item.seed_count + " seed");
-		row.lastChild.textContent = tags.join(" ");
+				row.lastChild.textContent = tags.join(" ");
 		row.classList.toggle("current", item.entry === S.sheet);
 	}
 	for (const stale of existing.values()) stale.remove();
@@ -169,15 +168,12 @@ async function openSheet(entry) {
 	S.manifestHash = view.manifest_hash;
 	S.base = clone(view.saved || empty());
 	S.work = view.draft ? clone(view.draft.manifest) : clone(S.base);
-	S.seeded = new Set(view.draft ? view.draft.seeded : []);
-	S.conflicts = new Set();
+		S.conflicts = new Set();
 	S.selected = new Set();
 	S.anchor = null;
-	S.suggestions = [];
-	$("sheet_title").textContent = entry;
+		$("sheet_title").textContent = entry;
 	$("sheet_info").textContent = view.meta.frame_count + " frames, " + view.meta.width + "x" + view.meta.height + " -> " + view.manifest_entry;
-	$("seed_button").disabled = false;
-	buildGrid();
+		buildGrid();
 	renderSheets();
 	touch();
 	renderSelection();
@@ -222,7 +218,7 @@ function updateCells() {
 		const names = namesAt(i), ranges = rangesAt(i);
 		const parts = names.concat(ranges.map((r) => r.name + ":" + r.label));
 		c.label.textContent = parts.join(" ");
-		c.label.className = "label" + (names.some((n) => S.seeded.has(n)) ? " seeded" : (names.length === 0 && ranges.length ? " range" : ""));
+		c.label.className = "label" + (names.length === 0 && ranges.length ? " range" : "");
 		c.cell.classList.toggle("named", names.length > 0);
 		c.cell.classList.toggle("in_range", ranges.length > 0);
 		c.cell.classList.toggle("selected", S.selected.has(i));
@@ -361,8 +357,7 @@ function renderNames() {
 		else { value.value = S.work.ranges[name].start; }
 		const notes = [];
 		if (!isFrame) notes.push("range of " + S.work.ranges[name].count + (S.work.ranges[name].order ? " [" + S.work.ranges[name].order.join(",") + "]" : ""));
-		if (S.seeded.has(name)) notes.push("seeded, not reviewed");
-		if (S.conflicts.has(key)) notes.push("archive changed this too; your edit was kept");
+				if (S.conflicts.has(key)) notes.push("archive changed this too; your edit was kept");
 		kind.textContent = notes.join(" - ");
 		row.classList.toggle("conflict", S.conflicts.has(key));
 		row.onclick = (event) => { if (event.target === row) focusKey(key); };
@@ -389,58 +384,13 @@ function renameKey(key, input) {
 	if (nameTaken(next)) { setStatus("'" + next + "' is already used on this sheet", "bad"); input.value = old; return; }
 	bucket[next] = bucket[old];
 	delete bucket[old];
-	if (S.seeded.delete(old)) { /* a rename is a review */ }
-	touch();
+		touch();
 }
 
 function removeKey(key) {
 	const name = key.slice(2);
 	delete (key[0] === "f" ? S.work.frames : S.work.ranges)[name];
-	S.seeded.delete(name);
 	touch();
-}
-
-// ---- seeding ----------------------------------------------------------------------------------------------------
-
-async function seedSheet() {
-	const data = await api("/api/seed", { sheet: S.sheet });
-	const count = frameCount();
-	let added = 0, skipped = 0;
-	const taken = new Set(Object.values(S.work.frames));
-	for (const name of Object.keys(data.frames)) {
-		const index = data.frames[name];
-		if (index >= count || nameTaken(name) || taken.has(index)) { skipped++; continue; }
-		S.work.frames[name] = index;
-		S.seeded.add(name);
-		taken.add(index);
-		added++;
-	}
-	S.suggestions = data.suggested_ranges;
-	setStatus("Seeded " + added + " names (" + skipped + " skipped: index already named, name taken, or out of range)", added ? "good" : "warn");
-	touch();
-}
-
-function renderSuggestions() {
-	const box = $("suggestions");
-	box.textContent = "";
-	const open = S.suggestions.filter((s) => !(s.name in S.work.ranges));
-	if (!open.length) return;
-	box.appendChild(el("h3", "", "Suggested ranges"));
-	for (const s of open) {
-		const row = el("div", "suggest");
-		row.appendChild(el("div", "", s.name + ": " + s.start + ".." + (s.start + s.count - 1) + " [" + s.order.join(",") + "]"));
-		const accept = el("button", "small", "Use as range (drops its seeded frame names)");
-		accept.type = "button";
-		accept.addEventListener("click", () => {
-			for (const name of Object.keys(S.work.frames)) {
-				const i = S.work.frames[name];
-				if (i >= s.start && i < s.start + s.count && S.seeded.has(name)) { delete S.work.frames[name]; S.seeded.delete(name); }
-			}
-			addRange(s.name, s.start, s.count, s.order);
-		});
-		row.appendChild(accept);
-		box.appendChild(row);
-	}
 }
 
 // ---- change plumbing --------------------------------------------------------------------------------------------
@@ -448,7 +398,6 @@ function renderSuggestions() {
 function touch() {
 	updateCells();
 	renderNames();
-	renderSuggestions();
 	updateButtons();
 	clearTimeout(S.validateTimer);
 	S.validateTimer = setTimeout(validateNow, VALIDATE_MS);
@@ -473,7 +422,7 @@ async function validateNow() {
 async function saveDraft() {
 	if (!S.sheet) return;
 	try {
-		await api("/api/draft", { archive: S.archive, sheet: S.sheet, draft: isDirty() ? { manifest: S.work, seeded: [...S.seeded] } : null });
+		await api("/api/draft", { archive: S.archive, sheet: S.sheet, draft: isDirty() ? { manifest: S.work } : null });
 	} catch (error) { /* the draft is a convenience; the page state is the truth */ }
 }
 
@@ -483,8 +432,6 @@ function updateButtons() {
 	$("save_button").textContent = unsaved ? "Save to archive" : "Saved";
 }
 
-$("review_all").addEventListener("click", () => { S.seeded.clear(); touch(); });
-$("seed_button").addEventListener("click", () => seedSheet().catch((e) => setStatus(e.message, "bad")));
 $("save_button").addEventListener("click", () => save(false));
 $("confirm_no").addEventListener("click", () => { $("confirm").hidden = true; });
 $("confirm_yes").addEventListener("click", () => { $("confirm").hidden = true; save(true); });
@@ -510,8 +457,7 @@ async function save(confirmClosed) {
 		S.stamp = result.stamp;
 		S.manifestHash = result.manifest_hash;
 		S.conflicts.clear();
-		S.seeded.clear();
-		setStatus("Saved " + result.saved + " (" + result.bytes + " bytes), re-read and verified. " + result.guard, "good");
+				setStatus("Saved " + result.saved + " (" + result.bytes + " bytes), re-read and verified. " + result.guard, "good");
 		await loadSheets();
 		touch();
 	} catch (error) {

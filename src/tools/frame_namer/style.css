@@ -37,7 +37,6 @@ input.bad { border-color: var(--bad); }
 .cell canvas { image-rendering: pixelated; }
 .cell .idx { position: absolute; top: 3px; left: 5px; font-size: 10px; color: var(--muted); text-shadow: 0 0 2px #000; }
 .cell .label { font-size: 10px; min-height: 26px; word-break: break-all; margin-top: 2px; }
-.cell .label.seeded { color: var(--warn); }
 .cell .label.range { color: #c9b26a; }
 .row { display: flex; gap: 6px; align-items: center; margin: 4px 0; }
 .row input[type=text], .row input:not([type]), .row select { flex: 1; min-width: 0; }
@@ -45,6 +44,5 @@ input.bad { border-color: var(--bad); }
 .name_row.conflict input { border-color: var(--warn); }
 .name_row .kind { font-size: 11px; color: var(--muted); grid-column: 1 / -1; margin-top: -2px; }
 .error { color: var(--bad); margin: 2px 0; } .warning { color: var(--warn); margin: 2px 0; }
-.suggest { border: 1px dashed var(--line); padding: 4px 6px; margin: 4px 0; border-radius: 4px; }
 .confirm { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: var(--panel); border: 1px solid var(--warn);
 	padding: 12px 16px; border-radius: 6px; max-width: 560px; z-index: 5; }

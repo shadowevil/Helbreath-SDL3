@@ -1,7 +1,7 @@
 #pragma once
 
 #include "ambient_director.h"
-#include "asset_ids.h" // ui_widgets::interaction_indicator_frame_count - the indicator cycle length
+#include "ui_slots.h" // ui_widgets::interaction_indicator_frame_count - the indicator cycle length
 #include "camera.h"
 #include "chat_overlay.h"
 #include "social_book.h" // the friends and ignore lists the chat dialog's Social tab reads (HB-0563)

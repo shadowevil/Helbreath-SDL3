@@ -1,7 +1,7 @@
 #include "helbreath_game.h"
 
 #include "account_create_screen.h"
-#include "asset_ids.h"
+#include "ui_slots.h"
 #include "character_create_screen.h"
 #include "character_select_screen.h"
 #include "client_logistics.h"
@@ -110,11 +110,11 @@ namespace hb::client
 		// otherwise shift every named slot silently
 		if (m_ui_widgets.slot_count() != ui_widgets::legacy_sheet_count)
 		{
-			log::error("sprites/ui_widgets produced {} sheets, asset_ids.h expects {}", m_ui_widgets.slot_count(),
+			log::error("sprites/ui_widgets produced {} sheets, ui_slots.h expects {}", m_ui_widgets.slot_count(),
 			           static_cast<std::size_t>(ui_widgets::legacy_sheet_count));
 			return false;
 		}
-		// each widget family is its own sheet (sprites/ui/<family>/00), loaded into the slot asset_ids.h names (HB-0546)
+		// each widget family is its own sheet (sprites/ui/<family>/00), loaded into the slot ui_slots.h names (HB-0546)
 		for (const ui_widgets::family_sheet& family : ui_widgets::family_sheets)
 		{
 			if (!m_ui_widgets.load_sharp_group(target, *m_assets, family.group, family.slot, ui_widgets::bake_density,

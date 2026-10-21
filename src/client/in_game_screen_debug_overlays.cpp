@@ -2,7 +2,7 @@
 #include "world_colors.h"
 
 #include "angles.h"
-#include "asset_ids.h"
+#include "ui_slots.h"
 #include "frame_timing.h" // gated internally by DEF_CLAUDE_TESTING
 #include "graphics_settings.h"
 #include "lang.h"

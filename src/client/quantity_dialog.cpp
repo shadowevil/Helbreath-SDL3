@@ -1,6 +1,6 @@
 #include "quantity_dialog.h"
 
-#include "asset_ids.h"
+#include "ui_slots.h"
 #include "sound_manager.h"
 #include "lang.h"
 #include "renderer.h"

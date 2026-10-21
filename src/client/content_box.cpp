@@ -1,7 +1,7 @@
 #include "content_box.h"
 
 #include "angles.h" // two_pi - fill_pie_sweep's hand angle
-#include "asset_ids.h"
+#include "ui_slots.h"
 #include "font.h"
 #include "rich_text.h" // the hover hint is rich text, laid out once per hint
 #include "nine_slice_batch.h" // the kit button, built whole and drawn in one call
@@ -35,7 +35,7 @@ namespace hb::client
 	{
 		// free functions only (no class owns content-box drawing), so its file-local helpers share one namespace
 
-		// the content_box sheet's frames by role (asset_ids.h owns the order)
+		// the content_box sheet's frames by role (ui_slots.h owns the order)
 		constexpr std::size_t frame_bar_left =
 			ui_widgets::content_header_frame(ui_widgets::header_type::bar, ui_widgets::three_slice::left);
 		constexpr std::size_t frame_bar_mid =

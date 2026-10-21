@@ -1,6 +1,6 @@
 #include "loading_screen.h"
 
-#include "asset_ids.h"
+#include "ui_slots.h"
 #include "font_cache.h"
 #include "lang.h"
 #include "main_menu_screen.h"
@@ -58,32 +58,32 @@ namespace hb::client
 
 		// the gate-menu backdrop, cover-fit to the window, then its bottom darkening across the full window width
 		sprite& backdrop = m_context.ui_screens[ui_screens::menu_backdrop];
-		backdrop.draw_screen_cover(target, ui_screens::menu_backdrop_background);
+		backdrop.draw_screen_cover(target, ui_screens::menu_backdrop_frame(ui_screens::menu_backdrop_layer::background));
 		int out_w = 0;
 		int out_h = 0;
 		target.get_output_size(out_w, out_h);
-		const hb::shared::sprite_sheet::sprite_frame darkening = backdrop.get_frame(ui_screens::menu_backdrop_darkening);
+		const hb::shared::sprite_sheet::sprite_frame darkening = backdrop.get_frame(ui_screens::menu_backdrop_frame(ui_screens::menu_backdrop_layer::darkening));
 		const int dark_h = static_cast<int>(static_cast<float>(darkening.logical_height())
 		                                        * (static_cast<float>(out_h) / static_cast<float>(native_height))
 		                                    + round_to_nearest);
 		target.begin_overlay();
-		backdrop.draw_scaled(target, ui_screens::menu_backdrop_darkening, rect{0, out_h - dark_h, out_w, dark_h});
+		backdrop.draw_scaled(target, ui_screens::menu_backdrop_frame(ui_screens::menu_backdrop_layer::darkening), rect{0, out_h - dark_h, out_w, dark_h});
 		target.end_overlay();
 
 		// the bar: the empty frame, the width-clipped red fill, then the gloss on top
 		sprite& bar = m_context.ui_widgets[ui_widgets::loading_bar];
-		const hb::shared::sprite_sheet::sprite_frame empty = bar.get_frame(ui_widgets::loading_bar_empty);
+		const hb::shared::sprite_sheet::sprite_frame empty = bar.get_frame(ui_widgets::loading_bar_frame(ui_widgets::loading_bar_layer::empty));
 		const int bar_x = (target.ui_width() - empty.logical_width()) / 2;
 		const int bar_y = native_height - bar_bottom_margin - empty.logical_height();
-		bar.draw(target, ui_widgets::loading_bar_empty, bar_x, bar_y);
+		bar.draw(target, ui_widgets::loading_bar_frame(ui_widgets::loading_bar_layer::empty), bar_x, bar_y);
 
 		// the fill reveals red from its first pixel: no transparent padding, so no dead zone
-		const hb::shared::sprite_sheet::sprite_frame fill = bar.get_frame(ui_widgets::loading_bar_fill);
+		const hb::shared::sprite_sheet::sprite_frame fill = bar.get_frame(ui_widgets::loading_bar_frame(ui_widgets::loading_bar_layer::fill));
 		const int fill_width = static_cast<int>(static_cast<float>(fill.logical_width()) * fraction + round_to_nearest);
-		bar.draw_partial_width(target, ui_widgets::loading_bar_fill, bar_x + bar_fill_offset_x,
+		bar.draw_partial_width(target, ui_widgets::loading_bar_frame(ui_widgets::loading_bar_layer::fill), bar_x + bar_fill_offset_x,
 		                       bar_y + bar_fill_offset_y, fill_width);
 
-		bar.draw(target, ui_widgets::loading_bar_gloss, bar_x, bar_y);
+		bar.draw(target, ui_widgets::loading_bar_frame(ui_widgets::loading_bar_layer::gloss), bar_x, bar_y);
 
 		// "Loading... <category>" above the bar: the phase running now, or the last one once all are done
 		const std::size_t shown = total == 0 ? 0 : std::min(m_stage, total - 1);

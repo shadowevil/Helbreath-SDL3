@@ -1,7 +1,7 @@
 #include "character_select_screen.h"
 #include "ui_colors.h"
 
-#include "asset_ids.h"
+#include "ui_slots.h"
 #include "character_create_screen.h"
 #include "content_box.h"
 #include "content_cache.h" // content_localization::resolve (localized map name on the card)

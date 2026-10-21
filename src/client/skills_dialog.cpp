@@ -1,6 +1,6 @@
 #include "skills_dialog.h"
 
-#include "asset_ids.h"
+#include "ui_slots.h"
 #include "content_box.h"
 #include "content_cache.h"
 #include "font.h"

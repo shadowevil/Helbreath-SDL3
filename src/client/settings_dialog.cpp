@@ -1,6 +1,6 @@
 #include "settings_dialog.h"
 
-#include "asset_ids.h"
+#include "ui_slots.h"
 #include "sound_manager.h"
 #include "content_box.h" // draw_hint_tooltip (the shared hover hint)
 #include "font.h"

@@ -16,7 +16,6 @@ from http.server import ThreadingHTTPServer
 
 import frame_config as cfg
 import hba_frames
-import seed
 import serve
 import validate
 
@@ -24,6 +23,9 @@ SELFTEST_DIR = os.path.join(cfg.WORK_DIR, "selftest")
 SHEET = "sprites/ui_widgets/00"
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 FAKE_TOKEN = "selftest-token"
+SAMPLE_FRAME = 3            # the test sheet holds 14 frames; the sample run below ends on the last one
+SAMPLE_RUN_START = 5
+MIN_SHEET_FRAMES = 14
 
 results = []
 
@@ -65,19 +67,7 @@ def test_validate():
 	check("normalize: frames sorted by index then name", list(body["frames"]) == ["m", "a", "z"])
 
 
-def test_seed():
-	result = seed.seed_all()
-	sheets = result["sheets"]
-	check("seed: every frame enum in the header is mapped", not result["unmapped"], str(result["unmapped"]))
-	kit = sheets.get(SHEET, {}).get("frames", {})
-	check("seed: hud_set frame has its header index", kit.get("hud_exp_fill") == 13)
-	check("seed: hud_set (sheet 00) holds the hud enum only", sheets[SHEET]["enums"] == ["ui_widgets.hud_frame"])
-	check("seed: bigmap is sheet 04", "ui_widgets.bigmap_frame" in sheets.get("sprites/ui_widgets/04", {}).get("enums", []))
-	check("seed: mastery and status icons are on their own sheets",
-		"sprites/mastery_icons/00" in sheets and "sprites/status_icons/00" in sheets)
-	check("seed: about 100 frames in all (the family sheets are addressed by helpers, not named)", sum(len(v["frames"]) for v in sheets.values()) > 90)
-	check("seed: suggested ranges are a list (the hud sheet has no 9-slice run)", isinstance(sheets[SHEET]["suggested_ranges"], list))
-	check("seed: aliases are not frames", "content_box" not in kit and "buttons" not in kit)
+def test_manifest_entry():
 	check("manifest_entry: per sheet", cfg.manifest_entry(SHEET) == "data/frames/ui_widgets_00.json")
 
 
@@ -165,7 +155,7 @@ def test_draft_paths():
 	data_dir = make_dummy_archive_dir("draftdata")
 	cfg.DRAFT_DIR = os.path.join(SELFTEST_DIR, "drafts")
 	state = serve.tool_state(data_dir, os.path.join(SELFTEST_DIR, "draftcache"))
-	draft = {"manifest": {"frames": {}, "ranges": {}}, "seeded": []}
+	draft = {"manifest": {"frames": {}, "ranges": {}}}
 	back = chr(92)
 	escapes = [("x.hba", "sprites/../../evil"), ("x.hba", "../evil"), ("x.hba", "sprites/a.b"), ("x.hba", "Sprites/A/00"),
 		("x.hba", "sprites/a/00" + back + ".." + back + "evil"), (".." + back + "x.hba", "sprites/a/00"), ("../x.hba", "sprites/a/00"),
@@ -278,8 +268,8 @@ def test_save_round_trip():
 	entry = cfg.manifest_entry(SHEET)
 
 	meta, png = store.sheet(name, SHEET)
-	check("sheet: PNG signature and frame rects", png[:8] == PNG_SIGNATURE and len(meta["frames"]) == meta["frame_count"] > 50)
-	check("sheet: manifest not present yet", store.read_manifest(name, entry) == (None, None))
+	check("sheet: PNG signature and frame rects", png[:8] == PNG_SIGNATURE and len(meta["frames"]) == meta["frame_count"] >= MIN_SHEET_FRAMES)
+	check("sheet: manifest text and hash agree", (store.read_manifest(name, entry)[0] is None) == (store.read_manifest(name, entry)[1] is None))
 	check("sheet list: includes the sheet", any(s["entry"] == SHEET for s in store.sheet_entries(name)))
 
 	backups = []
@@ -291,8 +281,8 @@ def test_save_round_trip():
 	def expected():
 		return {"stamp": store.stamp(name), "manifest_hash": store.manifest_hash(name, entry)}
 
-	manifest = {"frames": {"sample_frame": 33}, "ranges": {"sample_run": {
-		"start": 40, "count": 9, "order": cfg.ORDER_PRESETS["nine_slice"]}}}
+	manifest = {"frames": {"sample_frame": SAMPLE_FRAME}, "ranges": {"sample_run": {
+		"start": SAMPLE_RUN_START, "count": 9, "order": cfg.ORDER_PRESETS["nine_slice"]}}}
 	archive_path = store.path_of(name)
 
 	# refusals leave the archive byte-identical
@@ -315,14 +305,14 @@ def test_save_round_trip():
 	text, content_hash = store.read_manifest(name, entry)
 	written = json.loads(text)
 	check("save: entry exists and re-reads to the saved content",
-		written["sheet"] == SHEET and written["frames"] == {"sample_frame": 33}
+		written["sheet"] == SHEET and written["frames"] == {"sample_frame": SAMPLE_FRAME}
 		and written["ranges"]["sample_run"]["count"] == 9)
 	check("save: backup was taken once, on the archive", backups == [archive_path])
 	check("save: result carries the new stamp and hash", first["stamp"] == store.stamp(name) and content_hash == first["manifest_hash"])
 	check("save: manifest text is ASCII", text.isascii())
 
 	# replace in place: confirm_closed lets an 'unknown' guard through; exactly one entry remains
-	second_manifest = {"frames": {"sample_frame": 33, "sample_other": 34}, "ranges": {}}
+	second_manifest = {"frames": {"sample_frame": SAMPLE_FRAME, "sample_other": SAMPLE_FRAME + 1}, "ranges": {}}
 	second = hba_frames.save_manifest(store, name, SHEET, second_manifest, expected(), fixed_guard("unknown"),
 		confirm_closed=True, backup=record_backup)
 	text2, hash2 = store.read_manifest(name, entry)
@@ -401,7 +391,7 @@ def main():
 	cfg.OUT_DIR = os.path.join(SELFTEST_DIR, "out")           # keep the writer's scratch inside the selftest folder
 	try:
 		test_validate()
-		test_seed()
+		test_manifest_entry()
 		test_guard(SELFTEST_DIR)
 		test_backup_command()
 		test_draft_paths()

@@ -3,7 +3,7 @@
 #include "ui_colors.h"
 
 #include "account_create_screen.h"
-#include "asset_ids.h"
+#include "ui_slots.h"
 #include "content_box.h"
 #include "cover_fit.h"
 #include "exit_screen.h"
@@ -184,7 +184,7 @@ namespace hb::client
 		target.clear(background_color);
 
 		sprite& backdrop = m_context.ui_screens[ui_screens::menu_backdrop];
-		backdrop.draw_screen_cover(target, ui_screens::menu_backdrop_background);
+		backdrop.draw_screen_cover(target, ui_screens::menu_backdrop_frame(ui_screens::menu_backdrop_layer::background));
 
 		// the scene effects fill the WHOLE window like the cover-fit backdrop; the lantern glows map through
 		// the cover fit so they stay on their lanterns as the visible crop changes
@@ -195,7 +195,7 @@ namespace hb::client
 		{
 			build_effects(out_w, out_h);
 		}
-		const hb::shared::sprite_sheet::sprite_frame bg = backdrop.get_frame(ui_screens::menu_backdrop_background);
+		const hb::shared::sprite_sheet::sprite_frame bg = backdrop.get_frame(ui_screens::menu_backdrop_frame(ui_screens::menu_backdrop_layer::background));
 		const cover_fit fit = compute_cover_fit(bg.width, bg.height, out_w, out_h);
 
 		// output space, so the effects follow the widescreen scene; the buttons return to the 4:3 view after
@@ -212,11 +212,11 @@ namespace hb::client
 		}
 
 		// the bottom darkening across the full window, dropped by half its height so it sits low behind the buttons
-		const hb::shared::sprite_sheet::sprite_frame dark = backdrop.get_frame(ui_screens::menu_backdrop_darkening);
+		const hb::shared::sprite_sheet::sprite_frame dark = backdrop.get_frame(ui_screens::menu_backdrop_frame(ui_screens::menu_backdrop_layer::darkening));
 		const int dark_h = static_cast<int>(static_cast<float>(dark.logical_height())
 		                                        * (static_cast<float>(out_h) / static_cast<float>(native_height))
 		                                    + round_to_nearest);
-		backdrop.draw_tinted_scaled(target, ui_screens::menu_backdrop_darkening,
+		backdrop.draw_tinted_scaled(target, ui_screens::menu_backdrop_frame(ui_screens::menu_backdrop_layer::darkening),
 		                            rect{0, out_h - dark_h / 2, out_w, dark_h},
 		                            ui_colors::at_alpha(untinted_color, darkening_opacity));
 

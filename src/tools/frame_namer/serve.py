@@ -22,7 +22,6 @@ from urllib.parse import parse_qs, urlsplit
 
 import frame_config as cfg
 import hba_frames
-import seed
 import validate
 
 SERVICE_NAME = "frame_namer"
@@ -63,18 +62,10 @@ class tool_state:
 	def __init__(self, data_dir, cache_dir=cfg.CACHE_DIR):
 		self.store = hba_frames.archive_store(data_dir, cache_dir)
 		self.guard = hba_frames.workbench_guard()
-		self.seed_cache = None
-
-	def seeds(self):
-		if self.seed_cache is None:
-			self.seed_cache = seed.seed_all()
-		return self.seed_cache
 
 	def sheet_list(self, archive):
 		sheets = self.store.sheet_entries(archive)
-		seeded = self.seeds()["sheets"]
 		for item in sheets:
-			item["seed_count"] = len(seeded.get(item["entry"], {}).get("frames", {}))
 			item["has_draft"] = os.path.isfile(draft_path(self.store, archive, item["entry"]))
 		return sheets
 
@@ -205,9 +196,7 @@ class handler(BaseHTTPRequestHandler):
 				self.send_json({"error": "too_large"}, HTTP_TOO_LARGE)
 				return
 			body = json.loads(self.rfile.read(length) or b"{}")
-			if parts.path == "/api/seed":
-				self.send_json(seed.seed_for(body["sheet"]))
-			elif parts.path == "/api/validate":
+			if parts.path == "/api/validate":
 				self.send_json(self.state.validate_body(body))
 			elif parts.path == "/api/draft":
 				self.send_json(self.state.save_draft(body["archive"], body["sheet"], body["draft"]))

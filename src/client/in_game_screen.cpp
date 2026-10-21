@@ -3,7 +3,7 @@
 #include "agent_journal.h" // gated internally by DEF_CLAUDE_TESTING
 #include "angles.h"
 #include "asset_archives.h" // the trees group is decoded once for its masks and sprites
-#include "asset_ids.h"
+#include "ui_slots.h"
 #include "character_select_screen.h"
 #include "item_text.h" // display_name: the feed names items as the tooltip does
 #include "content_box.h" // draw_eight_slice_scaled - the info panel's trim
@@ -2968,7 +2968,8 @@ namespace hb::client
 			m_hud_vital_hint.clear(); // and the stamina / hunger read-out (HB-0560)
 			if (m_vitals.max_hp > 0)
 			{
-				sprite& hud = m_context.ui_widgets[ui_widgets::hud];
+				sprite& hud = m_context.ui_widgets[ui_widgets::hud_bar];
+				sprite& controls = m_context.ui_widgets[ui_widgets::hud_controls];
 				// The HUD transform is frame-constant: computed once and threaded through every hud_scale_rect.
 				const hud_transform t = hud_bg_transform();
 				// The bar scales about its bottom-centre; blit() draws a HUD frame into its scaled rect.
@@ -2978,8 +2979,9 @@ namespace hb::client
 					hud.draw_scaled(target, frame,
 					                hud_scale_rect(t, rect{x, y, piece.logical_width(), piece.logical_height()}));
 				};
-				blit(ui_widgets::hud_background, hud_x, hud_y);
-				blit(ui_widgets::hud_portrait_frame, hud_x + hud_portrait_x, hud_y + hud_portrait_y);
+				blit(ui_widgets::hud_bar_frame(ui_widgets::hud_bar_part::background), hud_x, hud_y);
+				blit(ui_widgets::hud_bar_frame(ui_widgets::hud_bar_part::portrait_frame), hud_x + hud_portrait_x,
+				     hud_y + hud_portrait_y);
 				// the character's head portrait inside the ring (over the frame's dark disc, under the level badge)
 				m_portrait.draw(target, m_context,
 				                hud_scale_rect(t, rect{hud_x + hud_portrait_disc_cx - hud_portrait_disc_r,
@@ -3011,8 +3013,9 @@ namespace hb::client
 					blit(frame, full.x, full.y);
 					if (overlay != nullptr)
 					{
-						hud.draw_tinted_scaled_additive(target, ui_widgets::hud_health_poisoned, hud_scale_rect(t, full),
-						                                *overlay);
+						hud.draw_tinted_scaled_additive(
+							target, ui_widgets::hud_bar_frame(ui_widgets::hud_bar_part::health_poisoned),
+							hud_scale_rect(t, full), *overlay);
 					}
 					target.pop_clip();
 				};
@@ -3020,9 +3023,12 @@ namespace hb::client
 				const hp_bar_status hp_status = current_hp_bar_status();
 				const bool hp_poisoned = hp_status == hp_bar_status::poisoned;
 				const bool hp_burning = hp_status == hp_bar_status::burning;
-				draw_hbar(hp_poisoned ? ui_widgets::hud_health_poisoned : ui_widgets::hud_health_fill, hud_hp_y,
-				          m_vital_fill[0], hp_burning ? &ui_colors::hp_burn_overlay : nullptr);
-				draw_hbar(ui_widgets::hud_mana_fill, hud_mp_y, m_vital_fill[1], nullptr);
+				const auto hp_fill = hp_poisoned ? ui_widgets::hud_bar_part::health_poisoned
+				                                 : ui_widgets::hud_bar_part::health_fill;
+				draw_hbar(ui_widgets::hud_bar_frame(hp_fill), hud_hp_y, m_vital_fill[0],
+				          hp_burning ? &ui_colors::hp_burn_overlay : nullptr);
+				draw_hbar(ui_widgets::hud_bar_frame(ui_widgets::hud_bar_part::mana_fill), hud_mp_y, m_vital_fill[1],
+				          nullptr);
 				if (hp_status != hp_bar_status::none)
 				{
 					const std::string label(lang::get(hp_burning ? "world.hp_burning" : "world.hp_poisoned"));
@@ -3064,8 +3070,10 @@ namespace hb::client
 					blit(frame, hud_x + local_x, hud_y + hud_bar_v_y);
 					target.pop_clip();
 				};
-				draw_vbar(ui_widgets::hud_stamina_fill, hud_stamina_x, m_vital_fill[2]);
-				draw_vbar(ui_widgets::hud_hunger_fill, hud_hunger_x, m_vital_fill[3]);
+				draw_vbar(ui_widgets::hud_bar_frame(ui_widgets::hud_bar_part::stamina_fill), hud_stamina_x,
+				          m_vital_fill[2]);
+				draw_vbar(ui_widgets::hud_bar_frame(ui_widgets::hud_bar_part::hunger_fill), hud_hunger_x,
+				          m_vital_fill[3]);
 
 				// Hover is the cursor mapped back into unscaled HUD space (the stance toggle and the action grid).
 				int hover_x = 0;
@@ -3077,16 +3085,17 @@ namespace hb::client
 				// scale into their square; the overlays SCREEN over it: the critical while Alt arms a critical
 				// strike, in either stance as the attack code arms it (user ruling 2026-10-05, HB-0366), the
 				// highlight on hover.
-				const std::size_t stance_frame =
-					!m_player.is_combat_stance() ? ui_widgets::hud_stance_peace
-					: m_context.game.safe_attack ? ui_widgets::hud_stance_safe
-					                             : ui_widgets::hud_stance_combat;
+				const std::size_t stance_frame = ui_widgets::hud_stance_frame(
+					!m_player.is_combat_stance() ? ui_widgets::stance_art::peace
+					: m_context.game.safe_attack ? ui_widgets::stance_art::safe
+					                             : ui_widgets::stance_art::combat);
 				const rect stance_face = hud_scale_rect(
 					t, rect{hud_x + hud_stance_face_x, hud_y + hud_stance_y, hud_stance_face_size, hud_stance_face_size});
-				hud.draw_scaled(target, stance_frame, stance_face);
+				controls.draw_scaled(target, stance_frame, stance_face);
 				if (action_held(input_action::critical_strike) && critical_strike_held())
 				{
-					hud.draw_tinted_scaled_screen(target, ui_widgets::hud_stance_critical, stance_face, untinted_color);
+					controls.draw_tinted_scaled_screen(target, ui_widgets::hud_stance_frame(ui_widgets::stance_art::critical),
+					                                   stance_face, untinted_color);
 				}
 				if (m_critical_strike_count.has_value() && *m_critical_strike_count > 0)
 				{
@@ -3094,8 +3103,9 @@ namespace hb::client
 				}
 				if (hud_stance_rect().contains(hover_x, hover_y))
 				{
-					hud.draw_tinted_scaled_screen(target, ui_widgets::hud_stance_highlight, stance_face,
-					                              ui_colors::stance_hover_screen_tint);
+					controls.draw_tinted_scaled_screen(
+						target, ui_widgets::hud_stance_frame(ui_widgets::stance_art::highlight), stance_face,
+						ui_colors::stance_hover_screen_tint);
 				}
 
 				// action-button grid: each cell drawn from its own sliced frame; the hovered or pressed cell
@@ -3105,16 +3115,17 @@ namespace hb::client
 				const int lit_cell = m_hud_pressed_action >= 0 ? m_hud_pressed_action : hover_cell;
 				for (int i = 0; i < hud_grid_cols * hud_grid_rows; ++i)
 				{
-					std::size_t frame = ui_widgets::hud_action_first + static_cast<std::size_t>(i);
+					const auto cell = static_cast<std::size_t>(i);
+					std::size_t frame = ui_widgets::hud_action_frame(ui_widgets::widget_state::normal, cell);
 					if (i == lit_cell)
 					{
-						const std::size_t base = m_hud_pressed_action >= 0 ? ui_widgets::hud_action_pressed_first
-						                                                    : ui_widgets::hud_action_hover_first;
-						frame = base + static_cast<std::size_t>(i);
+						frame = ui_widgets::hud_action_frame(m_hud_pressed_action >= 0 ? ui_widgets::widget_state::pressed
+						                                                               : ui_widgets::widget_state::hover,
+						                                     cell);
 					}
 					// the slot maps to the screen first, so the fitted art is centred on whole on-screen pixels
 					const rect slot = hud_scale_rect(t, hud_action_cell_rect(i));
-					hud.draw_scaled(target, frame, fit_action_cell_art(slot, hud.get_frame(frame)));
+					controls.draw_scaled(target, frame, fit_action_cell_art(slot, controls.get_frame(frame)));
 				}
 				// pulse the Character button while stat points are unspent (mirrors the sheet's Level-Up pulse), so
 				// the player is nudged to spend them without a separate badge.
@@ -3122,38 +3133,40 @@ namespace hb::client
 				{
 					const rect cchar = hud_scale_rect(t, hud_action_cell_rect(hud_character_cell));
 					constexpr double pulse_peak_alpha = 130.0;
-					const std::size_t char_frame =
-						ui_widgets::hud_action_first + static_cast<std::size_t>(hud_character_cell);
+					const std::size_t char_frame = ui_widgets::hud_action_frame(
+						ui_widgets::widget_state::normal, static_cast<std::size_t>(hud_character_cell));
 					const auto glow = static_cast<std::uint8_t>(std::lround(pulse_peak_alpha * m_hud_pulse));
 					// re-draw the button's OWN icon additively (not a flat rect) so the glow is exactly the button
 					// shape + size at any HUD scale, matching the sheet's Level-Up pulse.
-					hud.draw_tinted_scaled_additive(target, char_frame, fit_action_cell_art(cchar, hud.get_frame(char_frame)),
-					                                with_alpha_value(ui_colors::level_up_glow, glow));
+					controls.draw_tinted_scaled_additive(target, char_frame,
+					                                     fit_action_cell_art(cchar, controls.get_frame(char_frame)),
+					                                     with_alpha_value(ui_colors::level_up_glow, glow));
 				}
 
 				// Exp bar: only the fill clips to experience / experience_next; next == 0 is the cap, drawn full.
 				const double exp_fraction = std::max(m_exp_fill, 0.0); // eased in update_exp_fill
 				const int exp_left = hud_x + hud_exp_x;
 				const int layer_y = hud_y + hud_exp_y + hud_exp_layer_dy;
-				blit(ui_widgets::hud_exp_back, exp_left, hud_y + hud_exp_y);
+				const std::size_t exp_fill_frame = ui_widgets::hud_bar_frame(ui_widgets::hud_bar_part::exp_fill);
+				blit(ui_widgets::hud_bar_frame(ui_widgets::hud_bar_part::exp_back), exp_left, hud_y + hud_exp_y);
 				// rounds UP like the vital bars: the first point of experience earned toward a level should
 				// show, rather than sitting invisible until it crosses a whole pixel of a 600px bar
 				const int green_w = static_cast<int>(std::ceil(std::clamp(exp_fraction, 0.0, 1.0) * hud_exp_w));
 				if (green_w > 0)
 				{
-					const int gh = static_cast<int>(hud.get_frame(ui_widgets::hud_exp_fill).logical_height());
+					const int gh = static_cast<int>(hud.get_frame(exp_fill_frame).logical_height());
 					target.push_clip(hud_scale_rect(t, rect{exp_left, layer_y, green_w, gh}));
-					blit(ui_widgets::hud_exp_fill, exp_left, layer_y);
+					blit(exp_fill_frame, exp_left, layer_y);
 					target.pop_clip();
 				}
-				blit(ui_widgets::hud_exp_gloss, exp_left, layer_y);
+				blit(ui_widgets::hud_bar_frame(ui_widgets::hud_bar_part::exp_gloss), exp_left, layer_y);
 
 				// Exp value text, centred and additive, per the chosen format.
 				if (m_context.game.show_exp_value)
 				{
 					const std::string text = format_exp_value(m_vitals.experience, m_vitals.experience_next,
 					                                          m_context.game.exp_format);
-					const int gh = static_cast<int>(hud.get_frame(ui_widgets::hud_exp_fill).logical_height());
+					const int gh = static_cast<int>(hud.get_frame(exp_fill_frame).logical_height());
 					const rect anchor{exp_left, layer_y, hud_exp_w, gh}; // centre on the bar's midline
 					draw_hud_number(target, t, anchor, hud_number_align::centred, text, font_face::general_bold,
 					                bar_number_px, bar_number_color, true);
@@ -3161,8 +3174,9 @@ namespace hb::client
 
 				// The level badge over the portrait disc, drawn last; its number is additive.
 				{
-					blit(ui_widgets::hud_level_holder, hud_x + hud_level_x, hud_y + hud_level_y);
-					const auto badge = hud.get_frame(ui_widgets::hud_level_holder);
+					const std::size_t holder_frame = ui_widgets::hud_bar_frame(ui_widgets::hud_bar_part::level_holder);
+					blit(holder_frame, hud_x + hud_level_x, hud_y + hud_level_y);
+					const auto badge = hud.get_frame(holder_frame);
 					const std::string text = std::format("{}", m_vitals.level);
 					const rect anchor{hud_x + hud_level_x, hud_y + hud_level_y, badge.logical_width(),
 					                  badge.logical_height()};

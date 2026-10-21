@@ -1,6 +1,6 @@
 #pragma once
 
-#include "asset_ids.h" // stepper_kind
+#include "ui_slots.h" // stepper_kind
 #include "events.h"
 #include "renderer.h"
 #include "ui_press_state.h"

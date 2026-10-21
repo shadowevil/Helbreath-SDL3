@@ -2,7 +2,7 @@
 
 #ifdef DEF_CLAUDE_TESTING
 
-#include "asset_ids.h"
+#include "ui_slots.h"
 #include "lang.h"
 #include "renderer.h"
 #include "screen.h" // screen_context

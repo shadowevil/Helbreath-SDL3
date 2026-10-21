@@ -1,6 +1,6 @@
 #pragma once
 
-#include "asset_ids.h" // ui_widgets::widget_state
+#include "ui_slots.h" // ui_widgets::widget_state
 #include "dialog.h"
 #include "ui_press_state.h"
 

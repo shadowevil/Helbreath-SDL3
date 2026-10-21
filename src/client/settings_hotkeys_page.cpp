@@ -1,6 +1,6 @@
 #include "settings_hotkeys_page.h"
 
-#include "asset_ids.h"
+#include "ui_slots.h"
 #include "font.h"
 #include "game_settings.h"
 #include "lang.h"

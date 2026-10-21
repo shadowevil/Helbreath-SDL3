@@ -78,7 +78,7 @@ namespace hb::client
 	}
 
 	// Action-bar scale, a sanctioned render-time scale about the bar's bottom-centre. Capped at 150%
-	// (decisions/display-scaling.md); the status icon sheet's bake (asset_ids.h) depends on the cap.
+	// (decisions/display-scaling.md); the status icon sheet's bake (status_icon_bar.h) depends on the cap.
 	constexpr float min_action_bar_scale = 0.5f;
 	constexpr float max_action_bar_scale = 1.5f;
 	constexpr float action_bar_scale_step = 0.05f; // 5% increments on the slider (50/55/.../150)

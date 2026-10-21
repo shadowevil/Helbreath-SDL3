@@ -1,6 +1,6 @@
 #include "chat_messages_pane.h"
 
-#include "asset_ids.h"
+#include "ui_slots.h"
 #include "chat_overlay.h"
 #include "emoji_store.h"
 #include "font.h"

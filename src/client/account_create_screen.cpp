@@ -1,6 +1,6 @@
 #include "account_create_screen.h"
 
-#include "asset_ids.h"
+#include "ui_slots.h"
 #include "content_box.h"
 #include "lang.h"
 #include "main_menu_screen.h"

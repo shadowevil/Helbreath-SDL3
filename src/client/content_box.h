@@ -1,6 +1,6 @@
 #pragma once
 
-#include "asset_ids.h" // the kit button widths and states
+#include "ui_slots.h" // the kit button widths and states
 #include "events.h"
 #include "renderer.h"
 #include "ui_press_state.h"

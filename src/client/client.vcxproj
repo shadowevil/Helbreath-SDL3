@@ -325,7 +325,7 @@
     <ClInclude Include="ui_typewriter.h" />
     <ClInclude Include="appearance_colors.h" />
     <ClInclude Include="attribute_labels.h" />
-    <ClInclude Include="asset_ids.h" />
+    <ClInclude Include="ui_slots.h" />
     <ClInclude Include="clipboard.h" />
     <ClInclude Include="events.h" />
     <ClInclude Include="exit_screen.h" />

@@ -1,6 +1,6 @@
 #include "cooking_dialog.h"
 
-#include "asset_ids.h" // ui_widgets frames (kit buttons, steppers)
+#include "ui_slots.h" // ui_widgets frames (kit buttons, steppers)
 #include "font.h"
 #include "lang.h"
 #include "renderer.h"

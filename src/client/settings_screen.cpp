@@ -2,7 +2,7 @@
 #include "backdrop_flames.h"
 
 #include "asset_archives.h"
-#include "asset_ids.h"
+#include "ui_slots.h"
 #include "content_box.h"
 #include "cover_fit.h"
 #include "font.h"
@@ -484,7 +484,7 @@ namespace hb::client
 		const int ui_w = m_context.target.ui_width();
 		const float s = effective_action_bar_scale(m_context.graphics.action_bar_scale);
 		const hb::shared::sprite_sheet::sprite_frame hud =
-			m_context.ui_widgets[ui_widgets::hud].get_frame(ui_widgets::hud_background);
+			m_context.ui_widgets[ui_widgets::hud_bar].get_frame(ui_widgets::hud_bar_frame(ui_widgets::hud_bar_part::background));
 		const int hw = hud.logical_width() > 0 ? hud.logical_width() : hud_authored_width;
 		const int hh = hud.logical_height() > 0 ? hud.logical_height() : hud_authored_height;
 		const int w = static_cast<int>(static_cast<float>(hw) * s);
@@ -556,16 +556,16 @@ namespace hb::client
 
 		// the action bar at action_bar_scale: the wooden bar, then the portrait and status insets within it
 		const rect b = preview_bar_rect();
-		sprite& hud = m_context.ui_widgets[ui_widgets::hud];
+		sprite& hud = m_context.ui_widgets[ui_widgets::hud_bar];
 		const float bs = b.width / static_cast<float>(hud_authored_width); // HUD-local -> preview-bar scale
-		hud.draw_scaled(target, ui_widgets::hud_background, b);
+		hud.draw_scaled(target, ui_widgets::hud_bar_frame(ui_widgets::hud_bar_part::background), b);
 		const auto inset = [&](int local_x, int local_y, std::size_t frame) {
 			const hb::shared::sprite_sheet::sprite_frame f = hud.get_frame(frame);
 			hud.draw_scaled(target, frame,
 			                rect{b.x + static_cast<int>(local_x * bs), b.y + static_cast<int>(local_y * bs),
 			                     static_cast<int>(f.logical_width() * bs), static_cast<int>(f.logical_height() * bs)});
 		};
-		inset(hud_portrait_x, hud_portrait_y, ui_widgets::hud_portrait_frame);
+		inset(hud_portrait_x, hud_portrait_y, ui_widgets::hud_bar_frame(ui_widgets::hud_bar_part::portrait_frame));
 		// the info panel's 8-slice trim, scaled with the bar exactly as the in-game HUD draws it
 		draw_eight_slice_scaled(target, hud, ui_widgets::hud_info_trim_frames,
 		                        rect{b.x + static_cast<int>((hud_status_x + hud_info_gap_after_bars) * bs),

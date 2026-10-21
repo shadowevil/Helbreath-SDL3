@@ -1,6 +1,6 @@
 #include "ui_controls.h"
 
-#include "asset_ids.h"
+#include "ui_slots.h"
 #include "content_box.h"
 #include "font.h"
 #include "sprite.h"

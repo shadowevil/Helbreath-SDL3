@@ -1,6 +1,6 @@
 #include "mailbox_dialog.h"
 
-#include "asset_ids.h"
+#include "ui_slots.h"
 #include "content_cache.h" // gold_item_id - a dropped gold stack fills the gold field
 #include "content_box.h"   // kit_button, draw_hint_tooltip, checkbox_font
 #include "emoji_store.h"   // emoji_face_height - the body's emoji face

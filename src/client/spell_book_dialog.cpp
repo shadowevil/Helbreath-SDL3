@@ -1,6 +1,6 @@
 #include "spell_book_dialog.h"
 
-#include "asset_ids.h"   // ui_widgets frames (the dev kit buttons)
+#include "ui_slots.h"   // ui_widgets frames (the dev kit buttons)
 #include "content_box.h" // the shared rounded tooltip chrome
 #include "content_cache.h"
 #include "dialogs.h"     // study mode reuses the shop's confirm modal and gold price read-out

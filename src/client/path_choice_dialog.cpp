@@ -1,6 +1,6 @@
 #include "path_choice_dialog.h"
 
-#include "asset_ids.h" // ui_widgets frames (kit buttons)
+#include "ui_slots.h" // ui_widgets frames (kit buttons)
 #include "font.h"
 #include "item_text.h" // grouped_number
 #include "lang.h"

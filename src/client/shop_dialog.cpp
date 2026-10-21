@@ -1,6 +1,6 @@
 #include "shop_dialog.h"
 
-#include "asset_ids.h"  // ui_widgets frames (kit buttons, +/- steppers)
+#include "ui_slots.h"  // ui_widgets frames (kit buttons, +/- steppers)
 #include "sound_manager.h"
 #include "content_box.h" // kit_button
 #include "content_cache.h" // the items cache (gold coin display id) + name localization at render

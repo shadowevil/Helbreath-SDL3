@@ -883,7 +883,7 @@
     <ClInclude Include="appearance_colors.h">
       <Filter>helbreath\content</Filter>
     </ClInclude>
-    <ClInclude Include="asset_ids.h">
+    <ClInclude Include="ui_slots.h">
       <Filter>helbreath\content</Filter>
     </ClInclude>
     <ClInclude Include="clipboard.h">

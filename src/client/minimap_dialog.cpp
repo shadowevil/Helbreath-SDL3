@@ -1,6 +1,6 @@
 #include "minimap_dialog.h"
 
-#include "asset_ids.h"
+#include "ui_slots.h"
 #include "content_box.h" // draw_three_slice_h / draw_eight_slice - the tab and the frame
 #include "font.h"
 #include "font_cache.h"
@@ -63,16 +63,16 @@ namespace hb::client
 		}
 		// the map in the frame's hole (grown under its inner edge), then the 8-slice frame around it; the marker
 		// points the facing, 0 = north
-		sprite& frame = ctx.ui_widgets[ui_widgets::minimap_frame];
-		const int border = static_cast<int>(frame.get_frame(ui_widgets::hud_minimap_frame).logical_width());
+		sprite& frame = ctx.ui_widgets[ui_widgets::minimap];
+		const int border = static_cast<int>(frame.get_frame(ui_widgets::minimap_frame_first).logical_width());
 		const int content_inset = border - overlap;
 		const int content_size = frame_size - 2 * content_inset;
 		const rect content{m_panel.x + content_inset, m_panel.y + content_inset, content_size, content_size};
-		m_minimap->draw(target, content, m_player_x, m_player_y, &ctx.ui_widgets[ui_widgets::player_marker],
-		                static_cast<double>(m_facing) * degrees_per_facing_step, ui_widgets::hud_player_marker);
+		m_minimap->draw(target, content, m_player_x, m_player_y, &ctx.ui_widgets[ui_widgets::minimap],
+		                static_cast<double>(m_facing) * degrees_per_facing_step, ui_widgets::minimap_marker_frame);
 		if (m_tab_shown)
 		{
-			draw_eight_slice(target, frame, ui_widgets::hud_minimap_frame_frames,
+			draw_eight_slice(target, frame, ui_widgets::minimap_frame_frames,
 			                 rect{m_panel.x, m_panel.y, frame_size, frame_size});
 		}
 	}
@@ -109,11 +109,14 @@ namespace hb::client
 		font& face = ctx.fonts.at(font_face::overlay_small, coordinates_text_px, scale);
 		m_coordinates_text_width = face.measure_text(m_coordinates_text);
 		// the up and down art share one size, so either measures the tab
-		sprite& hud = ctx.ui_widgets[ui_widgets::minimap_frame];
-		const int caps = hud.get_frame(ui_widgets::hud_coords_down_left).logical_width() +
-		                 hud.get_frame(ui_widgets::hud_coords_down_right).logical_width();
+		sprite& hud = ctx.ui_widgets[ui_widgets::minimap];
+		const std::size_t down_left =
+			ui_widgets::minimap_coords_frame(ui_widgets::coords_tab::down, ui_widgets::three_slice::left);
+		const std::size_t down_right =
+			ui_widgets::minimap_coords_frame(ui_widgets::coords_tab::down, ui_widgets::three_slice::right);
+		const int caps = hud.get_frame(down_left).logical_width() + hud.get_frame(down_right).logical_width();
 		m_coordinates_tab_width = m_coordinates_text_width + coordinates_label_pad * 2 + caps;
-		m_coordinates_tab_height = hud.get_frame(ui_widgets::hud_coords_down_left).logical_height();
+		m_coordinates_tab_height = hud.get_frame(down_left).logical_height();
 	}
 
 	bool minimap_dialog::tab_above() const
@@ -133,17 +136,11 @@ namespace hb::client
 	{
 		const rect tab = coordinates_tab_rect();
 		const bool above = tab_above();
-		sprite& hud = ctx.ui_widgets[ui_widgets::minimap_frame];
-		if (above)
-		{
-			draw_three_slice_h(target, hud, ui_widgets::hud_coords_up_left, ui_widgets::hud_coords_up_mid,
-			                   ui_widgets::hud_coords_up_right, tab);
-		}
-		else
-		{
-			draw_three_slice_h(target, hud, ui_widgets::hud_coords_down_left, ui_widgets::hud_coords_down_mid,
-			                   ui_widgets::hud_coords_down_right, tab);
-		}
+		sprite& hud = ctx.ui_widgets[ui_widgets::minimap];
+		const ui_widgets::coords_tab side = above ? ui_widgets::coords_tab::up : ui_widgets::coords_tab::down;
+		draw_three_slice_h(target, hud, ui_widgets::minimap_coords_frame(side, ui_widgets::three_slice::left),
+		                   ui_widgets::minimap_coords_frame(side, ui_widgets::three_slice::mid),
+		                   ui_widgets::minimap_coords_frame(side, ui_widgets::three_slice::right), tab);
 		font& face = ctx.fonts.at(font_face::overlay_small, coordinates_text_px, m_measured_scale);
 		// centred in the part the frame leaves showing: the tucked end is the top below, the bottom above
 		const int visible_h = tab.height - coordinates_tab_tuck;

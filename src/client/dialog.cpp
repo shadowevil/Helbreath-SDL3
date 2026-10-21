@@ -1,6 +1,6 @@
 #include "dialog.h"
 
-#include "asset_ids.h"
+#include "ui_slots.h"
 #include "sound_manager.h"
 #include "content_box.h"
 #include "font.h"

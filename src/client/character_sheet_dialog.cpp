@@ -1,7 +1,7 @@
 #include "character_sheet_dialog.h"
 
 #include "appearance_colors.h"
-#include "asset_ids.h"
+#include "ui_slots.h"
 #include "sound_manager.h"
 #include "content_box.h" // kit_button (the Level-Up footer button), draw_hint_tooltip
 #include "item_art.h"

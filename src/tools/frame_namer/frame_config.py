@@ -5,7 +5,6 @@ import re
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
 STAGE_DATA = os.path.join(REPO, "stage", "client", "data")
-ASSET_IDS_HEADER = os.path.join(REPO, "src", "client", "asset_ids.h")
 BACKUP_SCRIPT = os.path.join(REPO, "src", "tools", "scripts", "backup.py")
 WORK_DIR = os.path.join(REPO, ".claude", "scratch", "frame_namer")   # scratch, never the system temp
 CACHE_DIR = os.path.join(WORK_DIR, "cache")
@@ -30,7 +29,7 @@ SHEET_PATTERN = re.compile(r"\Asprites/[a-z0-9_/]+\Z")   # every sheet path that
 PNG_ZLIB_LEVEL = 6               # speed over size: sheets are cached and served on loopback
 NAME_PATTERN = re.compile(r"\A[a-z][a-z0-9_]*\Z")
 
-# order-label presets offered when a range is defined; the first is the 9-slice order asset_ids.h uses
+# order-label presets offered when a range is defined; the first is the usual 9-slice order
 ORDER_PRESETS = {
 	"nine_slice": ["tl", "t", "tr", "l", "c", "r", "bl", "b", "br"],
 	"three_slice": ["l", "c", "r"],

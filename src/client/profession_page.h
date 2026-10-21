@@ -1,7 +1,7 @@
 #pragma once
 
 #include "agent_widget.h" // gated internally by DEF_CLAUDE_TESTING
-#include "asset_ids.h"    // ui_widgets - the Unlearn button's kit frame
+#include "ui_slots.h"    // ui_widgets - the Unlearn button's kit frame
 #include "content_box.h"  // kit_button - the Unlearn button
 #include "rich_text.h"    // paragraph - the empty list's line, laid out once
 #include "settings_controls.h" // hover_dwell - the shared hint dwell the row tooltip rests on

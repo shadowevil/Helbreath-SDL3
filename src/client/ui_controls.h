@@ -1,6 +1,6 @@
 #pragma once
 
-#include "asset_ids.h" // the baked 9-patch frame sets
+#include "ui_slots.h" // the baked 9-patch frame sets
 #include "events.h"
 #include "renderer.h"
 #include "ui_colors.h" // the toggle label default
