@@ -250,7 +250,11 @@ namespace hb::client
 	void in_game_screen::draw_perf_overlay(renderer& target)
 	{
 		// one size throughout (user, 2026-10-20); only the headings and the FPS figure are bold
-		const perf_fonts fonts{m_context.font_regular, m_context.font_bold, m_context.font_bold};
+		// HB-0711: a named smaller size (the panel covered most of the window); at() is the per-frame path
+		const float panel_height = m_context.font_regular.get_pixel_height() * perf_panel::font_size_factor;
+		const perf_fonts fonts{m_context.fonts.at(font_face::general, panel_height),
+		                       m_context.fonts.at(font_face::general_bold, panel_height),
+		                       m_context.fonts.at(font_face::general_bold, panel_height)};
 		m_perf_panel.observe_frame(target.last_draw_stats());
 		if (m_perf_panel.refresh_due())
 		{

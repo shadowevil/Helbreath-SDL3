@@ -286,17 +286,6 @@ namespace hb::client
 		return stats;
 	}
 
-	void frame_timing::recent_intervals_us(std::size_t newest_frames, std::vector<std::uint32_t>& out) const
-	{
-		const std::size_t wanted = std::min(newest_frames, m_count);
-		out.clear();
-		out.reserve(wanted);
-		for (std::size_t back = wanted; back >= 1; --back)
-		{
-			out.push_back(m_ring[(m_next + ring_capacity - back) % ring_capacity].interval_us);
-		}
-	}
-
 	std::string frame_timing::report_json() const
 	{
 		std::vector<std::size_t> window;

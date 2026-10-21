@@ -357,10 +357,9 @@ namespace hb::client::ui_colors
 
 	// The Debug performance panel (HB-0691, perf_panel), all from the tooltip look: the heading gold, label, value and
 	// unit inks, the green / amber / red a value reads against the frame budget, the faint alternate row band, the
-	// heading rule and the dashed budget line over the graph.
+	// heading rule.
 	inline constexpr std::uint8_t perf_band_alpha = 70;
 	inline constexpr std::uint8_t perf_rule_alpha = 170;
-	inline constexpr std::uint8_t perf_budget_line_alpha = 210;
 	inline constexpr color perf_heading = tooltip_accent;
 	inline constexpr color perf_label = tooltip_stat;
 	inline constexpr color perf_value = tooltip_name;
@@ -370,7 +369,6 @@ namespace hb::client::ui_colors
 	inline constexpr color perf_bad = requirement_unmet;
 	inline constexpr color perf_band = at_alpha(tooltip_divider, perf_band_alpha);
 	inline constexpr color perf_rule = at_alpha(tooltip_divider, perf_rule_alpha);
-	inline constexpr color perf_budget_line = at_alpha(tooltip_accent, perf_budget_line_alpha);
 	inline constexpr color perf_shadow = button_label_shadow;
 
 	// The settings dropdown's closed field: its down caret, and the muted parchment of a disabled field's text

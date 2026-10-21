@@ -200,7 +200,6 @@ namespace hb::client
 		m_headline_tone = tone_for_ms(shorts.average_ms);
 		section& frame = open(heading_frame, 0);
 		frame.headline = true;
-		frame.graph = true;
 		add(frame, label_average, number(shorts.average_ms, decimals_milli), unit_ms, tone_for_ms(shorts.average_ms));
 		add(frame, label_p99, number(longs.p99_ms, decimals_milli), unit_ms, tone_for_ms(longs.p99_ms));
 		add(frame, label_worst, number(shorts.worst_ms, decimals_milli), unit_ms, tone_for_ms(shorts.worst_ms));
@@ -262,7 +261,6 @@ namespace hb::client
 			add(display, label_path_nodes, std::to_string(sample.path_nodes), unit_none);
 		}
 
-		timing.recent_intervals_us(graph_max_frames, m_graph_us);
 		layout(target, fonts);
 	}
 
@@ -287,7 +285,7 @@ namespace hb::client
 		m_texts.push_back(placed_text{std::move(text), &face, x, y, ink});
 	}
 
-	// Rules, row bands and graph bars are collected into pixel-quad batches (one draw per tint) rather than drawn with
+	// Rules and row bands are collected into pixel-quad batches (one draw per tint) rather than drawn with
 	// tooltip_style::draw_divider / draw_row_wash, which fill one rect per call: that would add a draw per rule and band
 	// to the very counts this panel reports. A batched solid-rect variant in the kit would replace this.
 	void perf_panel::add_solid(std::vector<pixel_quad>& quads, renderer& target, const rect& area) const
@@ -306,31 +304,6 @@ namespace hb::client
 		quad.source_width = 1.0f;
 		quad.source_height = 1.0f;
 		quads.push_back(quad);
-	}
-
-	void perf_panel::add_graph(renderer& target, const rect& area)
-	{
-		const std::size_t bars = std::min(static_cast<std::size_t>(area.width / graph_bar_width), m_graph_us.size());
-		const double full_scale_ms = frame_budget_ms * graph_budgets_high;
-		const std::size_t first = m_graph_us.size() - bars;
-		for (std::size_t bar = 0; bar < bars; ++bar)
-		{
-			const double frame_ms = m_graph_us[first + bar] / milliseconds_per_second;
-			const int height = std::max(1, static_cast<int>(std::lround(
-											   std::min(frame_ms / full_scale_ms, 1.0) * graph_height)));
-			const rect column{area.x + static_cast<int>(bar) * graph_bar_width, area.y + graph_height - height,
-			                  graph_bar_width, height};
-			const perf_tone tone = tone_for_ms(frame_ms);
-			// a neutral (zero-length early frame) bar draws with the good ones
-			add_solid(tone == perf_tone::bad ? m_graph_bad : (tone == perf_tone::warn ? m_graph_warn : m_graph_good),
-			          target, column);
-		}
-		// the budget as a dashed line across the graph
-		const int budget_y = area.y + graph_height - static_cast<int>(std::lround(graph_height / graph_budgets_high));
-		for (int x = area.x; x < area.x + area.width; x += dash_length * 2)
-		{
-			add_solid(m_budget_quads, target, rect{x, budget_y, std::min(dash_length, area.x + area.width - x), 1});
-		}
 	}
 
 	void perf_panel::layout(renderer& target, const perf_fonts& fonts)
@@ -353,10 +326,6 @@ namespace hb::client
 		m_texts.clear();
 		m_band_quads.clear();
 		m_rule_quads.clear();
-		m_graph_good.clear();
-		m_graph_warn.clear();
-		m_graph_bad.clear();
-		m_budget_quads.clear();
 		if (m_solid == nullptr)
 		{
 			constexpr std::array<std::uint8_t, rgba_bytes_per_pixel> white_texel{255, 255, 255, 255};
@@ -419,12 +388,6 @@ namespace hb::client
 				y += row_height;
 				++index;
 			}
-			if (block.graph)
-			{
-				y += graph_gap;
-				add_graph(target, rect{left, y, table_width, graph_height});
-				y += graph_height;
-			}
 		}
 		m_plate.height = std::max(cursor[0], cursor[1]) + plate_pad - m_plate.y;
 
@@ -458,10 +421,6 @@ namespace hb::client
 		};
 		batch(m_band_quads, ui_colors::perf_band);
 		batch(m_rule_quads, ui_colors::perf_rule);
-		batch(m_graph_good, ink_for(perf_tone::good));
-		batch(m_graph_warn, ink_for(perf_tone::warn));
-		batch(m_graph_bad, ink_for(perf_tone::bad));
-		batch(m_budget_quads, ui_colors::perf_budget_line);
 		for (const placed_text& text : m_texts)
 		{
 			text.face->draw_text_shadowed(target, text.text, text.x, text.y, text.ink, ui_colors::perf_shadow);

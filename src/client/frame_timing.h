@@ -137,9 +137,6 @@ namespace hb::client
 			return m_frames_closed;
 		}
 
-		// The wall time of the newest `newest_frames` closed frames in microseconds, oldest first (the overlay graph).
-		void recent_intervals_us(std::size_t newest_frames, std::vector<std::uint32_t>& out) const;
-
 		// Kibibytes of textures created since the session began (creations, not live memory).
 		[[nodiscard]] std::uint64_t texture_kib_total() const
 		{
