@@ -1,4 +1,5 @@
 #include "chat_overlay.h"
+#include "clipboard.h"
 #include "client_logistics.h" // the emoji usage the bare ':' pins rank by
 
 #include "content_box.h" // fill_rounded_rect / stroke_rounded_rect - the pill and the picker panel
@@ -2011,6 +2012,14 @@ namespace hb::client
 		}
 		// anything else ends an armed clear: the two presses have to be CONSECUTIVE
 		m_channel_clear_presses = 0;
+		if (incoming.ctrl && incoming.key == key_code::v)
+		{
+			// HB-0601: a paste is typed text, so it takes the invoker path (a pasted '/line' enters command mode)
+			event pasted;
+			pasted.type = event_type::text_input;
+			pasted.text = clipboard::get_text();
+			return handle_input_text(pasted);
+		}
 		field.handle_event(incoming);
 		update_picker();
 		return true; // every other key too, so the world's letter hotkeys cannot fire mid-sentence

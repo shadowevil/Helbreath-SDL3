@@ -1,14 +1,14 @@
 {
   "id": "HB-0601",
   "summary": "Pasted /command line stays in SAY mode (no command hints)",
-  "status": "open",
+  "status": "in_review",
   "severity": "low",
   "owner_area": "client",
   "target_patch": "next",
   "tags": [],
   "author": "pm",
   "created": "2026-10-15T16:18:25Z",
-  "updated": "2026-10-21T01:05:01Z",
+  "updated": "2026-10-21T01:12:46Z",
   "links": {
     "commits": [],
     "files": [],
@@ -16,5 +16,5 @@
       "HB-0593"
     ]
   },
-  "body": "Found 2026-10-15 (HB-0593 test): pasting a whole '/...' line arrives as one text event; chat_overlay.cpp ~2062 only treats '/' as a command start when the event is exactly 1 char, so command mode stays off (SAY field, no hint strip) - though Enter still sends the command. Fix: when a multi-char text event arrives with the caret at 0, route its first char through handle_invoker_text and insert the rest.\n\n**2026-10-20:** built, reviewed (pass). In game: a pasted '/to' enters command mode with the hint strip, Enter runs it; 'hello /x' stays plain text. A paste with chat CLOSED does nothing (unchanged). Awaiting user test.\n\n2026-10-20 user hand test: the pasted /command runs, but the input box does not update to show the command call (no command-mode display or hints after the paste). Back to open for that part.\n"
+  "body": "Found 2026-10-15 (HB-0593 test): pasting a whole '/...' line arrives as one text event; chat_overlay.cpp ~2062 only treats '/' as a command start when the event is exactly 1 char, so command mode stays off (SAY field, no hint strip) - though Enter still sends the command. Fix: when a multi-char text event arrives with the caret at 0, route its first char through handle_invoker_text and insert the rest.\n\n**2026-10-20:** built, reviewed (pass). In game: a pasted '/to' enters command mode with the hint strip, Enter runs it; 'hello /x' stays plain text. A paste with chat CLOSED does nothing (unchanged). Awaiting user test.\n\n2026-10-20 user hand test: the pasted /command runs, but the input box does not update to show the command call (no command-mode display or hints after the paste). Back to open for that part.\n\n2026-10-20 fixed: Ctrl+V bypassed handle_input_text (the text box inserted the clipboard itself), so a pasted /line never entered command mode. Ctrl+V now routes the clipboard through handle_input_text. Verified over the bridge: pasting /help into an empty box shows the Command chip and hints (build/screenshots/hb0601_paste_hb0601.jpg); pasting mid-line into \"hi\" gives \"h/helpi\" and stays SAY (hb0601_midline_hb0601.jpg). Ready for the user's hand check.\n"
 }
