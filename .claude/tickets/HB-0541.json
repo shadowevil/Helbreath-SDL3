@@ -5,10 +5,14 @@
   "severity": "medium",
   "owner_area": "client",
   "target_patch": "next",
-  "tags": [],
+  "tags": [
+    "client",
+    "localization",
+    "cleanup"
+  ],
   "author": "pm",
   "created": "2026-10-14T15:23:41Z",
-  "updated": "2026-10-14T16:14:23Z",
+  "updated": "2026-10-21T02:25:17Z",
   "links": {
     "commits": [],
     "files": [],

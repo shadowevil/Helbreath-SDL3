@@ -6,11 +6,13 @@
   "owner_area": "server",
   "target_patch": "dev-07-creature-activity",
   "tags": [
-    "performance"
+    "performance",
+    "server",
+    "bug"
   ],
   "author": "server",
   "created": "2026-10-02T01:30:56Z",
-  "updated": "2026-10-14T17:48:15Z",
+  "updated": "2026-10-21T02:24:38Z",
   "links": {
     "commits": [],
     "files": [],

@@ -8,11 +8,12 @@
   "tags": [
     "client",
     "game",
-    "bug"
+    "bug",
+    "localization"
   ],
   "author": "user",
   "created": "2026-10-16T02:27:42Z",
-  "updated": "2026-10-16T02:55:49Z",
+  "updated": "2026-10-21T02:25:29Z",
   "links": {
     "commits": [
       "6fd8725"

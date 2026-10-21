@@ -8,11 +8,12 @@
   "tags": [
     "client",
     "bridge",
-    "tooling"
+    "tooling",
+    "bug"
   ],
   "author": "test",
   "created": "2026-09-29T00:00:00Z",
-  "updated": "2026-10-05T18:53:42Z",
+  "updated": "2026-10-21T02:24:22Z",
   "links": {
     "commits": [],
     "files": [

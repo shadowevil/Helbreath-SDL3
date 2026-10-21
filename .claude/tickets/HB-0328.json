@@ -6,11 +6,12 @@
   "owner_area": "client",
   "target_patch": "next",
   "tags": [
-    "cleanup"
+    "cleanup",
+    "client"
   ],
   "author": "pm",
   "created": "2026-10-04T00:18:46Z",
-  "updated": "2026-10-05T22:08:16Z",
+  "updated": "2026-10-21T02:24:45Z",
   "links": {
     "commits": [],
     "files": [],

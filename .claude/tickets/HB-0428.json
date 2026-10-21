@@ -7,11 +7,12 @@
   "target_patch": "next",
   "tags": [
     "ui",
-    "feature"
+    "client",
+    "bug"
   ],
   "author": "user",
   "created": "2026-10-09T14:24:23Z",
-  "updated": "2026-10-11T20:01:06Z",
+  "updated": "2026-10-21T02:25:51Z",
   "links": {
     "commits": [],
     "files": [],

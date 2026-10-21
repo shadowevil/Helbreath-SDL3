@@ -6,11 +6,13 @@
   "owner_area": "project",
   "target_patch": "next",
   "tags": [
-    "docs"
+    "docs",
+    "performance",
+    "cleanup"
   ],
   "author": "client",
   "created": "2026-09-30T12:47:20Z",
-  "updated": "2026-10-06T18:16:55Z",
+  "updated": "2026-10-21T02:24:26Z",
   "links": {
     "commits": [],
     "files": [],

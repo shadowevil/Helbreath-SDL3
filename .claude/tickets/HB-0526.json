@@ -5,10 +5,14 @@
   "severity": "low",
   "owner_area": "sql",
   "target_patch": "next",
-  "tags": [],
+  "tags": [
+    "sql",
+    "database",
+    "cleanup"
+  ],
   "author": "sql",
   "created": "2026-10-14T02:09:41Z",
-  "updated": "2026-10-14T03:45:11Z",
+  "updated": "2026-10-21T02:25:15Z",
   "links": {
     "commits": [],
     "files": [],

@@ -6,11 +6,15 @@
   "owner_area": "sql",
   "target_patch": "next",
   "tags": [
-    "test"
+    "test",
+    "sql",
+    "database",
+    "game",
+    "bug"
   ],
   "author": "pm",
   "created": "2026-10-05T19:29:06Z",
-  "updated": "2026-10-05T19:32:42Z",
+  "updated": "2026-10-21T02:24:49Z",
   "links": {
     "commits": [],
     "files": [],

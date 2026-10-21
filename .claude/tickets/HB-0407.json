@@ -6,11 +6,12 @@
   "owner_area": "server",
   "target_patch": "next",
   "tags": [
-    "bug"
+    "bug",
+    "server"
   ],
   "author": "test",
   "created": "2026-10-08T04:44:48Z",
-  "updated": "2026-10-08T05:01:02Z",
+  "updated": "2026-10-21T02:24:57Z",
   "links": {
     "commits": [],
     "files": [

@@ -5,10 +5,14 @@
   "severity": "low",
   "owner_area": "project",
   "target_patch": "dev-07-creature-activity",
-  "tags": [],
+  "tags": [
+    "test",
+    "tooling",
+    "bug"
+  ],
   "author": "server",
   "created": "2026-10-02T01:53:10Z",
-  "updated": "2026-10-02T03:04:24Z",
+  "updated": "2026-10-21T02:24:38Z",
   "links": {
     "commits": [],
     "files": [

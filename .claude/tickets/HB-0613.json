@@ -8,11 +8,12 @@
   "tags": [
     "client",
     "game",
-    "feature"
+    "feature",
+    "rendering"
   ],
   "author": "user",
   "created": "2026-10-15T21:10:49Z",
-  "updated": "2026-10-16T15:54:02Z",
+  "updated": "2026-10-21T02:25:28Z",
   "links": {
     "commits": [
       "20dbcd3",

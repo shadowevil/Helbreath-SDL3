@@ -5,10 +5,15 @@
   "severity": "medium",
   "owner_area": "sql",
   "target_patch": "next",
-  "tags": [],
+  "tags": [
+    "sql",
+    "database",
+    "game",
+    "feature"
+  ],
   "author": "user",
   "created": "2026-10-15T06:08:50Z",
-  "updated": "2026-10-15T06:21:45Z",
+  "updated": "2026-10-21T02:25:24Z",
   "links": {
     "commits": [],
     "files": [],

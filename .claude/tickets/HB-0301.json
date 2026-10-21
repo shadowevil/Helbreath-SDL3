@@ -8,11 +8,12 @@
   "tags": [
     "client",
     "ui",
-    "bug"
+    "bug",
+    "rendering"
   ],
   "author": "client",
   "created": "2026-10-03T17:46:50Z",
-  "updated": "2026-10-05T14:10:13Z",
+  "updated": "2026-10-21T02:24:41Z",
   "links": {
     "commits": [],
     "files": [],

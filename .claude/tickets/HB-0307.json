@@ -5,10 +5,14 @@
   "severity": "low",
   "owner_area": "client",
   "target_patch": "dev-08-fonts-and-config",
-  "tags": [],
+  "tags": [
+    "client",
+    "ui",
+    "bug"
+  ],
   "author": "test",
   "created": "2026-10-03T18:24:43Z",
-  "updated": "2026-10-03T18:57:14Z",
+  "updated": "2026-10-21T02:24:42Z",
   "links": {
     "commits": [],
     "files": [],

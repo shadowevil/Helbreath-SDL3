@@ -5,10 +5,13 @@
   "severity": "medium",
   "owner_area": "server",
   "target_patch": "next",
-  "tags": [],
+  "tags": [
+    "server",
+    "cleanup"
+  ],
   "author": "pm",
   "created": "2026-10-12T04:27:37Z",
-  "updated": "2026-10-14T16:38:46Z",
+  "updated": "2026-10-21T02:25:05Z",
   "links": {
     "commits": [],
     "files": [

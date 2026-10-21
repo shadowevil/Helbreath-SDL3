@@ -5,10 +5,13 @@
   "severity": "low",
   "owner_area": "client",
   "target_patch": "next",
-  "tags": [],
+  "tags": [
+    "client",
+    "cleanup"
+  ],
   "author": "user",
   "created": "2026-10-13T18:16:24Z",
-  "updated": "2026-10-13T18:17:17Z",
+  "updated": "2026-10-21T02:25:12Z",
   "links": {
     "commits": [],
     "files": [],

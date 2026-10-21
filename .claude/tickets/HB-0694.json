@@ -5,10 +5,14 @@
   "severity": "medium",
   "owner_area": "project",
   "target_patch": "next",
-  "tags": [],
+  "tags": [
+    "bridge",
+    "tooling",
+    "feature"
+  ],
   "author": "user",
   "created": "2026-10-20T19:31:26Z",
-  "updated": "2026-10-20T19:31:26Z",
+  "updated": "2026-10-21T02:25:42Z",
   "links": {
     "commits": [],
     "files": [],

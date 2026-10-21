@@ -7,11 +7,12 @@
   "target_patch": "next",
   "tags": [
     "client",
-    "performance"
+    "performance",
+    "bug"
   ],
   "author": "test",
   "created": "2026-09-30T05:23:50Z",
-  "updated": "2026-09-30T15:05:12Z",
+  "updated": "2026-10-21T02:24:24Z",
   "links": {
     "commits": [],
     "files": [],

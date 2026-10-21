@@ -5,10 +5,14 @@
   "severity": "high",
   "owner_area": "server",
   "target_patch": "next",
-  "tags": [],
+  "tags": [
+    "server",
+    "game",
+    "bug"
+  ],
   "author": "user",
   "created": "2026-10-14T17:04:36Z",
-  "updated": "2026-10-14T17:31:53Z",
+  "updated": "2026-10-21T02:25:21Z",
   "links": {
     "commits": [],
     "files": [],

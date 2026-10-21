@@ -6,11 +6,13 @@
   "owner_area": "server",
   "target_patch": "next",
   "tags": [
-    "feature"
+    "feature",
+    "server",
+    "game"
   ],
   "author": "pm",
   "created": "2026-10-01T15:26:50Z",
-  "updated": "2026-10-14T13:49:09Z",
+  "updated": "2026-10-21T02:24:35Z",
   "links": {
     "commits": [],
     "files": [

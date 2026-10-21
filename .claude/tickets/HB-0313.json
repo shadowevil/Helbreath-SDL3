@@ -7,11 +7,12 @@
   "target_patch": "next",
   "tags": [
     "server",
-    "bug"
+    "bug",
+    "protocol"
   ],
   "author": "server",
   "created": "2026-10-03T22:00:14Z",
-  "updated": "2026-10-04T23:33:44Z",
+  "updated": "2026-10-21T02:24:42Z",
   "links": {
     "commits": [],
     "files": [

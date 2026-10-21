@@ -5,10 +5,14 @@
   "severity": "low",
   "owner_area": "project",
   "target_patch": "next",
-  "tags": [],
+  "tags": [
+    "tooling",
+    "database",
+    "bug"
+  ],
   "author": "pm",
   "created": "2026-10-15T15:39:15Z",
-  "updated": "2026-10-15T15:39:15Z",
+  "updated": "2026-10-21T02:25:26Z",
   "links": {
     "commits": [],
     "files": [],
