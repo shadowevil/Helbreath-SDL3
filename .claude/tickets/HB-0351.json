@@ -6,10 +6,10 @@
   "owner_area": "client",
   "target_patch": "next",
   "tags": [
-    "performance",
-    "client",
-    "ui",
-    "bug"
+    10,
+    4,
+    17,
+    2
   ],
   "author": "client",
   "created": "2026-10-04T22:45:03Z",

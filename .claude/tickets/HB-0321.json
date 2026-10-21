@@ -6,11 +6,11 @@
   "owner_area": "project",
   "target_patch": "next",
   "tags": [
-    "server",
-    "client",
-    "game",
-    "database",
-    "feature"
+    13,
+    4,
+    8,
+    5,
+    7
   ],
   "author": "user",
   "created": "2026-10-03T23:18:47Z",

@@ -6,10 +6,10 @@
   "owner_area": "server",
   "target_patch": "next",
   "tags": [
-    "server",
-    "protocol",
-    "localization",
-    "bug"
+    13,
+    11,
+    9,
+    2
   ],
   "author": "pm",
   "created": "2026-10-14T16:09:35Z",

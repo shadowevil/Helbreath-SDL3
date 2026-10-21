@@ -6,10 +6,10 @@
   "owner_area": "client",
   "target_patch": "dev-08-fonts-and-config",
   "tags": [
-    "bug",
-    "client",
-    "ui",
-    "rendering"
+    2,
+    4,
+    17,
+    12
   ],
   "author": "user",
   "created": "2026-10-03T14:50:09Z",

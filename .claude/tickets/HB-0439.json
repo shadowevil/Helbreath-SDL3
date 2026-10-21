@@ -6,9 +6,9 @@
   "owner_area": "project",
   "target_patch": "next",
   "tags": [
-    "sql",
-    "game",
-    "feature"
+    14,
+    8,
+    7
   ],
   "author": "pm",
   "created": "2026-10-09T19:25:02Z",

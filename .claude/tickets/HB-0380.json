@@ -6,11 +6,11 @@
   "owner_area": "client",
   "target_patch": "next",
   "tags": [
-    "client",
-    "ui",
-    "localization",
-    "game",
-    "bug"
+    4,
+    17,
+    9,
+    8,
+    2
   ],
   "author": "pm",
   "created": "2026-10-07T01:23:08Z",

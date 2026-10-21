@@ -6,8 +6,8 @@
   "owner_area": "server",
   "target_patch": "next",
   "tags": [
-    "server",
-    "bug"
+    13,
+    2
   ],
   "author": "pm",
   "created": "2026-10-14T13:20:28Z",

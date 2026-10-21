@@ -6,8 +6,8 @@
   "owner_area": "client",
   "target_patch": "backlog",
   "tags": [
-    "client",
-    "cleanup"
+    4,
+    3
   ],
   "author": "pm",
   "created": "2026-09-08T00:00:00Z",

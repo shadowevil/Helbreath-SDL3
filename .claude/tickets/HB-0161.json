@@ -6,9 +6,9 @@
   "owner_area": "test",
   "target_patch": "next",
   "tags": [
-    "test",
-    "tooling",
-    "feature"
+    15,
+    16,
+    7
   ],
   "author": "test",
   "created": "2026-09-30T05:23:50Z",

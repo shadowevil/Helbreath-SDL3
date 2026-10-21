@@ -6,10 +6,10 @@
   "owner_area": "sql",
   "target_patch": "next",
   "tags": [
-    "database",
-    "sql",
-    "performance",
-    "feature"
+    5,
+    14,
+    10,
+    7
   ],
   "author": "pm",
   "created": "2026-10-01T06:16:45Z",

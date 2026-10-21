@@ -6,10 +6,10 @@
   "owner_area": "server",
   "target_patch": "dev-08-fonts-and-config",
   "tags": [
-    "feature",
-    "server",
-    "protocol",
-    "game"
+    7,
+    13,
+    11,
+    8
   ],
   "author": "user",
   "created": "2026-10-02T03:31:03Z",

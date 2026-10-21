@@ -6,9 +6,9 @@
   "owner_area": "server",
   "target_patch": "next",
   "tags": [
-    "server",
-    "performance",
-    "bug"
+    13,
+    10,
+    2
   ],
   "author": "server",
   "created": "2026-10-19T15:39:47Z",

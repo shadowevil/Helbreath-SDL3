@@ -6,9 +6,9 @@
   "owner_area": "client",
   "target_patch": "next",
   "tags": [
-    "client",
-    "ui",
-    "bug"
+    4,
+    17,
+    2
   ],
   "author": "client",
   "created": "2026-10-02T04:33:25Z",

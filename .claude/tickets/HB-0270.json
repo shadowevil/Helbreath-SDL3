@@ -6,10 +6,10 @@
   "owner_area": "server",
   "target_patch": "next",
   "tags": [
-    "performance",
-    "server",
-    "database",
-    "bug"
+    10,
+    13,
+    5,
+    2
   ],
   "author": "test",
   "created": "2026-10-01T18:09:48Z",

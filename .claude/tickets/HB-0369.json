@@ -6,8 +6,8 @@
   "owner_area": "client",
   "target_patch": "next",
   "tags": [
-    "cleanup",
-    "client"
+    3,
+    4
   ],
   "author": "pm",
   "created": "2026-10-06T14:00:01Z",

@@ -6,11 +6,11 @@
   "owner_area": "server",
   "target_patch": "next",
   "tags": [
-    "feature",
-    "protocol",
-    "performance",
-    "server",
-    "client"
+    7,
+    11,
+    10,
+    13,
+    4
   ],
   "author": "pm",
   "created": "2026-10-07T19:44:30Z",

@@ -6,10 +6,10 @@
   "owner_area": "project",
   "target_patch": "next",
   "tags": [
-    "test",
-    "tooling",
-    "docs",
-    "feature"
+    15,
+    16,
+    6,
+    7
   ],
   "author": "pm",
   "created": "2026-10-20T21:07:42Z",

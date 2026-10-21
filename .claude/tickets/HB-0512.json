@@ -6,9 +6,9 @@
   "owner_area": "sql",
   "target_patch": "next",
   "tags": [
-    "sql",
-    "database",
-    "feature"
+    14,
+    5,
+    7
   ],
   "author": "user",
   "created": "2026-10-13T18:39:27Z",

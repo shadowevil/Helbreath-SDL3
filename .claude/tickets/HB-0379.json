@@ -6,8 +6,8 @@
   "owner_area": "project",
   "target_patch": "next",
   "tags": [
-    "docs",
-    "cleanup"
+    6,
+    3
   ],
   "author": "pm",
   "created": "2026-10-07T01:13:10Z",

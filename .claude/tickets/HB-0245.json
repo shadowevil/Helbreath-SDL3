@@ -6,11 +6,11 @@
   "owner_area": "sql",
   "target_patch": "next",
   "tags": [
-    "performance",
-    "database",
-    "server",
-    "sql",
-    "cleanup"
+    10,
+    5,
+    13,
+    14,
+    3
   ],
   "author": "server",
   "created": "2026-10-01T02:03:34Z",

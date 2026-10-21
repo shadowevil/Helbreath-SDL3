@@ -6,10 +6,10 @@
   "owner_area": "client",
   "target_patch": "next",
   "tags": [
-    "client",
-    "bridge",
-    "tooling",
-    "bug"
+    4,
+    1,
+    16,
+    2
   ],
   "author": "pm",
   "created": "2026-10-07T03:19:50Z",

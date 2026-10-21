@@ -6,10 +6,10 @@
   "owner_area": "sql",
   "target_patch": "next",
   "tags": [
-    "sql",
-    "database",
-    "game",
-    "feature"
+    14,
+    5,
+    8,
+    7
   ],
   "author": "user",
   "created": "2026-10-18T15:52:58Z",

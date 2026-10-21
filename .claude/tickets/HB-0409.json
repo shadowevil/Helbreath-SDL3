@@ -6,12 +6,12 @@
   "owner_area": "project",
   "target_patch": "next",
   "tags": [
-    "client",
-    "server",
-    "game",
-    "rendering",
-    "protocol",
-    "feature"
+    4,
+    13,
+    8,
+    12,
+    11,
+    7
   ],
   "author": "pm",
   "created": "2026-10-08T10:26:34Z",

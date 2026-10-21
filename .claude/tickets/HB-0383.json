@@ -6,10 +6,10 @@
   "owner_area": "server",
   "target_patch": "next",
   "tags": [
-    "server",
-    "database",
-    "game",
-    "cleanup"
+    13,
+    5,
+    8,
+    3
   ],
   "author": "pm",
   "created": "2026-10-07T03:19:50Z",

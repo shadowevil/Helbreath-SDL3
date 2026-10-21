@@ -6,9 +6,9 @@
   "owner_area": "server",
   "target_patch": "dev-07-creature-activity",
   "tags": [
-    "server",
-    "game",
-    "bug"
+    13,
+    8,
+    2
   ],
   "author": "server",
   "created": "2026-10-01T20:55:08Z",

@@ -6,9 +6,9 @@
   "owner_area": "project",
   "target_patch": "next",
   "tags": [
-    "docs",
-    "ui",
-    "cleanup"
+    6,
+    17,
+    3
   ],
   "author": "client",
   "created": "2026-10-03T17:46:50Z",

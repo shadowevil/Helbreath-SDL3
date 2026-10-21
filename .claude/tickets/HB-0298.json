@@ -6,9 +6,9 @@
   "owner_area": "client",
   "target_patch": "next",
   "tags": [
-    "client",
-    "localization",
-    "cleanup"
+    4,
+    9,
+    3
   ],
   "author": "client",
   "created": "2026-10-03T17:46:50Z",

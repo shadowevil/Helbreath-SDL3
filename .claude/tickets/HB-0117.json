@@ -6,10 +6,10 @@
   "owner_area": "server",
   "target_patch": "backlog",
   "tags": [
-    "server",
-    "client",
-    "protocol",
-    "cleanup"
+    13,
+    4,
+    11,
+    3
   ],
   "author": "server",
   "created": "2026-09-08T00:00:00Z",

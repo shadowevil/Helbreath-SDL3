@@ -6,12 +6,12 @@
   "owner_area": "server",
   "target_patch": "next",
   "tags": [
-    "sql",
-    "server",
-    "client",
-    "database",
-    "protocol",
-    "feature"
+    14,
+    13,
+    4,
+    5,
+    11,
+    7
   ],
   "author": "pm",
   "created": "2026-10-10T17:05:11Z",

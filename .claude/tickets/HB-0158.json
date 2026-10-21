@@ -6,11 +6,11 @@
   "owner_area": "client",
   "target_patch": "next",
   "tags": [
-    "bridge",
-    "client",
-    "ui",
-    "tooling",
-    "bug"
+    1,
+    4,
+    17,
+    16,
+    2
   ],
   "author": "test",
   "created": "2026-09-30T05:23:50Z",

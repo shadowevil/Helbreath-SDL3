@@ -6,10 +6,10 @@
   "owner_area": "project",
   "target_patch": "next",
   "tags": [
-    "docs",
-    "bridge",
-    "test",
-    "cleanup"
+    6,
+    1,
+    15,
+    3
   ],
   "author": "pm",
   "created": "2026-09-30T15:05:44Z",

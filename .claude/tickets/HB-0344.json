@@ -6,10 +6,10 @@
   "owner_area": "client",
   "target_patch": "next",
   "tags": [
-    "bug",
-    "client",
-    "rendering",
-    "game"
+    2,
+    4,
+    12,
+    8
   ],
   "author": "pm",
   "created": "2026-10-04T20:44:03Z",

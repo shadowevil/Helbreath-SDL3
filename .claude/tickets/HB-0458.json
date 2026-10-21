@@ -6,9 +6,9 @@
   "owner_area": "client",
   "target_patch": "next",
   "tags": [
-    "client",
-    "rendering",
-    "cleanup"
+    4,
+    12,
+    3
   ],
   "author": "user",
   "created": "2026-10-11T20:33:55Z",

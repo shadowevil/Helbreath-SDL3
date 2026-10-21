@@ -6,10 +6,10 @@
   "owner_area": "project",
   "target_patch": "next",
   "tags": [
-    "bridge",
-    "tooling",
-    "test",
-    "feature"
+    1,
+    16,
+    15,
+    7
   ],
   "author": "user",
   "created": "2026-09-30T14:45:32Z",

@@ -6,9 +6,9 @@
   "owner_area": "project",
   "target_patch": "next",
   "tags": [
-    "database",
-    "sql",
-    "cleanup"
+    5,
+    14,
+    3
   ],
   "author": "pm",
   "created": "2026-09-30T23:48:27Z",
