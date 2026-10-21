@@ -61,6 +61,6 @@ replies with the names; log in with `python src/tools/test_accounts/test_account
 <name> --identity-file <absolute working/... path>` then `hb_flow.py login --identity <that file>` (relative = from the
 repo root) or MCP `hb_flow {flow:"login", identity_file:"working/..."}`, or from Python
 `test_accounts.identity_for("<name>")` - the password is never printed. Log out and tell the PM when done.
-The store `working/test_accounts/accounts.json` is gitignored and the PM's alone. PM side, for reference:
+The store `.claude/scratch/test_accounts/accounts.json` is gitignored and the PM's alone. PM side, for reference:
 `provision --pm` / `checkout --pm --by "<who: why>"` (kits it; the character must be logged out) /
 `release --pm --account <name>` / `kit --pm --account <name>`; `list` shows the leases.

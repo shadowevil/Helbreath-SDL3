@@ -200,7 +200,7 @@ and `2b-reusable-flows.md`. Only what those lack:
   the kit fixture; a kit for a different character is a request to the PM, like the account.
 - **Read your entry's password read-only, never print it**; the identity file goes under your
   `.claude/scratch/test/<task>/` and is deleted with it. `list` / `show` print the pool masked. The store
-  (`working/test_accounts/accounts.json`) is the PM's alone: never write it, and never run `provision`,
+  (`.claude/scratch/test_accounts/accounts.json`) is the PM's alone: never write it, and never run `provision`,
   `checkout`, `kit` or `release`.
 - A new character has no faction (faction selection is unbuilt), and the faction and SyncProbe fixtures in
   `stage/server/db/dev/` are not wired to the pool: a test that needs a faction is `unverified` - say so.

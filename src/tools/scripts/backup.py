@@ -29,9 +29,10 @@ BACKUP_ROOT = REPO_ROOT / ".claude" / ".backups"
 MANIFEST_NAME = "manifest.txt"
 STAMP_FORMAT = "%Y%m%d-%H%M%S"
 SEPARATOR = "|"
-# A label is one plain path segment: no separators, and it cannot be "." or "..".
-LABEL_PATTERN = re.compile(r"^[A-Za-z0-9_-][A-Za-z0-9._-]*$")
-SET_PATTERN = re.compile(r"^\d{8}-\d{6}-[A-Za-z0-9_-][A-Za-z0-9._-]*$")
+# A label is one plain path segment: no separators, not "." or "..", and no trailing "." (Windows strips it,
+# so the printed set name would not match the folder).
+LABEL_PATTERN = re.compile(r"^[A-Za-z0-9_-]([A-Za-z0-9._-]*[A-Za-z0-9_-])?$")
+SET_PATTERN = re.compile(r"^\d{8}-\d{6}-[A-Za-z0-9_-]([A-Za-z0-9._-]*[A-Za-z0-9_-])?$")
 PURGE_ALL = "all"
 # Manifest kinds restore acts on; other kinds (db_snapshot's MYSQL lines) belong to other tools and are skipped.
 FILE_KINDS = ("REL", "NEW")
@@ -44,9 +45,12 @@ class BackupError(Exception):
 
 
 def backup_root() -> Path:
-	"""BACKUP_ROOT, refused when it is a link or junction that leads out of the repo."""
-	if BACKUP_ROOT.is_symlink() or (BACKUP_ROOT.exists() and BACKUP_ROOT.resolve() != BACKUP_ROOT.absolute()):
-		raise BackupError(f"{BACKUP_ROOT} is a link; refusing to use it")
+	"""BACKUP_ROOT, refused when it, or any folder above it (.claude), is a link or junction.
+
+	Non-strict resolve() follows every existing link on the way, so this holds before .backups exists too."""
+	if BACKUP_ROOT.is_symlink() or BACKUP_ROOT.resolve() != BACKUP_ROOT.absolute():
+		raise BackupError(f"{BACKUP_ROOT} is or sits under a link; refusing to use it")
+	inside_repo(BACKUP_ROOT)
 	return BACKUP_ROOT
 
 
@@ -115,6 +119,11 @@ def save(label, files, new_files):
 	for file, rel in zip(files, rels):
 		if not (REPO_ROOT / rel).is_file():
 			raise BackupError(f"not a file: {file}")
+	# A NEW entry is deleted on restore with no copy kept, so at save time it must not exist yet: an existing
+	# file (or a directory) would be lost. Restore checks NEW entries without this, since by then they exist.
+	for file in new_files:
+		if Path(file).exists():
+			raise BackupError(f"--new-files names a path that already exists; back it up with --files instead: {file}")
 	new_rels = [new_file_rel(file) for file in new_files]
 	set_name = f"{time.strftime(STAMP_FORMAT)}-{label}"
 	set_dir = set_dir_for(set_name)

@@ -350,9 +350,9 @@ def test_world_presence_and_store_path(c):
 
 	try:
 		ta.store(os.path.join(ta.repo_root, "accounts.json"))
-		c.expect(False, "a store outside working/ is refused")
+		c.expect(False, "a store outside .claude/scratch/ is refused")
 	except ta.common.flow_error:
-		c.expect(True, "a store outside working/ is refused")
+		c.expect(True, "a store outside .claude/scratch/ is refused")
 
 
 def test_kit_command(c):
