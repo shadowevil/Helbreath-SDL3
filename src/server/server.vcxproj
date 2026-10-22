@@ -52,6 +52,7 @@
     <ClCompile Include="world_runtime_self_test_item_commands.cpp" />
     <ClCompile Include="world_runtime_self_test_cast_on_attack.cpp" />
     <ClCompile Include="world_runtime_self_test_invulnerable.cpp" />
+    <ClCompile Include="world_runtime_self_test_god_mode.cpp" />
     <ClCompile Include="world_runtime_self_test_paths.cpp" />
     <ClCompile Include="world_runtime_self_test_swings.cpp" />
     <ClCompile Include="world_runtime_self_test_dyes.cpp" />
@@ -69,6 +70,7 @@
     <ClCompile Include="chat_commands\cmd_spawn.cpp" />
     <ClCompile Include="chat_commands\cmd_rocks.cpp" />
     <ClCompile Include="chat_commands\cmd_teleport.cpp" />
+    <ClCompile Include="chat_commands\cmd_god.cpp" />
     <ClCompile Include="chat_commands\cmd_to.cpp" />
     <ClCompile Include="chat_commands\cmd_reply.cpp" />
     <ClCompile Include="chat_commands\cmd_create_item.cpp" />
@@ -180,6 +182,7 @@
     <ClInclude Include="chat_commands\cmd_spawn.h" />
     <ClInclude Include="chat_commands\cmd_rocks.h" />
     <ClInclude Include="chat_commands\cmd_teleport.h" />
+    <ClInclude Include="chat_commands\cmd_god.h" />
     <ClInclude Include="chat_commands\cmd_to.h" />
     <ClInclude Include="chat_commands\cmd_reply.h" />
     <ClInclude Include="chat_commands\cmd_create_item.h" />

@@ -47,7 +47,7 @@ namespace hb::client::map_environment
 			environment_store& data = store();
 			data.by_map.clear();
 			read_list(document, "indoor_maps", map_light::indoor, data);
-			read_list(document, "night_maps", map_light::night, data);
+			read_list(document, "dungeon_maps", map_light::dungeon, data);
 			std::size_t indoor_count = 0;
 			for (const auto& [name, light] : data.by_map)
 			{
@@ -56,7 +56,7 @@ namespace hb::client::map_environment
 					++indoor_count;
 				}
 			}
-			log::info("map environments loaded: {} indoor, {} night map(s) from {}", indoor_count,
+			log::info("map environments loaded: {} indoor, {} dungeon map(s) from {}", indoor_count,
 			          data.by_map.size() - indoor_count, source_label);
 			return true;
 		}
@@ -110,5 +110,4 @@ namespace hb::client::map_environment
 		const auto found = data.by_map.find(std::string(map_name));
 		return found != data.by_map.end() ? found->second : map_light::cycle;
 	}
-
 } // namespace hb::client::map_environment

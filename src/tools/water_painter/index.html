@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Water Tile Painter</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+	<div class="bar">
+		<h1>Water tile painter</h1>
+		<span id="status" class="status">loading...</span>
+	</div>
+</header>
+<main>
+	<aside id="queue-panel">
+		<div class="panel-head"><h2>Tiles</h2><button id="btn-queue" class="fold" title="Collapse the tile list (L)" aria-expanded="true">&laquo;</button></div>
+		<form id="add-form"><input id="add-id" type="number" min="1" placeholder="tile id"><button type="submit">Add</button></form>
+		<ul id="queue"></ul>
+	</aside>
+
+	<section id="editor-panel">
+		<div class="vp-tools">
+		<div class="bar">
+			<button id="btn-save" class="primary" title="Ctrl+S">Save all</button>
+			<button id="btn-discard" title="Throw away every unsaved change">Discard all</button>
+			<span class="sep"></span>
+			<div class="seg" id="mode-seg" title="Tile: paint one tile. Area: paint every tile in view at once.">
+				<button data-v="tile" aria-pressed="false" title="T">Tile</button>
+				<button data-v="area" aria-pressed="true" title="A">Area</button>
+			</div>
+			<label class="slider">Area <select id="radius">
+				<option value="6">13 x 13</option><option value="12">25 x 25</option><option value="17" selected>35 x 35</option>
+			</select></label>
+			<select id="occurrence" title="Which map spot of this tile to show"></select>
+			<span class="sep"></span>
+			<div class="seg classes" id="class-seg" title="What the left button paints. Water: ripples. Shore: land the foam and swash may wash onto. Solid: land nothing draws on (piers, pillars, bridges).">
+				<button data-v="water" aria-pressed="true" title="1">1 Water</button>
+				<button data-v="shore" aria-pressed="false" title="2">2 Shore</button>
+				<button data-v="solid" aria-pressed="false" title="3">3 Solid</button>
+				<button data-v="front" aria-pressed="false" title="4: stands in front of the water (pillars, bridges); the water carries on behind it, with no shoreline along it">4 In front</button>
+			</div>
+			<div class="seg" id="tool-seg">
+				<button data-v="brush" aria-pressed="true" title="B">Brush</button>
+				<button data-v="wand" aria-pressed="false" title="W">Wand</button>
+				<button data-v="snap" aria-pressed="false" title="S: a brush that keeps to the art's edge. Painting In front, Shore or Solid takes only the pixels that do not look like the water around them; painting Water only the ones that do. The Wand slider sets how alike counts.">Snap</button>
+			</div>
+			<div class="seg" id="shape-seg">
+				<button data-v="square" aria-pressed="true" title="Q">Square</button>
+				<button data-v="circle" aria-pressed="false" title="E">Circle</button>
+			</div>
+			<label class="slider">Size <input id="size" type="range" min="1" max="32" value="3"><span id="size-out">3 px</span></label>
+			<label class="slider" title="How alike two colours must be, for the wand and the snap brush">Wand <input id="tolerance" type="range" min="2" max="80" value="18"><span id="tolerance-out">18</span></label>
+			<label class="slider">Overlay <input id="overlay" type="range" min="0" max="100" value="45"><span id="overlay-out">45%</span></label>
+			<label class="check" title="Only tiles in the queue can be painted"><input id="queued-only" type="checkbox"> Queued only</label>
+			<button id="btn-fit" title="F">Fit</button>
+		</div>
+		<div class="bar props">
+			<strong id="tile-title" class="tile-title">-</strong>
+			<button id="btn-blue" title="Replace this tile's mask with the automatic blue-pixel rule">Blue rule</button>
+			<button id="btn-all">All water</button>
+			<button id="btn-clear">All dry</button>
+			<button id="btn-invert">Invert</button>
+			<button id="btn-land-shore" title="Every non-water pixel is shore: foam may wash onto all the land">Land = shore</button>
+			<button id="btn-land-solid" title="Every non-water pixel is solid: no foam or swash on the land at all">Land = solid</button>
+			<button id="btn-auto" title="Find what stands in the water (pillars, bridge walls) on the tiles you can paint here, as unsaved paint you can undo">Auto objects</button>
+			<button id="btn-auto-all" title="Run Auto objects on every painted tile, wherever it is; review, then Save all">Auto all painted</button>
+			<button id="btn-revert" title="Back to what is saved">Revert tile</button>
+			<button id="btn-remove" title="Delete the saved painting; the tile goes back to its list's rule">Remove painting</button>
+			<span class="sep"></span>
+			<span class="label">Collision</span>
+			<div class="seg" id="collision-seg">
+				<button data-v="true" aria-pressed="false">Blocked</button>
+				<button data-v="false" aria-pressed="false">Walkable</button>
+				<button data-v="null" aria-pressed="true">Unset</button>
+			</div>
+			<span id="collision-note" class="note"></span>
+			<span class="sep"></span>
+			<span class="label">Shore foam</span>
+			<div class="seg" id="nofoam-seg">
+				<button data-v="true" aria-pressed="false">No foam</button>
+				<button data-v="false" aria-pressed="false">Foam</button>
+				<button data-v="null" aria-pressed="true">Unset</button>
+			</div>
+			<span id="nofoam-note" class="note"></span>
+		</div>
+		</div>
+		<canvas id="editor"></canvas>
+		<canvas id="editor-hud"></canvas>
+		<div id="cursor-out" class="readout"></div>
+		<div id="keys" class="keys collapsed" aria-label="Hotkeys">
+			<button id="keys-head" class="keys-head" title="Show or hide every hotkey (?)" aria-expanded="false"><span>Hotkeys</span><span id="key-last" class="key-last"></span><kbd>?</kbd></button>
+			<ul id="keys-list"></ul>
+		</div>
+	</section>
+
+	<section id="context-panel">
+		<h2>Game view</h2>
+		<div class="toolbar">
+			<div class="seg" id="view-seg">
+				<button data-v="shader" aria-pressed="true">Shader</button>
+				<button data-v="mask" aria-pressed="false">Water mask</button>
+				<button data-v="foam" aria-pressed="false" title="G: where foam and the swash may reach (dark magenta = solid)">Foam</button>
+				<button data-v="collision" aria-pressed="false">Collision</button>
+			</div>
+		</div>
+		<div id="context-box" class="context-box">
+			<div class="context-wrap">
+				<canvas id="context"></canvas>
+				<canvas id="context-over"></canvas>
+			</div>
+		</div>
+		<p class="hint">The game's water pass with your unsaved paint; the tiles you change re-bake when a stroke ends. Collision: red = blocked on the map today; a border = your setting (red blocked, green walkable). Click a tile to select it.</p>
+	</section>
+</main>
+<script src="app.js"></script>
+</body>
+</html>

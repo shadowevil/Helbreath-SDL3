@@ -60,6 +60,7 @@ namespace hb::client
 		[[nodiscard]] agent_front agent_front_at(int logical_x, int logical_y) override;
 		[[nodiscard]] std::string agent_reload_pivots(std::string_view archive, std::string_view entry,
 		                                              std::string_view dir) override;
+		void agent_attached(bool attached) override;
 		[[nodiscard]] bool agent_debug_kill() override;
 		[[nodiscard]] bool agent_debug_status(std::string_view status, std::uint32_t duration_ms,
 		                                      std::uint32_t target_object_id, std::string& detail) override;
@@ -215,6 +216,12 @@ namespace hb::client
 		// The agent bridge's HELD-MODIFIER LATCH, OR-ed over the hardware state so a real held key still works;
 		// all false (the start state) = the client behaves exactly as without the bridge.
 		input_modifiers m_agent_modifier_latch;
+		// HB-0724: the agent's god wish, kept here so it survives a screen change (logout and re-entry); cleared
+		// when the agent detaches. Handed to the active screen with the attachment every frame.
+		bool m_agent_attached = false;
+		bool m_agent_god = false;
+		// set_god: stores the wish on any screen and reports whether it is queued on the link yet.
+		[[nodiscard]] bool agent_set_god(bool on, std::string& reply_json, std::string& error);
 #endif
 	};
 

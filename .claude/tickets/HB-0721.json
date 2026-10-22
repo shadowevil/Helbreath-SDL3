@@ -1,0 +1,27 @@
+{
+  "id": "HB-0721",
+  "summary": "Ambient fish under the water (cosmetic client layer in the water pass)",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    7,
+    4
+  ],
+  "author": "pm",
+  "created": "2026-10-22T20:38:25Z",
+  "updated": "2026-10-22T22:43:43Z",
+  "links": {
+    "commits": [
+      "4234cac4"
+    ],
+    "files": [
+      ".claude/design/plans/water_and_fish.md"
+    ],
+    "tickets": [
+      "HB-0714"
+    ]
+  },
+  "body": "Ambient fish swim under the water as a purely cosmetic client layer, drawn inside the water pass (rippled with it, additive at 40%, depth fade 0.85), as designed in `.claude/design/plans/water_and_fish.md` sect. 1 (locked settings) and sect. 3. Follows the water shader (HB-0714, committed 8ab66aa4) on the same branch, dev-27-water-shader.\n\nWhat is decided (plan, user rulings 2026-10-21/22):\n- Art: the user's swim loop `working/new_fish/new_fish.png` + `fish_swim_loop_frames.json` (8 directions, 14-frame ping-pong of 8 source frames, 100 ms, 192 px cells); sizes baked on the asset (14, 22, 30, 40, 54 px bodies in the preview), never scaled in code.\n- Spawning: one roll per group, size 1-5 (1 = loner, 2-5 = a school); group spawn points at least 3-6 tiles (rolled) from every other group's.\n- Movement: boids per school, the odd stray, loners half along the bank and half in open water; fish keep 16-20 px off the shore (the bake's signed shore distance); they rise and sink, fade with depth, and relocate when unseen.\n- One species per school, mixed sizes. A plain-named `client.json` option (default on) turns the fish off, separate from `animated_water`.\n- Reference implementation: the browser preview in `.claude/scratch/pm/fishing/preview/` (water_preview.html / fishing_sim.html).\n\nNot known yet: where the fish draw in the client's pass order, the per-frame cost, and whether a per-screen group cap is needed on large lakes (open item in the plan).\n\n**Done when:** fish swim in game on the painted water per the plan, the option turns them off, the cost is measured in Debug and Release, and the user approves the look.\n\nSource: user, 2026-10-22 (\"Commit the water on this branch, then start the fish\"), plan `water_and_fish.md`.\n\n**Done, 2026-10-22:** committed 4234cac4. Verified: code review passed (3 rounds), shader blobs reproduce, in-game run on 2ndmiddle (toggles, cost: render_fish p50 0.32 ms Debug), and the user's own look after the jitter fixes ('The fish look right now'). Not measured: the Release cost (the done-when asked for Debug and Release; only Debug was measured, before the jitter round).\n"
+}

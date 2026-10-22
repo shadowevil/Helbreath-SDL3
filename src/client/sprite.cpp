@@ -491,6 +491,20 @@ namespace hb::client
 		                          static_cast<float>(dw), static_cast<float>(dh), tint, true);
 	}
 
+	void sprite::draw_additive_at(renderer& target, std::size_t frame_index, float x, float y, const color& tint)
+	{
+		const hb::shared::sprite_sheet::sprite_frame* frame = resolve_frame(frame_index);
+		if (frame == nullptr)
+		{
+			return;
+		}
+		const rect source{frame->x, frame->y, frame->width, frame->height};
+		// scale-ok: translation only; the dest is the frame's own size (one position-minus-pivot, never rounded)
+		target.draw_tinted_scaled_additive(*m_sheet, source, x + static_cast<float>(frame->pivot_x),
+		                                   y + static_cast<float>(frame->pivot_y), static_cast<float>(frame->width),
+		                                   static_cast<float>(frame->height), tint);
+	}
+
 	void sprite::draw_tinted_additive(renderer& target, std::size_t frame_index, int x, int y, const color& tint)
 	{
 		const hb::shared::sprite_sheet::sprite_frame* frame = resolve_frame(frame_index);

@@ -82,6 +82,10 @@ namespace hb::client
 			return std::string(empty_json_object);
 		}
 
+		// HB-0723: whether an MCP agent is connected to the bridge, told every frame; the entered world tells the
+		// server (agent_flags) and clears it again on disconnect
+		virtual void agent_attached(bool attached) { static_cast<void>(attached); }
+
 		// agent_bridge kill_player: the entered world sends net::debug_kill_request; false anywhere else
 		[[nodiscard]] virtual bool agent_debug_kill() { return false; }
 

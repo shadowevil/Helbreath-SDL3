@@ -396,6 +396,18 @@
     <ClCompile Include="teleport_smoke.cpp">
       <Filter>helbreath\world</Filter>
     </ClCompile>
+    <ClCompile Include="water_surface.cpp">
+      <Filter>helbreath\world</Filter>
+    </ClCompile>
+    <ClCompile Include="water_fish.cpp">
+      <Filter>helbreath\world</Filter>
+    </ClCompile>
+    <ClCompile Include="water_bake.cpp">
+      <Filter>helbreath\world</Filter>
+    </ClCompile>
+    <ClCompile Include="water_tiles.cpp">
+      <Filter>helbreath\world</Filter>
+    </ClCompile>
     <ClCompile Include="destination_aim.cpp">
       <Filter>helbreath\world</Filter>
     </ClCompile>
@@ -997,6 +1009,18 @@
     <ClInclude Include="teleport_smoke.h">
       <Filter>helbreath\world</Filter>
     </ClInclude>
+    <ClInclude Include="water_surface.h">
+      <Filter>helbreath\world</Filter>
+    </ClInclude>
+    <ClInclude Include="water_fish.h">
+      <Filter>helbreath\world</Filter>
+    </ClInclude>
+    <ClInclude Include="water_bake.h">
+      <Filter>helbreath\world</Filter>
+    </ClInclude>
+    <ClInclude Include="water_tiles.h">
+      <Filter>helbreath\world</Filter>
+    </ClInclude>
     <ClInclude Include="destination_aim.h">
       <Filter>helbreath\world</Filter>
     </ClInclude>
@@ -1185,6 +1209,9 @@
       <Filter>engine\shaders</Filter>
     </ClInclude>
     <ClInclude Include="smoke_shader.h">
+      <Filter>engine\shaders</Filter>
+    </ClInclude>
+    <ClInclude Include="water_shader.h">
       <Filter>engine\shaders</Filter>
     </ClInclude>
     <ClInclude Include="aa_shaders.h">

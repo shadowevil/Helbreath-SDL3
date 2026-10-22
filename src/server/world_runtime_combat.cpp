@@ -231,6 +231,11 @@ namespace hb::server
 		{
 			delta = 0;
 		}
+		// God mode (HB-0724) the same: every harm, from every source, lands as zero, so nothing here can kill.
+		if (delta < 0 && in_god_mode(victim))
+		{
+			delta = 0;
+		}
 		// The damage hooks (HB-0395), after armour, before HP lands: a blow cut to 0 lands as a zero one.
 		if (delta < 0)
 		{
@@ -425,7 +430,10 @@ namespace hb::server
 		// splash, a field or a status tick carries no session (HB-0455). A blow that lands on a leash-pulled creature
 		// came from inside its spawn leash, and ends the pull (take_target).
 		const bool struck_by_own_summoner = owner_side_of(victim, source.id);
-		const bool may_turn = harmful && !killed && source.id != 0 && !struck_by_own_summoner;
+		// HB-0724: never on a player in god mode, found by the id as well since a field or a tick carries no session.
+		const client_session* striking_player = source.player != nullptr ? source.player : find_session(source.id);
+		const bool struck_by_god = striking_player != nullptr && in_god_mode(*striking_player);
+		const bool may_turn = harmful && !killed && source.id != 0 && !struck_by_own_summoner && !struck_by_god;
 		bool retaliate = may_turn && victim.target_id == 0 && victim.state != npc::ai_state::chase &&
 		                 (victim.wander_radius > 0 || victim.is_aggressive);
 		// creature_after_hit (HB-0395), the blow landed; then, survived, creature_before_retaliate may turn it on its
@@ -1053,8 +1061,9 @@ namespace hb::server
 		// HB-0630: a bolt swing's blow lands for nothing; the bolt is the damage.
 		const int damage =
 			swing.bolt.has_value() ? 0 : roll_swing_damage(session, swing.rolled_type, swing.output_scale, target_defense);
-		// Wear on both sides, outside apply_health_delta: metal met metal, which a spell must not inherit.
-		if (target_player != nullptr)
+		// Wear on both sides, outside apply_health_delta: metal met metal, which a spell must not inherit. A god-mode
+		// target (HB-0724) takes no blow, so its armour takes no wear.
+		if (target_player != nullptr && !in_god_mode(*target_player))
 		{
 			apply_armor_wear(*target_player);
 		}
@@ -1544,7 +1553,10 @@ namespace hb::server
 		{
 			const int landed = landed_shot_damage(arrow.raw_damage, player_defense(*target_player),
 			                                      target_player->statuses);
-			apply_armor_wear(*target_player);
+			if (!in_god_mode(*target_player))
+			{
+				apply_armor_wear(*target_player); // a god-mode target (HB-0724) takes no blow, so no wear
+			}
 			outcome = apply_health_delta(*target_player, -landed, source, nullptr, now, damage_delivery::arrow);
 		}
 		else
@@ -1931,8 +1943,9 @@ namespace hb::server
 	void world_runtime::creature_attack(npc& subject, client_session& target, double now, std::uint8_t attack_type,
 	                                    bool adds_critical_bonus)
 	{
-		// A target that started loading a map mid-swing (HB-0151): no blow, no armour wear.
-		if (arrival_protected(target, now))
+		// A target that started loading a map mid-swing (HB-0151) or went into god mode (HB-0724): no blow, no armour
+		// wear.
+		if (shuns_creatures(target, now))
 		{
 			broadcast_swing_resolution(hb::shared::net::swing_resolution{.attacker_id = subject.entity.id(),
 			                                                             .target_id = target.entity.id(),
@@ -1974,8 +1987,9 @@ namespace hb::server
 		{
 			return;
 		}
-		// A target still loading the map is not swung at (HB-0151): no swing, no cadence; the next decision drops it.
-		if (victim.player != nullptr && arrival_protected(*victim.player, now))
+		// A target still loading the map (HB-0151) or in god mode (HB-0724) is not swung at: no swing, no cadence; the
+		// next decision drops it.
+		if (victim.player != nullptr && shuns_creatures(*victim.player, now))
 		{
 			return;
 		}

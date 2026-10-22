@@ -1,0 +1,26 @@
+{
+  "id": "HB-0723",
+  "summary": "New GM tag art, and a BOT tag for MCP agent-driven characters (debug-only agent flag)",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    7,
+    4,
+    13,
+    11,
+    1
+  ],
+  "author": "pm",
+  "created": "2026-10-22T21:37:04Z",
+  "updated": "2026-10-22T22:43:43Z",
+  "links": {
+    "commits": [
+      "4234cac4"
+    ],
+    "files": [],
+    "tickets": []
+  },
+  "body": "The user's new GM tag art replaces `sprites/effects/gm_tag`, and a new BOT tag marks characters driven by an MCP testing agent, so players and the user can tell agent-driven characters apart in game.\n\nDone so far (2026-10-22, verified from disk): `effects.hba` `sprites/effects/gm_tag` is now the 128x44 `working/gm_effect_2_small.png` (was 199x72), and a new `sprites/effects/bot_tag` holds the 128x37 `working/bot_effect_small.png`. Both are one-frame sheets with pivot (0,0); pixel compare 0 differences. Not deployed yet (the user's client holds the archives).\n\nDesign (user rulings, 2026-10-22: \"It will be a default mode specifically when an MCP is connected with an agent, the agent can send the command freely, so gate the command via debug only\"; \"A simple packet flag is fine from the MCP agent\"):\n- Client, inside `DEF_CLAUDE_TESTING` only: when an MCP agent connects to the bridge, the client sends a client -> server agent-flags message with bot = on; it is the default for an agent-driven client.\n- Server, inside `DEF_CLAUDE_TESTING` only (Debug servers; `dev_servers.py` defaults to Debug): the handler marks the session as a bot and announces it through the existing GM-mode byte (`entity_appeared::gm_mode`, `entity_gm_mode_changed`, `src/shared/net/protocol.h:2575-2584` as of 2026-10-22), widened to 0 none / 1 GM / 2 bot. A Release server has no handler.\n- Client draws `bot_tag` for 2 where it draws `gm_tag` for 1 (world overlay and chat lead, `gm_tag_art`).\n\n**Done when:** a Debug client driven by an agent shows BOT over its character to another client, GM characters show the new GM art, Release builds contain none of the bot path, and the user approves the look.\n\nSource: user, 2026-10-22, during HB-0721 testing.\n\n**Workbench fault filed, 2026-10-22:** replace_entry kept gm_tag's old 199x72 frame rect after the image changed to 128x44 (fixed here with update_frame). Filed on hba-workshop's board as WB-0036, C:\\Users\\ShadowEvil\\source\\Helbreath-SDL\\hba-workshop\\.claude\\tickets\\WB-0036.json.\n\n**In-game test, 2026-10-22 (tester, two Debug clients at arefarm):** verified: BOT drawn over the agent-driven Pool01 and the new GM art over Pool02, seen from the other client (build/screenshots/hb0724/a1_gm_view.jpg); GM wins over bot; whisper lines lead with the BOT / GM tag (a3_gm_whisper_from_bot2.png, a3_bot_whisper_from_gm.png); the say-line wire carries speaker_gm 2 / 1. Not drawn: the chat dialog's Local list shows no tag for any speaker, GM included; the dialog has never drawn the GM tag (no gm_tag use in chat_dialog / ui_chat_log), so this is not a regression; whether to add it is the user's call. Release builds verified free of agent_flags (worldserver.exe, client.pdb); world self-test 3105/3105.\n\n**Done, 2026-10-22:** committed 4234cac4 (verified in game and by review; see the test entry above). Open choice for the user: the chat dialog's Local list draws no GM or BOT tag (never did).\n"
+}

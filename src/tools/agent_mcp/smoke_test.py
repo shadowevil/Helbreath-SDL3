@@ -427,6 +427,9 @@ class fake_bridge(threading.Thread):
             return {"id": rid, "ok": True, "result": {
                 "sky_time_override": None if t01 == "off" else t01, "sky_time01": 0.1 if t01 == "off" else t01,
                 "map_light": "cycle"}}
+        if cmd == "set_god":
+            on = bool((request.get("args") or {}).get("on"))
+            return {"id": rid, "ok": True, "result": {"god": on, "flags_wanted": 3 if on else 1, "sent": True}}
         if cmd == "path_bench":
             args = request.get("args") or {}
             return {"id": rid, "ok": True, "result": {
@@ -850,6 +853,16 @@ off_day = rpc("tools/call", {"name": "hb_set_time_of_day", "arguments": {"t01": 
 check("'off' returns to the server clock", "OFF" in off_day["result"]["content"][0]["text"], off_day)
 bad_day = rpc("tools/call", {"name": "hb_set_time_of_day", "arguments": {"t01": 2}})
 check("an out-of-range time is refused before the wire", bad_day["result"].get("isError") is True, bad_day)
+
+god_on = rpc("tools/call", {"name": "hb_set_god", "arguments": {"on": True}})
+wire = [r for r in bridge.seen if r["cmd"] == "set_god"][-1]["args"]
+check("hb_set_god sends {on: true} and reports the flags", wire == {"on": True}
+      and "god ON" in god_on["result"]["content"][0]["text"] and "0x03" in god_on["result"]["content"][0]["text"], god_on)
+god_off = rpc("tools/call", {"name": "hb_set_god", "arguments": {"on": False}})
+check("hb_set_god off reports god off", "god off" in god_off["result"]["content"][0]["text"], god_off)
+for bad in ({}, {"on": "yes"}, {"on": True, "extra": 1}):
+    refused_god = rpc("tools/call", {"name": "hb_set_god", "arguments": bad})
+    check("hb_set_god refuses {}".format(bad), refused_god["result"].get("isError") is True, refused_god)
 
 bench = rpc("tools/call", {"name": "hb_path_bench", "arguments": {
     "fixture": ".claude/scratch/client/smoke.fixture", "repeats": 2}})

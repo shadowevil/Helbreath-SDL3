@@ -99,6 +99,12 @@ namespace hb::client
 		void end_smoke() override;
 		[[nodiscard]] bool ground_depth_available() const override;
 		[[nodiscard]] bool begin_smoke_depth(const smoke_noise* noise, const ground_depth& depth) override;
+		[[nodiscard]] bool water_available() const override;
+		[[nodiscard]] bool begin_water_mask() override;
+		void draw_water_chunk(const texture& chunk, int dest_x, int dest_y) override;
+		void end_water(const water_pass& pass) override;
+		[[nodiscard]] bool begin_water_fish() override;
+		void end_water_fish() override;
 		void begin_draw_bounds() override;
 		[[nodiscard]] bool end_draw_bounds(rect& bounds) override;
 #ifdef DEF_CLAUDE_TESTING
@@ -249,6 +255,13 @@ namespace hb::client
 		static constexpr float ground_dropped = 0.0f; // and this part is discarded
 		static constexpr float smoke_plain = 1.0f;    // the shader's plain flag: the texture as drawn, no noise
 		static constexpr float smoke_noised = 0.0f;   // the field broken up by the noise
+		// the water surface (HB-0714): the world copy at t0, the view mask at t1, the fish layer at t2 (HB-0721);
+		// area, motion, look, froth, fish lines
+		static constexpr std::uint32_t water_shader_samplers = 3;
+		static constexpr std::size_t water_uniform_floats = 20;
+		static constexpr std::uint8_t water_dry_level = 0; // the mask's clear: no water, 16 px or more up the bank
+		static constexpr std::uint8_t water_fish_clear_level = 0; // the fish layer's clear: black, adds no light
+		static constexpr float water_unused_uniform = 0.0f;       // the fish line's spare lanes
 		// the anti-aliasing sampler (HB-0396): one band line, output px plus a share of one texel
 		static constexpr std::uint32_t aa_shader_samplers = 1;            // the sprite at t0
 		static constexpr std::size_t aa_uniform_floats = 4;               // band px, texel share, pair blend, unused
@@ -331,11 +344,15 @@ namespace hb::client
 		                                                    std::uint32_t uniform_buffers, std::string_view what);
 		// The POINT sampler every stamp is read through; false when it cannot be created.
 		[[nodiscard]] bool ensure_point_sampler(std::string_view what);
+		// A clamped sampler, POINT or LINEAR; nullptr (logged) when it cannot be created.
+		[[nodiscard]] SDL_GPUSampler* create_clamped_sampler(bool linear, std::string_view what);
 		// A render state for `shader` that also binds `sampled` (a stamp) at t1, or binds nothing extra when null.
 		// `sampled_second`, when set, is bound at t2 after it (the walk-behind test also reads the footprint mask).
+		// `sampler` replaces the point sampler for every binding (the water mask is read LINEAR).
 		[[nodiscard]] SDL_GPURenderState* create_render_state(SDL_GPUShader* shader, SDL_Texture* sampled,
 		                                                      std::string_view what,
-		                                                      SDL_Texture* sampled_second = nullptr);
+		                                                      SDL_Texture* sampled_second = nullptr,
+		                                                      SDL_GPUSampler* sampler = nullptr);
 		// Pushes `params` at the uniform slot and binds the state; false on failure.
 		[[nodiscard]] bool bind_render_state(SDL_GPURenderState* state, std::span<const float> params,
 		                                     std::string_view what);
@@ -492,6 +509,22 @@ namespace hb::client
 		SDL_GPUShader* m_smoke_depth_shader = nullptr;
 		SDL_GPURenderState* m_smoke_depth_state = nullptr;
 		bool m_smoke_depth_failed = false;
+
+		// The water surface (HB-0714): the view mask the caller draws its chunks into, a copy of the world layer the
+		// pass reads (it cannot read the target it writes), and the state binding the mask. Shader or state failing
+		// latches the water still; the state is dropped wherever the mask is recreated.
+		SDL_Texture* m_water_mask = nullptr;
+		SDL_Texture* m_water_scene = nullptr;
+		SDL_Texture* m_water_fish = nullptr; // HB-0721: the fish drawn additively onto black, bound at t2
+		int m_water_w = 0;
+		int m_water_h = 0;
+		bool m_water_mask_active = false; // begin_water_mask redirected drawing; end_water owes the restore
+		bool m_water_fish_active = false; // begin_water_fish redirected drawing; end_water_fish owes the restore
+		SDL_GPUShader* m_water_shader = nullptr;
+		SDL_GPURenderState* m_water_state = nullptr;
+		SDL_GPUSampler* m_linear_sampler = nullptr;
+		bool m_water_failed = false;
+		[[nodiscard]] bool ensure_water_targets();
 
 		// The anti-aliasing sampler (HB-0396): the plain build serves the world state, -D UI_SEAM the UI seam state,
 		// -D PAIR_BLEND the UI pair state, -D CIRCLE_RIM the circle clip. Strengths are percents (aa_strength_steps).

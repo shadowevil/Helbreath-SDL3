@@ -1522,6 +1522,22 @@ TOOLS = [
 		},
 	},
 	{
+		"name": "hb_set_god",
+		"description": "Turn bot god mode on or off for this attached testing agent (HB-0724): the client folds it "
+		               "into the agent_flags it tells the server, which refuses god without the bot flag and drops it "
+		               "when the agent detaches. Kept across world re-entry and a logout while attached. Works on any "
+		               "screen: before the world is entered it stores the wish and replies sent:false. Replies with "
+		               "god, the flags now wanted and whether they were sent. hb_get_state reports agent_god "
+		               "in the world. Debug only.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"on": {"type": "boolean", "description": "true = god mode on, false = off"},
+			},
+			"required": ["on"],
+		},
+	},
+	{
 		"name": "hb_path_bench",
 		"description": "Time the click-to-move pathfinder candidates (HB-0398) on the LIVE map from where the player "
 		               "stands: a short and a long walk, a click on ground nothing can reach and a click on a creature, "
@@ -2790,7 +2806,7 @@ BATCH_ALLOWED = {
 	# The world tools: look up what is around (entities, a tile's pixel), act on it (click an entity, walk to a
 	# tile, set the sky), so "list, click, wait" is one call.
 	"hb_entities", "hb_click_entity", "hb_tile_to_screen", "hb_walk_to", "hb_set_time_of_day", "hb_set_audio",
-	"hb_cast_at", "hb_path_bench", "hb_inject",
+	"hb_set_god", "hb_cast_at", "hb_path_bench", "hb_inject",
 }
 
 JOURNAL_DRAIN_KEYS = ("client", "channels", "types", "exclude_types", "max", "from_ms", "to_ms", "after_seq",
@@ -2809,6 +2825,7 @@ WORLD_TOOL_KEYS = {
 	"hb_walk_to": ("client", "x", "y", "wait", "timeout_ms"),
 	"hb_set_time_of_day": ("client", "t01"),
 	"hb_set_audio": ("client", "master_muted", "master", "music", "effects", "persist"),
+	"hb_set_god": ("client", "on"),
 	"hb_set_status": ("client", "status", "seconds", "target_id"),
 	"hb_set_item_tint": ("client", "display_id", "rgb", "mode"),
 	"hb_cast_at": ("client", "object_id", "spell", "timeout_ms"),
@@ -2922,6 +2939,8 @@ def world_tool_problem(tool, arguments):
 		for key in ("master_muted", "persist"):
 			if key in arguments and not isinstance(arguments[key], bool):
 				return "hb_set_audio {} must be true or false (got {!r})".format(key, arguments[key])
+	if tool == "hb_set_god" and not isinstance(arguments.get("on"), bool):
+		return "hb_set_god needs 'on': true or false (got {!r})".format(arguments.get("on"))
 	if tool == "hb_set_time_of_day":
 		try:
 			parse_time_of_day(arguments.get("t01"))
@@ -3645,6 +3664,15 @@ def run_world_tool(name, arguments, target):
 		text = "sky time override {} (sky_time01 now {}, map light {})".format(
 			"OFF - the server's clock" if override is None else "{:g}".format(override),
 			result.get("sky_time01"), result.get("map_light"))
+		return {"content": text_content(label(target) + text)}
+
+	if name == "hb_set_god":
+		result, error = require_bridge(target, "set_god", {"on": arguments["on"]})
+		if error:
+			return tool_error(error)
+		text = "god {} (flags wanted {:#04x}, {})".format(
+			"ON" if result.get("god") else "off", result.get("flags_wanted", 0),
+			"sent" if result.get("sent") else "NOT sent yet - goes out when the link is up")
 		return {"content": text_content(label(target) + text)}
 
 	if name == "hb_set_audio":

@@ -79,7 +79,7 @@ namespace hb::server
 		line.speaker_name = session.name;      // RAW: server-authored content is never localized on the wire
 		line.channel = request.channel;
 		line.speaker_side = static_cast<std::uint8_t>(side);
-		line.speaker_gm = session.gm_mode ? 1 : 0;
+		line.speaker_gm = announced_gm_mode(session);
 		line.text = std::string(trimmed); // shortcodes stay unresolved - substitution is a client render step
 		broadcast_chat(session, line);
 		log_chat_line(session, request.channel, line.text, nullptr);
@@ -269,7 +269,7 @@ namespace hb::server
 		received.direction = net::whisper_direction::received;
 		received.correspondent_name = sender.name;
 		received.correspondent_side = static_cast<std::uint8_t>(sender.entity.get_faction());
-		received.correspondent_gm = sender.gm_mode ? 1 : 0;
+		received.correspondent_gm = announced_gm_mode(sender);
 		received.text = recipient_jumbles ? scrambled : text;
 		recipient.conn.queue_message(received.serialize());
 
@@ -277,7 +277,7 @@ namespace hb::server
 		echo.direction = net::whisper_direction::sent;
 		echo.correspondent_name = recipient.name; // the recipient's own spelling, whatever case the sender typed
 		echo.correspondent_side = static_cast<std::uint8_t>(recipient.entity.get_faction());
-		echo.correspondent_gm = recipient.gm_mode ? 1 : 0;
+		echo.correspondent_gm = announced_gm_mode(recipient);
 		echo.text = sender_jumbles ? scrambled : text;
 		sender.conn.queue_message(echo.serialize());
 

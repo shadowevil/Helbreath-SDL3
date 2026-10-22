@@ -28,6 +28,7 @@ namespace hb::client
 		network,           // the once-per-frame network pump
 		render,            // the whole game render (every render_* row below is inside it)
 		render_map,        // world layer bind and clear, ground tiles, debug ground overlays
+		render_fish,       // the HB-0721 ambient fish: their steps and their draw into the fish layer (carved out of render_map)
 		render_smoke,      // the HB-0348 teleport motes and the HB-0411 aim patch smoke: a rebuild when the set changed, then their draws
 		render_items,      // splashes, light gathering, the depth-sorted draw list
 		render_occluders,  // the HB-0341 occluder stamp

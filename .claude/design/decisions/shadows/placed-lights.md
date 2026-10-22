@@ -78,8 +78,10 @@ says" question this file exists to answer._
 - **Per-map lighting environments (2026-07-04, user).** `stage/client/data/map_environments.json`
   (loader: map_environment.h/.cpp, boot-loaded, non-fatal) lists maps EXEMPT from the day-night
   cycle: `indoor_maps` pin the world light to plain noon (building interiors never darken, lamps
-  stay dark) and `night_maps` pin to full night (underground dungeons: always the moonlit dark, the
-  night vignette, glowing lamps). update() applies the pin every frame over the clock/slider, so
+  stay dark) and `dungeon_maps` (named `night_maps` until 2026-10-22, HB-0721) pin to full night
+  (underground dungeons: always the moonlit dark, the night vignette, glowing lamps; they also get no
+  ambient fish). The user trimmed the list to the 7 real dungeons on 2026-10-22: 2ndmiddle, maze,
+  toh1-3 and abaddon now live the full cycle. update() applies the pin every frame over the clock/slider, so
   warping between environments just works; unlisted maps live the full cycle. A map listed in both
   keeps its first entry and logs a warning. Verified by capture: the town at slider-night renders
   noon when listed indoor, and at slider-noon renders night when listed night.

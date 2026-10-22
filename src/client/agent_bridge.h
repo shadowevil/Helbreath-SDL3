@@ -44,6 +44,12 @@ namespace hb::client
 			return m_listener.is_open();
 		}
 
+		// An MCP agent is connected right now (HB-0723: such a client tells the server it is a bot).
+		[[nodiscard]] bool has_client() const
+		{
+			return m_client.is_open();
+		}
+
 		// Accepts a connection, dispatches complete command lines and settles pending waits. Never blocks.
 		// `frame_rendered` is false when this frame drew nothing (a minimized window): the back buffer is stale.
 		void poll(game& active_game, renderer& target, bool frame_rendered);
@@ -81,6 +87,7 @@ namespace hb::client
 			tile_to_screen,
 			walk_to,
 			set_time_of_day,
+			set_god,
 			set_audio,
 			inject_message,
 			path_bench,
@@ -116,6 +123,7 @@ namespace hb::client
 			{"tile_to_screen", command::tile_to_screen},
 			{"walk_to", command::walk_to},
 			{"set_time_of_day", command::set_time_of_day},
+			{"set_god", command::set_god},
 			{"set_audio", command::set_audio},
 			{"inject_message", command::inject_message},
 			{"path_bench", command::path_bench},
@@ -396,12 +404,13 @@ namespace hb::client
 
 		// The world commands: each reads its arguments into a request, and the active screen answers it.
 		// entities {kinds?, radius?, max?, on_screen?}; tile_to_screen / walk_to {x, y} (a map TILE);
-		// set_time_of_day {t01: 0..1 | "off"}.
+		// set_time_of_day {t01: 0..1 | "off"}; set_god {on: bool} (HB-0724).
 		static void run_world(const json& args, command which, game& active_game, json& result, std::string& error);
 		[[nodiscard]] static bool read_world_request(const json& args, command which, agent_world_request& out,
 		                                             std::string& error);
 		[[nodiscard]] static bool read_entities_filter(const json& args, agent_world_request& out, std::string& error);
 		[[nodiscard]] static bool read_time_of_day(const json& args, agent_world_request& out, std::string& error);
+		[[nodiscard]] static bool read_god(const json& args, agent_world_request& out, std::string& error);
 		// path_bench {fixture?, repeats?} (HB-0398): the pathfinder candidates timed on the live map; ixture (an
 		// absolute path) also saves what was timed, for the path_bench tool to replay in any configuration.
 		[[nodiscard]] static bool read_path_bench(const json& args, agent_world_request& out, std::string& error);

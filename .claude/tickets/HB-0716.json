@@ -1,0 +1,27 @@
+{
+  "id": "HB-0716",
+  "summary": "Seed fish item values (1999 prices) and a fishing drop table",
+  "status": "in_review",
+  "severity": "medium",
+  "owner_area": "sql",
+  "target_patch": "backlog",
+  "tags": [
+    7,
+    14,
+    5,
+    8
+  ],
+  "author": "pm",
+  "created": "2026-10-22T04:51:05Z",
+  "updated": "2026-10-22T04:54:13Z",
+  "links": {
+    "commits": [],
+    "files": [
+      ".claude/design/plans/fishing_profession.md"
+    ],
+    "tickets": [
+      "HB-0715"
+    ]
+  },
+  "body": "Seed the fish item values and a fishing drop table, the data half of HB-0715. User, 2026-10-21: \"Use the 1999 prices as the fish values, with the guesses for sardines, walleye and tench, and seed the drop table from them.\" Today items 136-145 all hold `value` 2 (measured: `SELECT ... FROM items`, 2026-10-21).\n\n| item (id) | value | source |\n|---|---|---|\n| raw_crucian_carp (137) | 200 | 1999 Item2.cfg:186 |\n| raw_sardines (138) | 300 | guess |\n| raw_gray_mullet (145) | 500 | 1999 :190 |\n| raw_walleye (136) | 650 | guess |\n| raw_salmon (143) | 800 | 1999 :188 |\n| raw_tench (140) | 1000 | guess |\n| raw_red_carp (139) | 1200 | 1999 :182 |\n| raw_blue_sea_bream (142) | 2000 | 1999 :187 |\n| raw_red_sea_bream (144) | 2000 | 1999 :189 |\n| raw_golden_carp (141) | 3000 | 1999 :184 (GoldCarp) |\n\nDrop table: a new `drop_tables` row `fishing`, rolls 1, with one `drop_table_entries` row per fish, weight = 600000 / value (3000, 2000, 1200, 923, 750, 600, 500, 300, 300, 200), qty 1-1, always_drops 0. Base chances follow from the weights (30.7% ... 2.0%, plan sect. 2). Difficulty is derived from value at run time by the fishing code, so no column is added. Only the raw fish values change; cooked fish keep theirs.\n\n**Done when:** a new append-only world data migration sets the ten values and adds the table; after a dev boot, SELECT shows the values and 10 entries with those weights; forge_drift.py shows no drift.\n\nSource: `.claude/design/plans/fishing_profession.md` sect. 2.\n\n**Verified, 2026-10-22:** world_boot_verify.py --no-build PASS on a fresh hb_verify_boot schema set: 0128 applied, content hash e142f4b3...4dbd3d equals its header; items 136-145 hold the ticket values; drop_tables 8 fishing with entries 18-27 at the ticket weights (sql agent scratch run). Not yet applied to the dev schema (next dev boot).\n"
+}

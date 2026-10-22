@@ -190,6 +190,7 @@ and `2b-reusable-flows.md`. Only what those lack:
 
 - **Request a pool account from the PM** (SendMessage to `main`: purpose and how long). The kit
   is level 8, int 26, 5 unspent points, dagger / shield / boots worn, wizard hat, potions, meat, slime jelly,
+  a short bow with 1000 arrows, a pick axe, raw walleye x10 and Aresden's Hero Cap (seen in Pool01's bag, 2026-10-22),
   10000 gold, and heal, stamina_recovery, defense_shield and recall. The kit is seeded, not earned: say so in
   the report.
   **Three kit facts that are by design, not findings** (HB-0256): the character starts at 30 HP so a potion,

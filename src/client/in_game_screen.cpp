@@ -245,6 +245,7 @@ namespace hb::client
 		// say never enters the log - it goes over the speaker's head instead, anchored to their entity
 		m_chat.m_on_say = [this](const hb::shared::net::chat_message& line) { m_say.speak(line); };
 		m_chat.m_gm_tag = &m_gm_tag; // HB-0479: the tag before a GM-mode speaker's line
+		m_chat.m_bot_tag = &m_bot_tag; // HB-0723: and before a bot's
 		// The dead speak on neither channel; a predicate, since death and revive are set in many places.
 		m_chat.m_viewer_dead = [this]() { return m_player_dead; };
 		m_world_host = std::move(world_host);
@@ -262,6 +263,9 @@ namespace hb::client
 		{
 			return false;
 		}
+#ifdef DEF_CLAUDE_TESTING
+		m_agent_flags_sent = 0; // HB-0723: a fresh link starts with no flags; sync_agent_flags re-sends once entered
+#endif
 		// Prime the content cache before the world_enter claim, so item and creature caches land first.
 		m_connection.queue(m_context.content
 		                       .build_request(std::string(hb::shared::net::cache_default_locale),
@@ -698,6 +702,18 @@ namespace hb::client
 			const auto load_t1 = std::chrono::steady_clock::now();
 #endif
 			m_map_ready = m_tiles.build(m_context.target, sheets, m_map.tile_id, overlay_sheets, overlay_cells);
+			// before the trim: the water reads its rocky tiles' art from the sheets the atlas just decoded. Off, it
+			// keeps nothing; turned on later, the world draw reads the map then (draw_map's caller)
+			if (m_context.graphics.animated_water)
+			{
+				ensure_water_tiles();
+				m_water.reset(m_map, sheets, m_water_tiles);
+			}
+			else
+			{
+				m_water.clear();
+			}
+			m_fish.clear(); // never the previous map's fish
 			sheets.trim(); // the atlas holds its copy now, so the cache may drop what is over its budget
 #ifdef DEF_CLAUDE_TESTING
 			const auto load_t2 = std::chrono::steady_clock::now();
@@ -727,10 +743,23 @@ namespace hb::client
 		{
 			hb::log::warning("could not load map '{}': {}", m_map_name, error.what());
 			m_map_ready = false;
+			m_water.clear(); // never the previous map's water over this one
+			m_fish.clear();
 		}
 
 		load_map_objects();
 		// update() reconciles the minimap dialog each frame against the setting and the map's minimap data.
+	}
+
+	void in_game_screen::ensure_water_tiles()
+	{
+		// read once per session, on the first map that wants animated water; a bad table stays bad (logged once)
+		if (m_water_tiles_read)
+		{
+			return;
+		}
+		m_water_tiles_read = true;
+		static_cast<void>(m_water_tiles.load(m_context.archives.read_data(water_tiles::data_entry)));
 	}
 
 	void in_game_screen::load_map_objects()
@@ -1474,7 +1503,7 @@ namespace hb::client
 		{
 			m_light.set_time_of_day(light_default_time, 0.0);
 		}
-		else if (m_map_light == map_environment::map_light::night)
+		else if (m_map_light == map_environment::map_light::dungeon)
 		{
 			m_light.set_time_of_day(light_night_time, 0.0);
 		}
@@ -2289,6 +2318,39 @@ namespace hb::client
 				if (m_map_ready)
 				{
 					tiles_drawn = draw_map(target);
+					// HB-0714: the water ripples the ground alone; sprites, shadows and the light all land over it
+					if (m_context.graphics.animated_water)
+					{
+						if (!m_water.is_loaded())
+						{
+							// turned on mid-map: the rocky tiles' art is read now, past the load's trim. The
+							// decode is the player's own choice, so it is scoped as a load, not reported as a hitch
+							const tile_sheet_load_scope load_scope;
+							ensure_water_tiles();
+							m_water.reset(m_map, m_context.world.tiles, m_water_tiles);
+							m_context.world.tiles.trim();
+						}
+						const bool water_shown = m_water.prepare(target, m_camera.origin_x(), m_camera.origin_y(),
+						                                         m_camera.view_width(), m_camera.view_height(),
+						                                         frame_seconds);
+#ifdef DEF_CLAUDE_TESTING
+						lap.split(frame_section::render_map);
+#endif
+						// HB-0721: the fish layer, drawn before the pass that adds it under the surface
+						const float fish_gain = step_and_draw_fish(target, water_shown, frame_seconds);
+#ifdef DEF_CLAUDE_TESTING
+						lap.split(frame_section::render_fish);
+#endif
+						if (water_shown)
+						{
+							m_water.draw(target, fish_gain);
+						}
+					}
+					else if (m_water.is_loaded())
+					{
+						m_water.clear(); // turned off: the chunk cache is freed
+						m_fish.clear();
+					}
 				}
 #ifdef DEF_CLAUDE_TESTING
 				lap.split(frame_section::render_map);

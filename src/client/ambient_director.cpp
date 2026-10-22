@@ -79,7 +79,7 @@ namespace hb::client
 			return m_rain_outdoor_ids;
 		case map_environment::map_light::indoor:
 			return m_rain_indoor_ids;
-		case map_environment::map_light::night:
+		case map_environment::map_light::dungeon:
 		default:
 			return {};
 		}

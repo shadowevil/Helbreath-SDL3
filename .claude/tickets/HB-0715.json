@@ -1,0 +1,27 @@
+{
+  "id": "HB-0715",
+  "summary": "Fishing profession: rod on any water tile, bobber pull-under, click to catch",
+  "status": "in_progress",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "backlog",
+  "tags": [
+    7,
+    13,
+    4,
+    14,
+    11,
+    8
+  ],
+  "author": "pm",
+  "created": "2026-10-22T04:45:22Z",
+  "updated": "2026-10-22T04:58:36Z",
+  "links": {
+    "commits": [],
+    "files": [
+      ".claude/design/plans/fishing_profession.md"
+    ],
+    "tickets": []
+  },
+  "body": "Build the fishing secondary profession as designed with the user in the browser simulation on 2026-10-21 (user: \"The bobber loop feels right\"). The rod is an inventory item used on any water tile; a bobber floats, nibbles dip it, and on the real pull it goes under for a short window in which the player clicks it to catch the fish. A hidden catch chance (the 1999 shape: climbs each tick, mastery minus difficulty, capped at 99) decides when the real pull comes; mastery against the fish widens the window. No character animation.\n\nThe design, numbers and area split are in `.claude/design/plans/fishing_profession.md` (sections 1-4); water and ambient fish in `.claude/design/plans/water_and_fish.md`; the 1999 rules in `.claude/design/plans/skills.md` (skill 1, Fishing).\n\n| piece | owner | note |\n|---|---|---|\n| catch tables per map, rod item, fish items | sql | species, size, difficulty, weight |\n| authoritative loop: cast check, chance ticks, pull timing, strike check, catch, mastery | server | the client never decides a catch |\n| rod use, cast cursor, bobber art at baked sizes, dips and pull-under, strike by click | client | lure of a nearby ambient fish is cosmetic |\n| cast / pull events / strike / result messages | client + server | contract agreed first; events bundled |\n\nSimulation values (tuning knobs, unverified in game): strike window 450-1050 ms; chance tick 500 ms; nibbles every 0.5-1.4 s; cast needs 8 px from the bank.\n\nNot known yet: real species and per-map tables, cast range, cancel rules, server latency allowance for the strike (plan sect. 5).\n\n**Done when:** a player with a rod can cast on any water tile, sees nibbles and the pull-under, catches a fish by clicking the bobber in the window (verified in the running client over the bridge), a wrong strike or a missed window loses the fish, and mastery rises on a qualifying catch.\n\nSource: design session 2026-10-21, `.claude/scratch/pm/fishing/preview/make_fishing_sim.py`.\n\n**Design, 2026-10-21:** fish value decides difficulty, never a gate; mastery only eases it. A fishing drop table (existing drop_tables / drop_table_entries) holds re-authorable base chances seeded from value (weight ~ 1/value). Proposed seed for items 136-145 (all value 2 today): plan `.claude/design/plans/fishing_profession.md` sect. 2. Needs: a fishing row in `professions`, the item values, the drop table.\n\n**Decisions, 2026-10-22:** bobbers visible to others from v1; one catch table (drop table 8) for all maps; rod wears per catch, no cooldown; cast range = attack_reach_tiles (15, circle). Server proposal and contract: plan sect. 6. Open: trainer NPC. Implementation starts on its own branch after the HB-0714/0716 PR merges.\n\n**Decision, 2026-10-22:** Fishing is trained by the Cooking trainer (user). Cooking is npc_offerings row 4110: creature 53, kind 9, profession 2; fishing adds a matching row with profession 3.\n"
+}

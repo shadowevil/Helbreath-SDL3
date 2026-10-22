@@ -27,6 +27,8 @@ namespace hb::client
 			return "render";
 		case frame_section::render_map:
 			return "render_map";
+		case frame_section::render_fish:
+			return "render_fish";
 		case frame_section::render_smoke:
 			return "render_smoke";
 		case frame_section::render_items:

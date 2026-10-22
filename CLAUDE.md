@@ -192,7 +192,7 @@ Findings are filed as tickets; chat is where they are reported, and a finding th
   A small doc fault gets fixed as you go, and you say you did.
 - **Every database magic value goes to the wiki** (user rule, 2026-10-06: "Going forward any magic value in the
   database such as a item type, npc faction npc flag etc... Should have that understanding sent to the wiki agent to
-  avoid misunderstanding how things work"): in the same wave the PM sends the `hb-wiki-documentation` session the
+  avoid misunderstanding how things work"): in the same wave the PM sends the `hba-documentation` session (renamed from `hb-wiki-documentation`, user 2026-10-22) the
   table and column, value -> meaning, and the defining file. Agents report new values with their changelog bullets. Script settings files count too (user, 2026-10-07); the
   wiki is for devs ("basically we want to know what types, flags etc... the game will accept and work with").
 - **HBA Workbench faults** go to its owner's board, via the `hba-workshop` / `hba-lib` sessions.

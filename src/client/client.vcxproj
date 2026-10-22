@@ -260,6 +260,10 @@
     <ClCompile Include="tile_sheet_set.cpp" />
     <ClCompile Include="tile_variant.cpp" />
     <ClCompile Include="teleport_smoke.cpp" />
+    <ClCompile Include="water_surface.cpp" />
+    <ClCompile Include="water_fish.cpp" />
+    <ClCompile Include="water_bake.cpp" />
+    <ClCompile Include="water_tiles.cpp" />
     <ClCompile Include="destination_aim.cpp" />
     <ClCompile Include="tap_marker.cpp" />
     <ClCompile Include="world_connection.cpp" />
@@ -431,6 +435,7 @@
     <ClInclude Include="light_field.h" />
     <ClInclude Include="light_shaders.h" />
     <ClInclude Include="smoke_shader.h" />
+    <ClInclude Include="water_shader.h" />
     <ClInclude Include="aa_shaders.h" />
     <ClInclude Include="light_source.h" />
     <ClInclude Include="loading_screen.h" />
@@ -474,6 +479,10 @@
     <ClInclude Include="tile_sheet_set.h" />
     <ClInclude Include="tile_variant.h" />
     <ClInclude Include="teleport_smoke.h" />
+    <ClInclude Include="water_surface.h" />
+    <ClInclude Include="water_fish.h" />
+    <ClInclude Include="water_bake.h" />
+    <ClInclude Include="water_tiles.h" />
     <ClInclude Include="destination_aim.h" />
     <ClInclude Include="tap_marker.h" />
     <ClInclude Include="window.h" />

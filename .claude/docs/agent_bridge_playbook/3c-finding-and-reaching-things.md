@@ -42,8 +42,13 @@ and take a closed key set (an unknown key is refused, naming the valid ones).
   (0 and 1 are midnight, 0.5 noon), `"off"` returns to the server's clock (the next `world_clock` push snaps to it).
   Client-only: no packet, the server's clock is untouched, and the server's pushes are ignored while it is set. The
   reply gives the override, the `sky_time01` now drawn and the map's `map_light`; **it only shows on a
-  `map_light: "cycle"` map** (`indoor` and `night` maps hold their own light). `hb_get_state` reports
+  `map_light: "cycle"` map** (`indoor` and `dungeon` maps hold their own light). `hb_get_state` reports
   `sky_time_override` (null while following the server). Put it back with `"off"` when you are done.
+- **`hb_set_god {on}`** turns bot god mode on or off for the attached agent (Debug only; HB-0724): the client sends it
+  to the server inside `agent_flags` (bit 1, refused without the bot bit). It works on any screen: before the world is
+  entered it stores the wish and replies `sent: false`, and the flags go out on entry. The wish is kept by the game, so
+  it survives a logout to character select and re-entry, and is cleared when the agent detaches. The reply gives `god`,
+  `flags_wanted` and `sent`; `hb_get_state` reports `agent_god` (in the world).
 - **Cast at an entity: `hb_cast_at {object_id, spell?, timeout_ms?}`** (HB-0361; replaces aiming a spell at a tile,
   where 3 of 22 casts landed). It does the two clicks of a cast (Gotchas below) with no pixel: arms `spell` through the
   spell book (opens it, finds the circle page, clicks the row, closes it again so it does not cover the aim), resolves

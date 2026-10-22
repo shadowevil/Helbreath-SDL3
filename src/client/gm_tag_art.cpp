@@ -18,14 +18,14 @@ namespace hb::client
 			return;
 		}
 		m_tried = true;
-		loaded_sprite source = archives.load_sprite(sprite_path);
+		loaded_sprite source = archives.load_sprite(m_path);
 		if (source.empty() || source.frames.empty())
 		{
-			hb::log::warning("gm tag sprite '{}' missing - GM mode draws no tag", sprite_path);
+			hb::log::warning("tag sprite '{}' missing - it draws no tag", m_path);
 			return;
 		}
 		std::unique_ptr<texture> sheet = target.create_texture(source.rgba.data(), source.width, source.height, false);
-		m_sprite = std::make_unique<sprite>(std::string(sprite_path), std::move(sheet), std::move(source.frames));
+		m_sprite = std::make_unique<sprite>(std::string(m_path), std::move(sheet), std::move(source.frames));
 		m_sprite->enable_sharp(std::move(source.rgba), source.width, source.height, resampler);
 		const hb::shared::sprite_sheet::sprite_frame frame = m_sprite->get_frame(0);
 		m_frame_width = std::max(1, static_cast<int>(frame.width));

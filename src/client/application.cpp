@@ -288,6 +288,7 @@ namespace hb::client
 			if (m_bridge.is_listening())
 			{
 				m_bridge.poll(m_game, m_renderer, has_drawable_area);
+				m_game.agent_attached(m_bridge.has_client()); // HB-0723: the in-game screen flags this client as a bot
 			}
 			lap.split(frame_section::bridge);
 #endif

@@ -64,6 +64,23 @@ namespace hb::server
 		subject.closing_in = false;
 	}
 
+	bool world_runtime::shuns_creatures(const client_session& session, double now)
+	{
+		return arrival_protected(session, now) || in_god_mode(session);
+	}
+
+	void world_runtime::release_creature_locks_on(std::uint32_t player_id, double now)
+	{
+		// The chase-drop owns letting go (its hooks and state reset); this only brings the decision forward.
+		for (npc& creature : m_npcs)
+		{
+			if (creature.target_id == player_id)
+			{
+				creature.next_decision_time = std::min(creature.next_decision_time, now);
+			}
+		}
+	}
+
 	void world_runtime::switch_target(npc& subject, std::uint32_t target_id)
 	{
 		if (subject.state != npc::ai_state::chase || subject.target_id == 0)
@@ -347,10 +364,10 @@ namespace hb::server
 		{
 			return false;
 		}
-		// Invisibility hides from creatures too (spells.md 4.67), and a player still loading the map is not
-		// hunted (HB-0151); the chase-drop agrees with both.
+		// Invisibility hides from creatures too (spells.md 4.67), and a player still loading the map (HB-0151) or in
+		// god mode (HB-0724) is not hunted; the chase-drop agrees with all three.
 		if (concealed_from_viewer(terms.self, subject.entity.id(), candidate.entity.id(), identity) ||
-		    arrival_protected(candidate, terms.now))
+		    shuns_creatures(candidate, terms.now))
 		{
 			return false;
 		}
@@ -596,8 +613,9 @@ namespace hb::server
 				target_map_id = target_player->map_id;
 				target_x = target_player->entity.tile_x();
 				target_y = target_player->entity.tile_y();
-				// A player under arrival grace is dropped through the concealment exit: still there, not ours.
-				target_concealed = arrival_protected(*target_player, now) ||
+				// A player under arrival grace or in god mode is dropped through the concealment exit: still there,
+				// not ours.
+				target_concealed = shuns_creatures(*target_player, now) ||
 				                   concealed_from_viewer(viewer, subject.entity.id(), target_player->entity.id(),
 				                                         game::identity_of_player(target_player->entity));
 			}
@@ -1171,11 +1189,12 @@ namespace hb::server
 		creature_victim victim;
 		if (client_session* player = find_session(target_id))
 		{
-			// a player target must be settled on its tile and past its arrival grace, and a dead one is no longer struck
+			// a player target must be settled on its tile, past its arrival grace and out of god mode; a dead one is no
+			// longer struck
 			victim.player = player;
 			victim.tile = {player->entity.tile_x(), player->entity.tile_y()};
 			victim.ready = !player->dead && player->map_id == subject.map_id && now >= player->settled_at_seconds &&
-			               !arrival_protected(*player, now);
+			               !shuns_creatures(*player, now);
 			return victim;
 		}
 		if (npc* creature = find_npc(target_id); creature != nullptr && !creature->dead)

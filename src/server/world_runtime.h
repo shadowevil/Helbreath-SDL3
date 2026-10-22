@@ -213,6 +213,11 @@ namespace hb::server
 		// the world; and the setter, false when the character is not in the world.
 		[[nodiscard]] std::optional<bool> gm_teleport_of(std::int64_t character_id) const;
 		bool set_gm_teleport(std::int64_t character_id, bool on);
+		// HB-0724, for the /god command: an entered character's GM god mode, nullopt when it is not in the world; and
+		// the setter, answering the god mode now in force (a Debug bot's own god bit may hold it on) or nullopt when
+		// the character is not in the world. Turning it on drops every creature's lock on it.
+		[[nodiscard]] std::optional<bool> gm_god_of(std::int64_t character_id) const;
+		std::optional<bool> set_gm_god(std::int64_t character_id, bool on);
 
 		// --- world controls (HB-0568: the offline demo's commands) ---
 		// Each runs the game's own path, so its effects and packets match play. World thread only: call them from a
@@ -785,7 +790,8 @@ namespace hb::server
 			double arrival_grace_until = 0.0;
 			bool dead = false;                // killed and awaiting a player-triggered revive: immovable, cannot act,
 			                                  // and never persisted as a death state (save writes the revived state)
-			// Vital pools, computed from stats at enter; HP is authoritative here and mirrored by entity_hp.
+			// Vital pools, computed from stats at enter; HP is authoritative here and mirrored by entity_hp. Harm lowers
+			// current_hp only through apply_health_delta, where the god-mode gate (HB-0724) stands.
 			int current_hp = 1;
 			int max_hp = 1;
 			int current_mp = 0;
@@ -966,6 +972,16 @@ namespace hb::server
 			// HB-0479: GM mode (the gm_tag, world chat to everyone). On at every world enter when the effective role
 			// is >= gm_role_level, off until /gm on or the next enter; never persisted.
 			bool gm_mode = false;
+#ifdef DEF_CLAUDE_TESTING
+			// HB-0723: an MCP-driven testing agent (agent_flags). Announced as gm_mode_bot unless in GM mode; ends with
+			// the session, never persisted.
+			bool bot = false;
+			// HB-0724: agent_flag_god, held only while bot is set. Read only through in_god_mode.
+			bool bot_god = false;
+#endif
+			// HB-0724: /god on - no harm lands and no creature hunts this GM. Off at every enter, never persisted. Read
+			// only through in_god_mode.
+			bool gm_god = false;
 			// HB-0678: /teleport on - a middle click moves this GM (gm_teleport_request). Off at every login, never persisted.
 			bool gm_teleport = false;
 			// HB-0568: set_invulnerable; every harmful health change lands as zero. Never persisted.
@@ -1587,6 +1603,13 @@ namespace hb::server
 		// and a move ends the grace only once the step is accepted (a stale old-map step is refused).
 		[[nodiscard]] static bool input_ends_arrival_grace(hb::shared::net::message_id id);
 		[[nodiscard]] static bool arrival_protected(const client_session& session, double now);
+		// HB-0724: god mode, by /god or a bot's agent_flag_god. No harm lands and no creature hunts the player.
+		[[nodiscard]] static bool in_god_mode(const client_session& session);
+		// Whether creatures leave this player alone: under arrival grace or in god mode. Every creature's acquire,
+		// chase and strike asks it, so they agree.
+		[[nodiscard]] static bool shuns_creatures(const client_session& session, double now);
+		// HB-0724: every creature locked on this player decides at once; the chase-drop then lets it go.
+		void release_creature_locks_on(std::uint32_t player_id, double now);
 		void begin_arrival_grace(client_session& session, double now);
 		void end_arrival_grace(client_session& session);
 		// Claims a preload ticket and spawns the character, re-checking the tile for occupancy at claim time and
@@ -4070,6 +4093,9 @@ namespace hb::server
 		// HB-0638: an invulnerable creature refuses a forced swing, a staff bolt, a single-target and an area spell,
 		// a harmful status and creature prey, with no hit, number or aggro.
 		[[nodiscard]] static bool self_test_invulnerable_target(hb::shared::db::database& world, map_service& maps);
+		// HB-0724: god mode - every damage path lands 0 and no death; afflictions still land; no prey, retaliation,
+		// summon defence or strike; on drops a chase; off restores; the bot bit needs bit 0.
+		[[nodiscard]] static bool self_test_god_mode(hb::shared::db::database& world, map_service& maps);
 		// HB-0629: the path wire (request, result, world_enter tail, archetypes blob) round trips and ids.
 		[[nodiscard]] static bool self_test_path_choice_wire();
 		// HB-0629: the creation set at a first entry, every choice refusal, the free low-INT spell grant, the bag-only
@@ -5408,6 +5434,14 @@ namespace hb::server
 		void send_chat_commands(client_session& session);
 		// HB-0479, world enter: a session in GM mode is told so itself (entity_gm_mode_changed, own id, 1), once.
 		void send_own_gm_mode(client_session& session);
+		// HB-0723: the gm_mode byte observers are shown: gm_mode_gm, else gm_mode_bot (Debug builds), else none.
+		[[nodiscard]] static std::uint8_t announced_gm_mode(const client_session& session);
+		// Tells the character and everyone who sees it its announced_gm_mode (entity_gm_mode_changed).
+		void announce_gm_mode(client_session& session);
+#ifdef DEF_CLAUDE_TESTING
+		// HB-0723 (agent_flags): sets or clears the session's bot flag and announces it. Entered sessions only.
+		void handle_agent_flags(client_session& session, const hb::shared::net::agent_flags& request);
+#endif
 		// The audit as one atomic unit: the hb_player chat_command_log row (id `log_id`; logged_at is the column's
 		// default) and a chat_command_log_items row per item the command created.
 		[[nodiscard]] static write_unit chat_command_audit_unit(const client_session& session,

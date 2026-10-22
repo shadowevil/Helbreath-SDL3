@@ -115,6 +115,20 @@ namespace hb::client
 			return m_current != nullptr ? m_current->agent_local_identity() : screen::agent_identity{};
 		}
 
+		// Agent bridge: tell the active screen whether an agent is connected (see screen::agent_attached).
+		void current_screen_agent_attached(bool attached, bool god)
+		{
+			if (m_current != nullptr)
+			{
+				m_current->agent_attached(attached, god);
+			}
+		}
+
+		[[nodiscard]] bool current_screen_agent_flags_in_sync(std::uint8_t wanted) const
+		{
+			return m_current != nullptr && m_current->agent_flags_in_sync(wanted);
+		}
+
 		// Agent bridge: ask the active screen for a testing kill (see screen::agent_debug_kill).
 		[[nodiscard]] bool current_screen_debug_kill()
 		{
