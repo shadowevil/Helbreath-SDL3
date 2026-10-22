@@ -1,0 +1,24 @@
+{
+  "id": "HB-0713",
+  "summary": "Player models in 3D: MPFB2 bodies rendered to high-quality sprites",
+  "status": "wont_do",
+  "severity": "medium",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [
+    7,
+    4,
+    16
+  ],
+  "author": "pm",
+  "created": "2026-10-21T19:48:19Z",
+  "updated": "2026-10-22T01:42:54Z",
+  "links": {
+    "commits": [],
+    "files": [
+      ".claude/design/plans/player_models_3d.md"
+    ],
+    "tickets": []
+  },
+  "body": "Rebuild body_male / body_female as MPFB2 models in Blender 5.2 (project-local profile under\n`working/player_models/blender_user`), rendered back to sprites. Gate: 99% exact-pixel match at native size, then 4x.\nPlan: `.claude/design/plans/player_models_3d.md`.\n\nStage 1 (camera calibration), first numbers 2026-10-21, male stand_peace, stand-in body with arms down:\n- elevation 29.6-30.0 deg and scale 37 px/m, the same under both turn directions (measured)\n- mean silhouette IoU 0.61 (from 0.46 unfitted); limited by pose and bulk, not the camera\n- turn direction and a 23-28 deg facing offset are not yet settled: they trade against the 1999 stand pose\n  (a twisted stance), so they need the pose fit of stage 3\nCode: `working/player_models/calib/calibrate.py`, `run_calibrate.py`.\n\n## Scrapped 2026-10-21 (user)\n\nBoth sprite-quality routes are scrapped: \"the 3D route is still not there unless we pay for someone to do it.\nWe're going to scrap both idea's\".\n\n- **Interpolation fine-tune** (RIFE 4.26 on all Helbreath sprites, 18000 steps, 4.7 h): held-out exact-pixel match\n  10.64% stock -> 10.84% fine-tuned, 0% of frames at 99%+ (measured). Plateaued by step 4000. A two-frame gap hides\n  pixels neither neighbour holds, so exact match is out of reach for interpolation.\n- **3D player models** (MPFB2 + Blender studio with a live WebGL view, IK doll pose): best silhouette match against the\n  equip dolls 0.72 IoU male, 0.67 female (measured), against a 99% gate. Closing that gap needs hand modelling work.\n\nEverything stays on disk for reference (gitignored): `working/sprite_training/` (weights, dashboard, results) and\n`working/player_models/` (calibration, studio, bakes, the project-local Blender profile with MPFB2).\n\nFiles deleted 2026-10-21 on the user's word (\"Go ahead and scrap the files as well\"): `working/sprite_training/` and\n`working/player_models/` (supersedes \"stays on disk\" above), and the plan `player_models_3d.md`. The numbers above are\nwhat remains.\n"
+}

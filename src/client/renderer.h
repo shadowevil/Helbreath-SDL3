@@ -160,6 +160,25 @@ namespace hb::client
 		float erosion = 0.0f;       // how much of the thin edge the noise may eat
 	};
 
+	// The water surface pass for one frame (HB-0714), in world-layer target pixels. The look is the caller's.
+	struct water_pass
+	{
+		float origin_x = 0.0f;   // where world (0,0) lands in the target, so the waves stay put as the camera moves
+		float origin_y = 0.0f;
+		float time = 0.0f;       // shader time: seconds times the ripple speed
+		float strength = 0.0f;   // ripple shift in map px
+		float size = 1.0f;       // ripple wavelength scale
+		float sparkle = 0.0f;
+		float shimmer = 0.0f;
+		float flow = 0.0f;       // river drift, signed
+		float foam = 0.0f;       // shore foam opacity
+		float reach = 1.0f;      // how far the foam bands reach
+		float suds = 0.0f;       // open-water whitecaps
+		float softness = 0.0f;   // bubble edge softness
+		float room_cap = 1.0f;   // the mask alpha's full scale: px of room to the nearest edge
+		float edge_clearance = 0.0f; // px a refracted sample keeps from an edge (sub-sample spread + texel reach)
+	};
+
 	// Which pixels of a ground-level draw the occluder stamp lets through (HB-0355). The stamp only says which large
 	// object owns a pixel; whether the ground draws in front of that object is decided per source tile by the caller.
 	enum class ground_cover
@@ -448,6 +467,17 @@ namespace hb::client
 		// begin_smoke under the occluder mask; a null `noise` draws the texture plainly (sprite x tint). False =
 		// nothing is masked (no stamp this frame, or no shader). Closed by end_smoke.
 		[[nodiscard]] virtual bool begin_smoke_depth(const smoke_noise* noise, const ground_depth& depth) = 0;
+
+		// --- the water surface (HB-0714) ---
+		// Whether the water shader can run here; false = the water stays still, as before.
+		[[nodiscard]] virtual bool water_available() const = 0;
+		// Inside the world layer: draws now go to the view mask (world layer size, cleared to dry land) until
+		// end_water. False = nothing opened; draw nothing into it and skip end_water.
+		[[nodiscard]] virtual bool begin_water_mask() = 0;
+		// Draws one baked chunk into the open mask, replacing what is there: its alpha is data (room), not opacity.
+		virtual void draw_water_chunk(const texture& chunk, int dest_x, int dest_y) = 0;
+		// Closes the mask and runs the pass over the world layer drawn so far, back on the world layer.
+		virtual void end_water(const water_pass& pass) = 0;
 
 		// Collects the union of every textured draw's destination rect (draw space) until the end; false when
 		// nothing was drawn. The bubble measures the local player's layers with it. Not nestable.

@@ -1,0 +1,27 @@
+{
+  "id": "HB-0720",
+  "summary": "Authored light fixtures (designate a source, set its intensity) with a light painter tool",
+  "status": "in_progress",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    7,
+    4,
+    12,
+    8
+  ],
+  "author": "pm",
+  "created": "2026-10-22T19:24:31Z",
+  "updated": "2026-10-22T20:32:06Z",
+  "links": {
+    "commits": [],
+    "files": [
+      ".claude/design/plans/tile_lighting.md"
+    ],
+    "tickets": [
+      "HB-0714"
+    ]
+  },
+  "body": "Authored light fixtures for map tiles and map objects (torches, lamps, braziers, lanterns, crystals), fed into the client's existing lighting system, with a local authoring tool in the style of the water tile painter (HB-0714).\n\nUser, 2026-10-22: \"start a side conversation looking into lighting and how we can add lighting to tiles similarly to how we are adding the water shader? We already have a lighting system, so we just need to tap into it. Some light fixtures are objects, some are tiles. I want to be able to author them like we are doing here.\"\n\nStage 1 (this ticket while in_progress): investigation and design only, written to `.claude/design/plans/tile_lighting.md`. No code or asset changes until the user answers the plan's open questions.\n\n**Decisions (user, 2026-10-22):** the tool is separate; lamps are an authored light type; painted-on lighting is decided case by case from a gathered list; animated objects and items follow their frames; there is no emitter cap until it is measured; tile lights are retired, because those fixtures are objects now. All six are recorded in plan sect. 0.\n\n**Painted-on lighting gathered** (plan sect. 2; sheets and scripts in `build/lighting_candidates/`):\n- braziers 725, 727 and 728: 45 placements on godh\n- lit windows on 1024, 1025, 1028 and 1029\n- crystals 1033-1036 (unplaced)\n- campfire 1038 (unplaced, no painted flame)\n- tile wall glows 15735 and 15818 on the always-night dungeons\n- inferniab lava\n\n**2026-10-22, later.** The user set the aim: \"designate a light source, and adjust it's intensity, fitting nicely into the system already in place\", and \"Try not to invent the wheel\". The plan has been simplified to match:\n- **Data:** the existing `light_emitters.json` schema, plus `frames`, `casts_shadows` and `hidden_by_sprites`. No type system.\n- **Tool:** the water painter's frame plus a light gizmo.\n\nRules recorded: indoor maps are ignored, and a light tile carries the lit tiles around it.\n\nThe dungeon sweep found 190 painted wall lamps, all still tile art, in clusters A-I across aresdend1, elvined1, dglv2-4, middled1n/x, toh1-3 (`build/lighting_candidates/dungeon_wall_lamps.png`). It also found fire stands 143, 288, 289 and 637, a green lamp post 646, and skull braziers 879 and 911. The wall lamps being tiles conflicts with the decision to move tile fixtures to objects; that is open question 1 in the plan.\n\n**Decisions 10-11 (user, 2026-10-22).** A light can be keyed three ways:\n- `object_id`: unchanged.\n- `tile_id`: the light follows that tile onto every map that uses it, authored once on each cluster's anchor tile, with offsets that may reach into the neighbouring cells.\n- `map` + `tile_x`/`tile_y`: a one-off spot, which can also switch off a tile light there.\n\nObjects stay straightforward; tiles get the special handling (cluster, anchor, map-load scan, overrides, and a check for an anchor tile placed outside its cluster). The dungeon wall lamps are lit as tiles.\n\n**Plan review (2026-10-22, read-only Opus agent; I checked its findings against the code).** 16 gaps, all folded into the plan.\n\nTwo blockers. With today's loader, either of these clears every light, 480 and 583 included (`light_emitters.cpp:107-110, 138-142`):\n- a `map` entry\n- a light missing a radius\n\nPhase 1 therefore starts with a tolerant loader that ships before any new data.\n\nThe majors:\n- `pool_brightness` needs a separate `pool_scale`, because one `intensity` drives the pool, beam rung, shadow and halo/core.\n- The flame bloom ignores depth.\n- Tile lights need a depth row.\n- The tool reuse was overstated: the light preview and object layer are new.\n- The export must merge by key.\n- Live reload needs an override path plus a safe swap.\n- `frames` needs `extra_seconds` and the current frame's pivot.\n- The anchor check was not built anywhere.\n\nTwo new open questions: whether shadows follow the pool, and whether the flame depth test applies to the existing lamps.\n\n**Decision 13 (user, 2026-10-22):** \"Shadows follow the pool, and the flame depth test applies to every lamp, including 480 and 583.\"\n\n**Deferred, not in scope (user, 2026-10-22):** \"If there is no visible lamp we can leave it for now.\" These stay as painted, with no light authored:\n- toh1 clusters F (tiles 38262, 38263, 38309, 38310, 38358; 43 placements)\n- toh1 cluster G (the same tiles plus 38591; 18 placements)\n- any other lit wall that has no visible fixture\n\nThe cases can be revisited later from `build/lighting_candidates/halos.py`.\n"
+}

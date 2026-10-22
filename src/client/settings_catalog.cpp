@@ -193,7 +193,7 @@ namespace hb::client::settings_catalog
 
 		// --- the table: label, control, hint, section AND binding on one row, so a mismatch shows ---------
 
-		constexpr std::array<entry, 9> graphics_entries{{
+		constexpr std::array<entry, 10> graphics_entries{{
 			{setting_id::resolution, kind::dropdown, "settings.row_resolution", "settings.hint_resolution",
 			 section_display,
 			 [](const settings_bundle& values) {
@@ -297,6 +297,13 @@ namespace hb::client::settings_catalog
 			 "settings.hint_invisibility_ripple", section_quality,
 			 [](const settings_bundle& values) { return setting_value::from_bool(values.graphics.invisibility_ripple); },
 			 [](settings_bundle& values, setting_value chosen) { values.graphics.invisibility_ripple = chosen.as_bool(); },
+			 live_graphics},
+
+			// read live by the world draw (HB-0714): unticked, the water is the still tile art and nothing bakes
+			{setting_id::animated_water, kind::toggle, "settings.row_animated_water", "settings.hint_animated_water",
+			 section_quality,
+			 [](const settings_bundle& values) { return setting_value::from_bool(values.graphics.animated_water); },
+			 [](settings_bundle& values, setting_value chosen) { values.graphics.animated_water = chosen.as_bool(); },
 			 live_graphics},
 		}};
 

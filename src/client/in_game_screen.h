@@ -53,6 +53,8 @@
 #include "teleport_smoke.h"  // the smoke over teleport tiles (HB-0348)
 #include "tile_atlas.h"
 #include "tile_variant.h"
+#include "water_surface.h"   // the animated water (HB-0714)
+#include "water_tiles.h"     // which tiles show water, for it
 #include "weather.h"
 #include "world_connection.h"
 #include "ui_colors.h"
@@ -2123,6 +2125,10 @@ namespace hb::client
 
 		hb::shared::game::map_data m_map;
 		tile_atlas m_tiles;
+		water_surface m_water; // the map's water mask, baked per chunk, and the pass that ripples it
+		water_tiles m_water_tiles; // which tiles show water (data/water_tiles.json), read by ensure_water_tiles
+		bool m_water_tiles_read = false;
+		void ensure_water_tiles();
 		bool m_map_ready = false;
 		// Seasonal tile re-skin: the active holiday's overlay, loaded lazily and reloaded only on a change.
 		hb::shared::game::holiday m_active_holiday = hb::shared::game::holiday::none;

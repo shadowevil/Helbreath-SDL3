@@ -57,6 +57,7 @@ namespace hb::client::settings_catalog
 		shadows,
 		tree_sway,
 		invisibility_ripple,
+		animated_water,
 
 		// --- interface ---
 		ui_scale,

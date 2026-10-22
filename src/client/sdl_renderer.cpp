@@ -5,6 +5,7 @@
 #include "frame_timing.h"  // gated internally by DEF_CLAUDE_TESTING
 #include "light_shaders.h" // the in-code fragment shaders - there are no shader files to ship
 #include "smoke_shader.h"  // the teleport smoke shader (HB-0348)
+#include "water_shader.h"  // the water surface shader (HB-0714)
 
 #include "shared/util/log.h"
 
@@ -668,6 +669,7 @@ namespace hb::client
 		}
 		destroy_stamp_reader(m_walk_state);
 		destroy_stamp_reader(m_smoke_depth_state);
+		destroy_stamp_reader(m_water_state); // before the mask it binds (below)
 		if (m_column_state != nullptr)
 		{
 			SDL_DestroyGPURenderState(m_column_state);
@@ -728,9 +730,16 @@ namespace hb::client
 					SDL_ReleaseGPUShader(device, aa);
 				}
 			}
-			if (m_point_sampler != nullptr)
+			if (m_water_shader != nullptr)
 			{
-				SDL_ReleaseGPUSampler(device, m_point_sampler);
+				SDL_ReleaseGPUShader(device, m_water_shader);
+			}
+			for (SDL_GPUSampler* const sampler : {m_point_sampler, m_linear_sampler})
+			{
+				if (sampler != nullptr)
+				{
+					SDL_ReleaseGPUSampler(device, sampler);
+				}
 			}
 #ifdef DEF_CLAUDE_TESTING
 			if (m_probe_shader != nullptr)
@@ -739,9 +748,12 @@ namespace hb::client
 			}
 #endif
 		}
-		if (m_world_target != nullptr)
+		for (SDL_Texture* const layer : {m_world_target, m_water_mask, m_water_scene})
 		{
-			SDL_DestroyTexture(m_world_target);
+			if (layer != nullptr)
+			{
+				SDL_DestroyTexture(layer);
+			}
 		}
 		if (m_light_target != nullptr)
 		{
@@ -1246,37 +1258,45 @@ namespace hb::client
 
 	bool sdl_renderer::ensure_point_sampler(std::string_view what)
 	{
-		if (m_point_sampler != nullptr)
+		if (m_point_sampler == nullptr)
 		{
-			return true;
+			// POINT filtering, as for a stamp's own texture
+			m_point_sampler = create_clamped_sampler(false, what);
 		}
+		return m_point_sampler != nullptr;
+	}
+
+	SDL_GPUSampler* sdl_renderer::create_clamped_sampler(bool linear, std::string_view what)
+	{
 		SDL_GPUDevice* const device = gpu_device();
 		if (device == nullptr)
 		{
-			return false;
+			return nullptr;
 		}
-		// POINT filtering, as for a stamp's own texture; clamped so the edge cannot wrap
+		// clamped so the edge cannot wrap
+		const SDL_GPUFilter filter = linear ? SDL_GPU_FILTER_LINEAR : SDL_GPU_FILTER_NEAREST;
 		SDL_GPUSamplerCreateInfo sampler_info{};
-		sampler_info.min_filter = SDL_GPU_FILTER_NEAREST;
-		sampler_info.mag_filter = SDL_GPU_FILTER_NEAREST;
+		sampler_info.min_filter = filter;
+		sampler_info.mag_filter = filter;
 		sampler_info.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
 		sampler_info.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
 		sampler_info.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
 		sampler_info.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
-		m_point_sampler = SDL_CreateGPUSampler(device, &sampler_info);
-		if (m_point_sampler == nullptr)
+		SDL_GPUSampler* const sampler = SDL_CreateGPUSampler(device, &sampler_info);
+		if (sampler == nullptr)
 		{
 			log::warning("{}: SDL_CreateGPUSampler failed: {}", what, SDL_GetError());
-			return false;
+			return nullptr;
 		}
 #ifdef DEF_CLAUDE_TESTING
 		frame_timing::get().note(frame_mark::gpu_state_creates);
 #endif
-		return true;
+		return sampler;
 	}
 
 	SDL_GPURenderState* sdl_renderer::create_render_state(SDL_GPUShader* shader, SDL_Texture* sampled,
-	                                                      std::string_view what, SDL_Texture* sampled_second)
+	                                                      std::string_view what, SDL_Texture* sampled_second,
+	                                                      SDL_GPUSampler* sampler)
 	{
 		std::array<SDL_GPUTextureSamplerBinding, 2> bindings{};
 		SDL_GPURenderStateCreateInfo state_info{};
@@ -1296,7 +1316,7 @@ namespace hb::client
 				return nullptr;
 			}
 			bindings[state_info.num_sampler_bindings].texture = sampled_gpu;
-			bindings[state_info.num_sampler_bindings].sampler = m_point_sampler;
+			bindings[state_info.num_sampler_bindings].sampler = sampler != nullptr ? sampler : m_point_sampler;
 			++state_info.num_sampler_bindings;
 		}
 		state_info.sampler_bindings = state_info.num_sampler_bindings > 0 ? bindings.data() : nullptr;
@@ -1801,6 +1821,163 @@ namespace hb::client
 
 	void sdl_renderer::end_smoke()
 	{
+		SDL_SetGPURenderState(m_renderer, nullptr);
+		m_custom_state_bound = false;
+	}
+
+	bool sdl_renderer::water_available() const
+	{
+		// the same capability gate as every custom fragment shader: on SDL_GPU's D3D12 the draws vanish silently
+		return !m_water_failed && depth_lit_available();
+	}
+
+	bool sdl_renderer::ensure_water_targets()
+	{
+		if (m_water_mask != nullptr && m_water_w == m_world_target_w && m_water_h == m_world_target_h)
+		{
+			return true;
+		}
+		// the state binds the mask: dropped FIRST, so a failed create never leaves it holding a freed texture
+		destroy_stamp_reader(m_water_state);
+		for (SDL_Texture** const layer : {&m_water_mask, &m_water_scene})
+		{
+			if (*layer != nullptr)
+			{
+				SDL_DestroyTexture(*layer);
+				*layer = nullptr;
+			}
+			*layer = SDL_CreateTexture(m_renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_TARGET, m_world_target_w,
+			                           m_world_target_h);
+			if (*layer == nullptr)
+			{
+				log::warning("water surface off: target {}x{} failed: {}", m_world_target_w, m_world_target_h,
+				             SDL_GetError());
+				m_water_w = 0;
+				m_water_h = 0;
+				m_water_failed = true; // latched like the shader: no retry, and no log line, every frame
+				return false;
+			}
+			// copied and read 1:1: nearest, and opaque so a copy replaces rather than blends
+			SDL_SetTextureScaleMode(*layer, SDL_SCALEMODE_NEAREST);
+			SDL_SetTextureBlendMode(*layer, SDL_BLENDMODE_NONE);
+#ifdef DEF_CLAUDE_TESTING
+			frame_timing::get().note_texture(m_world_target_w, m_world_target_h);
+#endif
+		}
+		m_water_w = m_world_target_w;
+		m_water_h = m_world_target_h;
+		return true;
+	}
+
+	bool sdl_renderer::begin_water_mask()
+	{
+		// only on the world layer, with nothing else open
+		if (!water_available() || m_world_target == nullptr || m_custom_state_bound || m_water_mask_active
+		    || SDL_GetRenderTarget(m_renderer) != m_world_target)
+		{
+			return false;
+		}
+		if (!ensure_water_targets() || !SDL_SetRenderTarget(m_renderer, m_water_mask))
+		{
+			return false;
+		}
+		m_water_mask_active = true;
+		// dry land everywhere the caller draws no chunk: no water, the distance at its far bank end. The draw colour
+		// is handed back as found, so no later draw inherits the clear's.
+		std::uint8_t held_r = 0;
+		std::uint8_t held_g = 0;
+		std::uint8_t held_b = 0;
+		std::uint8_t held_a = 0;
+		SDL_GetRenderDrawColor(m_renderer, &held_r, &held_g, &held_b, &held_a);
+		// alpha is the room to an edge, none on dry land
+		SDL_SetRenderDrawColor(m_renderer, water_dry_level, water_dry_level, water_dry_level, water_dry_level);
+		SDL_RenderClear(m_renderer);
+		SDL_SetRenderDrawColor(m_renderer, held_r, held_g, held_b, held_a);
+		return true;
+	}
+
+	void sdl_renderer::draw_water_chunk(const texture& chunk, int dest_x, int dest_y)
+	{
+		if (!m_water_mask_active)
+		{
+			return;
+		}
+		// copied, not blended: the chunk's alpha is its room, and a blend would scale its other channels by it
+		SDL_Texture* native = to_sdl(chunk).get_native();
+		float width = 0.0f;
+		float height = 0.0f;
+		if (!SDL_GetTextureSize(native, &width, &height))
+		{
+			return;
+		}
+		SDL_SetTextureColorMod(native, channel_max, channel_max, channel_max);
+		SDL_SetTextureAlphaMod(native, channel_max);
+		SDL_SetTextureBlendMode(native, SDL_BLENDMODE_NONE);
+		SDL_FRect dest_rect{static_cast<float>(dest_x), static_cast<float>(dest_y), width, height};
+		apply_ui_scale(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h);
+		COUNT_DRAW(native);
+		SDL_RenderTexture(m_renderer, native, nullptr, &dest_rect);
+		SDL_SetTextureBlendMode(native, SDL_BLENDMODE_BLEND);
+	}
+
+	void sdl_renderer::end_water(const water_pass& pass)
+	{
+		if (!m_water_mask_active)
+		{
+			return;
+		}
+		m_water_mask_active = false;
+		// the pass reads the ground through a copy: a draw cannot sample the target it writes
+		if (!SDL_SetRenderTarget(m_renderer, m_water_scene))
+		{
+			log::warning("water surface: scene copy target failed: {}", SDL_GetError());
+			static_cast<void>(SDL_SetRenderTarget(m_renderer, m_world_target));
+			return;
+		}
+		COUNT_DRAW(m_world_target);
+		SDL_RenderTexture(m_renderer, m_world_target, nullptr, nullptr);
+		if (!SDL_SetRenderTarget(m_renderer, m_world_target))
+		{
+			log::warning("water surface: world target restore failed: {}", SDL_GetError());
+			return;
+		}
+		if (m_water_state == nullptr)
+		{
+			if (m_water_shader == nullptr)
+			{
+				m_water_shader = create_fragment_shader(water_surface_blobs, water_shader_samplers,
+				                                        depth_shader_uniform_buffers, "water surface");
+			}
+			if (m_linear_sampler == nullptr)
+			{
+				m_linear_sampler = create_clamped_sampler(true, "water surface");
+			}
+			if (m_water_shader == nullptr || m_linear_sampler == nullptr)
+			{
+				m_water_failed = true;
+				return; // the copy left the world as it was: still water
+			}
+			m_water_state = create_render_state(m_water_shader, m_water_mask, "water surface", nullptr,
+			                                    m_linear_sampler);
+			if (m_water_state == nullptr)
+			{
+				log::warning("water surface off: its render state could not be built");
+				m_water_failed = true;
+				return;
+			}
+		}
+		const std::array<float, water_uniform_floats> params{
+			static_cast<float>(m_water_w), static_cast<float>(m_water_h), pass.origin_x, pass.origin_y,
+			pass.time,                     pass.strength,                 pass.size,     pass.sparkle,
+			pass.shimmer,                  pass.flow,                     pass.foam,     pass.reach,
+			pass.suds,                     pass.softness,                 pass.room_cap, pass.edge_clearance};
+		if (!bind_render_state(m_water_state, params, "water surface"))
+		{
+			m_water_failed = true;
+			return;
+		}
+		COUNT_DRAW(m_water_scene);
+		SDL_RenderTexture(m_renderer, m_water_scene, nullptr, nullptr);
 		SDL_SetGPURenderState(m_renderer, nullptr);
 		m_custom_state_bound = false;
 	}

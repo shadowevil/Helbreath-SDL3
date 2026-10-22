@@ -1,0 +1,25 @@
+{
+  "id": "HB-0718",
+  "summary": "Test harness gaps: screenshot cap ownership, pool placement, survival, frame-time window",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "project",
+  "target_patch": "backlog",
+  "tags": [
+    7,
+    16,
+    15,
+    1
+  ],
+  "author": "pm",
+  "created": "2026-10-22T05:12:31Z",
+  "updated": "2026-10-22T16:16:09Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0714"
+    ]
+  },
+  "body": "Test-harness gaps found by the HB-0714 in-game test (2026-10-22). Each one cost a round trip to the PM or a guess.\n\n| gap | effect |\n|---|---|\n| screenshot cap check | `hb_screenshot` refuses every capture when `build/screenshots/` is over 20 MB, even when the bytes are other tasks' files; an agent cannot prune what it does not own. Name the owners in the refusal, or give each agent a subfolder. |\n| pool character position | `player_db.write_position` refuses pool characters (the identity lacks account_created / created flags), so every placement needs the PM. |\n| no survival mode | no invisibility or god mode for a test character; a slime killed Pool01 twice at elvfarm (216,164). |\n| frame_times window | `hb_probe frame_times` returns the whole session; a `from_ms` window would tie a hitch to one action. |\n| unnamed dropdown rows | `hb_widgets` shows the resolution dropdown rows as option_rects without ids, so they are clicked by pixel. |\n| argument names | `hb_set_time_of_day` takes `t01`, `hb_set_audio` `master_muted`, `hb_clients` forget `client`, the enter flow `name`; the playbook should list them. |\n\n**Done when:** each gap is fixed or closed with a reason, and the playbook lists the argument names.\n\nSource: test agent report, HB-0714, 2026-10-22.\n\n**From the HB-0714 test run, 2026-10-22:** (1) player_db.write_position refuses because the world log records map ids while the DB row holds names ('1' vs 'default'); translate ids in write_position. (2) hb_flow logout with a proof file fails for a character that never entered the world. (3) hb_flow.py position-read lacks --identity. (4) frame_times has no since-mark argument (toggle perf.frame as a workaround). (5) no bridge command to place a test character; a map move costs logout + DB write + login.\n"
+}

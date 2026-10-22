@@ -1,0 +1,24 @@
+{
+  "id": "HB-0717",
+  "summary": "Water pass follow-ups: failure latches, edge foam, map edge, cache cap",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "backlog",
+  "tags": [
+    3,
+    4,
+    12
+  ],
+  "author": "pm",
+  "created": "2026-10-22T05:04:05Z",
+  "updated": "2026-10-22T16:11:43Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0714"
+    ]
+  },
+  "body": "Follow-ups from the HB-0714 review (2026-10-22, PASS with nits). None blocks the change; each needs a texture-create failure or is cosmetic.\n\n| item | where (as of 2026-10-22) | what |\n|---|---|---|\n| deep-texture latch | src/client/water_surface.cpp:511-515 | a failed deep texture marks only that chunk dry; every other deep chunk retries the create each frame and spends bake budget. Latch a deep-failed flag. |\n| permanent edge foam | water_surface.cpp:527, :536 | a shore chunk whose create failed stays dry for good, so its baked neighbours show a lasting foam line on the shared edge. |\n| map-edge ripple | water_surface.cpp ~544-546 | the last row and column extend past the map, so the shader ripples whatever lies outside the map; visible only with a margin. |\n| soft cache cap | water_surface.cpp ~525-527 | if begin_water_mask fails, eviction is skipped and the 96-chunk cap is exceeded. |\n| tile_px duplicate | water_surface.h:39 | a private tile_px = 32; use the shared tile geometry constant. |\n\n**Done when:** each item is fixed or closed with a reason, and the client still builds.\n\nSource: review of HB-0714, 2026-10-22.\n\n**Async-bake review nits, 2026-10-22:** water_surface.cpp:272 the catch drops what(), so the warning at :303 cannot say why a bake failed; water_surface.cpp:276-277 a bad_alloc from m_finished.push_back is outside the try, leaving that chunk pending for the map; worker_pool.cpp:62 a non-std exception still ends the process (pre-existing).\n\n**Review follow-up, 2026-10-22:** the Opus re-review of the water_tiles change found one low item, left for later: water_surface.cpp:173 warns once per map CELL (not once per tile id) when a rocky tile's frame falls outside its sheet. That could be hundreds of lines per map load, but only with broken art; dedupe it by id, like the unlisted-id warning at :123-133. Also two lines over 120 chars (water_tiles.cpp:178, water_bake.h:14).\n"
+}

@@ -698,6 +698,17 @@ namespace hb::client
 			const auto load_t1 = std::chrono::steady_clock::now();
 #endif
 			m_map_ready = m_tiles.build(m_context.target, sheets, m_map.tile_id, overlay_sheets, overlay_cells);
+			// before the trim: the water reads its rocky tiles' art from the sheets the atlas just decoded. Off, it
+			// keeps nothing; turned on later, the world draw reads the map then (draw_map's caller)
+			if (m_context.graphics.animated_water)
+			{
+				ensure_water_tiles();
+				m_water.reset(m_map, sheets, m_water_tiles);
+			}
+			else
+			{
+				m_water.clear();
+			}
 			sheets.trim(); // the atlas holds its copy now, so the cache may drop what is over its budget
 #ifdef DEF_CLAUDE_TESTING
 			const auto load_t2 = std::chrono::steady_clock::now();
@@ -727,10 +738,22 @@ namespace hb::client
 		{
 			hb::log::warning("could not load map '{}': {}", m_map_name, error.what());
 			m_map_ready = false;
+			m_water.clear(); // never the previous map's water over this one
 		}
 
 		load_map_objects();
 		// update() reconciles the minimap dialog each frame against the setting and the map's minimap data.
+	}
+
+	void in_game_screen::ensure_water_tiles()
+	{
+		// read once per session, on the first map that wants animated water; a bad table stays bad (logged once)
+		if (m_water_tiles_read)
+		{
+			return;
+		}
+		m_water_tiles_read = true;
+		static_cast<void>(m_water_tiles.load(m_context.archives.read_data(water_tiles::data_entry)));
 	}
 
 	void in_game_screen::load_map_objects()
@@ -2289,6 +2312,25 @@ namespace hb::client
 				if (m_map_ready)
 				{
 					tiles_drawn = draw_map(target);
+					// HB-0714: the water ripples the ground alone; sprites, shadows and the light all land over it
+					if (m_context.graphics.animated_water)
+					{
+						if (!m_water.is_loaded())
+						{
+							// turned on mid-map: the rocky tiles' art is read now, past the load's trim. The
+							// decode is the player's own choice, so it is scoped as a load, not reported as a hitch
+							const tile_sheet_load_scope load_scope;
+							ensure_water_tiles();
+							m_water.reset(m_map, m_context.world.tiles, m_water_tiles);
+							m_context.world.tiles.trim();
+						}
+						m_water.draw(target, m_camera.origin_x(), m_camera.origin_y(), m_camera.view_width(),
+						             m_camera.view_height(), frame_seconds);
+					}
+					else if (m_water.is_loaded())
+					{
+						m_water.clear(); // turned off: the chunk cache is freed
+					}
 				}
 #ifdef DEF_CLAUDE_TESTING
 				lap.split(frame_section::render_map);
