@@ -177,6 +177,7 @@ namespace hb::client
 		float softness = 0.0f;   // bubble edge softness
 		float room_cap = 1.0f;   // the mask alpha's full scale: px of room to the nearest edge
 		float edge_clearance = 0.0f; // px a refracted sample keeps from an edge (sub-sample spread + texel reach)
+		float fish_gain = 0.0f;  // HB-0721: the fish layer's weight; 0 = nothing was drawn into it this frame
 	};
 
 	// Which pixels of a ground-level draw the occluder stamp lets through (HB-0355). The stamp only says which large
@@ -478,6 +479,10 @@ namespace hb::client
 		virtual void draw_water_chunk(const texture& chunk, int dest_x, int dest_y) = 0;
 		// Closes the mask and runs the pass over the world layer drawn so far, back on the world layer.
 		virtual void end_water(const water_pass& pass) = 0;
+		// HB-0721: inside the world layer, before begin_water_mask: draws now go to the fish layer (world layer size,
+		// cleared to black) until end_water_fish; the pass adds it under the surface. False = nothing opened.
+		[[nodiscard]] virtual bool begin_water_fish() = 0;
+		virtual void end_water_fish() = 0;
 
 		// Collects the union of every textured draw's destination rect (draw space) until the end; false when
 		// nothing was drawn. The bubble measures the local player's layers with it. Not nestable.

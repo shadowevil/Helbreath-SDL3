@@ -168,6 +168,8 @@ namespace hb::client
 		bool tap_marker = true;
 		// the water's ripple, shore foam and sparkle (HB-0714); off = the still water of the tile art
 		bool animated_water = true;
+		// the ambient fish under the animated water (HB-0721); they need animated_water, so off with it too
+		bool ambient_fish = true;
 		// user scale of the in-game action bar, applied at render time (the sanctioned draw-scale exception).
 		float action_bar_scale = default_action_bar_scale;
 		// user scale of the in-game dialog windows only, applied at render time

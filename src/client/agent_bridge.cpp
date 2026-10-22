@@ -762,6 +762,7 @@ namespace hb::client
 		case command::tile_to_screen:
 		case command::walk_to:
 		case command::set_time_of_day:
+		case command::set_god:
 		case command::inject_message:
 		case command::path_bench:
 		case command::feed_push:
@@ -1412,6 +1413,18 @@ namespace hb::client
 		return true;
 	}
 
+	bool agent_bridge::read_god(const json& args, agent_world_request& out, std::string& error)
+	{
+		const auto found = args.find("on");
+		if (found == args.end() || !found->is_boolean())
+		{
+			error = "set_god needs 'on': true or false";
+			return false;
+		}
+		out.god = found->get<bool>();
+		return true;
+	}
+
 	bool agent_bridge::read_path_bench(const json& args, agent_world_request& out, std::string& error)
 	{
 		if (!read_arg(args, "fixture", std::string{}, out.fixture_path, error) ||
@@ -1446,6 +1459,9 @@ namespace hb::client
 		case command::set_time_of_day:
 			out.command = agent_world_command::set_time_of_day;
 			return read_time_of_day(args, out, error);
+		case command::set_god:
+			out.command = agent_world_command::set_god;
+			return read_god(args, out, error);
 		case command::inject_message:
 			out.command = agent_world_command::inject_message;
 			return read_injected_messages(args, out, error);

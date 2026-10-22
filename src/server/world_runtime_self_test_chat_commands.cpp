@@ -406,6 +406,42 @@ namespace hb::server
 		          received(traveler, traveler_mark, net::message_id::entity_gm_mode_changed).empty(),
 		      "gm mode: world enter tells a GM its own mode once, and a player nothing");
 
+#ifdef DEF_CLAUDE_TESTING
+		// HB-0723, agent_flags: the wire, the bot announcement, GM precedence, clearing, and ignored extra bits
+		constexpr std::uint8_t ignored_flag_bits = 0x80;
+		const net::agent_flags flags_wire{static_cast<std::uint8_t>(net::agent_flag_bot | ignored_flag_bits)};
+		const net::message flags_message = flags_wire.serialize();
+		const std::optional<net::agent_flags> flags_back = net::agent_flags::deserialize(flags_message);
+		constexpr std::size_t agent_flags_payload_bytes = net::message_id_size + sizeof(std::uint8_t);
+		check(static_cast<int>(net::message_id::agent_flags) == 0x022F &&
+		          flags_message.payload.size() == agent_flags_payload_bytes &&
+		          flags_back.has_value() && flags_back->flags == flags_wire.flags,
+		      "agent flags wire: 0x022F is one u8 of flags");
+		aresden.known_ids.push_back(traveler_object);
+		const std::size_t bot_traveler_mark = mark_of(traveler);
+		const std::size_t bot_aresden_mark = mark_of(aresden);
+		sim.handle_agent_flags(traveler, flags_wire);
+		const std::vector<net::message> bot_seen =
+			received(aresden, bot_aresden_mark, net::message_id::entity_gm_mode_changed);
+		const std::vector<net::message> bot_own =
+			received(traveler, bot_traveler_mark, net::message_id::entity_gm_mode_changed);
+		const std::optional<net::entity_gm_mode_changed> bot_seen_mode =
+			bot_seen.size() == 1 ? net::entity_gm_mode_changed::deserialize(bot_seen[0]) : std::nullopt;
+		const std::optional<net::entity_gm_mode_changed> bot_own_mode =
+			bot_own.size() == 1 ? net::entity_gm_mode_changed::deserialize(bot_own[0]) : std::nullopt;
+		check(traveler.bot && bot_seen_mode.has_value() && bot_seen_mode->object_id == traveler_object &&
+		          bot_seen_mode->gm_mode == net::gm_mode_bot && bot_own_mode.has_value() &&
+		          bot_own_mode->gm_mode == net::gm_mode_bot && announced_gm_mode(traveler) == net::gm_mode_bot,
+		      "agent flags: a bot is announced as gm_mode_bot to the observers and to itself");
+		gm.bot = true;
+		check(announced_gm_mode(gm) == net::gm_mode_gm, "agent flags: a session in GM mode and bot is announced as GM");
+		gm.bot = false;
+		sim.handle_agent_flags(traveler, net::agent_flags{ignored_flag_bits});
+		check(!traveler.bot && announced_gm_mode(traveler) == net::gm_mode_none,
+		      "agent flags: clearing bit 0 clears the bot; the other bits mean nothing");
+		std::erase(aresden.known_ids, traveler_object);
+#endif
+
 		// the command: off, on (any case), toggle, bad_value
 		chat_commands::cmd_gm command;
 		chat_commands::chat_command_context context{sim, gm_character, 0, game::gm_role_level, "gm"};

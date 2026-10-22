@@ -89,7 +89,7 @@ namespace hb::server
 					message.dead = owner->dead ? 1 : 0;
 					message.worn = build_worn(*owner);
 					message.worn_set_visual = static_cast<std::uint8_t>(worn_set_bonus(*owner).persistent_visual);
-					message.gm_mode = owner->gm_mode ? 1 : 0;
+					message.gm_mode = announced_gm_mode(*owner);
 				}
 			}
 			else if (const npc* body = find_npc(subject_id))

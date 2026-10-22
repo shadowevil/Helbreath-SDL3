@@ -53,6 +53,7 @@
 #include "teleport_smoke.h"  // the smoke over teleport tiles (HB-0348)
 #include "tile_atlas.h"
 #include "tile_variant.h"
+#include "water_fish.h"      // the ambient fish under it (HB-0721)
 #include "water_surface.h"   // the animated water (HB-0714)
 #include "water_tiles.h"     // which tiles show water, for it
 #include "weather.h"
@@ -223,8 +224,9 @@ namespace hb::client
 		// the persistent set visual the server computed from the worn gear (game::item_set_bonus; 0 = none)
 		std::uint8_t worn_set_visual = 0;
 		// HB-0479: in GM mode (entity_appeared, then entity_gm_mode_changed): the gm_tag overlay draws on it
-		bool gm_mode = false;
-		bool dead = false;            // an entity that took its killing blow (playing the dying animation)
+		// HB-0723: the byte is gm_mode_none / gm_mode_gm / gm_mode_bot (a bot draws the bot_tag)
+		std::uint8_t gm_mode = hb::shared::net::gm_mode_none;
+		bool dead = false;          // an entity that took its killing blow (playing the dying animation)
 		double fade_elapsed = -1.0;   // corpse fade clock: < 0 = not fading; counts up once retired (entity_vanished)
 		// The last streamed entity_hp (-1 = never sent); recorded for the journal, not drawn (1999 drew no bar).
 		int hp = -1;
@@ -299,6 +301,9 @@ namespace hb::client
 		// Agent-bridge identity: the character this client entered the world as, plus its world object id -
 		// what get_state needs to attribute a client to a character (see screen::agent_local_identity).
 		[[nodiscard]] agent_identity agent_local_identity() const override;
+		// HB-0723: records whether an agent is connected (and HB-0724 whether it wants god); agent_flags follow.
+		void agent_attached(bool attached, bool god) override;
+		[[nodiscard]] bool agent_flags_in_sync(std::uint8_t wanted) const override;
 		// Agent-bridge kill: queues debug_kill_request only; the server's ordinary death messages do the rest.
 		[[nodiscard]] bool agent_debug_kill() override;
 		// Agent-bridge status request: queues debug_status_request only; the server's ordinary status messages do the rest.
@@ -1265,6 +1270,11 @@ namespace hb::client
 		void load_world_map();
 		// Draws ground tiles radially out from the player to the render margin; returns the tile count.
 		std::size_t draw_map(renderer& target);
+		// HB-0721: steps the ambient fish out to the render distance and, when water is under the view, draws them
+		// into the fish layer. Returns the gain the water pass adds that layer at (0 = none drawn).
+		[[nodiscard]] float step_and_draw_fish(renderer& target, bool water_shown, double frame_seconds);
+		static constexpr float no_fish_gain = 0.0f;
+		static constexpr float full_fish_gain = 1.0f; // each fish carries its own 40% (water_fish.cpp)
 		// Loads objects.pak (the object ART) once. Object PLACEMENTS are server-owned: m_map_objects is
 		// filled purely from the object_appeared stream, never from any client-side file.
 		void load_map_objects();
@@ -2126,6 +2136,7 @@ namespace hb::client
 		hb::shared::game::map_data m_map;
 		tile_atlas m_tiles;
 		water_surface m_water; // the map's water mask, baked per chunk, and the pass that ripples it
+		water_fish m_fish;     // the ambient fish it draws under its surface (HB-0721)
 		water_tiles m_water_tiles; // which tiles show water (data/water_tiles.json), read by ensure_water_tiles
 		bool m_water_tiles_read = false;
 		void ensure_water_tiles();
@@ -3104,8 +3115,8 @@ namespace hb::client
 		set_shadow_trail m_set_shadow_trail;
 		[[nodiscard]] std::uint8_t self_set_visual() const;
 		[[nodiscard]] std::uint8_t set_visual_of(const hb::shared::game::entity& subject) const;
-		// HB-0479: is this entity (the local player or a remote one) in GM mode?
-		[[nodiscard]] bool gm_mode_of(const hb::shared::game::entity& subject) const;
+		// HB-0479: this entity's (the local player's or a remote one's) gm_mode_none / gm_mode_gm / gm_mode_bot
+		[[nodiscard]] std::uint8_t gm_mode_of(const hb::shared::game::entity& subject) const;
 		// HB-0479: the gm_tag on every GM-mode character, additive and centred on its body's drawn box; a late pass
 		// over every entity and effect, under only the say bubbles
 		void draw_gm_tags(renderer& target, double extra_seconds);
@@ -3410,8 +3421,10 @@ namespace hb::client
 		std::unique_ptr<sprite> m_arrow_sprite;
 		// HB-0479: the gm_tag art (world overlay + chat tag), loaded on the first draw; our own GM mode, set by
 		// entity_gm_mode_changed naming our id
-		gm_tag_art m_gm_tag;
-		bool m_self_gm_mode = false;
+		gm_tag_art m_gm_tag{gm_tag_art::gm_tag_path};
+		gm_tag_art m_bot_tag{gm_tag_art::bot_tag_path}; // HB-0723: the bot's tag, same overlay and chat lead
+		bool m_self_gm_mode = false;                    // GM only: a bot is not a GM
+		std::uint8_t m_self_tag = hb::shared::net::gm_mode_none; // our own tag value (GM or bot)
 		// The same sheet as a plain texture, for the shadow's turned quad (a sprite keeps its sheet private)
 		std::unique_ptr<texture> m_arrow_shadow_sheet;
 		bool m_arrow_sprite_tried = false;
@@ -3712,6 +3725,11 @@ namespace hb::client
 		agent_walk_track m_agent_walk;
 		agent_walk_outcome m_agent_walk_outcome = agent_walk_outcome::none;
 		std::string_view m_agent_walk_source = agent_walk_source_order;
+		// HB-0723: an MCP agent is connected (agent_attached); per poll_network the server is told to match
+		void sync_agent_flags();
+		bool m_agent_attached = false;
+		std::uint8_t m_agent_flags_sent = 0; // the agent_flags last queued on this link (0 on a fresh one)
+		bool m_agent_god = false;            // HB-0724: the game's god wish, copied in by agent_attached
 		// set_time_of_day (HB-0319): the frozen sky t, or nullopt to follow the server's clock. Lighting only.
 		std::optional<double> m_agent_sky_time_override;
 #endif

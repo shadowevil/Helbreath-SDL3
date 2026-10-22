@@ -10,7 +10,7 @@
 window's repeat is testable), `hb_key {name,shift?,ctrl?,repeat?}`, `hb_modifiers {shift?,ctrl?,alt?}`,
 `hb_text {value}`, `hb_set_text {value}`, `hb_wheel {x,y,space?,notches}`, `hb_wait {ms}`,
 `hb_kill_player`, plus `hb_wait_for`, `hb_batch`, `hb_flow` (sect. 2b), the journal tools (sect. 3b), the world
-tools `hb_entities`, `hb_click_entity`, `hb_tile_to_screen`, `hb_walk_to`, `hb_set_time_of_day` and `hb_cast_at` (sect. 3c),
+tools `hb_entities`, `hb_click_entity`, `hb_tile_to_screen`, `hb_walk_to`, `hb_set_time_of_day`, `hb_set_god` and `hb_cast_at` (sect. 3c),
 `hb_set_audio` (below), `hb_reload_pivots` (re-reads sprite pivots from the watched `.hba` tree; Debug only),
 `hb_path_bench {fixture?,repeats?,raw?}` and `hb_inject {type,...}` (both below). Full schemas in the README.
 `hb_wait` is capped at 10 s by design (the sleep runs in the MCP server; use `hb_wait_for` to wait on the

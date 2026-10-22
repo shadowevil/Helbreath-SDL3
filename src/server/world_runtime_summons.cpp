@@ -100,6 +100,11 @@ namespace hb::server
 		game::combatant_identity foe{};
 		if (const client_session* victim_player = find_session(target_id); victim_player != nullptr)
 		{
+			// HB-0724: no summon is ever set on a player in god mode.
+			if (in_god_mode(*victim_player))
+			{
+				return;
+			}
 			target_alive = !victim_player->dead;
 			target_map = victim_player->map_id;
 			foe = game::identity_of_player(victim_player->entity);

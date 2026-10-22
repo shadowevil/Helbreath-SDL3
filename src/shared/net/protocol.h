@@ -255,6 +255,10 @@ namespace hb::shared::net
 		despawn_placed_object_request = 0x022C, // client: my placed object goes (it lingers its 5 s tail)
 		gm_teleport_request = 0x022D,           // client: GM click-teleport to this tile on my map (HB-0678)
 		gm_teleport_visual = 0x022E,            // server -> observers: a GM stepped from one tile to another (HB-0678)
+#ifdef DEF_CLAUDE_TESTING
+		// LAST id on purpose: Release keeps every other id unchanged. Compiled on both sides in Debug builds only.
+		agent_flags = 0x022F, // client: this session is an MCP-driven testing agent (HB-0723)
+#endif
 	};
 
 	// The inter-server block: [0x0100, 0x0200). Every id in it travels ONLY on the login <-> world link.
@@ -1606,7 +1610,7 @@ namespace hb::shared::net
 		whisper_direction direction = whisper_direction::received;
 		std::string correspondent_name;      // RAW, never localized
 		std::uint8_t correspondent_side = 0; // hb::shared::game::faction as a plain value
-		std::uint8_t correspondent_gm = 0;   // 1 = in GM mode when the line was sent
+		std::uint8_t correspondent_gm = 0;   // gm_mode_none / gm_mode_gm / gm_mode_bot when the line was sent
 		std::string text;                    // shortcodes unresolved
 
 		[[nodiscard]] message serialize() const;
@@ -1866,7 +1870,7 @@ namespace hb::shared::net
 		chat_channel channel = chat_channel::say;
 		std::uint8_t speaker_side = 0; // hb::shared::game::faction, as a plain value (0 = traveler)
 		std::string text;              // <= chat_text_size, ASCII, shortcodes unresolved
-		std::uint8_t speaker_gm = 0;   // APPENDED (HB-0479): 1 = the speaker was in GM mode as the line was sent
+		std::uint8_t speaker_gm = 0;   // APPENDED (HB-0479): gm_mode_none / gm_mode_gm / gm_mode_bot (HB-0723): the speaker's announced mode as the line was sent
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<chat_message> deserialize(const message& received);
@@ -2572,15 +2576,22 @@ namespace hb::shared::net
 		// APPENDED after summon_remaining_ms (HB-0465): the persistent game::item_set_bonus a player's complete worn
 		// set shows (dark_knight_shadow); 0 = none, and always 0 for a creature. Never a per-attack visual.
 		std::uint8_t worn_set_visual = 0;
-		// APPENDED after worn_set_visual (HB-0479): 1 = a player in GM mode (draws the gm_tag); 0 for a creature.
+		// APPENDED after worn_set_visual (HB-0479): gm_mode_none / gm_mode_gm (draws the gm_tag) / gm_mode_bot (HB-0723,
+		// draws the bot tag); 0 for a creature. GM wins when a player is both.
 		std::uint8_t gm_mode = 0;
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<entity_appeared> deserialize(const message& received);
 	};
 
-	// Server -> every client that knows the player, and the player: GM mode turned on or off (HB-0479). 5 bytes:
-	// u32 object_id, u8 gm_mode (0/1).
+	// The gm_mode byte of entity_appeared and entity_gm_mode_changed (HB-0723). The server only ever SENDS
+	// gm_mode_bot from DEF_CLAUDE_TESTING code; the constant stays in every build so a client can decode it.
+	inline constexpr std::uint8_t gm_mode_none = 0; // an ordinary player (or a creature)
+	inline constexpr std::uint8_t gm_mode_gm = 1;   // a player in GM mode
+	inline constexpr std::uint8_t gm_mode_bot = 2;  // an MCP-driven testing agent (shown only when not in GM mode)
+
+	// Server -> every client that knows the player, and the player: GM mode turned on or off (HB-0479), or the
+	// player is a bot (HB-0723). 5 bytes: u32 object_id, u8 gm_mode (gm_mode_none / gm_mode_gm / gm_mode_bot).
 	struct entity_gm_mode_changed
 	{
 		static constexpr message_id id = message_id::entity_gm_mode_changed;
@@ -3806,6 +3817,26 @@ namespace hb::shared::net
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<gm_teleport_visual> deserialize(const message& received);
 	};
+
+#ifdef DEF_CLAUDE_TESTING
+	// agent_flags bits (HB-0723). Every other bit is ignored.
+	inline constexpr std::uint8_t agent_flag_bot = 0x01; // bit 0: this client is an MCP-driven testing agent
+	// bit 1 (HB-0724): god mode - no harm lands and no creature hunts it. Honoured only with bit 0 set.
+	inline constexpr std::uint8_t agent_flag_god = 0x02;
+
+	// Client -> server (Debug builds only, DEF_CLAUDE_TESTING on BOTH sides; a Release server has no such id): the
+	// session's agent flags. 1 byte payload: u8 flags (agent_flag_bot = bit 0); sent again to change, 0 clears. Trailing
+	// bytes refused. The server announces a bot as gm_mode_bot (gm_mode_gm wins); never persisted.
+	struct agent_flags
+	{
+		static constexpr message_id id = message_id::agent_flags;
+
+		std::uint8_t flags = 0;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<agent_flags> deserialize(const message& received);
+	};
+#endif
 
 	// Client -> server: the OWNER sends the placed object into its tail. Layout: u32 object_id. Trailing bytes
 	// refused. Dropped silently when not the owner's or already in the tail.

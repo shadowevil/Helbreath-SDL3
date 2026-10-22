@@ -63,4 +63,14 @@ namespace hb::client::water_bake
 
 	// chunk_px x chunk_px RGBA (alpha full). Pure: safe on any thread.
 	[[nodiscard]] std::vector<std::uint8_t> bake(const bake_input& input);
+
+	// The fish's CPU copy of a baked chunk (HB-0721): signed px to the waterline (blue, decoded as water_shader.h
+	// mask_of does) per field_cell_px square, the cell's minimum so it never overstates the water. A sticky pixel
+	// (a solid object, dry land) reads as the far bank end; a front object keeps its distance (fish pass under it).
+	inline constexpr int field_cell_px = 4;
+	inline constexpr int field_cells = chunk_px / field_cell_px; // per chunk side: 64 at 256 px chunks
+	static_assert(field_cells * field_cell_px == chunk_px, "a field cell must tile the chunk exactly");
+	inline constexpr std::int8_t field_open_water = 32; // a deep chunk: the bake's full reach into the water
+	inline constexpr std::int8_t field_far_bank = -16;  // dry land, sticky pixels, a chunk not baked yet
+	[[nodiscard]] std::vector<std::int8_t> steer_field(const std::vector<std::uint8_t>& rgba);
 }

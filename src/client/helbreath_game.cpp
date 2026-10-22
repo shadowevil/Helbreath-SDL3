@@ -605,6 +605,32 @@ namespace hb::client
 		return report;
 	}
 
+	void helbreath_game::agent_attached(bool attached)
+	{
+		m_agent_attached = attached;
+		if (!attached)
+		{
+			m_agent_god = false; // god belongs to one attachment; a re-attach starts without it
+		}
+		m_screen_manager.current_screen_agent_attached(attached, m_agent_god);
+	}
+
+	bool helbreath_game::agent_set_god(bool on, std::string& reply_json, std::string& error)
+	{
+		// The request itself proves an agent is connected: the per-frame attach runs after the bridge poll that
+		// accepted it, so a first call on a fresh connection would otherwise arrive "not attached yet".
+		m_agent_attached = true;
+		m_agent_god = on;
+		m_screen_manager.current_screen_agent_attached(true, m_agent_god); // hand it over now: the reply reports the send
+		const std::uint8_t wanted = agent_flags_for(true, m_agent_god);
+		nlohmann::json reply;
+		reply["god"] = m_agent_god;
+		reply["flags_wanted"] = wanted;
+		reply["sent"] = m_screen_manager.current_screen_agent_flags_in_sync(wanted);
+		reply_json = reply.dump();
+		return true;
+	}
+
 	bool helbreath_game::agent_debug_kill()
 	{
 		return m_screen_manager.current_screen_debug_kill();
@@ -682,6 +708,10 @@ namespace hb::client
 
 	bool helbreath_game::agent_world(const agent_world_request& request, std::string& reply_json, std::string& error)
 	{
+		if (request.command == agent_world_command::set_god)
+		{
+			return agent_set_god(request.god, reply_json, error); // game-level: works before the world is entered
+		}
 		return m_screen_manager.current_screen_world(request, reply_json, error);
 	}
 

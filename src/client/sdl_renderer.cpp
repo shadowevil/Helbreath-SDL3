@@ -748,7 +748,7 @@ namespace hb::client
 			}
 #endif
 		}
-		for (SDL_Texture* const layer : {m_world_target, m_water_mask, m_water_scene})
+		for (SDL_Texture* const layer : {m_world_target, m_water_mask, m_water_scene, m_water_fish})
 		{
 			if (layer != nullptr)
 			{
@@ -1839,7 +1839,7 @@ namespace hb::client
 		}
 		// the state binds the mask: dropped FIRST, so a failed create never leaves it holding a freed texture
 		destroy_stamp_reader(m_water_state);
-		for (SDL_Texture** const layer : {&m_water_mask, &m_water_scene})
+		for (SDL_Texture** const layer : {&m_water_mask, &m_water_scene, &m_water_fish})
 		{
 			if (*layer != nullptr)
 			{
@@ -1869,11 +1869,50 @@ namespace hb::client
 		return true;
 	}
 
+	bool sdl_renderer::begin_water_fish()
+	{
+		// only on the world layer, with nothing else open
+		if (!water_available() || m_world_target == nullptr || m_custom_state_bound || m_water_mask_active
+		    || m_water_fish_active || SDL_GetRenderTarget(m_renderer) != m_world_target)
+		{
+			return false;
+		}
+		if (!ensure_water_targets() || !SDL_SetRenderTarget(m_renderer, m_water_fish))
+		{
+			return false;
+		}
+		m_water_fish_active = true;
+		// black: additive light onto nothing, so the pass adds exactly what the fish drew
+		std::uint8_t held_r = 0;
+		std::uint8_t held_g = 0;
+		std::uint8_t held_b = 0;
+		std::uint8_t held_a = 0;
+		SDL_GetRenderDrawColor(m_renderer, &held_r, &held_g, &held_b, &held_a);
+		SDL_SetRenderDrawColor(m_renderer, water_fish_clear_level, water_fish_clear_level, water_fish_clear_level,
+		                       water_fish_clear_level);
+		SDL_RenderClear(m_renderer);
+		SDL_SetRenderDrawColor(m_renderer, held_r, held_g, held_b, held_a);
+		return true;
+	}
+
+	void sdl_renderer::end_water_fish()
+	{
+		if (!m_water_fish_active)
+		{
+			return;
+		}
+		m_water_fish_active = false;
+		if (!SDL_SetRenderTarget(m_renderer, m_world_target))
+		{
+			log::warning("water fish: world target restore failed: {}", SDL_GetError());
+		}
+	}
+
 	bool sdl_renderer::begin_water_mask()
 	{
 		// only on the world layer, with nothing else open
 		if (!water_available() || m_world_target == nullptr || m_custom_state_bound || m_water_mask_active
-		    || SDL_GetRenderTarget(m_renderer) != m_world_target)
+		    || m_water_fish_active || SDL_GetRenderTarget(m_renderer) != m_world_target)
 		{
 			return false;
 		}
@@ -1957,7 +1996,7 @@ namespace hb::client
 				m_water_failed = true;
 				return; // the copy left the world as it was: still water
 			}
-			m_water_state = create_render_state(m_water_shader, m_water_mask, "water surface", nullptr,
+			m_water_state = create_render_state(m_water_shader, m_water_mask, "water surface", m_water_fish,
 			                                    m_linear_sampler);
 			if (m_water_state == nullptr)
 			{
@@ -1970,7 +2009,8 @@ namespace hb::client
 			static_cast<float>(m_water_w), static_cast<float>(m_water_h), pass.origin_x, pass.origin_y,
 			pass.time,                     pass.strength,                 pass.size,     pass.sparkle,
 			pass.shimmer,                  pass.flow,                     pass.foam,     pass.reach,
-			pass.suds,                     pass.softness,                 pass.room_cap, pass.edge_clearance};
+			pass.suds,                     pass.softness,                 pass.room_cap, pass.edge_clearance,
+			pass.fish_gain,                water_unused_uniform,          water_unused_uniform, water_unused_uniform};
 		if (!bind_render_state(m_water_state, params, "water surface"))
 		{
 			m_water_failed = true;

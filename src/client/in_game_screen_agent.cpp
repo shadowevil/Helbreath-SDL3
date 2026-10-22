@@ -671,6 +671,7 @@ namespace hb::client
 		// set_time_of_day's freeze (lighting only), null while the sky follows the server; flat for wait_for
 		state["sky_time_override"] =
 			m_agent_sky_time_override ? nlohmann::json(*m_agent_sky_time_override) : nlohmann::json(nullptr);
+		state["agent_god"] = m_agent_god; // HB-0724: god mode wanted by the attached agent (flat for wait_for)
 		// HB-0680: the shadow editor's mode, the picked object's display id (null when none) and the unsaved edits
 		state["shadow_editor"] = {{"on", m_context.game.debug_shadow_editor},
 		                          {"dialog_open", m_dialogs.is_open(dialog_id::shadow_editor)},
@@ -730,6 +731,34 @@ namespace hb::client
 		identity.character = m_character;
 		identity.object_id = m_phase == phase::entered ? m_player.id() : 0;
 		return identity;
+	}
+
+	void in_game_screen::agent_attached(bool attached, bool god)
+	{
+		// The game owns the god wish (it outlives this screen); this is the copy sync_agent_flags reads.
+		m_agent_attached = attached;
+		m_agent_god = attached && god;
+		sync_agent_flags();
+	}
+
+	bool in_game_screen::agent_flags_in_sync(std::uint8_t wanted) const
+	{
+		return m_networked && m_phase == phase::entered && m_connection.is_established() && wanted == m_agent_flags_sent;
+	}
+
+	void in_game_screen::sync_agent_flags()
+	{
+		// Level-triggered: the flags the server should hold on THIS link vs. what we last sent on it. A new link
+		// (apply_spawn) starts at none, so a world enter or reconnect re-sends; a disconnect sends 0 to clear.
+		const std::uint8_t wanted = agent_flags_for(m_agent_attached, m_agent_god);
+		if (!m_networked || m_phase != phase::entered || !m_connection.is_established() || wanted == m_agent_flags_sent)
+		{
+			return;
+		}
+		hb::shared::net::agent_flags flags;
+		flags.flags = wanted;
+		m_connection.queue(flags.serialize());
+		m_agent_flags_sent = wanted;
 	}
 
 	bool in_game_screen::agent_debug_kill()

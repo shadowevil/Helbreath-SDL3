@@ -254,6 +254,7 @@ namespace hb::client
 		// the bridge's inject_message: dispatched exactly as if the socket had read them, after its own
 		received.insert(received.end(), m_agent_injected.begin(), m_agent_injected.end());
 		m_agent_injected.clear();
+		sync_agent_flags(); // HB-0723: tell the server this session is (no longer) an agent's
 #endif
 		// A warp swap just completed: replay the buffered AOI ahead of this pump's messages.
 		if (m_warp_replay_ready)
@@ -489,7 +490,7 @@ namespace hb::client
 							remote.worn = worn_to_panel_items(appeared->worn); // seed the worn-overlay cache
 							remote.worn_set_visual = appeared->worn_set_visual;
 						}
-						remote.gm_mode = appeared->gm_mode != 0; // HB-0479: the gm_tag overlay
+						remote.gm_mode = appeared->gm_mode; // HB-0479 / HB-0723: the gm_tag or bot_tag overlay
 						remote.display_name = appeared->name;      // the player's name (empty for creatures)
 						remote.creature_id = appeared->creature_id; // creatures: keys the localized name in the cache
 						// HB-0401: a summon and its owner; the owner's enter/leave re-sends this, replacing both

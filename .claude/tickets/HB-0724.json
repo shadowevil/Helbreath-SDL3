@@ -1,0 +1,24 @@
+{
+  "id": "HB-0724",
+  "summary": "God mode for GMs (/god on|off) and MCP bots: all damage ignored, no aggro",
+  "status": "in_review",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    7,
+    13,
+    4,
+    1,
+    8
+  ],
+  "author": "pm",
+  "created": "2026-10-22T21:37:04Z",
+  "updated": "2026-10-22T22:39:45Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "God mode for GMs and for MCP testing agents: while on, every source of damage is ignored completely (entity hits, spells, damage over time, and any other damage), and no enemy aggroes on the character.\n\nUser request, 2026-10-22: \"author a god mode specifically offered to bots, enabled/disabled through their tooling, no real command needed as it will only be available via debug/dev. GM will need a god mode command though. /god (on/off) - which means any damage is ignored completely. DoT, Entity damage etc... - This god mode for both GM and bot, should also not aggro any enemies.\" Scheduled after the user finishes testing HB-0721.\n\nShape (to design before building):\n- GM: a `/god on|off` chat command at the GM role (chat commands live in `src/server/chat_commands/`, e.g. `cmd_gm.cpp`; roles are granted in the DB only).\n- Bot: a god bit in the agent-flags message from HB-0723's design, sent by a bridge tool; client and server paths inside `DEF_CLAUDE_TESTING` only.\n- Server: one damage gate every damage path goes through (find them all: melee, ranged, spell, DoT ticks, environment); the aggro / target-acquire path skips a god-mode character, and turning it on drops existing aggro.\n- Not known yet: whether status effects (poison applying, slows) are also blocked, or only their damage; whether a god-mode character can still deal damage; whether others see a marker.\n\n**Done when:** a GM with /god on and a bot with god on take no damage of any kind and draw no aggro, verified in game; off restores normal behaviour; Release builds have no bot god path.\n\nSource: user, 2026-10-22.\n\n**Started, 2026-10-22:** the user finished testing and asked: 'Have the agents verify god mode in both GM and BOT mode please. I am headed out'. Defaults the PM picked while the user is away (to confirm on return): god mode blocks all HP loss from every source, including the damage part of harmful effects, and death; harmful effects may still apply but deal nothing; the character still deals damage; no visible marker; no enemy acquires or keeps aggro on it (on enable, existing aggro is dropped). Bot god = bit 1 of HB-0723's agent_flags, set by a bridge tool, Debug only.\n\n**In-game test, 2026-10-22:** verified on Pool02 (GM role granted for the test, revoked after): /god replies 'God mode on.'/'God mode off.'; with god on a slime stood 1-2 tiles away ~30 s with no attack and HP rose 68->76; four hits landed (3,3,4,2) with no retaliation; /god off -> HP fell 81->70 in ~15 s (aggro back). Verified on Pool01 (bot): set_god -> {flags_wanted 3, god true, sent true}, agent_god true; hits landed, no retaliation, HP rose 51->60 (slime never adjacent a clean 30 s: weak); god off -> HP fell 60->47 (aggro back). Unverified: damage over time (no DoT source available). Server self-test 3105/3105 incl. 20 god-mode checks (every damage path 0, no prey/strike/retaliate/summon, chase dropped on enable, backstop, /god parse). Release builds free of the bot-god path.\n"
+}

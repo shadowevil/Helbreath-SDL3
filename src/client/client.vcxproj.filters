@@ -399,6 +399,9 @@
     <ClCompile Include="water_surface.cpp">
       <Filter>helbreath\world</Filter>
     </ClCompile>
+    <ClCompile Include="water_fish.cpp">
+      <Filter>helbreath\world</Filter>
+    </ClCompile>
     <ClCompile Include="water_bake.cpp">
       <Filter>helbreath\world</Filter>
     </ClCompile>
@@ -1007,6 +1010,9 @@
       <Filter>helbreath\world</Filter>
     </ClInclude>
     <ClInclude Include="water_surface.h">
+      <Filter>helbreath\world</Filter>
+    </ClInclude>
+    <ClInclude Include="water_fish.h">
       <Filter>helbreath\world</Filter>
     </ClInclude>
     <ClInclude Include="water_bake.h">

@@ -193,7 +193,7 @@ namespace hb::client::settings_catalog
 
 		// --- the table: label, control, hint, section AND binding on one row, so a mismatch shows ---------
 
-		constexpr std::array<entry, 10> graphics_entries{{
+		constexpr std::array<entry, 11> graphics_entries{{
 			{setting_id::resolution, kind::dropdown, "settings.row_resolution", "settings.hint_resolution",
 			 section_display,
 			 [](const settings_bundle& values) {
@@ -304,6 +304,13 @@ namespace hb::client::settings_catalog
 			 section_quality,
 			 [](const settings_bundle& values) { return setting_value::from_bool(values.graphics.animated_water); },
 			 [](settings_bundle& values, setting_value chosen) { values.graphics.animated_water = chosen.as_bool(); },
+			 live_graphics},
+
+			// read live by the world draw (HB-0721): unticked, no fish swim or are simulated
+			{setting_id::ambient_fish, kind::toggle, "settings.row_ambient_fish", "settings.hint_ambient_fish",
+			 section_quality,
+			 [](const settings_bundle& values) { return setting_value::from_bool(values.graphics.ambient_fish); },
+			 [](settings_bundle& values, setting_value chosen) { values.graphics.ambient_fish = chosen.as_bool(); },
 			 live_graphics},
 		}};
 

@@ -1,0 +1,24 @@
+{
+  "id": "HB-0722",
+  "summary": "Dynamic objects in their own sheets (trees, rocks with masks, animated objects) via a display-id art table",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "backlog",
+  "tags": [
+    7,
+    4,
+    12
+  ],
+  "author": "pm",
+  "created": "2026-10-22T20:53:52Z",
+  "updated": "2026-10-22T20:55:11Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0721"
+    ]
+  },
+  "body": "Move server-authored game objects that can respawn or move (trees, ore/gem rocks, the campfire and every other animated object) out of the shared stride sheets into their own sheets under `tiles.hba` `sprites/dynamic_objects/<kind>/`, routed by a new display-id art table so no display id changes. Masks sit beside their sprite (`rocks/<name>` + `rocks/<name>_mask`), replacing the slot-indexed `sprites/object_masks` pairing. Ambient fish are client-only decoration and live in `sprites/ambient/fish/` instead (HB-0721), not here.\n\nWhat is known (survey 2026-10-22, located from code, not measured in the archive):\n- Objects resolve by number: `object_sheet_cell_of(display_id)` uses a stride of 256 in `sprites/objects` (`src/shared/game/tile_geometry.h:48-62`, as of 2026-10-22), called from `object_art_of` (`src/client/in_game_screen_world_draw.cpp:132`). Moving art today means renumbering ids, which ripples into maps, the `gameobjects` DB table, `object_animations.json`, `light_emitters.json`, `object_shadows.json` and the footprint editor. The art table avoids all of that.\n- Wind trees already have a separate sheet, `sprites/trees/00` (`in_game_screen_world_draw.cpp:135-143`); they move to `dynamic_objects/trees/`.\n- Other animations (campfire etc.) take consecutive cells of the shared object sheets per `data/object_animations.json` (`src/client/object_animations.h:9-38`); each gets its own sheet.\n- Gem rock tint masks: `sprites/object_masks`, slot 32 up, mask sheet N masks art sheet N frame for frame (`src/client/object_tint.h:19-30`).\n- Rocks baked into water ground tiles (the water painter's front layer) are tile art, out of scope.\n\nDesign (user ruling, 2026-10-22): \"dynamic\" means the object can respawn or move; all game objects are server-authored; trees will become dynamic too. Proposed table `data/object_art.json` (tiles.hba): display id -> sprite path + first frame; ids not listed keep the stride lookup. Not decided: the table's exact fields, how the frame re-bake/slicing is done (assets.md sect. 4: no supported re-bake; slicing is baked, never client-side), and whether the item Forge / footprint editor need to read the table.\n\n**Done when:** trees, rocks (with masks beside them) and every animated object draw from `sprites/dynamic_objects/<kind>/` through the art table, no display id changed, nothing left in the shared sheets refers to the moved art, and the user approves in game.\n\nSource: user, 2026-10-22, during HB-0721 (\"Any animated object should get it's own sheet as well\", \"We can put them in a folder called dynamic objects ... move the tree's in there as well under their own folder\", \"Yes, file the dynamic_objects move with the display-id art table as a ticket for after the merge.\"). Starts on a new branch after dev-27-water-shader merges.\n\n**Correction, 2026-10-22:** the move is a lossless repack, not a re-bake: extract each object's frames as-is, pack them into a new PNG with a frame table and import it (Workbench extract_frame / import_frames_json). assets.md sect. 4 (no supported re-bake) is about rescaling and does not apply. Check: moved frames are pixel-identical to the originals and keep their pivots.\n"
+}

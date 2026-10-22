@@ -2524,6 +2524,24 @@ namespace hb::shared::net
 		});
 	}
 
+#ifdef DEF_CLAUDE_TESTING
+	message agent_flags::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_u8(flags);
+		return writer.take();
+	}
+
+	std::optional<agent_flags> agent_flags::deserialize(const message& received)
+	{
+		return read_exact_message<agent_flags>(received, [](payload_reader& reader, auto& value)
+		{
+			value.flags = reader.read_u8();
+			return true;
+		});
+	}
+#endif
+
 	message gm_teleport_request::serialize() const
 	{
 		payload_writer writer(id);

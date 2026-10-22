@@ -22,6 +22,21 @@ namespace hb::server
 	void world_runtime::kill_player(client_session& session, double now)
 	{
 		namespace game = hb::shared::game;
+		// HB-0724 backstop: the health funnel never kills a player in god mode, so a death arriving here took a path
+		// around it. Refused and named; the player keeps at least 1 hp.
+		if (in_god_mode(session))
+		{
+			if (session.dead)
+			{
+				return; // already a corpse (it died before god mode went on): nothing to refuse or raise
+			}
+			constexpr int living_floor_hp = 1; // the least a living player holds
+			log::error("kill_player: '{}' ({}) is in god mode - a death bypassed the health funnel; refused",
+			           session.name, session.entity.id());
+			session.current_hp = std::max(session.current_hp, living_floor_hp);
+			broadcast_entity_hp(session);
+			return;
+		}
 		// Dead where it fell until a revive or a disconnect; the pose goes to dying for later observers.
 		session.dead = true;
 		sync_tile(session); // a corpse holds no tile

@@ -88,6 +88,8 @@ namespace hb::client
 		++m_generation;
 		m_pending.clear();
 		m_uploads.clear();
+		m_field_key = no_field_key;
+		m_field = nullptr;
 		const std::scoped_lock lock(m_finished_mutex);
 		m_finished.clear();
 	}
@@ -330,10 +332,11 @@ namespace hb::client
 					return;
 				}
 				const clock::time_point start = clock::now();
-				finished_bake done{key, generation, {}, 0.0};
+				finished_bake done{key, generation, {}, {}, 0.0};
 				try
 				{
 					done.pixels = water_bake::bake(job);
+					done.field = water_bake::steer_field(done.pixels);
 				}
 				catch (const std::exception&)
 				{
@@ -355,6 +358,12 @@ namespace hb::client
 				m_uploads.push_back(std::move(done));
 			}
 			m_finished.clear();
+		}
+		if (!m_uploads.empty())
+		{
+			// field_cell may have cached a chunk about to arrive as "not baked yet"
+			m_field_key = no_field_key;
+			m_field = nullptr;
 		}
 		int uploads = 0;
 		auto next = m_uploads.begin();
@@ -384,7 +393,7 @@ namespace hb::client
 				std::unique_ptr<texture> pixels = target.create_texture(next->pixels.data(), chunk_px, chunk_px);
 				if (pixels != nullptr)
 				{
-					m_chunks.emplace(next->key, cached_chunk{std::move(pixels), m_frame});
+					m_chunks.emplace(next->key, cached_chunk{std::move(pixels), std::move(next->field), m_frame});
 					continue;
 				}
 				hb::log::warning("water surface: chunk {} unavailable: no texture", next->key);
@@ -455,17 +464,71 @@ namespace hb::client
 				return; // everything left is on screen
 			}
 			m_chunks.erase(oldest);
+			m_field_key = no_field_key; // it may have been field_cell's chunk
+			m_field = nullptr;
 		}
 	}
 
-	void water_surface::draw(renderer& target, int origin_x, int origin_y, int view_width, int view_height,
-	                         double frame_seconds)
+	float water_surface::field_cell(int cell_x, int cell_y) const
+	{
+		constexpr int cells_per_tile = tile_px / water_bake::field_cell_px;
+		if (m_width == 0)
+		{
+			return water_bake::field_far_bank;
+		}
+		const int x = std::clamp(cell_x, 0, m_width * cells_per_tile - 1);
+		const int y = std::clamp(cell_y, 0, m_height * cells_per_tile - 1);
+		const int key = (y / water_bake::field_cells) * m_chunks_x + x / water_bake::field_cells;
+		if (key != m_field_key)
+		{
+			m_field_key = key;
+			m_field = nullptr;
+			if (m_chunk_kinds[static_cast<std::size_t>(key)] == chunk_kind::shore)
+			{
+				const auto found = m_chunks.find(key);
+				m_field = found != m_chunks.end() && !found->second.field.empty() ? &found->second.field : nullptr;
+			}
+		}
+		if (m_field != nullptr)
+		{
+			const std::size_t at = static_cast<std::size_t>(y % water_bake::field_cells) * water_bake::field_cells
+			                       + x % water_bake::field_cells;
+			return (*m_field)[at];
+		}
+		// no field of its own: a deep chunk is open water; dry land, or a shore chunk not baked yet, is bank
+		return m_chunk_kinds[static_cast<std::size_t>(key)] == chunk_kind::deep ? water_bake::field_open_water
+		                                                                         : water_bake::field_far_bank;
+	}
+
+	float water_surface::shore_px_at(float world_x, float world_y) const
+	{
+		constexpr float cell = static_cast<float>(water_bake::field_cell_px);
+		constexpr float cell_centre = 0.5f;
+		// bilinear between the four cell centres around the point
+		const float fx = world_x / cell - cell_centre;
+		const float fy = world_y / cell - cell_centre;
+		const float left = std::floor(fx);
+		const float top = std::floor(fy);
+		const float tx = fx - left;
+		const float ty = fy - top;
+		const int x0 = static_cast<int>(left);
+		const int y0 = static_cast<int>(top);
+		const float upper = field_cell(x0, y0) + (field_cell(x0 + 1, y0) - field_cell(x0, y0)) * tx;
+		const float lower = field_cell(x0, y0 + 1) + (field_cell(x0 + 1, y0 + 1) - field_cell(x0, y0 + 1)) * tx;
+		return upper + (lower - upper) * ty;
+	}
+
+	bool water_surface::prepare(renderer& target, int origin_x, int origin_y, int view_width, int view_height,
+	                            double frame_seconds)
 	{
 		m_seconds = std::fmod(m_seconds + frame_seconds, shader_clock_period_seconds);
 		++m_frame;
+		m_visible.clear();
+		m_origin_x = origin_x;
+		m_origin_y = origin_y;
 		if (m_width == 0 || !target.water_available())
 		{
-			return;
+			return false;
 		}
 		upload_finished(target);
 		// the chunks under the view (target pixel p shows world pixel p - origin)
@@ -474,7 +537,6 @@ namespace hb::client
 		const int last_x = std::min(floor_div(-origin_x + view_width, chunk_px), m_chunks_x - 1);
 		const int last_y = std::min(floor_div(-origin_y + view_height, chunk_px), m_chunks_y - 1);
 		// the visible chunks first, so their bakes queue ahead of the ring's
-		m_visible.clear();
 		for (int cy = first_y; cy <= last_y; ++cy)
 		{
 			for (int cx = first_x; cx <= last_x; ++cx)
@@ -497,17 +559,22 @@ namespace hb::client
 				}
 			}
 		}
+		return !m_visible.empty(); // none: no water ready under the view, the pass costs nothing this frame
+	}
+
+	void water_surface::draw(renderer& target, float fish_gain)
+	{
 		if (m_visible.empty() || !target.begin_water_mask())
 		{
-			return; // no water ready under the view: the pass costs nothing this frame
+			return;
 		}
 		for (const auto& [pixels, at] : m_visible)
 		{
 			target.draw_water_chunk(*pixels, at.x, at.y);
 		}
 		water_pass pass{};
-		pass.origin_x = static_cast<float>(origin_x);
-		pass.origin_y = static_cast<float>(origin_y);
+		pass.origin_x = static_cast<float>(m_origin_x);
+		pass.origin_y = static_cast<float>(m_origin_y);
 		pass.time = static_cast<float>(m_seconds) * locked_ripple_speed;
 		pass.strength = locked_ripple_strength;
 		pass.size = locked_ripple_size;
@@ -520,6 +587,7 @@ namespace hb::client
 		pass.softness = locked_bubble_softness;
 		pass.room_cap = water_bake::room_cap_px;
 		pass.edge_clearance = edge_clearance_px;
+		pass.fish_gain = fish_gain;
 		target.end_water(pass);
 		evict_unused();
 	}

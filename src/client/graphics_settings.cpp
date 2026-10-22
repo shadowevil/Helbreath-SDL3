@@ -90,6 +90,7 @@ namespace hb::client
 			settings.invisibility_ripple = graphics.value("invisibility_ripple", settings.invisibility_ripple);
 			settings.tap_marker = graphics.value("tap_marker", settings.tap_marker);
 			settings.animated_water = graphics.value("animated_water", settings.animated_water);
+			settings.ambient_fish = graphics.value("ambient_fish", settings.ambient_fish);
 			// the retired "light_screen_blend" key (spells.md 4.79) is ignored and dropped on the next save
 			settings.action_bar_scale = graphics.value("action_bar_scale", settings.action_bar_scale);
 			settings.ui_scale = graphics.value("ui_scale", settings.ui_scale);
@@ -132,6 +133,7 @@ namespace hb::client
 		graphics["invisibility_ripple"] = settings.invisibility_ripple;
 		graphics["tap_marker"] = settings.tap_marker;
 		graphics["animated_water"] = settings.animated_water;
+		graphics["ambient_fish"] = settings.ambient_fish;
 		graphics["action_bar_scale"] = settings.action_bar_scale;
 		graphics["ui_scale"] = settings.ui_scale;
 		graphics["cursor_scale"] = settings.cursor_scale;

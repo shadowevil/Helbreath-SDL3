@@ -17,6 +17,9 @@ namespace hb::client
 	class gm_tag_art
 	{
 	public:
+		// The sheet this instance serves: gm_tag_path or bot_tag_path (HB-0723: one class, two instances).
+		explicit gm_tag_art(std::string_view path) : m_path(path) {}
+
 		// One attempt: a missing sheet logs once, then every draw is a no-op.
 		void load(renderer& target, const asset_archives& archives, sharp_resampler& resampler);
 
@@ -34,12 +37,14 @@ namespace hb::client
 			return m_sprite != nullptr;
 		}
 
-		static constexpr std::string_view sprite_path = "sprites/effects/gm_tag";
+		static constexpr std::string_view gm_tag_path = "sprites/effects/gm_tag";
+		static constexpr std::string_view bot_tag_path = "sprites/effects/bot_tag";
 		// User, 2026-10-12: at most 15% of the character's height, measured against the nominal body height.
 		static constexpr double max_height_fraction = 0.15;
 		static constexpr int nominal_body_height = 80; // in_game_screen::caster_body_height
 
 	private:
+		std::string_view m_path;
 		std::unique_ptr<sprite> m_sprite;
 		bool m_tried = false;
 		int m_frame_width = 0;

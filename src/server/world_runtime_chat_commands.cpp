@@ -271,12 +271,99 @@ namespace hb::server
 			return false;
 		}
 		session->gm_mode = on;
-		hb::shared::net::entity_gm_mode_changed message;
-		message.object_id = session->entity.id();
-		message.gm_mode = on ? 1 : 0;
-		broadcast_to_observers_of(message.object_id, message.serialize(), true);
+		announce_gm_mode(*session);
 		log::info("gm mode {} for '{}'", on ? "on" : "off", session->name);
 		return true;
+	}
+
+	std::uint8_t world_runtime::announced_gm_mode(const client_session& session)
+	{
+		if (session.gm_mode)
+		{
+			return hb::shared::net::gm_mode_gm;
+		}
+#ifdef DEF_CLAUDE_TESTING
+		if (session.bot)
+		{
+			return hb::shared::net::gm_mode_bot;
+		}
+#endif
+		return hb::shared::net::gm_mode_none;
+	}
+
+	void world_runtime::announce_gm_mode(client_session& session)
+	{
+		hb::shared::net::entity_gm_mode_changed message;
+		message.object_id = session.entity.id();
+		message.gm_mode = announced_gm_mode(session);
+		broadcast_to_observers_of(message.object_id, message.serialize(), true);
+	}
+
+#ifdef DEF_CLAUDE_TESTING
+	void world_runtime::handle_agent_flags(client_session& session, const hb::shared::net::agent_flags& request)
+	{
+		const bool bot = (request.flags & hb::shared::net::agent_flag_bot) != 0;
+		if (!session.entered)
+		{
+			return;
+		}
+		// The god bit is honoured only on a bot, and clears with it (HB-0724).
+		const bool god = bot && (request.flags & hb::shared::net::agent_flag_god) != 0;
+		if (session.bot_god != god)
+		{
+			session.bot_god = god;
+			if (in_god_mode(session))
+			{
+				release_creature_locks_on(session.entity.id(), m_now_seconds);
+			}
+			log::info("bot god mode {} for '{}'", god ? "on" : "off", session.name);
+		}
+		if (session.bot == bot)
+		{
+			return;
+		}
+		session.bot = bot;
+		announce_gm_mode(session);
+		log::info("bot {} for '{}'", bot ? "on" : "off", session.name);
+	}
+#endif
+
+	bool world_runtime::in_god_mode(const client_session& session)
+	{
+#ifdef DEF_CLAUDE_TESTING
+		if (session.bot_god)
+		{
+			return true;
+		}
+#endif
+		return session.gm_god;
+	}
+
+	std::optional<bool> world_runtime::gm_god_of(std::int64_t character_id) const
+	{
+		const client_session* session = find_session_by_character(character_id);
+		if (session == nullptr)
+		{
+			return std::nullopt;
+		}
+		return session->gm_god;
+	}
+
+	std::optional<bool> world_runtime::set_gm_god(std::int64_t character_id, bool on)
+	{
+		client_session* session = find_session_by_character(character_id);
+		if (session == nullptr)
+		{
+			return std::nullopt;
+		}
+		session->gm_god = on;
+		const bool in_force = in_god_mode(*session);
+		if (in_force)
+		{
+			release_creature_locks_on(session->entity.id(), m_now_seconds);
+		}
+		log::info("gm god mode {} for '{}' (god mode in force: {})", on ? "on" : "off", session->name, in_force);
+		return in_force;
 	}
 
 	std::optional<bool> world_runtime::gm_teleport_of(std::int64_t character_id) const
@@ -303,13 +390,13 @@ namespace hb::server
 
 	void world_runtime::send_own_gm_mode(client_session& session)
 	{
-		if (!session.gm_mode)
+		if (announced_gm_mode(session) == hb::shared::net::gm_mode_none)
 		{
 			return;
 		}
 		hb::shared::net::entity_gm_mode_changed message;
 		message.object_id = session.entity.id();
-		message.gm_mode = 1;
+		message.gm_mode = announced_gm_mode(session);
 		session.conn.queue_message(message.serialize());
 	}
 

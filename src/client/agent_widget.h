@@ -7,6 +7,7 @@
 #include "renderer.h" // rect
 
 #include "shared/net/message.h" // inject_message's built server messages
+#include "shared/net/protocol.h" // the agent_flag_* bits
 
 #include <array>
 #include <cstddef>
@@ -200,6 +201,17 @@ namespace hb::client
 		return on ? checkbox_on_value : checkbox_off_value;
 	}
 
+	// The agent_flags an attached agent wants (HB-0723/0724): bot, plus god when asked; none when detached. The server
+	// refuses god without bot, so god never rides alone.
+	[[nodiscard]] inline std::uint8_t agent_flags_for(bool attached, bool god)
+	{
+		if (!attached)
+		{
+			return 0;
+		}
+		return static_cast<std::uint8_t>(hb::shared::net::agent_flag_bot | (god ? hb::shared::net::agent_flag_god : 0));
+	}
+
 	// The bridge's WORLD commands (HB-0103 / HB-0121 / HB-0319): the bridge reads the arguments, the active
 	// screen answers. A menu screen answers none of them.
 	enum class agent_world_command : std::uint8_t
@@ -211,6 +223,7 @@ namespace hb::client
 		inject_message,  // dispatch bridge-built server messages as if the world socket read them (HB-0395)
 		path_bench,      // time the pathfinder candidates on the live map, optionally saving it as a fixture (HB-0398)
 		feed_push,       // a status feed line from marked-up text, parsed as a template (HB-0481)
+		set_god,         // bot god mode on or off, through the agent_flags the server holds (HB-0724)
 	};
 
 	// The `entities` kinds - a CLOSED set and a wire contract with the MCP bridge.
@@ -246,6 +259,8 @@ namespace hb::client
 		std::string feed_text;
 		std::string feed_kind;
 		std::string feed_font; // body or title
+		// set_god: god mode wanted
+		bool god = false;
 	};
 
 	// Marks a widget NOT visible when its centre (where a click would land) is outside the viewport that clips it.

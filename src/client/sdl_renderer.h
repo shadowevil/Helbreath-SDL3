@@ -103,6 +103,8 @@ namespace hb::client
 		[[nodiscard]] bool begin_water_mask() override;
 		void draw_water_chunk(const texture& chunk, int dest_x, int dest_y) override;
 		void end_water(const water_pass& pass) override;
+		[[nodiscard]] bool begin_water_fish() override;
+		void end_water_fish() override;
 		void begin_draw_bounds() override;
 		[[nodiscard]] bool end_draw_bounds(rect& bounds) override;
 #ifdef DEF_CLAUDE_TESTING
@@ -253,10 +255,13 @@ namespace hb::client
 		static constexpr float ground_dropped = 0.0f; // and this part is discarded
 		static constexpr float smoke_plain = 1.0f;    // the shader's plain flag: the texture as drawn, no noise
 		static constexpr float smoke_noised = 0.0f;   // the field broken up by the noise
-		// the water surface (HB-0714): the world copy at t0, the view mask at t1; area, motion, look, froth lines
-		static constexpr std::uint32_t water_shader_samplers = 2;
-		static constexpr std::size_t water_uniform_floats = 16;
+		// the water surface (HB-0714): the world copy at t0, the view mask at t1, the fish layer at t2 (HB-0721);
+		// area, motion, look, froth, fish lines
+		static constexpr std::uint32_t water_shader_samplers = 3;
+		static constexpr std::size_t water_uniform_floats = 20;
 		static constexpr std::uint8_t water_dry_level = 0; // the mask's clear: no water, 16 px or more up the bank
+		static constexpr std::uint8_t water_fish_clear_level = 0; // the fish layer's clear: black, adds no light
+		static constexpr float water_unused_uniform = 0.0f;       // the fish line's spare lanes
 		// the anti-aliasing sampler (HB-0396): one band line, output px plus a share of one texel
 		static constexpr std::uint32_t aa_shader_samplers = 1;            // the sprite at t0
 		static constexpr std::size_t aa_uniform_floats = 4;               // band px, texel share, pair blend, unused
@@ -510,9 +515,11 @@ namespace hb::client
 		// latches the water still; the state is dropped wherever the mask is recreated.
 		SDL_Texture* m_water_mask = nullptr;
 		SDL_Texture* m_water_scene = nullptr;
+		SDL_Texture* m_water_fish = nullptr; // HB-0721: the fish drawn additively onto black, bound at t2
 		int m_water_w = 0;
 		int m_water_h = 0;
 		bool m_water_mask_active = false; // begin_water_mask redirected drawing; end_water owes the restore
+		bool m_water_fish_active = false; // begin_water_fish redirected drawing; end_water_fish owes the restore
 		SDL_GPUShader* m_water_shader = nullptr;
 		SDL_GPURenderState* m_water_state = nullptr;
 		SDL_GPUSampler* m_linear_sampler = nullptr;

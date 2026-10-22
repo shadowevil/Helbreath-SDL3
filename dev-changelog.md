@@ -1,16 +1,36 @@
-## Animated water, and fish priced by rarity
+## Animated water with ambient fish, fish priced by rarity, GM/bot tags and god mode
 
 ### SQL
 
 **Added**
+- World migrations 0129/0130 add the `/god` GM command (`chat_commands` id 11, role 50, category 1 admin, one optional boolean parameter `value_kind` 9, enUS strings `chatcmd.god.*`) and state the content hash (`6611cc27...6fabe`); `world_boot_verify.py --no-build` PASS, applied on the DEV boot (HB-0724).
 - World migration 0128 seeds the `fishing` drop table (`drop_tables` 8, rolls 1) with one entry per raw fish (`drop_table_entries` 18-27, qty 1-1), weight = 600000 / value (HB-0716). Content hash `e142f4b3...4dbd3d` stated in its header; `world_boot_verify.py --no-build` PASS.
 
 **Changed**
 - World migration 0128 sets `items.value` for the ten raw fish (ids 136-145) from 2 to their 1999 prices (`Item2.cfg:182-190`): crucian carp 200, sardines 300, gray mullet 500, walleye 650, salmon 800, tench 1000, red carp 1200, blue and red sea bream 2000, golden carp 3000; sardines, walleye and tench are guesses (HB-0716).
 
+### Server
+
+**Added**
+- `/god [on|off]` GM command (`cmd_god`, id 11, role 50; bare toggles; HB-0724): while on, every HP loss lands as 0 in the one health funnel `apply_health_delta(client_session&)` (melee, arrows, spells, fields, damage-over-time ticks, the debug kill), the GM cannot die, and player hits cause no armour wear; harmful effects still land; MP/SP untouched. Off at every world enter, never persisted; the reply states the god mode actually in force.
+- Creatures never pick, keep, swing at or retaliate on a god-mode player, and no summon engages one (`shuns_creatures` = arrival grace or god, at the prey search, chase-drop, strike readiness, `creature_attack`, `creature_strike`, retaliation, `summons_engage`); enabling god makes every creature locked on the player decide at once, so the existing chase-drop lets go.
+- A `kill_player` backstop refuses and logs a death of a god-mode player that got around the funnel, leaving it on at least 1 HP (broadcast); a dead player is left alone.
+- `agent_flags` (message 0x022F, last id; Debug builds only, `DEF_CLAUDE_TESTING`; HB-0723/0724): a u8 of flags from an MCP-driven client. Bit 0 marks the session a bot, announced as `gm_mode` 2; bit 1 (`agent_flag_god`) is bot god mode, honoured only with bit 0 and cleared with it. A Release server has no handler (unknown ids fall to `default: break`). Verified: the Release `worldserver.exe` holds none of the bot strings, the Debug one does.
+- World self-test: `self_test_god_mode` (20 checks: every damage path 0 and back with god off, no prey/strike/retaliate/summon, chase dropped on enable, backstop from 0 HP and on a corpse, `/god` parsing, the bot bit rules) and `agent_flags` checks in `self_test_gm_mode`; `world_self_test_verify.py` 3105/3105.
+
+**Changed**
+- The `gm_mode` byte of `entity_appeared` / `entity_gm_mode_changed` and the chat `speaker_gm` / whisper `correspondent_gm` bytes now read 0 none / 1 GM / 2 bot (`gm_mode_none/gm/bot`, ungated); GM wins over bot; every GM privilege still tests GM mode only. One helper pair (`announced_gm_mode` / `announce_gm_mode`) serves every announcement.
+
 ### Client
 
 **Added**
+- Ambient fish (HB-0721, `water_fish.{h,cpp}`): loners and schools of 2-5 swim under the animated water, steered by a 64x64 signed shore-distance field each chunk bake now also writes (about 4 KB per chunk, evicted with its texture), keep 16 px off the shore, rise and sink with depth fade, and live out to the world render radius: they spawn off-screen at their deepest and fade up while swimming, so none pop in. Fixed 1/60 s step with interpolated, sub-pixel draw (`// scale-ok`, user 2026-10-22: translation only), real-time swim frames at a smoothed pace, smoothed facing with 0.85 hysteresis, a capped shore push; at most 64 groups in a fixed array, no per-frame allocation.
+- Fish draw additively into a third view-size water-pass texture that the shader reads at the same guarded, rippled coordinate as the ground and adds on water texels only, blended like the ground; front objects stay untouched art. The layer is skipped with no sheet loaded or no fish in view. Water shader: 3 samplers, 20 uniform floats; SPIR-V 60284 B, DXIL 22764 B. Measured Debug, 2ndmiddle (before the jitter fixes): `render_fish` p50 0.32 / max 1.02 ms, `render_map` p50 1.46 ms with fish against 1.15 ms without.
+- `client.json` `graphics.ambient_fish` (default on, live) with its Graphics row (`settings.row_ambient_fish`, `settings.hint_ambient_fish`); fish need animated water. No fish on `dungeon_maps` maps. `render_fish` frame-timing section (`DEF_CLAUDE_TESTING`).
+- `tiles.hba` `sprites/ambient/fish/00..04`: five 64-frame (8 source frames x 8 directions) sheets, bodies 7/11/15/20/27 map px, baked by `bake_fish.py` with a hard alpha cutoff at 128 and per-frame pivots on the body centroid (drift under 1 px per row).
+- A BOT tag (HB-0723): `effects.hba` `sprites/effects/bot_tag` (128x37) draws over a bot character and leads its whisper lines, wherever `gm_tag` draws for a GM; one `gm_tag_art` class now serves both tags through its sprite path. A client with an MCP agent attached sends `agent_flags` (bot) once its world session is entered, re-sends after every entry or reconnect, and clears it when the agent detaches (all `DEF_CLAUDE_TESTING`; the Release `client.pdb` holds none of it).
+- Bridge command `set_god {on}` and MCP tool `hb_set_god` (HB-0724, Debug only) set the bot god bit; the wish lives on the game beside the agent-attached state, survives logout and re-entry and clears on detach; `hb_get_state` reports `agent_god` in the world.
+
 - Animated water (HB-0714): a world-layer pass after the ground tiles ripples water, foams the shore and adds shimmer and sparkle, ported from the locked browser preview (`water_surface.{h,cpp}`, `water_shader.h` with SPIR-V and DXIL blobs); it reuses the `depth_lit_available()` gate.
 - Water mask and signed shore distance bake per 8x8-tile chunk on a 2-thread worker (`water_bake::bake`, a pure function); the frame uploads at most 2 finished chunks, so a bake never stalls a frame. Pending chunks show still tile art, the cache holds 96 chunks (24 MB), a failed bake marks its chunk dry, and stale jobs after a map change or toggle return at once (atomic generation). With the setting off, nothing is read or baked and the cache is freed. Measured bake per chunk (probe): clean shore 32 ms Debug / 12 ms /O2, rocky shore with the body pass and room 58-61 ms Debug / 16-30 ms /O2 (machine load varied); the first version was 205-296 / 18-24 ms on the render thread; in game (Debug) map entry `render_map` max 4.6 ms and worst toggle-on frame 28.8 ms, from 1.2-1.6 s stalls.
 - `renderer`: `water_available` / `begin_water_mask` / `end_water`; `sdl_renderer` keeps a view-mask target and a world copy, latches a target-creation failure, and adds a LINEAR clamped sampler (`create_clamped_sampler`; `create_render_state` takes an optional sampler).
@@ -29,14 +49,19 @@
 
 **Changed**
 - The foam is evaluated at world-target resolution with 2x2 supersampling, not at 2x output, so sprites and lighting draw over the water as in the preview's ground-only ripple.
+- `effects.hba` `sprites/effects/gm_tag` is the user's new 128x44 art (was 199x72).
+- `data/map_environments.json` (`tiles.hba`): `night_maps` is renamed `dungeon_maps` (`map_light::dungeon`, bridge name "dungeon") and holds the 7 real dungeons (aresdend1, elvined1, dglv2-4, middled1n/x); 2ndmiddle, maze, toh1-3 and abaddon left it and now live the full day-night cycle.
 
 ### Project
 
 **Added**
 - `src/tools/water_painter/` (HB-0714): a local web tool on 127.0.0.1:18530 to hand-paint per-tile water / shore / solid / in-front masks (keys 1-4, backtick cycles; one tile, or every tile of a 35x35-tile map area at once). A WebGL editor with free, seamless panning (the area follows the view), zoom, toolbars inside the viewport, a folding hotkey overlay that lights the key used, square/circle brush 1-32 px, a colour wand (Shift: every match in the area), a snap brush that keeps to the art's edge against the nearby water colour, Shift+click lines and Shift+drag straight strokes, undo, bulk Save all; "Auto objects" finds what stands in the water (non-green structure touching it, majority over 3 map spots) as undoable paint. The queue is grouped (canals, dungeon water, dungeon mist, by map) and folds. Beside it, a game view mirrors the editor's pan and zoom and runs the client's water pass per map pixel (4 sub-samples, sticky edges, front occluders) on a windowed re-bake of the changed tiles (62 ms vs ~480 ms whole). It writes only `painted_tiles.json` beside it; `export.py` merges it into `data/water_tiles.json` (painted ids leave full/masked). Collision designations are recorded, not yet applied to the maps.
 - Design plans `water_and_fish.md` (water, ambient fish, the client options) and `fishing_profession.md` (the bobber loop, value-derived difficulty, the drop table, the server design and wire contract); tickets HB-0714, HB-0715, HB-0716; plan `tile_lighting.md` and ticket HB-0720 (authored light fixtures, designed, not built).
+- `src/tools/scripts/bake_fish.py` (HB-0721): bakes the ambient fish sheets on the asset (Lanczos on premultiplied alpha, hard alpha cutoff 128, centroid pivots, drift report, prints its cost, about 314 ms).
+- `hb_set_god` MCP tool, smoke-test entries and docs (`agent_mcp` README, agent bridge playbook); tickets HB-0721..HB-0724.
 
 **Changed**
 - `CLAUDE.md`: database magic values go to the `hba-documentation` session (renamed from `hb-wiki-documentation`).
 
-Summary: Client water pass (ripple, shimmer, shore foam) with a client.json toggle, driven by a data tile table with hand-painted masks from a new painter tool, and a world migration pricing the raw fish and seeding the fishing drop table; fishing profession designed, not built. (2026-10-22)
+
+Summary: Client water pass (ripple, shimmer, shore foam) with ambient fish under it, each with its own client.json toggle, driven by a data tile table with hand-painted masks from a new painter tool; a world migration pricing the raw fish and seeding the fishing drop table; new GM tag art, a debug-only BOT tag for agent-driven characters, and GM /god plus bot god mode; fishing profession designed, not built. (2026-10-22)

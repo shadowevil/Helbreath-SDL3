@@ -31,6 +31,9 @@ namespace hb::client
 		void draw_tinted(renderer& target, std::size_t frame_index, int x, int y, const color& tint);
 		// additively blended (glow / motion trail, e.g. the dash afterimage); tint.a scales intensity
 		void draw_tinted_additive(renderer& target, std::size_t frame_index, int x, int y, const color& tint);
+		// The same at a fractional anchor: the frame at its own size, its pivot added unrounded. Sub-pixel motion
+		// needs a linear-filtered sheet (the ambient fish, HB-0721); a nearest one lands on whole pixels.
+		void draw_additive_at(renderer& target, std::size_t frame_index, float x, float y, const color& tint);
 
 		// Draws the frame scaled into a destination rectangle. The pivot is ignored.
 		void draw_scaled(renderer& target, std::size_t frame_index, const rect& dest);

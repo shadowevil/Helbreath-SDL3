@@ -290,7 +290,8 @@ namespace hb::client
 		line.speaker_side = static_cast<faction>(incoming.speaker_side);
 		line.text = incoming.text;
 		line.own = own;
-		line.speaker_gm = incoming.speaker_gm != 0;
+		line.speaker_gm = incoming.speaker_gm == hb::shared::net::gm_mode_gm;
+		line.speaker_bot = incoming.speaker_gm == hb::shared::net::gm_mode_bot;
 		append_line(std::move(line));
 	}
 
@@ -317,7 +318,8 @@ namespace hb::client
 		line.text = incoming.text;
 		line.own = own;
 		// the gm_tag leads a line FROM a GM; on our own echo the flag describes the recipient, so it is not drawn
-		line.speaker_gm = !own && incoming.correspondent_gm != 0;
+		line.speaker_gm = !own && incoming.correspondent_gm == hb::shared::net::gm_mode_gm;
+		line.speaker_bot = !own && incoming.correspondent_gm == hb::shared::net::gm_mode_bot;
 		line.arrived_at = chat_history_file::now_seconds();
 		std::string clock = chat_history_file::clock_text(line.arrived_at);
 		append_line(std::move(line));
@@ -648,10 +650,10 @@ namespace hb::client
 		// emoji-aware: an authored ":shortcode:" is measured as the glyph it draws as
 		// HB-0479: the gm_tag takes its width, at the text height, off the first row
 		line.gm_tag_width = 0;
-		if (line.speaker_gm && !line.notice && m_gm_tag != nullptr)
+		if (gm_tag_art* const tag = tag_for(line); tag != nullptr && !line.notice)
 		{
-			m_gm_tag->load(m_context.target, m_context.archives, m_context.resampler);
-			const int tag_width = m_gm_tag->width_at(gm_tag_height(face_set.body.get_line_height()));
+			tag->load(m_context.target, m_context.archives, m_context.resampler);
+			const int tag_width = tag->width_at(gm_tag_height(face_set.body.get_line_height()));
 			line.gm_tag_width = tag_width > 0 ? tag_width + gm_tag_gap : 0;
 		}
 		line.laid = rich_text::layout(compose(line), rich_faces(face_set), column - line.gm_tag_width,
@@ -2433,11 +2435,11 @@ namespace hb::client
 			// only a message's FIRST row may touch the left edge (the hanging-indent security rule)
 			int row_x = m_layout.text.x + (row.row == 0 ? 0 : chat_hanging_indent);
 			const int row_y = m_layout.log.y + m_layout.log.height - (last - index) * m_line_pitch;
-			if (row.row == 0 && line.gm_tag_width > 0 && m_gm_tag != nullptr)
+			if (gm_tag_art* const tag = tag_for(line); row.row == 0 && line.gm_tag_width > 0 && tag != nullptr)
 			{
 				// HB-0479: a share of the text height, centred on it, plain alpha (no blend), before the name
 				const int tag_height = gm_tag_height(body.get_line_height());
-				m_gm_tag->draw_chat(target, row_x, row_y + row_text_offset + (body.get_line_height() - tag_height) / 2,
+				tag->draw_chat(target, row_x, row_y + row_text_offset + (body.get_line_height() - tag_height) / 2,
 				                    tag_height, ink_alpha);
 				row_x += line.gm_tag_width;
 			}

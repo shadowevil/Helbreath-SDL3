@@ -11,7 +11,7 @@ adjust it's intensity, fitting nicely into the system already in place." And: "T
 **The short version.** The lighting system, its data file and its loader already exist: `data/light_emitters.json`
 in `tiles.hba` feeds `gather_object_lights`. Today it has two fixtures, and both were placed by typing pixel offsets.
 What is missing is mostly the tool: the water painter's frame, with a gizmo that places a light and an intensity
-slider. The client needs three small additions.
+slider. The client changes are listed in sect. 5.
 
 ## Contents
 0. Decisions (user, 2026-10-22)
@@ -34,8 +34,8 @@ slider. The client needs three small additions.
    follow it's designated lighting source."
 5. **No cap until measured.** "Uncapped until measured."
 6. **Tile fixtures move to objects.** "They have been authored to an object, so we can remove them and add them to an
-   object now." **This conflicts with a finding**: the dungeon wall lamps are still tile art (sect. 2). See open
-   question 1.
+   object now." The dungeon wall lamps turned out to be tile art (sect. 2); decision 10 lights them as tiles, so
+   this decision covers the fixtures that are already objects.
 7. **Indoor maps are out of scope.** "We can ignore indoor maps which are documented in a json file", because "Indoor
    environments do not get lighting to allow for the natural map light to take effect." The maps on `indoor_maps` in
    `map_environments.json` are skipped everywhere.
@@ -65,6 +65,9 @@ slider. The client needs three small additions.
    (`pool_scale`), not the flame's. The halo and core are depth-tested for every light, so the two existing lamps
    change too. Their phase 1 check becomes "unchanged in a night capture with nobody in front; hidden by a player in
    front".
+14. **No item gives light; the campfire is authored, the crystals are not.** "At this time no item gives light.
+   Campfire yes, crystals no." There is no `item_id` key. The campfire (1038) is authored, per frame, ready for
+   placement. The crystals (1033-1036) get no light. Decision 4's "or item" waits until an item needs one.
 
 ## 1. What already exists (reused as-is)
 
@@ -77,7 +80,7 @@ slider. The client needs three small additions.
 | day and night | `light_source.h:128-155` | `time_strength`; `map_environments.json` pins indoor maps to noon and always-night maps to midnight |
 | tile-light design | `decisions/shadows/placed-lights.md:86-92` | the 2026-07 scan, removed on 2026-07-28: one grid scan per map, view-culled per frame, positions relative to the 32 x 32 cell |
 | test hooks | `hb_set_time_of_day` (`agent_mcp.py:1510`); pivot live reload (`helbreath_game.cpp:168,412`) | look at night on demand; the model for a live light reload |
-| tool frame | `src/tools/water_painter/` | server on 127.0.0.1 with fixed routes and a write header; queue with groups; 35 x 35-tile area editor; game-view panel; Save all; `export.py` merge |
+| tool frame | `src/tools/water_painter/` | server on 127.0.0.1 with fixed routes and a write header; queue with groups; 35 x 35-tile area editor; game-view panel; Save all; the `export.py` pattern (sect. 4 says how much of it really carries over) |
 | art and maps | water painter `painter_data` | tile sheets through hbacli (cached), `load_map` |
 | placements | footprint editor `footprint_data.load_world` | object placements from hb_world (SELECT only), falling back to the seed |
 
@@ -100,8 +103,8 @@ for the tool's finder:
 | lamps (authored) | 480, 583 | 480: elvine 33, aresden 22. 583: default 7, druncncity 4, inferniaa 1 | as today |
 | braziers | 725, 727, 728 | godh 45 | glowing bowl on a stone pillar |
 | lit windows | 1024, 1025, 1028, 1029 | aresden 1 and elvine 1 for each pair | needs the glow mask (phase 4), case by case |
-| crystals | 1033-1036 | unplaced | |
-| campfire | 1038, 8 frames | unplaced | embers only; the light supplies the fire, per frame |
+| crystals | 1033-1036 | unplaced | **no light** (decision 14) |
+| campfire | 1038, 8 frames | unplaced | embers only; the light supplies the fire, per frame; **authored** (decision 14) |
 
 **Dungeons, objects** (all 682 display ids placed on the dungeon maps were reviewed):
 
@@ -127,8 +130,8 @@ for the tool's finder:
 
 That is 190 wall lamps.
 
-Clusters F and G on toh1 (61 placements) show a lit wall with no fixture in view. The light may be spill from a lamp
-on the next wall; check them in game. False hits were rejected by eye: abaddon's pale stone, maze doors, and
+Clusters F and G on toh1 (61 placements) show a lit wall with no fixture in view. **They are left as painted**
+(user: "If there is no visible lamp we can leave it for now"), like any lit wall without a visible fixture. False hits were rejected by eye: abaddon's pale stone, maze doors, and
 2ndmiddle grass and rock.
 
 **Outdoors, tiles:** the fightzone4 orb (24877, and the 2 x 2 at 25222/25223/25272/25273) and inferniab's lava (a
@@ -172,13 +175,16 @@ file: every light goes dark, 480 and 583 included (`:138-142`). The exporter ref
   manifests (memory: int keys except localization). The client has the map name; the `.map` header carries it.
 - **A one-off can switch a tile light off.** A `map` entry with `"lights": []` turns off the `tile_id` light at that
   one spot, for when the tile is reused somewhere it should stay dark.
-- **Precedence is most specific first:** a `map` entry, then a `tile_id` entry. "Designate a light source" means writing `x`, `y` and
-`ambient_x`, `ambient_y`. "Adjust its intensity" means writing `brightness`. What is added:
+- **Precedence is most specific first:** a `map` entry, then a `tile_id` entry.
+
+"Designate a light source" means writing `x`, `y` and `ambient_x`, `ambient_y`. "Adjust its intensity" means
+writing `brightness`. What is added, besides the `tile_id` and `map` keys above and the pool keys below:
 
 | addition | why | shape |
 |---|---|---|
 | `frames` (optional, per light) | decision 4: the campfire and any animated object follow their frames | `[{"frame": 0, "brightness": 0.9}, {"frame": 1, "x": 31}]`; keys override the light for that animation frame; an unlisted frame keeps the light as written |
 | `casts_shadows`, `hidden_by_sprites` (optional) | the emitter already has `produces_shadows` and `occludable`, but nothing authors them; a wall lamp may want neither | bool, both default true (today's behaviour) |
+| `depth_row` (optional, tile and map lights) | the row a sprite must stand south of to be in front of a wall lamp (sect. 5.5); default the wall's own row | integer, in tiles, relative to the anchor tile |
 | `glow_rows` (optional, phase 4 only) | lit windows, case by case (decision 3) | the hex-row bit mask `water_tiles.json` `painted` already uses |
 
 **The ground pool (decision 12).** The pool is the ellipse of light the fixture lays on the ground. Every control
@@ -216,8 +222,7 @@ wall lamp would get its bloom painted over their body. Phase 1 depth-tests the c
 the pool already uses, so a sprite in front hides the flame too.
 
 Tool-only state (the queue, labels and drafts) stays in the tool's `painted_lights.json`, as the water painter keeps
-`painted_tiles.json`. Items get the same entry shape keyed `item_id`, but only once an item needs a light (open
-question 3).
+`painted_tiles.json`. No item gives light (decision 14), so there is no `item_id` key.
 
 ## 4. The tool: the water painter's frame, a light gizmo
 
@@ -276,7 +281,7 @@ the panels:
   anchor. For stray placements it offers `map` entries with no lights (off at that spot).
 - Cluster C has 3 ids in a 2 x 2: one tile repeats inside the cluster. The repeated tile is never the anchor.
 
-**"Check in client"** writes the exported file to the live-reload path (sect. 5.4), sets `hb_set_time_of_day` when a
+**"Check in client"** writes the exported file to the live-reload path (sect. 5.6), sets `hb_set_time_of_day` when a
 PM-run client is attached, or else names the value to set.
 
 ## 5. Client changes (owner: `client`)
@@ -329,7 +334,7 @@ PM-run client is attached, or else names the value to set.
 | 1 | Client items 1-6 | client, then a review agent | see the checks below |
 | 2 | The tool (sect. 4) | PM (tooling), then a review agent | the user designates a light, sets its intensity and pool, sees it in the game view and in game |
 | 2m | Measure godh and toh1 at night | test | Debug and Release numbers recorded (decision 5) |
-| 3 | Authoring, case by case: braziers, dungeon wall lamps A-I, dungeon fire stands, campfire | the user in the tool; `client-assets` writes `tiles.hba` | entries in `tiles.hba`, read back from disk; new keys and values to the wiki |
+| 3 | Authoring, case by case: braziers, dungeon wall lamps A-I, dungeon fire stands, campfire (no crystals, no items) | the user in the tool; `client-assets` writes `tiles.hba` | entries in `tiles.hba`, read back from disk; new keys and values to the wiki |
 | 4 | Optional: window glow | client + PM | chosen windows glow |
 
 **Phase 1 checks** (the test agent, after build and deploy):
@@ -358,7 +363,7 @@ with phase 1.
    entries for the one-offs. Decision 6 now covers only fixtures that are already objects.
 2. **Answered:** toh1 clusters F and G are left as painted for now. User, 2026-10-22: "If there is no visible lamp we
    can leave it for now." The same holds for any lit wall without a visible fixture.
-3. **Which items should light?** `item_id` stays unbuilt until one is named.
-4. **The unplaced campfire and crystals:** author them now, or when they are placed?
+3. **Answered by decision 14:** no item gives light.
+4. **Answered by decision 14:** the campfire is authored now; the crystals get no light.
 5. **Answered by decision 13:** shadows follow the pool.
 6. **Answered by decision 13:** the flame depth test applies to every lamp, 480 and 583 included.

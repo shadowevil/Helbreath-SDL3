@@ -291,6 +291,44 @@ namespace hb::client
 		return drawn;
 	}
 
+	float in_game_screen::step_and_draw_fish(renderer& target, bool water_shown, double frame_seconds)
+	{
+		// the fish ride the water pass: no pass, nothing to keep them off rocks or out from under front objects.
+		// no fish in dungeons (user, 2026-10-22): map_environments.json's dungeon_maps
+		if (!m_context.graphics.ambient_fish || !target.water_available() || map_environment::is_dungeon(m_map_light))
+		{
+			if (m_fish.has_fish())
+			{
+				m_fish.clear();
+			}
+			return no_fish_gain;
+		}
+		m_fish.load(target, m_context.archives);
+		if (!m_fish.ready())
+		{
+			return no_fish_gain; // no sheet loaded (logged once): nothing steps, the layer is never opened
+		}
+		const int origin_x = m_camera.origin_x();
+		const int origin_y = m_camera.origin_y();
+		const rect view{-origin_x, -origin_y, m_camera.view_width(), m_camera.view_height()};
+		// they live out to the world's render distance (user, 2026-10-22), so they fade up before they show
+		constexpr float half = 0.5f; // the view's centre
+		water_fish::living_area area{};
+		area.centre_x = static_cast<float>(view.x) + static_cast<float>(view.width) * half;
+		area.centre_y = static_cast<float>(view.y) + static_cast<float>(view.height) * half;
+		area.radius = static_cast<float>(m_render_radius_tiles * tile_pixels);
+		area.view = view;
+		m_fish.update(m_water, area, frame_seconds);
+		// the layer is cleared and bound only when a fish reaches into the view
+		if (!water_shown || !m_fish.any_in_view(view) || !target.begin_water_fish())
+		{
+			return no_fish_gain;
+		}
+		const bool drew = m_fish.draw(target, origin_x, origin_y, view);
+		target.end_water_fish();
+		return drew ? full_fish_gain : no_fish_gain;
+	}
+
 	void in_game_screen::draw_firefly(renderer& target, float art_left, float art_top, double tree_phase,
 	                                  int bug, double time, const hb::shared::sprite_sheet::sprite_frame& frame,
 	                                  const fireflies::spot& head)
@@ -1008,20 +1046,21 @@ namespace hb::client
 		                                        : static_cast<std::uint8_t>(game::item_set_bonus::none);
 	}
 
-	bool in_game_screen::gm_mode_of(const game::entity& subject) const
+	std::uint8_t in_game_screen::gm_mode_of(const game::entity& subject) const
 	{
 		if (&subject == &m_player)
 		{
-			return m_self_gm_mode;
+			return m_self_tag;
 		}
 		const auto found = m_remote_entities.find(subject.id());
-		return found != m_remote_entities.end() && found->second.gm_mode;
+		return found != m_remote_entities.end() ? found->second.gm_mode : hb::shared::net::gm_mode_none;
 	}
 
 	void in_game_screen::draw_gm_tags(renderer& target, double extra_seconds)
 	{
 		m_gm_tag.load(target, m_context.archives, m_context.resampler);
-		if (!m_gm_tag.loaded())
+		m_bot_tag.load(target, m_context.archives, m_context.resampler);
+		if (!m_gm_tag.loaded() && !m_bot_tag.loaded())
 		{
 			return;
 		}
@@ -1029,10 +1068,16 @@ namespace hb::client
 		{
 			// a living GM-mode player, fully visible: the tag never reveals an invisible one
 			if (item.shadow_only || item.entity == nullptr || item.is_creature || item.draw_band != live_draw_band ||
-			    item.fade_elapsed >= 0.0 || item.status_body_alpha != opaque_body_alpha || !gm_mode_of(*item.entity))
+			    item.fade_elapsed >= 0.0 || item.status_body_alpha != opaque_body_alpha)
 			{
 				continue;
 			}
+			const std::uint8_t tag_value = gm_mode_of(*item.entity);
+			if (tag_value == hb::shared::net::gm_mode_none)
+			{
+				continue;
+			}
+			gm_tag_art& tag = tag_value == hb::shared::net::gm_mode_bot ? m_bot_tag : m_gm_tag;
 			const world_point center = entity_render_center(*item.entity, extra_seconds, tile_pixels);
 			const int screen_x = m_camera.to_screen_x(center.x);
 			const int screen_y = m_camera.to_screen_y(center.y);
@@ -1041,27 +1086,28 @@ namespace hb::client
 			const int middle_x = box.valid ? screen_x + (box.left + box.right) / 2 : screen_x;
 			const int middle_y = box.valid ? screen_y + (box.top + box.bottom) / 2
 			                               : screen_y - gm_tag_art::nominal_body_height / 2;
-			m_gm_tag.draw_world(target, middle_x, middle_y, entity_opaque_alpha);
+			tag.draw_world(target, middle_x, middle_y, entity_opaque_alpha);
 		}
 	}
 
 	void in_game_screen::on_gm_mode_changed(const hb::shared::net::entity_gm_mode_changed& changed)
 	{
-		const bool on = changed.gm_mode != 0;
+		const bool on = changed.gm_mode == hb::shared::net::gm_mode_gm; // GM only; a bot is not a GM
 		if (changed.object_id == m_player.id())
 		{
+			m_self_tag = changed.gm_mode;
 			m_self_gm_mode = on;
 			m_context.wearer_gm_mode = on; // HB-0492: the tooltip stops redding the other side's items
 			m_chat.set_viewer_gm(on); // HB-0479: GM world chat opens whatever the side
 		}
 		else if (const auto found = m_remote_entities.find(changed.object_id); found != m_remote_entities.end())
 		{
-			found->second.gm_mode = on;
+			found->second.gm_mode = changed.gm_mode;
 		}
 #ifdef DEF_CLAUDE_TESTING
 		journal_record(journal_channel::state_entity, "gm_mode", [&](journal_fields& fields)
 		{
-			fields.add("object_id", changed.object_id).add("gm_mode", on);
+			fields.add("object_id", changed.object_id).add("gm_mode", static_cast<int>(changed.gm_mode));
 		});
 #endif
 	}

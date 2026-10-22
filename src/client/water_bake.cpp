@@ -38,6 +38,9 @@ namespace hb::client::water_bake
 		constexpr float water_span = 127.0f;   // encoded levels from the waterline to shore_reach
 		constexpr float bank_span = 128.0f;    // and down to bank_reach
 		constexpr float level_max = 255.0f;
+		// the fish field's ends are the encode's reaches (water_bake.h)
+		static_assert(static_cast<float>(field_open_water) == shore_reach, "field_open_water must be shore_reach");
+		static_assert(static_cast<float>(field_far_bank) == -bank_reach, "field_far_bank must be minus bank_reach");
 		constexpr float far_away = 1.0e20f;    // the squared distance transform's "no seed here"
 		// a small dry blob inside water is a dark spot or a leaf, never bank: filled so it shows no foam ring. Small in
 		// area AND extent, and clear of the plane's edge, so a chunk and its neighbour always agree on it
@@ -949,5 +952,37 @@ namespace hb::client::water_bake
 			}
 		}
 		return pixels;
+	}
+
+	std::vector<std::int8_t> steer_field(const std::vector<std::uint8_t>& rgba)
+	{
+		std::vector<std::int8_t> field(static_cast<std::size_t>(field_cells) * field_cells, field_far_bank);
+		if (rgba.size() < static_cast<std::size_t>(chunk_px) * chunk_px * rgba_bytes)
+		{
+			return field; // a failed bake: all bank, so no fish is sent there
+		}
+		for (int cy = 0; cy < field_cells; ++cy)
+		{
+			for (int cx = 0; cx < field_cells; ++cx)
+			{
+				float lowest = shore_reach;
+				for (int y = cy * field_cell_px; y < (cy + 1) * field_cell_px; ++y)
+				{
+					const std::uint8_t* pixel =
+						rgba.data() + (static_cast<std::size_t>(y) * chunk_px + cx * field_cell_px) * rgba_bytes;
+					for (int x = 0; x < field_cell_px; ++x, pixel += rgba_bytes)
+					{
+						// the encode's exact inverse (the shader's mask_of rounds the same levels)
+						const float level = pixel[2];
+						const float signed_px = level >= shore_level ? (level - shore_level) / water_span * shore_reach
+						                                             : (level - shore_level) / bank_span * bank_reach;
+						lowest = std::min(lowest, pixel[3] == alpha_sticky ? -bank_reach : signed_px);
+					}
+				}
+				field[static_cast<std::size_t>(cy) * field_cells + cx] =
+					static_cast<std::int8_t>(std::clamp(std::floor(lowest), -bank_reach, shore_reach));
+			}
+		}
+		return field;
 	}
 }

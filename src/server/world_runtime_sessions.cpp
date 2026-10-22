@@ -819,6 +819,9 @@ namespace hb::server
 			route_timed_request<mail_send_request, &world_runtime::handle_mail_send>(session, incoming, now);
 			break;
 #ifdef DEF_CLAUDE_TESTING
+		case message_id::agent_flags:
+			route_request<agent_flags, &world_runtime::handle_agent_flags>(session, incoming);
+			break;
 		case message_id::debug_kill_request:
 			route_timed_request<debug_kill_request, &world_runtime::handle_debug_kill>(session, incoming, now);
 			break;

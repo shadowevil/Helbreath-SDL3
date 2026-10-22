@@ -22,6 +22,7 @@ namespace hb::shared::game
 		reply_long = 8,  // HB-0634: /reply <message> - the same command
 		rocks = 9,       // HB-0676: /rocks [map] - the map's rock spawner, to the console log
 		teleport = 10,   // HB-0678: /teleport [on|off] - a GM's middle click teleports them
+		god = 11,        // HB-0724: /god [on|off] - no harm lands on the GM and no creature hunts them
 #ifdef DEF_CLAUDE_TESTING
 		// the self-tests' command: no hb_world row ever carries it
 		self_test_probe = 0xFFFF,

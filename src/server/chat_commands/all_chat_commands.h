@@ -3,6 +3,7 @@
 #include "server/chat_commands/chat_command_manager.h"
 #include "server/chat_commands/cmd_create_item.h"
 #include "server/chat_commands/cmd_gm.h"
+#include "server/chat_commands/cmd_god.h"
 #include "server/chat_commands/cmd_reload.h"
 #include "server/chat_commands/cmd_remove_item.h"
 #include "server/chat_commands/cmd_reply.h"
@@ -28,6 +29,7 @@ namespace hb::server::chat_commands
 		manager.add<cmd_reply>(chat_command_id::reply_long);
 		manager.add<cmd_rocks>(chat_command_id::rocks);
 		manager.add<cmd_teleport>(chat_command_id::teleport);
+		manager.add<cmd_god>(chat_command_id::god);
 	}
 
 } // namespace hb::server::chat_commands

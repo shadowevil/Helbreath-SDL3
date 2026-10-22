@@ -62,7 +62,8 @@ namespace hb::client
 			std::string text;
 			bool own = false; // spoken by the viewer: the saturation-lifted shade
 			bool speaker_gm = false; // HB-0479: sent in GM mode - the gm_tag leads the first row
-			int gm_tag_width = 0;    // its drawn width at the face measured in rewrap (0 = none); measured ONCE
+			bool speaker_bot = false; // HB-0723: an MCP-driven testing agent - the bot_tag leads instead (GM wins)
+			int gm_tag_width = 0;   // its drawn width at the face measured in rewrap (0 = none); measured ONCE
 			// A SERVER NOTICE (a chat_rejected reason): ages and scrolls like chat, but takes no tag,
 			// speaker or channel colour.
 			bool notice = false;
@@ -263,6 +264,16 @@ namespace hb::client
 		std::function<void(const hb::shared::net::chat_message& line)> m_on_say;
 		// HB-0479: the gm_tag art drawn before a GM-mode speaker's line (nullable: no tag drawn)
 		gm_tag_art* m_gm_tag = nullptr;
+		gm_tag_art* m_bot_tag = nullptr; // HB-0723: the same, for a bot speaker
+		// The tag art leading `line` (nullptr: none).
+		[[nodiscard]] gm_tag_art* tag_for(const chat_line& line) const
+		{
+			if (line.speaker_gm)
+			{
+				return m_gm_tag;
+			}
+			return line.speaker_bot ? m_bot_tag : nullptr;
+		}
 		// Is the viewer DEAD? A predicate, because death and revive are set in several places in the world
 		// screen and a pushed flag that missed one would be worse than none. Unset = alive.
 		std::function<bool()> m_viewer_dead;

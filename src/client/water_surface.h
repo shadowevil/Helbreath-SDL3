@@ -41,9 +41,18 @@ namespace hb::client
 		// Whether reset ran for the current map (a dry map counts); false after clear().
 		[[nodiscard]] bool is_loaded() const { return m_loaded; }
 
-		// Runs the pass over the ground already drawn in the world layer. `origin` is where world (0,0) lands in the
-		// target; `view` is the world layer's view size. Uploads finished chunks and queues the bakes it needs first.
-		void draw(renderer& target, int origin_x, int origin_y, int view_width, int view_height, double frame_seconds);
+		// Uploads finished chunks, queues the bakes the view needs and gathers the chunks under it. `origin` is where
+		// world (0,0) lands in the target; `view` is the world layer's view size. True when water is under the view
+		// (then draw runs the pass; the fish layer, HB-0721, is drawn between the two).
+		[[nodiscard]] bool prepare(renderer& target, int origin_x, int origin_y, int view_width, int view_height,
+		                           double frame_seconds);
+		// Runs the pass over the ground already drawn in the world layer, adding the fish layer at `fish_gain`
+		// (0 = none drawn this frame). Only after a prepare that returned true.
+		void draw(renderer& target, float fish_gain);
+
+		// HB-0721, the fish's steering: signed px to the waterline at a world pixel, bilinear over the baked chunks'
+		// field (water_bake::steer_field). Dry land and a chunk not baked yet read as the far bank. Main thread only.
+		[[nodiscard]] float shore_px_at(float world_x, float world_y) const;
 
 	private:
 		static constexpr int chunk_tiles = water_bake::chunk_tiles;
@@ -71,6 +80,7 @@ namespace hb::client
 		struct cached_chunk
 		{
 			std::unique_ptr<texture> pixels;
+			std::vector<std::int8_t> field; // the fish's steering copy (water_bake::steer_field)
 			std::uint64_t last_used = 0;
 		};
 
@@ -80,8 +90,12 @@ namespace hb::client
 			int key = 0;
 			std::uint64_t generation = 0;
 			std::vector<std::uint8_t> pixels;
+			std::vector<std::int8_t> field;
 			double milliseconds = 0.0;
 		};
+
+		// one field cell, in world cells (water_bake::field_cell_px); clamped to the map edge
+		[[nodiscard]] float field_cell(int cell_x, int cell_y) const;
 
 		[[nodiscard]] chunk_kind kind_of(int chunk_x, int chunk_y) const;
 		[[nodiscard]] water_bake::tile_water water_at(int tile_x, int tile_y) const; // clamped to the map edge
@@ -113,6 +127,12 @@ namespace hb::client
 		bool m_loaded = false;
 		std::uint64_t m_frame = 0;
 		double m_seconds = 0.0;
+		int m_origin_x = 0; // prepare's origin, for draw
+		int m_origin_y = 0;
+		// field_cell's last chunk: most reads land in the chunk the previous one did. Dropped wherever chunks go.
+		static constexpr int no_field_key = -1;
+		mutable int m_field_key = no_field_key;
+		mutable const std::vector<std::int8_t>* m_field = nullptr;
 
 		std::mutex m_finished_mutex;
 		std::vector<finished_bake> m_finished; // guarded by m_finished_mutex: the workers' hand-back

@@ -313,6 +313,21 @@ namespace hb::client
 			return false;
 		}
 
+		// Agent bridge (HB-0723): an MCP agent is (not) connected. Only the in-game screen cares.
+		// `god` is the game's HB-0724 god wish; it travels with the attachment, so a new screen is handed it at once.
+		virtual void agent_attached(bool attached, bool god)
+		{
+			static_cast<void>(attached);
+			static_cast<void>(god);
+		}
+
+		// Whether exactly these agent_flags are queued on this screen's link (false on any other screen).
+		[[nodiscard]] virtual bool agent_flags_in_sync(std::uint8_t wanted) const
+		{
+			static_cast<void>(wanted);
+			return false;
+		}
+
 		// Agent-bridge kill: ASKS THE SERVER to kill this character and sets nothing locally. False when no
 		// request could be sent. Debug/testing only.
 		[[nodiscard]] virtual bool agent_debug_kill()
