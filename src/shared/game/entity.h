@@ -118,7 +118,8 @@ namespace hb::shared::game
 
 		// Slides to an ABSOLUTE destination tile, restarting the walk/run clock (remote entities, whose steps arrive on
 		// network cadence); the leg cycle restarts at frame 0 from rest, or every step where restarts_walk_per_step.
-		void slide_to(std::int16_t to_x, std::int16_t to_y, direction dir, bool running);
+		// chain_overshoot (start_move only) seeds the slide with the time the previous one ran past its end.
+		void slide_to(std::int16_t to_x, std::int16_t to_y, direction dir, bool running, bool chain_overshoot = false);
 
 		// Corrects the logical tile but keeps the SPRITE continuous, gliding from where it is drawn (a rejected step's
 		// rubber-band). begin_slide still snaps past its distance ceiling.
@@ -273,6 +274,8 @@ namespace hb::shared::game
 		// (one-shot completion), and the animation phase (continuous across tile seams, reset on a one-shot).
 		double m_slide_elapsed = 0.0;
 		double m_slide_duration = 0.0; // 0 = no slide in flight (drawn on the logical tile)
+		// the last advance() step: bounds how much slide overshoot a chained step may inherit (HB-0728)
+		double m_last_advance_seconds = 0.0;
 		double m_action_elapsed = 0.0;
 		double m_anim_elapsed = 0.0;
 		bool m_action_finished = false;
