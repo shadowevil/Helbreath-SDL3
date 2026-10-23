@@ -1,4 +1,4 @@
-## Ore and gemstone item types
+## Mining ores, gems, drop rates and sounds
 
 **Added**
 
