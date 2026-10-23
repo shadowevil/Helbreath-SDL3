@@ -207,11 +207,23 @@ namespace hb::client
 		{
 			return; // a snapshot from something else: the drop is still pending
 		}
-		// the thud of it landing, at the player's feet (it drops on our own tile). Positional, so another
-		// player dropping something nearby is audible - unlike equip, which stays private.
-		play_sound_at(m_player, sound_bindings::event("item_drop"));
+		// the thud and dust come from the ground_item_appeared the server sends for it (play_drop_landing)
 		m_pending_drop_sound_guid = 0;
 		m_pending_drop_seconds = 0.0;
+	}
+
+	void in_game_screen::play_drop_landing(std::uint32_t ground_instance_id, int tile_x, int tile_y)
+	{
+		const double centre_x = tile_x * tile_pixels + tile_pixels / 2.0;
+		const double centre_y = tile_y * tile_pixels + tile_pixels / 2.0;
+		m_context.audio.play(sound_bindings::event("item_drop"), centre_x, centre_y, ground_instance_id);
+		for (int puff = 0; puff < drop_landing_dust_count; ++puff)
+		{
+			const int reach = puff == 0 ? drop_landing_dust_centre_jitter_pixels : drop_landing_dust_scatter_pixels;
+			const auto jitter = [&]() { return static_cast<double>(m_drop_dust_rng.range(-reach, reach)); };
+			m_effects.spawn_once(run_dust_effect, centre_x + jitter(), centre_y + jitter(), m_context.target,
+			                     m_context.archives);
+		}
 	}
 
 	void in_game_screen::on_drop_quantity(bool confirmed, int quantity)

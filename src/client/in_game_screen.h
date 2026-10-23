@@ -408,6 +408,13 @@ namespace hb::client
 		static constexpr double run_dust_foot_offset = 4.0;
 		static constexpr double run_wet_ground_threshold = 0.15;
 
+		// An item landing: 1999 CMapData::bSetItem puffs dust three times (run_dust_effect) - one near the tile centre
+		// and two more scattered +/-10 px (a third of a tile), so the puffs cluster without reading as a ring.
+		static constexpr int drop_landing_dust_count = 3;
+		static constexpr int drop_landing_dust_scatter_pixels = 10;
+		// The first puff jitters too, so no drop leaves a dead-centre puff every time.
+		static constexpr int drop_landing_dust_centre_jitter_pixels = 4;
+
 		// Cast spawn point on the caster: a nominal body height and the fraction up it a spell launches from.
 		static constexpr int caster_body_height = 80;
 		static constexpr double cast_launch_fraction = 0.75;
@@ -1870,6 +1877,8 @@ namespace hb::client
 		// --- combat / world audio (data-bound via sound_bindings) ---
 		// Plays a sound at an entity's tile centre, with the entity as emitter for the per-entity voice cap.
 		void play_sound_at(const hb::shared::game::entity& subject, std::string_view sound_id);
+		// A ground item that just landed: the thud at its tile and three clustered dust puffs (1999 bSetItem).
+		void play_drop_landing(std::uint32_t ground_instance_id, int tile_x, int tile_y);
 		// The creature's voice for an action, resolved from its hb_world internal_name through the
 		// creatures cache. Silent for players and for the 27 creatures the original never gave sounds.
 		void play_creature_sound(const remote_entity& remote, sound_bindings::creature_sound action);
@@ -2482,6 +2491,8 @@ namespace hb::client
 		// Run = the held Run hotkey or the run latch, read only at step start.
 		// Flips each running step so the dust alternates sides.
 		bool m_run_dust_left_foot = false;
+		// visual scatter only, never gameplay: wall-entropy seed so each session differs too
+		hb::shared::util::rng m_drop_dust_rng{std::random_device{}()};
 		double m_repath_timer_seconds = 0.0;
 		double m_facing_timer_seconds = 0.0;
 

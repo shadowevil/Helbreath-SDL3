@@ -1098,6 +1098,11 @@ namespace hb::client
 						gi.color_id = appeared->color_id;
 						gi.item_name = def != nullptr ? def->item_name : std::string{};
 						m_ground_items[appeared->ground_instance_id] = std::move(gi);
+						if (appeared->fresh == hb::shared::net::ground_item_appeared::fresh_landed)
+						{
+							// just landed in view (stream-ins and re-sends arrive fresh_known and stay silent)
+							play_drop_landing(appeared->ground_instance_id, appeared->x, appeared->y);
+						}
 					}
 				}
 				else if (id == hb::shared::net::message_id::ground_item_vanished)

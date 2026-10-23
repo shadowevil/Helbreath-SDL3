@@ -16,6 +16,7 @@
 **Changed**
 
 - Resource nodes spend a charge only when a swing rolls a drop (a drop lost to a full tile still counts). `land_resource_strike` rolls first (`roll_resource_drop` -> `std::optional<resource_drop>`), broadcasts the resolution (damage 0 / killed false for a no-drop swing), then `place_resource_drop` places it, so the hit still reaches clients before the drop.
+- `ground_item_appeared` carries a `fresh` flag (u8, appended last; `fresh_known` 0 / `fresh_landed` 1), set only by `spawn_ground_item` (drops, mining, spell conjures) and 0 on stream-in, area entry and partial-pickup re-sends; a protocol round-trip self-test covers it. The login server is rebuilt on the shared protocol.
 - `hits_to_deplete` is now a per-node ceiling: each node rolls its charges uniformly in [2, N] at spawn and in `place_rock_node` (`resource_min_charges` in `shared/game/gameobject.h`). The world self-tests cover the no-drop swing, depletion and the range; 3168/3168 pass.
 
 ### Client
@@ -23,6 +24,8 @@
 **Added**
 
 - `sound_bindings`: an `event_sounds.json` binding may be an array of variants, and `event_random()` picks one per call (`event()` keeps the first). `play_mining_swing` plays `event_random("mining_hit")` at the rock on every local swing (`strike_object`) and, for viewers, on the existing `attack_event` broadcast. Both are gated to mining nodes (`action_kind == profession_mining_id`), and the swinger is excluded from the viewer path; there is no wire change.
+- The local mining sound plays only in combat stance (`strike_object`, `in_game_screen_objects.cpp`), since the server refuses a peace-stance strike and broadcasts nothing.
+- A `fresh_landed` ground item calls `play_drop_landing` (`in_game_screen_items.cpp`), which plays `item_drop` (1999 E11) and spawns 3 `run_dust_effect` (`footprint_dry`) puffs on its tile, as 1999 `bSetItem` with `bDropEffect` does. The centre puff jitters +/-4 px and the other two scatter +/-10 px, re-rolled per drop from a `random_device`-seeded RNG; `report_drop()` no longer plays its own thud.
 - `sounds.hba`: nine clips `sounds/world/mining_hit_1..9.ogg` (ids `effect_mining_hit_1..9`, levels as supplied) and the world event `mining_hit`.
 
 - The item tooltip names the gem and ore sub-types and the rock and gemstone materials (`item_text.cpp` `sub_type_name` / `material_name`; lang keys `item.subtype.gem`, `item.subtype.ore`, `item.material.rock`, `item.material.gemstone` in `general.hba` `data/lang.json`).

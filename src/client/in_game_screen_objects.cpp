@@ -484,7 +484,10 @@ namespace hb::client
 		                                                  : game::entity_action::attack_peace);
 		m_swing_busy_seconds = m_player.action_duration(m_player.action());
 		m_strike_swung = true;
-		play_mining_swing(object_id, object, m_player.id());
+		if (m_player.is_combat_stance())
+		{
+			play_mining_swing(object_id, object, m_player.id()); // a peace-stance strike is refused by the server
+		}
 		if (m_networked)
 		{
 			send_attack_request(object_id, attack_type_basic, m_player.is_combat_stance() ? stance_combat : stance_peace);

@@ -4,7 +4,8 @@
 
 - Seven mining materials now exist as items: Coal, Silver, Iron, Gold, Bronze and Mithril Ore, and Crystal, priced as in the original game.
 - Item tooltips name gems, ores and their rock or gemstone material.
-- Pick-axe swings at mining rocks play one of nine varied strike sounds, and nearby players hear them too.
+- Pick-axe swings at mining rocks play one of nine varied strike sounds in combat mode, and nearby players hear them too.
+- Items that land on the ground thud and kick up three small dust puffs, scattered differently each time, for your own drops, creature loot and mining finds.
 
 **Changed**
 

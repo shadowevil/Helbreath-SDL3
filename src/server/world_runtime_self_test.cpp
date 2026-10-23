@@ -12757,6 +12757,22 @@ namespace hb::server
 		          shrunk.table == ground_items_table && shrunk.condition.size() == 1 &&
 		          std::get<std::int64_t>(shrunk.condition.at("ground_instance_id")) == static_cast<std::int64_t>(ground_id),
 		      "bag slots: the ground stack's smaller quantity is one keyed update of its own row");
+		{
+			// the fresh-landing flag: a stream-in or re-send is silent (0), only the landing moment says 1
+			using appeared_message = hb::shared::net::ground_item_appeared;
+			appeared_message landed;
+			landed.ground_instance_id = ground_id;
+			landed.fresh = appeared_message::fresh_landed;
+			appeared_message known = landed;
+			known.fresh = appeared_message::fresh_known;
+			const auto landed_back = appeared_message::deserialize(landed.serialize());
+			const auto known_back = appeared_message::deserialize(known.serialize());
+			check(landed_back.has_value() && known_back.has_value() &&
+			          landed_back->fresh == appeared_message::fresh_landed &&
+			          known_back->fresh == appeared_message::fresh_known &&
+			          landed_back->ground_instance_id == ground_id && appeared_message{}.fresh == appeared_message::fresh_known,
+			      "ground item appeared: the fresh flag survives the wire round trip and defaults to silent");
+		}
 
 		// 8. A SPELL'S GRANTS TO ITS CASTER, judged before the cost as the resolve judges them: quantities summed
 		// per item, every item whole beside its one stack, a roll group as its worst member.

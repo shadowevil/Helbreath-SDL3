@@ -2037,7 +2037,8 @@ namespace hb::server
 		void load_ground_items(hb::shared::db::database& gamedata);
 		// Reconciles one observer's ground-item interest set against its AOI - every item in range, not just tile
 		// tops, so the next item shows the instant a top is taken.
-		void stream_ground_items(client_session& observer);
+		// `fresh_instance_id` names the one item that just landed: its appear carries the fresh flag (0 = none).
+		void stream_ground_items(client_session& observer, std::uint32_t fresh_instance_id = 0);
 		// Drops an owned bag item onto the player's tile (refused with a notice at the per-tile cap), removes its
 		// row, and streams it to the owner and nearby observers.
 		void handle_drop(client_session& session, const hb::shared::net::drop_item_request& request);

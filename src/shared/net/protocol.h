@@ -3157,6 +3157,12 @@ namespace hb::shared::net
 		std::uint64_t owner_protect_until = 0; // UTC epoch ms; before it, only owner_id may pick up (fade + gate)
 		std::uint32_t quantity = 1;            // stack quantity of this single instance (u32 so gold reaches millions)
 		std::uint16_t color_id = 0;            // the dropped copy's dye; 0 = the type's own colour
+		std::uint8_t fresh = fresh_known;      // fresh_landed = it just landed (drop sound + dust); fresh_known = silent
+
+		// `fresh` values: landed in view this moment (mining, loot, player drop, catch) vs every other send
+		// (stream-in, area entry, resume, re-send of a split stack).
+		static constexpr std::uint8_t fresh_known = 0;
+		static constexpr std::uint8_t fresh_landed = 1;
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<ground_item_appeared> deserialize(const message& received);
