@@ -19,7 +19,9 @@ namespace hb::server::fishing
 	// Per tick the chance gains (gain_base + rand * gain_spread) * skill / gain_divisor, the 1999 shape.
 	inline constexpr double chance_gain_base = 4.0;
 	inline constexpr double chance_gain_spread = 6.0;
-	inline constexpr double chance_gain_divisor = 40.0;
+	// 200, not the 1999 40 (user, 2026-10-22, HB-0730): a wait of 10-30 s needs a slow climb, so a far-above-you fish
+	// mostly runs to the forced pull below while a well-mastered one commits within a few dips of the minimum.
+	inline constexpr double chance_gain_divisor = 200.0;
 	// The gain's uniform draw runs over [unit_draw_min, unit_draw_max); the pull roll over [pull_roll_min, scale_max).
 	inline constexpr double unit_draw_min = 0.0;
 	inline constexpr double unit_draw_max = 1.0;
@@ -29,9 +31,14 @@ namespace hb::server::fishing
 	inline constexpr int skill_floor = 5;
 	inline constexpr int skill_ceiling = 100;
 
-	// The first nibble comes this long after the cast (an unseen fish swimming over), later ones this far apart.
-	inline constexpr double first_bite_min_seconds = 2.0;
-	inline constexpr double first_bite_max_seconds = 5.0;
+	// The first nibble comes this long after the cast (an unseen fish swimming over), later ones this far apart. The
+	// minimum is the minimum wait (user, 2026-10-22, HB-0730: "10-30 seconds"): no dip, so no pull, comes before it.
+	inline constexpr double first_bite_min_seconds = 10.0;
+	inline constexpr double first_bite_max_seconds = 12.0;
+	// Hard cap: the first dip at or past this long after the cast ends the line, so no line waits longer. It is the
+	// pull with cap_bite_chance_percent, else the fish is lost (user, 2026-10-22: "Cap is a 50/50 if the fish bites").
+	inline constexpr double forced_pull_seconds = 30.0;
+	inline constexpr double cap_bite_chance_percent = 50.0;
 	inline constexpr double nibble_gap_min_seconds = 0.5;
 	inline constexpr double nibble_gap_max_seconds = 1.4;
 

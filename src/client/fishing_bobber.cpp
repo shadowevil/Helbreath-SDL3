@@ -48,7 +48,7 @@ namespace hb::client
 		target_line.live = true;
 		target_line.x = world_x;
 		target_line.y = world_y;
-		target_line.next_fake = fake_gap();
+		target_line.next_fake = first_fake_gap();
 	}
 
 	void fishing_bobber::own_cast(float world_x, float world_y)
@@ -145,6 +145,12 @@ namespace hb::client
 	double fishing_bobber::fake_gap()
 	{
 		std::uniform_real_distribution<double> gap(fake_gap_min_seconds, fake_gap_max_seconds);
+		return gap(m_random);
+	}
+
+	double fishing_bobber::first_fake_gap()
+	{
+		std::uniform_real_distribution<double> gap(first_fake_min_seconds, first_fake_max_seconds);
 		return gap(m_random);
 	}
 
