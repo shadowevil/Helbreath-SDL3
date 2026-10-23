@@ -214,6 +214,93 @@ namespace hb::client
 		m_carry_seconds = 0.0;
 		m_misses = 0;
 		m_reported = false;
+		m_hook = hook{};
+	}
+
+	bool water_fish::is_hooked(const group& g, std::uint8_t member_index) const
+	{
+		return m_hook.active && &m_groups[m_hook.group] == &g && m_hook.member == member_index;
+	}
+
+	bool water_fish::lure_to(float world_x, float world_y, float radius)
+	{
+		m_hook = hook{};
+		float best = radius;
+		for (std::size_t gi = 0; gi < m_groups.size(); ++gi)
+		{
+			const group& g = m_groups[gi];
+			if (!g.live || g.state != group_state::swimming)
+			{
+				continue;
+			}
+			for (std::uint8_t i = 0; i < g.count; ++i)
+			{
+				const member& m = g.members[i];
+				const float distance = std::hypot(m.x - world_x, m.y - world_y);
+				// a visible fish only: one too deep to see would swim over unseen anyway
+				if (m.glow >= glow_visible && distance < best)
+				{
+					best = distance;
+					m_hook = hook{.active = true, .group = gi, .member = i, .x = world_x, .y = world_y,
+					              .interest_left = lure_interest_seconds};
+				}
+			}
+		}
+		return m_hook.active;
+	}
+
+	void water_fish::lure_bite()
+	{
+		if (m_hook.active)
+		{
+			m_hook.interest_left = lure_interest_seconds;
+		}
+	}
+
+	void water_fish::lure_release()
+	{
+		if (!m_hook.active)
+		{
+			return;
+		}
+		group& g = m_groups[m_hook.group];
+		if (g.live && m_hook.member < g.count)
+		{
+			// it darts off straight away from the bobber for a while, then rejoins its school; the shore push keeps
+			// that goal's path in the water
+			member& m = g.members[m_hook.member];
+			const float away_x = m.x - m_hook.x;
+			const float away_y = m.y - m_hook.y;
+			const float length = std::hypot(away_x, away_y);
+			const float unit_x = length > 0.0f ? away_x / length : 1.0f;
+			const float unit_y = length > 0.0f ? away_y / length : 0.0f;
+			m.stray_left = lure_leave_seconds;
+			m.stray_x = m.x + unit_x * lure_leave_px;
+			m.stray_y = m.y + unit_y * lure_leave_px;
+		}
+		m_hook = hook{};
+	}
+
+	void water_fish::lure_caught()
+	{
+		if (!m_hook.active)
+		{
+			return;
+		}
+		group& g = m_groups[m_hook.group];
+		if (g.live && m_hook.member < g.count)
+		{
+			// the last member takes its slot; a group with none left is gone
+			g.members[m_hook.member] = g.members[static_cast<std::size_t>(g.count) - 1];
+			--g.count;
+			if (g.count == 0)
+			{
+				g.live = false;
+				--m_live_groups;
+				m_misses = 0;
+			}
+		}
+		m_hook = hook{};
 	}
 
 	float water_fish::uniform(float low, float high)
@@ -316,6 +403,22 @@ namespace hb::client
 	void water_fish::step(const water_surface& water, float dt)
 	{
 		drop_far();
+		if (m_hook.active)
+		{
+			// a group dropped from under it, or no bite for the interest's span: it is gone or it leaves
+			if (!m_groups[m_hook.group].live || m_hook.member >= m_groups[m_hook.group].count)
+			{
+				m_hook = hook{};
+			}
+			else
+			{
+				m_hook.interest_left -= dt;
+				if (m_hook.interest_left <= 0.0f)
+				{
+					lure_release();
+				}
+			}
+		}
 		if (m_misses < fill_rest_limit && m_live_groups < max_groups)
 		{
 			try_spawn(water);
@@ -506,8 +609,10 @@ namespace hb::client
 		{
 			g.phase -= two_pi;
 		}
-		// the deepest point: unseen, so it fades out and moves (the preview's cycle test landed on the shallowest)
-		if (passed_deepest && g.state == group_state::swimming)
+		// the deepest point: unseen, so it fades out and moves (the preview's cycle test landed on the shallowest).
+		// A group holding the lured fish stays (HB-0715): it would take the fish off the bobber.
+		const bool holds_hook = m_hook.active && &m_groups[m_hook.group] == &g;
+		if (passed_deepest && g.state == group_state::swimming && !holds_hook)
 		{
 			g.state = group_state::leaving;
 		}
@@ -564,12 +669,20 @@ namespace hb::client
 				m.stray_left = stray_min_seconds + uniform(0.0f, stray_spread_seconds);
 				pick_goal(water, m.stray_x, m.stray_y, g.target_x, g.target_y);
 			}
-			if (m.stray_left > 0.0f)
+			const bool hooked = is_hooked(g, i);
+			if (hooked)
+			{
+				// HB-0715: the lured fish strays to the bobber and hovers there
+				m.stray_left = lure_hold_seconds;
+				m.stray_x = m_hook.x;
+				m.stray_y = m_hook.y;
+			}
+			else if (m.stray_left > 0.0f)
 			{
 				m.stray_left -= dt;
 			}
 			const bool straying = m.stray_left > 0.0f;
-			if (g.kind == group_kind::shore_loner)
+			if (g.kind == group_kind::shore_loner && !hooked)
 			{
 				// follow the bank: swim along the distance contour (across its slope), held shore_cruise_px out
 				const float d0 = water.shore_px_at(m.x, m.y);
@@ -617,7 +730,7 @@ namespace hb::client
 				const float pull = straying || g.kind != group_kind::school ? alone_pull : school_pull;
 				fx += tx / tl * look.speed * pull;
 				fy += ty / tl * look.speed * pull;
-				if (straying && tl < stray_arrived_px)
+				if (straying && !hooked && tl < stray_arrived_px)
 				{
 					pick_goal(water, m.stray_x, m.stray_y, goal_x, goal_y);
 				}

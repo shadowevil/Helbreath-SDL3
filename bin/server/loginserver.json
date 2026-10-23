@@ -4,43 +4,43 @@
 // Every key is read once at boot [needs a restart]; nothing here reloads on a running server.
 // A file with a syntax error, a wrong type or a value out of range stops the server from starting.
 {
-  // The interface the listener binds; 0.0.0.0 is every interface. [needs a restart]
-  "bind_address": "0.0.0.0",
-  // The port game clients log in on. Range: 1 to 65535. [needs a restart]
-  "port": 12100,
-  // Most client connections held at once. Range: 1 to 100000. [needs a restart]
-  "max_connections": 100,
-  // SECRET mixed into every password hash, generated once at first run. Changing or losing it invalidates every stored password. Keep it with this file, never in the database. [needs a restart]
-  "password_pepper": "d052fc729362ef44422af62f637e30da",
-  // The MySQL server and the three schemas. Read once at boot.
-  "database": {
-    // The MySQL server. [needs a restart]
-    "host": "127.0.0.1",
-    // The MySQL server's port. Range: 1 to 65535. [needs a restart]
-    "port": 3306,
-    // DEV only; TEST and PROD read HB_DB_USER and refuse it here. [needs a restart]
-    "user": "root",
-    // DEV only; TEST and PROD read HB_DB_PASSWORD and refuse it here. [needs a restart]
-    "password": "root",
-    // Longest wait for the other server's schema before giving up. Unit: seconds. Range: 1 to 86400. [needs a restart]
-    "ready_wait_seconds": 300,
-    "schemas": {
-      // The schema holding the world database. [needs a restart]
-      "world": "hb_world",
-      // The schema holding the player database. [needs a restart]
-      "player": "hb_player",
-      // The schema holding the gamedata database. [needs a restart]
-      "gamedata": "hb_gamedata",
-      // The schema holding the logistics database. [needs a restart]
-      "logistics": "hb_logistics"
-    }
-  },
-  // Where db/ is read from; . is the server's own folder. [needs a restart]
-  "assets_dir": ".",
-  // The world server: where its private link is reached, and the address clients are sent to. [needs a restart]
-  "world_address": "127.0.0.1",
-  // The world server's private link. Range: 1 to 65535. [needs a restart]
-  "world_interserver_port": 12301,
-  // The world server's client port, handed to an admitted client. Range: 1 to 65535. [needs a restart]
-  "world_game_port": 12201
+	// The interface the listener binds; 0.0.0.0 is every interface. [needs a restart]
+	"bind_address": "0.0.0.0",
+	// The port game clients log in on. Range: 1 to 65535. [needs a restart]
+	"port": 12100,
+	// Most client connections held at once. Range: 1 to 100000. [needs a restart]
+	"max_connections": 100,
+	// SECRET mixed into every password hash, generated once at first run. Changing or losing it invalidates every stored password. Keep it with this file, never in the database. [needs a restart]
+	"password_pepper": "d052fc729362ef44422af62f637e30da",
+	// The MySQL server and the three schemas. Read once at boot.
+	"database": {
+		// The MySQL server. [needs a restart]
+		"host": "127.0.0.1",
+		// The MySQL server's port. Range: 1 to 65535. [needs a restart]
+		"port": 3306,
+		// DEV only; TEST and PROD read HB_DB_USER and refuse it here. [needs a restart]
+		"user": "root",
+		// DEV only; TEST and PROD read HB_DB_PASSWORD and refuse it here. [needs a restart]
+		"password": "root",
+		// Longest wait for the other server's schema before giving up. Unit: seconds. Range: 1 to 86400. [needs a restart]
+		"ready_wait_seconds": 300,
+		"schemas": {
+			// The schema holding the world database. [needs a restart]
+			"world": "hb_world",
+			// The schema holding the player database. [needs a restart]
+			"player": "hb_player",
+			// The schema holding the gamedata database. [needs a restart]
+			"gamedata": "hb_gamedata",
+			// The schema holding the logistics database. [needs a restart]
+			"logistics": "hb_logistics"
+		}
+	},
+	// Where db/ is read from; . is the server's own folder. [needs a restart]
+	"assets_dir": ".",
+	// The world server: where its private link is reached, and the address clients are sent to. [needs a restart]
+	"world_address": "127.0.0.1",
+	// The world server's private link. Range: 1 to 65535. [needs a restart]
+	"world_interserver_port": 12301,
+	// The world server's client port, handed to an admitted client. Range: 1 to 65535. [needs a restart]
+	"world_game_port": 12201
 }

@@ -294,6 +294,13 @@ namespace hb::client
 			take_press(incoming, press_owner::dialogs);
 			return;
 		}
+		// HB-0715: an armed rod owns Escape, right-click, the strike key and a left-click on the world, as a placement
+		if (m_item_use_state == item_use_state::fishing && !m_dialogs.has_modal() && !m_dialogs.any_capturing()
+		    && !m_dialogs.broker().active() && handle_fishing_event(incoming))
+		{
+			take_press(incoming, press_owner::dialogs);
+			return;
+		}
 		if (m_phase == phase::entered && !m_dialogs.has_modal() && !m_dialogs.any_capturing()
 		    && !m_dialogs.broker().active() && !m_dialogs.covers_bar_at_cursor(m_context)
 		    && handle_hud_press(incoming))
@@ -346,7 +353,8 @@ namespace hb::client
 			return;
 		}
 		// an armed dye's (or placement's) left-click on nothing neither walks nor attacks; the pick stays armed
-		if ((m_dye_tool_guid != 0 || m_item_use_state == item_use_state::placing_object) &&
+		if ((m_dye_tool_guid != 0 || m_item_use_state == item_use_state::placing_object
+		     || m_item_use_state == item_use_state::fishing) &&
 		    incoming.type == event_type::mouse_button_down && incoming.button == mouse_button::left)
 		{
 			return;

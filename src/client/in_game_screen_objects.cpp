@@ -117,6 +117,8 @@ namespace hb::client
 		{
 			note_path_footprint_changed(entry.second);
 		}
+		stop_object_loops(); // HB-0715: their sounds leave with them, and so does a cook at one
+		hold_cooking_loop(false);
 		m_map_objects.clear();
 		m_placed_object_ids.clear();
 		m_animating_objects.clear(); // HB-0645: their flashes and fades left with them

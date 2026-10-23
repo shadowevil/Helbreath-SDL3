@@ -1,0 +1,23 @@
+{
+  "id": "HB-0725",
+  "summary": "Item grants refused (guid 1062) after a test kit runs while the world is up; refused grants leave phantom items",
+  "status": "open",
+  "severity": "high",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    13,
+    2
+  ],
+  "author": "pm",
+  "created": "2026-10-23T00:57:31Z",
+  "updated": "2026-10-23T00:57:31Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0715"
+    ]
+  },
+  "body": "If the test-account kit runs while the world server is up, later item grants are refused. The world then drops them silently, and the client keeps items the database never got.\n\nThe world seeds its in-memory `player_items` guid counter once at boot, to MAX(guid) + 1 (`world_runtime_persistence.cpp:230`, `m_item_guids`). Two other things break that:\n\n- **The kit inserts its own guids.** `stage/server/db/dev/player_test_kit_fixture.sql:299` inserts `player_items` rows with no guid, so MySQL's AUTO_INCREMENT picks them. `src/tools/test_accounts/test_accounts.py` (checkout/kit) runs that fixture while the world is up; it checks only that the character is offline. After earlier re-mints have deleted rows, AUTO_INCREMENT is already past MAX + 1. So the kit takes guids the world will mint next.\n- **Refused grants are not rolled back.** When an atomic unit is refused, live state stays as it was. Mail and starter grants revert through `write_unit.on_refused` (`world_runtime_mail.cpp:398`, `world_runtime_paths.cpp:335`). Shop buy, cook, pickup and the fishing catch have no revert, so the client keeps an item that is not in the database.\n\nMeasured on 2026-10-22, HB-0715 in-game test (world log plus a read-only guid query, by the server agent):\n\n| time | event |\n|---|---|\n| 19:37:31 | world boot seeds guids from 6001895 |\n| 19:38:10 | kit for char 31 inserts 6001899-6001909 (11 rows) |\n| 19:50:22, 19:51:21, 19:51:48 | fishing catches mint 6001899, 6001900 and 6001901: each gets 1062 `Duplicate entry ... player_items.PRIMARY` and \"atomic 'fishing catch' refused\", and the unit is dropped |\n\nThe three fish were in the bag in game and gone after logout. Every grant path shares `grant_item(..., m_item_guids, ...)` and is exposed. Not known: whether any non-test path inserts `player_items` outside the world. Production has no kit, so this is test tooling plus the missing revert.\n\nFix options:\n- **(a) Tooling.** Kit only while the world is down, or mint the kit's guids through the world. Alternatively, the world re-reads MAX on a 1062 and retries.\n- **(b) Server.** An `on_refused` revert for item grants (inventory, shop, cooking, pickup, fishing).\n\n**Done when:**\n- a kit run while the world is up cannot make a later grant collide;\n- a refused item-grant unit leaves no phantom item in live state;\n- both are proved by a self-test or a scripted repro.\n\nSource: HB-0715 verification run, 2026-10-22; `bin/server/worldserver*.log` 19:37-19:52; server agent diagnosis.\n"
+}

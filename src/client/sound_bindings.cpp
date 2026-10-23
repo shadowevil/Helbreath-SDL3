@@ -301,6 +301,25 @@ namespace hb::client::sound_bindings
 			return found == store().spells.end() ? std::string_view{} : std::string_view{found->second.*field};
 		}
 
+		// object_sounds.json: "loops", one held voice per object of a gameobject type
+		void load_objects(const asset_archives& archives, binding_store& data)
+		{
+			const nlohmann::json document = parse_manifest(archives, object_sounds_entry);
+			if (!document.contains("loops"))
+			{
+				return;
+			}
+			for (const auto& entry : document.at("loops"))
+			{
+				if (entry.contains("gameobject_id") && entry.contains("sound"))
+				{
+					std::string sound = entry.at("sound").get<std::string>();
+					warn_if_undeclared(sound, object_sounds_entry);
+					data.object_loops.emplace(entry.at("gameobject_id").get<std::uint32_t>(), std::move(sound));
+				}
+			}
+		}
+
 	} // namespace
 
 	bool load(const asset_archives& archives)
@@ -312,6 +331,7 @@ namespace hb::client::sound_bindings
 		load_events(archives, data);
 		load_music(archives, data);
 		load_spells(archives, data);
+		load_objects(archives, data);
 		log::info("sound bindings loaded: {} creature(s), {} event(s), {} music track(s), {} spell(s), "
 		          "{} effect voice(s)",
 		          data.creatures.size(), data.events.size(), data.music.size(), data.spells.size(),
@@ -348,6 +368,12 @@ namespace hb::client::sound_bindings
 	{
 		const auto found = store().character_misc.find(std::string{name});
 		return found == store().character_misc.end() ? std::string_view{} : std::string_view{found->second};
+	}
+
+	std::string_view object_loop(std::uint32_t gameobject_id)
+	{
+		const auto found = store().object_loops.find(gameobject_id);
+		return found == store().object_loops.end() ? std::string_view{} : std::string_view{found->second};
 	}
 
 	std::string_view effect_voice(std::string_view effect_id)

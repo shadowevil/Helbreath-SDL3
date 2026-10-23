@@ -180,6 +180,9 @@ namespace hb::client
 		case input_action::minimap_zoom_out:
 			zoom_minimap(-1);
 			break;
+		case input_action::fishing_strike:
+			strike_fishing(); // with a line out the press already struck (handle_fishing_event); a no-op otherwise
+			break;
 		default:
 #ifdef DEF_CLAUDE_TESTING
 			run_debug_action(action);

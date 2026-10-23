@@ -110,8 +110,9 @@ namespace hb::client
 		{
 			return cursor_frame_select_item;
 		}
-		// HB-0660: an armed placement shows the same item-use reticle everywhere
-		if (m_item_use_state == item_use_state::placing_object)
+		// HB-0660 / HB-0715: an armed placement or rod shows the same item-use reticle everywhere (user rule, 2026-10-22:
+		// every usable item that asks for a target shows it)
+		if (m_item_use_state == item_use_state::placing_object || m_item_use_state == item_use_state::fishing)
 		{
 			return cursor_frame_select_item;
 		}

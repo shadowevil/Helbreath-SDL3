@@ -1,7 +1,6 @@
 #include "in_game_screen.h"
 
 #include "agent_journal.h" // gated internally by DEF_CLAUDE_TESTING
-#include "content_box.h" // fill_rounded_rect + ui_corner_radius_tight: the ground label plate
 #include "content_cache.h"
 #include "entity_renderer.h"
 #include "font_cache.h" // the glyph-atlas size cache: post-scaled text takes its atlas from here
@@ -133,11 +132,7 @@ namespace hb::client
 		{
 			return;
 		}
-		const float zoom = m_camera_zoom;
-		const float overlay_scale = this->overlay_scale();
 		const float world_scale = world_text_scale();
-		// The pinned face carries the logical metrics; the atlas is baked at the world scale. Resolved once.
-		font& label_font = m_context.font_regular;
 		const int origin_x = m_camera.origin_x();
 		const int origin_y = m_camera.origin_y();
 
@@ -159,16 +154,14 @@ namespace hb::client
 				slot.top = &gi;
 			}
 		}
-		// a smaller face than today (HB-0497); widths are cached per text and scale, so a frame only looks them up
-		font& draw_font = m_context.fonts.at(font_face::general,
-		                                     label_font.get_pixel_height() - ground_label_font_reduction, world_scale);
+		// widths are cached per text and scale, so a frame only looks them up
+		font& draw_font = world_label_font(world_scale);
 		if (m_ground_label_width_scale != world_scale)
 		{
 			m_ground_label_widths.clear();
 			m_ground_label_width_scale = world_scale;
 		}
-		const float pad_x = static_cast<float>(ground_label_pad_x) * world_scale;
-		const float pad_y = static_cast<float>(ground_label_pad_y) * world_scale;
+		const world_label_style style = world_label_style_at(world_scale, ui_colors::ground_label_plate);
 		const float text_h = static_cast<float>(draw_font.get_line_height()) * world_scale;
 		std::vector<placed_label> labels;
 		labels.reserve(tiles.size());
@@ -209,25 +202,49 @@ namespace hb::client
 			// A world distance above the tile centre, so the label holds its place at any zoom.
 			const int world_cx = slot.top->tile_x * tile_pixels + tile_pixels / 2;
 			const int world_cy = slot.top->tile_y * tile_pixels + tile_pixels / 2;
-			const float center_x = static_cast<float>(m_camera.to_screen_x(world_cx)) / zoom * overlay_scale;
-			const float top_y = static_cast<float>(m_camera.to_screen_y(world_cy)) / zoom
-			    - static_cast<float>(ground_label_gap_pixels) * world_scale;
-			const float plate_w = width->second + pad_x * 2.0f;
-			labels.push_back(placed_label{std::move(text), slot.top->tile_x, slot.top->tile_y,
-			                              center_x - plate_w / 2.0f, top_y - pad_y, plate_w, text_h + pad_y * 2.0f});
+			const label_point anchor = world_label_anchor(world_cx, world_cy);
+			const float top_y = anchor.y - static_cast<float>(ground_label_gap_pixels) * world_scale;
+			const world_label_box box = world_label_box_at(anchor.x, top_y - style.pad_y, width->second, text_h, style);
+			labels.push_back(placed_label{std::move(text), slot.top->tile_x, slot.top->tile_y, box.left, box.top,
+			                              box.width, box.height});
 		}
 		separate_ground_labels(labels, static_cast<float>(ground_label_spacing) * world_scale);
 		m_ground_label_plates = std::move(labels);
 		const placed_label* hovered = ground_label_at(m_context.mouse_x, m_context.mouse_y);
 		for (const placed_label& label : m_ground_label_plates)
 		{
-			const rect plate{static_cast<int>(std::lround(label.left)), static_cast<int>(std::lround(label.top)),
-			                 static_cast<int>(std::lround(label.width)), static_cast<int>(std::lround(label.height))};
-			fill_rounded_rect(target, plate, ui_corner_radius_tight,
-			                  &label == hovered ? ui_colors::ground_label_plate_hover : ui_colors::ground_label_plate);
-			draw_font.draw_text_scaled(target, label.text, label.left + pad_x, label.top + pad_y, world_scale,
-			                           ui_colors::ground_label_ink);
+			world_label_style shown = style;
+			if (&label == hovered)
+			{
+				shown.plate = ui_colors::ground_label_plate_hover;
+			}
+			draw_world_label(target, draw_font, label.text,
+			                 world_label_box{label.left, label.top, label.width, label.height}, shown);
 		}
+	}
+
+	font& in_game_screen::world_label_font(float world_scale)
+	{
+		// The pinned face carries the logical metrics; the atlas is baked at the world scale. A smaller face than
+		// font_regular (HB-0497).
+		return m_context.fonts.at(font_face::general,
+		                          m_context.font_regular.get_pixel_height() - world_label_font_reduction, world_scale);
+	}
+
+	world_label_style in_game_screen::world_label_style_at(float world_scale, const color& plate)
+	{
+		return world_label_style{.pad_x = static_cast<float>(world_label_pad_x) * world_scale,
+		                         .pad_y = static_cast<float>(world_label_pad_y) * world_scale,
+		                         .scale = world_scale,
+		                         .plate = plate,
+		                         .ink = ui_colors::ground_label_ink};
+	}
+
+	in_game_screen::label_point in_game_screen::world_label_anchor(int world_x, int world_y) const
+	{
+		const float zoom = m_camera_zoom;
+		return label_point{static_cast<float>(m_camera.to_screen_x(world_x)) / zoom * overlay_scale(),
+		                   static_cast<float>(m_camera.to_screen_y(world_y)) / zoom};
 	}
 
 	const in_game_screen::placed_label* in_game_screen::ground_label_at(int ui_x, int ui_y) const

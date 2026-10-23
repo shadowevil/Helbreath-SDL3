@@ -66,7 +66,7 @@ class VerifyFail(Exception):
 
 def write_verify_json(path, value) -> None:
 	"""UTF-8 without a BOM."""
-	Path(path).write_text(json.dumps(value, indent=2), encoding="utf-8", newline="\n")
+	Path(path).write_text(json.dumps(value, indent="\t"), encoding="utf-8", newline="\n")
 
 
 def new_verify_database_block(names, connection, ready_wait_seconds=READY_WAIT_SECONDS) -> dict:

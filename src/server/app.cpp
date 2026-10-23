@@ -634,6 +634,9 @@ namespace hb::server
 			check(world_runtime::self_test_cooking(world, maps),
 			      "cooking: station open gates and movement lock, the cook state machine (batch, cancel, hit, fire gone, "
 			      "failure), the Traveler / GM learn rule, and the per-profession curve");
+			check(world_runtime::self_test_fishing(world, maps),
+			      "fishing: the rules, the five messages, cast refusals, the strike table and window, a catch (fish, "
+			      "wear, mastery), the interrupts and the viewers' bobber bundle");
 			check(world_runtime::self_test_summon_logout(world, maps),
 			      "summon logout: the owner leaving lays their summons down dead; no experience, no drop, count released");
 			check(world_runtime::self_test_summon_lifecycle(world, maps),

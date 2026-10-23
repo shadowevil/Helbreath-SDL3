@@ -114,6 +114,7 @@ namespace hb::client
 		constexpr std::string_view section_spells = "hotkeys.section_spells";
 		constexpr std::string_view section_windows = "hotkeys.section_windows";
 		constexpr std::string_view section_view = "hotkeys.section_view";
+		constexpr std::string_view section_professions = "hotkeys.section_professions"; // HB-0715
 		constexpr action_trigger on_release = action_trigger::release;
 		constexpr action_trigger on_hold = action_trigger::hold;
 
@@ -170,6 +171,9 @@ namespace hb::client
 		     section_view, plain(key_code::plus)},
 			{input_action::minimap_zoom_out, on_release, "minimap_zoom_out", "hotkeys.action_minimap_zoom_out",
 		     section_view, plain(key_code::minus)},
+			// HB-0715: the strike fires on the press while a line is out (handle_fishing_event); Space, as the sim had it
+			{input_action::fishing_strike, on_release, "fishing_strike", "hotkeys.action_fishing_strike",
+		     section_professions, plain(key_code::space)},
 #ifdef DEF_CLAUDE_TESTING
 			// the dev view keys; free-cam gave C up to the Character window (HB-0633)
 			{input_action::debug_camera_zoom, on_release, "debug_camera_zoom", "hotkeys.action_debug_camera_zoom",

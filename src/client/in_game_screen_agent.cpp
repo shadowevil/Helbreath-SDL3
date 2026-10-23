@@ -706,6 +706,11 @@ namespace hb::client
 			}
 			state["tap_ring_count"] = rings.size();
 			state["tap_rings"] = std::move(rings);
+			// HB-0715: the line, the bobber's click point, a castable spot in reach and the last result; the line's
+			// state flat too, for wait_for
+			nlohmann::json fishing = nlohmann::json::parse(agent_fishing_json());
+			state["fishing_line"] = fishing["line"];
+			state["fishing"] = std::move(fishing);
 		}
 		nlohmann::json windows = nlohmann::json::array();
 		bool modal_open = false;
@@ -923,6 +928,8 @@ namespace hb::client
 			return true;
 		case agent_world_command::path_bench:
 			return agent_path_bench(request, reply_json, error);
+		case agent_world_command::fishing_auto_strike:
+			return agent_fishing_auto_strike(request, reply_json, error);
 		case agent_world_command::feed_push:
 			if (!m_status_feed.push_markup_for_test(request.feed_kind, request.feed_text, request.feed_font))
 			{
@@ -1631,6 +1638,154 @@ namespace hb::client
 		}
 		path["recent"] = std::move(recent);
 		return path.dump();
+	}
+
+	//-----------------------------------------------------------------------------
+	// agent bridge: fishing (HB-0715)
+	//-----------------------------------------------------------------------------
+
+	namespace
+	{
+		[[nodiscard]] std::string_view fishing_line_name(hb::shared::net::fishing_line_state state)
+		{
+			switch (state)
+			{
+			case hb::shared::net::fishing_line_state::accepted:
+				return "accepted";
+			case hb::shared::net::fishing_line_state::nibble:
+				return "nibble";
+			case hb::shared::net::fishing_line_state::pull:
+				return "pull";
+			case hb::shared::net::fishing_line_state::caught:
+				return "caught";
+			case hb::shared::net::fishing_line_state::lost:
+				return "lost";
+			case hb::shared::net::fishing_line_state::cancelled:
+				return "cancelled";
+			default:
+				return "unknown";
+			}
+		}
+
+		[[nodiscard]] std::string_view fishing_reason_name(hb::shared::net::fishing_end_reason reason)
+		{
+			switch (reason)
+			{
+			case hb::shared::net::fishing_end_reason::none:
+				return "none";
+			case hb::shared::net::fishing_end_reason::spooked:
+				return "spooked";
+			case hb::shared::net::fishing_end_reason::missed:
+				return "missed";
+			case hb::shared::net::fishing_end_reason::bag_full:
+				return "bag_full";
+			case hb::shared::net::fishing_end_reason::interrupted:
+				return "interrupted";
+			default:
+				return "unknown";
+			}
+		}
+	}
+
+	void in_game_screen::journal_fishing_state(const hb::shared::net::fishing_state& state)
+	{
+		journal_record(journal_channel::state_player, "fishing_state", [&state](journal_fields& fields)
+		               {
+			               fields.add("state", fishing_line_name(state.state))
+				               .add("reason", fishing_reason_name(state.reason))
+				               .add("seq", state.event_seq)
+				               .add("x", state.x)
+				               .add("y", state.y)
+				               .add("window_ms", state.window_ms)
+				               .add("item_id", state.item_id);
+		               });
+	}
+
+	std::string in_game_screen::agent_fishing_json()
+	{
+		nlohmann::json fishing;
+		fishing["armed"] = m_item_use_state == item_use_state::fishing;
+		fishing["rod_guid"] = m_fishing_rod_guid;
+		fishing["seq"] = m_fishing_seq;
+		fishing["struck"] = m_fishing_struck;
+		// the line as the bobber shows it: none, floating (a nibble included) or under (the pull window)
+		fishing["line"] = !m_bobbers.own_out() ? "none" : m_bobbers.own_under() ? "under" : "floating";
+		fishing["window_ms_left"] =
+			static_cast<int>(std::lround(m_bobbers.own_window_left() * units::milliseconds_per_second));
+		fishing["viewer_bobbers"] = m_bobbers.viewer_count();
+		// other players' bobbers as drawn: under = the owner's pull (fishing_bobber_state::under)
+		nlohmann::json viewers = nlohmann::json::array();
+		for (const fishing_bobber::viewer_snapshot& viewer : m_bobbers.viewer_snapshots())
+		{
+			viewers.push_back({{"owner_id", viewer.owner_id}, {"world", {viewer.x, viewer.y}}, {"under", viewer.under}});
+		}
+		fishing["viewers"] = std::move(viewers);
+		fishing["auto_strike"] = m_fishing_auto == fishing_auto::pull     ? "pull"
+		                         : m_fishing_auto == fishing_auto::nibble ? "nibble"
+		                                                                  : "off";
+		fishing["auto_strike_pending"] = m_fishing_auto_left >= 0.0;
+		// a world pixel's click point, the way tile_to_screen gives a tile's
+		const auto click_point = [this](double world_x, double world_y)
+		{
+			const int view_x = m_camera.to_screen_x(world_x);
+			const int view_y = m_camera.to_screen_y(world_y);
+			const agent_click_point point = agent_point_from_view(view_x, view_y);
+			return nlohmann::json{{"world", {world_x, world_y}},
+			                      {"tile", {static_cast<int>(std::floor(world_x / tile_pixels)),
+			                                static_cast<int>(std::floor(world_y / tile_pixels))}},
+			                      {"logical", {point.logical_x, point.logical_y}},
+			                      {"window", {point.window_x, point.window_y}},
+			                      {"on_screen", agent_view_on_screen(view_x, view_y)}};
+		};
+		fishing["bobber"] = m_bobbers.own_out() ? click_point(m_bobbers.own_x(), m_bobbers.own_y()) : nlohmann::json(nullptr);
+		// the nearest tile centre in reach that would cast, so a test need not hunt for water
+		nlohmann::json target = nullptr;
+		int best = std::numeric_limits<int>::max();
+		const int reach = hb::shared::game::attack_reach_tiles;
+		for (int dy = -reach; dy <= reach; ++dy)
+		{
+			for (int dx = -reach; dx <= reach; ++dx)
+			{
+				const int distance = dx * dx + dy * dy;
+				if (distance >= best)
+				{
+					continue;
+				}
+				const double world_x = (m_player.tile_x() + dx) * tile_pixels + tile_pixels / 2.0;
+				const double world_y = (m_player.tile_y() + dy) * tile_pixels + tile_pixels / 2.0;
+				if (fishing_check(world_x, world_y).refusal == hb::shared::net::notice_code::none)
+				{
+					best = distance;
+					target = click_point(world_x, world_y);
+				}
+			}
+		}
+		fishing["cast_target"] = std::move(target);
+		fishing["last"] = m_fishing_has_last
+		                      ? nlohmann::json{{"state", fishing_line_name(m_fishing_last.state)},
+		                                       {"reason", fishing_reason_name(m_fishing_last.reason)},
+		                                       {"seq", m_fishing_last.event_seq},
+		                                       {"item_id", m_fishing_last.item_id}}
+		                      : nlohmann::json(nullptr);
+		return fishing.dump();
+	}
+
+	bool in_game_screen::agent_fishing_auto_strike(const agent_world_request& request, std::string& reply_json,
+	                                               std::string& error)
+	{
+		m_fishing_auto_left = -1.0; // any countdown in flight is dropped
+		m_fishing_auto = request.fishing_on == "pull"     ? fishing_auto::pull
+		                 : request.fishing_on == "nibble" ? fishing_auto::nibble
+		                                                  : fishing_auto::off;
+		m_fishing_auto_delay = static_cast<double>(request.fishing_delay_ms) / units::milliseconds_per_second;
+		if (m_fishing_auto != fishing_auto::off && m_item_use_state != item_use_state::fishing)
+		{
+			error = "no rod is armed: use the rod first";
+			m_fishing_auto = fishing_auto::off;
+			return false;
+		}
+		reply_json = nlohmann::json{{"on", request.fishing_on}, {"delay_ms", request.fishing_delay_ms}}.dump();
+		return true;
 	}
 #endif
 } // namespace hb::client

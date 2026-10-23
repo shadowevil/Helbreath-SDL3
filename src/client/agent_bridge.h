@@ -93,6 +93,7 @@ namespace hb::client
 			path_bench,
 			set_item_tint,
 			feed_push,
+			fishing_auto_strike,
 			unknown,
 		};
 		static constexpr auto command_names = std::to_array<std::pair<std::string_view, command>>({
@@ -129,6 +130,7 @@ namespace hb::client
 			{"path_bench", command::path_bench},
 			{"set_item_tint", command::set_item_tint},
 			{"feed_push", command::feed_push},
+			{"fishing_auto_strike", command::fishing_auto_strike},
 		});
 
 		// Agent key names -> the client key_code vocabulary (events.h); the same tokens client.json's hotkeys use.
@@ -248,6 +250,9 @@ namespace hb::client
 		// holds one frame for every run, so the cap keeps a Debug client inside the world server's patience.
 		static constexpr int default_path_bench_repeats = 3;
 		static constexpr int max_path_bench_repeats = 20;
+		// fishing_auto_strike's delay cap (HB-0715): past the longest pull window plus the server's allowance, a
+		// strike is a miss anyway
+		static constexpr int max_fishing_auto_delay_ms = 5000;
 
 		// A journal run collapses into one counted row from this length; a run of one is a lone event.
 		static constexpr std::size_t min_coalesced_run = 2;
@@ -404,13 +409,16 @@ namespace hb::client
 
 		// The world commands: each reads its arguments into a request, and the active screen answers it.
 		// entities {kinds?, radius?, max?, on_screen?}; tile_to_screen / walk_to {x, y} (a map TILE);
-		// set_time_of_day {t01: 0..1 | "off"}; set_god {on: bool} (HB-0724).
+		// set_time_of_day {t01: 0..1 | "off"}; set_god {on: bool} (HB-0724);
+		// fishing_auto_strike {on: pull | nibble | off, delay_ms?} (HB-0715).
 		static void run_world(const json& args, command which, game& active_game, json& result, std::string& error);
 		[[nodiscard]] static bool read_world_request(const json& args, command which, agent_world_request& out,
 		                                             std::string& error);
 		[[nodiscard]] static bool read_entities_filter(const json& args, agent_world_request& out, std::string& error);
 		[[nodiscard]] static bool read_time_of_day(const json& args, agent_world_request& out, std::string& error);
 		[[nodiscard]] static bool read_god(const json& args, agent_world_request& out, std::string& error);
+		[[nodiscard]] static bool read_fishing_auto_strike(const json& args, agent_world_request& out,
+		                                                   std::string& error);
 		// path_bench {fixture?, repeats?} (HB-0398): the pathfinder candidates timed on the live map; ixture (an
 		// absolute path) also saves what was timed, for the path_bench tool to replay in any configuration.
 		[[nodiscard]] static bool read_path_bench(const json& args, agent_world_request& out, std::string& error);

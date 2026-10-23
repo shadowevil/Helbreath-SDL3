@@ -46,6 +46,9 @@
     <Filter Include="helbreath\professions\rocks">
       <UniqueIdentifier>{4a564f42-018e-46ae-9e95-02b1b6a04ea8}</UniqueIdentifier>
     </Filter>
+    <Filter Include="helbreath\professions\fishing">
+      <UniqueIdentifier>{3f6e2a71-8c54-4d19-b0e7-9a4c1d2e7f15}</UniqueIdentifier>
+    </Filter>
     <Filter Include="helbreath\paths">
       <UniqueIdentifier>{c1ba86fe-eb8b-4220-9235-357b506ae1c1}</UniqueIdentifier>
     </Filter>
@@ -420,6 +423,12 @@
     <ClCompile Include="world_runtime_self_test_stations.cpp">
       <Filter>helbreath\self_test</Filter>
     </ClCompile>
+    <ClCompile Include="world_runtime_fishing.cpp">
+      <Filter>helbreath\professions\fishing</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_self_test_fishing.cpp">
+      <Filter>helbreath\self_test</Filter>
+    </ClCompile>
     <ClCompile Include="world_runtime_resources.cpp">
       <Filter>helbreath\professions</Filter>
     </ClCompile>
@@ -638,6 +647,9 @@
     </ClInclude>
     <ClInclude Include="drop_tables.h">
       <Filter>helbreath\content\drops</Filter>
+    </ClInclude>
+    <ClInclude Include="fishing_rules.h">
+      <Filter>helbreath\professions\fishing</Filter>
     </ClInclude>
     <ClInclude Include="recipe_catalog.h">
       <Filter>helbreath\crafting</Filter>

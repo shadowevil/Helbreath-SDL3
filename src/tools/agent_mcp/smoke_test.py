@@ -430,6 +430,9 @@ class fake_bridge(threading.Thread):
         if cmd == "set_god":
             on = bool((request.get("args") or {}).get("on"))
             return {"id": rid, "ok": True, "result": {"god": on, "flags_wanted": 3 if on else 1, "sent": True}}
+        if cmd == "fishing_auto_strike":
+            args = request.get("args") or {}
+            return {"id": rid, "ok": True, "result": {"on": args.get("on"), "delay_ms": args.get("delay_ms")}}
         if cmd == "path_bench":
             args = request.get("args") or {}
             return {"id": rid, "ok": True, "result": {
@@ -863,6 +866,14 @@ check("hb_set_god off reports god off", "god off" in god_off["result"]["content"
 for bad in ({}, {"on": "yes"}, {"on": True, "extra": 1}):
     refused_god = rpc("tools/call", {"name": "hb_set_god", "arguments": bad})
     check("hb_set_god refuses {}".format(bad), refused_god["result"].get("isError") is True, refused_god)
+
+auto = rpc("tools/call", {"name": "hb_fishing_auto_strike", "arguments": {"on": "pull", "delay_ms": 120}})
+auto_wire = [r for r in bridge.seen if r["cmd"] == "fishing_auto_strike"][-1]["args"]
+check("hb_fishing_auto_strike sends {on, delay_ms} and reports them", auto_wire == {"on": "pull", "delay_ms": 120}
+      and "auto strike pull (delay 120 ms)" in auto["result"]["content"][0]["text"], auto)
+for bad in ({}, {"on": "now"}, {"on": "pull", "delay_ms": 9000}, {"on": "off", "extra": 1}):
+    refused_auto = rpc("tools/call", {"name": "hb_fishing_auto_strike", "arguments": bad})
+    check("hb_fishing_auto_strike refuses {}".format(bad), refused_auto["result"].get("isError") is True, refused_auto)
 
 bench = rpc("tools/call", {"name": "hb_path_bench", "arguments": {
     "fixture": ".claude/scratch/client/smoke.fixture", "repeats": 2}})

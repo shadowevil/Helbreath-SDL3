@@ -101,7 +101,7 @@ class tint_drafts:
 		self.publish()
 
 	def save(self):
-		write_atomic(self.path, json.dumps({"drafts": self.drafts}, indent=1))
+		write_atomic(self.path, json.dumps({"drafts": self.drafts}, indent="\t"))
 		self.publish()
 
 	def publish(self):
@@ -182,6 +182,6 @@ class tint_drafts:
 		if not rows:
 			lines.append("(no pending drafts)")
 		text = "\n".join(lines) + "\n"
-		write_atomic(os.path.join(self.directory, PROPOSAL_JSON), json.dumps(document, indent=1))
+		write_atomic(os.path.join(self.directory, PROPOSAL_JSON), json.dumps(document, indent="\t"))
 		write_atomic(os.path.join(self.directory, PROPOSAL_TEXT), text)
 		return {"document": document, "summary": text, "dir": self.directory}

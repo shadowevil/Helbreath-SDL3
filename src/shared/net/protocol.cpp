@@ -2634,6 +2634,114 @@ namespace hb::shared::net
 		});
 	}
 
+	message fishing_cast_request::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_u64(rod_guid);
+		writer.write_u16(static_cast<std::uint16_t>(x));
+		writer.write_u16(static_cast<std::uint16_t>(y));
+		return writer.take();
+	}
+
+	std::optional<fishing_cast_request> fishing_cast_request::deserialize(const message& received)
+	{
+		return read_exact_message<fishing_cast_request>(received, [](payload_reader& reader, auto& value)
+		{
+			value.rod_guid = reader.read_u64();
+			value.x = static_cast<std::int16_t>(reader.read_u16());
+			value.y = static_cast<std::int16_t>(reader.read_u16());
+			return true;
+		});
+	}
+
+	message fishing_strike_request::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_u16(event_seq);
+		return writer.take();
+	}
+
+	std::optional<fishing_strike_request> fishing_strike_request::deserialize(const message& received)
+	{
+		return read_exact_message<fishing_strike_request>(received, [](payload_reader& reader, auto& value)
+		{
+			value.event_seq = reader.read_u16();
+			return true;
+		});
+	}
+
+	message fishing_cancel_request::serialize() const
+	{
+		payload_writer writer(id);
+		return writer.take();
+	}
+
+	std::optional<fishing_cancel_request> fishing_cancel_request::deserialize(const message& received)
+	{
+		return read_exact_message<fishing_cancel_request>(received, [](payload_reader&, auto&) { return true; });
+	}
+
+	message fishing_state::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_u8(static_cast<std::uint8_t>(state));
+		writer.write_u8(static_cast<std::uint8_t>(reason));
+		writer.write_u16(event_seq);
+		writer.write_u16(static_cast<std::uint16_t>(x));
+		writer.write_u16(static_cast<std::uint16_t>(y));
+		writer.write_u16(window_ms);
+		writer.write_u32(item_id);
+		return writer.take();
+	}
+
+	std::optional<fishing_state> fishing_state::deserialize(const message& received)
+	{
+		return read_exact_message<fishing_state>(received, [](payload_reader& reader, auto& value)
+		{
+			value.state = static_cast<fishing_line_state>(reader.read_u8());
+			value.reason = static_cast<fishing_end_reason>(reader.read_u8());
+			value.event_seq = reader.read_u16();
+			value.x = static_cast<std::int16_t>(reader.read_u16());
+			value.y = static_cast<std::int16_t>(reader.read_u16());
+			value.window_ms = reader.read_u16();
+			value.item_id = reader.read_u32();
+			return true;
+		});
+	}
+
+	message fishing_bobbers::serialize() const
+	{
+		payload_writer writer(id);
+		const std::size_t count = std::min(entries.size(), max_fishing_bobbers);
+		writer.write_u8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i)
+		{
+			writer.write_u32(entries[i].owner_id);
+			writer.write_u16(static_cast<std::uint16_t>(entries[i].x));
+			writer.write_u16(static_cast<std::uint16_t>(entries[i].y));
+			writer.write_u8(static_cast<std::uint8_t>(entries[i].state));
+		}
+		return writer.take();
+	}
+
+	std::optional<fishing_bobbers> fishing_bobbers::deserialize(const message& received)
+	{
+		return read_exact_message<fishing_bobbers>(received, [](payload_reader& reader, auto& value)
+		{
+			const std::size_t count = reader.read_u8();
+			for (std::size_t i = 0; i < count && reader.is_valid(); ++i)
+			{
+				fishing_bobber_entry entry;
+				entry.owner_id = reader.read_u32();
+				entry.x = static_cast<std::int16_t>(reader.read_u16());
+				entry.y = static_cast<std::int16_t>(reader.read_u16());
+				entry.state = static_cast<fishing_bobber_state>(reader.read_u8());
+				value.entries.push_back(entry);
+			}
+			return true;
+		});
+	}
+
 	message mail_unread::serialize() const
 	{
 		payload_writer writer(id);

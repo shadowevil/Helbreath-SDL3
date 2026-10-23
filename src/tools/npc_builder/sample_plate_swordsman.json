@@ -1,3 +1,3 @@
 {"name": "plate_swordsman", "sex": "male", "skin": 2, "hair_style": 1, "hair_color": 3, "underwear_color": 1,
- "items": [{"display_id": 153, "color_id": 0}, {"display_id": 145}, {"display_id": 149}, {"display_id": 194}, {"display_id": 3}, {"display_id": 126}],
- "actions": {"stand": "stand_combat", "walk": "walk_combat", "attack": "attack_combat"}}
+	"items": [{"display_id": 153, "color_id": 0}, {"display_id": 145}, {"display_id": 149}, {"display_id": 194}, {"display_id": 3}, {"display_id": 126}],
+	"actions": {"stand": "stand_combat", "walk": "walk_combat", "attack": "attack_combat"}}

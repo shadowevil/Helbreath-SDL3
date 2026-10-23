@@ -1,0 +1,25 @@
+{
+  "id": "HB-0727",
+  "summary": "Rain droplets and ripples on water while it rains",
+  "status": "in_review",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    4,
+    7
+  ],
+  "author": "pm",
+  "created": "2026-10-23T02:11:00Z",
+  "updated": "2026-10-23T02:53:52Z",
+  "links": {
+    "commits": [
+      "d74b513a"
+    ],
+    "files": [
+      "src/client/water_shader.h"
+    ],
+    "tickets": []
+  },
+  "body": "Rain makes no mark on water. The user expected droplets on the water when it rains (2026-10-22). Nothing draws them today: the client has a weather system (`weather.h/.cpp`) and the water pass with a per-pixel water mask (`water_tiles.h:17`, whose comment already names rain as an intended user), but nothing connects them.\n\n**Done when:** while it rains, raindrops land on visible water as small ripple rings and splashes, inside the water mask only, with density following rain intensity, in both lighting modes and at window resolution; the user approves the look.\n\nSource: user request, 2026-10-22, before the dev-28 commit.\n\n**Client, 2026-10-22: built, awaiting review and the user's look approval.** The drops are a hash-based ring field inside the water shader (`water_shader.h` `rain_at`), with density from `weather_system::rain01()` passed in the spare `fish.y`/`fish.z` uniform lanes. They draw only on water texels, and a drop near a sticky edge rings out smaller so its ring never reaches the edge. With the water shader off, no drops are drawn. Debug, aresden (21,62), heavy rain forced with an injected map_weather: full-frame p50 went from 3.03 to 3.72 ms (measured; most of this is the existing streaks), render_map p50 from 0.919 to 0.926 ms, and present p50 from 0.166 to 0.161 ms. GPU time is not isolated. Release builds clean; its cost is unverified because Release has no bridge.\n\n**Committed, 2026-10-22:** d74b513a. Built Debug and Release; the review passed (blobs byte-match the HLSL); measured on Debug, render_map 0.919 -> 0.926 ms in heavy rain; day and night screenshots taken. It stays in_review until the user sees it in live rain: no command forces rain, and the user skipped adding one.\n"
+}

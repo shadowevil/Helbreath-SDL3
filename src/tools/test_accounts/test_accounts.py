@@ -261,7 +261,7 @@ class store:
 		temp = "{}.{}.tmp".format(self.path, os.getpid())
 		try:
 			with open(temp, "w", encoding="utf-8", newline="\n") as handle:
-				json.dump(document, handle, indent=2, ensure_ascii=True)
+				json.dump(document, handle, indent="\t", ensure_ascii=True)
 				handle.write("\n")
 				handle.flush()
 				os.fsync(handle.fileno())

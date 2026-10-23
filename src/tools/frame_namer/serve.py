@@ -86,7 +86,7 @@ class tool_state:
 			self.clear_draft(archive, sheet)
 			return {"ok": True}
 		os.makedirs(cfg.DRAFT_DIR, exist_ok=True)
-		with open(draft_path(self.store, archive, sheet), "w", encoding="utf-8") as handle:
+		with open(draft_path(self.store, archive, sheet), "w", encoding="utf-8", newline="\n") as handle:
 			json.dump(draft, handle, indent="\t")
 		return {"ok": True}
 

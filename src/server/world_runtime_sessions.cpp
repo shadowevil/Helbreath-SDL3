@@ -747,6 +747,15 @@ namespace hb::server
 		case message_id::cook_cancel_request:
 			route_request<cook_cancel_request, &world_runtime::handle_cook_cancel>(session, incoming);
 			break;
+		case message_id::fishing_cast_request:
+			route_timed_request<fishing_cast_request, &world_runtime::handle_fishing_cast>(session, incoming, now);
+			break;
+		case message_id::fishing_strike_request:
+			route_timed_request<fishing_strike_request, &world_runtime::handle_fishing_strike>(session, incoming, now);
+			break;
+		case message_id::fishing_cancel_request:
+			route_request<fishing_cancel_request, &world_runtime::handle_fishing_cancel>(session, incoming);
+			break;
 		case message_id::profession_unlearn_request:
 			route_request<profession_unlearn_request, &world_runtime::handle_profession_unlearn>(session, incoming);
 			break;

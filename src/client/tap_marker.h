@@ -1,10 +1,10 @@
 #pragma once
 
-#include "camera.h"   // world_point
-#include "renderer.h" // renderer, texture, color
+#include "camera.h"      // world_point
+#include "ground_ring.h" // the shared ring bake
+#include "renderer.h"    // renderer, texture, color
 
 #include <cstddef>
-#include <memory>
 #include <vector>
 
 namespace hb::client
@@ -55,21 +55,19 @@ namespace hb::client
 		static constexpr double start_radius = preview_start_radius * world_px_per_preview_px;
 		static constexpr double final_radius = preview_final_radius * world_px_per_preview_px;
 		// The radial profile, in the un-squashed circle: clear inside the glow, rising to the rim, nothing outside.
-		static constexpr double glow_depth_share = 0.35; // how far inward the glow reaches, as a share of the radius
-		static constexpr double rim_shoulder_inset = 2.0 * world_px_per_preview_px; // inside the rim: the shoulder
-		static constexpr double rim_shoulder_level = 0.55;
-		static constexpr double rim_peak_inset = 1.0 * world_px_per_preview_px; // the brightest band
-		static constexpr double rim_peak_level = 0.95;
-		static constexpr double rim_outer_reach = 1.5 * world_px_per_preview_px; // gone this far past the radius
-		// Lying on the ground: the iso view halves a circle's height.
-		static constexpr double iso_squash = 2.0;
+		static constexpr ground_ring_profile profile{
+			.glow_depth_share = 0.35,
+			.rim_shoulder_inset = 2.0 * world_px_per_preview_px,
+			.rim_shoulder_level = 0.55,
+			.rim_peak_inset = 1.0 * world_px_per_preview_px,
+			.rim_peak_level = 0.95,
+			.rim_outer_reach = 1.5 * world_px_per_preview_px,
+		};
 		// The fade: in over the first share of life, then out along 1 - t^power.
 		static constexpr double fade_in_share = 0.15;
 		static constexpr double fade_out_power = 1.6;
 		// One baked frame per 60 Hz frame of its life (0.35 s x 60 = 21), the last one included.
 		static constexpr int frame_count = 21;
-		// Each texel averages this many samples per axis, so the sub-pixel rim edges stay smooth at world size.
-		static constexpr int samples_per_axis = 4;
 		// A tap every 50 ms keeps seven alive; past this, an agent spamming clicks drops the oldest.
 		static constexpr std::size_t max_live_rings = 16;
 		// The bake reports its cost only past these (user, 2026-10-07: "report only when costly"). Measured
@@ -84,36 +82,15 @@ namespace hb::client
 		static constexpr float row_above_every_sprite = -1.0f;
 		static constexpr float mask_row_softness = 1.0f; // with the row above: every stamped row is fully in front
 
-		// A texel's centre, half a pixel in: frames are odd-sized, so the ring's centre is the middle texel's centre.
-		static constexpr double texel_center = 0.5;
-
-		// One step of the ring's life, at its exact size; the ring's centre sits at the texture's centre.
-		struct frame
-		{
-			std::unique_ptr<texture> image;
-			int width = 0;
-			int height = 0;
-		};
-
-		// One point of the radial profile: its level at a distance from the centre (world px).
-		struct profile_stop
-		{
-			double at = 0.0;
-			double level = 0.0;
-		};
-
+		// One baked frame per step of the ring's life, at its exact size (ground_ring_frames, shared with HB-0715).
 		void bake(renderer& target);
-		// Where the ring's centre sits inside a frame of this size: the middle texel's centre.
-		[[nodiscard]] static double frame_center(int size);
 		[[nodiscard]] static double radius_at(double progress);
-		// The rim profile's level at `distance` from the centre of a ring of `radius` (both world px).
-		[[nodiscard]] static double profile_at(double distance, double radius);
 		[[nodiscard]] static double fade_at(double progress);
 		[[nodiscard]] static std::size_t frame_index_at(double progress);
 
 		bool m_enabled = true;
 		std::vector<ring> m_rings;
-		std::vector<frame> m_frames; // empty until the first draw with a ring to show
+		ground_ring_frames m_frames; // empty until the first draw with a ring to show
 	};
 
 } // namespace hb::client

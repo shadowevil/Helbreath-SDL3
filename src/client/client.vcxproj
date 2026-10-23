@@ -262,6 +262,10 @@
     <ClCompile Include="teleport_smoke.cpp" />
     <ClCompile Include="water_surface.cpp" />
     <ClCompile Include="water_fish.cpp" />
+    <ClCompile Include="fishing_bobber.cpp" />
+    <ClCompile Include="ground_ring.cpp" />
+    <ClCompile Include="world_label.cpp" />
+    <ClCompile Include="in_game_screen_fishing.cpp" />
     <ClCompile Include="water_bake.cpp" />
     <ClCompile Include="water_tiles.cpp" />
     <ClCompile Include="destination_aim.cpp" />
@@ -481,6 +485,9 @@
     <ClInclude Include="teleport_smoke.h" />
     <ClInclude Include="water_surface.h" />
     <ClInclude Include="water_fish.h" />
+    <ClInclude Include="fishing_bobber.h" />
+    <ClInclude Include="ground_ring.h" />
+    <ClInclude Include="world_label.h" />
     <ClInclude Include="water_bake.h" />
     <ClInclude Include="water_tiles.h" />
     <ClInclude Include="destination_aim.h" />

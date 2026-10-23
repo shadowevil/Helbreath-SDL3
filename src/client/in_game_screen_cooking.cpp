@@ -46,6 +46,7 @@ namespace hb::client
 		const content_cache& content = m_context.content;
 		const std::uint8_t station_type = row->action_kind;
 		const std::uint16_t profession_id = content.station_profession(station_type);
+		hold_cooking_loop(false); // a reopened station never leaves the loop playing
 		m_cooking = cooking_station_view{};
 		m_cooking.skill_name = content.profession_name(profession_id);
 		for (const net::recipe_cache_row& recipe : content.recipes())
@@ -113,7 +114,7 @@ namespace hb::client
 		{
 			m_item_use_state = item_use_state::none; // the movement lock goes with the window
 		}
-		m_cooking.cooking = false;
+		hold_cooking_loop(false);
 	}
 
 	void in_game_screen::refresh_cooking_view(double step_seconds)
@@ -197,7 +198,7 @@ namespace hb::client
 		switch (progress->state)
 		{
 		case net::cook_state::started:
-			m_cooking.cooking = true;
+			hold_cooking_loop(true);
 			m_cooking.crafts_left = progress->remaining;
 			m_cooking.craft_seconds = progress->cook_ms / milliseconds_per_second;
 			m_cooking.craft_elapsed_seconds = 0.0;
@@ -211,6 +212,7 @@ namespace hb::client
 			m_status_feed.push(succeeded ? status_kind::progress : status_kind::warning,
 			                   succeeded ? "feed.cook_succeeded" : "feed.cook_failed",
 			                   {succeeded || !kind_known ? name : recipe->food_kind});
+			play_profession_result(succeeded); // user rule, 2026-10-22: 1999 Game.cpp 26607-26637
 			// the next craft of the batch starts at once; the bar restarts
 			m_cooking.crafts_left = progress->remaining;
 			m_cooking.craft_elapsed_seconds = 0.0;
@@ -219,7 +221,7 @@ namespace hb::client
 		case net::cook_state::finished:
 		case net::cook_state::cancelled:
 		default:
-			m_cooking.cooking = false;
+			hold_cooking_loop(false);
 			m_cooking.crafts_left = 0;
 			m_cooking.craft_elapsed_seconds = 0.0;
 			break;

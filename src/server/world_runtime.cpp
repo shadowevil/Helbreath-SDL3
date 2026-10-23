@@ -732,6 +732,7 @@ namespace hb::server
 				tick_rock_spawners(hb::shared::util::now_unix_seconds()); // HB-0676: wall clock, as the rows store it
 				tick_placed_objects(now); // HB-0660: placed objects past their time go, on a 1 s cadence
 				step_cooking(now);        // HB-0661: crafts whose 2 s wait is over complete
+				step_fishing(now);        // HB-0715: chance ticks, dips, pulls and missed windows
 				regen_players(now);             // slow base HP regen (entity_hp pushes flush in service_clients)
 				// The one status sweep: due ticks, expiries, broadcasts; free while nothing is afflicted.
 				tick_status_effects(now);
@@ -753,6 +754,7 @@ namespace hb::server
 				// Script text set this tick: the strings pushed once, then the lines and notices that name them.
 				flush_script_text();
 				update_friend_presence(); // HB-0563: one friend_presence per viewer per tick, only what changed
+				flush_fishing_bobbers();  // HB-0715: one fishing_bobbers per viewer per tick, only what changed
 #ifdef DEF_CLAUDE_TESTING
 				sample_traffic(now);
 #endif

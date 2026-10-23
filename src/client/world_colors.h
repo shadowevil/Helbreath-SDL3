@@ -50,6 +50,11 @@ namespace hb::client::world_colors
 	// tinted red when that tile refuses it.
 	inline constexpr color placement_ghost_valid{255, 255, 255, 176};
 	inline constexpr color placement_ghost_refused{255, 72, 64, 176};
+	// The fishing cast spot (HB-0715) reuses the ghost's two tints; a bobber's ripple rings are the sim's pale
+	// water-white, their alpha set per ring as it grows.
+	inline constexpr color fishing_spot_valid = placement_ghost_valid;
+	inline constexpr color fishing_spot_refused = placement_ghost_refused;
+	inline constexpr color fishing_ripple{232, 244, 242, 0};
 
 	// DEF_CLAUDE_TESTING overlays drawn over the world (path, tile tints, spawns, the light debug, the object probe).
 	inline constexpr color debug_path_planned{120, 230, 120, 110};    // the planned path, light green

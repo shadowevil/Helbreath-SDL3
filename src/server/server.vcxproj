@@ -119,6 +119,8 @@
     <ClCompile Include="world_runtime_cooking.cpp" />
     <ClCompile Include="recipe_catalog.cpp" />
     <ClCompile Include="world_runtime_self_test_stations.cpp" />
+    <ClCompile Include="world_runtime_fishing.cpp" />
+    <ClCompile Include="world_runtime_self_test_fishing.cpp" />
     <ClCompile Include="rock_spawner.cpp" />
     <ClCompile Include="world_runtime_resources.cpp" />
     <ClCompile Include="world_runtime_rocks.cpp" />
@@ -196,6 +198,7 @@
     <ClInclude Include="tile_index.h" />
     <ClInclude Include="dialogue_service.h" />
     <ClInclude Include="drop_tables.h" />
+    <ClInclude Include="fishing_rules.h" />
     <ClInclude Include="gameobject_catalog.h" />
     <ClInclude Include="recipe_catalog.h" />
     <ClInclude Include="item_service.h" />

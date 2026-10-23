@@ -1,4 +1,4 @@
-# layout pieces: section headings, row_list, two_pane, item well, item row, pane box, footer rule
+# layout pieces: section headings, row_list, two_pane, item well, item row, pane box, footer rule, world label
 
 _Entry of the UI kit index (`../ui-kit.md`, sect. 14). Read before building a list of rows, a split view, a headed settings-style stack, or an item slot (HB-0459, HB-0618)._
 
@@ -35,6 +35,7 @@ columns.
   portrait frame). Don't write `fill_rect` + `draw_outline` in a screen.
 - **Footer rule** (HB-0560): `draw_footer_rule` for the 1px rule along the top of a window's footer band (shop,
   character sheet, spell book, settings). Don't draw the rule with your own colour.
+- **World label** (HB-0497, lifted for HB-0715, `world_label.h`): `draw_world_label` for any short text anchored to a point in the world and drawn in the overlay over it - the Alt ground-item names, the fishing bobber's "Esc to cancel" / "Click to catch". Don't hand-roll a `fill_rounded_rect` + `draw_text_scaled` pair for it. A say line is not one: say bubbles are `say_bubbles`.
 - Don't copy a pane into its sibling (the audit found one) and don't write a list's row hit-test by hand.
 
 ## API (`ui_layout.h`)
@@ -67,6 +68,7 @@ columns.
   `ui_colors` entries (`card_*`, `pane_fill_faint`, `npc_portrait_*`), never a local `color`.
 - `draw_footer_rule(target, footer)` in `ui_colors::footer_rule`, `footer_rule_thickness` (1) tall; a band laid
   out under it adds `footer_rule_thickness` to its top.
+- `world_label.h`: `world_label_box_at(centre_x, top, text_width, text_height, style)` gives the plate (text sizes already world-scaled); `draw_world_label(target, face, text, box, style)` fills it in the tight radius and draws the run inside `pad_x` / `pad_y`. `world_label_style` holds the pads, the scale, the plate and the ink. In the game screen take all three from `world_label_font(world_text_scale())`, `world_label_style_at` (the `ground_label_*` inks) and `world_label_anchor(world_x, world_y)`.
 
 ## Example
 
@@ -114,6 +116,7 @@ parameters of the one piece. A second kind of list row look is a parameter of `d
   from `render_cursor_overlay` (shop_dialog, path_choice_dialog).
 - `item_gap` is air above each item and is taken from the item's height, not added to it.
 - `row_list::layout` takes the SCROLLED content top: pass `viewport.y - scroll_offset()`.
+- A world label's width is measured once per text and scale (the ground labels keep a map, the bobber hint one cached string), never per frame.
 - Row selection picks on the press (`pressed_item`); an action inside a row is a pressable and fires on release.
 - Static measures (a bar's layout, widths) are computed when the width changes, not per frame
   ([progress-bar](progress-bar.md) shows the pattern).

@@ -42,6 +42,78 @@ namespace hb::client
 		m_context.audio.play(sound_id, world_x, world_y, subject.id());
 	}
 
+	void in_game_screen::play_profession_result(bool succeeded)
+	{
+		if (!succeeded)
+		{
+			m_context.audio.play(sound_bindings::event("failure"));
+			return;
+		}
+		m_context.audio.play(sound_bindings::event("success"));
+		play_sound_at(m_player, sound_bindings::character(sound_bindings::character_sound::cheer, m_player.look().sex));
+	}
+
+	void in_game_screen::update_object_loops()
+	{
+		// a loop leaves with its object, on depletion (a campfire burning out) and when its binding is gone
+		std::erase_if(m_object_loops, [&](const auto& entry)
+		{
+			const auto found = m_map_objects.find(entry.first);
+			const bool keep = found != m_map_objects.end() && !found->second.depleted &&
+			                  !sound_bindings::object_loop(found->second.gameobject_id).empty();
+			if (!keep)
+			{
+				m_context.audio.stop(entry.second);
+			}
+			return !keep;
+		});
+		for (const auto& [object_id, object] : m_map_objects)
+		{
+			const std::string_view sound = sound_bindings::object_loop(object.gameobject_id);
+			if (sound.empty() || object.depleted)
+			{
+				continue;
+			}
+			const double world_x = object.tile_x * tile_pixels + tile_pixels / 2.0;
+			const double world_y = object.tile_y * tile_pixels + tile_pixels / 2.0;
+			const bool heard = m_context.audio.within_reach(sound, world_x, world_y);
+			const auto voice = m_object_loops.find(object_id);
+			if (heard && voice == m_object_loops.end())
+			{
+				// a positional loop starts silent; the mixer's distance falloff brings it up on approach
+				m_object_loops.emplace(object_id, m_context.audio.play_loop(sound, world_x, world_y));
+			}
+			else if (!heard && voice != m_object_loops.end())
+			{
+				m_context.audio.stop(voice->second);
+				m_object_loops.erase(voice);
+			}
+		}
+	}
+
+	void in_game_screen::stop_object_loops()
+	{
+		for (const auto& entry : m_object_loops)
+		{
+			m_context.audio.stop(entry.second);
+		}
+		m_object_loops.clear();
+	}
+
+	void in_game_screen::hold_cooking_loop(bool cooking)
+	{
+		m_cooking.cooking = cooking;
+		if (cooking && m_cooking_loop == invalid_voice_handle)
+		{
+			m_cooking_loop = m_context.audio.play_loop(sound_bindings::event("cooking_loop"));
+		}
+		else if (!cooking && m_cooking_loop != invalid_voice_handle)
+		{
+			m_context.audio.stop(m_cooking_loop);
+			m_cooking_loop = invalid_voice_handle;
+		}
+	}
+
 	void in_game_screen::play_creature_sound(const remote_entity& remote, sound_bindings::creature_sound action)
 	{
 		if (!remote.is_creature || remote.sim == nullptr)

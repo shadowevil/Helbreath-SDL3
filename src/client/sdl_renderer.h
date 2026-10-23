@@ -261,7 +261,7 @@ namespace hb::client
 		static constexpr std::size_t water_uniform_floats = 20;
 		static constexpr std::uint8_t water_dry_level = 0; // the mask's clear: no water, 16 px or more up the bank
 		static constexpr std::uint8_t water_fish_clear_level = 0; // the fish layer's clear: black, adds no light
-		static constexpr float water_unused_uniform = 0.0f;       // the fish line's spare lanes
+		static constexpr float water_unused_uniform = 0.0f;       // the fish line's spare lane
 		// the anti-aliasing sampler (HB-0396): one band line, output px plus a share of one texel
 		static constexpr std::uint32_t aa_shader_samplers = 1;            // the sprite at t0
 		static constexpr std::size_t aa_uniform_floats = 4;               // band px, texel share, pair blend, unused

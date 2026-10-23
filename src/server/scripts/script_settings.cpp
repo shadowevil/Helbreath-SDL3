@@ -54,7 +54,7 @@ namespace hb::server::scripts
 		                   "this file a few seconds after a save; a bad save disables the script until it is fixed.\n"
 		                   "{}\n",
 		                   entry.file_stem(), script_type_prefix(entry.type()), entry.name(),
-		                   defaults.dump(hb::shared::config::json_indent_spaces));
+		                   hb::shared::config::dump_authored_json(defaults));
 	}
 
 	std::vector<std::string> script_settings_files::unknown_keys(const nlohmann::json& document,

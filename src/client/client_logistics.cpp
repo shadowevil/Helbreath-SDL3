@@ -171,13 +171,13 @@ namespace hb::client::client_logistics
 			std::filesystem::path temp = s.path;
 			temp += temp_suffix;
 			{
-				std::ofstream file(temp, std::ios::trunc);
+				std::ofstream file(temp, std::ios::trunc | std::ios::binary); // binary: LF line ends (HB-0726)
 				if (!file.is_open())
 				{
 					hb::log::warning("could not write {}", temp.string());
 					return;
 				}
-				file << document.dump(hb::shared::config::json_indent_spaces) << '\n';
+				file << hb::shared::config::dump_authored_json(document) << '\n';
 				if (!file.good())
 				{
 					hb::log::warning("could not write {}", temp.string());

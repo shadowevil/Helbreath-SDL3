@@ -94,5 +94,6 @@ client build (`check_lang_keys.py`, 2026-10-20). Machine-wide guards are global.
 | Output | `hb::log` only | `log::info("x {}", y)` - never raw `std::cout` (CLI data output excepted) |
 | Crashes | `runtime_error.log` | `log::initialize` first in `main`, `report_crash` in catch |
 | JSON keys | `snake_case` | `"pivot_x": 3` |
+| JSON layout | tab indent, no empty lines, one line ending | `json.dumps(data, indent="\t")` (§12) |
 | UI draw | shared kit helpers | `draw_kit_button`, colors from `ui_colors.h`, fonts from `screen_context` |
 | Reuse | no copy-paste boilerplate | 4th copy of a draw -> extract a shared helper (§14) |

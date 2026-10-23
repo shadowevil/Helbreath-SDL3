@@ -84,6 +84,8 @@ namespace hb::client
 		{
 		case net::profession_outcome::done:
 			m_status_feed.push(status_kind::progress, "feed.profession_learned", {name});
+			// user rule, 2026-10-22: learning any skill plays the mastery-up sound (1999 E23)
+			m_context.audio.play(sound_bindings::event("mastery_gain"));
 			break;
 		case net::profession_outcome::already_learned:
 			m_status_feed.push(status_kind::warning, "feed.profession_already_learned", {name});
