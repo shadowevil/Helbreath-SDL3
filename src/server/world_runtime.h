@@ -353,6 +353,9 @@ namespace hb::server
 		// Takes a spell from the book (row, book, any armed cast of it, spell_forgotten). False when the book lacks
 		// it; nullopt when not in the world.
 		[[nodiscard]] std::optional<bool> gm_forget_spell(std::int64_t character_id, int spell_id);
+		// Empties the book: every row in one unit, any armed cast of a spell no longer known ends, one spell_forgotten
+		// listing them all. The count forgotten; nullopt when not in the world.
+		[[nodiscard]] std::optional<int> gm_forget_all_spells(std::int64_t character_id);
 #ifdef DEF_CLAUDE_TESTING
 		// An entered character whose session is a bot (HB-0723): the only targets a bot-granted command may name.
 		[[nodiscard]] bool is_bot_character(std::int64_t character_id) const;
@@ -3000,6 +3003,8 @@ namespace hb::server
 		// --- GM character commands (HB-0732) ---
 		// One atomic unit of book rows, the book, then one spell_learned each, in the order given.
 		void teach_spells(client_session& session, std::span<const spell_definition* const> spells);
+		// Forgets the given book spells in one unit: rows, book, an armed cast that lost its spell, one spell_forgotten.
+		void forget_spells(client_session& session, std::span<const int> spell_ids);
 		// grant_experience's state half: true when a level was gained. Pushes nothing.
 		[[nodiscard]] bool advance_experience(client_session& session, std::uint64_t amount);
 		// Crosses the levels the current curve says the held experience covers (a reloaded curve, a login under a

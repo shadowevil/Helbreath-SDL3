@@ -1,0 +1,26 @@
+{
+  "id": "HB-0733",
+  "summary": "/forgetspell all: clear the whole learned book; spell_forgotten becomes a bundle",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    7,
+    13,
+    4,
+    14,
+    11
+  ],
+  "author": "pm",
+  "created": "2026-10-23T17:13:58Z",
+  "updated": "2026-10-23T17:21:40Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0732"
+    ]
+  },
+  "body": "`/forgetspell all [player]` clears a character's whole learned spell book (user, 2026-10-23: asked \"Is there a forgetspell all?\", then chose to add it now).\n\nContract (PM, 2026-10-23):\n- `spell_forgotten` (0x0235) becomes a bundle: u16 count, then count x u16 spell_id (count >= 1; deserialize refuses count 0, short or trailing bytes). Single forget sends count 1. Per the bundle-network-messages rule, no per-spell flood.\n- `/forgetspell all [player]` (word `all`, any case, as /learnspell): removes every learned-book row in one save unit; gear-granted spells stay castable; an armed cast ends if its spell is no longer known; one spell_forgotten listing them all. Bot grant and target guard unchanged.\n- Replies: `chatcmd.forget_spell.ok_all` '{0} forgot {1} spell(s).' ({0} player, {1} count); `chatcmd.forget_spell.fail.none` '{0} knows no spells.' ({0} player); `chatcmd.forget_spell.param.spell.desc` -> 'A spell''s id or name, or all.'\n- SQL: world data migration 0140 with those three enUS rows (hash PENDING).\n\nDone when: built, self-tested (single + all + gear-granted + empty book), reviewed, merged.\n\n**Done, 2026-10-23.** Debug build clean, world self-test PASS, Sonnet review PASS (comment nit in 0140 fixed; two non-blocking nits left: dead over-limit check at protocol.cpp:3283, duplicate-count risk not reachable). 0140 applied on dev hb_world at the 12:21 boot (136 data migrations recorded). Not tested in game (covered by self-tests).\n"
+}

@@ -3265,7 +3265,12 @@ namespace hb::shared::net
 	message spell_forgotten::serialize() const
 	{
 		payload_writer writer(id);
-		writer.write_u16(spell_id);
+		const std::size_t count = std::min(spell_ids.size(), max_spells_forgotten);
+		writer.write_u16(static_cast<std::uint16_t>(count));
+		for (std::size_t i = 0; i < count; ++i)
+		{
+			writer.write_u16(spell_ids[i]);
+		}
 		return writer.take();
 	}
 
@@ -3273,7 +3278,15 @@ namespace hb::shared::net
 	{
 		return read_exact_message<spell_forgotten>(received, [](payload_reader& reader, auto& value)
 		{
-			value.spell_id = reader.read_u16();
+			const std::size_t count = reader.read_u16();
+			if (count == 0 || count > max_spells_forgotten)
+			{
+				return false;
+			}
+			for (std::size_t i = 0; i < count && reader.is_valid(); ++i)
+			{
+				value.spell_ids.push_back(reader.read_u16());
+			}
 			return true;
 		});
 	}

@@ -95,15 +95,19 @@ namespace hb::server
 
 		void check_forgotten_wire(hb::shared::util::self_test_checks& check)
 		{
-			constexpr std::uint16_t spell_id = 0x0123;
-			constexpr std::size_t wire_size = 4; // u16 message id + u16 spell_id
+			constexpr std::uint16_t first_id = 0x0123;
+			constexpr std::uint16_t second_id = 0x0456;
+			constexpr std::size_t wire_size = 8; // u16 message id + u16 count + 2 x u16 spell_id
 			net::spell_forgotten out;
-			out.spell_id = spell_id;
+			out.spell_ids = {first_id, second_id};
 			const net::message wire = out.serialize();
 			const std::optional<net::spell_forgotten> back = net::spell_forgotten::deserialize(wire);
 			check(static_cast<int>(net::message_id::spell_forgotten) == 0x0235 && wire.payload.size() == wire_size &&
-			          back.has_value() && back->spell_id == spell_id,
-			      "spell_forgotten wire: id 0x0235, 4 bytes, round-trips the spell id");
+			          back.has_value() && back->spell_ids == out.spell_ids,
+			      "spell_forgotten wire: id 0x0235, 8 bytes for two, round-trips the spell ids");
+			const net::message empty = net::spell_forgotten{}.serialize();
+			check(!net::spell_forgotten::deserialize(empty).has_value(),
+			      "spell_forgotten wire: a count of 0 is refused");
 			net::message trailing = wire;
 			trailing.payload.push_back(0);
 			net::message short_body = wire;
@@ -596,7 +600,8 @@ namespace hb::server
 		const auto cancelled_at = position_of(net::message_id::spell_cast_cancelled);
 		const bool told = forgotten_at < static_cast<std::ptrdiff_t>(forget_sent.size()) &&
 		                  net::spell_forgotten::deserialize(forget_sent[forgotten_at]).has_value() &&
-		                  net::spell_forgotten::deserialize(forget_sent[forgotten_at])->spell_id == gated->id;
+		                  net::spell_forgotten::deserialize(forget_sent[forgotten_at])->spell_ids ==
+		                      std::vector<std::uint16_t>{static_cast<std::uint16_t>(gated->id)};
 		const chat_command_result not_known =
 			run(gm_context, forget, chat_command_id::forget_spell, {gated_id, "Human"});
 		check(forgot.code == net::chat_command_notice::ok && !sim.knows_spell(player, gated->id) && told &&
@@ -619,6 +624,30 @@ namespace hb::server
 		          count_of(granted_sent, net::message_id::spell_forgotten) == 1 &&
 		          count_of(granted_sent, net::message_id::spell_cast_cancelled) == 0,
 		      "forgetspell: a worn-granted spell leaves the book only; it stays castable and its cast goes on");
+
+		// /forgetspell all: the whole book in one unit, one bundle; a worn grant stays castable; an empty book is refused
+		other_bot.granted_spells.push_back(static_cast<int>(other_bot.known_spells.front()));
+		const int still_granted = other_bot.granted_spells.back();
+		other_bot.cast_armed = true;
+		other_bot.cast_spell_id = still_granted;
+		const std::size_t book_size = other_bot.known_spells.size();
+		const std::size_t all_forget_mark = other_bot.conn.queued_bytes().size();
+		const chat_command_result forgot_all = run(gm_context, forget, chat_command_id::forget_spell, {"ALL", "Bottwo"});
+		const std::vector<net::message> all_forget_sent = self_test_queued_messages(other_bot, all_forget_mark);
+		const auto bundle_at = std::ranges::find_if(all_forget_sent, [](const net::message& message)
+		                                            { return net::peek_message_id(message) == net::message_id::spell_forgotten; });
+		const std::optional<net::spell_forgotten> bundle =
+			bundle_at == all_forget_sent.end() ? std::nullopt : net::spell_forgotten::deserialize(*bundle_at);
+		const std::vector<write_unit> forget_units = units_of(unit_gm_spell_forget);
+		check(first_is(forgot_all, "chatcmd.forget_spell.ok_all") && book_size > 1 && other_bot.known_spells.empty() &&
+		          bundle.has_value() && bundle->spell_ids.size() == book_size &&
+		          count_of(all_forget_sent, net::message_id::spell_forgotten) == 1 &&
+		          has_spell(other_bot, still_granted) && other_bot.cast_armed &&
+		          !forget_units.empty() && forget_units.back().ops.size() == book_size,
+		      "forgetspell all: the whole book in one unit and one bundle; a worn-granted spell stays castable");
+		const chat_command_result forgot_none = run(gm_context, forget, chat_command_id::forget_spell, {"all", "Bottwo"});
+		check(first_is(forgot_none, "chatcmd.forget_spell.fail.none"),
+		      "forgetspell all: an empty book answers fail.none");
 		return check.ok();
 	}
 
