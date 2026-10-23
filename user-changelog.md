@@ -1,12 +1,18 @@
-## Fishing splashes on the result and waits 10-30 seconds for a bite
+## Mining ores, gems, drop rates and sounds
 
 **Added**
 
-- A splash now sounds when your line ends in a catch or a loss, as well as when you cast.
+- Seven mining materials now exist as items: Coal, Silver, Iron, Gold, Bronze and Mithril Ore, and Crystal, priced as in the original game.
+- Item tooltips name gems, ores and their rock or gemstone material.
+- Pick-axe swings at mining rocks play one of nine varied strike sounds in combat mode, and nearby players hear them too.
+- Items that land on the ground thud and kick up three small dust puffs, scattered differently each time, for your own drops, creature loot and mining finds.
 
 **Changed**
 
-- Fishing takes longer: nothing bites before about 10 seconds, and at 30 seconds the fish either bites or gets away.
-- Other players' bobbers no longer twitch before a fish could actually bite.
+- Mining now drops ores by rock tier: coal and iron at first, then silver, gold, crystal and the rock's gem, with bronze and mithril on the deeper rocks, and crystal and every gem from the highest tier.
+- How often a swing finds something grows with your Mining skill, from rare at a new rock tier to most swings at the top.
+- A rock only wears down when a swing finds something, and each rock gives between 2 and 5 finds before it is gone.
+- Gems are worth far more and climb with their quality, and Mithril Ore is now worth 600.
+- Gems now show Gemstone as their material.
 
-Summary: Fishing is slower and more suspenseful, with a splash at the end of every line. (2026-10-22)
+Summary: Mining drops real ores and gems by rock tier, finding more as your skill grows, and gems are now valuable. (2026-10-22)

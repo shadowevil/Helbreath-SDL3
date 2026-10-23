@@ -176,7 +176,7 @@ namespace hb::server
 		          resumed, removed, clamped);
 	}
 
-	void world_runtime::stream_ground_items(client_session& observer)
+	void world_runtime::stream_ground_items(client_session& observer, std::uint32_t fresh_instance_id)
 	{
 		namespace game = hb::shared::game;
 		const int ox = observer.entity.tile_x();
@@ -200,7 +200,12 @@ namespace hb::server
 			{
 				continue;
 			}
-			observer.conn.queue_message(make_ground_item_appeared(item).serialize());
+			hb::shared::net::ground_item_appeared appeared = make_ground_item_appeared(item);
+			if (fresh_instance_id != 0 && item.instance_id == fresh_instance_id)
+			{
+				appeared.fresh = hb::shared::net::ground_item_appeared::fresh_landed;
+			}
+			observer.conn.queue_message(appeared.serialize());
 			observer.known_ground_item_ids.push_back(item.instance_id);
 		}
 
@@ -336,7 +341,7 @@ namespace hb::server
 		{
 			if (observer.entered && observer.map_id == map_id)
 			{
-				stream_ground_items(observer);
+				stream_ground_items(observer, placed_id); // the one send that is a fresh landing
 			}
 		}
 		return placed_id;

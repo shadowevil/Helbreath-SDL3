@@ -6,6 +6,7 @@
 #include "entity_hitmask.h" // hitmask_alpha_solid_threshold: objects and entities share one solid cut
 #include "sprite.h"
 
+#include "shared/game/profession.h" // profession_mining_id
 #include "shared/game/tile_geometry.h"
 #include "shared/net/protocol.h"
 #include "shared/util/log.h"
@@ -460,6 +461,19 @@ namespace hb::client
 		}
 	}
 
+	void in_game_screen::play_mining_swing(std::uint32_t object_id, const map_object& object, std::uint32_t swinger_id)
+	{
+		const auto* row = resource_interaction(object_id);
+		if (row == nullptr || row->action_kind != static_cast<std::uint8_t>(game::profession_mining_id))
+		{
+			return;
+		}
+		// every swing sounds, hit or miss: one of the mining_hit variants, heard at the rock, capped per swinger
+		const double rock_x = object.tile_x * tile_pixels + tile_pixels / 2.0;
+		const double rock_y = object.tile_y * tile_pixels + tile_pixels / 2.0;
+		m_context.audio.play(sound_bindings::event_random("mining_hit"), rock_x, rock_y, swinger_id);
+	}
+
 	void in_game_screen::strike_object(std::uint32_t object_id, const map_object& object)
 	{
 		// face the node's anchor and play the stance's swing, as a basic attack does (begin_attack)
@@ -470,6 +484,10 @@ namespace hb::client
 		                                                  : game::entity_action::attack_peace);
 		m_swing_busy_seconds = m_player.action_duration(m_player.action());
 		m_strike_swung = true;
+		if (m_player.is_combat_stance())
+		{
+			play_mining_swing(object_id, object, m_player.id()); // a peace-stance strike is refused by the server
+		}
 		if (m_networked)
 		{
 			send_attack_request(object_id, attack_type_basic, m_player.is_combat_stance() ? stance_combat : stance_peace);

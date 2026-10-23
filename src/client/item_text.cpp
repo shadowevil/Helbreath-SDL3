@@ -143,6 +143,10 @@ namespace hb::client::item_text
 			return lang::localized("item.subtype.body_suit");
 		case hb::shared::game::item_sub_type::fish:
 			return lang::localized("item.subtype.fish");
+		case hb::shared::game::item_sub_type::gem:
+			return lang::localized("item.subtype.gem");
+		case hb::shared::game::item_sub_type::ore:
+			return lang::localized("item.subtype.ore");
 		case hb::shared::game::item_sub_type::none:
 		default:
 			return {};
@@ -171,6 +175,10 @@ namespace hb::client::item_text
 			return lang::localized("item.material.fish");
 		case hb::shared::game::material_type::paper:
 			return lang::localized("item.material.paper");
+		case hb::shared::game::material_type::rock:
+			return lang::localized("item.material.rock");
+		case hb::shared::game::material_type::gemstone:
+			return lang::localized("item.material.gemstone");
 		case hb::shared::game::material_type::none:
 		default:
 			return {};

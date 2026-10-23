@@ -115,6 +115,8 @@ namespace hb::shared::game
 		bread = 7,   // bread food
 		fish = 8,    // fish food
 		paper = 9,   // scrolls (HB-0524)
+		rock = 10,   // non-metal mined matter (coal)
+		gemstone = 11, // cut or raw gemstone (crystal, ruby, ...)
 		// chain, plate, ... added as items need them
 	};
 
@@ -172,6 +174,7 @@ namespace hb::shared::game
 		scroll = 32,          // consumable read from the bag; its effect casts a spell (HB-0524)
 		gold = 33,            // currency: THE wallet currency (HB-0468); exactly one items row carries it
 		gem = 34,             // resource, a mined gem (HB-0662); refined by a future Jeweler
+		ore = 35,             // resource, a mined ore or coal; the metal, if any, is the material
 		// sword, axe, plate, ... added as items need them
 	};
 

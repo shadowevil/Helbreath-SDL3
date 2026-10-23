@@ -272,7 +272,7 @@ namespace hb::server
 		const gameobject_definition* definition = m_maps.gameobject_of(gameobject_id);
 		m_resource_nodes.insert_or_assign(*placement.object_id,
 		                                  resource_node_state{.area_index = 0,
-		                                                      .hits_left = definition->resource->hits_to_deplete,
+		                                                      .hits_left = roll_resource_charges(*definition->resource),
 		                                                      .rock_map_id = map_id});
 		return placement.object_id;
 	}
