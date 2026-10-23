@@ -72,7 +72,8 @@ namespace hb::client
 		[[nodiscard]] static std::optional<std::string> value_query(std::string_view typed,
 		                                                            const hb::shared::game::chat_command_def& entry);
 		// HB-0593: the finished argument words of `typed` (no leading '/') before the caret's word.
-		[[nodiscard]] static std::vector<std::string> finished_arguments(std::string_view typed);
+		[[nodiscard]] static std::vector<std::string> finished_arguments(std::string_view typed,
+		                                                                           const hb::shared::game::chat_command_def& entry);
 		// The values `param` offers for `query`, best match first: its own choices, else the provider's list for its
 		// kind (placeholders first, unfiltered). Empty when the parameter has no list.
 		[[nodiscard]] static std::vector<chat_value_candidate> value_candidates(

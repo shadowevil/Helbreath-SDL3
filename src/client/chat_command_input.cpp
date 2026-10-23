@@ -73,6 +73,19 @@ namespace hb::client
 			}
 			return words;
 		}
+
+		// how many of the first `count` words are positional arguments (flags leave the positional stream)
+		std::size_t positional_count(const std::vector<std::string_view>& words, std::size_t count,
+		                             const hb::shared::game::chat_command_def& entry)
+		{
+			const bool flags = hb::shared::game::chat_command_takes_flags(entry);
+			std::size_t positional = 0;
+			for (std::size_t i = 0; i < count; ++i)
+			{
+				positional += flags && hb::shared::game::is_chat_flag(words[i]) ? 0 : 1;
+			}
+			return positional;
+		}
 	} // namespace
 
 	int chat_command_input::match_score(std::string_view query, std::string_view invoker, std::string_view description)
@@ -114,22 +127,9 @@ namespace hb::client
 		{
 			return 0;
 		}
-		std::size_t words = 0;
-		bool in_word = false;
-		for (const char c : typed.substr(first_space))
-		{
-			if (c == ' ')
-			{
-				in_word = false;
-			}
-			else if (!in_word)
-			{
-				in_word = true;
-				++words;
-			}
-		}
-		const bool word_open = !typed.empty() && typed.back() != ' ';
-		const std::size_t finished = word_open && words > 0 ? words - 1 : words;
+		const std::vector<std::string_view> words = argument_words(typed, first_space);
+		const bool word_open = typed.back() != ' ' && !words.empty();
+		const std::size_t finished = positional_count(words, word_open ? words.size() - 1 : words.size(), entry);
 		return std::min(finished, entry.parameters.size() - 1);
 	}
 
@@ -143,15 +143,16 @@ namespace hb::client
 		}
 		const std::vector<std::string_view> words = argument_words(typed, first_space);
 		const bool word_open = typed.back() != ' ' && !words.empty();
-		const std::size_t finished = word_open ? words.size() - 1 : words.size();
-		if (finished >= entry.parameters.size())
+		const std::size_t finished = positional_count(words, word_open ? words.size() - 1 : words.size(), entry);
+		if (finished >= entry.parameters.size() || (word_open && hb::shared::game::chat_command_takes_flags(entry) && hb::shared::game::is_chat_flag(words.back())))
 		{
-			return std::nullopt;
+			return std::nullopt; // every parameter is filled, or the open word is a flag
 		}
 		return word_open ? std::string(words.back()) : std::string{};
 	}
 
-	std::vector<std::string> chat_command_input::finished_arguments(std::string_view typed)
+	std::vector<std::string> chat_command_input::finished_arguments(std::string_view typed,
+	                                                                    const hb::shared::game::chat_command_def& entry)
 	{
 		std::vector<std::string> words;
 		const std::size_t first_space = typed.find(' ');
@@ -159,13 +160,18 @@ namespace hb::client
 		{
 			return words;
 		}
-		for (const std::string_view word : argument_words(typed, first_space))
+		std::vector<std::string_view> typed_words = argument_words(typed, first_space);
+		if (!typed_words.empty() && typed.back() != ' ')
 		{
-			words.emplace_back(word);
+			typed_words.pop_back(); // the word under the caret is not finished
 		}
-		if (!words.empty() && typed.back() != ' ')
+		const bool flags = hb::shared::game::chat_command_takes_flags(entry);
+		for (const std::string_view word : typed_words)
 		{
-			words.pop_back(); // the word under the caret is not finished
+			if (!flags || !hb::shared::game::is_chat_flag(word)) // flags are not positions (HB-0732)
+			{
+				words.emplace_back(word);
+			}
 		}
 		return words;
 	}
@@ -244,6 +250,21 @@ namespace hb::client
 		const auto& param = entry->parameters[argument_index(typed, *entry)];
 		const std::size_t word_start = typed.rfind(' ') + 1;
 		const std::string_view word = typed.substr(word_start);
+		if (hb::shared::game::chat_command_takes_flags(*entry) && hb::shared::game::is_chat_flag(word))
+		{
+			// HB-0732: complete a boolean parameter's flag name ("--fo" -> "rce"; "-fo" the same)
+			const std::string name = hb::shared::game::chat_flag_name(word).value_or(std::string{});
+			for (const auto& flag_param : entry->parameters)
+			{
+				const std::string candidate = hb::shared::game::chat_parameter_flag_name(flag_param);
+				if (flag_param.value_kind == hb::shared::game::chat_value_kind::boolean && candidate.size() > name.size()
+				    && same_letters(std::string_view(candidate).substr(0, name.size()), name))
+				{
+					return candidate.substr(name.size());
+				}
+			}
+			return {};
+		}
 		if (param.value_kind == hb::shared::game::chat_value_kind::boolean && param.choices.empty())
 		{
 			for (const std::string_view candidate : boolean_words)
@@ -260,7 +281,7 @@ namespace hb::client
 			return {};
 		}
 		// the top-ranked candidate the typed word is a prefix of
-		const std::vector<std::string> earlier = finished_arguments(typed);
+		const std::vector<std::string> earlier = finished_arguments(typed, *entry);
 		for (const chat_value_candidate& candidate : value_candidates(param, provider, word, entry->id, earlier))
 		{
 			if (candidate.value.size() > word.size()
@@ -351,6 +372,21 @@ namespace hb::client
 		      "chatcmd choices complete and filter");
 		check(value_query("weather ", weather).has_value() && !value_query("weather rain ", weather).has_value(),
 		      "chatcmd value query ends after the last parameter");
+		chat_command_def learn;
+		learn.invoker = "learn";
+		learn.parameters.resize(2);
+		learn.parameters[0].value_kind = chat_value_kind::text_word;
+		learn.parameters[0].name_key = "chatcmd.learn.param.spell"; // lang-ok: server name_key, resolved through the content cache (server-authored, never lang.json)
+		learn.parameters[1].position = 1;
+		learn.parameters[1].value_kind = chat_value_kind::boolean;
+		learn.parameters[1].is_optional = true;
+		learn.parameters[1].name_key = "chatcmd.learn.param.force"; // lang-ok: server name_key, resolved through the content cache (server-authored, never lang.json)
+		const chat_command_defs learn_list{learn};
+		check(argument_index("learn --force ", learn) == 0 && argument_index("learn a --force ", learn) == 1 &&
+		      argument_index("learn -5 ", learn) == 1 && finished_arguments("learn --force a ", learn).size() == 1,
+		      "chatcmd flags are not positions");
+		check(ghost_suffix(learn_list, "learn a --fo") == "rce" && !value_query("learn --f", learn).has_value(),
+		      "chatcmd flag ghost");
 		std::vector<parsed_argument> out;
 		const auto ok = parse_chat_command("/tell Bob hello  there", list[0], player_role_level, out);
 		check(ok.code == chat_command_notice::ok && out.size() == 2 && out[1].text.find("hello") == 0, "chatcmd shared parse ok");

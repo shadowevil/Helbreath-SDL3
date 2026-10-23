@@ -321,8 +321,9 @@ identical numbers. `magnitude_bonus` stays a separate column because `scale_perc
 ROLL - the bonus is a guaranteed floor MAG does not multiply. Blizzard's `5d1+20` is the proof the
 notation was hiding something: five ONE-sided dice, i.e. a flat 25.
 
-**4.17 Learning is PERMANENT; losing the INT disables, never unlearns.** No revocation message and no
-`disabled` column - castability is DERIVED as `learned AND character.int >= spell.required_int`. A
+**4.17 Learning is PERMANENT; losing the INT disables, never unlearns.** Amended 2026-10-23 (HB-0732, user):
+the one revocation is the GM `/forgetspell`, sent as `spell_forgotten` (0x0235, u16 spell_id, owner only); no
+gameplay path unlearns. No `disabled` column - castability is DERIVED as `learned AND character.int >= spell.required_int`. A
 stored flag is wrong the instant INT moves through equipment or allocation. The client greys the row
 itself (it holds `required_int` and its own INT, so no round trip); the server still enforces it at
 cast gate 4; the refusal is the existing `int_too_low` notice.

@@ -1,5 +1,5 @@
 """Self-test for test_accounts.py: the store, the lock, leases and masking, with hb_player, the world log,
-the kit and the client stubbed. Runs against a temp store under .claude/scratch/test_accounts_selftest/ (deleted after).
+and the client stubbed. Runs against a temp store under .claude/scratch/test_accounts_selftest/ (deleted after).
 
 	python src/tools/test_accounts/test_accounts_selftest.py
 
@@ -21,8 +21,8 @@ import test_accounts as ta  # noqa: E402
 
 scratch_root = os.path.join(ta.repo_root, ".claude", "scratch", "test_accounts_selftest")
 concurrent_checkouts = 4
-# The stub kit sleeps this long, so concurrent checkouts overlap for real.
-stub_kit_s = 0.2
+# The stub world-log lookup sleeps this long, so concurrent checkouts overlap for real.
+stub_lookup_s = 0.2
 contention_timeout_s = 0.3
 
 
@@ -54,19 +54,16 @@ class stub_client:
 
 
 class stub_services:
-	"""hb_player as two dicts, a world log as a set of names, a kit that records and sleeps."""
+	"""hb_player as two dicts, a world log as a set of names (its lookup may sleep)."""
 
-	def __init__(self, kit_sleep_s=0.0):
+	def __init__(self, lookup_sleep_s=0.0):
 		self.accounts = {}
 		self.characters = {}
 		self.ids = 100
 		self.created = []
-		self.kits = []
-		self.snapshots = []
 		self.launches = 0
 		self.in_world_names = set()
-		self.kit_fails = False
-		self.kit_sleep_s = kit_sleep_s
+		self.lookup_sleep_s = lookup_sleep_s
 
 	def next_id(self):
 		self.ids += 1
@@ -79,31 +76,21 @@ class stub_services:
 		return self.characters.get((account_id, character))
 
 	def in_world(self, entry):
+		if self.lookup_sleep_s:
+			time.sleep(self.lookup_sleep_s)
 		if entry["character"] in self.in_world_names:
 			return "[stub] player entered: '{}'".format(entry["character"])
 		return None
-
-	def snapshot(self, label):
-		self.snapshots.append(label)
-		return "stub-{}".format(label)
 
 	@contextlib.contextmanager
 	def client(self, store_path):
 		self.launches += 1
 		yield stub_client(self)
 
-	def run_kit(self, entry):
-		if self.kit_sleep_s:
-			time.sleep(self.kit_sleep_s)
-		if self.kit_fails:
-			raise ta.pool_error("stub kit failure")
-		self.kits.append(entry["account"])
-		return dict(ta.kit_expected)
-
 
 def child_checkout(store_path, by, barrier, results):
 	"""One concurrent checkout in its own process (spawned: module level, stubs built here)."""
-	the_pool = ta.pool(store_path, stub_services(kit_sleep_s=stub_kit_s))
+	the_pool = ta.pool(store_path, stub_services(lookup_sleep_s=stub_lookup_s))
 	barrier.wait()
 	try:
 		results.put(("ok", the_pool.checkout(by)["entry"]["account"]))
@@ -131,16 +118,12 @@ def test_provision(c, store_path, services):
 	c.expect(len(entries) == 10, "provision makes 10 entries")
 	c.expect([e["account"] for e in entries] == ["pool{:02d}".format(n) for n in range(1, 11)], "names pool01..pool10")
 	c.expect(all(set(ta.entry_fields) <= set(e) for e in entries), "every entry has every field")
-	c.expect(all(ta.provisioned(e) and e["last_kitted_at"] for e in entries), "every entry has ids and a kit")
+	c.expect(all(ta.provisioned(e) for e in entries), "every entry has account and character ids")
 	c.expect(len(set(passwords(store_path))) == 10, "ten distinct passwords")
-	c.expect(services.snapshots == [ta.snapshot_label], "exactly one snapshot before the first kit")
-	c.expect(result["snapshot"] == "stub-" + ta.snapshot_label, "provision reports the snapshot set")
-	c.expect(services.launches == 1 and len(services.kits) == 10, "one client launch, ten kits")
+	c.expect(services.launches == 1 and not any(step["error"] for step in result["steps"]), "one client launch, no errors")
 
-	again = ta.pool(store_path, services).provision(10)
-	c.expect(services.launches == 1 and len(services.kits) == 10 and len(services.snapshots) == 1,
-	         "a second provision creates, kits and snapshots nothing")
-	c.expect(again["snapshot"] is None, "no snapshot when nothing is kitted")
+	ta.pool(store_path, services).provision(10)
+	c.expect(services.launches == 1, "a second provision creates nothing")
 
 	old = ta.find(ta.store(store_path).read(), "pool03")
 	del services.accounts["pool03"]  # hb_player rebuilt without it
@@ -148,8 +131,7 @@ def test_provision(c, store_path, services):
 	new = ta.find(ta.store(store_path).read(), "pool03")
 	c.expect(new["account_id"] != old["account_id"] and new["password"] != old["password"],
 	         "a stale entry is re-created with a new id and password")
-	c.expect(services.snapshots == [ta.snapshot_label] * 2 and services.kits.count("pool03") == 2,
-	         "the re-created entry is kitted once, after one snapshot")
+	c.expect(services.launches == 2 and ta.provisioned(new), "the re-created entry gets a second client launch and ids")
 
 	services.accounts["pool11"] = 999  # someone else's pool11: the store has no password for it
 	result = ta.pool(store_path, services).provision(11)
@@ -252,14 +234,6 @@ def test_leases(c, store_path, services):
 		         "a refused in-world checkout leaves no lease")
 	services.in_world_names.clear()
 
-	services.kit_fails = True
-	try:
-		the_pool.checkout("selftest: kit fails", "pool04")
-		c.expect(False, "a failing kit fails the checkout")
-	except ta.pool_error:
-		c.expect(not ta.find(the_pool.store.read(), "pool04")["checked_out"], "a failed kit rolls the lease back")
-	services.kit_fails = False
-
 	for account in ("pool05", "pool01", "pool03"):
 		before = the_pool.release(account)
 		c.expect(before["checked_out"], "release of {} ends a real lease".format(account))
@@ -285,7 +259,7 @@ def test_cli_and_masking(c, store_path, services):
 	c.expect(code == 1 and "PM" in text, "checkout without --pm is refused")
 	c.expect(not any(e["checked_out"] for e in ta.store(store_path).read()["accounts"]), "a refused command writes nothing")
 	outputs.append(text)
-	for argv in (["release", "--account", "pool01"], ["kit", "--account", "pool01"], ["provision"]):
+	for argv in (["release", "--account", "pool01"], ["provision"]):
 		code, text = run_cli(base + argv, services)
 		c.expect(code == 1, "{} without --pm is refused".format(argv[0]))
 		outputs.append(text)
@@ -298,7 +272,7 @@ def test_cli_and_masking(c, store_path, services):
 	for argv in (["list"], ["show", "--account", "pool06"],
 	             ["checkout", "--pm", "--by", "selftest: cli", "--account", "pool06"],
 	             ["password", "--account", "pool06", "--identity-file", identity_file],
-	             ["kit", "--pm", "--account", "pool06"], ["list"],
+	             ["list"],
 	             ["release", "--pm", "--account", "pool06"], ["release", "--pm", "--stale-hours", "1"],
 	             ["provision", "--pm", "--count", "10"], ["show", "--account", "nosuch"]):
 		code, text = run_cli(base + argv, services)
@@ -355,61 +329,18 @@ def test_world_presence_and_store_path(c):
 		c.expect(True, "a store outside .claude/scratch/ is refused")
 
 
-def test_kit_command(c):
-	fixture = open(ta.fixture_path, "r", encoding="utf-8", newline="").read()
-	c.expect("@kit_account" in fixture and "@kit_character" in fixture and "wave2test" not in fixture.lower(),
-	         "the fixture takes its target as variables and names no account")
-
-	command = ta.kit_command("pool04", "Pool04")
-	c.expect(command[0] == sys.executable and command[1] == ta.db_schemas_script, "the kit runs through db_schemas.py")
-	c.expect("--allow-write" in command and command[command.index("--schema") + 1] == "hb_player", "the kit run allows the write, on hb_player")
-	c.expect(command[command.index("--query") + 1] == "SET @kit_account = 'pool04', @kit_character = 'Pool04'",
-	         "--query sets both variables from the validated names")
-	c.expect(command[command.index("--input-file") + 1] == ta.fixture_path, "the fixture itself is the --input-file, not a copy")
-	c.expect(command.index("--query") < command.index("--input-file"), "the variables are set before the fixture runs")
-	for account, character in (("pool04'; DROP", "Pool04"), ("pool04", "Pool04'; DROP"), ("pool04", ""), ("ab", "Pool04")):
-		try:
-			ta.kit_command(account, character)
-			c.expect(False, "an unsafe name is refused: {!r} / {!r}".format(account, character))
-		except ta.pool_error:
-			c.expect(True, "an unsafe name is refused: {!r} / {!r}".format(account, character))
-
-	refusal = ("db_schemas.py: mysql.exe exited 1: ERROR 3819 (HY000) at line 24: Check constraint "
-	           "'kit_character_missing_nothing_was_changed' is violated.\nAt line:1 char:1\n+ CategoryInfo : NotSpecified")
-	text = ta.kit_failure("Pool04", refusal)
-	c.expect("refused by the fixture: kit_character_missing_nothing_was_changed" in text, "a fixture refusal is named")
-	text = ta.kit_failure("Pool04", "ERROR 3819: Check constraint 'kit_account_and_character_not_set_nothing_was_changed' "
-	                      "is violated.")
-	c.expect("kit_account_and_character_not_set_nothing_was_changed" in text, "the parameters-not-set refusal is named")
-	text = ta.kit_failure("Pool04", "mysql.exe exited 1: ERROR 2003 cannot connect")
-	c.expect("failed: " in text and "2003" in text and "refused" not in text, "any other failure keeps its stderr tail")
-
-	# run_kit end to end, with subprocess.run and the database readback stubbed
-	class fake_result:
-		def __init__(self, code, err):
-			self.returncode = code
-			self.stderr = err
-			self.stdout = ""
-
-	seen = []
-	real_run = ta.subprocess.run
-	services = ta.live_services()
-	services.kit_readback = lambda entry: dict(ta.kit_expected)
-	entry = {"account": "pool04", "character": "Pool04", "character_id": 9}
-	try:
-		ta.subprocess.run = lambda argv, **kwargs: (seen.append(argv), fake_result(0, ""))[1]
-		c.expect(services.run_kit(entry) == ta.kit_expected and seen == [ta.kit_command("pool04", "Pool04")],
-		         "run_kit runs the built command and returns the readback")
-		ta.subprocess.run = lambda argv, **kwargs: fake_result(1, refusal)
-		try:
-			services.run_kit(entry)
-			c.expect(False, "a fixture refusal surfaces as an error")
-		except ta.pool_error as error:
-			c.expect("kit_character_missing_nothing_was_changed" in str(error), "a fixture refusal surfaces as an error")
-	finally:
-		ta.subprocess.run = real_run
-	c.expect(ta.kit_expected["null_durability"] == 2 and ta.kit_expected["items"] == 11 and ta.kit_expected["equipped"] == 3,
-	         "the expected kit: 11 rows, 3 worn, 2 stored NULL durability")
+def test_old_store_key(c, store_path):
+	"""A store entry written before a field was retired still reads, leases and rewrites, keeping the extra key."""
+	retired_key = "retired_field"
+	retired_value = "2026-10-22T00:00:00Z"
+	with ta.store(store_path).locked() as data:
+		ta.find(data, "pool09")[retired_key] = retired_value
+		ta.store(store_path).write(data)
+	the_pool = ta.pool(store_path, stub_services())
+	leased = the_pool.checkout("selftest: old key", "pool09")["entry"]
+	c.expect(leased["checked_out"] and leased[retired_key] == retired_value, "an entry with an old key leases and keeps it")
+	the_pool.release("pool09")
+	c.expect(ta.find(the_pool.store.read(), "pool09")[retired_key] == retired_value, "the old key survives a release")
 
 
 def main():
@@ -426,7 +357,7 @@ def main():
 		test_leases(c, store_path, services)
 		test_cli_and_masking(c, store_path, services)
 		test_world_presence_and_store_path(c)
-		test_kit_command(c)
+		test_old_store_key(c, store_path)
 	finally:
 		shutil.rmtree(root, ignore_errors=True)
 	if c.failed:

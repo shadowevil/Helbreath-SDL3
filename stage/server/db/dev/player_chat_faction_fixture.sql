@@ -30,7 +30,7 @@
 -- 'Wave2Test'. It FAILS LOUDLY when it cannot run. Together with Wave2Test, the account covers every
 -- cell of the chat matrix from credentials the harness already has:
 --
---   slot 0  Wave2Test  faction 0  Traveler  UNTOUCHED - player_test_kit_fixture.sql owns it (kit,
+--   slot 0  Wave2Test  faction 0  Traveler  UNTOUCHED - kits were retired (HB-0732); formerly (kit,
 --                                           stats, spell book, which includes Recall; a traveler's
 --                                           Recall lands on 'default', where the training dummy is).
 --                                           Reads both faction channels, speaks on neither, and is
@@ -208,7 +208,7 @@ INSERT INTO character_position (character_id, map_id, x, y, direction)
 
 -- 6. Re-assert the three factions where they differ, so a second run writes nothing and a run after
 --    a hand-edited row repairs it. Wave2Test is deliberately absent: it stays a traveler, the
---    matrix's traveler leg, and player_test_kit_fixture.sql owns its row.
+--    matrix's traveler leg (the kit fixture that once owned its row was retired, HB-0732).
 UPDATE characters c
 	JOIN faction_roster r ON r.character_name = c.name
 	SET c.faction = r.faction

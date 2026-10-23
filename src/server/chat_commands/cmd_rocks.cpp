@@ -14,10 +14,10 @@ namespace hb::server::chat_commands
 	{
 		namespace net = hb::shared::net;
 		chat_command_result result;
-		const std::optional<std::int64_t> map_id = args.size() > map_at
+		const std::optional<std::int64_t> map_id = hb::shared::game::has_argument(args, map_at)
 		                                               ? context.world.map_by_ref(args[map_at].text)
 		                                               : context.world.map_of_character(context.character_id);
-		if (!map_id.has_value() && args.size() > map_at)
+		if (!map_id.has_value() && hb::shared::game::has_argument(args, map_at))
 		{
 			result.code = net::chat_command_notice::bad_value;
 			result.args = {std::string(map_name_key), args[map_at].text};

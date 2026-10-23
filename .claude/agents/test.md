@@ -130,7 +130,7 @@ This is the whole job, so it is spelled out.
     and click your own sprite to release it. To cast at a creature or NPC use `hb_cast_at {object_id, spell?}`
     (HB-0361, `.claude/docs/agent_bridge_playbook/3c-finding-and-reaching-things.md`): it arms through the book, clicks the entity's live point and reports `consumed_by`
     and the cast events - do not aim a spell at a tile by hand (3 of 22 landed). A LANDED cast (`spell_hit`) has
-    not been shown live: the kit has no attack spell (HB-0356), so report it `unverified`. Moving visuals stay the
+    not been shown live: it needs an attack spell taught with `/learnspell`; until you have measured one, report it `unverified`. Moving visuals stay the
     user's to judge.
   - **Drag works** through `hb_mouse_down` / `hb_mouse_move` / `hb_mouse_up`, which hold the button,
     so the BAG window's mid-drag item tooltip is reachable (measured 2026-09-28). A plain `click` is
@@ -185,28 +185,25 @@ This is the whole job, so it is spelled out.
 
 # Fixtures
 
-Accounts, the kit fixture and the raw-socket fallback: `agent_bridge_playbook/8-test-fixtures-and-direct-wire.md`
+Accounts, the bot chat commands and the raw-socket fallback: `agent_bridge_playbook/8-test-fixtures-and-direct-wire.md`
 and `2b-reusable-flows.md`. Only what those lack:
 
-- **Request a pool account from the PM** (SendMessage to `main`: purpose and how long). The kit
-  is level 8, int 26, 5 unspent points, dagger / shield / boots worn, wizard hat, potions, meat, slime jelly,
-  a short bow with 1000 arrows, a pick axe, raw walleye x10 and Aresden's Hero Cap (seen in Pool01's bag, 2026-10-22),
-  10000 gold, and heal, stamina_recovery, defense_shield and recall. The kit is seeded, not earned: say so in
-  the report.
-  **Three kit facts that are by design, not findings** (HB-0256): the character starts at 30 HP so a potion,
-  a meal and Heal each move the bar, so heal before going near a creature (town slimes will kill it); it has
-  no summon spell, so summon behaviour is `unverified`; and buy-back rows from earlier leases stay in
-  `hb_gamedata.buyback_history` across a re-kit, so the shop can open with rows you did not sell.
-  Two kit rows, gold and the wizard hat, carry a NULL `current_durability` on purpose (HB-0135). You never run
-  the kit fixture; a kit for a different character is a request to the PM, like the account.
+- **Request a pool account from the PM** (SendMessage to `main`: purpose and how long). The character is
+  plain and NOT kitted (kits retired, HB-0732). Once in the world, equip it yourself with the bot chat commands
+  (your client is flagged a bot, HB-0723, Debug only; targets: yourself or another bot): `/createitem`,
+  `/setlevel <level> [player]` (clamped to the cap, 19 for a traveler), `/setstats <str> <vit> <dex> <int> <mag>
+  <spi> <agi> [player]` (each 10..200, refused if the level has not earned the points),
+  `/learnspell <spell|all> [player] [force]` (INT/SPI enforced unless `force`), `/forgetspell <spell> [player]`.
+  They share a rate limit (3 at once, then one every 2 s): space them. Granted is not earned: say so in the
+  report. Heal before going near a creature (town slimes will kill a low-HP character). Buy-back rows from
+  earlier leases stay in `hb_gamedata.buyback_history`, so the shop can open with rows you did not sell.
 - **Read your entry's password read-only, never print it**; the identity file goes under your
   `.claude/scratch/test/<task>/` and is deleted with it. `list` / `show` print the pool masked. The store
   (`.claude/scratch/test_accounts/accounts.json`) is the PM's alone: never write it, and never run `provision`,
-  `checkout`, `kit` or `release`.
-- A new character has no faction (faction selection is unbuilt), and the faction and SyncProbe fixtures in
-  `stage/server/db/dev/` are not wired to the pool: a test that needs a faction is `unverified` - say so.
-- **Gold and items cannot be earned** (2026-09-29): monsters drop nothing, so gold and gear come only from the
-  pool kit. Your `hb_player` rights are unchanged: SELECT only, plus the position exception below.
+  `checkout` or `release`.
+- A new character has no faction (faction selection is unbuilt), and the faction fixture in
+  `stage/server/db/dev/` is not wired to the pool: a test that needs a faction is `unverified` - say so.
+- **Gold and items cannot be earned** (2026-09-29): monsters drop nothing, so gear comes from `/createitem`. Your `hb_player` rights are unchanged: SELECT only, plus the position exception below.
 - **One exception - the test character's position** (user decision, 2026-09-29, for the all-maps login timing):
   the test agent may `UPDATE hb_player.character_position` (map_id, x, y, direction) for ITS OWN throwaway test
   character only, with a `db_snapshot.py save` of `hb_player` first, the character logged out AND its logout save

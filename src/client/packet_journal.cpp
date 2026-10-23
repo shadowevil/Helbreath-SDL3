@@ -122,6 +122,7 @@ namespace hb::client::packet_journal
 		{message_id::spell_hit, "spell_hit"},
 		{message_id::spell_learned, "spell_learned"},
 		{message_id::spell_grants, "spell_grants"},
+		{message_id::spell_forgotten, "spell_forgotten"},
 		{message_id::profession_skills, "profession_skills"},
 		{message_id::profession_learn_request, "profession_learn_request"},
 		{message_id::profession_learn_result, "profession_learn_result"},

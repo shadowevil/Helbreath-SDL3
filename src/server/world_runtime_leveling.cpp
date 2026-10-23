@@ -85,26 +85,56 @@ namespace hb::server
 		}
 	}
 
+	int world_runtime::earned_stat_points(int level, int points_per_level)
+	{
+		return hb::shared::net::character_creation_points + points_per_level * std::max(0, level - 1);
+	}
+
+	std::array<int*, hb::shared::game::primary_stat_count> world_runtime::primary_stat_fields(stat_block& stats)
+	{
+		return {&stats.strength, &stats.vitality, &stats.dexterity, &stats.intelligence,
+		        &stats.magic,    &stats.spirit,   &stats.agility};
+	}
+
+	void world_runtime::refresh_max_pools_no_heal(client_session& session)
+	{
+		recompute_max_pools(session);
+		session.current_hp = std::min(session.current_hp, session.max_hp);
+		session.current_mp = std::min(session.current_mp, session.max_mp);
+		session.current_sp = std::min(session.current_sp, session.max_sp);
+	}
+
+	int world_runtime::allocated_stat_points(const stat_block& stats)
+	{
+		int sum = 0;
+		for (const int stat : primary_stats_of(stats))
+		{
+			sum += stat;
+		}
+		return sum - stat_base_total;
+	}
+
+	int world_runtime::level_ceiling_of(const client_session& session) const
+	{
+		const bool traveler = session.entity.get_faction() == hb::shared::game::faction::traveler;
+		return traveler ? std::min(m_levels.max_level(), hb::shared::game::traveler_level_cap) : m_levels.max_level();
+	}
+
 	world_runtime::stat_check world_runtime::check_entry_stats(stat_block& stats, int stat_cap_per,
 	                                                           int points_per_level)
 	{
 		namespace net = hb::shared::net;
 		stat_check result;
-		result.earned = net::character_creation_points + points_per_level * std::max(0, stats.level - 1);
-		const std::array<int*, net::character_stat_count> fields = {&stats.strength, &stats.vitality,
-		                                                            &stats.dexterity, &stats.intelligence,
-		                                                            &stats.magic,    &stats.spirit,
-		                                                            &stats.agility};
+		result.earned = earned_stat_points(stats.level, points_per_level);
+		const std::array<int*, hb::shared::game::primary_stat_count> fields = primary_stat_fields(stats);
 		bool over_cap = false;
 		bool under_base = false;
-		int sum = 0;
 		for (const int* field : fields)
 		{
 			over_cap = over_cap || *field > stat_cap_per;
 			under_base = under_base || *field < net::character_stat_base;
-			sum += *field;
 		}
-		result.allocated = sum - stat_base_total;
+		result.allocated = allocated_stat_points(stats);
 		const bool over_spent = result.allocated > result.earned;
 		const auto note = [&result](bool failed, std::string_view reason)
 		{
@@ -146,9 +176,7 @@ namespace hb::server
 		bool leveled = false;
 
 		// A traveler stops at traveler_level_cap until it becomes a citizen (HB-0515).
-		const bool traveler = session.entity.get_faction() == hb::shared::game::faction::traveler;
-		const int level_ceiling =
-			traveler ? std::min(m_levels.max_level(), hb::shared::game::traveler_level_cap) : m_levels.max_level();
+		const int level_ceiling = level_ceiling_of(session);
 
 		// Cross every level the total reaches; bracket() is 0 at the cap, which stops the loop.
 		for (std::uint64_t need = m_levels.bracket(level); level < level_ceiling && need > 0 && into >= need;
@@ -234,9 +262,7 @@ namespace hb::server
 			return;
 		}
 		// The deltas in canonical stat order, bound to the live fields.
-		const std::array<int*, hb::shared::net::character_stat_count> targets = {
-		    &session.stats.strength, &session.stats.vitality,     &session.stats.dexterity, &session.stats.intelligence,
-		    &session.stats.magic,    &session.stats.spirit,       &session.stats.agility};
+		const std::array<int*, hb::shared::game::primary_stat_count> targets = primary_stat_fields(session.stats);
 
 		// All-or-nothing: a negative delta (respec not enabled), an over-cap stat or an overspend rejects the
 		// batch and re-sends the unchanged truth. The unspent pool is what bounds the sum (HB-0312).
@@ -275,10 +301,7 @@ namespace hb::server
 			*targets[i] += request.deltas[i];
 		}
 		session.unspent_stat_points -= spent;
-		recompute_max_pools(session);
-		session.current_hp = std::min(session.current_hp, session.max_hp);
-		session.current_mp = std::min(session.current_mp, session.max_mp);
-		session.current_sp = std::min(session.current_sp, session.max_sp);
+		refresh_max_pools_no_heal(session);
 
 		// persist immediately so a spend survives a crash before the next cadence save, then push the new truth.
 		persist_stats(session);

@@ -55,6 +55,10 @@ namespace hb::shared::game
 			return out;
 		}
 
+		// HB-0732: a dash flag is one or two dashes and then a letter (so "-5" stays a negative integer)
+		constexpr std::size_t max_flag_dashes = 2;
+		constexpr std::string_view flag_on_text = "on"; // the raw text a flag stands for
+
 		[[nodiscard]] std::optional<std::int64_t> to_boolean(std::string_view text)
 		{
 			const std::string value = lowered(text);
@@ -222,6 +226,38 @@ namespace hb::shared::game
 		}
 	} // namespace
 
+	std::optional<std::string> chat_flag_name(std::string_view word)
+	{
+		std::size_t dashes = 0;
+		while (dashes < word.size() && dashes < max_flag_dashes && word[dashes] == chat_flag_dash)
+		{
+			++dashes;
+		}
+		if (dashes == 0 || dashes >= word.size() || std::isalpha(static_cast<unsigned char>(word[dashes])) == 0)
+		{
+			return std::nullopt;
+		}
+		return lowered(word.substr(dashes));
+	}
+
+	bool is_chat_flag(std::string_view word)
+	{
+		return chat_flag_name(word).has_value();
+	}
+
+	std::string chat_parameter_flag_name(const chat_command_parameter_def& parameter)
+	{
+		const std::string_view key = parameter.name_key;
+		const std::size_t separator = key.rfind(chat_name_key_separator);
+		return lowered(separator == std::string_view::npos ? key : key.substr(separator + 1));
+	}
+
+	bool chat_command_takes_flags(const chat_command_def& command)
+	{
+		return std::ranges::none_of(command.parameters, [](const chat_command_parameter_def& parameter)
+		                            { return parameter.value_kind == chat_value_kind::text_rest; });
+	}
+
 	std::optional<std::string_view> chat_command_invoker(std::string_view line)
 	{
 		if (line.empty() || line[0] != chat_command_prefix)
@@ -262,30 +298,104 @@ namespace hb::shared::game
 			return notice(chat_command_notice::unknown_command, {command.invoker});
 		}
 		const std::vector<const chat_command_parameter_def*> visible = visible_parameters(command, role_level);
-		if (arguments.size() > visible.size())
+		const std::string too_many = std::to_string(visible.size());
+		// every word travels as one request argument, so a line past the request's bound cannot be sent whole
+		if (arguments.size() > hb::shared::net::chat_command_request::max_arguments)
 		{
-			return notice(chat_command_notice::too_many_arguments, {std::to_string(visible.size())});
+			return notice(chat_command_notice::too_many_arguments, {too_many});
 		}
-		for (std::size_t at = arguments.size(); at < visible.size(); ++at)
+		// HB-0732: the dash flags leave the stream first; each sets a visible boolean on, by its index in `visible`
+		const bool takes_flags = chat_command_takes_flags(command);
+		std::vector<std::size_t> flagged;
+		std::vector<std::string_view> positional;
+		for (const std::string& argument : arguments)
 		{
-			if (!visible[at]->is_optional)
+			const std::optional<std::string> name = takes_flags ? chat_flag_name(argument) : std::nullopt;
+			if (!name.has_value())
 			{
-				return notice(chat_command_notice::missing_argument, {visible[at]->name_key});
+				positional.emplace_back(argument);
+				continue;
+			}
+			// only a visible boolean answers to a flag: one above the role reads as unknown, never as gated
+			const auto shown = std::ranges::find_if(visible, [&name](const chat_command_parameter_def* parameter)
+			{
+				return parameter->value_kind == chat_value_kind::boolean && chat_parameter_flag_name(*parameter) == *name;
+			});
+			if (shown == visible.end())
+			{
+				return notice(chat_command_notice::bad_value, {argument, argument});
+			}
+			const auto index = static_cast<std::size_t>(shown - visible.begin());
+			if (std::ranges::find(flagged, index) != flagged.end())
+			{
+				return notice(chat_command_notice::too_many_arguments, {too_many}); // the same flag twice
+			}
+			flagged.push_back(index);
+		}
+		// the positional tokens bind, in order, to the visible parameters no flag set
+		std::vector<std::size_t> slots;
+		for (std::size_t at = 0; at < visible.size(); ++at)
+		{
+			if (std::ranges::find(flagged, at) == flagged.end())
+			{
+				slots.push_back(at);
 			}
 		}
-		std::vector<parsed_argument> parsed;
-		parsed.reserve(arguments.size());
-		for (std::size_t at = 0; at < arguments.size(); ++at)
+		if (positional.size() > slots.size())
 		{
-			std::optional<parsed_argument> value = check_value(arguments[at], visible[at]->value_kind);
+			return notice(chat_command_notice::too_many_arguments, {too_many});
+		}
+		for (std::size_t at = positional.size(); at < slots.size(); ++at)
+		{
+			if (!visible[slots[at]]->is_optional)
+			{
+				return notice(chat_command_notice::missing_argument, {visible[slots[at]]->name_key});
+			}
+		}
+		std::size_t given = 0; // one past the last visible index any argument reached
+		for (std::size_t at = 0; at < positional.size(); ++at)
+		{
+			given = std::max(given, slots[at] + 1);
+		}
+		for (const std::size_t index : flagged)
+		{
+			given = std::max(given, index + 1);
+		}
+		std::vector<parsed_argument> parsed(given);
+		for (std::size_t at = 0; at < given; ++at)
+		{
+			parsed[at].value_kind = visible[at]->value_kind;
+			parsed[at].present = false;
+		}
+		for (std::size_t at = 0; at < positional.size(); ++at)
+		{
+			const std::size_t index = slots[at];
+			std::optional<parsed_argument> value = check_value(positional[at], visible[index]->value_kind);
 			if (!value.has_value())
 			{
-				return notice(chat_command_notice::bad_value, {visible[at]->name_key, arguments[at]});
+				return notice(chat_command_notice::bad_value, {visible[index]->name_key, std::string(positional[at])});
 			}
-			parsed.push_back(std::move(*value));
+			parsed[index] = std::move(*value);
+		}
+		for (const std::size_t index : flagged)
+		{
+			parsed[index].text = std::string(flag_on_text);
+			parsed[index].number = 1;
+			parsed[index].present = true;
 		}
 		out = std::move(parsed);
 		return notice(chat_command_notice::ok);
+	}
+
+	std::vector<std::string> chat_command_arguments(std::string_view line, const chat_command_def& command,
+	                                               std::uint16_t role_level)
+	{
+		const std::optional<std::string_view> invoker = chat_command_invoker(line);
+		if (!invoker.has_value())
+		{
+			return {};
+		}
+		return split_arguments(line.substr(1 + invoker->size()), visible_parameters(command, role_level));
 	}
 
 	std::vector<std::uint8_t> serialize_chat_commands_blob(std::span<const chat_command_def> commands,

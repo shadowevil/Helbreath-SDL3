@@ -94,7 +94,30 @@ namespace hb::shared::game
 		chat_value_kind value_kind = chat_value_kind::text_word;
 		std::string text;
 		std::int64_t number = 0;
+		// false for a left-out optional that a later dash flag skipped over (HB-0732): it holds no value
+		bool present = true;
 	};
+
+	// Whether the argument at `at` was given: within the list and not a skipped optional.
+	[[nodiscard]] inline bool has_argument(std::span<const parsed_argument> args, std::size_t at)
+	{
+		return at < args.size() && args[at].present;
+	}
+
+	// HB-0732: a boolean parameter may also be set on by a dash flag, `-<name>` or `--<name>` in any case, anywhere
+	// after the invoker; <name> is its name_key's last segment ("chatcmd.learn_spell.param.force" -> force). A flag
+	// leaves the positional stream before the rest binds. Commands with a text_rest parameter take no flags.
+	inline constexpr char chat_flag_dash = '-';
+	inline constexpr char chat_name_key_separator = '.';
+
+	// The lowered name of a dash-flag word (one or two dashes, then a letter, so "-5" is not one); nullopt otherwise.
+	[[nodiscard]] std::optional<std::string> chat_flag_name(std::string_view word);
+	// Whether a word is shaped as a dash flag.
+	[[nodiscard]] bool is_chat_flag(std::string_view word);
+	// The name a flag sets a parameter by: its name_key's last segment, lowered.
+	[[nodiscard]] std::string chat_parameter_flag_name(const chat_command_parameter_def& parameter);
+	// Whether the command reads dash flags at all: false when any parameter is text_rest.
+	[[nodiscard]] bool chat_command_takes_flags(const chat_command_def& command);
 
 	// The outcome of a parse: the wire code, and its raw arguments for the notice (at most
 	// chat_command_result::max_arguments).
@@ -119,9 +142,17 @@ namespace hb::shared::game
 	                                                           std::uint16_t role_level,
 	                                                           std::vector<parsed_argument>& out);
 
+	// The line's arguments as typed, split as parse_chat_command splits them: what a client sends on the wire, flags
+	// included (the server re-runs validate_chat_command on them).
+	[[nodiscard]] std::vector<std::string> chat_command_arguments(std::string_view line, const chat_command_def& command,
+	                                                             std::uint16_t role_level);
+
 	// Validates arguments already split (the server's path: they arrive one per wire argument). Order: the
-	// command's role (above it = unknown_command), the argument count (a parameter above the role does not exist,
-	// so supplying it is too_many_arguments), then each value_kind. Fills `out` only on ok.
+	// command's role (above it = unknown_command), more words than a request carries (too_many_arguments), the dash
+	// flags (an unknown one, or one above the role, is bad_value {flag, flag}; a repeat is too_many_arguments), the
+	// argument count (a parameter above the role does not exist, so supplying it is too_many_arguments), then each
+	// value_kind. Fills `out` only on ok: one entry
+	// per visible parameter up to the last given, a skipped optional marked not present.
 	[[nodiscard]] chat_command_parse_result validate_chat_command(std::span<const std::string> arguments,
 	                                                              const chat_command_def& command,
 	                                                              std::uint16_t role_level,

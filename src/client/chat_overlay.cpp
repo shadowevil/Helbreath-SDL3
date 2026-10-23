@@ -1459,11 +1459,9 @@ namespace hb::client
 			m_command_error_value = live_field().get_value();
 			return; // the typed line is kept so it can be corrected
 		}
-		std::vector<std::string> args;
-		for (const parsed_argument& argument : parsed)
-		{
-			args.push_back(argument.text);
-		}
+		// the words as typed, dash flags included (HB-0732): the server re-runs the parse on them
+		const std::vector<std::string> args =
+			chat_command_arguments(std::string(1, chat_command_prefix) + typed, *entry, player_role_level);
 		if (entry->id == command_id_whisper_to && !args.empty())
 		{
 			// HB-0562: the whisper channel is client state, so /to runs here and never goes on the wire

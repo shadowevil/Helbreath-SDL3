@@ -853,7 +853,7 @@ namespace hb::server
 			{
 				continue;
 			}
-			std::vector<std::uint8_t> bytes = chat_commands_blob(effective_role(session));
+			std::vector<std::uint8_t> bytes = chat_commands_blob(session);
 			entry.server_hash = hb::shared::util::fnv1a_64(std::span<const std::uint8_t>(bytes));
 			const auto requested = std::ranges::find_if(request.resources,
 			                                            [&entry](const auto& asked) { return asked.resource == entry.resource; });

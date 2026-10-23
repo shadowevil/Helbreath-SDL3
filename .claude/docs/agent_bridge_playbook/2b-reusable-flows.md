@@ -56,11 +56,11 @@ flows" lists the API). With the MCP host, the `hb_flow` tool runs the same flows
   deletes `bin/client/remembered_account.txt`.
 
 **Test accounts (HB-0205).** Do not make an account per run: ask the PM (SendMessage to `main`: purpose, how
-long) for one of the pool's `pool01`..`pool10` (one kitted character each, `Pool01`..`Pool10`). The PM
+long) for one of the pool's `pool01`..`pool10` (one plain, un-kitted character each, `Pool01`..`Pool10`; equip it with the bot chat commands, `8-test-fixtures-and-direct-wire.md`). The PM
 replies with the names; log in with `python src/tools/test_accounts/test_accounts.py password --account
 <name> --identity-file <absolute .claude/scratch/... path>` then `hb_flow.py login --identity <that file>` (relative = from the
 repo root) or MCP `hb_flow {flow:"login", identity_file:".claude/scratch/..."}`, or from Python
 `test_accounts.identity_for("<name>")` - the password is never printed. Log out and tell the PM when done.
 The store `.claude/scratch/test_accounts/accounts.json` is gitignored and the PM's alone. PM side, for reference:
-`provision --pm` / `checkout --pm --by "<who: why>"` (kits it; the character must be logged out) /
-`release --pm --account <name>` / `kit --pm --account <name>`; `list` shows the leases.
+`provision --pm` / `checkout --pm --by "<who: why>"` (the character must be logged out) /
+`release --pm --account <name>`; `list` shows the leases.

@@ -190,6 +190,44 @@ namespace hb::client
 #endif
 	}
 
+	void in_game_screen::apply_spell_forgotten(std::uint16_t spell_id)
+	{
+		// GM /forgetspell (HB-0732): only the book entry goes; a worn-gear grant keeps the spell castable
+		if (m_learned_spells.erase(spell_id) == 0)
+		{
+			return; // never known: silent no-op
+		}
+		m_spell_book_dirty = true;
+		if (!knows_spell(spell_id))
+		{
+			bool slots_changed = false;
+			for (auto& slot : m_spell_slots)
+			{
+				if (slot == spell_id)
+				{
+					slot = 0;
+					slots_changed = true;
+				}
+			}
+			if (slots_changed)
+			{
+				client_logistics::save_spell_slots(m_character_id, m_spell_slots);
+			}
+			if (m_last_spell.has_value() && m_last_spell->spell_id == spell_id)
+			{
+				m_last_spell.reset();
+			}
+			if (m_cast_spell_row_id == spell_id && !is_charging_spell())
+			{
+				disarm_spell();
+			}
+		}
+#ifdef DEF_CLAUDE_TESTING
+		journal_record(journal_channel::state_player, "spell_forgotten", [&](journal_fields& fields)
+		               { fields.add("spell", spell_id).add("known", m_learned_spells.size()); });
+#endif
+	}
+
 	bool in_game_screen::precedes_in_book(const spell_book_entry& a, const spell_book_entry& b)
 	{
 		return a.circle != b.circle ? a.circle < b.circle : a.spell_id < b.spell_id;

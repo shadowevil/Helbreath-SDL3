@@ -68,12 +68,35 @@ namespace hb::server
 		return session.role_level;
 	}
 
+	std::uint16_t world_runtime::command_role(const client_session& session, std::uint16_t command_id) const
+	{
+		const std::uint16_t role = effective_role(session);
+#ifdef DEF_CLAUDE_TESTING
+		const hb::shared::game::chat_command_def* command = m_chat_commands.find(command_id);
+		if (command != nullptr && bot_granted(session, command_id))
+		{
+			return std::max(role, command->role_level);
+		}
+#else
+		static_cast<void>(command_id);
+#endif
+		return role;
+	}
+
+#ifdef DEF_CLAUDE_TESTING
+	bool world_runtime::bot_granted(const client_session& session, std::uint16_t command_id)
+	{
+		return session.bot && std::ranges::any_of(bot_granted_commands, [command_id](chat_commands::chat_command_id id)
+		                                          { return static_cast<std::uint16_t>(id) == command_id; });
+	}
+#endif
+
 	void world_runtime::handle_chat_command(client_session& session,
 	                                        const hb::shared::net::chat_command_request& request, double now)
 	{
 		namespace net = hb::shared::net;
 		using chat_commands::chat_command_reason;
-		const std::uint16_t role = effective_role(session);
+		const std::uint16_t role = command_role(session, request.command_id);
 
 		chat_command_reason reason = chat_command_reason::ok;
 		chat_commands::chat_command_result detail;
@@ -93,6 +116,10 @@ namespace hb::server
 			{
 				chat_commands::chat_command_context context{*this, session.character_id, session.account_id, role,
 				                                            session.name, request.request_id};
+#ifdef DEF_CLAUDE_TESTING
+				// a bot below the command's own role runs it by the grant alone (HB-0732)
+				context.bot_grant = role > effective_role(session);
+#endif
 				detail = m_chat_commands.execute(request.command_id, context, resolved.args);
 				reply.code = detail.code;
 				reply.arguments = detail.args;
@@ -106,8 +133,17 @@ namespace hb::server
 				}
 			}
 		}
-		log::debug("chat command {} from '{}' (role {}): reason {}", request.command_id, session.name, role,
+		const std::uint16_t true_role = effective_role(session);
+		log::debug("chat command {} from '{}' (role {}): reason {}", request.command_id, session.name, true_role,
 		           static_cast<std::uint16_t>(reason));
+#ifdef DEF_CLAUDE_TESTING
+		// The audit row holds the true role and has no field for the grant (HB-0732), so the grant is noted here.
+		if (role > true_role)
+		{
+			log::info("chat command {} from '{}' ran by a bot grant at role {} (audited as role {}): reason {}",
+			          request.command_id, session.name, role, true_role, static_cast<std::uint16_t>(reason));
+		}
+#endif
 		reply.request_id = request.request_id; // every path, rate_limited included, answers the request it came from
 		if (!detail.deferred)
 		{
@@ -132,7 +168,7 @@ namespace hb::server
 		net::chat_value_options reply;
 		reply.query_id = query.query_id;
 		reply.status = net::chat_value_status::denied;
-		const std::uint16_t role = effective_role(session);
+		const std::uint16_t role = command_role(session, query.command_id);
 		const game::chat_command_def* command = m_chat_commands.find(query.command_id);
 		const bool allowed = command != nullptr && role >= command->role_level &&
 		                     query.position < command->parameters.size() &&
@@ -324,6 +360,7 @@ namespace hb::server
 		}
 		session.bot = bot;
 		announce_gm_mode(session);
+		send_chat_commands(session); // HB-0732: the bot grants join or leave the command list
 		log::info("bot {} for '{}'", bot ? "on" : "off", session.name);
 	}
 #endif
@@ -400,16 +437,37 @@ namespace hb::server
 		session.conn.queue_message(message.serialize());
 	}
 
-	std::vector<std::uint8_t> world_runtime::chat_commands_blob(std::uint16_t role_level) const
+	std::vector<std::uint8_t> world_runtime::chat_commands_blob(const client_session& session) const
 	{
-		return hb::shared::game::serialize_chat_commands_blob(m_chat_commands.live(), role_level);
+		const std::uint16_t role = effective_role(session);
+#ifdef DEF_CLAUDE_TESTING
+		if (session.bot)
+		{
+			// A granted command is listed as at the session's role, with the parameters its own row level shows.
+			std::vector<hb::shared::game::chat_command_def> listed = m_chat_commands.live();
+			for (hb::shared::game::chat_command_def& command : listed)
+			{
+				if (command.role_level <= role || !bot_granted(session, command.id))
+				{
+					continue;
+				}
+				for (hb::shared::game::chat_command_parameter_def& parameter : command.parameters)
+				{
+					parameter.role_level = parameter.role_level <= command.role_level ? role : parameter.role_level;
+				}
+				command.role_level = role;
+			}
+			return hb::shared::game::serialize_chat_commands_blob(listed, role);
+		}
+#endif
+		return hb::shared::game::serialize_chat_commands_blob(m_chat_commands.live(), role);
 	}
 
 	void world_runtime::send_chat_commands(client_session& session)
 	{
 		hb::shared::net::cache_update update;
 		update.resource = static_cast<std::uint16_t>(hb::shared::net::cache_resource::chat_commands);
-		update.bytes = chat_commands_blob(effective_role(session));
+		update.bytes = chat_commands_blob(session);
 		update.server_hash = hb::shared::util::fnv1a_64(std::span<const std::uint8_t>(update.bytes));
 		session.conn.queue_message(update.serialize());
 	}

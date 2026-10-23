@@ -1,46 +1,45 @@
-## Mining ores, gems, drop rates and sounds
+## GM spell, level and stat commands for GMs and bots; test kits retired
 
 ### SQL
 
 **Added**
 
-- hb_world data migration 0135 (`0135_ore_and_gemstone_items.sql`) adds the seven ore and crystal items 187-193 with their enUS name rows, and sets the 30 gems 157-186 to material gemstone (11).
+- hb_world data migration 0137 (`0137_set_level_stats_and_spell_commands.sql`) adds chat commands 12-15 (`setlevel`, `setstats`, `learnspell`, `forgetspell`; role 50, admin category 1), their 15 parameters (`learnspell` takes `force`, kind 9, last and optional, as `/createitem`) and 50 enUS localization rows; 0138 states 0137's content hash.
+- hb_world data migration 0139 (`0139_force_flag_command_text.sql`) rewords the `force` parameter help of `/learnspell` and `/createitem` to name `-force` / `--force` (content hash PENDING).
 
-**Changed**
+**Removed**
 
-- hb_world data migration 0136 (`0136_mining_drop_tables_and_hit_ratio.sql`) sets the gem values by rank (Crude 1000 doubling to Perfect 16000) and Mithril Ore to 600. It adds mining drop tables 9-28 (150 entries, weight = 48000 / value so each item pays the same on average; T1 coal/iron, T2 adds silver/gold/crystal and the rock's crude gem, T3 bronze, T4 mithril, T5 crystal plus all six crude gems) and repoints rocks 1033-1037 and 1039-1056 to them; gem tables 1-7 stay, unreferenced.
-- 0136 hit ratio: drop chance 300 permille at the requirement to 800 at skill 400 (T5 1036 flat 500), multiplied by the existing harvest roll, so a strike drops about 3% of the time at a new tier and 80% at skill 400.
+- The item-granting dev fixtures in `stage/server/db/dev/`: the test kit, grant-all-items, grant-bow-and-arrows and the two multi-client-sync fixtures. `player_chat_faction_fixture.sql` stays (faction setup no command can do).
 
 ### Server (login/world)
 
-**Changed**
+**Added**
 
-- Resource nodes spend a charge only when a swing rolls a drop (a drop lost to a full tile still counts). `land_resource_strike` rolls first (`roll_resource_drop` -> `std::optional<resource_drop>`), broadcasts the resolution (damage 0 / killed false for a no-drop swing), then `place_resource_drop` places it, so the hit still reaches clients before the drop.
-- `ground_item_appeared` carries a `fresh` flag (u8, appended last; `fresh_known` 0 / `fresh_landed` 1), set only by `spawn_ground_item` (drops, mining, spell conjures) and 0 on stream-in, area entry and partial-pickup re-sends; a protocol round-trip self-test covers it. The login server is rebuilt on the shared protocol.
-- Login: the build-gate boot self-test's deliberate refusals no longer log warnings or touch the refusal rate cap (`refusal_logging::self_test` on `build_gate_reply` / `admit_arrival`, passed only from `DEF_CLAUDE_TESTING` self-tests); `handle_request` keeps the default `real`, so real refusals warn and are capped as before.
-- `hits_to_deplete` is now a per-node ceiling: each node rolls its charges uniformly in [2, N] at spawn and in `place_rock_node` (`resource_min_charges` in `shared/game/gameobject.h`). The world self-tests cover the no-drop swing, depletion and the range; 3168/3168 pass.
+- `/setlevel <level> [player]` sets an online character's level, clamped to `max_level` (19 for a traveler), experience 0; a build the new level cannot afford goes back to 10s with every point unspent. Current pools only come down (`refresh_max_pools_no_heal`, now shared with stat allocation).
+- `/setstats <str> <vit> <dex> <int> <mag> <spi> <agi> [player]` sets all seven stats, each 10 to the stat cap; a build costing more than the level earns is refused, naming the level needed. After either command the build passes `check_entry_stats`, so login never resets it.
+- `/learnspell <spell|all> [player] [force]` teaches a learnable spell, enforcing INT/SPI unless `force`; `all` teaches every spell the target meets (every learnable one with `force`) in one save unit, one `spell_learned` each. The word `all` is reserved; a catalog spell named `all` warns at boot.
+- `/forgetspell <spell> [player]` removes the book row (`spell_row_remove`), ends an armed cast of it, then sends the new owner-only `spell_forgotten` (0x0235, u16 spell_id; trailing bytes refused). spells.md 4.17 amended for this one revocation.
+- The commands never call the player's learn, level-up or allocation paths (`world_runtime_gm_character.cpp`).
+- `DEF_CLAUDE_TESTING` only: a bot session (agent_flags, HB-0723) runs `/createitem` and the four new commands at the command's own role level without a GM role, may target only itself or another bot (a human reads as absent, via the shared `resolve_command_target`, now also used by `/createitem`), gets its command list re-sent when the bot flag flips, and is audited under its true role with a bot-grant log line. Release servers have none of it.
+- Shared chat-command parser (`chat_command_parse.{h,cpp}`): a boolean parameter is also set by a `-name` / `--name` flag anywhere after the command (case-insensitive; positional on/off kept). Flags are pulled out before positional binding, a skipped optional is "not given" (`has_argument`, used by `/createitem`, `/removeitem`, `/rocks`, `/spawn`, `/learnspell` and the target lookup), more than 8 raw words or a repeated flag is too many arguments, and a gated or unknown flag both answer bad_value. `-5` stays a value; text_rest commands (`/to`, `/r`) take no flags. Helpers `chat_flag_name`, `is_chat_flag`, `chat_parameter_flag_name`, `chat_command_takes_flags` are public.
+- Self-test `self_test_gm_character_commands`: the message round trip, the bot grant and target guard, gated parameters, level/stat limits and pools, spell gates, `all` with and without `force`, forget mid-cast and of a worn-granted spell, and the queued save units.
 
 ### Client
 
 **Added**
 
-- `sound_bindings`: an `event_sounds.json` binding may be an array of variants, and `event_random()` picks one per call (`event()` keeps the first). `play_mining_swing` plays `event_random("mining_hit")` at the rock on every local swing (`strike_object`) and, for viewers, on the existing `attack_event` broadcast. Both are gated to mining nodes (`action_kind == profession_mining_id`), and the swinger is excluded from the viewer path; there is no wire change.
-- The local mining sound plays only in combat stance (`strike_object`, `in_game_screen_objects.cpp`), since the server refuses a peace-stance strike and broadcasts nothing.
-- A `fresh_landed` ground item calls `play_drop_landing` (`in_game_screen_items.cpp`), which plays `item_drop` (1999 E11) and spawns 3 `run_dust_effect` (`footprint_dry`) puffs on its tile, as 1999 `bSetItem` with `bDropEffect` does. The centre puff jitters +/-4 px and the other two scatter +/-10 px, re-rolled per drop from a `random_device`-seeded RNG; `report_drop()` no longer plays its own thud.
-- `sounds.hba`: nine clips `sounds/world/mining_hit_1..9.ogg` (ids `effect_mining_hit_1..9`, levels as supplied) and the world event `mining_hit`.
-
-- The item tooltip names the gem and ore sub-types and the rock and gemstone materials (`item_text.cpp` `sub_type_name` / `material_name`; lang keys `item.subtype.gem`, `item.subtype.ore`, `item.material.rock`, `item.material.gemstone` in `general.hba` `data/lang.json`).
-
-### Project
-
-**Added**
-
-- `item_sub_type::ore = 35` (a mined ore or coal; the metal is the material), `material_type::rock = 10` (non-metal mined matter) and `material_type::gemstone = 11` (cut or raw gemstone) in `src/shared/game/item.h`, sent to the wiki session.
+- Handles `spell_forgotten`: the spell leaves the learned book and the spellbook refreshes; while worn gear still grants it, it stays castable and keeps its spell-slot binding, otherwise the bound spell slots, last-cast spell and armed cast clear and the slots re-save.
 
 **Changed**
 
-- Item Forge items 187-193 (Coal, Silver, Iron, Gold, Bronze and Mithril Ore, Crystal) take the 1999 `Item2.cfg` values (|price|: 50, 200, 100, 300, 160, 50, 300), are typed resource / ore (metal; Coal rock) with Crystal resource / gem / gemstone, and are completed with their open proposals cleared now 0135 is live.
-- Item Forge: the sub-type and material pickers offer ore, rock and gemstone, and gems 157-186 are material gemstone; forge_drift shows only the Dye draft left.
-- Item Forge: 52 drafts already live in hb_world marked completed, with the raw fish values and the Fishing Pole's profession_id synced from the game.
+- Chat commands send their words as typed, flags included (`chat_overlay.cpp`, `chat_command_arguments`); command completion skips flag words when picking the current parameter and ghost-completes `--<name>` for boolean parameters, through the shared flag helpers.
 
-Summary: Added the ore sub-type and the rock and gemstone materials (shared enums, client tooltip), world migration 0135 for the seven ores and the gem material, and synced the Item Forge to the game (2026-10-22)
+### Tooling and docs
+
+**Removed**
+
+- Test account pool: the `kit` verb, the kit step in `provision`/`checkout`, `kit_expected` and the `last_kitted_at` field (old store entries still load); `provision` no longer snapshots the database. `check_tool_drift.py` loses its kit-versus-fixture check.
+
+**Changed**
+
+- The test agent brief and the agent bridge playbook (index, 2b, 3c, 8) tell agents to equip pool characters with the bot commands instead of kits.

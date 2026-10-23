@@ -1,9 +1,8 @@
-"""Dev test-account pool (HB-0205): stored accounts, each with ONE kitted character, leased out by the PM.
+"""Dev test-account pool (HB-0205): stored accounts, each with ONE character, leased out by the PM.
 
 The store is .claude/scratch/test_accounts/accounts.json - gitignored with the rest of .claude/scratch/, never committed.
 The PM (main session) is its only writer (user rule 2026-09-30): an agent asks the PM for an account
-(SendMessage to "main": purpose, how long), the PM checks one out, which resets its character to the
-standard kit (stage/server/db/dev/player_test_kit_fixture.sql), and replies with the names. The agent reads
+(SendMessage to "main": purpose, how long), the PM checks one out and replies with the names. The agent reads
 its entry's password read-only (`password` below, or identity_for() from Python) and tells the PM when it is
 done, and the PM releases it. The mutating commands need --pm: a speed bump against a stray run, not security.
 
@@ -12,7 +11,6 @@ done, and the PM releases it. The mutating commands need --pm: a speed bump agai
 	python src/tools/test_accounts/test_accounts.py password --account pool03 --identity-file <.claude/scratch/.../ident.json>
 	python src/tools/test_accounts/test_accounts.py provision --pm [--count 10] [--port 8797]
 	python src/tools/test_accounts/test_accounts.py checkout --pm --by "test: HB-0190 sell check" [--account pool03]
-	python src/tools/test_accounts/test_accounts.py kit --pm --account pool03
 	python src/tools/test_accounts/test_accounts.py release --pm --account pool03
 	python src/tools/test_accounts/test_accounts.py release --pm --stale-hours 12
 
@@ -20,11 +18,6 @@ Passwords never reach the console: every printed line goes through `out`, which 
 store holds, and the only CLI form of a password is an hb_driver identity file under .claude/scratch/. Store writes
 happen under an exclusive lock file, as a temp file + os.replace. Accounts and characters are made through the
 real client and login server (salted, peppered hashes), never written by hand. Stdlib only; ASCII output.
-
-Snapshots: `provision` takes one db_snapshot.py set of hb_player before its FIRST kit, since that run writes
-freshly minted characters in bulk. A checkout's kit does not: it rewrites one disposable pool character, the
-fixture is one transaction that refuses before writing, and a full hb_player dump per lease would pile up
-sets far faster than the 48-hour purge clears them.
 """
 
 import argparse
@@ -33,7 +26,6 @@ import datetime
 import json
 import os
 import re
-import subprocess
 import sys
 import time
 
@@ -52,8 +44,6 @@ from hb_driver import running  # noqa: E402
 from hb_driver import server_logs  # noqa: E402
 
 default_store_path = os.path.join(repo_root, ".claude", "scratch", "test_accounts", "accounts.json")
-fixture_path = os.path.join(repo_root, "stage", "server", "db", "dev", "player_test_kit_fixture.sql")
-db_schemas_script = os.path.join(repo_root, "src", "tools", "scripts", "db_schemas.py")
 
 store_version = 1
 account_prefix = "pool"
@@ -64,7 +54,6 @@ max_count = 99
 # 8791 is the user's default and 8795 a test agent's; the pool's own client stays clear of both.
 default_port = 8797
 character_preset = "Warrior"
-snapshot_label = "pool_kit"
 timestamp_format = "%Y-%m-%dT%H:%M:%SZ"
 store_note = ("PM-managed test-account pool (HB-0205). Gitignored: never commit. Agents read their own entry "
               "only; test_accounts.py writes it.")
@@ -76,23 +65,10 @@ lock_stale_s = 120.0
 # os.replace on Windows fails while a reader has the file open for that instant; retry briefly.
 replace_attempts = 40
 replace_retry_s = 0.05
-kit_timeout_s = 180.0
-stderr_tail_lines = 6
 
-# The fixture takes its target as two session variables (HB-0190). --query sets them first, in the same mysql
-# session as --input-file (python src/tools/scripts/db_schemas.py sends the query text, then the file, to one mysql.exe).
-kit_parameters_query = "SET @kit_account = '{}', @kit_character = '{}'"
-# Each guard's CHECK name is the fixture's refusal text ("... nothing_was_changed").
-kit_refusal_pattern = re.compile(r"\bkit_[a-z_]+_nothing_was_changed\b")
-
-# What a kitted character reads back as (the fixture header: 11 rows, 3 worn, 4 spells, level 8 / int 26 / 5,
-# and two rows stored with a NULL current_durability on purpose: gold and the wizard hat, HB-0135).
-kit_expected = {"items": 11, "equipped": 3, "spells": 4, "null_durability": 2, "level": 8, "intelligence": 26,
-                "unspent": 5, "hunger": 50, "cur_hp": 30}
-equipped_location = 1
-
+# An old store entry may carry a retired key not listed here: ordered_entry() keeps unknown keys, so reads still work.
 entry_fields = ["slot", "account", "password", "account_id", "character", "character_id", "checked_out",
-                "checked_out_by", "checked_out_at", "last_kitted_at", "provisioned_at", "notes"]
+                "checked_out_by", "checked_out_at", "provisioned_at", "notes"]
 lease_fields = ("checked_out_by", "checked_out_at")
 masked_field = "password"
 safe_name = re.compile(r"^[A-Za-z0-9]{3,10}$")
@@ -151,7 +127,7 @@ def new_entry(number):
 	account, character = slot_names(number)
 	return {"slot": number, "account": account, "password": identity.random_password(), "account_id": None,
 	        "character": character, "character_id": None, "checked_out": False, "checked_out_by": None,
-	        "checked_out_at": None, "last_kitted_at": None, "provisioned_at": None, "notes": ""}
+	        "checked_out_at": None, "provisioned_at": None, "notes": ""}
 
 
 def ordered_entry(entry):
@@ -292,7 +268,7 @@ def require_entry(data, account):
 	return entry
 
 
-# --- the world log, the kit command -----------------------------------------------------------------------
+# --- the world log ----------------------------------------------------------------------------------------
 
 def world_presence(records, character, character_id):
 	"""The `player entered:` line of a character still in the world, or None.
@@ -320,23 +296,7 @@ def world_presence(records, character, character_id):
 	return records[last_entry]["line"]
 
 
-def kit_command(account, character):
-	"""The argv that runs the fixture itself, its two parameters set by --query in the same session."""
-	query = kit_parameters_query.format(checked_name(account), checked_name(character))
-	return [sys.executable, db_schemas_script, "--allow-write", "--schema", player_db.player_schema, "--query", query,
-	        "--input-file", fixture_path]
-
-
-def kit_failure(character, text):
-	"""The error for a failed kit run: the fixture's own refusal when its stderr names one, else the tail."""
-	refusal = kit_refusal_pattern.search(text or "")
-	if refusal:
-		return "kit for {} refused by the fixture: {}".format(character, refusal.group(0))
-	tail = (text or "").strip().splitlines()[-stderr_tail_lines:]
-	return "kit for {} failed: {}".format(character, " | ".join(tail))
-
-
-# --- the live side: database, world log, kit, client --------------------------------------------------
+# --- the live side: database, world log, client -------------------------------------------------------
 
 class pool_identity(identity.identity):
 	"""An hb_driver identity over one pool entry, for the flows. save() writes nothing: only the pool
@@ -371,7 +331,7 @@ class live_client:
 
 
 class live_services:
-	"""hb_player, the world log, the kit and the client - everything the self-test replaces with stubs."""
+	"""hb_player, the world log and the client - everything the self-test replaces with stubs."""
 
 	def __init__(self, port=default_port, exe=None):
 		self.port = port
@@ -398,40 +358,11 @@ class live_services:
 		watch.offset = 0
 		return world_presence(watch.records(), entry["character"], entry.get("character_id"))
 
-	def snapshot(self, label):
-		return player_db.take_snapshot(label, (player_db.player_schema,))
-
 	@contextlib.contextmanager
 	def client(self, store_path):
 		bridge.agent_mcp.log = lambda message: None  # the transport's connect chatter
 		with running.launch_client(self.port, exe=self.exe) as run:
 			yield live_client(run.session, store_path)
-
-	def run_kit(self, entry):
-		"""Run the fixture itself on the entry's account and character, then read the kit back."""
-		command = kit_command(entry["account"], entry["character"])
-		result = subprocess.run(command, capture_output=True, text=True, timeout=kit_timeout_s)
-		if result.returncode != 0:
-			raise pool_error(kit_failure(entry["character"], result.stderr or result.stdout))
-		return self.kit_readback(entry)
-
-	def kit_readback(self, entry):
-		character_id = int(entry["character_id"])
-		rows = self.db().query(
-			"SELECT (SELECT count(*) FROM player_items WHERE character_id = {id}), "
-			"(SELECT count(*) FROM player_items WHERE character_id = {id} AND location = {worn}), "
-			"(SELECT count(*) FROM character_spells WHERE character_id = {id}), "
-			"(SELECT count(*) FROM player_items WHERE character_id = {id} AND current_durability IS NULL), "
-			"level, intelligence, unspent_stat_points, hunger, cur_hp FROM characters WHERE id = {id}".format(
-				id=character_id, worn=equipped_location), player_db.player_schema)
-		if not rows:
-			raise pool_error("no character row {} after the kit".format(character_id))
-		read = dict(zip(("items", "equipped", "spells", "null_durability", "level", "intelligence", "unspent", "hunger",
-			                 "cur_hp"),
-		                (int(value) for value in rows[0])))
-		if read != kit_expected:
-			raise pool_error("kit readback for {} is {}, expected {}".format(entry["character"], read, kit_expected))
-		return read
 
 
 # --- the pool -------------------------------------------------------------------------------------------
@@ -447,15 +378,6 @@ class pool:
 			entry.update(fields)
 			self.store.write(data)
 			return dict(entry)
-
-	def _kit(self, entry):
-		"""Kit one provisioned entry whose character is out of the world; stamps last_kitted_at."""
-		line = self.services.in_world(entry)
-		if line:
-			raise pool_error("{} is in the world (log: {}) - it must be logged out first".format(entry["character"], line))
-		read = self.services.run_kit(entry)
-		self._update(entry["account"], last_kitted_at=utc_now())
-		return read
 
 	# provision --------------------------------------------------------------------------------------------
 
@@ -509,19 +431,7 @@ class pool:
 			with self.services.client(self.store.path) as client:
 				for step in jobs:
 					self._create(client, step)
-		data = self.store.read()
-		snapshot = None
-		for step in plan:
-			entry = find(data, step["account"])
-			if step["error"] or not provisioned(entry) or entry["last_kitted_at"]:
-				continue
-			try:
-				if snapshot is None:
-					snapshot = self.services.snapshot(snapshot_label)
-				step["kit"] = self._kit(entry)
-			except (pool_error, common.flow_error) as error:
-				step["error"] = str(error)
-		return {"steps": plan, "snapshot": snapshot, "entries": self.store.read()["accounts"]}
+		return {"steps": plan, "entries": self.store.read()["accounts"]}
 
 	def _create(self, client, step):
 		account = step["account"]
@@ -539,7 +449,7 @@ class pool:
 			character_id = self.services.character_id(entry["account_id"], entry["character"])
 			if character_id is None:
 				raise pool_error("{} was created but hb_player has no row for it".format(entry["character"]))
-			self._update(account, character_id=character_id, provisioned_at=utc_now(), last_kitted_at=None)
+			self._update(account, character_id=character_id, provisioned_at=utc_now())
 			step["created_character"] = not existed
 		except (pool_error, common.flow_error) as error:
 			step["error"] = str(error)
@@ -574,7 +484,7 @@ class pool:
 			self.store.write(data)
 
 	def checkout(self, by, account=None):
-		"""Lease an account: reserve it, check its character is out of the world, reset it to the kit."""
+		"""Lease an account: reserve it, check its character is out of the world."""
 		by = (by or "").strip()
 		if not by:
 			raise pool_error("--by is required: who is using it and for what")
@@ -588,13 +498,7 @@ class pool:
 					raise pool_error("{} is in the world (log: {}) - log it out first".format(entry["character"], line))
 				skip.add(entry["account"])
 				continue
-			try:
-				read = self.services.run_kit(entry)
-			except Exception:
-				self._unreserve(entry["account"])
-				raise
-			entry = self._update(entry["account"], last_kitted_at=utc_now())
-			return {"entry": entry, "kit": read, "skipped_in_world": sorted(skip)}
+			return {"entry": entry, "skipped_in_world": sorted(skip)}
 
 	def release(self, account):
 		with self.store.locked() as data:
@@ -618,12 +522,6 @@ class pool:
 				self.store.write(data)
 		return freed
 
-	def kit(self, account):
-		entry = require_entry(self.store.read(), account)
-		if not provisioned(entry):
-			raise pool_error("{} is not provisioned (run provision --pm)".format(entry["account"]))
-		return self._kit(entry)
-
 
 def identity_for(account, store_path=default_store_path, require_checked_out=True):
 	"""The Python form for a login flow: an hb_driver identity for a CHECKED-OUT pool entry. Reads only."""
@@ -640,7 +538,7 @@ def get_password(account, store_path=default_store_path):
 
 # --- CLI ------------------------------------------------------------------------------------------------
 
-pm_only = ("provision", "checkout", "release", "kit")
+pm_only = ("provision", "checkout", "release")
 
 
 def age_text(stamp):
@@ -651,14 +549,14 @@ def age_text(stamp):
 
 
 def print_table(entries):
-	out.say("{:<7} {:<10} {:>5} {:<8} {:>5} {:<22} {:<21} {}".format(
-		"account", "password", "acct", "char", "char", "last kitted", "checked out at", "checked out by"))
+	out.say("{:<7} {:<10} {:>5} {:<8} {:>5} {:<21} {}".format(
+		"account", "password", "acct", "char", "char", "checked out at", "checked out by"))
 	for entry in sorted(entries, key=lambda e: e["slot"]):
 		shown = public(entry)
-		out.say("{:<7} {:<10} {:>5} {:<8} {:>5} {:<22} {:<21} {}".format(
+		out.say("{:<7} {:<10} {:>5} {:<8} {:>5} {:<21} {}".format(
 			shown["account"], shown["password"], shown["account_id"] if shown["account_id"] is not None else "-",
 			shown["character"], shown["character_id"] if shown["character_id"] is not None else "-",
-			shown["last_kitted_at"] or "-", shown["checked_out_at"] or "-",
+			shown["checked_out_at"] or "-",
 			shown["checked_out_by"] if shown["checked_out"] else "free"))
 	held = sum(1 for entry in entries if entry["checked_out"])
 	out.say("{} account(s), {} checked out, {} free".format(len(entries), held, len(entries) - held))
@@ -694,13 +592,10 @@ def command_provision(args, the_pool):
 	for step in result["steps"]:
 		made = [what for what, key in (("account", "created_account"), ("character", "created_character")) if step.get(key)]
 		status = "created " + " + ".join(made) if made else "present"
-		if step.get("kit"):
-			status += ", kitted"
 		if step["error"]:
 			failed += 1
 			status += ", FAILED: " + step["error"]
 		out.say("{:<7} {}".format(step["account"], status))
-	out.say("snapshot: {}".format(result["snapshot"] or "none (nothing kitted this run)"))
 	print_table(result["entries"])
 	return 1 if failed else 0
 
@@ -712,7 +607,6 @@ def command_checkout(args, the_pool):
 		out.say("skipped {}: its character is in the world".format(account))
 	out.say("checked out {} (account id {}) / character {} (id {}) for: {}".format(
 		entry["account"], entry["account_id"], entry["character"], entry["character_id"], entry["checked_out_by"]))
-	out.say("kit: {}".format(", ".join("{} {}".format(key, value) for key, value in sorted(result["kit"].items()))))
 	out.say("store: {} (the password is in this entry; it is never printed)".format(the_pool.store.path))
 
 
@@ -731,11 +625,6 @@ def command_release(args, the_pool):
 		out.say("released {} (held by {} since {})".format(before["account"], before["checked_out_by"],
 		                                                    age_text(before["checked_out_at"])))
 	return 0
-
-
-def command_kit(args, the_pool):
-	read = the_pool.kit(args.account)
-	out.say("kitted {}: {}".format(args.account, ", ".join("{} {}".format(k, v) for k, v in sorted(read.items()))))
 
 
 def build_parser():
@@ -761,14 +650,14 @@ def build_parser():
 	password.add_argument("--identity-file", required=True, help="absolute path under .claude/scratch/")
 	password.set_defaults(handler=command_password)
 
-	provision = commands.add_parser("provision", help="create missing or stale accounts + characters, kit them")
+	provision = commands.add_parser("provision", help="create missing or stale accounts + characters")
 	pm_flag(provision)
 	provision.add_argument("--count", type=int, default=default_count)
 	provision.add_argument("--port", type=int, default=default_port, help="bridge port of the pool's own client")
 	provision.add_argument("--exe", help="client exe (default: hb_driver's pick)")
 	provision.set_defaults(handler=command_provision)
 
-	checkout = commands.add_parser("checkout", help="lease an account and reset its character to the kit")
+	checkout = commands.add_parser("checkout", help="lease an account (its character must be out of the world)")
 	pm_flag(checkout)
 	checkout.add_argument("--by", required=True, help="who and why, e.g. \"test: HB-0190 sell check\"")
 	checkout.add_argument("--account", help="a specific entry (default: the first free one)")
@@ -780,11 +669,6 @@ def build_parser():
 	which.add_argument("--account")
 	which.add_argument("--stale-hours", type=float, help="release every lease older than this")
 	release.set_defaults(handler=command_release)
-
-	kit = commands.add_parser("kit", help="reset one character to the kit (it must be out of the world)")
-	pm_flag(kit)
-	kit.add_argument("--account", required=True)
-	kit.set_defaults(handler=command_kit)
 	return parser
 
 

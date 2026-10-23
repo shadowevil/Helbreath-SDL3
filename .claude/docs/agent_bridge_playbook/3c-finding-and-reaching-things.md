@@ -58,10 +58,10 @@ and take a closed key set (an unknown key is refused, naming the valid ones).
   gives whether the arm was confirmed (`spell_cast_begin`, `cast_ms`), `consumed_by` and the cast's events
   (`spell_release_sent`, `spell_cast_resolved`, `spell_hit` = LANDED, `spell_cast_cancelled`, `cast_click_ignored`, the
   server's notice). A refusal or timeout is a result, and a blocked target is refused BEFORE arming. A refused aim
-  (out of range, no valid target) leaves the spell armed. **A LANDED cast has not been shown live**: the test kit has
-  no attack spell (HB-0356; Pool01 knows heal, stamina_recovery, defense_shield, recall, and a heal on an NPC comes
-  back `spell_cast_cancelled`), so `spell_hit` is covered only by the fake-bridge smoke test. Ran live on Pool01: the
-  arm, the aim and the cancelled outcome; call a LANDED cast `unverified` until a kit has an attack spell.
+  (out of range, no valid target) leaves the spell armed. **A LANDED cast has not been shown live**: it was last tried with
+  only non-attack spells (HB-0356; a heal on an NPC comes back `spell_cast_cancelled`), so `spell_hit` is covered
+  only by the fake-bridge smoke test. Ran live: the arm, the aim and the cancelled outcome. Teach an attack spell
+  with `/learnspell` (`8-test-fixtures-and-direct-wire.md`) and measure; call a LANDED cast `unverified` until then.
 
 ## Gotchas
 

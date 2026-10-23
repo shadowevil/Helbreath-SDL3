@@ -262,6 +262,8 @@ namespace hb::shared::net
 		fishing_cancel_request = 0x0232, // client: reel in my line
 		fishing_state = 0x0233,          // server -> the OWNER ONLY: what the line is doing
 		fishing_bobbers = 0x0234,        // server -> viewers: other players' bobbers that changed, bundled
+		// HB-0732 (layout at the struct). Id MEASURED free on 2026-10-23.
+		spell_forgotten = 0x0235, // server -> the OWNER ONLY: a GM /forgetspell took this spell from the book
 #ifdef DEF_CLAUDE_TESTING
 		// Debug-only id. Every id is explicit, so Release keeps every other id unchanged. Compiled on both sides in
 		// Debug builds only.
@@ -4233,6 +4235,18 @@ namespace hb::shared::net
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<spell_learned> deserialize(const message& received);
+	};
+
+	// Server -> owner (HB-0732): the GM /forgetspell took a spell from the learned book - the one revocation
+	// (spells.md 4.17 otherwise holds). Layout: u16 spell_id. Deserialize refuses trailing bytes.
+	struct spell_forgotten
+	{
+		static constexpr message_id id = message_id::spell_forgotten;
+
+		std::uint16_t spell_id = 0;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<spell_forgotten> deserialize(const message& received);
 	};
 
 	// The most masteries one character_masteries message may carry (a u8 count; the roster holds 16 today).
