@@ -97,6 +97,10 @@ namespace hb::client
 		// viewers' faked nibbles: one every 0.5-1.4 s, as the server's own
 		static constexpr double fake_gap_min_seconds = 0.5;
 		static constexpr double fake_gap_max_seconds = 1.4;
+		// the first faked dip waits as long as the server's first real bite: first_bite_min/max_seconds in
+		// server/fishing_rules.h (10-12 s); keep in step
+		static constexpr double first_fake_min_seconds = 10.0;
+		static constexpr double first_fake_max_seconds = 12.0;
 		// The ripples: two rings half a cycle apart, growing from 4 to 14 px (x1.8 on the pull), fading as they grow
 		static constexpr int ring_count = 2;
 		static constexpr float ring_start_radius = 4.0f;
@@ -154,6 +158,7 @@ namespace hb::client
 		void draw_ring(renderer& target, double radius, float centre_x, float centre_y, const color& ink);
 		void bake_rings(renderer& target);
 		[[nodiscard]] double fake_gap();
+		[[nodiscard]] double first_fake_gap();
 
 		std::unique_ptr<sprite> m_art;
 		int m_art_width = 0;

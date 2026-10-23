@@ -926,6 +926,7 @@ namespace hb::server
 				double chance_percent = 0.0;     // the hidden catch chance; each dip is the pull with this chance
 				double next_chance_tick_seconds = 0.0;
 				double next_dip_seconds = 0.0;
+				double forced_pull_seconds = 0.0; // the cast + the wait cap: the dip due then is the pull or the loss, 50/50
 				std::uint16_t pull_seq = 0;      // the pull's event_seq; 0 while no pull has come
 				std::uint16_t window_ms = 0;
 				double pull_sent_seconds = 0.0;

@@ -325,6 +325,7 @@ namespace hb::server
 			.next_chance_tick_seconds = now + fishing::chance_tick_seconds,
 			.next_dip_seconds =
 				now + m_roll.range_real(fishing::first_bite_min_seconds, fishing::first_bite_max_seconds),
+			.forced_pull_seconds = now + fishing::forced_pull_seconds,
 			.pull_seq = 0,
 			.window_ms = fishing::window_ms(mastery, difficulty),
 			.pull_sent_seconds = 0.0,
@@ -470,8 +471,17 @@ namespace hb::server
 			{
 				continue;
 			}
+			if (now >= job.forced_pull_seconds &&
+			    m_roll.range_real(fishing::pull_roll_min, static_cast<double>(fishing::scale_max)) >=
+			        fishing::cap_bite_chance_percent)
+			{
+				// The cap's other half: the fish is gone, the same loss as a missed window.
+				end_fishing(session, net::fishing_line_state::lost, net::fishing_end_reason::missed);
+				continue;
+			}
 			const std::uint16_t seq = next_fishing_seq(session);
-			if (m_roll.range_real(fishing::pull_roll_min, static_cast<double>(fishing::scale_max)) < job.chance_percent)
+			if (now >= job.forced_pull_seconds ||
+				m_roll.range_real(fishing::pull_roll_min, static_cast<double>(fishing::scale_max)) < job.chance_percent)
 			{
 				job.pull_seq = seq;
 				job.pull_sent_seconds = now;
@@ -483,7 +493,10 @@ namespace hb::server
 				continue;
 			}
 			send_fishing_state(session, net::fishing_line_state::nibble, net::fishing_end_reason::none, seq, 0, 0);
-			job.next_dip_seconds = now + m_roll.range_real(fishing::nibble_gap_min_seconds, fishing::nibble_gap_max_seconds);
+			// A gap never runs past the cap: the dip due then is the forced pull.
+			job.next_dip_seconds =
+				std::min(now + m_roll.range_real(fishing::nibble_gap_min_seconds, fishing::nibble_gap_max_seconds),
+				         job.forced_pull_seconds);
 		}
 	}
 

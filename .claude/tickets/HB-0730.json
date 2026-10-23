@@ -1,0 +1,21 @@
+{
+  "id": "HB-0730",
+  "summary": "Widen the fishing wait from about 3-10 s to 10-30 s",
+  "status": "in_progress",
+  "severity": "low",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    13,
+    7
+  ],
+  "author": "pm",
+  "created": "2026-10-23T03:25:36Z",
+  "updated": "2026-10-23T03:25:36Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "Fishing waits are too short: the user puts the time from cast to the real pull at about 3-10 s and wants it widened to 10-30 s (2026-10-22). The wait comes from the server's catch-chance climb in src/server/fishing_rules.h (a gain per 500 ms tick, scaled by mastery minus difficulty, capped at 99%) and the nibble cadence.\n\n**Done when:** the measured wait distribution (self-test or simulation over the constants) puts the real pull between 10 and 30 s across fish difficulties and mastery levels, with mastery still making fish easier; the user confirms in play.\n"
+}

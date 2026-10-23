@@ -18,9 +18,9 @@ bobber loop is confirmed (user, 2026-10-21: "The bobber loop feels right"). Wate
 1. **Cast**: use the rod item from the inventory, then click a water tile (the `.map` water flag) in range. The cast
    needs open water: at least 8 px from the bank on the baked shore distance. No fishing animation on the character.
 2. **Lure**: if a visible ambient fish is within 90 px (about 3 tiles) it swims over to the bobber; with none near,
-   an unseen fish may come after 2-5 s. A visible fish that loses interest leaves after 7 s.
+   an unseen fish first nibbles 10-12 s after the cast (the minimum wait, HB-0730). A visible fish that loses interest leaves after 7 s.
 3. **Bite**: the bobber (user art, `working/new_fish/bobber.png`) floats with its waterline at 72% of its height and
-   bobs gently. Each nibble dips it for about a quarter second; nibbles come every 0.5-1.4 s.
+   bobs gently. Each nibble dips it for about a quarter second; nibbles come every 0.5-1.4 s after that.
 4. **The real pull**: a hidden catch chance climbs every 500 ms tick, as in 1999. Each dip is the real pull with that
    chance, so an easy fish commits early and a hard one nibbles many times first. On the real pull the bobber goes
    fully under, the ripple rings burst, and a short window opens.
@@ -62,8 +62,12 @@ placeholder):
 - Values are the 1999 prices as a relative scale; the economy's real numbers are the user's call.
 - Mastery is read as a percent of the fishing profession's `skill_max` (mining uses 400) before the formulas below.
 - The simulation's stand-in species and size bonus are retired by this table.
-- Chance gain per tick: `(4 + rand*6) * skill / 40`, with `skill = clamp(mastery - difficulty + 40, 5, 100)`,
+- Chance gain per tick: `(4 + rand*6) * skill / 200` (1999 used 40; slowed by HB-0730 for the 10-30 s wait), with `skill = clamp(mastery - difficulty + 40, 5, 100)`,
   kept fractional, capped at 99.
+- Wait (HB-0730, user 2026-10-22: "10-30 seconds"): no dip before 10-12 s, so no pull before 10 s; the dip due 30 s
+  after the cast is the cap (user: "Cap is a 50/50 if the fish bites"): a real pull with `cap_bite_chance_percent` = 50,
+  else the line ends `lost` / `missed` (the fish is gone). Simulated: easy/high mastery median ~11 s, hardest ~22 s median with
+  p90 30 s.
 - Strike window: `0.45 + 0.6 * clamp(mastery - difficulty + 40, 0, 80) / 80` s, so 450 ms against a fish far above
   you up to 1050 ms against an easy one.
 

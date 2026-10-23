@@ -271,6 +271,11 @@ namespace hb::client
 		default:
 			return; // an unknown state: the enums pass unchecked on the wire
 		}
+		// the line's result splashes at the bobber, beside the result sounds; a cancel is silent (HB-0729)
+		if (state->state == net::fishing_line_state::caught || state->state == net::fishing_line_state::lost)
+		{
+			m_context.audio.play(sound_bindings::event("fishing_cast_splash"), state->x, state->y, m_player.id());
+		}
 		const bool ended = state->state == net::fishing_line_state::caught || state->state == net::fishing_line_state::lost
 		                   || state->state == net::fishing_line_state::cancelled;
 		if (ended)

@@ -52,6 +52,10 @@ namespace hb::server
 		constexpr int ticks_before_bite = 3;
 		constexpr double near_cap = 98.9;
 		constexpr double long_wait = 30.0; // many chance ticks
+		constexpr double dip_before_cap = 20.0; // a due dip past the minimum wait and short of the cap
+		constexpr int wait_casts = 40;             // lines per end of the wait band
+		constexpr double wait_probe_step = 0.1;    // the tick the wait test steps by
+		constexpr double wait_probe_seconds = 40.0; // past the cap, so a missing forced pull reads as -1
 		constexpr double sum_tolerance = 1.0e-9; // three float additions against one product
 		constexpr std::uint16_t rod_durability = 200;
 		constexpr std::uint32_t player_id = 0x7F000715;
@@ -636,20 +640,69 @@ namespace hb::server
 		              ticks_before_bite * fishing::chance_gain(line_mastery, line_difficulty, fishing::unit_draw_min) &&
 		          built - sum_tolerance <=
 		              ticks_before_bite * fishing::chance_gain(line_mastery, line_difficulty, fishing::unit_draw_max),
-		      std::format("fishing: the first bite is 2-5 s out ({:.2f} s) and three 0.5 s ticks build the chance to "
+		      std::format("fishing: the first bite is 10-12 s out ({:.2f} s) and three 0.5 s ticks build the chance to "
 		                  "{:.2f}% with nothing sent",
 		                  first_bite - cast_time, built));
 		player.fishing->chance_percent = near_cap;
 		player.fishing->next_dip_seconds = never;
 		sim.step_fishing(cast_time + long_wait);
 		const bool capped = player.fishing->chance_percent == fishing::chance_cap_percent;
-		player.fishing->next_dip_seconds = cast_time + long_wait;
-		sim.step_fishing(cast_time + long_wait);
+		player.fishing->next_dip_seconds = cast_time + dip_before_cap;
+		sim.step_fishing(cast_time + dip_before_cap);
 		const std::vector<net::fishing_state> dipped = states_since(player, mark);
 		check(capped && dipped.size() == 1 &&
 		          (dipped[0].state == net::fishing_line_state::nibble || dipped[0].state == net::fishing_line_state::pull),
 		      "fishing: the chance caps at 99% and a due dip sends exactly one nibble or pull");
 		sim.handle_fishing_cancel(player, net::fishing_cancel_request{});
+
+		// 8c2. THE WAIT (HB-0730): the pull never comes before the minimum wait and always by the cap, from the easiest
+		//      line (mastery 100 on difficulty 0) to the hardest (mastery 0 on difficulty 100), stepped on the tick alone.
+		bool cap_lost = false;
+		bool cap_pulled = false;
+		const auto pull_wait = [&](int mastery, int difficulty)
+		{
+			cast();
+			const double cast_clock = clock;
+			player.fishing->mastery = mastery;
+			player.fishing->difficulty = difficulty;
+			const std::size_t wait_mark = mark_of(player);
+			for (double at = cast_clock; at <= cast_clock + wait_probe_seconds; at += wait_probe_step)
+			{
+				sim.step_fishing(at);
+				for (const net::fishing_state& seen : states_since(player, wait_mark))
+				{
+					if (seen.state == net::fishing_line_state::pull || seen.state == net::fishing_line_state::lost)
+					{
+						const bool at_cap = at - cast_clock >= fishing::forced_pull_seconds;
+						cap_lost = cap_lost || (at_cap && seen.state == net::fishing_line_state::lost);
+						cap_pulled = cap_pulled || (at_cap && seen.state == net::fishing_line_state::pull);
+						sim.handle_fishing_cancel(player, net::fishing_cancel_request{});
+						return at - cast_clock;
+					}
+				}
+			}
+			sim.handle_fishing_cancel(player, net::fishing_cancel_request{});
+			return -1.0;
+		};
+		bool wait_in_band = true;
+		double shortest_wait = wait_probe_seconds;
+		double longest_wait = 0.0;
+		for (int attempt = 0; attempt < wait_casts; ++attempt)
+		{
+			for (const bool easy : {true, false})
+			{
+				const double waited = easy ? pull_wait(fishing::scale_max, 0) : pull_wait(0, fishing::scale_max);
+				wait_in_band = wait_in_band && waited >= fishing::first_bite_min_seconds &&
+				               waited <= fishing::forced_pull_seconds + wait_probe_step;
+				shortest_wait = std::min(shortest_wait, waited);
+				longest_wait = std::max(longest_wait, waited);
+			}
+		}
+		check(wait_in_band && cap_lost && cap_pulled,
+		      std::format("fishing: over {} easy and {} hard casts the line never resolves before {:.0f} s and always by "
+		                  "{:.0f} s, as a pull or a loss, both seen at the cap (shortest {:.1f} s, longest {:.1f} s)",
+		                  wait_casts, wait_casts, fishing::first_bite_min_seconds, fishing::forced_pull_seconds,
+		                  shortest_wait, longest_wait));
 
 		// 8d. THE SEQ WRAPS past 65535 to 1 (0 is never issued). The distance is wrap-aware: 65535, issued just before
 		//     the wrap, still spooks; a seq ahead of the newest is forged.
