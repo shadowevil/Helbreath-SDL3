@@ -911,6 +911,14 @@ namespace hb::server::login
 		// before it closes (a clock_skew retry therefore comes on a new connection).
 		constexpr double refusal_flush_grace_seconds = 2.0;
 
+		// Whether a refusal is logged: real traffic is; the boot self-tests' deliberate refusals are not, and never touch
+		// the rate cap's state.
+		enum class refusal_logging : std::uint8_t
+		{
+			real,
+			self_test,
+		};
+
 		// HB-0573: caps the build-refusal warnings an unauthenticated peer can force.
 		hb::shared::net::refusal_log_limiter build_refusal_log;
 
@@ -919,7 +927,7 @@ namespace hb::server::login
 		// which check failed, never a seed or a proof.
 		[[nodiscard]] std::optional<hb::shared::net::message> build_gate_reply(
 			const hb::shared::net::message& received, const hb::shared::net::build_identity& ours,
-			std::uint32_t our_window, bool enforced)
+			std::uint32_t our_window, bool enforced, refusal_logging logging = refusal_logging::real)
 		{
 			using namespace hb::shared::net;
 
@@ -943,16 +951,19 @@ namespace hb::server::login
 				{
 					return std::nullopt;
 				}
-				const refusal_log_limiter::verdict logged = build_refusal_log.note(
-					std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count());
-				if (logged.suppressed > 0)
+				if (logging == refusal_logging::real)
 				{
-					log::warning("login: {} further build refusal(s) not logged", logged.suppressed);
-				}
-				if (logged.log)
-				{
-					log::warning("login: {} refused - {}: {}", label, check.clock_skew() ? "clock skew" : "build mismatch",
-					             describe_build_refusal(request->build, check));
+					const refusal_log_limiter::verdict logged = build_refusal_log.note(
+						std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count());
+					if (logged.suppressed > 0)
+					{
+						log::warning("login: {} further build refusal(s) not logged", logged.suppressed);
+					}
+					if (logged.log)
+					{
+						log::warning("login: {} refused - {}: {}", label, check.clock_skew() ? "clock skew" : "build mismatch",
+						             describe_build_refusal(request->build, check));
+					}
 				}
 				decltype(response_tag) reply{};
 				reply.result = check.clock_skew() ? skew : mismatch;
@@ -1012,7 +1023,8 @@ namespace hb::server::login
 					-> std::optional<response_type>
 				{
 					request.build = build;
-					const std::optional<message> reply = build_gate_reply(request.serialize(), ours, our_window, enforced);
+					const std::optional<message> reply = build_gate_reply(request.serialize(), ours, our_window, enforced,
+						                                                                refusal_logging::self_test);
 					if (!reply.has_value())
 					{
 						return std::nullopt;
@@ -1067,9 +1079,10 @@ namespace hb::server::login
 		// admitted. Called once, from handle_request; a request parked for its hash resumes through run_request and is
 		// never gated again (a later window would refuse an admitted request after its hash was spent).
 		[[nodiscard]] bool admit_arrival(login_client_session& client, const hb::shared::net::message& request,
-		                                 const hb::shared::net::build_identity& ours, std::uint32_t our_window, bool enforced)
+		                                 const hb::shared::net::build_identity& ours, std::uint32_t our_window, bool enforced,
+		                                 refusal_logging logging = refusal_logging::real)
 		{
-			const auto refusal = build_gate_reply(request, ours, our_window, enforced);
+			const auto refusal = build_gate_reply(request, ours, our_window, enforced, logging);
 			if (!refusal.has_value())
 			{
 				return true;
@@ -1095,7 +1108,7 @@ namespace hb::server::login
 			const message request = stale.serialize();
 
 			login_client_session arriving{connection(tcp_socket())};
-			check(!admit_arrival(arriving, request, ours, our_window, true) && arriving.close_after_flush,
+			check(!admit_arrival(arriving, request, ours, our_window, true, refusal_logging::self_test) && arriving.close_after_flush,
 			      "arrival gate: a request outside the window is refused and its connection set to close");
 			login_client_session admitted{connection(tcp_socket())};
 			stale.build = make_build_token(ours, our_window, login_request::id);

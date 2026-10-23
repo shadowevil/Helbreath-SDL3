@@ -17,6 +17,7 @@
 
 - Resource nodes spend a charge only when a swing rolls a drop (a drop lost to a full tile still counts). `land_resource_strike` rolls first (`roll_resource_drop` -> `std::optional<resource_drop>`), broadcasts the resolution (damage 0 / killed false for a no-drop swing), then `place_resource_drop` places it, so the hit still reaches clients before the drop.
 - `ground_item_appeared` carries a `fresh` flag (u8, appended last; `fresh_known` 0 / `fresh_landed` 1), set only by `spawn_ground_item` (drops, mining, spell conjures) and 0 on stream-in, area entry and partial-pickup re-sends; a protocol round-trip self-test covers it. The login server is rebuilt on the shared protocol.
+- Login: the build-gate boot self-test's deliberate refusals no longer log warnings or touch the refusal rate cap (`refusal_logging::self_test` on `build_gate_reply` / `admit_arrival`, passed only from `DEF_CLAUDE_TESTING` self-tests); `handle_request` keeps the default `real`, so real refusals warn and are capped as before.
 - `hits_to_deplete` is now a per-node ceiling: each node rolls its charges uniformly in [2, N] at spawn and in `place_rock_node` (`resource_min_charges` in `shared/game/gameobject.h`). The world self-tests cover the no-drop swing, depletion and the range; 3168/3168 pass.
 
 ### Client
