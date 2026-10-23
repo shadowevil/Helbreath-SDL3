@@ -16,7 +16,8 @@ namespace hb::server::chat_commands
 		chat_command_result result;
 		result.code = net::chat_command_notice::command_failed;
 		// the parser has checked the count and kinds: player_name, held_item_ref, then an optional unsigned
-		const std::int64_t amount = args.size() > amount_at ? args[amount_at].number : default_amount;
+		const std::int64_t amount =
+			hb::shared::game::has_argument(args, amount_at) ? args[amount_at].number : default_amount;
 		if (amount < min_amount || amount > max_amount)
 		{
 			result.code = net::chat_command_notice::bad_value;

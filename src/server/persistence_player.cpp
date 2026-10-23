@@ -60,6 +60,12 @@ namespace hb::server
 		                {{"character_id", character_id}, {"spell_id", spell}}};
 	}
 
+	write_op spell_row_remove(std::int64_t character_id, int spell_id)
+	{
+		return write_op{write_kind::remove, hb::shared::db::schema_kind::player, std::string(character_spells_table),
+		                {}, {{"character_id", character_id}, {"spell_id", static_cast<std::int64_t>(spell_id)}}};
+	}
+
 	write_op mastery_row_overwrite(std::int64_t character_id, int mastery_id, int mastery, std::int64_t progress)
 	{
 		static const row_shape shape{hb::shared::db::schema_kind::player,

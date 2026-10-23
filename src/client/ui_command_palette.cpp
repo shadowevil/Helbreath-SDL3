@@ -175,7 +175,7 @@ namespace hb::client
 		if (const auto query = chat_command_input::value_query(typed, entry); query.has_value())
 		{
 			m_optional_fresh = query->empty() && entry.parameters[current].is_optional;
-			const std::vector<std::string> earlier = chat_command_input::finished_arguments(typed);
+			const std::vector<std::string> earlier = chat_command_input::finished_arguments(typed, entry);
 			values = chat_command_input::value_candidates(entry.parameters[current], from.values, *query, entry.id,
 			                                              earlier);
 		}

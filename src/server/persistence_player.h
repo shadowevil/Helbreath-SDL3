@@ -64,6 +64,8 @@ namespace hb::server
 
 	// --- hb_player.character_spells: the id is generated, so the replay check keys on the unique pair ---
 	[[nodiscard]] write_op spell_row_insert(std::int64_t account_id, std::int64_t character_id, int spell_id);
+	// HB-0732: the GM /forgetspell's delete, by the same unique pair.
+	[[nodiscard]] write_op spell_row_remove(std::int64_t character_id, int spell_id);
 
 	// --- hb_player.character_masteries, keyed by (character_id, mastery_id): the row's whole state, an upsert ---
 	[[nodiscard]] write_op mastery_row_overwrite(std::int64_t character_id, int mastery_id, int mastery,

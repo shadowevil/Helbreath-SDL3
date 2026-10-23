@@ -1,0 +1,29 @@
+{
+  "id": "HB-0732",
+  "summary": "Retire test kits: GM spell/level/stat commands, usable by bots with /createitem",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    7,
+    13,
+    14,
+    16,
+    15
+  ],
+  "author": "pm",
+  "created": "2026-10-23T15:46:18Z",
+  "updated": "2026-10-23T17:09:22Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0723",
+      "HB-0593",
+      "HB-0205",
+      "HB-0600"
+    ]
+  },
+  "body": "Retire every test kit and item-granting dev fixture; test agents get what they need through GM commands that a bot session may also use.\n\nUser rulings (2026-10-23):\n- \"All kits can now be removed because we can grant bot access to create items via the dedicated bot protocol - mimicking the createitem command\"\n- \"Add createitem to the bots capabilities and create spells and level settings/stats (within the realistic limits still constrainted to gameplay) commands for the GM to use, then give access to the bots as well.\"\n- Removal scope: the pool kit AND the other item-granting dev fixtures (stage/server/db/dev/player_grant_*, multi-client gear fixtures, player_test_kit_fixture.sql).\n\nWork:\n1. Server: new GM chat commands to learn/unlearn spells and set level and stats, clamped to gameplay limits (no value a real character could not hold). Self-contained per the GM-tools rule: they do not run through the player's own learn/level-up features.\n2. Server: a bot session (agent_flags bot bit, HB-0723, DEF_CLAUDE_TESTING only) may use /createitem and the new commands without a GM role. Release servers keep the role gate only.\n3. SQL: command rows / role levels for the new commands (new migration).\n4. Tooling and docs: test_accounts.py loses the kit verb (pool stays, accounts and characters only), self-test updated, fixtures deleted, agent briefs and bridge playbook repointed to the commands. HB-0600 becomes wont_do.\n\nDone when: a bot-flagged Debug client can create an item, learn a spell and set its level/stats by chat command with no GM role; a Release server refuses them to a non-GM; no kit fixture or kit verb remains; reviewed, built, tested in game.\n\n**Done, 2026-10-23.** User rulings during the work: build /forgetspell now with a `spell_forgotten` message (0x0235); /learnspell enforces INT/SPI unless force; `/learnspell all` (with force too); bots target only self or other bots (crafted-flag risk on Debug servers accepted for DEV); boolean options are dash flags (`-force` / `--force`).\n\nEvidence:\n- Debug solution builds clean (only the three pre-existing client warnings); world self-test PASS on a throwaway schema after each change.\n- Opus review PASS (three rounds: initial, review fixes, dash flags).\n- Migrations 0137/0138/0139 applied on dev hb_world (boots 11:26 and 12:03); 0138 states the hash of 0137 (sha256 1e5986dd...03d4d, name form 8cf6e83d...26a32); 0139 hash PENDING.\n- In game (two bot clients, pool03/pool04, no GM role): /setlevel 30, cap 999 -> 160, /setstats in budget / over budget refused / 201 refused, /learnspell INT refusal, all (12) and all force (48), /forgetspell, /createitem, cross-bot /setlevel 20 Pool04, relog persisted with no login reset; re-test: --force and -force on /learnspell and /createitem, --bogus refused readably, --force ghost completion.\n- Unverified: a forgotten spell's slot binding clearing in game (no castable spell to bind with the test gear); covered by code review only - user hand check.\n"
+}

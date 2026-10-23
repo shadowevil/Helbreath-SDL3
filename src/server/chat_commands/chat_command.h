@@ -2,6 +2,7 @@
 
 #include "shared/game/chat_command_parse.h"
 #include "shared/net/protocol.h"
+#include "shared/util/claude_testing.h"
 
 #include <cstdint>
 #include <optional>
@@ -44,6 +45,10 @@ namespace hb::server::chat_commands
 		std::uint16_t role_level = hb::shared::game::player_role_level;
 		std::string_view caller_name;
 		std::uint16_t request_id = 0; // the request's, for a command that answers later (HB-0477)
+#ifdef DEF_CLAUDE_TESTING
+		// HB-0732: a bot running a bot-granted command with no GM role - it may name only bots as its target
+		bool bot_grant = false;
+#endif
 	};
 
 	// Which way an audited item moved (hb_player chat_command_log_items.direction, HB-0593). Never renumber a value.

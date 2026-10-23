@@ -315,6 +315,48 @@ namespace hb::server
 		// GM mode does not stop damage; this does: every harmful health change lands as zero. Not persisted.
 		bool set_invulnerable(std::int64_t character_id, bool on);
 		[[nodiscard]] std::optional<bool> invulnerable_of(std::int64_t character_id) const;
+		// --- GM character commands (HB-0732): self-contained, never the player's learn, level-up or allocation ---
+		static constexpr int gm_min_level = 1; // a character's first level
+		// What gm_set_level did.
+		struct gm_level_outcome
+		{
+			int level = 0;            // the level set
+			bool capped = false;      // the asked level was above the character's ceiling
+			bool stats_reset = false; // the held build did not fit the new level: all seven back to the base
+		};
+		// An entered character to `level` (0 is the caller's to refuse), capped at max_level, or traveler_level_cap
+		// for a traveler, with no experience into it. Saved at once; pushes entity_experience and stats_updated.
+		// nullopt when not in the world.
+		[[nodiscard]] std::optional<gm_level_outcome> gm_set_level(std::int64_t character_id, std::int64_t level);
+		// What gm_set_stats did; a refused build changes nothing.
+		struct gm_stats_outcome
+		{
+			bool applied = false;
+			std::optional<std::size_t> out_of_range; // the first stat outside [base, stat cap], canonical order
+			int spent = 0;        // the points the build allocates past the base
+			int earned = 0;       // the points the character's level earns
+			int level_needed = 0; // the lowest level whose points cover the build (past max_level when none does)
+		};
+		// All seven stats in canonical order; the build may not spend more than the level earns. The rest of the
+		// earned points are unspent. Saved at once; pushes stats_updated. nullopt when not in the world.
+		[[nodiscard]] std::optional<gm_stats_outcome> gm_set_stats(
+			std::int64_t character_id, const std::array<std::int64_t, hb::shared::game::primary_stat_count>& stats);
+		// A spell by id (digits) or internal name; nullptr when the catalog has none.
+		[[nodiscard]] const spell_definition* spell_by_ref(std::string_view text) const;
+		// Teaches one spell into the book (row, book, spell_learned): learned, already_known, not_available (not
+		// learnable), or int_too_low / spirit_too_low, which `force` skips. nullopt when not in the world.
+		[[nodiscard]] std::optional<hb::shared::game::spell_learn_result> gm_learn_spell(
+			std::int64_t character_id, const spell_definition& spell, bool force);
+		// Every learnable spell not yet known whose INT and Spirit the character meets (all of them with `force`),
+		// ascending id, one spell_learned each. The count taught; nullopt when not in the world.
+		[[nodiscard]] std::optional<int> gm_learn_all_spells(std::int64_t character_id, bool force);
+		// Takes a spell from the book (row, book, any armed cast of it, spell_forgotten). False when the book lacks
+		// it; nullopt when not in the world.
+		[[nodiscard]] std::optional<bool> gm_forget_spell(std::int64_t character_id, int spell_id);
+#ifdef DEF_CLAUDE_TESTING
+		// An entered character whose session is a bot (HB-0723): the only targets a bot-granted command may name.
+		[[nodiscard]] bool is_bot_character(std::int64_t character_id) const;
+#endif
 
 	private:
 		// --- tick / loop timing tunables ---
@@ -378,6 +420,11 @@ namespace hb::server
 		static constexpr std::string_view unit_shop_buyback = "shop buy-back";
 		static constexpr std::string_view unit_shop_repair = "shop repair";
 		static constexpr std::string_view unit_spell_learn = "spell learn";
+		// --- GM character commands (HB-0732) ---
+		static constexpr std::string_view unit_gm_level = "gm level";
+		static constexpr std::string_view unit_gm_stats = "gm stats";
+		static constexpr std::string_view unit_gm_spell_learn = "gm spell learn";
+		static constexpr std::string_view unit_gm_spell_forget = "gm spell forget";
 		static constexpr std::string_view unit_mastery_set = "mastery set";
 		static constexpr std::string_view unit_enter_fixup = "world enter fix-up";
 		static constexpr std::string_view job_cache_recheck = "cache recheck";
@@ -2939,6 +2986,20 @@ namespace hb::server
 		// A stat over `stat_cap_per` or under the base, or more spent than earned, sets all seven to the base and
 		// makes every earned point unspent; a sound build is left alone. `stats.level` is read, never changed.
 		[[nodiscard]] static stat_check check_entry_stats(stat_block& stats, int stat_cap_per, int points_per_level);
+		// The points a character at `level` has earned: the creation points + points_per_level x (level - 1).
+		[[nodiscard]] static int earned_stat_points(int level, int points_per_level);
+		// The points the seven stats spend past the base.
+		[[nodiscard]] static int allocated_stat_points(const stat_block& stats);
+		// The highest level the character may hold: max_level, or traveler_level_cap while a traveler (HB-0515).
+		[[nodiscard]] int level_ceiling_of(const client_session& session) const;
+		// The seven stat fields in canonical order (primary_stats_of's), for code that sets them.
+		[[nodiscard]] static std::array<int*, hb::shared::game::primary_stat_count> primary_stat_fields(
+			stat_block& stats);
+		// New maxes after a stat or level change; current pools only come down to them, never up.
+		void refresh_max_pools_no_heal(client_session& session);
+		// --- GM character commands (HB-0732) ---
+		// One atomic unit of book rows, the book, then one spell_learned each, in the order given.
+		void teach_spells(client_session& session, std::span<const spell_definition* const> spells);
 		// grant_experience's state half: true when a level was gained. Pushes nothing.
 		[[nodiscard]] bool advance_experience(client_session& session, std::uint64_t amount);
 		// Crosses the levels the current curve says the held experience covers (a reloaded curve, a login under a
@@ -4182,6 +4243,9 @@ namespace hb::server
 		// HB-0724: god mode - every damage path lands 0 and no death; afflictions still land; no prey, retaliation,
 		// summon defence or strike; on drops a chase; off restores; the bot bit needs bit 0.
 		[[nodiscard]] static bool self_test_god_mode(hb::shared::db::database& world, map_service& maps);
+		// HB-0732: the spell_forgotten wire; the bot grant (role, resolve, blob, its re-send) and its target guard;
+		// /setlevel caps and resets, /setstats bounds and budget, /learnspell gates, force and all, /forgetspell.
+		[[nodiscard]] static bool self_test_gm_character_commands(hb::shared::db::database& world, map_service& maps);
 		// HB-0629: the path wire (request, result, world_enter tail, archetypes blob) round trips and ids.
 		[[nodiscard]] static bool self_test_path_choice_wire();
 		// HB-0629: the creation set at a first entry, every choice refusal, the free low-INT spell grant, the bag-only
@@ -5517,8 +5581,21 @@ namespace hb::server
 		void load_chat_commands(hb::shared::db::database& world);
 		// The role a session acts with: its stored level when the account is gm-available, else player.
 		[[nodiscard]] static std::uint16_t effective_role(const client_session& session);
-		// The chat_commands cache resource for one role (resource 19 is per session).
-		[[nodiscard]] std::vector<std::uint8_t> chat_commands_blob(std::uint16_t role_level) const;
+		// The role a session runs `command_id` at: effective_role, raised in Debug builds to the command's own row
+		// level for a bot on a bot-granted command (HB-0732), which shows it exactly the parameters at that level.
+		[[nodiscard]] std::uint16_t command_role(const client_session& session, std::uint16_t command_id) const;
+#ifdef DEF_CLAUDE_TESTING
+		// HB-0732: the commands a bot session may run with no GM role - the item and character tools test agents
+		// set themselves up with; never /teleport, /god, /spawn, /reload or /removeitem.
+		static constexpr std::array bot_granted_commands = {
+			hb::shared::game::chat_command_id::create_item, hb::shared::game::chat_command_id::set_level,
+			hb::shared::game::chat_command_id::set_stats, hb::shared::game::chat_command_id::learn_spell,
+			hb::shared::game::chat_command_id::forget_spell};
+		[[nodiscard]] static bool bot_granted(const client_session& session, std::uint16_t command_id);
+#endif
+		// The chat_commands cache resource for one session (resource 19 is per session): the commands at its role,
+		// plus its bot grants in Debug builds.
+		[[nodiscard]] std::vector<std::uint8_t> chat_commands_blob(const client_session& session) const;
 		// Pushes the session's chat_commands resource as a cache_update (world enter; a role change).
 		void send_chat_commands(client_session& session);
 		// HB-0479, world enter: a session in GM mode is told so itself (entity_gm_mode_changed, own id, 1), once.

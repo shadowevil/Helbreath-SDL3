@@ -4,23 +4,25 @@
 
 - **Test logins come from the PM's pool** (HB-0205, 2026-09-30). `hb_player` was built empty on 2026-09-29, so
   the old accounts (`wave2test`, `syncacc01`..`08`, `botprobe`) are gone; `pool01`..`pool10` (characters
-  `Pool01`..`Pool10`) replace them. **Request one from the PM** (SendMessage to `main`): it checks one out,
-  which resets that character to the standard kit, and replies with the names; read the password through
+  `Pool01`..`Pool10`) replace them. **Request one from the PM** (SendMessage to `main`): it checks one out
+  (a plain character, not kitted), and replies with the names; read the password through
   `src/tools/test_accounts/test_accounts.py password` (flags: `2b-reusable-flows.md`, "Test accounts"). Make your own account through the client's
   **New Account page** (or over the wire: `account_create_request` / `character_create_request`) only when the
   PM says the pool is exhausted, and say so in your report. Passwords are hashed, so an existing account's
   cannot be recovered. Never touch `ShadowEvil` if it exists - it is the user's.
-- **The kit fixture is parameterized, and the pool runs it for you** (HB-0190, 2026-09-30). Nothing in
-  `stage/server/db/dev/player_test_kit_fixture.sql` names an account: it takes `@kit_account` and
-  `@kit_character`, set in the same session, and refuses with
-  `kit_account_and_character_not_set_nothing_was_changed` or `kit_character_missing_nothing_was_changed`.
-  The PM's `checkout` / `kit` runs exactly this (never a substituted copy), with the character out of the world:
-  `python src/tools/scripts/db_schemas.py --allow-write --schema hb_player --query "SET @kit_account = '<account>', @kit_character = '<Character>'" --input-file stage\server\db\dev\player_test_kit_fixture.sql`.
-  You only read the result (SELECT). The other hand-run fixtures in `stage/server/db/dev/`
-  (`player_chat_faction_fixture.sql`, `player_multi_client_sync_fixture.sql`, `..._gear_fixture.sql`) are MySQL
-  since P6, run with `python src/tools/scripts/db_schemas.py --allow-write --schema hb_player --input-file <file>`; the sync one still copies a
-  password from a `wave2test` account and refuses by name without it. A new character has no faction (faction
-  selection is unbuilt and `characters.faction` has no writer), so a faction test uses the faction fixture.
+- **Kits are retired** (HB-0732, 2026-10-23): the test-kit and item-granting fixtures are gone, and the pool
+  characters are not kitted. After entering the world, equip your character with the **bot chat commands**.
+  A client driven by an MCP agent is flagged as a bot (HB-0723, Debug builds only); on a Debug world server a
+  bot may run these with no GM role, targeting only itself or another bot (a GM, role 50, has them on any
+  server): `/createitem` (items), `/setlevel <level> [player]` (clamped to the level cap, 19 for a traveler),
+  `/setstats <str> <vit> <dex> <int> <mag> <spi> <agi> [player]` (each 10..200; refused if the level has not
+  earned the points), `/learnspell <spell|all> [player] [force]` (INT/SPI enforced unless `force`),
+  `/forgetspell <spell> [player]`. Chat commands share a rate limit: 3 at once, then one every 2 s, so space
+  them out. Say in the report that level, stats, items and spells were granted, not earned.
+- **Hand-run fixtures** in `stage/server/db/dev/`: only `player_chat_faction_fixture.sql` remains (MySQL since
+  P6; run with `python src/tools/scripts/db_schemas.py --allow-write --schema hb_player --input-file <file>`,
+  PM only). A new character has no faction (faction selection is unbuilt and `characters.faction` has no
+  writer, and no command sets one), so a faction test uses this fixture.
 - **Shops are a walk away.** Every interactable NPC (`tom`, `gandalf`, `shopkeeper_weapon`, `marta`)
   lives on an interior; the town map's spawns are all `interactable=0`. Route from the spawn:
   `default` -> `arefarm` via tiles (80-82,75-76), then `arefarm` -> `bsmith_1f` via (73-75,86-87)

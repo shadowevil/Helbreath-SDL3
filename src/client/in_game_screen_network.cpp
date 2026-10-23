@@ -338,6 +338,15 @@ namespace hb::client
 				}
 				continue;
 			}
+			// GM /forgetspell revokes a book entry (HB-0732); owner-only, any phase
+			if (id == hb::shared::net::message_id::spell_forgotten)
+			{
+				if (const auto forgotten = hb::shared::net::spell_forgotten::deserialize(incoming))
+				{
+					apply_spell_forgotten(forgotten->spell_id);
+				}
+				continue;
+			}
 			// Gear-granted spells (HB-0643) follow the spell_learned burst at entry, so they too land in any phase.
 			if (id == hb::shared::net::message_id::spell_grants)
 			{

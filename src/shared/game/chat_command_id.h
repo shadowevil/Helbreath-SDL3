@@ -23,6 +23,10 @@ namespace hb::shared::game
 		rocks = 9,       // HB-0676: /rocks [map] - the map's rock spawner, to the console log
 		teleport = 10,   // HB-0678: /teleport [on|off] - a GM's middle click teleports them
 		god = 11,        // HB-0724: /god [on|off] - no harm lands on the GM and no creature hunts them
+		set_level = 12,    // HB-0732: /setlevel <level> [player]
+		set_stats = 13,    // HB-0732: /setstats <str> <vit> <dex> <int> <mag> <spi> <agi> [player]
+		learn_spell = 14,  // HB-0732: /learnspell <spell|all> [player] [force]
+		forget_spell = 15, // HB-0732: /forgetspell <spell> [player]
 #ifdef DEF_CLAUDE_TESTING
 		// the self-tests' command: no hb_world row ever carries it
 		self_test_probe = 0xFFFF,

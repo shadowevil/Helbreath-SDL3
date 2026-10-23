@@ -27,7 +27,8 @@ namespace hb::server::chat_commands
 			result.args = {std::string(fail_creature_key)};
 			return result;
 		}
-		const bool with_modifiers = args.size() > modifiers_at && args[modifiers_at].number != 0;
+		const bool with_modifiers =
+			hb::shared::game::has_argument(args, modifiers_at) && args[modifiers_at].number != 0;
 		const int placed =
 			context.world.spawn_creature(context.character_id, tmpl->id, static_cast<int>(amount), with_modifiers);
 		if (placed <= 0)

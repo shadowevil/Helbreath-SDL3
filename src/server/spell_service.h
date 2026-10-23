@@ -22,6 +22,9 @@ namespace hb::server
 	// The wire ceiling (spell_beat::offset_ms is a u16); an authored beat_step_ms above this is clamped at load.
 	inline constexpr int max_beat_offset_ms = std::numeric_limits<std::uint16_t>::max();
 
+	// The word /learnspell takes for every spell (HB-0732); a spell of that name is reached by id only.
+	inline constexpr std::string_view spell_ref_all = "all";
+
 	// What an outcome DRAWS, apart from what it does (spell_outcomes.emits_beats; spells.md 4.42). The values
 	// are hb_world's, never renumbered; an unknown one repairs to per_tile at load.
 	enum class beat_draw_mode : std::uint8_t

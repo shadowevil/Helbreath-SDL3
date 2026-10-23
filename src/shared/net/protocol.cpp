@@ -3262,6 +3262,22 @@ namespace hb::shared::net
 		});
 	}
 
+	message spell_forgotten::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_u16(spell_id);
+		return writer.take();
+	}
+
+	std::optional<spell_forgotten> spell_forgotten::deserialize(const message& received)
+	{
+		return read_exact_message<spell_forgotten>(received, [](payload_reader& reader, auto& value)
+		{
+			value.spell_id = reader.read_u16();
+			return true;
+		});
+	}
+
 	// ONE ENTRY IS 6 BYTES: u8 mastery_id, u8 mastery, u32 progress (HB-0489).
 	message character_masteries::serialize() const
 	{

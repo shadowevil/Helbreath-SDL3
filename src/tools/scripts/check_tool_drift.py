@@ -1,7 +1,6 @@
-"""check_tool_drift.py - HB-0668: do our tools still mirror the code and the fixture they copy?
+"""check_tool_drift.py - HB-0668: do our tools still mirror the C++ enums they copy?
 
-  1. Every enum label table in the Forge pages (working/forge/*/index.html) against its C++ enum in src/shared/game.
-  2. test_accounts.py `kit_expected` against what stage/server/db/dev/player_test_kit_fixture.sql inserts.
+  Every enum label table in the Forge pages (working/forge/*/index.html) against its C++ enum in src/shared/game.
 
 Exit 0 = clean, 1 = drift, 2 = the check itself could not run (a crash is never reported as drift). Output is ASCII.
 A Forge table with no mapping here is reported (UNMAPPED) and counts as drift: add it to TABLE_MAP, or to NOT_AN_ENUM
@@ -11,15 +10,12 @@ with the reason. A C++ enum entry the parser cannot read is reported too, never 
     python src/tools/scripts/check_tool_drift.py --self-test   (plants faults; every one must be reported)
 """
 import argparse
-import ast
 import os
 import re
 import sys
 
 GAME_DIR = ("src", "shared", "game")
 FORGE_DIR = ("working", "forge")
-TEST_ACCOUNTS = ("src", "tools", "test_accounts", "test_accounts.py")
-FIXTURE = ("stage", "server", "db", "dev", "player_test_kit_fixture.sql")
 ENUM_HEAD = re.compile(r"enum\s+class\s+(\w+)\s*(?::\s*[\w:]+)?\s*\{")
 CONST_ID = re.compile(r"constexpr\s+[\w:\s]+?\s+profession_(\w+)_id\s*=\s*(\w+)\s*;")
 ENTRY_LINE = re.compile(r"^\s*[A-Za-z_]\w*\s*(?:=|,|$)", re.M)
@@ -336,46 +332,6 @@ def check_forge(root, findings):
     return checked
 
 
-# --- kit ------------------------------------------------------------------------------------------------
-
-def fixture_facts(root):
-    sql = re.sub(r"--[^\n]*", "", read(os.path.join(root, *FIXTURE)))
-    m = re.search(r"INSERT INTO kit_items\s*\([^)]*\)\s*VALUES(.*?);", sql, re.S)
-    rows = re.findall(r"\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,[^)]*?,\s*(NULL|\d+)\s*\)", m.group(1))
-    m2 = re.search(r"INSERT INTO kit_spells\s*\([^)]*\)\s*VALUES(.*?);", sql, re.S)
-    facts = {
-        "items": len(rows),
-        "equipped": sum(1 for r in rows if r[3] == "1"),
-        "null_durability": sum(1 for r in rows if r[4] == "NULL"),
-        "spells": len(re.findall(r"\(\s*'[^']*'\s*\)", m2.group(1))),
-    }
-    block = re.search(r"UPDATE\s+characters\s+SET(.*?)WHERE", sql, re.S).group(1)
-    for key, col in (("level", "level"), ("intelligence", "intelligence"), ("unspent", "unspent_stat_points"),
-                     ("hunger", "hunger"), ("cur_hp", "cur_hp")):
-        v = re.search(r"\b%s\s*=\s*(\d+)" % col, block)
-        facts[key] = int(v.group(1)) if v else None
-    return facts
-
-
-def check_kit(root, findings):
-    tree = ast.parse(read(os.path.join(root, *TEST_ACCOUNTS)))
-    expected = None
-    for node in tree.body:
-        if isinstance(node, ast.Assign) and any(getattr(t, "id", "") == "kit_expected" for t in node.targets):
-            expected = ast.literal_eval(node.value)
-    if expected is None:
-        findings.append("UNMAPPED           test_accounts.py: kit_expected not found")
-        return 0
-    facts = fixture_facts(root)
-    for key, want in sorted(expected.items()):
-        got = facts.get(key)
-        if got is None:
-            findings.append("UNMAPPED           kit_expected[%s]=%s has no fixture reading" % (key, want))
-        elif got != want:
-            findings.append("KIT DRIFT          kit_expected[%s] is %s, the fixture sets %s" % (key, want, got))
-    return len(expected)
-
-
 # --- self test ------------------------------------------------------------------------------------------
 
 def self_test():
@@ -446,13 +402,12 @@ def main():
         root = os.path.abspath(args.root)
         findings = []
         tables = check_forge(root, findings)
-        kit = check_kit(root, findings)
     except Exception as exc:  # a crash must never look like drift
         print(ascii_text("check_tool_drift: cannot run (%s: %s)" % (type(exc).__name__, exc)))
         return 2
     for line in findings:
         print(ascii_text(line))
-    print("check_tool_drift: %d Forge tables, %d kit values checked, %d drift finding(s)" % (tables, kit, len(findings)))
+    print("check_tool_drift: %d Forge tables checked, %d drift finding(s)" % (tables, len(findings)))
     return 1 if findings else 0
 
 

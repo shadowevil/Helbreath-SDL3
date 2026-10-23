@@ -2,12 +2,16 @@
 
 #include "server/chat_commands/chat_command_manager.h"
 #include "server/chat_commands/cmd_create_item.h"
+#include "server/chat_commands/cmd_forget_spell.h"
 #include "server/chat_commands/cmd_gm.h"
 #include "server/chat_commands/cmd_god.h"
+#include "server/chat_commands/cmd_learn_spell.h"
 #include "server/chat_commands/cmd_reload.h"
 #include "server/chat_commands/cmd_remove_item.h"
 #include "server/chat_commands/cmd_reply.h"
 #include "server/chat_commands/cmd_rocks.h"
+#include "server/chat_commands/cmd_set_level.h"
+#include "server/chat_commands/cmd_set_stats.h"
 #include "server/chat_commands/cmd_spawn.h"
 #include "server/chat_commands/cmd_teleport.h"
 #include "server/chat_commands/cmd_to.h"
@@ -30,6 +34,10 @@ namespace hb::server::chat_commands
 		manager.add<cmd_rocks>(chat_command_id::rocks);
 		manager.add<cmd_teleport>(chat_command_id::teleport);
 		manager.add<cmd_god>(chat_command_id::god);
+		manager.add<cmd_set_level>(chat_command_id::set_level);
+		manager.add<cmd_set_stats>(chat_command_id::set_stats);
+		manager.add<cmd_learn_spell>(chat_command_id::learn_spell);
+		manager.add<cmd_forget_spell>(chat_command_id::forget_spell);
 	}
 
 } // namespace hb::server::chat_commands

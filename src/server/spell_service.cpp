@@ -782,6 +782,12 @@ namespace hb::server
 					}
 				}
 			}
+			if (spell.spell_name == spell_ref_all)
+			{
+				log::warning("spells: '{}' (id {}) carries the name /learnspell reserves for every spell - a GM "
+				             "command reaches it by id only (HB-0732)",
+				             spell.spell_name, spell.id);
+			}
 			m_by_name.emplace(spell.spell_name, spell.id);
 			m_spells.emplace(spell.id, std::move(spell));
 		}
