@@ -1,7 +1,7 @@
 {
   "id": "HB-0729",
   "summary": "Bobber splash plays on the catch instead of the cast; play it on both",
-  "status": "in_progress",
+  "status": "done",
   "severity": "low",
   "owner_area": "client",
   "target_patch": "next",
@@ -11,11 +11,13 @@
   ],
   "author": "pm",
   "created": "2026-10-23T03:24:52Z",
-  "updated": "2026-10-23T03:24:52Z",
+  "updated": "2026-10-23T03:54:01Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "8959cfa4"
+    ],
     "files": [],
     "tickets": []
   },
-  "body": "The bobber splash plays when a fish is caught, not when the line is cast. The user wants it at both points (2026-10-22): once when the cast lands, and once when the line ends in a catch or a loss.\n\n**Done when:** the splash plays once on the cast (the bobber appearing) and once on a catch or a lost fish, for the owner; viewers keep hearing the cast splash; the user confirms by ear.\n\nSource: user hand test after the merge of PR #29.\n"
+  "body": "The bobber splash plays when a fish is caught, not when the line is cast. The user wants it at both points (2026-10-22): once when the cast lands, and once when the line ends in a catch or a loss.\n\n**Done when:** the splash plays once on the cast (the bobber appearing) and once on a catch or a lost fish, for the owner; viewers keep hearing the cast splash; the user confirms by ear.\n\nSource: user hand test after the merge of PR #29.\n\n**Closed, 2026-10-22, on 8959cfa4:** a catch or a loss now plays `fishing_cast_splash` at the bobber; a cancel stays silent. Verified on the Debug build in a bridge journal with pool01: a `sound_play effect_fishing_cast_splash` for the owner on each of 4 casts after `fishing_state accepted`; `lost` -> `ui_failure` + splash (3 times); `caught` -> `ui_success`, `char_cheer_male`, `ui_fishing_success` + splash (once). The missing cast splash did not reproduce. On that build the cast splash fires every time, and a cast the server refuses (profession not learned) sends no `fishing_state`, so no splash. check_lang_keys found 0 unresolved and smoke_test passed.\n"
 }

@@ -1,7 +1,7 @@
 {
   "id": "HB-0730",
   "summary": "Widen the fishing wait from about 3-10 s to 10-30 s",
-  "status": "in_progress",
+  "status": "done",
   "severity": "low",
   "owner_area": "server",
   "target_patch": "next",
@@ -11,11 +11,13 @@
   ],
   "author": "pm",
   "created": "2026-10-23T03:25:36Z",
-  "updated": "2026-10-23T03:25:36Z",
+  "updated": "2026-10-23T03:54:01Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "8959cfa4"
+    ],
     "files": [],
     "tickets": []
   },
-  "body": "Fishing waits are too short: the user puts the time from cast to the real pull at about 3-10 s and wants it widened to 10-30 s (2026-10-22). The wait comes from the server's catch-chance climb in src/server/fishing_rules.h (a gain per 500 ms tick, scaled by mastery minus difficulty, capped at 99%) and the nibble cadence.\n\n**Done when:** the measured wait distribution (self-test or simulation over the constants) puts the real pull between 10 and 30 s across fish difficulties and mastery levels, with mastery still making fish easier; the user confirms in play.\n"
+  "body": "Fishing waits are too short: the user puts the time from cast to the real pull at about 3-10 s and wants it widened to 10-30 s (2026-10-22). The wait comes from the server's catch-chance climb in src/server/fishing_rules.h (a gain per 500 ms tick, scaled by mastery minus difficulty, capped at 99%) and the nibble cadence.\n\n**Done when:** the measured wait distribution (self-test or simulation over the constants) puts the real pull between 10 and 30 s across fish difficulties and mastery levels, with mastery still making fish easier; the user confirms in play.\n\n**Closed, 2026-10-22, on 8959cfa4:**\n- **The wait:** the first nibble comes at 10-12 s, the chance divisor goes from 40 to 200, and at 30 s the fish either bites or the line is lost, 50/50 (user: \"Cap is a 50/50 if the fish bites please\").\n- **Self-test:** world 3163/3163. Block 8c2 resolved 80 casts between 10.1 s and 30.1 s, with both cap outcomes.\n- **Simulated medians, before and after:** 3.6-9.1 s became 11.3-22.1 s.\n- **Review:** passed with no defects.\n- **Client:** a viewer's first fake dip now waits 10-12 s to match.\n"
 }
