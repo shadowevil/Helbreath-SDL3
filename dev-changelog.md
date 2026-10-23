@@ -6,6 +6,11 @@
 
 - hb_world data migration 0135 (`0135_ore_and_gemstone_items.sql`) adds the seven ore and crystal items 187-193 with their enUS name rows, and sets the 30 gems 157-186 to material gemstone (11).
 
+**Changed**
+
+- hb_world data migration 0136 (`0136_mining_drop_tables_and_hit_ratio.sql`) sets the gem values by rank (Crude 1000 doubling to Perfect 16000) and Mithril Ore to 600. It adds mining drop tables 9-28 (150 entries, weight = 48000 / value so each item pays the same on average; T1 coal/iron, T2 adds silver/gold/crystal and the rock's crude gem, T3 bronze, T4 mithril, T5 crystal plus all six crude gems) and repoints rocks 1033-1037 and 1039-1056 to them; gem tables 1-7 stay, unreferenced.
+- 0136 hit ratio: drop chance 300 permille at the requirement to 800 at skill 400 (T5 1036 flat 500), multiplied by the existing harvest roll, so a strike drops about 3% of the time at a new tier and 80% at skill 400.
+
 ### Client
 
 **Added**

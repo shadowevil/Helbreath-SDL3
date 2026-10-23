@@ -7,6 +7,9 @@
 
 **Changed**
 
+- Mining now drops ores by rock tier: coal and iron at first, then silver, gold, crystal and the rock's gem, with bronze and mithril on the deeper rocks, and crystal and every gem from the highest tier.
+- How often a swing finds something grows with your Mining skill, from rare at a new rock tier to most swings at the top.
+- Gems are worth far more and climb with their quality, and Mithril Ore is now worth 600.
 - Gems now show Gemstone as their material.
 
-Summary: The mining ores are in the game as items, ready for mining to drop them, and gem and ore tooltips are labelled. (2026-10-22)
+Summary: Mining drops real ores and gems by rock tier, finding more as your skill grows, and gems are now valuable. (2026-10-22)
