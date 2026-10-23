@@ -116,6 +116,7 @@ namespace hb::shared::game
 		fish = 8,    // fish food
 		paper = 9,   // scrolls (HB-0524)
 		rock = 10,   // non-metal mined matter (coal)
+		gemstone = 11, // cut or raw gemstone (crystal, ruby, ...)
 		// chain, plate, ... added as items need them
 	};
 
