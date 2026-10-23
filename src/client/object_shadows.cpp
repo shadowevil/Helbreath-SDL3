@@ -2,6 +2,7 @@
 
 #include "client_config.h"
 
+#include "shared/util/config.h" // dump_authored_json
 #include "shared/util/log.h"
 
 #include <nlohmann/json.hpp>
@@ -460,7 +461,7 @@ namespace hb::client::object_shadows
 				error = "cannot open " + scratch_path.string();
 				return false;
 			}
-			file << document.dump(1, '\t') << '\n';
+			file << hb::shared::config::dump_authored_json(document) << '\n';
 			file.close();
 			if (!file)
 			{

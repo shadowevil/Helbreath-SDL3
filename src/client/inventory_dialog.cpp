@@ -9,6 +9,7 @@
 #include "item_catalog.h"
 #include "item_text.h" // grouped_number (the stack count) + display_name (the name a slot row reports)
 #include "item_ui_constants.h"
+#include "item_use_state.h" // is_fishing_rod
 #include "screen.h"
 #include "sprite.h"
 #include "ui_colors.h"
@@ -486,8 +487,10 @@ namespace hb::client
 			{
 				continue;
 			}
-			// HB-0666: a non-equippable item whose effect fires on use (the cooking kit, a tool) is used too
-			if (item.item_type == consumable || (item.equip_position == 0 && has_use_effect(item, ctx)))
+			// HB-0666: a non-equippable item whose effect fires on use (the cooking kit, a tool) is used too;
+			// HB-0715: so is a fishing rod, which arms a cast
+			if (item.item_type == consumable || (item.equip_position == 0 && has_use_effect(item, ctx))
+			    || (item.equip_position == 0 && is_fishing_rod(item.item_sub_type)))
 			{
 				if (m_on_use)
 				{

@@ -1,0 +1,23 @@
+{
+  "id": "HB-0726",
+  "summary": "Authored JSON to tabs, no empty lines, one line ending: fix writers and reformat files",
+  "status": "in_progress",
+  "severity": "medium",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [
+    3,
+    16,
+    4,
+    13
+  ],
+  "author": "pm",
+  "created": "2026-10-23T01:25:40Z",
+  "updated": "2026-10-23T01:51:33Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "Every JSON we author has to follow the new standard: tab indentation, no empty lines, one line ending (user rule, 2026-10-22; `CLAUDE.md` code section and `coding_standards` sect. 12). Today the writers emit 2-space indentation, and `items.hba` `data/items.json` is double-spaced: every CRLF is followed by an extra CRLF.\n\nMeasured 2026-10-22:\n\n| what | count | notes |\n|---|---|---|\n| loose JSON checked (tracked, plus `stage/`, `bin/client`, `bin/server`) | 684 | - |\n| loose JSON failing | 48 | all space-indented, none with empty lines: `bin/client/client.json` and `logistics.json`; `bin/server/worldserver.json`, `worldserver.local.json` and `loginserver.json`; `bin/server/scripts/*.json` with their `metadata/*.state.json`; `.claude/metrics/baseline_2026-10-20.json`; `src/tools/npc_builder/sample_plate_swordsman.json` |\n| C++ writers on 2 spaces | 6 | all through `hb::shared::config::json_indent_spaces = 2` (`src/shared/util/config.h:20`): `client_config.cpp:38`, `client_logistics.cpp:180`, `config.cpp:25/279`, `entity_registry.cpp:98`, `script_state.cpp:369`, `script_settings.cpp:57` |\n| Python writers | several | `indent=2` in `item_atlas_editor.py:112`; also in `test_accounts.py`, `bake_fish.py`, `npc_builder/*`, `agent_mcp`/`hb_driver`, `server_config.py`, `verify_servers.py` (some are HTTP replies, not files) |\n| `.hba` JSON entries | unknown | `items.json` known bad; the other archives are unsurveyed |\n\n`.claude/tickets/*.json` is out of scope: the ticket system owns that format, and the request goes to Ticket Master.\n\n**Done when:**\n- every file writer emits tabs, with no empty lines and one line ending;\n- every authored JSON, loose or in a `.hba`, reformats as a no-op with identical `json.loads` output;\n- the client and servers build and boot with the reformatted files.\n\nSource: PM survey `.claude/scratch/pm/jsonfmt/survey.py`, 2026-10-22.\n\n**Progress, 2026-10-22:**\n\n- **Writers:**\n  - Python file writers use `indent=\"\\t\"` with `newline=\"\\n\"`: `client_files`, `common`, `test_accounts`, `npc_builder` bake/serve/tint_drafts, `bake_fish`, `item_atlas_editor`, `verify_servers` and `frame_namer`.\n  - C++: `json_indent_spaces` is replaced by `json_indent_width`/`json_indent_char` and `dump_authored_json`. Every C++ file writer now opens in binary (LF). The config self-test checks this; the world self-test passes 3159/3159.\n- **Loose files:** 48 reformatted; the rescan shows 0 bad of 684.\n  - `worldserver.json` was regenerated: the tracked copy was stale and missing the critical_strikes keys, among others.\n  - `loginserver.json` was kept, reformatted; a regeneration differs only in its random `password_pepper`.\n  - Both servers boot clean on the reformatted configs and scripts.\n- **.hba JSON:** 3463 entries surveyed; 26 rewritten by a structural JSONC re-indent (tabs per bracket depth, comments kept).\n  - Each was proven: stripped lines identical, and the data parses identical with comments removed.\n  - Byte-verified after save. The other 3437 re-indent to identical bytes.\n  - Deployed to `bin/client`.\n- **Review:** passed (Sonnet); its nits were fixed or queued (`object_shadows.cpp` helper).\n- **Out of scope:** `.claude/tickets/*.json` keep 2-space indent; that format belongs to the ticket system, and the request went to Ticket Master.\n- **Still open:** a client boot check on the reformatted assets.\n"
+}

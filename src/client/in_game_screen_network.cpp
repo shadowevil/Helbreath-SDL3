@@ -46,6 +46,7 @@ namespace hb::client
 		case msg::entity_subtitle_changed: // names an entity the buffered appear may introduce
 		case msg::object_appeared:
 		case msg::placed_object_lifetimes: // names objects the buffered appear introduces
+		case msg::fishing_bobbers:         // HB-0715: names fishers the buffered appear introduces
 		case msg::object_vanished:
 		case msg::ground_item_appeared:
 		case msg::ground_item_vanished:
@@ -1020,6 +1021,14 @@ namespace hb::client
 				{
 					handle_cook_progress(incoming);
 				}
+				else if (id == hb::shared::net::message_id::fishing_state)
+				{
+					handle_fishing_state(incoming); // HB-0715: our own line
+				}
+				else if (id == hb::shared::net::message_id::fishing_bobbers)
+				{
+					handle_fishing_bobbers(incoming); // HB-0715: other players' bobbers
+				}
 				else if (id == hb::shared::net::message_id::object_dialog_open)
 				{
 					if (const auto open = hb::shared::net::object_dialog_open::deserialize(incoming))
@@ -1120,6 +1129,13 @@ namespace hb::client
 						const auto code = static_cast<hb::shared::net::notice_code>(notice->code);
 						apply_cast_notice(code);
 						drop_refused_purchase(code);
+						// HB-0715: a refused cast never answers a cancel, so the quiet it armed must not hide a later
+						// interruption (server refusals only: our own aim refusals sent nothing)
+						if (m_fishing_cast_pending > 0.0 && is_fishing_refusal(code))
+						{
+							m_fishing_cast_pending = 0.0;
+							m_fishing_cancel_quiet = 0.0;
+						}
 						show_notice(code, notice->subject_item_id);
 #ifdef DEF_CLAUDE_TESTING
 						// an object request answered with a refusal (range, level, faction, item, cooldown)

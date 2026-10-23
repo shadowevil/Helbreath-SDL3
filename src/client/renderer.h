@@ -178,6 +178,8 @@ namespace hb::client
 		float room_cap = 1.0f;   // the mask alpha's full scale: px of room to the nearest edge
 		float edge_clearance = 0.0f; // px a refracted sample keeps from an edge (sub-sample spread + texel reach)
 		float fish_gain = 0.0f;  // HB-0721: the fish layer's weight; 0 = nothing was drawn into it this frame
+		float rain = 0.0f;       // HB-0727: the share of the drop field's cells that drop (0 = dry, no drops)
+		float rain_time = 0.0f;  // HB-0727: the drops' clock, real seconds
 	};
 
 	// Which pixels of a ground-level draw the occluder stamp lets through (HB-0355). The stamp only says which large

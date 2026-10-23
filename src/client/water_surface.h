@@ -47,8 +47,9 @@ namespace hb::client
 		[[nodiscard]] bool prepare(renderer& target, int origin_x, int origin_y, int view_width, int view_height,
 		                           double frame_seconds);
 		// Runs the pass over the ground already drawn in the world layer, adding the fish layer at `fish_gain`
-		// (0 = none drawn this frame). Only after a prepare that returned true.
-		void draw(renderer& target, float fish_gain);
+		// (0 = none drawn this frame) and the rain's drops at `rain01` (HB-0727, 0 = dry). Only after a prepare that
+		// returned true.
+		void draw(renderer& target, float fish_gain, float rain01);
 
 		// HB-0721, the fish's steering: signed px to the waterline at a world pixel, bilinear over the baked chunks'
 		// field (water_bake::steer_field). Dry land and a chunk not baked yet read as the far bank. Main thread only.

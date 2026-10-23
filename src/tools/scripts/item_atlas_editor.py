@@ -109,7 +109,7 @@ class handler(http.server.BaseHTTPRequestHandler):
             incoming = json.loads(body)
             doc = load_items()
             doc["displays"] = incoming["displays"]
-            items_path.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
+            items_path.write_text(json.dumps(doc, indent="\t") + "\n", encoding="utf-8", newline="\n")
             self._send(b"ok", "text/plain")
             return
         self.send_response(404)

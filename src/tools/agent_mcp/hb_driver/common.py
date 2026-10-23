@@ -127,7 +127,7 @@ def read_server_config(path):
 def write_json_file(path, value):
 	os.makedirs(os.path.dirname(path), exist_ok=True)
 	with open(path, "w", encoding="utf-8", newline="\n") as handle:
-		json.dump(value, handle, indent=2, sort_keys=True)
+		json.dump(value, handle, indent="\t", sort_keys=True)
 		handle.write("\n")
 
 

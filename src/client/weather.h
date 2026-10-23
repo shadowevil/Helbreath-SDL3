@@ -150,6 +150,11 @@ namespace hb::client
 
 		[[nodiscard]] double clouds01() const { return m_clouds01; }
 		[[nodiscard]] double weather01() const { return m_weather01; }
+		// HB-0727: how hard it rains, 0 (dry) .. 1 (the thunderstorm's drop count); the drops on water follow it
+		[[nodiscard]] float rain01() const
+		{
+			return static_cast<float>(m_tuning.drop_count) / static_cast<float>(weather_tunings.back().drop_count);
+		}
 
 	private:
 		struct drop

@@ -255,8 +255,16 @@ namespace hb::shared::net
 		despawn_placed_object_request = 0x022C, // client: my placed object goes (it lingers its 5 s tail)
 		gm_teleport_request = 0x022D,           // client: GM click-teleport to this tile on my map (HB-0678)
 		gm_teleport_visual = 0x022E,            // server -> observers: a GM stepped from one tile to another (HB-0678)
+		// HB-0715 fishing (layouts at the structs). Ids MEASURED free on 2026-10-22; declared outside the Debug-only
+		// block below so Debug and Release carry the same ids.
+		fishing_cast_request = 0x0230,   // client: cast my rod at this water point
+		fishing_strike_request = 0x0231, // client: strike now, aimed at this bobber event
+		fishing_cancel_request = 0x0232, // client: reel in my line
+		fishing_state = 0x0233,          // server -> the OWNER ONLY: what the line is doing
+		fishing_bobbers = 0x0234,        // server -> viewers: other players' bobbers that changed, bundled
 #ifdef DEF_CLAUDE_TESTING
-		// LAST id on purpose: Release keeps every other id unchanged. Compiled on both sides in Debug builds only.
+		// Debug-only id. Every id is explicit, so Release keeps every other id unchanged. Compiled on both sides in
+		// Debug builds only.
 		agent_flags = 0x022F, // client: this session is an MCP-driven testing agent (HB-0723)
 #endif
 	};
@@ -3268,6 +3276,10 @@ namespace hb::shared::net
 		cook_interrupted = 54,         // the craft in hand ended (moved, hit, attacked or cast): nothing consumed
 		// HB-0670: subject_item_id carries the PROFESSION id the placing item needs (not an item id).
 		placement_requires_profession = 55, // refused: the placing item's profession is not learned
+		// HB-0715 fishing (fishing_cast_request); a refused cast sends the notice alone, no fishing_state:
+		fishing_not_water = 56,    // refused: the aimed point is not a water tile
+		fishing_out_of_range = 57, // refused: the aimed point is beyond the attack reach circle
+		fishing_bag_full = 58,     // refused: the cast only; the bag has room for no fish the catch table holds
 	};
 
 	// Server -> client: a brief reason an action was rejected (drop onto a full tile, pickup with a full bag,
@@ -3902,6 +3914,124 @@ namespace hb::shared::net
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<cook_progress> deserialize(const message& received);
+	};
+
+	// HB-0715 FISHING. Every x, y below is a WORLD PIXEL (the bobber sits exactly where the player clicked); the
+	// server checks the tile under it (px / tile_pixels) for water and the attack reach circle.
+
+	// Client -> server: cast the rod at this point. Layout: u64 rod_guid, i16 x, i16 y; trailing bytes refused. A cast
+	// while a line is out replaces it (cancelled/interrupted, then accepted). A refused cast answers an action_notice
+	// alone (fishing_not_water, fishing_out_of_range, fishing_bag_full, profession_not_learned,
+	// profession_tool_required, item_broken), never a fishing_state.
+	struct fishing_cast_request
+	{
+		static constexpr message_id id = message_id::fishing_cast_request;
+
+		std::uint64_t rod_guid = 0; // player_items.guid of the rod in the bag
+		std::int16_t x = 0;
+		std::int16_t y = 0;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<fishing_cast_request> deserialize(const message& received);
+	};
+
+	// Client -> server: strike. Layout: u16 event_seq, the newest fishing_state event_seq the client saw. Trailing bytes
+	// refused. The current line's pull seq, in time, is a catch; any other issued seq is spooked (a strike on a nibble,
+	// or before any pull, including before the first nibble); a seq above the newest issued is dropped and logged.
+	struct fishing_strike_request
+	{
+		static constexpr message_id id = message_id::fishing_strike_request;
+
+		std::uint16_t event_seq = 0;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<fishing_strike_request> deserialize(const message& received);
+	};
+
+	// Client -> server: reel the line in. No payload; trailing bytes refused. Answered fishing_state cancelled/none.
+	struct fishing_cancel_request
+	{
+		static constexpr message_id id = message_id::fishing_cancel_request;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<fishing_cancel_request> deserialize(const message& received);
+	};
+
+	// fishing_state.state. Wire enum: stable values.
+	enum class fishing_line_state : std::uint8_t
+	{
+		accepted = 0,  // the cast landed; the bobber floats at (x, y)
+		nibble = 1,    // a dip: striking now spooks the fish
+		pull = 2,      // the real pull: the bobber is under for window_ms; strike now
+		caught = 3,    // item_id is in the bag (the inventory_update follows); the line is in
+		lost = 4,      // reason says how; the line is in
+		cancelled = 5, // reason says how; the line is in
+	};
+
+	// fishing_state.reason. Wire enum: stable values.
+	enum class fishing_end_reason : std::uint8_t
+	{
+		none = 0,        // every non-ending state, and a cancel the player asked for
+		spooked = 1,     // lost: struck on a nibble or before any pull
+		missed = 2,      // lost: the pull window passed with no strike
+		bag_full = 3,    // lost: a fish was caught but the bag filled during the wait (never a cast refusal)
+		interrupted = 4, // cancelled: moved, hit, swung, cast, died, warped, the rod left the bag, or a recast
+	};
+
+	// Server -> the OWNER ONLY, immediate. Layout: u8 state (fishing_line_state), u8 reason (fishing_end_reason),
+	// u16 event_seq, i16 x, i16 y (the bobber's world pixel, on every state), u16 window_ms (pull only, else 0),
+	// u32 item_id (caught only, else 0) = 14 bytes. event_seq rises for the whole session and never resets per cast.
+	// Trailing bytes refused; the enums pass unchecked.
+	struct fishing_state
+	{
+		static constexpr message_id id = message_id::fishing_state;
+
+		fishing_line_state state = fishing_line_state::accepted;
+		fishing_end_reason reason = fishing_end_reason::none;
+		std::uint16_t event_seq = 0;
+		std::int16_t x = 0;
+		std::int16_t y = 0;
+		std::uint16_t window_ms = 0;
+		std::uint32_t item_id = 0;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<fishing_state> deserialize(const message& received);
+	};
+
+	// fishing_bobber_entry.state. Wire enum: stable values.
+	enum class fishing_bobber_state : std::uint8_t
+	{
+		floating = 0, // out and floating (the client may play cosmetic dips)
+		under = 1,    // the real pull: drawn fully under
+		gone = 2,     // the line is in; remove the bobber
+	};
+
+	// The most entries one fishing_bobbers message carries (a u8 count).
+	inline constexpr std::size_t max_fishing_bobbers = 0xff;
+
+	struct fishing_bobber_entry
+	{
+		std::uint32_t owner_id = 0; // the fishing player's entity id
+		std::int16_t x = 0;         // world pixel
+		std::int16_t y = 0;
+		fishing_bobber_state state = fishing_bobber_state::floating;
+
+		[[nodiscard]] bool operator==(const fishing_bobber_entry&) const = default;
+	};
+
+	// Server -> a viewer: bundled once per viewer per tick, split into further messages past max_fishing_bobbers
+	// entries. Layout: u8 count, count x {u32 owner_id, i16 x, i16 y, u8 state} = 1 + 9 per entry. Sent when a bobber
+	// changes (cast, pull, end) and when a fishing player comes into view; never to the bobber's owner (fishing_state
+	// drives it), and a non-gone entry only for an owner the viewer knows. A bobber also leaves with its owner's
+	// disappear; an entry for an unknown owner is ignored. Trailing bytes refused.
+	struct fishing_bobbers
+	{
+		static constexpr message_id id = message_id::fishing_bobbers;
+
+		std::vector<fishing_bobber_entry> entries;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<fishing_bobbers> deserialize(const message& received);
 	};
 
 	// The server warped the player to another map: load it, reset world state and snap to (x, y). Coords are

@@ -14,6 +14,7 @@ namespace hb::shared::game
 	// hb_world professions.id values the code names. Stored, so never renumbered.
 	inline constexpr std::int64_t profession_mining_id = 1;
 	inline constexpr std::int64_t profession_cooking_id = 2;
+	inline constexpr std::int64_t profession_fishing_id = 3; // HB-0715
 
 	// hb_world professions.kind (HB-0661): primary professions are taught by a path trainer, secondary ones are cheap
 	// extras (fishing, cooking). Stored, so never renumbered.

@@ -94,8 +94,8 @@ namespace hb::shared::game
 			std::error_code ignored;
 			std::filesystem::create_directories(path.parent_path(), ignored);
 		}
-		std::ofstream file(path, std::ios::trunc);
-		file << doc.dump(hb::shared::config::json_indent_spaces) << '\n';
+		std::ofstream file(path, std::ios::binary | std::ios::trunc);
+		file << hb::shared::config::dump_authored_json(doc) << '\n';
 		if (file.fail())
 		{
 			log::error("entity registry: failed to write {}", path.string());

@@ -21,8 +21,8 @@ namespace hb::shared::config
 	{
 		if (!std::filesystem::exists(config_file))
 		{
-			std::ofstream out(config_file);
-			out << defaults.dump(json_indent_spaces) << '\n';
+			std::ofstream out(config_file, std::ios::binary);
+			out << dump_authored_json(defaults) << '\n';
 			if (out.fail())
 			{
 				log::error("could not write default config: {}", config_file.string());
@@ -276,7 +276,7 @@ namespace hb::shared::config
 
 	void key_table::write_node(const node& item, const key_table& table, int depth, bool last, std::string& out)
 	{
-		const std::string indent(static_cast<std::size_t>(depth) * json_indent_spaces, ' ');
+		const std::string indent(static_cast<std::size_t>(depth) * json_indent_width, json_indent_char);
 		const std::string_view comma = last ? "" : ",";
 		if (item.spec != nullptr)
 		{
@@ -776,6 +776,12 @@ namespace hb::shared::config
 		          written.find("// The game block.") != std::string::npos &&
 		          written.find("// A map. Range: 0 or more. Terms: a b. [live]") != std::string::npos,
 		      "config table: each comment gives the description, unit, range and how the key reloads");
+
+		check(written.find("  ") == std::string::npos && written.find("\n\n") == std::string::npos &&
+		          written.find('\r') == std::string::npos && written.find("\n\t\"") != std::string::npos &&
+		          dump_authored_json(defaults).find("  ") == std::string::npos &&
+		          dump_authored_json(defaults).find("\n\n") == std::string::npos,
+		      "config table: authored JSON indents with tabs, has no blank line and one line ending");
 
 		// CHECKS: one fault per wrong type or out-of-range value, each naming its file and key.
 		const auto faults_of = [&table](const nlohmann::json& document)

@@ -38,7 +38,10 @@ rules live in `~/.claude/CLAUDE.md` and are not repeated here.
 - **Backup before modifying**: before editing or deleting any existing file, save it into a change set with
   `src/tools/scripts/backup.py` (verbs and the restore caveat: `environment.md` sect. 1.3). Keep the set until the
   change builds and the user confirms it works, then purge it. **Sets older than 48 hours are purged without
-  asking** (user rule, confirmed 2026-09-29: "48 hours").
+  asking** (user rule, confirmed 2026-09-29: "48 hours"). **Git counts as the backup** (user rule, 2026-10-22: "Backups
+  that can be retrieved from git should be fine to not backup as long as there is a way to retrieve the previous
+  edit"): a tracked file with no uncommitted changes needs no copy, since `git show HEAD:<path>` retrieves it. Back up
+  only untracked or ignored files, files with uncommitted edits, and databases.
 - **Leftover databases are dropped when found** (user rule, 2026-10-07: "Make sure we drop what is not needed
   when we detect that they are there"): `__pd_` copies once their change is confirmed (48 h sweep), stray
   `hb_verify_*` schemas after 24 h. Mechanism: `environment.md` sect. 1.3.
@@ -115,6 +118,9 @@ One line per rule here; the mechanism and examples are in `.claude/docs/coding_s
 table) and its sections - read the section you are about to write code in.
 
 - **ASCII only in source files** - code, comments and string literals.
+- **Authored JSON is formatted: tab indentation, no empty lines, one line ending throughout** (user rule,
+  2026-10-22: "when authoring any json, this below is unacceptable. it should look formatted properly with tabs
+  and no empty lines"). Writers set `indent="\t"` and control newlines; mechanism: `coding_standards` sect. 12.
 - **snake_case for every identifier**; exceptions: template params, `SCREAMING_CASE` macros, and packed wire
   structs' Hungarian fields - **only** there. Members `m_`; files lowercase snake_case; `#pragma once`.
 - **Tabs, Allman braces; the true path goes on its own line** (user rule, 2026-09-28) - never `if (x) return;`.
@@ -150,6 +156,9 @@ table) and its sections - read the section you are about to write code in.
   where values may go eventually is fine." Stand-in UI for an unbuilt system looks like a placeholder ("Skill 1",
   dashes; a "Placeholder" stamp is fine), never invented content (user, 2026-10-14: "in the future placeholder skills
   should be that, placeholders").
+- **A usable item that asks for a target shows the item-target cursor** (user rule, 2026-10-22: "We should be
+  using the target cursor, the same cursor that using an item asks for. That should be a standard for usable
+  items"), never the spell cursor; fishing included.
 - **Reuse the UI kit, never copy-paste it**: `content_box` helpers, `ui_colors.h`, `screen_context` fonts; check
   the catalogue (`coding_standards/ui-kit.md`) before writing a draw; a second copy is lifted into the kit
   (2026-10-16 audit).

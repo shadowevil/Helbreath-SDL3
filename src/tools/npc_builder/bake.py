@@ -67,7 +67,7 @@ def bake(recipe, out_dir, comp, store):
 		png_path = os.path.join(out_dir, stem + ".png")
 		save_png(sheet, png_path)
 		with open(os.path.join(out_dir, stem + ".frames.json"), "w", encoding="utf-8", newline="\n") as handle:
-			json.dump([workbench_frame(f) for f in frames], handle, indent=1)
+			json.dump([workbench_frame(f) for f in frames], handle, indent="\t")
 		info["png_bytes"] = os.path.getsize(png_path)
 		report["actions"].append(info)
 		report["pixels_composited"] += sum(f["w"] * f["h"] for f in frames)
@@ -79,7 +79,7 @@ def bake(recipe, out_dir, comp, store):
 	doll_info.update(png_bytes=os.path.getsize(doll_path), seconds=round(time.perf_counter() - doll_started, 3))
 	report["doll"] = doll_info
 	with open(os.path.join(out_dir, recipe["name"] + ".recipe.json"), "w", encoding="utf-8", newline="\n") as handle:
-		json.dump(recipe, handle, indent=1)
+		json.dump(recipe, handle, indent="\t")
 	with open(os.path.join(out_dir, "README.txt"), "w", encoding="utf-8", newline="\n") as handle:
 		handle.write(README_TEXT.format(name=recipe["name"], counts=", ".join(counts)))
 	report["notes"] = sorted(comp.notes)
@@ -90,7 +90,7 @@ def bake(recipe, out_dir, comp, store):
 		"png_bytes_out": sum(a["png_bytes"] for a in report["actions"]) + doll_info["png_bytes"],
 		"doll_seconds": doll_info["seconds"]}
 	with open(os.path.join(out_dir, "bake_report.json"), "w", encoding="utf-8", newline="\n") as handle:
-		json.dump(report, handle, indent=1)
+		json.dump(report, handle, indent="\t")
 	return report
 
 

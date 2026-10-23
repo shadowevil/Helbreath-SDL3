@@ -48,6 +48,7 @@ namespace hb::client
 		cycle_shadows,
 		minimap_zoom_in,
 		minimap_zoom_out,
+		fishing_strike, // HB-0715: strike the own bobber
 #ifdef DEF_CLAUDE_TESTING
 		debug_camera_zoom,
 		debug_grid,

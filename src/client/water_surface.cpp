@@ -45,6 +45,9 @@ namespace hb::client
 		// The shader's clock wraps so its float time keeps full precision over a long session; the foam bubbles
 		// re-roll once at the wrap, which nobody watching one bank for an hour will mind.
 		constexpr double shader_clock_period_seconds = 3600.0;
+		// HB-0727: the share of the shader's drop cells that drop at the heaviest rain; the shader's own tunables
+		// (rain_* in water_shader.h) set the cell, the ring and the splash
+		constexpr float rain_cover_max = 0.85f;
 
 		constexpr int blue_margin = 10;    // water pixels are blue-grey: blue beats red by this; pebbles do not
 		constexpr std::uint8_t full = 255;
@@ -562,7 +565,7 @@ namespace hb::client
 		return !m_visible.empty(); // none: no water ready under the view, the pass costs nothing this frame
 	}
 
-	void water_surface::draw(renderer& target, float fish_gain)
+	void water_surface::draw(renderer& target, float fish_gain, float rain01)
 	{
 		if (m_visible.empty() || !target.begin_water_mask())
 		{
@@ -588,6 +591,8 @@ namespace hb::client
 		pass.room_cap = water_bake::room_cap_px;
 		pass.edge_clearance = edge_clearance_px;
 		pass.fish_gain = fish_gain;
+		pass.rain = rain01 * rain_cover_max;
+		pass.rain_time = static_cast<float>(m_seconds);
 		target.end_water(pass);
 		evict_unused();
 	}

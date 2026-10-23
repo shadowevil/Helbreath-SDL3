@@ -47,6 +47,7 @@
 #include "status_icon_bar.h" // the status icon row above the action bar (+ its hover tooltip)
 #include "status_feed.h"     // the top-centre status feed (HB-0480)
 #include "status_overlays.h" // the colour a status casts over the entity carrying it (spells.md 4.47)
+#include "fishing_bobber.h"  // the bobbers on the water, ours and other players' (HB-0715)
 #include "tap_marker.h"      // the ring on the ground at a walk click (HB-0400)
 #include "ui_badges.h"       // badge_size - the HUD mail badge, measured once per count
 #include "ui_text_memo.h"    // face_stamp - that badge measured once per face bake
@@ -58,6 +59,7 @@
 #include "water_tiles.h"     // which tiles show water, for it
 #include "weather.h"
 #include "world_connection.h"
+#include "world_label.h"     // the world labels' plate (ground items, the bobber hint)
 #include "ui_colors.h"
 #include "world_colors.h"
 
@@ -470,11 +472,12 @@ namespace hb::client
 		static constexpr double item_use_report_window_seconds = 2.0;
 		// Alt-revealed ground-item name labels: how far above the tile centre the label sits (inks: ui_colors::ground_label_*).
 		static constexpr int ground_label_gap_pixels = 24;
-		// HB-0497, Diablo 2 style: each name sits on a dark translucent plate (no border, the tight corner), in a face
-		// this much smaller than the regular one, and labels that would collide are nudged apart vertically
-		static constexpr float ground_label_font_reduction = 3.0f; // logical px under font_regular's height
-		static constexpr int ground_label_pad_x = 3;   // plate past the text, each side (world-scaled)
-		static constexpr int ground_label_pad_y = 1;
+		// HB-0497, Diablo 2 style: each world label (world_label.h) sits on a dark translucent plate (no border, the
+		// tight corner), in a face this much smaller than the regular one; ground labels that would collide are
+		// nudged apart vertically
+		static constexpr float world_label_font_reduction = 3.0f; // logical px under font_regular's height
+		static constexpr int world_label_pad_x = 3;   // plate past the text, each side (world-scaled)
+		static constexpr int world_label_pad_y = 1;
 		static constexpr int ground_label_spacing = 1; // clear space between two nudged plates
 		// The FPS counter and the dev perf lines beneath it share one green ink.
 		static constexpr color readout_text_color = ui_colors::fps_readout_ink;
@@ -1736,6 +1739,16 @@ namespace hb::client
 		static void separate_ground_labels(std::vector<placed_label>& labels, float spacing);
 		// the label plate under a UI point, from the last drawn layout (after the nudge), or null
 		[[nodiscard]] const placed_label* ground_label_at(int ui_x, int ui_y) const;
+		// Every world label's face, style and anchor (world_label.h): ground items and the bobber hint (HB-0715).
+		struct label_point
+		{
+			float x = 0.0f;
+			float y = 0.0f;
+		};
+		[[nodiscard]] font& world_label_font(float world_scale);
+		[[nodiscard]] static world_label_style world_label_style_at(float world_scale, const color& plate);
+		// A world pixel in the labels' overlay space.
+		[[nodiscard]] label_point world_label_anchor(int world_x, int world_y) const;
 		// Which of a target's three columns a readout belongs to: direct centre, splash left or right
 		// (user, 2026-09-07). The columns stack independently.
 		enum class readout_column : std::uint8_t
@@ -1865,6 +1878,17 @@ namespace hb::client
 		// The swing alone, on the attacker: a creature's attack voice, else the weapon swing (+ a critical's voice).
 		void play_swing_sound(const hb::shared::net::attack_event& event, const hb::shared::game::entity* attacker,
 		                      const remote_entity* attacker_remote);
+		// HB-0715: a menu-type profession action's result (a cook, a catch; not a mining or woodcutting swing),
+		// 1999's rule: success = E23 + the cheer by sex, failure = E24
+		void play_profession_result(bool succeeded);
+		// HB-0715: the object_sounds.json loops: started at each bound object in hearing range, stopped past it,
+		// on depletion and when the object leaves
+		void update_object_loops();
+		void stop_object_loops();
+		std::unordered_map<std::uint32_t, voice_handle> m_object_loops; // by object instance id
+		// HB-0715: sets m_cooking.cooking and holds the cooking loop for exactly as long
+		void hold_cooking_loop(bool cooking);
+		voice_handle m_cooking_loop = invalid_voice_handle;
 		// Fires the swing (on the attacker) and, when the blow lands, the impact (on the target) plus the
 		// target's pain voice. Both weapon lookups read the ATTACKER's gear - the original's rule.
 		void play_attack_sounds(const hb::shared::net::attack_event& event,
@@ -2528,6 +2552,81 @@ namespace hb::client
 		void send_place_gameobject_request(hb::shared::game::tile_coord tile);
 		void draw_placement_ghost(renderer& target, double extra_seconds);
 		// The kit's tint colours for the ghost (valid / refused) live in world_colors.
+
+		// --- HB-0715 fishing: the rod arms a cast, a click on water casts, the bobber is struck by click or key ---
+		// the cosmetic lure's reach: the sim's authored 90 px, not a tile multiple (plans/fishing_profession.md sect. 1)
+		static constexpr float fishing_lure_radius_px = 90.0f;
+		// the cast needs open water this far from the bank (client-side cosmetics; the server checks the water flag)
+		static constexpr float fishing_open_water_px = 8.0f;
+		// a cast sent while a line is out (or another cast is pending) answers cancelled/interrupted then accepted: that
+		// cancel is silent. The window runs from the send, so a cast the flood guard drops cannot hide a later one
+		static constexpr double fishing_cancel_quiet_seconds = 1.0;
+		// the bobber's hint label: this far above the art (world px, world-scaled)
+		static constexpr float fishing_label_gap_px = 3.0f;
+		fishing_bobber m_bobbers;
+		std::uint64_t m_fishing_rod_guid = 0;   // the armed rod (0 = not armed)
+		std::uint16_t m_fishing_seq = 0;        // the newest fishing_state event_seq seen (the strike aims at it)
+		bool m_fishing_struck = false;          // one strike per line: the next answer ends it
+		double m_fishing_cancel_quiet = 0.0;    // seconds the next cancel stays silent (a recast, a death)
+		double m_fishing_cast_pending = 0.0;    // seconds a sent cast still awaits its accepted
+		// An interrupted line's notice waits this long before it shows: the server ends the line on a death before it
+		// says the player died, so a death that follows inside the hold drops the notice
+		static constexpr double fishing_interrupt_hold_seconds = 0.25;
+		double m_fishing_interrupt_hold = 0.0;  // seconds left on a held "line reeled in" (0 = none held)
+		// a cast refusal (56-58, 49, 48, 7) answers a pending cast: it ends the quiet that cast armed
+		[[nodiscard]] static bool is_fishing_refusal(hb::shared::net::notice_code code);
+		// the last line's end, for the bridge: state, reason and the caught item
+		hb::shared::net::fishing_state m_fishing_last{};
+		bool m_fishing_has_last = false;
+		// the hint label, built and measured once per state (under or not) and scale
+		std::string m_fishing_label_text;
+		bool m_fishing_label_under = false;
+		std::string m_fishing_label_source; // the lang text it was built from, so a reloaded lang.json rebuilds it
+		float m_fishing_label_scale = 0.0f;
+		float m_fishing_label_width = 0.0f;
+		// A water point's cast check: the tile under it, and why it would be refused (none = it casts).
+		struct fishing_verdict
+		{
+			float world_x = 0.0f;
+			float world_y = 0.0f;
+			hb::shared::net::notice_code refusal = hb::shared::net::notice_code::none;
+		};
+		// Arms the rod; refused with a feed line while a window or a conversation holds the player.
+		void begin_fishing(const panel_item& rod);
+		// Disarms; a line still out is reeled in. `announce` adds the "stop fishing" feed line.
+		void end_fishing(bool announce);
+		// a station, an object window, an NPC conversation or a shop: the server drops a cast under any of them
+		[[nodiscard]] bool fishing_held_by_window(); // not const: dialog_manager::is_open has no const overload
+		// the next cancelled/interrupted shows no feed line (a recast replacing the line, a death)
+		void quiet_next_fishing_cancel() { m_fishing_cancel_quiet = fishing_cancel_quiet_seconds; }
+		[[nodiscard]] fishing_verdict fishing_check(double world_x, double world_y) const;
+		// Escape / right-click disarm, a left click strikes the bobber or casts on water, the strike key strikes
+		bool handle_fishing_event(const event& incoming);
+		void send_fishing_cast(const fishing_verdict& verdict);
+		void strike_fishing();
+		void handle_fishing_state(const hb::shared::net::message& incoming);
+		void handle_fishing_bobbers(const hb::shared::net::message& incoming);
+		void update_fishing(double step_seconds);
+		// the world layer, after the water pass: the aimed spot's ring and every bobber
+		void draw_fishing(renderer& target);
+		// the overlay: the own bobber's hint ("Esc to cancel", "Click to catch")
+		void draw_fishing_label(renderer& target);
+#ifdef DEF_CLAUDE_TESTING
+		// the bridge's fishing_auto_strike: strike on the next pull (a catch) or nibble (a spook), after a delay
+		enum class fishing_auto : std::uint8_t
+		{
+			off,
+			pull,
+			nibble,
+		};
+		fishing_auto m_fishing_auto = fishing_auto::off;
+		double m_fishing_auto_delay = 0.0;   // seconds after the event
+		double m_fishing_auto_left = -1.0;   // the running countdown (< 0 = none)
+		[[nodiscard]] std::string agent_fishing_json(); // the get_state "fishing" object
+		[[nodiscard]] bool agent_fishing_auto_strike(const agent_world_request& request, std::string& reply_json,
+		                                             std::string& error);
+		void journal_fishing_state(const hb::shared::net::fishing_state& state);
+#endif
 
 		// --- HB-0661 cooking stations: the window, the craft in hand and the placed-object clocks ---
 		cooking_station_view m_cooking;

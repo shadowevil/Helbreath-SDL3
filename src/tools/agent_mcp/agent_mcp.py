@@ -1538,6 +1538,25 @@ TOOLS = [
 		},
 	},
 	{
+		"name": "hb_fishing_auto_strike",
+		"description": "Arm a strike of the own fishing bobber (HB-0715) for a deterministic test: on the next pull "
+		               "(a catch, when struck inside the window) or the next nibble (a spook), after delay_ms. One shot: "
+		               "it disarms once it fires. A pull window is 450-1050 ms, too short for a model round trip, so "
+		               "this is how a test lands a catch. Needs an armed rod (use the rod item first); 'off' drops it. "
+		               "hb_get_state's fishing object reports auto_strike, the line, the bobber's click point, a "
+		               "castable spot in reach (cast_target) and the last result. Debug only.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"on": {"type": "string", "enum": ["pull", "nibble", "off"],
+				       "description": "the event to strike on, or off"},
+				"delay_ms": {"type": "integer", "minimum": 0, "maximum": 5000,
+				             "description": "ms after that event (default 0)"},
+			},
+			"required": ["on"],
+		},
+	},
+	{
 		"name": "hb_path_bench",
 		"description": "Time the click-to-move pathfinder candidates (HB-0398) on the LIVE map from where the player "
 		               "stands: a short and a long walk, a click on ground nothing can reach and a click on a creature, "
@@ -2806,7 +2825,7 @@ BATCH_ALLOWED = {
 	# The world tools: look up what is around (entities, a tile's pixel), act on it (click an entity, walk to a
 	# tile, set the sky), so "list, click, wait" is one call.
 	"hb_entities", "hb_click_entity", "hb_tile_to_screen", "hb_walk_to", "hb_set_time_of_day", "hb_set_audio",
-	"hb_set_god", "hb_cast_at", "hb_path_bench", "hb_inject",
+	"hb_set_god", "hb_cast_at", "hb_path_bench", "hb_inject", "hb_fishing_auto_strike",
 }
 
 JOURNAL_DRAIN_KEYS = ("client", "channels", "types", "exclude_types", "max", "from_ms", "to_ms", "after_seq",
@@ -2826,6 +2845,7 @@ WORLD_TOOL_KEYS = {
 	"hb_set_time_of_day": ("client", "t01"),
 	"hb_set_audio": ("client", "master_muted", "master", "music", "effects", "persist"),
 	"hb_set_god": ("client", "on"),
+	"hb_fishing_auto_strike": ("client", "on", "delay_ms"),
 	"hb_set_status": ("client", "status", "seconds", "target_id"),
 	"hb_set_item_tint": ("client", "display_id", "rgb", "mode"),
 	"hb_cast_at": ("client", "object_id", "spell", "timeout_ms"),
@@ -2941,6 +2961,13 @@ def world_tool_problem(tool, arguments):
 				return "hb_set_audio {} must be true or false (got {!r})".format(key, arguments[key])
 	if tool == "hb_set_god" and not isinstance(arguments.get("on"), bool):
 		return "hb_set_god needs 'on': true or false (got {!r})".format(arguments.get("on"))
+	if tool == "hb_fishing_auto_strike":
+		if arguments.get("on") not in ("pull", "nibble", "off"):
+			return "hb_fishing_auto_strike needs 'on': pull, nibble or off (got {!r})".format(arguments.get("on"))
+		delay = parse_int(arguments.get("delay_ms", 0))
+		if delay is None or not 0 <= delay <= 5000:
+			return "hb_fishing_auto_strike delay_ms must be a whole number 0..5000 (got {!r})".format(
+				arguments.get("delay_ms"))
 	if tool == "hb_set_time_of_day":
 		try:
 			parse_time_of_day(arguments.get("t01"))
@@ -3673,6 +3700,14 @@ def run_world_tool(name, arguments, target):
 		text = "god {} (flags wanted {:#04x}, {})".format(
 			"ON" if result.get("god") else "off", result.get("flags_wanted", 0),
 			"sent" if result.get("sent") else "NOT sent yet - goes out when the link is up")
+		return {"content": text_content(label(target) + text)}
+
+	if name == "hb_fishing_auto_strike":
+		args = {"on": arguments["on"], "delay_ms": parse_int(arguments.get("delay_ms", 0))}
+		result, error = require_bridge(target, "fishing_auto_strike", args)
+		if error:
+			return tool_error(error)
+		text = "fishing auto strike {} (delay {} ms)".format(result.get("on"), result.get("delay_ms"))
 		return {"content": text_content(label(target) + text)}
 
 	if name == "hb_set_audio":

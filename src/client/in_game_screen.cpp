@@ -354,6 +354,11 @@ namespace hb::client
 	void in_game_screen::mark_connection_lost()
 	{
 		m_dye_tool_guid = 0; // HB-0597: the pick dies with the link; the lost-connection notice says enough
+		m_bobbers.clear();   // HB-0715: and the line; cleared first, so disarming sends no cancel down a dead link
+		end_fishing(false);
+		m_fishing_interrupt_hold = 0.0; // a held notice dies with the link too
+		stop_object_loops();            // update() stops here, so the held loops would play on
+		hold_cooking_loop(false);
 		m_phase = phase::disconnected;
 		// update() stops here, so a teleport fade would stay black over the notice: show the last view instead
 		m_warp_fade = warp_fade::none;
@@ -432,6 +437,9 @@ namespace hb::client
 		m_critical_static.clear(); // its strikes were between bodies on the map being left
 		m_arrow_shots.clear();     // ...and so were the arrows still in the air
 		m_tap_marker.clear();      // ...and the tap rings on its ground (HB-0400)
+		m_bobbers.clear();         // ...and the bobbers on its water (HB-0715)
+		m_fishing_seq = 0;         // a fresh session counts its fishing events from the start
+		m_fishing_has_last = false;
 		m_predicted_shots.clear(); // and our draws awaiting their answers
 		// The inventory is character-wide: cleared on entry, never on a warp.
 		m_owned_items.clear();
@@ -508,6 +516,8 @@ namespace hb::client
 	{
 		cancel_dye_target(); // HB-0597: a map change or teleport ends an armed dye pick
 		cancel_placing_object(true);   // HB-0660: and an armed placement
+		end_fishing(false);            // HB-0715: and an armed rod; the server ends the line
+		m_bobbers.clear();             // every bobber lay on the map just left
 		close_object_window_dialogs(); // HB-0661: and an open station (the movement lock goes with it)
 		// Snap to the destination behind full black, then drop the old map's AOI; the buffered new AOI is
 		// flagged for replay, which drains in this same frame's pump before the draw.
@@ -994,6 +1004,16 @@ namespace hb::client
 		case hb::shared::net::notice_code::cook_interrupted:
 			id = "world.notice.cook_interrupted";
 			break;
+		// HB-0715 fishing (56 / 57 / 58): a refused cast
+		case hb::shared::net::notice_code::fishing_not_water:
+			id = "world.notice.fishing_not_water";
+			break;
+		case hb::shared::net::notice_code::fishing_out_of_range:
+			id = "world.notice.fishing_out_of_range";
+			break;
+		case hb::shared::net::notice_code::fishing_bag_full:
+			id = "world.notice.fishing_bag_full";
+			break;
 		case hb::shared::net::notice_code::none:
 		default:
 			return; // nothing to show
@@ -1226,6 +1246,7 @@ namespace hb::client
 		m_connection_closed_on_purpose = true;
 		m_dye_tool_guid = 0; // HB-0597: leaving the world drops an armed dye pick
 		cancel_placing_object(false);
+		end_fishing(false); // HB-0715: and an armed rod
 		m_connection.close();
 		// the ping belonged to the world link we just dropped; leaving it would report a stale value after a
 		// logout or a character switch until the next world's first probe lands
@@ -1241,6 +1262,9 @@ namespace hb::client
 		m_player_dead = true;
 		cancel_dye_target(); // HB-0597: a dead player picks nothing
 		cancel_placing_object(true);
+		end_fishing(false); // HB-0715: nor fishes (the server ends the line)
+		quiet_next_fishing_cancel(); // and that cancel is no news beside the death
+		m_fishing_interrupt_hold = 0.0; // nor one that arrived just before it (the server ends the line first)
 		close_object_window_dialogs(); // a dead player has no station window; the server ends it too
 		// play the death animation (one-shot: it runs then holds its final frame) and drop every in-flight intent
 		// so the body holds still - no queued path, no queued/held attack, no held pickup, no lingering flinch.
@@ -1967,6 +1991,8 @@ namespace hb::client
 		update_object_depletion(step_seconds);
 		tick_placed_objects(step_seconds); // HB-0660: the placed objects' clocks
 		refresh_cooking_view(step_seconds); // HB-0661: the open station's bag counts, craft and despawn clock
+		update_fishing(step_seconds);       // HB-0715: the rod's disarm checks, the bobbers and their clocks
+		update_object_loops();              // HB-0715: the object_sounds.json loops in hearing range
 
 
 		// Hold-to-attack: the next swing as soon as the player is ready.
@@ -2343,7 +2369,7 @@ namespace hb::client
 #endif
 						if (water_shown)
 						{
-							m_water.draw(target, fish_gain);
+							m_water.draw(target, fish_gain, m_weather.rain01()); // HB-0727: drops on the water
 						}
 					}
 					else if (m_water.is_loaded())
@@ -2351,6 +2377,8 @@ namespace hb::client
 						m_water.clear(); // turned off: the chunk cache is freed
 						m_fish.clear();
 					}
+					// HB-0715: the bobbers float on the rippled water, under every sprite and lit like the ground
+					draw_fishing(target);
 				}
 #ifdef DEF_CLAUDE_TESTING
 				lap.split(frame_section::render_map);
@@ -2974,6 +3002,8 @@ namespace hb::client
 				draw_entity_overlays(target, extra_seconds);
 				// Alt-revealed ground-item name labels, in the same crisp UI overlay layer
 				draw_ground_item_labels(target);
+				draw_fishing_label(target); // HB-0715: the own bobber's hint, the same world label
+
 				// Say bubbles draw in the world pass, so the chrome clips them (chat_system.md, draw order).
 				m_say.render(target, [this, extra_seconds](std::uint32_t speaker_id, float& center_x,
 				                                           float& foot_y)

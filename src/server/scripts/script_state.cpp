@@ -366,7 +366,7 @@ namespace hb::server::scripts
 				out[std::string(shared_key)] = document->second.shared;
 			}
 			out[std::string(instances_key)] = keeps ? document->second.instances : nlohmann::json::object();
-			std::string content = out.dump(hb::shared::config::json_indent_spaces) + "\n";
+			std::string content = hb::shared::config::dump_authored_json(out) + "\n";
 			const std::uint64_t hash = hb::shared::util::fnv1a_64(content);
 			if (written != m_written.end() && written->second == hash)
 			{

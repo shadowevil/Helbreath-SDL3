@@ -125,7 +125,7 @@ class app_state:
 	def save_recipe(self, body):
 		recipe = recipe_module.clean_recipe(body["recipe"], self.catalog)
 		with open(os.path.join(cfg.RECIPE_DIR, recipe["name"] + ".json"), "w", encoding="utf-8", newline="\n") as handle:
-			json.dump(recipe, handle, indent=1)
+			json.dump(recipe, handle, indent="\t")
 		return {"saved": recipe["name"], "recipe": recipe}
 
 	def listing_locked(self):

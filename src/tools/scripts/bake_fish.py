@@ -115,8 +115,8 @@ def main():
                 landed[anim["row"]].append((centre_x - pivot_x, centre_y - pivot_y))
         name = "fish_%02d" % index
         baked.save(os.path.join(out, name + ".png"))
-        with open(os.path.join(out, name + "_frames.json"), "w", encoding="utf-8") as handle:
-            json.dump(frames, handle, indent=1)
+        with open(os.path.join(out, name + "_frames.json"), "w", encoding="utf-8", newline="\n") as handle:
+            json.dump(frames, handle, indent="\t")
         print("%s: %d px body, %d px cells, sheet %dx%d, %d frames, %d px raised to opaque, %d px cleared" % (
             name, body, cell, baked.width, baked.height, len(frames), sheet_raised, sheet_cleared))
         report_drift(name, meta, landed)

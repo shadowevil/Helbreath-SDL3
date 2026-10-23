@@ -351,6 +351,7 @@ namespace hb::server
 		static constexpr std::string_view unit_place_object = "place object";               // HB-0660: row replace
 		static constexpr std::string_view unit_placed_object_remove = "placed object remove"; // HB-0660: expiry, Despawn
 		static constexpr std::string_view unit_cook = "cook";                               // HB-0661: inputs and output
+		static constexpr std::string_view unit_fishing_catch = "fishing catch";             // HB-0715: the fish granted
 		static constexpr std::string_view unit_starter_items = "starter items";   // HB-0629: the creation set
 		static constexpr std::string_view unit_engagement_switch = "engagement switch";
 		static constexpr std::string_view unit_inventory_move = "inventory move";
@@ -912,6 +913,33 @@ namespace hb::server
 				double finishes_at_seconds = 0.0;
 			};
 			std::optional<cook_job> cook;
+			// The line in the water (HB-0715): rolled at the cast, stepped on the tick, ended by a strike, a miss or an
+			// interrupt. Never persisted; a logout drops it and grants nothing.
+			struct fishing_job
+			{
+				std::uint64_t rod_guid = 0;
+				std::int16_t x = 0; // the bobber's world pixel
+				std::int16_t y = 0;
+				std::int64_t fish_item_id = 0;   // rolled from the catch table at the cast
+				int difficulty = 0;              // 0..100, from the fish's value over the catch table
+				int mastery = 0;                 // 0..100, the mastery percent at the cast
+				double chance_percent = 0.0;     // the hidden catch chance; each dip is the pull with this chance
+				double next_chance_tick_seconds = 0.0;
+				double next_dip_seconds = 0.0;
+				std::uint16_t pull_seq = 0;      // the pull's event_seq; 0 while no pull has come
+				std::uint16_t window_ms = 0;
+				double pull_sent_seconds = 0.0;
+				double strike_deadline_seconds = 0.0; // the pull + its window + the latency allowance
+				bool forged_strike_logged = false;    // a never-issued seq warns once per line, then logs at debug
+			};
+			std::optional<fishing_job> fishing;
+			// The newest fishing_state event_seq issued; rises for the whole session (wraps past 65535 to 1).
+			std::uint16_t fishing_event_seq = 0;
+			// When the last cast was attempted, refused ones too (monotonic seconds): the 0.5 s flood guard. A catch or
+			// a loss clears it.
+			std::optional<double> last_fishing_cast_seconds;
+			// Other players' bobber changes for this viewer, sent as one fishing_bobbers at the tick's end.
+			std::vector<hb::shared::net::fishing_bobber_entry> pending_bobbers;
 			// When each placed object may next be used by this player (monotonic seconds), for types with a
 			// cooldown only; in memory, so a relog clears it. An entry is dropped once read past its time.
 			std::unordered_map<std::uint32_t, double> object_ready_at_seconds;
@@ -3273,6 +3301,55 @@ namespace hb::server
 		// The first reason a craft of `recipe` cannot start or finish for this session, or nullopt.
 		[[nodiscard]] std::optional<hb::shared::net::notice_code> cook_refusal(const client_session& session,
 		                                                                      const recipe_definition& recipe) const;
+
+		// --- fishing (HB-0715; world_runtime_fishing.cpp, rules in fishing_rules.h) ---
+		// fishing_cast_request: the gates (a refusal answers a notice alone), then a recast ends the old line and the
+		// new one starts (fishing_state accepted; viewers see a floating bobber).
+		void handle_fishing_cast(client_session& session, const hb::shared::net::fishing_cast_request& request, double now);
+		// fishing_strike_request: the pull's seq in time catches; any other issued seq spooks; a seq never issued is
+		// dropped and logged.
+		void handle_fishing_strike(client_session& session, const hb::shared::net::fishing_strike_request& request,
+		                           double now);
+		// fishing_cancel_request: the line comes in (cancelled/none).
+		void handle_fishing_cancel(client_session& session, const hb::shared::net::fishing_cancel_request& request);
+		// The tick: chance ticks, dips (each the pull with the chance), missed windows, and a rod that left the bag.
+		void step_fishing(double now);
+		// Moved, hit, swung, cast, died or warped: the line comes in as cancelled/interrupted. Nothing without a line.
+		void interrupt_fishing(client_session& session);
+		// Ends the line: fishing_state to the owner, a gone bobber to its viewers.
+		void end_fishing(client_session& session, hb::shared::net::fishing_line_state state,
+		                 hb::shared::net::fishing_end_reason reason, std::uint32_t item_id = 0);
+		// The first reason a cast at this tile is refused, or nullopt. `rod` is the held rod or nullptr.
+		[[nodiscard]] std::optional<hb::shared::net::notice_code> fishing_cast_refusal(
+			const client_session& session, const hb::shared::net::inventory_item* rod, int tile_x, int tile_y) const;
+		// The held rod: this guid, in the bag, of an item that serves Fishing; nullptr otherwise.
+		[[nodiscard]] const hb::shared::net::inventory_item* fishing_rod_of(const client_session& session,
+		                                                                   std::uint64_t guid) const;
+		// Whether the bag takes one of this fish now.
+		[[nodiscard]] bool fish_fits_bag(const client_session& session, std::int64_t fish_item_id) const;
+		// A station, object window or NPC conversation (a shop lives inside it) is open: no cast, and a line comes in.
+		[[nodiscard]] static bool fishing_busy(const client_session& session);
+		// Whether `seq` is one this session issued: non-zero and within issued_seq_window behind the newest, mod 2^16.
+		[[nodiscard]] static bool fishing_seq_issued(const client_session& session, std::uint16_t seq);
+		// The cast's bag gate, independent of the roll: whether any fish of the catch table could land now.
+		[[nodiscard]] bool catch_table_fits_bag(const client_session& session) const;
+		// The fish's difficulty, 0..100, from its value over the catch table's entries; 0 for an unknown fish.
+		[[nodiscard]] int fishing_difficulty_of(std::int64_t fish_item_id) const;
+		// One weighted pick from the catch table; nullopt when the table is missing or empty.
+		[[nodiscard]] std::optional<std::int64_t> roll_fishing_catch();
+		// The next session-wide event_seq (never 0).
+		[[nodiscard]] static std::uint16_t next_fishing_seq(client_session& session);
+		void send_fishing_state(client_session& session, hb::shared::net::fishing_line_state state,
+		                        hb::shared::net::fishing_end_reason reason, std::uint16_t event_seq,
+		                        std::uint16_t window_ms, std::uint32_t item_id);
+		// The fish goes into the bag (a bag that filled meanwhile loses it), the rod wears, the mastery may rise.
+		void land_fishing_catch(client_session& session);
+		// Queues this player's bobber state for every viewer that knows the player (never the owner).
+		void note_bobber(const client_session& owner, hb::shared::net::fishing_bobber_state state);
+		// A fishing player just appeared to `observer`: its bobber joins the observer's next bundle.
+		void note_bobber_on_appear(client_session& observer, std::uint32_t subject_id);
+		// One fishing_bobbers per viewer with pending entries (split at the u8 cap).
+		void flush_fishing_bobbers();
 		// One craft completing: roll, consume the inputs and grant the output (or lose the inputs), gain skill.
 		void complete_cook_craft(client_session& session, const recipe_definition& recipe, double now);
 		recipe_catalog m_recipes; // HB-0661; boot only
@@ -4400,6 +4477,9 @@ namespace hb::server
 		// HB-0661: the cook state machine (start, craft completion, batch, cancel, interrupt), station open gates, the
 		// movement lock, recipes served, the profession curve per skill_max and the Traveler / GM learn rule.
 		[[nodiscard]] static bool self_test_cooking(hb::shared::db::database& world, map_service& maps);
+		// HB-0715: the fishing rules' numbers, the five messages' wire, every cast refusal, the event_seq strike table,
+		// the window and its allowance, a catch (fish, wear, mastery), each interrupt and the viewers' bobber bundle.
+		[[nodiscard]] static bool self_test_fishing(hb::shared::db::database& world, map_service& maps);
 		// HB-0412: the owner's leaving lays every summon of theirs down dead with the kill's look and none of its pay
 		// (no experience, no drop), releases their count, and the reaping despawns each as summon_owner_left.
 		[[nodiscard]] static bool self_test_summon_logout(hb::shared::db::database& world, map_service& maps);

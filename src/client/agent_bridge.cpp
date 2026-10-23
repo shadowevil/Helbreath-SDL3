@@ -766,6 +766,7 @@ namespace hb::client
 		case command::inject_message:
 		case command::path_bench:
 		case command::feed_push:
+		case command::fishing_auto_strike:
 			run_world(args, which, active_game, result, error);
 			break;
 		case command::wait_for:
@@ -1425,6 +1426,26 @@ namespace hb::client
 		return true;
 	}
 
+	bool agent_bridge::read_fishing_auto_strike(const json& args, agent_world_request& out, std::string& error)
+	{
+		if (!read_arg(args, "on", std::string{}, out.fishing_on, error) ||
+		    !read_arg(args, "delay_ms", 0, out.fishing_delay_ms, error))
+		{
+			return false;
+		}
+		if (out.fishing_on != "pull" && out.fishing_on != "nibble" && out.fishing_on != "off")
+		{
+			error = "fishing_auto_strike needs 'on': pull, nibble or off";
+			return false;
+		}
+		if (out.fishing_delay_ms < 0 || out.fishing_delay_ms > max_fishing_auto_delay_ms)
+		{
+			error = std::format("delay_ms must be 0..{}", max_fishing_auto_delay_ms);
+			return false;
+		}
+		return true;
+	}
+
 	bool agent_bridge::read_path_bench(const json& args, agent_world_request& out, std::string& error)
 	{
 		if (!read_arg(args, "fixture", std::string{}, out.fixture_path, error) ||
@@ -1474,6 +1495,9 @@ namespace hb::client
 			return read_arg(args, "text", std::string{}, out.feed_text, error) &&
 			       read_arg(args, "kind", std::string{"info"}, out.feed_kind, error) &&
 			       read_arg(args, "font", std::string{"body"}, out.feed_font, error);
+		case command::fishing_auto_strike:
+			out.command = agent_world_command::fishing_auto_strike;
+			return read_fishing_auto_strike(args, out, error);
 		default:
 			error = "not a world command";
 			return false;

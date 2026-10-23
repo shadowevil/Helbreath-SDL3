@@ -95,7 +95,7 @@ def premute(client_json):
 	data = common.read_json_file(client_json) if os.path.isfile(client_json) else {}
 	data.setdefault("audio", {})["master_muted"] = True
 	with open(client_json, "w", encoding="utf-8", newline="\n") as handle:
-		json.dump(data, handle, indent=2)
+		json.dump(data, handle, indent="\t")
 		handle.write("\n")
 
 

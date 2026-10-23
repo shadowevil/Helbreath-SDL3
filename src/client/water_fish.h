@@ -3,6 +3,8 @@
 #include "renderer.h"
 #include "sprite.h"
 
+#include "shared/game/tile_geometry.h" // tile_pixels
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -49,6 +51,17 @@ namespace hb::client
 		// Draws every fish in the view into the open fish layer (renderer::begin_water_fish), between the last two
 		// steps. `origin` is where world (0,0) lands. True when anything drew.
 		[[nodiscard]] bool draw(renderer& target, int origin_x, int origin_y, const rect& view_world);
+
+		// HB-0715, the cosmetic lure (plans/fishing_profession.md sect. 1): the nearest visible fish within `radius`
+		// of a bobber swims over and hovers at it. False when none is near (an unseen fish takes the bait instead).
+		bool lure_to(float world_x, float world_y, float radius);
+		// a nibble or the pull: the lured fish is still interested
+		void lure_bite();
+		// the line came in empty: the lured fish swims off
+		void lure_release();
+		// the catch: the lured fish is gone from the water
+		void lure_caught();
+		[[nodiscard]] bool lured() const { return m_hook.active; }
 
 	private:
 		static constexpr std::size_t size_count = 5;      // baked sizes: 7, 11, 15, 20, 27 px bodies
@@ -119,6 +132,26 @@ namespace hb::client
 			std::array<member, max_members> members{};
 		};
 
+		// the lured fish: which member, the bobber it hovers at, and how long its interest lasts without a bite
+		struct hook
+		{
+			bool active = false;
+			std::size_t group = 0;
+			std::uint8_t member = 0;
+			float x = 0.0f;
+			float y = 0.0f;
+			float interest_left = 0.0f;
+		};
+		// a lured fish with no bite for this long loses interest and leaves (the sim's 7 s)
+		static constexpr float lure_interest_seconds = 7.0f;
+		// a released fish swims off to a far goal for this long before it rejoins
+		static constexpr float lure_leave_seconds = 4.0f;
+		static constexpr float lure_leave_px = 3.0f * static_cast<float>(hb::shared::game::tile_pixels); // past the lure reach
+		// the hook holds the fish's stray for longer than any wait: refreshed every step while hooked
+		static constexpr float lure_hold_seconds = 1.0f;
+
+		[[nodiscard]] bool is_hooked(const group& g, std::uint8_t member_index) const;
+
 		struct spot
 		{
 			float x = 0.0f;
@@ -155,6 +188,7 @@ namespace hb::client
 		int m_rest_tile_x = 0;     // where the fill came to rest: it wakes when the view moves a tile
 		int m_rest_tile_y = 0;
 		bool m_reported = false;   // a costly update was logged: once per map
+		hook m_hook{};             // HB-0715: the fish lured to the own bobber, if any
 		std::mt19937 m_random{std::random_device{}()};
 	};
 }

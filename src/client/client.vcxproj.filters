@@ -402,6 +402,18 @@
     <ClCompile Include="water_fish.cpp">
       <Filter>helbreath\world</Filter>
     </ClCompile>
+    <ClCompile Include="fishing_bobber.cpp">
+      <Filter>helbreath\world</Filter>
+    </ClCompile>
+    <ClCompile Include="ground_ring.cpp">
+      <Filter>helbreath\world</Filter>
+    </ClCompile>
+    <ClCompile Include="world_label.cpp">
+      <Filter>engine\ui</Filter>
+    </ClCompile>
+    <ClCompile Include="in_game_screen_fishing.cpp">
+      <Filter>helbreath\screens\in_game</Filter>
+    </ClCompile>
     <ClCompile Include="water_bake.cpp">
       <Filter>helbreath\world</Filter>
     </ClCompile>
@@ -1014,6 +1026,15 @@
     </ClInclude>
     <ClInclude Include="water_fish.h">
       <Filter>helbreath\world</Filter>
+    </ClInclude>
+    <ClInclude Include="fishing_bobber.h">
+      <Filter>helbreath\world</Filter>
+    </ClInclude>
+    <ClInclude Include="ground_ring.h">
+      <Filter>helbreath\world</Filter>
+    </ClInclude>
+    <ClInclude Include="world_label.h">
+      <Filter>engine\ui</Filter>
     </ClInclude>
     <ClInclude Include="water_bake.h">
       <Filter>helbreath\world</Filter>

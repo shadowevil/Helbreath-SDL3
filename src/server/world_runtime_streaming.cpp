@@ -146,6 +146,7 @@ namespace hb::server
 				status.combat_stance = as_player->is_combat_stance() ? 1 : 0;
 				status.dead = message.dead;
 				observer.conn.queue_message(status.serialize());
+				note_bobber_on_appear(observer, subject_id); // a line already out joins the next bobber bundle (HB-0715)
 			}
 			return false; // freshly appeared this call
 		}

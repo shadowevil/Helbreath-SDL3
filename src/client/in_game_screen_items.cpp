@@ -357,9 +357,15 @@ namespace hb::client
 			begin_dye_target(*item);
 			return;
 		}
-		// HB-0660: a placeable (the cooking kit) is not used on its own; it arms the ghost, and the click places it
+		// HB-0660: a placeable (the cooking kit) is not used on its own; it arms the ghost, and the click places it.
+		// HB-0715: nor is a fishing rod; it arms a cast, and a click on water casts it
 		if (const panel_item* item = find_owned_item_by_guid(guid); item != nullptr)
 		{
+			if (is_fishing_rod(item->item_sub_type))
+			{
+				begin_fishing(*item);
+				return;
+			}
 			if (const hb::shared::net::item_effect_cache_row* place =
 			        effect_of_kind(*item, game::item_effect::places_gameobject);
 			    place != nullptr)

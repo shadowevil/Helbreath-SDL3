@@ -16,8 +16,17 @@
 namespace hb::shared::config
 {
 
-	// spaces per level for every JSON file we write (the servers' and the client's), so each stays hand-editable
-	inline constexpr int json_indent_spaces = 2;
+	// Every JSON we author indents with one tab per level (user rule 2026-10-22): hand-editable, one style everywhere.
+	inline constexpr int json_indent_width = 1;
+	inline constexpr char json_indent_char = '\t';
+
+	// Pretty-prints a document in the authored style (tab indent, no blank lines); callers add the final newline.
+	// A template so an ordered_json keeps its key order.
+	template <typename json_type>
+	[[nodiscard]] std::string dump_authored_json(const json_type& document)
+	{
+		return document.dump(json_indent_width, json_indent_char);
+	}
 
 	// Loads <app>.json from the working directory (// comments allowed). A missing file writes and returns the
 	// defaults; a parse error logs and returns them, leaving the broken file for inspection.

@@ -29,13 +29,13 @@ namespace hb::client::client_config
 		}
 		document[std::string(section_name)] = std::move(section);
 
-		std::ofstream file(config_path);
+		std::ofstream file(config_path, std::ios::binary); // binary: LF line ends (HB-0726)
 		if (!file.is_open())
 		{
 			log::warning("could not write client config to {}", config_path.string());
 			return false;
 		}
-		file << document.dump(hb::shared::config::json_indent_spaces) << '\n';
+		file << hb::shared::config::dump_authored_json(document) << '\n';
 		return true;
 	}
 

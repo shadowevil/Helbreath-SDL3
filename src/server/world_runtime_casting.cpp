@@ -297,6 +297,7 @@ namespace hb::server
 		// A re-arm replaces the arm (spells.md 4.35d), cancelled before every gate: the client has already moved on.
 		cancel_cast(session, std::nullopt, now);
 		interrupt_station_use(session); // casting ends a station use (HB-0661)
+		interrupt_fishing(session);     // and a line (HB-0715)
 
 		// 1. alive, entered, not flinching - and not gated by a status
 		if (session.dead || now < session.flinch_until)

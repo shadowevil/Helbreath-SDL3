@@ -224,6 +224,7 @@ namespace hb::client
 		path_bench,      // time the pathfinder candidates on the live map, optionally saving it as a fixture (HB-0398)
 		feed_push,       // a status feed line from marked-up text, parsed as a template (HB-0481)
 		set_god,         // bot god mode on or off, through the agent_flags the server holds (HB-0724)
+		fishing_auto_strike, // strike the own bobber on the next pull or nibble, after a delay (HB-0715)
 	};
 
 	// The `entities` kinds - a CLOSED set and a wire contract with the MCP bridge.
@@ -261,6 +262,9 @@ namespace hb::client
 		std::string feed_font; // body or title
 		// set_god: god mode wanted
 		bool god = false;
+		// fishing_auto_strike: "pull", "nibble" or "off", and the delay after that event
+		std::string fishing_on;
+		int fishing_delay_ms = 0;
 	};
 
 	// Marks a widget NOT visible when its centre (where a click would land) is outside the viewport that clips it.

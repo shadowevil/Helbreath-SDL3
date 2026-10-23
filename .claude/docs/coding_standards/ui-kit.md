@@ -15,7 +15,7 @@ Entries (all in `ui-kit/`; read the one that matches the piece, never all):
 - `ui-kit/buttons.md` - `kit_button`, `icon_button`, `press_state`, steppers, the release-inside activation rule. Read before placing, drawing or handling any button or press-and-release control.
 - `ui-kit/panels-and-titles.md` - content boxes, title plates, slice compositing. Read before framing a panel, titling a dialog or laying out a panel's contents.
 - `ui-kit/toggles-sliders-and-choices.md` - toggles, sliders, segmented control, dropdown, tab strip, settings rows. Read before adding a settings row or any pick-a-value control.
-- `ui-kit/layout-pieces.md` - section headings, `row_list`, `two_pane`, item well, item row, footer rule. Read before building a list, split view or headed row stack.
+- `ui-kit/layout-pieces.md` - section headings, `row_list`, `two_pane`, item well, item row, footer rule, world label. Read before building a list, split view or headed row stack.
 - `ui-kit/progress-bar.md` - progress bars. Read before drawing any bar that shows a fraction.
 - `ui-kit/popups.md` - the every-popup-has-a-button, waiting-Cancel and dead-centre rules. Read before writing or changing any popup, confirm, notice or error dialog.
 - `ui-kit/list-popups.md` - popup lists that hang from a field (palette, emoji, completions, dropdown list). Read before writing one.
@@ -130,6 +130,7 @@ gotchas.
 | Item card in a list (icon, localized name cut with "...", type line; the owner draws the right side), and an item icon fitted into any box | `item_row` (`draw` with row wash / owner second line / name ink, `text_x`, `text_top`, `second_line_top`, `inner_right`, `subtitle`), `draw_item_row_icon` | `ui_item_row.h` | [layout-pieces](ui-kit/layout-pieces.md) |
 | Flat filled box with a 1px rim (pane, card, art frame) | `draw_pane_box` | `ui_layout.h` | [layout-pieces](ui-kit/layout-pieces.md) |
 | The rule above a window's footer band | `draw_footer_rule`, `footer_rule_thickness` | `ui_layout.h` | [layout-pieces](ui-kit/layout-pieces.md) |
+| A world-anchored label: one plain run on a tight rounded plate, at the world text scale (ground-item names, the bobber's hint) | `world_label_style`, `world_label_box`, `world_label_box_at`, `draw_world_label`; the in-game face, style and anchor are `in_game_screen::world_label_font` / `world_label_style_at` / `world_label_anchor` | `world_label.h` | [layout-pieces](ui-kit/layout-pieces.md) |
 | Progress bar | `measure_progress_bar`, `measure_labelled_progress_bar`, `labelled_progress_bar_height`, `draw_progress_bar` | `ui_layout.h` | [progress-bar](ui-kit/progress-bar.md) |
 | Unread badge, chips, presence dot | `draw_unread_badge`, `draw_chip`, `toggle_chip`, `draw_presence_dot` | `ui_badges.h` | [badges-and-chips](ui-kit/badges-and-chips.md) |
 | -/+ or arrow stepper (release-inside single step, optional middle-hold repeat; `flank` / `place_around` seat the studs round a field) | `kit_stepper` | `ui_stepper.h` | [buttons](ui-kit/buttons.md) |

@@ -2010,7 +2010,7 @@ namespace hb::client
 			pass.time,                     pass.strength,                 pass.size,     pass.sparkle,
 			pass.shimmer,                  pass.flow,                     pass.foam,     pass.reach,
 			pass.suds,                     pass.softness,                 pass.room_cap, pass.edge_clearance,
-			pass.fish_gain,                water_unused_uniform,          water_unused_uniform, water_unused_uniform};
+			pass.fish_gain,                pass.rain,                     pass.rain_time, water_unused_uniform};
 		if (!bind_render_state(m_water_state, params, "water surface"))
 		{
 			m_water_failed = true;

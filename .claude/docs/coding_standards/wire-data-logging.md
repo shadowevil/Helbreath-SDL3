@@ -46,6 +46,16 @@ measuring whether bundling helps; the result decides bundle vs immediate.
 
 - JSON keys in files we author (manifests, `lang.json`, game data tables) use `snake_case`,
   matching the code that reads them.
+- **Authored JSON is formatted** (user rule, 2026-10-22: "when authoring any json, this below is unacceptable. it
+  should look formatted properly with tabs and no empty lines"): one tab per nesting level, never spaces; no empty
+  lines anywhere; one line ending for the whole file. This covers every JSON we write, loose or inside a `.hba`,
+  by hand, by script or through the Workbench.
+  - Python writers use `json.dumps(data, indent="\t", ensure_ascii=...)` and write the text with an explicit
+    `newline=` (or as bytes), so Windows text mode cannot double or mix line endings. The 2026-10-22
+    `items.json` had CRLF plus an extra CRLF after every line: a blank line between every line, and
+    2-space indentation.
+  - Re-formatting an existing file must leave its parsed content identical (compare `json.loads` before and
+    after).
 - **`client.json` is settings only** (user rule, 2026-10-16: "client.json is supposed to be configurable settings,
   not logistics data. We should have a json file sitting in the data folder specifically for logistics."): usage
   counters, last-used lists and other bookkeeping go in `data/logistics.json` (`client_logistics`).

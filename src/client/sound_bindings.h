@@ -77,6 +77,7 @@ namespace hb::client::sound_bindings
 	constexpr std::string_view event_sounds_entry = "data/event_sounds.json";
 	constexpr std::string_view music_entry = "data/music.json";
 	constexpr std::string_view spell_sounds_entry = "data/spell_sounds.json";
+	constexpr std::string_view object_sounds_entry = "data/object_sounds.json"; // HB-0715: loops held at objects
 	constexpr std::array<std::string_view, 2> event_groups{"interface", "world"};
 
 	// one creature's four sounds, indexed by creature_sound
@@ -113,6 +114,7 @@ namespace hb::client::sound_bindings
 		std::vector<music_track> music;
 		std::unordered_map<std::string, spell_row> spells;         // by spell display id
 		std::unordered_map<std::string, std::string> effect_sounds; // per-EFFECT voices, by effect id
+		std::unordered_map<std::uint32_t, std::string> object_loops; // HB-0715: a held loop, by gameobject id
 	};
 
 	// Loads every binding manifest out of sounds.hba. Non-fatal like the catalog: a missing or broken
@@ -153,6 +155,10 @@ namespace hb::client::sound_bindings
 	// A voice attached to an EFFECT, so each layer of a multi-layer spell can sound. Keyed on the effect id,
 	// since a layer index re-points on reorder and random/order layer modes have none. Empty = no voice.
 	[[nodiscard]] std::string_view effect_voice(std::string_view effect_id);
+
+	// HB-0715: the loop held at every object of a gameobject type (object_sounds.json, a campfire's crackle). Empty =
+	// a silent object.
+	[[nodiscard]] std::string_view object_loop(std::uint32_t gameobject_id);
 
 	// The music track for a map: the first track whose prefix matches the .map INTERNAL NAME (the original's
 	// rule), else the track flagged `fallback`, so every map has a theme.
