@@ -343,7 +343,7 @@ namespace hb::client
 			{
 				if (const auto forgotten = hb::shared::net::spell_forgotten::deserialize(incoming))
 				{
-					apply_spell_forgotten(forgotten->spell_id);
+					apply_spell_forgotten(forgotten->spell_ids);
 				}
 				continue;
 			}

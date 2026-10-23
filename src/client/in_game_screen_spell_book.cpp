@@ -190,17 +190,22 @@ namespace hb::client
 #endif
 	}
 
-	void in_game_screen::apply_spell_forgotten(std::uint16_t spell_id)
+	void in_game_screen::apply_spell_forgotten(const std::vector<std::uint16_t>& spell_ids)
 	{
-		// GM /forgetspell (HB-0732): only the book entry goes; a worn-gear grant keeps the spell castable
-		if (m_learned_spells.erase(spell_id) == 0)
+		// GM /forgetspell (HB-0732, bundled HB-0733): only the book entries go; a worn-gear grant keeps a spell castable
+		bool book_changed = false;
+		bool slots_changed = false;
+		for (const std::uint16_t spell_id : spell_ids)
 		{
-			return; // never known: silent no-op
-		}
-		m_spell_book_dirty = true;
-		if (!knows_spell(spell_id))
-		{
-			bool slots_changed = false;
+			if (m_learned_spells.erase(spell_id) == 0)
+			{
+				continue; // never known: silent no-op
+			}
+			book_changed = true;
+			if (knows_spell(spell_id))
+			{
+				continue;
+			}
 			for (auto& slot : m_spell_slots)
 			{
 				if (slot == spell_id)
@@ -208,10 +213,6 @@ namespace hb::client
 					slot = 0;
 					slots_changed = true;
 				}
-			}
-			if (slots_changed)
-			{
-				client_logistics::save_spell_slots(m_character_id, m_spell_slots);
 			}
 			if (m_last_spell.has_value() && m_last_spell->spell_id == spell_id)
 			{
@@ -222,9 +223,17 @@ namespace hb::client
 				disarm_spell();
 			}
 		}
+		if (slots_changed)
+		{
+			client_logistics::save_spell_slots(m_character_id, m_spell_slots);
+		}
+		if (book_changed)
+		{
+			m_spell_book_dirty = true;
+		}
 #ifdef DEF_CLAUDE_TESTING
 		journal_record(journal_channel::state_player, "spell_forgotten", [&](journal_fields& fields)
-		               { fields.add("spell", spell_id).add("known", m_learned_spells.size()); });
+		               { fields.add("count", spell_ids.size()).add("known", m_learned_spells.size()); });
 #endif
 	}
 

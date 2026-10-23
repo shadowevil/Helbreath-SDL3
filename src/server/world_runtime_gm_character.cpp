@@ -219,20 +219,47 @@ namespace hb::server
 		{
 			return false;
 		}
-		session->known_spells.erase(found);
-		write_unit unit = atomic_unit(unit_gm_spell_forget);
-		unit.ops.push_back(spell_row_remove(character_id, spell_id));
-		enqueue_player_unit(character_id, std::move(unit));
-		// A cast of it ends first, so the client never holds an arm for a spell it no longer knows; a worn grant keeps it.
-		if (session->cast_spell_id == spell_id && !has_spell(*session, spell_id))
-		{
-			cancel_cast(*session, hb::shared::net::notice_code::spell_not_known, m_now_seconds);
-		}
-		hb::shared::net::spell_forgotten forgotten;
-		forgotten.spell_id = static_cast<std::uint16_t>(spell_id);
-		session->conn.queue_message(forgotten.serialize());
-		log::info("gm: character {} ('{}') forgot spell {}", character_id, session->name, spell_id);
+		const std::array<int, 1> one{spell_id};
+		forget_spells(*session, one);
 		return true;
+	}
+
+	std::optional<int> world_runtime::gm_forget_all_spells(std::int64_t character_id)
+	{
+		client_session* session = find_session_by_character(character_id);
+		if (session == nullptr)
+		{
+			return std::nullopt;
+		}
+		if (session->known_spells.empty())
+		{
+			return 0;
+		}
+		const std::vector<int> all = session->known_spells;
+		forget_spells(*session, all);
+		return static_cast<int>(all.size());
+	}
+
+	void world_runtime::forget_spells(client_session& session, std::span<const int> spell_ids)
+	{
+		write_unit unit = atomic_unit(unit_gm_spell_forget);
+		hb::shared::net::spell_forgotten forgotten;
+		for (const int spell_id : spell_ids)
+		{
+			std::erase(session.known_spells, spell_id);
+			unit.ops.push_back(spell_row_remove(session.character_id, spell_id));
+			forgotten.spell_ids.push_back(static_cast<std::uint16_t>(spell_id));
+		}
+		enqueue_player_unit(session.character_id, std::move(unit));
+		// A cast of a forgotten spell ends first, so the client never holds an arm for one it no longer knows; a worn
+		// grant keeps it.
+		if (std::ranges::find(spell_ids, session.cast_spell_id) != spell_ids.end() &&
+		    !has_spell(session, session.cast_spell_id))
+		{
+			cancel_cast(session, hb::shared::net::notice_code::spell_not_known, m_now_seconds);
+		}
+		session.conn.queue_message(forgotten.serialize());
+		log::info("gm: character {} ('{}') forgot {} spell(s)", session.character_id, session.name, spell_ids.size());
 	}
 
 #ifdef DEF_CLAUDE_TESTING

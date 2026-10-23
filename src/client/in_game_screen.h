@@ -3673,8 +3673,9 @@ namespace hb::client
 		}
 		// Replace the granted set; a spell no longer known drops its arm (the server cancels an in-flight cast).
 		void apply_spell_grants(const hb::shared::net::spell_grants& grants);
-		// spell_forgotten (HB-0732): drops the book entry and any spell slot bound to it; no text.
-		void apply_spell_forgotten(std::uint16_t spell_id);
+		// spell_forgotten (HB-0732, a list since HB-0733): drops each book entry and any spell slot bound to it; one
+		// slot save and one dirty mark per message; no text.
+		void apply_spell_forgotten(const std::vector<std::uint16_t>& spell_ids);
 		// The character's masteries (character_masteries, HB-0489), complete per message; an id absent is 0. The
 		// revision bumps on each arrival so the Skills window rebuilds only then.
 		std::vector<hb::shared::net::character_mastery_entry> m_character_masteries;

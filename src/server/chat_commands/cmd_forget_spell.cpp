@@ -3,6 +3,8 @@
 #include "server/chat_commands/command_target.h"
 #include "server/world_runtime.h"
 
+#include "shared/util/ascii.h"
+
 #include <optional>
 #include <string>
 
@@ -22,6 +24,10 @@ namespace hb::server::chat_commands
 			return result;
 		}
 		result.target_character_id = target->character_id;
+		if (hb::shared::ascii::iequals(args[spell_at].text, spell_ref_all))
+		{
+			return forget_all(context, target->character_id, target->name);
+		}
 		const spell_definition* spell = context.world.spell_by_ref(args[spell_at].text);
 		if (spell == nullptr)
 		{
@@ -41,6 +47,28 @@ namespace hb::server::chat_commands
 		}
 		result.code = hb::shared::net::chat_command_notice::ok;
 		result.args = {std::string(ok_key), target->name, spell->spell_name};
+		return result;
+	}
+
+	chat_command_result cmd_forget_spell::forget_all(chat_command_context& context, std::int64_t target,
+	                                                 const std::string& target_name)
+	{
+		chat_command_result result;
+		result.code = hb::shared::net::chat_command_notice::command_failed;
+		result.target_character_id = target;
+		const std::optional<int> forgot = context.world.gm_forget_all_spells(target);
+		if (!forgot.has_value())
+		{
+			result.args = {std::string(fail_player_key), target_name};
+			return result;
+		}
+		if (*forgot == 0)
+		{
+			result.args = {std::string(fail_none_key), target_name};
+			return result;
+		}
+		result.code = hb::shared::net::chat_command_notice::ok;
+		result.args = {std::string(ok_all_key), target_name, std::to_string(*forgot)};
 		return result;
 	}
 

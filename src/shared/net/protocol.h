@@ -4237,13 +4237,17 @@ namespace hb::shared::net
 		[[nodiscard]] static std::optional<spell_learned> deserialize(const message& received);
 	};
 
-	// Server -> owner (HB-0732): the GM /forgetspell took a spell from the learned book - the one revocation
-	// (spells.md 4.17 otherwise holds). Layout: u16 spell_id. Deserialize refuses trailing bytes.
+	// The most spells one spell_forgotten names (the u16 count).
+	inline constexpr std::size_t max_spells_forgotten = 0xffff;
+
+	// Server -> owner (HB-0732, bundled by HB-0733): the GM /forgetspell took spells from the learned book - the one
+	// revocation (spells.md 4.17 otherwise holds). Layout: u16 count (>= 1), count x u16 spell_id. Deserialize refuses
+	// a count of 0 or above max_spells_forgotten, a short body and trailing bytes.
 	struct spell_forgotten
 	{
 		static constexpr message_id id = message_id::spell_forgotten;
 
-		std::uint16_t spell_id = 0;
+		std::vector<std::uint16_t> spell_ids;
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<spell_forgotten> deserialize(const message& received);
