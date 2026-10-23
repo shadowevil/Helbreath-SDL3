@@ -2759,6 +2759,9 @@ namespace hb::client
 		void update_object_strike();
 		// One swing at the node: face it, play the pose, send attack_request with the object id.
 		void strike_object(std::uint32_t object_id, const map_object& object);
+		// One random mining_hit clip at the rock: the local swing and a viewer's attack_event both land here, each client
+		// picking its own clip (the pick is never sent). Silent unless the node trains mining (a tree is not a rock).
+		void play_mining_swing(std::uint32_t object_id, const map_object& object, std::uint32_t swinger_id);
 		// The node's last blow was dealt: no more clicks now, its fade begins at the blow's impact `delay_seconds`
 		// from now, and object_vanished lifts its footprint while it fades.
 		void begin_object_depletion(std::uint32_t object_id, double delay_seconds);

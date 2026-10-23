@@ -737,7 +737,7 @@ namespace hb::client
 						const bool by_spell =
 							event->delivery == static_cast<std::uint8_t>(hb::shared::net::attack_delivery::spell);
 						// Play a remote attacker's swing, faced at its target; the local player's was predicted on the
-						// click.
+						// click, its mining sound included - so the exclusion below is also what stops a double sound.
 						if (attacker != nullptr && event->attacker_id != m_player.id())
 						{
 							if (target != nullptr)
@@ -752,6 +752,7 @@ namespace hb::client
 								const game::direction face = game::direction_from_delta(
 									node->second.tile_x - attacker->tile_x(), node->second.tile_y - attacker->tile_y());
 								attacker->set_direction(static_cast<std::uint8_t>(face));
+								play_mining_swing(event->target_id, node->second, event->attacker_id);
 							}
 							if (attacker_remote != nullptr && attacker_remote->is_creature)
 							{

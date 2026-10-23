@@ -110,7 +110,7 @@ namespace hb::client::sound_bindings
 		std::array<std::string, weapon_class_count> hit{};
 		std::unordered_map<std::string, weapon_class> weapon_by_model;
 		std::unordered_map<std::string, std::string> character_misc; // character_sounds.json "misc", by name
-		std::unordered_map<std::string, std::string> events;
+		std::unordered_map<std::string, std::vector<std::string>> events; // one sound, or several variants
 		std::vector<music_track> music;
 		std::unordered_map<std::string, spell_row> spells;         // by spell display id
 		std::unordered_map<std::string, std::string> effect_sounds; // per-EFFECT voices, by effect id
@@ -143,6 +143,10 @@ namespace hb::client::sound_bindings
 	// A named one-shot: interface feedback ("button_click", "item_obtained") or a world event
 	// ("item_drop", "daybreak"). One namespace, since the caller always knows which it wants.
 	[[nodiscard]] std::string_view event(std::string_view event_name);
+
+	// The same event for one bound to several variants (event_sounds.json "sound" as an array): a fresh random
+	// pick on every call. A single-sound event returns that sound; an unbound one an empty view.
+	[[nodiscard]] std::string_view event_random(std::string_view event_name);
 
 	// A spell's own sounds (spell_sounds.json), heard FROM THE CASTER (spells.md 4.82): launch once per cast,
 	// shot / burst launch per shot / climax shot, impact per shot, field_loop one voice per ground field.

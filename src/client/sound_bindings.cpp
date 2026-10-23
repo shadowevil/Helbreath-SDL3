@@ -9,6 +9,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <random>
 #include <string>
 
 namespace hb::client::sound_bindings
@@ -21,6 +22,13 @@ namespace hb::client::sound_bindings
 		{
 			static binding_store data;
 			return data;
+		}
+
+		// The variant pick's engine: quality of randomness does not matter, only that a swing does not repeat a pattern.
+		std::mt19937& variant_engine()
+		{
+			static std::mt19937 engine{std::random_device{}()};
+			return engine;
 		}
 
 		[[nodiscard]] weapon_class parse_weapon_class(std::string_view text)
@@ -206,10 +214,32 @@ namespace hb::client::sound_bindings
 				}
 				for (const auto& entry : document.at(group))
 				{
-					if (entry.contains("event") && entry.contains("sound"))
+					if (!entry.contains("event") || !entry.contains("sound"))
 					{
-						data.events.emplace(entry.at("event").get<std::string>(),
-						                    entry.at("sound").get<std::string>());
+						continue;
+					}
+					// "sound" is one id, or an array of variants that event_random() picks between
+					const std::string event_name = entry.at("event").get<std::string>();
+					const nlohmann::json& sound = entry.at("sound");
+					std::vector<std::string> variants;
+					if (sound.is_string())
+					{
+						variants.push_back(sound.get<std::string>());
+					}
+					else if (sound.is_array())
+					{
+						for (const auto& variant : sound)
+						{
+							variants.push_back(variant.get<std::string>());
+						}
+					}
+					for (const std::string& variant : variants)
+					{
+						warn_if_undeclared(variant, "event '" + event_name + "'");
+					}
+					if (!variants.empty())
+					{
+						data.events.emplace(event_name, std::move(variants));
 					}
 				}
 			}
@@ -422,7 +452,20 @@ namespace hb::client::sound_bindings
 	{
 		const binding_store& data = store();
 		const auto found = data.events.find(std::string{event_name});
-		return found != data.events.end() ? std::string_view{found->second} : std::string_view{};
+		return found != data.events.end() ? std::string_view{found->second.front()} : std::string_view{};
+	}
+
+	std::string_view event_random(std::string_view event_name)
+	{
+		const binding_store& data = store();
+		const auto found = data.events.find(std::string{event_name});
+		if (found == data.events.end())
+		{
+			return {};
+		}
+		const std::vector<std::string>& variants = found->second;
+		std::uniform_int_distribution<std::size_t> pick(0, variants.size() - 1);
+		return variants[pick(variant_engine())];
 	}
 
 	std::string_view music_for_map(std::string_view map_internal_name)

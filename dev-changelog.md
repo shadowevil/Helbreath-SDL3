@@ -15,6 +15,9 @@
 
 **Added**
 
+- `sound_bindings`: an `event_sounds.json` binding may be an array of variants, and `event_random()` picks one per call (`event()` keeps the first). `play_mining_swing` plays `event_random("mining_hit")` at the rock on every local swing (`strike_object`) and, for viewers, on the existing `attack_event` broadcast. Both are gated to mining nodes (`action_kind == profession_mining_id`), and the swinger is excluded from the viewer path; there is no wire change.
+- `sounds.hba`: nine clips `sounds/world/mining_hit_1..9.ogg` (ids `effect_mining_hit_1..9`, levels as supplied) and the world event `mining_hit`.
+
 - The item tooltip names the gem and ore sub-types and the rock and gemstone materials (`item_text.cpp` `sub_type_name` / `material_name`; lang keys `item.subtype.gem`, `item.subtype.ore`, `item.material.rock`, `item.material.gemstone` in `general.hba` `data/lang.json`).
 
 ### Project
