@@ -17,11 +17,18 @@ namespace hb::shared::game
 		// a step is slide_to with the destination derived from the facing, so predicted and streamed steps pace alike
 		const tile_delta delta = direction_delta(dir);
 		slide_to(static_cast<std::int16_t>(m_tile_x + delta.dx), static_cast<std::int16_t>(m_tile_y + delta.dy),
-		         dir, running);
+		         dir, running, true);
 	}
 
-	void entity::slide_to(std::int16_t to_x, std::int16_t to_y, direction dir, bool running)
+	void entity::slide_to(std::int16_t to_x, std::int16_t to_y, direction dir, bool running, bool chain_overshoot)
 	{
+		// a step chained straight off a slide that just completed inherits the time the clock ran past that slide's end
+		// (HB-0728): the 1/60 s tick rounds a step up, and discarding the remainder froze the entity at every tile seam.
+		// Only an overshoot within the last tick counts - a longer rest is a real pause and starts from 0.
+		const double overshoot = m_slide_elapsed - m_slide_duration;
+		const bool chained = chain_overshoot && m_slide_duration > 0.0 && overshoot >= 0.0 &&
+		                     overshoot <= m_last_advance_seconds;
+		const double carried = chained ? overshoot : 0.0;
 		// read where the entity is DRAWN before the tile moves, so the new slide continues from that sub-tile position
 		const double origin_x = slide_position_x();
 		const double origin_y = slide_position_y();
@@ -40,6 +47,10 @@ namespace hb::shared::game
 		// the gait's own duration, not the current action's: a refused action change (dying) still moved the
 		// tile, so the slide must still be paced like the step it was
 		begin_slide(origin_x, origin_y, action_duration(gait));
+		if (m_slide_duration > 0.0)
+		{
+			m_slide_elapsed = carried; // begin_slide zeroed it; a snapped slide (duration 0) has no clock to seed
+		}
 	}
 
 	void entity::start_lunge(direction dir, std::uint8_t action)
@@ -146,6 +157,7 @@ namespace hb::shared::game
 
 	void entity::advance(double step_seconds)
 	{
+		m_last_advance_seconds = step_seconds;
 		// the render slide runs on its own clock, ahead of the action gate below: a slide that outlives the
 		// one-shot which interrupted it (a flinch during a step) must still finish gliding into its tile
 		if (m_slide_duration > 0.0)

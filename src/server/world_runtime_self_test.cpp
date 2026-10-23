@@ -1762,6 +1762,38 @@ namespace hb::server
 		check(!runner.action_finished(), "death lock: a LOOPING gait never reports finished, however long it runs");
 		check(runner.is_running(), "death lock: ten seconds of clock leaves a runner running");
 
+		// HB-0728: chained steps keep the clock's overshoot, so two run steps total the nominal 2 x step, not 2 x the
+		// tick-rounded step; a step from rest starts at 0.
+		constexpr double slide_tick = 1.0 / 60.0; // the client's fixed slide tick
+		constexpr double epsilon = 1e-9;
+		constexpr int chained_steps_wanted = 2;
+		game::player walker;
+		walker.start_move(game::direction::east, true);
+		check(walker.move_progress() == 0.0, "chained slide: a step from rest starts at zero");
+		const double run_step = walker.action_duration(walker.action());
+		double elapsed_total = 0.0;
+		int chained_steps_done = 0;
+		while (chained_steps_done < chained_steps_wanted)
+		{
+			walker.advance(slide_tick);
+			elapsed_total += slide_tick;
+			if (walker.move_progress() >= 1.0)
+			{
+				++chained_steps_done;
+				if (chained_steps_done < chained_steps_wanted)
+				{
+					walker.start_move(game::direction::east, true);
+				}
+			}
+		}
+		check(elapsed_total < chained_steps_wanted * run_step + slide_tick + epsilon,
+		      "chained slide: two chained run steps take the nominal time, not two tick-rounded steps");
+		// a rest longer than one tick carries nothing
+		walker.advance(slide_tick);
+		walker.advance(slide_tick);
+		walker.start_move(game::direction::east, true);
+		check(walker.move_progress() == 0.0, "chained slide: a step after a rest starts at zero");
+
 		return check.ok();
 	}
 
