@@ -16,7 +16,7 @@
   bot may run these with no GM role, targeting only itself or another bot (a GM, role 50, has them on any
   server): `/createitem` (items), `/setlevel <level> [player]` (clamped to the level cap, 19 for a traveler),
   `/setstats <str> <vit> <dex> <int> <mag> <spi> <agi> [player]` (each 10..200; refused if the level has not
-  earned the points), `/learnspell <spell|all> [player] [force]` (INT/SPI enforced unless `force`),
+  earned the points), `/learnspell <spell|all> [player] [--force]` (INT/SPI enforced unless `--force`),
   `/forgetspell <spell> [player]`. Chat commands share a rate limit: 3 at once, then one every 2 s, so space
   them out. Say in the report that level, stats, items and spells were granted, not earned.
 - **Hand-run fixtures** in `stage/server/db/dev/`: only `player_chat_faction_fixture.sql` remains (MySQL since

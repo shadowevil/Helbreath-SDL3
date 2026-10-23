@@ -2,6 +2,7 @@
 
 #include "server/world_runtime.h"
 
+#include <cstddef>
 #include <optional>
 #include <string>
 
@@ -12,6 +13,7 @@ namespace hb::server::chat_commands
 	                                    std::span<const hb::shared::game::parsed_argument> args)
 	{
 		namespace net = hb::shared::net;
+		constexpr std::size_t state_at = 0; // the one parameter
 		chat_command_result result;
 		const std::optional<bool> current = context.world.gm_mode_of(context.character_id);
 		if (!current.has_value())
@@ -19,8 +21,8 @@ namespace hb::server::chat_commands
 			result.code = net::chat_command_notice::command_failed;
 			return result;
 		}
-		// the parameter is a boolean (the shared parser took on/off, yes/no, true/false, 1/0); omitted toggles
-		const bool wanted = args.empty() ? !*current : args.front().number != 0;
+		// the parameter is a boolean, set by --on/--off or its --<name> flag (HB-0734); omitted toggles
+		const bool wanted = hb::shared::game::has_argument(args, state_at) ? args[state_at].number != 0 : !*current;
 		context.world.set_gm_mode(context.character_id, wanted);
 		result.args = {std::string(wanted ? reply_on_key : reply_off_key)};
 		return result;

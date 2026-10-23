@@ -1,23 +1,31 @@
-## /forgetspell all
+## Chat-command options are -- flags
 
 ### SQL
 
-**Added**
+**Changed**
 
-- hb_world data migration 0140 (`0140_forget_spell_all_text.sql`) adds `chatcmd.forget_spell.ok_all` and `.fail.none` and rewords `.param.spell.desc` to name `all` (content hash PENDING).
+- hb_world data migration 0141 (`0141_dash_flag_command_text.sql`) rewrites 18 enUS chat-command texts for the `--` syntax: `--on|--off` for /gm, /god and /teleport, `--force`, `--modifiers`, and `--player <name>` / `--amount <n>` in the optional parameter help (text only; content hash PENDING).
 
 ### Server (login/world)
 
-**Added**
-
-- `/forgetspell all [player]` clears the learned book through `gm_forget_all_spells` in one save unit (`forget_spells`, shared with the single forget). Gear-granted spells stay castable, an armed cast of a no-longer-known spell ends first, and an empty book answers `fail.none`; the bot grant and target guard are unchanged.
-
 **Changed**
 
-- `spell_forgotten` (0x0235) is a bundle: u16 count, then count x u16 spell_id (`spell_ids`). A single forget sends count 1; deserialize refuses count 0, short and trailing bytes. Self-tests cover the round trip, `all` with a gear-granted spell, and the empty book.
+- Shared chat-command grammar (`chat_command_parse.{h,cpp}`): `--<name>` sets a boolean; `--on` / `--true` / `--off` / `--false` set or clear the command's only visible boolean (/gm, /god, /teleport, /spawn modifiers, /createitem and /learnspell force); `--<name> <value>` names any other parameter (`--player Bob`); the remaining plain words fill the unnamed parameters in order. Named twice or named and positional is too many arguments; a gated or unknown name and an `--on` with zero or several booleans answer bad_value. Text-rest commands (/to, /r) take no flags; the 8-word bound stays.
+- `read_chat_words()` gives each typed word's role (positional, flag, flag value) and the parameter it sets; the validator and the client completion share it.
+- `/gm`, `/god` and `/teleport` read their state through `has_argument`; a bare command still toggles.
+
+**Removed**
+
+- Positional boolean words (on/off/yes/no/true/false/1/0) and the single-dash `-force` form from HB-0732; a single-dash word is bad_value naming it, while `-5` stays a number.
 
 ### Client
 
 **Changed**
 
-- `spell_forgotten` applies its whole list of ids, with one spell-slot save and one spellbook refresh per message instead of per spell.
+- The chat command box walks `read_chat_words()`: a `--<name>` value completes in that parameter's dropdown, flag ghosts offer every unbound parameter plus `--on` / `--off` / `--true` / `--false` for a sole boolean, and the positional boolean ghost and single-dash completion are gone. The held-item query sends the item parameter's own index, so a value named before the item no longer gets the query refused.
+
+### Docs
+
+**Changed**
+
+- CLAUDE.md states the standard (code section); the test agent brief and agent bridge playbook sect. 8 use `[--force]`.

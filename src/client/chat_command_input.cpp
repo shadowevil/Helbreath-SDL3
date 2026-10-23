@@ -19,8 +19,8 @@ namespace hb::client
 			{ return std::tolower(static_cast<unsigned char>(x)) == std::tolower(static_cast<unsigned char>(y)); });
 		}
 
-		// the boolean parameter's words, in the order a ghost offers them
-		constexpr std::array<std::string_view, 6> boolean_words = {"on", "off", "yes", "no", "true", "false"};
+		// the switches that set a command's only visible boolean, offered after its own --name (HB-0734)
+		constexpr std::array<std::string_view, 4> switch_words = {"on", "off", "true", "false"};
 
 		// match scores, best first (see match_score)
 		constexpr int score_invoker_prefix = 1000;
@@ -74,17 +74,50 @@ namespace hb::client
 			return words;
 		}
 
-		// how many of the first `count` words are positional arguments (flags leave the positional stream)
-		std::size_t positional_count(const std::vector<std::string_view>& words, std::size_t count,
-		                             const hb::shared::game::chat_command_def& entry)
+		// a flag, or the bare double dash that begins one
+		bool is_flag_start(std::string_view word)
 		{
-			const bool flags = hb::shared::game::chat_command_takes_flags(entry);
-			std::size_t positional = 0;
-			for (std::size_t i = 0; i < count; ++i)
+			return word == hb::shared::game::chat_flag_prefix || hb::shared::game::is_chat_flag(word);
+		}
+
+		// the argument words of a typed line as the shared parser reads them (HB-0734)
+		struct caret_state
+		{
+			std::vector<std::string> finished;                                  // words with a space after them
+			std::vector<hb::shared::game::chat_word_reading> finished_readings; // one per finished word
+			std::string open;                                                   // the word under the caret, empty after a space
+			bool open_is_flag = false;
+			hb::shared::game::chat_word_reading slot; // how the caret word reads (a flag-shaped one reads as a fresh word)
+		};
+
+		caret_state read_caret(std::string_view typed, const hb::shared::game::chat_command_def& entry)
+		{
+			caret_state caret;
+			const std::size_t first_space = typed.find(' ');
+			if (first_space == std::string_view::npos)
 			{
-				positional += flags && hb::shared::game::is_chat_flag(words[i]) ? 0 : 1;
+				return caret;
 			}
-			return positional;
+			std::vector<std::string_view> words = argument_words(typed, first_space);
+			if (!words.empty() && typed.back() != ' ')
+			{
+				caret.open = std::string(words.back());
+				words.pop_back();
+				caret.open_is_flag = hb::shared::game::chat_command_takes_flags(entry) && is_flag_start(caret.open);
+			}
+			std::vector<std::string> list;
+			for (const std::string_view word : words)
+			{
+				list.emplace_back(word);
+			}
+			caret.finished = list;
+			list.push_back(caret.open_is_flag ? std::string{} : caret.open);
+			std::vector<hb::shared::game::chat_word_reading> readings =
+				hb::shared::game::read_chat_words(list, entry, hb::shared::game::player_role_level);
+			caret.slot = readings.back();
+			readings.pop_back();
+			caret.finished_readings = std::move(readings);
+			return caret;
 		}
 	} // namespace
 
@@ -127,10 +160,12 @@ namespace hb::client
 		{
 			return 0;
 		}
-		const std::vector<std::string_view> words = argument_words(typed, first_space);
-		const bool word_open = typed.back() != ' ' && !words.empty();
-		const std::size_t finished = positional_count(words, word_open ? words.size() - 1 : words.size(), entry);
-		return std::min(finished, entry.parameters.size() - 1);
+		const caret_state caret = read_caret(typed, entry);
+		if (caret.slot.parameter == nullptr)
+		{
+			return entry.parameters.size() - 1; // past the last parameter
+		}
+		return static_cast<std::size_t>(caret.slot.parameter - entry.parameters.data());
 	}
 
 	std::optional<std::string> chat_command_input::value_query(std::string_view typed,
@@ -141,37 +176,67 @@ namespace hb::client
 		{
 			return std::nullopt;
 		}
-		const std::vector<std::string_view> words = argument_words(typed, first_space);
-		const bool word_open = typed.back() != ' ' && !words.empty();
-		const std::size_t finished = positional_count(words, word_open ? words.size() - 1 : words.size(), entry);
-		if (finished >= entry.parameters.size() || (word_open && hb::shared::game::chat_command_takes_flags(entry) && hb::shared::game::is_chat_flag(words.back())))
+		const caret_state caret = read_caret(typed, entry);
+		if (caret.slot.parameter == nullptr || caret.open_is_flag)
 		{
 			return std::nullopt; // every parameter is filled, or the open word is a flag
 		}
-		return word_open ? std::string(words.back()) : std::string{};
+		return caret.open;
+	}
+
+	std::string chat_command_input::checkable_line(std::string_view typed, const hb::shared::game::chat_command_def& entry,
+	                                               bool completing)
+	{
+		const std::size_t first_space = typed.find(' ');
+		if (first_space == std::string_view::npos)
+		{
+			return std::string(typed);
+		}
+		const bool flags = hb::shared::game::chat_command_takes_flags(entry);
+		std::vector<std::string_view> words = argument_words(typed, first_space);
+		std::size_t cut = typed.size();
+		const auto cut_before = [&](std::string_view word)
+		{
+			cut = static_cast<std::size_t>(word.data() - typed.data());
+		};
+		if (!words.empty() && typed.back() != ' ' && (completing || (flags && is_flag_start(words.back()))))
+		{
+			cut_before(words.back());
+			words.pop_back();
+		}
+		if (flags && !words.empty())
+		{
+			std::vector<std::string> list(words.begin(), words.end());
+			const hb::shared::game::chat_word_reading last =
+				hb::shared::game::read_chat_words(list, entry, hb::shared::game::player_role_level).back();
+			if (last.role == hb::shared::game::chat_word_role::flag && last.parameter != nullptr &&
+			    last.parameter->value_kind != hb::shared::game::chat_value_kind::boolean)
+			{
+				cut_before(words.back()); // a value flag still waiting for its value
+			}
+		}
+		return std::string(typed.substr(0, cut));
 	}
 
 	std::vector<std::string> chat_command_input::finished_arguments(std::string_view typed,
 	                                                                    const hb::shared::game::chat_command_def& entry)
 	{
+		// one slot per parameter, by position: a value sits at the parameter it was typed for, flags hold no slot
 		std::vector<std::string> words;
-		const std::size_t first_space = typed.find(' ');
-		if (first_space == std::string_view::npos)
+		const caret_state caret = read_caret(typed, entry);
+		for (std::size_t i = 0; i < caret.finished.size(); ++i)
 		{
-			return words;
-		}
-		std::vector<std::string_view> typed_words = argument_words(typed, first_space);
-		if (!typed_words.empty() && typed.back() != ' ')
-		{
-			typed_words.pop_back(); // the word under the caret is not finished
-		}
-		const bool flags = hb::shared::game::chat_command_takes_flags(entry);
-		for (const std::string_view word : typed_words)
-		{
-			if (!flags || !hb::shared::game::is_chat_flag(word)) // flags are not positions (HB-0732)
+			const hb::shared::game::chat_word_reading& reading = caret.finished_readings[i];
+			if (reading.role == hb::shared::game::chat_word_role::flag || reading.parameter == nullptr)
 			{
-				words.emplace_back(word);
+				continue;
 			}
+			const std::size_t at = static_cast<std::size_t>(reading.parameter - entry.parameters.data());
+			if (words.size() <= at)
+			{
+				words.resize(at + 1);
+			}
+			words[at] = caret.finished[i];
 		}
 		return words;
 	}
@@ -247,42 +312,54 @@ namespace hb::client
 		{
 			return {};
 		}
-		const auto& param = entry->parameters[argument_index(typed, *entry)];
 		const std::size_t word_start = typed.rfind(' ') + 1;
 		const std::string_view word = typed.substr(word_start);
-		if (hb::shared::game::chat_command_takes_flags(*entry) && hb::shared::game::is_chat_flag(word))
+		if (hb::shared::game::chat_command_takes_flags(*entry) && is_flag_start(word))
 		{
-			// HB-0732: complete a boolean parameter's flag name ("--fo" -> "rce"; "-fo" the same)
-			const std::string name = hb::shared::game::chat_flag_name(word).value_or(std::string{});
+			// HB-0734: complete a parameter's --name; the switches too when exactly one boolean is visible
+			const std::optional<std::string> typed_name =
+				word == hb::shared::game::chat_flag_prefix ? std::optional<std::string>(std::string{}) : hb::shared::game::chat_flag_name(word);
+			if (!typed_name.has_value())
+			{
+				return {}; // the retired single-dash form completes nothing
+			}
+			const std::string& name = *typed_name;
+			std::vector<std::string> candidates;
+			std::size_t booleans = 0;
+			const caret_state typed_state = read_caret(typed, *entry);
 			for (const auto& flag_param : entry->parameters)
 			{
-				const std::string candidate = hb::shared::game::chat_parameter_flag_name(flag_param);
-				if (flag_param.value_kind == hb::shared::game::chat_value_kind::boolean && candidate.size() > name.size()
-				    && same_letters(std::string_view(candidate).substr(0, name.size()), name))
+				const bool bound = std::any_of(typed_state.finished_readings.begin(), typed_state.finished_readings.end(),
+				                               [&flag_param](const hb::shared::game::chat_word_reading& reading)
+				                               { return reading.parameter == &flag_param; });
+				if (bound)
+				{
+					continue; // already given: --player Bob is not offered --player again
+				}
+				candidates.push_back(hb::shared::game::chat_parameter_flag_name(flag_param));
+				booleans += flag_param.value_kind == hb::shared::game::chat_value_kind::boolean ? 1 : 0;
+			}
+			if (booleans == 1)
+			{
+				candidates.insert(candidates.end(), switch_words.begin(), switch_words.end());
+			}
+			for (const std::string& candidate : candidates)
+			{
+				if (candidate.size() > name.size() && same_letters(std::string_view(candidate).substr(0, name.size()), name))
 				{
 					return candidate.substr(name.size());
 				}
 			}
 			return {};
 		}
-		if (param.value_kind == hb::shared::game::chat_value_kind::boolean && param.choices.empty())
+		const caret_state caret = read_caret(typed, *entry);
+		if (caret.slot.parameter == nullptr)
 		{
-			for (const std::string_view candidate : boolean_words)
-			{
-				if (candidate.size() > word.size() && same_letters(candidate.substr(0, word.size()), word))
-				{
-					return std::string(candidate.substr(word.size()));
-				}
-			}
-			return {};
-		}
-		if (!value_query(typed, *entry).has_value())
-		{
-			return {};
+			return {}; // every parameter is filled
 		}
 		// the top-ranked candidate the typed word is a prefix of
 		const std::vector<std::string> earlier = finished_arguments(typed, *entry);
-		for (const chat_value_candidate& candidate : value_candidates(param, provider, word, entry->id, earlier))
+		for (const chat_value_candidate& candidate : value_candidates(*caret.slot.parameter, provider, word, entry->id, earlier))
 		{
 			if (candidate.value.size() > word.size()
 			    && same_letters(std::string_view(candidate.value).substr(0, word.size()), word))
@@ -387,6 +464,67 @@ namespace hb::client
 		      "chatcmd flags are not positions");
 		check(ghost_suffix(learn_list, "learn a --fo") == "rce" && !value_query("learn --f", learn).has_value(),
 		      "chatcmd flag ghost");
+		chat_command_def grant;
+		grant.invoker = "grant";
+		grant.parameters.resize(2);
+		grant.parameters[0].value_kind = chat_value_kind::text_word;
+		grant.parameters[0].choices = {"alpha", "beta"};
+		grant.parameters[0].name_key = "chatcmd.grant.param.mode"; // lang-ok: server name_key, resolved through the content cache (server-authored, never lang.json)
+		grant.parameters[1].position = 1;
+		grant.parameters[1].value_kind = chat_value_kind::player_name;
+		grant.parameters[1].name_key = "chatcmd.grant.param.player"; // lang-ok: server name_key, resolved through the content cache (server-authored, never lang.json)
+		const chat_command_defs grant_list{grant};
+		check(argument_index("grant --player Bob ", grant) == 0 && argument_index("grant --player ", grant) == 1 &&
+		      argument_index("grant alpha --player ", grant) == 1 && finished_arguments("grant --player Bob ", grant).size() == 2,
+		      "chatcmd a named value is not a position");
+		check(value_query("grant --player Bo", grant) == std::optional<std::string>("Bo") && !value_query("grant --pl", grant).has_value(),
+		      "chatcmd the word after a value flag is that parameter's value");
+		check(ghost_suffix(grant_list, "grant --pl") == "ayer" && ghost_suffix(grant_list, "grant --mode al") == "pha" &&
+		      ghost_suffix(grant_list, "grant -pl").empty(),
+		      "chatcmd flag ghost names every parameter; a flag value completes its parameter");
+		check(argument_index("grant --mode alpha ", grant) == 1 && ghost_suffix(grant_list, "grant --player Bob --pl").empty(),
+		      "chatcmd a named value before the caret leaves the next position; a given flag is not offered again");
+		chat_command_def learn_spell;
+		learn_spell.invoker = "learnspell";
+		learn_spell.parameters.resize(3);
+		learn_spell.parameters[0].value_kind = chat_value_kind::text_word;
+		learn_spell.parameters[0].name_key = "chatcmd.learn_spell.param.spell"; // lang-ok: server name_key, resolved through the content cache (server-authored, never lang.json)
+		learn_spell.parameters[1].position = 1;
+		learn_spell.parameters[1].value_kind = chat_value_kind::player_name;
+		learn_spell.parameters[1].is_optional = true;
+		learn_spell.parameters[1].name_key = "chatcmd.learn_spell.param.player"; // lang-ok: server name_key, resolved through the content cache (server-authored, never lang.json)
+		learn_spell.parameters[2].position = 2;
+		learn_spell.parameters[2].value_kind = chat_value_kind::boolean;
+		learn_spell.parameters[2].is_optional = true;
+		learn_spell.parameters[2].name_key = "chatcmd.learn_spell.param.force"; // lang-ok: server name_key, resolved through the content cache (server-authored, never lang.json)
+		const chat_command_defs learn_spell_list{learn_spell};
+		check(ghost_suffix(learn_spell_list, "learnspell all --player Pool03 --pl").empty() &&
+		      ghost_suffix(learn_spell_list, "learnspell all --pl") == "ayer",
+		      "chatcmd a flag with its value typed is not offered again");
+		check(ghost_suffix(learn_spell_list, "learnspell all --") == "player", "chatcmd bare dashes complete");
+		chat_command_def create;
+		create.invoker = "createitem";
+		create.parameters.resize(3);
+		create.parameters[0].value_kind = chat_value_kind::item_ref;
+		create.parameters[0].name_key = "chatcmd.create_item.param.item"; // lang-ok: server name_key, resolved through the content cache (server-authored, never lang.json)
+		create.parameters[1].position = 1;
+		create.parameters[1].value_kind = chat_value_kind::unsigned_integer;
+		create.parameters[1].is_optional = true;
+		create.parameters[1].name_key = "chatcmd.create_item.param.amount"; // lang-ok: server name_key, resolved through the content cache (server-authored, never lang.json)
+		create.parameters[2].position = 2;
+		create.parameters[2].value_kind = chat_value_kind::player_name;
+		create.parameters[2].is_optional = true;
+		create.parameters[2].name_key = "chatcmd.create_item.param.player"; // lang-ok: server name_key, resolved through the content cache (server-authored, never lang.json)
+		std::vector<parsed_argument> checked;
+		check(checkable_line("createitem sword --amount x --player ", create, false) == "createitem sword --amount x " &&
+		      parse_chat_command("/" + checkable_line("createitem sword --amount x --player ", create, false), create,
+		                         player_role_level, checked).code == chat_command_notice::bad_value &&
+		      checkable_line("createitem sword --pl", create, true) == "createitem sword " &&
+		      checkable_line("createitem sword --amount 3 --player Bo", create, true) == "createitem sword --amount 3 ",
+		      "chatcmd the live check drops only the pending word, so a finished bad value still shows");
+		check(parse_chat_command("/" + checkable_line("learnspell tremor -force --player ", learn_spell, false), learn_spell,
+		                         player_role_level, checked).code == chat_command_notice::bad_value,
+		      "chatcmd a retired single-dash flag still shows beside a pending flag");
 		std::vector<parsed_argument> out;
 		const auto ok = parse_chat_command("/tell Bob hello  there", list[0], player_role_level, out);
 		check(ok.code == chat_command_notice::ok && out.size() == 2 && out[1].text.find("hello") == 0, "chatcmd shared parse ok");

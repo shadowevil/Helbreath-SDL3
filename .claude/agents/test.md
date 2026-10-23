@@ -193,7 +193,7 @@ and `2b-reusable-flows.md`. Only what those lack:
   (your client is flagged a bot, HB-0723, Debug only; targets: yourself or another bot): `/createitem`,
   `/setlevel <level> [player]` (clamped to the cap, 19 for a traveler), `/setstats <str> <vit> <dex> <int> <mag>
   <spi> <agi> [player]` (each 10..200, refused if the level has not earned the points),
-  `/learnspell <spell|all> [player] [force]` (INT/SPI enforced unless `force`), `/forgetspell <spell> [player]`.
+  `/learnspell <spell|all> [player] [--force]` (INT/SPI enforced unless `--force`), `/forgetspell <spell> [player]`.
   They share a rate limit (3 at once, then one every 2 s): space them. Granted is not earned: say so in the
   report. Heal before going near a creature (town slimes will kill a low-HP character). Buy-back rows from
   earlier leases stay in `hb_gamedata.buyback_history`, so the shop can open with rows you did not sell.

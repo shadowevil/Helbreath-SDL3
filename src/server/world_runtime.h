@@ -1049,7 +1049,7 @@ namespace hb::server
 			double mail_request_tokens = 0.0;
 			double mail_request_tokens_seconds = 0.0;
 			// HB-0479: GM mode (the gm_tag, world chat to everyone). On at every world enter when the effective role
-			// is >= gm_role_level, off until /gm on or the next enter; never persisted.
+			// is >= gm_role_level, off until /gm --on or the next enter; never persisted.
 			bool gm_mode = false;
 #ifdef DEF_CLAUDE_TESTING
 			// HB-0723: an MCP-driven testing agent (agent_flags). Announced as gm_mode_bot unless in GM mode; ends with
@@ -1058,10 +1058,10 @@ namespace hb::server
 			// HB-0724: agent_flag_god, held only while bot is set. Read only through in_god_mode.
 			bool bot_god = false;
 #endif
-			// HB-0724: /god on - no harm lands and no creature hunts this GM. Off at every enter, never persisted. Read
+			// HB-0724: /god --on - no harm lands and no creature hunts this GM. Off at every enter, never persisted. Read
 			// only through in_god_mode.
 			bool gm_god = false;
-			// HB-0678: /teleport on - a middle click moves this GM (gm_teleport_request). Off at every login, never persisted.
+			// HB-0678: /teleport --on - a middle click moves this GM (gm_teleport_request). Off at every login, never persisted.
 			bool gm_teleport = false;
 			// HB-0568: set_invulnerable; every harmful health change lands as zero. Never persisted.
 			bool invulnerable = false;
@@ -4228,7 +4228,7 @@ namespace hb::server
 		// HB-0478: the wire, the shared parser's order, the per-role blob, resolve (a gated command answers byte for
 		// byte as a missing one), the link step and the audit statement.
 		[[nodiscard]] static bool self_test_chat_commands();
-		// HB-0479: the GM wire bytes, the world-enter self notice, /gm on/off/toggle/bad_value with its observer
+		// HB-0479: the GM wire bytes, the world-enter self notice, /gm --on/--off/toggle/bad_value with its observer
 		// broadcast, GM world chat to everyone, a non-GM traveler still refused, and the probe's audit detail.
 		[[nodiscard]] static bool self_test_gm_mode(hb::shared::db::database& world, map_service& maps);
 		// HB-0587: /spawn by id and by name, plain and modified, never persisted; an unknown creature, an amount

@@ -156,6 +156,8 @@ namespace hb::client
 			int height = 0;                   // syntax line + description lines + padding
 		};
 
+		[[nodiscard]] static std::string parameter_label(const hb::shared::game::chat_command_parameter_def& param,
+		                                                 const source& from);
 		[[nodiscard]] static std::string syntax_of(const hb::shared::game::chat_command_def& entry, const source& from);
 		[[nodiscard]] static std::string resolve(const source& from, const std::string& key);
 		void build_resolved(const hb::shared::game::chat_command_def& entry, std::string_view typed,

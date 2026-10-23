@@ -27,7 +27,7 @@ namespace hb::shared::game
 		item_ref = 6,      // a numeric id or an internal name; whether it exists is the command's check
 		creature_ref = 7,  // the same shape as item_ref
 		map_ref = 8,       // the same shape as item_ref
-		boolean = 9,       // 1/0, true/false, on/off, yes/no (any case)
+		boolean = 9,       // set only by a flag (HB-0734): --<name>, or --on/--true/--off/--false when it is the only one
 		// HB-0593: parsed as item_ref; its dropdown lists the items held by the player named in the nearest earlier
 		// player_name argument (chat_value_query / chat_value_options)
 		held_item_ref = 10,
@@ -94,7 +94,7 @@ namespace hb::shared::game
 		chat_value_kind value_kind = chat_value_kind::text_word;
 		std::string text;
 		std::int64_t number = 0;
-		// false for a left-out optional that a later dash flag skipped over (HB-0732): it holds no value
+		// false for a left-out optional that a later parameter was given past: it holds no value
 		bool present = true;
 	};
 
@@ -104,20 +104,48 @@ namespace hb::shared::game
 		return at < args.size() && args[at].present;
 	}
 
-	// HB-0732: a boolean parameter may also be set on by a dash flag, `-<name>` or `--<name>` in any case, anywhere
-	// after the invoker; <name> is its name_key's last segment ("chatcmd.learn_spell.param.force" -> force). A flag
-	// leaves the positional stream before the rest binds. Commands with a text_rest parameter take no flags.
+	// HB-0734: options are double-dash flags, anywhere after the invoker, any case. <name> is a parameter's name_key
+	// last segment ("chatcmd.learn_spell.param.force" -> force).
+	//   --<name>          sets a boolean parameter
+	//   --on / --true     set, --off / --false clear, the command's only visible boolean (a parameter named so wins)
+	//   --<name> <value>  gives any other parameter by name; the next word is its value
+	// The remaining plain words bind, in order, to the value parameters not named. A boolean is never a plain word,
+	// and a single-dash word ("-force", a dash then a letter) is refused; "-5" stays a value. Commands with a
+	// text_rest parameter take no flags.
 	inline constexpr char chat_flag_dash = '-';
+	// what starts every flag word; a flag's name follows it
+	inline constexpr std::string_view chat_flag_prefix = "--";
 	inline constexpr char chat_name_key_separator = '.';
 
-	// The lowered name of a dash-flag word (one or two dashes, then a letter, so "-5" is not one); nullopt otherwise.
+	// The lowered name of a flag word ("--" then a letter); nullopt otherwise, the refused single-dash form included.
 	[[nodiscard]] std::optional<std::string> chat_flag_name(std::string_view word);
-	// Whether a word is shaped as a dash flag.
+	// Whether a word is dash-shaped (one or two dashes, then a letter): a flag or the refused single-dash form, never
+	// a value.
 	[[nodiscard]] bool is_chat_flag(std::string_view word);
 	// The name a flag sets a parameter by: its name_key's last segment, lowered.
 	[[nodiscard]] std::string chat_parameter_flag_name(const chat_command_parameter_def& parameter);
-	// Whether the command reads dash flags at all: false when any parameter is text_rest.
+	// Whether the command reads flags at all: false when any parameter is text_rest.
 	[[nodiscard]] bool chat_command_takes_flags(const chat_command_def& command);
+
+	// How the parser reads one word (HB-0734); the client's completion walks the same reading.
+	enum class chat_word_role : std::uint8_t
+	{
+		positional = 0, // binds to the next value parameter not named; `parameter` null past the last one
+		flag = 1,       // a dash word; `parameter` null when it names nothing the caller can see
+		flag_value = 2, // the word after a --<name> of a value parameter
+	};
+
+	struct chat_word_reading
+	{
+		chat_word_role role = chat_word_role::positional;
+		const chat_command_parameter_def* parameter = nullptr; // points into the command passed in
+		std::int64_t state = 1; // a flag on a boolean: 1 sets it, 0 clears it
+	};
+
+	// One reading per word, at the caller's role. Readings never refuse: validate_chat_command does.
+	[[nodiscard]] std::vector<chat_word_reading> read_chat_words(std::span<const std::string> words,
+	                                                             const chat_command_def& command,
+	                                                             std::uint16_t role_level);
 
 	// The outcome of a parse: the wire code, and its raw arguments for the notice (at most
 	// chat_command_result::max_arguments).
@@ -148,11 +176,13 @@ namespace hb::shared::game
 	                                                             std::uint16_t role_level);
 
 	// Validates arguments already split (the server's path: they arrive one per wire argument). Order: the
-	// command's role (above it = unknown_command), more words than a request carries (too_many_arguments), the dash
-	// flags (an unknown one, or one above the role, is bad_value {flag, flag}; a repeat is too_many_arguments), the
-	// argument count (a parameter above the role does not exist, so supplying it is too_many_arguments), then each
-	// value_kind. Fills `out` only on ok: one entry
-	// per visible parameter up to the last given, a skipped optional marked not present.
+	// command's role (above it = unknown_command), more words than a request carries (too_many_arguments), the
+	// flags (an unknown one, one above the role, a single-dash word, or --on/--off without exactly one visible
+	// boolean is bad_value {flag, flag}; a parameter named twice is too_many_arguments; a --<name> with no value
+	// word is bad_value {name_key, flag}, a value that does not fit bad_value {name_key, value}), the plain word
+	// count (a parameter above the role does not exist, so supplying it is too_many_arguments), then each plain
+	// word's value_kind. Fills `out` only on ok: one entry per visible parameter up to the last given, a skipped
+	// optional marked not present.
 	[[nodiscard]] chat_command_parse_result validate_chat_command(std::span<const std::string> arguments,
 	                                                              const chat_command_def& command,
 	                                                              std::uint16_t role_level,

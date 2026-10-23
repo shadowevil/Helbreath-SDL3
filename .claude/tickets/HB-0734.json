@@ -1,0 +1,27 @@
+{
+  "id": "HB-0734",
+  "summary": "Standard: chat-command options are -- flags (--force, --on/--off, --player Bob); retire positional on/off and -name",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    7,
+    13,
+    4,
+    14,
+    6
+  ],
+  "author": "user",
+  "created": "2026-10-23T17:26:03Z",
+  "updated": "2026-10-23T18:07:20Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0732",
+      "HB-0735"
+    ]
+  },
+  "body": "User standard (2026-10-23), NOT started - the user said \"hold off on that request. File it as a ticket. But don't work it\":\n\"We should also enforce a standard on using tack commands to avoid ambiguity, and positional placement issues. the universal sign for a parameter command is --<action>. Actual positional content such as the item or player name can be inline/order\" (examples --on --off --true --false --force).\n\nUser choices already made (2026-10-23):\n- Optional values may be named (`--player Bob`) or still given in order; required values stay inline.\n- Only the double-dash form: `-force` (accepted since HB-0732) is retired.\n- Positional on/off retired; /gm and /god take --on / --off (--true / --false).\n\nScope when started: shared parser `src/shared/game/chat_command_parse.{h,cpp}` (HB-0732 added -name/--name flags), every command reading a boolean or optional, client completion (`chat_command_input.cpp`), a world migration rewording help text that says \"on\" or \"-force\", docs (test brief, bridge playbook sect. 8), the wiki, and a CLAUDE.md code-standard line.\n\n**Done, 2026-10-23.** Grammar: `--<name>` boolean; `--on/--true/--off/--false` for the sole visible boolean; `--<name> <value>` names any other parameter; plain words fill the rest in order; positional booleans and single-dash flags refused; text_rest commands take no flags; gated and unknown names answer bad_value. Shared `read_chat_words()` drives the validator and the client completion; `chat_flag_prefix` is the one prefix constant.\n\nEvidence: Debug and Release builds clean; world self-test PASS; 21 client self-tests ok in game; Opus review PASS after three fix rounds (held-item query position, error scoped to the open word, --on|--off labels); migration 0141 (18 help texts) applied on dev hb_world at the 12:48 boot; in-game test on two builds: --force learns, -force and positional on refused, --amount and --player name values, /forgetspell all --player, help text and usage lines show the -- forms, no flag ghost after it is given, no error while a value is being typed, bare -- ghosts a flag.\n\nFollow-up filed: HB-0735 (no player-name candidates in the dropdown, pre-existing). Known limit: /setstats with --player exceeds the 8-word bound; the player can still be given in order.\n"
+}

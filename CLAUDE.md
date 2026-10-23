@@ -156,6 +156,9 @@ table) and its sections - read the section you are about to write code in.
   where values may go eventually is fine." Stand-in UI for an unbuilt system looks like a placeholder ("Skill 1",
   dashes; a "Placeholder" stamp is fine), never invented content (user, 2026-10-14: "in the future placeholder skills
   should be that, placeholders").
+- **Chat-command options are `--` flags** (user rule, 2026-10-23: "the universal sign for a parameter command is
+  --<action>"): switches are `--force`, `--on` / `--off`, `--true` / `--false`, never a positional on/off or a single
+  dash; required values (item, spell, player) go inline in order, and an optional value may be named (`--player Bob`).
 - **A usable item that asks for a target shows the item-target cursor** (user rule, 2026-10-22: "We should be
   using the target cursor, the same cursor that using an item asks for. That should be a standard for usable
   items"), never the spell cursor; fishing included.
