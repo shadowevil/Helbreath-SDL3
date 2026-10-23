@@ -527,7 +527,8 @@ namespace hb::server
 		const std::optional<std::uint32_t> placed = sim.m_rock_spawners.front().self_test_rock_at(spot.x, spot.y);
 		const auto node = placed.has_value() ? sim.m_resource_nodes.find(*placed) : sim.m_resource_nodes.end();
 		const bool on_map = placed.has_value() && maps.is_resource_node(*placed) && node != sim.m_resource_nodes.end() &&
-		                    node->second.rock_map_id == map_id && node->second.hits_left == rock_hits && tiles != nullptr &&
+		                    node->second.rock_map_id == map_id && node->second.hits_left >= hb::shared::game::resource_min_charges &&
+		                    node->second.hits_left <= rock_hits && tiles != nullptr &&
 		                    tiles->is_object_blocked(spot.x, spot.y);
 		check(on_map, "rocks: the spawner's rock is a resource node on the map, blocking its tile, with its type's hits");
 		if (placed.has_value())

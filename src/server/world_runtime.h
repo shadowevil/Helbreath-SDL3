@@ -3142,12 +3142,19 @@ namespace hb::server
 		void land_resource_strike(client_session& session, const pending_swing& swing, double now);
 		// HB-0662: after a successful harvest, walks rule.yields rarest first: the first tier whose chance (at the
 		// miner's skill) hits drops its table's result on the miner's tile and ends the strike; a miss falls through.
-		// Void: a hit can still lose its item on a full tile, so callers observe the ground. drop_resource_items
-		// returns whether anything was placed.
-		void roll_resource_drop(client_session& session, const gameobject_resource_rule& rule, int skill,
-		                        std::int64_t gameobject_id);
-		bool drop_resource_items(client_session& session, const resource_yield& tier,
-		                         std::int64_t gameobject_id, int permille);
+		// A rolled drop, not yet on the ground: the strike broadcasts its resolution first, then places the grants.
+		struct resource_drop
+		{
+			int permille = 0; // the tier's chance that hit (for the console line)
+			std::vector<drop_grant> grants;
+		};
+		// Rolls the tiers and the hit tier's table; null when nothing dropped. A drop that a full tile later loses
+		// still counts (a charge is spent).
+		std::optional<resource_drop> roll_resource_drop(const gameobject_resource_rule& rule, int skill);
+		// Puts a rolled drop on the miner's own tile.
+		void place_resource_drop(client_session& session, const resource_drop& drop, std::int64_t gameobject_id);
+		// A fresh node's charges: uniform in [resource_min_charges, rule.hits_to_deplete], clamped to the ceiling.
+		int roll_resource_charges(const gameobject_resource_rule& rule);
 		// The strike gates on `node_id` for `session`: the node on their map within reach, the tool, the learned
 		// profession and its skill. Sends the refusal notice when `notify`. Null when a gate refuses.
 		struct resource_strike_gates

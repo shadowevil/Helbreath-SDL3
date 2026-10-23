@@ -162,7 +162,8 @@ namespace hb::server
 			const gameobject_definition* definition = m_maps.gameobject_of(gameobject_id);
 			area.alive.push_back(*placed);
 			m_resource_nodes.insert_or_assign(
-				*placed, resource_node_state{.area_index = area_index, .hits_left = definition->resource->hits_to_deplete});
+				*placed, resource_node_state{.area_index = area_index,
+			                                 .hits_left = roll_resource_charges(*definition->resource)});
 			restream_objects_on(area.map_id);
 			return true;
 		}
@@ -434,21 +435,33 @@ namespace hb::server
 		const int skill = gates->skill;
 		const std::int64_t gameobject_id = gates->node->gameobject_id;
 		resource_node_state& node_state = state->second;
-		node_state.hits_left -= game::resource_strike_charges;
+		// The harvest roll; on a success the rule's drop chance (HB-0662), then its drop table (HB-0659).
+		const int chance = game::profession_harvest_chance_percent(skill, rule.required_skill);
+		const int roll = m_roll.range(1, game::profession_harvest_chance_full);
+		std::optional<resource_drop> drop;
+		if (roll <= chance)
+		{
+			drop = roll_resource_drop(rule, skill);
+		}
+		// A charge is spent only by a drop (user 2026-10-23); a swing that finds nothing shows no damage.
+		using damage_type = decltype(net::swing_resolution::damage);
+		damage_type charge_spent = 0;
+		if (drop.has_value())
+		{
+			charge_spent = static_cast<damage_type>(game::resource_strike_charges);
+		}
+		node_state.hits_left -= charge_spent;
 		const bool depleted = node_state.hits_left <= 0;
 		broadcast_swing_resolution(net::swing_resolution{.attacker_id = attacker_id,
 		                                                 .target_id = swing.target_id,
 		                                                 .outcome = net::swing_outcome::landed,
 		                                                 .attack_type = swing.attack_type,
-		                                                 .damage = game::resource_strike_charges, // one charge
+		                                                 .damage = charge_spent,
 		                                                 .killed = static_cast<std::uint8_t>(depleted)});
-
-		// The harvest roll; on a success the rule's drop chance (HB-0662), then its drop table (HB-0659).
-		const int chance = game::profession_harvest_chance_percent(skill, rule.required_skill);
-		const int roll = m_roll.range(1, game::profession_harvest_chance_full);
-		if (roll <= chance)
+		// The item reaches the ground after the resolution, so clients see the hit before the drop.
+		if (drop.has_value())
 		{
-			roll_resource_drop(session, rule, skill, gameobject_id);
+			place_resource_drop(session, *drop, gameobject_id);
 		}
 
 		// The skill, by the gap (shared/game/profession.h), then the tool: one durability every second strike.
@@ -465,8 +478,16 @@ namespace hb::server
 		}
 	}
 
-	void world_runtime::roll_resource_drop(client_session& session, const gameobject_resource_rule& rule, int skill,
-	                                       std::int64_t gameobject_id)
+	int world_runtime::roll_resource_charges(const gameobject_resource_rule& rule)
+	{
+		namespace game = hb::shared::game;
+		const int ceiling = std::max(1, rule.hits_to_deplete);
+		const int floor = std::min(game::resource_min_charges, ceiling);
+		return floor == ceiling ? ceiling : m_roll.range(floor, ceiling);
+	}
+
+	std::optional<world_runtime::resource_drop> world_runtime::roll_resource_drop(const gameobject_resource_rule& rule,
+	                                                                              int skill)
 	{
 		namespace game = hb::shared::game;
 		// Rarest first: the first tier to hit drops and ends the strike; a miss falls through to the next tier.
@@ -477,20 +498,25 @@ namespace hb::server
 			if (permille > 0 &&
 			    m_roll.range(1, hb::shared::schema::models::drop_chance_permille_max) <= permille)
 			{
-				static_cast<void>(drop_resource_items(session, tier, gameobject_id, permille));
-				return;
+				resource_drop rolled_drop{.permille = permille,
+				                          .grants = m_maps.gameobjects().drop_tables().roll(tier.drop_table_id, m_roll)};
+				if (rolled_drop.grants.empty())
+				{
+					return std::nullopt; // an empty grant spends no charge
+				}
+				return rolled_drop;
 			}
 		}
+		return std::nullopt;
 	}
 
-	bool world_runtime::drop_resource_items(client_session& session, const resource_yield& tier,
-	                                        std::int64_t gameobject_id, int permille)
+	void world_runtime::place_resource_drop(client_session& session, const resource_drop& rolled_drop,
+	                                        std::int64_t gameobject_id)
 	{
 		// The roll's items land on the miner's own tile, as a dropped item does (owner window included). A full tile
 		// loses the item, silently (user 2026-10-19).
-		const std::vector<drop_grant> drops = m_maps.gameobjects().drop_tables().roll(tier.drop_table_id, m_roll);
+		const std::vector<drop_grant>& drops = rolled_drop.grants;
 		std::string rolled;
-		bool placed_any = false;
 		write_unit unit = atomic_unit(unit_drop);
 		for (const drop_grant& drop : drops)
 		{
@@ -505,7 +531,6 @@ namespace hb::server
 			const std::uint32_t placed =
 				spawn_ground_item(session.map_id, session.entity.tile_x(), session.entity.tile_y(), *def, drop.qty,
 				                  def->max_durability, session.character_id, unit);
-			placed_any = placed_any || placed != 0;
 			rolled += placed != 0 ? " (placed)" : " (NOT placed: tile full)";
 		}
 		if (!unit.ops.empty())
@@ -514,8 +539,7 @@ namespace hb::server
 		}
 		// Console only (user 2026-10-19): the player's chat and status feed stay end-user gameplay.
 		log::debug("resource drop: '{}' gameobject {}: chance {} permille, drops:{}", session.name, gameobject_id,
-		           permille, drops.empty() ? " none" : rolled);
-		return placed_any;
+		           rolled_drop.permille, rolled);
 	}
 
 	void world_runtime::deplete_resource_node(std::uint32_t object_id, double now)

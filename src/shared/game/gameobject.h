@@ -157,6 +157,9 @@ namespace hb::shared::game
 	inline constexpr int resource_strike_range_tiles = 1;
 	// One landed strike spends this many of the node's hits_to_deplete (attack_event.damage shows it).
 	inline constexpr int resource_strike_charges = 1;
+	// A node's charges (drops until it vanishes) roll in [this, hits_to_deplete]: a rock always yields at least two
+	// drops (user 2026-10-23); a ceiling below it clamps, so a ceiling of 1 is exactly 1.
+	inline constexpr int resource_min_charges = 2;
 
 	// HB-0660: an item effect places_gameobject's lifetime_seconds is 1..this.
 	inline constexpr std::int64_t placed_gameobject_lifetime_max_s = 86400;

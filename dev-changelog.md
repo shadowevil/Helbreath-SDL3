@@ -11,6 +11,13 @@
 - hb_world data migration 0136 (`0136_mining_drop_tables_and_hit_ratio.sql`) sets the gem values by rank (Crude 1000 doubling to Perfect 16000) and Mithril Ore to 600. It adds mining drop tables 9-28 (150 entries, weight = 48000 / value so each item pays the same on average; T1 coal/iron, T2 adds silver/gold/crystal and the rock's crude gem, T3 bronze, T4 mithril, T5 crystal plus all six crude gems) and repoints rocks 1033-1037 and 1039-1056 to them; gem tables 1-7 stay, unreferenced.
 - 0136 hit ratio: drop chance 300 permille at the requirement to 800 at skill 400 (T5 1036 flat 500), multiplied by the existing harvest roll, so a strike drops about 3% of the time at a new tier and 80% at skill 400.
 
+### Server (login/world)
+
+**Changed**
+
+- Resource nodes spend a charge only when a swing rolls a drop (a drop lost to a full tile still counts). `land_resource_strike` rolls first (`roll_resource_drop` -> `std::optional<resource_drop>`), broadcasts the resolution (damage 0 / killed false for a no-drop swing), then `place_resource_drop` places it, so the hit still reaches clients before the drop.
+- `hits_to_deplete` is now a per-node ceiling: each node rolls its charges uniformly in [2, N] at spawn and in `place_rock_node` (`resource_min_charges` in `shared/game/gameobject.h`). The world self-tests cover the no-drop swing, depletion and the range; 3168/3168 pass.
+
 ### Client
 
 **Added**

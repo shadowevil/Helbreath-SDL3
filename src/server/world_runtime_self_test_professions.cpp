@@ -201,6 +201,38 @@ namespace hb::server
 		          tiles->is_object_blocked(centre.x + 1, centre.y),
 		      "professions: an area places its node on the tick, and the node blocks its tile");
 
+		// A node's charges roll in [2, ceiling] (user 2026-10-23); pinned below to the ceiling so the strikes are exact.
+		{
+			constexpr int charge_ceiling = 5;
+			constexpr int charge_samples = 400; // seeded draws: both ends of a 4-value range show with near certainty
+			constexpr std::uint64_t charge_seed = 20'261'023;
+			const auto rolled_node = sim.m_resource_nodes.find(node_id);
+			check(rolled_node != sim.m_resource_nodes.end() && rolled_node->second.hits_left >= game::resource_min_charges &&
+			          rolled_node->second.hits_left <= hits_to_deplete,
+			      "professions: a placed node's charges fall in [2, its ceiling]");
+			gameobject_resource_rule tall;
+			tall.hits_to_deplete = charge_ceiling;
+			int lowest = charge_ceiling;
+			int highest = 0;
+			sim.m_roll.seed(charge_seed);
+			for (int sample = 0; sample < charge_samples; ++sample)
+			{
+				const int charges = sim.roll_resource_charges(tall);
+				lowest = std::min(lowest, charges);
+				highest = std::max(highest, charges);
+			}
+			check(lowest == game::resource_min_charges && highest == charge_ceiling,
+			      std::format("professions: rolled charges stay in [2, {}] and both ends occur (saw {}..{})", charge_ceiling,
+			                  lowest, highest));
+			gameobject_resource_rule one;
+			one.hits_to_deplete = 1;
+			gameobject_resource_rule two;
+			two.hits_to_deplete = game::resource_min_charges;
+			check(sim.roll_resource_charges(one) == 1 && sim.roll_resource_charges(two) == game::resource_min_charges,
+			      "professions: a ceiling of 1 is exactly 1 and a ceiling of 2 is exactly 2");
+			sim.m_resource_nodes.at(node_id).hits_left = hits_to_deplete;
+		}
+
 		client_session& player = sim.self_test_enter_player(player_id, player_character, field->identity, centre.x,
 		                                                    centre.y);
 		player.account_id = player_account;
@@ -327,15 +359,50 @@ namespace hb::server
 		          hits_left() == hits_to_deplete && learned_profession(player, test_profession)->progress == 0,
 		      "professions: a tool taken off before the impact misses: the gates are judged again at the impact");
 		find_inventory_item(player, pick_guid)->location = location_equipped;
+		// The harvest roll is the first draw after a seed: find a seed whose first draw lands (or misses) at gap 0.
+		const auto seed_harvest = [&sim](bool succeed)
+		{
+			const int chance = game::profession_harvest_chance_percent(required_skill, required_skill);
+			for (std::uint64_t seed = 1;; ++seed)
+			{
+				hb::shared::util::rng probe(seed);
+				if ((probe.range(1, game::profession_harvest_chance_full) <= chance) == succeed)
+				{
+					sim.m_roll.seed(seed);
+					return;
+				}
+			}
+		};
+		const auto gems_and_ore_on_ground = [&sim]()
+		{
+			return std::ranges::count_if(sim.m_ground_items, [](const auto& item)
+			                             { return item.item_id == gem_item_id || item.item_id == ore_item_id; });
+		};
+
+		// A swing that finds nothing: lands with damage 0, spends no charge, still gains skill and drops nothing.
+		seed_harvest(false);
+		const auto ground_before_miss = gems_and_ore_on_ground();
 		mark = player.conn.queued_bytes().size();
 		strike_to_impact(now);
+		const std::optional<net::swing_resolution> empty_swing = resolution_of(mark);
 		const net::profession_skill_entry* learned = learned_profession(player, test_profession);
-		check(strike_landed(mark) && hits_left() == hits_to_deplete - 1 && learned != nullptr &&
-		          learned->skill == required_skill && learned->progress == game::profession_progress_scale &&
+		check(empty_swing.has_value() && empty_swing->outcome == net::swing_outcome::landed && empty_swing->damage == 0 &&
+		          empty_swing->killed == 0 && hits_left() == hits_to_deplete && gems_and_ore_on_ground() == ground_before_miss &&
+		          learned != nullptr && learned->skill == required_skill &&
+		          learned->progress == game::profession_progress_scale &&
 		          player.professions_unsent && player.professions_unsaved.contains(test_profession),
-		      "professions: a strike at gap 0 lands (damage 1), spends one hit and gains 100 hundredths");
+		      "professions: a swing that drops nothing lands with damage 0, spends no charge and still gains 100 hundredths");
 		check(find_inventory_item(player, pick_guid)->current_durability == pick_durability,
 		      "professions: the first strike does not wear the tool");
+
+		// A swing that drops: damage 1, one charge spent.
+		seed_harvest(true);
+		mark = player.conn.queued_bytes().size();
+		strike_to_impact(now);
+		check(strike_landed(mark) && hits_left() == hits_to_deplete - 1 && gems_and_ore_on_ground() == ground_before_miss + 1,
+		      "professions: a swing that drops lands (damage 1), spends one charge and leaves its item");
+		check(find_inventory_item(player, pick_guid)->current_durability == pick_durability - game::profession_tool_wear,
+		      "professions: the second strike wears the tool by one");
 
 		// 4b. THE GEM DROP (HB-0662): a certain chance drops the table's item on the miner's own tile; chance 0 drops none.
 		{
@@ -349,13 +416,23 @@ namespace hb::server
 			const auto before = gems_on_miner_tile();
 			const auto ore_on_ground = [&sim]()
 			{ return std::ranges::count_if(sim.m_ground_items, [](const auto& item) { return item.item_id == ore_item_id; }); };
-			sim.roll_resource_drop(player, rule, required_skill, node_type);
+			// rolls, then places what was rolled; true when a drop was rolled
+			const auto roll_and_place = [&sim, &player](const gameobject_resource_rule& from)
+			{
+				const std::optional<world_runtime::resource_drop> rolled = sim.roll_resource_drop(from, required_skill);
+				if (rolled.has_value())
+				{
+					sim.place_resource_drop(player, *rolled, node_type);
+				}
+				return rolled.has_value();
+			};
+			static_cast<void>(roll_and_place(rule));
 			check(gems_on_miner_tile() == before + 1 && ore_on_ground() == 0,
 			      "professions: a hit on the rare tier drops its item under the miner and rolls no common tier (no ore)");
 			gameobject_resource_rule gem_missed = rule;
 			gem_missed.yields.front().chance_at_requirement_permille = 0;
 			gem_missed.yields.front().chance_at_max_permille = 0;
-			sim.roll_resource_drop(player, gem_missed, required_skill, node_type);
+			static_cast<void>(roll_and_place(gem_missed));
 			check(ore_on_ground() == 1 && gems_on_miner_tile() == before + 1,
 			      "professions: a miss on the rare tier falls through to the common tier (ore, no second gem)");
 			// a full miner's tile (per_tile_max = what lies there) loses the gem, silently
@@ -365,9 +442,9 @@ namespace hb::server
 			{ return std::ranges::count_if(sim.m_ground_items, [](const auto& item) { return item.item_id == gem_item_id; }); };
 			const auto gems_before_full = total_gems();
 			const std::size_t full_mark = player.conn.queued_bytes().size();
-			check(!sim.drop_resource_items(player, rule.yields.front(), node_type, permille_full) && total_gems() == gems_before_full &&
+			check(roll_and_place(rule) && total_gems() == gems_before_full &&
 			          !notice_sent(full_mark, net::notice_code::ground_tile_full),
-			      "professions: a gem rolled onto a full tile is lost: nothing placed, no notice");
+			      "professions: a gem rolled onto a full tile is lost (nothing placed, no notice) but still counts as a drop");
 			sim.m_ground.per_tile_max = per_tile_before;
 			gameobject_resource_rule none = rule;
 			for (resource_yield& tier : none.yields)
@@ -375,8 +452,7 @@ namespace hb::server
 				tier.chance_at_requirement_permille = 0;
 				tier.chance_at_max_permille = 0;
 			}
-			sim.roll_resource_drop(player, none, required_skill, node_type);
-			check(gems_on_miner_tile() == before + 1 && ore_on_ground() == 1,
+			check(!roll_and_place(none) && gems_on_miner_tile() == before + 1 && ore_on_ground() == 1,
 			      "professions: zero drop chances drop nothing");
 			// the interpolation: T2 20 -> 50 from 85, T4 100 -> 250 from 325, flat T5 500 at 400
 			check(game::profession_drop_chance_permille(85, 85, 20, 50) == 20 &&
@@ -408,8 +484,9 @@ namespace hb::server
 		check(strike_landed(mark) && learned != nullptr &&
 		          learned->progress == static_cast<std::uint32_t>(game::profession_gain_floor_percent),
 		      "professions: a strike at gap 120 gains the floor of 10 hundredths");
-		check(find_inventory_item(player, pick_guid)->current_durability == pick_durability - game::profession_tool_wear,
-		      "professions: the second landed strike wears the tool by one");
+		check(strike_landed(mark) && hits_left() == hits_to_deplete - 2 &&
+		          find_inventory_item(player, pick_guid)->current_durability == pick_durability - game::profession_tool_wear,
+		      "professions: the third strike drops again (second charge) and does not wear the tool");
 
 		// 6. DEPLETION: the last hit kills the node, frees its tile and holds the area's slot for the delay.
 		mark = player.conn.queued_bytes().size();
@@ -420,8 +497,8 @@ namespace hb::server
 		          !tiles->is_object_blocked(centre.x + 1, centre.y) && sim.m_resource_areas.front().alive.empty() &&
 		          sim.m_resource_areas.front().respawn_due.size() == 1,
 		      "professions: the last hit kills the node (killed 1), unblocks its tile and holds the slot");
-		check(find_inventory_item(player, pick_guid)->current_durability == pick_durability - game::profession_tool_wear,
-		      "professions: the third strike does not wear the tool (one wear per two strikes)");
+		check(find_inventory_item(player, pick_guid)->current_durability == pick_durability - 2 * game::profession_tool_wear,
+		      "professions: the fourth strike wears the tool again (one wear per two strikes)");
 		mark = player.conn.queued_bytes().size();
 		sim.handle_resource_strike(player, strike, now, impact_delay);
 		check(self_test_queued_messages(player, mark).empty() && !sim.m_pending_swings.contains(player.entity.id()),
