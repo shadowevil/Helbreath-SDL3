@@ -15,6 +15,7 @@ namespace hb::client
 	using hb::shared::game::chat_command_def;
 	using hb::shared::game::chat_command_prefix;
 
+
 	//========================================================================
 	// building
 	//========================================================================
@@ -29,15 +30,29 @@ namespace hb::client
 		return from.resolve_text != nullptr && *from.resolve_text ? (*from.resolve_text)(key) : key;
 	}
 
+	std::string command_palette::parameter_label(const hb::shared::game::chat_command_parameter_def& param, const source& from)
+	{
+		// HB-0734: a boolean is only ever set by a flag, so it reads as the flag that sets it; a name text that already
+		// is flag text ("--on|--off") is shown as authored
+		std::string name = resolve(from, param.name_key);
+		if (param.value_kind == hb::shared::game::chat_value_kind::boolean && !name.starts_with(hb::shared::game::chat_flag_prefix))
+		{
+			name = std::string(hb::shared::game::chat_flag_prefix) + hb::shared::game::chat_parameter_flag_name(param);
+		}
+		std::string label = param.is_optional ? "[" : "<";
+		label += name;
+		label += param.is_optional ? "]" : ">";
+		return label;
+	}
+
 	std::string command_palette::syntax_of(const chat_command_def& entry, const source& from)
 	{
 		std::string syntax(1, chat_command_prefix);
 		syntax += entry.invoker;
 		for (const auto& param : entry.parameters)
 		{
-			syntax += param.is_optional ? " [" : " <";
-			syntax += resolve(from, param.name_key);
-			syntax += param.is_optional ? "]" : ">";
+			syntax += ' ';
+			syntax += parameter_label(param, from);
 		}
 		return syntax;
 	}
@@ -165,9 +180,7 @@ namespace hb::client
 		for (std::size_t i = 0; i < entry.parameters.size(); ++i)
 		{
 			const auto& param = entry.parameters[i];
-			head.pieces.push_back(syntax_piece{std::string(param.is_optional ? " [" : " <") +
-			                                       resolve(from, param.name_key) + (param.is_optional ? "]" : ">"),
-			                                   i == current});
+			head.pieces.push_back(syntax_piece{" " + parameter_label(param, from), i == current});
 		}
 		built.emplace_back(std::move(head), resolve(from, entry.description_key));
 		// HB-0570: the values the current parameter offers (choices, items, creatures) for the word typed
@@ -187,10 +200,7 @@ namespace hb::client
 			{
 				continue; // the value list takes the room the other parameters' rows would
 			}
-			std::string syntax = param.is_optional ? "[" : "<";
-			syntax += resolve(from, param.name_key);
-			syntax += param.is_optional ? "]" : ">";
-			built.emplace_back(row{std::move(syntax)}, resolve(from, param.description_key));
+			built.emplace_back(row{parameter_label(param, from)}, resolve(from, param.description_key));
 		}
 		for (const chat_value_candidate& value : values)
 		{
@@ -201,13 +211,13 @@ namespace hb::client
 		}
 		// the shared parser, live: a bad value or surplus argument is named before Enter (a missing one is not an error
 		// until the line is sent)
+		// a word still being typed that a completion could finish, or a flag waiting for its value, is not wrong yet: only
+		// the rest of the line is checked (the server refuses the unfinished part on send)
 		std::vector<hb::shared::game::parsed_argument> parsed;
-		const auto verdict = hb::shared::game::parse_chat_command(std::string(1, chat_command_prefix) + std::string(typed),
-		                                                          entry, hb::shared::game::player_role_level, parsed);
-		// a word still being typed that a completion could finish is not wrong yet: the error waits for the token to be
-		// finished (a space, or Enter)
-		const bool completing = !m_ghost.empty();
-		if (!completing && from.format_notice != nullptr && *from.format_notice &&
+		const auto verdict = hb::shared::game::parse_chat_command(
+			std::string(1, chat_command_prefix) + chat_command_input::checkable_line(typed, entry, !m_ghost.empty()), entry,
+			hb::shared::game::player_role_level, parsed);
+		if (from.format_notice != nullptr && *from.format_notice &&
 		    (verdict.code == hb::shared::net::chat_command_notice::bad_value ||
 		     verdict.code == hb::shared::net::chat_command_notice::too_many_arguments))
 		{

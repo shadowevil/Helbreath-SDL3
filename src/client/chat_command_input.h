@@ -63,8 +63,13 @@ namespace hb::client
 		// finished words after the invoker, held at the last parameter (a text_rest one swallows the rest).
 		[[nodiscard]] static std::size_t argument_index(std::string_view typed,
 		                                                const hb::shared::game::chat_command_def& entry);
-		// The grey completion of the word being typed: the rest of an invoker, or of a boolean parameter's word
-		// (on / off / yes / no / true / false). Empty when nothing completes it.
+		// The part of `typed` (no leading '/') the live check may judge: without the word under the caret when a
+		// completion (`completing`) or a flag still being typed holds it, and without a trailing flag that waits for its
+		// value. Finished words stay, so their errors still show.
+		[[nodiscard]] static std::string checkable_line(std::string_view typed, const hb::shared::game::chat_command_def& entry,
+		                                                bool completing);
+		// The grey completion of the word being typed: the rest of an invoker, or of a parameter's --name (and
+		// --on / --off / --true / --false for a sole boolean). Empty when nothing completes it.
 		[[nodiscard]] static std::string ghost_suffix(const chat_command_defs& commands, std::string_view typed,
 		                                              const chat_value_provider* provider = nullptr);
 		// HB-0570: the text typed so far for the parameter the caret is on ("" = a fresh word), or nullopt once every

@@ -244,7 +244,7 @@ namespace hb::server
 		      "createitem: a full bag refuses without force (the name matched in any case)");
 		const chat_command_result forced =
 			run(create, create_def,
-			    {single_id, std::to_string(forced_extra + forced_past_ceiling), "target", "true"});
+			    {single_id, std::to_string(forced_extra + forced_past_ceiling), "target", "--true"});
 		check(forced.code == net::chat_command_notice::ok && forced.args.size() == 5 &&
 		          forced.args[0] == "chatcmd.item_create.partial" &&
 		          forced.args[1] == std::to_string(forced_extra) && held(player) == bag_limit + forced_extra &&

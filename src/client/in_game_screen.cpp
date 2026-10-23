@@ -3546,7 +3546,10 @@ namespace hb::client
 			}
 			hb::shared::net::chat_value_query query;
 			query.command_id = command_id;
-			query.position = static_cast<std::uint8_t>(earlier_args.size());
+			// the held-item parameter's own position: earlier_args is padded per parameter, so its size is no position
+			const auto held_param = std::find_if(entry->parameters.begin(), entry->parameters.end(), [](const auto& parameter)
+			                                     { return parameter.value_kind == chat_value_kind::held_item_ref; });
+			query.position = static_cast<std::uint8_t>(held_param - entry->parameters.begin());
 			query.query_id = held.query_id;
 			query.player_name = *player;
 			m_connection.queue(query.serialize());

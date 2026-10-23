@@ -1,6 +1,7 @@
 #include "chat_command_parse.h"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <charconv>
 #include <limits>
@@ -55,18 +56,39 @@ namespace hb::shared::game
 			return out;
 		}
 
-		// HB-0732: a dash flag is one or two dashes and then a letter (so "-5" stays a negative integer)
-		constexpr std::size_t max_flag_dashes = 2;
-		constexpr std::string_view flag_on_text = "on"; // the raw text a flag stands for
+		// HB-0734: a flag is chat_flag_prefix and then a letter; one dash then a letter is the retired form, refused; a
+		// dash then a digit ("-5") is a negative integer
+		constexpr std::size_t retired_flag_dashes = 1;
+		// the raw text a boolean set or cleared by a flag carries
+		constexpr std::string_view flag_set_text = "on";
+		constexpr std::string_view flag_clear_text = "off";
+		// the switch names that set or clear the command's only visible boolean
+		constexpr std::array<std::string_view, 2> set_switches = {"on", "true"};
+		constexpr std::array<std::string_view, 2> clear_switches = {"off", "false"};
 
-		[[nodiscard]] std::optional<std::int64_t> to_boolean(std::string_view text)
+		// How many leading dashes a word has, when a letter follows them; 0 otherwise.
+		[[nodiscard]] std::size_t flag_dash_count(std::string_view word)
 		{
-			const std::string value = lowered(text);
-			if (value == "1" || value == "true" || value == "on" || value == "yes")
+			std::size_t dashes = 0;
+			while (dashes < word.size() && dashes < chat_flag_prefix.size() && word[dashes] == chat_flag_dash)
+			{
+				++dashes;
+			}
+			if (dashes == 0 || dashes >= word.size() || std::isalpha(static_cast<unsigned char>(word[dashes])) == 0)
+			{
+				return 0;
+			}
+			return dashes;
+		}
+
+		// 1 for --on / --true, 0 for --off / --false, nullopt for any other name.
+		[[nodiscard]] std::optional<std::int64_t> switch_state(std::string_view name)
+		{
+			if (std::ranges::find(set_switches, name) != set_switches.end())
 			{
 				return 1;
 			}
-			if (value == "0" || value == "false" || value == "off" || value == "no")
+			if (std::ranges::find(clear_switches, name) != clear_switches.end())
 			{
 				return 0;
 			}
@@ -154,15 +176,7 @@ namespace hb::shared::game
 				}
 				return parsed;
 			case chat_value_kind::boolean:
-			{
-				const std::optional<std::int64_t> value = to_boolean(raw);
-				if (!value.has_value())
-				{
-					return std::nullopt;
-				}
-				parsed.number = *value;
-				return parsed;
-			}
+				return std::nullopt; // HB-0734: a boolean takes no value word, only a flag
 			}
 			return std::nullopt;
 		}
@@ -185,6 +199,43 @@ namespace hb::shared::game
 				}
 			}
 			return visible;
+		}
+
+		// The visible parameter a flag name answers to: any but text_rest, by its flag name.
+		[[nodiscard]] const chat_command_parameter_def* named_parameter(
+			const std::vector<const chat_command_parameter_def*>& visible, std::string_view name)
+		{
+			const auto found = std::ranges::find_if(visible, [name](const chat_command_parameter_def* parameter)
+			{
+				return parameter->value_kind != chat_value_kind::text_rest && chat_parameter_flag_name(*parameter) == name;
+			});
+			return found == visible.end() ? nullptr : *found;
+		}
+
+		// The command's one visible boolean; null with none or several.
+		[[nodiscard]] const chat_command_parameter_def* sole_boolean(
+			const std::vector<const chat_command_parameter_def*>& visible)
+		{
+			const chat_command_parameter_def* sole = nullptr;
+			for (const chat_command_parameter_def* parameter : visible)
+			{
+				if (parameter->value_kind != chat_value_kind::boolean)
+				{
+					continue;
+				}
+				if (sole != nullptr)
+				{
+					return nullptr;
+				}
+				sole = parameter;
+			}
+			return sole;
+		}
+
+		[[nodiscard]] std::size_t index_in(const std::vector<const chat_command_parameter_def*>& visible,
+		                                   const chat_command_parameter_def* parameter)
+		{
+			return static_cast<std::size_t>(std::ranges::find(visible, parameter) - visible.begin());
 		}
 
 		// Splits the text after the invoker; a text_rest parameter at `visible` position takes the remainder whole.
@@ -228,21 +279,17 @@ namespace hb::shared::game
 
 	std::optional<std::string> chat_flag_name(std::string_view word)
 	{
-		std::size_t dashes = 0;
-		while (dashes < word.size() && dashes < max_flag_dashes && word[dashes] == chat_flag_dash)
-		{
-			++dashes;
-		}
-		if (dashes == 0 || dashes >= word.size() || std::isalpha(static_cast<unsigned char>(word[dashes])) == 0)
+		if (flag_dash_count(word) != chat_flag_prefix.size())
 		{
 			return std::nullopt;
 		}
-		return lowered(word.substr(dashes));
+		return lowered(word.substr(chat_flag_prefix.size()));
 	}
 
 	bool is_chat_flag(std::string_view word)
 	{
-		return chat_flag_name(word).has_value();
+		const std::size_t dashes = flag_dash_count(word);
+		return dashes == chat_flag_prefix.size() || dashes == retired_flag_dashes;
 	}
 
 	std::string chat_parameter_flag_name(const chat_command_parameter_def& parameter)
@@ -256,6 +303,71 @@ namespace hb::shared::game
 	{
 		return std::ranges::none_of(command.parameters, [](const chat_command_parameter_def& parameter)
 		                            { return parameter.value_kind == chat_value_kind::text_rest; });
+	}
+
+	std::vector<chat_word_reading> read_chat_words(std::span<const std::string> words, const chat_command_def& command,
+	                                               std::uint16_t role_level)
+	{
+		const std::vector<const chat_command_parameter_def*> visible = visible_parameters(command, role_level);
+		const bool takes_flags = chat_command_takes_flags(command);
+		std::vector<chat_word_reading> readings(words.size());
+		std::vector<const chat_command_parameter_def*> named;
+		for (std::size_t at = 0; at < words.size(); ++at)
+		{
+			if (!takes_flags || !is_chat_flag(words[at]))
+			{
+				continue; // a plain word: bound below
+			}
+			chat_word_reading& reading = readings[at];
+			reading.role = chat_word_role::flag;
+			const std::optional<std::string> name = chat_flag_name(words[at]);
+			if (!name.has_value())
+			{
+				continue; // the retired single-dash form names nothing
+			}
+			// a parameter by that name wins over the --on / --off switch
+			reading.parameter = named_parameter(visible, *name);
+			if (reading.parameter == nullptr)
+			{
+				const std::optional<std::int64_t> state = switch_state(*name);
+				if (state.has_value())
+				{
+					reading.parameter = sole_boolean(visible);
+					reading.state = *state;
+				}
+			}
+			if (reading.parameter == nullptr)
+			{
+				continue;
+			}
+			named.push_back(reading.parameter);
+			const bool takes_value = reading.parameter->value_kind != chat_value_kind::boolean;
+			if (takes_value && at + 1 < words.size() && !is_chat_flag(words[at + 1]))
+			{
+				readings[at + 1].role = chat_word_role::flag_value;
+				readings[at + 1].parameter = reading.parameter;
+				++at;
+			}
+		}
+		// the plain words bind, in order, to the value parameters no flag named
+		std::vector<const chat_command_parameter_def*> slots;
+		for (const chat_command_parameter_def* parameter : visible)
+		{
+			if (parameter->value_kind != chat_value_kind::boolean && std::ranges::find(named, parameter) == named.end())
+			{
+				slots.push_back(parameter);
+			}
+		}
+		std::size_t next_slot = 0;
+		for (chat_word_reading& reading : readings)
+		{
+			if (reading.role == chat_word_role::positional)
+			{
+				reading.parameter = next_slot < slots.size() ? slots[next_slot] : nullptr;
+				++next_slot;
+			}
+		}
+		return readings;
 	}
 
 	std::optional<std::string_view> chat_command_invoker(std::string_view line)
@@ -304,84 +416,99 @@ namespace hb::shared::game
 		{
 			return notice(chat_command_notice::too_many_arguments, {too_many});
 		}
-		// HB-0732: the dash flags leave the stream first; each sets a visible boolean on, by its index in `visible`
-		const bool takes_flags = chat_command_takes_flags(command);
-		std::vector<std::size_t> flagged;
-		std::vector<std::string_view> positional;
-		for (const std::string& argument : arguments)
+		const std::vector<chat_word_reading> readings = read_chat_words(arguments, command, role_level);
+		std::vector<std::optional<parsed_argument>> bound(visible.size()); // by index in `visible`
+		// HB-0734: the flags first, with the value word each named parameter takes
+		for (std::size_t at = 0; at < readings.size(); ++at)
 		{
-			const std::optional<std::string> name = takes_flags ? chat_flag_name(argument) : std::nullopt;
-			if (!name.has_value())
+			const chat_word_reading& reading = readings[at];
+			if (reading.role != chat_word_role::flag)
 			{
-				positional.emplace_back(argument);
 				continue;
 			}
-			// only a visible boolean answers to a flag: one above the role reads as unknown, never as gated
-			const auto shown = std::ranges::find_if(visible, [&name](const chat_command_parameter_def* parameter)
+			const std::string& word = arguments[at];
+			// unknown, above the role, retired or an unanswerable switch: all read alike, so nothing gated shows
+			if (reading.parameter == nullptr)
 			{
-				return parameter->value_kind == chat_value_kind::boolean && chat_parameter_flag_name(*parameter) == *name;
-			});
-			if (shown == visible.end())
-			{
-				return notice(chat_command_notice::bad_value, {argument, argument});
+				return notice(chat_command_notice::bad_value, {word, word});
 			}
-			const auto index = static_cast<std::size_t>(shown - visible.begin());
-			if (std::ranges::find(flagged, index) != flagged.end())
+			const std::size_t index = index_in(visible, reading.parameter);
+			if (bound[index].has_value())
 			{
-				return notice(chat_command_notice::too_many_arguments, {too_many}); // the same flag twice
+				return notice(chat_command_notice::too_many_arguments, {too_many}); // named twice
 			}
-			flagged.push_back(index);
+			if (reading.parameter->value_kind == chat_value_kind::boolean)
+			{
+				const bool set = reading.state != 0;
+				bound[index] = parsed_argument{chat_value_kind::boolean, std::string(set ? flag_set_text : flag_clear_text),
+				                               reading.state, true};
+				continue;
+			}
+			if (at + 1 >= readings.size() || readings[at + 1].role != chat_word_role::flag_value)
+			{
+				return notice(chat_command_notice::bad_value, {reading.parameter->name_key, word}); // no value word
+			}
+			std::optional<parsed_argument> value = check_value(arguments[at + 1], reading.parameter->value_kind);
+			if (!value.has_value())
+			{
+				return notice(chat_command_notice::bad_value, {reading.parameter->name_key, arguments[at + 1]});
+			}
+			bound[index] = std::move(*value);
 		}
-		// the positional tokens bind, in order, to the visible parameters no flag set
-		std::vector<std::size_t> slots;
+		// then the plain word count: one past the last value parameter does not exist for this caller
+		std::vector<bool> plain(visible.size(), false);
+		for (const chat_word_reading& reading : readings)
+		{
+			if (reading.role != chat_word_role::positional)
+			{
+				continue;
+			}
+			if (reading.parameter == nullptr)
+			{
+				return notice(chat_command_notice::too_many_arguments, {too_many});
+			}
+			plain[index_in(visible, reading.parameter)] = true;
+		}
 		for (std::size_t at = 0; at < visible.size(); ++at)
 		{
-			if (std::ranges::find(flagged, at) == flagged.end())
+			if (!bound[at].has_value() && !plain[at] && !visible[at]->is_optional)
 			{
-				slots.push_back(at);
+				return notice(chat_command_notice::missing_argument, {visible[at]->name_key});
 			}
 		}
-		if (positional.size() > slots.size())
+		// then each plain word's value
+		for (std::size_t at = 0; at < readings.size(); ++at)
 		{
-			return notice(chat_command_notice::too_many_arguments, {too_many});
-		}
-		for (std::size_t at = positional.size(); at < slots.size(); ++at)
-		{
-			if (!visible[slots[at]]->is_optional)
+			if (readings[at].role != chat_word_role::positional)
 			{
-				return notice(chat_command_notice::missing_argument, {visible[slots[at]]->name_key});
+				continue;
 			}
+			const std::size_t index = index_in(visible, readings[at].parameter);
+			std::optional<parsed_argument> value = check_value(arguments[at], visible[index]->value_kind);
+			if (!value.has_value())
+			{
+				return notice(chat_command_notice::bad_value, {visible[index]->name_key, arguments[at]});
+			}
+			bound[index] = std::move(*value);
 		}
 		std::size_t given = 0; // one past the last visible index any argument reached
-		for (std::size_t at = 0; at < positional.size(); ++at)
+		for (std::size_t at = 0; at < bound.size(); ++at)
 		{
-			given = std::max(given, slots[at] + 1);
-		}
-		for (const std::size_t index : flagged)
-		{
-			given = std::max(given, index + 1);
+			if (bound[at].has_value())
+			{
+				given = at + 1;
+			}
 		}
 		std::vector<parsed_argument> parsed(given);
 		for (std::size_t at = 0; at < given; ++at)
 		{
+			if (bound[at].has_value())
+			{
+				parsed[at] = std::move(*bound[at]);
+				continue;
+			}
 			parsed[at].value_kind = visible[at]->value_kind;
 			parsed[at].present = false;
-		}
-		for (std::size_t at = 0; at < positional.size(); ++at)
-		{
-			const std::size_t index = slots[at];
-			std::optional<parsed_argument> value = check_value(positional[at], visible[index]->value_kind);
-			if (!value.has_value())
-			{
-				return notice(chat_command_notice::bad_value, {visible[index]->name_key, std::string(positional[at])});
-			}
-			parsed[index] = std::move(*value);
-		}
-		for (const std::size_t index : flagged)
-		{
-			parsed[index].text = std::string(flag_on_text);
-			parsed[index].number = 1;
-			parsed[index].present = true;
 		}
 		out = std::move(parsed);
 		return notice(chat_command_notice::ok);

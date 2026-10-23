@@ -117,98 +117,181 @@ namespace hb::server
 			      "spell_forgotten wire: a trailing byte or a short body is refused");
 		}
 
-		// HB-0732: boolean parameters as dash flags, through the shared parser both sides run
+		// HB-0734: the flag grammar, through the shared parser both sides run
 		void check_dash_flags(hb::shared::util::self_test_checks& check)
 		{
 			using kind = game::chat_value_kind;
+			using net::chat_command_notice;
+			using words = std::vector<std::string>;
 			const std::vector<game::chat_command_def> catalog = test_catalog();
 			const game::chat_command_def& learn = def_of(catalog, chat_command_id::learn_spell);
 			const game::chat_command_def& create = def_of(catalog, chat_command_id::create_item);
 			const game::chat_command_def& level = def_of(catalog, chat_command_id::set_level);
-			const auto validate = [](const game::chat_command_def& def, std::vector<std::string> words,
+			const game::chat_command_def& god = def_of(catalog, chat_command_id::god);
+			const auto validate = [](const game::chat_command_def& def, std::vector<std::string> typed,
 			                         std::vector<game::parsed_argument>& out)
 			{
-				return game::validate_chat_command(words, def, game::gm_role_level, out);
+				return game::validate_chat_command(typed, def, game::gm_role_level, out);
 			};
-			const auto is_on = [](const std::vector<game::parsed_argument>& args, std::size_t at)
+			const auto refusal = [&validate](const game::chat_command_def& def, std::vector<std::string> typed)
 			{
-				return game::has_argument(args, at) && args[at].number != 0;
+				std::vector<game::parsed_argument> unused;
+				return validate(def, std::move(typed), unused);
+			};
+			const auto is_set = [](const std::vector<game::parsed_argument>& args, std::size_t at, std::int64_t state)
+			{
+				return game::has_argument(args, at) && args[at].number == state;
+			};
+			const auto names = [](const game::chat_command_parse_result& result, words expected)
+			{
+				return result.code == chat_command_notice::bad_value && result.notice_arguments == expected;
 			};
 			constexpr std::size_t spell_at = 0;
 			constexpr std::size_t player_at = 1;
 			constexpr std::size_t force_at = 2;
-			std::vector<game::parsed_argument> lone;
-			std::vector<game::parsed_argument> before;
-			std::vector<game::parsed_argument> shouted;
-			std::vector<game::parsed_argument> positional;
-			const bool lone_ok = validate(learn, {"tremor", "--force"}, lone).code == net::chat_command_notice::ok;
-			const bool before_ok =
-				validate(learn, {"all", "-force", "Pool04"}, before).code == net::chat_command_notice::ok;
-			const bool shouted_ok = validate(learn, {"tremor", "-FORCE"}, shouted).code == net::chat_command_notice::ok;
-			const bool positional_ok =
-				validate(learn, {"tremor", "Bob", "on"}, positional).code == net::chat_command_notice::ok;
-			check(lone_ok && lone.size() == learn.parameters.size() && lone[spell_at].text == "tremor" &&
-			          !game::has_argument(lone, player_at) && is_on(lone, force_at) && before_ok &&
-			          before[player_at].text == "Pool04" && is_on(before, force_at) && shouted_ok &&
-			          is_on(shouted, force_at) && positional_ok && positional[player_at].text == "Bob" &&
-			          is_on(positional, force_at),
-			      "dash flags: --force and -force set it anywhere, any case, the skipped player left absent; on still "
-			      "works positionally");
-			std::vector<game::parsed_argument> item;
+			constexpr std::size_t item_at = 0;
 			constexpr std::size_t amount_at = 1;
 			constexpr std::size_t item_player_at = 2;
 			constexpr std::size_t item_force_at = 3;
-			const bool item_ok = validate(create, {"5", "1", "--force"}, item).code == net::chat_command_notice::ok;
-			check(item_ok && item[amount_at].text == "1" && !game::has_argument(item, item_player_at) &&
-			          is_on(item, item_force_at),
-			      "dash flags: /createitem <item> 1 --force binds the amount and leaves the player absent");
-			std::vector<game::parsed_argument> unused;
-			const game::chat_command_parse_result bogus = validate(learn, {"tremor", "--bogus"}, unused);
-			const game::chat_command_parse_result not_boolean = validate(learn, {"tremor", "--player"}, unused);
-			const game::chat_command_parse_result twice = validate(learn, {"tremor", "Bob", "on", "--force"}, unused);
-			const game::chat_command_parse_result repeated =
-				validate(learn, {"tremor", "--force", "--force"}, unused);
-			const game::chat_command_parse_result negative = validate(level, {"-5"}, unused);
-			check(bogus.code == net::chat_command_notice::bad_value &&
-			          bogus.notice_arguments == std::vector<std::string>{"--bogus", "--bogus"} &&
-			          not_boolean.code == net::chat_command_notice::bad_value &&
-			          twice.code == net::chat_command_notice::too_many_arguments &&
-			          repeated.code == net::chat_command_notice::too_many_arguments &&
-			          negative.code == net::chat_command_notice::bad_value && !negative.notice_arguments.empty() &&
-			          negative.notice_arguments[0] == level.parameters[0].name_key,
-			      "dash flags: an unknown or non-boolean flag is bad_value naming it; a flag and its positional both, or "
-			      "a repeat, are too many; -5 stays a value");
-			// a flag above the role answers as an unknown one, so the gated option's existence is not revealed
+			constexpr std::size_t state_at = 0;
+
+			// 1. --<name> sets a boolean, any case, anywhere; a skipped optional is left absent
+			std::vector<game::parsed_argument> lone;
+			std::vector<game::parsed_argument> before;
+			const bool lone_ok = validate(learn, {"tremor", "--force"}, lone).code == chat_command_notice::ok;
+			const bool before_ok = validate(learn, {"all", "--FORCE", "Pool04"}, before).code == chat_command_notice::ok;
+			check(lone_ok && lone.size() == learn.parameters.size() && lone[spell_at].text == "tremor" &&
+			          !game::has_argument(lone, player_at) && is_set(lone, force_at, 1) && before_ok &&
+			          before[player_at].text == "Pool04" && is_set(before, force_at, 1),
+			      "flags: --force sets it anywhere, any case, the skipped player left absent");
+
+			// 2. --on / --true set and --off / --false clear the only visible boolean
+			std::vector<game::parsed_argument> on;
+			std::vector<game::parsed_argument> off;
+			std::vector<game::parsed_argument> truthy;
+			std::vector<game::parsed_argument> falsy;
+			std::vector<game::parsed_argument> learn_on;
+			const bool switches_ok = validate(god, {"--on"}, on).code == chat_command_notice::ok &&
+			                         validate(god, {"--OFF"}, off).code == chat_command_notice::ok &&
+			                         validate(god, {"--True"}, truthy).code == chat_command_notice::ok &&
+			                         validate(god, {"--false"}, falsy).code == chat_command_notice::ok &&
+			                         validate(learn, {"tremor", "--on"}, learn_on).code == chat_command_notice::ok;
+			check(switches_ok && is_set(on, state_at, 1) && on[state_at].text == "on" && is_set(off, state_at, 0) &&
+			          off[state_at].text == "off" && is_set(truthy, state_at, 1) && is_set(falsy, state_at, 0) &&
+			          is_set(learn_on, force_at, 1),
+			      "flags: --on/--true set and --off/--false clear the command's only boolean, any case");
+			game::chat_command_def two_booleans = learn;
+			two_booleans.parameters.push_back({static_cast<std::uint8_t>(learn.parameters.size()), kind::boolean, true,
+			                                   game::gm_role_level, "chatcmd.learnspell.param.quiet", ""});
+			check(names(refusal(level, {"2", "--on"}), {"--on", "--on"}) &&
+			          names(refusal(two_booleans, {"tremor", "--off"}), {"--off", "--off"}),
+			      "flags: --on/--off with no boolean, or with two, is bad_value naming the flag");
+			// a parameter named on wins over the switch, even beside a second boolean
+			game::chat_command_def named_on = two_booleans;
+			named_on.parameters.back().name_key = "chatcmd.learnspell.param.on";
+			std::vector<game::parsed_argument> by_name;
+			check(validate(named_on, {"tremor", "--on"}, by_name).code == chat_command_notice::ok &&
+			          !game::has_argument(by_name, force_at) && is_set(by_name, named_on.parameters.size() - 1, 1),
+			      "flags: a parameter named on is set by --on, not the switch");
+			// a gated second boolean leaves one visible: --on reaches it
+			game::chat_command_def gated_second = two_booleans;
+			gated_second.parameters.back().role_level = game::gm_role_level + 1;
+			std::vector<game::parsed_argument> sole;
+			check(validate(gated_second, {"tremor", "--on"}, sole).code == chat_command_notice::ok &&
+			          is_set(sole, force_at, 1) && sole.size() == learn.parameters.size(),
+			      "flags: --on counts only the booleans the caller can see");
+
+			// 3. --<name> <value> gives any other parameter by name
+			std::vector<game::parsed_argument> named_player;
+			std::vector<game::parsed_argument> named_first;
+			std::vector<game::parsed_argument> named_item;
+			const bool named_ok = validate(create, {"5", "--player", "Bob"}, named_player).code == chat_command_notice::ok;
+			const bool first_ok =
+				validate(create, {"--player", "Bob", "5", "3", "--force"}, named_first).code == chat_command_notice::ok;
+			const bool item_ok = validate(create, {"--item", "5"}, named_item).code == chat_command_notice::ok;
+			check(named_ok && named_player[item_at].text == "5" && !game::has_argument(named_player, amount_at) &&
+			          named_player[item_player_at].text == "Bob" && !game::has_argument(named_player, item_force_at) &&
+			          first_ok && named_first[item_at].text == "5" && named_first[amount_at].number == 3 &&
+			          named_first[item_player_at].text == "Bob" && is_set(named_first, item_force_at, 1) && item_ok &&
+			          named_item[item_at].text == "5" && named_item.size() == 1,
+			      "flags: --player Bob names the optional, the plain words fill the rest in order, a required one may be named");
+			const std::string& player_key = create.parameters[item_player_at].name_key;
+			const std::string& amount_key = create.parameters[amount_at].name_key;
+			check(refusal(create, {"5", "1", "Bob", "--player", "Bob"}).code == chat_command_notice::too_many_arguments &&
+			          refusal(create, {"5", "--player", "Bob", "--player", "Ann"}).code ==
+			              chat_command_notice::too_many_arguments &&
+			          refusal(learn, {"tremor", "--force", "--on"}).code == chat_command_notice::too_many_arguments,
+			      "flags: a named parameter also given in order, or named twice (by --force then --on too), is too many");
+			check(names(refusal(create, {"5", "--player"}), {player_key, "--player"}) &&
+			          names(refusal(create, {"5", "--player", "--force"}), {player_key, "--player"}) &&
+			          names(refusal(create, {"5", "--amount", "x"}), {amount_key, "x"}),
+			      "flags: --player with no value word is bad_value on it; a value that does not fit names the value");
+			check(refusal(create, {"--player", "Bob"}).code == chat_command_notice::missing_argument &&
+			          refusal(create, {"--player", "Bob"}).notice_arguments ==
+			              words{create.parameters[item_at].name_key},
+			      "flags: naming an optional does not fill a required parameter");
+
+			// 5. retired: a boolean as a plain word, and the single-dash form
+			check(refusal(learn, {"tremor", "Bob", "on"}).code == chat_command_notice::too_many_arguments &&
+			          refusal(god, {"on"}).code == chat_command_notice::too_many_arguments &&
+			          refusal(god, {"1"}).code == chat_command_notice::too_many_arguments,
+			      "flags: a boolean is no longer a plain word (on, 1)");
+			check(names(refusal(learn, {"tremor", "-force"}), {"-force", "-force"}) &&
+			          names(refusal(god, {"-on"}), {"-on", "-on"}),
+			      "flags: a single-dash word is bad_value naming it");
+			const game::chat_command_parse_result negative = refusal(level, {"-5"});
+			check(names(negative, {level.parameters[0].name_key, "-5"}),
+			      "flags: -5 stays a value, judged by its kind");
+
+			// 6. unchanged: gating, the request bound, text_rest
 			game::chat_command_def gated = learn;
 			gated.parameters[force_at].role_level = game::gm_role_level + 1;
-			const game::chat_command_parse_result gated_flag = validate(gated, {"tremor", "--force"}, unused);
-			const game::chat_command_parse_result unknown_flag = validate(gated, {"tremor", "--bogus"}, unused);
-			check(gated_flag.code == net::chat_command_notice::bad_value &&
-			          gated_flag.notice_arguments == std::vector<std::string>{"--force", "--force"} &&
-			          gated_flag.code == unknown_flag.code,
-			      "dash flags: a flag gated above the caller answers exactly as an unknown flag");
-			// every word is one request argument: a line past the request's bound is refused, flags included
+			gated.parameters[player_at].role_level = game::gm_role_level + 1;
+			const game::chat_command_parse_result gated_flag = refusal(gated, {"tremor", "--force"});
+			const game::chat_command_parse_result gated_name = refusal(gated, {"tremor", "--player", "Bob"});
+			const game::chat_command_parse_result gated_switch = refusal(gated, {"tremor", "--on"});
+			check(names(gated_flag, {"--force", "--force"}) && names(gated_name, {"--player", "--player"}) &&
+			          names(gated_switch, {"--on", "--on"}) &&
+			          names(refusal(gated, {"tremor", "--bogus"}), {"--bogus", "--bogus"}),
+			      "flags: a flag, name or switch gated above the caller answers exactly as an unknown one");
 			std::vector<std::string> overlong(net::chat_command_request::max_arguments, "x");
-			overlong.front() = "-force";
+			overlong.front() = "--force";
 			overlong.push_back("sword");
-			check(validate(create, overlong, unused).code == net::chat_command_notice::too_many_arguments,
-			      "dash flags: more words than a request carries are refused before anything binds");
-			// a text_rest command takes no flags: its words are the message
+			check(refusal(create, overlong).code == chat_command_notice::too_many_arguments,
+			      "flags: more words than a request carries are refused before anything binds");
 			const std::vector<test_parameter> message = {{kind::text_rest, false, "message"}};
 			const game::chat_command_def reply = gm_command_def(chat_command_id::reply, "r", message);
 			std::vector<game::parsed_argument> said;
-			const bool said_ok = validate(reply, {"-force the issue"}, said).code == net::chat_command_notice::ok;
-			check(said_ok && said.size() == 1 && said[0].text == "-force the issue",
-			      "dash flags: a text_rest command reads a dash word as its message");
+			const bool said_ok = validate(reply, {"--force the issue"}, said).code == chat_command_notice::ok;
+			check(said_ok && said.size() == 1 && said[0].text == "--force the issue",
+			      "flags: a text_rest command reads a dash word as its message");
+
+			// the public helpers the client shares
 			check(game::is_chat_flag("-force") && game::is_chat_flag("--Force") && !game::is_chat_flag("-5") &&
 			          !game::is_chat_flag("---force") && !game::is_chat_flag("force") &&
 			          game::chat_flag_name("--Force") == std::optional<std::string>{"force"} &&
+			          !game::chat_flag_name("-force").has_value() &&
 			          game::chat_parameter_flag_name(learn.parameters[force_at]) == "force" &&
 			          game::chat_command_takes_flags(learn) && !game::chat_command_takes_flags(reply),
-			      "dash flags: the public helpers the client shares agree with the parser");
+			      "flags: is_chat_flag knows both dash forms, chat_flag_name only the double one");
+			const words typed = {"5", "--player", "Bob", "3", "--on", "-x"};
+			const std::vector<game::chat_word_reading> readings = game::read_chat_words(typed, create, game::gm_role_level);
+			const auto reads = [&readings](std::size_t at, game::chat_word_role wanted,
+			                               const game::chat_command_parameter_def* parameter)
+			{
+				return readings[at].role == wanted && readings[at].parameter == parameter;
+			};
+			using role = game::chat_word_role;
+			check(readings.size() == typed.size() && reads(0, role::positional, &create.parameters[item_at]) &&
+			          reads(1, role::flag, &create.parameters[item_player_at]) &&
+			          reads(2, role::flag_value, &create.parameters[item_player_at]) &&
+			          reads(3, role::positional, &create.parameters[amount_at]) &&
+			          reads(4, role::flag, &create.parameters[item_force_at]) && readings[4].state == 1 &&
+			          reads(5, role::flag, nullptr),
+			      "flags: read_chat_words names each word's role and parameter, as the parser binds them");
 			check(game::chat_command_arguments("/learnspell tremor --force", learn, game::gm_role_level) ==
-			          std::vector<std::string>{"tremor", "--force"},
-			      "dash flags: the wire arguments keep the flag as typed");
+			          words{"tremor", "--force"},
+			      "flags: the wire arguments keep the flag as typed");
 		}
 
 		std::size_t count_of(const std::vector<net::message>& sent, net::message_id id)
@@ -331,8 +414,8 @@ namespace hb::server
 			return sim.m_chat_commands.resolve(request, sim.command_role(session, request.command_id)).reason;
 		};
 		using chat_commands::chat_command_reason;
-		check(resolve_as(bot, chat_command_id::learn_spell, {"all", "Botone", "on"}) == chat_command_reason::ok &&
-		          resolve_as(bot, chat_command_id::god, {"on"}) == chat_command_reason::role_too_low &&
+		check(resolve_as(bot, chat_command_id::learn_spell, {"all", "Botone", "--force"}) == chat_command_reason::ok &&
+		          resolve_as(bot, chat_command_id::god, {"--on"}) == chat_command_reason::role_too_low &&
 		          resolve_as(player, chat_command_id::set_level, {"5"}) == chat_command_reason::role_too_low,
 		      "bot grant: a granted command resolves with its force parameter; /god and a player's run do not");
 		const std::optional<std::vector<game::chat_command_def>> bot_list =
@@ -353,7 +436,9 @@ namespace hb::server
 		game::chat_command_def& gated_level = *std::ranges::find(gated_catalog, id_of(chat_command_id::set_level),
 		                                                         &game::chat_command_def::id);
 		const std::size_t row_parameters = gated_level.parameters.size();
-		gated_level.parameters.push_back({static_cast<std::uint8_t>(row_parameters), game::chat_value_kind::boolean,
+		gated_level.parameters.push_back({static_cast<std::uint8_t>(row_parameters), game::chat_value_kind::text_word,
+		                                  true, above_row_role, "chatcmd.setlevel.param.note", ""});
+		gated_level.parameters.push_back({static_cast<std::uint8_t>(row_parameters + 1), game::chat_value_kind::boolean,
 		                                  true, above_row_role, "chatcmd.setlevel.param.quiet", ""});
 		static_cast<void>(sim.m_chat_commands.link(gated_catalog));
 		const std::optional<std::vector<game::chat_command_def>> gated_list =
@@ -361,9 +446,11 @@ namespace hb::server
 		const auto listed_level = gated_list.has_value()
 			? std::ranges::find(*gated_list, id_of(chat_command_id::set_level), &game::chat_command_def::id)
 			: std::vector<game::chat_command_def>::const_iterator{};
-		check(resolve_as(bot, chat_command_id::set_level, {"2", "Botone", "on"}) ==
+		check(resolve_as(bot, chat_command_id::set_level, {"2", "Botone", "x"}) ==
 		              chat_command_reason::parameter_gated &&
+		          resolve_as(bot, chat_command_id::set_level, {"2", "--note", "x"}) == chat_command_reason::bad_value &&
 		          resolve_as(bot, chat_command_id::set_level, {"2", "--quiet"}) == chat_command_reason::bad_value &&
+		          resolve_as(bot, chat_command_id::set_level, {"2", "--on"}) == chat_command_reason::bad_value &&
 		          resolve_as(bot, chat_command_id::set_level, {"2", "Botone"}) == chat_command_reason::ok &&
 		          gated_list.has_value() && listed_level != gated_list->end() &&
 		          listed_level->parameters.size() == row_parameters,
@@ -431,7 +518,7 @@ namespace hb::server
 		const chat_command_result item_on_human = run(bot_context, create, chat_command_id::create_item,
 		                                              {std::to_string(lowest_item->first), "1", "Human"});
 		const chat_command_result all_on_human =
-			run(bot_context, learn, chat_command_id::learn_spell, {"all", "Human", "on"});
+			run(bot_context, learn, chat_command_id::learn_spell, {"all", "Human", "--force"});
 		check(first_is(item_on_human, "chatcmd.item_create.fail.player") && player.inventory.size() == human_rows &&
 		          first_is(all_on_human, "chatcmd.learn_spell.fail.player") && player.known_spells.empty(),
 		      "target guard: a bot's /createitem and /learnspell all on a human read as absent and change nothing");
@@ -545,8 +632,8 @@ namespace hb::server
 		const chat_command_result unknown = run(gm_context, learn, chat_command_id::learn_spell, {"no_such_spell"});
 		const std::size_t learn_mark = player.conn.queued_bytes().size();
 		const chat_command_result forced =
-			run(gm_context, learn, chat_command_id::learn_spell, {gated_id, "Human", "on"});
-		const chat_command_result again = run(gm_context, learn, chat_command_id::learn_spell, {gated_id, "Human", "on"});
+			run(gm_context, learn, chat_command_id::learn_spell, {gated_id, "--player", "Human", "--force"});
+		const chat_command_result again = run(gm_context, learn, chat_command_id::learn_spell, {gated_id, "Human", "--on"});
 		check(first_is(short_int, "chatcmd.learn_spell.fail.int") && first_is(unknown, "chatcmd.learn_spell.fail.spell") &&
 		          forced.code == net::chat_command_notice::ok && sim.knows_spell(player, gated->id) &&
 		          learned_ids(self_test_queued_messages(player, learn_mark)) ==
@@ -556,16 +643,16 @@ namespace hb::server
 		const chat_command_result flagged_learn =
 			run(gm_context, learn, chat_command_id::learn_spell, {gated_id, "--force"});
 		const chat_command_result flagged_item = run(gm_context, create, chat_command_id::create_item,
-		                                             {std::to_string(lowest_item->first), "1", "-force"});
+		                                             {std::to_string(lowest_item->first), "1", "--on"});
 		check(flagged_learn.code == net::chat_command_notice::ok && sim.knows_spell(gm, gated->id) &&
 		          flagged_item.code == net::chat_command_notice::ok && flagged_item.target_character_id == gm_character,
-		      "dash flags: /learnspell <spell> --force and /createitem <item> 1 -force reach the caller");
+		      "flags: /learnspell <spell> --force and /createitem <item> 1 --on reach the caller");
 		const std::size_t all_mark = bot.conn.queued_bytes().size();
 		const chat_command_result all_met = run(bot_context, learn, chat_command_id::learn_spell, {"ALL"});
 		const std::vector<std::uint16_t> met_ids = learned_ids(self_test_queued_messages(bot, all_mark));
 		const std::size_t forced_mark = other_bot.conn.queued_bytes().size();
 		const chat_command_result all_forced =
-			run(bot_context, learn, chat_command_id::learn_spell, {"all", "Bottwo", "on"});
+			run(bot_context, learn, chat_command_id::learn_spell, {"all", "--force", "Bottwo"});
 		const std::vector<std::uint16_t> forced_ids = learned_ids(self_test_queued_messages(other_bot, forced_mark));
 		check(bot.known_spells.size() == met_at_base && met_ids.size() == met_at_base &&
 		          std::ranges::is_sorted(met_ids) && !sim.knows_spell(bot, gated->id) &&

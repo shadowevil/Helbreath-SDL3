@@ -469,7 +469,7 @@ namespace hb::server
 		gm_mark = mark_of(gm);
 		const std::size_t aresden_mark = mark_of(aresden);
 		const std::size_t elvine_mark = mark_of(elvine);
-		const chat_commands::chat_command_result off = run({"OFF"});
+		const chat_commands::chat_command_result off = run({"--OFF"});
 		const std::vector<net::message> seen = received(aresden, aresden_mark, net::message_id::entity_gm_mode_changed);
 		const std::optional<net::entity_gm_mode_changed> seen_mode =
 			seen.size() == 1 ? net::entity_gm_mode_changed::deserialize(seen[0]) : std::nullopt;
@@ -477,11 +477,11 @@ namespace hb::server
 		          !gm.gm_mode && seen_mode.has_value() && seen_mode->object_id == gm_object &&
 		          seen_mode->gm_mode == 0 && received(gm, gm_mark, net::message_id::entity_gm_mode_changed).size() == 1 &&
 		          received(elvine, elvine_mark, net::message_id::entity_gm_mode_changed).empty(),
-		      "gm mode: /gm OFF turns it off and tells the GM and those who see it, nobody else");
-		const chat_commands::chat_command_result on = run({"On"});
+		      "gm mode: /gm --OFF turns it off and tells the GM and those who see it, nobody else");
+		const chat_commands::chat_command_result on = run({"--On"});
 		check(on.code == net::chat_command_notice::ok && on.args == std::vector<std::string>{"chatcmd.gm.ok.on"} &&
 		          gm.gm_mode,
-		      "gm mode: /gm On turns it on");
+		      "gm mode: /gm --On turns it on");
 		const chat_commands::chat_command_result toggled = run({});
 		const bool toggled_off = !gm.gm_mode;
 		const chat_commands::chat_command_result toggled_back = run({});
@@ -489,14 +489,21 @@ namespace hb::server
 		          toggled_back.code == net::chat_command_notice::ok && gm.gm_mode &&
 		          toggled_back.args == std::vector<std::string>{"chatcmd.gm.ok.on"},
 		      "gm mode: a bare /gm toggles");
-		const chat_commands::chat_command_result bad = run({"maybe"});
+		const chat_commands::chat_command_result bad = run({"--maybe"});
+		const chat_commands::chat_command_result retired_on = run({"on"});
+		const chat_commands::chat_command_result retired_dash = run({"-off"});
 		check(bad.code == net::chat_command_notice::bad_value && gm.gm_mode && bad.args.size() == 2 &&
-		          bad.args[1] == "maybe",
-		      "gm mode: any other word is bad_value and changes nothing");
-		const chat_commands::chat_command_result by_no = run({"no"});
-		const chat_commands::chat_command_result by_one = run({"1"});
-		check(by_no.code == net::chat_command_notice::ok && by_one.code == net::chat_command_notice::ok && gm.gm_mode,
-		      "gm mode: every boolean word works (no, then 1)");
+		          bad.args[1] == "--maybe" && retired_on.code == net::chat_command_notice::too_many_arguments &&
+		          retired_dash.code == net::chat_command_notice::bad_value,
+		      "gm mode: an unknown flag, a plain on and a single-dash -off are refused and change nothing");
+		const chat_commands::chat_command_result by_false = run({"--false"});
+		const bool false_held = !gm.gm_mode;
+		const chat_commands::chat_command_result by_true = run({"--TRUE"});
+		const bool true_held = gm.gm_mode;
+		const chat_commands::chat_command_result by_name = run({"--state"});
+		check(by_false.code == net::chat_command_notice::ok && false_held && by_true.code == net::chat_command_notice::ok &&
+		          true_held && by_name.code == net::chat_command_notice::ok && gm.gm_mode,
+		      "gm mode: --false clears, --true sets, and --state (its own name) sets");
 		chat_commands::chat_command_context absent{sim, absent_character, 0, game::gm_role_level, "nobody"};
 		check(command.execute(absent, {}).code == net::chat_command_notice::command_failed,
 		      "gm mode: a caller no longer in the world fails without a change");
@@ -527,7 +534,7 @@ namespace hb::server
 		check(received(traveler, traveler_mark, net::message_id::chat_rejected).size() == 1 &&
 		          received(traveler, traveler_mark, net::message_id::chat_message).empty(),
 		      "gm mode: a non-GM traveler is still refused the faction channel");
-		static_cast<void>(run({"off"}));
+		static_cast<void>(run({"--off"}));
 		gm_mark = mark_of(gm);
 		sim.handle_chat(gm, world_line, chat_later);
 		check(received(gm, gm_mark, net::message_id::chat_rejected).size() == 1,
@@ -699,29 +706,29 @@ namespace hb::server
 		check(no_save_row, "spawn command: a forced save of each spawned creature writes no spawned_creatures row");
 
 		const chat_commands::chat_command_result modified =
-			run({std::string(orc_name), std::to_string(modified_amount), "on"});
+			run({std::string(orc_name), std::to_string(modified_amount), "--modifiers"});
 		const std::vector<const npc*> after_modified = orcs();
 		const auto modified_count = std::ranges::count_if(after_modified, [](const npc* subject)
 		                                                  { return subject->modifier != scripts::entity_modifier_id{}; });
 		check(modified.code == net::chat_command_notice::ok &&
 		          after_modified.size() == static_cast<std::size_t>(plain_amount + modified_amount) &&
 		          modified_count == modified_amount,
-		      "spawn command: /spawn orc 2 on resolves the internal name and each rolls a modifier");
+		      "spawn command: /spawn orc 2 --modifiers resolves the internal name and each rolls a modifier");
 
 		const std::size_t before_refusals = orcs().size();
 		const chat_commands::chat_command_result unknown = run({"no_such_creature", "1"});
 		const chat_commands::chat_command_result zero = run({std::to_string(orc_id), "0"});
 		const chat_commands::chat_command_result over =
 			run({std::to_string(orc_id), std::to_string(cmd_spawn::max_amount + 1)});
-		const chat_commands::chat_command_result flag = run({std::to_string(orc_id), "1", "maybe"});
+		const chat_commands::chat_command_result flag = run({std::to_string(orc_id), "1", "--maybe"});
 		check(unknown.code == net::chat_command_notice::command_failed && !unknown.args.empty() &&
 		          unknown.args[0] == "chatcmd.creature_spawn.fail.creature",
 		      "spawn command: an unknown creature is refused by name");
 		check(zero.code == net::chat_command_notice::bad_value && over.code == net::chat_command_notice::bad_value &&
 		          zero.args.size() == 2 && zero.args[0] == "chatcmd.creature_spawn.param.amount",
 		      "spawn command: an amount of 0 or past max_amount is bad_value on the amount");
-		check(flag.code == net::chat_command_notice::bad_value && flag.args.size() == 2 && flag.args[1] == "maybe",
-		      "spawn command: a flag that is not a boolean is bad_value");
+		check(flag.code == net::chat_command_notice::bad_value && flag.args.size() == 2 && flag.args[1] == "--maybe",
+		      "spawn command: a flag the command does not have is bad_value naming it");
 		check(orcs().size() == before_refusals, "spawn command: a refusal places nothing");
 		return check.ok();
 	}

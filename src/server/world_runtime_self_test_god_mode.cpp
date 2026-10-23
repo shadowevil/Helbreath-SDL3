@@ -182,7 +182,7 @@ namespace hb::server
 			                   taken.arrow, taken.field, taken.tick, taken.creature);
 		};
 
-		// 1. THE COMMAND: off at enter; /god on, /god off and a bare toggle, any other word refused, an absent caller
+		// 1. THE COMMAND: off at enter; /god --on, /god --off and a bare toggle, any other word refused, an absent caller
 		// failed. /god [state:boolean] as hb_world defines it (0129); the shared parser judges the word, as dispatch does.
 		check(sim.gm_god_of(god_character) == std::optional<bool>{false} && !in_god_mode(god),
 		      "god mode: off at world enter");
@@ -216,26 +216,26 @@ namespace hb::server
 		};
 		constexpr std::string_view on_key = "chatcmd.god.on";
 		constexpr std::string_view off_key = "chatcmd.god.off";
-		const chat_commands::chat_command_result said_on = run(god_context, {"On"});
+		const chat_commands::chat_command_result said_on = run(god_context, {"--On"});
 		const bool on_held = in_god_mode(god);
-		const chat_commands::chat_command_result said_off = run(god_context, {"OFF"});
+		const chat_commands::chat_command_result said_off = run(god_context, {"--OFF"});
 		const bool off_held = !in_god_mode(god);
 		const chat_commands::chat_command_result toggled = run(god_context, {});
 		const bool toggled_on = in_god_mode(god);
 		const chat_commands::chat_command_result toggled_back = run(god_context, {});
 		const bool toggled_off = !in_god_mode(god);
-		const chat_commands::chat_command_result bad = run(god_context, {"maybe"});
+		const chat_commands::chat_command_result bad = run(god_context, {"--maybe"});
 		check(replied(said_on, on_key) && on_held && replied(said_off, off_key) && off_held &&
 		          replied(toggled, on_key) && toggled_on && replied(toggled_back, off_key) && toggled_off &&
 		          bad.code == net::chat_command_notice::bad_value && !in_god_mode(god),
-		      "god mode: /god On and /god OFF set it, a bare /god toggles, any other word is bad_value and "
+		      "god mode: /god --On and /god --OFF set it, a bare /god toggles, an unknown flag is bad_value and "
 		      "changes nothing");
 		chat_commands::chat_command_context absent{sim, 0, 0, game::gm_role_level, "nobody"};
 		check(command.execute(absent, {}).code == net::chat_command_notice::command_failed &&
 		          !sim.set_gm_god(0, true).has_value(),
 		      "god mode: a caller no longer in the world fails without a change");
-		check(replied(run(god_context, {"on"}), on_key) && in_god_mode(god),
-		      "god mode: /god on again for the scenes below");
+		check(replied(run(god_context, {"--on"}), on_key) && in_god_mode(god),
+		      "god mode: /god --on again for the scenes below");
 
 		// 2. EVERY DAMAGE PATH lands as zero.
 		const taken_by_path godly = strike_every_path();
@@ -269,7 +269,7 @@ namespace hb::server
 		                  sim.player_is_prey(foe, god, terms), strike_ready, retaliated, summon_set));
 
 		// 5. TURNING IT ON DROPS A CHASE already under way, through the chase-drop on its next decision.
-		check(sim.set_gm_god(god_character, false) == std::optional<bool>{false}, "god mode: /god off clears it");
+		check(sim.set_gm_god(god_character, false) == std::optional<bool>{false}, "god mode: /god --off clears it");
 		take_target(foe, god_id);
 		foe.next_decision_time = at + settle_seconds;
 		sim.m_now_seconds = at;
@@ -332,10 +332,10 @@ namespace hb::server
 		static_cast<void>(
 			sim.apply_health_delta(shooter, -blow, health_source{}, nullptr, at, damage_delivery::melee));
 		const bool bot_spared = shooter.current_hp == shooter_before;
-		// /god off on a session the bot bit holds in god mode answers what is in force: still on.
+		// /god --off on a session the bot bit holds in god mode answers what is in force: still on.
 		chat_commands::chat_command_context bot_context{sim, shooter_character, 0, game::gm_role_level, "bot"};
-		const bool off_told_on = replied(run(bot_context, {"off"}), on_key) && in_god_mode(shooter);
-		check(off_told_on, "god mode: /god off while the bot bit holds god mode replies that it is still on");
+		const bool off_told_on = replied(run(bot_context, {"--off"}), on_key) && in_god_mode(shooter);
+		check(off_told_on, "god mode: /god --off while the bot bit holds god mode replies that it is still on");
 		sim.handle_agent_flags(shooter, net::agent_flags{net::agent_flag_god});
 		const bool cleared_with_bot = !shooter.bot && !in_god_mode(shooter);
 		check(!god_without_bot && bot_god && bot_spared && cleared_with_bot,
