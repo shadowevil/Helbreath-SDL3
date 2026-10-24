@@ -1,7 +1,7 @@
 {
   "id": "HB-0742",
   "summary": "Grass blades in the client, ported from the grass painter look",
-  "status": "in_review",
+  "status": "done",
   "severity": "medium",
   "owner_area": "client",
   "target_patch": "next",
@@ -11,7 +11,7 @@
   ],
   "author": "user",
   "created": "2026-10-24T04:55:59Z",
-  "updated": "2026-10-24T20:01:58Z",
+  "updated": "2026-10-24T20:35:02Z",
   "links": {
     "commits": [],
     "files": [

@@ -1,7 +1,7 @@
 {
   "id": "HB-0745",
   "summary": "Grass: draw blades on the GPU (prototype + measure both GPUs first)",
-  "status": "in_review",
+  "status": "done",
   "severity": "medium",
   "owner_area": "client",
   "target_patch": "next",
@@ -11,7 +11,7 @@
   ],
   "author": "user",
   "created": "2026-10-24T15:16:52Z",
-  "updated": "2026-10-24T20:01:59Z",
+  "updated": "2026-10-24T20:35:02Z",
   "links": {
     "commits": [],
     "files": [],
