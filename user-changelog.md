@@ -1,11 +1,16 @@
-## Authored tile and object light fixtures
+## Fish-free canals, lamp glow fix, a light tone setting, and less rain
+
+**Fixed**
+
+- Fish no longer swim in the town canals; they only appear in water you can actually fish.
+- Wall lamps on buildings now glow from the lamp itself instead of floating off to one side.
 
 **Added**
 
-- Braziers, dungeon fire stands, the campfire, several buildings, and many dungeon wall lamps and torches now cast their own light at night.
+- A new Light tone graphics setting: keep the warm golden sunlight, or switch to a cleaner, whiter daylight.
 
 **Changed**
 
-- Street lamps light the same way as before; their light now comes from the same authored lighting data as every other light.
+- It rains about a quarter less often, so clear weather is more common.
 
-Summary: More of the world's fires, lamps and buildings now glow after dark. (2026-10-23)
+Summary: Town canals are free of fish and rainy weather comes around less often. (2026-10-23)

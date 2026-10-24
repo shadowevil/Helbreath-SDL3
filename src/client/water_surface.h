@@ -54,6 +54,9 @@ namespace hb::client
 		// HB-0721, the fish's steering: signed px to the waterline at a world pixel, bilinear over the baked chunks'
 		// field (water_bake::steer_field). Dry land and a chunk not baked yet read as the far bank. Main thread only.
 		[[nodiscard]] float shore_px_at(float world_x, float world_y) const;
+		// HB-0736: whether the visual water body under a world pixel hosts ambient fish, i.e. some tile of the body
+		// carries the map's water bit (a town canal does not). False outside the map and on a dry map.
+		[[nodiscard]] bool hosts_fish(float world_x, float world_y) const;
 
 	private:
 		static constexpr int chunk_tiles = water_bake::chunk_tiles;
@@ -107,6 +110,8 @@ namespace hb::client
 		// Uploads up to uploads_per_frame finished bakes of the current map.
 		void upload_finished(renderer& target);
 		void evict_unused();
+		// Flood-fills m_water into bodies and sets m_fish_tile; a body hosts fish if a tile has the map water bit.
+		void build_fish_bodies(const hb::shared::game::map_data& map);
 
 		int m_width = 0;  // tiles
 		int m_height = 0;
@@ -115,6 +120,8 @@ namespace hb::client
 		std::vector<std::uint16_t> m_tile_id;
 		std::vector<water_bake::tile_water> m_water; // per map tile, from water_tiles: dry, full, masked or painted
 		std::vector<std::uint8_t> m_no_foam;          // per map tile: 1 = its water edges get no foam (water_tiles)
+		// per map tile: 1 = in a visual water body that hosts ambient fish (HB-0736)
+		std::vector<std::uint8_t> m_fish_tile;
 		std::vector<chunk_kind> m_chunk_kinds;
 		// masked and painted tiles only, keyed by tile_id: water_bake::mask_water / mask_foam / mask_front bits per pixel
 		std::unordered_map<std::uint16_t, std::array<std::uint8_t, tile_pixel_count>> m_tile_masks;

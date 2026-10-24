@@ -42,6 +42,8 @@ namespace hb::client::settings_catalog
 		slider,
 		segmented, // one bordered field of adjacent option buttons; its options come from options_for, like a dropdown
 		info,
+		sky_time, // a slider in the sky look over the clock t, whole minutes, HH:MM; its value is t as a number
+		action,   // a kit button: read() says whether it is enabled, a click writes true; labelled by action_label
 	};
 
 	// binds a row to a control; never persisted (client.json keys by name), so it may be reordered freely
@@ -55,6 +57,7 @@ namespace hb::client::settings_catalog
 		vsync,
 		world_antialiasing,
 		shadows,
+		light_tone,
 		tree_sway,
 		invisibility_ripple,
 		animated_water,
@@ -113,6 +116,10 @@ namespace hb::client::settings_catalog
 		debug_legacy_ambient,
 		debug_item_upscaler,
 		debug_pathfinder,
+		debug_time_of_day,
+		debug_server_time,
+		debug_light_shafts,
+		debug_clouds,
 
 		count,
 	};
@@ -242,6 +249,8 @@ namespace hb::client::settings_catalog
 		option_list_fn options = nullptr;
 		// draw a small "Preview" button after the control (the scale rows, which are easier to judge live)
 		bool has_preview = false;
+		// an action row's button text, as a lang.json id (the row's label names what the button is for)
+		std::string_view action_label;
 	};
 
 	// a category's entries in display order, grouped by section; sound lists only its toggles, release no debug

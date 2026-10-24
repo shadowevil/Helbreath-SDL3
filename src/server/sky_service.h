@@ -47,7 +47,7 @@ namespace hb::server
 		// goal-roll band weights (any non-negative scale; zero disables a band); the band each entry names is
 		// listed beside cloud_band_count / weather_band_count above
 		std::array<double, cloud_band_count> cloud_weights = {30.0, 30.0, 25.0, 15.0};
-		std::array<double, weather_band_count> weather_weights = {45.0, 20.0, 18.0, 10.0, 7.0};
+		std::array<double, weather_band_count> weather_weights = {58.75, 15.0, 13.5, 7.5, 5.25};
 
 		[[nodiscard]] bool operator==(const sky_config&) const = default;
 	};

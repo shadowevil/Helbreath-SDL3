@@ -1,5 +1,7 @@
 #pragma once
 
+#include "light_tone.h"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -156,6 +158,7 @@ namespace hb::client
 		bool vsync = true;
 		aspect_mode aspect = aspect_mode::letterbox;
 		shadow_mode shadow = shadow_mode::crisp; // object/entity shadow style (default = the authentic crisp look)
+		light_tone light_tone_choice = light_tone::warm; // the sun's colour set (client.json "light_tone")
 		// anti-aliasing strength in percent (one of aa_strength_steps): the magnified world's seams, and the UI's
 		// enlarged art (xBR blended over the sharp resample) and magnified pixel-art seams
 		int world_antialiasing = aa_strength_off;

@@ -444,6 +444,7 @@
     <ClInclude Include="water_shader.h" />
     <ClInclude Include="aa_shaders.h" />
     <ClInclude Include="light_source.h" />
+    <ClInclude Include="light_tone.h" />
     <ClInclude Include="loading_screen.h" />
     <ClInclude Include="login_screen.h" />
     <ClInclude Include="main_menu_screen.h" />

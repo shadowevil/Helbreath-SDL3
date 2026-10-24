@@ -2171,6 +2171,16 @@ namespace hb::client
 		bool m_shadow_editor_dialog_was_open = false; // the dialog as last seen, to catch it closing
 		bool m_shadow_editor_sky_touched = false;     // the time slider froze the sky
 		std::optional<double> m_shadow_editor_prior_sky; // the sky override to restore on close
+
+		// The Debug tab's time-of-day slider, local only: a move the window wrote holds the sky through
+		// agent_set_time_of_day, the Server time button releases it, and the live sky is mirrored back each frame.
+		void debug_sky_watch();
+		struct debug_sky_mirror
+		{
+			float time01 = 0.0f;
+			bool held = false;
+		};
+		std::optional<debug_sky_mirror> m_debug_sky_mirror; // what the watch last wrote; nullopt = not primed
 		perf_panel m_perf_panel; // the Debug performance panel (HB-0691)
 		std::size_t m_last_tiles_drawn = 0;
 		// Lit effects this frame, tallied where the work happens; only the perf overlay reads it.

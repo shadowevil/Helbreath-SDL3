@@ -1414,6 +1414,28 @@ namespace hb::client
 		return reply.dump();
 	}
 
+	void in_game_screen::debug_sky_watch()
+	{
+		game_settings& game = m_context.game;
+		if (!m_debug_sky_mirror)
+		{
+			// a new world always starts on the server's clock, whatever an earlier session left in the slider
+			game.debug_sky_held = false;
+		}
+		else if (game.debug_sky_held != m_debug_sky_mirror->held || game.debug_sky_time != m_debug_sky_mirror->time01)
+		{
+			// the window wrote since the last mirror: a slider move holds the sky there, the button releases it
+			static_cast<void>(agent_set_time_of_day(game.debug_sky_held ? std::optional<double>(game.debug_sky_time)
+			                                                            : std::nullopt));
+			// the newest writer wins: closing the shadow editor no longer gives back the sky it remembered
+			m_shadow_editor_sky_touched = false;
+		}
+		// mirror the live sky back: held by ANY override (the bridge and the shadow editor too), and the time it shows
+		game.debug_sky_held = m_agent_sky_time_override.has_value();
+		game.debug_sky_time = static_cast<float>(m_agent_sky_time_override.value_or(m_sky_time01));
+		m_debug_sky_mirror = debug_sky_mirror{game.debug_sky_time, game.debug_sky_held};
+	}
+
 	std::string in_game_screen::agent_light_clock(std::optional<double> seconds)
 	{
 		m_light_clock_pin = seconds;

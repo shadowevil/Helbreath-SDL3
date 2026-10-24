@@ -58,6 +58,7 @@ namespace hb::client
 			dropdown* drop = nullptr;
 			slider* sld = nullptr;
 			segmented_control* seg = nullptr;
+			kit_button* btn = nullptr; // an action row's button
 			bool has_preview = false; // draw a small "Preview" button beside the control (the scale rows)
 			// the sound rows' on/off tick, drawn at the row's right edge after the slider
 			toggle* mute = nullptr;
@@ -67,7 +68,7 @@ namespace hb::client
 			std::string_view hint;
 
 			// this row in the bank's shape, for control_value / store_control
-			[[nodiscard]] bound_setting bound() const { return bound_setting{def, tog, drop, sld, seg}; }
+			[[nodiscard]] bound_setting bound() const { return bound_setting{def, tog, drop, sld, seg, btn}; }
 			// a System read-out: no control, just a live value drawn beside the label
 			[[nodiscard]] bool is_info() const
 			{
@@ -205,7 +206,7 @@ namespace hb::client
 		void layout_rows(const rect& area, const std::vector<setting_row>& rows);
 		[[nodiscard]] int rows_height(const std::vector<setting_row>& rows) const; // the scroll extent
 		// a row in the shared painter's shape, and the faces this page draws rows in
-		[[nodiscard]] static settings_row_view view_of(const setting_row& row);
+		[[nodiscard]] settings_row_view view_of(const setting_row& row) const;
 		[[nodiscard]] settings_row_fonts row_fonts() const;
 		[[nodiscard]] rect panel_inner_rect() const; // the panel minus its border inset, scrollbar included
 

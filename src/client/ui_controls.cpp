@@ -9,9 +9,14 @@
 #include "ui_list_popup.h" // the dropdown's popup chrome
 #include "ui_math.h"       // with_alpha (the fades)
 
+#include "shared/game/day_cycle.h" // the time-of-day slider's phases
+
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <format>
+#include <numbers>
+#include <string_view>
 #include <utility>
 
 namespace hb::client
@@ -296,11 +301,29 @@ namespace hb::client
 
 	// -------------------------------------------------------------------- slider
 
+	namespace
+	{
+		// How high a sky body stands at `time01`: 0 on the horizon to 1 at its peak, one sine hump per phase (the
+		// sun's over the day, the moon's over the night, so noon and midnight are the peaks).
+		[[nodiscard]] double sky_altitude(double time01)
+		{
+			namespace day = hb::shared::game;
+			if (day::is_day_phase(time01))
+			{
+				return std::sin(std::numbers::pi * (time01 - day::day_phase_start) / day::day_phase_span);
+			}
+			const double into_night =
+				time01 >= day::day_phase_end ? time01 - day::day_phase_end : time01 + (1.0 - day::day_phase_end);
+			return std::sin(std::numbers::pi * into_night / day::night_phase_span);
+		}
+	} // namespace
+
 	void slider::set_range(float min_value, float max_value, float step)
 	{
 		m_min = min_value;
 		m_max = max_value;
 		m_step = step > 0.0f ? step : 1.0f;
+		m_readout_step = -1;
 		set_value(m_value);
 	}
 
@@ -320,12 +343,44 @@ namespace hb::client
 		m_value = m_min + static_cast<float>(index) * m_step;
 	}
 
+	void slider::set_step_readouts(std::vector<std::string> readouts)
+	{
+		m_step_readouts = std::move(readouts);
+		m_readout_step = -1;
+	}
+
+	void slider::set_readout_format(readout_format format)
+	{
+		m_format = format;
+		m_readout_step = -1;
+	}
+
+	void slider::set_enabled(bool on)
+	{
+		m_enabled = on;
+		if (!on)
+		{
+			cancel_press();
+		}
+	}
+
 	void slider::fit_readout(font& label_font)
 	{
 		int widest = 0;
-		for (const std::string& readout : m_step_readouts)
+		if (!m_step_readouts.empty())
 		{
-			widest = std::max(widest, label_font.measure_text(readout));
+			for (const std::string& readout : m_step_readouts)
+			{
+				widest = std::max(widest, label_font.measure_text(readout));
+			}
+		}
+		else if (m_format != nullptr)
+		{
+			const int steps = step_count();
+			for (int index = 0; index < steps; ++index)
+			{
+				widest = std::max(widest, label_font.measure_text(m_format(m_min + static_cast<float>(index) * m_step)));
+			}
 		}
 		m_readout_width = widest;
 	}
@@ -342,40 +397,83 @@ namespace hb::client
 		return std::clamp(index, 0, step_count() - 1);
 	}
 
+	double slider::fraction_of(double value) const
+	{
+		const double span = static_cast<double>(m_max) - static_cast<double>(m_min);
+		return span > 0.0 ? std::clamp((value - static_cast<double>(m_min)) / span, 0.0, 1.0) : 0.0;
+	}
+
 	rect slider::track_rect() const
 	{
-		// slider (the scale track): a thin 9-slice rail + a draggable knob, with the readout column reserved on the
-		// right of the bounds
+		// the track (a rail, or the sky's well) with the readout column reserved on the right of the bounds
 		const int readout_w = m_readout_width > 0 ? m_readout_width : default_readout_w;
 		const int track_w = std::max(slider_thumb_w * 2, m_box.width - readout_w - readout_gap);
 		return rect{m_box.x, m_box.y, track_w, m_box.height};
 	}
 
+	std::pair<int, int> slider::thumb_travel() const
+	{
+		const rect track = track_rect();
+		if (m_look == slider_look::sky)
+		{
+			// a disc (and the moon's cut) at either end never crosses the well's border
+			return {track.x + sky_edge_inset, track.x + track.width - well_border_px - sky_edge_inset};
+		}
+		return {track.x + slider_thumb_w / 2, track.x + track.width - slider_thumb_w / 2};
+	}
+
 	rect slider::thumb_rect() const
 	{
+		if (m_look == slider_look::sky)
+		{
+			const double time = m_value;
+			return rect{sky_x(time) - sky_body_d / 2, sky_y(time) - sky_body_d / 2, sky_body_d, sky_body_d};
+		}
 		constexpr int slider_thumb_h = 18; // knob height
 
 		const rect track = track_rect();
-		const float span = m_max - m_min;
-		const float fraction = span > 0.0f ? (m_value - m_min) / span : 0.0f;
-		const int travel = track.width - slider_thumb_w;
-		const int x = track.x + static_cast<int>(fraction * travel + 0.5f);
+		const auto [left, right] = thumb_travel();
+		const int x = left - slider_thumb_w / 2 + static_cast<int>(fraction_of(m_value) * (right - left) + 0.5);
 		const int y = track.y + (track.height - slider_thumb_h) / 2;
 		return rect{x, y, slider_thumb_w, slider_thumb_h};
 	}
 
-	std::string slider::readout_text() const
+	const std::string& slider::readout_text() const
 	{
-		const std::size_t index = static_cast<std::size_t>(step_index());
-		if (index < m_step_readouts.size())
+		const int index = step_index();
+		if (index == m_readout_step)
 		{
-			return m_step_readouts[index];
+			return m_readout;
 		}
-		return std::to_string(static_cast<int>(m_value * percent_scale + 0.5f)) + "%";
+		m_readout_step = index;
+		const std::size_t at = static_cast<std::size_t>(index);
+		if (at < m_step_readouts.size())
+		{
+			m_readout = m_step_readouts[at];
+		}
+		else if (m_format != nullptr)
+		{
+			m_readout = m_format(m_value);
+		}
+		else
+		{
+			m_readout = std::to_string(static_cast<int>(m_value * percent_scale + 0.5f)) + "%";
+		}
+		return m_readout;
 	}
 
 	void slider::render(renderer& target, sprite& scrollbar_sheet, font& label_font) const
 	{
+		const color ink = m_enabled ? ui_colors::panel_body : ui_colors::checkbox_ink_disabled;
+		const std::string& text = readout_text();
+		const int text_y = m_box.y + (m_box.height - label_font.get_line_height()) / 2;
+		if (m_look == slider_look::sky)
+		{
+			render_sky(target);
+			// left-aligned in the measured column, so the digits do not jitter as they change
+			label_font.draw_text(target, text, m_box.x + m_box.width - m_readout_width, text_y, ink);
+			return;
+		}
 		constexpr int slider_rail_h = 8; // rail thickness (matches the scrollbar rail)
 
 		const rect track = track_rect();
@@ -385,24 +483,109 @@ namespace hb::client
 		// the draggable knob (lit while hovered or dragged)
 		draw_nine_slice(target, scrollbar_sheet, m_hot ? thumb_active_frames : thumb_normal_frames, thumb_rect());
 		// the value readout (e.g. "75%"), right-aligned in the reserved area
-		const std::string text = readout_text();
-		const int text_x = m_box.x + m_box.width - label_font.measure_text(text);
-		const int text_y = m_box.y + (m_box.height - label_font.get_line_height()) / 2;
-		label_font.draw_text(target, text, text_x, text_y, ui_colors::panel_body);
+		label_font.draw_text(target, text, m_box.x + m_box.width - label_font.measure_text(text), text_y, ink);
+	}
+
+	int slider::sky_horizon_y() const
+	{
+		const rect track = track_rect();
+		return track.y + track.height - well_border_px - sky_ground_h - 1;
+	}
+
+	int slider::sky_x(double value) const
+	{
+		const auto [left, right] = thumb_travel();
+		return left + static_cast<int>(std::lround(fraction_of(value) * static_cast<double>(right - left)));
+	}
+
+	int slider::sky_y(double time01) const
+	{
+		// the peak keeps the sun's whole glow inside the well
+		const int peak = track_rect().y + well_border_px + sky_halo_d / 2;
+		const int rise = sky_horizon_y() - peak;
+		return sky_horizon_y() - static_cast<int>(std::lround(sky_altitude(time01) * static_cast<double>(rise)));
+	}
+
+	void slider::render_sky(renderer& target) const
+	{
+		const double dim = m_enabled ? 1.0 : sky_disabled_dim;
+		const rect track = track_rect();
+		const int inner_x = track.x + well_border_px;
+		const int inner_w = track.width - 2 * well_border_px;
+		const int inner_top = track.y + well_border_px;
+		const int horizon = sky_horizon_y();
+		draw_field_box(target, track, m_enabled && (m_over_track || m_dragging), ui_colors::dropdown_field_fill);
+		// the daylight band, sunrise to sunset, above the horizon
+		const int dawn_x = sky_x(hb::shared::game::day_phase_start);
+		const int dusk_x = sky_x(hb::shared::game::day_phase_end);
+		target.fill_rect(rect{dawn_x, inner_top, dusk_x - dawn_x, horizon - inner_top},
+		                 with_alpha(ui_colors::sky_day_wash, dim));
+		// the dotted path both bodies ride
+		const auto [left, right] = thumb_travel();
+		for (int x = left; x <= right && right > left; x += sky_path_dot_spacing)
+		{
+			const double along = static_cast<double>(x - left) / static_cast<double>(right - left);
+			const int y = sky_y(m_min + along * (static_cast<double>(m_max) - static_cast<double>(m_min)));
+			if (y < horizon)
+			{
+				target.fill_rect(rect{x, y, 1, 1}, with_alpha(ui_colors::sky_path, dim));
+			}
+		}
+		draw_sky_body(target, dim);
+		// the ground below the horizon hides the lower half of a rising or setting body, so it sinks
+		const int ground_bottom = track.y + track.height - well_border_px;
+		target.fill_rect(rect{inner_x, horizon + 1, inner_w, ground_bottom - horizon - 1}, ui_colors::sky_ground);
+		target.fill_rect(rect{inner_x, horizon, inner_w, 1}, with_alpha(ui_colors::sky_horizon, dim));
+	}
+
+	void slider::draw_sky_body(renderer& target, double dim) const
+	{
+		const double time = m_value;
+		const double altitude = sky_altitude(time);
+		const double strength = (sky_min_body_strength + (1.0 - sky_min_body_strength) * altitude) * dim;
+		const rect disc = thumb_rect();
+		const int centre_x = disc.x + sky_body_d / 2;
+		const int centre_y = disc.y + sky_body_d / 2;
+		if (hb::shared::game::is_day_phase(time))
+		{
+			// a two-step glow that swells toward noon, then the disc warming from horizon orange to noon gold
+			constexpr int halo_inner_d = (sky_halo_d + sky_body_d) / 2;
+			const color halo = with_alpha(ui_colors::sky_sun_halo, altitude * dim);
+			fill_rounded_rect(target, rect{centre_x - sky_halo_d / 2, centre_y - sky_halo_d / 2, sky_halo_d, sky_halo_d},
+			                  ui_corner_radius_round, halo);
+			fill_rounded_rect(target,
+			                  rect{centre_x - halo_inner_d / 2, centre_y - halo_inner_d / 2, halo_inner_d, halo_inner_d},
+			                  ui_corner_radius_round, halo);
+			const color core = ui_colors::mix_color(ui_colors::sky_sun_low, ui_colors::sky_sun_high, altitude);
+			fill_rounded_rect(target, disc, ui_corner_radius_round, with_alpha(core, strength));
+		}
+		else
+		{
+			// a crescent: the disc, then the well's own colour over its right side
+			fill_rounded_rect(target, disc, ui_corner_radius_round, with_alpha(ui_colors::sky_moon, strength));
+			fill_rounded_rect(target, rect{disc.x + sky_moon_shade_dx, disc.y, sky_body_d, sky_body_d},
+			                  ui_corner_radius_round, with_alpha(ui_colors::sky_moon_shade, strength));
+		}
+		if (m_enabled && (m_hot || m_dragging))
+		{
+			constexpr int ring_gap = 1; // the hover ring sits one pixel off the disc
+			stroke_rounded_rect(target,
+			                    rect{disc.x - ring_gap, disc.y - ring_gap, sky_body_d + 2 * ring_gap,
+			                         sky_body_d + 2 * ring_gap},
+			                    ui_corner_radius_round, ui_colors::sky_body_ring_hot);
+		}
 	}
 
 	float slider::value_at(int mouse_x) const
 	{
-		const rect track = track_rect();
-		const int travel = track.width - slider_thumb_w;
-		if (travel <= 0)
+		const auto [left, right] = thumb_travel();
+		if (right <= left)
 		{
 			return m_min;
 		}
-		// map the knob CENTRE under the mouse, then snap to the nearest step
+		// map the thumb CENTRE under the mouse, then snap to the nearest step
 		const float fraction =
-			std::clamp(static_cast<float>(mouse_x - track.x - slider_thumb_w / 2) / static_cast<float>(travel),
-		               0.0f, 1.0f);
+			std::clamp(static_cast<float>(mouse_x - left) / static_cast<float>(right - left), 0.0f, 1.0f);
 		const int steps = step_count();
 		const int index = steps > 1 ? static_cast<int>(fraction * static_cast<float>(steps - 1) + 0.5f) : 0;
 		return m_min + static_cast<float>(index) * m_step;
@@ -421,6 +604,10 @@ namespace hb::client
 
 	bool slider::handle_event(const event& incoming, bool& changed)
 	{
+		if (!m_enabled)
+		{
+			return false;
+		}
 		switch (incoming.type)
 		{
 		case event_type::mouse_button_down:
@@ -429,6 +616,8 @@ namespace hb::client
 			return handle_move(incoming, changed);
 		case event_type::mouse_button_up:
 			return end_drag();
+		case event_type::key_down:
+			return handle_key(incoming, changed);
 		default:
 			return false;
 		}
@@ -463,7 +652,25 @@ namespace hb::client
 			return apply_from_mouse(incoming.x, changed);
 		}
 		m_hot = thumb_rect().contains(incoming.x, incoming.y);
+		m_over_track = track_rect().contains(incoming.x, incoming.y);
 		return false;
+	}
+
+	bool slider::handle_key(const event& incoming, bool& changed)
+	{
+		if (m_key_step <= 0 || !m_over_track || (incoming.key != key_code::left && incoming.key != key_code::right))
+		{
+			return false;
+		}
+		const int step = incoming.key == key_code::left ? -m_key_step : m_key_step;
+		const int index = std::clamp(step_index() + step, 0, step_count() - 1);
+		const float previous = m_value;
+		set_value(m_min + static_cast<float>(index) * m_step);
+		if (m_value != previous)
+		{
+			changed = true;
+		}
+		return true;
 	}
 
 	bool slider::end_drag()

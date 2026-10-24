@@ -467,7 +467,7 @@ namespace hb::client
 			{
 				continue;
 			}
-			if (water.shore_px_at(x, y) < open_water_px)
+			if (water.shore_px_at(x, y) < open_water_px || !water.hosts_fish(x, y))
 			{
 				continue;
 			}
@@ -508,7 +508,7 @@ namespace hb::client
 				const float angle = uniform(0.0f, two_pi);
 				const float gx = area.centre_x + std::cos(angle) * r;
 				const float gy = area.centre_y + std::sin(angle) * r;
-				if (water.shore_px_at(gx, gy) >= want)
+				if (water.shore_px_at(gx, gy) >= want && water.hosts_fish(gx, gy))
 				{
 					x = gx;
 					y = gy;

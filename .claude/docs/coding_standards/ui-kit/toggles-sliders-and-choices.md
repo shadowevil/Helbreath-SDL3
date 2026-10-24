@@ -8,7 +8,8 @@ positions it and feeds it events. A settings row gets the right one by declaring
 ## Use it when / don't
 
 - On / off: `toggle` (every checkbox row: Settings, "Don't ask again", "Skip this dialog", mail As GM).
-- A number in a range: `slider` (snaps to `min..max` by `step`, percentage or per-step readouts).
+- A number in a range: `slider` (snaps to `min..max` by `step`, percentage, per-step or formatted readouts). A
+  time of day: the same `slider` in the sky look (`slider_look::sky`, HB-0737), never a second track control.
 - One of a few (about six or fewer) options, all visible: `segmented_control`. The user's spec for strength
   settings (2026-10-07): "a rectangle with internal buttons for 0%, 10%, 25%, 50%, 75%, 100%".
 - One of many: `dropdown` (opens a list popup, see [list-popups](list-popups.md)).
@@ -25,6 +26,16 @@ positions it and feeds it events. A settings row gets the right one by declaring
   checkbox_look)`; `checkbox_size`, `checkbox_label_gap` (every checkbox row shares it so label columns line up).
 - `slider`: `set_range`, `set_value`, `set_step_readouts`, `fit_readout`, `natural_width`, `set_bounds`,
   `render(target, scrollbar_sheet, label_font)` (the slider draws its rail and knob from the scrollbar sheet), `handle_event(event, changed)`, `cancel_press`.
+  - `set_look(slider_look)` / `look()`: `rail` (default) or `sky`, a sun and moon over a midnight - noon - midnight
+    well. The sky look is drawn procedurally from kit colours, so it needs no art.
+  - `set_readout_format(readout_format)`: `std::string (*)(float value)`, for example HH:MM. Step readouts win when
+    both are set. `readout_text()` is cached per step, so nothing formats per frame.
+  - `set_enabled(bool)` / `enabled()`: disabling also cancels a press.
+  - `set_key_step(int steps)`: Left/Right move this many steps while the pointer is over the track. 0, the default,
+    turns keys off.
+  - `measured()`: true once `fit_readout` has run.
+  - In Settings, `kind::sky_time` builds a sky-look slider over `0..1439/1440` by `1/1440` (minute snaps). A row whose
+    control is a kit button is declared with `kind::action` and `entry::action_label`.
 - `segmented_control`: `set_options`, `set_selected`, `measure(label_font)` once, `natural_width`, `set_bounds`,
   `segment_rect`, `render(target, label_font)`, `handle_event(event, changed)`. Selected fill is
   `ui_colors::segment_selected_fill`; 1 px dividers; labels clipped to their own segment.
@@ -103,7 +114,8 @@ A row's control may instead be a kit button (HB-0633): set `button` (a `kit_butt
 ## Properties and variants
 
 The toggle's differences are properties: `set_box_on_right`, `set_enabled`, label colour. The slider's readout is a
-property (percentage vs step readouts). A new value control follows the same shape (state + bounds + render +
+property (percentage, step readouts or a formatter), and so is its look (`rail` / `sky`). Both Settings surfaces route
+row events through one `handle_bound_event` (`settings_controls.h`). A new value control follows the same shape (state + bounds + render +
 handle_event + `cancel_press`) and the release-inside rule if it runs an action.
 
 ## Gotchas

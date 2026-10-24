@@ -1,0 +1,22 @@
+{
+  "id": "HB-0741",
+  "summary": "Grass blades: per-tile masked blade shader, prototyped in a browser tool first",
+  "status": "in_review",
+  "severity": "low",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [
+    7,
+    16,
+    4
+  ],
+  "author": "user",
+  "created": "2026-10-24T02:37:38Z",
+  "updated": "2026-10-24T04:55:59Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "## Request (user, 2026-10-23)\n\n\"how feasible would it be to author a blades of grass shader ... masked per tile, like we did for water ... takes some set of pixels and stretches them upward slightly, but it would have to be after objects were placed ... otherwise we end up with grass poking out from under the buildings.\" Then: \"send an agent on that to build the tool so we can simulate it before we build it into the client\".\n\n## Design sketch (PM)\n\n- **Grass mask:** per-tile, painted and baked like the water masks, with organic edges.\n- **Blades:** grass pixels extruded upward a few px, swaying with the tree-sway wind.\n- **Occlusion:**\n  - no blades under an object footprint;\n  - blades depth-tested against the world depth rows, so objects in front cover them.\n- **Cost:** per-chunk bake; per frame, only sway plus one depth-tested pass. Measure in Debug and Release.\n\n## Phase 1\n\nA local browser prototype tool in src/tools/grass_painter/ to simulate the look on real map patches before any client work.\n"
+}

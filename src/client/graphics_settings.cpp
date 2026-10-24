@@ -32,6 +32,9 @@ namespace hb::client
 			 {shadow_mode::crisp_soft, "crisp_soft"},
 			 {shadow_mode::soft, "soft"}}};
 
+		constexpr client_config::name_table<light_tone, 2> light_tone_names{
+			{{light_tone::warm, "warm"}, {light_tone::neutral, "neutral"}}};
+
 	} // namespace
 
 	void clamp_output_resolution(int& width, int& height)
@@ -79,6 +82,10 @@ namespace hb::client
 			settings.shadow = client_config::parse_name(
 				shadow_names, graphics.value("shadow_mode", client_config::name_of(shadow_names, settings.shadow)),
 				settings.shadow, "shadow_mode");
+			settings.light_tone_choice = client_config::parse_name(
+				light_tone_names,
+				graphics.value("light_tone", client_config::name_of(light_tone_names, settings.light_tone_choice)),
+				settings.light_tone_choice, "light_tone");
 			// the retired "damage_numbers_decorative" / "damage_numbers_sprite_font" keys are ignored and
 			// dropped on the next save: combat text has one face per tier now (plans/font_overhaul.md)
 			// the retired bool "antialiasing" key migrates on load (true -> full world anti-aliasing, false -> none)
@@ -127,6 +134,7 @@ namespace hb::client
 		graphics["vsync"] = settings.vsync;
 		graphics["aspect_mode"] = client_config::name_of(aspect_names, settings.aspect);
 		graphics["shadow_mode"] = client_config::name_of(shadow_names, settings.shadow);
+		graphics["light_tone"] = client_config::name_of(light_tone_names, settings.light_tone_choice);
 		graphics["world_antialiasing"] = settings.world_antialiasing;
 		graphics["ui_antialiasing"] = settings.ui_antialiasing;
 		graphics["tree_sway"] = settings.tree_sway;

@@ -209,9 +209,10 @@ namespace hb::client
 			{
 				continue;
 			}
-			// project_from is the shared rule, so a lamp's shadow follows the same geometry as the sun's.
-			winner.projection = light_source::project_from(emitter.world_x, emitter.world_y, emitter.height,
-			                                              claim, world_x, world_y);
+			// project_from is the shared rule, so a lamp's shadow follows the same geometry as the sun's; it casts
+			// from the flame's column, not the pool's
+			winner.projection = light_source::project_from(emitter.world_x + emitter.source_offset_x, emitter.world_y,
+			                                              emitter.height, claim, world_x, world_y);
 			winner.source = static_cast<int>(index);
 			best_claim = claim;
 		}
@@ -321,6 +322,8 @@ namespace hb::client
 		// how far the flame sits above the pool it casts - the authored gap between the emitter and its ground
 		// centre, which is what a lamp's shadow length is derived from
 		emitter.height = static_cast<double>(light.ambient_y - light.y);
+		// the flame's own column, as the painter places it; zero when it stands over its pool
+		emitter.source_offset_x = static_cast<double>(light.x - light.ambient_x);
 		// A multi-tile object sorts on its own tile, so all of a post's heads share one depth.
 		emitter.depth_tile_y = depth.tile_y;
 		emitter.depth_tile_x = depth.tile_x;

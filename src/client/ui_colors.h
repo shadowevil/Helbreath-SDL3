@@ -285,6 +285,22 @@ namespace hb::client::ui_colors
 	inline constexpr color mastery_bar_sub_progress{226, 236, 206, 200}; // the pale next-point line
 	inline constexpr color mastery_bar_readout = panel_body;           // the "NN%" beside the bar
 
+	// REMAKE: the slider's sky look (slider_look::sky, ui_controls.h) - a field well with a warm daylight band, a
+	// horizon rule, a dotted path, a sun that warms from horizon orange to noon gold, and a cool moon.
+	inline constexpr std::uint8_t sky_day_wash_alpha = 58; // reads at a glance, stays under the bodies
+	inline constexpr color sky_day_wash = at_alpha(gold_title, sky_day_wash_alpha);
+	inline constexpr color sky_horizon = form_field_border;
+	inline constexpr std::uint8_t sky_path_alpha = 150;
+	inline constexpr color sky_path = at_alpha(panel_body, sky_path_alpha);
+	inline constexpr color sky_sun_low{232, 124, 58, 255};   // the sun at the horizon
+	inline constexpr color sky_sun_high{255, 226, 140, 255}; // the sun at noon
+	inline constexpr color sky_sun_halo{255, 206, 110, 72};
+	inline constexpr color sky_moon{214, 222, 238, 255};
+	// below the horizon: the field well's colour, opaque, so bodies sink
+	inline constexpr color sky_ground = at_alpha(dropdown_field_fill, opaque_black.a);
+	inline constexpr color sky_moon_shade = sky_ground; // cuts the crescent
+	inline constexpr color sky_body_ring_hot = checkbox_ink_hover;
+
 	// REMAKE (HB-0560): the chat dialog's kit widgets (ui_badges.h, ui_icon_button.h, ui_message_input.h,
 	// ui_conversation.h, ui_resize_grip.h).
 	// The unread count badge: a red disc with a pale number.

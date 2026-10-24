@@ -1,0 +1,25 @@
+{
+  "id": "HB-0742",
+  "summary": "Grass blades in the client, ported from the grass painter look",
+  "status": "in_progress",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    7,
+    4
+  ],
+  "author": "user",
+  "created": "2026-10-24T04:55:59Z",
+  "updated": "2026-10-24T05:03:56Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/tools/grass_painter/sim.js"
+    ],
+    "tickets": [
+      "HB-0741"
+    ]
+  },
+  "body": "Bring the grass blades prototyped in the grass painter (HB-0741, `src/tools/grass_painter/`) into the game client.\n\nUser, 2026-10-23: \"Lets start the build process into the client. I like it with the settings I have.\"\n\n- The look is the user's saved `look` block in `src/tools/grass_painter/painted_grass.json` (globals + Normal and High density passes). Port it as-is.\n- The per-tile masks come from the classifier (`classify_tiles.py`, results in `build/grass_painter/classified/`), `grass_overrides.json`, and any painted tiles (Normal / Dense layers).\n- The masks and look ship as baked data inside a `.hba`, never computed at runtime from tile art.\n- The user floated a player density setting earlier (\"which might be a user slider setting as well\").\n- Measure Debug and Release (performance_measurement.md).\n\nPhase 1: design proposal from the client agent, confirmed with the user before code.\n\n## User decisions, 2026-10-24\n\n- Design: baked `data/grass_tiles.json` in general.hba; CPU blade fill per frame into a view buffer plus a GPU shader for depth and colour; 8x8-tile chunks on workers (client agent proposal).\n- Settings (Graphics, client.json): On/Off toggle, Density, and Average height. User: \"The average height works by percentage. 100% being whatever the authored is. and 0% would be the bare minimum without being off. So in theory it would technically be 10% or something like that, but visually 0% and worldly, 10%\". So the slider reads 0-100% and maps to 10%-100% of the authored heights.\n- View options port at the painter defaults: colour stretched from the ground, decals treated as objects, no roots under decals, no roots under object art.\n- Known gaps (ground effects not in the depth stamp; bare ground in a building's see-through fade) go to a later ticket.\n- No depth pass available: grass is off.\n"
+}

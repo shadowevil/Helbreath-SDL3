@@ -47,7 +47,8 @@ SECTION_COMPRESSED = 1
 MAX_OCCURRENCES = 12          # map spots listed per tile; enough to pick a good context
 BLOCKED_FLAG = 0x01           # map attribute bit: collision (gameplay)
 # Per-tile designations: collision = the tile blocks movement wherever it is placed; no_foam = its water edges get
-# no shore foam (a hidden waterline, like the canal near lips). Applying collision to the maps is a separate step.
+# no shore foam (a hidden waterline, like the canal near lips). Collision is only recorded here: no tool applies it to
+# the maps yet (export.py counts it).
 PROPERTY_KEYS = ("collision", "no_foam")
 
 # The client bake (water_bake.cpp), mirrored so the preview shows what the game will draw.

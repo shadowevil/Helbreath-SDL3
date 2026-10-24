@@ -1,0 +1,23 @@
+{
+  "id": "HB-0743",
+  "summary": "Grass: ground effects and building see-through fade gaps",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    7,
+    4
+  ],
+  "author": "user",
+  "created": "2026-10-24T05:03:56Z",
+  "updated": "2026-10-24T05:03:56Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0742"
+    ]
+  },
+  "body": "Follow-up to HB-0742 (user, 2026-10-24: fix later).\n\n1. Ground effects are not in the depth stamp, so grass blades draw over their base.\n2. A building's see-through fade shows bare ground where grass behind it is hidden.\n"
+}
