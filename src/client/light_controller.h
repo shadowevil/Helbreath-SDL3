@@ -29,6 +29,9 @@ namespace hb::client
 		double world_x = 0.0;
 		double world_y = 0.0;
 		double height = 0.0;
+		// The VISIBLE SOURCE's signed x offset from the ground point, in world px: an authored flame need not hang
+		// straight over its pool (a wall lamp throwing out over steps).
+		double source_offset_x = 0.0;
 
 		// WHEN, in the depth-sorted draw: things at or behind this row receive the light, things in front do not.
 		int depth_tile_y = 0;

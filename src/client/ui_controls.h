@@ -321,25 +321,49 @@ namespace hb::client
 		rect m_box{};
 	};
 
-	// A horizontal slider from the baked 9-slice scrollbar art, snapping to min..max by step, with the
-	// value shown as a percentage on the right. The owner sets the bounds and routes events.
+	// How a slider draws its track and thumb; the value, read-out, drag and keys are shared by every look.
+	enum class slider_look : std::uint8_t
+	{
+		rail, // the baked 9-slice rail and knob from the scrollbar sheet
+		// the time of day: a well with a daylight band, the sun by day and the moon by night riding a shallow arc,
+		// highest at the centre (noon); the value is the clock t (shared/game/day_cycle.h)
+		sky,
+	};
+
+	// A horizontal slider snapping to min..max by step, its value read out on the right (a percentage unless given
+	// step read-outs or a formatter). The look picks the track art. The owner sets the bounds and routes events.
 	class slider
 	{
 	public:
+		// the read-out for a value, where a percentage does not fit (the sky's HH:MM)
+		using readout_format = std::string (*)(float value);
+
 		void set_range(float min_value, float max_value, float step);
 		void set_value(float value); // snapped to the nearest step
 		[[nodiscard]] float value() const { return m_value; }
+		void set_look(slider_look look) { m_look = look; }
+		[[nodiscard]] slider_look look() const { return m_look; }
 		// One readout per step, in step order, replacing the percentage (the chat font's "+0 (10 px)").
-		void set_step_readouts(std::vector<std::string> readouts) { m_step_readouts = std::move(readouts); }
+		void set_step_readouts(std::vector<std::string> readouts);
 		[[nodiscard]] const std::vector<std::string>& step_readouts() const { return m_step_readouts; }
-		// Sizes the readout column to the widest step readout in `label_font` (measure once); no-op without readouts.
+		// A formatter replacing the percentage (step read-outs, when set, win).
+		void set_readout_format(readout_format format);
+		// a disabled slider ignores input and greys its read-out (the sky look dims whole)
+		void set_enabled(bool on);
+		[[nodiscard]] bool enabled() const { return m_enabled; }
+		// Left / Right move this many steps while the pointer is over the track; 0 (the default) leaves the keys alone.
+		void set_key_step(int steps) { m_key_step = steps; }
+		// Sizes the readout column to the widest step readout or formatted step in `label_font` (measure once); no-op
+		// with neither.
 		void fit_readout(font& label_font);
+		[[nodiscard]] bool measured() const { return m_readout_width > 0; }
 		// the least width that seats a `min_track_w` rail beside the readout column
 		[[nodiscard]] int natural_width(int min_track_w) const;
-		// the value readout the control draws on its right ("75%"), so a report can quote what a player reads
-		[[nodiscard]] std::string readout_text() const;
+		// the value readout the control draws on its right ("75%"), so a report can quote what a player reads; rebuilt
+		// only when the step changes
+		[[nodiscard]] const std::string& readout_text() const;
 		[[nodiscard]] rect track_rect() const; // the rail span (the box minus the value readout on the right)
-		[[nodiscard]] rect thumb_rect() const;
+		[[nodiscard]] rect thumb_rect() const; // the knob, or the sky look's sun or moon disc
 
 		void set_bounds(const rect& box) { m_box = box; } // the track plus the right-hand value readout
 		[[nodiscard]] const rect& bounds() const { return m_box; }
@@ -348,21 +372,47 @@ namespace hb::client
 		// A click on the track jumps to that step; dragging the thumb tracks the mouse and snaps. Returns
 		// consumed; sets `changed` true when the snapped value changed.
 		bool handle_event(const event& incoming, bool& changed);
-		// lets go of a thumb drag without a release (a modal opened over the owner)
-		void cancel_press() { m_dragging = false; }
+		// lets go of a thumb drag without a release, and forgets the pointer (a modal opened over the owner)
+		void cancel_press()
+		{
+			m_dragging = false;
+			m_hot = false;
+			m_over_track = false;
+		}
 
 	private:
 		[[nodiscard]] int step_count() const;
 		[[nodiscard]] float value_at(int mouse_x) const; // the snapped value for a track x
+		[[nodiscard]] std::pair<int, int> thumb_travel() const; // the thumb centre's leftmost and rightmost x
+		[[nodiscard]] double fraction_of(double value) const;   // 0..1 along the range
 		bool apply_from_mouse(int mouse_x, bool& changed);
 		bool handle_press(const event& incoming, bool& changed);
 		bool handle_move(const event& incoming, bool& changed);
+		bool handle_key(const event& incoming, bool& changed);
 		bool end_drag(); // true when a drag was in progress
+
+		// --- the sky look ---
+		[[nodiscard]] int sky_horizon_y() const;            // a disc centre at altitude 0
+		[[nodiscard]] int sky_x(double value) const;
+		[[nodiscard]] int sky_y(double time01) const;
+		void render_sky(renderer& target) const;
+		void draw_sky_body(renderer& target, double dim) const;
 
 		static constexpr float percent_scale = 100.0f; // the readout shows the value as a percentage
 		static constexpr int slider_thumb_w = 14;      // knob width
 		static constexpr int default_readout_w = 42;   // right-hand area for the "100%" readout
 		static constexpr int readout_gap = 6;          // gap between the track and the readout
+
+		static constexpr int well_border_px = 1;    // draw_field_box's border
+		static constexpr int sky_body_d = 8;        // the sun / moon disc
+		static constexpr int sky_halo_d = 10;       // the sun's glow
+		static constexpr int sky_moon_shade_dx = 3; // the crescent's cut, right of the moon's centre
+		// a disc centre's inset from the well's sides: the border, a radius, and the crescent's cut beyond it
+		static constexpr int sky_edge_inset = well_border_px + sky_body_d / 2 + sky_moon_shade_dx;
+		static constexpr int sky_ground_h = sky_body_d / 2; // a setting disc sinks wholly into it, never onto the border
+		static constexpr int sky_path_dot_spacing = 3;      // the dotted path's pitch
+		static constexpr double sky_min_body_strength = 0.35; // a body on the horizon stays visible enough to grab
+		static constexpr double sky_disabled_dim = 0.45;      // everything's alpha on a disabled sky
 
 		[[nodiscard]] int step_index() const; // the current value's step, 0..step_count()-1
 
@@ -371,10 +421,18 @@ namespace hb::client
 		float m_step = 0.25f;
 		float m_value = 0.5f;
 		rect m_box{};
+		slider_look m_look = slider_look::rail;
+		bool m_enabled = true;
 		bool m_dragging = false;
-		bool m_hot = false;
-		std::vector<std::string> m_step_readouts; // empty = the percentage readout
+		bool m_hot = false;        // the pointer is on the thumb
+		bool m_over_track = false; // the pointer is on the track (the arrow keys' focus)
+		int m_key_step = 0;
+		std::vector<std::string> m_step_readouts; // empty = the formatter, else the percentage
+		readout_format m_format = nullptr;
 		int m_readout_width = 0;                  // 0 = default_readout_w
+		// the read-out, rebuilt when the step it was built for changes (-1 = stale)
+		mutable std::string m_readout;
+		mutable int m_readout_step = -1;
 	};
 
 	// An on/off toggle drawn as the kit checkbox (box + check) with a label to its right. A click anywhere on the row

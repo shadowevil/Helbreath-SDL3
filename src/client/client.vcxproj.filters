@@ -1247,6 +1247,9 @@
     <ClInclude Include="light_source.h">
       <Filter>engine\lighting</Filter>
     </ClInclude>
+    <ClInclude Include="light_tone.h">
+      <Filter>engine\lighting</Filter>
+    </ClInclude>
     <ClInclude Include="loading_screen.h">
       <Filter>helbreath\screens</Filter>
     </ClInclude>

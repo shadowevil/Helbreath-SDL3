@@ -1,0 +1,25 @@
+{
+  "id": "HB-0736",
+  "summary": "Fish appear in (and can be caught from) town canals",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    2,
+    4,
+    13
+  ],
+  "author": "user",
+  "created": "2026-10-24T01:05:59Z",
+  "updated": "2026-10-24T05:04:45Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/client/water_fish.cpp",
+      "src/server/world_runtime_fishing.cpp:64"
+    ],
+    "tickets": []
+  },
+  "body": "## Report (user, 2026-10-23)\n\n\"Found a bug - fish aren't supposed to be in the canal\". The screenshot shows ambient fish swimming in a town canal: stone arches, Aresden-style.\n\n## Cause (PM, verified by reading)\n\n- **Ambient fish (client):** `src/client/water_fish.cpp` spawns and steers fish in any water at least `open_water_px` (20 px) from the shore (`find_spot`, `pick_goal`). Nothing tells canal water apart from a lake.\n- **Catching (server):** `src/server/world_runtime_fishing.cpp:64` accepts a cast on any tile with the map `water` attribute (`map_file.h` 0x04).\n- **Existing marker:** the water painter already tags the canal tiles as a group, `\"canals\"` in `src/tools/water_painter/painted_tiles.json`. It also has per-tile designations (`collision`, `no_foam`) carried in `data/water_tiles.json`.\n\n## User decision\n\nCanal water is fish-free for both visuals and catching: no ambient fish, and a rod cast into canal water is refused.\n\n## Design (to agree before implementing)\n\nThe canal marker needs one source that both the client and the server read. The candidates:\n- a map attribute bit baked into `.map` files;\n- a shared tile list.\n"
+}

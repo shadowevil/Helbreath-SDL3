@@ -1513,8 +1513,10 @@ namespace hb::client
 		m_hud_pulse = 0.5 + 0.5 * std::sin(m_hud_pulse_phase);
 		// Advance the altitude wobble and the world clock, which runs here and is only corrected by pushes.
 		m_light.advance(step_seconds);
+		m_light.set_light_tone(m_context.graphics.light_tone_choice); // Graphics > Light tone, live
 		advance_world_clock(step_seconds);
 #ifdef DEF_CLAUDE_TESTING
+		debug_sky_watch(); // the Debug tab's time-of-day slider holds or releases the override below
 		if (m_agent_sky_time_override)
 		{
 			m_sky_time01 = *m_agent_sky_time_override; // set_time_of_day: the lighting holds this t
@@ -2681,17 +2683,21 @@ namespace hb::client
 				// either operator attenuates the sun and the moon together.
 				m_weather.set_view_origin(m_camera.to_world_x(0), m_camera.to_world_y(0));
 				// The A/B compares the operator only: occlude multiplies, off blends a shade with a colour floor.
-				if (m_context.game.debug_cloud_occlusion)
+				// The Debug clouds switch hides the deck itself, either operator (the weather still runs).
+				if (m_context.game.debug_clouds)
 				{
-					target.begin_shadow_mask();
-					m_weather.draw_cloud_shadows(target, weather_system::cloud_mode::occlude, deck_offset_x,
-					                             deck_offset_y);
-					target.end_shadow_mask();
-				}
-				else
-				{
-					m_weather.draw_cloud_shadows(target, weather_system::cloud_mode::tint, deck_offset_x,
-					                             deck_offset_y);
+					if (m_context.game.debug_cloud_occlusion)
+					{
+						target.begin_shadow_mask();
+						m_weather.draw_cloud_shadows(target, weather_system::cloud_mode::occlude, deck_offset_x,
+						                             deck_offset_y);
+						target.end_shadow_mask();
+					}
+					else
+					{
+						m_weather.draw_cloud_shadows(target, weather_system::cloud_mode::tint, deck_offset_x,
+						                             deck_offset_y);
+					}
 				}
 				// The sky's shadows land after the celestial fills and before local pools, via the mask scratch
 				// so a caster is never darkened by its own shadow.
@@ -2895,7 +2901,11 @@ namespace hb::client
 							map_has_sky
 								? static_cast<float>(day + (1.0 - day) * weather_system::moon_shaft_share())
 								: 0.0f;
-						m_weather.draw_light_shafts(target, deck_offset_x, deck_offset_y, sky_strength);
+						// the Debug switches: shafts alone, or with the clouds whose gaps they come through
+						if (m_context.game.debug_light_shafts && m_context.game.debug_clouds)
+						{
+							m_weather.draw_light_shafts(target, deck_offset_x, deck_offset_y, sky_strength);
+						}
 					}
 					// Every lit effect's core: only what level x gain puts past 1.0, depth-compared on the spill's row.
 					draw_layer_lights(target, m_effects, effect_player::light_tier::core, depth_lit_wanted,
@@ -2929,7 +2939,8 @@ namespace hb::client
 							return static_cast<std::uint8_t>(std::lround(
 								channel + (channel_max_float - static_cast<float>(channel)) * source_core_whiten));
 						};
-						const float core_x = static_cast<float>(m_camera.to_screen_x(emitter.world_x));
+						const float core_x =
+							static_cast<float>(m_camera.to_screen_x(emitter.world_x + emitter.source_offset_x));
 						const float core_y =
 							static_cast<float>(m_camera.to_screen_y(emitter.world_y - emitter.height));
 						// The halo radius is authored per fitting, falling back to the built-in.

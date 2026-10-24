@@ -1,0 +1,23 @@
+{
+  "id": "HB-0739",
+  "summary": "Object light flames drawn offset and scaled wrong (building 1022)",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    2,
+    4
+  ],
+  "author": "user",
+  "created": "2026-10-24T02:23:17Z",
+  "updated": "2026-10-24T02:32:35Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0720"
+    ]
+  },
+  "body": "## Report (user, 2026-10-23)\n\n\"Something is a bit off\": building object 1022 on arefarm near (38,84), at night.\n\n- **Flames:** in-game, both flames sit up and to the left of the wall lamp heads they are authored on in the light painter. The glow-to-glow vector is about 1.5x the lamp-to-lamp vector (PM measurement from the screenshots).\n- **Pool:** the authored ground pool (3.75) over the steps does not show.\n\n## Hypothesis (unverified)\n\nThe light offsets are not scaled by the camera zoom; lamps 480 and 583 were compared at zoom 1. Other candidates: the origin used for big multi-tile objects, or the pool being depth-hidden by the building.\n\nA client agent (Opus) is diagnosing it.\n\n## 2026-10-23 - fixed\n\n- **Cause:** the client drew a light's flame at the pool centre (`ambient_x`) instead of its authored `x`. The painter was right, and no data changed.\n- **Fix:** `light_emitter::source_offset_x = x - ambient_x` is applied to the visible source and to the shadow source.\n- **Verified:** building 1022 at zoom 1 and zoomed out, and lamp 480 (screenshots `build/screenshots/hb0739_*`). The user confirmed in-game: \"The lights are fixed\".\n"
+}

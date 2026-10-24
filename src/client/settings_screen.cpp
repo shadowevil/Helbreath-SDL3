@@ -46,6 +46,9 @@ namespace hb::client
 
 		// every catalog row's control in one call: options from the row, the value through its read()
 		m_controls.build(values());
+		// the sky rows drive a world this page does not have: shown, inert
+		m_controls.disable(settings_catalog::setting_id::debug_time_of_day);
+		m_controls.disable(settings_catalog::setting_id::debug_server_time);
 		// a slider reading out its own steps (the chat font's "+0 (10 px)") sizes its read-out column once
 		if (slider* chat_font = m_controls.find(settings_catalog::setting_id::chat_font_size).sld)
 		{
@@ -131,6 +134,7 @@ namespace hb::client
 			                           .drop = bound.drop,
 			                           .sld = bound.sld,
 			                           .seg = bound.seg,
+			                           .btn = bound.btn,
 			                           .has_preview = bound.def->has_preview,
 			                           .section = bound.def->section,
 			                           .hint = bound.def->hint});
@@ -261,11 +265,14 @@ namespace hb::client
 		}
 	}
 
-	settings_row_view settings_screen::view_of(const setting_row& row)
+	settings_row_view settings_screen::view_of(const setting_row& row) const
 	{
+		const bool action = row.btn != nullptr && row.def != nullptr;
 		return settings_row_view{.label = row.label, .section = row.section, .hint = row.hint, .tog = row.tog,
 		                         .drop = row.drop, .sld = row.sld, .seg = row.seg, .mute = row.mute,
-		                         .info = row.is_info()};
+		                         .info = row.is_info(), .button = row.btn,
+		                         .button_label = action ? lang::get(row.def->action_label) : std::string_view{},
+		                         .button_sheet = &m_context.ui_widgets[ui_widgets::buttons]};
 	}
 
 	settings_row_fonts settings_screen::row_fonts() const
@@ -399,34 +406,15 @@ namespace hb::client
 		for (const setting_row& row : rows)
 		{
 			bool changed = false;
-			if (row.tog != nullptr && row.tog->handle_event(incoming, changed))
+			// the row's own control, then a sound row's tick (the two never share a hit pixel)
+			const bool consumed = handle_bound_event(row.bound(), incoming, m_context.audio, changed) ||
+			                      (row.mute != nullptr && row.mute->handle_event(incoming, changed));
+			if (consumed)
 			{
 				if (changed)
+				{
 					apply_change(row);
-				return true;
-			}
-			if (row.mute != nullptr && row.mute->handle_event(incoming, changed))
-			{
-				if (changed)
-					apply_change(row);
-				return true;
-			}
-			if (row.drop != nullptr && row.drop->handle_event(incoming, changed))
-			{
-				if (changed)
-					apply_change(row);
-				return true;
-			}
-			if (row.sld != nullptr && row.sld->handle_event(incoming, changed))
-			{
-				if (changed)
-					apply_change(row);
-				return true;
-			}
-			if (row.seg != nullptr && row.seg->handle_event(incoming, changed))
-			{
-				if (changed)
-					apply_change(row);
+				}
 				return true;
 			}
 		}
@@ -1034,7 +1022,10 @@ namespace hb::client
 			else if (row.sld != nullptr && intersects(viewport, row.sld->bounds()))
 			{
 				add_widget_value(out, id, widget_kind::slider, row.label, row.sld->bounds(),
-				                 std::format("{}", row.sld->value()));
+				                 std::format("{}", row.sld->value()), row.sld->enabled());
+				agent_widget& widget = out.back();
+				widget.track = row.sld->track_rect();
+				widget.thumb = row.sld->thumb_rect();
 			}
 			else if (row.seg != nullptr && intersects(viewport, row.seg->bounds()))
 			{
@@ -1045,6 +1036,11 @@ namespace hb::client
 					                 row.seg->segment_rect(i),
 					                 std::string(checkbox_value(static_cast<int>(i) == row.seg->selected())));
 				}
+			}
+			else if (row.btn != nullptr && row.def != nullptr && intersects(viewport, row.btn->bounds()))
+			{
+				add_widget(out, id, widget_kind::button, lang::get(row.def->action_label), row.btn->bounds(),
+				           row.btn->enabled());
 			}
 			// the sound rows' on/off tick, and the scale rows' inline Preview button
 			if (row.mute != nullptr && intersects(viewport, row.mute->bounds()))

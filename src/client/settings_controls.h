@@ -18,6 +18,7 @@ namespace hb::client
 {
 
 	class renderer;
+	class sound_manager;
 	class sprite;
 	struct screen_context;
 
@@ -30,12 +31,18 @@ namespace hb::client
 		dropdown* drop = nullptr;
 		slider* sld = nullptr;
 		segmented_control* seg = nullptr;
+		kit_button* btn = nullptr; // an action row's button
 
 		[[nodiscard]] bool has_control() const
 		{
-			return tog != nullptr || drop != nullptr || sld != nullptr || seg != nullptr;
+			return tog != nullptr || drop != nullptr || sld != nullptr || seg != nullptr || btn != nullptr;
 		}
 	};
+
+	// Feeds an event to whichever control a catalog row carries. Returns consumed; sets `changed` when the value
+	// moved or an action row's button fired (`audio` plays the button's click).
+	[[nodiscard]] bool handle_bound_event(const bound_setting& row, const event& incoming, sound_manager& audio,
+	                                      bool& changed);
 
 	// The CONTROLS for every catalog setting, one per row seeded through its read() and handed back by id; a
 	// surface keeps only its layout and its per-channel Sound rows (decisions/ui-window-system.md).
@@ -59,6 +66,8 @@ namespace hb::client
 		[[nodiscard]] static int visible_rows_for(settings_catalog::setting_id which);
 		// A slider's range: control shape, not catalog data (the constants live with the setting they bound).
 		static void apply_slider_range(settings_catalog::setting_id which, slider& control);
+		// a time-of-day row: the sky look over the clock t, whole minutes, read out as HH:MM
+		static void apply_sky_time(slider& control);
 		// the chat font row: -4..+4 whole px, each step's read-out naming the face it gives (HB-0610)
 		static void apply_chat_font_range(slider& control);
 
@@ -76,8 +85,16 @@ namespace hb::client
 				{
 					bound.sld->cancel_press();
 				}
+				if (bound.btn)
+				{
+					bound.btn->cancel_press();
+				}
 			}
 		}
+
+		// a slider or action row's control stands disabled on a surface where the row cannot apply (the front-end page
+		// has no world for the sky rows)
+		void disable(settings_catalog::setting_id which);
 
 	private:
 		struct slot
@@ -87,6 +104,7 @@ namespace hb::client
 			std::unique_ptr<dropdown> drop;
 			std::unique_ptr<slider> sld;
 			std::unique_ptr<segmented_control> seg;
+			std::unique_ptr<kit_button> btn;
 		};
 
 		// gathers one category's rows from the built slots (build() runs it once per category)
@@ -98,12 +116,17 @@ namespace hb::client
 	};
 
 	inline constexpr int segmented_label_gap = 10; // a segmented row's label (and hint badge) to its control
+	inline constexpr ui_widgets::button_width action_button_width = ui_widgets::button_width::l; // an action row's button
+	inline constexpr int sky_slider_min_track_w = 160; // a sky row's track: room for the arc to read as an arc
 
 	// Where a segmented row's control sits: right-aligned to `right` at its natural width (at least `min_width`),
 	// never reaching back past `label_end` plus a gap - narrower than that, its segments share what room there is.
 	// Measures the control's labels in `label_font` on first use (the static layout is measured once).
 	[[nodiscard]] rect place_segmented(segmented_control& control, font& label_font, int label_end, int right,
 	                                   int min_width, int y, int height);
+	// The same seat for any control of `natural_width`.
+	[[nodiscard]] rect place_beside_label(int natural_width, int label_end, int right, int min_width, int y,
+	                                      int height);
 
 	// The control's current value in the catalog's shape (what a change writes back).
 	[[nodiscard]] settings_catalog::setting_value control_value(const bound_setting& row);

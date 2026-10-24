@@ -8,16 +8,21 @@
 #include "shared/util/log.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <exception>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace hb::client
 {
 	namespace
 	{
+		// the flood fill's steps: left, right, up, down
+		constexpr std::array<std::array<int, 2>, 4> four_neighbours{{{-1, 0}, {1, 0}, {0, -1}, {0, 1}}};
+
 		// The look the user locked in the browser preview on the Elvine Farm bank (2026-10-21,
 		// plans/water_and_fish.md sect. 1). Distances are map px.
 		constexpr float locked_ripple_strength = 3.8f;
@@ -81,6 +86,7 @@ namespace hb::client
 		m_tile_id.clear();
 		m_water.clear();
 		m_no_foam.clear();
+		m_fish_tile.clear();
 		m_chunk_kinds.clear();
 		m_tile_masks.clear();
 		m_chunks.clear();
@@ -95,6 +101,67 @@ namespace hb::client
 		m_field = nullptr;
 		const std::scoped_lock lock(m_finished_mutex);
 		m_finished.clear();
+	}
+
+	void water_surface::build_fish_bodies(const hb::shared::game::map_data& map)
+	{
+		const clock::time_point fill_start = clock::now();
+		// HB-0736: 4-neighbour flood fill of the visual water into bodies; a body hosts fish when any tile of it has
+		// the map's water bit. Per body, never per tile: a lake edge is visual water without the bit.
+		m_fish_tile.assign(m_water.size(), 0);
+		{
+			std::vector<std::uint8_t> seen(m_water.size(), 0);
+			std::vector<std::size_t> stack;
+			std::vector<std::size_t> body;
+			for (std::size_t first = 0; first < m_water.size(); ++first)
+			{
+				if (seen[first] != 0 || m_water[first] == water_bake::tile_water::dry)
+				{
+					continue;
+				}
+				bool hosts = false;
+				body.clear();
+				stack.push_back(first);
+				seen[first] = 1;
+				while (!stack.empty())
+				{
+					const std::size_t at = stack.back();
+					stack.pop_back();
+					body.push_back(at);
+					hosts = hosts || (map.attributes[at] & hb::shared::game::map_flags::water) != 0;
+					const int x = static_cast<int>(at % static_cast<std::size_t>(m_width));
+					const int y = static_cast<int>(at / static_cast<std::size_t>(m_width));
+					for (const auto& step : four_neighbours)
+					{
+						const int nx = x + step[0];
+						const int ny = y + step[1];
+						if (nx < 0 || ny < 0 || nx >= m_width || ny >= m_height)
+						{
+							continue;
+						}
+						const std::size_t next = static_cast<std::size_t>(ny) * m_width + nx;
+						if (seen[next] != 0 || m_water[next] == water_bake::tile_water::dry)
+						{
+							continue;
+						}
+						seen[next] = 1;
+						stack.push_back(next);
+					}
+				}
+				if (hosts)
+				{
+					for (const std::size_t tile : body)
+					{
+						m_fish_tile[tile] = 1;
+					}
+				}
+			}
+		}
+		const double fill_spent = ms_since(fill_start);
+		if (fill_spent >= map_scan_report_ms)
+		{
+			hb::log::info("water surface: fish body fill {:.1f} ms", fill_spent);
+		}
 	}
 
 	void water_surface::reset(const hb::shared::game::map_data& map, tile_sheet_source& sheets,
@@ -228,6 +295,8 @@ namespace hb::client
 				m_water[i] = water_bake::tile_water::clean;
 			}
 		}
+
+		build_fish_bodies(map);
 
 		m_chunks_x = (m_width + chunk_tiles - 1) / chunk_tiles;
 		m_chunks_y = (m_height + chunk_tiles - 1) / chunk_tiles;
@@ -501,6 +570,19 @@ namespace hb::client
 		// no field of its own: a deep chunk is open water; dry land, or a shore chunk not baked yet, is bank
 		return m_chunk_kinds[static_cast<std::size_t>(key)] == chunk_kind::deep ? water_bake::field_open_water
 		                                                                         : water_bake::field_far_bank;
+	}
+
+	bool water_surface::hosts_fish(float world_x, float world_y) const
+	{
+		constexpr float tile = static_cast<float>(tile_px);
+		const float tx = std::floor(world_x / tile);
+		const float ty = std::floor(world_y / tile);
+		if (m_fish_tile.empty() || tx < 0.0f || ty < 0.0f || tx >= static_cast<float>(m_width)
+		    || ty >= static_cast<float>(m_height))
+		{
+			return false;
+		}
+		return m_fish_tile[static_cast<std::size_t>(ty) * m_width + static_cast<std::size_t>(tx)] != 0;
 	}
 
 	float water_surface::shore_px_at(float world_x, float world_y) const

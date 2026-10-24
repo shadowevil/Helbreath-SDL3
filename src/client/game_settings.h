@@ -83,6 +83,8 @@ namespace hb::client
 	constexpr int default_debug_item_upscaler = 2;
 	// path_candidates' index of astar_hashed, the search release builds ship (the movement code asserts the two agree)
 	constexpr int default_debug_pathfinder = 0;
+	// noon: what the time-of-day slider shows before the world first mirrors the sky into it
+	constexpr float default_debug_sky_time = 0.5f;
 #endif
 
 	// How the Alt key reveals ground-item name labels (the Settings Game-tab dropdown).
@@ -172,8 +174,16 @@ namespace hb::client
 		bool debug_cloud_occlusion = true;
 		// A/B for the ambient model (decisions/shadows/ambient-layer.md); Debug builds read it in the light pass
 		bool debug_legacy_ambient = false;
+		// the sun and moon shafts through the cloud deck
+		bool debug_light_shafts = true;
+		// the cloud deck's shadows on the light layer; off also drops the shafts, which need cloud gaps to exist
+		bool debug_clouds = true;
 
 #ifdef DEF_CLAUDE_TESTING
+		// the time-of-day slider: the clock t it shows (day_cycle.h) and whether the sky is held off the server's
+		// clock. The world mirrors both back each frame, so the slider tracks the live sky while it follows.
+		float debug_sky_time = default_debug_sky_time;
+		bool debug_sky_held = false;
 		// which item upscaler the dialogs' inventory icons use, an index into item_upscaler_choices (HB-0396)
 		int debug_item_upscaler = default_debug_item_upscaler;
 		// which search plans click-to-move, an index into path_candidates (HB-0398)

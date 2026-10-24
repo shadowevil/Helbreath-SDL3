@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <ctime>
 #include <format>
 #include <string>
@@ -75,6 +76,31 @@ namespace hb::client
 		control.set_step_readouts(std::move(readouts));
 	}
 
+	namespace
+	{
+		constexpr int minutes_per_hour = 60;
+		constexpr int minutes_per_day = 24 * minutes_per_hour;
+
+		// the clock t (shared/game/day_cycle.h) as "HH:MM", 00:00 = midnight, 12:00 = noon; a numeric format, not prose
+		std::string clock_readout(float time01)
+		{
+			const long minute = std::lround(static_cast<double>(time01) * minutes_per_day) % minutes_per_day;
+			return std::format("{:02}:{:02}", minute / minutes_per_hour, minute % minutes_per_hour);
+		}
+	} // namespace
+
+	void settings_control_bank::apply_sky_time(slider& control)
+	{
+		constexpr float minute_step = 1.0f / static_cast<float>(minutes_per_day);
+		// the right end is the last minute before midnight, so the track never wraps under the mouse
+		constexpr float last_minute = 1.0f - minute_step;
+		constexpr int key_step_minutes = 15; // one arrow press: a quarter hour
+		control.set_look(slider_look::sky);
+		control.set_range(0.0f, last_minute, minute_step);
+		control.set_readout_format(&clock_readout);
+		control.set_key_step(key_step_minutes);
+	}
+
 	void settings_control_bank::build(const settings_catalog::settings_bundle& values)
 	{
 		using settings_catalog::kind;
@@ -115,6 +141,17 @@ namespace hb::client
 					made.seg->set_options(settings_catalog::option_texts(def, values.display));
 					break;
 				}
+				case kind::sky_time:
+				{
+					made.sld = std::make_unique<slider>();
+					apply_sky_time(*made.sld);
+					break;
+				}
+				case kind::action:
+				{
+					made.btn = std::make_unique<kit_button>(action_button_width);
+					break;
+				}
 				case kind::info:
 				default:
 					break; // a read-out has no control
@@ -136,7 +173,46 @@ namespace hb::client
 			return {};
 		}
 		const slot& found = m_slots[index];
-		return bound_setting{found.def, found.tog.get(), found.drop.get(), found.sld.get(), found.seg.get()};
+		return bound_setting{found.def, found.tog.get(), found.drop.get(), found.sld.get(), found.seg.get(),
+		                     found.btn.get()};
+	}
+
+	void settings_control_bank::disable(settings_catalog::setting_id which)
+	{
+		const bound_setting row = find(which);
+		if (row.sld != nullptr)
+		{
+			row.sld->set_enabled(false);
+		}
+		if (row.btn != nullptr)
+		{
+			row.btn->set_enabled(false);
+		}
+	}
+
+	bool handle_bound_event(const bound_setting& row, const event& incoming, sound_manager& audio, bool& changed)
+	{
+		if (row.tog != nullptr)
+		{
+			return row.tog->handle_event(incoming, changed);
+		}
+		if (row.drop != nullptr)
+		{
+			return row.drop->handle_event(incoming, changed);
+		}
+		if (row.sld != nullptr)
+		{
+			return row.sld->handle_event(incoming, changed);
+		}
+		if (row.seg != nullptr)
+		{
+			return row.seg->handle_event(incoming, changed);
+		}
+		if (row.btn != nullptr)
+		{
+			return row.btn->handle_event(incoming, audio, changed);
+		}
+		return false;
 	}
 
 	const std::vector<bound_setting>& settings_control_bank::rows_of(settings_catalog::category which) const
@@ -174,8 +250,13 @@ namespace hb::client
 		{
 			control.measure(label_font);
 		}
+		return place_beside_label(control.natural_width(), label_end, right, min_width, y, height);
+	}
+
+	rect place_beside_label(int natural_width, int label_end, int right, int min_width, int y, int height)
+	{
 		const int room = std::max(0, right - (label_end + segmented_label_gap));
-		const int width = std::min(room, std::max(min_width, control.natural_width()));
+		const int width = std::min(room, std::max(min_width, natural_width));
 		return rect{right - width, y, width, height};
 	}
 
@@ -197,6 +278,10 @@ namespace hb::client
 		if (row.seg != nullptr)
 		{
 			return setting_value::from_index(row.seg->selected());
+		}
+		if (row.btn != nullptr)
+		{
+			return setting_value::from_bool(true); // an action's value is that it fired
 		}
 		return {};
 	}
@@ -227,6 +312,10 @@ namespace hb::client
 		else if (row.seg != nullptr)
 		{
 			row.seg->set_selected(current.as_index());
+		}
+		else if (row.btn != nullptr)
+		{
+			row.btn->set_enabled(current.as_bool());
 		}
 	}
 
@@ -397,6 +486,17 @@ namespace hb::client
 		else if (row.drop != nullptr)
 		{
 			row.drop->set_bounds(rect{control_x, control_y, row_control_w, m_style.control_h});
+		}
+		else if (row.sld != nullptr && row.sld->look() == slider_look::sky)
+		{
+			// the sky wants a wider track than the controls' column: it reaches back toward its label instead
+			if (!row.sld->measured())
+			{
+				row.sld->fit_readout(fonts.label);
+			}
+			const int label_end = row_x + label_width(index, row.label, fonts.label) + hint_marker_width(fonts.icon);
+			row.sld->set_bounds(place_beside_label(row.sld->natural_width(sky_slider_min_track_w), label_end, right,
+			                                       control_w, control_y, m_style.control_h));
 		}
 		else if (row.sld != nullptr)
 		{

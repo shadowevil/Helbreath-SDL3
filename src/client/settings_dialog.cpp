@@ -23,27 +23,6 @@
 
 namespace hb::client
 {
-	bool settings_dialog::handle_row_event(const bound_setting& row, const event& incoming, bool& changed)
-	{
-		if (row.tog != nullptr)
-		{
-			return row.tog->handle_event(incoming, changed);
-		}
-		if (row.drop != nullptr)
-		{
-			return row.drop->handle_event(incoming, changed);
-		}
-		if (row.sld != nullptr)
-		{
-			return row.sld->handle_event(incoming, changed);
-		}
-		if (row.seg != nullptr)
-		{
-			return row.seg->handle_event(incoming, changed);
-		}
-		return false;
-	}
-
 	int settings_dialog::mute_column_width()
 	{
 		return checkbox_size + checkbox_label_gap;
@@ -248,6 +227,14 @@ namespace hb::client
 		{
 			control = checkbox_size;
 		}
+		else if (row.sld != nullptr && row.sld->look() == slider_look::sky)
+		{
+			if (!row.sld->measured())
+			{
+				row.sld->fit_readout(body);
+			}
+			control = std::max(m_control_w, row.sld->natural_width(sky_slider_min_track_w));
+		}
 		else if (row.drop != nullptr || row.sld != nullptr)
 		{
 			control = m_control_w;
@@ -260,6 +247,10 @@ namespace hb::client
 				row.seg->measure(ctx.dialog_font_label);
 			}
 			control = std::max(m_control_w, row.seg->natural_width());
+		}
+		else if (row.btn != nullptr)
+		{
+			control = row.btn->frame_size().width;
 		}
 		return indent + label + label_control_gap + control;
 	}
@@ -485,11 +476,15 @@ namespace hb::client
 		layout_rows(active_rows(), ctx); // System's read-outs have no controls, so this no-ops for them
 	}
 
-	settings_row_view settings_dialog::view_of(const bound_setting& row)
+	settings_row_view settings_dialog::view_of(const bound_setting& row, sprite& button_sheet)
 	{
 		return settings_row_view{.label = lang::get(row.def->label), .section = row.def->section,
 		                         .hint = row.def->hint, .tog = row.tog, .drop = row.drop, .sld = row.sld,
-		                         .seg = row.seg, .info = row.def->control == settings_catalog::kind::info};
+		                         .seg = row.seg,
+		                         .info = row.def->control == settings_catalog::kind::info, .button = row.btn,
+		                         .button_label = row.btn != nullptr ? lang::get(row.def->action_label)
+		                                                            : std::string_view{},
+		                         .button_sheet = &button_sheet};
 	}
 
 	settings_row_fonts settings_dialog::row_fonts(screen_context& ctx) const
@@ -507,7 +502,8 @@ namespace hb::client
 		for (std::size_t index = 0; index < rows.size(); ++index)
 		{
 			const section_band_walk::placement at = walk.next(rows[index].def->section);
-			m_rows.layout_row(index, view_of(rows[index]), fonts, m_page_area, at, m_control_w);
+			m_rows.layout_row(index, view_of(rows[index], ctx.ui_widgets[ui_widgets::buttons]), fonts, m_page_area, at,
+			                  m_control_w);
 		}
 	}
 
@@ -605,7 +601,7 @@ namespace hb::client
 		m_hover.set_candidate({});
 		for (std::size_t index = 0; index < rows.size(); ++index)
 		{
-			const settings_row_view view = view_of(rows[index]);
+			const settings_row_view view = view_of(rows[index], ctx.ui_widgets[ui_widgets::buttons]);
 			const section_band_walk::placement at = walk.next(view.section);
 			// m_page_area spans the page's viewport vertically, so a row it does not touch is clipped away whole
 			if (m_rows.row_visible(at, m_page_area))
@@ -924,7 +920,7 @@ namespace hb::client
 		for (const bound_setting& row : active_rows())
 		{
 			bool changed = false;
-			if (!handle_row_event(row, incoming, changed))
+			if (!handle_bound_event(row, incoming, ctx.audio, changed))
 			{
 				continue;
 			}
@@ -1146,7 +1142,8 @@ namespace hb::client
 	void settings_dialog::report_slider(std::vector<agent_widget>& out, std::string id, std::string_view label,
 	                                    const slider& control, const rect& viewport)
 	{
-		add_widget_value(out, std::move(id), widget_kind::slider, label, control.bounds(), control.readout_text());
+		add_widget_value(out, std::move(id), widget_kind::slider, label, control.bounds(), control.readout_text(),
+		                 control.enabled());
 		agent_widget& widget = out.back();
 		widget.track = control.track_rect();
 		widget.thumb = control.thumb_rect();
@@ -1200,7 +1197,13 @@ namespace hb::client
 		{
 			report_segmented(out, id, *row.seg, viewport);
 		}
-		else
+		else if (row.btn != nullptr)
+		{
+			add_widget(out, id, widget_kind::button, lang::get(row.def->action_label), row.btn->bounds(),
+			           row.btn->enabled());
+			clip_widget_to(out.back(), viewport);
+		}
+		else if (row.sld != nullptr)
 		{
 			report_slider(out, id, label, *row.sld, viewport);
 		}

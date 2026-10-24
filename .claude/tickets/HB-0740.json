@@ -1,0 +1,21 @@
+{
+  "id": "HB-0740",
+  "summary": "Graphics setting: Light tone (Warm / Neutral sunlight)",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    7,
+    4
+  ],
+  "author": "user",
+  "created": "2026-10-24T02:31:48Z",
+  "updated": "2026-10-24T02:40:05Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "## Request (user, 2026-10-23)\n\n\"The light source offers a more moody/yellow/orange tone to the world. I want to keep that but also add a setting to turn it back to a white more crispy light.\"\n\n## Decisions\n\n- A Graphics dropdown \"Light tone\" with Warm (default, today) and Neutral.\n- Scope: daytime sunlight only. Lamps, fires, coloured lamps, spells, the moon and night are unchanged.\n- Persisted in client.json \"graphics\"; it applies live.\n\n## 2026-10-23 - done\n\n- Built (DEV.52399+59849) and reviewed: the logic passed, and two cosmetic fixes were applied (the spacing, and the enum moved to light_tone.h).\n- The user tested it in-game and accepted: \"Mood lighting tested and accepted\".\n"
+}

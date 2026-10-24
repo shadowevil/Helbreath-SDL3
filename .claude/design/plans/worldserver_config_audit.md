@@ -169,7 +169,7 @@ durations); the clock is re-sent to every client every `clock_push_seconds` with
 | `dwell_min_seconds` / `dwell_max_seconds` | 180 / 600 | same | seconds >= 0; max >= min | `:59-61,268` | clamped | live |
 | `clock_push_seconds` | 2.0 | same | seconds > 0 | `world_runtime.cpp:12399` | must be positive | live |
 | `checkpoint_seconds` | 30.0 | same | seconds > 0 | `checkpoint_due` (`world_runtime.cpp:12433`) | must be positive | live |
-| `cloud_weights` (4) / `weather_weights` (5) | [30,30,25,15] / [45,20,18,10,7] | same | non-negative; all zero = clear sky | `roll_goal` `:287-310` | length checked, negatives floored (`:64-83`); a non-number element throws | live |
+| `cloud_weights` (4) / `weather_weights` (5) | [30,30,25,15] / [58.75,15,13.5,7.5,5.25] (rain cut 25%, user 2026-10-23) | same | non-negative; all zero = clear sky | `roll_goal` `:287-310` | length checked, negatives floored (`:64-83`); a non-number element throws | live |
 
 ### 2.5 What the live file omits
 

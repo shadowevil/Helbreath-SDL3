@@ -89,8 +89,6 @@ namespace hb::client
 		bool handle_footer_event(const event& incoming, screen_context& ctx);
 		bool handle_system_footer_event(const event& incoming, screen_context& ctx);
 		bool handle_apply_event(const event& incoming, screen_context& ctx);
-		// Feeds an event to whichever control a row carries. Returns consumed; sets `changed` when the value moved.
-		[[nodiscard]] static bool handle_row_event(const bound_setting& row, const event& incoming, bool& changed);
 
 		// --- catalog binding (the shared bank); this window adds layout, staging and the Sound page ---
 		[[nodiscard]] const std::vector<bound_setting>& active_rows() const; // the bank's cached rows, no allocation
@@ -99,7 +97,7 @@ namespace hb::client
 		// Draws them: the section headings, each row's label, and its control.
 		void render_rows(renderer& target, const std::vector<bound_setting>& rows, screen_context& ctx);
 		// a row in the shared painter's shape, and the faces this window draws rows in
-		[[nodiscard]] static settings_row_view view_of(const bound_setting& row);
+		[[nodiscard]] static settings_row_view view_of(const bound_setting& row, sprite& button_sheet);
 		[[nodiscard]] settings_row_fonts row_fonts(screen_context& ctx) const;
 		// the live settings plus this window's display lists (resolution and refresh-rate rows)
 		[[nodiscard]] settings_catalog::settings_bundle values(screen_context& ctx) const;

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "light_tone.h"
 #include "shadow.h" // shadow_projection
 
 #include "shared/game/day_cycle.h" // the SHARED day-night boundaries (the client no longer declares its own)
@@ -39,6 +40,9 @@ namespace hb::client
 	inline constexpr color light_sun_fill{255, 244, 202, 255};    // full day, sun high: warm yellow
 	inline constexpr color light_sun_horizon{255, 176, 104, 255}; // dawn and dusk, sun low: orange
 	inline constexpr color light_moon_fill{56, 68, 100, 255};  // the moon + skyglow: the floor at midnight
+	// The Neutral light tone (Graphics > Light tone): the SUN's colours only; lamps, moon and night never read these.
+	inline constexpr color light_sun_fill_neutral{255, 255, 255, 255};   // full day: white, crisp
+	inline constexpr color light_sun_horizon_neutral{255, 226, 190, 255}; // dawn and dusk: a faint peach, so it still reads as morning or evening
 
 	// THE PLAYER'S FOCUS LIGHT, artificial (user 2026-07-27): its tint is the near-night look above the moon
 	// floor, and the static_assert fails a moon retune rather than re-scaling it. No underflow past 0.
@@ -197,10 +201,15 @@ namespace hb::client
 				const double to = horizon_channel;
 				return static_cast<std::uint8_t>(std::lround(from + (to - from) * low));
 			};
-			return color{blend(light_sun_fill.r, light_sun_horizon.r),
-			             blend(light_sun_fill.g, light_sun_horizon.g),
-			             blend(light_sun_fill.b, light_sun_horizon.b), opaque_alpha};
+			const bool neutral = m_light_tone == light_tone::neutral;
+			const color& high = neutral ? light_sun_fill_neutral : light_sun_fill;
+			const color& horizon = neutral ? light_sun_horizon_neutral : light_sun_horizon;
+			return color{blend(high.r, horizon.r), blend(high.g, horizon.g), blend(high.b, horizon.b),
+			             opaque_alpha};
 		}
+
+		// The sun's colour set (Graphics > Light tone); read live each frame, so a change shows at once.
+		void set_light_tone(light_tone tone) { m_light_tone = tone; }
 
 		// The MOON's fill on the inverse ramp. sky_keep MUST attenuate it too, or a stormy night outshines a
 		// clear one.
@@ -320,6 +329,7 @@ namespace hb::client
 		double m_wobble = light_default_wobble;
 		double m_time01 = light_default_time; // the cycle position m_time_strength was derived from
 		double m_time_strength = 1.0; // 1 = full day; eases to 0 at the range ends (night)
+		light_tone m_light_tone = light_tone::warm;
 		double m_wobble_phase_a = 0.0;
 		double m_wobble_phase_b = 0.0;
 		int m_map_width = 1;

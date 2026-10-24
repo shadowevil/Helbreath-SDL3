@@ -70,6 +70,8 @@ namespace hb::client::settings_catalog
 		constexpr int debug_item_upscaler_option_count = 5;
 		// path_candidates' length (shared/game/path_candidates.h): A* hashed | A* flat | Jump Point Search
 		constexpr int debug_pathfinder_option_count = 3;
+		// the Debug page's last group: the sky's clock, shafts and clouds
+		constexpr std::string_view section_debug_sky = "settings.section_debug_sky";
 #endif
 
 		// an anti-aliasing row: option i is aa_strength_steps[i], so the stored percent is read back as its step
@@ -193,7 +195,7 @@ namespace hb::client::settings_catalog
 
 		// --- the table: label, control, hint, section AND binding on one row, so a mismatch shows ---------
 
-		constexpr std::array<entry, 11> graphics_entries{{
+		constexpr std::array<entry, 12> graphics_entries{{
 			{setting_id::resolution, kind::dropdown, "settings.row_resolution", "settings.hint_resolution",
 			 section_display,
 			 [](const settings_bundle& values) {
@@ -284,6 +286,19 @@ namespace hb::client::settings_catalog
 
 			{setting_id::shadows, kind::dropdown, "settings.row_shadows", "settings.hint_shadows", section_quality,
 			 read_shadow, write_shadow, live_graphics},
+
+			// read live by the sun fill each frame; the re-apply here is what persists it
+			{setting_id::light_tone, kind::dropdown, "settings.row_light_tone", "settings.hint_light_tone",
+			 section_quality,
+			 [](const settings_bundle& values)
+			 { return setting_value::from_index(static_cast<int>(values.graphics.light_tone_choice)); },
+			 [](settings_bundle& values, setting_value chosen)
+			 {
+				 values.graphics.light_tone_choice = chosen.as_index() == static_cast<int>(light_tone::neutral)
+				                                         ? light_tone::neutral
+				                                         : light_tone::warm;
+			 },
+			 live_graphics},
 
 			// read live by the world draw; the re-apply here is what persists it
 			{setting_id::tree_sway, kind::toggle, "settings.row_tree_sway", "settings.hint_tree_sway",
@@ -473,7 +488,7 @@ namespace hb::client::settings_catalog
 
 #ifdef DEF_CLAUDE_TESTING
 		// the dev diagnostics: every row session-only except the shadow copy of the real graphics setting
-		constexpr std::array<entry, 19> debug_entries{{
+		constexpr std::array<entry, 23> debug_entries{{
 			{setting_id::debug_perf, kind::toggle, "settings.row_debug_perf", "settings.hint_debug_perf", {},
 			 [](const settings_bundle& values) { return setting_value::from_bool(values.game.debug_perf); },
 			 [](settings_bundle& values, setting_value chosen) { values.game.debug_perf = chosen.as_bool(); },
@@ -574,6 +589,30 @@ namespace hb::client::settings_catalog
 			 },
 			 [](settings_bundle& values, setting_value chosen) { values.game.debug_pathfinder = chosen.as_index(); },
 			 session_only},
+			// local only, never sent: moving the slider holds the sky at its time, the button gives it back to the
+			// server's clock; the world applies both and mirrors the live sky back (in_game_screen::debug_sky_watch)
+			{setting_id::debug_time_of_day, kind::sky_time, "settings.row_debug_time_of_day",
+			 "settings.hint_debug_time_of_day", section_debug_sky,
+			 [](const settings_bundle& values) { return setting_value::from_number(values.game.debug_sky_time); },
+			 [](settings_bundle& values, setting_value chosen) {
+				 values.game.debug_sky_time = chosen.as_number();
+				 values.game.debug_sky_held = true;
+			 },
+			 session_only},
+			{setting_id::debug_server_time, kind::action, "settings.row_debug_server_time",
+			 "settings.hint_debug_server_time", {},
+			 [](const settings_bundle& values) { return setting_value::from_bool(values.game.debug_sky_held); },
+			 [](settings_bundle& values, setting_value) { values.game.debug_sky_held = false; },
+			 session_only, nullptr, false, "settings.button_debug_server_time"},
+			{setting_id::debug_light_shafts, kind::toggle, "settings.row_debug_light_shafts",
+			 "settings.hint_debug_light_shafts", {},
+			 [](const settings_bundle& values) { return setting_value::from_bool(values.game.debug_light_shafts); },
+			 [](settings_bundle& values, setting_value chosen) { values.game.debug_light_shafts = chosen.as_bool(); },
+			 session_only},
+			{setting_id::debug_clouds, kind::toggle, "settings.row_debug_clouds", "settings.hint_debug_clouds", {},
+			 [](const settings_bundle& values) { return setting_value::from_bool(values.game.debug_clouds); },
+			 [](settings_bundle& values, setting_value chosen) { values.game.debug_clouds = chosen.as_bool(); },
+			 session_only},
 		}};
 #endif
 
@@ -617,6 +656,9 @@ namespace hb::client::settings_catalog
 		static constexpr std::array<std::string_view, 4> shadow_options{
 			{"settings.opt_shadow_off", "settings.opt_shadow_crisp", "settings.opt_shadow_crisp_soft",
 			 "settings.opt_shadow_soft"}};
+		// light_tone: warm / neutral
+		static constexpr std::array<std::string_view, 2> light_tone_options{
+			{"settings.opt_light_warm", "settings.opt_light_neutral"}};
 		// ui_scale_presets: 50 / 75 / 100 / 125 / 150 percent. 175 and 200 are gone with the 150% ceiling.
 		static constexpr std::array<std::string_view, 5> ui_scale_options{
 			{"settings.opt_scale_50", "settings.opt_scale_75", "settings.opt_scale_100", "settings.opt_scale_125",
@@ -673,6 +715,8 @@ namespace hb::client::settings_catalog
 			return aspect_options;
 		case setting_id::shadows:
 			return shadow_options;
+		case setting_id::light_tone:
+			return light_tone_options;
 		case setting_id::ui_scale:
 			return ui_scale_options;
 		case setting_id::stat_format:

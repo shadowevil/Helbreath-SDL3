@@ -1,0 +1,21 @@
+{
+  "id": "HB-0737",
+  "summary": "Debug tab: local time-of-day slider with sun and moon",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    7,
+    4
+  ],
+  "author": "user",
+  "created": "2026-10-24T01:33:26Z",
+  "updated": "2026-10-24T05:04:45Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "## Request (user, 2026-10-23)\n\n\"Can you add a local time slider into the debug menu of system? I want to be able to control what time of day it is. Use a sun and moon setup. Sun in the middle being noon, at its most brightest.\"\n\n## Plan\n\n- Debug settings tab (DEF_CLAUDE_TESTING): a Time of day row with a follow-server toggle and a sun/moon slider (midnight - noon at the centre - midnight).\n- Drives the existing m_agent_sky_time_override, client-local and never persisted.\n"
+}

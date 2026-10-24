@@ -278,7 +278,7 @@
 		// Goal-roll weights for clear, light, cloudy, dense; all zero = clear sky. Range: 0 to 1000000. [live]
 		"cloud_weights": [30.0,30.0,25.0,15.0],
 		// Goal-roll weights for none, drizzle, rainy, heavy, thunderstorm. Range: 0 to 1000000. [live]
-		"weather_weights": [45.0,20.0,18.0,10.0,7.0]
+		"weather_weights": [58.75,15.0,13.5,7.5,5.25]
 	},
 	// Dials across every creature; per-creature numbers live in hb_world. The three factors multiply the authored values (1.0 = as authored).
 	"creatures": {
