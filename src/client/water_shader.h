@@ -11,6 +11,7 @@ namespace hb::client
 
 	// The water surface pass (HB-0714), kept in code like every other shader (decisions/renderer-contract.md).
 	// Build: dxil_build_command / spirv_build_command in light_shaders.h.
+	// <generated:begin water_surface_hlsl>
 	inline constexpr std::string_view water_surface_hlsl = R"hlsl(
 // WATER SURFACE (HB-0714): the ground just drawn into the world layer, rippled inside the baked water mask, with
 // shore foam, a wet swash band, light shimmer and sparkle. Ported from the locked browser preview
@@ -447,8 +448,10 @@ float4 main(pixel_input input) : SV_Target0
 	return float4(saturate(result), 1.0);
 }
 )hlsl";
+	// <generated:end water_surface_hlsl>
 
 	// The water shader as SPIR-V (the Vulkan SDK's dxc).
+	// <generated:begin water_surface_spirv>
 	inline constexpr std::array<std::uint8_t, 66624> water_surface_spirv{
 		0x03, 0x02, 0x23, 0x07, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x0e, 0x00,
 		0x89, 0x0b, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x11, 0x00, 0x02, 0x00,
@@ -6003,8 +6006,10 @@ float4 main(pixel_input input) : SV_Target0
 		0xdd, 0x03, 0x00, 0x00, 0x3e, 0x00, 0x03, 0x00, 0x04, 0x00, 0x00, 0x00,
 		0x88, 0x0b, 0x00, 0x00, 0xfd, 0x00, 0x01, 0x00, 0x38, 0x00, 0x01, 0x00,
 	};
+	// <generated:end water_surface_spirv>
 
 	// The water shader as DXIL (the Windows SDK's dxc).
+	// <generated:begin water_surface_dxil>
 	inline constexpr std::array<std::uint8_t, 25032> water_surface_dxil{
 		0x44, 0x58, 0x42, 0x43, 0x23, 0xf9, 0xa0, 0xe6, 0x8d, 0x34, 0xc9, 0xc3,
 		0x57, 0xb2, 0x88, 0xb2, 0x8d, 0xb0, 0x7a, 0xba, 0x01, 0x00, 0x00, 0x00,
@@ -8093,6 +8098,7 @@ float4 main(pixel_input input) : SV_Target0
 		0x00, 0x10, 0x04, 0x03, 0x24, 0x26, 0x07, 0x7a, 0x1c, 0x52, 0x72, 0x48,
 		0xc9, 0x01, 0x24, 0x07, 0xf0, 0x17, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00,
 	};
+	// <generated:end water_surface_dxil>
 
 	// SPIR-V first, as for light_depth_blobs.
 	inline constexpr std::array water_surface_blobs{

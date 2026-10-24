@@ -42,5 +42,6 @@ launch pinned: `performance_measurement/pin-to-performance-cores.md`.
 
 - `performance_measurement/pin-to-performance-cores.md` - which cores are which (`GetSystemCpuSetInformation`), the `0xFFF` mask, launching and pinning a process. Read before any timing run or A/B, and before reusing the mask on another machine.
 - `performance_measurement/map-timing-instrument.md` - `src/tools/map_timing`: phases timed apart, first vs warm, the split-group default, arguments, how to run it. Read before measuring map load, archive reads or tile-sheet decode.
+- `performance_measurement/grass-timing-instrument.md` - `src/tools/grass_timing`: the grass chunk bake and per-frame blade fill on real data, the banded-matches-one-core check, what is GPU-side and Debug-only, the first figures. Read before measuring or optimizing the grass blades.
 - `performance_measurement/server-latency-load-probe.md` - the second instrument: `load_probe` + `load_measure.py` (server latency against bot count), the traps it has already caught, and why it is built the way it is. Read before measuring world-server latency or CPU, or comparing two server builds.
 - `performance_measurement/results-timer-fix-2026-09-15.md` - before/after tables for the world loop's timer fix, with the rows not to trust. Read before quoting those figures (measured on SQLite servers: re-measure first).

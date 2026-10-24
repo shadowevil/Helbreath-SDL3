@@ -28,6 +28,7 @@
 #include <iterator> // make_move_iterator: composing the agent widget report out of two ordered halves
 #include <limits>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_set>
@@ -711,6 +712,49 @@ namespace hb::client
 			nlohmann::json fishing = nlohmann::json::parse(agent_fishing_json());
 			state["fishing_line"] = fishing["line"];
 			state["fishing"] = std::move(fishing);
+			// HB-0742: what the last frame's grass did; the blade count flat too, for wait_for
+			const grass_field::frame_stats& grass = m_grass.stats();
+			state["grass_blades"] = grass.blades;
+			const renderer::grass_gpu_stats gpu = m_context.target.last_grass_gpu_stats();
+			state["grass"] = {{"live", m_grass_live},
+			                  {"quality", m_context.graphics.grass_quality_choice == grass_quality::high ? "high" : "standard"},
+			                  {"blades", grass.blades},
+			                  {"runs", grass.runs},
+			                  {"chunks", grass.chunks},
+			                  {"cached", grass.cached},
+			                  {"pending", grass.pending},
+			                  {"uploads", grass.uploads},
+			                  {"prepare_ms", grass.prepare_ms},
+			                  {"pressing_tiles", grass.pressing_tiles},
+			                  {"record_ms", gpu.record_ms},
+			                  {"upload_bytes", gpu.upload_bytes},
+			                  {"resident_chunks", gpu.resident_chunks},
+			                  {"pool_blades", gpu.pool_blades},
+			                  {"pool_used", gpu.pool_used},
+			                  {"layer", {gpu.layer_width, gpu.layer_height}},
+			                  {"keep_share", m_grass.keep_share()}};
+			// what presses the grass, as the next fill takes it: how many, and the strongest few (anchor in world px,
+			// eased strength, press field size) - a slime field holds a hundred
+			constexpr std::size_t pressers_listed = 8;
+			const std::span<const grass_bake::presser> pressing = m_grass_presses.pressers();
+			nlohmann::json pressers = nlohmann::json::array();
+			for (const grass_bake::presser& entity : pressing.first(std::min(pressing.size(), pressers_listed)))
+			{
+				pressers.push_back({entity.x, entity.y, entity.strength, entity.shape->width, entity.shape->height});
+			}
+			state["grass"]["presser_count"] = pressing.size();
+			state["grass"]["pressers"] = std::move(pressers);
+			// the fading presses on their own (after the bodies, strongest first): a spring-back reads as a curve here
+			constexpr std::size_t fading_listed = 16;
+			const std::span<const grass_bake::presser> fading_pressers =
+				pressing.subspan(std::min(pressing.size(), m_grass_presses.body_count()));
+			nlohmann::json fading = nlohmann::json::array();
+			for (const grass_bake::presser& entity : fading_pressers.first(std::min(fading_pressers.size(), fading_listed)))
+			{
+				fading.push_back({entity.x, entity.y, entity.strength});
+			}
+			state["grass"]["fading_count"] = fading_pressers.size();
+			state["grass"]["fading"] = std::move(fading);
 		}
 		nlohmann::json windows = nlohmann::json::array();
 		bool modal_open = false;

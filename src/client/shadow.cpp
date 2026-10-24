@@ -111,6 +111,112 @@ namespace hb::client
 		return source.alpha[static_cast<std::size_t>(sheet_y) * source.width + sheet_x];
 	}
 
+	int shadow_caster::anchor_band_left(const hb::shared::sprite_sheet::sprite_frame& frame) const
+	{
+		const int foot_col = -frame.pivot_x; // the column the anchor sits on, in frame space
+		return m_anchor == shadow_anchor::tile_left ? foot_col : foot_col - hb::shared::game::tile_pixels / 2;
+	}
+
+	int shadow_caster::lowest_contact_row(const alpha_sheet& sheet, const hb::shared::sprite_sheet::sprite_frame& frame,
+	                                      int col_lo, int col_hi)
+	{
+		col_lo = std::max(col_lo, 0);
+		col_hi = std::min(col_hi, static_cast<int>(frame.width));
+		for (int iy = frame.height - 1; iy >= 0; --iy)
+		{
+			const std::uint8_t* row = sheet.alpha.data() + static_cast<std::size_t>(frame.y + iy) * sheet.width + frame.x;
+			for (int ix = col_lo; ix < col_hi; ++ix)
+			{
+				if (row[ix] >= contact_alpha_threshold)
+				{
+					return iy;
+				}
+			}
+		}
+		return -1;
+	}
+
+	int shadow_caster::detected_contact_row(const alpha_sheet& sheet,
+	                                        const hb::shared::sprite_sheet::sprite_frame& frame) const
+	{
+		// The CONTACT row is where the art meets its OWN tile, not the lowest opaque row: hinging on a
+		// canopy's droop slid the shadow off its base. So only the anchor column band is scanned.
+		const int band_lo = anchor_band_left(frame);
+		const int in_band = lowest_contact_row(sheet, frame, band_lo, band_lo + hb::shared::game::tile_pixels);
+		// the anchor band misses all opaque art (odd pivot / off-tile art) - fall back to the whole frame
+		return in_band >= 0 ? in_band : lowest_contact_row(sheet, frame, 0, frame.width);
+	}
+
+	const shadow_caster::contact_shape* shadow_caster::contact_shape_of(std::size_t sheet_index, std::size_t frame_index,
+	                                                                   contact_extent extent) const
+	{
+		if (sheet_index >= m_sheets.size() || frame_index >= m_sheets[sheet_index].frames.size())
+		{
+			return nullptr;
+		}
+		const contact_key key{cache_key(sheet_index, frame_index), extent};
+		const auto known = m_contact_shapes.find(key);
+		if (known != m_contact_shapes.end())
+		{
+			return known->second.mask.empty() ? nullptr : &known->second;
+		}
+		const alpha_sheet& sheet = m_sheets[sheet_index];
+		const hb::shared::sprite_sheet::sprite_frame& frame = sheet.frames[frame_index];
+		contact_shape shape;
+		const int contact_row = frame.width > 0 && frame.height > 0 ? detected_contact_row(sheet, frame) : -1;
+		if (contact_row >= 0)
+		{
+			// the feet: the solid pixels just above the ground line; a body lying down touches the ground everywhere
+			const int first_row = extent == contact_extent::feet ? std::max(contact_row - contact_band_rows + 1, 0) : 0;
+			const int last_row = extent == contact_extent::feet ? contact_row : frame.height - 1;
+			int left = frame.width;
+			int right = -1;
+			int top = frame.height;
+			int bottom = -1;
+			const auto solid = [&](int ix, int iy)
+			{
+				return sheet.alpha[static_cast<std::size_t>(frame.y + iy) * sheet.width + frame.x + ix] >= contact_alpha_threshold;
+			};
+			for (int iy = first_row; iy <= last_row; ++iy)
+			{
+				for (int ix = 0; ix < frame.width; ++ix)
+				{
+					if (solid(ix, iy))
+					{
+						left = std::min(left, ix);
+						right = std::max(right, ix);
+						top = std::min(top, iy);
+						bottom = std::max(bottom, iy);
+					}
+				}
+			}
+			if (right >= left)
+			{
+				// anchor space: frame pixel (ix, iy) draws at anchor + pivot + (ix, iy)
+				shape.left = frame.pivot_x + left;
+				shape.top = frame.pivot_y + top;
+				shape.width = right - left + 1;
+				shape.height = bottom - top + 1;
+				shape.centre_x = frame.pivot_x + anchor_band_left(frame) + hb::shared::game::tile_pixels / 2;
+				shape.mask.assign(static_cast<std::size_t>(shape.width) * shape.height, 0);
+				for (int iy = top; iy <= bottom; ++iy)
+				{
+					for (int ix = left; ix <= right; ++ix)
+					{
+						shape.mask[static_cast<std::size_t>(iy - top) * shape.width + (ix - left)] = solid(ix, iy) ? 1 : 0;
+					}
+				}
+			}
+		}
+		const auto placed = m_contact_shapes.emplace(key, std::move(shape)).first;
+		return placed->second.mask.empty() ? nullptr : &placed->second;
+	}
+
+	std::size_t shadow_caster::contact_key_hash::operator()(const contact_key& key) const
+	{
+		return std::hash<std::uint64_t>{}(key.cell ^ (static_cast<std::uint64_t>(key.extent) << cache_key_sheet_shift));
+	}
+
 	shadow_caster::baked_shadow* shadow_caster::build(renderer& target, std::size_t sheet_index,
 	                                                  std::size_t frame_index, const shadow_bake_knobs& knobs)
 	{
@@ -123,39 +229,9 @@ namespace hb::client
 			return nullptr;
 		}
 
-		// The CONTACT row is where the art meets its OWN tile, not the lowest opaque row: hinging on a
-		// canopy's droop slid the shadow off its base. So only the anchor column band is scanned.
-		const int foot_col = -frame.pivot_x; // the column the anchor sits on, in frame space
-		const int band_lo = m_anchor == shadow_anchor::tile_left
-		                        ? foot_col
-		                        : foot_col - hb::shared::game::tile_pixels / 2;
-		const auto lowest_contact_row = [&](int col_lo, int col_hi) -> int
-		{
-			col_lo = std::max(col_lo, 0);
-			col_hi = std::min(col_hi, fw);
-			for (int iy = fh - 1; iy >= 0; --iy)
-			{
-				const std::uint8_t* row =
-					sheet.alpha.data() + static_cast<std::size_t>(frame.y + iy) * sheet.width + frame.x;
-				for (int ix = col_lo; ix < col_hi; ++ix)
-				{
-					if (row[ix] >= contact_alpha_threshold)
-					{
-						return iy;
-					}
-				}
-			}
-			return -1;
-		};
-		const auto detected_contact_row = [&]() -> int
-		{
-			const int in_band = lowest_contact_row(band_lo, band_lo + hb::shared::game::tile_pixels);
-			// the anchor band misses all opaque art (odd pivot / off-tile art) - fall back to the whole frame
-			return in_band >= 0 ? in_band : lowest_contact_row(0, fw);
-		};
 		// an authored ground line wins where the art's lowest solid row is not where it stands
 		const int contact_row = knobs.contact_row.has_value() ? std::min(*knobs.contact_row, fh - 1)
-		                                                      : detected_contact_row();
+		                                                      : detected_contact_row(sheet, frame);
 		if (contact_row < 0)
 		{
 			return nullptr; // fully transparent frame
@@ -395,8 +471,9 @@ namespace hb::client
 				rgba[i + 0] = white_channel;
 				rgba[i + 1] = white_channel;
 				rgba[i + 2] = white_channel;
-				rgba[i + rgba_alpha_offset] = row[ix];
-				any_opaque = any_opaque || row[ix] != 0;
+				const std::uint8_t alpha = !m_hard_edges ? row[ix] : (row[ix] >= hard_edge_alpha ? hard_edge_in : 0);
+				rgba[i + rgba_alpha_offset] = alpha;
+				any_opaque = any_opaque || alpha != 0;
 			}
 		}
 		if (!any_opaque)
@@ -471,6 +548,11 @@ namespace hb::client
 		};
 		std::erase_if(m_cache, [&owned_by_sheet](const auto& item) { return owned_by_sheet(item.first.cell); });
 		std::erase_if(m_silhouettes, [&owned_by_sheet](const auto& item) { return owned_by_sheet(item.first); });
+		if (std::erase_if(m_contact_shapes, [&owned_by_sheet](const auto& item) { return owned_by_sheet(item.first.cell); })
+		    > 0)
+		{
+			++s_contact_generation;
+		}
 		return true;
 	}
 

@@ -14,6 +14,7 @@
 #include <array>
 #include <cstddef>
 #include <functional>
+#include <limits>
 #include <span>
 #include <string>
 #include <string_view>
@@ -76,9 +77,14 @@ namespace hb::client
 		[[nodiscard]] int row_need_width(const bound_setting& row, int indent, screen_context& ctx) const;
 		[[nodiscard]] int page_need_width(settings_catalog::category which, screen_context& ctx) const;
 		[[nodiscard]] int footer_need_width(screen_context& ctx) const;
-		// a page's rows from its top padding to its last row (what the page pane scrolls)
-		[[nodiscard]] int page_height(settings_catalog::category which) const;
-		// what one category asks of the window's content height: its page, plus the footer it can show
+		// The window is sized from at most this many rows of a page; every row past them scrolls in the page pane, so a
+		// new setting never grows the window (user, 2026-10-24: "use scroll bars where needed"). 12 is the Graphics page
+		// as it stood before HB-0742, the window's size since HB-0610.
+		static constexpr std::size_t window_sizing_rows = 12;
+		static constexpr std::size_t every_row = std::numeric_limits<std::size_t>::max();
+		// a page's rows from its top padding to its last row (what the page pane scrolls), or to its row_limit-th
+		[[nodiscard]] int page_height(settings_catalog::category which, std::size_t row_limit = every_row) const;
+		// what one category asks of the window's content height: its first window_sizing_rows rows, plus its footer
 		[[nodiscard]] int page_need_height(settings_catalog::category which) const;
 
 		// an open list draws over the page, so it takes the event EXCLUSIVELY; true when one was open

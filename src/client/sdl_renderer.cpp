@@ -6,6 +6,8 @@
 #include "light_shaders.h" // the in-code fragment shaders - there are no shader files to ship
 #include "smoke_shader.h"  // the teleport smoke shader (HB-0348)
 #include "water_shader.h"  // the water surface shader (HB-0714)
+#include "grass_bake.h"    // the grass blade buffer's encoding (HB-0742)
+#include "grass_shader.h"  // the grass blades shader (HB-0742)
 
 #include "shared/util/log.h"
 
@@ -670,6 +672,9 @@ namespace hb::client
 		destroy_stamp_reader(m_walk_state);
 		destroy_stamp_reader(m_smoke_depth_state);
 		destroy_stamp_reader(m_water_state); // before the mask it binds (below)
+		destroy_stamp_reader(m_grass_state); // before the ground copy it binds (below)
+		destroy_stamp_reader(m_grass_resolve_state);
+		m_grass_gpu.reset(); // its buffers and textures, before the device goes with the renderer
 		if (m_column_state != nullptr)
 		{
 			SDL_DestroyGPURenderState(m_column_state);
@@ -683,7 +688,8 @@ namespace hb::client
 		{
 			SDL_DestroyGPURenderState(m_smoke_state);
 		}
-		for (SDL_GPURenderState* const aa : {m_world_aa_state, m_ui_aa_state, m_ui_pair_state, m_circle_aa_state})
+		for (SDL_GPURenderState* const aa :
+		     {m_world_aa_state, m_ui_aa_state, m_ui_pair_state, m_circle_aa_state, m_late_aa_state})
 		{
 			if (aa != nullptr)
 			{
@@ -723,16 +729,14 @@ namespace hb::client
 			{
 				SDL_ReleaseGPUShader(device, m_smoke_depth_shader);
 			}
-			for (SDL_GPUShader* const aa : {m_aa_shader, m_aa_ui_shader, m_aa_pair_shader, m_aa_circle_shader})
+			for (SDL_GPUShader* const shader : {m_aa_shader, m_aa_ui_shader, m_aa_pair_shader, m_aa_circle_shader,
+			                                    m_aa_premultiplied_shader, m_water_shader, m_grass_shader,
+			                                    m_grass_resolve_shader})
 			{
-				if (aa != nullptr)
+				if (shader != nullptr)
 				{
-					SDL_ReleaseGPUShader(device, aa);
+					SDL_ReleaseGPUShader(device, shader);
 				}
-			}
-			if (m_water_shader != nullptr)
-			{
-				SDL_ReleaseGPUShader(device, m_water_shader);
 			}
 			for (SDL_GPUSampler* const sampler : {m_point_sampler, m_linear_sampler})
 			{
@@ -748,7 +752,8 @@ namespace hb::client
 			}
 #endif
 		}
-		for (SDL_Texture* const layer : {m_world_target, m_water_mask, m_water_scene, m_water_fish})
+		for (SDL_Texture* const layer :
+		     {m_world_target, m_water_mask, m_water_scene, m_water_fish, m_grass_ground, m_late_target})
 		{
 			if (layer != nullptr)
 			{
@@ -814,6 +819,12 @@ namespace hb::client
 		}
 		SDL_RenderPresent(m_renderer);
 		++m_frame_serial;
+		if (m_grass_gpu != nullptr)
+		{
+			m_grass_gpu->next_frame(); // whether or not this frame laid out any grass
+		}
+		m_late_active = false; // a world layer never closed leaves no late layer for the next frame
+		m_grass_high_pending = false;
 #ifdef DEF_CLAUDE_TESTING
 		m_draw_stats_last = m_draw_stats_building;
 		m_draw_stats_building = draw_stats{};
@@ -859,6 +870,10 @@ namespace hb::client
 		{
 			log::warning("set world target failed: {}", SDL_GetError());
 		}
+		m_grass_ground_ready = false; // HB-0742: a copy of last frame's ground colours no blade of this one
+		m_grass_high_pending = false;
+		m_late_active = false;
+		m_light_layer_drawn = false;
 	}
 
 	void sdl_renderer::end_world_layer(float offset_x, float offset_y)
@@ -892,6 +907,18 @@ namespace hb::client
 		{
 			SDL_SetGPURenderState(m_renderer, nullptr);
 		}
+		// High (HB-0745): the blades over the composited world at the output resolution, then the late layer over them
+		if (m_late_active)
+		{
+			m_late_active = false;
+			SDL_FRect world_rect{};
+			if (m_grass_high_pending && SDL_GetRenderLogicalPresentationRect(m_renderer, &world_rect))
+			{
+				draw_grass_high(world_rect, offset_x, offset_y);
+			}
+			composite_late_layer(dest);
+		}
+		m_grass_high_pending = false;
 		SDL_FlushRenderer(m_renderer);
 		SDL_SetRenderLogicalPresentation(m_renderer, m_ui_width, m_logical_height, ui_mode);
 #ifdef DEF_CLAUDE_TESTING
@@ -909,6 +936,7 @@ namespace hb::client
 		if (m_light_target == nullptr || m_light_target_w != m_world_target_w ||
 		    m_light_target_h != m_world_target_h)
 		{
+			destroy_stamp_reader(m_grass_resolve_state); // HB-0745: it binds the light layer
 			if (m_light_target != nullptr)
 			{
 				SDL_DestroyTexture(m_light_target);
@@ -982,6 +1010,20 @@ namespace hb::client
 		SDL_SetTextureBlendMode(m_light_target, SDL_BLENDMODE_MUL);
 		COUNT_DRAW(m_light_target);
 		SDL_RenderTexture(m_renderer, m_light_target, nullptr, nullptr);
+		m_light_layer_drawn = true;
+		// HB-0745: what the late layer holds so far was drawn before the light, so it is lit too (premultiplied colour
+		// times the light, its coverage kept); world draws then carry on in the late layer
+		if (m_late_active)
+		{
+			if (!SDL_SetRenderTarget(m_renderer, m_late_target))
+			{
+				log::warning("restore late layer failed: {}", SDL_GetError());
+				m_late_active = false;
+				return;
+			}
+			COUNT_DRAW(m_light_target);
+			SDL_RenderTexture(m_renderer, m_light_target, nullptr, nullptr);
+		}
 	}
 
 	void sdl_renderer::begin_overexpose_layer()
@@ -1063,11 +1105,14 @@ namespace hb::client
 	// and a stamp drawn after a false would paint the depth field over the visible frame.
 	bool sdl_renderer::begin_depth_stamp()
 	{
-		std::array<SDL_GPURenderState**, depth_state_pool_size> readers{};
+		// the light pool, then the grass state (HB-0742), which binds the stamp too
+		std::array<SDL_GPURenderState**, depth_state_pool_size + 2> readers{};
 		for (std::size_t turn = 0; turn < depth_state_pool_size; ++turn)
 		{
 			readers[turn] = &m_depth_states[turn];
 		}
+		readers[depth_state_pool_size] = &m_grass_state;
+		readers[depth_state_pool_size + 1] = &m_grass_resolve_state;
 		return begin_stamp(m_depth, readers, "depth stamp");
 	}
 
@@ -1299,8 +1344,7 @@ namespace hb::client
 	                                                      SDL_GPUSampler* sampler)
 	{
 		std::array<SDL_GPUTextureSamplerBinding, 2> bindings{};
-		SDL_GPURenderStateCreateInfo state_info{};
-		state_info.fragment_shader = shader;
+		std::size_t bound = 0;
 		for (SDL_Texture* const texture : {sampled, sampled_second})
 		{
 			if (texture == nullptr)
@@ -1315,11 +1359,21 @@ namespace hb::client
 				log::warning("{}: the stamp exposes no GPU texture", what);
 				return nullptr;
 			}
-			bindings[state_info.num_sampler_bindings].texture = sampled_gpu;
-			bindings[state_info.num_sampler_bindings].sampler = sampler != nullptr ? sampler : m_point_sampler;
-			++state_info.num_sampler_bindings;
+			bindings[bound].texture = sampled_gpu;
+			bindings[bound].sampler = sampler != nullptr ? sampler : m_point_sampler;
+			++bound;
 		}
-		state_info.sampler_bindings = state_info.num_sampler_bindings > 0 ? bindings.data() : nullptr;
+		return create_render_state(shader, std::span<const SDL_GPUTextureSamplerBinding>(bindings.data(), bound), what);
+	}
+
+	SDL_GPURenderState* sdl_renderer::create_render_state(SDL_GPUShader* shader,
+	                                                      std::span<const SDL_GPUTextureSamplerBinding> bindings,
+	                                                      std::string_view what)
+	{
+		SDL_GPURenderStateCreateInfo state_info{};
+		state_info.fragment_shader = shader;
+		state_info.num_sampler_bindings = static_cast<Sint32>(bindings.size());
+		state_info.sampler_bindings = bindings.empty() ? nullptr : bindings.data();
 		SDL_GPURenderState* const state = SDL_CreateGPURenderState(m_renderer, &state_info);
 #ifdef DEF_CLAUDE_TESTING
 		frame_timing::get().note(frame_mark::gpu_state_creates);
@@ -2022,11 +2076,441 @@ namespace hb::client
 		m_custom_state_bound = false;
 	}
 
+	bool sdl_renderer::grass_available() const
+	{
+		// the depth stamp's capability: on SDL_GPU's D3D12 the custom draws vanish silently, so no grass at all
+		return !m_grass_failed && depth_lit_available();
+	}
+
+	void sdl_renderer::world_layer_size(int& width, int& height) const
+	{
+		width = m_world_target_w;
+		height = m_world_target_h;
+	}
+
+	bool sdl_renderer::ensure_grass_targets()
+	{
+		if (m_grass_ground != nullptr && m_grass_w == m_world_target_w && m_grass_h == m_world_target_h)
+		{
+			return true;
+		}
+		// the states bind the copy: dropped FIRST, so a failed create never leaves one holding a freed texture
+		destroy_stamp_reader(m_grass_state);
+		destroy_stamp_reader(m_grass_resolve_state);
+		if (m_grass_ground != nullptr)
+		{
+			SDL_DestroyTexture(m_grass_ground);
+			m_grass_ground = nullptr;
+		}
+		m_grass_w = 0;
+		m_grass_h = 0;
+		m_grass_ground = SDL_CreateTexture(m_renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_TARGET,
+		                                   m_world_target_w, m_world_target_h);
+		if (m_grass_ground == nullptr)
+		{
+			log::warning("grass off: target {}x{} failed: {}", m_world_target_w, m_world_target_h, SDL_GetError());
+			m_grass_failed = true; // latched like the shader: no retry, and no log line, every frame
+			return false;
+		}
+		// copied and read 1:1: nearest; the copy is opaque so it replaces rather than blends
+		SDL_SetTextureScaleMode(m_grass_ground, SDL_SCALEMODE_NEAREST);
+		SDL_SetTextureBlendMode(m_grass_ground, SDL_BLENDMODE_NONE);
+#ifdef DEF_CLAUDE_TESTING
+		frame_timing::get().note_texture(m_world_target_w, m_world_target_h);
+#endif
+		m_grass_w = m_world_target_w;
+		m_grass_h = m_world_target_h;
+		return true;
+	}
+
+	sdl_grass* sdl_renderer::grass_gpu()
+	{
+		if (m_grass_gpu == nullptr)
+		{
+			SDL_GPUDevice* const device = gpu_device();
+			if (device == nullptr)
+			{
+				return nullptr;
+			}
+			m_grass_gpu = std::make_unique<sdl_grass>(device);
+		}
+		return m_grass_gpu.get();
+	}
+
+	bool sdl_renderer::hold_grass_chunk(int chunk)
+	{
+		return m_grass_gpu != nullptr && m_grass_gpu->hold(chunk);
+	}
+
+	void sdl_renderer::upload_grass_chunk(int chunk, std::span<const grass_gpu_blade> blades)
+	{
+		if (sdl_grass* const compute = grass_gpu(); compute != nullptr)
+		{
+			compute->upload(chunk, blades);
+		}
+	}
+
+	void sdl_renderer::forget_grass_chunks()
+	{
+		if (m_grass_gpu != nullptr)
+		{
+			m_grass_gpu->forget();
+		}
+	}
+
+	void sdl_renderer::release_grass()
+	{
+		// the states bind the ground copy and the compute layers: dropped first, rebuilt by the next draw
+		destroy_stamp_reader(m_grass_state);
+		destroy_stamp_reader(m_grass_resolve_state);
+		m_grass_state_bound.fill(nullptr);
+		m_grass_resolve_bound.fill(nullptr);
+		if (m_grass_gpu != nullptr)
+		{
+			m_grass_gpu->release();
+		}
+		if (m_grass_ground != nullptr)
+		{
+			SDL_DestroyTexture(m_grass_ground);
+			m_grass_ground = nullptr;
+		}
+		m_grass_w = 0;
+		m_grass_h = 0;
+		m_grass_ground_ready = false;
+		release_grass_late_layer();
+	}
+
+	void sdl_renderer::release_grass_late_layer()
+	{
+		if (m_late_target == nullptr || m_late_active)
+		{
+			return; // none, or this frame's world is still drawing into it
+		}
+		SDL_DestroyTexture(m_late_target);
+		m_late_target = nullptr;
+		m_late_w = 0;
+		m_late_h = 0;
+	}
+
+	SDL_GPURenderState* sdl_renderer::grass_state_for(bool high, std::span<SDL_GPUTexture* const> bound)
+	{
+		SDL_GPURenderState*& state = high ? m_grass_resolve_state : m_grass_state;
+		auto& was_bound = high ? m_grass_resolve_bound : m_grass_state_bound;
+		if (state != nullptr && std::ranges::equal(bound, std::span(was_bound).first(bound.size())))
+		{
+			return state;
+		}
+		destroy_stamp_reader(state);
+		SDL_GPUShader*& shader = high ? m_grass_resolve_shader : m_grass_shader;
+		const std::string_view what = high ? "grass resolve" : "grass blades";
+		if (shader == nullptr)
+		{
+			shader = high ? create_fragment_shader(grass_resolve_blobs, grass_resolve_samplers,
+			                                       depth_shader_uniform_buffers, what)
+			              : create_fragment_shader(grass_blades_blobs, grass_shader_samplers,
+			                                       depth_shader_uniform_buffers, what);
+		}
+		if (m_linear_sampler == nullptr)
+		{
+			m_linear_sampler = create_clamped_sampler(true, what);
+		}
+		if (shader == nullptr || !ensure_point_sampler(what) || m_linear_sampler == nullptr)
+		{
+			m_grass_failed = true;
+			return nullptr;
+		}
+		// High's light layer (its second binding) is read LINEAR, everything else per texel
+		constexpr std::size_t light_binding = 1;
+		std::array<SDL_GPUTextureSamplerBinding, grass_resolve_bindings> bindings{};
+		for (std::size_t i = 0; i < bound.size(); ++i)
+		{
+			bindings[i].texture = bound[i];
+			bindings[i].sampler = high && i == light_binding ? m_linear_sampler : m_point_sampler;
+		}
+		state = create_render_state(shader, std::span(bindings).first(bound.size()), what);
+		if (state == nullptr)
+		{
+			log::warning("grass off: its render state could not be built");
+			m_grass_failed = true;
+			return nullptr;
+		}
+		std::ranges::copy(bound, was_bound.begin());
+		return state;
+	}
+
+	bool sdl_renderer::capture_grass_ground()
+	{
+		// only on the world layer, with nothing else open
+		if (!grass_available() || m_world_target == nullptr || m_custom_state_bound || m_water_mask_active
+		    || m_water_fish_active || SDL_GetRenderTarget(m_renderer) != m_world_target || !ensure_grass_targets())
+		{
+			return false;
+		}
+		// a draw cannot sample the target it writes: the blades read this copy
+		if (!SDL_SetRenderTarget(m_renderer, m_grass_ground))
+		{
+			log::warning("grass: ground copy target failed: {}", SDL_GetError());
+			static_cast<void>(SDL_SetRenderTarget(m_renderer, m_world_target));
+			return false;
+		}
+		COUNT_DRAW(m_world_target);
+		SDL_RenderTexture(m_renderer, m_world_target, nullptr, nullptr);
+		if (!SDL_SetRenderTarget(m_renderer, m_world_target))
+		{
+			log::warning("grass: world target restore failed: {}", SDL_GetError());
+			return false;
+		}
+		m_grass_ground_ready = true;
+		return true;
+	}
+
+	namespace
+	{
+		// a texture's own GPU texture, or nullptr
+		[[nodiscard]] SDL_GPUTexture* gpu_texture_of(SDL_Texture* texture)
+		{
+			if (texture == nullptr)
+			{
+				return nullptr;
+			}
+			return static_cast<SDL_GPUTexture*>(SDL_GetPointerProperty(SDL_GetTextureProperties(texture),
+			                                                           SDL_PROP_TEXTURE_GPU_TEXTURE_POINTER, nullptr));
+		}
+	}
+
+	bool sdl_renderer::draw_grass(const grass_pass& pass)
+	{
+		// this frame's ground copy and depth stamp, on the world layer
+		if (!m_grass_ground_ready || !grass_available() || m_custom_state_bound || m_depth.texture == nullptr
+		    || !m_depth.valid || SDL_GetRenderTarget(m_renderer) != m_world_target || m_grass_w != m_world_target_w
+		    || m_grass_h != m_world_target_h || pass.runs.empty())
+		{
+			return false;
+		}
+		sdl_grass* const compute = grass_gpu();
+		if (compute == nullptr || !compute->ready())
+		{
+			m_grass_failed = true;
+			return false;
+		}
+		if (pass.quality == grass_quality::high)
+		{
+			// laid out at end_world_layer, once the composite's place is known; the world goes on in the late layer
+			if (!begin_late_layer())
+			{
+				return false;
+			}
+			m_grass_high_pass = pass;
+			m_grass_high_pending = true;
+			return true;
+		}
+#ifdef DEF_CLAUDE_TESTING
+		const auto start = std::chrono::steady_clock::now();
+#endif
+		sdl_grass::layout where{};
+		where.quality = grass_quality::standard;
+		where.width = m_world_target_w;
+		where.height = m_world_target_h;
+		where.target_width = m_world_target_w;
+		where.target_height = m_world_target_h;
+		// no stamp texture this frame: tested before the compute is submitted and the state built, so nothing runs for
+		// a draw that cannot happen and the grass is never latched off
+		SDL_GPUTexture* const stamp = gpu_texture_of(m_depth.texture);
+		if (stamp == nullptr || !compute->run(pass, where))
+		{
+			return false;
+		}
+		const std::array<SDL_GPUTexture*, 2> bound{stamp, compute->front()};
+		SDL_GPURenderState* const state = grass_state_for(false, bound);
+		if (state == nullptr)
+		{
+			return false;
+		}
+		const std::array<float, grass_uniform_floats> params{
+			1.0f / static_cast<float>(m_world_target_w), 1.0f / static_cast<float>(m_world_target_h),
+			static_cast<float>(pass.origin_y), static_cast<float>(grass_bake::tile_px),
+			pass.view_tile_y, pass.depth_bias, channel_max_f, grass_tone_range,
+			0.0f, 0.0f, 0.0f, 0.0f,
+			0.0f, 0.0f, 0.0f, 0.0f};
+		if (!bind_render_state(state, params, "grass blades"))
+		{
+			m_grass_failed = true;
+			return false;
+		}
+		// the ground copy is the draw's own texture (t0); the shader reads it per texel and drops what it does not draw
+		COUNT_DRAW(m_grass_ground);
+		SDL_RenderTexture(m_renderer, m_grass_ground, nullptr, nullptr);
+		SDL_SetGPURenderState(m_renderer, nullptr);
+		m_custom_state_bound = false;
+#ifdef DEF_CLAUDE_TESTING
+		note_grass_stats(*compute, where, start);
+#endif
+		return true;
+	}
+
+	bool sdl_renderer::begin_late_layer()
+	{
+		if (m_late_target == nullptr || m_late_w != m_world_target_w || m_late_h != m_world_target_h)
+		{
+			if (m_late_target != nullptr)
+			{
+				SDL_DestroyTexture(m_late_target);
+				m_late_target = nullptr;
+			}
+			m_late_target = SDL_CreateTexture(m_renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_TARGET,
+			                                  m_world_target_w, m_world_target_h);
+			if (m_late_target == nullptr)
+			{
+				log::warning("grass High off: late layer {}x{} failed: {}", m_world_target_w, m_world_target_h,
+				             SDL_GetError());
+				m_late_w = 0;
+				m_late_h = 0;
+				return false;
+			}
+			m_late_w = m_world_target_w;
+			m_late_h = m_world_target_h;
+#ifdef DEF_CLAUDE_TESTING
+			frame_timing::get().note_texture(m_world_target_w, m_world_target_h);
+#endif
+			// premultiplied: BLEND draws leave premultiplied colour and coverage, ADD draws colour alone
+			SDL_SetTextureBlendMode(m_late_target, SDL_BLENDMODE_BLEND_PREMULTIPLIED);
+		}
+		SDL_SetTextureScaleMode(m_late_target, static_cast<SDL_ScaleMode>(m_world_scale_mode));
+		// the world target's draw scale carries over (the debug overview draws scaled)
+		float scale_x = 1.0f;
+		float scale_y = 1.0f;
+		SDL_GetRenderScale(m_renderer, &scale_x, &scale_y);
+		if (!SDL_SetRenderTarget(m_renderer, m_late_target))
+		{
+			log::warning("set late layer failed: {}", SDL_GetError());
+			static_cast<void>(SDL_SetRenderTarget(m_renderer, m_world_target));
+			return false;
+		}
+		SDL_SetRenderScale(m_renderer, scale_x, scale_y);
+		SDL_SetRenderDrawBlendMode(m_renderer, SDL_BLENDMODE_NONE);
+		SDL_SetRenderDrawColor(m_renderer, transparent_level, transparent_level, transparent_level, transparent_level);
+		SDL_RenderClear(m_renderer);
+		m_late_active = true;
+		return true;
+	}
+
+	void sdl_renderer::draw_grass_high(const SDL_FRect& world_rect, float offset_x, float offset_y)
+	{
+		sdl_grass* const compute = grass_gpu();
+		if (compute == nullptr || m_world_view_w <= 0 || world_rect.w <= 0.0f || m_depth.texture == nullptr)
+		{
+			return;
+		}
+#ifdef DEF_CLAUDE_TESTING
+		const auto start = std::chrono::steady_clock::now();
+#endif
+		// output px X shows target px (X - rect.x) / scale + offset, per axis (the widescreen stretch scales more across);
+		// the layer starts on the whole px at the rect's corner
+		const float scale_x = world_rect.w / static_cast<float>(m_world_view_w);
+		const float scale_y = world_rect.h / static_cast<float>(m_world_view_h);
+		const float left = std::floor(world_rect.x);
+		const float top = std::floor(world_rect.y);
+		sdl_grass::layout where{};
+		where.quality = grass_quality::high;
+		where.width = static_cast<int>(std::ceil(world_rect.x + world_rect.w) - left);
+		where.height = static_cast<int>(std::ceil(world_rect.y + world_rect.h) - top);
+		where.scale_x = scale_x;
+		where.scale_y = scale_y;
+		where.shift_x = offset_x - (world_rect.x - left) / scale_x;
+		where.shift_y = offset_y - (world_rect.y - top) / scale_y;
+		where.target_width = m_world_target_w;
+		where.target_height = m_world_target_h;
+		// as draw_grass: the stamp before the compute and the state
+		SDL_GPUTexture* const stamp = gpu_texture_of(m_depth.texture);
+		if (stamp == nullptr || !compute->run(m_grass_high_pass, where))
+		{
+			return;
+		}
+		// no light layer this frame: the world is unlit, so the blades are too (the stamp stands in at its binding)
+		const bool lit = m_light_layer_drawn && m_light_target != nullptr;
+		const std::array<SDL_GPUTexture*, grass_resolve_bindings> bound{
+			stamp, lit ? gpu_texture_of(m_light_target) : stamp, compute->front(), compute->back()};
+		SDL_GPURenderState* const state = grass_state_for(true, bound);
+		if (state == nullptr)
+		{
+			return;
+		}
+		const std::array<float, grass_uniform_floats> params{
+			1.0f / static_cast<float>(m_world_target_w), 1.0f / static_cast<float>(m_world_target_h),
+			static_cast<float>(m_grass_high_pass.origin_y), static_cast<float>(grass_bake::tile_px),
+			m_grass_high_pass.view_tile_y, m_grass_high_pass.depth_bias, channel_max_f, grass_tone_range,
+			1.0f / scale_x, where.shift_x, where.shift_y, lit ? grass_lit : grass_unlit,
+			left, top, 1.0f / scale_y, 0.0f};
+		// in output px: the resolve reads its layers per output pixel
+		SDL_FlushRenderer(m_renderer);
+		SDL_SetRenderLogicalPresentation(m_renderer, m_world_view_w, m_world_view_h, SDL_LOGICAL_PRESENTATION_DISABLED);
+		if (bind_render_state(state, params, "grass resolve"))
+		{
+			const SDL_FRect layer{left, top, static_cast<float>(where.width), static_cast<float>(where.height)};
+			SDL_SetTextureBlendMode(m_grass_ground, SDL_BLENDMODE_BLEND_PREMULTIPLIED);
+			COUNT_DRAW(m_grass_ground);
+			SDL_RenderTexture(m_renderer, m_grass_ground, nullptr, &layer);
+			SDL_SetGPURenderState(m_renderer, nullptr);
+			m_custom_state_bound = false;
+			SDL_FlushRenderer(m_renderer);
+			SDL_SetTextureBlendMode(m_grass_ground, SDL_BLENDMODE_NONE);
+		}
+		else
+		{
+			m_grass_failed = true;
+		}
+		SDL_SetRenderLogicalPresentation(m_renderer, m_world_view_w, m_world_view_h,
+		                                 static_cast<SDL_RendererLogicalPresentation>(m_world_presentation_mode));
+#ifdef DEF_CLAUDE_TESTING
+		note_grass_stats(*compute, where, start);
+#endif
+	}
+
+	void sdl_renderer::composite_late_layer(const SDL_FRect& dest)
+	{
+		// premultiplied over the world and its blades, through the world's own anti-aliasing when it is shaded
+		const bool shaded = m_world_aa_shaded && m_late_aa_state != nullptr && !m_custom_state_bound
+		                    && SDL_SetGPURenderState(m_renderer, m_late_aa_state);
+		COUNT_DRAW(m_late_target);
+		SDL_RenderTexture(m_renderer, m_late_target, nullptr, &dest);
+		if (shaded)
+		{
+			SDL_SetGPURenderState(m_renderer, nullptr);
+		}
+	}
+
+#ifdef DEF_CLAUDE_TESTING
+	void sdl_renderer::note_grass_stats(const sdl_grass& compute, const sdl_grass::layout& where,
+	                                    std::chrono::steady_clock::time_point start)
+	{
+		const sdl_grass::stats& gpu = compute.last_stats();
+		m_grass_stats.resident_chunks = gpu.resident_chunks;
+		m_grass_stats.pool_blades = gpu.pool_blades;
+		m_grass_stats.pool_used = gpu.pool_used;
+		m_grass_stats.upload_bytes = gpu.upload_bytes;
+		m_grass_stats.layer_width = where.width;
+		m_grass_stats.layer_height = where.height;
+		m_grass_stats.record_ms =
+			std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+	}
+#endif
+
 	bool sdl_renderer::ensure_aa_states()
 	{
 		if (m_aa_failed || !depth_lit_available())
 		{
 			return false; // no custom fragment shader on this backend: SDL's own filters stand in
+		}
+		// HB-0745: the late layer's composite (High grass), tried once; without it that layer takes the world's filter
+		if (!m_late_aa_tried)
+		{
+			m_late_aa_tried = true;
+			m_aa_premultiplied_shader = create_fragment_shader(aa_premultiplied_blobs, aa_shader_samplers,
+			                                                   depth_shader_uniform_buffers, "late layer anti-aliasing");
+			if (m_aa_premultiplied_shader != nullptr)
+			{
+				m_late_aa_state = create_render_state(m_aa_premultiplied_shader, nullptr, "late layer anti-aliasing");
+			}
 		}
 		if (m_world_aa_state != nullptr && m_ui_aa_state != nullptr && m_ui_pair_state != nullptr &&
 		    m_circle_aa_state != nullptr)
@@ -2088,9 +2572,14 @@ namespace hb::client
 		const std::array<float, aa_uniform_floats> pair_band{0.0f, 0.0f, ui, 0.0f};
 		const std::array<float, aa_uniform_floats> circle_band{circle_content_band, 0.0f, 0.0f, 0.0f};
 		const std::array uploads{std::pair{m_world_aa_state, &world_band}, std::pair{m_ui_aa_state, &ui_band},
-		                         std::pair{m_ui_pair_state, &pair_band}, std::pair{m_circle_aa_state, &circle_band}};
+		                         std::pair{m_ui_pair_state, &pair_band}, std::pair{m_circle_aa_state, &circle_band},
+		                         std::pair{m_late_aa_state, &world_band}};
 		for (const auto& [state, band] : uploads)
 		{
+			if (state == nullptr)
+			{
+				continue; // the late layer's is optional
+			}
 			if (!SDL_SetGPURenderStateFragmentUniforms(state, depth_uniform_slot, band->data(),
 			                                           static_cast<std::uint32_t>(sizeof(*band))))
 			{
@@ -2490,6 +2979,25 @@ namespace hb::client
 		}
 	}
 
+	void sdl_renderer::draw_tinted_mark(const texture& source_texture, const rect& source, int dest_x, int dest_y,
+	                                    const color& tint)
+	{
+		// colour over by the source alpha, the target's alpha scaled by what the source leaves: colour beyond coverage
+		if (m_mark_blend == 0)
+		{
+			m_mark_blend = static_cast<std::uint32_t>(SDL_ComposeCustomBlendMode(
+			    SDL_BLENDFACTOR_SRC_ALPHA, SDL_BLENDFACTOR_ONE_MINUS_SRC_ALPHA, SDL_BLENDOPERATION_ADD,
+			    SDL_BLENDFACTOR_ZERO, SDL_BLENDFACTOR_ONE_MINUS_SRC_ALPHA, SDL_BLENDOPERATION_ADD));
+		}
+		const SDL_FRect dest{static_cast<float>(dest_x), static_cast<float>(dest_y), static_cast<float>(source.width),
+		                     static_cast<float>(source.height)};
+		if (!draw_blended(source_texture, source, dest, tint, tint.a, true, m_mark_blend))
+		{
+			// draw nothing: an alpha-over fallback would stamp art that keeps grass roots off the ground
+			warn_blend_unsupported(m_mark_blend_unsupported, "mark", "grass blades may draw over dropped items");
+		}
+	}
+
 	void sdl_renderer::draw_tinted_scaled(const texture& source_texture, const rect& source, float dest_x,
 	                                      float dest_y, float dest_width, float dest_height, const color& tint,
 	                                      bool snap)
@@ -2620,6 +3128,10 @@ namespace hb::client
 		else if (blend == m_screen_blend)
 		{
 			mark = frame_mark::blend_screen;
+		}
+		else if (blend == m_mark_blend)
+		{
+			mark = frame_mark::blend_mark;
 		}
 		frame_timing::get().note(mark);
 	}

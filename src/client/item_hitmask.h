@@ -1,9 +1,11 @@
 #pragma once
 
 #include "item_catalog.h" // inventory_atlas_sprite (the default masked sheet)
+#include "shadow.h"       // shadow_caster::contact_shape, the ground contact grass presses with
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 namespace hb::client
@@ -33,6 +35,10 @@ namespace hb::client
 		// pixels (Chebyshev) of a solid pixel. Mirrors entity_hitmask::hit_test.
 		[[nodiscard]] bool hit_test(int frame_index, int rel_x, int rel_y, int margin) const;
 
+		// The frame's solid pixels as a ground contact (HB-0745: an item lying on the grass presses it), draw-origin-
+		// relative like a body's; built on first ask and stable while this mask lives. nullptr when unknown or empty.
+		[[nodiscard]] const shadow_caster::contact_shape* contact_shape_of(int frame_index) const;
+
 	private:
 		struct frame_mask
 		{
@@ -52,6 +58,8 @@ namespace hb::client
 		bool m_attempted = false; // load is one-shot: ensure_loaded has run (success or failure)
 		bool m_usable = false;
 		std::vector<frame_mask> m_frames; // by inventory-sprite frame index
+		// contact_shape_of's shapes by frame, sized once at load so a returned pointer never moves
+		mutable std::vector<std::optional<shadow_caster::contact_shape>> m_contacts;
 	};
 
 } // namespace hb::client

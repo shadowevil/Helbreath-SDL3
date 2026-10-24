@@ -58,6 +58,10 @@
 #include "water_fish.h"      // the ambient fish under it (HB-0721)
 #include "water_surface.h"   // the animated water (HB-0714)
 #include "water_tiles.h"     // which tiles show water, for it
+#include "grass_field.h"     // the grass blades (HB-0742)
+#include "grass_presses.h"   // what bends them, over time
+#include "grass_tiles.h"     // which tiles grow grass, for them
+#include "item_hitmask.h"    // the ground icons' solid pixels, which press the grass
 #include "weather.h"
 #include "world_connection.h"
 #include "world_label.h"     // the world labels' plate (ground items, the bobber hint)
@@ -1044,6 +1048,13 @@ namespace hb::client
 
 		// A sort row as a stamp tint: red the whole row, green the fraction (16 bits), alpha full = a sprite is here.
 		[[nodiscard]] static color depth_tint_for(double row, int view_tile_y);
+		// HB-0742: blue full = this art keeps grass roots off the ground it covers (the grass shader reads it)
+		static constexpr std::uint8_t grass_roots_blocked = 255;
+		static constexpr std::uint8_t grass_roots_open = 0;
+		// HB-0745: a dropped item marks the stamp with this blue as tint_blend::mark - more blue than coverage, which no
+		// alpha-over art blend can leave - so the grass shader draws no blade over it and the item sits on top of the
+		// grass; the rows under it keep their value and lose coverage, so no light is cut by it
+		static constexpr std::uint8_t grass_ground_item_mark = 255;
 
 		[[nodiscard]] static double local_shadow_claim(const light_emitter& emitter, double caster_x, double caster_y);
 
@@ -2235,6 +2246,38 @@ namespace hb::client
 		water_tiles m_water_tiles; // which tiles show water (data/water_tiles.json), read by ensure_water_tiles
 		bool m_water_tiles_read = false;
 		void ensure_water_tiles();
+		grass_tiles m_grass_tiles; // which tiles grow grass and the look (data/grass_tiles.json), read once
+		grass_field m_grass; // the grass blades (HB-0742), baked per chunk, swayed and drawn after the sprites; after
+		                     // the table it points at, so it goes first
+		bool m_grass_tiles_read = false;
+		bool m_grass_live = false; // this frame draws grass (set at the ground pass, read after the sprites)
+		// the renderer holds grass GPU resources (a frame prepared grass since they were last let go), and the quality
+		// they were made for: turned off they all go, High to Standard its late layer goes
+		bool m_grass_gpu_held = false;
+		grass_quality m_grass_gpu_quality = grass_quality::standard;
+		void ensure_grass_tiles();
+		// HB-0742: the grass under the view, its ground copy and tint (straight after the ground)
+		void prepare_grass(renderer& target, double frame_seconds);
+		// the bodies standing in the grass, from this frame's draw list, for the next frame's fill (a frame behind, so
+		// the fill keeps its place before the sprites); eased in and out over `frame_seconds` (grass_presses)
+		void collect_grass_pressers(double extra_seconds, double frame_seconds);
+		// an item lying on the grass presses with its ground icon's solid pixels, keyed by its tile (only the top item
+		// of a tile is drawn); picked up, it lets go like a body that left
+		void press_with_ground_item(const ground_item& item);
+		// HB-0745: where a ground item's icon draws (world px, the draw's anchor) and its ground frame; false = no icon
+		[[nodiscard]] bool ground_item_anchor(const ground_item& item, int& frame, int& anchor_x, int& anchor_y);
+		// HB-0745: marks a ground item's icon into the depth stamp (grass_ground_item_mark)
+		void stamp_ground_item(renderer& target, const ground_item& item);
+		grass_presses m_grass_presses;
+		item_hitmask m_ground_item_masks; // the ground icons' solid pixels, read on the first frame that presses
+		// the ground icons as silhouettes for the depth stamp, read on the first frame that stamps one
+		shadow_caster m_ground_item_silhouettes{shadow_anchor::foot_center};
+		bool m_ground_item_silhouettes_tried = false;
+		// a ground item's press key: this bit set over its tile, so it never meets an object id
+		static constexpr std::uint32_t ground_item_press_key = 1U << 31;
+		static constexpr int ground_item_press_key_row_shift = 15;
+		// whether a placed object's art keeps grass roots off the ground under it (the depth stamp's blue)
+		[[nodiscard]] bool object_blocks_grass_roots(const map_object& object) const;
 		bool m_map_ready = false;
 		// Seasonal tile re-skin: the active holiday's overlay, loaded lazily and reloaded only on a change.
 		hb::shared::game::holiday m_active_holiday = hb::shared::game::holiday::none;

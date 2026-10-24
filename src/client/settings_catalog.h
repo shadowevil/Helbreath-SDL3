@@ -62,6 +62,11 @@ namespace hb::client::settings_catalog
 		invisibility_ripple,
 		animated_water,
 		ambient_fish,
+		grass,
+		grass_density,
+		grass_height,
+		grass_displacement,
+		grass_quality,
 
 		// --- interface ---
 		ui_scale,

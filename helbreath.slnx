@@ -12,5 +12,6 @@
     <Project Path="src/tools/map_timing/map_timing.vcxproj" Id="a1b2c3d4-0002-4a5b-8c7d-100000000002" />
     <Project Path="src/tools/load_probe/load_probe.vcxproj" Id="a1b2c3d4-0003-4a5b-8c7d-100000000003" />
     <Project Path="src/tools/path_bench/path_bench.vcxproj" Id="a1b2c3d4-0004-4a5b-8c7d-100000000004" />
+    <Project Path="src/tools/grass_timing/grass_timing.vcxproj" Id="a1b2c3d4-0005-4a5b-8c7d-100000000005" />
   </Folder>
 </Solution>

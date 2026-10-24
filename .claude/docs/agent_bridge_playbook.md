@@ -14,6 +14,9 @@ combat quirks, screen layouts, test fixtures) so you do not rediscover them.
 
 - **Run `client_d.exe` from `bin/client` in a real window**, never `SDL_VIDEODRIVER=offscreen` (sect. 2).
 - **Mute every client you launch** with `hb_set_audio` right after it connects (user rule, 2026-10-11; sect. 3).
+- **Go god mode the moment the character is in the world** (`hb_set_god`, or `/god`), unless the test is about taking
+  hits or combat (user rule, 2026-10-24: "when bots log in they should be using the /god command anyway immediately
+  unless they are testing being hit or something to do with combat").
 - **Never drive real input.** No real mouse or keys; all input is injected through the bridge (user rule,
   2026-09-16; sect. 3).
 - **Stop only the PIDs you launched.** Record them; a `client_d.exe` or `client.exe` you did not start may be the

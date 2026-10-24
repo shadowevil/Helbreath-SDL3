@@ -1,0 +1,23 @@
+{
+  "id": "HB-0744",
+  "summary": "Graphics settings: measure each setting's frame cost and show an impact rating",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    7,
+    4
+  ],
+  "author": "user",
+  "created": "2026-10-24T14:53:14Z",
+  "updated": "2026-10-24T14:53:14Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0742"
+    ]
+  },
+  "body": "User, 2026-10-24: \"we might want to do a performance measurement on all of the settings and give an impact rating low, med, high, extreme etc... for graphic toggles\"\n\n- Measure every Graphics setting's frame cost (on vs off, or per level) in Release and Debug, pinned, on a fixed busy scene, per `performance_measurement.md`.\n- Turn each cost into a rating (Low / Medium / High / Extreme) with named thresholds, and show the rating on its Graphics row (kit text or tag, lang keys).\n- Keep the numbers re-measurable, so the ratings can be refreshed when a setting changes cost.\n- Do this after HB-0742 (grass) lands: it touches the same settings files and grass's settings must be included.\n"
+}

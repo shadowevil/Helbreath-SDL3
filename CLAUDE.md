@@ -139,7 +139,7 @@ table) and its sections - read the section you are about to write code in.
 - **All output through `hb::log`**; `log::initialize("<app>")` first in every `main()`, crashes via
   `log::report_crash`. Raw `std::cout`/`printf` only for a CLI's primary data output.
 - **All testing/automation capability is wrapped in `DEF_CLAUDE_TESTING`** (`shared/util/claude_testing.h`) so
-  release builds contain none of it, no exceptions. **The MCP agent bridge is the only client testing surface** -
+  shipped release builds contain none of it. A Release build MAY carry the tooling for a measurement, but it is reverted immediately after, no exceptions (user rule, 2026-10-24). **The MCP agent bridge is the only client testing surface** -
   no capture flags, env hooks, scripted specs or standalone dev screens.
 - **Localization splits by ORIGIN.** Client UI strings and enum-code labels live in `data/lang.json` (inside
   `stage/client/data/general.hba`), never literals; server content (item / map / NPC names) is a client-cache

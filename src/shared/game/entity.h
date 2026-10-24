@@ -174,6 +174,12 @@ namespace hb::shared::game
 		// complete frame index for direction-major sheets
 		std::size_t animation_frame() const;
 
+		// the idle / standing action index (the default at-rest pose), from the derived kind
+		[[nodiscard]] virtual std::uint8_t rest_action() const = 0;
+		// The at-rest pose at the current facing, its first frame: a stance that holds still whatever the entity is
+		// doing (the grass presses from its feet, HB-0742). Its sheet is rest_action(), indexed like action().
+		[[nodiscard]] std::size_t rest_frame() const;
+
 		bool action_finished() const { return m_action_finished; }
 
 		// Dwell on one frame of the CURRENT action for extra_periods more frame-periods (the dash's down-strike);
@@ -207,8 +213,6 @@ namespace hb::shared::game
 		// --- per-kind action model: the derived entity kind supplies its action set ---
 		// timing for one of this kind's actions (caller guarantees action < action_count())
 		[[nodiscard]] virtual const action_timing& action_timing_at(std::uint8_t action) const = 0;
-		// the idle / standing action index (the default at-rest pose)
-		[[nodiscard]] virtual std::uint8_t rest_action() const = 0;
 		// the walking action index (start_move uses it when not running)
 		[[nodiscard]] virtual std::uint8_t walk_action() const = 0;
 		// the running action index; defaults to walk for kinds with no separate run

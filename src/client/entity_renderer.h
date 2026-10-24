@@ -124,6 +124,17 @@ namespace hb::client
 		                             std::span<const equipped_visual> worn, int x, int y, const color& tint,
 		                             tint_blend blend) = 0;
 
+		// HB-0742: where the body touches the ground, in anchor space (the grass bends away from it). Standing, moving or
+		// fighting it is the feet of its at-rest pose, so a stride never widens it; `lying` (a corpse) is the whole
+		// current silhouette. The base has no art to measure: nullptr.
+		[[nodiscard]] virtual const shadow_caster::contact_shape* ground_contact(const hb::shared::game::entity& subject,
+		                                                                      bool lying)
+		{
+			static_cast<void>(subject);
+			static_cast<void>(lying);
+			return nullptr;
+		}
+
 		// --- the self-composite draws (status_tint_model::self_composite; spells.md 4.50 item 20) ---
 		// Each REPLACES its counterpart, re-drawing each layer ADDITIVELY right after it; `alpha` fades the opaque half.
 		virtual void draw_self_composite(const hb::shared::game::entity& subject, int x, int y,

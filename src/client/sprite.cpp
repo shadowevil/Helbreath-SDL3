@@ -809,6 +809,11 @@ namespace hb::client
 			target.draw_tinted_subtractive(*m_sheet, source, x, y, tint);
 			return;
 		}
+		if (blend == tint_blend::mark)
+		{
+			target.draw_tinted_mark(*m_sheet, source, x, y, tint);
+			return;
+		}
 		target.draw_tinted(*m_sheet, source, x, y, tint);
 	}
 

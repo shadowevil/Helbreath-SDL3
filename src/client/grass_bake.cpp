@@ -1,0 +1,837 @@
+#include "grass_bake.h"
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <numbers>
+
+namespace hb::client::grass_bake
+{
+	namespace
+	{
+		// sim.js hash constants (its own multipliers; keep in step)
+		constexpr std::int64_t hash_x_multiplier = 374761393;
+		constexpr std::int64_t hash_y_multiplier = 668265263;
+		constexpr std::int64_t hash_salt_multiplier = 2147483647;
+		constexpr std::uint32_t hash_mix_multiplier = 1274126177U;
+		constexpr int hash_first_shift = 13;
+		constexpr int hash_second_shift = 16;
+		constexpr double hash_scale = 4294967296.0; // 2^32: a 32-bit word to [0, 1)
+		constexpr std::uint32_t fnv_offset = 2166136261U;
+		constexpr std::uint32_t fnv_prime = 16777619U;
+		constexpr std::uint32_t map_seed_modulus = 1000003U;
+
+		// the salts sim.js adds per draw (each names one random choice; keep in step)
+		constexpr std::int64_t salt_site_x = 11;
+		constexpr std::int64_t salt_site_y = 12;
+		constexpr std::int64_t salt_keep = 13;
+		constexpr std::int64_t salt_count = 14;
+		constexpr std::int64_t salt_tall = 15;
+		constexpr std::int64_t salt_phase = 16;
+		constexpr std::int64_t salt_amp = 17;
+		constexpr std::int64_t salt_tuft_lean = 18;
+		constexpr std::int64_t salt_tuft_gust = 19;
+		constexpr std::int64_t salt_angle = 21;
+		constexpr std::int64_t salt_radius = 22;
+		constexpr std::int64_t salt_jitter = 23;
+		constexpr std::int64_t salt_lean = 24;
+		constexpr std::int64_t salt_blade_phase = 25;
+		constexpr std::int64_t salt_blade_sway = 26;
+		constexpr std::int64_t salt_flicker = 27;
+		constexpr std::int64_t salt_stray = 51;
+		constexpr std::int64_t salt_stray_pair = 52;
+		constexpr std::int64_t salt_stray_height = 53;
+		constexpr std::int64_t salt_thin = 61; // the zoom LOD's per-tuft draw (not in sim.js: the client's own)
+		constexpr std::int64_t salt_clump_octave = 17;
+		constexpr std::int64_t salt_mound_x = 31;
+		constexpr std::int64_t salt_mound_y = 32;
+		constexpr std::int64_t salt_mound_radius = 33;
+		constexpr std::int64_t salt_bald_field = 41;
+		constexpr std::int64_t salt_bald_octave = 5;
+		constexpr std::int64_t salt_shade = 5;
+		constexpr std::int64_t bald_sample_x_row = 1;
+		constexpr std::int64_t bald_sample_y_row = 2;
+		constexpr std::int64_t site_spread = 31; // sim.js gx * 31 + k: a tuft's blades draw apart
+
+		constexpr double clump_first_weight = 0.7;
+		constexpr double clump_second_weight = 0.3;
+		constexpr double clump_second_scale = 2.0;
+		constexpr double bald_first_weight = 0.65;
+		constexpr double bald_second_weight = 0.35;
+		constexpr double spacing_min = 2.0;
+		constexpr double tuft_radius_share = 0.4;
+		constexpr double tuft_radius_base = 0.8;
+		constexpr double tuft_radius_per_root = 0.75;
+		constexpr double count_low = 0.6;
+		constexpr double count_spread = 0.6;
+		constexpr double fullness_low = 0.45;
+		constexpr double fullness_spread = 0.75;
+		constexpr double tuft_amp_spread = tuft_amp_high - tuft_amp_low;
+		constexpr double tuft_gust_low = 0.6;
+		constexpr double tuft_gust_spread = 0.8;
+		constexpr double half = 0.5;
+		constexpr double edge_height_share = 0.9;
+		constexpr double edge_height_floor = 0.1;
+		constexpr double jitter_low = 0.7;
+		constexpr double jitter_spread = 0.45;
+		constexpr double mound_height_low = 0.85;
+		constexpr double mound_height_spread = 0.25;
+		constexpr double blade_phase_spread = 0.6;
+		constexpr double blade_sway_low = 0.85;
+		constexpr double blade_sway_spread = 0.3;
+		constexpr double stray_pair_share = 0.4;
+		constexpr double stray_height_spread = 2.0;
+		constexpr double stray_sway_share = 0.8;
+		constexpr double stray_lean_scale = 2.0;
+		constexpr double density_percent = 100.0;
+		constexpr double dome_flat_power = 6.0;
+		constexpr double channel_full = 255.0;
+		constexpr double two_pi = 2.0 * std::numbers::pi;
+
+		[[nodiscard]] double smoothstep01(double t)
+		{
+			return t * t * (3.0 - 2.0 * t);
+		}
+
+		[[nodiscard]] double clamp01(double value)
+		{
+			return std::min(1.0, std::max(0.0, value));
+		}
+
+		// sim.js lift(v, e): the edge fade's share of a value
+		[[nodiscard]] double lift(double value, double edge_fade)
+		{
+			return 1.0 - edge_fade + edge_fade * value;
+		}
+
+		[[nodiscard]] std::int64_t floor_to_int(double value)
+		{
+			return static_cast<std::int64_t>(std::floor(value));
+		}
+
+		[[nodiscard]] std::int64_t wrap_period(std::int64_t value)
+		{
+			return ((value % noise_period) + noise_period) % noise_period;
+		}
+
+		// sim.js boxBlur: separable, edge clamped; Float32 rows and a Float64 column sum, so the numbers match
+		[[nodiscard]] std::vector<float> box_blur(const std::vector<float>& source, int width, int height, int radius)
+		{
+			std::vector<float> across(source.size(), 0.0f);
+			std::vector<float> out(source.size(), 0.0f);
+			const double taps = static_cast<double>(2 * radius + 1);
+			for (int y = 0; y < height; ++y)
+			{
+				const std::size_t row = static_cast<std::size_t>(y) * width;
+				double sum = 0.0;
+				for (int x = -radius; x <= radius; ++x)
+				{
+					sum += source[row + static_cast<std::size_t>(std::clamp(x, 0, width - 1))];
+				}
+				for (int x = 0; x < width; ++x)
+				{
+					across[row + x] = static_cast<float>(sum / taps);
+					const int ahead = std::min(x + radius + 1, width - 1);
+					const int behind = std::max(x - radius, 0);
+					sum += static_cast<double>(source[row + ahead]) - static_cast<double>(source[row + behind]);
+				}
+			}
+			std::vector<double> column(static_cast<std::size_t>(width), 0.0);
+			for (int y = -radius; y <= radius; ++y)
+			{
+				const std::size_t row = static_cast<std::size_t>(std::clamp(y, 0, height - 1)) * width;
+				for (int x = 0; x < width; ++x)
+				{
+					column[x] += across[row + x];
+				}
+			}
+			for (int y = 0; y < height; ++y)
+			{
+				const std::size_t row = static_cast<std::size_t>(y) * width;
+				const std::size_t ahead = static_cast<std::size_t>(std::min(y + radius + 1, height - 1)) * width;
+				const std::size_t behind = static_cast<std::size_t>(std::max(y - radius, 0)) * width;
+				for (int x = 0; x < width; ++x)
+				{
+					out[row + x] = static_cast<float>(column[x] / taps);
+					column[x] += static_cast<double>(across[ahead + x]) - static_cast<double>(across[behind + x]);
+				}
+			}
+			return out;
+		}
+	}
+
+	double hash(std::int64_t x, std::int64_t y, std::int64_t salt)
+	{
+		// sim.js sums in doubles, exact below 2^53, then takes the low 32 bits: the same as a 64-bit sum here
+		const std::int64_t sum = x * hash_x_multiplier + y * hash_y_multiplier + salt * hash_salt_multiplier;
+		std::uint32_t mixed = static_cast<std::uint32_t>(sum);
+		mixed = (mixed ^ (mixed >> hash_first_shift)) * hash_mix_multiplier;
+		mixed ^= mixed >> hash_second_shift;
+		return static_cast<double>(mixed) / hash_scale;
+	}
+
+	std::int64_t map_seed_of(std::string_view map_name)
+	{
+		std::uint32_t value = fnv_offset;
+		for (const char letter : map_name)
+		{
+			value = (value ^ static_cast<std::uint8_t>(letter)) * fnv_prime;
+		}
+		return static_cast<std::int64_t>(value % map_seed_modulus);
+	}
+
+	double js_round(double value)
+	{
+		return std::floor(value + half);
+	}
+
+	std::size_t pressing_tiles_near(std::span<const std::uint8_t> flags, int map_width_tiles, int map_height_tiles,
+	                                int tile_x, int tile_y, std::array<pressing_tile, pressing_tiles_max>& out)
+	{
+		std::size_t count = 0;
+		for (int ty = std::max(tile_y - press_tile_reach, 0); ty <= std::min(tile_y + press_tile_reach, map_height_tiles - 1);
+		     ++ty)
+		{
+			for (int tx = std::max(tile_x - press_tile_reach, 0);
+			     tx <= std::min(tile_x + press_tile_reach, map_width_tiles - 1); ++tx)
+			{
+				if ((flags[static_cast<std::size_t>(ty) * map_width_tiles + tx] & tile_presses) != 0)
+				{
+					out[count++] = pressing_tile{tx, ty};
+				}
+			}
+		}
+		return count;
+	}
+
+	press_shape press_shape_of(std::span<const std::uint8_t> mask, int mask_left, int mask_top, int mask_width,
+	                           int mask_height, int centre_x)
+	{
+		// the reach: half again the shape's own half width about the anchor (press_reach_scale), more toward the viewer
+		const double half_width = std::max(centre_x - mask_left, mask_left + mask_width - centre_x);
+		const double reach = std::max(half_width * press_dilation_share, min_press_reach_px);
+		const int pad = static_cast<int>(std::ceil(reach));
+		const int pad_front = static_cast<int>(std::ceil(reach + press_front_px));
+		press_shape shape;
+		shape.left = mask_left - pad;
+		shape.top = mask_top - pad;
+		shape.width = mask_width + 2 * pad;
+		shape.height = mask_height + pad + pad_front;
+		const std::size_t cells = static_cast<std::size_t>(shape.width) * shape.height;
+		shape.strength.assign(cells, 0.0f);
+		shape.push.assign(cells, 0.0f);
+		const auto solid = [&](int mx, int my)
+		{
+			return mx >= 0 && my >= 0 && mx < mask_width && my < mask_height &&
+			       mask[static_cast<std::size_t>(my) * mask_width + mx] != 0;
+		};
+		// the edge pixels: the nearest touching pixel to anything outside the shape is one of them
+		std::vector<std::array<int, 2>> edge;
+		for (int my = 0; my < mask_height; ++my)
+		{
+			for (int mx = 0; mx < mask_width; ++mx)
+			{
+				if (solid(mx, my) && (!solid(mx - 1, my) || !solid(mx + 1, my) || !solid(mx, my - 1) || !solid(mx, my + 1)))
+				{
+					edge.push_back({mx, my});
+				}
+			}
+		}
+		for (int cy = 0; cy < shape.height; ++cy)
+		{
+			for (int cx = 0; cx < shape.width; ++cx)
+			{
+				const std::size_t at = static_cast<std::size_t>(cy) * shape.width + cx;
+				const int mx = cx - pad;
+				const int my = cy - pad;
+				if (solid(mx, my))
+				{
+					// on the shape: flat, pushed out from the anchor's centre column
+					const int from_centre = mask_left + mx - centre_x;
+					shape.strength[at] = 1.0f;
+					shape.push[at] = static_cast<float>((from_centre < 0 ? -1.0 : 1.0) * reach);
+					continue;
+				}
+				// off it: the nearest edge pixel by the press's own measure (stretched toward the viewer)
+				double best_share = 1.0;
+				double best_across = 0.0;
+				for (const std::array<int, 2>& pixel : edge)
+				{
+					const double dx = static_cast<double>(mx - pixel[0]);
+					const double dy = static_cast<double>(my - pixel[1]);
+					const double across = dx / reach;
+					const double along = dy / (dy > 0.0 ? reach + press_front_px : reach);
+					const double share = std::sqrt(across * across + along * along);
+					if (share < best_share)
+					{
+						best_share = share;
+						best_across = across;
+					}
+				}
+				if (best_share >= 1.0)
+				{
+					continue;
+				}
+				// full at the shape, smoothly to nothing at the reach's edge; the tip out by what is left of the reach
+				const double side = best_share > 0.0 ? best_across / best_share : 0.0;
+				shape.strength[at] = static_cast<float>(smoothstep01(1.0 - best_share));
+				shape.push[at] = static_cast<float>(std::clamp(side * reach * (1.0 - best_share), -max_press_px, max_press_px));
+			}
+		}
+		return shape;
+	}
+
+	grass_gpu_blade gpu_blade_of(const blade& subject)
+	{
+		const auto unit = [](float value)
+		{
+			const double share = std::clamp(static_cast<double>(value) / grass_unit_range, 0.0, 1.0);
+			return static_cast<std::uint32_t>(js_round(share * grass_unit_steps));
+		};
+		grass_gpu_blade made;
+		made.position = static_cast<std::uint32_t>(subject.x)
+		                | (static_cast<std::uint32_t>(subject.y) << grass_position_shift);
+		made.shape = static_cast<std::uint32_t>(subject.height) | (static_cast<std::uint32_t>(subject.patch) << grass_patch_shift);
+		made.lean = subject.lean;
+		made.phase = subject.phase;
+		made.sway = subject.sway;
+		made.flicker = subject.flicker;
+		made.gain_shade = unit(subject.gust_gain) | (unit(subject.shade) << grass_shade_shift);
+		// floored and held under the top step, so nothing packs to 1: a tuft always draws at full Density or zoom
+		const auto share = [](float value)
+		{
+			const double steps = std::floor(clamp01(static_cast<double>(value)) * grass_unit_steps);
+			return static_cast<std::uint32_t>(std::min(steps, grass_unit_steps - 1.0));
+		};
+		made.thin_keep = share(subject.thin) | (share(subject.keep) << grass_keep_shift);
+		return made;
+	}
+
+	double height_scale(double height_share)
+	{
+		return height_floor_share + (1.0 - height_floor_share) * clamp01(height_share);
+	}
+
+	std::span<const blade> cell_blades(std::span<const blade> blades,
+	                                   const std::array<std::uint32_t, chunk_cells + 1>& cell_start, int cell_x,
+	                                   int cell_y)
+	{
+		const auto cell = static_cast<std::size_t>(cell_y * chunk_tiles + cell_x);
+		const std::uint32_t first = cell_start[cell];
+		const std::uint32_t last = cell_start[cell + 1];
+		return blades.subspan(first, last - first);
+	}
+
+	bake_output bake(const bake_input& input)
+	{
+		chunk_baker baker(input);
+		return baker.run();
+	}
+
+	chunk_baker::chunk_baker(const bake_input& input)
+		: m_input(input)
+	{
+	}
+
+	int chunk_baker::region_index(int world_x, int world_y) const
+	{
+		return (world_y - m_input.region_y) * m_input.region_width + (world_x - m_input.region_x);
+	}
+
+	std::uint8_t chunk_baker::mask_at(int world_x, int world_y) const
+	{
+		if (world_x < m_input.region_x || world_y < m_input.region_y
+		    || world_x >= m_input.region_x + m_input.region_width || world_y >= m_input.region_y + m_input.region_height)
+		{
+			return pixel_bare;
+		}
+		return m_input.mask[static_cast<std::size_t>(region_index(world_x, world_y))];
+	}
+
+	void chunk_baker::blur_interior()
+	{
+		std::vector<float> grass(m_input.mask.size(), 0.0f);
+		for (std::size_t i = 0; i < grass.size(); ++i)
+		{
+			grass[i] = m_input.mask[i] != pixel_bare ? 1.0f : 0.0f;
+		}
+		for (int pass = 0; pass < blur_passes; ++pass)
+		{
+			grass = box_blur(grass, m_input.region_width, m_input.region_height, edge_blur_radius);
+		}
+		m_interior.assign(grass.begin(), grass.end());
+	}
+
+	double chunk_baker::value_noise(double x, double y, std::int64_t seed)
+	{
+		const double fx_floor = std::floor(x);
+		const double fy_floor = std::floor(y);
+		const auto ix = static_cast<std::int64_t>(fx_floor);
+		const auto iy = static_cast<std::int64_t>(fy_floor);
+		const double fx = x - fx_floor;
+		const double fy = y - fy_floor;
+		const double sx = smoothstep01(fx);
+		const double sy = smoothstep01(fy);
+		const double a = hash(wrap_period(ix), wrap_period(iy), seed);
+		const double b = hash(wrap_period(ix + 1), wrap_period(iy), seed);
+		const double c = hash(wrap_period(ix), wrap_period(iy + 1), seed);
+		const double d = hash(wrap_period(ix + 1), wrap_period(iy + 1), seed);
+		const double top = a + (b - a) * sx;
+		const double bottom = c + (d - c) * sx;
+		return top + (bottom - top) * sy;
+	}
+
+	double chunk_baker::clump_at(double world_x, double world_y, double size, std::int64_t seed)
+	{
+		const double n = clump_first_weight * value_noise(world_x / size, world_y / size, seed)
+		                 + clump_second_weight * value_noise(world_x * clump_second_scale / size,
+		                                                     world_y * clump_second_scale / size, seed + salt_clump_octave);
+		return smoothstep01(clamp01((n - clump_low) / (clump_high - clump_low)));
+	}
+
+	double chunk_baker::dome_profile(double t, double shape)
+	{
+		if (t >= 1.0)
+		{
+			return 0.0;
+		}
+		const double cosine = half * (1.0 + std::cos(std::numbers::pi * t));
+		const double flat = 1.0 - std::pow(t, dome_flat_power);
+		const double cone = 1.0 - t;
+		return shape < half ? flat + (cosine - flat) * (shape / half) : cosine + (cone - cosine) * ((shape - half) / half);
+	}
+
+	chunk_baker::mound chunk_baker::mound_at(double world_x, double world_y, const pass_params& pass, std::int64_t seed)
+	{
+		const double r0 = std::max(clump_radius_min, pass.clump_radius);
+		const double cell = r0 * (clump_cell_far - (clump_cell_far - clump_cell_near) * pass.clump_merge);
+		const double radius_max = r0 * (1.0 + pass.clump_variance * clump_radius_spread / 2.0);
+		const auto reach = static_cast<std::int64_t>(std::ceil(radius_max / cell));
+		const std::int64_t grid_x = floor_to_int(world_x / cell);
+		const std::int64_t grid_y = floor_to_int(world_y / (cell * clump_flatten));
+		mound best{0.0, world_x, world_y, r0};
+		for (std::int64_t dy = -reach; dy <= reach; ++dy)
+		{
+			for (std::int64_t dx = -reach; dx <= reach; ++dx)
+			{
+				const std::int64_t cx = grid_x + dx;
+				const std::int64_t cy = grid_y + dy;
+				const double px = (static_cast<double>(cx) + hash(cx, cy, seed + salt_mound_x)) * cell;
+				const double py = (static_cast<double>(cy) + hash(cx, cy, seed + salt_mound_y)) * cell * clump_flatten;
+				const double r =
+					r0 * (1.0 + pass.clump_variance * (hash(cx, cy, seed + salt_mound_radius) - half) * clump_radius_spread);
+				const double distance = std::hypot(world_x - px, (world_y - py) / clump_flatten);
+				const double value = dome_profile(distance / r, pass.dome_shape);
+				if (value > best.value)
+				{
+					best = mound{value, px, py, r};
+				}
+			}
+		}
+		return best;
+	}
+
+	double chunk_baker::bald_noise(double world_x, double world_y, double size, std::int64_t seed)
+	{
+		const double ax = (world_x * rot_c - world_y * rot_s) / size;
+		const double ay = (world_x * rot_s + world_y * rot_c) / size;
+		const double bx = (world_x * rot_s + world_y * rot_c) * bald_octave_scale / size;
+		const double by = (-world_x * rot_c + world_y * rot_s) * bald_octave_scale / size;
+		return bald_first_weight * value_noise(ax, ay, seed) + bald_second_weight * value_noise(bx, by, seed + salt_bald_octave);
+	}
+
+	float chunk_baker::bald_threshold(double coverage, double size, std::int64_t seed)
+	{
+		// the noise's own quantile (sim.js baldThreshold), Float32 like its sorted array
+		std::vector<float> sorted(static_cast<std::size_t>(bald_samples), 0.0f);
+		for (int i = 0; i < bald_samples; ++i)
+		{
+			const double x = hash(i, bald_sample_x_row, seed) * noise_period * size;
+			const double y = hash(i, bald_sample_y_row, seed) * noise_period * size;
+			sorted[static_cast<std::size_t>(i)] = static_cast<float>(bald_noise(x, y, size, seed));
+		}
+		std::ranges::sort(sorted);
+		const auto at = std::min(static_cast<std::int64_t>(bald_samples - 1), floor_to_int(coverage * bald_samples));
+		return sorted[static_cast<std::size_t>(at)];
+	}
+
+	chunk_baker::bald_value chunk_baker::bald_at(double world_x, double world_y, const pass_params& pass,
+	                                             std::int64_t seed, float threshold)
+	{
+		if (!(pass.bald_coverage > 0.0))
+		{
+			return bald_value{1.0, 0.0};
+		}
+		const double q = pass.bald_coverage >= 1.0 ? std::numeric_limits<double>::infinity()
+		                                           : static_cast<double>(threshold);
+		const double n = bald_noise(world_x, world_y, pass.bald_size, seed);
+		const double width = bald_edge_min + pass.bald_edge_softness * bald_edge_soft;
+		const double t = clamp01((n - (q - width)) / (2.0 * width));
+		const double near = n < q ? std::max(0.0, 1.0 - (q - n) / stray_band) : 1.0;
+		return bald_value{smoothstep01(t), near};
+	}
+
+	void chunk_baker::fill_field(field& target, int world_x, int world_y)
+	{
+		const auto at = static_cast<std::size_t>(region_index(world_x, world_y));
+		if (target.ready[at] != 0)
+		{
+			return;
+		}
+		target.ready[at] = 1;
+		const auto wx = static_cast<double>(world_x);
+		const auto wy = static_cast<double>(world_y);
+		if (target.mounds)
+		{
+			const mound found = mound_at(wx, wy, *target.pass, target.salt);
+			const double dx = wx - found.centre_x;
+			double distance = std::hypot(dx, (wy - found.centre_y) / clump_flatten);
+			if (distance == 0.0)
+			{
+				distance = 1.0; // sim.js `|| 1`
+			}
+			target.dome[at] = found.value;
+			target.lean[at] = (dx / distance) * std::min(1.0, distance / found.radius);
+		}
+		if (target.bald)
+		{
+			const bald_value value = bald_at(wx, wy, *target.pass, target.salt + salt_bald_field, target.bald_threshold);
+			target.grow[at] = value.grow;
+			target.near[at] = value.near;
+		}
+	}
+
+	bool chunk_baker::root_allowed(int world_x, int world_y, bool dense_only) const
+	{
+		// footprints are tested per frame (objects stream in and out); art cover by the shader (the depth stamp)
+		if (world_x < 0 || world_y < 0 || world_x >= m_input.map_width_px || world_y >= m_input.map_height_px)
+		{
+			return false;
+		}
+		const std::uint8_t pixel = mask_at(world_x, world_y);
+		if (pixel == pixel_bare)
+		{
+			return false;
+		}
+		return !dense_only || pixel == pixel_dense;
+	}
+
+	void chunk_baker::bake_pass(std::vector<blade>& out, int cell_x, int cell_y, field& fields)
+	{
+		const pass_params& pass = *fields.pass;
+		const double edge_fade = m_input.grass_look.globals.edge_fade;
+		const std::int64_t salt = static_cast<std::int64_t>(js_round(pass.seed)) * pass_salt;
+		const double density = pass.density / density_percent;
+		const double strength = pass.noise ? pass.patchiness : 0.0;
+		const double size = pass.patch_size;
+		const double spacing = std::max(spacing_min, pass.spacing);
+		const double tuft_max = std::max(1.0, js_round(pass.tuft_size));
+		const double height_min = std::min(pass.height_min, pass.height_max);
+		const double height_max = std::max(pass.height_min, pass.height_max);
+		const double flick = pass.flicker * flicker_share;
+		const bool has_field = fields.mounds || fields.bald;
+		const int cell_left = cell_x * tile_px;
+		const int cell_top = cell_y * tile_px;
+		const std::int64_t grid_x0 = floor_to_int(cell_left / spacing) - 1;
+		const std::int64_t grid_x1 = floor_to_int((cell_left + tile_px) / spacing) + 1;
+		const std::int64_t grid_y0 = floor_to_int(cell_top / spacing) - 1;
+		const std::int64_t grid_y1 = floor_to_int((cell_top + tile_px) / spacing) + 1;
+		const auto max_height = static_cast<double>(max_blade_px);
+		for (std::int64_t gy = grid_y0; gy <= grid_y1; ++gy)
+		{
+			for (std::int64_t gx = grid_x0; gx <= grid_x1; ++gx)
+			{
+				const auto site_x = static_cast<int>(
+					std::floor(static_cast<double>(gx) * spacing + hash(gx, gy, salt + salt_site_x) * spacing));
+				const auto site_y = static_cast<int>(
+					std::floor(static_cast<double>(gy) * spacing + hash(gx, gy, salt + salt_site_y) * spacing));
+				if (site_x < cell_left || site_x >= cell_left + tile_px || site_y < cell_top
+				    || site_y >= cell_top + tile_px)
+				{
+					continue; // another cell's tuft
+				}
+				const std::uint8_t site_pixel = mask_at(site_x, site_y);
+				if (site_pixel == pixel_bare || (pass.dense_only && site_pixel != pixel_dense))
+				{
+					continue;
+				}
+				const auto site_at = static_cast<std::size_t>(region_index(site_x, site_y));
+				const double edge = std::min(1.0, m_interior[site_at] * edge_gain);
+				const double clump =
+					strength > 0.0 ? clump_at(site_x, site_y, size, m_input.map_seed + salt) : 1.0;
+				const bool forced = pass.dense_overrides_bald && site_pixel == pixel_dense;
+				if (has_field)
+				{
+					fill_field(fields, site_x, site_y);
+				}
+				const bald_value bald = forced || !fields.bald ? bald_value{1.0, 0.0}
+				                                               : bald_value{fields.grow[site_at], fields.near[site_at]};
+				double mound_value = fields.mounds ? fields.dome[site_at] : 0.0;
+				if (fields.mounds && forced)
+				{
+					mound_value = std::max(mound_value, dense_forced_dome);
+				}
+				const double mound_gate = fields.mounds ? (mound_value > 0.0 ? 1.0 : 0.0) : 1.0;
+				const double keep = density * (1.0 - strength + strength * clump * clump_gain) * lift(edge, edge_fade)
+				                    * bald.grow * mound_gate;
+				const double keep_roll = hash(gx, gy, salt + salt_keep);
+				if (keep_roll >= keep)
+				{
+					// a stray: one or two short blades on bald ground, densest near its edge
+					const double stray_roll = hash(gx, gy, salt + salt_stray);
+					const double stray_chance = pass.stray_blades * stray_share * bald.near;
+					if (bald.grow < 1.0 && stray_roll < stray_chance)
+					{
+						// its own rank under Density, as a tuft's: a lower Density thins the strays too
+						const auto stray_keep = static_cast<float>(stray_roll / stray_chance);
+						const int strays = 1 + (hash(gx, gy, salt + salt_stray_pair) < stray_pair_share ? 1 : 0);
+						for (int k = 0; k < strays; ++k)
+						{
+							const int x = site_x + k;
+							const int y = site_y;
+							if (!root_allowed(x, y, pass.dense_only))
+							{
+								continue;
+							}
+							const double key = hash(x, y, salt + salt_flicker);
+							blade made;
+							made.x = x;
+							made.y = y;
+							made.height = static_cast<std::uint8_t>(std::max(
+								1.0, std::min(max_height, js_round(height_min + stray_height_spread
+								                                                    * hash(gx + k, gy, salt + salt_stray_height)))));
+							made.lean = static_cast<float>((hash(x, y, salt + salt_lean) - half) * lean_jitter * stray_lean_scale);
+							made.phase = static_cast<float>(hash(gx, gy, salt + salt_phase) * two_pi);
+							made.sway = static_cast<float>(pass.sway * stray_sway_share);
+							made.gust_gain = 1.0f;
+							made.thin = static_cast<float>(hash(gx, gy, salt + salt_thin));
+							made.keep = stray_keep;
+							made.flicker = key < flick ? static_cast<float>(key) : -1.0f;
+							out.push_back(made);
+						}
+					}
+					continue;
+				}
+				// a fuller tuft in a dense patch, a thin one at the edge
+				const double fullness = (1.0 - strength + strength * (fullness_low + fullness_spread * clump)) * lift(edge, edge_fade);
+				const int count = static_cast<int>(std::max(
+					1.0, std::min(tuft_max, js_round(tuft_max * fullness
+					                                 * (count_low + count_spread * hash(gx, gy, salt + salt_count))))));
+				const double radius = std::min(static_cast<double>(max_tuft_radius),
+				                               std::min(spacing * tuft_radius_share,
+				                                        tuft_radius_base + std::sqrt(static_cast<double>(count)) * tuft_radius_per_root));
+				const double tall = (height_min + (height_max - height_min) * hash(gx, gy, salt + salt_tall))
+				                    * (1.0 - strength + strength * (tuft_height_low + (tuft_height_high - tuft_height_low) * clump))
+				                    * lift(std::min(1.0, edge * edge_height_share + edge_height_floor), edge_fade);
+				const double tuft_phase = hash(gx, gy, salt + salt_phase) * two_pi;
+				const double tuft_amp = tuft_amp_low + tuft_amp_spread * hash(gx, gy, salt + salt_amp);
+				const double tuft_lean_value = (hash(gx, gy, salt + salt_tuft_lean) - half) * tuft_lean;
+				const double tuft_gust = tuft_gust_low + tuft_gust_spread * hash(gx, gy, salt + salt_tuft_gust);
+				// baked at full Density: a lower one keeps the tuft while roll < keep x share (the old bake-time threshold)
+				const auto tuft_keep = static_cast<float>(keep_roll / keep);
+				for (int k = 0; k < count; ++k)
+				{
+					const double angle = hash(gx * site_spread + k, gy, salt + salt_angle) * two_pi;
+					const double r = radius * std::sqrt(hash(gx, gy * site_spread + k, salt + salt_radius));
+					const double offset_x = std::cos(angle) * r;
+					const double offset_y = std::sin(angle) * r * tuft_flatten;
+					const int x = site_x + static_cast<int>(js_round(offset_x));
+					const int y = site_y + static_cast<int>(js_round(offset_y));
+					if (!root_allowed(x, y, pass.dense_only))
+					{
+						continue;
+					}
+					const double rim = radius > 0.0 ? r / radius : 0.0;
+					const double jitter = jitter_low + jitter_spread * hash(x, y, salt + salt_jitter);
+					double height = 0.0;
+					double dome_lean = 0.0;
+					if (fields.mounds)
+					{
+						// the mound's dome at this blade's own root: tallest at the centre, short at the rim
+						fill_field(fields, x, y);
+						const auto root_at = static_cast<std::size_t>(region_index(x, y));
+						const double value = forced ? std::max(fields.dome[root_at], dense_forced_dome) : fields.dome[root_at];
+						if (value <= 0.0)
+						{
+							continue;
+						}
+						height = std::max(1.0, std::min(max_height, js_round(height_max * value
+						                                                     * (mound_height_low + mound_height_spread
+						                                                        * hash(x, y, salt + salt_jitter)))));
+						dome_lean = fields.lean[root_at] * pass.dome_lean * dome_lean_px;
+					}
+					else
+					{
+						height = std::max(1.0, std::min(max_height, js_round(tall * (1.0 + tuft_centre_tall * (1.0 - rim)) * jitter)));
+					}
+					const double fan = radius > 0.0 ? (offset_x / radius) * pass.fan * fan_px : 0.0;
+					const double key = hash(x, y, salt + salt_flicker);
+					blade made;
+					made.x = x;
+					made.y = y;
+					made.height = static_cast<std::uint8_t>(height);
+					made.lean = static_cast<float>(tuft_lean_value + fan + dome_lean
+					                               + (hash(x, y, salt + salt_lean) - half) * lean_jitter);
+					made.phase = static_cast<float>(tuft_phase + (hash(k, gx, salt + salt_blade_phase) - half) * blade_phase_spread);
+					made.sway = static_cast<float>(pass.sway * tuft_amp
+					                               * (blade_sway_low + blade_sway_spread * hash(k, gy, salt + salt_blade_sway)));
+					made.gust_gain = static_cast<float>(tuft_gust);
+					made.thin = static_cast<float>(hash(gx, gy, salt + salt_thin));
+					made.keep = tuft_keep;
+					made.flicker = key < flick ? static_cast<float>(key) : -1.0f;
+					out.push_back(made);
+				}
+			}
+		}
+	}
+
+	void chunk_baker::bake_ground_tint(bake_output& out)
+	{
+		const look_globals& globals = m_input.grass_look.globals;
+		bool used = false;
+		for (const field& pass_field : m_fields)
+		{
+			used = used || pass_field.mounds || pass_field.bald;
+		}
+		if (!used || !(globals.bald_tint > 0.0 || globals.mound_shade > 0.0))
+		{
+			return; // sim.js groundLayer's `live`
+		}
+		out.tint.assign(static_cast<std::size_t>(chunk_px) * chunk_px * rgba_bytes, 0);
+		bool any = false;
+		const int left = m_input.chunk_x * chunk_px;
+		const int top = m_input.chunk_y * chunk_px;
+		for (int y = 0; y < chunk_px; ++y)
+		{
+			for (int x = 0; x < chunk_px; ++x)
+			{
+				const int world_x = left + x;
+				const int world_y = top + y;
+				const std::uint8_t pixel = mask_at(world_x, world_y);
+				if (pixel == pixel_bare)
+				{
+					continue;
+				}
+				const auto at = static_cast<std::size_t>(region_index(world_x, world_y));
+				double grow = 1.0;
+				double dome = -1.0;
+				for (field& pass_field : m_fields)
+				{
+					if (!pass_field.mounds && !pass_field.bald)
+					{
+						continue;
+					}
+					if (pass_field.pass->dense_only && pixel != pixel_dense)
+					{
+						continue;
+					}
+					const bool forced = pass_field.pass->dense_overrides_bald && pixel == pixel_dense;
+					fill_field(pass_field, world_x, world_y);
+					if (pass_field.bald && !forced)
+					{
+						grow = std::min(grow, pass_field.grow[at]);
+					}
+					if (pass_field.mounds)
+					{
+						dome = std::max(dome, forced ? dense_forced_dome : pass_field.dome[at]);
+					}
+				}
+				const double dirt = globals.bald_tint * bald_tint_alpha * (1.0 - grow);
+				const double shade = dome < 0.0 ? 0.0 : globals.mound_shade * mound_shade_alpha * (1.0 - dome) * grow;
+				const double alpha = dirt + shade * (1.0 - dirt);
+				if (alpha <= 0.0)
+				{
+					continue;
+				}
+				const double share = dirt / alpha;
+				const std::size_t texel = (static_cast<std::size_t>(y) * chunk_px + x) * rgba_bytes;
+				for (std::size_t channel = 0; channel < dirt_rgb.size(); ++channel)
+				{
+					out.tint[texel + channel] = static_cast<std::uint8_t>(js_round(dirt_rgb[channel] * share));
+				}
+				out.tint[texel + dirt_rgb.size()] = static_cast<std::uint8_t>(js_round(channel_full * alpha));
+				any = true;
+			}
+		}
+		if (!any)
+		{
+			out.tint.clear();
+		}
+	}
+
+	bake_output chunk_baker::run()
+	{
+		bake_output out;
+		blur_interior();
+		const std::size_t region_pixels = m_input.mask.size();
+		m_fields.reserve(m_input.grass_look.passes.size());
+		for (const pass_params& pass : m_input.grass_look.passes)
+		{
+			field made;
+			made.pass = &pass;
+			made.salt = m_input.map_seed + static_cast<std::int64_t>(js_round(pass.seed)) * pass_salt;
+			made.mounds = pass.clumps;
+			made.bald = pass.bald_coverage > 0.0;
+			if (made.mounds || made.bald)
+			{
+				made.ready.assign(region_pixels, 0);
+			}
+			if (made.mounds)
+			{
+				made.dome.assign(region_pixels, 0.0);
+				made.lean.assign(region_pixels, 0.0);
+			}
+			if (made.bald)
+			{
+				made.grow.assign(region_pixels, 1.0);
+				made.near.assign(region_pixels, 0.0);
+				if (pass.bald_coverage < 1.0)
+				{
+					made.bald_threshold = bald_threshold(pass.bald_coverage, pass.bald_size, made.salt + salt_bald_field);
+				}
+			}
+			m_fields.push_back(std::move(made));
+		}
+		std::vector<blade> cell_blades;
+		for (int cy = 0; cy < chunk_tiles; ++cy)
+		{
+			for (int cx = 0; cx < chunk_tiles; ++cx)
+			{
+				const int cell = cy * chunk_tiles + cx;
+				out.cell_start[static_cast<std::size_t>(cell)] = static_cast<std::uint32_t>(out.blades.size());
+				cell_blades.clear();
+				const int cell_x = m_input.chunk_x * chunk_tiles + cx;
+				const int cell_y = m_input.chunk_y * chunk_tiles + cy;
+				if (cell_x * tile_px >= m_input.map_width_px || cell_y * tile_px >= m_input.map_height_px)
+				{
+					continue;
+				}
+				for (field& pass_field : m_fields)
+				{
+					bake_pass(cell_blades, cell_x, cell_y, pass_field);
+				}
+				// back to front inside the cell: a nearer blade overwrites a farther one (a stable sort, as sim.js's)
+				std::ranges::stable_sort(cell_blades, [](const blade& a, const blade& b)
+				                         { return a.y != b.y ? a.y < b.y : a.x < b.x; });
+				for (blade& made : cell_blades)
+				{
+					made.shade = static_cast<float>(1.0 + (hash(made.x, made.y, salt_shade) - half)
+					                                          * m_input.grass_look.globals.variance * variance_gain);
+					made.wave = static_cast<float>(made.x * wind_wave_x + made.y * wind_wave_y);
+					made.gust = static_cast<float>(made.x * gust_x + made.y * gust_y);
+					// the 2x2 ground patch the blade takes its colour from: only its grass px
+					const auto grass_at = [this](int x, int y) { return mask_at(x, y) != pixel_bare; };
+					made.patch = static_cast<std::uint8_t>(
+						(grass_at(made.x, made.y) ? patch_root : 0) | (grass_at(made.x + 1, made.y) ? patch_right : 0)
+						| (grass_at(made.x, made.y - 1) ? patch_above : 0)
+						| (grass_at(made.x + 1, made.y - 1) ? patch_above_right : 0));
+					out.blades.push_back(made);
+				}
+			}
+		}
+		out.cell_start[chunk_cells] = static_cast<std::uint32_t>(out.blades.size());
+		bake_ground_tint(out);
+		return out;
+	}
+
+}

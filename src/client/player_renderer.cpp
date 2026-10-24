@@ -185,6 +185,20 @@ namespace hb::client
 		draw_pose_silhouette(subject.look(), subject.action(), subject.animation_frame(), worn, x, y, tint, blend);
 	}
 
+	const shadow_caster::contact_shape* player_renderer::ground_contact(const game::entity& subject, bool lying)
+	{
+		const game::appearance& look = subject.look();
+		ensure_loaded(look.sex);
+		const sex_set& set = m_sets[look.sex % game::appearance_sex_count];
+		if (lying)
+		{
+			return set.body_shadow.contact_shape_of(static_cast<std::size_t>(subject.action()), subject.animation_frame(),
+			                                        shadow_caster::contact_extent::whole_body);
+		}
+		return set.body_shadow.contact_shape_of(subject.rest_action(), subject.rest_frame(),
+		                                        shadow_caster::contact_extent::feet);
+	}
+
 	void player_renderer::draw_pose_silhouette(const game::appearance& look, std::uint8_t action_id,
 	                                           std::size_t frame, std::span<const equipped_visual> worn, int x, int y,
 	                                           const color& tint, tint_blend blend)

@@ -43,6 +43,7 @@ namespace hb::client
 		m_refresh_rates = detect_refresh_rates(ctx.target);
 
 		m_controls.build(values(ctx)); // every catalog row's control, options filled and value seeded
+		m_controls.disable_unsupported(ctx.target);
 
 		// aspect only means something fullscreen: a window is exactly its resolution, nothing to letterbox
 		if (dropdown* aspect = m_controls.find(settings_catalog::setting_id::aspect_ratio).drop)
@@ -322,7 +323,7 @@ namespace hb::client
 		return std::max({apply, session, m_hotkeys.footer_need_width()});
 	}
 
-	int settings_dialog::page_height(settings_catalog::category which) const
+	int settings_dialog::page_height(settings_catalog::category which, std::size_t row_limit) const
 	{
 		if (which == settings_catalog::category::hotkeys)
 		{
@@ -331,9 +332,15 @@ namespace hb::client
 		// the SAME walk layout_rows and render_rows run; the Sound page's catalog rows start under its volume rows
 		const int table_top = which == settings_catalog::category::sound ? sound_volume_rows_height() : 0;
 		section_band_walk walk = m_rows.walk(table_top);
+		std::size_t walked = 0;
 		for (const bound_setting& row : m_controls.rows_of(which))
 		{
+			if (walked == row_limit)
+			{
+				break;
+			}
 			walk.next(row.def->section);
+			++walked;
 		}
 		return m_rows.height(walk);
 	}
@@ -343,7 +350,7 @@ namespace hb::client
 		const bool has_footer = which == settings_catalog::category::graphics ||
 		                        which == settings_catalog::category::system ||
 		                        which == settings_catalog::category::hotkeys;
-		return page_height(which) + 2 * pane_inset + (has_footer ? m_footer_band_h : 0);
+		return page_height(which, window_sizing_rows) + 2 * pane_inset + (has_footer ? m_footer_band_h : 0);
 	}
 
 	void settings_dialog::measure(screen_context& ctx)
@@ -379,8 +386,9 @@ namespace hb::client
 		m_content_w = inner_w;
 
 		build_category_list(style.left_width, ctx);
-		// the tallest the content gets is what the Graphics page needs with its Apply bar, so it fits whole and a
-		// taller page (Interface, Debug) scrolls in its pane; the list never scrolls, so it always fits
+		// the tallest the content gets is what the Graphics page's first window_sizing_rows rows need with its Apply bar;
+		// a taller page (Interface, Debug, Graphics past those rows) scrolls in its pane; the list never scrolls, so it
+		// always fits
 		const int list_need = m_categories.content_height() + 2 * list_pad_y + 2 * pane_inset;
 		const int page_cap = page_need_height(settings_catalog::category::graphics);
 		m_content_h = std::max(std::min(need_h, page_cap), list_need);

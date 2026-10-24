@@ -95,6 +95,8 @@ namespace hb::client
 		// a slider or action row's control stands disabled on a surface where the row cannot apply (the front-end page
 		// has no world for the sky rows)
 		void disable(settings_catalog::setting_id which);
+		// the rows this machine's renderer cannot honour stand disabled (the grass rows without the depth stamp)
+		void disable_unsupported(const renderer& target);
 
 	private:
 		struct slot

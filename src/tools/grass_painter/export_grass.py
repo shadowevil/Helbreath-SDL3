@@ -1,0 +1,152 @@
+"""Bake the grass masks and the saved look into one JSON for the client (data/grass_tiles.json).
+
+    python src/tools/grass_painter/export_grass.py [--out <path>]
+
+Default output: build/grass_painter/grass_tiles.json (nothing is put into a .hba here).
+
+Which tiles are written (the painter's own rule, grass_data.grass_model.tile_info / app.js grows()):
+- a painted mask (painted_grass.json) always wins, with its optional Dense layer;
+- otherwise the classifier's mask, only when confidence >= 75 % (grass_classify.QUALIFY) and a mask exists, after
+  grass_overrides.json is applied (not_grass drops the mask, not_auto holds it under the bar). An auto-mask has no Dense layer.
+- a painted tile with no grass pixel is not written (it grows nothing).
+
+Layout (authored-JSON rule: tab indent, no empty lines, LF): version, look (copied exactly as saved), view,
+object_displacement ({"default": 0, "objects": [{"display_id": n, "weight": w}]}, weight 0..1 scaling push strength
+only; buildings = the database category 'building' default to 1, the painter's saved edits win, zeros omitted), then
+tiles, one tile per line sorted by id: {"id": n, "rows": [32 hex rows]} or {"id": n, "full": true}, plus optional
+"dense": [32 hex rows]. A "full" tile means every pixel grows grass.
+
+view = the painter's view-option defaults: colour ("stretch" or "root"), decals ("object" sorts and occludes like the
+client, "ground" is flat), decals_block_roots (no roots under decals), roots_under_art (false = no roots under object
+art, trees exempt).
+"""
+
+import argparse
+import json
+import os
+import sys
+import time
+
+TOOL_DIR = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, TOOL_DIR)
+import grass_data as gd  # noqa: E402 - the store loader, the classifier results loader, the mask format
+import grass_classify as gc  # noqa: E402 - QUALIFY and the hand-check overrides
+
+OUT_VERSION = 1
+DEFAULT_OUT = os.path.join(gd.CACHE_DIR, "grass_tiles.json")
+FULL_ROW = "ffffffff"
+EMPTY_ROW = "00000000"
+# the painter's page defaults (index.tpl: colour, decals, decal-roots, art-roots)
+VIEW_DEFAULTS = {"colour": "stretch", "decals": "object", "decals_block_roots": True, "roots_under_art": False}
+
+
+class result_loader(gd.grass_model):
+	"""Only the classifier-results half of the painter's model (no map, art or hbacli needed)."""
+
+	def __init__(self):
+		self.results, self.review_items, self.results_stamp = {}, [], None
+
+
+def is_full(rows):
+	return all(r == FULL_ROW for r in rows)
+
+
+def has_pixels(rows):
+	return any(r != EMPTY_ROW for r in rows)
+
+
+def intersect_rows(dense, rows):
+	# Dense only counts where grass is set (app.js layeredMask)
+	return ["{:08x}".format(int(d, 16) & int(r, 16)) for d, r in zip(dense, rows)]
+
+
+def main():
+	parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+	parser.add_argument("--out", default=DEFAULT_OUT)
+	args = parser.parse_args()
+	started = time.perf_counter()
+	build_root = os.path.dirname(os.path.abspath(gd.CACHE_DIR))
+	if not os.path.abspath(args.out).startswith(build_root + os.sep):
+		sys.exit("--out must be under {}".format(build_root))
+
+	with open(gd.STORE_PATH, encoding="utf-8") as handle:
+		saved = json.load(handle)
+	look = saved.get("look")
+	if not isinstance(look, dict) or "globals" not in look:
+		sys.exit("painted_grass.json has no saved look (globals + passes); save one in the painter first")
+	painted, dense = {}, {}
+	for entry in saved.get("tiles", []):
+		gd.pd.rows_to_mask(entry["rows"])      # refuse to export a corrupt painting
+		painted[int(entry["id"])] = [r.lower() for r in entry["rows"]]
+		if entry.get("dense") is not None:
+			gd.pd.rows_to_mask(entry["dense"])
+			dense[int(entry["id"])] = [r.lower() for r in entry["dense"]]
+
+	loader = result_loader()
+	loader.load_results()          # sheets + hand-check overrides applied, as the painter does
+	auto = {tid: r["rows"] for tid, r in loader.results.items() if r["conf"] >= gc.QUALIFY and r.get("rows")}
+
+	chosen = {}
+	for tid in set(painted) | set(auto):
+		rows = painted[tid] if tid in painted else auto[tid]
+		if not has_pixels(rows):
+			continue
+		chosen[tid] = rows
+
+	lines = ["{", '\t"version": {},'.format(OUT_VERSION), '\t"look": {']
+	passes = look.get("passes")
+	globals_ = look.get("globals", {})
+	high = look.get("high")      # HB-0745: the High blade shape, copied as saved (absent = the client's defaults)
+	lines.append('\t\t"globals": {}{}'.format(json.dumps(globals_, sort_keys=True), "," if passes is not None or high is not None else ""))
+	if passes is not None:
+		lines.append('\t\t"passes": [')
+		lines.append(",\n".join("\t\t\t" + json.dumps(p, sort_keys=True) for p in passes))
+		lines.append("\t\t]" + ("," if high is not None else ""))
+	if high is not None:
+		lines.append('\t\t"high": {}'.format(json.dumps(high, sort_keys=True)))
+	lines.append("\t},")
+	lines.append('\t"view": {},'.format(json.dumps(VIEW_DEFAULTS)))
+	# HB-0745: per-object displacement; the building default comes from the database category, the user's edits win
+	world = gd.fd.load_world("auto")
+	buildings, mixed = gd.building_display_ids(world)
+	user_weights = gd.clean_displacement(saved.get("object_displacement", {}))
+	weights = gd.effective_displacement(world, user_weights)
+	lines.append('\t"object_displacement": {"default": 0, "objects": [')
+	lines.append(",\n".join('\t\t{{"display_id": {}, "weight": {}}}'.format(d, json.dumps(w)) for d, w in weights.items()))
+	lines.append("\t]},")
+	lines.append('\t"tiles": [')
+	counts = {"full": 0, "masked": 0, "dense": 0, "painted": 0, "auto": 0}
+	tile_lines = []
+	for tid in sorted(chosen):
+		rows = chosen[tid]
+		counts["painted" if tid in painted else "auto"] += 1
+		if is_full(rows):
+			body = '"id": {}, "full": true'.format(tid)
+			counts["full"] += 1
+		else:
+			body = '"id": {}, "rows": {}'.format(tid, json.dumps(rows))
+			counts["masked"] += 1
+		layer = intersect_rows(dense[tid], rows) if tid in painted and tid in dense else None
+		if layer is not None and has_pixels(layer):
+			body += ', "dense": {}'.format(json.dumps(layer))
+			counts["dense"] += 1
+		tile_lines.append("\t\t{" + body + "}")
+	lines.append(",\n".join(tile_lines))
+	lines += ["\t]", "}"]
+	text = "\n".join(line for line in lines if line != "") + "\n"
+	json.loads(text)      # the result must parse
+
+	os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
+	with open(args.out, "w", encoding="utf-8", newline="\n") as handle:
+		handle.write(text)
+	size = len(text.encode("utf-8"))
+	print("grass export: {} tiles (full {}, masked {}, with dense {}; painted {}, auto {})".format(
+		len(chosen), counts["full"], counts["masked"], counts["dense"], counts["painted"], counts["auto"]))
+	print("object displacement ({}): {} building display ids ({} also listed under another category), {} user edits, {} weighted objects written".format(
+		world.source, len(buildings), len(mixed), len(user_weights), len(weights)))
+	print("output: {} bytes -> {}".format(size, args.out))
+	print("run time: {:.2f} s".format(time.perf_counter() - started))
+
+
+if __name__ == "__main__":
+	main()

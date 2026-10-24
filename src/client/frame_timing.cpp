@@ -29,6 +29,8 @@ namespace hb::client
 			return "render_map";
 		case frame_section::render_fish:
 			return "render_fish";
+		case frame_section::render_grass:
+			return "render_grass";
 		case frame_section::render_smoke:
 			return "render_smoke";
 		case frame_section::render_items:
@@ -106,6 +108,8 @@ namespace hb::client
 			return "blend_lighten";
 		case frame_mark::blend_screen:
 			return "blend_screen";
+		case frame_mark::blend_mark:
+			return "blend_mark";
 		default:
 			return "unknown";
 		}

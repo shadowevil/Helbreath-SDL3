@@ -4,6 +4,7 @@
 #include "sprite.h"
 
 #include "shared/game/sprite_sheet.h"
+#include "shared/game/tile_geometry.h"
 #include "shared/util/claude_testing.h"
 
 #include <cstddef>
@@ -78,6 +79,9 @@ namespace hb::client
 		// caller tints (a shadow-mask hole, a depth stamp). Additive status overlays pass `blend` additive.
 		void draw_silhouette(renderer& target, std::size_t sheet, std::size_t frame, int sx, int sy,
 		                     const color& tint, tint_blend blend = tint_blend::alpha);
+		// Silhouettes built from here on are hard-edged: a pixel is fully in (alpha at least half) or out. The depth
+		// stamp's dropped-item mark needs it, so every marked pixel is marked whole (HB-0745).
+		void use_hard_edges() { m_hard_edges = true; }
 
 		[[nodiscard]] bool is_loaded() const
 		{
@@ -87,6 +91,29 @@ namespace hb::client
 		// The resident alpha of one pixel of (sheet, frame), in the frame's own coordinates; 0 outside it or when
 		// the sheet is not loaded. The see-through bubble asks whether an object's art covers a point.
 		[[nodiscard]] std::uint8_t alpha_at(std::size_t sheet, std::size_t frame, int frame_x, int frame_y) const;
+
+		// HB-0742: where the art touches the ground, as a mask in ANCHOR space (the grass bends away from it). The feet
+		// are the solid pixels just above the contact row; a body lying down touches with all of it.
+		enum class contact_extent : std::uint8_t
+		{
+			feet,
+			whole_body,
+		};
+		struct contact_shape
+		{
+			int left = 0; // the mask's top-left, relative to the draw anchor
+			int top = 0;
+			int width = 0;
+			int height = 0;
+			int centre_x = 0;                 // the anchor's centre column, relative to the draw anchor
+			std::vector<std::uint8_t> mask;   // width x height, 1 = solid
+		};
+		// Measured once per (sheet, frame, extent); nullptr for an empty frame. The pointer stays valid while this
+		// caster lives (a test build's pivot reload drops the sheet's entries).
+		[[nodiscard]] const contact_shape* contact_shape_of(std::size_t sheet, std::size_t frame,
+		                                                    contact_extent extent) const;
+		// Bumped whenever any caster drops contact shapes, so a holder of their pointers (grass_presses) lets go.
+		[[nodiscard]] static std::uint64_t contact_generation() { return s_contact_generation; }
 
 #ifdef DEF_CLAUDE_TESTING
 		// LIVE PIVOT RELOAD (pivot_reload.h): adopt fresh pivots for ONE sheet and drop its anchor-space bakes.
@@ -119,6 +146,9 @@ namespace hb::client
 
 		// Alpha at or above this is ground CONTACT - a solid midpoint no anti-aliased fringe can move.
 		static constexpr std::uint8_t contact_alpha_threshold = 128;
+		// contact_shape_of's feet read this many rows up from the contact row: a quarter tile, the feet and lower legs,
+		// where a body meets the grass
+		static constexpr int contact_band_rows = hb::shared::game::tile_pixels / 4;
 		// A pixel above this joins the silhouette with its own alpha as coverage, so thin edges cast part-
 		// shadows (16 matches the hitmask opacity threshold).
 		static constexpr std::uint8_t silhouette_min_alpha = 16;
@@ -132,6 +162,8 @@ namespace hb::client
 		// The bakes are RGBA8.
 		static constexpr std::size_t rgba_alpha_offset = 3;
 		static constexpr std::uint8_t white_channel = 255;
+		static constexpr std::uint8_t hard_edge_alpha = 128; // use_hard_edges: from here up a pixel is in
+		static constexpr std::uint8_t hard_edge_in = 255;
 		static constexpr int channel_max = 255;
 		static constexpr float channel_max_f = 255.0f;
 		// A cell key is (sheet << 32) | frame.
@@ -159,6 +191,16 @@ namespace hb::client
 		[[nodiscard]] static band_key band_key_of(std::size_t sheet, std::size_t frame,
 		                                          const shadow_bake_knobs& knobs);
 
+		// the first column of the anchor's tile-wide band, in frame space (entities centre on it, objects start at it)
+		[[nodiscard]] int anchor_band_left(const hb::shared::sprite_sheet::sprite_frame& frame) const;
+		// the lowest row with a solid pixel in columns [col_lo, col_hi); -1 when there is none
+		[[nodiscard]] static int lowest_contact_row(const alpha_sheet& sheet,
+		                                            const hb::shared::sprite_sheet::sprite_frame& frame, int col_lo,
+		                                            int col_hi);
+		// where the art meets its own tile: the anchor band's lowest solid row, else the whole frame's; -1 when empty
+		[[nodiscard]] int detected_contact_row(const alpha_sheet& sheet,
+		                                       const hb::shared::sprite_sheet::sprite_frame& frame) const;
+
 		// Builds and caches the band for (sheet, frame, knobs) under m_cache_mode; nullptr when the silhouette is
 		// empty.
 		baked_shadow* build(renderer& target, std::size_t sheet, std::size_t frame, const shadow_bake_knobs& knobs);
@@ -169,6 +211,19 @@ namespace hb::client
 		std::vector<alpha_sheet> m_sheets;
 		std::unordered_map<band_key, baked_shadow, band_key_hash> m_cache;
 		std::unordered_map<std::uint64_t, sprite> m_silhouettes; // same key; see build_silhouette
+		bool m_hard_edges = false;
+		struct contact_key
+		{
+			std::uint64_t cell = 0;
+			contact_extent extent = contact_extent::feet;
+			bool operator==(const contact_key&) const = default;
+		};
+		struct contact_key_hash
+		{
+			[[nodiscard]] std::size_t operator()(const contact_key& key) const;
+		};
+		mutable std::unordered_map<contact_key, contact_shape, contact_key_hash> m_contact_shapes; // contact_shape_of
+		static inline std::uint64_t s_contact_generation = 0; // main thread only, like the shapes
 		shadow_mode m_cache_mode = shadow_mode::off;             // the mode m_cache holds; a change drops it
 		shadow_anchor m_anchor = shadow_anchor::foot_center;
 	};

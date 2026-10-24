@@ -1,0 +1,109 @@
+#pragma once
+
+#include "grass_bake.h"
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <span>
+#include <string_view>
+#include <unordered_map>
+#include <vector>
+
+#include <nlohmann/json.hpp> // the readers take the parsed document
+
+namespace hb::client
+{
+
+	// The grass table, `data/grass_tiles.json` in general.hba (HB-0742): which ground tiles grow grass blades, per
+	// pixel, and the look they grow with, both baked by the grass painter's export (export_grass.py), so the client
+	// never reads tile art for it. Loaded once; a missing or corrupt file leaves it empty (no grass).
+	class grass_tiles
+	{
+	public:
+		static constexpr std::string_view data_entry = "data/grass_tiles.json";
+		static constexpr int tile_px = grass_bake::tile_px;
+		// one bit per pixel, bit (31 - x) of row y: the painter's 32 x 8-hex row format
+		using bit_rows = std::array<std::uint32_t, static_cast<std::size_t>(tile_px)>;
+
+		// How the blades draw, as the painter's view options (`view`).
+		struct view_options
+		{
+			double stretch_share = grass_bake::stretch_source_share; // colour from the pixels above the root; 0 = root
+			bool decals_block_roots = true;  // no roots where a decal's art covers the ground
+			bool roots_under_art = false;    // roots under an object's art (steps, porches); trees are always exempt
+		};
+
+		// The High quality blade's shape (`look.high`, HB-0745), tuned in the grass painter; each key is clamped to its
+		// range and a missing one keeps its default.
+		struct high_shape
+		{
+			static constexpr double blade_width_min = 1.0;
+			static constexpr double blade_width_max = 6.0;
+			static constexpr double taper_min = 0.2;
+			static constexpr double taper_max = 2.0;
+			static constexpr double midrib_min = 0.0;
+			static constexpr double midrib_max = 0.5;
+			double blade_width = 2.5; // the base width, world px
+			double taper = 0.6;       // the half width runs (1 - f)^taper from the root (f 0) to the tip (f 1)
+			double midrib = 0.18;     // the tone's lift on the centre line, falling off with the square of the distance
+		};
+
+		// How strongly a placed object bends the blades round its footprint (`object_displacement`, HB-0745): a weight
+		// per object display id over 0..1 scaling the press's strength, the rest at the block's default.
+		static constexpr double displace_weight_min = 0.0;
+		static constexpr double displace_weight_max = 1.0;
+		// How far an object's press reaches past its footprint (`look.object_reach`, HB-0745), a share of the tile's
+		// size: objects stand still, so their bend hugs the footprint (the toward-viewer extra scales the same way).
+		static constexpr double object_reach_min = 0.0;
+		static constexpr double object_reach_max = grass_bake::object_reach_max_share;
+		// 0, 0.02 and 0.05 compared in game (2026-10-24) and could not be told apart: the top of the user's "2-5% extra"
+		static constexpr double object_reach_default = 0.05;
+
+		// Parses the table; false (with one error line) when it is missing or not the expected shape.
+		bool load(const std::vector<std::uint8_t>& json_bytes);
+
+		[[nodiscard]] bool is_loaded() const { return m_loaded; }
+		[[nodiscard]] const grass_bake::look& look() const { return m_look; }
+		[[nodiscard]] const view_options& view() const { return m_view; }
+		[[nodiscard]] const high_shape& high() const { return m_high; }
+		[[nodiscard]] double object_reach() const { return m_object_reach; }
+		[[nodiscard]] double displace_weight(std::uint16_t display_id) const
+		{
+			const auto found = m_displace_weights.find(display_id);
+			return found != m_displace_weights.end() ? found->second : m_displace_default;
+		}
+		[[nodiscard]] std::size_t tile_count() const { return m_tiles.size(); }
+		[[nodiscard]] bool grows(std::uint16_t tile_id) const { return m_tiles.contains(tile_id); }
+		// One chunk's bake input from a map's tile ids (width x height tiles, row-major): the pixel classes
+		// (grass_bake::pixel_*) around the chunk, clamped to the map, and the look to bake. The client's grass_field and
+		// the grass_timing bench both build their bakes here.
+		[[nodiscard]] grass_bake::bake_input bake_input_for(int chunk_x, int chunk_y, std::span<const std::uint16_t> tile_ids,
+		                                                    int map_width, int map_height, std::int64_t map_seed,
+		                                                    const grass_bake::look& scaled) const;
+
+	private:
+		struct tile_mask
+		{
+			bit_rows grass{};
+			bit_rows dense{}; // counted only where the grass bit is set
+		};
+
+		[[nodiscard]] bool read_look(const nlohmann::json& document);
+		void read_view(const nlohmann::json& document);
+		[[nodiscard]] bool read_tiles(const nlohmann::json& document);
+		void read_high(const nlohmann::json& look_block);
+		void read_object_reach(const nlohmann::json& look_block);
+		void read_displacement(const nlohmann::json& document);
+
+		std::unordered_map<std::uint16_t, tile_mask> m_tiles;
+		grass_bake::look m_look{};
+		view_options m_view{};
+		high_shape m_high{};
+		double m_object_reach = object_reach_default;
+		std::unordered_map<std::uint16_t, double> m_displace_weights;
+		double m_displace_default = displace_weight_min; // an object not listed bends nothing
+		bool m_loaded = false;
+	};
+
+}

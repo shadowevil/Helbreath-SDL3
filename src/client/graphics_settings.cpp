@@ -35,6 +35,9 @@ namespace hb::client
 		constexpr client_config::name_table<light_tone, 2> light_tone_names{
 			{{light_tone::warm, "warm"}, {light_tone::neutral, "neutral"}}};
 
+		constexpr client_config::name_table<grass_quality, 2> grass_quality_names{
+			{{grass_quality::standard, "standard"}, {grass_quality::high, "high"}}};
+
 	} // namespace
 
 	void clamp_output_resolution(int& width, int& height)
@@ -98,6 +101,14 @@ namespace hb::client
 			settings.tap_marker = graphics.value("tap_marker", settings.tap_marker);
 			settings.animated_water = graphics.value("animated_water", settings.animated_water);
 			settings.ambient_fish = graphics.value("ambient_fish", settings.ambient_fish);
+			settings.grass = graphics.value("grass", settings.grass);
+			settings.grass_density = graphics.value("grass_density", settings.grass_density);
+			settings.grass_height = graphics.value("grass_height", settings.grass_height);
+			settings.grass_displacement = graphics.value("grass_displacement", settings.grass_displacement);
+			settings.grass_quality_choice = client_config::parse_name(
+				grass_quality_names,
+				graphics.value("grass_quality", client_config::name_of(grass_quality_names, settings.grass_quality_choice)),
+				settings.grass_quality_choice, "grass_quality");
 			// the retired "light_screen_blend" key (spells.md 4.79) is ignored and dropped on the next save
 			settings.action_bar_scale = graphics.value("action_bar_scale", settings.action_bar_scale);
 			settings.ui_scale = graphics.value("ui_scale", settings.ui_scale);
@@ -119,6 +130,8 @@ namespace hb::client
 			std::clamp(settings.action_bar_scale, min_action_bar_scale, max_action_bar_scale);
 		settings.ui_scale = std::clamp(settings.ui_scale, min_ui_scale, max_ui_scale);
 		settings.cursor_scale = std::clamp(settings.cursor_scale, min_cursor_scale, max_cursor_scale);
+		settings.grass_density = std::clamp(settings.grass_density, min_grass_share, max_grass_share);
+		settings.grass_height = std::clamp(settings.grass_height, min_grass_share, max_grass_share);
 		settings.world_antialiasing = snap_aa_strength(settings.world_antialiasing);
 		settings.ui_antialiasing = snap_aa_strength(settings.ui_antialiasing);
 		return settings;
@@ -142,6 +155,11 @@ namespace hb::client
 		graphics["tap_marker"] = settings.tap_marker;
 		graphics["animated_water"] = settings.animated_water;
 		graphics["ambient_fish"] = settings.ambient_fish;
+		graphics["grass"] = settings.grass;
+		graphics["grass_density"] = settings.grass_density;
+		graphics["grass_height"] = settings.grass_height;
+		graphics["grass_displacement"] = settings.grass_displacement;
+		graphics["grass_quality"] = client_config::name_of(grass_quality_names, settings.grass_quality_choice);
 		graphics["action_bar_scale"] = settings.action_bar_scale;
 		graphics["ui_scale"] = settings.ui_scale;
 		graphics["cursor_scale"] = settings.cursor_scale;

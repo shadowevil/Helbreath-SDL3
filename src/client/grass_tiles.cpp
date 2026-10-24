@@ -1,0 +1,386 @@
+#include "grass_tiles.h"
+#include "client_config.h"
+
+#include "shared/util/log.h"
+
+#include <algorithm>
+#include <charconv>
+#include <exception>
+#include <limits>
+#include <string>
+#include <system_error>
+
+namespace hb::client
+{
+	namespace
+	{
+		constexpr std::string_view look_key = "look";
+		constexpr std::string_view globals_key = "globals";
+		constexpr std::string_view passes_key = "passes";
+		constexpr std::string_view view_key = "view";
+		constexpr std::string_view tiles_key = "tiles";
+		constexpr std::string_view id_key = "id";
+		constexpr std::string_view rows_key = "rows";
+		constexpr std::string_view full_key = "full";
+		constexpr std::string_view dense_key = "dense";
+		constexpr std::string_view colour_key = "colour";
+		constexpr std::string_view colour_root = "root"; // the blade takes its root pixel's colour (no stretch)
+		constexpr std::string_view decals_key = "decals";
+		constexpr std::string_view decals_as_objects = "object"; // the client rule; "ground" is a painter preview only
+		constexpr std::string_view decals_block_roots_key = "decals_block_roots";
+		constexpr std::string_view roots_under_art_key = "roots_under_art";
+		constexpr std::string_view pass_mask_key = "mask";
+		constexpr std::string_view pass_mask_dense = "dense";
+		constexpr std::string_view pass_on_key = "on";
+		// the look's keys (painted_grass.json "look.globals" and "look.passes[]"), as the grass painter writes them
+		constexpr std::string_view global_speed_key = "speed";
+		constexpr std::string_view global_gust_key = "gust";
+		constexpr std::string_view global_variance_key = "variance";
+		constexpr std::string_view global_base_dark_key = "base_dark";
+		constexpr std::string_view global_tip_light_key = "tip_light";
+		constexpr std::string_view global_edge_fade_key = "edge_fade";
+		constexpr std::string_view global_bald_tint_key = "bald_tint";
+		constexpr std::string_view global_mound_shade_key = "mound_shade";
+		constexpr std::string_view pass_noise_key = "noise";
+		constexpr std::string_view pass_clumps_key = "clumps";
+		constexpr std::string_view pass_dense_overrides_bald_key = "dense_overrides_bald";
+		constexpr std::string_view pass_density_key = "density";
+		constexpr std::string_view pass_tuft_size_key = "tuft_size";
+		constexpr std::string_view pass_spacing_key = "spacing";
+		constexpr std::string_view pass_fan_key = "fan";
+		constexpr std::string_view pass_height_min_key = "height_min";
+		constexpr std::string_view pass_height_max_key = "height_max";
+		constexpr std::string_view pass_sway_key = "sway";
+		constexpr std::string_view pass_flicker_key = "flicker";
+		constexpr std::string_view pass_patchiness_key = "patchiness";
+		constexpr std::string_view pass_patch_size_key = "patch_size";
+		constexpr std::string_view pass_seed_key = "seed";
+		constexpr std::string_view pass_clump_radius_key = "clump_radius";
+		constexpr std::string_view pass_clump_variance_key = "clump_variance";
+		constexpr std::string_view pass_clump_merge_key = "clump_merge";
+		constexpr std::string_view pass_dome_shape_key = "dome_shape";
+		constexpr std::string_view pass_dome_lean_key = "dome_lean";
+		constexpr std::string_view pass_bald_coverage_key = "bald_coverage";
+		constexpr std::string_view pass_bald_size_key = "bald_size";
+		constexpr std::string_view pass_bald_edge_softness_key = "bald_edge_softness";
+		constexpr std::string_view pass_stray_blades_key = "stray_blades";
+		// look.high: the High blade's shape (HB-0745)
+		constexpr std::string_view high_key = "high";
+		constexpr std::string_view high_blade_width_key = "blade_width";
+		constexpr std::string_view high_taper_key = "taper";
+		constexpr std::string_view high_midrib_key = "midrib";
+		// look.object_reach: an object's press past its footprint, a share of the tile size (HB-0745)
+		constexpr std::string_view object_reach_key = "object_reach";
+		// object_displacement: {"default": w, "objects": [{"display_id": n, "weight": w}, ...]} (HB-0745)
+		constexpr std::string_view displacement_key = "object_displacement";
+		constexpr std::string_view displacement_default_key = "default";
+		constexpr std::string_view displacement_objects_key = "objects";
+		constexpr std::string_view displacement_display_id_key = "display_id";
+		constexpr std::string_view displacement_weight_key = "weight";
+		constexpr std::int64_t first_display_id = 1;
+		constexpr std::int64_t last_display_id = std::numeric_limits<std::uint16_t>::max();
+		constexpr std::size_t row_hex_digits = 8;
+		constexpr int hex_base = 16;
+		constexpr int msb_bit = 31;
+		constexpr std::uint32_t all_pixels = 0xFFFFFFFFU;
+		constexpr std::int64_t first_tile_id = 1; // 0 is "no tile"
+		constexpr std::int64_t last_tile_id = std::numeric_limits<std::uint16_t>::max();
+
+		// 32 rows of 8 hex digits into `out`; false when it is not that shape
+		[[nodiscard]] bool read_rows(const nlohmann::json& rows, grass_tiles::bit_rows& out)
+		{
+			if (!rows.is_array() || rows.size() != out.size())
+			{
+				return false;
+			}
+			for (std::size_t y = 0; y < out.size(); ++y)
+			{
+				const nlohmann::json& row = rows[y];
+				const std::string text = row.is_string() ? row.get<std::string>() : std::string{};
+				std::uint32_t bits = 0;
+				const std::from_chars_result parsed = std::from_chars(text.data(), text.data() + text.size(), bits, hex_base);
+				if (text.size() != row_hex_digits || parsed.ec != std::errc{} || parsed.ptr != text.data() + text.size())
+				{
+					return false;
+				}
+				out[y] = bits;
+			}
+			return true;
+		}
+
+		[[nodiscard]] double number_or(const nlohmann::json& block, std::string_view key, double fallback)
+		{
+			const auto found = block.find(key);
+			return found != block.end() && found->is_number() ? found->get<double>() : fallback;
+		}
+
+		[[nodiscard]] bool flag_or(const nlohmann::json& block, std::string_view key, bool fallback)
+		{
+			const auto found = block.find(key);
+			return found != block.end() && found->is_boolean() ? found->get<bool>() : fallback;
+		}
+	}
+
+	bool grass_tiles::load(const std::vector<std::uint8_t>& json_bytes)
+	{
+		m_tiles.clear();
+		m_look = grass_bake::look{};
+		m_view = view_options{};
+		m_high = high_shape{};
+		m_object_reach = object_reach_default;
+		m_displace_weights.clear();
+		m_displace_default = displace_weight_min;
+		m_loaded = false;
+		if (json_bytes.empty())
+		{
+			log::error("grass tiles: {} is missing - no grass blades", data_entry);
+			return false;
+		}
+		nlohmann::json document;
+		try
+		{
+			document = client_config::parse_with_comments(json_bytes.begin(), json_bytes.end());
+		}
+		catch (const std::exception& error)
+		{
+			log::error("grass tiles: {} parse failed: {} - no grass blades", data_entry, error.what());
+			return false;
+		}
+		if (!document.is_object() || !read_look(document) || !read_tiles(document))
+		{
+			return false; // logged by the reader
+		}
+		read_view(document);
+		read_high(document[look_key]);
+		read_object_reach(document[look_key]);
+		read_displacement(document);
+		m_loaded = true;
+		return true;
+	}
+
+	void grass_tiles::read_high(const nlohmann::json& look_block)
+	{
+		const auto high = look_block.find(high_key);
+		if (high == look_block.end() || !high->is_object())
+		{
+			return; // the defaults
+		}
+		m_high.blade_width = std::clamp(number_or(*high, high_blade_width_key, m_high.blade_width),
+		                                high_shape::blade_width_min, high_shape::blade_width_max);
+		m_high.taper = std::clamp(number_or(*high, high_taper_key, m_high.taper), high_shape::taper_min,
+		                          high_shape::taper_max);
+		m_high.midrib = std::clamp(number_or(*high, high_midrib_key, m_high.midrib), high_shape::midrib_min,
+		                           high_shape::midrib_max);
+	}
+
+	void grass_tiles::read_object_reach(const nlohmann::json& look_block)
+	{
+		m_object_reach =
+			std::clamp(number_or(look_block, object_reach_key, m_object_reach), object_reach_min, object_reach_max);
+	}
+
+	void grass_tiles::read_displacement(const nlohmann::json& document)
+	{
+		const auto block = document.find(displacement_key);
+		if (block == document.end() || !block->is_object())
+		{
+			return; // no object bends the grass
+		}
+		m_displace_default = std::clamp(number_or(*block, displacement_default_key, m_displace_default),
+		                                displace_weight_min, displace_weight_max);
+		const auto objects = block->find(displacement_objects_key);
+		if (objects == block->end() || !objects->is_array())
+		{
+			return;
+		}
+		std::size_t dropped = 0;
+		for (const nlohmann::json& entry : *objects)
+		{
+			const auto id = entry.is_object() ? entry.find(displacement_display_id_key) : entry.end();
+			const auto weight = entry.is_object() ? entry.find(displacement_weight_key) : entry.end();
+			if (id == entry.end() || !id->is_number_integer() || id->get<std::int64_t>() < first_display_id
+			    || id->get<std::int64_t>() > last_display_id || weight == entry.end() || !weight->is_number())
+			{
+				++dropped;
+				continue;
+			}
+			m_displace_weights.insert_or_assign(static_cast<std::uint16_t>(id->get<std::int64_t>()),
+			                                    std::clamp(weight->get<double>(), displace_weight_min, displace_weight_max));
+		}
+		if (dropped > 0)
+		{
+			log::warning("grass tiles: {} has {} malformed object_displacement entries - those take the default",
+			             data_entry, dropped);
+		}
+	}
+
+	bool grass_tiles::read_look(const nlohmann::json& document)
+	{
+		const auto look_block = document.find(look_key);
+		if (look_block == document.end() || !look_block->is_object() || !look_block->contains(globals_key)
+		    || !(*look_block)[globals_key].is_object() || !look_block->contains(passes_key)
+		    || !(*look_block)[passes_key].is_array())
+		{
+			log::error("grass tiles: {} needs \"look\" with \"globals\" and \"passes\" - no grass blades", data_entry);
+			return false;
+		}
+		const nlohmann::json& globals = (*look_block)[globals_key];
+		grass_bake::look_globals read{};
+		read.speed = number_or(globals, global_speed_key, read.speed);
+		read.gust = number_or(globals, global_gust_key, read.gust);
+		read.variance = number_or(globals, global_variance_key, read.variance);
+		read.base_dark = number_or(globals, global_base_dark_key, read.base_dark);
+		read.tip_light = number_or(globals, global_tip_light_key, read.tip_light);
+		read.edge_fade = number_or(globals, global_edge_fade_key, read.edge_fade);
+		read.bald_tint = number_or(globals, global_bald_tint_key, read.bald_tint);
+		read.mound_shade = number_or(globals, global_mound_shade_key, read.mound_shade);
+		m_look.globals = read;
+		for (const nlohmann::json& block : (*look_block)[passes_key])
+		{
+			if (!block.is_object() || !flag_or(block, pass_on_key, true))
+			{
+				continue; // a pass switched off in the painter grows nothing
+			}
+			grass_bake::pass_params pass{};
+			const auto mask = block.find(pass_mask_key);
+			pass.dense_only = mask != block.end() && mask->is_string() && mask->get<std::string>() == pass_mask_dense;
+			pass.noise = flag_or(block, pass_noise_key, pass.noise);
+			pass.clumps = flag_or(block, pass_clumps_key, pass.clumps);
+			pass.dense_overrides_bald = flag_or(block, pass_dense_overrides_bald_key, pass.dense_overrides_bald);
+			pass.density = number_or(block, pass_density_key, pass.density);
+			pass.tuft_size = number_or(block, pass_tuft_size_key, pass.tuft_size);
+			pass.spacing = number_or(block, pass_spacing_key, pass.spacing);
+			pass.fan = number_or(block, pass_fan_key, pass.fan);
+			pass.height_min = number_or(block, pass_height_min_key, pass.height_min);
+			pass.height_max = number_or(block, pass_height_max_key, pass.height_max);
+			pass.sway = number_or(block, pass_sway_key, pass.sway);
+			pass.flicker = number_or(block, pass_flicker_key, pass.flicker);
+			pass.patchiness = number_or(block, pass_patchiness_key, pass.patchiness);
+			pass.patch_size = number_or(block, pass_patch_size_key, pass.patch_size);
+			pass.seed = number_or(block, pass_seed_key, pass.seed);
+			pass.clump_radius = number_or(block, pass_clump_radius_key, pass.clump_radius);
+			pass.clump_variance = number_or(block, pass_clump_variance_key, pass.clump_variance);
+			pass.clump_merge = number_or(block, pass_clump_merge_key, pass.clump_merge);
+			pass.dome_shape = number_or(block, pass_dome_shape_key, pass.dome_shape);
+			pass.dome_lean = number_or(block, pass_dome_lean_key, pass.dome_lean);
+			pass.bald_coverage = number_or(block, pass_bald_coverage_key, pass.bald_coverage);
+			pass.bald_size = number_or(block, pass_bald_size_key, pass.bald_size);
+			pass.bald_edge_softness = number_or(block, pass_bald_edge_softness_key, pass.bald_edge_softness);
+			pass.stray_blades = number_or(block, pass_stray_blades_key, pass.stray_blades);
+			m_look.passes.push_back(pass);
+		}
+		return true;
+	}
+
+	void grass_tiles::read_view(const nlohmann::json& document)
+	{
+		const auto view = document.find(view_key);
+		if (view == document.end() || !view->is_object())
+		{
+			return; // the painter's defaults
+		}
+		const auto colour = view->find(colour_key);
+		if (colour != view->end() && colour->is_string() && colour->get<std::string>() == colour_root)
+		{
+			m_view.stretch_share = 0.0;
+		}
+		const auto decals = view->find(decals_key);
+		if (decals != view->end() && decals->is_string() && decals->get<std::string>() != decals_as_objects)
+		{
+			log::warning("grass tiles: {} view decals \"{}\" is a painter preview - the client sorts decals as objects",
+			             data_entry, decals->get<std::string>());
+		}
+		m_view.decals_block_roots = flag_or(*view, decals_block_roots_key, m_view.decals_block_roots);
+		m_view.roots_under_art = flag_or(*view, roots_under_art_key, m_view.roots_under_art);
+	}
+
+	bool grass_tiles::read_tiles(const nlohmann::json& document)
+	{
+		const auto tiles = document.find(tiles_key);
+		if (tiles == document.end() || !tiles->is_array())
+		{
+			log::error("grass tiles: {} needs a \"tiles\" array - no grass blades", data_entry);
+			return false;
+		}
+		std::size_t dropped = 0;
+		for (const nlohmann::json& entry : *tiles)
+		{
+			const auto id = entry.is_object() ? entry.find(id_key) : entry.end();
+			if (!entry.is_object() || id == entry.end() || !id->is_number_integer() || id->get<std::int64_t>() < first_tile_id
+			    || id->get<std::int64_t>() > last_tile_id)
+			{
+				++dropped;
+				continue;
+			}
+			tile_mask mask{};
+			if (flag_or(entry, full_key, false))
+			{
+				mask.grass.fill(all_pixels);
+			}
+			else if (!entry.contains(rows_key) || !read_rows(entry[rows_key], mask.grass))
+			{
+				++dropped;
+				continue;
+			}
+			if (entry.contains(dense_key) && !read_rows(entry[dense_key], mask.dense))
+			{
+				mask.dense.fill(0); // a malformed Dense layer is dropped; its grass stays
+				++dropped;
+			}
+			m_tiles.insert_or_assign(static_cast<std::uint16_t>(id->get<std::int64_t>()), mask);
+		}
+		if (dropped > 0)
+		{
+			log::warning("grass tiles: {} has {} malformed tile entries - those tiles grow no grass", data_entry, dropped);
+		}
+		return true;
+	}
+
+	grass_bake::bake_input grass_tiles::bake_input_for(int chunk_x, int chunk_y, std::span<const std::uint16_t> tile_ids,
+	                                                   int map_width, int map_height, std::int64_t map_seed,
+	                                                   const grass_bake::look& scaled) const
+	{
+		grass_bake::bake_input input;
+		input.chunk_x = chunk_x;
+		input.chunk_y = chunk_y;
+		input.map_width_px = map_width * tile_px;
+		input.map_height_px = map_height * tile_px;
+		input.region_x = std::max(0, chunk_x * grass_bake::chunk_px - grass_bake::region_pad_px);
+		input.region_y = std::max(0, chunk_y * grass_bake::chunk_px - grass_bake::region_pad_px);
+		const int right = std::min(input.map_width_px, (chunk_x + 1) * grass_bake::chunk_px + grass_bake::region_pad_px);
+		const int bottom = std::min(input.map_height_px, (chunk_y + 1) * grass_bake::chunk_px + grass_bake::region_pad_px);
+		input.region_width = std::max(0, right - input.region_x);
+		input.region_height = std::max(0, bottom - input.region_y);
+		input.mask.assign(static_cast<std::size_t>(input.region_width) * input.region_height, grass_bake::pixel_bare);
+		input.map_seed = map_seed;
+		input.grass_look = scaled;
+		for (int y = input.region_y; y < bottom; ++y)
+		{
+			const int tile_y = y / tile_px;
+			const auto row_in_tile = static_cast<std::size_t>(y % tile_px);
+			std::uint8_t* row = input.mask.data() + static_cast<std::size_t>(y - input.region_y) * input.region_width;
+			// one tile's run of the row at a time: a single table lookup each
+			for (int x = input.region_x; x < right;)
+			{
+				const int tile_x = x / tile_px;
+				const int run_end = std::min(right, (tile_x + 1) * tile_px);
+				const auto found = m_tiles.find(tile_ids[static_cast<std::size_t>(tile_y) * map_width + tile_x]);
+				if (found != m_tiles.end())
+				{
+					const std::uint32_t grass = found->second.grass[row_in_tile];
+					const std::uint32_t dense = found->second.dense[row_in_tile] & grass;
+					for (int px = x; px < run_end; ++px)
+					{
+						const std::uint32_t bit = 1U << (msb_bit - px % tile_px);
+						row[px - input.region_x] = (dense & bit) != 0   ? grass_bake::pixel_dense
+						                           : (grass & bit) != 0 ? grass_bake::pixel_grass
+						                                                : grass_bake::pixel_bare;
+					}
+				}
+				x = run_end;
+			}
+		}
+		return input;
+	}
+
+}

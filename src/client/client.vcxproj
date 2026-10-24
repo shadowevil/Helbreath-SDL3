@@ -267,6 +267,21 @@
     <ClCompile Include="ground_ring.cpp" />
     <ClCompile Include="world_label.cpp" />
     <ClCompile Include="in_game_screen_fishing.cpp" />
+    <ClCompile Include="in_game_screen_grass.cpp" />
+    <!-- The grass bake: optimized even in Debug, as stb_vorbis.c above. Set for the per-frame fill (HB-0742 audit:
+         4.6 to 1.5-1.8 ms), which moved to the GPU (HB-0745); the chunk bake on its workers keeps it. /O2
+         conflicts with /ZI, /RTC1 and /JMC, so those drop to /Zi and off for this file alone. -->
+    <ClCompile Include="grass_bake.cpp">
+      <Optimization Condition="'$(Configuration)'=='Debug'">MaxSpeed</Optimization>
+      <InlineFunctionExpansion Condition="'$(Configuration)'=='Debug'">AnySuitable</InlineFunctionExpansion>
+      <BasicRuntimeChecks Condition="'$(Configuration)'=='Debug'">Default</BasicRuntimeChecks>
+      <SupportJustMyCode Condition="'$(Configuration)'=='Debug'">false</SupportJustMyCode>
+      <DebugInformationFormat Condition="'$(Configuration)'=='Debug'">ProgramDatabase</DebugInformationFormat>
+    </ClCompile>
+    <ClCompile Include="grass_field.cpp" />
+    <ClCompile Include="sdl_grass.cpp" />
+    <ClCompile Include="grass_presses.cpp" />
+    <ClCompile Include="grass_tiles.cpp" />
     <ClCompile Include="water_bake.cpp" />
     <ClCompile Include="water_tiles.cpp" />
     <ClCompile Include="destination_aim.cpp" />
@@ -442,6 +457,14 @@
     <ClInclude Include="light_shaders.h" />
     <ClInclude Include="smoke_shader.h" />
     <ClInclude Include="water_shader.h" />
+    <ClInclude Include="grass_shader.h" />
+    <ClInclude Include="grass_compute_shaders.h" />
+    <ClInclude Include="grass_gpu.h" />
+    <ClInclude Include="sdl_grass.h" />
+    <ClInclude Include="grass_bake.h" />
+    <ClInclude Include="grass_field.h" />
+    <ClInclude Include="grass_presses.h" />
+    <ClInclude Include="grass_tiles.h" />
     <ClInclude Include="aa_shaders.h" />
     <ClInclude Include="light_source.h" />
     <ClInclude Include="light_tone.h" />
@@ -509,6 +532,11 @@
     <None Include="shaders\column_depth.hlsl" />
     <None Include="shaders\walk_behind.hlsl" />
     <None Include="shaders\bubble_fade.hlsl" />
+    <None Include="shaders\aa_sample.hlsl" />
+    <None Include="shaders\teleport_smoke.hlsl" />
+    <None Include="shaders\water_surface.hlsl" />
+    <None Include="shaders\grass_blades.hlsl" />
+    <None Include="shaders\grass_compute.hlsl" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="$(SolutionDir)src\shared\shared.vcxproj">
@@ -536,8 +564,9 @@
        copy of the shared .map files - and NOTHING else (no server db, no *.mapobj.json/
        *.maptele.json sidecars, no registries). bin/client IS the client asset root; the client
        and server share only compiled code, never a data tree. build/ is throw-away, so we also
-       pull the freshly built exe + runtime dlls out of it to keep bin/client self-contained. -->
-  <Target Name="DeployClientAssets" AfterTargets="Build">
+       pull the freshly built exe + runtime dlls out of it to keep bin/client self-contained.
+       /p:SkipClientDeploy=true builds to build/ only (bin/client may be in use by someone testing). -->
+  <Target Name="DeployClientAssets" AfterTargets="Build" Condition="'$(SkipClientDeploy)'!='true'">
     <Exec Command="python &quot;$(SolutionDir)src\tools\scripts\deploy_assets.py&quot; --side client --dest &quot;$(SolutionDir)bin\client&quot;" />
     <ItemGroup>
       <!-- The client's own non-system run-time DLLs, named explicitly: $(OutDir) is shared with the
