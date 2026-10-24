@@ -293,7 +293,11 @@ PM-run client is attached, or else names the value to set.
    - Range-check ids (`get<std::uint16_t>` wraps silently).
    - Warn on unknown keys.
    - This ships before any data that uses the new keys: an older client reading new data must not go dark.
-2. **View-cull object lights.** Today every map object is visited every frame.
+2. **View-cull object lights.** Today every map object is visited every frame. **As built (2026-10-23, PM decision):**
+   the cull is at the draw (`light_box_in_view`), not the gather: an off-view lamp still owns the shadow claim of a
+   caster near the view edge, and dropping it at the gather would hand that caster to the moon and change visible
+   shadows, which the user's "nothing in the lighting in-game has changed" goal forbids. The per-object gather visit
+   stays; tile lights do cull at the gather, with a caster margin.
 3. **`frames`:**
    - The gather calls `object_frame_now` (`in_game_screen_world_draw.cpp:121-130`) with the same time the draw uses.
      `gather_object_lights` gets `extra_seconds` passed in, as the draw does (`in_game_screen.cpp:2392`); otherwise

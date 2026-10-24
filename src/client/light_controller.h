@@ -37,6 +37,9 @@ namespace hb::client
 		// The row this light COMPARES at when that is not where it draws (a firefly up in its tree's canopy).
 		// Empty = derive from world_y. An optional, because a negative-sentinel version collided with real values.
 		std::optional<double> depth_row_override;
+		// The row the VISIBLE SOURCE (halo and core) compares at, when not the pool's: a lamp's flame sits in its own
+		// art, so it never compares nearer than that art's stamped row. Empty = the pool's row.
+		std::optional<double> source_depth_row;
 
 		// WHAT SHAPE, and how much. A radial is an ELLIPSE because the ground is seen at an angle; the lamps
 		// author both axes.
@@ -50,6 +53,9 @@ namespace hb::client
 		// The STEADY strength, which decides the light's shape and its shadow claim - a flicker must move
 		// neither.
 		float intensity = 1.0f;
+		// The POOL's own steady strength when authored apart from the flame (pool_brightness): it then owns the pool,
+		// the beam rung and the shadow claim, and `intensity` keeps the halo and core. Empty = `intensity`.
+		std::optional<float> pool_scale;
 		// The flame's instantaneous multiplier on BRIGHTNESS only (1.0 = not flickering).
 		float flicker_scale = 1.0f;
 
@@ -90,9 +96,16 @@ namespace hb::client
 			m_path_points.clear();
 		}
 
+		// The pool's steady strength (see light_emitter::pool_scale).
+		[[nodiscard]] static float pool_strength(const light_emitter& emitter)
+		{
+			return emitter.pool_scale.value_or(emitter.intensity);
+		}
+
+		// Kept while either its source or its pool gives light: a fixture at brightness 0 still lays its pool.
 		void push(const light_emitter& emitter)
 		{
-			if (emitter.intensity > 0.0f)
+			if (emitter.intensity > 0.0f || pool_strength(emitter) > 0.0f)
 			{
 				m_emitters.push_back(emitter);
 			}

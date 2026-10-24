@@ -29,6 +29,7 @@
 #include "cooking_dialog.h" // cooking_station_view (the open station's window state)
 #include "inventory_panel.h" // panel_item (the shared item-surface unit) + the static item tooltip
 #include "light_controller.h" // the frame's emitter list - what every light declares itself to
+#include "light_emitters.h"   // the authored fixture lights (objects, tiles, map spots)
 #include "light_field.h"      // the per-sprite sampling of the same emitters the light layer draws
 #include "light_source.h"
 #include "map_environment.h"
@@ -1001,6 +1002,21 @@ namespace hb::client
 		// occluder's edge from reading as a cliff, and one and a half rows is roughly the depth a sprite occupies.
 		static constexpr float pool_depth_softness = 1.5f;
 
+		// FIXTURE CULLING. A pool's reach grows with sqrt(flicker_scale), at most sqrt(1 + flame_flicker_max); this is
+		// the bound 1 + f / 2, which is never below that root (sqrt has no constexpr form).
+		static constexpr double flicker_reach_bound = 1.0 + static_cast<double>(light_emitters::flame_flicker_max) / 2.0;
+		// A rotated cone quad's box is at most sqrt(2) times its radius on each axis (the disc's is 1x), rounded up.
+		static constexpr float cone_quad_box_bound = 1.4143f;
+		// Screen px of slack on the draw cull, so a box exactly on the edge is still drawn.
+		static constexpr float light_cull_slack_pixels = 2.0f;
+		// Past a tile light's reach, how far off view it still gathers: a caster in its pool can be drawn in view while
+		// its foot point is not (the tallest body art), and must keep that light's shadow claim.
+		static constexpr double light_cull_caster_margin_pixels = 256.0;
+		// How far below the flame's cell the wall search looks for the floor, tiles.
+		static constexpr int wall_depth_search_rows = 8;
+		// The tile-light scan reports its cost only past this (a derived bake reports when costly).
+		static constexpr double tile_light_scan_report_ms = 2.0;
+
 		// A flame's pulse in -1..1: three close, incommensurate waves so it drifts rather than jitters.
 		[[nodiscard]] static double flame_noise(double t);
 		// Its three waves: weights summing to 1, incommensurate rates and arbitrary phases.
@@ -1023,6 +1039,8 @@ namespace hb::client
 
 		// A light's fractional row in stamp units; the override is optional because negative rows are valid.
 		[[nodiscard]] static float depth_row_of(const light_emitter& emitter, int view_tile_y);
+		// The row a visible source's halo and core compare at (light_emitter::source_depth_row, else the pool's).
+		[[nodiscard]] static float source_depth_row_of(const light_emitter& emitter, int view_tile_y);
 
 		// A sort row as a stamp tint: red the whole row, green the fraction (16 bits), alpha full = a sprite is here.
 		[[nodiscard]] static color depth_tint_for(double row, int view_tile_y);
@@ -1660,8 +1678,42 @@ namespace hb::client
 		// One path emitter's light; `amount` is this tier's share (spill in the light layer, excess in over-expose).
 		void draw_channel_light(renderer& target, const light_emitter& emitter, double amount);
 
-		// Pushes visible object-mounted lights onto the controller in world pixels, before anything consumes the list.
-		void gather_object_lights();
+		// The fixture lights (light_emitters.json) onto the controller, behind the one night switch both kinds share.
+		void gather_fixture_lights(double extra_seconds);
+		// Object-mounted lights, in world pixels, at the frame the object draws (`frames`, the frame's own pivot).
+		void gather_object_lights(double extra_seconds);
+		// Tile and map-spot lights from the map-load scan, row-culled to the view (rescanned after a reload).
+		void gather_tile_lights();
+		// The map-load scan (plans/tile_lighting.md 5.5): every lit cell of this map, row-sorted; map spots win over
+		// tile lights and an empty one removes its cell. Skipped on indoor maps and when nothing can light this map.
+		void scan_tile_lights();
+		// A lit cell's wall row: the first walkable row at or below the flame's cell (the floor in front of it).
+		[[nodiscard]] double wall_depth_row(int anchor_x, int anchor_y,
+		                                    const light_emitters::light_source_def& light) const;
+		// How far past its cell a tile light can reach, px: its farthest offset plus its pool and halo.
+		[[nodiscard]] static double tile_light_reach(const light_emitters::light_source_def& light);
+
+		// Where a fixture light compares in depth, as its gatherer knows it.
+		struct fixture_depth
+		{
+			int tile_x = 0;
+			int tile_y = 0;
+			std::optional<double> row_override; // a wall light's row; empty = the pool centre's
+			// the flame never compares nearer than this row (its own art's stamp); empty = the pool's row
+			std::optional<double> source_floor_row;
+		};
+		// ONE emitter from an authored light whose art top-left is (art_left, art_top) in world px; both gatherers.
+		[[nodiscard]] light_emitter make_emitter(const light_emitters::light_source_def& light, double art_left,
+		                                         double art_top, const fixture_depth& depth) const;
+		// The light_clock pin (testing builds), else nullopt: the one place both clocks below read it.
+		[[nodiscard]] std::optional<double> light_clock_pin() const;
+		// The clock a fixture's flicker and sway run on (pinned by light_clock in testing builds).
+		[[nodiscard]] double light_flicker_seconds() const;
+		// The time a fixture light picks its object's frame at: the draw's own instant (or the pin).
+		[[nodiscard]] double light_frame_seconds(double extra_seconds) const;
+		// Whether a screen-space box around (centre_x, centre_y) touches the view. An off-view pool or flame is skipped
+		// at the draw, where it adds nothing; it stays in the list, so no caster's shadow claim changes.
+		[[nodiscard]] bool light_box_in_view(float centre_x, float centre_y, float half_width, float half_height) const;
 		// The fireflies' glow, view-culled, at the same interpolated instant the bugs are drawn.
 		void gather_firefly_lights(double extra_seconds);
 		// Every treated body's authored LIGHT (statuses.json "light", status_light) - berserk's warm pool - so the
@@ -3241,6 +3293,17 @@ namespace hb::client
 		double m_ambient_life_seconds = 0.0;
 		// The object light switch (user, 2026-07-29): on or off, held as state for its hysteresis.
 		bool m_object_lights_on = false;
+		// One lit cell of the map-load scan; `lights` points into the emitter store, so a reload rescans first.
+		struct tile_light_spot
+		{
+			int tile_x = 0;
+			int tile_y = 0;
+			const light_emitters::object_lights* lights = nullptr;
+			std::vector<double> depth_rows; // per light: the map row it compares at
+		};
+		std::vector<tile_light_spot> m_tile_lights; // sorted by row, then column
+		std::uint32_t m_tile_lights_generation = 0; // the emitter store generation the scan read
+		double m_tile_light_reach_pixels = 0.0;     // the farthest any scanned light reaches past its cell
 		// Tree sway as last seen, and the ambient-clock times it changed (oldest first, the newest last), so each
 		// tree finishes its cycle before resting on wind frame 1, and waits on frame 1 for its cycle to rejoin.
 		bool m_tree_sway_seen = false;
@@ -3797,6 +3860,9 @@ namespace hb::client
 		[[nodiscard]] std::string agent_tile_to_screen(int tile_x, int tile_y);
 		[[nodiscard]] bool agent_walk_to(int tile_x, int tile_y, std::string& reply_json, std::string& error);
 		[[nodiscard]] std::string agent_set_time_of_day(std::optional<double> time01);
+		// light_clock (HB-0720): pins the fixture lights' clock (flicker, sway, light frame) for a pixel compare, or
+		// follows the ambient clock again on nullopt. The art's own animation keeps running.
+		[[nodiscard]] std::string agent_light_clock(std::optional<double> seconds);
 		// inject_message: queues the bridge-built server messages for the next pump, which dispatches them exactly
 		// as if the world socket had read them (HB-0395 - nothing in play sends a script's lines yet).
 		[[nodiscard]] std::string agent_inject_messages(const agent_world_request& request);
@@ -3848,6 +3914,8 @@ namespace hb::client
 		bool m_agent_god = false;            // HB-0724: the game's god wish, copied in by agent_attached
 		// set_time_of_day (HB-0319): the frozen sky t, or nullopt to follow the server's clock. Lighting only.
 		std::optional<double> m_agent_sky_time_override;
+		// light_clock (HB-0720): the pinned fixture-light clock, seconds; nullopt = the ambient-life clock.
+		std::optional<double> m_light_clock_pin;
 #endif
 		// When the local player's last entity_status_effects arrived; every countdown is measured from it.
 		std::chrono::steady_clock::time_point m_player_statuses_received_at{};

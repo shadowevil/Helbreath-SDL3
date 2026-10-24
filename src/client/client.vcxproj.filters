@@ -429,6 +429,9 @@
     <ClCompile Include="particle_system.cpp">
       <Filter>engine</Filter>
     </ClCompile>
+    <ClCompile Include="light_reload.cpp">
+      <Filter>application\testing</Filter>
+    </ClCompile>
     <ClCompile Include="pivot_reload.cpp">
       <Filter>application\testing</Filter>
     </ClCompile>
@@ -1056,6 +1059,9 @@
     </ClInclude>
     <ClInclude Include="particle_system.h">
       <Filter>engine</Filter>
+    </ClInclude>
+    <ClInclude Include="light_reload.h">
+      <Filter>application\testing</Filter>
     </ClInclude>
     <ClInclude Include="pivot_reload.h">
       <Filter>application\testing</Filter>

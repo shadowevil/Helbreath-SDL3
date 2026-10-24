@@ -938,6 +938,9 @@ namespace hb::client
 			}
 			reply_json = "{}";
 			return true;
+		case agent_world_command::light_clock:
+			reply_json = agent_light_clock(request.light_clock_seconds);
+			return true;
 		default:
 			error = "unknown world command";
 			return false;
@@ -1408,6 +1411,17 @@ namespace hb::client
 		reply["sky_time01"] = m_sky_time01;
 		// only a cycle map's light follows the clock; indoor and night maps hold their own
 		reply["map_light"] = std::string(map_environment::map_light_name(m_map_light));
+		return reply.dump();
+	}
+
+	std::string in_game_screen::agent_light_clock(std::optional<double> seconds)
+	{
+		m_light_clock_pin = seconds;
+		nlohmann::json reply;
+		reply["pinned"] = seconds.has_value();
+		reply["seconds"] = seconds ? nlohmann::json(*seconds) : nlohmann::json(nullptr);
+		// the clock it follows when unpinned, so a caller can pin "now" and compare against it
+		reply["ambient_seconds"] = m_ambient_life_seconds;
 		return reply.dump();
 	}
 

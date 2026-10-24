@@ -698,6 +698,9 @@ namespace hb::client
 		case command::reload_pivots:
 			run_reload_pivots(args, active_game, result, error);
 			break;
+		case command::reload_lights:
+			run_reload_lights(active_game, result, error);
+			break;
 		case command::screenshot:
 			run_screenshot(args, target, result, error);
 			break;
@@ -767,6 +770,7 @@ namespace hb::client
 		case command::path_bench:
 		case command::feed_push:
 		case command::fishing_auto_strike:
+		case command::light_clock:
 			run_world(args, which, active_game, result, error);
 			break;
 		case command::wait_for:
@@ -869,6 +873,18 @@ namespace hb::client
 		catch (const std::exception&)
 		{
 			error = "pivot reload serialization failed";
+		}
+	}
+
+	void agent_bridge::run_reload_lights(game& active_game, json& result, std::string& error)
+	{
+		try
+		{
+			result = json::parse(active_game.agent_reload_lights());
+		}
+		catch (const std::exception&)
+		{
+			error = "light reload serialization failed";
 		}
 	}
 
@@ -1414,6 +1430,34 @@ namespace hb::client
 		return true;
 	}
 
+	bool agent_bridge::read_light_clock(const json& args, agent_world_request& out, std::string& error)
+	{
+		const auto found = args.find("seconds");
+		if (found == args.end())
+		{
+			error = "light_clock needs 'seconds': a number to pin the light clock, or null to follow it again";
+			return false;
+		}
+		if (found->is_null())
+		{
+			out.light_clock_seconds.reset();
+			return true;
+		}
+		if (!found->is_number())
+		{
+			error = "seconds must be a number, or null";
+			return false;
+		}
+		const double seconds = found->get<double>();
+		if (!(seconds >= light_clock_min_seconds && seconds <= light_clock_max_seconds))
+		{
+			error = std::format("seconds must be in [{}, {}]", light_clock_min_seconds, light_clock_max_seconds);
+			return false;
+		}
+		out.light_clock_seconds = seconds;
+		return true;
+	}
+
 	bool agent_bridge::read_god(const json& args, agent_world_request& out, std::string& error)
 	{
 		const auto found = args.find("on");
@@ -1498,6 +1542,9 @@ namespace hb::client
 		case command::fishing_auto_strike:
 			out.command = agent_world_command::fishing_auto_strike;
 			return read_fishing_auto_strike(args, out, error);
+		case command::light_clock:
+			out.command = agent_world_command::light_clock;
+			return read_light_clock(args, out, error);
 		default:
 			error = "not a world command";
 			return false;

@@ -9,13 +9,17 @@
 #include "renderer.h"
 #include "sprite.h"
 
+#include "shared/game/map_file.h" // map_flags (the wall search)
 #include "shared/game/tile_geometry.h"
+#include "shared/util/log.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <optional>
 #include <span>
 #include <utility>
 #include <vector>
@@ -35,13 +39,13 @@ namespace hb::client
 
 	int in_game_screen::beam_rung_for(const light_emitter& emitter)
 	{
-		const double strength = std::clamp(static_cast<double>(emitter.intensity), 0.0, 1.0);
+		const double strength = std::clamp(static_cast<double>(light_controller::pool_strength(emitter)), 0.0, 1.0);
 		return static_cast<int>(std::lround(strength * (beam_ladder_steps - 1)));
 	}
 
 	float in_game_screen::pool_intensity(const light_emitter& emitter)
 	{
-		const float lit = emitter.intensity * emitter.flicker_scale;
+		const float lit = light_controller::pool_strength(emitter) * emitter.flicker_scale;
 		return emitter.visible_source ? static_cast<float>(lit * lit_source_pool_share) : lit;
 	}
 
@@ -111,6 +115,15 @@ namespace hb::client
 		return static_cast<float>(depth_row_biased(row, view_tile_y));
 	}
 
+	float in_game_screen::source_depth_row_of(const light_emitter& emitter, int view_tile_y)
+	{
+		if (emitter.source_depth_row)
+		{
+			return static_cast<float>(depth_row_biased(*emitter.source_depth_row, view_tile_y));
+		}
+		return depth_row_of(emitter, view_tile_y);
+	}
+
 	color in_game_screen::depth_tint_for(double row, int view_tile_y)
 	{
 		// through depth_row_biased, not a second copy of the same expression - see the note there on why the
@@ -142,7 +155,7 @@ namespace hb::client
 			                                      pool_beam_power);
 			centre += pool_beam_share;
 		}
-		double claim = emitter.intensity * lamp_shadow_authority * (field + beam) / centre;
+		double claim = light_controller::pool_strength(emitter) * lamp_shadow_authority * (field + beam) / centre;
 		// The fitting's aim: the same angular test make_cone_glow bakes, evaluated in ground space.
 		if (emitter.cone_degrees < full_circle_degrees)
 		{
@@ -259,10 +272,10 @@ namespace hb::client
 		return false;
 	}
 
-	void in_game_screen::gather_object_lights()
+	void in_game_screen::gather_fixture_lights(double extra_seconds)
 	{
-		// Object-mounted lights declare one emitter each, in world pixels. A lamp is on or off (user, 2026-07-29),
-		// switched at nightfall with hysteresis so a clock nudge cannot blink it.
+		// A lamp is on or off (user, 2026-07-29), switched at nightfall with hysteresis so a clock nudge cannot blink
+		// it; objects and tiles share the one switch.
 		constexpr double lamp_light_night = 0.35; // dark enough that the lamps are struck
 		constexpr double lamp_douse_night = 0.28; // and light enough, again, that they are put out
 		const double night = 1.0 - m_light.time_strength();
@@ -271,6 +284,92 @@ namespace hb::client
 		{
 			return;
 		}
+		gather_object_lights(extra_seconds);
+		gather_tile_lights();
+	}
+
+	std::optional<double> in_game_screen::light_clock_pin() const
+	{
+#ifdef DEF_CLAUDE_TESTING
+		return m_light_clock_pin;
+#else
+		return std::nullopt;
+#endif
+	}
+
+	double in_game_screen::light_flicker_seconds() const
+	{
+		return light_clock_pin().value_or(m_ambient_life_seconds);
+	}
+
+	double in_game_screen::light_frame_seconds(double extra_seconds) const
+	{
+		return light_clock_pin().value_or(m_ambient_life_seconds + extra_seconds);
+	}
+
+	light_emitter in_game_screen::make_emitter(const light_emitters::light_source_def& light, double art_left,
+	                                           double art_top, const fixture_depth& depth) const
+	{
+		// a lamp's flicker phase from its position, so neighbours never pulse in unison; the sway reads the same
+		// curve at its own rate and offset
+		constexpr double flicker_seed_per_x = 0.017;
+		constexpr double flicker_seed_per_y = 0.011;
+		constexpr double sway_rate = 0.83;
+		light_emitter emitter;
+		emitter.world_x = art_left + light.ambient_x;
+		emitter.world_y = art_top + light.ambient_y;
+		// how far the flame sits above the pool it casts - the authored gap between the emitter and its ground
+		// centre, which is what a lamp's shadow length is derived from
+		emitter.height = static_cast<double>(light.ambient_y - light.y);
+		// A multi-tile object sorts on its own tile, so all of a post's heads share one depth.
+		emitter.depth_tile_y = depth.tile_y;
+		emitter.depth_tile_x = depth.tile_x;
+		emitter.depth_row_override = depth.row_override;
+		if (depth.source_floor_row)
+		{
+			const double pool_row = depth.row_override.value_or(emitter.world_y / tile_pixels);
+			emitter.source_depth_row = std::max(pool_row, *depth.source_floor_row);
+		}
+		emitter.shape = light_shape::radial;
+		// Both axes: the pool is an ellipse because the ground is seen at an angle.
+		emitter.radius = light.ambient_radius_x;
+		emitter.radius_y = light.ambient_radius_y;
+		emitter.tint = light.tint;
+		// The flame's strength (halo and core) and the pool's own (pool, beam rung, shadow claim); no night term.
+		emitter.intensity = light.brightness;
+		emitter.pool_scale = light.pool_brightness;
+		emitter.visible_source = true; // there is a flame in the glass, and it should show
+		// The authored rules; each default is what every fixture did before they could be authored.
+		emitter.produces_shadows = light.casts_shadows;
+		emitter.occludable = light.hidden_by_sprites;
+		emitter.hard_edged = light.pool_rim;
+		// THE FITTING, not just the flame: which way it throws, how tight its own glow is, and how it sways.
+		emitter.cone_degrees = light.cone_degrees;
+		emitter.cone_facing_degrees = light.cone_facing_degrees;
+		emitter.cone_softness = light.cone_softness;
+		emitter.halo_radius = light.halo_radius;
+		if (light.halo_tint_authored)
+		{
+			emitter.halo_tint = light.halo_tint;
+		}
+		if (light.flicker > 0.0f || light.flicker_sway_degrees > 0.0f)
+		{
+			const double t = light_flicker_seconds() / light.flicker_seconds;
+			const double seed = emitter.world_x * flicker_seed_per_x + emitter.world_y * flicker_seed_per_y;
+			// BRIGHTNESS ONLY - see light_emitter::flicker_scale. Multiplying `intensity` here is what made the
+			// beam's quantised plateau hop rungs and the pool appear to change size.
+			emitter.flicker_scale = static_cast<float>(1.0 + light.flicker * flame_noise(t + seed));
+			emitter.cone_facing_degrees += static_cast<float>(
+				light.flicker_sway_degrees * flame_noise(t * sway_rate + seed + flame_sway_phase));
+		}
+		return emitter;
+	}
+
+	void in_game_screen::gather_object_lights(double extra_seconds)
+	{
+		// Not culled here: an off-view lamp may still claim the shadow of a caster that falls into view, so it stays in
+		// the list and its pool and flame are skipped at the draw instead (light_box_in_view).
+		const double frame_seconds = light_frame_seconds(extra_seconds);
 		for (const auto& [object_id, object] : m_map_objects)
 		{
 			const light_emitters::object_lights* lights = light_emitters::find(object.display_id);
@@ -278,56 +377,177 @@ namespace hb::client
 			{
 				continue;
 			}
+			// the frame the object draws now, so an animated fixture's light follows its art (decision 4)
 			const object_art_ref art_ref = object_art_of(object.display_id);
-			const hb::shared::sprite_sheet::sprite_frame frame = art_ref.art->get_frame(art_ref.frame);
-			// the art's top-left = tile anchor + the frame's own pivot; the emitter and the authored pool
-			// centre are both art-local from there
+			const std::size_t frame_now = object_frame_now(object, art_ref, frame_seconds);
+			const hb::shared::sprite_sheet::sprite_frame frame = art_ref.art->get_frame(frame_now);
+			const std::size_t frame_offset = frame_now - art_ref.frame;
+			// the art's top-left = tile anchor + this frame's own pivot; the flame and the pool centre are art-local
 			const double art_left = object.tile_x * tile_pixels - object_anchor_offset + frame.pivot_x;
 			const double art_top = object.tile_y * tile_pixels - object_anchor_offset + frame.pivot_y;
-			for (const light_emitters::light_source_def& light : lights->sources)
+			// the flame is part of the object's art, stamped at its tile centre: it must not hide behind itself
+			const fixture_depth depth{object.tile_x, object.tile_y, std::nullopt,
+			                          object.tile_y + depth_tile_center_row};
+			for (const light_emitters::authored_light& source : lights->sources)
 			{
-				light_emitter emitter;
-				emitter.world_x = art_left + light.ambient_x;
-				emitter.world_y = art_top + light.ambient_y;
-				// how far the flame sits above the pool it casts - the authored gap between the emitter and
-				// its ground centre, which is what a lamp's shadow length is derived from
-				emitter.height = static_cast<double>(light.ambient_y - light.y);
-				// A multi-tile object sorts on its own tile, so all of a post's heads share one depth.
-				emitter.depth_tile_y = object.tile_y;
-				emitter.depth_tile_x = object.tile_x;
-				emitter.shape = light_shape::radial;
-				// Both axes: the pool is an ellipse because the ground is seen at an angle.
-				emitter.radius = light.ambient_radius_x;
-				emitter.radius_y = light.ambient_radius_y;
-				emitter.tint = light.tint;
-				// The emitter's actual strength; each tier takes its own share at its own draw, with no night term.
-				emitter.intensity = light.brightness;
-				emitter.visible_source = true; // there is a flame in the glass, and it should show
-				// THE FITTING, not just the flame: which way it throws, how tight its own glow is, and how it
-				// sways. All authored, all optional, all defaulting to what a bare flame did before.
-				emitter.cone_degrees = light.cone_degrees;
-				emitter.cone_facing_degrees = light.cone_facing_degrees;
-				emitter.cone_softness = light.cone_softness;
-				emitter.halo_radius = light.halo_radius;
-				if (light.halo_tint_authored)
-				{
-					emitter.halo_tint = light.halo_tint;
-				}
-				// The flame gutters in brightness and aim; phases differ per lamp and per half, so it never pulses in
-				// unison.
-				if (light.flicker > 0.0f || light.flicker_sway_degrees > 0.0f)
-				{
-					const double t = m_ambient_life_seconds / light.flicker_seconds;
-					const double seed = emitter.world_x * 0.017 + emitter.world_y * 0.011;
-					// BRIGHTNESS ONLY - see light_emitter::flicker_scale. Multiplying `intensity` here is what
-					// made the beam's quantised plateau hop rungs and the pool appear to change size.
-					emitter.flicker_scale = static_cast<float>(1.0 + light.flicker * flame_noise(t + seed));
-					emitter.cone_facing_degrees += static_cast<float>(
-						light.flicker_sway_degrees * flame_noise(t * 0.83 + seed + flame_sway_phase));
-				}
-				m_lights.push(emitter);
+				m_lights.push(make_emitter(source.at_frame(frame_offset), art_left, art_top, depth));
 			}
 		}
+	}
+
+	void in_game_screen::gather_tile_lights()
+	{
+		// a reload swapped the store under the scan's pointers: rescan before reading any of them
+		if (m_tile_lights_generation != light_emitters::generation())
+		{
+			scan_tile_lights();
+		}
+		if (m_tile_lights.empty())
+		{
+			return;
+		}
+		const double margin = m_tile_light_reach_pixels + light_cull_caster_margin_pixels;
+		const double view_left = m_camera.to_world_x(0) - margin;
+		const double view_right = m_camera.to_world_x(m_camera.view_width()) + margin;
+		const double view_top = m_camera.to_world_y(0) - margin;
+		const double view_bottom = m_camera.to_world_y(m_camera.view_height()) + margin;
+		const auto first_row = static_cast<int>(std::floor(view_top / tile_pixels));
+		const auto last_row = static_cast<int>(std::floor(view_bottom / tile_pixels));
+		auto spot = std::ranges::lower_bound(m_tile_lights, first_row, {}, &tile_light_spot::tile_y);
+		for (; spot != m_tile_lights.end() && spot->tile_y <= last_row; ++spot)
+		{
+			const double art_left = static_cast<double>(spot->tile_x) * tile_pixels;
+			const double art_top = static_cast<double>(spot->tile_y) * tile_pixels;
+			if (art_left + tile_pixels < view_left || art_left > view_right)
+			{
+				continue;
+			}
+			for (std::size_t index = 0; index < spot->lights->sources.size(); ++index)
+			{
+				// a tile never animates: frame 0, which a `frames` entry may still override
+				const fixture_depth depth{spot->tile_x, spot->tile_y, spot->depth_rows[index], std::nullopt};
+				m_lights.push(make_emitter(spot->lights->sources[index].at_frame(0), art_left, art_top, depth));
+			}
+		}
+	}
+
+	double in_game_screen::wall_depth_row(int anchor_x, int anchor_y, const light_emitters::light_source_def& light) const
+	{
+		const auto cell_of = [](int offset)
+		{
+			return static_cast<int>(std::floor(static_cast<double>(offset) / tile_pixels));
+		};
+		if (light.depth_row)
+		{
+			return static_cast<double>(anchor_y + *light.depth_row);
+		}
+		// the wall is the blocked run under the flame; the first walkable row is the floor in front of it
+		const int column = anchor_x + cell_of(light.x);
+		const int flame_row = anchor_y + cell_of(light.y);
+		int row = flame_row;
+		while (row - flame_row < wall_depth_search_rows && m_map.in_bounds(column, row)
+		       && (m_map.attributes[m_map.index(column, row)] & game::map_flags::blocked) != 0)
+		{
+			++row;
+		}
+		return static_cast<double>(row);
+	}
+
+	double in_game_screen::tile_light_reach(const light_emitters::light_source_def& light)
+	{
+		const int offset = std::max({std::abs(light.x), std::abs(light.y), std::abs(light.ambient_x),
+		                             std::abs(light.ambient_y)});
+		// the same box the draw cull tests: the flicker's widest reach, a coned quad's rotation
+		const double pool = std::max(light.ambient_radius_x, light.ambient_radius_y) * flicker_reach_bound
+		                    * static_cast<double>(cone_quad_box_bound);
+		const double flame =
+			std::max({static_cast<double>(light.halo_radius), static_cast<double>(source_halo_radius),
+			          static_cast<double>(source_core_radius)});
+		return offset + std::max(pool, flame);
+	}
+
+	void in_game_screen::scan_tile_lights()
+	{
+		m_tile_lights.clear();
+		m_tile_light_reach_pixels = 0.0;
+		m_tile_lights_generation = light_emitters::generation();
+		// decision 7: an indoor map takes the natural map light only; a map that did not load has no cells to light
+		if (!m_map_ready || m_map_light == map_environment::map_light::indoor || m_map.width <= 0 || m_map.height <= 0
+		    || m_map.tile_id.size() != static_cast<std::size_t>(m_map.width) * static_cast<std::size_t>(m_map.height))
+		{
+			return;
+		}
+		const std::span<const light_emitters::map_spot> spots = light_emitters::spots_on(m_map_name);
+		if (!light_emitters::any_tile_lights() && spots.empty())
+		{
+			return;
+		}
+		const auto scan_start = std::chrono::steady_clock::now();
+		// row-major, so the list comes out sorted by row, then column
+		const std::span<const std::uint8_t> lit = light_emitters::lit_tile_flags();
+		if (!lit.empty())
+		{
+			for (int tile_y = 0; tile_y < m_map.height; ++tile_y)
+			{
+				for (int tile_x = 0; tile_x < m_map.width; ++tile_x)
+				{
+					const std::uint16_t tile_id = m_map.tile_id[m_map.index(tile_x, tile_y)];
+					if (lit[tile_id] != 0)
+					{
+						m_tile_lights.push_back({tile_x, tile_y, light_emitters::find_tile(tile_id), {}});
+					}
+				}
+			}
+		}
+		// a map spot wins over the tile light at its cell; an empty one leaves the cell dark
+		const auto cell_order = [](const tile_light_spot& spot)
+		{
+			return std::pair{spot.tile_y, spot.tile_x};
+		};
+		for (const light_emitters::map_spot& spot : spots)
+		{
+			if (!m_map.in_bounds(spot.tile_x, spot.tile_y))
+			{
+				hb::log::warning("light emitters: map {} spot ({},{}) is outside the {}x{} map - ignored", m_map_name,
+				                 spot.tile_x, spot.tile_y, m_map.width, m_map.height);
+				continue;
+			}
+			const std::pair cell{spot.tile_y, spot.tile_x};
+			auto at = std::ranges::lower_bound(m_tile_lights, cell, {}, cell_order);
+			if (at != m_tile_lights.end() && cell_order(*at) == cell)
+			{
+				at = m_tile_lights.erase(at);
+			}
+			if (!spot.lights.sources.empty())
+			{
+				m_tile_lights.insert(at, {spot.tile_x, spot.tile_y, &spot.lights, {}});
+			}
+		}
+		for (tile_light_spot& spot : m_tile_lights)
+		{
+			spot.depth_rows.reserve(spot.lights->sources.size());
+			for (const light_emitters::authored_light& source : spot.lights->sources)
+			{
+				const light_emitters::light_source_def& light = source.at_frame(0);
+				spot.depth_rows.push_back(wall_depth_row(spot.tile_x, spot.tile_y, light));
+				m_tile_light_reach_pixels = std::max(m_tile_light_reach_pixels, tile_light_reach(light));
+			}
+		}
+		const double scan_ms =
+			std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - scan_start).count();
+		if (scan_ms > tile_light_scan_report_ms)
+		{
+			hb::log::info("tile light scan: {:.2f} ms over the {}x{} map '{}', {} lit cell(s)", scan_ms, m_map.width,
+			              m_map.height, m_map_name, m_tile_lights.size());
+		}
+	}
+
+	bool in_game_screen::light_box_in_view(float centre_x, float centre_y, float half_width, float half_height) const
+	{
+		const float reach_x = half_width + light_cull_slack_pixels;
+		const float reach_y = half_height + light_cull_slack_pixels;
+		return centre_x + reach_x > 0.0f && centre_x - reach_x < static_cast<float>(m_camera.view_width())
+		       && centre_y + reach_y > 0.0f && centre_y - reach_y < static_cast<float>(m_camera.view_height());
 	}
 
 	void in_game_screen::gather_status_lights(double extra_seconds)

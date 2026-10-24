@@ -4,16 +4,19 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <filesystem>
+#include <optional>
 #include <span>
+#include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
 namespace hb::client::light_emitters
 {
 
-	// Data-driven object-mounted lights (data/light_emitters.json), keyed by object display id ("object_id")
-	// or by ground-tile id ("tile_id") for torch art baked into map tiles. Radii are authored in TILES.
+	// Data-driven fixture lights (data/light_emitters.json, plans/tile_lighting.md sect. 3). An entry is keyed by
+	// an object display id ("object_id"), a ground-tile id on every map ("tile_id"), or one spot on one map ("map" +
+	// "tile_x"/"tile_y"); the map spot wins over a tile light at its cell. Radii are authored in TILES.
 
 	// A flame's default colour, warm enough to out-argue the moon's blue floor; pulled a quarter back to
 	// neutral once the beam tier concentrated it (user 2026-07-29: "the tint is a bit much now").
@@ -33,9 +36,15 @@ namespace hb::client::light_emitters
 	inline constexpr float flicker_seconds_min = 0.02f;
 	// An authored tint carries rgb only; it is always opaque.
 	inline constexpr std::uint8_t authored_tint_alpha = 255;
+	// The highest animation frame a `frames` override may name: a cost bound on the resolved table.
+	inline constexpr int frame_override_max = 255;
+	// How a load from the archive's own copy names its source in the log and the bridge reply.
+	inline constexpr std::string_view archive_source_label = "light_emitters.json (archive)";
+	// Every ground-tile id fits 16 bits, so one flag per id is the scan's whole lookup table.
+	inline constexpr std::size_t tile_id_count = 65536;
 
-	// One light on an object. Positions are ART-LOCAL px from the frame's top-left: (x, y) inside the glass
-	// head, (ambient_x, ambient_y) the pool's authored centre. The pool is an ellipse in world px (x wide).
+	// One light. Positions are px from the art's top-left (an object's frame, a tile's cell): (x, y) is the flame,
+	// (ambient_x, ambient_y) the pool's authored centre. The pool is an ellipse in world px (x wide).
 	struct light_source_def
 	{
 		int x = 0;
@@ -68,40 +77,90 @@ namespace hb::client::light_emitters
 		// either side of the cone facing, over a period of `flicker_seconds` (slow reads as fire, fast as strobe).
 		float flicker_sway_degrees = 0.0f;
 		float flicker_seconds = 0.55f;
+
+		// --- the ground pool and the rules (decisions 12-13); every default is what shipped before.
+
+		// The pool's own strength (`pool_brightness`): it owns the beam rung and the shadow claim. Default brightness.
+		float pool_brightness = 1.0f;
+		bool pool_rim = true;          // false = one soft tier, no beam rim (light_emitter::hard_edged)
+		bool casts_shadows = true;     // light_emitter::produces_shadows
+		bool hidden_by_sprites = true; // the pool's depth compare (light_emitter::occludable)
+		// Tile and map lights: the row, in tiles from the anchor tile, a sprite must stand south of to be in front.
+		std::optional<int> depth_row;
 	};
 
-	// All lights mounted on one object or tile (the triple lamp post carries three).
+	// One authored light and its per-frame overrides, resolved at load: `frames[n]` is the whole light for
+	// animation frame n (counted from the animation's first cell); past the table, the light as written.
+	struct authored_light
+	{
+		light_source_def light;
+		std::vector<light_source_def> frames;
+
+		[[nodiscard]] const light_source_def& at_frame(std::size_t frame) const
+		{
+			return frame < frames.size() ? frames[frame] : light;
+		}
+	};
+
+	// All lights on one object, tile or map spot (the triple lamp post carries three; an empty map spot is "off").
 	struct object_lights
 	{
-		std::uint16_t display_id = 0;
-		std::vector<light_source_def> sources;
+		std::uint16_t display_id = 0; // the object or tile id; 0 for a map spot
+		std::vector<authored_light> sources;
 	};
 
-	// The process-wide store the loaders fill.
+	// One `map` entry: a cell on a named map, and what it lights there.
+	struct map_spot
+	{
+		int tile_x = 0;
+		int tile_y = 0;
+		object_lights lights;
+	};
+
+	// The process-wide store a load swaps in whole.
 	struct emitter_store
 	{
 		std::unordered_map<std::uint16_t, object_lights> by_display_id;
 		std::unordered_map<std::uint16_t, object_lights> by_tile_id;
+		std::unordered_map<std::string, std::vector<map_spot>> by_map;
+		// one flag per tile id (1 = has lights), so the map scan never hashes; empty when no tile carries lights
+		std::vector<std::uint8_t> lit_tiles;
 	};
 
-	// Parse light_emitters.json into the process-wide store. Returns false when the file is missing or
-	// unparseable - callers may treat that as non-fatal (the world simply has no object lights).
-	[[nodiscard]] bool load(const std::filesystem::path& emitters_file);
+	// What a load did: the counts, and every entry or key it skipped or warned about (also logged).
+	struct load_report
+	{
+		bool ok = false;
+		std::string source;
+		std::size_t objects = 0;
+		std::size_t tiles = 0;
+		std::size_t map_spots = 0;
+		std::size_t lights = 0;
+		std::size_t skipped = 0;
+		std::vector<std::string> warnings;
+		std::string error; // non-empty when the document itself could not be read; the previous store is kept
+	};
 
-	// Same, from already-read bytes (the .hba data entry). Empty bytes are treated as a load failure.
-	[[nodiscard]] bool load(std::span<const std::uint8_t> bytes);
+	// Parse light_emitters.json bytes into a fresh store and swap it in only on success; a malformed entry or light
+	// is skipped with a warning, never failing the file. On failure the previous store stays.
+	load_report load(std::span<const std::uint8_t> bytes, std::string_view source_label);
 
 	// The lights of an object display, or nullptr when it carries none.
 	[[nodiscard]] const object_lights* find(std::uint16_t display_id);
 
-	// The lights of a ground-tile id (wall/torch art baked into blocking tiles), or nullptr. No caller yet: the
-	// tile entries are authored and loaded, but the map loader does not query them (tile lights are not wired).
+	// The lights of a ground-tile id, or nullptr.
 	[[nodiscard]] const object_lights* find_tile(std::uint16_t tile_id);
 
-	// True when at least one tile id carries lights - lets the map loader skip its grid scan entirely. No caller
-	// yet, for the same reason as find_tile.
+	// True when at least one tile id carries lights - lets the map loader skip its grid scan entirely.
 	[[nodiscard]] bool any_tile_lights();
 
-	[[nodiscard]] std::size_t size();
+	// The flag table behind find_tile (index = tile id); empty when any_tile_lights() is false.
+	[[nodiscard]] std::span<const std::uint8_t> lit_tile_flags();
+
+	// The `map` entries naming this map (empty when none).
+	[[nodiscard]] std::span<const map_spot> spots_on(std::string_view map_name);
+
+	// Bumped by every successful load, so a holder of store pointers knows to rebuild (the live reload).
+	[[nodiscard]] std::uint32_t generation();
 
 } // namespace hb::client::light_emitters
