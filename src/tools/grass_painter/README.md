@@ -403,8 +403,8 @@ their 5x5 context).
 own rule: a painted mask wins (with its Dense layer); otherwise the classifier mask at 75 %+ after `grass_overrides.json`.
 Layout: `version`, `look` (as saved), `view` (`colour`, `decals`, `decals_block_roots`, `roots_under_art`: the page's
 defaults), `object_displacement` (`{"default": 0, "objects": [{"display_id", "weight"}]}`, HB-0745: how strongly a map
-object pushes grass aside, scaling push strength only; the seeded default is weight 1 for every display id whose database
-category is `building`, 0 for the rest and omitted; the page's "Object displacement" list stores the user's edits, which win),
+object pushes grass aside, scaling push strength only; displacement is OFF by default (nothing is seeded, `objects` is empty
+until weights are authored); the page's "Object displacement" list and Objects mode store the user's weights),
 `tiles` one per line: `{"id", "rows"}` or `{"id", "full": true}`, plus optional `"dense"`. It prints tile
 counts (full / masked / dense), output bytes and run time.
 

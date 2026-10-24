@@ -72,10 +72,8 @@ PASS_NAME_RE = re.compile(r"^[a-z0-9_]{1,24}$")
 MAX_PASSES = 4
 # look.high (HB-0745): the High-quality blade shape. key -> (min, max); defaults 2.5 / 0.6 / 0.18 live in sim.js and the client
 HIGH_KEYS = {"blade_width": (1.0, 6.0), "taper": (0.2, 2.0), "midrib": (0.0, 0.5)}
-# HB-0745: how strongly a map object pushes grass aside. Stored per display id; only the user's edits are stored, a
-# display id with no entry takes the seeded default (buildings 1, everything else 0).
-DISPLACE_BUILDING_CATEGORY = "building"      # footprint_data.CATEGORY_NAMES value, never a hand list of ids
-DISPLACE_BUILDING_WEIGHT = 1.0
+# HB-0745: how strongly a map object pushes grass aside. Stored per display id; only the user's edits are stored. Displacement
+# is OFF by default (user, 2026-10-24): a display id with no entry has weight 0, nothing is seeded.
 MAX_DISPLAY_ID = 65535
 
 
@@ -91,15 +89,6 @@ def png_bytes(array):
 
 def data_uri(array):
 	return "data:image/png;base64," + base64.b64encode(png_bytes(array)).decode("ascii")
-
-
-def building_display_ids(world):
-	"""The display ids whose gameobject category is 'building' (the database category, via footprint_data's names).
-	Returns (sorted ids, ids that are also listed under another category)."""
-	building, other = set(), set()
-	for row in world.catalog.values():
-		(building if fd.CATEGORY_NAMES.get(row["category"]) == DISPLACE_BUILDING_CATEGORY else other).add(row["display_id"])
-	return sorted(building), sorted(building & other)
 
 
 def clean_displacement(raw):
@@ -118,12 +107,9 @@ def clean_displacement(raw):
 	return out
 
 
-def effective_displacement(world, user):
-	"""{display id: weight} with weight > 0: the seeded building default, the user's edits over it."""
-	buildings, _mixed = building_display_ids(world)
-	weights = {d: DISPLACE_BUILDING_WEIGHT for d in buildings}
-	weights.update(user)
-	return {d: w for d, w in sorted(weights.items()) if w > 0}
+def effective_displacement(user):
+	"""{display id: weight} with weight > 0: only what the user authored (zeros are not written)."""
+	return {d: w for d, w in sorted(user.items()) if w > 0}
 
 
 class grass_model:
@@ -417,7 +403,7 @@ class grass_model:
 				"dense": {str(k): v for k, v in self.store["dense"].items()}, "look": self.store["look"],
 				"review": {str(k): v for k, v in self.store["review"].items()}, "queue": self.store["queue"],
 				"displacement": {str(k): v for k, v in self.store["displacement"].items()},
-				"building_ids": building_display_ids(self.world)[0], "revision": self.revision()}
+				"revision": self.revision()}
 
 	def check_revision(self, revision):
 		self.sync_store()

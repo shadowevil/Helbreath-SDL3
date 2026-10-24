@@ -157,7 +157,7 @@
 			</div>
 			<div class="block">
 				<div class="panel-head"><h2>Object displacement</h2></div>
-				<p class="muted small">How strongly each object in view pushes grass aside (0 none, 1 full; HB-0745). Saved as you set it. Buildings start at 1, everything else at 0; an edited row shows a dot and can be reset.</p>
+				<p class="muted small">How strongly each object in view pushes grass aside (0 none, 1 full; HB-0745). Saved as you set it. Everything starts at 0 (off); an edited row shows a dot and can be reset.</p>
 				<div id="obj-panel" class="obj-panel"></div>
 				<div id="displace-list"></div>
 			</div>

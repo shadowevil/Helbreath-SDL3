@@ -12,7 +12,7 @@ Which tiles are written (the painter's own rule, grass_data.grass_model.tile_inf
 
 Layout (authored-JSON rule: tab indent, no empty lines, LF): version, look (copied exactly as saved), view,
 object_displacement ({"default": 0, "objects": [{"display_id": n, "weight": w}]}, weight 0..1 scaling push strength
-only; buildings = the database category 'building' default to 1, the painter's saved edits win, zeros omitted), then
+only; OFF by default: only the weights the user authored in the painter are written, zeros omitted), then
 tiles, one tile per line sorted by id: {"id": n, "rows": [32 hex rows]} or {"id": n, "full": true}, plus optional
 "dense": [32 hex rows]. A "full" tile means every pixel grows grass.
 
@@ -106,11 +106,9 @@ def main():
 		lines.append('\t\t"high": {}'.format(json.dumps(high, sort_keys=True)))
 	lines.append("\t},")
 	lines.append('\t"view": {},'.format(json.dumps(VIEW_DEFAULTS)))
-	# HB-0745: per-object displacement; the building default comes from the database category, the user's edits win
-	world = gd.fd.load_world("auto")
-	buildings, mixed = gd.building_display_ids(world)
+	# HB-0745: per-object displacement, off by default: only the weights the user authored are written
 	user_weights = gd.clean_displacement(saved.get("object_displacement", {}))
-	weights = gd.effective_displacement(world, user_weights)
+	weights = gd.effective_displacement(user_weights)
 	lines.append('\t"object_displacement": {"default": 0, "objects": [')
 	lines.append(",\n".join('\t\t{{"display_id": {}, "weight": {}}}'.format(d, json.dumps(w)) for d, w in weights.items()))
 	lines.append("\t]},")
@@ -142,8 +140,7 @@ def main():
 	size = len(text.encode("utf-8"))
 	print("grass export: {} tiles (full {}, masked {}, with dense {}; painted {}, auto {})".format(
 		len(chosen), counts["full"], counts["masked"], counts["dense"], counts["painted"], counts["auto"]))
-	print("object displacement ({}): {} building display ids ({} also listed under another category), {} user edits, {} weighted objects written".format(
-		world.source, len(buildings), len(mixed), len(user_weights), len(weights)))
+	print("object displacement: {} user edits, {} weighted objects written".format(len(user_weights), len(weights)))
 	print("output: {} bytes -> {}".format(size, args.out))
 	print("run time: {:.2f} s".format(time.perf_counter() - started))
 

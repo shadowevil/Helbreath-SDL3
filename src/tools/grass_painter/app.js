@@ -1293,11 +1293,11 @@ $("btn-save-look").addEventListener("click", async () => {
 	markLookClean(); setStatus("look saved");
 });
 // ---- object displacement (HB-0745): per display id, how strongly an object pushes grass aside -------------------------
-// Stored beside the look in painted_grass.json as the user's edits only; an id with no edit takes the default (buildings 1,
-// everything else 0). The export writes the effective weights for the client.
+// Stored beside the look in painted_grass.json as the user's edits only; an id with no edit has weight 0 (displacement is
+// off by default). The export writes the weights for the client.
 const OBJECT_CATEGORY_NAME = { 1: "tree", 2: "building", 3: "prop", 4: "decal" };   // footprint_data.py CATEGORY_NAMES
 const DISPLACE_STEP = 0.05, DISPLACE_THUMB_PX = 40;
-function defaultDisplace(d) { return (state.store.building_ids || []).includes(d) ? 1 : 0; }
+function defaultDisplace(d) { return 0; }   // off by default: no object presses grass until the user sets a weight
 function displaceOf(d) { const u = state.store.displacement || {}; return String(d) in u ? u[String(d)] : defaultDisplace(d); }
 function weightFor(d) { return state.preview && state.preview.d === d ? state.preview.w : displaceOf(d); }
 // the sim's push field follows the weights live (no rebake): the saved values, with the slider being dragged on top
@@ -1324,7 +1324,7 @@ function displaceRow(d, category, idPrefix, extra) {
 	input.addEventListener("input", () => { out.textContent = Number(input.value).toFixed(2); state.preview = { d, w: Number(input.value) }; refreshPush(); });
 	input.addEventListener("change", () => setDisplace(d, Number(input.value)));
 	const thumb = el("img", { src: "/api/frame/" + d + ".png", width: DISPLACE_THUMB_PX, height: DISPLACE_THUMB_PX, alt: "" });
-	const reset = el("button", { class: "displace-reset", text: "Reset", title: "Back to the default (buildings 1, others 0)", onclick: () => setDisplace(d, null) });
+	const reset = el("button", { class: "displace-reset", text: "Reset", title: "Back to the default (0, no displacement)", onclick: () => setDisplace(d, null) });
 	reset.hidden = !user;
 	const name = "object " + d + " (" + (OBJECT_CATEGORY_NAME[category] || "?") + ")" + (user ? " •" : "") + (extra ? " - " + extra : "");
 	return el("div", { class: "displace-row" + (state.selObject === d ? " sel" : ""), "data-d": String(d) }, thumb,

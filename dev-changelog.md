@@ -12,7 +12,7 @@
 - Grass displacement:
   - Bodies press with their rest-pose feet (`shadow_caster::contact_shape_of`); corpses press with their whole silhouette.
   - Dropped items press with their icon's solid pixels.
-  - Map objects press only by their `object_displacement` weight (0-1, keyed by display id), reaching `look.object_reach` past the footprint (a share of a tile, 0-0.10, default 0.05).
+  - Map objects press only by an authored `object_displacement` weight (0-1, keyed by display id), reaching `look.object_reach` past the footprint (a share of a tile, 0-0.10, default 0.05). No object is weighted by default (user decision: the footprint's root-free edge already reads well, and a visible reach looked like a halo). The machinery and the painter's Objects mode stay, for later.
   - Presses ease in over 0.15 s, hold 0.5 s, then spring back over 0.8 s on a smoothstep. A walking body leaves up to 3 fading trail presses, 16 px apart; an evicted press is released, never erased.
   - Invisible bodies press nothing.
 - Depth stamp blue channel:
