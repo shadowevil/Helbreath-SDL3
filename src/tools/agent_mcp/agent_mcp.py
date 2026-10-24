@@ -1522,6 +1522,29 @@ TOOLS = [
 		},
 	},
 	{
+		"name": "hb_light_clock",
+		"description": "Pin the client's lighting clock for a deterministic light capture (HB-0720): lamp flicker, "
+		               "sway and the light-frame time (a campfire's frame) all read this one clock. seconds = a number "
+		               "pins it there; null (or 'off') unpins it. Replies pinned (bool) and seconds. "
+		               "Client-side only, debug builds only; needs the entered world. The reply also carries ambient_seconds.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"seconds": {"description": "a number of seconds to pin the clock at, or null / 'off' to unpin"},
+			},
+			"required": ["seconds"],
+		},
+	},
+	{
+		"name": "hb_reload_lights",
+		"description": "Re-read the light emitters now (HB-0720, debug builds only): the client's live override file "
+		               "bin/client/dev/light_emitters.json when it exists, else the archive's data/light_emitters.json. "
+		               "The client also polls the override every 500 ms, so this just makes it immediate and reports. "
+		               "Works on any screen. Replies source (override | archive), override_path, objects, tiles, "
+		               "map_spots, lights, skipped, warnings and generation, or ok:false with an error.",
+		"inputSchema": {"type": "object", "properties": {}},
+	},
+	{
 		"name": "hb_set_god",
 		"description": "Turn bot god mode on or off for this attached testing agent (HB-0724): the client folds it "
 		               "into the agent_flags it tells the server, which refuses god without the bot flag and drops it "
@@ -2825,7 +2848,7 @@ BATCH_ALLOWED = {
 	# The world tools: look up what is around (entities, a tile's pixel), act on it (click an entity, walk to a
 	# tile, set the sky), so "list, click, wait" is one call.
 	"hb_entities", "hb_click_entity", "hb_tile_to_screen", "hb_walk_to", "hb_set_time_of_day", "hb_set_audio",
-	"hb_set_god", "hb_cast_at", "hb_path_bench", "hb_inject", "hb_fishing_auto_strike",
+	"hb_light_clock", "hb_reload_lights", "hb_set_god", "hb_cast_at", "hb_path_bench", "hb_inject", "hb_fishing_auto_strike",
 }
 
 JOURNAL_DRAIN_KEYS = ("client", "channels", "types", "exclude_types", "max", "from_ms", "to_ms", "after_seq",
@@ -2844,6 +2867,8 @@ WORLD_TOOL_KEYS = {
 	"hb_walk_to": ("client", "x", "y", "wait", "timeout_ms"),
 	"hb_set_time_of_day": ("client", "t01"),
 	"hb_set_audio": ("client", "master_muted", "master", "music", "effects", "persist"),
+	"hb_light_clock": ("client", "seconds"),
+	"hb_reload_lights": ("client",),
 	"hb_set_god": ("client", "on"),
 	"hb_fishing_auto_strike": ("client", "on", "delay_ms"),
 	"hb_set_status": ("client", "status", "seconds", "target_id"),
@@ -2959,6 +2984,11 @@ def world_tool_problem(tool, arguments):
 		for key in ("master_muted", "persist"):
 			if key in arguments and not isinstance(arguments[key], bool):
 				return "hb_set_audio {} must be true or false (got {!r})".format(key, arguments[key])
+	if tool == "hb_light_clock":
+		try:
+			parse_light_clock(arguments.get("seconds", "missing"))
+		except ValueError as error:
+			return str(error)
 	if tool == "hb_set_god" and not isinstance(arguments.get("on"), bool):
 		return "hb_set_god needs 'on': true or false (got {!r})".format(arguments.get("on"))
 	if tool == "hb_fishing_auto_strike":
@@ -3022,6 +3052,21 @@ def parse_time_of_day(value):
 		raise ValueError("hb_set_time_of_day t01 must be a number 0..1 or 'off' (got {!r})".format(value))
 	if not (0.0 <= number <= 1.0):
 		raise ValueError("hb_set_time_of_day t01 must be within 0..1 (got {:g})".format(number))
+	return number
+
+
+def parse_light_clock(value):
+	"""hb_light_clock's seconds as a finite float, or None to unpin ('off' / null); ValueError names what is accepted."""
+	if value is None or (isinstance(value, str) and value.strip().lower() == "off"):
+		return None
+	if isinstance(value, bool) or value == "missing":
+		raise ValueError("hb_light_clock needs seconds: a number, or null / 'off' to unpin")
+	try:
+		number = float(value)
+	except (TypeError, ValueError):
+		raise ValueError("hb_light_clock seconds must be a number or null / 'off' (got {!r})".format(value))
+	if number != number or number in (float("inf"), float("-inf")):
+		raise ValueError("hb_light_clock seconds must be finite (got {!r})".format(value))
 	return number
 
 
@@ -3691,6 +3736,29 @@ def run_world_tool(name, arguments, target):
 		text = "sky time override {} (sky_time01 now {}, map light {})".format(
 			"OFF - the server's clock" if override is None else "{:g}".format(override),
 			result.get("sky_time01"), result.get("map_light"))
+		return {"content": text_content(label(target) + text)}
+
+	if name == "hb_reload_lights":
+		result, error = require_bridge(target, "reload_lights", {})
+		if error:
+			return tool_error(error)
+		if not result.get("ok"):
+			return tool_error("reload_lights failed: {}".format(result.get("error") or json.dumps(result)))
+		lines = ["lights reloaded from {} ({}): {} light(s) on {} object(s), {} tile(s), {} map spot(s); {} skipped; "
+			"generation {}".format(result.get("source"), result.get("override_path") or "-", result.get("lights"),
+			result.get("objects"), result.get("tiles"), result.get("map_spots"), result.get("skipped"),
+			result.get("generation"))]
+		lines += ["warning: {}".format(w) for w in (result.get("warnings") or [])]
+		return {"content": text_content(label(target) + "\n".join(lines))}
+
+	if name == "hb_light_clock":
+		result, error = require_bridge(target, "light_clock", {"seconds": parse_light_clock(arguments.get("seconds"))})
+		if error:
+			return tool_error(error)
+		pinned_seconds = result.get("seconds")
+		pinned_text = "pinned at {:g} s".format(pinned_seconds) if isinstance(pinned_seconds, (int, float)) else "pinned"
+		text = "light clock {} (ambient_seconds {})".format(pinned_text if result.get("pinned")
+			else "unpinned (the live clock)", result.get("ambient_seconds"))
 		return {"content": text_content(label(target) + text)}
 
 	if name == "hb_set_god":

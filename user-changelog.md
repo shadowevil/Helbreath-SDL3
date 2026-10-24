@@ -1,9 +1,11 @@
-## Chat-command options are -- flags
+## Authored tile and object light fixtures
+
+**Added**
+
+- Braziers, dungeon fire stands, the campfire, several buildings, and many dungeon wall lamps and torches now cast their own light at night.
 
 **Changed**
 
-- Command switches are typed as double-dash flags: /gm --on, /god --off, /teleport --on, /createitem ... --force, /learnspell ... --force. A bare /gm, /god or /teleport still toggles.
-- Optional values can be named so their order never matters, such as /learnspell all --force --player Bob or /removeitem Bob --amount 3 sword; they still work in order too.
-- The old forms (/gm on, -force) are no longer accepted, and every command's help text shows the new form.
+- Street lamps light the same way as before; their light now comes from the same authored lighting data as every other light.
 
-Summary: Command options are typed as --flags, and optional values can be given by name. (2026-10-23)
+Summary: More of the world's fires, lamps and buildings now glow after dark. (2026-10-23)

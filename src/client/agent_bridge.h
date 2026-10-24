@@ -94,6 +94,8 @@ namespace hb::client
 			set_item_tint,
 			feed_push,
 			fishing_auto_strike,
+			reload_lights,
+			light_clock,
 			unknown,
 		};
 		static constexpr auto command_names = std::to_array<std::pair<std::string_view, command>>({
@@ -131,6 +133,8 @@ namespace hb::client
 			{"set_item_tint", command::set_item_tint},
 			{"feed_push", command::feed_push},
 			{"fishing_auto_strike", command::fishing_auto_strike},
+			{"reload_lights", command::reload_lights},
+			{"light_clock", command::light_clock},
 		});
 
 		// Agent key names -> the client key_code vocabulary (events.h); the same tokens client.json's hotkeys use.
@@ -231,6 +235,9 @@ namespace hb::client
 		// The sky clock's range: t01 runs [0, 1) and wraps.
 		static constexpr double time_of_day_min = 0.0;
 		static constexpr double time_of_day_max = 1.0;
+		// light_clock's pin range, seconds on the ambient-life clock: any time a session could have reached (a day).
+		static constexpr double light_clock_min_seconds = 0.0;
+		static constexpr double light_clock_max_seconds = 86400.0;
 
 		// inject_message's `type` names (HB-0395) - a wire contract with the MCP bridge, like the command names.
 		static constexpr std::string_view inject_type_script_strings = "script_strings";
@@ -367,6 +374,8 @@ namespace hb::client
 		                            std::string& error);
 		// LIVE PIVOT RELOAD (pivot_reload.h) - the same hook the client's own watcher calls.
 		static void run_reload_pivots(const json& args, game& active_game, json& result, std::string& error);
+		// LIVE LIGHT RELOAD (light_reload.h) - the same reload the client's own override poll runs.
+		static void run_reload_lights(game& active_game, json& result, std::string& error);
 		// refused while no frame is being rendered, so a stale frame can never pass as evidence (HB-0118)
 		void run_screenshot(const json& args, renderer& target, json& result, std::string& error) const;
 		static void run_mouse_move(const json& args, game& active_game, renderer& target, std::string& error);
@@ -417,6 +426,8 @@ namespace hb::client
 		[[nodiscard]] static bool read_entities_filter(const json& args, agent_world_request& out, std::string& error);
 		[[nodiscard]] static bool read_time_of_day(const json& args, agent_world_request& out, std::string& error);
 		[[nodiscard]] static bool read_god(const json& args, agent_world_request& out, std::string& error);
+		// light_clock {seconds}: a number pins the fixture-light clock, null follows the ambient clock again.
+		[[nodiscard]] static bool read_light_clock(const json& args, agent_world_request& out, std::string& error);
 		[[nodiscard]] static bool read_fishing_auto_strike(const json& args, agent_world_request& out,
 		                                                   std::string& error);
 		// path_bench {fixture?, repeats?} (HB-0398): the pathfinder candidates timed on the live map; ixture (an

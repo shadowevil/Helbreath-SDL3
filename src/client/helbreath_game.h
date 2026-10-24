@@ -10,6 +10,7 @@
 #include "font_cache.h"
 #include "game.h"
 #include "item_catalog.h"
+#include "light_reload.h"
 #include "pivot_reload.h"
 #include "player_renderer.h"
 #include "screen.h"
@@ -60,6 +61,7 @@ namespace hb::client
 		[[nodiscard]] agent_front agent_front_at(int logical_x, int logical_y) override;
 		[[nodiscard]] std::string agent_reload_pivots(std::string_view archive, std::string_view entry,
 		                                              std::string_view dir) override;
+		[[nodiscard]] std::string agent_reload_lights() override;
 		void agent_attached(bool attached) override;
 		[[nodiscard]] bool agent_debug_kill() override;
 		[[nodiscard]] bool agent_debug_status(std::string_view status, std::uint32_t duration_ms,
@@ -213,6 +215,8 @@ namespace hb::client
 #ifdef DEF_CLAUDE_TESTING
 		// the live pivot reload and its mtime watcher, on its own half-second timer inside update()
 		pivot_reload m_pivot_reload;
+		// the live light reload: the dev override of light_emitters.json, polled inside update() (HB-0720)
+		light_reload m_light_reload;
 		// The agent bridge's HELD-MODIFIER LATCH, OR-ed over the hardware state so a real held key still works;
 		// all false (the start state) = the client behaves exactly as without the bridge.
 		input_modifiers m_agent_modifier_latch;

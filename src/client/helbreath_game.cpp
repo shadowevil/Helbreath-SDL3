@@ -210,7 +210,15 @@ namespace hb::client
 			// placed lamps were deleted (plans/partial/lighting-rework.md 1a); they return as field contributors.
 			static_cast<void>(item_catalog::load(m_assets->read_data(items_path)));
 			static_cast<void>(doll_layout::load(m_assets->read_data(doll_layout::layout_path)));
-			static_cast<void>(light_emitters::load(m_assets->read_data(light_emitters_path)));
+			static_cast<void>(light_emitters::load(m_assets->read_data(light_emitters_path),
+			                                      light_emitters::archive_source_label));
+#ifdef DEF_CLAUDE_TESTING
+			// armed only now, so a dev override present at boot is applied over the archive's copy, never under it
+			m_light_reload.configure(m_screen_context->asset_root, [this]()
+			{
+				return m_assets->read_data(light_emitters_path);
+			});
+#endif
 			static_cast<void>(object_animations::load(m_assets->read_data(object_animations_path)));
 			static_cast<void>(object_shadows::load(m_assets->read_data(object_shadows_path)));
 			static_cast<void>(map_environment::load(m_assets->read_data(map_environments_path)));
@@ -413,6 +421,8 @@ namespace hb::client
 		{
 			return pivot_groups();
 		});
+		// the live light reload's override poll (light_reload.h); the in-world screen rescans on the new generation
+		m_light_reload.poll();
 #endif
 	}
 
@@ -603,6 +613,11 @@ namespace hb::client
 		// the in-world screen measures object art rects from these pivots (HB-0340)
 		m_screen_manager.current_screen_pivots_reloaded();
 		return report;
+	}
+
+	std::string helbreath_game::agent_reload_lights()
+	{
+		return m_light_reload.reload_json();
 	}
 
 	void helbreath_game::agent_attached(bool attached)

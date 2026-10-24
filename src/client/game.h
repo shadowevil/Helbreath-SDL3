@@ -82,6 +82,13 @@ namespace hb::client
 			return std::string(empty_json_object);
 		}
 
+		// agent_bridge reload_lights (light_reload.h): re-reads light_emitters.json (the dev override, else the
+		// archive's copy) and swaps it in on success; the reply carries the entry counts and every warning
+		[[nodiscard]] virtual std::string agent_reload_lights()
+		{
+			return std::string(empty_json_object);
+		}
+
 		// HB-0723: whether an MCP agent is connected to the bridge, told every frame; the entered world tells the
 		// server (agent_flags) and clears it again on disconnect
 		virtual void agent_attached(bool attached) { static_cast<void>(attached); }

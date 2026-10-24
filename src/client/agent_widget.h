@@ -225,6 +225,7 @@ namespace hb::client
 		feed_push,       // a status feed line from marked-up text, parsed as a template (HB-0481)
 		set_god,         // bot god mode on or off, through the agent_flags the server holds (HB-0724)
 		fishing_auto_strike, // strike the own bobber on the next pull or nibble, after a delay (HB-0715)
+		light_clock,         // pin the fixture lights' clock for a pixel compare, or follow it again (HB-0720)
 	};
 
 	// The `entities` kinds - a CLOSED set and a wire contract with the MCP bridge.
@@ -265,6 +266,8 @@ namespace hb::client
 		// fishing_auto_strike: "pull", "nibble" or "off", and the delay after that event
 		std::string fishing_on;
 		int fishing_delay_ms = 0;
+		// light_clock: the pinned fixture-light clock in seconds, or nullopt to follow the ambient clock again
+		std::optional<double> light_clock_seconds;
 	};
 
 	// Marks a widget NOT visible when its centre (where a click would land) is outside the viewport that clips it.

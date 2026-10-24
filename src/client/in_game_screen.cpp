@@ -744,6 +744,8 @@ namespace hb::client
 			// the map's lighting environment: interiors pin to noon, underground maps to full night;
 			// update() applies the pin every frame, so warping between environments just works
 			m_map_light = map_environment::light_of(m_map_name);
+			// the wall lamps and map spots of this map, once (it needs the map's light environment, set just above)
+			scan_tile_lights();
 			// point the minimap at this map's pre-baked LOD pyramid group (missing -> empty, no-op draw)
 			m_minimap.load(m_context.target, m_context.world.minimaps, "sprites/minimaps/" + m_map_name, m_map);
 			// The map's theme by internal-name prefix (the original's rule); an already-playing track does not restart.
@@ -753,6 +755,8 @@ namespace hb::client
 		{
 			hb::log::warning("could not load map '{}': {}", m_map_name, error.what());
 			m_map_ready = false;
+			m_tile_lights.clear(); // never the previous map's wall lamps either
+			m_tile_lights_generation = light_emitters::generation();
 			m_water.clear(); // never the previous map's water over this one
 			m_fish.clear();
 		}
@@ -2437,7 +2441,7 @@ namespace hb::client
 				               .occludable = false,
 				               .weather_dimmed = false,
 				               .hard_edged = false});
-				gather_object_lights();
+				gather_fixture_lights(extra_seconds); // the authored lamps: objects, then tiles and map spots
 				// The same interpolated instant the bugs are drawn at.
 				gather_firefly_lights(extra_seconds);
 				// HB-0348: each teleport mote's small pool on the ground beneath it
@@ -2720,6 +2724,18 @@ namespace hb::client
 						{
 							continue; // fully faded out - daytime for a lamp, or the focus light by day
 						}
+						// the pool breathes with the flame, smoothly - see pool_reach_scale
+						const float reach = pool_reach_scale(emitter);
+						const auto radius_x = static_cast<float>(emitter.radius) * reach;
+						const auto radius_y = static_cast<float>(emitter.radius_y) * reach;
+						const float glow_x = static_cast<float>(m_camera.to_screen_x(emitter.world_x));
+						const float glow_y = static_cast<float>(m_camera.to_screen_y(emitter.world_y));
+						// a pool wholly off view draws nothing here, and its own shadows only cut its own pool
+						if (!light_box_in_view(glow_x, glow_y, radius_x * cone_quad_box_bound,
+						                       radius_y * cone_quad_box_bound))
+						{
+							continue;
+						}
 						// Both tiers draw on the pool's ellipse. A lamp that casts shadows draws through the merge
 						// scratch so its shadows remove only its own light.
 						const bool lamp_casts = has_shadow_casters(static_cast<int>(index));
@@ -2733,12 +2749,6 @@ namespace hb::client
 							depth_lit_wanted && emitter.occludable
 							&& target.begin_depth_lit(depth_row_of(emitter, depth_view_tile_y),
 							                          pool_depth_softness);
-						// the pool breathes with the flame, smoothly - see pool_reach_scale
-						const float reach = pool_reach_scale(emitter);
-						const auto radius_x = static_cast<float>(emitter.radius) * reach;
-						const auto radius_y = static_cast<float>(emitter.radius_y) * reach;
-						const float glow_x = static_cast<float>(m_camera.to_screen_x(emitter.world_x));
-						const float glow_y = static_cast<float>(m_camera.to_screen_y(emitter.world_y));
 						// A coned fitting: the quad rotates in ground space before foreshortening; one mask per tier.
 						const texture* field_cone = cone_glow_for(target, emitter, cone_field_bucket);
 						// null for either reason a beam mask is not wanted: no beam tier, or no cone at all -
@@ -2922,6 +2932,19 @@ namespace hb::client
 						const float core_x = static_cast<float>(m_camera.to_screen_x(emitter.world_x));
 						const float core_y =
 							static_cast<float>(m_camera.to_screen_y(emitter.world_y - emitter.height));
+						// The halo radius is authored per fitting, falling back to the built-in.
+						const float halo_radius = emitter.halo_radius > 0.0f ? emitter.halo_radius : source_halo_radius;
+						const float bloom_reach = std::max(halo_radius, source_core_radius);
+						if (!light_box_in_view(core_x, core_y, bloom_reach, bloom_reach))
+						{
+							continue; // the whole bloom is off view
+						}
+						// Decision 13: a sprite in front hides the flame, on every lamp - the pool's compare, at the
+						// source's own row.
+						const bool source_tested =
+							depth_lit_wanted
+							&& target.begin_depth_lit(source_depth_row_of(emitter, depth_view_tile_y),
+							                          pool_depth_softness);
 						const color core_tint{whiten(emitter.tint.r), whiten(emitter.tint.g),
 						                      whiten(emitter.tint.b), opaque_alpha};
 						// The halo first, under the core; circular, since it glows in the air.
@@ -2930,9 +2953,7 @@ namespace hb::client
 							channel_max));
 						if (halo_alpha > 0)
 						{
-							// The halo radius and tint are authored per fitting, falling back to the built-ins.
-							const float halo_radius =
-								emitter.halo_radius > 0.0f ? emitter.halo_radius : source_halo_radius;
+							// The halo tint is authored per fitting, falling back to the flame's.
 							const color halo_base =
 								emitter.halo_tint.a > 0 ? emitter.halo_tint : emitter.tint;
 							target.draw_tinted_scaled_additive(
@@ -2954,6 +2975,10 @@ namespace hb::client
 								source_core_radius * 2.0f,
 								color{core_tint.r, core_tint.g, core_tint.b, pass});
 							core_total -= channel_max_double;
+						}
+						if (source_tested)
+						{
+							target.end_depth_lit();
 						}
 					}
 				}
