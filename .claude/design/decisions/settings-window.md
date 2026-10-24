@@ -14,9 +14,10 @@ bullets share the catalog vocabulary (row, binding, applies, surface) and the wi
 - **A left category list, not bottom tabs** (user, 2026-10-15, HB-0610: the bottom strip had hit its visible limit).
   System, Graphics, Interface, Gameplay, Sound, then Debug under a "Test build" header in test builds only. The list is
   exactly 25% of the inner content width and never widens: a long label wraps and makes its row taller. The window is a
-  FIXED size measured once from the widest and tallest release page (Debug never sizes it), capped at the Graphics page
-  with its Apply bar so Graphics never scrolls; a taller page scrolls inside its own pane, and switching category snaps
-  it to its top. (`settings_dialog::measure`.)
+  FIXED size measured once from the widest release page and at most its first `window_sizing_rows` (12) rows (Debug
+  never sizes it). Adding rows never grows the window (user, 2026-10-24, HB-0742: "A scroll bar would have been
+  preferred ... We already do this with Hotkeys"): any taller page, Graphics included, scrolls inside its own pane, and
+  switching category snaps it to its top. (`settings_dialog::measure`.)
 - **Four rows stage behind Apply; nothing else does.** Resolution, refresh rate, window mode and aspect commit TOGETHER
   (a display mode is one size, rate, aspect pick), so all four are written first and the union of their declared side
   effects runs ONCE (`run_applies` fixes the order). UI scale moved to Interface and applies live, as on the front-end

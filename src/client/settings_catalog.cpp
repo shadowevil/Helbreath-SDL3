@@ -195,7 +195,7 @@ namespace hb::client::settings_catalog
 
 		// --- the table: label, control, hint, section AND binding on one row, so a mismatch shows ---------
 
-		constexpr std::array<entry, 12> graphics_entries{{
+		constexpr std::array<entry, 17> graphics_entries{{
 			{setting_id::resolution, kind::dropdown, "settings.row_resolution", "settings.hint_resolution",
 			 section_display,
 			 [](const settings_bundle& values) {
@@ -327,6 +327,46 @@ namespace hb::client::settings_catalog
 			 [](const settings_bundle& values) { return setting_value::from_bool(values.graphics.ambient_fish); },
 			 [](settings_bundle& values, setting_value chosen) { values.graphics.ambient_fish = chosen.as_bool(); },
 			 live_graphics},
+
+			// read live by the world draw (HB-0742): unticked, the grass is the flat tile art and nothing bakes
+			{setting_id::grass, kind::toggle, "settings.row_grass", "settings.hint_grass", section_quality,
+			 [](const settings_bundle& values) { return setting_value::from_bool(values.graphics.grass); },
+			 [](settings_bundle& values, setting_value chosen) { values.graphics.grass = chosen.as_bool(); },
+			 save_graphics},
+
+			// read live by the world draw (HB-0745): Density and Average height scale the baked blades each frame, never
+			// rebaking them
+			{setting_id::grass_density, kind::slider, "settings.row_grass_density", "settings.hint_grass_density",
+			 section_quality,
+			 [](const settings_bundle& values) { return setting_value::from_number(values.graphics.grass_density); },
+			 [](settings_bundle& values, setting_value chosen) { values.graphics.grass_density = chosen.as_number(); },
+			 save_graphics},
+
+			{setting_id::grass_height, kind::slider, "settings.row_grass_height", "settings.hint_grass_height",
+			 section_quality,
+			 [](const settings_bundle& values) { return setting_value::from_number(values.graphics.grass_height); },
+			 [](settings_bundle& values, setting_value chosen) { values.graphics.grass_height = chosen.as_number(); },
+			 save_graphics},
+
+			// read live by the world draw: unticked, nothing bends the blades and the presses cost nothing
+			{setting_id::grass_displacement, kind::toggle, "settings.row_grass_displacement",
+			 "settings.hint_grass_displacement", section_quality,
+			 [](const settings_bundle& values) { return setting_value::from_bool(values.graphics.grass_displacement); },
+			 [](settings_bundle& values, setting_value chosen) { values.graphics.grass_displacement = chosen.as_bool(); },
+			 save_graphics},
+
+			// read live by the world draw (HB-0745): High lays the blades out at the window's resolution
+			{setting_id::grass_quality, kind::dropdown, "settings.row_grass_quality", "settings.hint_grass_quality",
+			 section_quality,
+			 [](const settings_bundle& values)
+			 { return setting_value::from_index(static_cast<int>(values.graphics.grass_quality_choice)); },
+			 [](settings_bundle& values, setting_value chosen)
+			 {
+				 values.graphics.grass_quality_choice = chosen.as_index() == static_cast<int>(grass_quality::high)
+				                                            ? grass_quality::high
+				                                            : grass_quality::standard;
+			 },
+			 save_graphics},
 		}};
 
 		// --- the Sound tab's specific-sound toggles: one row per sound family; more are added here ------------
@@ -659,6 +699,9 @@ namespace hb::client::settings_catalog
 		// light_tone: warm / neutral
 		static constexpr std::array<std::string_view, 2> light_tone_options{
 			{"settings.opt_light_warm", "settings.opt_light_neutral"}};
+		// grass_quality: standard / high (the index IS the value)
+		static constexpr std::array<std::string_view, 2> grass_quality_options{
+			{"settings.opt_grass_standard", "settings.opt_grass_high"}};
 		// ui_scale_presets: 50 / 75 / 100 / 125 / 150 percent. 175 and 200 are gone with the 150% ceiling.
 		static constexpr std::array<std::string_view, 5> ui_scale_options{
 			{"settings.opt_scale_50", "settings.opt_scale_75", "settings.opt_scale_100", "settings.opt_scale_125",
@@ -717,6 +760,8 @@ namespace hb::client::settings_catalog
 			return shadow_options;
 		case setting_id::light_tone:
 			return light_tone_options;
+		case setting_id::grass_quality:
+			return grass_quality_options;
 		case setting_id::ui_scale:
 			return ui_scale_options;
 		case setting_id::stat_format:

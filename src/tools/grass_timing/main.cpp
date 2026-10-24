@@ -1,0 +1,348 @@
+// grass_timing - measures the grass blades' chunk bake (HB-0742) in ANY configuration (Debug figures mislead).
+
+#include "grass_timing.h"
+
+#include "client/grass_bake.h"
+#include "client/grass_tiles.h"
+
+#include "shared/game/map_file.h"
+#include "shared/util/log.h"
+
+#include <hba/archive.h>
+
+#include <algorithm>
+#include <charconv>
+#include <cmath>
+#include <exception>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <string>
+#include <system_error>
+#include <vector>
+
+namespace hb::tools
+{
+	int grass_timing::run(const std::vector<std::string>& arguments)
+	{
+		options opts;
+		if (!parse_options(arguments, opts))
+		{
+			return exit_bad_arguments;
+		}
+		const std::filesystem::path map_path = opts.asset_root / "data" / "maps" / (opts.map_name + ".map");
+		const std::filesystem::path archive_path = opts.asset_root / "data" / general_archive;
+		hb::log::info("grass_timing - {} build, map {}, view {}x{}, {} bake pass(es)", build_configuration(), opts.map_name,
+		              opts.view_width, opts.view_height, opts.repeats);
+		if (!std::filesystem::exists(map_path) || !std::filesystem::exists(archive_path))
+		{
+			hb::log::error("map or archive not found under {} - pass --asset-root <path to bin/client>",
+			               opts.asset_root.string());
+			return exit_missing_data;
+		}
+
+		// the same table and map the client loads
+		const hb::hba::archive general = hb::hba::archive::mount(archive_path);
+		// the shipped table, or the painter's export straight from disk (a look judged before it is packed)
+		std::vector<std::uint8_t> table_bytes;
+		if (opts.table_file.empty())
+		{
+			table_bytes = general.materialize(client::grass_tiles::data_entry);
+		}
+		else
+		{
+			std::ifstream file(opts.table_file, std::ios::binary);
+			table_bytes.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+			if (table_bytes.empty())
+			{
+				hb::log::error("no grass table at {}", opts.table_file.string());
+				return exit_missing_data;
+			}
+		}
+		client::grass_tiles table;
+		if (!table.load(table_bytes))
+		{
+			return exit_missing_data;
+		}
+		const hb::shared::game::map_data map = hb::shared::game::load_map(map_path);
+		hb::log::info("{} ({} bytes): {} grass tiles, {} pass(es); map {} x {} tiles",
+		              opts.table_file.empty() ? std::string(client::grass_tiles::data_entry) : opts.table_file.string(),
+		              table_bytes.size(), table.tile_count(), table.look().passes.size(), map.width, map.height);
+		if (opts.at_x != no_position && (opts.at_x < 0 || opts.at_y < 0 || opts.at_x >= map.width || opts.at_y >= map.height))
+		{
+			hb::log::error("--at {},{} is off the {} x {} map", opts.at_x, opts.at_y, map.width, map.height);
+			return exit_bad_arguments;
+		}
+
+		// the view: the asked centre, else the one over the most grass tiles (scanned a chunk apart)
+		constexpr int tile = client::grass_bake::tile_px;
+		const int view_tiles_x = opts.view_width / tile;
+		const int view_tiles_y = opts.view_height / tile;
+		if (opts.at_x == no_position)
+		{
+			int best = -1;
+			for (int cy = view_tiles_y / 2; cy < map.height - view_tiles_y / 2; cy += client::grass_bake::chunk_tiles)
+			{
+				for (int cx = view_tiles_x / 2; cx < map.width - view_tiles_x / 2; cx += client::grass_bake::chunk_tiles)
+				{
+					int count = 0;
+					for (int y = cy - view_tiles_y / 2; y < cy + view_tiles_y / 2; ++y)
+					{
+						for (int x = cx - view_tiles_x / 2; x < cx + view_tiles_x / 2; ++x)
+						{
+							count += table.grows(map.tile_id[map.index(x, y)]) ? 1 : 0;
+						}
+					}
+					if (count > best)
+					{
+						best = count;
+						opts.at_x = cx;
+						opts.at_y = cy;
+					}
+				}
+			}
+		}
+		const int origin_x = opts.view_width / 2 - (opts.at_x * tile + tile / 2);
+		const int origin_y = opts.view_height / 2 - (opts.at_y * tile + tile / 2);
+		// the tiles whose blades can reach the view, as the client's runs take them (grass_field::build_runs)
+		const auto tile_of = [](int world_px)
+		{ return static_cast<int>(std::floor(static_cast<double>(world_px) / client::grass_bake::tile_px)); };
+		const int tiles_left = std::max(tile_of(-origin_x - client::grass_bake::reach_side_px), 0);
+		const int tiles_right = std::min(tile_of(opts.view_width - origin_x + client::grass_bake::reach_side_px), map.width - 1);
+		const int tiles_top = std::max(tile_of(-origin_y - client::grass_bake::reach_down_px), 0);
+		const int tiles_bottom =
+			std::min(tile_of(opts.view_height - origin_y + client::grass_bake::reach_up_px), map.height - 1);
+		int grass_in_view = 0;
+		for (int y = tiles_top; y <= tiles_bottom; ++y)
+		{
+			for (int x = tiles_left; x <= tiles_right; ++x)
+			{
+				grass_in_view += table.grows(map.tile_id[map.index(x, y)]) ? 1 : 0;
+			}
+		}
+		hb::log::info("view centred on tile {},{}: tiles {}..{} x {}..{}, {} of them grow grass", opts.at_x, opts.at_y,
+		              tiles_left, tiles_right, tiles_top, tiles_bottom, grass_in_view);
+
+		// the chunk bake, every chunk under the view, as the client's workers run it (one at a time here)
+		constexpr int chunk_tiles = client::grass_bake::chunk_tiles;
+		const int first_cx = tiles_left / chunk_tiles;
+		const int last_cx = tiles_right / chunk_tiles;
+		const int first_cy = tiles_top / chunk_tiles;
+		const int last_cy = tiles_bottom / chunk_tiles;
+		const std::int64_t seed = client::grass_bake::map_seed_of(opts.map_name);
+		const client::grass_bake::look& scaled = table.look(); // bakes always take the authored look (HB-0745)
+		sample_set chunk_ms;
+		sample_set view_bake_ms;
+		std::size_t blades_baked = 0;
+		std::size_t chunks_baked = 0;
+		for (int pass = 0; pass < opts.repeats; ++pass)
+		{
+			double pass_total = 0.0;
+			blades_baked = 0;
+			chunks_baked = 0;
+			for (int cy = first_cy; cy <= last_cy; ++cy)
+			{
+				for (int cx = first_cx; cx <= last_cx; ++cx)
+				{
+					const auto t0 = clock_type::now();
+					const client::grass_bake::bake_input input =
+						table.bake_input_for(cx, cy, map.tile_id, map.width, map.height, seed, scaled);
+					const client::grass_bake::bake_output output = client::grass_bake::bake(input);
+					const double spent = elapsed_ms(t0, clock_type::now());
+					pass_total += spent;
+					if (pass > 0)
+					{
+						chunk_ms.add(spent);
+					}
+					blades_baked += output.blades.size();
+					++chunks_baked;
+				}
+			}
+			view_bake_ms.add(pass_total);
+		}
+
+		hb::log::info("");
+		hb::log::info("{} build:", build_configuration());
+		hb::log::info("  bake: {} chunk(s) under the view, {} blades", chunks_baked, blades_baked);
+		report("bake, one chunk", chunk_ms);
+		report("bake, the whole view", view_bake_ms);
+		// HB-0745: the per-frame sway, press and layout moved to the GPU (grass_compute.hlsl); its cost is measured in
+		// the client (the bridge's grass read-out and the frame timing), not here
+		hb::log::info("  (the per-frame blades run on the GPU since HB-0745: measured in the client, not here)");
+		return 0;
+	}
+
+	bool grass_timing::parse_pair(const std::string& text, char separator, int& first, int& second)
+	{
+		const std::size_t split = text.find(separator);
+		if (split == std::string::npos)
+		{
+			return false;
+		}
+		const auto a = std::from_chars(text.data(), text.data() + split, first);
+		const auto b = std::from_chars(text.data() + split + 1, text.data() + text.size(), second);
+		return a.ec == std::errc{} && b.ec == std::errc{};
+	}
+
+	bool grass_timing::parse_count(const std::string& text, int& out)
+	{
+		int value = 0;
+		const auto parsed = std::from_chars(text.data(), text.data() + text.size(), value);
+		if (parsed.ec != std::errc{} || value < 1)
+		{
+			return false;
+		}
+		out = value;
+		return true;
+	}
+
+	bool grass_timing::parse_options(const std::vector<std::string>& arguments, options& out)
+	{
+		for (std::size_t index = 0; index < arguments.size(); ++index)
+		{
+			const std::string& arg = arguments[index];
+			const bool has_value = (index + 1) < arguments.size();
+			bool good = has_value;
+			if (arg == "--asset-root" && has_value)
+			{
+				out.asset_root = arguments[++index];
+			}
+			else if (arg == "--table" && has_value)
+			{
+				out.table_file = arguments[++index];
+			}
+			else if (arg == "--map" && has_value)
+			{
+				out.map_name = arguments[++index];
+			}
+			else if (arg == "--at" && has_value)
+			{
+				good = parse_pair(arguments[++index], ',', out.at_x, out.at_y);
+			}
+			else if (arg == "--view" && has_value)
+			{
+				good = parse_pair(arguments[++index], 'x', out.view_width, out.view_height);
+			}
+			else if (arg == "--repeat" && has_value)
+			{
+				good = parse_count(arguments[++index], out.repeats);
+			}
+			else
+			{
+				good = false;
+			}
+			if (!good)
+			{
+				hb::log::error("unknown or malformed argument: {}", arg);
+				return false;
+			}
+		}
+		if (out.asset_root.empty())
+		{
+			out.asset_root = default_asset_root();
+		}
+		return out.view_width > 0 && out.view_height > 0;
+	}
+
+	// bin/client is where the deployed runtime lives; walk up from the working directory to find it
+	std::filesystem::path grass_timing::default_asset_root()
+	{
+		std::filesystem::path here = std::filesystem::current_path();
+		for (int depth = 0; depth < asset_root_search_depth; ++depth)
+		{
+			if (std::filesystem::exists(here / "bin" / "client" / "data"))
+			{
+				return here / "bin" / "client";
+			}
+			if (!here.has_parent_path() || here.parent_path() == here)
+			{
+				break;
+			}
+			here = here.parent_path();
+		}
+		return std::filesystem::current_path();
+	}
+
+	// printed rather than assumed: the whole point of the tool is that it matters
+	std::string_view grass_timing::build_configuration()
+	{
+#ifdef _DEBUG
+		return "Debug";
+#else
+		return "Release";
+#endif
+	}
+
+	double grass_timing::elapsed_ms(clock_type::time_point from, clock_type::time_point to)
+	{
+		return std::chrono::duration<double, std::milli>(to - from).count();
+	}
+
+	void grass_timing::report(std::string_view label, const sample_set& set)
+	{
+		hb::log::info("  {:<22} first {:8.3f} ms   warm median {:8.3f} ms   warm min {:8.3f} ms   warm p95 {:8.3f} ms",
+		              label, set.first(), set.warm_median(), set.warm_min(), set.warm_p95());
+	}
+
+	void grass_timing::sample_set::add(double value)
+	{
+		samples_ms.push_back(value);
+	}
+
+	double grass_timing::sample_set::first() const
+	{
+		return samples_ms.empty() ? 0.0 : samples_ms.front();
+	}
+
+	double grass_timing::sample_set::warm_median() const
+	{
+		if (samples_ms.size() < min_samples_for_warm)
+		{
+			return first();
+		}
+		std::vector<double> warm(samples_ms.begin() + 1, samples_ms.end());
+		std::ranges::sort(warm);
+		return warm[warm.size() / median_divisor];
+	}
+
+	double grass_timing::sample_set::warm_min() const
+	{
+		if (samples_ms.size() < min_samples_for_warm)
+		{
+			return first();
+		}
+		const std::vector<double> warm(samples_ms.begin() + 1, samples_ms.end());
+		return *std::ranges::min_element(warm);
+	}
+
+	double grass_timing::sample_set::warm_p95() const
+	{
+		if (samples_ms.size() < min_samples_for_warm)
+		{
+			return first();
+		}
+		std::vector<double> warm(samples_ms.begin() + 1, samples_ms.end());
+		std::ranges::sort(warm);
+		const auto at = static_cast<std::size_t>(std::floor(p95_share * static_cast<double>(warm.size() - 1)));
+		return warm[at];
+	}
+} // namespace hb::tools
+
+int main(int argc, char** argv)
+{
+	hb::log::initialize("grass_timing", hb::shared::component::client);
+	try
+	{
+		std::vector<std::string> arguments;
+		for (int index = 1; index < argc; ++index)
+		{
+			arguments.emplace_back(argv[index]);
+		}
+		return hb::tools::grass_timing::run(arguments);
+	}
+	catch (const std::exception& error)
+	{
+		hb::log::report_crash(error.what());
+		return hb::tools::grass_timing::exit_crashed;
+	}
+}

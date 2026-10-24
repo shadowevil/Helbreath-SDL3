@@ -1,11 +1,14 @@
 #pragma once
 
 #include "renderer.h"
+#include "sdl_grass.h"
 #include "window.h"
 
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <string>
 #include <string_view>
@@ -21,6 +24,8 @@ struct SDL_GPUDevice;
 struct SDL_GPUShader;
 struct SDL_GPURenderState;
 struct SDL_GPUSampler;
+struct SDL_GPUTexture;
+struct SDL_GPUTextureSamplerBinding;
 
 namespace hb::client
 {
@@ -105,6 +110,18 @@ namespace hb::client
 		void end_water(const water_pass& pass) override;
 		[[nodiscard]] bool begin_water_fish() override;
 		void end_water_fish() override;
+		[[nodiscard]] bool grass_available() const override;
+		void world_layer_size(int& width, int& height) const override;
+		[[nodiscard]] bool capture_grass_ground() override;
+		[[nodiscard]] bool hold_grass_chunk(int chunk) override;
+		void upload_grass_chunk(int chunk, std::span<const grass_gpu_blade> blades) override;
+		void forget_grass_chunks() override;
+		void release_grass() override;
+		void release_grass_late_layer() override;
+		bool draw_grass(const grass_pass& pass) override;
+#ifdef DEF_CLAUDE_TESTING
+		[[nodiscard]] grass_gpu_stats last_grass_gpu_stats() const override { return m_grass_stats; }
+#endif
 		void begin_draw_bounds() override;
 		[[nodiscard]] bool end_draw_bounds(rect& bounds) override;
 #ifdef DEF_CLAUDE_TESTING
@@ -128,6 +145,8 @@ namespace hb::client
 		                          const color& tint) override;
 		void draw_tinted_subtractive(const texture& source_texture, const rect& source, int dest_x, int dest_y,
 		                             const color& tint) override;
+		void draw_tinted_mark(const texture& source_texture, const rect& source, int dest_x, int dest_y,
+		                      const color& tint) override;
 		void draw_tinted_scaled(const texture& source_texture, const rect& source, float dest_x,
 		                        float dest_y, float dest_width, float dest_height,
 		                        const color& tint, bool snap = false) override;
@@ -262,6 +281,15 @@ namespace hb::client
 		static constexpr std::uint8_t water_dry_level = 0; // the mask's clear: no water, 16 px or more up the bank
 		static constexpr std::uint8_t water_fish_clear_level = 0; // the fish layer's clear: black, adds no light
 		static constexpr float water_unused_uniform = 0.0f;       // the fish line's spare lane
+		// the grass blades (HB-0742, HB-0745, grass_blades.hlsl): the ground copy at t0, then the stamp and the blades
+		// (Standard), or the stamp, the light layer and the two blade layers (High); area, depth, layer, place lines
+		static constexpr std::uint32_t grass_shader_samplers = 3;
+		static constexpr std::uint32_t grass_resolve_samplers = 5;
+		static constexpr std::size_t grass_resolve_bindings = grass_resolve_samplers - 1;
+		static constexpr std::size_t grass_uniform_floats = 16;
+		static constexpr float grass_tone_range = 2.5f; // grass_compute.hlsl tone_range (keep in step)
+		static constexpr float grass_lit = 1.0f;        // the resolve's light flag: multiply by the light layer
+		static constexpr float grass_unlit = 0.0f;
 		// the anti-aliasing sampler (HB-0396): one band line, output px plus a share of one texel
 		static constexpr std::uint32_t aa_shader_samplers = 1;            // the sprite at t0
 		static constexpr std::size_t aa_uniform_floats = 4;               // band px, texel share, pair blend, unused
@@ -353,6 +381,10 @@ namespace hb::client
 		                                                      std::string_view what,
 		                                                      SDL_Texture* sampled_second = nullptr,
 		                                                      SDL_GPUSampler* sampler = nullptr);
+		// The same for raw GPU textures, each with its own sampler (t1 onward, in order).
+		[[nodiscard]] SDL_GPURenderState* create_render_state(SDL_GPUShader* shader,
+		                                                      std::span<const SDL_GPUTextureSamplerBinding> bindings,
+		                                                      std::string_view what);
 		// Pushes `params` at the uniform slot and binds the state; false on failure.
 		[[nodiscard]] bool bind_render_state(SDL_GPURenderState* state, std::span<const float> params,
 		                                     std::string_view what);
@@ -526,6 +558,50 @@ namespace hb::client
 		bool m_water_failed = false;
 		[[nodiscard]] bool ensure_water_targets();
 
+		// The grass blades (HB-0742, HB-0745): the ground copy the blades take their colour from, the compute half that
+		// lays them out (sdl_grass), and the fragment states that colour and depth-test them - Standard's over the world
+		// layer, High's resolve over the composited world. A shader or state failing latches the grass off; a state is
+		// rebuilt whenever a texture it binds changes, and dropped wherever the copy or the stamp is recreated.
+		SDL_Texture* m_grass_ground = nullptr;
+		int m_grass_w = 0;
+		int m_grass_h = 0;
+		bool m_grass_ground_ready = false; // capture_grass_ground ran on this world layer this frame
+		std::unique_ptr<sdl_grass> m_grass_gpu;
+		SDL_GPUShader* m_grass_shader = nullptr;
+		SDL_GPUShader* m_grass_resolve_shader = nullptr;
+		SDL_GPURenderState* m_grass_state = nullptr;
+		SDL_GPURenderState* m_grass_resolve_state = nullptr;
+		// what each state was built binding (sampler bindings after t0), so a changed texture rebuilds it
+		std::array<SDL_GPUTexture*, grass_resolve_bindings> m_grass_state_bound{};
+		std::array<SDL_GPUTexture*, grass_resolve_bindings> m_grass_resolve_bound{};
+		bool m_grass_failed = false;
+		// High: the pass waiting for end_world_layer, and the late layer every world draw after the blades goes to
+		grass_pass m_grass_high_pass{};
+		bool m_grass_high_pending = false;
+		SDL_Texture* m_late_target = nullptr;
+		int m_late_w = 0;
+		int m_late_h = 0;
+		bool m_late_active = false;     // world draws go to m_late_target until end_world_layer
+		bool m_light_layer_drawn = false; // end_light_layer multiplied the light into the world this frame
+		SDL_GPUShader* m_aa_premultiplied_shader = nullptr;
+		SDL_GPURenderState* m_late_aa_state = nullptr;
+		bool m_late_aa_tried = false;
+#ifdef DEF_CLAUDE_TESTING
+		grass_gpu_stats m_grass_stats{};
+#endif
+		[[nodiscard]] bool ensure_grass_targets();
+		[[nodiscard]] sdl_grass* grass_gpu();
+		// the state for this frame's textures, rebuilt when one changed; nullptr (and the grass latched off) on failure
+		[[nodiscard]] SDL_GPURenderState* grass_state_for(bool high, std::span<SDL_GPUTexture* const> bound);
+		[[nodiscard]] bool begin_late_layer();
+		// High at end_world_layer: lays the blades out at the output resolution and draws the resolve over the world
+		void draw_grass_high(const SDL_FRect& world_rect, float offset_x, float offset_y);
+		void composite_late_layer(const SDL_FRect& dest);
+#ifdef DEF_CLAUDE_TESTING
+		void note_grass_stats(const sdl_grass& compute, const sdl_grass::layout& where,
+		                      std::chrono::steady_clock::time_point start);
+#endif
+
 		// The anti-aliasing sampler (HB-0396): the plain build serves the world state, -D UI_SEAM the UI seam state,
 		// -D PAIR_BLEND the UI pair state, -D CIRCLE_RIM the circle clip. Strengths are percents (aa_strength_steps).
 		SDL_GPUShader* m_aa_shader = nullptr;
@@ -648,6 +724,8 @@ namespace hb::client
 		bool m_max_blend_unsupported = false;    // pools degrade to additive
 		std::uint32_t m_sub_blend = 0;           // dst - src * src_alpha
 		bool m_sub_blend_unsupported = false;    // a `replace` model's down-shift is lost
+		std::uint32_t m_mark_blend = 0;          // dstRGB over by srcA, dstA *= 1 - srcA (tint_blend::mark)
+		bool m_mark_blend_unsupported = false;   // dropped items no longer keep the grass off them
 		std::uint32_t m_screen_blend = 0;        // dst + src*(1 - dst)
 		bool m_screen_blend_unsupported = false; // pools degrade to additive
 		bool m_light_layer_active = false;       // begin_light_layer fully succeeded

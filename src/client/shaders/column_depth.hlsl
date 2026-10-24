@@ -27,6 +27,7 @@ float4 main(pixel_input input) : SV_Target0
 	int column = clamp(int(floor((input.position.x - origin_x) / column_width)), 0, last);
 	float row = rows[column >> 2][column & 3];
 	float whole = floor(row);
-	// red the whole row, green the fraction, alpha the coverage: alpha-over premultiplies, as the tinted stamp does
-	return float4(whole * row_step, row - whole, 0.0, texel.a);
+	// red the whole row, green the fraction, alpha the coverage: alpha-over premultiplies, as the tinted stamp does.
+	// Blue is the tint's: art that keeps grass roots off (HB-0742).
+	return float4(whole * row_step, row - whole, input.color.b, texel.a);
 }

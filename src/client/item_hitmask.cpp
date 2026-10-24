@@ -81,6 +81,7 @@ namespace hb::client
 				}
 				m_frames.push_back(std::move(mask));
 			}
+			m_contacts.resize(m_frames.size());
 			m_usable = true;
 		}
 		return m_usable;
@@ -150,6 +151,40 @@ namespace hb::client
 			}
 		}
 		return false;
+	}
+
+	const shadow_caster::contact_shape* item_hitmask::contact_shape_of(int frame_index) const
+	{
+		if (!m_usable || frame_index < 0 || static_cast<std::size_t>(frame_index) >= m_frames.size())
+		{
+			return nullptr;
+		}
+		const auto index = static_cast<std::size_t>(frame_index);
+		std::optional<shadow_caster::contact_shape>& slot = m_contacts[index];
+		if (!slot.has_value())
+		{
+			// measured once; an empty frame keeps an empty mask, so it is not measured again
+			const frame_mask& mask = m_frames[index];
+			shadow_caster::contact_shape& shape = slot.emplace();
+			if (mask.has_solid)
+			{
+				shape.left = mask.pivot_x + mask.solid_left;
+				shape.top = mask.pivot_y + mask.solid_top;
+				shape.width = mask.solid_right - mask.solid_left;
+				shape.height = mask.solid_bottom - mask.solid_top;
+				shape.centre_x = shape.left + shape.width / 2;
+				shape.mask.assign(static_cast<std::size_t>(shape.width) * shape.height, 0);
+				for (int row = 0; row < shape.height; ++row)
+				{
+					for (int col = 0; col < shape.width; ++col)
+					{
+						shape.mask[static_cast<std::size_t>(row) * shape.width + col] =
+							mask.solid[static_cast<std::size_t>(mask.solid_top + row) * mask.width + mask.solid_left + col];
+					}
+				}
+			}
+		}
+		return slot->mask.empty() ? nullptr : &*slot;
 	}
 
 } // namespace hb::client

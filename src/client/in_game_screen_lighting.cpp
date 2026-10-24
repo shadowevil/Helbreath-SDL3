@@ -1008,11 +1008,24 @@ namespace hb::client
 					m_walk_behind_occluders[static_cast<std::size_t>(item.occluder_index)];
 				if (target.begin_column_depth(object_column_rows(occluder, view_tile_y)))
 				{
-					// white: the shader writes the rows; the tint carries only the coverage
-					stamp_caster_silhouette(target, item, extra_seconds, {}, untinted_color);
+					// the shader writes the rows; the tint carries the coverage and, in blue, the grass-root flag
+					color column_tint = untinted_color;
+					column_tint.b = item.object != nullptr && object_blocks_grass_roots(*item.object) ? grass_roots_blocked
+					                                                                                  : grass_roots_open;
+					stamp_caster_silhouette(target, item, extra_seconds, {}, column_tint);
 					target.end_column_depth();
 					continue;
 				}
+			}
+			// HB-0745: a dropped item marks its pixels so no grass blade draws over it (user, 2026-10-24: items "sit
+			// ontop of the grass"); a body sorted after it stamps over the mark where it covers the item
+			if (item.ground != nullptr)
+			{
+				if (m_grass_live)
+				{
+					stamp_ground_item(target, *item.ground);
+				}
+				continue;
 			}
 			// An entity's row is its real position, an object's its tile centre: one origin for the whole buffer.
 			const world_point center = item.entity != nullptr ? entity_render_center(*item.entity, extra_seconds,
@@ -1026,8 +1039,12 @@ namespace hb::client
 			const bool tested = item.entity != nullptr && item.draw_band != corpse_draw_band
 			                    && begin_subject_walk_behind(target, center, view_tile_y, item_index, false);
 			// Back to front, so each pixel holds the visible row; with the gear, unlike the shadow mask.
-			stamp_caster_silhouette(target, item, extra_seconds, worn_of(item),
-			                        depth_tint_for(row, view_tile_y));
+			color stamp_tint = depth_tint_for(row, view_tile_y);
+			if (item.object != nullptr && object_blocks_grass_roots(*item.object))
+			{
+				stamp_tint.b = grass_roots_blocked; // HB-0742: no grass rooted under this art
+			}
+			stamp_caster_silhouette(target, item, extra_seconds, worn_of(item), stamp_tint);
 			if (tested)
 			{
 				target.end_walk_behind();

@@ -1,7 +1,7 @@
 {
   "id": "HB-0741",
   "summary": "Grass blades: per-tile masked blade shader, prototyped in a browser tool first",
-  "status": "in_review",
+  "status": "done",
   "severity": "low",
   "owner_area": "project",
   "target_patch": "next",
@@ -12,7 +12,7 @@
   ],
   "author": "user",
   "created": "2026-10-24T02:37:38Z",
-  "updated": "2026-10-24T04:55:59Z",
+  "updated": "2026-10-24T05:12:08Z",
   "links": {
     "commits": [],
     "files": [],

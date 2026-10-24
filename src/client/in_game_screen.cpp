@@ -724,6 +724,12 @@ namespace hb::client
 				m_water.clear();
 			}
 			m_fish.clear(); // never the previous map's fish
+			m_grass.clear(); // the next frame that wants grass reads this map's
+			m_grass_presses.clear();
+			if (m_context.graphics.grass)
+			{
+				ensure_grass_tiles(); // once a session: its read lands in the map load, never in a drawn frame
+			}
 			sheets.trim(); // the atlas holds its copy now, so the cache may drop what is over its budget
 #ifdef DEF_CLAUDE_TESTING
 			const auto load_t2 = std::chrono::steady_clock::now();
@@ -759,6 +765,8 @@ namespace hb::client
 			m_tile_lights_generation = light_emitters::generation();
 			m_water.clear(); // never the previous map's water over this one
 			m_fish.clear();
+			m_grass.clear();
+			m_grass_presses.clear();
 		}
 
 		load_map_objects();
@@ -2389,6 +2397,12 @@ namespace hb::client
 #ifdef DEF_CLAUDE_TESTING
 				lap.split(frame_section::render_map);
 #endif
+				// HB-0742: the grass under the view is swayed now, and its ground copied and tinted before anything
+				// stands on it; the blades themselves draw after the sprites
+				prepare_grass(target, frame_seconds);
+#ifdef DEF_CLAUDE_TESTING
+				lap.split(frame_section::render_grass);
+#endif
 				// HB-0348: the teleport motes (and the aim patch's smoke) move on here; it draws once the occluder stamp exists
 				if (m_map_ready)
 				{
@@ -2587,6 +2601,7 @@ namespace hb::client
 #endif
 				// The depth-sorted list is built once and read by the sprites and the shadow field.
 				build_draw_items(extra_seconds);
+				collect_grass_pressers(extra_seconds, frame_seconds);
 #ifdef DEF_CLAUDE_TESTING
 				lap.split(frame_section::render_items);
 #endif
@@ -2610,7 +2625,8 @@ namespace hb::client
 				// (depth_lit_wanted is decided at the ground pass above, where the tap rings first need it)
 				// the depth OVERLAY draws the buffer itself, so it needs the pass run even on a backend where
 				// no light could ever consume it - that is the whole point of being able to look at it.
-				if (depth_lit_wanted || m_context.game.debug_depth_overlay)
+				// HB-0742: the grass reads the stamp too (its depth test and the art its roots stay off)
+				if (depth_lit_wanted || m_context.game.debug_depth_overlay || m_grass_live)
 				{
 					// Depth first, gated on the begin: a failed begin leaves the world target bound, and stamping onto
 					// it would bleed row colours around the sprites.
@@ -2644,6 +2660,18 @@ namespace hb::client
 				lap.split(frame_section::render_smoke);
 #endif
 				draw_world_sprites(target, extra_seconds);
+#ifdef DEF_CLAUDE_TESTING
+				lap.split(frame_section::render_sprites);
+#endif
+				// HB-0742: the blades over every sprite, each dropped where nearer art holds the depth stamp
+				if (m_grass_live)
+				{
+					m_grass.draw_blades(target, depth_view_tile_y(), depth_tile_bias,
+					                    m_context.graphics.grass_quality_choice);
+				}
+#ifdef DEF_CLAUDE_TESTING
+				lap.split(frame_section::render_grass);
+#endif
 				draw_placement_ghost(target, extra_seconds);
 #ifdef DEF_CLAUDE_TESTING
 				lap.split(frame_section::render_sprites);

@@ -55,6 +55,10 @@ namespace hb::client
 		case setting_id::chat_font_size:
 			apply_chat_font_range(control);
 			break;
+		case setting_id::grass_density:
+		case setting_id::grass_height:
+			control.set_range(min_grass_share, max_grass_share, grass_share_step);
+			break;
 		default:
 			break;
 		}
@@ -180,6 +184,14 @@ namespace hb::client
 	void settings_control_bank::disable(settings_catalog::setting_id which)
 	{
 		const bound_setting row = find(which);
+		if (row.tog != nullptr)
+		{
+			row.tog->set_enabled(false);
+		}
+		if (row.drop != nullptr)
+		{
+			row.drop->set_enabled(false);
+		}
 		if (row.sld != nullptr)
 		{
 			row.sld->set_enabled(false);
@@ -187,6 +199,19 @@ namespace hb::client
 		if (row.btn != nullptr)
 		{
 			row.btn->set_enabled(false);
+		}
+	}
+
+	void settings_control_bank::disable_unsupported(const renderer& target)
+	{
+		// the grass needs the depth stamp's shader; without it there is no grass at all, so its rows stand greyed
+		if (!target.grass_available())
+		{
+			disable(settings_catalog::setting_id::grass);
+			disable(settings_catalog::setting_id::grass_density);
+			disable(settings_catalog::setting_id::grass_height);
+			disable(settings_catalog::setting_id::grass_displacement);
+			disable(settings_catalog::setting_id::grass_quality);
 		}
 	}
 

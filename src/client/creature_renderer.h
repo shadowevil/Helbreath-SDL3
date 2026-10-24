@@ -36,6 +36,8 @@ namespace hb::client
 		// `worn` is ignored: a creature's gear is drawn into its one sheet.
 		void draw_silhouette(const hb::shared::game::entity& subject, std::span<const equipped_visual> worn,
 		                     int x, int y, const color& tint, tint_blend blend) override;
+		[[nodiscard]] const shadow_caster::contact_shape* ground_contact(const hb::shared::game::entity& subject,
+		                                                              bool lying) override;
 		// One sheet, so two blits are the whole of it; the base's gear no-ops are right for a creature.
 		void draw_self_composite(const hb::shared::game::entity& subject, int x, int y, std::uint8_t alpha,
 		                         const color& modulate) override;

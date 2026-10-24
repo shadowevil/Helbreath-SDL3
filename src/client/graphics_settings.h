@@ -1,5 +1,6 @@
 #pragma once
 
+#include "grass_gpu.h" // grass_quality
 #include "light_tone.h"
 
 #include <algorithm>
@@ -78,6 +79,13 @@ namespace hb::client
 	{
 		return default_camera_zoom / std::clamp(camera_zoom, min_camera_zoom, max_camera_zoom);
 	}
+
+	// The grass sliders (HB-0742): shares of the authored look, read as percentages, in 5% steps.
+	constexpr float min_grass_share = 0.0f;
+	constexpr float max_grass_share = 1.0f;
+	constexpr float grass_share_step = 0.05f;
+	constexpr float default_grass_density = 1.0f; // the authored look
+	constexpr float default_grass_height = 1.0f;
 
 	// Action-bar scale, a sanctioned render-time scale about the bar's bottom-centre. Capped at 150%
 	// (decisions/display-scaling.md); the status icon sheet's bake (status_icon_bar.h) depends on the cap.
@@ -173,6 +181,17 @@ namespace hb::client
 		bool animated_water = true;
 		// the ambient fish under the animated water (HB-0721); they need animated_water, so off with it too
 		bool ambient_fish = true;
+		// the grass blades (HB-0742); off = the flat grass of the tile art, nothing baked
+		bool grass = true;
+		// the share of the authored grass tufts kept, 0..1; lowering it drops whole tufts, never reshuffles the rest
+		float grass_density = default_grass_density;
+		// the blades' average height, 0..1 over grass_height_floor..1 of the authored heights (0 is short, never off)
+		float grass_height = default_grass_height;
+		// the blades bend away from bodies and placed objects (HB-0742); off = no presses and none of their cost
+		bool grass_displacement = true;
+		// the blades' look and cost (HB-0745): Standard at the world's resolution, High at the window's (client.json
+		// "grass_quality")
+		grass_quality grass_quality_choice = grass_quality::standard;
 		// user scale of the in-game action bar, applied at render time (the sanctioned draw-scale exception).
 		float action_bar_scale = default_action_bar_scale;
 		// user scale of the in-game dialog windows only, applied at render time

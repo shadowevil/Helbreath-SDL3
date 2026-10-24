@@ -130,6 +130,21 @@ namespace hb::client
 		art->shadow.draw_silhouette(m_target, subject.action(), subject.animation_frame(), x, y, tint, blend);
 	}
 
+	const shadow_caster::contact_shape* creature_renderer::ground_contact(const game::entity& subject, bool lying)
+	{
+		entity_art* art = ensure_loaded(subject.display_id());
+		if (art == nullptr || !art->usable)
+		{
+			return nullptr;
+		}
+		if (lying)
+		{
+			return art->shadow.contact_shape_of(subject.action(), subject.animation_frame(),
+			                                    shadow_caster::contact_extent::whole_body);
+		}
+		return art->shadow.contact_shape_of(subject.rest_action(), subject.rest_frame(), shadow_caster::contact_extent::feet);
+	}
+
 	void creature_renderer::draw_self_composite(const game::entity& subject, int x, int y, std::uint8_t alpha,
 	                                            const color& modulate)
 	{

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "grass_gpu.h" // grass_pass and its records
 #include "shared/util/claude_testing.h"
 
 #include <array>
@@ -52,7 +53,11 @@ namespace hb::client
 	{
 		alpha,       // the ordinary alpha-over blend
 		additive,    // source added: the result can only get brighter
-		subtractive  // source subtracted: darkens without colouring; a backend that cannot draws nothing
+		subtractive, // source subtracted: darkens without colouring; a backend that cannot draws nothing
+		// the tint laid over by the source's alpha while that alpha is TAKEN from the target's: the pixel is left with
+		// more colour than coverage, which no alpha-over draw makes (the depth stamp's dropped-item mark, HB-0745); a
+		// backend that cannot draws nothing
+		mark
 	};
 
 	// How draw_at_pixels combines a pre-resampled UI frame with the target.
@@ -320,6 +325,10 @@ namespace hb::client
 		virtual void draw_tinted_subtractive(const texture& source_texture, const rect& source, int dest_x,
 		                                     int dest_y, const color& tint) = 0;
 
+		// Same as draw_tinted but as tint_blend::mark; draws nothing where unsupported.
+		virtual void draw_tinted_mark(const texture& source_texture, const rect& source, int dest_x, int dest_y,
+		                              const color& tint) = 0;
+
 		// Blits into a float destination rect, tinted. snap=true edge-snaps to whole window pixels (sliced
 		// chrome); the default keeps smooth sub-pixel placement (text, stretched fills).
 		virtual void draw_tinted_scaled(const texture& source_texture, const rect& source, float dest_x,
@@ -485,6 +494,43 @@ namespace hb::client
 		// cleared to black) until end_water_fish; the pass adds it under the surface. False = nothing opened.
 		[[nodiscard]] virtual bool begin_water_fish() = 0;
 		virtual void end_water_fish() = 0;
+
+		// --- the grass blades (HB-0742) ---
+		// Whether the grass shader can run here (it needs the depth stamp's shader too); false = no grass at all.
+		[[nodiscard]] virtual bool grass_available() const = 0;
+		// The world layer's size in target px (the view plus its margin), as begin_world_layer made it; 0 before.
+		virtual void world_layer_size(int& width, int& height) const = 0;
+		// Inside the world layer: copies what is drawn so far (the ground) for the blades' colour. False = no copy.
+		[[nodiscard]] virtual bool capture_grass_ground() = 0;
+		// The baked blades the GPU holds, by the field's chunk key (HB-0745): an upload is sent with the next
+		// draw_grass, and a chunk may be dropped to make room for another. hold says whether it is still held, and keeps
+		// a held one for the next draw_grass: hold every chunk the frame draws before uploading any.
+		[[nodiscard]] virtual bool hold_grass_chunk(int chunk) = 0;
+		virtual void upload_grass_chunk(int chunk, std::span<const grass_gpu_blade> blades) = 0;
+		virtual void forget_grass_chunks() = 0;
+		// Grass turned off: every GPU buffer and texture the blades use is let go (made again by the next draw_grass).
+		virtual void release_grass() = 0;
+		// High turned to Standard: the late layer only High draws into is let go.
+		virtual void release_grass_late_layer() = 0;
+		// After the sprites: lays this frame's blades out on the GPU and draws them, coloured from the captured ground
+		// and dropped behind nearer art in this frame's depth stamp. No stamp, no draw. Standard draws onto the world
+		// layer now; High draws over the composited world at end_world_layer, so every world draw from here on goes to
+		// a late layer composited over the blades (lit by the light layer as the world is). False = nothing drawn.
+		virtual bool draw_grass(const grass_pass& pass) = 0;
+#ifdef DEF_CLAUDE_TESTING
+		// What the GPU side of the last draw_grass did, for the bridge's frame read-out.
+		struct grass_gpu_stats
+		{
+			std::size_t resident_chunks = 0;
+			std::size_t pool_blades = 0;     // the blade pool's capacity
+			std::size_t pool_used = 0;
+			std::size_t upload_bytes = 0;    // chunks and per-frame data sent by the last draw
+			double record_ms = 0.0;          // CPU: building and submitting the compute passes
+			int layer_width = 0;             // the blades' layer (High: output px)
+			int layer_height = 0;
+		};
+		[[nodiscard]] virtual grass_gpu_stats last_grass_gpu_stats() const = 0;
+#endif
 
 		// Collects the union of every textured draw's destination rect (draw space) until the end; false when
 		// nothing was drawn. The bubble measures the local player's layers with it. Not nestable.

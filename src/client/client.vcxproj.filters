@@ -145,6 +145,9 @@
     <Filter Include="helbreath\world">
       <UniqueIdentifier>{7bfd9dda-05a6-5864-9ebe-685a15090df9}</UniqueIdentifier>
     </Filter>
+    <Filter Include="helbreath\world\grass">
+      <UniqueIdentifier>{3f6a2c1e-8b4d-5e7f-a091-2c4d6e8f0a13}</UniqueIdentifier>
+    </Filter>
     <Filter Include="helbreath\world\atmosphere">
       <UniqueIdentifier>{6beed457-67f4-57b2-9b0a-1e355c8e8f12}</UniqueIdentifier>
     </Filter>
@@ -414,6 +417,21 @@
     <ClCompile Include="in_game_screen_fishing.cpp">
       <Filter>helbreath\screens\in_game</Filter>
     </ClCompile>
+    <ClCompile Include="in_game_screen_grass.cpp">
+      <Filter>helbreath\screens\in_game</Filter>
+    </ClCompile>
+    <ClCompile Include="grass_bake.cpp">
+      <Filter>helbreath\world\grass</Filter>
+    </ClCompile>
+    <ClCompile Include="grass_field.cpp">
+      <Filter>helbreath\world\grass</Filter>
+    </ClCompile>
+    <ClCompile Include="grass_presses.cpp">
+      <Filter>helbreath\world\grass</Filter>
+    </ClCompile>
+    <ClCompile Include="grass_tiles.cpp">
+      <Filter>helbreath\world\grass</Filter>
+    </ClCompile>
     <ClCompile Include="water_bake.cpp">
       <Filter>helbreath\world</Filter>
     </ClCompile>
@@ -594,6 +612,9 @@
       <Filter>helbreath\hud</Filter>
     </ClCompile>
     <ClCompile Include="sdl_renderer.cpp">
+      <Filter>engine\rendering</Filter>
+    </ClCompile>
+    <ClCompile Include="sdl_grass.cpp">
       <Filter>engine\rendering</Filter>
     </ClCompile>
     <ClCompile Include="server_request.cpp">
@@ -1241,6 +1262,30 @@
     <ClInclude Include="water_shader.h">
       <Filter>engine\shaders</Filter>
     </ClInclude>
+    <ClInclude Include="grass_shader.h">
+      <Filter>engine\shaders</Filter>
+    </ClInclude>
+    <ClInclude Include="grass_compute_shaders.h">
+      <Filter>engine\shaders</Filter>
+    </ClInclude>
+    <ClInclude Include="grass_gpu.h">
+      <Filter>helbreath\world\grass</Filter>
+    </ClInclude>
+    <ClInclude Include="sdl_grass.h">
+      <Filter>engine\rendering</Filter>
+    </ClInclude>
+    <ClInclude Include="grass_bake.h">
+      <Filter>helbreath\world\grass</Filter>
+    </ClInclude>
+    <ClInclude Include="grass_field.h">
+      <Filter>helbreath\world\grass</Filter>
+    </ClInclude>
+    <ClInclude Include="grass_presses.h">
+      <Filter>helbreath\world\grass</Filter>
+    </ClInclude>
+    <ClInclude Include="grass_tiles.h">
+      <Filter>helbreath\world\grass</Filter>
+    </ClInclude>
     <ClInclude Include="aa_shaders.h">
       <Filter>engine\shaders</Filter>
     </ClInclude>
@@ -1400,6 +1445,21 @@
       <Filter>engine\shaders</Filter>
     </None>
     <None Include="shaders\bubble_fade.hlsl">
+      <Filter>engine\shaders</Filter>
+    </None>
+    <None Include="shaders\aa_sample.hlsl">
+      <Filter>engine\shaders</Filter>
+    </None>
+    <None Include="shaders\teleport_smoke.hlsl">
+      <Filter>engine\shaders</Filter>
+    </None>
+    <None Include="shaders\water_surface.hlsl">
+      <Filter>engine\shaders</Filter>
+    </None>
+    <None Include="shaders\grass_blades.hlsl">
+      <Filter>engine\shaders</Filter>
+    </None>
+    <None Include="shaders\grass_compute.hlsl">
       <Filter>engine\shaders</Filter>
     </None>
   </ItemGroup>

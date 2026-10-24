@@ -1,16 +1,13 @@
-## Fish-free canals, lamp glow fix, a light tone setting, and less rain
-
-**Fixed**
-
-- Fish no longer swim in the town canals; they only appear in water you can actually fish.
-- Wall lamps on buildings now glow from the lamp itself instead of floating off to one side.
+## Grass blades
 
 **Added**
 
-- A new Light tone graphics setting: keep the warm golden sunlight, or switch to a cleaner, whiter daylight.
+- Grassy ground grows living blades of grass that sway in the wind.
+- Players, creatures and dropped items push the grass aside as they move. It holds a moment, then springs back smoothly.
+- New Graphics settings: turn grass on or off, set its density and height, turn displacement on or off, and pick Standard or High quality. High draws finer, smoother blades.
 
 **Changed**
 
-- It rains about a quarter less often, so clear weather is more common.
+- The Settings window keeps its size; longer pages scroll.
 
-Summary: Town canals are free of fish and rainy weather comes around less often. (2026-10-23)
+Summary: Fields and meadows now have swaying grass that parts around you as you walk. (2026-10-24)

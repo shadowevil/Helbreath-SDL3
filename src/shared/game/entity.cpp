@@ -204,6 +204,12 @@ namespace hb::shared::game
 		return frame_index(m_direction, animation_step(), action_timing_at(m_action).frames_per_direction);
 	}
 
+	std::size_t entity::rest_frame() const
+	{
+		constexpr std::size_t first_step = 0;
+		return frame_index(m_direction, first_step, action_timing_at(rest_action()).frames_per_direction);
+	}
+
 	bool entity::can_start(std::uint8_t next) const
 	{
 		static_cast<void>(next);

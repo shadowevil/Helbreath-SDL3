@@ -1,0 +1,202 @@
+#pragma once
+
+#include "grass_bake.h"
+#include "grass_gpu.h"
+#include "renderer.h"
+#include "worker_pool.h"
+
+#include "shared/util/claude_testing.h"
+
+#include <array>
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <mutex>
+#include <span>
+#include <string_view>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+
+namespace hb::shared::game
+{
+	struct map_data;
+}
+
+namespace hb::client
+{
+	class grass_tiles;
+
+	// The grass blades (HB-0742, HB-0745): blade roots baked per 8x8-tile chunk on a worker from the baked grass
+	// table and held on the GPU, swayed, pressed and laid out there each frame (grass_compute.hlsl), and drawn after
+	// the sprites by the grass shader, which colours each blade from the ground and hides it behind nearer art through
+	// the depth stamp. A chunk not baked yet grows nothing. The ground tint (mound shade) draws under every sprite,
+	// straight after the ground. This side builds the frame's runs (the view's tiles in painter order) and presses.
+	class grass_field
+	{
+	public:
+		// The player's Graphics settings: both shares 0..1. Height 0 is the floor, never off.
+		struct options
+		{
+			float density = 1.0f;
+			float height = 1.0f;
+		};
+
+#ifdef DEF_CLAUDE_TESTING
+		// What the last prepare did, for the bridge's frame read-out.
+		struct frame_stats
+		{
+			std::size_t blades = 0;   // blades in this frame's runs (before the LOD and blocked-root cull)
+			std::size_t runs = 0;     // view tiles with blades
+			std::size_t chunks = 0;   // baked chunks under the view
+			std::size_t cached = 0;   // chunks held
+			std::size_t pending = 0;  // bakes queued or running
+			std::size_t uploads = 0;  // chunks sent to the GPU this frame
+			double prepare_ms = 0.0;  // building the runs and presses, main thread
+			std::size_t pressing_tiles = 0; // map tiles pressing this frame (objects with a displace weight)
+		};
+#endif
+
+		// Takes the map's grass from the table; no table, no grass.
+		void reset(const hb::shared::game::map_data& map, std::string_view map_name, const grass_tiles& table);
+		// Drops every chunk and the map (a map change, or the setting turned off).
+		void clear();
+		[[nodiscard]] bool is_loaded() const { return m_loaded; }
+
+		// New settings never rebake (user, 2026-10-24): the chunks hold every tuft at full height, and the GPU scales the
+		// heights and hides the tufts past the density each frame, so the same blades stay and only shorten or thin.
+		// The drawn values ease to the chosen ones over options_ease_seconds.
+		void set_options(const options& chosen);
+		// The zoomed-out view's LOD: the share of tufts drawn, 0..1 (1 at the normal zoom).
+		void set_keep_share(float share) { m_keep_share = share; }
+		[[nodiscard]] float keep_share() const { return m_keep_share; }
+		// Whether the map tile under world pixel (x, y) grows grass.
+		[[nodiscard]] bool grows_at(double world_x, double world_y) const;
+
+		// What stands in the grass this frame, fed before prepare (begin_standing clears the last frame's). A blocked
+		// tile grows no blade roots (sim.js: a footprint, else the anchor); a pressed tile and an entity's shape bend
+		// the blades near them. A tile presses at `weight` (0..1, the object's displace weight; the strongest wins).
+		void begin_standing();
+		void block_tile(int tile_x, int tile_y);
+		void press_tile(int tile_x, int tile_y, double weight);
+		void press_at(const grass_bake::presser& entity);
+
+		// Uploads finished chunks, queues the bakes the view needs and builds this frame's runs. `origin` is where world
+		// (0,0) lands in the world layer. True when grass is under the view.
+		[[nodiscard]] bool prepare(renderer& target, int origin_x, int origin_y, double frame_seconds);
+		// Copies the ground for the blades' colour, then lays the ground tint; straight after the ground is drawn.
+		void draw_ground(renderer& target);
+		// The blades, after the sprites: needs this frame's depth stamp (`view_tile_y`, `depth_bias` its encoding).
+		void draw_blades(renderer& target, int view_tile_y, int depth_bias, grass_quality quality);
+
+#ifdef DEF_CLAUDE_TESTING
+		[[nodiscard]] const frame_stats& stats() const { return m_stats; }
+#endif
+
+	private:
+		static constexpr int chunk_tiles = grass_bake::chunk_tiles;
+		static constexpr int chunk_px = grass_bake::chunk_px;
+		static constexpr int tile_px = grass_bake::tile_px;
+		// 96 chunks kept besides the ones in use: the view and its prefetch ring are never evicted, however many (each
+		// holds its blades and a 256 KB tint)
+		static constexpr std::size_t chunk_cache_limit = 96;
+		// a settings change glides over this long rather than snapping (user, 2026-10-24: "so it doesn't look jarring")
+		static constexpr double options_ease_seconds = 0.2;
+		static constexpr int uploads_per_frame = 2;    // a 256 KB tint upload each, so a burst never lands in one frame
+		// the prefetch ring's chunks sent to the GPU per frame (the view's own always go at once)
+		static constexpr std::size_t ring_gpu_uploads_per_frame = 2;
+		static constexpr std::size_t bakes_in_flight = 12;
+		static constexpr std::size_t bake_workers = 2;
+		static constexpr int reach_side_px = grass_bake::reach_side_px;
+		static constexpr int reach_up_px = grass_bake::reach_up_px;
+		static constexpr int reach_down_px = grass_bake::reach_down_px;
+		// a root spills at most a tuft radius out of its tile, so the flags the GPU reads reach one tile past the runs
+		static constexpr int flag_margin_tiles = 1;
+
+		struct cached_chunk
+		{
+			std::vector<grass_gpu_blade> blades;
+			std::array<std::uint32_t, grass_bake::chunk_cells + 1> cell_start{};
+			std::unique_ptr<texture> tint;
+			std::uint64_t last_used = 0;
+		};
+
+		struct finished_bake
+		{
+			int key = 0;
+			std::uint64_t generation = 0;
+			bool failed = false;
+			std::vector<grass_gpu_blade> blades;
+			std::array<std::uint32_t, grass_bake::chunk_cells + 1> cell_start{};
+			std::vector<std::uint8_t> tint;
+			double milliseconds = 0.0;
+		};
+
+		void request_bake(int chunk_x, int chunk_y);
+		void flag_tile(int tile_x, int tile_y, std::uint8_t flag);
+		void upload_finished(renderer& target);
+		void evict_unused();
+		void drop_chunks();
+		// the drawn settings a frame's step closer to the chosen ones
+		void ease_options(double frame_seconds);
+		// this frame's runs, presses and flags over the view (target pixel p shows world pixel p - origin)
+		void build_runs(int width, int height);
+		void add_pressers();
+
+		int m_width = 0; // tiles
+		int m_height = 0;
+		int m_chunks_x = 0;
+		int m_chunks_y = 0;
+		std::int64_t m_map_seed = 0;
+		std::vector<std::uint16_t> m_tile_id;
+		std::vector<std::uint8_t> m_chunk_grows;  // per chunk: 1 = some tile in it grows grass (0 after a failed bake)
+		std::vector<std::uint8_t> m_chunk_grows_scan; // the map scan's, restored when the chunks drop
+		const grass_tiles* m_table = nullptr;     // the screen's table, which outlives this field's use of it
+		grass_bake::look m_look{};      // what every bake takes, whatever the settings
+		options m_wanted{};             // the chosen settings
+		options m_shown{};              // what draws, easing to m_wanted
+		float m_keep_share = 1.0f;
+		bool m_loaded = false;
+		bool m_gpu_stale = true;        // the GPU's chunks are from an earlier map: forgotten at the next prepare
+
+		std::vector<std::uint8_t> m_tile_flags;          // per map tile, this frame (grass_bake::tile_*)
+		std::vector<std::size_t> m_flagged_list;         // which entries are set, to clear them next frame
+		std::vector<std::uint8_t> m_tile_press_weight;   // per map tile, a pressing tile's weight in 1..255 steps
+		std::vector<grass_bake::presser> m_pressers;     // the entities standing in the grass, this frame
+
+		std::unordered_map<int, cached_chunk> m_chunks;
+		std::unordered_set<int> m_pending;
+		std::vector<finished_bake> m_uploads;
+		std::vector<int> m_visible; // this frame's baked chunks under the view
+		std::vector<int> m_ring;    // and the baked ones in the prefetch ring round it
+
+		// this frame's pass: the runs in painter order and what they read (grass_gpu.h)
+		std::vector<grass_run> m_runs;
+		std::vector<std::uint32_t> m_press_list;
+		std::vector<grass_gpu_presser> m_gpu_pressers;
+		std::vector<grass_shape_cell> m_shape_cells;
+		std::vector<std::uint32_t> m_flag_rect;
+		// build_runs' scratch, reused so a frame allocates nothing: each shape's first cell, a tile row's bodies
+		std::unordered_map<const grass_bake::press_shape*, std::uint32_t> m_placed_shapes;
+		std::vector<std::uint32_t> m_row_entities;
+		int m_flag_left = 0;
+		int m_flag_top = 0;
+		int m_flag_width = 0;
+		std::uint32_t m_run_blades = 0;
+		int m_origin_x = 0;
+		int m_origin_y = 0;
+		double m_seconds = 0.0;
+		std::uint64_t m_frame = 0;
+#ifdef DEF_CLAUDE_TESTING
+		frame_stats m_stats{};
+#endif
+
+		std::atomic<std::uint64_t> m_generation{0};
+
+		std::mutex m_finished_mutex;
+		std::vector<finished_bake> m_finished; // guarded by m_finished_mutex
+		worker_pool m_workers{bake_workers};   // last: joined before anything a running bake writes to goes away
+	};
+
+}

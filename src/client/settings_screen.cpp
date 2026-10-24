@@ -49,6 +49,7 @@ namespace hb::client
 		// the sky rows drive a world this page does not have: shown, inert
 		m_controls.disable(settings_catalog::setting_id::debug_time_of_day);
 		m_controls.disable(settings_catalog::setting_id::debug_server_time);
+		m_controls.disable_unsupported(m_context.target);
 		// a slider reading out its own steps (the chat font's "+0 (10 px)") sizes its read-out column once
 		if (slider* chat_font = m_controls.find(settings_catalog::setting_id::chat_font_size).sld)
 		{

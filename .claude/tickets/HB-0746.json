@@ -1,0 +1,23 @@
+{
+  "id": "HB-0746",
+  "summary": "Settings: dropdown options below the dialog edge can't be clicked",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    2,
+    4
+  ],
+  "author": "pm",
+  "created": "2026-10-24T20:10:16Z",
+  "updated": "2026-10-24T20:10:16Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0745"
+    ]
+  },
+  "body": "Found during HB-0745 testing (2026-10-24, client agent): in the in-game Settings window, a dropdown's option list that opens below the dialog's bottom edge cannot be clicked. The click goes to the game world instead. Example: the Graphics \"Grass quality\" dropdown only accepted a click on \"High\" at y <= 399.\n\nExpected: every visible option in an open dropdown list is clickable, wherever the list extends. The list popup owns the input while it is open (`render_popup` draws unclipped; `captures_point` should claim the click).\n\nWhere to start: `ui_controls` dropdown `captures_point` / `handle_event`, and how `settings_dialog` routes events. Its row hit-testing is probably clipped to the dialog rect before the open popup sees the event.\n\nThe user asked for this to be its own ticket, fixed separately from grass.\n"
+}

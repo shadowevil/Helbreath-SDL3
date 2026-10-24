@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup>
+    <Filter Include="application">
+      <UniqueIdentifier>{5d2e8a41-7c3b-5f19-b6a0-3e9d1c2f4b07}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath">
+      <UniqueIdentifier>{8e1f3b62-4a7d-5c28-9d14-6b0a2e5f3c81}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\grass">
+      <UniqueIdentifier>{2b7c9e14-6d3a-5f80-a1c5-4e8b0d2f6a39}</UniqueIdentifier>
+    </Filter>
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="main.cpp" />
+    <ClCompile Include="..\..\client\grass_bake.cpp">
+      <Filter>helbreath\grass</Filter>
+    </ClCompile>
+    <ClCompile Include="..\..\client\grass_tiles.cpp">
+      <Filter>helbreath\grass</Filter>
+    </ClCompile>
+    <ClCompile Include="..\..\client\worker_pool.cpp">
+      <Filter>helbreath\grass</Filter>
+    </ClCompile>
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="grass_timing.h">
+      <Filter>application</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\client\grass_bake.h">
+      <Filter>helbreath\grass</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\client\grass_tiles.h">
+      <Filter>helbreath\grass</Filter>
+    </ClInclude>
+  </ItemGroup>
+</Project>

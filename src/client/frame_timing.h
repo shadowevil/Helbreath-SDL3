@@ -29,6 +29,7 @@ namespace hb::client
 		render,            // the whole game render (every render_* row below is inside it)
 		render_map,        // world layer bind and clear, ground tiles, debug ground overlays
 		render_fish,       // the HB-0721 ambient fish: their steps and their draw into the fish layer (carved out of render_map)
+		render_grass,      // the HB-0742 grass blades: chunk uploads, the blade fill, the ground copy and tint, and their draw
 		render_smoke,      // the HB-0348 teleport motes and the HB-0411 aim patch smoke: a rebuild when the set changed, then their draws
 		render_items,      // splashes, light gathering, the depth-sorted draw list
 		render_occluders,  // the HB-0341 occluder stamp
@@ -70,8 +71,9 @@ namespace hb::client
 		blend_subtractive,  // ... the subtractive blend
 		blend_lighten,      // ... the per-channel max (lighten) blend; no caller draws it today
 		blend_screen,       // ... the screen blend (the lamp-pool merge)
+		blend_mark,         // ... the mark blend (HB-0745: a dropped item in the depth stamp)
 	};
-	inline constexpr std::size_t frame_mark_count = static_cast<std::size_t>(frame_mark::blend_screen) + 1;
+	inline constexpr std::size_t frame_mark_count = static_cast<std::size_t>(frame_mark::blend_mark) + 1;
 
 	[[nodiscard]] std::string_view frame_section_name(frame_section section);
 	[[nodiscard]] std::string_view frame_mark_name(frame_mark mark);
