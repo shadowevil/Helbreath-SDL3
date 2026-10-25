@@ -195,10 +195,18 @@ namespace hb::client
 		over_art, // only the owner's pixels: the draw made for one large object
 	};
 
-	// A ground-level draw's mask from the occluder stamp (HB-0355), in draw space.
+	// Which stamp a ground-level draw is masked by.
+	enum class ground_stamp
+	{
+		occluder, // the large objects alone (HB-0355)
+		depth,    // HB-0747: every body and object, for ground art drawn after the grass
+	};
+
+	// A ground-level draw's mask from a stamp (HB-0355), in draw space.
 	struct ground_depth
 	{
 		ground_cover cover = ground_cover::open;
+		ground_stamp stamp = ground_stamp::occluder;
 		const column_depth_rows* owner = nullptr; // over_art: the object, its stamped rows per tile column
 		rect owner_art{};                         // over_art: that object's art rect
 	};

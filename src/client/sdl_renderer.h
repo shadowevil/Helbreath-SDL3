@@ -528,6 +528,11 @@ namespace hb::client
 		SDL_GPURenderState* m_walk_state = nullptr; // binds the occluder stamp; dropped wherever that is recreated
 		SDL_GPURenderState* m_depth_cut_state = nullptr; // HB-0747: the same shader on the depth stamp
 		bool m_walk_behind_failed = false;
+		// HB-0747: a stamp test's shader samples the draw's texture, so a fill inside one draws this white texel instead
+		bool m_depth_cut_bound = false; // HB-0747: a depth-cut scope is open, so fills go through the white texel
+		SDL_Texture* m_white_texel = nullptr; // created once on first use
+		bool m_white_texel_failed = false;    // its creation failed once; fills keep SDL's own path
+		[[nodiscard]] bool fill_through_texel(const SDL_FRect& dest, const color& fill);
 
 		// The see-through bubble (HB-0342): the fade shader, built once on first use; a failure latches it off.
 		SDL_GPUShader* m_bubble_shader = nullptr;
@@ -549,6 +554,7 @@ namespace hb::client
 		// its ground-depth build (HB-0355): the state binds the occluder stamp, so it is dropped wherever that is recreated
 		SDL_GPUShader* m_smoke_depth_shader = nullptr;
 		SDL_GPURenderState* m_smoke_depth_state = nullptr;
+		SDL_GPURenderState* m_smoke_cut_state = nullptr; // HB-0747: the same build on the depth stamp
 		bool m_smoke_depth_failed = false;
 
 		// The water surface (HB-0714): the view mask the caller draws its chunks into, a copy of the world layer the
