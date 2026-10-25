@@ -2659,6 +2659,8 @@ namespace hb::client
 #ifdef DEF_CLAUDE_TESTING
 				lap.split(frame_section::render_smoke);
 #endif
+				// HB-0747: with grass live, effect art waits for the blades so it draws over them; it needs the depth cut
+				m_effects_after_grass = m_grass_live && target.walk_behind_available();
 				draw_world_sprites(target, extra_seconds);
 #ifdef DEF_CLAUDE_TESTING
 				lap.split(frame_section::render_sprites);
@@ -2668,6 +2670,10 @@ namespace hb::client
 				{
 					m_grass.draw_blades(target, depth_view_tile_y(), depth_tile_bias,
 					                    m_context.graphics.grass_quality_choice);
+				}
+				if (m_effects_after_grass)
+				{
+					draw_effects_after_grass(target, extra_seconds);
 				}
 #ifdef DEF_CLAUDE_TESTING
 				lap.split(frame_section::render_grass);

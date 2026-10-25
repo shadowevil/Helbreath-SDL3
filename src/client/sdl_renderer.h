@@ -93,7 +93,8 @@ namespace hb::client
 		[[nodiscard]] bool begin_column_depth(const column_depth_rows& columns) override;
 		void end_column_depth() override;
 		[[nodiscard]] bool begin_walk_behind(float subject_row, bubble_reveal reveal) override;
-		void end_walk_behind() override;
+		[[nodiscard]] bool begin_depth_cut(float subject_row, bubble_reveal reveal) override;
+		void end_stamp_test() override;
 		[[nodiscard]] bool bubble_available() const override;
 		void set_bubble(const see_through_bubble& bubble) override;
 		void set_bubble_mask(const bubble_mask& mask) override;
@@ -290,6 +291,9 @@ namespace hb::client
 		static constexpr float grass_tone_range = 2.5f; // grass_compute.hlsl tone_range (keep in step)
 		static constexpr float grass_lit = 1.0f;        // the resolve's light flag: multiply by the light layer
 		static constexpr float grass_unlit = 0.0f;
+		// HB-0747: the press window in stamp rows, from grass_pass::press_front_px plus one step of the stamp's 8-bit row
+		// fraction, so the body's own rounded row never falls just outside it
+		[[nodiscard]] static float grass_press_window_rows(float press_front_px);
 		// the anti-aliasing sampler (HB-0396): one band line, output px plus a share of one texel
 		static constexpr std::uint32_t aa_shader_samplers = 1;            // the sprite at t0
 		static constexpr std::size_t aa_uniform_floats = 4;               // band px, texel share, pair blend, unused
@@ -366,6 +370,10 @@ namespace hb::client
 		                               std::string_view what);
 		void end_stamp(stamp_target& stamp, std::string_view what);
 		void destroy_stamp_reader(SDL_GPURenderState*& reader);
+		// The shared body of begin_walk_behind and begin_depth_cut: the walk-behind shader against `stamp`, its state
+		// built on first use in `state` (a reader of that stamp).
+		[[nodiscard]] bool begin_stamp_test(SDL_GPURenderState*& state, const stamp_target& stamp, float subject_row,
+		                                    bubble_reveal reveal, std::string_view what);
 
 		// One embedded fragment shader for this device, or nullptr (logged as a capability, not a fault).
 		[[nodiscard]] SDL_GPUShader* create_fragment_shader(std::span<const shader_blob> blobs, std::uint32_t samplers,
@@ -518,6 +526,7 @@ namespace hb::client
 		SDL_GPURenderState* m_column_state = nullptr;
 		SDL_GPUShader* m_walk_shader = nullptr;
 		SDL_GPURenderState* m_walk_state = nullptr; // binds the occluder stamp; dropped wherever that is recreated
+		SDL_GPURenderState* m_depth_cut_state = nullptr; // HB-0747: the same shader on the depth stamp
 		bool m_walk_behind_failed = false;
 
 		// The see-through bubble (HB-0342): the fade shader, built once on first use; a failure latches it off.

@@ -670,6 +670,7 @@ namespace hb::client
 			destroy_stamp_reader(depth_state);
 		}
 		destroy_stamp_reader(m_walk_state);
+		destroy_stamp_reader(m_depth_cut_state);
 		destroy_stamp_reader(m_smoke_depth_state);
 		destroy_stamp_reader(m_water_state); // before the mask it binds (below)
 		destroy_stamp_reader(m_grass_state); // before the ground copy it binds (below)
@@ -1105,14 +1106,15 @@ namespace hb::client
 	// and a stamp drawn after a false would paint the depth field over the visible frame.
 	bool sdl_renderer::begin_depth_stamp()
 	{
-		// the light pool, then the grass state (HB-0742), which binds the stamp too
-		std::array<SDL_GPURenderState**, depth_state_pool_size + 2> readers{};
+		// the light pool, then the grass states (HB-0742) and the effects' depth cut (HB-0747), which bind the stamp too
+		std::array<SDL_GPURenderState**, depth_state_pool_size + 3> readers{};
 		for (std::size_t turn = 0; turn < depth_state_pool_size; ++turn)
 		{
 			readers[turn] = &m_depth_states[turn];
 		}
 		readers[depth_state_pool_size] = &m_grass_state;
 		readers[depth_state_pool_size + 1] = &m_grass_resolve_state;
+		readers[depth_state_pool_size + 2] = &m_depth_cut_state;
 		return begin_stamp(m_depth, readers, "depth stamp");
 	}
 
@@ -1551,13 +1553,23 @@ namespace hb::client
 
 	bool sdl_renderer::begin_walk_behind(float subject_row, bubble_reveal reveal)
 	{
-		// only against an occluder stamp cleared this frame; a stale one would hide characters at random
-		if (!walk_behind_available() || m_occluder.texture == nullptr || !m_occluder.valid || m_occluder.active
-		    || m_custom_state_bound)
+		return begin_stamp_test(m_walk_state, m_occluder, subject_row, reveal, "walk-behind test");
+	}
+
+	bool sdl_renderer::begin_depth_cut(float subject_row, bubble_reveal reveal)
+	{
+		return begin_stamp_test(m_depth_cut_state, m_depth, subject_row, reveal, "depth cut");
+	}
+
+	bool sdl_renderer::begin_stamp_test(SDL_GPURenderState*& state, const stamp_target& stamp, float subject_row,
+	                                    bubble_reveal reveal, std::string_view what)
+	{
+		// only against a stamp cleared this frame; a stale one would hide art at random
+		if (!walk_behind_available() || stamp.texture == nullptr || !stamp.valid || stamp.active || m_custom_state_bound)
 		{
 			return false;
 		}
-		if (m_walk_state == nullptr)
+		if (state == nullptr)
 		{
 			if (m_walk_shader == nullptr)
 			{
@@ -1574,9 +1586,8 @@ namespace hb::client
 				m_walk_behind_failed = true;
 				return false;
 			}
-			m_walk_state = create_render_state(m_walk_shader, m_occluder.texture, "walk-behind test",
-			                                   m_bubble_mask_texture);
-			if (m_walk_state == nullptr)
+			state = create_render_state(m_walk_shader, stamp.texture, what, m_bubble_mask_texture);
+			if (state == nullptr)
 			{
 				m_walk_behind_failed = true;
 				return false;
@@ -1586,11 +1597,11 @@ namespace hb::client
 		const bool revealed = reveal != bubble_reveal::none && bubble_available() && m_bubble.amount > 0.0f;
 		const std::array<float, bubble_uniform_floats> bubble = bubble_uniforms(
 			revealed ? m_bubble.amount : 0.0f, reveal == bubble_reveal::whole ? bubble_reveal_whole : 0.0f);
-		std::array<float, walk_uniform_floats> params{1.0f / static_cast<float>(m_occluder.width),
-		                                              1.0f / static_cast<float>(m_occluder.height), subject_row,
+		std::array<float, walk_uniform_floats> params{1.0f / static_cast<float>(stamp.width),
+		                                              1.0f / static_cast<float>(stamp.height), subject_row,
 		                                              walk_behind_coverage_cut};
 		std::ranges::copy(bubble, params.begin() + walk_header_floats);
-		if (!bind_render_state(m_walk_state, params, "walk-behind test"))
+		if (!bind_render_state(state, params, what))
 		{
 			m_walk_behind_failed = true;
 			return false;
@@ -1598,7 +1609,7 @@ namespace hb::client
 		return true;
 	}
 
-	void sdl_renderer::end_walk_behind()
+	void sdl_renderer::end_stamp_test()
 	{
 		SDL_SetGPURenderState(m_renderer, nullptr);
 		m_custom_state_bound = false;
@@ -2278,6 +2289,11 @@ namespace hb::client
 		}
 	}
 
+	float sdl_renderer::grass_press_window_rows(float press_front_px)
+	{
+		return press_front_px / static_cast<float>(grass_bake::tile_px) + 1.0f / channel_max_f;
+	}
+
 	bool sdl_renderer::draw_grass(const grass_pass& pass)
 	{
 		// this frame's ground copy and depth stamp, on the world layer
@@ -2331,7 +2347,7 @@ namespace hb::client
 			static_cast<float>(pass.origin_y), static_cast<float>(grass_bake::tile_px),
 			pass.view_tile_y, pass.depth_bias, channel_max_f, grass_tone_range,
 			0.0f, 0.0f, 0.0f, 0.0f,
-			0.0f, 0.0f, 0.0f, 0.0f};
+			0.0f, 0.0f, 0.0f, grass_press_window_rows(pass.press_front_px)};
 		if (!bind_render_state(state, params, "grass blades"))
 		{
 			m_grass_failed = true;
@@ -2440,7 +2456,7 @@ namespace hb::client
 			static_cast<float>(m_grass_high_pass.origin_y), static_cast<float>(grass_bake::tile_px),
 			m_grass_high_pass.view_tile_y, m_grass_high_pass.depth_bias, channel_max_f, grass_tone_range,
 			1.0f / scale_x, where.shift_x, where.shift_y, lit ? grass_lit : grass_unlit,
-			left, top, 1.0f / scale_y, 0.0f};
+			left, top, 1.0f / scale_y, grass_press_window_rows(m_grass_high_pass.press_front_px)};
 		// in output px: the resolve reads its layers per output pixel
 		SDL_FlushRenderer(m_renderer);
 		SDL_SetRenderLogicalPresentation(m_renderer, m_world_view_w, m_world_view_h, SDL_LOGICAL_PRESENTATION_DISABLED);

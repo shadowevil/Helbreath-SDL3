@@ -288,6 +288,16 @@ namespace hb::client::grass_bake
 	inline constexpr int reach_up_px = max_blade_px + max_tuft_radius;
 	inline constexpr int reach_down_px = max_tuft_radius;
 
+	// HB-0747: the GPU's blade texel holds a tip's x offset from its root in 7 bits (grass_compute.hlsl offset_bias), so
+	// the look's sway and gust are held at load (grass_tiles::read_look) and a baked lean in gpu_blade_of, which keeps the
+	// farthest tip inside it (the sway bound is checked against max_sway_px in grass_bake.cpp)
+	inline constexpr double max_pass_sway = 2.5;      // a pass's "sway" (the shipped look's largest is 2.0)
+	inline constexpr double max_look_gust = 0.75;     // the globals' "gust" (shipped 0.5)
+	inline constexpr double max_baked_lean_px = 8.0;  // a blade's own lean (the shipped look's peaks near 4.4)
+	inline constexpr int blade_offset_bias_px = 64;   // grass_compute.hlsl offset_bias: offsets -64..63
+	static_assert(max_baked_lean_px + max_press_px + max_sway_px < blade_offset_bias_px,
+	              "a blade tip could leave the texel's 7-bit x offset");
+
 	// the most entities one tile's blades test; a crowd beyond it on one tile presses as its first few
 	inline constexpr std::size_t max_pressers_per_tile = 16;
 

@@ -180,6 +180,7 @@ namespace hb::client
 		// build_runs' scratch, reused so a frame allocates nothing: each shape's first cell, a tile row's bodies
 		std::unordered_map<const grass_bake::press_shape*, std::uint32_t> m_placed_shapes;
 		std::vector<std::uint32_t> m_row_entities;
+		int m_press_front_px = 0; // grass_pass::press_front_px, from add_pressers
 		int m_flag_left = 0;
 		int m_flag_top = 0;
 		int m_flag_width = 0;

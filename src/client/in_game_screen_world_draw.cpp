@@ -660,35 +660,16 @@ namespace hb::client
 			{
 				continue; // in the list for its shadow alone; its art is off-view
 			}
-			if (item.aura_index >= 0)
+			if (is_effect_art(item))
 			{
-				// a status aura at the ground layer, under the entity that owns it (see draw_status_aura)
-				draw_status_aura(target, item, extra_seconds);
-			}
-			else if (item.puff_index >= 0)
-			{
-				draw_status_puff(target, item, extra_seconds);
+				if (!m_effects_after_grass)
+				{
+					draw_effect_art(target, item, extra_seconds);
+				}
 			}
 			else if (item.pet_index >= 0)
 			{
 				draw_pet_part(target, item);
-			}
-			else if (item.effect_index >= 0)
-			{
-				// a live effect-preview instance at its depth slot: the additive/alpha/none glow over the world
-				const auto effect = static_cast<std::size_t>(item.effect_index);
-				m_effects.draw_world_sprite(effect, target, m_camera);
-			}
-			else if (item.spell_index >= 0)
-			{
-				// a spell projectile in flight, or its impact burst
-				const auto spell = static_cast<std::size_t>(item.spell_index);
-				m_spells.draw_world_sprite(spell, target, m_camera);
-			}
-			else if (item.arrow_index >= 0)
-			{
-				// an arrow in flight, turned to its path
-				draw_arrow_shot(target, m_arrow_shots[static_cast<std::size_t>(item.arrow_index)]);
 			}
 			else if (item.streak_index >= 0)
 			{
@@ -818,42 +799,19 @@ namespace hb::client
 				// Creatures composite from their entity pak, players from layered body/hair/gear; the shadow is already
 				// down.
 				entity_renderer& compositor = item.is_creature ? m_context.creatures : m_context.entities;
-				// dash afterimage: draw the captured trail additively just UNDER the player, oldest faintest,
-				// so a fading glow follows the lunge in (then the solid player draws on top)
-				if (item.entity == &m_player && !m_ghost_trail.empty())
-				{
-					const std::size_t count = m_ghost_trail.size();
-					for (std::size_t i = 0; i < count; ++i)
-					{
-						const ghost_sample& g = m_ghost_trail[i];
-						// rank gradient: BRIGHTEST at the launch end (oldest, i = 0), lightest toward the player
-						// (newest). As the trail collapses oldest-first, the bright launch burst snaps inward.
-						const double rank = count > 1 ? static_cast<double>(i) / static_cast<double>(count - 1)
-						                              : 0.0;
-						const double intensity = 1.0 - (1.0 - ghost_min_alpha_fraction) * rank;
-						const auto alpha = static_cast<std::uint8_t>(std::lround(ghost_base_alpha * intensity));
-						if (alpha == 0)
-						{
-							continue;
-						}
-						m_context.entities.draw_ghost(m_player.look(), g.action, g.frame,
-						                              m_camera.to_screen_x(g.world_x),
-						                              m_camera.to_screen_y(g.world_y), alpha);
-					}
-				}
-				// The Dark Knights set's smoke (a living, fully visible player only - never reveals an invisible one):
-				// the left-behind silhouettes go under the body, the standing shimmer over it below.
-				const bool set_shadowed =
-					!item.is_creature && item.draw_band == live_draw_band && item.fade_elapsed < 0.0 &&
-					item.status_body_alpha == opaque_body_alpha &&
-					set_visual_of(*item.entity) == static_cast<std::uint8_t>(game::item_set_bonus::dark_knight_shadow);
+				// The Dark Knights set's smoke: the left-behind silhouettes go under the body, the shimmer over it below.
+				const bool set_shadowed = wears_set_shadow(item);
 				const double set_shadow_now = m_ambient_life_seconds + extra_seconds;
 				if (set_shadowed)
 				{
 					m_set_shadow_trail.observe(item.entity->id(), item.entity->look(), item.entity->action(),
 					                           item.entity->animation_frame(), worn_of(item), center.x, center.y,
 					                           set_shadow_now);
-					m_set_shadow_trail.draw_trail(item.entity->id(), compositor, m_camera, set_shadow_now);
+				}
+				// the trails under the body wait for the grass with the rest of the effect art
+				if (!m_effects_after_grass)
+				{
+					draw_body_trails(item, set_shadow_now);
 				}
 				// A retired corpse fades out with its gear, through the same passes as the living body.
 				const std::uint8_t corpse_alpha = corpse_alpha_of(item.fade_elapsed);
@@ -986,10 +944,157 @@ namespace hb::client
 				}
 				if (walk_tested)
 				{
-					target.end_walk_behind();
+					target.end_stamp_test();
 				}
 			}
 		}
+		// the over-layer puffs go with the rest of the effect art when it waits for the grass
+		if (!m_effects_after_grass)
+		{
+			draw_over_puffs(target, extra_seconds);
+		}
+	}
+
+	bool in_game_screen::is_effect_art(const draw_item& item)
+	{
+		return item.aura_index >= 0 || item.puff_index >= 0 || item.effect_index >= 0 || item.spell_index >= 0
+		       || item.arrow_index >= 0;
+	}
+
+	bool in_game_screen::wears_set_shadow(const draw_item& item) const
+	{
+		// a living, fully visible player only - the smoke never reveals an invisible one
+		return item.entity != nullptr && !item.is_creature && item.draw_band == live_draw_band && item.fade_elapsed < 0.0
+		       && item.status_body_alpha == opaque_body_alpha
+		       && set_visual_of(*item.entity) == static_cast<std::uint8_t>(game::item_set_bonus::dark_knight_shadow);
+	}
+
+	bool in_game_screen::has_body_trail(const draw_item& item) const
+	{
+		return (item.entity == &m_player && !m_ghost_trail.empty()) || wears_set_shadow(item);
+	}
+
+	void in_game_screen::draw_body_trails(const draw_item& item, double now)
+	{
+		// dash afterimage: the captured trail additively just UNDER the player, oldest faintest, so a fading glow
+		// follows the lunge in (then the solid player draws on top)
+		if (item.entity == &m_player && !m_ghost_trail.empty())
+		{
+			const std::size_t count = m_ghost_trail.size();
+			for (std::size_t i = 0; i < count; ++i)
+			{
+				const ghost_sample& g = m_ghost_trail[i];
+				// rank gradient: BRIGHTEST at the launch end (oldest, i = 0), lightest toward the player (newest). As
+				// the trail collapses oldest-first, the bright launch burst snaps inward.
+				const double rank = count > 1 ? static_cast<double>(i) / static_cast<double>(count - 1) : 0.0;
+				const double intensity = 1.0 - (1.0 - ghost_min_alpha_fraction) * rank;
+				const auto alpha = static_cast<std::uint8_t>(std::lround(ghost_base_alpha * intensity));
+				if (alpha == 0)
+				{
+					continue;
+				}
+				m_context.entities.draw_ghost(m_player.look(), g.action, g.frame, m_camera.to_screen_x(g.world_x),
+				                              m_camera.to_screen_y(g.world_y), alpha);
+			}
+		}
+		// the Dark Knights set's left-behind silhouettes (observed by the sprite pass this frame)
+		if (wears_set_shadow(item))
+		{
+			m_set_shadow_trail.draw_trail(item.entity->id(), m_context.entities, m_camera, now);
+		}
+	}
+
+	void in_game_screen::draw_effect_art(renderer& target, const draw_item& item, double extra_seconds)
+	{
+		if (item.aura_index >= 0)
+		{
+			// a status aura at the ground layer, under the entity that owns it (see draw_status_aura)
+			draw_status_aura(target, item, extra_seconds);
+		}
+		else if (item.puff_index >= 0)
+		{
+			draw_status_puff(target, item, extra_seconds);
+		}
+		else if (item.effect_index >= 0)
+		{
+			// a live effect-preview instance at its depth slot: the additive/alpha/none glow over the world
+			m_effects.draw_world_sprite(static_cast<std::size_t>(item.effect_index), target, m_camera);
+		}
+		else if (item.spell_index >= 0)
+		{
+			// a spell projectile in flight, or its impact burst
+			m_spells.draw_world_sprite(static_cast<std::size_t>(item.spell_index), target, m_camera);
+		}
+		else if (item.arrow_index >= 0)
+		{
+			// an arrow in flight, turned to its path
+			draw_arrow_shot(target, m_arrow_shots[static_cast<std::size_t>(item.arrow_index)]);
+		}
+	}
+
+	// HB-0747: the effect art the sprite pass left out, over the grass blades (on High into the late layer, so the light
+	// multiply and the composite treat it as before), in the sorted order. Each item is cut by the depth stamp at its
+	// sort row so nearer bodies and objects still hide it. Two approximations, both accepted (PM, 2026-10-24): the cut
+	// compares the stamp's continuous rows with the item's tile row (ground art at its tile's top edge, the rest at its
+	// bottom edge; an aura or a body's trail at its owner's live row) rather than the tile sort itself; and inside the
+	// see-through bubble any nearer art, not only a large object, lets the effect show at the bubble's fade, as a
+	// character drawn after its occluder does.
+	void in_game_screen::draw_effects_after_grass(renderer& target, double extra_seconds)
+	{
+		// the tile rows the cut sits at: ground art under whatever stands on its tile, the rest in front of it
+		constexpr double ground_art_row_offset = 0.0;
+		constexpr double raised_art_row_offset = 1.0;
+		const int view_tile_y = depth_view_tile_y();
+		const bubble_reveal reveal = m_bubble_amount > 0.0f ? bubble_reveal::faint : bubble_reveal::none;
+		bool cutting = false;
+		double cut_row = 0.0; // the row the open cut scope was bound at
+		for (const draw_item& item : m_draw_items)
+		{
+			// a body's own trails sit at its slot, under it: the ground offset, so its own stamp covers them
+			const bool trail = item.entity != nullptr && has_body_trail(item);
+			if (item.shadow_only || (!trail && !is_effect_art(item)))
+			{
+				continue;
+			}
+			const double offset = !trail && item.tie > ground_draw_tie ? raised_art_row_offset : ground_art_row_offset;
+			const hb::shared::game::entity* owner =
+				trail                  ? item.entity
+				: item.aura_index >= 0 ? m_status_auras[static_cast<std::size_t>(item.aura_index)].subject
+				                       : nullptr;
+			// art riding its owner is cut at the owner's live row (its body's stamp row less the tile centre), so a
+			// body walking north never hides its own aura; at rest this is the tile row exactly
+			const double row = owner != nullptr
+			                       ? entity_render_center(*owner, extra_seconds, tile_pixels).y / tile_pixels
+			                             - depth_tile_center_row + offset
+			                       : item.tile_y + offset;
+			// one scope per run of items at the same row: rebinding a used state's uniforms costs SDL a flush
+			if (!cutting || row != cut_row)
+			{
+				if (cutting)
+				{
+					target.end_stamp_test();
+				}
+				cutting = target.begin_depth_cut(static_cast<float>(depth_row_biased(row, view_tile_y)), reveal);
+				cut_row = row;
+			}
+			if (trail)
+			{
+				draw_body_trails(item, m_ambient_life_seconds + extra_seconds);
+			}
+			else
+			{
+				draw_effect_art(target, item, extra_seconds);
+			}
+		}
+		if (cutting)
+		{
+			target.end_stamp_test();
+		}
+		draw_over_puffs(target, extra_seconds);
+	}
+
+	void in_game_screen::draw_over_puffs(renderer& target, double extra_seconds)
+	{
 		// Puffs on the over layer: past the depth sort, so the cloud overlaps every body (HB-0454).
 		for (std::size_t p = 0; p < m_puffs.size(); ++p)
 		{

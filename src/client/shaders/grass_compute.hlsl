@@ -49,7 +49,7 @@ struct gpu_presser
 struct prepared_blade
 {
 	float4 a; // root centre x, root bottom edge y (target px), height (0 = culled), lean
-	float4 b; // sway, shade, patch bits, root row (target px)
+	float4 b; // sway, shade, patch bits | pressed << 4, root row (target px)
 };
 
 StructuredBuffer<gpu_blade> blades : register(t0, space0);
@@ -106,13 +106,23 @@ static const float flicker_px = 1.6;
 static const float object_press_band_px = 24.0; // an object's push at its footprint
 static const float pressed_height_keep = 0.4;
 static const float max_press_px = 16.0;
+static const float max_blade_px = 12.0; // grass_bake.h max_blade_px
+// HB-0747: a blade a body presses this hard yields to bodies (grass_blades.hlsl): from here the pressed height, rounded to
+// the nearest px, is a px under the tallest blade's, so every blade that visibly shortens stays under its presser
+static const float body_pressed_strength = half_px / (max_blade_px * (1.0 - pressed_height_keep));
+static const uint pressed_patch_bit = 16u; // above the 4 patch bits in prepared_blade.b.z
 // the look (grass_bake.h base_dark_gain / tip_light_gain)
 static const float base_dark_gain = 0.45;
 static const float tip_light_gain = 0.45;
 // Standard: the blade's base width in target px, tapering to a point
 static const float standard_base_px = 2.0;
-// the encoding the fragment shaders read: x offset + bias, rise | patch << 4, tone over 0..tone_range, coverage
-static const float offset_bias = 128.0;
+// the encoding the fragment shaders read: x offset + bias | pressed << 7, rise | patch << 4, tone over 0..tone_range,
+// coverage. A blade's tip stays inside the 7-bit offset: lean, press and sway are bounded on the CPU (grass_bake.h
+// max_baked_lean_px, max_pass_sway, max_look_gust and the static_assert on blade_offset_bias_px)
+static const float offset_bias = 64.0;
+static const float offset_max = 127.0;
+static const float pressed_flag = 128.0;
+static const uint patch_mask = 15u;
 static const float tone_range = 2.5;
 static const float channel_max = 255.0;
 static const float rise_max = 15.0;
@@ -209,6 +219,8 @@ void prepare(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID)
 			continue;
 		}
 		float strength = 0.0;
+		// the presser list's press alone, not an object tile's: bodies, their trails and fading presses, dropped items
+		float body_strength = 0.0;
 		float push = 0.0;
 		const float root_x = float(x) + half_px;
 		const float root_y = float(y) + half_px;
@@ -233,9 +245,11 @@ void prepare(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID)
 				continue;
 			}
 			const float2 cell = shape_cells[body.cells + uint(at_y * body.width + at_x)];
-			strength = max(strength, cell.x * body.strength);
+			body_strength = max(body_strength, cell.x * body.strength);
 			push += cell.y * body.strength;
 		}
+		strength = max(strength, body_strength);
+		const uint pressed = body_strength >= body_pressed_strength ? pressed_patch_bit : 0u;
 		push = clamp(push, -max_press_px, max_press_px);
 		float sway = wind_at(s, unit_of(s.gain_shade));
 		float lean = s.lean;
@@ -251,15 +265,19 @@ void prepare(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID)
 		const float gx = float(x) + view.x;
 		const float gy = float(y) + view.y;
 		o.a = float4(gx + half_px, gy + 1.0, height, lean);
-		o.b = float4(sway, unit_of(s.gain_shade >> shade_shift), float((s.shape >> patch_shift) & low_8), gy);
+		o.b = float4(sway, unit_of(s.gain_shade >> shade_shift), float(((s.shape >> patch_shift) & low_8) | pressed), gy);
 		prepared[run.key_base + i] = o;
 	}
 }
 
-float4 encoded(float dx, float rise, float patch, float tone, float coverage)
+// `bits` is prepared_blade.b.z: the patch bits and the pressed flag
+float4 encoded(float dx, float rise, float bits, float tone, float coverage)
 {
-	return float4((dx + offset_bias) / channel_max, (min(rise, rise_max) + patch * patch_scale) / channel_max,
-	              saturate(tone / tone_range), coverage);
+	const uint packed = uint(bits);
+	const float patch = float(packed & patch_mask);
+	const float pressed = (packed & pressed_patch_bit) != 0u ? pressed_flag : 0.0;
+	return float4((clamp(dx + offset_bias, 0.0, offset_max) + pressed) / channel_max,
+	              (min(rise, rise_max) + patch * patch_scale) / channel_max, saturate(tone / tone_range), coverage);
 }
 
 float tone_at(prepared_blade p, float f)

@@ -79,6 +79,13 @@ namespace hb::client::grass_bake
 		constexpr double blade_phase_spread = 0.6;
 		constexpr double blade_sway_low = 0.85;
 		constexpr double blade_sway_spread = 0.3;
+		// HB-0747: the farthest a tip sways at the held look (wind_at: the wave, the gust at a tuft's top gain, the
+		// flutter, then the flicker), inside the reach the view and the blade texel allow for
+		constexpr double worst_sway_px = max_pass_sway * tuft_amp_high * (blade_sway_low + blade_sway_spread)
+		                                 * (wind_wave_share + gust_gain * max_look_gust * (tuft_gust_low + tuft_gust_spread)
+		                                    + flutter_share)
+		                                 + flicker_px;
+		static_assert(worst_sway_px <= max_sway_px, "the held look can sway a tip past max_sway_px");
 		constexpr double stray_pair_share = 0.4;
 		constexpr double stray_height_spread = 2.0;
 		constexpr double stray_sway_share = 0.8;
@@ -292,7 +299,7 @@ namespace hb::client::grass_bake
 		made.position = static_cast<std::uint32_t>(subject.x)
 		                | (static_cast<std::uint32_t>(subject.y) << grass_position_shift);
 		made.shape = static_cast<std::uint32_t>(subject.height) | (static_cast<std::uint32_t>(subject.patch) << grass_patch_shift);
-		made.lean = subject.lean;
+		made.lean = static_cast<float>(std::clamp(static_cast<double>(subject.lean), -max_baked_lean_px, max_baked_lean_px));
 		made.phase = subject.phase;
 		made.sway = subject.sway;
 		made.flicker = subject.flicker;

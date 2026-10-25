@@ -454,7 +454,12 @@ namespace hb::client
 		// the bubble, where `reveal` says how it shows. False (draw as before) when unavailable or the occluder stamp
 		// is not valid this frame.
 		[[nodiscard]] virtual bool begin_walk_behind(float subject_row, bubble_reveal reveal) = 0;
-		virtual void end_walk_behind() = 0;
+		// HB-0747: the same test against the DEPTH stamp (every body and object), for art drawn after the grass that
+		// sorted among the sprites: a pixel nearer art holds is not drawn, except inside the bubble as `reveal` says.
+		// False (draw as before) when unavailable or the depth stamp is not valid this frame.
+		[[nodiscard]] virtual bool begin_depth_cut(float subject_row, bubble_reveal reveal) = 0;
+		// Closes either test above (one that returned true).
+		virtual void end_stamp_test() = 0;
 
 		// --- the see-through bubble (HB-0342) ---
 		// Whether the fade shader can run here; false = every occluder draws opaque, as before.

@@ -1044,10 +1044,14 @@ namespace hb::client
 			{
 				stamp_tint.b = grass_roots_blocked; // HB-0742: no grass rooted under this art
 			}
+			else if (item.entity != nullptr)
+			{
+				stamp_tint.b = grass_body_mark; // HB-0747: the blades a body presses stay under it
+			}
 			stamp_caster_silhouette(target, item, extra_seconds, worn_of(item), stamp_tint);
 			if (tested)
 			{
-				target.end_walk_behind();
+				target.end_stamp_test();
 			}
 		}
 	}
