@@ -1,0 +1,23 @@
+{
+  "id": "HB-0747",
+  "summary": "Grass: pressed blades clip through the body pressing them",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    2,
+    4
+  ],
+  "author": "user",
+  "created": "2026-10-24T21:12:42Z",
+  "updated": "2026-10-25T02:23:48Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0745"
+    ]
+  },
+  "body": "User, 2026-10-24: \"when an entity like the slime displaces the grass the grass can sometimes clip through the slime. Any way we can ensure that the grass never does that?\"\n\nDecision (user): pressed grass stays under. A blade that a body is pressing never draws over that body. Untouched grass in front of the body may still overlap the feet a little, which keeps the feet-in-grass depth. Applies to both Standard and High.\n\nClient, 2026-10-24: fixed on dev-38-grass-body-clip (uncommitted), awaiting review.\n\nCause: the stamp test compares a blade's ROOT row with the art row. A body stamps at its anchor row, and its press reaches up to one blade height (12 px) further toward the viewer, so the blades it presses there have root rows in front of it and drew over its feet and legs.\n\nFix: grass_compute.hlsl prepare flags a blade whose body press reaches body_pressed_strength (the press takes a whole px off the tallest blade). The flag travels in red bit 7 of the blade texel (the x offset is now 7 bits, bias 64). Bodies stamp blue grass_body_mark (64). grass_blades.hlsl open_at drops a flagged blade where a body pixel's row lies within the press window (the frame's furthest press front / tile px + one stamp step) behind its root. Untouched blades and dropped items behave as before.\n\nEvidence: build/screenshots/hb0747_pair_high.png, hb0747_pair_standard.png (before/after, standing and moving), hb0747_pair_untouched.png (displacement off: the feet are still in the grass), hb0747_after_{std,high}_item.png (an item on top of the grass).\n"
+}

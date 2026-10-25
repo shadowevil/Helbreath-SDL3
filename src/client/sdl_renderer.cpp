@@ -670,7 +670,9 @@ namespace hb::client
 			destroy_stamp_reader(depth_state);
 		}
 		destroy_stamp_reader(m_walk_state);
+		destroy_stamp_reader(m_depth_cut_state);
 		destroy_stamp_reader(m_smoke_depth_state);
+		destroy_stamp_reader(m_smoke_cut_state);
 		destroy_stamp_reader(m_water_state); // before the mask it binds (below)
 		destroy_stamp_reader(m_grass_state); // before the ground copy it binds (below)
 		destroy_stamp_reader(m_grass_resolve_state);
@@ -785,6 +787,11 @@ namespace hb::client
 			SDL_DestroyTexture(m_bubble_mask_texture);
 			m_bubble_mask_texture = nullptr;
 		}
+		if (m_white_texel != nullptr)
+		{
+			SDL_DestroyTexture(m_white_texel);
+			m_white_texel = nullptr;
+		}
 		if (m_occluder.texture != nullptr)
 		{
 			SDL_DestroyTexture(m_occluder.texture);
@@ -817,6 +824,7 @@ namespace hb::client
 			SDL_SetGPURenderState(m_renderer, nullptr);
 			m_custom_state_bound = false;
 		}
+		m_depth_cut_bound = false;
 		SDL_RenderPresent(m_renderer);
 		++m_frame_serial;
 		if (m_grass_gpu != nullptr)
@@ -1105,14 +1113,17 @@ namespace hb::client
 	// and a stamp drawn after a false would paint the depth field over the visible frame.
 	bool sdl_renderer::begin_depth_stamp()
 	{
-		// the light pool, then the grass state (HB-0742), which binds the stamp too
-		std::array<SDL_GPURenderState**, depth_state_pool_size + 2> readers{};
+		// the light pool, then the grass states (HB-0742) and the effects' depth cut and smoke (HB-0747), which bind the
+		// stamp too
+		std::array<SDL_GPURenderState**, depth_state_pool_size + 4> readers{};
 		for (std::size_t turn = 0; turn < depth_state_pool_size; ++turn)
 		{
 			readers[turn] = &m_depth_states[turn];
 		}
 		readers[depth_state_pool_size] = &m_grass_state;
 		readers[depth_state_pool_size + 1] = &m_grass_resolve_state;
+		readers[depth_state_pool_size + 2] = &m_depth_cut_state;
+		readers[depth_state_pool_size + 3] = &m_smoke_cut_state;
 		return begin_stamp(m_depth, readers, "depth stamp");
 	}
 
@@ -1551,13 +1562,25 @@ namespace hb::client
 
 	bool sdl_renderer::begin_walk_behind(float subject_row, bubble_reveal reveal)
 	{
-		// only against an occluder stamp cleared this frame; a stale one would hide characters at random
-		if (!walk_behind_available() || m_occluder.texture == nullptr || !m_occluder.valid || m_occluder.active
-		    || m_custom_state_bound)
+		return begin_stamp_test(m_walk_state, m_occluder, subject_row, reveal, "walk-behind test");
+	}
+
+	bool sdl_renderer::begin_depth_cut(float subject_row, bubble_reveal reveal)
+	{
+		// only these scopes route fills through the white texel; every other stamp test keeps SDL's own fill
+		m_depth_cut_bound = begin_stamp_test(m_depth_cut_state, m_depth, subject_row, reveal, "depth cut");
+		return m_depth_cut_bound;
+	}
+
+	bool sdl_renderer::begin_stamp_test(SDL_GPURenderState*& state, const stamp_target& stamp, float subject_row,
+	                                    bubble_reveal reveal, std::string_view what)
+	{
+		// only against a stamp cleared this frame; a stale one would hide art at random
+		if (!walk_behind_available() || stamp.texture == nullptr || !stamp.valid || stamp.active || m_custom_state_bound)
 		{
 			return false;
 		}
-		if (m_walk_state == nullptr)
+		if (state == nullptr)
 		{
 			if (m_walk_shader == nullptr)
 			{
@@ -1574,9 +1597,8 @@ namespace hb::client
 				m_walk_behind_failed = true;
 				return false;
 			}
-			m_walk_state = create_render_state(m_walk_shader, m_occluder.texture, "walk-behind test",
-			                                   m_bubble_mask_texture);
-			if (m_walk_state == nullptr)
+			state = create_render_state(m_walk_shader, stamp.texture, what, m_bubble_mask_texture);
+			if (state == nullptr)
 			{
 				m_walk_behind_failed = true;
 				return false;
@@ -1586,11 +1608,11 @@ namespace hb::client
 		const bool revealed = reveal != bubble_reveal::none && bubble_available() && m_bubble.amount > 0.0f;
 		const std::array<float, bubble_uniform_floats> bubble = bubble_uniforms(
 			revealed ? m_bubble.amount : 0.0f, reveal == bubble_reveal::whole ? bubble_reveal_whole : 0.0f);
-		std::array<float, walk_uniform_floats> params{1.0f / static_cast<float>(m_occluder.width),
-		                                              1.0f / static_cast<float>(m_occluder.height), subject_row,
+		std::array<float, walk_uniform_floats> params{1.0f / static_cast<float>(stamp.width),
+		                                              1.0f / static_cast<float>(stamp.height), subject_row,
 		                                              walk_behind_coverage_cut};
 		std::ranges::copy(bubble, params.begin() + walk_header_floats);
-		if (!bind_render_state(m_walk_state, params, "walk-behind test"))
+		if (!bind_render_state(state, params, what))
 		{
 			m_walk_behind_failed = true;
 			return false;
@@ -1598,10 +1620,43 @@ namespace hb::client
 		return true;
 	}
 
-	void sdl_renderer::end_walk_behind()
+	void sdl_renderer::end_stamp_test()
 	{
 		SDL_SetGPURenderState(m_renderer, nullptr);
 		m_custom_state_bound = false;
+		m_depth_cut_bound = false;
+	}
+
+	bool sdl_renderer::fill_through_texel(const SDL_FRect& dest, const color& fill)
+	{
+		if (m_white_texel_failed)
+		{
+			return false;
+		}
+		if (m_white_texel == nullptr)
+		{
+			constexpr std::array<std::uint8_t, rgba_bytes_per_pixel> white{0xFF, 0xFF, 0xFF, 0xFF};
+			m_white_texel = SDL_CreateTexture(m_renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, 1, 1);
+			if (m_white_texel == nullptr || !SDL_UpdateTexture(m_white_texel, nullptr, white.data(), rgba_bytes_per_pixel))
+			{
+				// latched: the fills fall back to SDL's own for the rest of the run, logged once
+				log::warning("white texel failed, fills in a depth cut use the plain fill: {}", SDL_GetError());
+				if (m_white_texel != nullptr)
+				{
+					SDL_DestroyTexture(m_white_texel);
+					m_white_texel = nullptr;
+				}
+				m_white_texel_failed = true;
+				return false;
+			}
+			SDL_SetTextureScaleMode(m_white_texel, SDL_SCALEMODE_NEAREST);
+			SDL_SetTextureBlendMode(m_white_texel, SDL_BLENDMODE_BLEND);
+		}
+		// the fill's colour and alpha as the texel's modulation, under the same blend as SDL_RenderFillRect
+		SDL_SetTextureColorMod(m_white_texel, fill.r, fill.g, fill.b);
+		SDL_SetTextureAlphaMod(m_white_texel, fill.a);
+		COUNT_DRAW(m_white_texel);
+		return SDL_RenderTexture(m_renderer, m_white_texel, nullptr, &dest);
 	}
 
 	bool sdl_renderer::bubble_available() const
@@ -1803,8 +1858,12 @@ namespace hb::client
 
 	bool sdl_renderer::begin_smoke_depth(const smoke_noise* noise, const ground_depth& depth)
 	{
-		// only against an occluder stamp cleared this frame, as the walk-behind test
-		if (!ground_depth_available() || m_occluder.texture == nullptr || !m_occluder.valid || m_occluder.active
+		// only against a stamp cleared this frame, as the walk-behind test: the occluder (large objects), or HB-0747's
+		// depth stamp (every body and object), where the same test keeps open ground or one object's visible pixels
+		const bool on_depth = depth.stamp == ground_stamp::depth;
+		const stamp_target& stamp = on_depth ? m_depth : m_occluder;
+		SDL_GPURenderState*& state = on_depth ? m_smoke_cut_state : m_smoke_depth_state;
+		if (!ground_depth_available() || stamp.texture == nullptr || !stamp.valid || stamp.active
 		    || m_custom_state_bound || (noise != nullptr && noise->cell_pixels <= 0.0f))
 		{
 			return false;
@@ -1816,7 +1875,7 @@ namespace hb::client
 		{
 			return false; // an over-art draw without its owner would paint every object
 		}
-		if (m_smoke_depth_state == nullptr)
+		if (state == nullptr)
 		{
 			if (m_smoke_depth_shader == nullptr)
 			{
@@ -1828,8 +1887,8 @@ namespace hb::client
 				m_smoke_depth_failed = true;
 				return false;
 			}
-			m_smoke_depth_state = create_render_state(m_smoke_depth_shader, m_occluder.texture, "teleport smoke depth");
-			if (m_smoke_depth_state == nullptr)
+			state = create_render_state(m_smoke_depth_shader, stamp.texture, "teleport smoke depth");
+			if (state == nullptr)
 			{
 				log::warning("teleport smoke depth off: its render state could not be built");
 				m_smoke_depth_failed = true;
@@ -1848,8 +1907,8 @@ namespace hb::client
 		const float column_origin = owned ? depth.owner->origin_x * scale_x : 0.0f;
 		const float column_width = owned ? depth.owner->column_width * scale_x : 0.0f;
 		const std::array<float, smoke_depth_line_floats> lines{
-			1.0f / static_cast<float>(m_occluder.width),
-			1.0f / static_cast<float>(m_occluder.height),
+			1.0f / static_cast<float>(stamp.width),
+			1.0f / static_cast<float>(stamp.height),
 			walk_behind_coverage_cut,
 			owned ? ground_dropped : ground_kept, // open ground: the open draw only
 			static_cast<float>(depth.owner_art.x) * scale_x,
@@ -1865,7 +1924,7 @@ namespace hb::client
 		{
 			std::ranges::copy(depth.owner->rows, params.begin() + smoke_uniform_floats + smoke_depth_line_floats);
 		}
-		if (!bind_render_state(m_smoke_depth_state, params, "teleport smoke depth"))
+		if (!bind_render_state(state, params, "teleport smoke depth"))
 		{
 			m_smoke_depth_failed = true;
 			return false;
@@ -2278,6 +2337,11 @@ namespace hb::client
 		}
 	}
 
+	float sdl_renderer::grass_press_window_rows(float press_front_px)
+	{
+		return press_front_px / static_cast<float>(grass_bake::tile_px) + 1.0f / channel_max_f;
+	}
+
 	bool sdl_renderer::draw_grass(const grass_pass& pass)
 	{
 		// this frame's ground copy and depth stamp, on the world layer
@@ -2331,7 +2395,7 @@ namespace hb::client
 			static_cast<float>(pass.origin_y), static_cast<float>(grass_bake::tile_px),
 			pass.view_tile_y, pass.depth_bias, channel_max_f, grass_tone_range,
 			0.0f, 0.0f, 0.0f, 0.0f,
-			0.0f, 0.0f, 0.0f, 0.0f};
+			0.0f, 0.0f, 0.0f, grass_press_window_rows(pass.press_front_px)};
 		if (!bind_render_state(state, params, "grass blades"))
 		{
 			m_grass_failed = true;
@@ -2440,7 +2504,7 @@ namespace hb::client
 			static_cast<float>(m_grass_high_pass.origin_y), static_cast<float>(grass_bake::tile_px),
 			m_grass_high_pass.view_tile_y, m_grass_high_pass.depth_bias, channel_max_f, grass_tone_range,
 			1.0f / scale_x, where.shift_x, where.shift_y, lit ? grass_lit : grass_unlit,
-			left, top, 1.0f / scale_y, 0.0f};
+			left, top, 1.0f / scale_y, grass_press_window_rows(m_grass_high_pass.press_front_px)};
 		// in output px: the resolve reads its layers per output pixel
 		SDL_FlushRenderer(m_renderer);
 		SDL_SetRenderLogicalPresentation(m_renderer, m_world_view_w, m_world_view_h, SDL_LOGICAL_PRESENTATION_DISABLED);
@@ -3491,6 +3555,11 @@ namespace hb::client
 		SDL_FRect dest{static_cast<float>(area.x), static_cast<float>(area.y),
 		               static_cast<float>(area.width), static_cast<float>(area.height)};
 		apply_ui_scale(dest.x, dest.y, dest.w, dest.h);
+		// HB-0747: inside an after-grass depth cut the fill must be textured for the cut's shader to apply
+		if (m_depth_cut_bound && fill_through_texel(dest, fill))
+		{
+			return;
+		}
 		COUNT_FILL();
 		SDL_RenderFillRect(m_renderer, &dest);
 	}

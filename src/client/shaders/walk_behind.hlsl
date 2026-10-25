@@ -1,5 +1,6 @@
 // WALK-BEHIND TEST (HB-0341): a character drawn exactly as SDL draws it, except where the occluder stamp holds a
-// large object's column NEARER than the character's own row. Bindings as light_probe_hlsl.
+// large object's column NEARER than the character's own row. HB-0747: also bound to the DEPTH stamp (every body and
+// object) for the effect art drawn after the grass. Bindings as light_probe_hlsl.
 Texture2D<float4> sprite_texture : register(t0, space2);
 SamplerState sprite_sampler : register(s0, space2);
 Texture2D<float4> occluder_texture : register(t1, space2);

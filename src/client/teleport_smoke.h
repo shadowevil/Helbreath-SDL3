@@ -136,8 +136,9 @@ namespace hb::client
 		void advance(double seconds, int origin_x, int origin_y, int view_width, int view_height);
 
 		// The ground pass, beneath every object and character: the haze and drawn glow (a sectioned patch only) and the
-		// motes' blooms.
-		void draw_ground(renderer& target, int origin_x, int origin_y, int view_width, int view_height);
+		// motes' blooms. HB-0747: with a `depth` (open), drawn after the grass, kept off every pixel that stamp holds.
+		void draw_ground(renderer& target, int origin_x, int origin_y, int view_width, int view_height,
+		                 const ground_depth* depth = nullptr);
 
 		// HB-0355: the same three again, straight after one large object, over that object's own pixels (`depth`,
 		// over_art) - only the tiles on or in front of the object's front row in their own column, so depth is per

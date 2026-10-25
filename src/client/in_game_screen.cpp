@@ -2422,16 +2422,25 @@ namespace hb::client
 #ifdef DEF_CLAUDE_TESTING
 				lap.split(frame_section::render_map);
 #endif
-				// Rain splashes lie at tile level, under the sprites; streaks sort into the sprite pass.
+				// HB-0747: with grass live, effect art waits for the blades so it draws over them; it needs the depth cut
+				m_effects_after_grass = m_grass_live && target.walk_behind_available();
+				// Rain splashes lie at tile level, under the sprites (after the grass when it waits); streaks sort into
+				// the sprite pass.
 				m_weather.set_view_origin(m_camera.to_world_x(0), m_camera.to_world_y(0));
-				m_weather.draw_ground_splashes(target);
+				if (!m_effects_after_grass)
+				{
+					m_weather.draw_ground_splashes(target);
+				}
 				// Gate the depth stamp on the machine capability (depth_lit_available), not only the setting.
 				const bool depth_lit_wanted = m_context.game.debug_depth_lit && target.depth_lit_available();
 				// HB-0400: the walk clicks' tap rings glow the same by day and night, so they draw after the lighting
 				// pass, masked by the depth stamp; with no depth compare they lie here, under every sprite, and dim
+				// (after the grass, under every stamped sprite, when the effects wait for it)
 				m_tap_marker.set_enabled(m_context.graphics.tap_marker);
 				m_tap_marker.update(frame_seconds);
-				if (m_map_ready && !depth_lit_wanted)
+				const bool taps_on_ground = m_map_ready && !depth_lit_wanted;
+				const bool taps_after_grass = taps_on_ground && m_effects_after_grass;
+				if (taps_on_ground && !m_effects_after_grass)
 				{
 					m_tap_marker.draw(target, m_camera.origin_x(), m_camera.origin_y(), false);
 				}
@@ -2649,7 +2658,9 @@ namespace hb::client
 				// HB-0355: each large object then has the tiles on or in front of its anchor row drawn again over its
 				// own art, straight after it in the sorted pass (draw_teleport_smoke_over).
 				m_teleport_smoke_tested = m_walk_behind_live && target.ground_depth_available();
-				if (m_map_ready)
+				// HB-0747: after the grass instead, against the depth stamp, where the smoke shader can read it
+				m_smoke_after_grass = m_effects_after_grass && target.ground_depth_available();
+				if (m_map_ready && !m_smoke_after_grass)
 				{
 					m_teleport_smoke.draw_ground(target, m_camera.origin_x(), m_camera.origin_y(),
 					                             m_camera.view_width(), m_camera.view_height());
@@ -2668,6 +2679,10 @@ namespace hb::client
 				{
 					m_grass.draw_blades(target, depth_view_tile_y(), depth_tile_bias,
 					                    m_context.graphics.grass_quality_choice);
+				}
+				if (m_effects_after_grass)
+				{
+					draw_effects_after_grass(target, extra_seconds, taps_after_grass);
 				}
 #ifdef DEF_CLAUDE_TESTING
 				lap.split(frame_section::render_grass);

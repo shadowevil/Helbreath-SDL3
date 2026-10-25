@@ -660,41 +660,12 @@ namespace hb::client
 			{
 				continue; // in the list for its shadow alone; its art is off-view
 			}
-			if (item.aura_index >= 0)
+			if (is_effect_art(item))
 			{
-				// a status aura at the ground layer, under the entity that owns it (see draw_status_aura)
-				draw_status_aura(target, item, extra_seconds);
-			}
-			else if (item.puff_index >= 0)
-			{
-				draw_status_puff(target, item, extra_seconds);
-			}
-			else if (item.pet_index >= 0)
-			{
-				draw_pet_part(target, item);
-			}
-			else if (item.effect_index >= 0)
-			{
-				// a live effect-preview instance at its depth slot: the additive/alpha/none glow over the world
-				const auto effect = static_cast<std::size_t>(item.effect_index);
-				m_effects.draw_world_sprite(effect, target, m_camera);
-			}
-			else if (item.spell_index >= 0)
-			{
-				// a spell projectile in flight, or its impact burst
-				const auto spell = static_cast<std::size_t>(item.spell_index);
-				m_spells.draw_world_sprite(spell, target, m_camera);
-			}
-			else if (item.arrow_index >= 0)
-			{
-				// an arrow in flight, turned to its path
-				draw_arrow_shot(target, m_arrow_shots[static_cast<std::size_t>(item.arrow_index)]);
-			}
-			else if (item.streak_index >= 0)
-			{
-				// a falling rain streak at its depth slot: the weather draws it (unchanged look), now
-				// interleaved with the world by the tile it lands on instead of all under the objects
-				m_weather.draw_falling_streak(target, static_cast<std::size_t>(item.streak_index));
+				if (!m_effects_after_grass)
+				{
+					draw_effect_art(target, item, extra_seconds);
+				}
 			}
 			else if (item.ground != nullptr)
 			{
@@ -774,36 +745,24 @@ namespace hb::client
 				if (object_animations::is_tree(item.object->display_id))
 				{
 					// trees live: a wind tree cycles its frames and fireflies circle the crown - the far half of
-					// each orbit draws UNDER the art here, the near half OVER it below
-					const hb::shared::sprite_sheet::sprite_frame frame = art.get_frame(ref.frame);
-					const double time = m_ambient_life_seconds + extra_seconds;
-					const double tree_phase = tree_phase_of(item.object->tile_x, item.object->tile_y);
-					const float art_left = static_cast<float>(anchor_x + frame.pivot_x);
-					const float art_top = static_cast<float>(anchor_y + frame.pivot_y);
-					const int bug_count = fireflies::count_for(frame.width);
-					const auto draw_bug_pass = [&](bool front_pass)
+					// each orbit draws UNDER the art here, the near half OVER it below (after the grass when it waits)
+					if (!m_effects_after_grass)
 					{
-						for (int bug = 0; bug < bug_count; ++bug)
-						{
-							const fireflies::spot head = fireflies::evaluate(tree_phase, bug, time,
-							                                                 frame.width, frame.height);
-							if (head.in_front != front_pass)
-							{
-								continue;
-							}
-							draw_firefly(target, art_left, art_top, tree_phase, bug, time, frame, head);
-						}
-					};
-					draw_bug_pass(false); // the far side of the orbits, behind the branches
-					draw_faded(object_frame_now(*item.object, ref, time));
-					draw_bug_pass(true); // the near side (and any bug lifted above the crown)
+						draw_tree_fireflies(target, item, extra_seconds, false);
+					}
+					draw_faded(object_frame_now(*item.object, ref, m_ambient_life_seconds + extra_seconds));
+					if (!m_effects_after_grass)
+					{
+						draw_tree_fireflies(target, item, extra_seconds, true);
+					}
 				}
 				else
 				{
 					draw_faded(object_frame_now(*item.object, ref, m_ambient_life_seconds + extra_seconds));
 				}
 				// HB-0355: the teleport smoke this object is level with or behind, over it, before anything nearer
-				if (item.occluder_index >= 0)
+				// (after the grass, against the depth stamp, when the smoke waits for it)
+				if (item.occluder_index >= 0 && !m_smoke_after_grass)
 				{
 					draw_teleport_smoke_over(
 						target, m_walk_behind_occluders[static_cast<std::size_t>(item.occluder_index)], false);
@@ -818,42 +777,19 @@ namespace hb::client
 				// Creatures composite from their entity pak, players from layered body/hair/gear; the shadow is already
 				// down.
 				entity_renderer& compositor = item.is_creature ? m_context.creatures : m_context.entities;
-				// dash afterimage: draw the captured trail additively just UNDER the player, oldest faintest,
-				// so a fading glow follows the lunge in (then the solid player draws on top)
-				if (item.entity == &m_player && !m_ghost_trail.empty())
-				{
-					const std::size_t count = m_ghost_trail.size();
-					for (std::size_t i = 0; i < count; ++i)
-					{
-						const ghost_sample& g = m_ghost_trail[i];
-						// rank gradient: BRIGHTEST at the launch end (oldest, i = 0), lightest toward the player
-						// (newest). As the trail collapses oldest-first, the bright launch burst snaps inward.
-						const double rank = count > 1 ? static_cast<double>(i) / static_cast<double>(count - 1)
-						                              : 0.0;
-						const double intensity = 1.0 - (1.0 - ghost_min_alpha_fraction) * rank;
-						const auto alpha = static_cast<std::uint8_t>(std::lround(ghost_base_alpha * intensity));
-						if (alpha == 0)
-						{
-							continue;
-						}
-						m_context.entities.draw_ghost(m_player.look(), g.action, g.frame,
-						                              m_camera.to_screen_x(g.world_x),
-						                              m_camera.to_screen_y(g.world_y), alpha);
-					}
-				}
-				// The Dark Knights set's smoke (a living, fully visible player only - never reveals an invisible one):
-				// the left-behind silhouettes go under the body, the standing shimmer over it below.
-				const bool set_shadowed =
-					!item.is_creature && item.draw_band == live_draw_band && item.fade_elapsed < 0.0 &&
-					item.status_body_alpha == opaque_body_alpha &&
-					set_visual_of(*item.entity) == static_cast<std::uint8_t>(game::item_set_bonus::dark_knight_shadow);
+				// The Dark Knights set's smoke: the left-behind silhouettes go under the body, the shimmer over it below.
+				const bool set_shadowed = wears_set_shadow(item);
 				const double set_shadow_now = m_ambient_life_seconds + extra_seconds;
 				if (set_shadowed)
 				{
 					m_set_shadow_trail.observe(item.entity->id(), item.entity->look(), item.entity->action(),
 					                           item.entity->animation_frame(), worn_of(item), center.x, center.y,
 					                           set_shadow_now);
-					m_set_shadow_trail.draw_trail(item.entity->id(), compositor, m_camera, set_shadow_now);
+				}
+				// the trails under the body wait for the grass with the rest of the effect art
+				if (!m_effects_after_grass)
+				{
+					draw_body_trails(item, set_shadow_now);
 				}
 				// A retired corpse fades out with its gear, through the same passes as the living body.
 				const std::uint8_t corpse_alpha = corpse_alpha_of(item.fade_elapsed);
@@ -970,11 +906,9 @@ namespace hb::client
 				{
 					draw_body_at(screen_x);
 				}
-				if (set_shadowed)
+				if (set_shadowed && !m_effects_after_grass)
 				{
-					m_set_shadow_trail.draw_shimmer(item.entity->id(), compositor, item.entity->look(),
-					                                item.entity->action(), item.entity->animation_frame(), worn_of(item),
-					                                screen_x, screen_y, set_shadow_now);
+					draw_set_shimmer(item, extra_seconds);
 				}
 				if (rect drawn{}; measure_bubble && target.end_draw_bounds(drawn))
 				{
@@ -986,10 +920,277 @@ namespace hb::client
 				}
 				if (walk_tested)
 				{
-					target.end_walk_behind();
+					target.end_stamp_test();
 				}
 			}
 		}
+		// the over-layer puffs go with the rest of the effect art when it waits for the grass
+		if (!m_effects_after_grass)
+		{
+			draw_over_puffs(target, extra_seconds);
+		}
+	}
+
+	bool in_game_screen::is_effect_art(const draw_item& item)
+	{
+		return item.aura_index >= 0 || item.puff_index >= 0 || item.effect_index >= 0 || item.spell_index >= 0
+		       || item.arrow_index >= 0 || item.streak_index >= 0 || item.pet_index >= 0;
+	}
+
+	void in_game_screen::draw_set_shimmer(const draw_item& item, double extra_seconds)
+	{
+		const world_point center = entity_render_center(*item.entity, extra_seconds, tile_pixels);
+		m_set_shadow_trail.draw_shimmer(item.entity->id(), m_context.entities, item.entity->look(), item.entity->action(),
+		                                item.entity->animation_frame(), worn_of(item), m_camera.to_screen_x(center.x),
+		                                m_camera.to_screen_y(center.y), m_ambient_life_seconds + extra_seconds);
+	}
+
+	void in_game_screen::draw_tree_fireflies(renderer& target, const draw_item& item, double extra_seconds,
+	                                         bool front_pass)
+	{
+		const object_art_ref ref = object_art_of(item.object->display_id);
+		sprite* const tinted = object_tinted_art(*item.object);
+		sprite& art = tinted != nullptr ? *tinted : *ref.art;
+		const hb::shared::sprite_sheet::sprite_frame frame = art.get_frame(ref.frame);
+		const double time = m_ambient_life_seconds + extra_seconds;
+		const double tree_phase = tree_phase_of(item.object->tile_x, item.object->tile_y);
+		// the object's anchor as the sprite pass places it, plus the frame's pivot
+		const float art_left = static_cast<float>(m_camera.origin_x() + item.object->tile_x * tile_pixels
+		                                          - object_anchor_offset + frame.pivot_x);
+		const float art_top = static_cast<float>(m_camera.origin_y() + item.object->tile_y * tile_pixels
+		                                         - object_anchor_offset + frame.pivot_y);
+		const int bug_count = fireflies::count_for(frame.width);
+		for (int bug = 0; bug < bug_count; ++bug)
+		{
+			const fireflies::spot head = fireflies::evaluate(tree_phase, bug, time, frame.width, frame.height);
+			if (head.in_front != front_pass)
+			{
+				continue;
+			}
+			draw_firefly(target, art_left, art_top, tree_phase, bug, time, frame, head);
+		}
+	}
+
+	bool in_game_screen::wears_set_shadow(const draw_item& item) const
+	{
+		// a living, fully visible player only - the smoke never reveals an invisible one
+		return item.entity != nullptr && !item.is_creature && item.draw_band == live_draw_band && item.fade_elapsed < 0.0
+		       && item.status_body_alpha == opaque_body_alpha
+		       && set_visual_of(*item.entity) == static_cast<std::uint8_t>(game::item_set_bonus::dark_knight_shadow);
+	}
+
+	bool in_game_screen::has_body_trail(const draw_item& item) const
+	{
+		return (item.entity == &m_player && !m_ghost_trail.empty()) || wears_set_shadow(item);
+	}
+
+	void in_game_screen::draw_body_trails(const draw_item& item, double now)
+	{
+		// dash afterimage: the captured trail additively just UNDER the player, oldest faintest, so a fading glow
+		// follows the lunge in (then the solid player draws on top)
+		if (item.entity == &m_player && !m_ghost_trail.empty())
+		{
+			const std::size_t count = m_ghost_trail.size();
+			for (std::size_t i = 0; i < count; ++i)
+			{
+				const ghost_sample& g = m_ghost_trail[i];
+				// rank gradient: BRIGHTEST at the launch end (oldest, i = 0), lightest toward the player (newest). As
+				// the trail collapses oldest-first, the bright launch burst snaps inward.
+				const double rank = count > 1 ? static_cast<double>(i) / static_cast<double>(count - 1) : 0.0;
+				const double intensity = 1.0 - (1.0 - ghost_min_alpha_fraction) * rank;
+				const auto alpha = static_cast<std::uint8_t>(std::lround(ghost_base_alpha * intensity));
+				if (alpha == 0)
+				{
+					continue;
+				}
+				m_context.entities.draw_ghost(m_player.look(), g.action, g.frame, m_camera.to_screen_x(g.world_x),
+				                              m_camera.to_screen_y(g.world_y), alpha);
+			}
+		}
+		// the Dark Knights set's left-behind silhouettes (observed by the sprite pass this frame)
+		if (wears_set_shadow(item))
+		{
+			m_set_shadow_trail.draw_trail(item.entity->id(), m_context.entities, m_camera, now);
+		}
+	}
+
+	void in_game_screen::draw_effect_art(renderer& target, const draw_item& item, double extra_seconds)
+	{
+		if (item.aura_index >= 0)
+		{
+			// a status aura at the ground layer, under the entity that owns it (see draw_status_aura)
+			draw_status_aura(target, item, extra_seconds);
+		}
+		else if (item.puff_index >= 0)
+		{
+			draw_status_puff(target, item, extra_seconds);
+		}
+		else if (item.effect_index >= 0)
+		{
+			// a live effect-preview instance at its depth slot: the additive/alpha/none glow over the world
+			m_effects.draw_world_sprite(static_cast<std::size_t>(item.effect_index), target, m_camera);
+		}
+		else if (item.spell_index >= 0)
+		{
+			// a spell projectile in flight, or its impact burst
+			m_spells.draw_world_sprite(static_cast<std::size_t>(item.spell_index), target, m_camera);
+		}
+		else if (item.arrow_index >= 0)
+		{
+			// an arrow in flight, turned to its path
+			draw_arrow_shot(target, m_arrow_shots[static_cast<std::size_t>(item.arrow_index)]);
+		}
+		else if (item.streak_index >= 0)
+		{
+			// a falling rain streak at the tile it lands on (the weather draws it, unchanged look)
+			m_weather.draw_falling_streak(target, static_cast<std::size_t>(item.streak_index));
+		}
+		else if (item.pet_index >= 0)
+		{
+			draw_pet_part(target, item);
+		}
+	}
+
+	// HB-0747: the effect art the sprite pass left out, over the grass blades (on High into the late layer, so the light
+	// multiply and the composite treat it as before), in the sorted order. Each item is cut by the depth stamp at its
+	// sort row so nearer bodies and objects still hide it. Two approximations, both accepted (PM, 2026-10-24): the cut
+	// compares the stamp's continuous rows with the item's tile row (ground art at its tile's top edge, the rest at its
+	// bottom edge; an aura or a body's trail at its owner's live row) rather than the tile sort itself; and inside the
+	// see-through bubble any nearer art, not only a large object, lets the effect show at the bubble's fade, as a
+	// character drawn after its occluder does. The ground layer (rain splashes, the walk clicks' rings, the teleport
+	// smoke and its blooms) is hidden by every stamped pixel; a dropped item stamps no coverage, so that layer now shows
+	// over items.
+	void in_game_screen::draw_effects_after_grass(renderer& target, double extra_seconds, bool tap_rings)
+	{
+		// the tile rows the cut sits at: ground art under whatever stands on its tile, the rest in front of it
+		constexpr double ground_art_row_offset = 0.0;
+		constexpr double raised_art_row_offset = 1.0;
+		const int view_tile_y = depth_view_tile_y();
+		const bubble_reveal reveal = m_bubble_amount > 0.0f ? bubble_reveal::faint : bubble_reveal::none;
+		bool cutting = false;
+		double cut_row = 0.0; // the row the open cut scope was bound at
+		// one scope per run of draws at the same row: rebinding a used state's uniforms costs SDL a flush
+		const auto cut_at = [&](double row)
+		{
+			if (cutting && row == cut_row)
+			{
+				return;
+			}
+			if (cutting)
+			{
+				target.end_stamp_test();
+			}
+			cutting = target.begin_depth_cut(static_cast<float>(depth_row_biased(row, view_tile_y)), reveal);
+			cut_row = row;
+		};
+		// the teleport smoke binds its own shader on the same stamp, so the cut scope closes first
+		const auto end_cut = [&]()
+		{
+			if (cutting)
+			{
+				target.end_stamp_test();
+			}
+			cutting = false;
+		};
+		// art riding a body is cut at the body's live row (its stamp row less the tile centre), so a body walking north
+		// never hides its own aura; at rest this is the tile row exactly
+		const auto owner_row = [&](double foot_y, double offset)
+		{
+			return foot_y / tile_pixels - depth_tile_center_row + offset;
+		};
+		// the ground layer first, under everything stamped: a cut at the nearest-possible row hides it under any art
+		constexpr double under_all_art_row = -static_cast<double>(depth_channel_max);
+		cut_at(under_all_art_row);
+		m_weather.draw_ground_splashes(target);
+		if (tap_rings)
+		{
+			m_tap_marker.draw(target, m_camera.origin_x(), m_camera.origin_y(), false);
+		}
+		// the teleport and aim smoke with their mote blooms: open ground only, every stamped pixel keeps it off
+		ground_depth open;
+		if (m_map_ready && teleport_ground_depth(target, ground_cover::open, open, ground_stamp::depth))
+		{
+			end_cut();
+			m_teleport_smoke.draw_ground(target, m_camera.origin_x(), m_camera.origin_y(), m_camera.view_width(),
+			                             m_camera.view_height(), &open);
+			m_destination_aim.smoke().draw_ground(target, m_camera.origin_x(), m_camera.origin_y(),
+			                                      m_camera.view_width(), m_camera.view_height(), &open);
+		}
+		for (const draw_item& item : m_draw_items)
+		{
+			if (item.shadow_only)
+			{
+				continue;
+			}
+			if (item.entity != nullptr)
+			{
+				const double foot_y = entity_render_center(*item.entity, extra_seconds, tile_pixels).y;
+				// a body's own trails sit at its slot, under it: the ground offset, so its own stamp covers them
+				if (has_body_trail(item))
+				{
+					cut_at(owner_row(foot_y, ground_art_row_offset));
+					draw_body_trails(item, m_ambient_life_seconds + extra_seconds);
+				}
+				// the set's shimmer over the body, raised like a body aura
+				if (wears_set_shadow(item))
+				{
+					cut_at(owner_row(foot_y, raised_art_row_offset));
+					draw_set_shimmer(item, extra_seconds);
+				}
+				continue;
+			}
+			if (item.object != nullptr)
+			{
+				if (object_animations::is_tree(item.object->display_id))
+				{
+					// the far half of each orbit behind every column the tree stamps (a column's dy may sit behind the
+					// anchor), the near half in front of its nearest column
+					const bool has_columns = item.depth_columns != nullptr && !item.depth_columns->front_dy.empty();
+					const int farthest_dy = has_columns ? std::ranges::min(item.depth_columns->front_dy) : 0;
+					const int nearest_dy = item.depth_columns != nullptr ? item.depth_columns->max_front_dy : 0;
+					cut_at(item.tile_y + farthest_dy + ground_art_row_offset);
+					draw_tree_fireflies(target, item, extra_seconds, false);
+					cut_at(item.tile_y + nearest_dy + raised_art_row_offset);
+					draw_tree_fireflies(target, item, extra_seconds, true);
+				}
+				// the smoke over a large object's own art: kept to its pixels nothing nearer has stamped over
+				if (item.occluder_index >= 0 && m_smoke_after_grass)
+				{
+					end_cut();
+					draw_teleport_smoke_over(target, m_walk_behind_occluders[static_cast<std::size_t>(item.occluder_index)],
+					                         false, ground_stamp::depth);
+				}
+				continue;
+			}
+			if (!is_effect_art(item))
+			{
+				continue;
+			}
+			const double offset = item.tie > ground_draw_tie ? raised_art_row_offset : ground_art_row_offset;
+			if (item.aura_index >= 0)
+			{
+				const hb::shared::game::entity* owner = m_status_auras[static_cast<std::size_t>(item.aura_index)].subject;
+				cut_at(owner != nullptr ? owner_row(entity_render_center(*owner, extra_seconds, tile_pixels).y, offset)
+				                        : item.tile_y + offset);
+			}
+			else if (item.pet_index >= 0)
+			{
+				// the back ring under its owner, the angel and front ring over it
+				const pet_draw& placed = m_pet_draws[static_cast<std::size_t>(item.pet_index)];
+				cut_at(owner_row(placed.ground.y, item.pet_front ? raised_art_row_offset : ground_art_row_offset));
+			}
+			else
+			{
+				cut_at(item.tile_y + offset);
+			}
+			draw_effect_art(target, item, extra_seconds);
+		}
+		end_cut();
+		draw_over_puffs(target, extra_seconds);
+	}
+
+	void in_game_screen::draw_over_puffs(renderer& target, double extra_seconds)
+	{
 		// Puffs on the over layer: past the depth sort, so the cloud overlaps every body (HB-0454).
 		for (std::size_t p = 0; p < m_puffs.size(); ++p)
 		{
@@ -1247,23 +1448,26 @@ namespace hb::client
 		                                  m_camera.view_width(), m_camera.view_height());
 	}
 
-	bool in_game_screen::teleport_ground_depth(const renderer& target, ground_cover cover, ground_depth& depth) const
+	bool in_game_screen::teleport_ground_depth(const renderer& target, ground_cover cover, ground_depth& depth,
+	                                           ground_stamp stamp) const
 	{
-		// only against an occluder stamp drawn this frame; otherwise the smoke draws unmasked, as before HB-0355
-		if (!m_teleport_smoke_tested || !target.ground_depth_available())
+		// only against a stamp drawn this frame; otherwise the smoke draws unmasked, as before HB-0355
+		const bool stamped = stamp == ground_stamp::depth ? m_smoke_after_grass : m_teleport_smoke_tested;
+		if (!stamped || !target.ground_depth_available())
 		{
 			return false;
 		}
 		depth = ground_depth{};
 		depth.cover = cover;
+		depth.stamp = stamp;
 		return true;
 	}
 
 	void in_game_screen::draw_teleport_smoke_over(renderer& target, const walk_behind_occluder& occluder,
-	                                              bool light_layer)
+	                                              bool light_layer, ground_stamp stamp)
 	{
 		ground_depth depth;
-		if (!teleport_ground_depth(target, ground_cover::over_art, depth))
+		if (!teleport_ground_depth(target, ground_cover::over_art, depth, stamp))
 		{
 			return;
 		}

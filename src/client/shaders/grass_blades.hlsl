@@ -1,8 +1,10 @@
 // GRASS BLADES (HB-0742, HB-0745): the blades the compute passes laid out this frame (grass_compute.hlsl), coloured and
-// depth-tested. Each texel names its blade's root (x offset + bias in red; rise | patch << 4 in green, the patch bits
-// saying which of the root's 2x2 ground px are grass), its tone (blue, over 0..tone_range) and its coverage (alpha). The
-// colour is the average of the root's grass px in the ground copy; a blade is dropped where nearer art holds the depth
-// stamp, or whole where its root lies under standing art (the stamp's blue).
+// depth-tested. Each texel names its blade's root (x offset + bias | pressed << 7 in red; rise | patch << 4 in green, the
+// patch bits saying which of the root's 2x2 ground px are grass), its tone (blue, over 0..tone_range) and its coverage
+// (alpha). The colour is the average of the root's grass px in the ground copy; a blade is dropped where nearer art holds
+// the depth stamp, or whole where its root lies under standing art (the stamp's blue). HB-0747: a blade a body presses
+// also yields to every body pixel (a living body's or a corpse's) whose row is within a press's front reach of its root,
+// so pressed grass stays under the body pressing it while untouched grass in front still overlaps the feet.
 // Plain (Standard): drawn over the world layer after the sprites, one blade texel per target px; t0 is the ground
 // copy, t1 the depth stamp, t2 the blades. Built with -D HIGH_QUALITY (High): drawn over the composited world in
 // output px from two layers (the front blade and the one under it, each with its coverage), each blade's share of the
@@ -30,7 +32,7 @@ cbuffer grass_params : register(b1, space3)
 	float4 area;  // 1 / target width, 1 / target height, target px of world y 0, tile px
 	float4 depth; // the stamp's row origin, its bias, its largest row (one 8-bit channel), the tone's range
 	float4 layer; // High: target px per output px across, the layer's origin in target px (x, y), 1 = lit
-	float4 place; // High: the layer's top-left in output px (x, y), target px per output px down, unused
+	float4 place; // High: the layer's top-left in output px (x, y), target px per output px down; both: the press window
 };
 
 struct pixel_input
@@ -41,14 +43,19 @@ struct pixel_input
 };
 
 static const float channel_max = 255.0;
-static const float offset_bias = 128.0;
+static const float offset_bias = 64.0; // grass_compute.hlsl offset_bias
+static const uint offset_mask = 127u;
+static const uint pressed_flag = 128u; // grass_compute.hlsl pressed_flag
 static const uint rise_mask = 15u;
 static const uint patch_shift = 4u;
 static const float standing_art = 0.5;
 // a dropped item's mark (in_game_screen.h grass_ground_item_mark): its hard-edged pixels leave blue 1 and coverage 0,
 // whatever lay under them; no alpha-over art leaves blue past its coverage, and art drawn over the mark at half
-// coverage or more takes it back under this (open art at a quarter)
+// coverage or more takes it back under this (open art at a quarter, a body's at about 0.29)
 static const float item_mark_threshold = 0.5;
+// a body's stamp blue (in_game_screen.h grass_body_mark, 64 / 255); its edge at half coverage over open art keeps half
+static const float body_mark = 64.0 / channel_max;
+static const float body_mark_floor = body_mark * 0.5;
 static const float shown = 0.5;
 static const int patch_taps = 4;
 
@@ -58,6 +65,7 @@ struct blade_texel
 	uint patch;
 	float tone;
 	float coverage;
+	bool pressed;   // a body presses it (grass_compute.hlsl body_pressed_strength)
 };
 
 blade_texel decode(float4 texel, float2 pixel)
@@ -65,7 +73,8 @@ blade_texel decode(float4 texel, float2 pixel)
 	blade_texel b = (blade_texel)0;
 	const uint red = (uint)round(texel.r * channel_max);
 	const uint green = (uint)round(texel.g * channel_max);
-	b.root = pixel + float2((float)red - offset_bias, (float)(green & rise_mask));
+	b.root = pixel + float2((float)(red & offset_mask) - offset_bias, (float)(green & rise_mask));
+	b.pressed = (red & pressed_flag) != 0u;
 	b.patch = green >> patch_shift;
 	b.tone = texel.b * depth.w;
 	b.coverage = texel.a;
@@ -94,8 +103,15 @@ float blade_row_of(float2 root)
 	return clamp((root.y - area.z + 0.5) / area.w - depth.x + depth.y, 0.0, depth.z);
 }
 
-// 1 where no nearer art holds the stamp at `pixel` and no dropped item lies there, else 0
-float open_at(float2 pixel, float blade_row)
+bool body_art(float4 stamp)
+{
+	const float blue = stamp.b / stamp.a;
+	return blue >= body_mark_floor && blue <= standing_art;
+}
+
+// 1 where no nearer art holds the stamp at `pixel` and no dropped item lies there, else 0. A pressed blade also yields
+// to a body whose row lies within the press window (place.w rows) behind its root: the body that presses it
+float open_at(float2 pixel, float blade_row, bool pressed)
 {
 	const float4 front = texel_at(depth_texture, depth_sampler, pixel);
 	if (item_mark(front))
@@ -107,7 +123,11 @@ float open_at(float2 pixel, float blade_row)
 		return 1.0;
 	}
 	const float art_row = (front.r / front.a) * channel_max + (front.g / front.a);
-	return art_row > blade_row ? 0.0 : 1.0;
+	if (art_row > blade_row)
+	{
+		return 0.0;
+	}
+	return pressed && art_row > blade_row - place.w && body_art(front) ? 0.0 : 1.0;
 }
 
 // the root's 2x2 ground patch (the root px, its right neighbour, the two above): the grass ones, else the root alone
@@ -128,13 +148,14 @@ float3 ground_at(blade_texel b)
 
 #ifdef HIGH_QUALITY
 // the share of the output px no nearer art covers: the stamp's open test, filtered over its four nearest texels
-float open_share(float2 target, float blade_row)
+float open_share(float2 target, float blade_row, bool pressed)
 {
 	const float2 p = target - 0.5;
 	const float2 base = floor(p);
 	const float2 t = p - base;
-	const float top = lerp(open_at(base, blade_row), open_at(base + float2(1.0, 0.0), blade_row), t.x);
-	const float low = lerp(open_at(base + float2(0.0, 1.0), blade_row), open_at(base + float2(1.0, 1.0), blade_row), t.x);
+	const float top = lerp(open_at(base, blade_row, pressed), open_at(base + float2(1.0, 0.0), blade_row, pressed), t.x);
+	const float low = lerp(open_at(base + float2(0.0, 1.0), blade_row, pressed),
+	                       open_at(base + float2(1.0, 1.0), blade_row, pressed), t.x);
 	return lerp(top, low, t.y);
 }
 
@@ -150,7 +171,7 @@ float4 layer_blade(float4 texel, float2 target)
 	{
 		return float4(0.0, 0.0, 0.0, 0.0);
 	}
-	const float share = b.coverage * open_share(target, blade_row_of(b.root));
+	const float share = b.coverage * open_share(target, blade_row_of(b.root), b.pressed);
 	return float4(saturate(ground_at(b) * b.tone) * share, share);
 }
 
@@ -180,7 +201,7 @@ float4 main(pixel_input input) : SV_Target0
 		discard;
 	}
 	const blade_texel b = decode(texel, pixel);
-	if (root_under_art(b.root) || open_at(pixel, blade_row_of(b.root)) <= 0.0)
+	if (root_under_art(b.root) || open_at(pixel, blade_row_of(b.root), b.pressed) <= 0.0)
 	{
 		discard;
 	}

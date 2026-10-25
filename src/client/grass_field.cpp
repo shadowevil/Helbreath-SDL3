@@ -463,9 +463,11 @@ namespace hb::client
 		m_gpu_pressers.clear();
 		m_shape_cells.clear();
 		m_placed_shapes.clear();
+		m_press_front_px = 0;
 		for (const grass_bake::presser& entity : m_pressers)
 		{
 			const grass_bake::press_shape& shape = *entity.shape;
+			m_press_front_px = std::max(m_press_front_px, shape.top + shape.height);
 			auto [at, fresh] = m_placed_shapes.try_emplace(&shape, static_cast<std::uint32_t>(m_shape_cells.size()));
 			if (fresh)
 			{
@@ -634,6 +636,7 @@ namespace hb::client
 			pass.wind.tip_light = static_cast<float>(globals.tip_light);
 			pass.view_tile_y = static_cast<float>(view_tile_y);
 			pass.depth_bias = static_cast<float>(depth_bias);
+			pass.press_front_px = static_cast<float>(m_press_front_px);
 			// nothing drawn (no depth stamp this frame) is nothing owed: the next frame builds its own
 			static_cast<void>(target.draw_grass(pass));
 		}

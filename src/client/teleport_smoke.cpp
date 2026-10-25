@@ -935,7 +935,8 @@ namespace hb::client
 		return color{m_tuning.tint.r, m_tuning.tint.g, m_tuning.tint.b, unit_channel(strength * m_opacity)};
 	}
 
-	void teleport_smoke::draw_ground(renderer& target, int origin_x, int origin_y, int view_width, int view_height)
+	void teleport_smoke::draw_ground(renderer& target, int origin_x, int origin_y, int view_width, int view_height,
+	                                 const ground_depth* depth)
 	{
 		m_groups_drawn = 0;
 		m_blooms_drawn = 0;
@@ -945,14 +946,14 @@ namespace hb::client
 			return;
 		}
 		ensure_sprites(target);
-		cull_groups(target, origin_x, origin_y, view_width, view_height, nullptr, nullptr);
-		m_groups_drawn = draw_haze(target, origin_x, origin_y, nullptr);
+		cull_groups(target, origin_x, origin_y, view_width, view_height, depth, nullptr);
+		m_groups_drawn = draw_haze(target, origin_x, origin_y, depth);
 		// the drawn glow shows by day, when the light layer is already near full and extra light shows nothing
 		if (m_tuning.tile_glow_emissive > 0.0)
 		{
-			draw_glow_fields(target, origin_x, origin_y, glow_tint(m_tuning.tile_glow_emissive), nullptr);
+			draw_glow_fields(target, origin_x, origin_y, glow_tint(m_tuning.tile_glow_emissive), depth);
 		}
-		m_blooms_drawn = draw_blooms(target, origin_x, origin_y, view_width, view_height, nullptr, nullptr);
+		m_blooms_drawn = draw_blooms(target, origin_x, origin_y, view_width, view_height, depth, nullptr);
 	}
 
 	void teleport_smoke::draw_over_art(renderer& target, int origin_x, int origin_y, int view_width, int view_height,

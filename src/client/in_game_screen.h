@@ -1055,6 +1055,11 @@ namespace hb::client
 		// alpha-over art blend can leave - so the grass shader draws no blade over it and the item sits on top of the
 		// grass; the rows under it keep their value and lose coverage, so no light is cut by it
 		static constexpr std::uint8_t grass_ground_item_mark = 255;
+		// HB-0747: a body's (any entity's, a corpse's too) stamp blue, so a blade it presses can yield to it
+		// (grass_blades.hlsl body_mark):
+		// a quarter, under the shader's standing-art half so a body never keeps roots off, and far enough over open art's
+		// 0 that a half-covered edge still reads as a body
+		static constexpr std::uint8_t grass_body_mark = 64;
 
 		[[nodiscard]] static double local_shadow_claim(const light_emitter& emitter, double caster_x, double caster_y);
 
@@ -1631,6 +1636,20 @@ namespace hb::client
 		                             std::span<const equipped_visual> worn, const color& tint);
 		// The world in depth order: objects, the player and streamed entities, by anchor tile (y, then x).
 		void draw_world_sprites(renderer& target, double extra_seconds);
+		// HB-0747: effect art (effects, spell layers, status auras and puffs, arrows in flight) draws over the grass;
+		// while grass is live the sprite pass leaves it out and this draws it after the blades, in the same order
+		[[nodiscard]] static bool is_effect_art(const draw_item& item);
+		void draw_effect_art(renderer& target, const draw_item& item, double extra_seconds);
+		// `tap_rings`: the walk clicks' rings join the ground layer (no depth-lit pass this frame to draw them)
+		void draw_effects_after_grass(renderer& target, double extra_seconds, bool tap_rings);
+		void draw_over_puffs(renderer& target, double extra_seconds); // the over-layer puffs, past the depth sort
+		// The trails a body leaves under itself (the dash afterimage, the Dark Knights set's smoke); effect art too.
+		[[nodiscard]] bool wears_set_shadow(const draw_item& item) const;
+		[[nodiscard]] bool has_body_trail(const draw_item& item) const;
+		void draw_body_trails(const draw_item& item, double now);
+		void draw_set_shimmer(const draw_item& item, double extra_seconds); // the set's smoke over the body
+		// a tree's fireflies: the far half of each orbit (under its art) or the near half (over it)
+		void draw_tree_fireflies(renderer& target, const draw_item& item, double extra_seconds, bool front_pass);
 		// The depth stamp: each item's footprint tinted with its sort row; the ground is derived, not stamped.
 		void draw_world_depth(renderer& target, double extra_seconds);
 		// The tile row the depth stamp's encoding is relative to: the one at the view's own origin.
@@ -2099,11 +2118,14 @@ namespace hb::client
 
 		// The teleport smoke (HB-0348): rebuilds its field when the teleport set changed, then advances its clocks.
 		void update_teleport_smoke(renderer& target, double frame_seconds);
-		// The smoke's mask from the occluder stamp this frame (HB-0355); false = no stamp, so it draws unmasked.
-		[[nodiscard]] bool teleport_ground_depth(const renderer& target, ground_cover cover, ground_depth& depth) const;
+		// The smoke's mask from the occluder stamp this frame (HB-0355), or HB-0747's depth stamp after the grass;
+		// false = no stamp, so it draws unmasked.
+		[[nodiscard]] bool teleport_ground_depth(const renderer& target, ground_cover cover, ground_depth& depth,
+		                                         ground_stamp stamp = ground_stamp::occluder) const;
 		// The smoke of the tiles on or in front of one large object's anchor row, over that object's own art (HB-0355):
 		// the drawn smoke straight after the object, or its light in the light layer.
-		void draw_teleport_smoke_over(renderer& target, const walk_behind_occluder& occluder, bool light_layer);
+		void draw_teleport_smoke_over(renderer& target, const walk_behind_occluder& occluder, bool light_layer,
+		                              ground_stamp stamp = ground_stamp::occluder);
 		// HB-0411: the destination spell's aim patch - this frame's tracking, snap and fade, then its clocks.
 		void update_destination_aim(renderer& target, double frame_seconds);
 
@@ -2251,6 +2273,8 @@ namespace hb::client
 		                     // the table it points at, so it goes first
 		bool m_grass_tiles_read = false;
 		bool m_grass_live = false; // this frame draws grass (set at the ground pass, read after the sprites)
+		bool m_effects_after_grass = false; // HB-0747: this frame's effect art waits for the blades (draw_world_sprites)
+		bool m_smoke_after_grass = false;   // HB-0747: and the teleport smoke with it, cut by the depth stamp
 		// the renderer holds grass GPU resources (a frame prepared grass since they were last let go), and the quality
 		// they were made for: turned off they all go, High to Standard its late layer goes
 		bool m_grass_gpu_held = false;

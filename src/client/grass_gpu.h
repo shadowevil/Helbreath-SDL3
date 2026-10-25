@@ -119,5 +119,8 @@ namespace hb::client
 		grass_high_shape high{};
 		float view_tile_y = 0.0f;      // the depth stamp's row origin
 		float depth_bias = 0.0f;       // tiles of headroom the stamp adds
+		// HB-0747: the furthest any press this frame reaches in front of its body's anchor (world px); a pressed blade
+		// yields to a body whose stamp row lies within it behind the root (grass_blades.hlsl open_at)
+		float press_front_px = 0.0f;
 	};
 }

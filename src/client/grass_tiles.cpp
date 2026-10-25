@@ -227,7 +227,8 @@ namespace hb::client
 		const nlohmann::json& globals = (*look_block)[globals_key];
 		grass_bake::look_globals read{};
 		read.speed = number_or(globals, global_speed_key, read.speed);
-		read.gust = number_or(globals, global_gust_key, read.gust);
+		// HB-0747: held where the farthest blade tip still fits the GPU's offset (grass_bake.h max_look_gust)
+		read.gust = std::clamp(number_or(globals, global_gust_key, read.gust), 0.0, grass_bake::max_look_gust);
 		read.variance = number_or(globals, global_variance_key, read.variance);
 		read.base_dark = number_or(globals, global_base_dark_key, read.base_dark);
 		read.tip_light = number_or(globals, global_tip_light_key, read.tip_light);
@@ -253,7 +254,7 @@ namespace hb::client
 			pass.fan = number_or(block, pass_fan_key, pass.fan);
 			pass.height_min = number_or(block, pass_height_min_key, pass.height_min);
 			pass.height_max = number_or(block, pass_height_max_key, pass.height_max);
-			pass.sway = number_or(block, pass_sway_key, pass.sway);
+			pass.sway = std::clamp(number_or(block, pass_sway_key, pass.sway), 0.0, grass_bake::max_pass_sway);
 			pass.flicker = number_or(block, pass_flicker_key, pass.flicker);
 			pass.patchiness = number_or(block, pass_patchiness_key, pass.patchiness);
 			pass.patch_size = number_or(block, pass_patch_size_key, pass.patch_size);
