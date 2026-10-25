@@ -1,7 +1,10 @@
 #include "grass_presses.h"
 
+#include "frame_timing.h" // HB-0748: the shape builds, under DEF_CLAUDE_TESTING
+
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace hb::client
 {
@@ -150,10 +153,24 @@ namespace hb::client
 		{
 			return known->second;
 		}
+#ifdef DEF_CLAUDE_TESTING
+		// HB-0748: each build is counted and timed into the frame it lands on, so a spike names it
+		const frame_timing::clock::time_point started = frame_timing::clock::now();
+		grass_bake::press_shape built =
+			m_reference_shapes ? grass_bake::press_shape_of_reference(contact.mask, contact.left, contact.top,
+			                                                          contact.width, contact.height, contact.centre_x)
+			                   : grass_bake::press_shape_of(contact.mask, contact.left, contact.top, contact.width,
+			                                                contact.height, contact.centre_x);
+		const auto spent = std::chrono::duration_cast<std::chrono::microseconds>(frame_timing::clock::now() - started);
+		frame_timing::get().note(frame_mark::press_shapes_built);
+		frame_timing::get().note(frame_mark::press_shape_us, static_cast<std::uint32_t>(spent.count()));
+		return m_shapes.emplace(&contact, std::move(built)).first->second;
+#else
 		return m_shapes
 			.emplace(&contact, grass_bake::press_shape_of(contact.mask, contact.left, contact.top, contact.width,
 			                                             contact.height, contact.centre_x))
 			.first->second;
+#endif
 	}
 
 }

@@ -211,22 +211,237 @@ namespace hb::client::grass_bake
 		return count;
 	}
 
+	namespace
+	{
+		// a press field's padded grid around its mask: how far it reaches past the pixels, and the pad that holds it
+		struct press_layout
+		{
+			double reach = 0.0;
+			int pad = 0;       // left, right and behind the mask
+			int pad_front = 0; // toward the viewer, a blade height further
+		};
+
+		[[nodiscard]] press_layout press_layout_of(int mask_left, int mask_width, int centre_x)
+		{
+			// the reach: half again the shape's own half width about the anchor (press_reach_scale), more toward the viewer
+			const double half_width = std::max(centre_x - mask_left, mask_left + mask_width - centre_x);
+			press_layout layout;
+			layout.reach = std::max(half_width * press_dilation_share, min_press_reach_px);
+			layout.pad = static_cast<int>(std::ceil(layout.reach));
+			layout.pad_front = static_cast<int>(std::ceil(layout.reach + press_front_px));
+			return layout;
+		}
+
+		// the empty field over the padded grid, its cells on the mask already flat and pushed out from the centre column
+		[[nodiscard]] press_shape blank_press_shape(const press_layout& layout, std::span<const std::uint8_t> mask,
+		                                            int mask_left, int mask_top, int mask_width, int mask_height,
+		                                            int centre_x)
+		{
+			press_shape shape;
+			shape.left = mask_left - layout.pad;
+			shape.top = mask_top - layout.pad;
+			shape.width = mask_width + 2 * layout.pad;
+			shape.height = mask_height + layout.pad + layout.pad_front;
+			const std::size_t cells = static_cast<std::size_t>(shape.width) * shape.height;
+			shape.strength.assign(cells, 0.0f);
+			shape.push.assign(cells, 0.0f);
+			for (int my = 0; my < mask_height; ++my)
+			{
+				for (int mx = 0; mx < mask_width; ++mx)
+				{
+					if (mask[static_cast<std::size_t>(my) * mask_width + mx] == 0)
+					{
+						continue;
+					}
+					const std::size_t at = static_cast<std::size_t>(my + layout.pad) * shape.width + mx + layout.pad;
+					const int from_centre = mask_left + mx - centre_x;
+					shape.strength[at] = 1.0f;
+					shape.push[at] = static_cast<float>((from_centre < 0 ? -1.0 : 1.0) * layout.reach);
+				}
+			}
+			return shape;
+		}
+
+		// An off-shape cell `best_share` of the reach from its nearest touching pixel, `best_across` of it sideways: full at
+		// the shape, smoothly to nothing at the reach's edge; the tip out by what is left of the reach.
+		void press_off_shape(press_shape& shape, std::size_t at, double best_share, double best_across, double reach)
+		{
+			const double side = best_share > 0.0 ? best_across / best_share : 0.0;
+			shape.strength[at] = static_cast<float>(smoothstep01(1.0 - best_share));
+			shape.push[at] = static_cast<float>(std::clamp(side * reach * (1.0 - best_share), -max_press_px, max_press_px));
+		}
+	}
+
 	press_shape press_shape_of(std::span<const std::uint8_t> mask, int mask_left, int mask_top, int mask_width,
 	                           int mask_height, int centre_x)
 	{
-		// the reach: half again the shape's own half width about the anchor (press_reach_scale), more toward the viewer
-		const double half_width = std::max(centre_x - mask_left, mask_left + mask_width - centre_x);
-		const double reach = std::max(half_width * press_dilation_share, min_press_reach_px);
-		const int pad = static_cast<int>(std::ceil(reach));
-		const int pad_front = static_cast<int>(std::ceil(reach + press_front_px));
-		press_shape shape;
-		shape.left = mask_left - pad;
-		shape.top = mask_top - pad;
-		shape.width = mask_width + 2 * pad;
-		shape.height = mask_height + pad + pad_front;
-		const std::size_t cells = static_cast<std::size_t>(shape.width) * shape.height;
-		shape.strength.assign(cells, 0.0f);
-		shape.push.assign(cells, 0.0f);
+		// The press's measure is an ellipse: across / reach sideways, along / reach behind and along / (reach +
+		// press_front_px) toward the viewer. Scaled by reach^2 it is dx^2 + (scaled dy)^2, so the nearest touching pixel
+		// falls out of the Felzenszwalb-Huttenlocher transform: per column the nearest pixel's row cost, then per row
+		// the lower envelope of the parabolas (x - column)^2 + that cost. The nearest touching pixel is always an edge
+		// pixel, so this matches the brute force's nearest edge.
+		const press_layout layout = press_layout_of(mask_left, mask_width, centre_x);
+		press_shape shape = blank_press_shape(layout, mask, mask_left, mask_top, mask_width, mask_height, centre_x);
+		const int width = shape.width;
+		const int height = shape.height;
+		const double front_scale = layout.reach / (layout.reach + press_front_px);
+		const double front_scale_sq = front_scale * front_scale;
+		constexpr double unreached = std::numeric_limits<double>::infinity();
+		const auto solid = [&](int mx, int my)
+		{
+			return mx >= 0 && my >= 0 && mx < mask_width && my < mask_height &&
+			       mask[static_cast<std::size_t>(my) * mask_width + mx] != 0;
+		};
+		// pass 1, down each mask column: the cost of the nearest touching pixel in it. A cell in front of its pixel (toward
+		// the viewer, dy > 0: the pixel sits above) takes the longer front reach; level with or behind it, the plain reach.
+		std::vector<double> column_cost(static_cast<std::size_t>(width) * height, unreached);
+		// and that pixel's mask row: a tie between pixels goes to the topmost, then the leftmost, as the brute force's
+		// row-major scan settled it
+		std::vector<int> column_row(static_cast<std::size_t>(width) * height, 0);
+		for (int mx = 0; mx < mask_width; ++mx)
+		{
+			const int cx = mx + layout.pad;
+			// top down: the nearest pixel strictly above, so the cell is in front of it (dy > 0)
+			bool above_seen = false;
+			int above_row = 0;
+			for (int cy = 0; cy < height; ++cy)
+			{
+				const int my = cy - layout.pad;
+				if (above_seen)
+				{
+					const double dy = static_cast<double>(my - above_row);
+					const std::size_t at = static_cast<std::size_t>(cy) * width + cx;
+					column_cost[at] = dy * dy * front_scale_sq;
+					column_row[at] = above_row;
+				}
+				if (solid(mx, my))
+				{
+					above_seen = true;
+					above_row = my;
+				}
+			}
+			// bottom up: the nearest pixel level or below, so the cell is level with or behind it (dy <= 0)
+			bool below_seen = false;
+			int below_row = 0;
+			for (int cy = height - 1; cy >= 0; --cy)
+			{
+				const int my = cy - layout.pad;
+				if (solid(mx, my))
+				{
+					below_seen = true;
+					below_row = my;
+				}
+				if (below_seen)
+				{
+					const double dy = static_cast<double>(below_row - my);
+					const std::size_t at = static_cast<std::size_t>(cy) * width + cx;
+					// an exact tie (== on the scaled doubles) keeps the pixel above, the topmost; a near-tie that
+					// rounds apart goes to the smaller cost, so the topmost is not guaranteed there
+					if (dy * dy < column_cost[at])
+					{
+						column_cost[at] = dy * dy;
+						column_row[at] = below_row;
+					}
+				}
+			}
+		}
+		// pass 2, along each row: the lower envelope of the columns' parabolas, then each cell's nearest
+		std::vector<int> hull(static_cast<std::size_t>(width));
+		std::vector<double> bounds(static_cast<std::size_t>(width) + 1);
+		const double reach_sq = layout.reach * layout.reach;
+		for (int cy = 0; cy < height; ++cy)
+		{
+			const std::size_t row = static_cast<std::size_t>(cy) * width;
+			const auto raised = [&](int cx) { return column_cost[row + cx] + static_cast<double>(cx) * cx; };
+			int count = 0;
+			for (int cx = 0; cx < width; ++cx)
+			{
+				if (column_cost[row + cx] == unreached)
+				{
+					continue;
+				}
+				if (count == 0)
+				{
+					hull[0] = cx;
+					bounds[0] = -unreached;
+					bounds[1] = unreached;
+					count = 1;
+					continue;
+				}
+				int top = count - 1;
+				double cross = (raised(cx) - raised(hull[top])) / (2.0 * (cx - hull[top]));
+				// strictly below: a parabola that only touches the envelope at a point stays, for the tie-break
+				while (cross < bounds[top])
+				{
+					--top;
+					cross = (raised(cx) - raised(hull[top])) / (2.0 * (cx - hull[top]));
+				}
+				++top;
+				hull[top] = cx;
+				bounds[top] = cross;
+				bounds[top + 1] = unreached;
+				count = top + 1;
+			}
+			if (count == 0)
+			{
+				continue;
+			}
+			int at_hull = 0;
+			for (int cx = 0; cx < width; ++cx)
+			{
+				while (bounds[at_hull + 1] < cx)
+				{
+					++at_hull;
+				}
+				const std::size_t at = row + cx;
+				if (solid(cx - layout.pad, cy - layout.pad))
+				{
+					continue; // on the shape
+				}
+				const auto scaled_at = [&](int entry)
+				{
+					const double gap = static_cast<double>(cx - hull[entry]);
+					return gap * gap + column_cost[row + hull[entry]];
+				};
+				// the envelope's columns tied here sit next to it in the hull: the topmost pixel wins, then the leftmost.
+				// Exact == on the scaled doubles keeps only true ties; a near-tie that rounds apart goes to the smaller
+				// value, so the brute force's order is not guaranteed there (HB-0748: 0.022% of cells differ in push)
+				const auto earlier = [&](int entry, int than)
+				{
+					const int entry_row = column_row[row + hull[entry]];
+					const int than_row = column_row[row + hull[than]];
+					return entry_row != than_row ? entry_row < than_row : hull[entry] < hull[than];
+				};
+				int best = at_hull;
+				const double scaled_sq = scaled_at(at_hull);
+				for (int entry = at_hull - 1; entry >= 0 && scaled_at(entry) == scaled_sq; --entry)
+				{
+					best = earlier(entry, best) ? entry : best;
+				}
+				for (int entry = at_hull + 1; entry < count && scaled_at(entry) == scaled_sq; ++entry)
+				{
+					best = earlier(entry, best) ? entry : best;
+				}
+				// the reach's edge; the brute force tested the square-rooted share >= 1, and a one-ulp difference on this ring is accepted
+				if (scaled_sq >= reach_sq)
+				{
+					continue;
+				}
+				const double dx = static_cast<double>(cx - hull[best]);
+				press_off_shape(shape, at, std::sqrt(scaled_sq) / layout.reach, dx / layout.reach, layout.reach);
+			}
+		}
+		return shape;
+	}
+
+#ifdef DEF_CLAUDE_TESTING
+	press_shape press_shape_of_reference(std::span<const std::uint8_t> mask, int mask_left, int mask_top,
+	                                     int mask_width, int mask_height, int centre_x, std::size_t* edge_count)
+	{
+		const press_layout layout = press_layout_of(mask_left, mask_width, centre_x);
+		const double reach = layout.reach;
+		const int pad = layout.pad;
+		press_shape shape = blank_press_shape(layout, mask, mask_left, mask_top, mask_width, mask_height, centre_x);
 		const auto solid = [&](int mx, int my)
 		{
 			return mx >= 0 && my >= 0 && mx < mask_width && my < mask_height &&
@@ -244,20 +459,19 @@ namespace hb::client::grass_bake
 				}
 			}
 		}
+		if (edge_count != nullptr)
+		{
+			*edge_count = edge.size();
+		}
 		for (int cy = 0; cy < shape.height; ++cy)
 		{
 			for (int cx = 0; cx < shape.width; ++cx)
 			{
-				const std::size_t at = static_cast<std::size_t>(cy) * shape.width + cx;
 				const int mx = cx - pad;
 				const int my = cy - pad;
 				if (solid(mx, my))
 				{
-					// on the shape: flat, pushed out from the anchor's centre column
-					const int from_centre = mask_left + mx - centre_x;
-					shape.strength[at] = 1.0f;
-					shape.push[at] = static_cast<float>((from_centre < 0 ? -1.0 : 1.0) * reach);
-					continue;
+					continue; // on the shape: blank_press_shape set it
 				}
 				// off it: the nearest edge pixel by the press's own measure (stretched toward the viewer)
 				double best_share = 1.0;
@@ -279,14 +493,12 @@ namespace hb::client::grass_bake
 				{
 					continue;
 				}
-				// full at the shape, smoothly to nothing at the reach's edge; the tip out by what is left of the reach
-				const double side = best_share > 0.0 ? best_across / best_share : 0.0;
-				shape.strength[at] = static_cast<float>(smoothstep01(1.0 - best_share));
-				shape.push[at] = static_cast<float>(std::clamp(side * reach * (1.0 - best_share), -max_press_px, max_press_px));
+				press_off_shape(shape, static_cast<std::size_t>(cy) * shape.width + cx, best_share, best_across, reach);
 			}
 		}
 		return shape;
 	}
+#endif
 
 	grass_gpu_blade gpu_blade_of(const blade& subject)
 	{

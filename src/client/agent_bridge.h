@@ -96,6 +96,7 @@ namespace hb::client
 			fishing_auto_strike,
 			reload_lights,
 			light_clock,
+			press_bench,
 			unknown,
 		};
 		static constexpr auto command_names = std::to_array<std::pair<std::string_view, command>>({
@@ -135,6 +136,7 @@ namespace hb::client
 			{"fishing_auto_strike", command::fishing_auto_strike},
 			{"reload_lights", command::reload_lights},
 			{"light_clock", command::light_clock},
+			{"press_bench", command::press_bench},
 		});
 
 		// Agent key names -> the client key_code vocabulary (events.h); the same tokens client.json's hotkeys use.
@@ -257,6 +259,11 @@ namespace hb::client
 		// holds one frame for every run, so the cap keeps a Debug client inside the world server's patience.
 		static constexpr int default_path_bench_repeats = 3;
 		static constexpr int max_path_bench_repeats = 20;
+		// press_bench's timed runs per shape and build (HB-0748), the median reported; one creature per request, so a
+		// Debug brute force of the largest stays inside the world server's patience
+		static constexpr int default_press_bench_repeats = 3;
+		static constexpr int max_press_bench_repeats = 20;
+		static constexpr int max_display_id = 0xFFFF;
 		// fishing_auto_strike's delay cap (HB-0715): past the longest pull window plus the server's allowance, a
 		// strike is a miss anyway
 		static constexpr int max_fishing_auto_delay_ms = 5000;
@@ -428,6 +435,9 @@ namespace hb::client
 		[[nodiscard]] static bool read_god(const json& args, agent_world_request& out, std::string& error);
 		// light_clock {seconds}: a number pins the fixture-light clock, null follows the ambient clock again.
 		[[nodiscard]] static bool read_light_clock(const json& args, agent_world_request& out, std::string& error);
+		// press_bench {display_id?, repeats?, live_path?}: no display_id lists the creatures to bench; live_path
+		// "old" / "new" switches the world's press path instead of benching.
+		[[nodiscard]] static bool read_press_bench(const json& args, agent_world_request& out, std::string& error);
 		[[nodiscard]] static bool read_fishing_auto_strike(const json& args, agent_world_request& out,
 		                                                   std::string& error);
 		// path_bench {fixture?, repeats?} (HB-0398): the pathfinder candidates timed on the live map; ixture (an

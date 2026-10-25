@@ -771,6 +771,7 @@ namespace hb::client
 		case command::feed_push:
 		case command::fishing_auto_strike:
 		case command::light_clock:
+		case command::press_bench:
 			run_world(args, which, active_game, result, error);
 			break;
 		case command::wait_for:
@@ -1458,6 +1459,41 @@ namespace hb::client
 		return true;
 	}
 
+	bool agent_bridge::read_press_bench(const json& args, agent_world_request& out, std::string& error)
+	{
+		if (!read_arg(args, "repeats", default_press_bench_repeats, out.press_repeats, error) ||
+		    !read_arg(args, "live_path", std::string{}, out.press_live_path, error))
+		{
+			return false;
+		}
+		if (out.press_repeats < 1 || out.press_repeats > max_press_bench_repeats)
+		{
+			error = std::format("repeats must be 1..{}", max_press_bench_repeats);
+			return false;
+		}
+		if (!out.press_live_path.empty() && out.press_live_path != press_live_path::old_path &&
+		    out.press_live_path != press_live_path::new_path)
+		{
+			error = std::format("live_path must be '{}' or '{}'", press_live_path::old_path, press_live_path::new_path);
+			return false;
+		}
+		if (args.contains("display_id") && !args["display_id"].is_null())
+		{
+			int display_id = 0;
+			if (!read_arg(args, "display_id", 0, display_id, error))
+			{
+				return false;
+			}
+			if (display_id < 0 || display_id > max_display_id)
+			{
+				error = std::format("display_id must be 0..{}", max_display_id);
+				return false;
+			}
+			out.press_display_id = display_id;
+		}
+		return true;
+	}
+
 	bool agent_bridge::read_god(const json& args, agent_world_request& out, std::string& error)
 	{
 		const auto found = args.find("on");
@@ -1545,6 +1581,9 @@ namespace hb::client
 		case command::light_clock:
 			out.command = agent_world_command::light_clock;
 			return read_light_clock(args, out, error);
+		case command::press_bench:
+			out.command = agent_world_command::press_bench;
+			return read_press_bench(args, out, error);
 		default:
 			error = "not a world command";
 			return false;

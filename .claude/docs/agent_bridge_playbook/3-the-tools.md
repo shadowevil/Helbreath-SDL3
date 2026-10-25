@@ -1,4 +1,4 @@
-# agent bridge playbook sect. 3 - the tools (36)
+# agent bridge playbook sect. 3 - the tools (43)
 
 *Part of [`agent_bridge_playbook.md`](../agent_bridge_playbook.md) (the index). Read before calling a bridge tool you have not used this session, or when a tool's reply looks wrong. Section numbers cited inside ("sect. 2b") are the playbook's; the index maps each to its file.*
 
@@ -54,6 +54,10 @@ Highlights:
   `memory` is the process's working set, commit and peak working set, the sound clip cache against its 32 MiB
   budget (bytes, entries), and the tile-sheet and minimap caches; use it to see a leak or a cache bound without
   an external tool.
+- **`hb_press_bench {display_id?, live_path?}`** (HB-0748) builds a creature's last-death-frame grass press for all 8
+  directions (or every creature) and reports the build time per shape by silhouette size, old brute force vs the
+  distance transform, with their max difference. `live_path:"old"|"new"` switches the live world between the pre-fix
+  corpse press and the fixed one, for an in-game A/B in one build. Needs no spawns. Schema in the README.
 - **`hb_path_bench {fixture?, repeats?, raw?}`** (HB-0398) times the click-to-move pathfinder candidates on the LIVE
   map from the player's tile: a short and a long walk, an unreachable click and a click on a creature, each under
   A* (shipped), A* flat and Jump Point Search, pre-check off then on. The reply is a table (first ms = cold scratch,

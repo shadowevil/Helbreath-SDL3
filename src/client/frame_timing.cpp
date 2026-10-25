@@ -110,6 +110,10 @@ namespace hb::client
 			return "blend_screen";
 		case frame_mark::blend_mark:
 			return "blend_mark";
+		case frame_mark::press_shapes_built:
+			return "press_shapes_built";
+		case frame_mark::press_shape_us:
+			return "press_shape_us";
 		default:
 			return "unknown";
 		}

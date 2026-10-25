@@ -226,7 +226,15 @@ namespace hb::client
 		set_god,         // bot god mode on or off, through the agent_flags the server holds (HB-0724)
 		fishing_auto_strike, // strike the own bobber on the next pull or nibble, after a delay (HB-0715)
 		light_clock,         // pin the fixture lights' clock for a pixel compare, or follow it again (HB-0720)
+		press_bench,         // time the grass press field builds of every creature's death pose, or pick the live path (HB-0748)
 	};
+
+	// press_bench's live_path words (HB-0748) - a wire contract with the MCP bridge: the pre-HB-0748 press, or the shipped.
+	namespace press_live_path
+	{
+		constexpr std::string_view old_path = "old";
+		constexpr std::string_view new_path = "new";
+	}
 
 	// The `entities` kinds - a CLOSED set and a wire contract with the MCP bridge.
 	namespace entity_kind
@@ -268,6 +276,11 @@ namespace hb::client
 		int fishing_delay_ms = 0;
 		// light_clock: the pinned fixture-light clock in seconds, or nullopt to follow the ambient clock again
 		std::optional<double> light_clock_seconds;
+		// press_bench: one display id (nullopt = every registered creature), timed runs per shape, and the live path
+		// to switch to ("old" / "new"; empty = bench instead)
+		std::optional<int> press_display_id;
+		int press_repeats = 0;
+		std::string press_live_path;
 	};
 
 	// Marks a widget NOT visible when its centre (where a click would land) is outside the viewport that clips it.
