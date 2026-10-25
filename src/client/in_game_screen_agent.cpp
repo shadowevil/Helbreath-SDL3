@@ -2,9 +2,11 @@
 
 #include "agent_journal.h" // gated internally by DEF_CLAUDE_TESTING
 #include "content_cache.h"
+#include "grass_bake.h" // press_bench (HB-0748)
 #include "object_shadows.h"
 #include "sprite.h"
 
+#include "shared/game/animation_table.h" // creature_action::dying, press_bench's pose
 #include "shared/game/entity_action.h" // post_action_move_hold_seconds, shared with the server
 #include "shared/game/entity_registry.h"
 #include "shared/game/relationship.h"
@@ -21,12 +23,14 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <chrono>
 #include <charconv>
 #include <cstdint>
 #include <system_error>
 #include <format>
 #include <iterator> // make_move_iterator: composing the agent widget report out of two ordered halves
 #include <limits>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -972,6 +976,8 @@ namespace hb::client
 			return true;
 		case agent_world_command::path_bench:
 			return agent_path_bench(request, reply_json, error);
+		case agent_world_command::press_bench:
+			return agent_press_bench(request, reply_json, error);
 		case agent_world_command::fishing_auto_strike:
 			return agent_fishing_auto_strike(request, reply_json, error);
 		case agent_world_command::feed_push:
@@ -1865,6 +1871,148 @@ namespace hb::client
 			return false;
 		}
 		reply_json = nlohmann::json{{"on", request.fishing_on}, {"delay_ms", request.fishing_delay_ms}}.dump();
+		return true;
+	}
+
+	namespace
+	{
+		// a field cell counts as differing past these
+		constexpr double press_strength_tolerance = 1e-4;
+		constexpr double press_push_tolerance = 1e-3;
+		// a hair past the dying one-shot's length, so its last frame has fully elapsed
+		constexpr double press_finish_margin_seconds = 0.001;
+		constexpr double microseconds_per_second = 1000000.0;
+
+		// the median microseconds of `repeats` runs of `build`
+		template <typename Build>
+		[[nodiscard]] double median_build_us(int repeats, Build&& build)
+		{
+			std::vector<double> runs;
+			runs.reserve(static_cast<std::size_t>(repeats));
+			for (int run = 0; run < repeats; ++run)
+			{
+				const auto started = std::chrono::steady_clock::now();
+				const grass_bake::press_shape shape = build();
+				const std::chrono::duration<double> spent = std::chrono::steady_clock::now() - started;
+				static_cast<void>(shape);
+				runs.push_back(spent.count() * microseconds_per_second);
+			}
+			std::ranges::sort(runs);
+			return runs[runs.size() / 2];
+		}
+	}
+
+	bool in_game_screen::agent_press_bench(const agent_world_request& request, std::string& reply_json,
+	                                       std::string& error)
+	{
+		if (!request.press_live_path.empty())
+		{
+			m_press_legacy = request.press_live_path == press_live_path::old_path;
+			m_grass_presses.use_reference_shapes(m_press_legacy);
+			reply_json = nlohmann::json{{"live_path", request.press_live_path}}.dump();
+			return true;
+		}
+		const game::entity_registry& registry = m_context.entity_registry;
+		if (!request.press_display_id.has_value())
+		{
+			nlohmann::json creatures = nlohmann::json::array();
+			for (const game::entity_entry& entry : registry.entries())
+			{
+				if (!entry.internal_name.empty())
+				{
+					creatures.push_back({{"display_id", entry.display_id}, {"name", entry.internal_name}});
+				}
+			}
+			reply_json = nlohmann::json{{"creatures", std::move(creatures)}}.dump();
+			return true;
+		}
+		const auto display_id = static_cast<std::uint16_t>(*request.press_display_id);
+		const game::entity_entry* entry = registry.entry_of(display_id);
+		if (entry == nullptr)
+		{
+			error = std::format("no registered creature has display_id {}", display_id);
+			return false;
+		}
+		std::unique_ptr<game::entity> body = game::make_entity(registry, display_id);
+		m_context.creatures.configure_entity(*body);
+		constexpr auto dying = static_cast<std::uint8_t>(game::creature_action::dying);
+		nlohmann::json rows = nlohmann::json::array();
+		std::size_t death_frames = 0;
+		for (std::uint8_t direction = 0; direction < game::direction_count; ++direction)
+		{
+			body->set_direction(direction);
+			nlohmann::json row{{"direction", direction}};
+			if (!body->start_action(dying))
+			{
+				row["skipped"] = "no dying action";
+				rows.push_back(std::move(row));
+				continue;
+			}
+			body->advance(body->action_duration(dying) + press_finish_margin_seconds);
+			death_frames = body->animation_step() + 1;
+			// contact_us times the contact shape's build only the first time this pose is asked for: the shadow caster
+			// caches it, so a pose the world (or an earlier bench) already met reports the cache lookup
+			const auto contact_started = std::chrono::steady_clock::now();
+			const shadow_caster::contact_shape* contact = m_context.creatures.ground_contact(*body, true);
+			const std::chrono::duration<double> contact_spent = std::chrono::steady_clock::now() - contact_started;
+			if (contact == nullptr)
+			{
+				row["skipped"] = "no contact shape";
+				rows.push_back(std::move(row));
+				continue;
+			}
+			const auto build_new = [contact]()
+			{
+				return grass_bake::press_shape_of(contact->mask, contact->left, contact->top, contact->width,
+				                                  contact->height, contact->centre_x);
+			};
+			std::size_t edges = 0;
+			const auto build_old = [contact, &edges]()
+			{
+				return grass_bake::press_shape_of_reference(contact->mask, contact->left, contact->top, contact->width,
+				                                            contact->height, contact->centre_x, &edges);
+			};
+			const double new_us = median_build_us(request.press_repeats, build_new);
+			const double old_us = median_build_us(request.press_repeats, build_old);
+			const grass_bake::press_shape made = build_new();
+			const grass_bake::press_shape reference = build_old();
+			const bool same_size = made.left == reference.left && made.top == reference.top &&
+			                       made.width == reference.width && made.height == reference.height;
+			double strength_diff = 0.0;
+			double push_diff = 0.0;
+			std::size_t differing = 0;
+			if (same_size)
+			{
+				for (std::size_t at = 0; at < made.strength.size(); ++at)
+				{
+					const double strength_gap = std::abs(static_cast<double>(made.strength[at]) - reference.strength[at]);
+					const double push_gap = std::abs(static_cast<double>(made.push[at]) - reference.push[at]);
+					strength_diff = std::max(strength_diff, strength_gap);
+					push_diff = std::max(push_diff, push_gap);
+					if (strength_gap > press_strength_tolerance || push_gap > press_push_tolerance)
+					{
+						++differing;
+					}
+				}
+			}
+			row["mask"] = {contact->width, contact->height};
+			row["cells"] = made.strength.size();
+			row["edges"] = edges;
+			row["contact_us"] = contact_spent.count() * microseconds_per_second;
+			row["new_us"] = new_us;
+			row["old_us"] = old_us;
+			row["same_size"] = same_size;
+			row["max_strength_diff"] = strength_diff;
+			row["max_push_diff"] = push_diff;
+			row["cells_differing"] = differing;
+			rows.push_back(std::move(row));
+		}
+		reply_json = nlohmann::json{{"display_id", display_id},
+		                            {"name", entry->internal_name},
+		                            {"death_frames", death_frames},
+		                            {"repeats", request.press_repeats},
+		                            {"rows", std::move(rows)}}
+		                 .dump();
 		return true;
 	}
 #endif

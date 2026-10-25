@@ -1,0 +1,23 @@
+{
+  "id": "HB-0748",
+  "summary": "Frame spikes (to ~64 ms render) on creature death under heavy effect load",
+  "status": "done",
+  "severity": "high",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    2,
+    4
+  ],
+  "author": "user",
+  "created": "2026-10-25T02:25:10Z",
+  "updated": "2026-10-25T03:49:42Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0747"
+    ]
+  },
+  "body": "User, 2026-10-24: \"when an entity dies sometimes the frames take a deep dive. I did a test by killing a bunch of mobs and the lowest my fps got was like ~30 casting blizzard with about 25-35 mobs running around, sending damage to at least 6 of them. Might want to do an investigation into death and potentially effect issues? Render jumped to 64ms/frame\"\n\nScope: find what makes a death (and heavy effect load) spike the render time, measured per section, and fix it.\n\nSuspects to measure, not assume:\n- corpse grass presses (a corpse presses with its whole silhouette; the contact shape is built per death),\n- the after-grass effect pass (HB-0747): a depth-cut flush per row change, so many effects across many rows means many flushes,\n- the death animation and corpse effects themselves, with grass off, to see whether the spike predates the grass.\n\nDone when: the cause is named with numbers (render sections, Debug and Release), the fix lands, and a blizzard into 25-35 mobs no longer drops below the user's baseline.\n"
+}

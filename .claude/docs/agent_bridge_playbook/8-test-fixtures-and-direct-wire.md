@@ -101,6 +101,10 @@ Client-side command names map to the tools (`probe_point` = `hb_probe`, `set_tex
 
 *Moved here from sect. 7 (HB-0703): the map, account-password and practice-dummy gotchas.*
 
+- **Getting back to town:** cast the Recall spell (grant it with the bot spell command if missing), or create a
+  Recall Scroll with the bot item command and use it, instead of walking (user, 2026-10-24: "Much faster"). End a
+  field test in town before logging out.
+
 - **Town vs monster maps.** The starting spawn (map 1, "Traveler Zone") is a safe town with NPCs and a
   practice `dummy` at tile **(141,35)** (attackable, great for combat tests). Real monsters
   (slime/orc/skeleton/...) spawn on OTHER maps (see `hb_world.creature_spawns`).

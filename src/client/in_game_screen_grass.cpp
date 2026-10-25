@@ -73,8 +73,16 @@ namespace hb::client
 				{
 					continue;
 				}
-				// standing, moving or fighting it touches with its feet; a corpse lies on the ground
-				const bool lying = item.draw_band == corpse_draw_band;
+				// standing, moving or fighting it touches with its feet; a corpse lies on the ground once its dying one-shot
+				// has finished (user, HB-0748: "for death animations we can only displace the grass on the last frame"),
+				// its feet pressing until then
+				bool lying = item.draw_band == corpse_draw_band && item.entity->action_finished();
+#ifdef DEF_CLAUDE_TESTING
+				if (m_press_legacy)
+				{
+					lying = item.draw_band == corpse_draw_band; // pre-HB-0748: every death frame its own shape
+				}
+#endif
 				entity_renderer& compositor = item.is_creature ? m_context.creatures : m_context.entities;
 				const shadow_caster::contact_shape* contact = compositor.ground_contact(*item.entity, lying);
 				if (contact == nullptr)

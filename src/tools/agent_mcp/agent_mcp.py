@@ -65,6 +65,12 @@ BRIDGE_TIMEOUT_SECONDS = 5.0
 # (agent_bridge: max_path_bench_repeats).
 PATH_BENCH_TIMEOUT_SECONDS = 120.0
 PATH_BENCH_MAX_REPEATS = 20
+# press_bench (HB-0748) times one creature's eight death-pose press fields per request, the old brute force
+# included: a Debug run of the largest takes seconds. The repeats cap MATCHES the client's
+# (agent_bridge: max_press_bench_repeats).
+PRESS_BENCH_TIMEOUT_SECONDS = 120.0
+PRESS_BENCH_MAX_REPEATS = 20
+PRESS_LIVE_PATHS = ("old", "new")
 # The buttons a click-shaped tool can press (the client's agent_bridge::button_names).
 MOUSE_BUTTONS = ("left", "right", "middle")
 # A fresh registration is never auto-dropped until its port has been seen listening once or this long has passed,
@@ -1601,6 +1607,29 @@ TOOLS = [
 		},
 	},
 	{
+		"name": "hb_press_bench",
+		"description": "Time the grass press field of every creature's LAST death frame (HB-0748), all 8 directions: "
+		               "the shipped distance transform against the old brute force, with the largest difference "
+		               "between the two fields. Replies with one row per creature, sorted by silhouette size (largest "
+		               "mask, cells, edge pixels, death frames, worst and median new and old microseconds per shape, the "
+		               "speed-up, max strength / push difference and the cells differing). 'display_id' benches one "
+		               "creature; omitted, every registered creature, one request each. 'live_path' old / new instead "
+		               "switches what the world presses with: old = every death frame its own shape, built by the brute "
+		               "force (the pre-HB-0748 path, for an A/B); new = the shipped. Debug only; the client's frame is "
+		               "held while a creature is benched.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"display_id": {"type": "integer", "description": "bench only this creature (entity registry id)"},
+				"repeats": {"type": "integer", "description": "timed runs per shape and build, the median kept, "
+				                                              "1..{} (default 3)".format(PRESS_BENCH_MAX_REPEATS)},
+				"live_path": {"type": "string", "enum": list(PRESS_LIVE_PATHS),
+				              "description": "switch the world's press path instead of benching"},
+				"raw": {"type": "boolean", "description": "reply with the client's JSON instead of the table"},
+			},
+		},
+	},
+	{
 		"name": "hb_inject",
 		"description": "Dispatch server messages built by the client's own protocol serializers as if the world socket "
 		               "had read them (HB-0395), to test what the client does with content nothing in play sends yet. "
@@ -2849,6 +2878,7 @@ BATCH_ALLOWED = {
 	# tile, set the sky), so "list, click, wait" is one call.
 	"hb_entities", "hb_click_entity", "hb_tile_to_screen", "hb_walk_to", "hb_set_time_of_day", "hb_set_audio",
 	"hb_light_clock", "hb_reload_lights", "hb_set_god", "hb_cast_at", "hb_path_bench", "hb_inject", "hb_fishing_auto_strike",
+	# hb_press_bench is NOT here: a whole-registry bench outruns the batch's 180 s budget
 }
 
 JOURNAL_DRAIN_KEYS = ("client", "channels", "types", "exclude_types", "max", "from_ms", "to_ms", "after_seq",
@@ -2875,6 +2905,7 @@ WORLD_TOOL_KEYS = {
 	"hb_set_item_tint": ("client", "display_id", "rgb", "mode"),
 	"hb_cast_at": ("client", "object_id", "spell", "timeout_ms"),
 	"hb_path_bench": ("client", "fixture", "repeats", "raw"),
+	"hb_press_bench": ("client", "display_id", "repeats", "live_path", "raw"),
 	"hb_inject": ("client", "type", "rows", "object_id", "slot", "subtitle_id", "colour", "string_id", "audience", "id",
 	              "payload"),
 }
@@ -3005,6 +3036,15 @@ def world_tool_problem(tool, arguments):
 			return str(error)
 	if tool == "hb_path_bench":
 		return path_bench_problem(arguments)
+	if tool == "hb_press_bench":
+		repeats = parse_int(arguments.get("repeats"))
+		if arguments.get("repeats") is not None and (repeats is None or not 1 <= repeats <= PRESS_BENCH_MAX_REPEATS):
+			return "hb_press_bench repeats must be a whole number 1..{} (got {!r})".format(
+				PRESS_BENCH_MAX_REPEATS, arguments["repeats"])
+		if arguments.get("live_path") is not None and arguments["live_path"] not in PRESS_LIVE_PATHS:
+			return "hb_press_bench live_path must be old or new (got {!r})".format(arguments["live_path"])
+		if arguments.get("display_id") is not None and parse_int(arguments["display_id"]) is None:
+			return "hb_press_bench display_id must be a whole number (got {!r})".format(arguments["display_id"])
 	if tool == "hb_inject" and arguments.get("type") not in INJECT_TYPES:
 		return "hb_inject type must be one of {} (got {!r})".format(", ".join(INJECT_TYPES), arguments.get("type"))
 	return None
@@ -3828,6 +3868,9 @@ def run_world_tool(name, arguments, target):
 		text = json.dumps(result) if arguments.get("raw") else format_path_bench(result)
 		return {"content": text_content(headed(target, text))}
 
+	if name == "hb_press_bench":
+		return run_press_bench(arguments, target)
+
 	if name == "hb_inject":
 		args = {key: arguments[key] for key in WORLD_TOOL_KEYS[name] if key != "client" and key in arguments}
 		result, error = require_bridge(target, "inject_message", args)
@@ -3843,6 +3886,74 @@ def run_world_tool(name, arguments, target):
 		return run_cast_at(arguments, target)
 
 	return run_click_entity(arguments, target)
+
+
+def run_press_bench(arguments, target):
+	"""hb_press_bench: switch the live press path, or bench one creature or every registered one."""
+	if arguments.get("live_path"):
+		result, error = require_bridge(target, "press_bench", {"live_path": arguments["live_path"]})
+		if error:
+			return tool_error(error)
+		return {"content": text_content(label(target) + "live press path now " + str(result.get("live_path")))}
+	args = {}
+	if arguments.get("repeats") is not None:
+		args["repeats"] = parse_int(arguments["repeats"])
+	if arguments.get("display_id") is not None:
+		ids = [parse_int(arguments["display_id"])]
+	else:
+		listing, error = require_bridge(target, "press_bench", {})
+		if error:
+			return tool_error(error)
+		ids = [row.get("display_id") for row in listing.get("creatures") or []]
+	results = []
+	failures = []
+	for display_id in ids:
+		result, error = require_bridge(target, "press_bench", dict(args, display_id=display_id),
+		                               timeout=PRESS_BENCH_TIMEOUT_SECONDS)
+		if error:
+			failures.append("{}: {}".format(display_id, error))
+			continue
+		results.append(result)
+	text = json.dumps(results) if arguments.get("raw") else format_press_bench(results, failures)
+	return {"content": text_content(headed(target, text))}
+
+
+def format_press_bench(results, failures=()):
+	"""press_bench replies as a table, one row per creature, the largest silhouette first."""
+	def median(values):
+		ordered = sorted(values)
+		return ordered[len(ordered) // 2] if ordered else 0.0
+
+	table = []
+	for result in results:
+		rows = [row for row in result.get("rows") or [] if "skipped" not in row]
+		if not rows:
+			table.append((0, "{:<26} {:>4}  no death pose ({})".format(
+				str(result.get("name"))[:26], result.get("display_id"),
+				", ".join(sorted({row.get("skipped", "?") for row in result.get("rows") or []})))))
+			continue
+		largest = max(rows, key=lambda row: row["mask"][0] * row["mask"][1])
+		new_us = [row["new_us"] for row in rows]
+		old_us = [row["old_us"] for row in rows]
+		line = "{:<26} {:>4} {:>8} {:>7} {:>6} {:>3} {:>9.1f} {:>9.1f} {:>10.1f} {:>10.1f} {:>7.1f}x {:>9.2e} {:>9.2e} {:>6}{}".format(
+			str(result.get("name"))[:26], result.get("display_id"),
+			"{}x{}".format(*largest["mask"]), largest["cells"], largest["edges"], result.get("death_frames"),
+			max(new_us), median(new_us), max(old_us), median(old_us),
+			median(old_us) / max(median(new_us), 1e-9), max(row["max_strength_diff"] for row in rows),
+			max(row["max_push_diff"] for row in rows), sum(row["cells_differing"] for row in rows),
+			"" if all(row["same_size"] for row in rows) else " SIZE MISMATCH")
+		table.append((largest["mask"][0] * largest["mask"][1], line))
+	table.sort(key=lambda entry: -entry[0])
+	lines = ["press bench: {} creature(s), last death frame, 8 directions, median of {} run(s) per shape".format(
+		len(results), results[0].get("repeats") if results else "?")]
+	lines.append("{:<26} {:>4} {:>8} {:>7} {:>6} {:>3} {:>9} {:>9} {:>10} {:>10} {:>8} {:>9} {:>9} {:>6}".format(
+		"creature", "id", "mask", "cells", "edges", "fr", "new_max", "new_med", "old_max", "old_med", "speedup",
+		"d_streng", "d_push", "differ"))
+	lines.extend(line for _, line in table)
+	lines.append("times in microseconds per shape; mask / cells / edges are the largest direction's")
+	if failures:
+		lines.append("FAILED: " + "; ".join(failures))
+	return "\n".join(lines)
 
 
 def format_path_bench(result):

@@ -72,8 +72,10 @@ namespace hb::client
 		blend_lighten,      // ... the per-channel max (lighten) blend; no caller draws it today
 		blend_screen,       // ... the screen blend (the lamp-pool merge)
 		blend_mark,         // ... the mark blend (HB-0745: a dropped item in the depth stamp)
+		press_shapes_built, // HB-0748: grass press fields built (a body's contact shape seen for the first time)
+		press_shape_us,     // ... and the microseconds those builds took
 	};
-	inline constexpr std::size_t frame_mark_count = static_cast<std::size_t>(frame_mark::blend_mark) + 1;
+	inline constexpr std::size_t frame_mark_count = static_cast<std::size_t>(frame_mark::press_shape_us) + 1;
 
 	[[nodiscard]] std::string_view frame_section_name(frame_section section);
 	[[nodiscard]] std::string_view frame_mark_name(frame_mark mark);

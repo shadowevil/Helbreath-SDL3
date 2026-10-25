@@ -23,6 +23,8 @@ default_host = agent_mcp.BRIDGE_HOST
 command_timeout_s = agent_mcp.BRIDGE_TIMEOUT_SECONDS
 # path_bench holds the client's frame for every timed run (HB-0398).
 path_bench_timeout_s = agent_mcp.PATH_BENCH_TIMEOUT_SECONDS
+# press_bench holds the client's frame while one creature is benched (HB-0748).
+press_bench_timeout_s = agent_mcp.PRESS_BENCH_TIMEOUT_SECONDS
 # The client clamps a wait to this; asking for more would be silently shortened.
 wait_max_ms = agent_mcp.WAIT_FOR_MAX_MS
 wait_slack_s = agent_mcp.WAIT_FOR_SLACK_SECONDS
@@ -216,6 +218,13 @@ class session:
 		holds the client's frame for every run, so it gets a long deadline."""
 		args = {key: value for key, value in (("fixture", fixture), ("repeats", repeats)) if value is not None}
 		return self.call("path_bench", args, timeout_s=path_bench_timeout_s)
+
+	def press_bench(self, display_id=None, repeats=None, live_path=None):
+		"""press_bench {display_id?, repeats?, live_path?} (HB-0748): no display_id lists the creatures, one benches its
+		death-pose press fields (old brute force vs transform), live_path old / new switches the world's press path."""
+		args = {key: value for key, value in (("display_id", display_id), ("repeats", repeats), ("live_path", live_path))
+		        if value is not None}
+		return self.call("press_bench", args, timeout_s=press_bench_timeout_s)
 
 	def inject(self, **args):
 		"""inject_message {type, ...} (HB-0395): server messages built by the client's own serializers, dispatched as

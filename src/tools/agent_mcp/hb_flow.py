@@ -242,6 +242,16 @@ def run_path_bench(args):
 		return sess.path_bench(fixture=args.fixture, repeats=args.repeats)
 
 
+def run_press_bench(args):
+	with _session(args) as sess:
+		if args.live_path:
+			return sess.press_bench(live_path=args.live_path)
+		ids = [args.display_id] if args.display_id is not None else [
+			row["display_id"] for row in sess.press_bench().get("creatures") or []]
+		results = [sess.press_bench(display_id=display_id, repeats=args.repeats) for display_id in ids]
+		return {"results": results, "table": bridge.agent_mcp.format_press_bench(results).split("\n")}
+
+
 def run_time_entry(args):
 	click = None
 	if args.click_x is not None and args.click_y is not None:
@@ -310,6 +320,10 @@ def build_parser():
 	sub = add("path-bench", run_path_bench, "time the click-to-move pathfinder candidates on the live map (HB-0398)")
 	sub.add_argument("--fixture", type=repo_path, help="also save the timed map here (under .claude/scratch/), for path_bench.exe")
 	sub.add_argument("--repeats", type=int, help="timed runs per row (client default 3, max 20)")
+	sub = add("press-bench", run_press_bench, "time the grass press fields of every creature's death pose (HB-0748)")
+	sub.add_argument("--display-id", type=int, help="only this creature (entity registry id)")
+	sub.add_argument("--repeats", type=int, help="timed runs per shape (client default 3, max 20)")
+	sub.add_argument("--live-path", choices=bridge.agent_mcp.PRESS_LIVE_PATHS, help="switch the world's press path instead")
 	add("widgets", run_widgets, "the widgets on screen")
 	sub = add("wait-screen", run_wait_screen, "wait for a screen id (settled)")
 	sub.add_argument("--screen", required=True)

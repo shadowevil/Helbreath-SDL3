@@ -1,30 +1,23 @@
-## Grass layering fixes
+## Death frame spikes
 
 ### Client
 
 **Fixed**
 
-- HB-0747: grass blades a body presses no longer draw over that body, on Standard and High.
-  - The cause: a body is stamped at its anchor row, but its press reaches up to 12 px toward the viewer, so pressed blades passed the depth test.
-  - Prepare now flags a blade as pressed, in bit 7 of red, when trails, fading presses and dropped items press it past the first visible pixel (about 0.069 strength). The x offset narrows to 7 bits (bias 64).
-  - Bodies and corpses stamp blue 64 (`grass_body_mark`) in the depth stamp.
-  - `grass_blades.hlsl` hides a pressed blade wherever body art lies within the press reach (`press_front_px`, uniform `place.w`) in front of its root.
-  - Untouched grass in front still overlaps the feet, by user decision.
-- HB-0747: spells, projectiles, impacts, auras, cast rings, arrows and puffs draw above the grass instead of under it. This also removes the white blotches the spells' glow left between blades on High.
-- HB-0747: the Dark Knights set's smoke trail (`set_shadow_trail`), its standing shimmer and the dash afterimage (`m_ghost_trail`) draw above the grass.
-- HB-0747, user rule "all effects draw on top of the blades": rain streaks and splashes, the teleport and destination-aim ground smoke with its mote blooms, smoke over a large object's art, pets (orb rings, angel, tier glow), tree fireflies and walk-click tap rings without depth-aware light also draw above the grass. Shadows and light pools already shade the blades through the light buffer. An independent audit checked the inventory.
+- HB-0748: a dying creature no longer stalls the frame.
+  - The cause: a corpse pressed grass with its whole body from its FIRST death frame, so every death frame of every new creature type and direction built a press shape on the main thread. `grass_bake::press_shape_of` built it by brute force (every padded cell against every edge pixel), at up to 232 ms per shape in Release (demon; cyclops 108 ms, orc 35 ms). One large death made frames of 100-215 ms.
+  - A corpse now presses with its whole body only once its dying one-shot has finished (`action_finished()`, user ruling); until then it presses with its feet.
+  - `press_shape_of` is an exact two-pass distance transform (column pass with the asymmetric front/behind row scale, then a lower envelope per row) with the brute force's tie-break. The strength field matches the old one to 2.8e-17 over 9.9M cells; push differs on 0.022% of cells, at exact-distance ties only. Worst shape 1.63 ms in Release (19x-207x faster), built once per creature type and direction; no worker thread (recorded in `grass_bake.h`).
+  - Measured in game (Debug, a cyclops killed by Blizzard): worst render frame 215 ms -> 14.6 ms, p99 14.9 -> 10.9 ms.
 
-**Changed**
+**Added**
 
-- With grass on, effect art and body trails skip the sprite pass. `draw_effects_after_grass` draws them in the same sorted order, each cut by the depth stamp at its sort row with the walk-behind shader.
-  - A status aura or body trail is cut at its owner's live row, so the owner's body still covers it.
-  - On High they draw into the late layer, so the light multiply and over-expose still apply.
-  - With grass off, the old path runs unchanged.
-  - Ground-layer effects (splashes, tap rings, teleport smoke) use a cut that hides them under any stamped art. The teleport smoke shader tests the depth stamp through a new `ground_stamp { occluder, depth }` choice on `ground_depth`.
-  - Tree fireflies: the far half of the orbit is cut behind every column the tree stamps, the near half in front of its nearest column.
-  - Fills inside a depth cut draw through one shared 1x1 white texture, created once per renderer; a failed texture latches, logs once and falls back to the plain fill. Outside the cut, including every frame with grass off, fills are unchanged.
-  - Known approximations, noted in the code: the cut compares stamp rows rather than the tile sort; inside the see-through bubble nearer art only fades an effect; ground-layer effects draw over dropped items, which leave no depth coverage.
-- `renderer::begin_depth_cut` binds the walk-behind shader to the depth stamp through a shared `begin_stamp_test`. One `end_stamp_test` replaces `end_walk_behind`.
-- Grass sway and gust are clamped at load and baked lean to +/-8 px, with compile-time checks that every blade offset fits its 7-bit encoding.
+- Under `DEF_CLAUDE_TESTING`: `press_shape_of_reference` (the old brute force), the frame marks `press_shapes_built` and `press_shape_us`, and the bridge command `press_bench`, which times every creature's death-pose press old vs new over 8 directions and switches the live path old/new for A/B tests.
 
-Summary: Pressed grass stays under the body pressing it, and every effect (spells, auras, armor trails, rain, teleport smoke, pets, fireflies, tap rings) draws above the grass on both qualities. (2026-10-24)
+### Project
+
+**Added**
+
+- `hb_press_bench` in the agent MCP server, `hb_driver` and the `hb_flow.py press-bench` CLI, with its README row (not batchable: a whole-registry bench outruns the 180 s batch budget). The playbook's tool count is 43.
+
+Summary: Large creatures no longer stall the frame when they die; the corpse's grass press waits for the death animation and is built about 100x faster. (2026-10-24)

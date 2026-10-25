@@ -3948,6 +3948,12 @@ namespace hb::client
 		                                    std::string& error);
 		// The map, its teleports and its occupants as the planner sees them now, with the bench's requests from here.
 		[[nodiscard]] hb::shared::game::path_fixture agent_path_fixture();
+		// press_bench (HB-0748): every creature's last death frame, 8 directions, pressed into the grass by the transform
+		// and by the old brute force, timed and compared; or, with live_path, which of the two the world uses now.
+		[[nodiscard]] bool agent_press_bench(const agent_world_request& request, std::string& reply_json,
+		                                     std::string& error);
+		// press_bench live_path "old": corpses press with every death frame's shape, built by the brute force
+		bool m_press_legacy = false;
 		// hb_get_state's path: the Debug tab's picks and the last requests.
 		[[nodiscard]] std::string agent_path_json() const;
 		std::vector<hb::shared::net::message> m_agent_injected; // drained by poll_network, after the socket's own

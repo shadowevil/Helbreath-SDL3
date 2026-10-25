@@ -10,6 +10,7 @@
 
 #include "grass_gpu.h"                 // grass_gpu_blade
 #include "shared/game/tile_geometry.h" // tile_pixels
+#include "shared/util/claude_testing.h"
 
 namespace hb::client::grass_bake
 {
@@ -255,9 +256,18 @@ namespace hb::client::grass_bake
 		std::vector<float> push;     // width x height, the tip's sideways push in px
 	};
 	// `mask` is mask_width x mask_height at (mask_left, mask_top) from the anchor, 1 = touching; `centre_x` is the
-	// anchor's centre column, the way out for a root on the shape itself.
+	// anchor's centre column, the way out for a root on the shape itself. A two-pass distance transform (HB-0748):
+	// linear in the padded cells, where the brute force scanned every edge pixel per cell. It stays on the main thread
+	// (HB-0748, PM decision): the largest creature's corpse costs 1.6 ms Release, once per kind and direction.
 	[[nodiscard]] press_shape press_shape_of(std::span<const std::uint8_t> mask, int mask_left, int mask_top, int mask_width,
 	                                         int mask_height, int centre_x);
+#ifdef DEF_CLAUDE_TESTING
+	// The pre-HB-0748 brute force, kept as the reference press_bench checks press_shape_of against. Edge pixels
+	// counted into `edge_count` when given.
+	[[nodiscard]] press_shape press_shape_of_reference(std::span<const std::uint8_t> mask, int mask_left, int mask_top,
+	                                                   int mask_width, int mask_height, int centre_x,
+	                                                   std::size_t* edge_count = nullptr);
+#endif
 
 	// One body pressing the grass this frame: its draw anchor (world px), its press field and how far it is eased in.
 	struct presser

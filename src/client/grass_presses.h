@@ -52,6 +52,14 @@ namespace hb::client
 		[[nodiscard]] std::size_t body_count() const { return m_bodies.size(); }
 		// A map change, or displacement turned off: nothing carries over.
 		void clear();
+#ifdef DEF_CLAUDE_TESTING
+		// press_bench live_path (HB-0748): build the press fields with the old brute force; every shape is rebuilt
+		void use_reference_shapes(bool on)
+		{
+			m_reference_shapes = on;
+			clear();
+		}
+#endif
 
 	private:
 		struct tracked
@@ -88,5 +96,8 @@ namespace hb::client
 		std::vector<fading> m_fading;
 		std::unordered_map<const shadow_caster::contact_shape*, grass_bake::press_shape> m_shapes;
 		std::vector<grass_bake::presser> m_pressers;
+#ifdef DEF_CLAUDE_TESTING
+		bool m_reference_shapes = false;
+#endif
 	};
 }
