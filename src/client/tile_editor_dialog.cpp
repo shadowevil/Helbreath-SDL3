@@ -42,9 +42,11 @@ namespace hb::client
 		: closable_dialog(dialog_id::tile_editor, std::string(lang::get("tile_editor.title")), dialog_tier::normal)
 	{
 		set_size(placeholder_width, placeholder_height);
-		m_mode_list.set_options({std::string(lang::get("tile_editor.mode_teleports")),
-		                         std::string(lang::get("tile_editor.mode_blocked"))});
-		m_mode_list.set_selected(mode_teleports_index);
+	}
+
+	std::vector<std::string> tile_editor_dialog::tab_labels() const
+	{
+		return {std::string(lang::get("tile_editor.mode_teleports")), std::string(lang::get("tile_editor.mode_flags"))};
 	}
 
 	void tile_editor_dialog::configure(host wiring)
@@ -310,7 +312,7 @@ namespace hb::client
 		{
 			m_info_text = std::string(lang::get("teleport_editor.waiting"));
 		}
-		else if (blocked_mode())
+		else if (flags_mode())
 		{
 			describe_blocked_tile();
 		}
@@ -348,6 +350,19 @@ namespace hb::client
 		}
 		m_block_add.set_enabled(ready && !report.terrain_blocked && !report.object_blocked);
 		m_block_remove.set_enabled(ready && report.terrain_blocked && !report.object_blocked);
+		m_no_damage.set_enabled(ready && static_cast<bool>(m_host.flag_report));
+		m_farm.set_enabled(ready && static_cast<bool>(m_host.flag_report));
+		if (ready && m_host.flag_report)
+		{
+			const tile_flag_report flags = m_host.flag_report(m_pick->first, m_pick->second);
+			m_no_damage.set_value(flags.no_damage);
+			m_farm.set_value(flags.farm);
+		}
+		else
+		{
+			m_no_damage.set_value(false);
+			m_farm.set_value(false);
+		}
 		m_clear.set_enabled(m_host.overrides != nullptr && !m_host.overrides->empty());
 	}
 
@@ -364,6 +379,16 @@ namespace hb::client
 		m_map_list.close();
 		deactivate_boxes();
 		refresh();
+	}
+
+	void tile_editor_dialog::sync_mode()
+	{
+		if (m_shown_mode == active_page())
+		{
+			return;
+		}
+		m_shown_mode = active_page();
+		switch_mode();
 	}
 
 	bool tile_editor_dialog::read_destination(teleport_destination& out)
@@ -503,6 +528,19 @@ namespace hb::client
 		persist_and_apply();
 	}
 
+	void tile_editor_dialog::do_flag_toggle(hb::shared::game::tile_flag flag, bool want_on)
+	{
+		if (!m_pick.has_value() || !table_ready() || !m_host.flag_report)
+		{
+			return;
+		}
+		const tile_flag_report report = m_host.flag_report(m_pick->first, m_pick->second);
+		const bool server_has = flag == hb::shared::game::tile_flag::farm ? report.server_farm : report.server_no_damage;
+		m_host.overrides->record_flag(*m_host.map_name, m_host.table->map_id, m_pick->first, m_pick->second, flag, want_on,
+		                              server_has);
+		persist_and_apply();
+	}
+
 	void tile_editor_dialog::do_clear()
 	{
 		if (m_host.on_clear_request)
@@ -556,7 +594,7 @@ namespace hb::client
 			refresh();
 			return;
 		}
-		if (m_move_pending && !blocked_mode())
+		if (m_move_pending && !flags_mode())
 		{
 			finish_move(x, y);
 			return;
@@ -574,8 +612,6 @@ namespace hb::client
 		const int field_x = area.x + pad;
 		const int field_w = area.width - 2 * pad;
 		int y = area.y + pad;
-		m_mode_list.set_bounds(rect{field_x, y, field_w, dropdown_h});
-		y += row_h + line_gap;
 		m_heading_line = rect{area.x, y, area.width, label_h};
 		y += label_h + line_gap;
 		m_pick_line = rect{area.x, y, area.width, label_h};
@@ -593,6 +629,9 @@ namespace hb::client
 		kit_button::place_centred_row(std::span<kit_button* const>(destination_actions), area, y, kit_button::pair_gap);
 		y += button_h + line_gap;
 
+		// the Tile flags tab seats its two toggles where the destination fields sit on the Teleports tab
+		m_no_damage.set_bounds(rect{field_x, y, field_w, row_h});
+		m_farm.set_bounds(rect{field_x, y + row_h + line_gap, field_w, row_h});
 		m_suggestion_label = rect{field_x, y, field_w, label_h};
 		y += label_h + line_gap;
 		m_suggestion_list.set_bounds(rect{field_x, y, field_w, dropdown_h});
@@ -637,6 +676,7 @@ namespace hb::client
 	void tile_editor_dialog::update(double step_seconds)
 	{
 		dialog::update(step_seconds);
+		sync_mode();
 		if (m_x_box)
 		{
 			m_x_box->update(step_seconds);
@@ -651,7 +691,7 @@ namespace hb::client
 
 	bool tile_editor_dialog::page_has_open_popup(int /*page*/) const
 	{
-		return m_mode_list.is_open() || m_suggestion_list.is_open() || m_map_list.is_open();
+		return m_suggestion_list.is_open() || m_map_list.is_open();
 	}
 
 	int tile_editor_dialog::page_content_height(int /*page*/) const
@@ -668,17 +708,19 @@ namespace hb::client
 	{
 		font& label = ctx.dialog_font_label;
 		font& body = ctx.dialog_font_regular;
-		const bool blocked = blocked_mode();
+		const bool flags = flags_mode();
 
-		m_mode_list.render_closed(target, label);
 		label.draw_text_centered(target, m_heading, area.x, area.width, m_heading_line.y, ui_colors::panel_hint);
 		label.draw_text_centered(target, m_pick_text, area.x, area.width, m_pick_line.y, ui_colors::panel_body);
 		label.draw_text_centered(target, m_info_text, area.x, area.width, m_info_line.y, ui_colors::panel_hint);
 
 		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
-		if (blocked)
+		if (flags)
 		{
 			label.draw_text_centered(target, m_note_text, area.x, area.width, m_range_line.y, ui_colors::panel_hint);
+			m_no_damage.render(target, checkbox_font(ctx.fonts, window_scale(ctx)), body,
+			                   lang::get("tile_editor.flag_no_damage"));
+			m_farm.render(target, checkbox_font(ctx.fonts, window_scale(ctx)), body, lang::get("tile_editor.flag_farm"));
 			m_block_add.render(target, buttons, ctx.dialog_button_faces(), lang::get("tile_editor.block_add"));
 			m_block_remove.render(target, buttons, ctx.dialog_button_faces(), lang::get("tile_editor.block_remove"));
 		}
@@ -712,8 +754,7 @@ namespace hb::client
 
 	void tile_editor_dialog::render_page_overlay(renderer& target, int /*page*/, screen_context& ctx)
 	{
-		m_mode_list.render_popup(target, ctx.dialog_font_label);
-		if (!blocked_mode())
+		if (!flags_mode())
 		{
 			m_suggestion_list.render_popup(target, ctx.dialog_font_label);
 			m_map_list.render_popup(target, ctx.dialog_font_label);
@@ -724,27 +765,14 @@ namespace hb::client
 	{
 		ensure_controls(ctx);
 
+		sync_mode();
 		// the open lists come first: their popups overlap the rows below
 		bool changed = false;
-		if (m_mode_list.handle_event(incoming, changed))
-		{
-			if (m_mode_list.is_open())
-			{
-				m_suggestion_list.close();
-				m_map_list.close();
-			}
-			if (changed)
-			{
-				switch_mode();
-			}
-			return true;
-		}
-		const bool blocked = blocked_mode();
-		if (!blocked && m_suggestion_list.handle_event(incoming, changed))
+		const bool flags = flags_mode();
+		if (!flags && m_suggestion_list.handle_event(incoming, changed))
 		{
 			if (m_suggestion_list.is_open())
 			{
-				m_mode_list.close();
 				m_map_list.close();
 			}
 			const int chosen = m_suggestion_list.selected() - 1;
@@ -755,11 +783,10 @@ namespace hb::client
 			}
 			return true;
 		}
-		if (!blocked && m_map_list.handle_event(incoming, changed))
+		if (!flags && m_map_list.handle_event(incoming, changed))
 		{
 			if (m_map_list.is_open())
 			{
-				m_mode_list.close();
 				m_suggestion_list.close();
 			}
 			if (changed)
@@ -784,7 +811,7 @@ namespace hb::client
 			return true;
 		};
 		const bool mode_pressed =
-			blocked ? (press(m_block_add, &tile_editor_dialog::do_block_add) ||
+			flags ? (press(m_block_add, &tile_editor_dialog::do_block_add) ||
 			           press(m_block_remove, &tile_editor_dialog::do_block_remove))
 			        : (press(m_move, &tile_editor_dialog::do_move_button) || press(m_remove, &tile_editor_dialog::do_remove) ||
 			           press(m_add, &tile_editor_dialog::do_add) || press(m_edit, &tile_editor_dialog::do_edit));
@@ -794,7 +821,27 @@ namespace hb::client
 			return true;
 		}
 
-		if (!blocked)
+		if (flags)
+		{
+			bool toggled = false;
+			if (m_no_damage.handle_event(incoming, toggled))
+			{
+				if (toggled)
+				{
+					do_flag_toggle(hb::shared::game::tile_flag::no_damage, m_no_damage.value());
+				}
+				return true;
+			}
+			if (m_farm.handle_event(incoming, toggled))
+			{
+				if (toggled)
+				{
+					do_flag_toggle(hb::shared::game::tile_flag::farm, m_farm.value());
+				}
+				return true;
+			}
+		}
+		else
 		{
 			if (m_spawn.handle_event(incoming, changed))
 			{
@@ -829,10 +876,12 @@ namespace hb::client
 	void tile_editor_dialog::agent_page_widgets(std::vector<agent_widget>& out, screen_context& ctx)
 	{
 		ensure_controls(ctx);
-		add_widget_value(out, "mode", widget_kind::dropdown, lang::get("tile_editor.title"), m_mode_list.bounds(),
-		                 std::string(m_mode_list.selected_text()));
-		if (blocked_mode())
+		if (flags_mode())
 		{
+			add_widget_value(out, "no_damage", widget_kind::checkbox, lang::get("tile_editor.flag_no_damage"),
+			                 m_no_damage.bounds(), std::string(checkbox_value(m_no_damage.value())));
+			add_widget_value(out, "farm", widget_kind::checkbox, lang::get("tile_editor.flag_farm"), m_farm.bounds(),
+			                 std::string(checkbox_value(m_farm.value())));
 			add_widget(out, "block_add", widget_kind::button, lang::get("tile_editor.block_add"), m_block_add.bounds(),
 			           m_block_add.enabled());
 			add_widget(out, "block_remove", widget_kind::button, lang::get("tile_editor.block_remove"),
@@ -875,6 +924,8 @@ namespace hb::client
 		m_clear.cancel_press();
 		m_close.cancel_press();
 		m_spawn.cancel_press();
+		m_no_damage.cancel_press();
+		m_farm.cancel_press();
 		if (m_x_box)
 		{
 			m_x_box->cancel_press();

@@ -568,7 +568,7 @@ namespace hb::server
 		const game::map_data* blast_ground = maps.map_of(field->identity.id);
 		const bool ground_ready = damage_spell != nullptr && blast_ground != nullptr &&
 		                          maps.damage_allowed(field->identity.id) &&
-		                          !blast_ground->is_nodamage(field->centre.x + blast_radius, field->centre.y);
+		                          !hb::shared::game::is_no_damage_tile(*blast_ground, field->centre.x + blast_radius, field->centre.y);
 		check(ground_ready, "entity modifiers: hb_world holds a damage spell and the test ground allows damage");
 		if (!ground_ready)
 		{

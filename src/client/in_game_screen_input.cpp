@@ -412,17 +412,13 @@ namespace hb::client
 		// it draws above every normal-tier window, so it must be hit-tested above them too.)
 
 #ifdef DEF_CLAUDE_TESTING
-		// HB-0680: with the shadow editor on, a left click on a map object picks it for editing, ahead of click-to-move
-		if (m_context.game.debug_shadow_editor && incoming.type == event_type::mouse_button_down
-		    && incoming.button == mouse_button::left && !m_dialogs.blocks_world_input())
+		// HB-0755: with the Object Editor on, a left click picks an object or toggles a footprint tile, ahead of
+		// click-to-move
+		if (m_context.game.debug_object_editor && incoming.type == event_type::mouse_button_down
+		    && incoming.button == mouse_button::left && !m_dialogs.blocks_world_input() && object_editor_click(incoming))
 		{
-			const std::uint32_t picked = object_at(incoming.x, incoming.y, object_pick_filter::any);
-			if (picked != 0)
-			{
-				open_shadow_editor(picked);
-				take_press(incoming, press_owner::dialogs); // the release must not reach the world either
-				return;
-			}
+			take_press(incoming, press_owner::dialogs); // the release must not reach the world either
+			return;
 		}
 #endif
 #ifdef DEF_CLAUDE_TESTING

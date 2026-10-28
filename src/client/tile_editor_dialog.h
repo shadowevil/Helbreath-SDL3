@@ -18,10 +18,11 @@
 #include <utility>
 #include <vector>
 
-// The in-game tile editor (HB-0753 / HB-0754), a DEF_CLAUDE_TESTING authoring tool with two modes. Teleports: the
-// picked tile, its destination when it is a teleport, and Move / Remove / Add / Edit destination, the destination
-// fields (map, x, y, map spawn) always editable and filled in from a suggestion on request. Blocked: whether the
-// picked tile is blocked and why, with Add block / Remove block (never for an object footprint). Every change is
+// The in-game tile editor (HB-0753 / HB-0754 / HB-0757), a DEF_CLAUDE_TESTING authoring tool with two tabs.
+// Teleports: the picked tile, its destination when it is a teleport, and Move / Remove / Add / Edit destination, the
+// destination fields (map, x, y, map spawn) always editable and filled in from a suggestion on request. Tile flags:
+// whether the picked tile is blocked and why, with Add block / Remove block (never for an object footprint), and a
+// toggle each for the server-owned no-damage and farm flags. Every change is
 // saved to data/tile_overrides.local.json at once; the owner applies the overrides. Overrides are client-only.
 namespace hb::client
 {
@@ -38,6 +39,7 @@ namespace hb::client
 			const teleport_table* table = nullptr;
 			const std::string* map_name = nullptr;
 			std::function<tile_block_report(int, int)> block_report; // the client grid's verdict for one tile
+			std::function<tile_flag_report(int, int)> flag_report;   // the tile's server-owned flags, now and per server
 			std::function<void()> on_changed;       // the overrides changed: re-apply them
 			std::function<void()> on_clear_request; // Clear overrides was pressed: ask first
 		};
@@ -68,6 +70,7 @@ namespace hb::client
 		void render_page_overlay(renderer& target, int page, screen_context& ctx) override;
 		bool handle_page_event(const event& incoming, int page, screen_context& ctx) override;
 		[[nodiscard]] bool page_has_open_popup(int page) const override;
+		[[nodiscard]] std::vector<std::string> tab_labels() const override;
 		void cancel_page_press() override;
 		[[nodiscard]] bool page_is_capturing() const override;
 		void agent_page_widgets(std::vector<agent_widget>& out, screen_context& ctx) override;
@@ -84,15 +87,14 @@ namespace hb::client
 		static constexpr std::size_t coordinate_digits = 4;
 		static constexpr int coordinate_box_w = 56;
 		static constexpr int coordinate_label_w = 20;
-		static constexpr int mode_teleports_index = 0;
-		static constexpr int mode_blocked_index = 1;
+		static constexpr int mode_flags_index = 1; // the Tile flags tab; tab 0 is Teleports
 		static constexpr int prompt_index = 0; // option 0 of the suggestion list is its prompt, never a destination
 
 		void ensure_controls(screen_context& ctx);
 		// lays every rect out from `area`; returns the y below the last row (on_open measures with it)
 		int place_rows(const rect& area, screen_context& ctx);
 
-		[[nodiscard]] bool blocked_mode() const { return m_mode_list.selected() == mode_blocked_index; }
+		[[nodiscard]] bool flags_mode() const { return active_page() == mode_flags_index; }
 		[[nodiscard]] bool table_ready() const;
 		[[nodiscard]] const effective_teleport* teleport_at(int x, int y) const;
 		[[nodiscard]] std::string map_label(std::uint32_t map_id) const;
@@ -117,10 +119,13 @@ namespace hb::client
 		void do_move_button();
 		void do_block_add();
 		void do_block_remove();
+		void do_flag_toggle(hb::shared::game::tile_flag flag, bool want_on);
 		void do_clear();
 		void finish_move(int x, int y);
 		void refresh_buttons();
 		void switch_mode();
+		// a tab press changed the page: reset the per-mode state (called from update, layout and events)
+		void sync_mode();
 		void say(std::string_view lang_key);
 
 		host m_host;
@@ -134,15 +139,17 @@ namespace hb::client
 		std::string m_pick_text;
 		std::string m_info_text;
 		std::string m_range_text;
-		std::string m_note_text; // Blocked mode: why an edit is refused
+		std::string m_note_text; // Tile flags tab: why an edit is refused
 		int m_content_h = 0;
+		int m_shown_mode = 0; // the tab last synced
 
 		std::unique_ptr<text_box> m_x_box;
 		std::unique_ptr<text_box> m_y_box;
-		dropdown m_mode_list;       // Teleports / Blocked
 		dropdown m_suggestion_list; // prompt + nearby teleports' destinations
 		dropdown m_map_list;        // every map, by internal name
 		toggle m_spawn;
+		toggle m_no_damage; // Tile flags tab: the picked tile's no-damage flag
+		toggle m_farm;      // Tile flags tab: the picked tile's farm flag
 		rect m_heading_line{};
 		rect m_pick_line{};
 		rect m_info_line{};

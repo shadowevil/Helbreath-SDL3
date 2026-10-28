@@ -252,12 +252,18 @@ namespace hb::server
 			check(world_runtime::self_test_object_dialog(world, maps),
 			      "object dialog: streams its type, opens in range, refuses past it, closes on request and walk-away");
 			// HB-0321: placed objects block their footprint tiles, and the client is served the same footprints.
+			check(map_service::self_test_tile_flags(),
+			      "tile flags: object plane off the attribute byte, no-damage per tile and per map, the map_tile_flags blob");
 			check(map_service::self_test_object_footprints(),
 			      "object footprints: apply, overlap, removal, the cache blob and the boot refusal");
 			check(drop_table_catalog::self_test_roll(),
 			      "drop tables: always-only, weighted-only, mixed, rolls > 1, qty bounds, unknown id and NULL");
 			check(map_service::self_test_catalog_reload(),
 			      "catalog reload: re-applied footprints, re-resolved art, and the placement refusals");
+			check(map_service::self_test_shared_layouts(),
+			      "map layouts: shared tiles, separate ids and teleports, and the dangling and chained refusals");
+			check(maps.self_test_layouts_applied(),
+			      "map layouts: each loaded map with a layout holds its layout map's tiles");
 			check(maps.self_test_footprints_applied(world),
 			      "object footprints: the loaded world blocks each placement's footprint and serves resource 7 to match");
 			// HB-0399: entity motion rides one bundle per send, in the order it happened.
@@ -330,8 +336,8 @@ namespace hb::server
 			// spells.md 4.73b acceptance identity: the model re-keyed a ward and moved a swing's type, and this
 			// pins that no player-visible damage number moved.
 			check(world_runtime::self_test_damage_type_model(spells), "damage type model acceptance identity");
-			// spells.castable_in_no_damage_zone (legacy world 0081) is unreachable in play: no compiled map carries
-			// a nodamage tile.
+			// spells.castable_in_no_damage_zone (legacy world 0081): the zone is a tile with a no_damage row in
+			// hb_world map_tile_flags (HB-0757); this pins the gate itself, whatever rows exist.
 			check(world_runtime::self_test_no_damage_zone_gate(), "spell no-damage-zone gate and its exemption");
 			// The poison-cloud bug (spells.md; a ward blocked the damage but let the rider land anyway).
 			check(world_runtime::self_test_status_immunity_gate(), "status rider immunity gate and ward composition");

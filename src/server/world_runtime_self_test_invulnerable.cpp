@@ -67,8 +67,8 @@ namespace hb::server
 		const std::int64_t map_id = field->identity.id;
 		const game::map_data* field_map = maps.map_of(map_id);
 		const bool zone_allows = maps.damage_allowed(map_id) && field_map != nullptr &&
-		                         !field_map->is_nodamage(centre.x + 1, centre.y) &&
-		                         !field_map->is_nodamage(centre.x + 2, centre.y);
+		                         !hb::shared::game::is_no_damage_tile(*field_map, centre.x + 1, centre.y) &&
+		                         !hb::shared::game::is_no_damage_tile(*field_map, centre.x + 2, centre.y);
 		check(zone_allows, "invulnerable: the test ground allows damage");
 		if (!zone_allows)
 		{

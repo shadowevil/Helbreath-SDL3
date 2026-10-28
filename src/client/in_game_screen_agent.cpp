@@ -3,6 +3,7 @@
 #include "agent_journal.h" // gated internally by DEF_CLAUDE_TESTING
 #include "content_cache.h"
 #include "grass_bake.h" // press_bench (HB-0748)
+#include "object_editor_dialog.h" // gated internally by DEF_CLAUDE_TESTING
 #include "object_shadows.h"
 #include "sprite.h"
 
@@ -677,13 +678,35 @@ namespace hb::client
 		state["sky_time_override"] =
 			m_agent_sky_time_override ? nlohmann::json(*m_agent_sky_time_override) : nlohmann::json(nullptr);
 		state["agent_god"] = m_agent_god; // HB-0724: god mode wanted by the attached agent (flat for wait_for)
-		// HB-0680: the shadow editor's mode, the picked object's display id (null when none) and the unsaved edits
-		state["shadow_editor"] = {{"on", m_context.game.debug_shadow_editor},
-		                          {"dialog_open", m_dialogs.is_open(dialog_id::shadow_editor)},
-		                          {"target_display_id", m_map_objects.contains(m_debug_target_object)
-		                                                    ? nlohmann::json(m_map_objects.at(m_debug_target_object).display_id)
-		                                                    : nlohmann::json(nullptr)},
-		                          {"unsaved_ids", object_shadows::session_edited_ids()}};
+		// HB-0755: the Object Editor's mode, the picked object (null when none), the unsaved shadow edits, and the picked
+		// type's footprint as this client now blocks it
+		{
+			const auto picked = m_map_objects.find(m_debug_target_object);
+			const bool has_pick = picked != m_map_objects.end();
+			auto* editor = m_dialogs.find_as<object_editor_dialog>(dialog_id::object_editor);
+			nlohmann::json footprint = nlohmann::json::array();
+			if (has_pick)
+			{
+				for (const hb::shared::game::footprint_offset& tile : type_footprint(picked->second.gameobject_id))
+				{
+					footprint.push_back(nlohmann::json::array({static_cast<int>(tile.dx), static_cast<int>(tile.dy)}));
+				}
+			}
+			state["object_editor"] = {
+				{"on", m_context.game.debug_object_editor},
+				{"dialog_open", editor != nullptr},
+				{"page", editor == nullptr ? nlohmann::json(nullptr)
+				                           : nlohmann::json(editor->footprint_page() ? "footprint" : "shadow")},
+				{"selected", object_editor_selected()},
+				{"target_display_id", has_pick ? nlohmann::json(picked->second.display_id) : nlohmann::json(nullptr)},
+				{"target_gameobject_id", has_pick ? nlohmann::json(picked->second.gameobject_id) : nlohmann::json(nullptr)},
+				{"target_tile", has_pick ? nlohmann::json::array({picked->second.tile_x, picked->second.tile_y})
+				                         : nlohmann::json(nullptr)},
+				{"footprint", std::move(footprint)},
+				{"footprint_edited", has_pick && m_footprint_overrides.find(picked->second.gameobject_id) != nullptr},
+				{"footprint_override_count", m_footprint_overrides.count()},
+				{"unsaved_ids", object_shadows::session_edited_ids()}};
+		}
 		// HB-0753 / HB-0754: the tile editor's mode, whether the server's table arrived, and the saved override count
 		state["tile_editor"] = {{"on", m_context.game.debug_teleport_editor},
 		                        {"dialog_open", m_dialogs.is_open(dialog_id::tile_editor)},
@@ -1482,10 +1505,10 @@ namespace hb::client
 			// the window wrote since the last mirror: a slider move holds the sky there, the button releases it
 			static_cast<void>(agent_set_time_of_day(game.debug_sky_held ? std::optional<double>(game.debug_sky_time)
 			                                                            : std::nullopt));
-			// the newest writer wins: closing the shadow editor no longer gives back the sky it remembered
-			m_shadow_editor_sky_touched = false;
+			// the newest writer wins: closing the Object Editor no longer gives back the sky it remembered
+			m_object_editor_sky_touched = false;
 		}
-		// mirror the live sky back: held by ANY override (the bridge and the shadow editor too), and the time it shows
+		// mirror the live sky back: held by ANY override (the bridge and the Object Editor too), and the time it shows
 		game.debug_sky_held = m_agent_sky_time_override.has_value();
 		game.debug_sky_time = static_cast<float>(m_agent_sky_time_override.value_or(m_sky_time01));
 		m_debug_sky_mirror = debug_sky_mirror{game.debug_sky_time, game.debug_sky_held};

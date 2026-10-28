@@ -4,6 +4,7 @@
 
 #ifdef DEF_CLAUDE_TESTING
 
+#include "shared/game/tile_flags.h"
 #include "shared/net/protocol.h"
 
 #include <cstdint>
@@ -70,6 +71,23 @@ namespace hb::client
 		int y = 0;
 	};
 
+	// One server-owned tile-flag edit (HB-0757): add = the tile reads flagged, remove = a server-flagged tile reads clear.
+	struct flag_override_op
+	{
+		enum class kind : std::uint8_t
+		{
+			remove,
+			add,
+		};
+
+		kind what = kind::add;
+		std::string map_name;
+		std::uint32_t map_id = 0;
+		int x = 0;
+		int y = 0;
+		hb::shared::game::tile_flag flag = hb::shared::game::tile_flag::no_damage;
+	};
+
 	// Why a tile is blocked now, from the client's grid: the terrain bit (map bit with the overrides laid on) and a
 	// placed object's footprint.
 	struct tile_block_report
@@ -78,6 +96,15 @@ namespace hb::client
 		bool object_blocked = false;
 		bool forced_on = false;  // an add override is in force: it set the terrain bit
 		bool forced_off = false; // a remove override is in force: it cleared the terrain bit
+	};
+
+	// A tile's server-owned flags as the client grid now reads them, and as the server alone gives them (HB-0757).
+	struct tile_flag_report
+	{
+		bool no_damage = false;
+		bool farm = false;
+		bool server_no_damage = false;
+		bool server_farm = false;
 	};
 
 	class tile_overrides
@@ -89,10 +116,11 @@ namespace hb::client
 		// Writes the file (scratch beside it, then rename). False with `error` set on failure.
 		[[nodiscard]] bool save(std::string& error) const;
 
-		[[nodiscard]] bool empty() const { return m_ops.empty() && m_blocked.empty(); }
-		[[nodiscard]] std::size_t count() const { return m_ops.size() + m_blocked.size(); }
+		[[nodiscard]] bool empty() const { return m_ops.empty() && m_blocked.empty() && m_flags.empty(); }
+		[[nodiscard]] std::size_t count() const { return m_ops.size() + m_blocked.size() + m_flags.size(); }
 		[[nodiscard]] const std::vector<teleport_override_op>& ops() const { return m_ops; }
 		[[nodiscard]] const std::vector<blocked_override_op>& blocked_ops() const { return m_blocked; }
+		[[nodiscard]] const std::vector<flag_override_op>& flag_ops() const { return m_flags; }
 
 		[[nodiscard]] bool is_removed(std::string_view map_name, int x, int y) const;
 		[[nodiscard]] const teleport_override_op* added_at(std::string_view map_name, int x, int y) const;
@@ -113,10 +141,16 @@ namespace hb::client
 		// goes and the map's block is recorded as removed.
 		void record_unblock(std::string_view map_name, std::uint32_t map_id, int x, int y, bool blocked_in_force);
 
+		// The edit that makes the tile's `flag` read `want_on`, given whether the server has it (`server_has`): any
+		// earlier edit of that tile and flag goes; an op is recorded only when the wish differs from the server.
+		void record_flag(std::string_view map_name, std::uint32_t map_id, int x, int y, hb::shared::game::tile_flag flag,
+		                 bool want_on, bool server_has);
+
 		void clear()
 		{
 			m_ops.clear();
 			m_blocked.clear();
+			m_flags.clear();
 		}
 
 	private:
@@ -124,6 +158,7 @@ namespace hb::client
 		bool m_load_failed = false;
 		std::vector<teleport_override_op> m_ops;
 		std::vector<blocked_override_op> m_blocked;
+		std::vector<flag_override_op> m_flags;
 	};
 
 	// The server's answer to debug_teleport_query for the map the player stands on.

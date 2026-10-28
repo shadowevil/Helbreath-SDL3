@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <fstream>
+#include <limits>
 #include <stdexcept>
 #include <system_error>
 
@@ -19,9 +20,13 @@ namespace hb::client
 	{
 		constexpr std::string_view key_teleports = "teleports";
 		constexpr std::string_view key_blocked = "blocked";
+		constexpr std::string_view key_flags = "flags";
+		constexpr std::string_view flag_name_no_damage = "no_damage";
+		constexpr std::string_view flag_name_farm = "farm";
 		constexpr std::string_view op_remove = "remove";
 		constexpr std::string_view op_add = "add";
-		constexpr std::size_t document_key_count = 2; // teleports + blocked; anything else is not the editor's file
+		constexpr std::size_t document_key_count = 3;     // teleports + blocked + flags; anything else is not the editor's
+		constexpr std::size_t document_key_count_v1 = 2;  // a file written before flags existed: still the editor's
 		constexpr int max_tile_coordinate = 9999;      // no map comes near it; a larger value is not the editor's
 		constexpr int spawn_coord = hb::shared::net::debug_teleport_spawn_coord;
 
@@ -63,6 +68,55 @@ namespace hb::client
 			entry["x"] = op.x;
 			entry["y"] = op.y;
 			return entry;
+		}
+
+		std::string_view flag_name(hb::shared::game::tile_flag flag)
+		{
+			return flag == hb::shared::game::tile_flag::farm ? flag_name_farm : flag_name_no_damage;
+		}
+
+		nlohmann::ordered_json flag_to_json(const flag_override_op& op)
+		{
+			nlohmann::ordered_json entry;
+			entry["op"] = std::string(op.what == flag_override_op::kind::add ? op_add : op_remove);
+			entry["map"] = op.map_name;
+			entry["map_id"] = op.map_id;
+			entry["x"] = op.x;
+			entry["y"] = op.y;
+			entry["flag"] = std::string(flag_name(op.flag));
+			return entry;
+		}
+
+		std::optional<flag_override_op> flag_from_json(const nlohmann::json& entry)
+		{
+			if (!entry.is_object() || !entry.contains("op") || !entry.contains("map") || !entry.contains("map_id") ||
+			    !entry.contains("x") || !entry.contains("y") || !entry.contains("flag"))
+			{
+				return std::nullopt;
+			}
+			const std::string kind = entry["op"].get<std::string>();
+			const std::string flag = entry["flag"].get<std::string>();
+			if ((kind != op_add && kind != op_remove) || (flag != flag_name_no_damage && flag != flag_name_farm))
+			{
+				return std::nullopt;
+			}
+			flag_override_op op;
+			op.what = kind == op_add ? flag_override_op::kind::add : flag_override_op::kind::remove;
+			op.map_name = entry["map"].get<std::string>();
+			const std::int64_t map_id = entry["map_id"].get<std::int64_t>();
+			if (map_id < 0 || map_id > std::numeric_limits<std::uint32_t>::max())
+			{
+				return std::nullopt;
+			}
+			op.map_id = static_cast<std::uint32_t>(map_id);
+			op.x = entry["x"].get<int>();
+			op.y = entry["y"].get<int>();
+			op.flag = flag == flag_name_farm ? hb::shared::game::tile_flag::farm : hb::shared::game::tile_flag::no_damage;
+			if (!tile_in_range(op.x, op.y))
+			{
+				return std::nullopt;
+			}
+			return op;
 		}
 
 		std::optional<teleport_override_op> op_from_json(const nlohmann::json& entry)
@@ -134,6 +188,7 @@ namespace hb::client
 		m_file = file;
 		m_ops.clear();
 		m_blocked.clear();
+		m_flags.clear();
 		m_load_failed = false;
 		std::error_code file_error;
 		if (!std::filesystem::exists(file, file_error))
@@ -144,7 +199,7 @@ namespace hb::client
 		{
 			std::ifstream stream(file, std::ios::binary);
 			const nlohmann::json document = nlohmann::json::parse(stream);
-			if (!document.is_object() || document.size() != document_key_count)
+			if (!document.is_object() || (document.size() != document_key_count && document.size() != document_key_count_v1))
 			{
 				throw std::runtime_error("the file is not the editor's shape"); // saving would drop what it holds
 			}
@@ -153,6 +208,11 @@ namespace hb::client
 			if (!teleports.is_array() || !blocked.is_array())
 			{
 				throw std::runtime_error("a list is not an array");
+			}
+			const bool has_flags = document.size() == document_key_count;
+			if (has_flags && (!document.contains(std::string(key_flags)) || !document.at(std::string(key_flags)).is_array()))
+			{
+				throw std::runtime_error("the flags list is missing or not an array");
 			}
 			for (const nlohmann::json& entry : teleports)
 			{
@@ -172,11 +232,24 @@ namespace hb::client
 				}
 				m_blocked.push_back(std::move(*op));
 			}
+			if (has_flags)
+			{
+				for (const nlohmann::json& entry : document.at(std::string(key_flags)))
+				{
+					auto op = flag_from_json(entry);
+					if (!op.has_value())
+					{
+						throw std::runtime_error("a flags entry is not one the editor wrote");
+					}
+					m_flags.push_back(std::move(*op));
+				}
+			}
 		}
 		catch (const std::exception& problem)
 		{
 			m_ops.clear();
 			m_blocked.clear();
+			m_flags.clear();
 			m_load_failed = true;
 			hb::log::error("tile overrides: {} did not parse ({}); it is left untouched", file.string(), problem.what());
 		}
@@ -199,39 +272,16 @@ namespace hb::client
 		{
 			blocked.push_back(blocked_to_json(op));
 		}
+		nlohmann::ordered_json flags = nlohmann::ordered_json::array();
+		for (const flag_override_op& op : m_flags)
+		{
+			flags.push_back(flag_to_json(op));
+		}
 		nlohmann::ordered_json document;
 		document[std::string(key_teleports)] = std::move(teleports);
 		document[std::string(key_blocked)] = std::move(blocked);
-
-		std::filesystem::path scratch_path = m_file;
-		scratch_path += ".tmp"; // beside the target, so the rename stays on one volume
-		{
-			std::ofstream stream(scratch_path, std::ios::binary | std::ios::trunc);
-			if (!stream)
-			{
-				error = "cannot open " + scratch_path.string();
-				return false;
-			}
-			stream << hb::shared::config::dump_authored_json(document) << '\n';
-			stream.close();
-			if (!stream)
-			{
-				error = "write failed for " + scratch_path.string();
-				std::error_code ignored;
-				std::filesystem::remove(scratch_path, ignored);
-				return false;
-			}
-		}
-		std::error_code file_error;
-		std::filesystem::rename(scratch_path, m_file, file_error);
-		if (file_error)
-		{
-			error = "cannot replace " + m_file.string();
-			std::error_code ignored;
-			std::filesystem::remove(scratch_path, ignored); // no leftover scratch
-			return false;
-		}
-		return true;
+		document[std::string(key_flags)] = std::move(flags);
+		return hb::shared::config::write_authored_json_atomic(m_file, document, error);
 	}
 
 	bool tile_overrides::is_removed(std::string_view map_name, int x, int y) const
@@ -335,6 +385,19 @@ namespace hb::client
 			return; // the map is as it was, or the remove is already there
 		}
 		m_blocked.push_back({blocked_override_op::kind::remove, std::string(map_name), map_id, x, y});
+	}
+
+	void tile_overrides::record_flag(std::string_view map_name, std::uint32_t map_id, int x, int y,
+	                                 hb::shared::game::tile_flag flag, bool want_on, bool server_has)
+	{
+		std::erase_if(m_flags, [&](const flag_override_op& op)
+		              { return op.flag == flag && same_tile(op, map_name, x, y); });
+		if (want_on == server_has)
+		{
+			return; // the server's own state is what is wanted
+		}
+		m_flags.push_back({want_on ? flag_override_op::kind::add : flag_override_op::kind::remove, std::string(map_name),
+		                   map_id, x, y, flag});
 	}
 
 	const hb::shared::net::debug_map_entry* teleport_table::find_map(std::uint32_t id) const

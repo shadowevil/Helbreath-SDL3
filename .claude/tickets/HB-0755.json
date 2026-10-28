@@ -1,7 +1,7 @@
 {
   "id": "HB-0755",
   "summary": "Object Editor: shadow + footprint editing in game, tile tints over a selected object (debug only)",
-  "status": "in_progress",
+  "status": "in_review",
   "severity": "medium",
   "owner_area": "client",
   "target_patch": "next",
@@ -11,7 +11,7 @@
   ],
   "author": "user",
   "created": "2026-10-28T14:03:02Z",
-  "updated": "2026-10-28T14:03:02Z",
+  "updated": "2026-10-28T14:47:48Z",
   "links": {
     "commits": [],
     "files": [],

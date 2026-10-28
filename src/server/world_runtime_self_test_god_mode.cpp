@@ -59,8 +59,8 @@ namespace hb::server
 		const game::map_data* field_map = maps.map_of(map_id);
 		const status_effect_definition* poison = rig.spells.status_of_name("poison");
 		const bool ready = poison != nullptr && poison->default_tick_ms > 0 && maps.damage_allowed(map_id) &&
-		                   field_map != nullptr && !field_map->is_nodamage(centre.x, centre.y) &&
-		                   !field_map->is_nodamage(centre.x + shooter_east, centre.y);
+		                   field_map != nullptr && !hb::shared::game::is_no_damage_tile(*field_map, centre.x, centre.y) &&
+		                   !hb::shared::game::is_no_damage_tile(*field_map, centre.x + shooter_east, centre.y);
 		check(ready, "god mode: hb_world holds a periodic poison and the test ground allows damage");
 		if (!ready)
 		{

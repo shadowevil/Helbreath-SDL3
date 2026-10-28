@@ -777,9 +777,15 @@ namespace hb::shared::schema::models
 				table_builder t("maps");
 				// Pointed at from the player and gamedata schemas by real keys: never reassigned (header).
 				t.integer("id").key().rowid();
-				// Still the key to the .map file and the map.<internal_name> localization, so unique - but
-				// no row anywhere stores it any more.
+				// The key to the map.<internal_name> localization and, when layout_map_id is NULL, to the .map file, so
+				// unique - but no row anywhere stores it any more.
 				t.text("internal_name").nocase().unique().max_length(map_internal_name_max_length);
+				// HB-0752: the map whose .map file this map's tiles are read from; NULL = the map's own file. Maps that
+				// share a layout differ in everything else (id, teleports, spawns, objects). A layout map must itself
+				// have NULL here (no chains): the loader refuses a chain, a row rule cannot see another row.
+				t.integer("layout_map_id").null();
+				t.references("layout_map_id", "maps", "id", schemata::ReferentialAction::no_action);
+				t.index("idx_maps_layout_map_id", {"layout_map_id"});
 				t.integer("active").defaults("1").flag();
 				t.integer("damage_allowed").defaults("1").flag();
 				// HB-0676: the dungeon rock spawner. density 0 = no rocks; tier 0 = none, else the top of the cumulative
@@ -967,6 +973,33 @@ namespace hb::shared::schema::models
 				t.integer("role_level").unique().check("role_level >= 0");
 				// Localization key of the role's name (role.player, role.admin).
 				t.text("name_key").max_length(role_name_key_max_length);
+				model.add_table(t.take());
+			}
+
+			{
+				// HB-0757: the kinds of server-owned tile flag. Authored ids, never reassigned: 1 no_damage (no combat
+				// damage on the tile), 2 farm (farmland; no gameplay yet). The .map file keeps only blocked and water.
+				table_builder t("tile_flag_kinds");
+				t.integer("id").key().check("id > 0");
+				t.text("internal_name")
+					.unique()
+					.max_length(authored_name_max_length)
+					.check("internal_name = lower(internal_name)");
+				model.add_table(t.take());
+			}
+
+			{
+				// HB-0757: the tiles that carry a flag, per map (the map's OWN id, so shared-layout instances flag
+				// independently). One row per (tile, flag).
+				table_builder t("map_tile_flags");
+				t.integer("map_id").key();
+				t.integer("x").key().check("x >= 0");
+				t.integer("y").key().check("y >= 0");
+				t.integer("flag_id").key();
+				t.references("map_id", "maps", "id", schemata::ReferentialAction::cascade);
+				t.references("flag_id", "tile_flag_kinds", "id", schemata::ReferentialAction::no_action);
+				// flag_id is last in the key, so its foreign key needs an index of its own.
+				t.index("idx_map_tile_flags_flag_id", {"flag_id"});
 				model.add_table(t.take());
 			}
 

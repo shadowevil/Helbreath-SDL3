@@ -107,7 +107,7 @@ namespace hb::client::settings_catalog
 		debug_path,
 		debug_tints,
 		debug_object_ids,
-		debug_shadow_editor,
+		debug_object_editor,
 		debug_teleport_editor,
 		debug_overview,
 		debug_free_cam,

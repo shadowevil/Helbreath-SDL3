@@ -117,8 +117,8 @@ namespace hb::server
 		const game::tile_coord centre = field->centre;
 		const game::map_data* field_map = maps.map_of(field->identity.id);
 		const bool zone_allows = maps.damage_allowed(field->identity.id) && field_map != nullptr &&
-		                         !field_map->is_nodamage(centre.x, centre.y) &&
-		                         !field_map->is_nodamage(centre.x + 1, centre.y);
+		                         !hb::shared::game::is_no_damage_tile(*field_map, centre.x, centre.y) &&
+		                         !hb::shared::game::is_no_damage_tile(*field_map, centre.x + 1, centre.y);
 		check(zone_allows, "cast on attack: the test ground allows damage");
 		if (!zone_allows)
 		{

@@ -34,7 +34,7 @@ namespace hb::client
 			hb::shared::net::cache_resource::appearance_colors,
 			// HB-0544: animation timings + the hair roster, before any entity is built
 			hb::shared::net::cache_resource::animation};
-		inline constexpr std::array<hb::shared::net::cache_resource, 27> world_enter = {
+		inline constexpr std::array<hb::shared::net::cache_resource, 28> world_enter = {
 			hb::shared::net::cache_resource::items, hb::shared::net::cache_resource::creatures,
 			hb::shared::net::cache_resource::npc_dialogue, hb::shared::net::cache_resource::spells,
 			hb::shared::net::cache_resource::status_effects, hb::shared::net::cache_resource::object_footprints,
@@ -55,8 +55,10 @@ namespace hb::client
 			// HB-0661: the recipes (the cooking station window); names ride loc_item
 			hb::shared::net::cache_resource::recipes,
 			// HB-0666: every localization namespace no other slice claims (gameobject names today)
-			hb::shared::net::cache_resource::loc_other};
-		inline constexpr std::array<hb::shared::net::cache_resource, 28> all = {
+			hb::shared::net::cache_resource::loc_other,
+			// HB-0757: the server-owned tile flags per map (the no-damage plane)
+			hb::shared::net::cache_resource::map_tile_flags};
+		inline constexpr std::array<hb::shared::net::cache_resource, 29> all = {
 			hb::shared::net::cache_resource::archetype_presets, hb::shared::net::cache_resource::loc_archetype,
 			hb::shared::net::cache_resource::items, hb::shared::net::cache_resource::creatures,
 			hb::shared::net::cache_resource::npc_dialogue, hb::shared::net::cache_resource::spells,
@@ -70,7 +72,8 @@ namespace hb::client
 			hb::shared::net::cache_resource::masteries, hb::shared::net::cache_resource::loc_mastery,
 			hb::shared::net::cache_resource::animation, hb::shared::net::cache_resource::archetypes,
 			hb::shared::net::cache_resource::professions, hb::shared::net::cache_resource::loc_profession,
-			hb::shared::net::cache_resource::recipes, hb::shared::net::cache_resource::loc_other};
+			hb::shared::net::cache_resource::recipes, hb::shared::net::cache_resource::loc_other,
+			hb::shared::net::cache_resource::map_tile_flags};
 	} // namespace cache_resources
 
 	// The key -> text table merged from the loc_* resources; resolve() falls back to the raw internal name, so
@@ -216,6 +219,9 @@ namespace hb::client
 			std::uint32_t gameobject_id) const;
 		// HB-0655: true when the type never goes see-through behind the player (false when unlisted or not yet cached)
 		[[nodiscard]] bool object_no_see_through(std::uint32_t gameobject_id) const;
+		// HB-0757: the server-owned flagged tiles of one map, by the map's OWN id; empty when none or not cached
+		[[nodiscard]] std::span<const hb::shared::net::map_tile_flag_cache_row> map_tile_flags_of(
+			std::uint32_t map_id) const;
 
 	private:
 		struct blob
@@ -243,6 +249,7 @@ namespace hb::client
 		void rebuild_script_strings();
 		void rebuild_gameobject_interactions();
 		void rebuild_object_footprints();
+		void rebuild_map_tile_flags();
 		void rebuild_appearance_colors();
 		void rebuild_animation();
 		void rebuild_npc_dialogue();
@@ -320,6 +327,8 @@ namespace hb::client
 		std::unordered_map<std::uint32_t, std::vector<hb::shared::game::footprint_offset>> m_object_footprints;
 		// gameobject catalog ids flagged no_see_through (HB-0655), from the same cache rows
 		std::unordered_set<std::uint32_t> m_no_see_through_objects;
+		// tile flags by the map's own hb_world id (HB-0757)
+		std::unordered_map<std::uint32_t, std::vector<hb::shared::net::map_tile_flag_cache_row>> m_map_tile_flags;
 		std::uint64_t m_generation = 0; // bumped on each rebuild_views, the stamp generation_of reports
 	};
 

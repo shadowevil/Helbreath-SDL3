@@ -8,12 +8,15 @@
 #include "shared/game/map_file.h"
 #include "shared/game/object_footprint.h"
 #include "shared/game/pathfinding.h"
+#include "shared/game/tile_flags.h"
+#include "shared/net/protocol.h"
 #include "shared/util/claude_testing.h"
 
 #include <cstdint>
 #include <filesystem>
 #include <map>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -99,6 +102,10 @@ namespace hb::server
 
 		[[nodiscard]] bool is_active(std::int64_t map_id) const;
 
+		// HB-0752: the internal name of the map whose .map file holds this map's tiles (maps.layout_map_id); empty when
+		// the map uses its own file. This is the wire's layout_name.
+		[[nodiscard]] std::string_view layout_name_of(std::int64_t map_id) const;
+
 		// The object-type catalog (hb_world gameobjects), keyed by catalog id; nullptr when the id is not in it.
 		[[nodiscard]] const gameobject_definition* gameobject_of(std::int64_t gameobject_id) const
 		{
@@ -181,7 +188,7 @@ namespace hb::server
 		[[nodiscard]] std::vector<spawn_point> spawn_points_of(std::int64_t map_id) const;
 
 		// Whether combat damage is permitted anywhere on this map; an unknown/unloaded map reports true.
-		// Per-tile no-damage pads are a separate check (map_data::is_nodamage).
+		// Per-tile no-damage pads are a separate check (game::is_no_damage_tile, from the map_tile_flags rows).
 		[[nodiscard]] bool damage_allowed(std::int64_t map_id) const;
 
 		// Every object within radius tiles of (cx, cy), one radius for all. Linear scan for now; a spatial bucket
@@ -218,6 +225,13 @@ namespace hb::server
 		// The id and internal name of every loaded map - the per-map sky simulation seeds one state each.
 		[[nodiscard]] std::vector<map_identity> loaded_maps() const;
 
+		// HB-0757: cache resource map_tile_flags - every loaded map's flagged tiles, maps by id, tiles by (y, x, flag).
+		// Built from the planes the server applies, so the client is served exactly what the combat gate reads.
+		[[nodiscard]] std::vector<std::uint8_t> tile_flags_blob() const;
+
+		// How many tiles carry each flag, summed over the loaded maps (the load line and the self-tests).
+		[[nodiscard]] std::size_t tile_flag_count(hb::shared::game::tile_flag flag) const;
+
 		// How many catalog types block at least one tile (hb_world gameobject_footprints).
 		[[nodiscard]] std::size_t footprint_type_count() const { return m_gameobjects.footprint_type_count(); }
 
@@ -232,6 +246,16 @@ namespace hb::server
 		// placement, every tile's count matches its placements, and the served cache resource 7 carries exactly the
 		// loaded footprints. SKIPS, warned, when no footprint is loaded (world data 0010 not applied).
 		[[nodiscard]] bool self_test_footprints_applied(hb::shared::db::database& world) const;
+		// HB-0757, on synthetic maps: footprints leave the attribute byte untouched, a no-damage row stops damage on
+		// its tile and nowhere else, two maps sharing a layout flag independently, and the map_tile_flags blob round-trips
+		// with its caps and refuses a short or trailing body.
+		[[nodiscard]] static bool self_test_tile_flags();
+		// HB-0752, on synthetic maps: two entries sharing one layout hold identical tiles and keep their own ids,
+		// names and teleports, and a dangling or chained layout is refused.
+		[[nodiscard]] static bool self_test_shared_layouts();
+		// HB-0752, on the loaded world: every map with a layout holds its layout map's tiles (width, height, tile ids,
+		// content hash) under its own id. SKIPS, warned, when no map has a layout.
+		[[nodiscard]] bool self_test_layouts_applied() const;
 		// Test seams (HB-0375 review): no hb_world map is a safe zone and no compiled map has a no-damage pad, so
 		// the zone gates are reached only by flipping them here. Each returns false when the map or tile is not
 		// loaded; a test restores what it flipped.
@@ -283,6 +307,22 @@ namespace hb::server
 			int tiles = 0;               // in-map footprint tiles applied, counting a shared tile once per object
 		};
 
+		// What applying one map's map_tile_flags rows did, for its load line.
+		struct tile_flag_totals
+		{
+			int applied = 0;           // rows set on the plane
+			int off_map = 0;           // rows whose tile is outside the map (skipped, warned)
+			int unknown_flag = 0;      // rows naming a flag id this build lacks (skipped, warned)
+		};
+
+		// Sets each row's flag on the entry's plane. The rows are the entry's OWN map id's (a shared-layout instance
+		// reads its own, never its layout map's). Farm is loaded and cached only: farming is unbuilt.
+		static tile_flag_totals apply_tile_flag_rows(loaded_map& entry, const std::string& name,
+		                                             std::span<const hb::shared::net::map_tile_flag_cache_row> rows);
+
+		// Reads hb_world map_tile_flags for one map id and applies it.
+		tile_flag_totals load_tile_flags(loaded_map& entry, const std::string& name, hb::shared::db::database& world) const;
+
 		// Whether the anchor and every footprint tile of `definition` at (x, y) are open on the active map.
 		[[nodiscard]] bool footprint_tiles_free(std::int64_t map_id, const gameobject_definition& definition, int x,
 		                                        int y) const;
@@ -290,7 +330,7 @@ namespace hb::server
 		[[nodiscard]] std::optional<std::uint32_t> add_runtime_object(std::int64_t map_id, std::int64_t gameobject_id,
 		                                                              int x, int y, int use_range);
 
-		// Sets map_flags::object_blocked on every placement's footprint (before the region map is built); warns per
+		// Counts every placement's footprint into the object-block plane (before the region map is built); warns per
 		// placement whose footprint falls partly off the map.
 		footprint_totals apply_map_footprints(loaded_map& entry, const std::string& name) const;
 
@@ -321,6 +361,13 @@ namespace hb::server
 		void index_static_objects(const loaded_map& entry);
 		// Every placement on the map: the static objects, then the live resource nodes (HB-0645).
 		[[nodiscard]] static std::vector<const map_object_instance*> placed_objects(const loaded_map& entry);
+		// HB-0752: the first layout fault in map id -> layout map id (names are every maps row): a layout id hb_world
+		// lacks, or a layout map that itself has a layout (a chain, or a map naming itself). Empty when sound.
+		[[nodiscard]] static std::string layout_refusal(const std::unordered_map<std::int64_t, std::int64_t>& layouts,
+		                                                const std::unordered_map<std::int64_t, std::string>& names);
+		// Gives the entry the tiles read from its layout's file, under its own name.
+		static void take_layout_tiles(loaded_map& entry, hb::shared::game::map_data tiles, const std::string& own_name);
+
 		// Whether (x, y) is a teleport source or an initial spawn point of the map.
 		[[nodiscard]] static bool is_entry_tile(const loaded_map& entry, int x, int y);
 
@@ -347,6 +394,7 @@ namespace hb::server
 		std::unordered_map<std::int64_t, const loaded_map*> m_active_by_id; // into m_active, built by index_map_objects
 		std::unordered_map<std::int64_t, std::string> m_name_by_id;  // every maps row
 		std::map<std::string, std::int64_t, std::less<>> m_id_by_name; // every maps row
+		std::unordered_map<std::int64_t, std::int64_t> m_layout_id_by_id; // maps.layout_map_id where not NULL (HB-0752)
 		gameobject_catalog m_gameobjects; // every gameobjects row, with its rules, dialog and footprint
 		catalog_swap m_last_catalog_swap; // what the last replace_gameobjects moved
 		// A placed object found by its instance id: the map it is on, and the object inside that map's vector.

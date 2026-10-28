@@ -27,7 +27,6 @@ namespace hb::shared::game
 			{
 				++map.object_block_counts[at];
 			}
-			map.attributes[at] = static_cast<std::uint8_t>(map.attributes[at] | map_flags::object_blocked);
 			++change.changed;
 		}
 		return change;
@@ -54,10 +53,6 @@ namespace hb::shared::game
 				continue;
 			}
 			--map.object_block_counts[at];
-			if (map.object_block_counts[at] == 0)
-			{
-				map.attributes[at] = static_cast<std::uint8_t>(map.attributes[at] & ~map_flags::object_blocked);
-			}
 			++change.changed;
 		}
 		return change;
@@ -65,10 +60,6 @@ namespace hb::shared::game
 
 	void clear_object_footprints(map_data& map)
 	{
-		for (std::uint8_t& flags : map.attributes)
-		{
-			flags = static_cast<std::uint8_t>(flags & ~map_flags::object_blocked);
-		}
 		map.object_block_counts.clear();
 	}
 

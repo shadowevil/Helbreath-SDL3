@@ -4159,7 +4159,7 @@ namespace hb::server
 		// moved, each half pinned by name over every spell. SKIPS, logged, without all four statuses.
 		[[nodiscard]] static bool self_test_damage_type_model(const spell_service& spells);
 		// The no-damage-zone truth table (spells.md 4.57), whose row that matters is offensive + zone forbids +
-		// flagged castable = ALLOWED; unreachable in play, since no compiled map carries a nodamage tile.
+		// flagged castable = ALLOWED; a no-damage zone is a tile with a map_tile_flags no_damage row (HB-0757).
 		[[nodiscard]] static bool self_test_no_damage_zone_gate();
 		// Where a status rider stops on the protection curve (the poison-cloud bug, user 2026-09-08): stacking never
 		// reaches immunity, and a remainder of exactly zero stops a rider. Drives the real fold and predicate.

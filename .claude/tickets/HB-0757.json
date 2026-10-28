@@ -1,0 +1,23 @@
+{
+  "id": "HB-0757",
+  "summary": "Server-owned tile flags: no-damage and farm in a table, Tile Flags tab, map files keep only blocked and water",
+  "status": "in_progress",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    7,
+    13
+  ],
+  "author": "user",
+  "created": "2026-10-28T17:46:58Z",
+  "updated": "2026-10-28T17:46:58Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0754"
+    ]
+  },
+  "body": "# Server-owned tile flags (HB-0757) - contract, PM 2026-10-28\n\nUser, 2026-10-28: \"we need to be able to author no damage tiles from the server side with an additional tile editor tool. To which we can morph the blocked tile version into a Tile Flag editor. I would also like to move to using the tab design instead of the drop down\" / \"0x08 and 0x10 will be going away\" / \"[0x02 farm] will be going away too, farm land will be server sided, so if you want to create a table for tile attributes. Water and blocked are fine to be left as is.\" / \"Keeping it [object blocked] runtime sent by the server is the best method ... Computed on the server, sent as cache to the player. Server owned.\"\nAnswers: existing farm bits MOVE into the table; authoring is like the Tile Editor (client preview + local overrides file, PM migrates); same branch (dev-42).\n\n## The .map file after this\n- Only `0x01 blocked` and `0x04 water` remain. `0x02 farm` and `0x08 nodamage` are removed from `map_flags`; the PM clears every 0x02 bit from the files once the farm rows exist (no file has 0x08). Format stays HBM1 v2; a loader masks any other bit off with one warning per map (old files) - it never acts on it.\n- `0x10 object_blocked` leaves the attribute byte: footprint blocking becomes its own runtime per-tile count plane on map_data (server and client), filled exactly as today from the cached footprints. `is_blocked` = file blocked OR object count > 0, unchanged behaviour. The attribute byte then only ever holds file bits.\n\n## SQL (sql)\n- New table `hb_world.map_tile_flags`: `map_id` (FK maps.id, cascade), `x`, `y` (small ints, CHECK >= 0), `flag_id` (FK to a small lookup table `tile_flag_kinds`: 1 = no_damage, 2 = farm; names as `internal_name`), primary key (map_id, x, y, flag_id). Keyed on the map's OWN id (shared-layout instances flag independently).\n- Data migration: every tile with the farm bit in the 4 maps that carry it becomes a `farm` row (PM supplies the tile list as a generated file; sql writes the migration from it). The new magic values go to the wiki (tile_flag_kinds 1, 2).\n\n## Server (server)\n- Loads `map_tile_flags` per map at boot; the no-damage combat gate (world_runtime_casting.cpp ~760 and any other is_nodamage use) reads it instead of the attribute bit. Farm: loaded and cached, no gameplay yet (farming is unbuilt; a comment says so).\n- New cache resource `cache_resource::map_tile_flags`: the rows grouped per map (map_id -> list of (x, y, flag_id)), sent like object_footprints, refreshed by content reload if that path exists for footprints.\n- object_blocked runtime plane (above) on the server's map_data.\n\n## Wire\n- Only the new cache resource payload (bundled, one message, per the bundle rule). Layout: u16 map count, then per map u32 map_id, u16 row count, rows of u16 x, u16 y, u8 flag_id; caps named; refused if over. No other message changes.\n\n## Client (client)\n- Reads the cached tile flags; `is_nodamage` for the current map (by m_map's own id/name, not the layout) comes from them.\n- object_blocked runtime plane on the client's map_data (above).\n- Tile Editor: the mode dropdown becomes TABS (kit tab control, as other dialogs use): \"Teleports\" and \"Tile flags\". \"Tile flags\" replaces \"Blocked\": a picked tile shows blocked (file / override / object footprint, as now), no damage and farm; each toggles. Blocked edits work as today; no-damage and farm edits preview client-side and save to the same `data/tile_overrides.local.json` under a new `flags` list: `{\"op\":\"add|remove\",\"map\",\"map_id\",\"x\",\"y\",\"flag\":\"no_damage|farm\"}`. Strict load extended. Clear empties all three lists.\n- H tint overlay: draw no-damage and farm tiles with their own tint (named colours in world_colors.h).\n\n## PM afterwards\n- Applies `flags` overrides as a map_tile_flags migration; clears the 0x02 bits from the map files; tells the hba-mapworkbench session the format change.\n"
+}

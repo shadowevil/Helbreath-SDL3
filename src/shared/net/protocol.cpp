@@ -982,6 +982,8 @@ namespace hb::shared::net
 		writer.write_u32(character_id);
 		write_server_window(writer, result == world_enter_result::clock_skew, server_window);
 		writer.write_u8(holiday); // appended (HB-0751), after the optional window so older payloads still parse
+		writer.write_fixed_string(layout_name, map_name_size); // appended (HB-0752)
+		writer.write_u32(map_id); // appended (HB-0757)
 		return writer.take();
 	}
 
@@ -1026,11 +1028,25 @@ namespace hb::shared::net
 				response.archetype_id = reader.read_u8();
 				response.character_id = reader.read_u32();
 			}
-			response.server_window = read_server_window(reader);
+			// only a clock-skew refusal carries the window (as the writer decides); bytes that follow belong to later fields
+			if (response.result == world_enter_result::clock_skew)
+			{
+				response.server_window = read_server_window(reader);
+			}
 			// the holiday is the last byte, absent on an older server (stays none)
 			if (reader.remaining() >= sizeof(std::uint8_t))
 			{
 				response.holiday = reader.read_u8();
+			}
+			// HB-0752: the layout name follows the holiday; absent on an older server (stays empty)
+			if (reader.remaining() >= map_name_size)
+			{
+				response.layout_name = reader.read_fixed_string(map_name_size);
+			}
+			// HB-0757: the map's own id follows the layout name; absent on an older server (stays 0)
+			if (reader.remaining() >= sizeof(std::uint32_t))
+			{
+				response.map_id = reader.read_u32();
 			}
 		});
 	}
@@ -4626,6 +4642,86 @@ namespace hb::shared::net
 		return rows; // corrupt blob -> nothing blocks by footprint client-side until the next fetch (the server still does)
 	}
 
+	std::optional<std::vector<std::uint8_t>> serialize_map_tile_flags_blob(const std::vector<map_tile_flags_cache_map>& maps)
+	{
+		if (maps.size() > max_map_tile_flag_maps)
+		{
+			return std::nullopt;
+		}
+		std::size_t size = sizeof(std::uint16_t);
+		for (const map_tile_flags_cache_map& map : maps)
+		{
+			if (map.rows.size() > max_map_tile_flags_per_map)
+			{
+				return std::nullopt;
+			}
+			size += sizeof(std::uint32_t) + sizeof(std::uint16_t) + map.rows.size() * map_tile_flag_row_size;
+		}
+		if (size > max_cache_blob_size)
+		{
+			return std::nullopt;
+		}
+		payload_writer writer; // framing-free
+		writer.write_u16(static_cast<std::uint16_t>(maps.size()));
+		for (const map_tile_flags_cache_map& map : maps)
+		{
+			writer.write_u32(map.map_id);
+			writer.write_u16(static_cast<std::uint16_t>(map.rows.size()));
+			for (const map_tile_flag_cache_row& row : map.rows)
+			{
+				if (row.flag_id == 0)
+				{
+					return std::nullopt;
+				}
+				writer.write_u16(row.x);
+				writer.write_u16(row.y);
+				writer.write_u8(row.flag_id);
+			}
+		}
+		return writer.take_bytes();
+	}
+
+	std::optional<std::vector<map_tile_flags_cache_map>> parse_map_tile_flags_blob(std::span<const std::uint8_t> bytes)
+	{
+		if (bytes.size() > max_cache_blob_size)
+		{
+			return std::nullopt;
+		}
+		payload_reader reader(bytes);
+		const std::size_t map_count = reader.read_u16(); // a u16 cannot pass max_map_tile_flag_maps
+		std::vector<map_tile_flags_cache_map> maps;
+		for (std::size_t i = 0; i < map_count && reader.is_valid(); ++i)
+		{
+			map_tile_flags_cache_map map;
+			map.map_id = reader.read_u32();
+			const std::size_t row_count = reader.read_u16(); // nor can this pass max_map_tile_flags_per_map
+			// a count past the bytes left is a short body; checked before reserving so a bad count costs nothing
+			if (!reader.is_valid() || row_count * map_tile_flag_row_size > reader.remaining())
+			{
+				return std::nullopt;
+			}
+			map.rows.reserve(row_count);
+			for (std::size_t row = 0; row < row_count; ++row)
+			{
+				map_tile_flag_cache_row entry;
+				entry.x = reader.read_u16();
+				entry.y = reader.read_u16();
+				entry.flag_id = reader.read_u8();
+				if (entry.flag_id == 0)
+				{
+					return std::nullopt;
+				}
+				map.rows.push_back(entry);
+			}
+			maps.push_back(std::move(map));
+		}
+		if (!reader.is_valid() || reader.remaining() != 0)
+		{
+			return std::nullopt;
+		}
+		return maps;
+	}
+
 	std::vector<std::uint8_t> serialize_script_strings_blob(const std::vector<script_string_row>& rows)
 	{
 		payload_writer writer; // framing-free: these bytes are hashed + stored, not a message
@@ -5761,6 +5857,8 @@ namespace hb::shared::net
 		writer.write_u16(static_cast<std::uint16_t>(y));
 		writer.write_u8(direction);
 		writer.write_u8(damage_allowed);
+		writer.write_fixed_string(layout_name, map_name_size); // appended (HB-0752)
+		writer.write_u32(map_id); // appended (HB-0757)
 		return writer.take();
 	}
 
@@ -5773,6 +5871,14 @@ namespace hb::shared::net
 			value.y = static_cast<std::int16_t>(reader.read_u16());
 			value.direction = reader.read_u8();
 			value.damage_allowed = reader.read_u8();
+			if (reader.remaining() >= map_name_size)
+			{
+				value.layout_name = reader.read_fixed_string(map_name_size);
+			}
+			if (reader.remaining() >= sizeof(std::uint32_t))
+			{
+				value.map_id = reader.read_u32(); // HB-0757
+			}
 		});
 	}
 

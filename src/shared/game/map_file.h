@@ -22,7 +22,7 @@ namespace hb::shared::game
 	// then planar per-tile sections (tile_id, attributes, provenance); unknown section ids are skipped with a warning.
 
 	inline constexpr std::array<char, 4> map_magic = {'H', 'B', 'M', '1'};
-	inline constexpr std::uint16_t map_format_version = 2; // v2: single tile_id plane
+	inline constexpr std::uint16_t map_format_version = 3; // v2: single tile_id plane; v3: attributes hold only blocked and water
 	inline constexpr std::size_t map_internal_name_size = 32; // <=31 chars + NUL padding
 	inline constexpr std::size_t map_internal_name_max = 31;
 
@@ -61,15 +61,13 @@ namespace hb::shared::game
 		enum bits : std::uint8_t
 		{
 			none = 0x00,
-			blocked = 0x01,  // collision: nothing may stand here
-			farm = 0x02,     // farmable ground
-			water = 0x04,    // water tile (baked from the original floor-id water rule)
-			nodamage = 0x08, // no combat damage on this tile (teleport/waypoint pads, shrine interiors). The
-			                 // per-MAP damage_allowed flag (hb_world) covers whole buildings; this is per-tile.
-			                 // Authored by the map compiler later; the runtime gate is in place now.
-			object_blocked = 0x10, // RUNTIME ONLY, never in a file: a placed object's footprint stands here (HB-0321).
-			                       // Set and cleared through object_footprint.h, which keeps the per-tile count.
+			blocked = 0x01, // collision: nothing may stand here
+			water = 0x04,   // water tile (baked from the original floor-id water rule)
 		};
+		// Every bit a v3 file may carry (HB-0757). Farm (0x02) and no-damage (0x08) are server-owned tile flags in
+		// hb_world map_tile_flags, and a placed object's block is a runtime count plane, so the loader refuses any
+		// other bit as corrupt.
+		inline constexpr std::uint8_t file_bits = blocked | water;
 	}
 
 	// A fully loaded map: dimensions plus the tile_id and attribute planes. Out-of-bounds reads as blocked (the world
@@ -83,8 +81,12 @@ namespace hb::shared::game
 		std::vector<std::uint16_t> tile_id;
 		std::vector<std::uint8_t> attributes;
 		// RUNTIME ONLY: how many placed objects block each tile (object_footprint.h). Empty until the first footprint
-		// is applied, so a map no object blocks costs nothing.
+		// is applied, so a map no object blocks costs nothing. Non-zero = blocked by an object (HB-0757: no longer a bit
+		// in `attributes`, which only ever holds file bits).
 		std::vector<std::uint8_t> object_block_counts;
+		// RUNTIME ONLY: the server-owned tile flags per tile, one bit per tile_flag (tile_flags.h). Empty until the
+		// first flag is set, so a map without flags costs nothing.
+		std::vector<std::uint8_t> tile_flag_bits;
 
 		// Width-stride indexing (NOT the original server's x + y*sizeY aliasing, quirk #1).
 		[[nodiscard]] std::size_t index(int x, int y) const
@@ -102,17 +104,20 @@ namespace hb::shared::game
 		{
 			if (!in_bounds(x, y))
 				return true;
-			return (attributes[index(x, y)] & (map_flags::blocked | map_flags::object_blocked)) != 0;
+			const std::size_t at = index(x, y);
+			return (attributes[at] & map_flags::blocked) != 0 ||
+			       (at < object_block_counts.size() && object_block_counts[at] != 0);
 		}
 
-		// Only a placed object's footprint (the runtime bit); out of bounds is not one.
+		// Only a placed object's footprint (the runtime count plane); out of bounds is not one.
 		[[nodiscard]] bool is_object_blocked(int x, int y) const
 		{
 			if (!in_bounds(x, y))
 			{
 				return false;
 			}
-			return (attributes[index(x, y)] & map_flags::object_blocked) != 0;
+			const std::size_t at = index(x, y);
+			return at < object_block_counts.size() && object_block_counts[at] != 0;
 		}
 
 		[[nodiscard]] bool is_water(int x, int y) const
@@ -120,15 +125,6 @@ namespace hb::shared::game
 			if (!in_bounds(x, y))
 				return false;
 			return (attributes[index(x, y)] & map_flags::water) != 0;
-		}
-
-		// A per-tile no-combat-damage pad: a swing whose attacker OR target tile is one deals zero damage (the animation
-		// still plays). Out of bounds is not one.
-		[[nodiscard]] bool is_nodamage(int x, int y) const
-		{
-			if (!in_bounds(x, y))
-				return false;
-			return (attributes[index(x, y)] & map_flags::nodamage) != 0;
 		}
 
 		// In-bounds and not blocked. Water is reported separately; spawn rules decide.
@@ -230,6 +226,9 @@ namespace hb::shared::game
 	// Reads and validates only the fixed header. Throws std::runtime_error on bad magic,
 	// unsupported version, or truncation.
 	[[nodiscard]] map_header_info read_map_header(const std::filesystem::path& path);
+
+	// The same from bytes already in memory; `path` only names the map in errors (the self-tests feed it synthetic files).
+	[[nodiscard]] map_data parse_map(std::span<const std::uint8_t> data, const std::filesystem::path& path);
 
 	// Loads, validates, and decompresses a .map into a map_data. Throws std::runtime_error
 	// on any structural problem (magic/version/truncation/section size mismatch).

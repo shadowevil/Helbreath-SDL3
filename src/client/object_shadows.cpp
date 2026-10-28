@@ -452,23 +452,6 @@ namespace hb::client::object_shadows
 			}
 		}
 		const nlohmann::json document = {{"casters", casters}};
-		std::filesystem::path scratch_path = data.overlay_path;
-		scratch_path += ".tmp"; // beside the target, so the rename stays on one volume
-		{
-			std::ofstream file(scratch_path, std::ios::binary | std::ios::trunc);
-			if (!file)
-			{
-				error = "cannot open " + scratch_path.string();
-				return false;
-			}
-			file << hb::shared::config::dump_authored_json(document) << '\n';
-			file.close();
-			if (!file)
-			{
-				error = "write failed for " + scratch_path.string();
-				return false;
-			}
-		}
 		std::error_code file_error;
 		if (std::filesystem::exists(data.overlay_path, file_error))
 		{
@@ -482,10 +465,8 @@ namespace hb::client::object_shadows
 				return false;
 			}
 		}
-		std::filesystem::rename(scratch_path, data.overlay_path, file_error);
-		if (file_error)
+		if (!hb::shared::config::write_authored_json_atomic(data.overlay_path, document, error))
 		{
-			error = "cannot replace " + data.overlay_path.string();
 			return false;
 		}
 		if (!apply_overlay(data))

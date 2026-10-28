@@ -12,7 +12,12 @@ import struct
 import zlib
 
 MAP_MAGIC = b"HBM1"
-MAP_FORMAT_VERSION = 2
+MAP_FORMAT_VERSION = 3
+# v3 (HB-0757): the attribute plane holds only blocked and water. v2 is read only on request (convert_v3.py), so no
+# other tool can rewrite a v2 file the game would refuse.
+LEGACY_VERSION = 2
+HEADER_VERSION_OFFSET = 4
+VERSION_FIELD = struct.Struct("<H")
 HEADER = struct.Struct("<4sHH32sHHQH")     # magic, version, flags, name, width, height, content_hash, section count
 SECTION = struct.Struct("<HHIII")           # id, flags, offset, stored size, raw size
 HEADER_HASH_OFFSET = 4 + 2 + 2 + 32 + 2 + 2  # byte offset of content_hash inside the fixed header
@@ -25,6 +30,7 @@ SECTION_FLAG_DEFLATE = 0x0001
 
 FLAG_BLOCKED = 0x01
 FLAG_WATER = 0x04
+V3_ATTRIBUTE_BITS = FLAG_BLOCKED | FLAG_WATER  # the only bits a v3 file may carry
 
 # map_file.cpp compute_map_content_hash: util/hash.h FNV-1a 64 with the standard offset basis minus its last digit
 # (HB-0201), over the tile_id plane as little-endian u16 bytes, then the attribute plane chained on the running hash.
@@ -76,7 +82,7 @@ class hbm_section:
 
 
 class hbm_file:
-	def __init__(self, data, description="map"):
+	def __init__(self, data, description="map", allow_legacy=False):
 		self.data = bytes(data)
 		self.description = description
 		if len(self.data) < HEADER.size:
@@ -85,8 +91,9 @@ class hbm_file:
 			HEADER.unpack_from(self.data, 0)
 		if magic != MAP_MAGIC:
 			raise ValueError("{}: not an HBM1 map".format(description))
-		if version != MAP_FORMAT_VERSION:
+		if version != MAP_FORMAT_VERSION and not (allow_legacy and version == LEGACY_VERSION):
 			raise ValueError("{}: unsupported map version {}".format(description, version))
+		self.version = version
 		if self.width <= 0 or self.height <= 0:
 			raise ValueError("{}: invalid dimensions {}x{}".format(description, self.width, self.height))
 		self.name = raw_name.split(b"\0", 1)[0].decode("ascii", "replace")
@@ -108,9 +115,9 @@ class hbm_file:
 		self.tile_count = self.width * self.height
 
 	@classmethod
-	def read(cls, path):
+	def read(cls, path, allow_legacy=False):
 		with open(path, "rb") as handle:
-			return cls(handle.read(), os.path.basename(path))
+			return cls(handle.read(), os.path.basename(path), allow_legacy)
 
 	def section(self, section_id):
 		found = [s for s in self.sections if s.id == section_id]

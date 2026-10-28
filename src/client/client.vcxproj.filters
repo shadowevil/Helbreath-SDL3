@@ -484,10 +484,13 @@
     <ClCompile Include="in_game_screen_dialogs.cpp">
       <Filter>helbreath\screens\in_game</Filter>
     </ClCompile>
-    <ClCompile Include="in_game_screen_shadow_editor.cpp">
+    <ClCompile Include="in_game_screen_object_editor.cpp">
       <Filter>helbreath\screens\in_game</Filter>
     </ClCompile>
-    <ClCompile Include="shadow_editor_dialog.cpp">
+    <ClCompile Include="object_editor_dialog.cpp">
+      <Filter>helbreath\dialogs\debug</Filter>
+    </ClCompile>
+    <ClCompile Include="object_footprint_overrides.cpp">
       <Filter>helbreath\dialogs\debug</Filter>
     </ClCompile>
     <ClCompile Include="in_game_screen_tile_editor.cpp">
@@ -913,7 +916,10 @@
     <ClInclude Include="quantity_dialog.h">
       <Filter>helbreath\dialogs</Filter>
     </ClInclude>
-    <ClInclude Include="shadow_editor_dialog.h">
+    <ClInclude Include="object_editor_dialog.h">
+      <Filter>helbreath\dialogs\debug</Filter>
+    </ClInclude>
+    <ClInclude Include="object_footprint_overrides.h">
       <Filter>helbreath\dialogs\debug</Filter>
     </ClInclude>
     <ClInclude Include="tile_editor_dialog.h">

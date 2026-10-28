@@ -1,0 +1,23 @@
+{
+  "id": "HB-0756",
+  "summary": "Footprint migration generator would drop types 1033-1056 missing from the authoring JSON",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "sql",
+  "target_patch": "next",
+  "tags": [
+    2,
+    14
+  ],
+  "author": "pm",
+  "created": "2026-10-28T15:08:51Z",
+  "updated": "2026-10-28T15:08:51Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0755"
+    ]
+  },
+  "body": "Found while applying the Object Editor's footprint override (HB-0755), 2026-10-28.\n\n`src/tools/scripts/gen_object_footprints_migration.py` regenerates `gameobject_footprints` as a whole table from `stage/server/db/world/authoring/object_footprints.json`. Live hb_world holds 24 rows for types 1033-1056 (from migrations 0112, 0115, 0121) that the authoring JSON does not list, so a regeneration would delete them. The generator also refuses to run because the newest migrations (0141 onwards) carry no `-- content sha256:` line.\n\n0145 was therefore hand-built (DELETE type 51 + its 136 rows).\n\nFix: add types 1033-1056 (and any other DB-only type) to the authoring JSON so it is the full truth, and make the generator either emit per-type replacements or run without a hashed predecessor.\n"
+}

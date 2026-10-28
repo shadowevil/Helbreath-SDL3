@@ -10,12 +10,15 @@
 #include "shared/net/protocol.h"
 #include "shared/util/log.h"
 #include "shared/util/self_test.h"
+#include "shared/util/units.h"
 
 #include <algorithm>
 #include <array>
 #include <format>
 #include <initializer_list>
 #include <limits>
+#include <stdexcept>
+#include <string>
 #include <utility>
 
 namespace hb::server
@@ -45,6 +48,7 @@ namespace hb::server
 		m_active_by_id.clear();
 		m_name_by_id.clear();
 		m_id_by_name.clear();
+		m_layout_id_by_id.clear();
 		m_gameobjects = gameobject_catalog{};
 		m_objects_by_id.clear();
 
@@ -62,17 +66,30 @@ namespace hb::server
 		// EVERY row, active or not: the catalog is built first, so a teleport into a later (or inactive) map
 		// resolves while the active maps below are still loading.
 		const hb::shared::db::row_set map_rows =
-			world.select_rows("maps", {"id", "internal_name", "active", "damage_allowed"}, {});
+			world.select_rows("maps", {"id", "internal_name", "active", "damage_allowed", "layout_map_id"}, {});
 		const hb::shared::db::column_index map_id_at = map_rows.column("id");
 		const hb::shared::db::column_index map_name_at = map_rows.column("internal_name");
 		const hb::shared::db::column_index map_active_at = map_rows.column("active");
 		const hb::shared::db::column_index map_damage_allowed_at = map_rows.column("damage_allowed");
+		const hb::shared::db::column_index map_layout_at = map_rows.column("layout_map_id");
 		for (const hb::shared::db::row_set::row_view map_row : map_rows)
 		{
 			const std::int64_t map_id = map_row.int64(map_id_at);
 			const std::string& name = map_row.text(map_name_at);
 			m_name_by_id.emplace(map_id, name);
 			m_id_by_name.emplace(name, map_id);
+			if (!map_row.is_null(map_layout_at))
+			{
+				m_layout_id_by_id.emplace(map_id, map_row.int64(map_layout_at));
+			}
+		}
+
+		// HB-0752: a dangling or chained layout is a data error; refuse it at boot, active or not.
+		const std::string layout_error = layout_refusal(m_layout_id_by_id, m_name_by_id);
+		if (!layout_error.empty())
+		{
+			log::error("map service: {}", layout_error);
+			return false;
 		}
 
 		// The object-type catalog comes before any map, since every placement resolves its art id through it.
@@ -94,20 +111,23 @@ namespace hb::server
 			const std::int64_t map_id = map_row.int64(map_id_at);
 			const std::string name = map_row.text(map_name_at);
 
-			if (!repository.contains(name))
+			// HB-0752: the tiles come from the layout map's file when the map has one; all else stays this map's own.
+			const std::string_view layout = layout_name_of(map_id);
+			const std::string file_name = layout.empty() ? name : std::string(layout);
+			if (!repository.contains(file_name))
 			{
-				log::error("map service: active map '{}' has no .map file in {}", name, maps_dir.string());
+				log::error("map service: active map '{}' has no .map file '{}' in {}", name, file_name, maps_dir.string());
 				return false;
 			}
 
 			loaded_map entry;
 			try
 			{
-				entry.data = repository.load(name);
+				take_layout_tiles(entry, repository.load(file_name), name);
 			}
 			catch (const std::exception& error)
 			{
-				log::error("map service: failed to load '{}': {}", name, error.what());
+				log::error("map service: failed to load '{}' (file '{}'): {}", name, file_name, error.what());
 				return false;
 			}
 			// The planes must be the ones the header was baked for: a damaged file would otherwise load clean and
@@ -146,6 +166,12 @@ namespace hb::server
 
 			entry.id = map_id;
 			entry.damage_allowed = as_int(map_row.cell(map_damage_allowed_at)) != 0;
+			// HB-0757: the server-owned tile flags of THIS map id (a shared-layout instance flags independently).
+			const tile_flag_totals flagged = load_tile_flags(entry, name, world);
+			if (flagged.applied > 0)
+			{
+				log::debug("map service: map '{}' carries {} tile flag(s)", name, flagged.applied);
+			}
 
 			// Footprints go on after the hash check (the bit is runtime only) and before world_runtime builds the
 			// region map from these planes.
@@ -174,6 +200,123 @@ namespace hb::server
 		log::debug("map service: content hash verified for {} map(s)", m_active.size());
 		log::info("map service: {} of {} map(s) loaded", m_active.size(), active_count);
 		return true;
+	}
+
+	map_service::tile_flag_totals map_service::apply_tile_flag_rows(
+		loaded_map& entry, const std::string& name, std::span<const hb::shared::net::map_tile_flag_cache_row> rows)
+	{
+		namespace game = hb::shared::game;
+		tile_flag_totals totals;
+		for (const hb::shared::net::map_tile_flag_cache_row& row : rows)
+		{
+			if (!game::is_known_tile_flag_id(row.flag_id))
+			{
+				if (totals.unknown_flag++ == 0)
+				{
+					log::warning("map service: '{}' has a map_tile_flags row ({},{}) naming flag id {}, which this build "
+					             "lacks - skipped",
+					             name, row.x, row.y, row.flag_id);
+				}
+				continue;
+			}
+			if (!game::set_tile_flag(entry.data, row.x, row.y, static_cast<game::tile_flag>(row.flag_id)))
+			{
+				if (totals.off_map++ == 0)
+				{
+					log::warning("map service: '{}' has a map_tile_flags row ({},{}) outside its {}x{} tiles - skipped",
+					             name, row.x, row.y, entry.data.width, entry.data.height);
+				}
+				continue;
+			}
+			++totals.applied;
+		}
+		return totals;
+	}
+
+	map_service::tile_flag_totals map_service::load_tile_flags(loaded_map& entry, const std::string& name,
+	                                                           hb::shared::db::database& world) const
+	{
+		const hb::shared::db::row_set rows =
+			world.select_rows("map_tile_flags", {"x", "y", "flag_id"}, {{"map_id", entry.id}});
+		const hb::shared::db::column_index x_at = rows.column("x");
+		const hb::shared::db::column_index y_at = rows.column("y");
+		const hb::shared::db::column_index flag_at = rows.column("flag_id");
+		std::vector<hb::shared::net::map_tile_flag_cache_row> read;
+		read.reserve(rows.size());
+		for (const hb::shared::db::row_set::row_view row : rows)
+		{
+			// a column past the u16 / u8 wire range cannot be a tile or a known flag: carried as an out-of-range row
+			const std::int64_t x = row.int64(x_at);
+			const std::int64_t y = row.int64(y_at);
+			const std::int64_t flag = row.int64(flag_at);
+			read.push_back({.x = static_cast<std::uint16_t>(x < 0 || x > std::numeric_limits<std::uint16_t>::max()
+			                                                    ? std::numeric_limits<std::uint16_t>::max()
+			                                                    : x),
+			                .y = static_cast<std::uint16_t>(y < 0 || y > std::numeric_limits<std::uint16_t>::max()
+			                                                    ? std::numeric_limits<std::uint16_t>::max()
+			                                                    : y),
+			                .flag_id = static_cast<std::uint8_t>(flag < 0 || flag > std::numeric_limits<std::uint8_t>::max()
+			                                                         ? std::numeric_limits<std::uint8_t>::max()
+			                                                         : flag)});
+		}
+		return apply_tile_flag_rows(entry, name, read);
+	}
+
+	std::vector<std::uint8_t> map_service::tile_flags_blob() const
+	{
+		namespace game = hb::shared::game;
+		std::vector<hb::shared::net::map_tile_flags_cache_map> maps;
+		for (const auto& [name, entry] : m_active)
+		{
+			static_cast<void>(name);
+			hb::shared::net::map_tile_flags_cache_map listed;
+			listed.map_id = static_cast<std::uint32_t>(entry.id);
+			for (int y = 0; y < entry.data.height; ++y)
+			{
+				for (int x = 0; x < entry.data.width; ++x)
+				{
+					for (std::uint8_t id = static_cast<std::uint8_t>(game::tile_flag::no_damage); id <= game::tile_flag_id_max;
+					     ++id)
+					{
+						if (game::has_tile_flag(entry.data, x, y, static_cast<game::tile_flag>(id)))
+						{
+							listed.rows.push_back({.x = static_cast<std::uint16_t>(x),
+							                       .y = static_cast<std::uint16_t>(y),
+							                       .flag_id = id});
+						}
+					}
+				}
+			}
+			if (!listed.rows.empty())
+			{
+				maps.push_back(std::move(listed));
+			}
+		}
+		std::ranges::sort(maps, {}, &hb::shared::net::map_tile_flags_cache_map::map_id);
+		std::optional<std::vector<std::uint8_t>> blob = hb::shared::net::serialize_map_tile_flags_blob(maps);
+		if (!blob.has_value())
+		{
+			log::error("map service: the map_tile_flags cache is over its caps ({} map(s)) - serving none", maps.size());
+			blob = hb::shared::net::serialize_map_tile_flags_blob({});
+		}
+		return std::move(*blob);
+	}
+
+	std::size_t map_service::tile_flag_count(hb::shared::game::tile_flag flag) const
+	{
+		std::size_t count = 0;
+		for (const auto& [name, entry] : m_active)
+		{
+			static_cast<void>(name);
+			for (int y = 0; y < entry.data.height; ++y)
+			{
+				for (int x = 0; x < entry.data.width; ++x)
+				{
+					count += hb::shared::game::has_tile_flag(entry.data, x, y, flag) ? 1 : 0;
+				}
+			}
+		}
+		return count;
 	}
 
 	bool map_service::has_id_form_content(const hb::shared::db::database& world)
@@ -210,6 +353,43 @@ namespace hb::server
 			return nullptr;
 		}
 		return &found->second;
+	}
+
+	std::string_view map_service::layout_name_of(std::int64_t map_id) const
+	{
+		const auto layout = m_layout_id_by_id.find(map_id);
+		if (layout == m_layout_id_by_id.end())
+		{
+			return {};
+		}
+		const std::string* name = name_of(layout->second);
+		return name == nullptr ? std::string_view{} : std::string_view(*name);
+	}
+
+	std::string map_service::layout_refusal(const std::unordered_map<std::int64_t, std::int64_t>& layouts,
+	                                        const std::unordered_map<std::int64_t, std::string>& names)
+	{
+		for (const auto& [map_id, layout_id] : layouts)
+		{
+			const auto map_name = names.find(map_id);
+			const std::string own = map_name == names.end() ? std::to_string(map_id) : map_name->second;
+			if (!names.contains(layout_id))
+			{
+				return std::format("map '{}' names layout map id {}, which is not in hb_world maps", own, layout_id);
+			}
+			if (layout_id == map_id || layouts.contains(layout_id))
+			{
+				return std::format("map '{}' uses layout '{}', which itself uses a layout (no chains)", own,
+				                   names.at(layout_id));
+			}
+		}
+		return {};
+	}
+
+	void map_service::take_layout_tiles(loaded_map& entry, hb::shared::game::map_data tiles, const std::string& own_name)
+	{
+		entry.data = std::move(tiles);
+		entry.data.internal_name = own_name;
 	}
 
 	std::vector<map_identity> map_service::loaded_maps() const
@@ -1046,6 +1226,313 @@ namespace hb::server
 		return check.ok();
 	}
 
+	bool map_service::self_test_tile_flags()
+	{
+		namespace game = hb::shared::game;
+		namespace net = hb::shared::net;
+		hb::shared::util::self_test_checks check;
+
+		constexpr int side = 8;
+		constexpr int padded_x = 2;
+		constexpr int padded_y = 3;
+		constexpr int farm_x = 6;
+		constexpr int farm_y = 6;
+		constexpr int second_pad_x = 5;
+		constexpr int second_pad_y = 5;
+		constexpr int far_off_map = 99;
+		constexpr std::uint8_t unknown_flag_id = 77;
+		constexpr std::int64_t first_map_id = 101;
+		constexpr std::int64_t second_map_id = 102;
+		constexpr std::size_t u16_bytes = 2;
+		constexpr std::size_t u32_bytes = 4;
+
+		game::map_data layout;
+		layout.width = side;
+		layout.height = side;
+		layout.tile_id.assign(static_cast<std::size_t>(side * side), 0);
+		layout.attributes.assign(static_cast<std::size_t>(side * side), game::map_flags::none);
+		layout.attributes[layout.index(4, 3)] = game::map_flags::blocked;
+		layout.attributes[layout.index(1, 6)] = game::map_flags::water;
+
+		// 1. THE OBJECT PLANE: blocking and unblocking a footprint never touches the attribute byte (HB-0757).
+		const std::vector<game::footprint_offset> wall = {{.dx = -1, .dy = 0}, {.dx = 0, .dy = 0}, {.dx = 1, .dy = 0}};
+		game::map_data walled = layout;
+		const std::vector<std::uint8_t> attributes_before = walled.attributes;
+		static_cast<void>(game::apply_object_footprint(walled, 4, 3, wall));
+		check(walled.attributes == attributes_before && walled.is_object_blocked(3, 3) && walled.is_object_blocked(4, 3) &&
+		          walled.is_object_blocked(5, 3) && !walled.is_object_blocked(2, 3) && walled.is_blocked(5, 3),
+		      "tile flags: an applied footprint counts into its own plane and leaves the attribute byte as it was");
+		static_cast<void>(game::remove_object_footprint(walled, 4, 3, wall));
+		check(walled.attributes == attributes_before && !walled.is_object_blocked(3, 3) && !walled.is_object_blocked(5, 3) &&
+		          !walled.is_blocked(5, 3) && walled.is_blocked(4, 3) && walled.is_water(1, 6),
+		      "tile flags: removing it leaves the attribute byte as it was, terrain blocking and water intact");
+
+		// 2. A NO-DAMAGE ROW STOPS DAMAGE ON ITS TILE AND NOWHERE ELSE; two maps on one layout flag independently.
+		loaded_map first;
+		first.id = first_map_id;
+		first.data = layout;
+		loaded_map second;
+		second.id = second_map_id;
+		second.data = layout;
+		check(!game::is_no_damage_tile(first.data, padded_x, padded_y) && first.data.tile_flag_bits.empty(),
+		      "tile flags: a fresh map has no flag plane and no no-damage tile");
+		const std::vector<net::map_tile_flag_cache_row> first_rows = {
+			{.x = padded_x, .y = padded_y, .flag_id = static_cast<std::uint8_t>(game::tile_flag::no_damage)},
+			{.x = farm_x, .y = farm_y, .flag_id = static_cast<std::uint8_t>(game::tile_flag::farm)},
+			{.x = far_off_map, .y = far_off_map, .flag_id = static_cast<std::uint8_t>(game::tile_flag::no_damage)},
+			{.x = 1, .y = 1, .flag_id = unknown_flag_id}};
+		const tile_flag_totals first_totals = apply_tile_flag_rows(first, "first", first_rows);
+		check(first_totals.applied == 2 && first_totals.off_map == 1 && first_totals.unknown_flag == 1,
+		      "tile flags: rows apply; one off the map and one naming an unknown flag are skipped and counted");
+		bool only_the_pad = true;
+		for (int y = 0; y < side; ++y)
+		{
+			for (int x = 0; x < side; ++x)
+			{
+				only_the_pad = only_the_pad && (game::is_no_damage_tile(first.data, x, y) == (x == padded_x && y == padded_y));
+			}
+		}
+		check(only_the_pad && game::has_tile_flag(first.data, farm_x, farm_y, game::tile_flag::farm) &&
+		          !game::is_no_damage_tile(first.data, farm_x, farm_y) &&
+		          !game::has_tile_flag(first.data, padded_x, padded_y, game::tile_flag::farm) &&
+		          !game::is_no_damage_tile(first.data, -1, padded_y) && !game::is_no_damage_tile(first.data, side, padded_y),
+		      "tile flags: no-damage reads true on its tile alone (farm is a separate flag; out of bounds is not one)");
+		check(second.data.tile_flag_bits.empty() && !game::is_no_damage_tile(second.data, padded_x, padded_y) &&
+		          !game::has_tile_flag(second.data, farm_x, farm_y, game::tile_flag::farm),
+		      "tile flags: a second map on the same layout is untouched by the first one's rows");
+		const std::vector<net::map_tile_flag_cache_row> second_rows = {
+			{.x = second_pad_x, .y = second_pad_y, .flag_id = static_cast<std::uint8_t>(game::tile_flag::no_damage)}};
+		static_cast<void>(apply_tile_flag_rows(second, "second", second_rows));
+		check(game::is_no_damage_tile(second.data, second_pad_x, second_pad_y) &&
+		          !game::is_no_damage_tile(first.data, second_pad_x, second_pad_y) &&
+		          game::is_no_damage_tile(first.data, padded_x, padded_y) &&
+		          !game::is_no_damage_tile(second.data, padded_x, padded_y) && first.data.attributes == layout.attributes &&
+		          second.data.attributes == layout.attributes,
+		      "tile flags: two maps sharing a layout flag independently, and the attribute planes stay the layout's");
+		game::clear_tile_flag(first.data, padded_x, padded_y, game::tile_flag::no_damage);
+		check(!game::is_no_damage_tile(first.data, padded_x, padded_y) &&
+		          game::has_tile_flag(first.data, farm_x, farm_y, game::tile_flag::farm),
+		      "tile flags: clearing no-damage leaves the farm flag");
+		game::set_tile_flag(first.data, padded_x, padded_y, game::tile_flag::no_damage);
+
+		// 3. THE CACHE: built from the applied planes, maps by id, rows by (y, x); the codec's caps and bad bodies.
+		map_service service;
+		service.m_active.emplace("first", std::move(first));
+		service.m_active.emplace("second", std::move(second));
+		const std::vector<std::uint8_t> blob = service.tile_flags_blob();
+		const std::optional<std::vector<net::map_tile_flags_cache_map>> parsed = net::parse_map_tile_flags_blob(blob);
+		const std::size_t row_bytes = net::map_tile_flag_row_size;
+		const std::size_t expected_bytes =
+			u16_bytes + (u32_bytes + u16_bytes + 2 * row_bytes) + (u32_bytes + u16_bytes + row_bytes);
+		check(blob.size() == expected_bytes && parsed.has_value() && parsed->size() == 2 &&
+		          (*parsed)[0].map_id == first_map_id && (*parsed)[0].rows.size() == 2 &&
+		          (*parsed)[0].rows[0] ==
+		              net::map_tile_flag_cache_row{.x = padded_x, .y = padded_y,
+		                                           .flag_id = static_cast<std::uint8_t>(game::tile_flag::no_damage)} &&
+		          (*parsed)[0].rows[1] ==
+		              net::map_tile_flag_cache_row{.x = farm_x, .y = farm_y,
+		                                           .flag_id = static_cast<std::uint8_t>(game::tile_flag::farm)} &&
+		          (*parsed)[1].map_id == second_map_id && (*parsed)[1].rows.size() == 1 &&
+		          net::serialize_map_tile_flags_blob(*parsed) == blob,
+		      "tile flags: the map_tile_flags blob is built from the applied planes and round-trips byte for byte");
+		check(static_cast<std::uint16_t>(net::cache_resource::map_tile_flags) == 29 &&
+		          !net::is_localized_cache_resource(net::cache_resource::map_tile_flags),
+		      "tile flags: cache resource 29, a structure resource");
+		const std::vector<std::uint8_t> short_body(blob.begin(), blob.end() - 1);
+		std::vector<std::uint8_t> trailing_body = blob;
+		trailing_body.push_back(0);
+		const std::vector<std::uint8_t> overlong_count = {1, 0, 0, 0, 0, 0, 0xff, 0xff};
+		const std::vector<std::uint8_t> zero_flag = {1, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0};
+		const std::optional<std::vector<net::map_tile_flags_cache_map>> none_listed =
+			net::parse_map_tile_flags_blob(net::serialize_map_tile_flags_blob({}).value_or(std::vector<std::uint8_t>{}));
+		check(!net::parse_map_tile_flags_blob(short_body).has_value() &&
+		          !net::parse_map_tile_flags_blob(trailing_body).has_value() &&
+		          !net::parse_map_tile_flags_blob({}).has_value() &&
+		          !net::parse_map_tile_flags_blob(overlong_count).has_value() &&
+		          !net::parse_map_tile_flags_blob(zero_flag).has_value() && none_listed.has_value() && none_listed->empty(),
+		      "tile flags: a short body, trailing bytes, an empty body, a row count past the body and a zero flag id all "
+		      "parse as nothing; zero maps is a valid blob");
+
+		std::vector<net::map_tile_flags_cache_map> too_many_maps(net::max_map_tile_flag_maps + 1);
+		for (net::map_tile_flags_cache_map& map : too_many_maps)
+		{
+			map.map_id = 1;
+		}
+		net::map_tile_flags_cache_map crowded;
+		crowded.map_id = 1;
+		crowded.rows.assign(net::max_map_tile_flags_per_map + 1, {.x = 0, .y = 0, .flag_id = 1});
+		std::vector<net::map_tile_flags_cache_map> over_blob_size;
+		for (std::size_t i = 0; i * net::max_map_tile_flags_per_map * net::map_tile_flag_row_size <= net::max_cache_blob_size;
+		     ++i)
+		{
+			net::map_tile_flags_cache_map full;
+			full.map_id = static_cast<std::uint32_t>(i + 1);
+			full.rows.assign(net::max_map_tile_flags_per_map, {.x = 0, .y = 0, .flag_id = 1});
+			over_blob_size.push_back(std::move(full));
+		}
+		net::map_tile_flags_cache_map zeroed;
+		zeroed.map_id = 1;
+		zeroed.rows.push_back({.x = 0, .y = 0, .flag_id = 0});
+		check(!net::serialize_map_tile_flags_blob(too_many_maps).has_value() &&
+		          !net::serialize_map_tile_flags_blob({crowded}).has_value() &&
+		          !net::serialize_map_tile_flags_blob(over_blob_size).has_value() &&
+		          !net::serialize_map_tile_flags_blob({zeroed}).has_value(),
+		      "tile flags: the serializer refuses more than 65535 maps, 65535 rows on a map, a blob over 1 MiB, and a zero flag id");
+
+		// 4. THE FILE: version 3 only, and nothing but blocked/water in the attribute plane (HB-0757). A synthetic 2x2
+		// map, uncompressed: header, three-field section table, then the two planes.
+		constexpr std::uint16_t synthetic_side = 2;
+		constexpr std::size_t synthetic_tiles = synthetic_side * synthetic_side;
+		constexpr std::uint16_t old_version = 2;
+		constexpr std::uint8_t stray_farm_bit = 0x02;
+		constexpr std::size_t stray_tile_x = 1;
+		constexpr std::size_t stray_tile_y = 1;
+		constexpr std::uint16_t synthetic_section_count = 2;
+		const auto synthetic_map = [&](std::uint16_t version, std::uint8_t stray_bits)
+		{
+			std::vector<std::uint8_t> bytes;
+			const auto put = [&bytes](std::uint64_t value, std::size_t width)
+			{
+				for (std::size_t k = 0; k < width; ++k)
+				{
+					bytes.push_back(static_cast<std::uint8_t>(value >> (k * hb::shared::units::bits_per_byte)));
+				}
+			};
+			bytes.insert(bytes.end(), game::map_magic.begin(), game::map_magic.end());
+			put(version, sizeof(std::uint16_t));
+			put(0, sizeof(std::uint16_t)); // flags
+			std::string name = "synthetic";
+			name.resize(game::map_internal_name_size, '\0');
+			bytes.insert(bytes.end(), name.begin(), name.end());
+			put(synthetic_side, sizeof(std::uint16_t));
+			put(synthetic_side, sizeof(std::uint16_t));
+			put(0, sizeof(std::uint64_t)); // content hash: not checked by the parser
+			put(synthetic_section_count, sizeof(std::uint16_t));
+			const std::size_t tile_id_bytes = synthetic_tiles * sizeof(std::uint16_t);
+			const std::size_t data_start = bytes.size() + synthetic_section_count * game::map_section_entry_size;
+			const auto put_entry = [&](game::map_section::id id, std::size_t offset, std::size_t size)
+			{
+				put(id, sizeof(std::uint16_t));
+				put(game::map_section_flags::none, sizeof(std::uint16_t));
+				put(offset, sizeof(std::uint32_t));
+				put(size, sizeof(std::uint32_t));
+				put(size, sizeof(std::uint32_t));
+			};
+			put_entry(game::map_section::tile_id, data_start, tile_id_bytes);
+			put_entry(game::map_section::attributes, data_start + tile_id_bytes, synthetic_tiles);
+			bytes.insert(bytes.end(), tile_id_bytes, 0);
+			std::vector<std::uint8_t> attributes(synthetic_tiles, game::map_flags::none);
+			attributes[0] = game::map_flags::blocked;
+			attributes[stray_tile_y * synthetic_side + stray_tile_x] = stray_bits;
+			bytes.insert(bytes.end(), attributes.begin(), attributes.end());
+			return bytes;
+		};
+		const auto parse_error = [](const std::vector<std::uint8_t>& bytes)
+		{
+			try
+			{
+				static_cast<void>(game::parse_map(bytes, "synthetic.map"));
+			}
+			catch (const std::runtime_error& error)
+			{
+				return std::string(error.what());
+			}
+			return std::string();
+		};
+		const std::string good_error = parse_error(synthetic_map(game::map_format_version, game::map_flags::water));
+		const std::string old_error = parse_error(synthetic_map(old_version, game::map_flags::water));
+		const std::string stray_error = parse_error(synthetic_map(game::map_format_version, stray_farm_bit));
+		const std::string stray_tile = std::format("({},{})", stray_tile_x, stray_tile_y);
+		check(good_error.empty() && old_error.find("synthetic.map") != std::string::npos &&
+		          old_error.find("version 2") != std::string::npos,
+		      "map file: a version 3 file parses; a version 2 file is refused, naming the map and its version");
+		check(stray_error.find("synthetic.map") != std::string::npos && stray_error.find(stray_tile) != std::string::npos,
+		      "map file: a version 3 file with a stray attribute bit is refused, naming the map and the first bad tile");
+		return check.ok();
+	}
+
+	bool map_service::self_test_shared_layouts()
+	{
+		namespace game = hb::shared::game;
+		hb::shared::util::self_test_checks check;
+
+		constexpr int side = 6;
+		constexpr std::uint16_t marker_tile = 7;
+		constexpr std::int64_t first_id = 11;
+		constexpr std::int64_t second_id = 12;
+		constexpr std::int64_t layout_id = 13;
+		constexpr std::int64_t unknown_id = 99;
+		const std::string first_name = "selftest_a";
+		const std::string second_name = "selftest_b";
+
+		// One layout read once, handed to two maps as two separate copies (as the loader does per map).
+		game::map_data layout;
+		layout.internal_name = "selftest_layout";
+		layout.width = side;
+		layout.height = side;
+		layout.tile_id.assign(static_cast<std::size_t>(side * side), marker_tile);
+		layout.attributes.assign(static_cast<std::size_t>(side * side), game::map_flags::none);
+		layout.content_hash = game::compute_map_content_hash(layout.tile_id, layout.attributes);
+
+		loaded_map first;
+		loaded_map second;
+		take_layout_tiles(first, layout, first_name);
+		take_layout_tiles(second, layout, second_name);
+		first.id = first_id;
+		second.id = second_id;
+		first.teleports.push_back({.x = 1, .y = 1, .dest_map_id = second_id});
+		second.teleports.push_back({.x = 4, .y = 4, .dest_map_id = first_id});
+		first.data.attributes[first.data.index(2, 2)] |= game::map_flags::blocked;
+
+		check(first.data.tile_id == second.data.tile_id && first.data.width == second.data.width &&
+		          first.data.height == second.data.height && first.data.content_hash == second.data.content_hash &&
+		          first.data.tile_id == layout.tile_id,
+		      "map layouts: two maps sharing one layout hold identical tiles");
+		check(first.id != second.id && first.data.internal_name == first_name && second.data.internal_name == second_name &&
+		          first.teleports[0].x != second.teleports[0].x && first.teleports[0].dest_map_id == second_id &&
+		          second.teleports[0].dest_map_id == first_id,
+		      "map layouts: the two maps keep separate ids, names and teleports");
+		check(first.data.is_blocked(2, 2) && !second.data.is_blocked(2, 2),
+		      "map layouts: each map owns its copy, so one map's runtime flags never reach the other");
+
+		std::unordered_map<std::int64_t, std::string> names = {
+			{first_id, first_name}, {second_id, second_name}, {layout_id, "selftest_layout"}};
+		check(layout_refusal({{first_id, layout_id}, {second_id, layout_id}}, names).empty(),
+		      "map layouts: two maps pointing at one layout map are sound");
+		check(layout_refusal({{first_id, unknown_id}}, names).find("not in hb_world") != std::string::npos,
+		      "map layouts: a layout id the catalog lacks is refused");
+		check(layout_refusal({{first_id, layout_id}, {layout_id, second_id}}, names).find("no chains") != std::string::npos,
+		      "map layouts: a layout map that itself has a layout is refused");
+		check(layout_refusal({{first_id, first_id}}, names).find("no chains") != std::string::npos,
+		      "map layouts: a map naming itself as its layout is refused");
+		return check.ok();
+	}
+
+	bool map_service::self_test_layouts_applied() const
+	{
+		hb::shared::util::self_test_checks check;
+		int shared_count = 0;
+		for (const auto& [map_id, layout_id] : m_layout_id_by_id)
+		{
+			const loaded_map* entry = active_of(map_id);
+			const loaded_map* layout = active_of(layout_id);
+			if (entry == nullptr || layout == nullptr)
+			{
+				continue; // an inactive pair is not loaded; the boot already checked its file
+			}
+			++shared_count;
+			check(entry->id != layout->id && entry->data.width == layout->data.width &&
+			          entry->data.height == layout->data.height && entry->data.tile_id == layout->data.tile_id &&
+			          entry->data.content_hash == layout->data.content_hash,
+			      std::format("map layouts: '{}' holds the tiles of its layout '{}'", label_of(map_id), label_of(layout_id)));
+		}
+		if (shared_count == 0)
+		{
+			log::warning("map layouts self-test: no loaded map has a layout (maps.layout_map_id unset?) - SKIPPED");
+		}
+		return check.ok();
+	}
+
 	bool map_service::self_test_catalog_reload()
 	{
 		namespace game = hb::shared::game;
@@ -1259,9 +1746,14 @@ namespace hb::server
 			{
 				continue;
 			}
-			std::uint8_t& attributes = loaded.data.attributes[loaded.data.index(x, y)];
-			attributes = static_cast<std::uint8_t>(on ? (attributes | game::map_flags::nodamage)
-			                                          : (attributes & ~game::map_flags::nodamage));
+			if (on)
+			{
+				game::set_tile_flag(loaded.data, x, y, game::tile_flag::no_damage);
+			}
+			else
+			{
+				game::clear_tile_flag(loaded.data, x, y, game::tile_flag::no_damage);
+			}
 			return true;
 		}
 		return false;

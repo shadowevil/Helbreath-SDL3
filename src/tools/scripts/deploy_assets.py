@@ -43,6 +43,8 @@ CLIENT_PROCESS_NAMES = ("client.exe", "client_d.exe")
 CLIENT_STALE_DIRS = ("sprites", "fonts", "sounds", "music", "maps", "db")
 # runtime-written client files are not stale: logistics.json is the client's bookkeeping (HB-0620)
 CLIENT_RUNTIME_JSON = ("logistics.json",)
+# the debug editors' authored overrides (tile, object footprint, shadow) are the user's work, never stale
+CLIENT_RUNTIME_JSON_SUFFIX = ".local.json"
 
 # robocopy returns 0-7 on success (8+ = failure)
 ROBOCOPY_FAILURE = 8
@@ -118,7 +120,8 @@ def deploy_client(destination: Path) -> None:
 	data_dir = destination / "data"
 	if data_dir.is_dir():
 		for entry in data_dir.iterdir():
-			if entry.is_file() and entry.suffix.lower() == ".json" and entry.name not in CLIENT_RUNTIME_JSON:
+			if (entry.is_file() and entry.suffix.lower() == ".json" and entry.name not in CLIENT_RUNTIME_JSON
+				and not entry.name.lower().endswith(CLIENT_RUNTIME_JSON_SUFFIX)):
 				remove_file(entry)
 	# the server's MySQL runtime never ships with the client
 	for dll in SERVER_RUNTIME_DLLS:

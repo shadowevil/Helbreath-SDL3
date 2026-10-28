@@ -7,6 +7,7 @@
 #include "sprite.h"
 
 #include "shared/game/profession.h" // profession_mining_id
+#include "shared/game/tile_flags.h"
 #include "shared/game/tile_geometry.h"
 #include "shared/net/protocol.h"
 #include "shared/util/log.h"
@@ -54,7 +55,7 @@ namespace hb::client
 			}
 			// HB-0648/HB-0750: a strike node (a tree too) takes the pointer only on its opaque pixels,
 			// so open ground past a trunk still moves (one lookup, rect-gated above)
-			if (art_ref.shadows != nullptr && is_strike_node(object))
+			if (art_ref.shadows != nullptr && (is_strike_node(object) || filter == object_pick_filter::opaque))
 			{
 				const std::size_t frame_now = object_frame_now(object, art_ref, m_ambient_life_seconds);
 				const int frame_x = static_cast<int>(std::floor(world_x - art_left));
@@ -76,6 +77,17 @@ namespace hb::client
 		return best;
 	}
 
+	std::span<const game::footprint_offset> in_game_screen::type_footprint(std::uint32_t gameobject_id) const
+	{
+#ifdef DEF_CLAUDE_TESTING
+		if (const footprint_override* edited = m_footprint_overrides.find(gameobject_id))
+		{
+			return edited->tiles; // HB-0755: the Object Editor's footprint replaces the cache's on this client
+		}
+#endif
+		return m_context.content.object_footprint_of(gameobject_id);
+	}
+
 	void in_game_screen::block_object_tiles([[maybe_unused]] std::uint32_t object_id, map_object& object)
 	{
 		if (object.depleted && !object.felled)
@@ -83,8 +95,7 @@ namespace hb::client
 			return; // HB-0645: a depleted node fading out blocks nothing (a footprint refresh must not restore it)
 		}
 		// HB-0750: a felled tree keeps its tiles blocked through its fade and as a stump (user: the tile stays blocked)
-		const std::span<const game::footprint_offset> tiles =
-			m_context.content.object_footprint_of(object.gameobject_id);
+		const std::span<const game::footprint_offset> tiles = type_footprint(object.gameobject_id);
 		object.footprint.assign(tiles.begin(), tiles.end());
 		if (object.footprint.empty())
 		{
@@ -143,6 +154,26 @@ namespace hb::client
 			object.footprint.clear();
 			block_object_tiles(object_id, object);
 		}
+	}
+
+	void in_game_screen::apply_server_tile_flags()
+	{
+		m_tile_flag_cache_generation =
+			m_context.content.generation_of({hb::shared::net::cache_resource::map_tile_flags});
+		game::clear_tile_flags(m_map);
+		if (m_map_id != 0) // an older server sends no id: the plane stays empty
+		{
+			for (const hb::shared::net::map_tile_flag_cache_row& row : m_context.content.map_tile_flags_of(m_map_id))
+			{
+				if (game::is_known_tile_flag_id(row.flag_id))
+				{
+					game::set_tile_flag(m_map, row.x, row.y, static_cast<game::tile_flag>(row.flag_id));
+				}
+			}
+		}
+#ifdef DEF_CLAUDE_TESTING
+		apply_flag_overrides();
+#endif
 	}
 
 #ifdef DEF_CLAUDE_TESTING

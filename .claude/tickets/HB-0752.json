@@ -1,7 +1,7 @@
 {
   "id": "HB-0752",
   "summary": "Map instancing: one map file per layout, loaded as several in-game maps (dedupe 22 duplicate map files)",
-  "status": "open",
+  "status": "in_progress",
   "severity": "low",
   "owner_area": "server",
   "target_patch": "next",
@@ -11,7 +11,7 @@
   ],
   "author": "user",
   "created": "2026-10-28T01:39:38Z",
-  "updated": "2026-10-28T01:45:10Z",
+  "updated": "2026-10-28T17:13:57Z",
   "links": {
     "commits": [],
     "files": [],

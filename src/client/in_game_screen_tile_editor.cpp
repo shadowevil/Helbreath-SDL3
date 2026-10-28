@@ -4,7 +4,9 @@
 
 #ifdef DEF_CLAUDE_TESTING
 
+#include "content_cache.h"
 #include "lang.h"
+#include "shared/game/tile_flags.h"
 #include "shared/util/log.h"
 #include "tile_editor_dialog.h"
 #include "world_colors.h"
@@ -22,6 +24,8 @@
 // tile_editor_dialog and the override model tile_overrides. Members declared in in_game_screen.h.
 namespace hb::client
 {
+
+	namespace game = hb::shared::game;
 
 	namespace
 	{
@@ -113,6 +117,56 @@ namespace hb::client
 	{
 		rebuild_teleport_tiles();
 		apply_blocked_overrides(false);
+		apply_server_tile_flags(); // refills the plane from the server's rows, then lays the flag overrides on it
+	}
+
+	void in_game_screen::apply_flag_overrides()
+	{
+		for (const flag_override_op& op : m_tile_overrides.flag_ops())
+		{
+			if (op.map_name != m_map_name)
+			{
+				continue;
+			}
+			if (!m_map.in_bounds(op.x, op.y))
+			{
+				hb::log::warning("tile overrides: flag ({},{}) is off the map {}; the entry is skipped", op.x, op.y,
+				                 op.map_name);
+				continue;
+			}
+			if (op.what == flag_override_op::kind::add)
+			{
+				game::set_tile_flag(m_map, op.x, op.y, op.flag);
+			}
+			else
+			{
+				game::clear_tile_flag(m_map, op.x, op.y, op.flag);
+			}
+		}
+	}
+
+	tile_flag_report in_game_screen::tile_flag_state(int x, int y) const
+	{
+		tile_flag_report report;
+		if (!m_map.in_bounds(x, y))
+		{
+			return report;
+		}
+		report.no_damage = game::has_tile_flag(m_map, x, y, game::tile_flag::no_damage);
+		report.farm = game::has_tile_flag(m_map, x, y, game::tile_flag::farm);
+		if (m_map_id != 0)
+		{
+			for (const hb::shared::net::map_tile_flag_cache_row& row : m_context.content.map_tile_flags_of(m_map_id))
+			{
+				if (row.x != x || row.y != y)
+				{
+					continue;
+				}
+				report.server_no_damage = report.server_no_damage || row.flag_id == static_cast<std::uint8_t>(game::tile_flag::no_damage);
+				report.server_farm = report.server_farm || row.flag_id == static_cast<std::uint8_t>(game::tile_flag::farm);
+			}
+		}
+		return report;
 	}
 
 	tile_block_report in_game_screen::tile_block_state(int x, int y) const
@@ -218,6 +272,7 @@ namespace hb::client
 		wiring.table = &m_teleport_table;
 		wiring.map_name = &m_map_name;
 		wiring.block_report = [this](int x, int y) { return tile_block_state(x, y); };
+		wiring.flag_report = [this](int x, int y) { return tile_flag_state(x, y); };
 		wiring.on_changed = [this]() { apply_tile_overrides(); };
 		wiring.on_clear_request = [this]() { ask_teleport_clear(); };
 		editor->configure(std::move(wiring));
@@ -335,28 +390,16 @@ namespace hb::client
 
 	void in_game_screen::draw_teleport_override_marks(renderer& target)
 	{
-		const int origin_x = m_camera.origin_x();
-		const int origin_y = m_camera.origin_y();
-		const auto outline = [&](int tile_x, int tile_y, const color& ink, int inset)
-		{
-			const int left = origin_x + tile_x * tile_pixels + inset;
-			const int top = origin_y + tile_y * tile_pixels + inset;
-			const int side = tile_pixels - 2 * inset;
-			target.fill_rect(rect{left, top, side, 1}, ink);
-			target.fill_rect(rect{left, top + side - 1, side, 1}, ink);
-			target.fill_rect(rect{left, top, 1, side}, ink);
-			target.fill_rect(rect{left + side - 1, top, 1, side}, ink);
-		};
 		for (const teleport_override_op& op : m_tile_overrides.ops())
 		{
 			if (op.map_name != m_map_name)
 			{
 				continue;
 			}
-			outline(op.x, op.y,
-			        op.what == teleport_override_op::kind::add ? world_colors::debug_teleport_added
-			                                                   : world_colors::debug_teleport_removed,
-			        0);
+			draw_tile_outline(target, op.x, op.y,
+			                  op.what == teleport_override_op::kind::add ? world_colors::debug_teleport_added
+			                                                             : world_colors::debug_teleport_removed,
+			                  0);
 		}
 		// blocked edits sit inset, so they never read as a teleport's outline
 		for (const blocked_override_op& op : m_tile_overrides.blocked_ops())
@@ -365,15 +408,16 @@ namespace hb::client
 			{
 				continue;
 			}
-			outline(op.x, op.y,
-			        op.what == blocked_override_op::kind::add ? world_colors::debug_block_added
-			                                                  : world_colors::debug_block_removed,
-			        blocked_outline_inset);
+			draw_tile_outline(target, op.x, op.y,
+			                  op.what == blocked_override_op::kind::add ? world_colors::debug_block_added
+			                                                            : world_colors::debug_block_removed,
+			                  blocked_outline_inset);
 		}
 		const auto* editor = m_dialogs.find_as<tile_editor_dialog>(dialog_id::tile_editor);
 		if (editor != nullptr && editor->picked().has_value())
 		{
-			outline(editor->picked()->first, editor->picked()->second, world_colors::debug_teleport_pick, 0);
+			draw_tile_outline(target, editor->picked()->first, editor->picked()->second, world_colors::debug_teleport_pick,
+			                  0);
 		}
 	}
 

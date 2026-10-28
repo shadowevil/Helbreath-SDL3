@@ -1,4 +1,4 @@
-#include "shadow_editor_dialog.h"
+#include "object_editor_dialog.h"
 
 #ifdef DEF_CLAUDE_TESTING
 
@@ -15,6 +15,7 @@
 #include <format>
 #include <optional>
 #include <span>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -74,10 +75,28 @@ namespace hb::client
 		{
 			entry.*member = scale_of(value);
 		}
+
+		// one press-and-release kit button: true when it took the event, the action run on activation. The owner type
+		// comes from the action alone, so a base-class action (request_close) binds the derived dialog.
+		template <typename owner_type>
+		bool press_button(kit_button& button, const event& incoming, screen_context& ctx,
+		                  std::type_identity_t<owner_type>& owner, void (owner_type::*action)())
+		{
+			bool activated = false;
+			if (!button.handle_event(incoming, ctx.audio, activated))
+			{
+				return false;
+			}
+			if (activated)
+			{
+				(owner.*action)();
+			}
+			return true;
+		}
 	} // namespace
 
-	shadow_editor_dialog::shadow_editor_dialog()
-		: closable_dialog(dialog_id::shadow_editor, std::string(lang::get("shadow_editor.title")), dialog_tier::normal),
+	object_editor_dialog::object_editor_dialog()
+		: closable_dialog(dialog_id::object_editor, std::string(lang::get("object_editor.title")), dialog_tier::normal),
 		  m_knobs{{
 			  {"contact_row", "shadow_editor.contact_row", 0, row_knob_high, 1, &row_of<&caster::contact_row>,
 			   &set_row<&caster::contact_row>},
@@ -99,17 +118,52 @@ namespace hb::client
 		m_time.set_range(0.0f, 1.0f, time_step);
 	}
 
-	void shadow_editor_dialog::configure(std::uint16_t display_id, double time01)
+	void object_editor_dialog::configure(std::uint16_t display_id, std::uint32_t gameobject_id, std::size_t placements,
+	                                     double time01)
 	{
 		m_display_id = display_id;
+		m_gameobject_id = gameobject_id;
+		m_placements = placements;
 		m_heading = std::vformat(lang::get("shadow_editor.target"), std::make_format_args(m_display_id));
+		m_type_text = std::vformat(lang::get("object_editor.footprint_type"),
+		                           std::make_format_args(m_gameobject_id, m_display_id, m_placements));
 		m_status.clear();
 		m_time.set_value(static_cast<float>(time01));
 		m_time_text = time_text(m_time.value());
 		pull_entry();
+		rebuild_footprint_text();
 	}
 
-	void shadow_editor_dialog::pull_entry()
+	void object_editor_dialog::set_footprint_actions(std::function<void()> on_revert_type,
+	                                                 std::function<void()> on_clear_request)
+	{
+		m_on_revert_type = std::move(on_revert_type);
+		m_on_clear_request = std::move(on_clear_request);
+	}
+
+	void object_editor_dialog::set_footprint_view(const footprint_view& view)
+	{
+		m_footprint = view;
+		rebuild_footprint_text();
+	}
+
+	void object_editor_dialog::rebuild_footprint_text()
+	{
+		if (!m_footprint.cache_held)
+		{
+			m_tiles_text = std::string(lang::get("object_editor.footprint_no_cache"));
+		}
+		else
+		{
+			m_tiles_text = std::vformat(lang::get(m_footprint.edited ? "object_editor.footprint_tiles_edited"
+			                                                         : "object_editor.footprint_tiles"),
+			                            std::make_format_args(m_footprint.tiles));
+		}
+		m_revert_type.set_enabled(m_footprint.edited);
+		m_clear.set_enabled(m_footprint.edited_types > 0);
+	}
+
+	void object_editor_dialog::pull_entry()
 	{
 		const caster* live = object_shadows::find(m_display_id);
 		m_entry = live != nullptr ? *live : caster{};
@@ -121,41 +175,42 @@ namespace hb::client
 		refresh_buttons();
 	}
 
-	void shadow_editor_dialog::refresh_buttons()
+	void object_editor_dialog::refresh_buttons()
 	{
 		m_add.set_enabled(!m_entry.casts);
 		m_remove.set_enabled(m_entry.casts);
 	}
 
-	void shadow_editor_dialog::push_edit()
+	void object_editor_dialog::push_edit()
 	{
 		object_shadows::set_session_edit(m_display_id, m_entry);
 		m_status.clear();
 		refresh_buttons();
 	}
 
-	void shadow_editor_dialog::apply_knob(knob_row& row, int steps)
+	void object_editor_dialog::apply_knob(knob_row& row, int steps)
 	{
-		const int value = std::clamp(row.get(m_entry) + steps * row.step, row.low, row.high);
+		const int low = std::min(row.low, row.high); // a clamp with low above high is undefined
+		const int value = std::clamp(row.get(m_entry) + steps * row.step, low, row.high);
 		row.set(m_entry, value);
 		push_edit();
 	}
 
-	void shadow_editor_dialog::add_shadow()
+	void object_editor_dialog::add_shadow()
 	{
 		m_entry.casts = true;
 		m_casts.set_value(true);
 		push_edit();
 	}
 
-	void shadow_editor_dialog::remove_shadow()
+	void object_editor_dialog::remove_shadow()
 	{
 		m_entry.casts = false;
 		m_casts.set_value(false);
 		push_edit();
 	}
 
-	void shadow_editor_dialog::save()
+	void object_editor_dialog::save()
 	{
 		std::string error;
 		if (object_shadows::save_local_overlay(error))
@@ -169,29 +224,53 @@ namespace hb::client
 		pull_entry();
 	}
 
-	void shadow_editor_dialog::revert()
+	void object_editor_dialog::revert()
 	{
 		static_cast<void>(object_shadows::reload()); // the overlay file over the archive: every unsaved edit gone
 		pull_entry();
 		m_status = std::string(lang::get("shadow_editor.reverted"));
 	}
 
-	std::string shadow_editor_dialog::time_text(double time01)
+	void object_editor_dialog::revert_type()
+	{
+		if (m_on_revert_type)
+		{
+			m_on_revert_type();
+		}
+	}
+
+	void object_editor_dialog::clear_request()
+	{
+		if (m_on_clear_request)
+		{
+			m_on_clear_request();
+		}
+	}
+
+	std::string object_editor_dialog::time_text(double time01)
 	{
 		return std::to_string(static_cast<int>(std::lround(time01 * percent_factor)));
 	}
 
-	void shadow_editor_dialog::on_open(screen_context& ctx)
+	std::vector<std::string> object_editor_dialog::tab_labels() const
 	{
-		// the rows stack with layout_page's walk: id line, casts, the knobs, time, status, two button rows
+		return {std::string(lang::get("object_editor.page_shadow")), std::string(lang::get("object_editor.page_footprint"))};
+	}
+
+	void object_editor_dialog::on_open(screen_context& ctx)
+	{
+		// the Shadow tab's rows stack with layout_shadow's walk: id line, casts, the knobs, time, status, two button
+		// rows; the Footprint tab is shorter, so the Shadow tab sizes the panel
 		const int label_h = ctx.dialog_font_label.get_line_height();
 		const int button_h = m_save.frame_size().height;
 		m_content_h = pad + label_h + line_gap + row_h + static_cast<int>(knob_count) * row_h + row_h + line_gap +
 		              label_h + line_gap + button_h + line_gap + button_h + pad;
+		const int footprint_h = pad + footprint_text_lines * (label_h + line_gap) + button_h + pad;
+		m_content_h = std::max(m_content_h, footprint_h);
 		set_content_size(content_w, m_content_h, ctx);
 	}
 
-	void shadow_editor_dialog::update(double step_seconds)
+	void object_editor_dialog::update(double step_seconds)
 	{
 		dialog::update(step_seconds);
 		for (knob_row& row : m_knobs)
@@ -204,17 +283,29 @@ namespace hb::client
 		}
 	}
 
-	bool shadow_editor_dialog::page_is_capturing() const
+	bool object_editor_dialog::page_is_capturing() const
 	{
 		return std::ranges::any_of(m_knobs, [](const knob_row& row) { return row.stepper.holding(); });
 	}
 
-	int shadow_editor_dialog::page_content_height(int /*page*/) const
+	int object_editor_dialog::page_content_height(int /*page*/) const
 	{
 		return m_content_h;
 	}
 
-	void shadow_editor_dialog::layout_page(int /*page*/, const rect& area, int /*top_y*/, screen_context& ctx)
+	void object_editor_dialog::layout_page(int page, const rect& area, int /*top_y*/, screen_context& ctx)
+	{
+		if (page == footprint_page_index)
+		{
+			layout_footprint(area, ctx);
+		}
+		else
+		{
+			layout_shadow(area, ctx);
+		}
+	}
+
+	void object_editor_dialog::layout_shadow(const rect& area, screen_context& ctx)
 	{
 		int y = area.y + pad + ctx.dialog_font_label.get_line_height() + line_gap;
 
@@ -247,7 +338,27 @@ namespace hb::client
 		                              kit_button::pair_gap);
 	}
 
-	void shadow_editor_dialog::render_contents(renderer& target, int /*page*/, const rect& area, screen_context& ctx)
+	void object_editor_dialog::layout_footprint(const rect& area, screen_context& ctx)
+	{
+		const int label_h = ctx.dialog_font_label.get_line_height();
+		const int y = area.y + pad + footprint_text_lines * (label_h + line_gap);
+		std::array<kit_button*, 3> row{&m_revert_type, &m_clear, &m_footprint_close};
+		kit_button::place_centred_row(std::span<kit_button* const>(row), area, y, kit_button::pair_gap);
+	}
+
+	void object_editor_dialog::render_contents(renderer& target, int page, const rect& area, screen_context& ctx)
+	{
+		if (page == footprint_page_index)
+		{
+			render_footprint(target, area, ctx);
+		}
+		else
+		{
+			render_shadow(target, area, ctx);
+		}
+	}
+
+	void object_editor_dialog::render_shadow(renderer& target, const rect& area, screen_context& ctx)
 	{
 		font& label = ctx.dialog_font_label;
 		font& body = ctx.dialog_font_regular;
@@ -280,24 +391,49 @@ namespace hb::client
 		m_close.render(target, buttons, ctx.dialog_button_faces(), lang::get("shadow_editor.close"));
 	}
 
-	bool shadow_editor_dialog::handle_page_event(const event& incoming, int /*page*/, screen_context& ctx)
+	void object_editor_dialog::render_footprint(renderer& target, const rect& area, screen_context& ctx)
 	{
-		bool activated = false;
-		const auto press = [&](kit_button& button, void (shadow_editor_dialog::*action)())
-		{
-			if (!button.handle_event(incoming, ctx.audio, activated))
-			{
-				return false;
-			}
-			if (activated)
-			{
-				(this->*action)();
-			}
-			return true;
-		};
-		if (press(m_add, &shadow_editor_dialog::add_shadow) || press(m_remove, &shadow_editor_dialog::remove_shadow) ||
-		    press(m_revert, &shadow_editor_dialog::revert) || press(m_save, &shadow_editor_dialog::save) ||
-		    press(m_close, &shadow_editor_dialog::request_close))
+		font& label = ctx.dialog_font_label;
+		font& body = ctx.dialog_font_regular;
+		const int step = label.get_line_height() + line_gap;
+		int y = area.y + pad;
+		label.draw_text_centered(target, m_type_text, area.x, area.width, y, ui_colors::panel_hint);
+		y += step;
+		body.draw_text_centered(target, m_tiles_text, area.x, area.width, y, ui_colors::panel_body);
+		y += step;
+		body.draw_text_centered(target, lang::get("object_editor.footprint_hint"), area.x, area.width, y,
+		                        ui_colors::panel_body);
+		y += step;
+		body.draw_text_centered(target, lang::get("object_editor.footprint_pick_hint"), area.x, area.width, y,
+		                        ui_colors::panel_body);
+		y += step;
+		label.draw_text_centered(target, m_status, area.x, area.width, y, ui_colors::panel_hint);
+
+		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
+		m_revert_type.render(target, buttons, ctx.dialog_button_faces(), lang::get("object_editor.footprint_revert"));
+		m_clear.render(target, buttons, ctx.dialog_button_faces(), lang::get("object_editor.footprint_clear"));
+		m_footprint_close.render(target, buttons, ctx.dialog_button_faces(), lang::get("shadow_editor.close"));
+	}
+
+	bool object_editor_dialog::handle_page_event(const event& incoming, int page, screen_context& ctx)
+	{
+		return page == footprint_page_index ? handle_footprint_event(incoming, ctx) : handle_shadow_event(incoming, ctx);
+	}
+
+	bool object_editor_dialog::handle_footprint_event(const event& incoming, screen_context& ctx)
+	{
+		return press_button(m_revert_type, incoming, ctx, *this, &object_editor_dialog::revert_type) ||
+		       press_button(m_clear, incoming, ctx, *this, &object_editor_dialog::clear_request) ||
+		       press_button(m_footprint_close, incoming, ctx, *this, &object_editor_dialog::request_close);
+	}
+
+	bool object_editor_dialog::handle_shadow_event(const event& incoming, screen_context& ctx)
+	{
+		if (press_button(m_add, incoming, ctx, *this, &object_editor_dialog::add_shadow) ||
+		    press_button(m_remove, incoming, ctx, *this, &object_editor_dialog::remove_shadow) ||
+		    press_button(m_revert, incoming, ctx, *this, &object_editor_dialog::revert) ||
+		    press_button(m_save, incoming, ctx, *this, &object_editor_dialog::save) ||
+		    press_button(m_close, incoming, ctx, *this, &object_editor_dialog::request_close))
 		{
 			return true;
 		}
@@ -338,8 +474,17 @@ namespace hb::client
 		return false;
 	}
 
-	void shadow_editor_dialog::agent_page_widgets(std::vector<agent_widget>& out, screen_context& /*ctx*/)
+	void object_editor_dialog::agent_page_widgets(std::vector<agent_widget>& out, screen_context& /*ctx*/)
 	{
+		if (footprint_page())
+		{
+			add_widget(out, "footprint_revert", widget_kind::button, lang::get("object_editor.footprint_revert"),
+			           m_revert_type.bounds(), m_revert_type.enabled());
+			add_widget(out, "footprint_clear", widget_kind::button, lang::get("object_editor.footprint_clear"),
+			           m_clear.bounds(), m_clear.enabled());
+			add_widget(out, "done", widget_kind::button, lang::get("shadow_editor.close"), m_footprint_close.bounds());
+			return;
+		}
 		add_widget_value(out, "casts", widget_kind::checkbox, lang::get("shadow_editor.casts"), m_casts.bounds(),
 		                 std::string(checkbox_value(m_casts.value())));
 		for (const knob_row& row : m_knobs)
@@ -353,8 +498,11 @@ namespace hb::client
 		}
 		add_widget_value(out, "time", widget_kind::slider, lang::get("shadow_editor.time"), m_time.bounds(),
 		                 m_time_text);
-		out.back().track = m_time.track_rect();
-		out.back().thumb = m_time.thumb_rect();
+		if (!out.empty())
+		{
+			out.back().track = m_time.track_rect();
+			out.back().thumb = m_time.thumb_rect();
+		}
 		add_widget(out, "add", widget_kind::button, lang::get("shadow_editor.add"), m_add.bounds(), m_add.enabled());
 		add_widget(out, "remove", widget_kind::button, lang::get("shadow_editor.remove"), m_remove.bounds(),
 		           m_remove.enabled());
@@ -363,13 +511,16 @@ namespace hb::client
 		add_widget(out, "done", widget_kind::button, lang::get("shadow_editor.close"), m_close.bounds());
 	}
 
-	void shadow_editor_dialog::cancel_page_press()
+	void object_editor_dialog::cancel_page_press()
 	{
 		m_add.cancel_press();
 		m_remove.cancel_press();
 		m_revert.cancel_press();
 		m_save.cancel_press();
 		m_close.cancel_press();
+		m_revert_type.cancel_press();
+		m_clear.cancel_press();
+		m_footprint_close.cancel_press();
 		m_casts.cancel_press();
 		m_time.cancel_press();
 		for (knob_row& row : m_knobs)

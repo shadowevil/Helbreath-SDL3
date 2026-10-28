@@ -916,6 +916,12 @@ namespace hb::shared::net
 		// APPENDED (HB-0751), the LAST field (after server_window), optional on read: hb::shared::game::holiday active
 		// now; the client re-skins the indoor floors. An older server leaves it 0 (none).
 		std::uint8_t holiday = 0;
+		// APPENDED (HB-0752), the LAST field, optional on read: the map whose .map file holds this map's tiles (maps that
+		// share one layout). Fixed map_name_size; empty = the map's own file (same as map_name).
+		std::string layout_name; // <= map_name_size
+		// APPENDED (HB-0757), the LAST field, after layout_name, optional on read (absent = 0): the map's OWN hb_world id (never
+		// the layout's), the key of its rows in the map_tile_flags cache.
+		std::uint32_t map_id = 0;
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<world_enter_response> deserialize(const message& received);
@@ -1983,6 +1989,10 @@ namespace hb::shared::net
 		// strings (HB-0666): EVERY localization namespace no other loc_* resource claims ('gameobject.*', ...), so a new
 		// namespace ships without a new resource - world-enter phase.
 		loc_other = 28,
+		// structure (HB-0757): the server-owned tile flags per map (serialize_map_tile_flags_blob) - world-enter phase.
+		// SUPPLIED by the world server from the flags it applied, never rebuilt from hb_world. Keyed on the map's OWN
+		// id, so maps that share a layout flag independently.
+		map_tile_flags = 29,
 	};
 	// Whether a resource is a per-locale localization slice. An explicit list: the old id bands (structure 1..9,
 	// strings 10..19) ran out, so the id alone no longer says.
@@ -2194,6 +2204,30 @@ namespace hb::shared::net
 		std::uint8_t no_see_through = 0;
 	};
 
+	// The map_tile_flags cache (HB-0757): per map, the tiles that carry a server-owned flag (game::tile_flag ids =
+	// hb_world tile_flag_kinds.id). Maps with no flag are not listed.
+	struct map_tile_flag_cache_row
+	{
+		std::uint16_t x = 0;
+		std::uint16_t y = 0;
+		std::uint8_t flag_id = 0; // never 0; an id this build does not know is carried through and ignored by readers
+
+		[[nodiscard]] bool operator==(const map_tile_flag_cache_row&) const = default;
+	};
+	struct map_tile_flags_cache_map
+	{
+		std::uint32_t map_id = 0; // hb_world maps.id
+		std::vector<map_tile_flag_cache_row> rows;
+
+		[[nodiscard]] bool operator==(const map_tile_flags_cache_map&) const = default;
+	};
+	// Caps, both a u16 count on the wire; the whole blob must also fit max_cache_blob_size. Over any of them the
+	// serializer refuses (nullopt) and the parser rejects.
+	inline constexpr std::size_t max_map_tile_flag_maps = max_cache_rows;
+	inline constexpr std::size_t max_map_tile_flags_per_map = max_cache_rows;
+	// Row bytes on the wire: u16 x, u16 y, u8 flag_id.
+	inline constexpr std::size_t map_tile_flag_row_size = 2 * sizeof(std::uint16_t) + sizeof(std::uint8_t);
+
 	// The NPC dialogue STRUCTURE as its cache carries it (.claude/design/decisions/npc-dialogue.md); internal names
 	// build the 'dialogue.<name>.body/.label' keys, and the text rides loc_dialogue.
 	struct npc_offering_row // one top-level button of an NPC's interaction menu
@@ -2280,6 +2314,14 @@ namespace hb::shared::net
 	[[nodiscard]] std::vector<std::uint8_t> serialize_object_footprints_blob(
 		const std::vector<object_footprint_cache_row>& rows);
 	[[nodiscard]] std::vector<object_footprint_cache_row> parse_object_footprints_blob(
+		std::span<const std::uint8_t> bytes);
+
+	// u16 map_count, then per map: u32 map_id, u16 row_count, row_count x (u16 x, u16 y, u8 flag_id). Callers sort maps by
+	// id and rows by (y, x, flag_id) for stable bytes. nullopt = over a cap above or a zero flag_id.
+	[[nodiscard]] std::optional<std::vector<std::uint8_t>> serialize_map_tile_flags_blob(
+		const std::vector<map_tile_flags_cache_map>& maps);
+	// nullopt = a short body, trailing bytes, a count over a cap, or a zero flag_id (the client keeps no flags then).
+	[[nodiscard]] std::optional<std::vector<map_tile_flags_cache_map>> parse_map_tile_flags_blob(
 		std::span<const std::uint8_t> bytes);
 
 	// One appearance colour as the appearance_colors cache carries it (HB-0442, HB-0569); 10 bytes on the wire.
@@ -4134,6 +4176,10 @@ namespace hb::shared::net
 		std::int16_t y = 0;
 		std::uint8_t direction = 0;
 		std::uint8_t damage_allowed = 1; // 0 = the destination map is a no-combat safe zone (cursor suppression)
+		// APPENDED (HB-0752), optional on read: the map whose .map file holds the tiles; empty = map_name's own file.
+		std::string layout_name; // <= map_name_size
+		// APPENDED (HB-0757), after layout_name, optional on read (absent = 0): the destination map's OWN hb_world id.
+		std::uint32_t map_id = 0;
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<world_warp> deserialize(const message& received);
