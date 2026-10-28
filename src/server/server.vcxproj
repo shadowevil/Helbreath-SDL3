@@ -53,6 +53,7 @@
     <ClCompile Include="world_runtime_self_test_cast_on_attack.cpp" />
     <ClCompile Include="world_runtime_self_test_invulnerable.cpp" />
     <ClCompile Include="world_runtime_self_test_god_mode.cpp" />
+    <ClCompile Include="world_runtime_self_test_holidays.cpp" />
     <ClCompile Include="world_runtime_self_test_paths.cpp" />
     <ClCompile Include="world_runtime_self_test_swings.cpp" />
     <ClCompile Include="world_runtime_self_test_dyes.cpp" />
@@ -75,6 +76,7 @@
     <ClCompile Include="chat_commands\cmd_set_stats.cpp" />
     <ClCompile Include="chat_commands\cmd_learn_spell.cpp" />
     <ClCompile Include="chat_commands\cmd_forget_spell.cpp" />
+    <ClCompile Include="chat_commands\cmd_holiday.cpp" />
     <ClCompile Include="chat_commands\command_target.cpp" />
     <ClCompile Include="world_runtime_gm_character.cpp" />
     <ClCompile Include="world_runtime_self_test_gm_character.cpp" />
@@ -102,6 +104,7 @@
     <ClCompile Include="persistence_worker.cpp" />
     <ClCompile Include="schema_identity.cpp" />
     <ClCompile Include="shop_service.cpp" />
+    <ClCompile Include="holiday_schedule.cpp" />
     <ClCompile Include="sky_service.cpp" />
     <ClCompile Include="spell_service.cpp" />
     <ClCompile Include="spell_shop_service.cpp" />
@@ -198,6 +201,7 @@
     <ClInclude Include="chat_commands\cmd_set_stats.h" />
     <ClInclude Include="chat_commands\cmd_learn_spell.h" />
     <ClInclude Include="chat_commands\cmd_forget_spell.h" />
+    <ClInclude Include="chat_commands\cmd_holiday.h" />
     <ClInclude Include="chat_commands\command_target.h" />
     <ClInclude Include="chat_commands\cmd_to.h" />
     <ClInclude Include="chat_commands\cmd_reply.h" />
@@ -234,6 +238,7 @@
     <ClInclude Include="server_services.h" />
     <ClInclude Include="service_util.h" />
     <ClInclude Include="shop_service.h" />
+    <ClInclude Include="holiday_schedule.h" />
     <ClInclude Include="sky_service.h" />
     <ClInclude Include="spell_service.h" />
     <ClInclude Include="spell_shop_service.h" />

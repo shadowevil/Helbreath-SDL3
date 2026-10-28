@@ -136,6 +136,8 @@ def deploy_server(destination: Path) -> None:
 	# HB-0582: DEV-only server files (the test spawns file). The server reads them on a DEV build only; the demo
 	# package copies an explicit file list and never takes this folder.
 	robo(STAGE / "server" / "dev", destination / "dev", ["/MIR"])
+	# HB-0751: authored server data files (holidays.json), read from <assets>/data at world boot.
+	robo(STAGE / "server" / "data", destination / "data", ["/MIR"])
 	# The MySQL client runtime (external/mysql/mysql.props says why it is not copied by the build).
 	robo(MYSQL_RUNTIME_DIR, destination, list(SERVER_RUNTIME_DLLS))
 	# robocopy skips a missing source file silently; a server without these fails before it can log why

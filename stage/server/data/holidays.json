@@ -1,0 +1,29 @@
+{
+	"holidays": [
+		{
+			"holiday": "carnival",
+			"easter_from": -52,
+			"easter_to": -47
+		},
+		{
+			"holiday": "easter",
+			"easter_from": -2,
+			"easter_to": 1
+		},
+		{
+			"holiday": "halloween",
+			"from": "10-24",
+			"to": "10-31"
+		},
+		{
+			"holiday": "day_of_dead",
+			"from": "11-01",
+			"to": "11-02"
+		},
+		{
+			"holiday": "christmas",
+			"from": "12-18",
+			"to": "12-26"
+		}
+	]
+}

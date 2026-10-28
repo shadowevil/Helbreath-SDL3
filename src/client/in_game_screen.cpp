@@ -457,6 +457,7 @@ namespace hb::client
 #ifdef DEF_CLAUDE_TESTING
 		m_creature_spawns.clear();
 #endif
+		set_active_holiday(spawn.holiday); // before the first map load, so its atlas is built with the right ground
 		load_world_map();
 	}
 
@@ -670,6 +671,57 @@ namespace hb::client
 		}
 	}
 
+	void in_game_screen::build_ground_atlas(tile_sheet_cache& sheets)
+	{
+		// An active holiday re-skins building-interior ground; its overlay loads once and is reused across maps.
+		// A failed overlay load is not retried until the holiday changes: the base floor shows meanwhile.
+		if (m_active_holiday != hb::shared::game::holiday::none && m_loaded_holiday != m_active_holiday)
+		{
+			const std::string tag(hb::shared::game::holiday_tag(m_active_holiday));
+			m_holiday_tiles.load(m_context.archives, tag);
+			m_loaded_holiday = m_active_holiday;
+		}
+		tile_sheet_set* overlay_sheets = nullptr;
+		const std::unordered_map<std::uint16_t, hb::shared::game::tile_sheet_cell>* overlay_cells = nullptr;
+		if (m_active_holiday != hb::shared::game::holiday::none && m_holiday_tiles.is_loaded())
+		{
+			overlay_sheets = &m_holiday_tiles.sheets();
+			overlay_cells = &m_holiday_tiles.cells();
+		}
+		m_map_ready = m_tiles.build(m_context.target, sheets, m_map.tile_id, overlay_sheets, overlay_cells);
+	}
+
+	void in_game_screen::set_active_holiday(std::uint8_t wire_value)
+	{
+		// a value this build does not know maps to none (holiday_tag answers "none" for it)
+		const auto requested = static_cast<hb::shared::game::holiday>(wire_value);
+		const bool known = requested == hb::shared::game::holiday::none
+		                   || hb::shared::game::holiday_tag(requested) != hb::shared::game::holiday_tag(hb::shared::game::holiday::none);
+		const hb::shared::game::holiday next = known ? requested : hb::shared::game::holiday::none;
+		if (next == m_active_holiday)
+		{
+			return;
+		}
+		m_active_holiday = next;
+		if (!m_map_ready)
+		{
+			return; // no map up yet (entry burst) or its tiles failed: the next map load picks it up
+		}
+		// The loaded map is kept; only its ground atlas is rebuilt, the same call a map load makes.
+		try
+		{
+			const tile_sheet_load_scope load_scope;
+			tile_sheet_cache& sheets = m_context.world.tiles;
+			build_ground_atlas(sheets);
+			sheets.trim();
+		}
+		catch (const std::exception& error)
+		{
+			hb::log::warning("holiday re-skin failed: {}", error.what());
+			m_map_ready = false; // the atlas was reset before the throw: never draw a half-built one
+		}
+	}
+
 	void in_game_screen::load_world_map()
 	{
 		// The tile layout is a local asset; a missing or broken map is non-fatal, so this never throws.
@@ -694,24 +746,10 @@ namespace hb::client
 			}
 			build_path_regions();
 
-			// An active holiday re-skins building-interior ground; its overlay loads once and is reused across maps.
-			if (m_active_holiday != hb::shared::game::holiday::none && m_loaded_holiday != m_active_holiday)
-			{
-				const std::string tag(hb::shared::game::holiday_tag(m_active_holiday));
-				m_holiday_tiles.load(m_context.archives, tag);
-				m_loaded_holiday = m_active_holiday;
-			}
-			tile_sheet_set* overlay_sheets = nullptr;
-			const std::unordered_map<std::uint16_t, hb::shared::game::tile_sheet_cell>* overlay_cells = nullptr;
-			if (m_active_holiday != hb::shared::game::holiday::none && m_holiday_tiles.is_loaded())
-			{
-				overlay_sheets = &m_holiday_tiles.sheets();
-				overlay_cells = &m_holiday_tiles.cells();
-			}
 #ifdef DEF_CLAUDE_TESTING
 			const auto load_t1 = std::chrono::steady_clock::now();
 #endif
-			m_map_ready = m_tiles.build(m_context.target, sheets, m_map.tile_id, overlay_sheets, overlay_cells);
+			build_ground_atlas(sheets);
 			// before the trim: the water reads its rocky tiles' art from the sheets the atlas just decoded. Off, it
 			// keeps nothing; turned on later, the world draw reads the map then (draw_map's caller)
 			if (m_context.graphics.animated_water)

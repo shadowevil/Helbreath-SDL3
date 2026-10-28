@@ -264,6 +264,8 @@ namespace hb::shared::net
 		fishing_bobbers = 0x0234,        // server -> viewers: other players' bobbers that changed, bundled
 		// HB-0732 (layout at the struct). Id MEASURED free on 2026-10-23.
 		spell_forgotten = 0x0235, // server -> the OWNER ONLY: a GM /forgetspell took this spell from the book
+		// HB-0751 (layout at the struct). Id MEASURED free on 2026-10-27.
+		holiday_changed = 0x0236, // server -> every in-world session: the active holiday changed
 #ifdef DEF_CLAUDE_TESTING
 		// Debug-only id. Every id is explicit, so Release keeps every other id unchanged. Compiled on both sides in
 		// Debug builds only.
@@ -908,9 +910,24 @@ namespace hb::shared::net
 		// archetype, then its stable database id (the client keys per-character bookkeeping by it; 0 = unknown).
 		std::uint8_t archetype_id = 0;
 		std::uint32_t character_id = 0;
+		// APPENDED (HB-0751), the LAST field (after server_window), optional on read: hb::shared::game::holiday active
+		// now; the client re-skins the indoor floors. An older server leaves it 0 (none).
+		std::uint8_t holiday = 0;
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<world_enter_response> deserialize(const message& received);
+	};
+
+	// Server -> every in-world session (HB-0751): the active holiday changed (date rollover or the GM /holiday). Layout:
+	// u8 holiday (hb::shared::game::holiday; 0 = none). Deserialize refuses a short body and trailing bytes.
+	struct holiday_changed
+	{
+		static constexpr message_id id = message_id::holiday_changed;
+
+		std::uint8_t holiday = 0;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<holiday_changed> deserialize(const message& received);
 	};
 
 	// Server -> client: the world's rules the client mirrors (HB-0311), always a full snapshot. Sent right after a

@@ -302,6 +302,15 @@ namespace hb::client
 				}
 				continue;
 			}
+			// The server's holiday changed mid-session: store it and re-skin the loaded map's interior ground.
+			if (id == hb::shared::net::message_id::holiday_changed)
+			{
+				if (const auto changed = hb::shared::net::holiday_changed::deserialize(incoming))
+				{
+					set_active_holiday(changed->holiday);
+				}
+				continue;
+			}
 			// The masteries arrive in the entry burst too, so handle them in any phase; each message is complete.
 			if (id == hb::shared::net::message_id::character_masteries)
 			{

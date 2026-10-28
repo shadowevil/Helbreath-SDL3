@@ -2,6 +2,7 @@
 
 #include "combat_config.h"
 #include "drop_tables.h"
+#include "holiday_schedule.h"
 #include "leveling.h"
 #include "pending_entries.h"
 #include "persistence.h"
@@ -531,6 +532,10 @@ namespace hb::server
 			      "god mode: every damage path lands 0, no death, no prey/retaliation/summons/strike, chase dropped, off restores");
 			check(world_runtime::self_test_gm_character_commands(world, maps),
 			      "gm character commands: spell_forgotten wire, bot grant and blob, target guard, level, stats, spells");
+			check(world_runtime::self_test_holidays(world, maps),
+			      "holidays: holiday_changed to entered sessions only and only on a change; /holiday tag, none, --auto, both and unknown");
+			check(holiday_schedule::self_test(),
+			      "holidays: json parse (good, wrap-around, bad entries), window edges, force, world_enter + holiday_changed wire");
 			check(world_runtime::self_test_path_choice_wire(),
 			      "path wire: request/result round trips, ids 0x021F/0x0220, world_enter tail, archetypes blob");
 			check(world_runtime::self_test_paths(world, maps),
@@ -1006,6 +1011,8 @@ namespace hb::server
 		runtime.set_content_fingerprints(loaded_at);
 		runtime.set_assets_dir(assets_dir); // request_content_reload reads new data migrations here (HB-0477)
 		runtime.set_test_spawns_file(test_spawns); // every content reload re-reads it (HB-0582)
+		// HB-0751: the authored holiday windows; the world re-checks the date every minute and tells its clients.
+		runtime.load_holiday_schedule(assets_dir / holiday_schedule::directory_name / holiday_schedule::file_name);
 		// The hot reload (HB-0262): the loop asks this every few seconds and swaps a changed config between ticks.
 		config_reloader reloader(config_file, local_config_file, *loaded_config);
 		runtime.set_config_reloader(&reloader);

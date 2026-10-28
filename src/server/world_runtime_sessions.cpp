@@ -428,6 +428,7 @@ namespace hb::server
 		response.max_critical_strikes = static_cast<std::uint8_t>(critical_cap);
 		response.archetype_id = session.archetype_id; // HB-0629
 		response.character_id = static_cast<std::uint32_t>(session.character_id); // HB-0633
+		response.holiday = static_cast<std::uint8_t>(m_holidays.active()); // HB-0751
 
 		// Pools print as current/maximum: a label that showed only the maxima was misread once (2026-09-06).
 		log::info("player entered: '{}' (object {}) at ({},{}) on '{}' [hp {}/{} mp {}/{} sp {}/{} hunger {}/{}]",

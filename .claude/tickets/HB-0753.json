@@ -1,0 +1,22 @@
+{
+  "id": "HB-0753",
+  "summary": "Debug-only teleport override tool: move, add and remove teleport tiles in the client, applied to data by hand",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    7,
+    4,
+    16
+  ],
+  "author": "user",
+  "created": "2026-10-28T01:49:46Z",
+  "updated": "2026-10-28T01:53:18Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "## Request (user, 2026-10-27)\n\n\"Once we are done with the holiday tiles, I want to also author another debug tool, which allows me to author client side teleport overrides, to which we can then apply my changes manually. That way I can fix some of the teleport pads\"\n\n\"It should allow me to select a teleport tile, and move it if I desire. Or add a new teleport tile with a map to teleport to, using adjacent teleport tiles as suggestions (3-4 tile radius). It should also let me remove teleports. The client would then ignore them and use the overrides instead. Once authored the overrides would be cleared\"\n\n\"This tool would sit entirely behind debug only.\"\n\n## Scope\n\n- Debug-only (DEF_CLAUDE_TESTING / Debug build); none of it ships in Release.\n- In the client: select a teleport tile, move it, remove it, or add one with a destination map; suggestions from teleport tiles within 3-4 tiles.\n- The client uses the overrides in place of the server's teleports locally while authoring.\n- The overrides are written out so the PM applies them to the real teleport data by hand (reviewed), then the override file is cleared.\n\n## Open\n\n- Where teleport tiles live today (DB table vs map data) and what a destination holds (map, x, y, facing).\n- Whether a client-side override needs any server cooperation while testing (the server decides warps).\n- Order: after HB-0751 (holiday tiles).\n\n### Addition (user, 2026-10-27)\n\n\"If no tiles are within 3-4 tiles, we would list the maps available. Coordinates must be known prior so a coordinate entry system would have to be authored\"\n\n- No teleport within 3-4 tiles -> offer the list of all maps.\n- A new teleport needs its destination coordinates: the tool gets a coordinate entry (map + x, y) for the destination.\n"
+}
