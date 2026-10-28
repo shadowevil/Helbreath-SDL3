@@ -54,6 +54,7 @@
 #include "ui_text_memo.h"    // face_stamp - that badge measured once per face bake
 #include "teleport_smoke.h"  // the smoke over teleport tiles (HB-0348)
 #include "tile_atlas.h"
+#include "tile_sheet_cache.h"
 #include "tile_variant.h"
 #include "water_fish.h"      // the ambient fish under it (HB-0721)
 #include "water_surface.h"   // the animated water (HB-0714)
@@ -1319,6 +1320,10 @@ namespace hb::client
 		// A warp is our own Teleport when it stays on this map and lands on the tile we just aimed a destination spell at.
 		[[nodiscard]] bool is_own_teleport(const hb::shared::net::world_warp& warp) const;
 		void load_world_map();
+		// The ground atlas for the loaded map, with the active holiday's overlay when one is on.
+		void build_ground_atlas(tile_sheet_cache& sheets);
+		// Stores the server's holiday (unknown value = none) and re-skins the loaded map's ground now.
+		void set_active_holiday(std::uint8_t wire_value);
 		// Draws ground tiles radially out from the player to the render margin; returns the tile count.
 		std::size_t draw_map(renderer& target);
 		// HB-0721: steps the ambient fish out to the render distance and, when water is under the view, draws them

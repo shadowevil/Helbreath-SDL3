@@ -1,47 +1,35 @@
-## Wood Gathering: a new profession that fells trees for logs, leaving stumps that regrow
+## Holiday floors: the shop, blacksmith, warehouse and wizard tower dress up for five holidays on a yearly schedule
 
 ### SQL
 
 **Added**
-- `hb_world` data migration `0142_wood_gathering.sql` (release 0.4.0-alpha): profession 4 `wood_gathering` (primary, cap 400), taught by the Mining trainer (`npc_offerings` 4112, creature 59).
-- Items 194 `tree_log` and 195 `wood_plank` (type 6, sub-types 36 log / 37 plank, stack 100, profession 4, displays 422/423, values 10/30), plus their localization rows.
-- Drop table 29 `wood_gathering_log` (entry 178) and one resource rule per tree-category gameobject type (42 rules, `hits_to_deplete` = max logs).
-
-**Changed**
-- Item 5 `hatchet` gains `profession_id = 4`, so it is the Wood Gathering tool as well as a weapon.
+- `hb_world` data migration `0143_holiday_command.sql` (release 0.4.5-alpha): GM chat command 16 `holiday` (role 50, admin category 1), parameters `holiday` (kind 3 text_word, optional) and `auto` (kind 9 boolean, written `--auto`, optional), plus its enUS texts.
 
 ### Server (login/world)
 
 **Added**
-- Static tree placements (gameobject category 1, 3,661 across 22 maps) are strikable resource nodes: `map_service` tracks a `felled` flag and `world_runtime_trees.cpp` runs strike, fell and the 30-minute regrow (`game::tree_respawn_seconds`).
-- Strikes reuse `attack_request` / `swing_resolution`: 10-20 strikes per log at skill 1 down to 5-10 at 400 (`game::wood_strikes_per_log`), 3-6 logs per tree, the finishing striker gets the log; skill gains on the normal curve.
-- A player without Wood Gathering walks up and is refused with a notice; peace-stance strikes do nothing.
-- `object_appeared.felled` (u8, appended last): a felled tree streams as a stump to everyone in range, including late viewers; a fell re-sends `felled=1` instead of `object_vanished` and regrow re-sends `felled=0`, tracked per client in `known_felled_object_ids`.
-- `item_cache_row.profession_id` (u16, appended last; 0 = none) so the client can name an item's profession.
-- Self-tests in `world_runtime_self_test_trees.cpp` cover strike yield, fell, stump streaming to known and newly entering viewers, refusals, catalog swap and regrow.
-
-**Changed**
-- A felled tree keeps its footprint blocked (user rule), so fell and regrow no longer rebuild path regions and regrow waits on nothing.
-- A felled tree is refused by `handle_object_interact` and by strike targeting.
+- `stage/server/data/holidays.json` and `holiday_schedule`: windows are fixed MM-DD (`from` / `to`, may wrap the year end) or relative to Easter Sunday (`easter_from` / `easter_to`, whole days, -80..+100), computed each year by a Gregorian computus; first match wins; bad entries are logged and skipped; a missing file means no holiday.
+- Windows: Carnival -52..-47 (the six days up to Shrove Tuesday), Easter -2..+1 (Good Friday to Easter Monday), Halloween 10-24..10-31, Day of the Dead 11-01..11-02, Christmas 12-18..12-26.
+- `world_enter_response.holiday` (u8, appended last after the optional `server_window`; older payloads read as none) and the new `holiday_changed { u8 }` message (0x0236); the world re-checks the server-local date every 60 s and pushes a change to entered sessions.
+- GM `/holiday [tag] [--auto]` (command id 16) forces a holiday server-wide, returns to the schedule, or reports the one in force.
+- Self-tests in `holiday_schedule::self_test()` and `world_runtime_self_test_holidays.cpp`: JSON forms and bad entries, Easter Sunday for known years, window edges incl. leap years and the Feb->Mar crossing, both wire round trips, the broadcast reaching entered sessions only, and every command branch.
 
 ### Client
 
 **Added**
-- Trees shake 1-2 px over 100 ms when struck (`object_shake_steps_px`), play `wood_chop` per swing and `tree_fall` once on the fell.
-- Felled trees fade out over their stump; a late viewer sees the stump alone; the stump blocks movement, takes no strike, click or hatchet cursor, casts no see-through bubble and is no occluder; tree types without stump art draw nothing.
-- The hatchet cursor (`cursor_frame_hatchet`, `general.hba` `sprites/ui_widgets/00` frame 14) shows over trees only while the Hatchet is equipped.
-- Item tooltips show a Tool row naming the item's profession (`item_text::tool_value`, lang key `item.tooltip.label.tool`).
-- `items.hba` displays 422 (log) and 423 (wooden planks); `sounds.hba` `wood_chop_1..8` and `tree_fall_1..2`.
+- The client takes the holiday from `world_enter_response` before the first map load and re-skins the loaded map in place on `holiday_changed` (`set_active_holiday`, `build_ground_atlas`); an unknown value maps to none.
+
+**Fixed**
+- Holiday decoration painted into Tile406-421 frames that no map placed was clipped to black: 42 new tile ids (40391-40432, `tiles.hba` `sprites/tiles2/18` frames 390-431, black on normal days) are placed in 170 cells across the 16 building maps and appended to all five `data/tiles_<tag>.json` lists (now 1,712 ids each) and their sheets.
 
 **Changed**
-- `tiles.hba`: the shared `sprites/trees/00` sheet is replaced by one folder per tree, `sprites/trees/<display_id>/` (sheet 00 the six wind frames, sheet 01 the user's stump); `object_animations.json` drops `first_frame` for trees and the loader fills one slot per tree.
-- All 19 stump pivots measured against each trunk's own pixels; display 88 uses the user's reworked stump.
-- The tree-fall sound is driven by `object_appeared.felled`; the "vanished soon after a strike" heuristic is removed.
+- The Carnival warehouse overlay (all 648 warehouse ids) uses the user's re-authored art, laid out 406 top-left, 407 top-right, 409 bottom-left, 408 bottom-right.
+- The ground-atlas build is shared by map load and holiday change (`build_ground_atlas`); a failed rebuild marks the map not ready.
 
 ### Project
 
 **Changed**
-- `map_footprint_strip.py` gains `--per-placement`, `--categories` and `--list-rows`; 3,307 blocked bits under object footprints cleared across 31 `stage/shared/maps/*.map` files (user rule: objects block through footprint data, never the map file).
-- `footprint_data.py` gains a `connect_world()` helper.
+- `deploy_assets.py` mirrors `stage/server/data` to `bin/server/data`.
+- Releases bumped for the branch: client 0.6.5, server 0.5.5, sql 0.4.5.
 
-Summary: Wood Gathering across hb_world migration 0142, the world server's tree nodes and stump streaming (`object_appeared.felled`, `item_cache_row.profession_id`), the client's strike, shake, stump and tooltip work, per-tree art folders in tiles.hba, and the map-file footprint strip. (2026-10-27)
+Summary: Holiday floors across the world server's schedule and wire (`holidays.json`, `holiday_changed`, `/holiday`, migration 0143), the client's in-place atlas re-skin, and 42 new building tile ids in tiles.hba and the 16 building maps. (2026-10-27)

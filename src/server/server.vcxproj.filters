@@ -232,6 +232,9 @@
     <ClCompile Include="world_runtime_self_test_god_mode.cpp">
       <Filter>helbreath\self_test</Filter>
     </ClCompile>
+    <ClCompile Include="world_runtime_self_test_holidays.cpp">
+      <Filter>helbreath\self_test</Filter>
+    </ClCompile>
     <ClCompile Include="world_runtime_self_test_paths.cpp">
       <Filter>helbreath\self_test</Filter>
     </ClCompile>
@@ -296,6 +299,9 @@
       <Filter>helbreath\chat\commands\cmd</Filter>
     </ClCompile>
     <ClCompile Include="chat_commands\cmd_forget_spell.cpp">
+      <Filter>helbreath\chat\commands\cmd</Filter>
+    </ClCompile>
+    <ClCompile Include="chat_commands\cmd_holiday.cpp">
       <Filter>helbreath\chat\commands\cmd</Filter>
     </ClCompile>
     <ClCompile Include="chat_commands\command_target.cpp">
@@ -374,6 +380,9 @@
     </ClCompile>
     <ClCompile Include="shop_service.cpp">
       <Filter>helbreath\shops</Filter>
+    </ClCompile>
+    <ClCompile Include="holiday_schedule.cpp">
+      <Filter>helbreath\world</Filter>
     </ClCompile>
     <ClCompile Include="sky_service.cpp">
       <Filter>helbreath\world</Filter>
@@ -644,6 +653,9 @@
     <ClInclude Include="chat_commands\cmd_forget_spell.h">
       <Filter>helbreath\chat\commands\cmd</Filter>
     </ClInclude>
+    <ClInclude Include="chat_commands\cmd_holiday.h">
+      <Filter>helbreath\chat\commands\cmd</Filter>
+    </ClInclude>
     <ClInclude Include="chat_commands\command_target.h">
       <Filter>helbreath\chat\commands</Filter>
     </ClInclude>
@@ -740,6 +752,9 @@
     </ClInclude>
     <ClInclude Include="shop_service.h">
       <Filter>helbreath\shops</Filter>
+    </ClInclude>
+    <ClInclude Include="holiday_schedule.h">
+      <Filter>helbreath\world</Filter>
     </ClInclude>
     <ClInclude Include="sky_service.h">
       <Filter>helbreath\world</Filter>

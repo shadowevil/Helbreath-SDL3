@@ -5,6 +5,7 @@
 #include "server/chat_commands/cmd_forget_spell.h"
 #include "server/chat_commands/cmd_gm.h"
 #include "server/chat_commands/cmd_god.h"
+#include "server/chat_commands/cmd_holiday.h"
 #include "server/chat_commands/cmd_learn_spell.h"
 #include "server/chat_commands/cmd_reload.h"
 #include "server/chat_commands/cmd_remove_item.h"
@@ -38,6 +39,7 @@ namespace hb::server::chat_commands
 		manager.add<cmd_set_stats>(chat_command_id::set_stats);
 		manager.add<cmd_learn_spell>(chat_command_id::learn_spell);
 		manager.add<cmd_forget_spell>(chat_command_id::forget_spell);
+		manager.add<cmd_holiday>(chat_command_id::holiday);
 	}
 
 } // namespace hb::server::chat_commands

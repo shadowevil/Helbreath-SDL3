@@ -554,6 +554,56 @@ namespace hb::server
 		m_last_clock_push_seconds = m_now_seconds;
 	}
 
+	void world_runtime::load_holiday_schedule(const std::filesystem::path& file)
+	{
+		const std::size_t loaded = m_holidays.load_file(file);
+		static_cast<void>(m_holidays.refresh(holiday_schedule::local_today()));
+		log::info("holidays: {} window(s) loaded, active now: {}", loaded, hb::shared::game::holiday_tag(m_holidays.active()));
+	}
+
+	hb::shared::game::holiday world_runtime::active_holiday() const
+	{
+		return m_holidays.active();
+	}
+
+	void world_runtime::set_forced_holiday(std::optional<hb::shared::game::holiday> forced)
+	{
+		if (forced.has_value())
+		{
+			m_holidays.force(*forced);
+		}
+		else
+		{
+			m_holidays.clear_forced();
+		}
+		refresh_holiday();
+	}
+
+	bool world_runtime::holiday_forced() const
+	{
+		return m_holidays.is_forced();
+	}
+
+	void world_runtime::refresh_holiday()
+	{
+		if (!m_holidays.refresh(holiday_schedule::local_today()))
+		{
+			return;
+		}
+		const hb::shared::net::message announced =
+			hb::shared::net::holiday_changed{.holiday = static_cast<std::uint8_t>(m_holidays.active())}.serialize();
+		std::size_t sent = 0;
+		for (client_session& session : m_clients)
+		{
+			if (session.entered)
+			{
+				session.conn.queue_message(announced);
+				++sent;
+			}
+		}
+		log::info("holidays: now {}, pushed to {} client(s)", hb::shared::game::holiday_tag(m_holidays.active()), sent);
+	}
+
 	void world_runtime::poll_config_reload(double now)
 	{
 		if (m_config_reloader == nullptr || now - m_last_config_poll_seconds < config_reloader::poll_interval_seconds)
@@ -782,6 +832,11 @@ namespace hb::server
 			{
 				push_world_clock();
 				m_last_clock_push_seconds = now;
+			}
+			if (now - m_last_holiday_check_seconds >= holiday_schedule::check_interval_seconds)
+			{
+				m_last_holiday_check_seconds = now;
+				refresh_holiday(); // HB-0751: a date rollover re-skins the interiors, no restart
 			}
 			for (const std::int64_t map_id : m_sky.consume_dirty())
 			{

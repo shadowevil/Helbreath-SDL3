@@ -3,6 +3,7 @@
 #include "combat_config.h"
 #include "content_reload.h"
 #include "creature_activity.h"
+#include "holiday_schedule.h"
 #include "leveling.h"
 #include "npc.h"
 #include "pending_entries.h"
@@ -168,6 +169,15 @@ namespace hb::server
 		{
 			m_assets_dir = assets_dir;
 		}
+		// HB-0751: reads <assets>/data/holidays.json (a missing file is logged and means no holidays) and sets the
+		// active holiday for today; app.cpp calls it once at boot, before run().
+		void load_holiday_schedule(const std::filesystem::path& file);
+		// The holiday the world wears now: every world_enter_response carries it and holiday_changed announces a change.
+		[[nodiscard]] hb::shared::game::holiday active_holiday() const;
+		// For the /holiday command: force a holiday over the schedule, or nullopt to return to it. Re-evaluates at once
+		// and sends holiday_changed to every entered session when the active holiday moved.
+		void set_forced_holiday(std::optional<hb::shared::game::holiday> forced);
+		[[nodiscard]] bool holiday_forced() const;
 		// HB-0582: the DEV test spawns file every content reload re-reads; only app.cpp sets it, on a DEV build.
 		void set_test_spawns_file(const test_spawns_file& file)
 		{
@@ -4295,6 +4305,8 @@ namespace hb::server
 		// HB-0724: god mode - every damage path lands 0 and no death; afflictions still land; no prey, retaliation,
 		// summon defence or strike; on drops a chase; off restores; the bot bit needs bit 0.
 		[[nodiscard]] static bool self_test_god_mode(hb::shared::db::database& world, map_service& maps);
+		// HB-0751: holiday_changed reaches entered sessions alone and only on a change; every /holiday branch.
+		[[nodiscard]] static bool self_test_holidays(hb::shared::db::database& world, map_service& maps);
 		// HB-0732: the spell_forgotten wire; the bot grant (role, resolve, blob, its re-send) and its target guard;
 		// /setlevel caps and resets, /setstats bounds and budget, /learnspell gates, force and all, /forgetspell.
 		[[nodiscard]] static bool self_test_gm_character_commands(hb::shared::db::database& world, map_service& maps);
@@ -5802,6 +5814,8 @@ namespace hb::server
 		void broadcast_world_rules(const hb::shared::net::world_rules& rules);
 		// world_clock to every entered session, and the cadence restamped.
 		void push_world_clock();
+		// HB-0751: re-evaluates the active holiday for today's date; holiday_changed to every entered session on a change.
+		void refresh_holiday();
 
 		// --- tunable config (worldserver.json): set at construction, swapped whole by apply_config on a reload ---
 		combat_config m_combat;        // tunable HP/MP/SP pool formulas, hand damage, regen, caps
@@ -5968,6 +5982,8 @@ namespace hb::server
 		double m_last_sim_seconds = 0.0;        // monotonic time of the last simulation step (gated to tick_interval)
 		double m_last_cache_sweep_seconds = 0.0; // monotonic time of the last periodic cache sweep
 		double m_last_clock_push_seconds = 0.0;  // monotonic time of the last world_clock broadcast
+		double m_last_holiday_check_seconds = 0.0; // monotonic time of the last holiday re-evaluation (HB-0751)
+		holiday_schedule m_holidays;                // the authored windows, the GM override and the active holiday
 		bool m_cache_sweep_in_flight = false;    // a sweep job is queued on the cache reader
 		// The hb_world fingerprint each serving catalog was loaded at; the check reloads a group whose rows moved.
 		content_fingerprints m_content_fingerprints{};

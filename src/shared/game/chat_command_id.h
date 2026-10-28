@@ -27,6 +27,7 @@ namespace hb::shared::game
 		set_stats = 13,    // HB-0732: /setstats <str> <vit> <dex> <int> <mag> <spi> <agi> [player]
 		learn_spell = 14,  // HB-0732: /learnspell <spell|all> [player] [force]
 		forget_spell = 15, // HB-0732: /forgetspell <spell> [player]
+		holiday = 16,      // HB-0751: /holiday [holiday] [--auto] - force a holiday server-wide, or return to the schedule
 #ifdef DEF_CLAUDE_TESTING
 		// the self-tests' command: no hb_world row ever carries it
 		self_test_probe = 0xFFFF,

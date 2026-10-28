@@ -981,6 +981,7 @@ namespace hb::shared::net
 		writer.write_u8(archetype_id); // appended (HB-0629, HB-0633)
 		writer.write_u32(character_id);
 		write_server_window(writer, result == world_enter_result::clock_skew, server_window);
+		writer.write_u8(holiday); // appended (HB-0751), after the optional window so older payloads still parse
 		return writer.take();
 	}
 
@@ -1026,6 +1027,11 @@ namespace hb::shared::net
 				response.character_id = reader.read_u32();
 			}
 			response.server_window = read_server_window(reader);
+			// the holiday is the last byte, absent on an older server (stays none)
+			if (reader.remaining() >= sizeof(std::uint8_t))
+			{
+				response.holiday = reader.read_u8();
+			}
 		});
 	}
 
@@ -3287,6 +3293,22 @@ namespace hb::shared::net
 			{
 				value.spell_ids.push_back(reader.read_u16());
 			}
+			return true;
+		});
+	}
+
+	message holiday_changed::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_u8(holiday);
+		return writer.take();
+	}
+
+	std::optional<holiday_changed> holiday_changed::deserialize(const message& received)
+	{
+		return read_exact_message<holiday_changed>(received, [](payload_reader& reader, auto& value)
+		{
+			value.holiday = reader.read_u8();
 			return true;
 		});
 	}
