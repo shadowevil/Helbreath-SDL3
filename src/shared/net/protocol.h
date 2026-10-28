@@ -2039,6 +2039,9 @@ namespace hb::shared::net
 		std::uint8_t bind_type = 0;
 		// APPENDED (HB-0597): items.is_dyable, 1 = a Dye may recolour a held copy (player_items.color_id)
 		std::uint8_t is_dyable = 0;
+		// APPENDED (HB-0750), last on the row: items.profession_id, the profession a gathering tool serves (the
+		// tooltip names it); 0 = none (NULL)
+		std::uint16_t profession_id = 0;
 	};
 
 	// One ITEM SET as the items cache carries it (HB-0465): its pieces and the bonus a full set grants. The name
@@ -3677,6 +3680,7 @@ namespace hb::shared::net
 		std::int16_t x = 0;
 		std::int16_t y = 0;
 		std::uint32_t gameobject_id = 0; // the gameobject_interactions cache is keyed by it
+		std::uint8_t felled = 0; // APPENDED (HB-0750): 1 = a felled static tree, drawn as its stump; not strikable, still blocks
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<object_appeared> deserialize(const message& received);

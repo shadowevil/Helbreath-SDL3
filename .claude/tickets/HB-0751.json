@@ -1,0 +1,22 @@
+{
+  "id": "HB-0751",
+  "summary": "Holiday tiles: seasonal Shop/Blacksmith/Warehouse floors (Halloween, Day of the Dead)",
+  "status": "in_progress",
+  "severity": "medium",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [
+    7,
+    4,
+    13
+  ],
+  "author": "user",
+  "created": "2026-10-27T23:48:42Z",
+  "updated": "2026-10-27T23:48:42Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "## Request (user, 2026-10-27)\n\n\"can we work on the holiday tiles for the indoor maps. The server sends a holiday flag and an enum value for each holiday which can be authored via a data json file pointing at which holiday tile tiles to use. Each of the tiles should replace Shop, Blacksmith and Warehouse\"\n\n\"Right now it would be close to halloween so we would want to do halloween a week on and before October 31st and the day of and after November 1st until November 2nd for the day of the dead\"\n\n## Decisions\n\n- Halloween: Oct 24 - Oct 31. Day of the Dead: Nov 1 - Nov 2.\n- Branch: dev-41-holiday-tiles, cut from dev after dev-40-wood-gathering (HB-0750) is committed (user choice).\n- Version bump on that branch (user): client 0.6.5, server 0.5.5, sql 0.4.5.\n\n## Known\n\n- `src/shared/game/holiday.h` enum exists (none, christmas, easter, halloween, carnival, day_of_dead).\n- Client overlay `src/client/tile_variant.{h,cpp}` exists; `m_active_holiday` is never set (no wire).\n- 1999 art: `working/reference/PNG_SPRITES/<Holiday>_Tile406-421.pak` for all five holidays.\n"
+}

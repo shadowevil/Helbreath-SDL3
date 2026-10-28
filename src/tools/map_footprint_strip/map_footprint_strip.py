@@ -15,11 +15,16 @@ Three conservative exclusions (PM, 2026-10-03), each on by default:
     stays blocked (the server region map's rule: 8-way over is_passable, with the
     footprints blocked as object_blocked makes them)                                (--allow-joins)
 
+--per-placement (HB-0750) is a separate mode: the footprint alone blocks an object, so for EVERY placement (all categories,
+or --categories) each tile of its hb_world.gameobject_footprints rows loses the map's blocked bit when it has it and is not
+water, whatever the other placements of its type do, under the same edge and join exclusions. Tiles outside a footprint
+(canopy art, say) are never touched. The join check judges the object as absent (a felled tree). Needs MySQL, read-only.
+
 Dry run by default (a report). --write rewrites the maps; nothing else in the file changes (see hbm_file.py).
 
 usage: python src/tools/map_footprint_strip/map_footprint_strip.py [--write] [--maps-dir DIR] [--out-dir DIR]
            [--source auto|mysql|seed] [--footprints PATH] [--hbacli PATH] [--samples N] [--top N] [--all-maps]
-           [--include-decals] [--include-edges] [--allow-joins]
+           [--include-decals] [--include-edges] [--allow-joins] [--per-placement] [--categories 1,2,...] [--list-rows N]
        python src/tools/map_footprint_strip/map_footprint_strip.py --self-test [--maps-dir DIR]
 """
 
@@ -325,6 +330,173 @@ def apply_exclusions(maps, plan, options):
 			plan.kept_join[name] = {t: (s_tiles.pop(t), labels) for t, labels in kept.items()}
 
 
+# =========================================================================================================
+# per-placement footprints (HB-0750): the footprint alone blocks an object, so the map's own bit comes off
+# =========================================================================================================
+
+CATEGORY_TREE = 1                  # shared/game/gameobject.h gameobject_category::tree: felled in play, so its tiles open
+NEIGHBOUR_COUNT = len(NEIGHBOURS_8)   # neighbours examined around a footprint tile
+WALL_NEIGHBOURS = 6                # of 8: a footprint tile with this many impassable neighbours reads as a wall
+CATEGORY_LABELS = dict(footprint_data.CATEGORY_NAMES)
+CATEGORY_LABELS.update({5: "resource", 6: "station"})   # gameobject_category values the editor's table does not name
+FOOTPRINT_QUERY = "SELECT gameobject_id, dx, dy FROM gameobject_footprints ORDER BY gameobject_id, dx, dy"
+OUTCOMES = ("clear", "water", "edge", "join", "open")   # what a footprint tile ends up as, per category
+
+
+def load_db_footprints():
+	"""{gameobject_id: [(dx, dy)]} from hb_world.gameobject_footprints (read-only): the data the server blocks with."""
+	connection, _schema = footprint_data.connect_world()
+	try:
+		with connection.cursor() as cursor:
+			cursor.execute(FOOTPRINT_QUERY)
+			rows = cursor.fetchall()
+	finally:
+		connection.close()
+	tiles = {}
+	for gameobject_id, dx, dy in rows:
+		tiles.setdefault(int(gameobject_id), []).append((int(dx), int(dy)))
+	return tiles
+
+
+def build_footprint_plan(world, maps, db_footprints, options, categories):
+	"""Per placement (not per type): every tile of the placement's footprint that the map blocks and is not water is
+	cleared. Tiles outside a footprint are never touched. The footprint handed to the join check leaves the opening out,
+	since the object is judged as absent (a felled tree, a removed prop)."""
+	plan = strip_plan()
+	plan.seen = {}                  # map name -> {(x, y): set(gameobject_id)}, every in-bounds footprint tile
+	plan.water = {}                 # map name -> {(x, y): owners}
+	plan.open = {}                  # map name -> {(x, y): owners} footprint tiles the map does not block
+	for gameobject_id, row in sorted(world.catalog.items()):
+		if row["category"] not in categories:
+			continue
+		placements = placements_of(world, maps, plan, gameobject_id)
+		plan.observed[gameobject_id] = len(placements)
+		for entry, ax, ay in placements:
+			for dx, dy in db_footprints.get(gameobject_id, []):
+				x, y = ax + dx, ay + dy
+				if not entry.in_bounds(x, y):
+					continue
+				plan.seen.setdefault(entry.name, {}).setdefault((x, y), set()).add(gameobject_id)
+				flags = entry.flags(x, y)
+				if not flags & hbm_file.FLAG_BLOCKED:
+					plan.open.setdefault(entry.name, {}).setdefault((x, y), set()).add(gameobject_id)
+				elif flags & hbm_file.FLAG_WATER:
+					plan.water.setdefault(entry.name, {}).setdefault((x, y), set()).add(gameobject_id)
+				else:
+					plan.strip.setdefault(entry.name, {}).setdefault((x, y), set()).add(gameobject_id)
+	# Join baseline: the felled-tree case. Every tree footprint tile is open; every other footprint tile stays blocked
+	# (it is the object standing), except the tiles being judged, which the join check opens one at a time.
+	for name, seen in plan.seen.items():
+		standing = {tile for tile, owners in seen.items()
+			if any(world.catalog[g]["category"] != CATEGORY_TREE for g in owners)}
+		plan.footprints[name] = standing - set(plan.strip.get(name, {}))
+	apply_exclusions(maps, plan, options)
+	return plan
+
+
+def wall_review(maps, plan):
+	"""Cleared tiles with >= WALL_NEIGHBOURS impassable neighbours (blocked, water or off-map) once the other cleared
+	tiles are discounted: [(map, x, y, owners, count)]."""
+	rows = []
+	impassable = hbm_file.FLAG_BLOCKED | hbm_file.FLAG_WATER
+	for name in sorted(plan.strip):
+		entry = maps[name]
+		opening = set(plan.strip[name])
+		for (x, y), owners in sorted(plan.strip[name].items(), key=lambda item: (item[0][1], item[0][0])):
+			count = 0
+			for ox, oy in NEIGHBOURS_8:
+				nx, ny = x + ox, y + oy
+				if (nx, ny) in opening:
+					continue
+				if not entry.in_bounds(nx, ny) or entry.flags(nx, ny) & impassable:
+					count += 1
+			if count >= WALL_NEIGHBOURS:
+				rows.append((name, x, y, owners, count))
+	return rows
+
+
+def tile_outcomes(plan, name):
+	"""{(x, y): (outcome, owners)} for every footprint tile of one map."""
+	result = {}
+	for outcome, source in (("clear", plan.strip.get(name, {})), ("water", plan.water.get(name, {})),
+			("open", plan.open.get(name, {})), ("edge", plan.kept_edge.get(name, {}))):
+		for tile, owners in source.items():
+			result[tile] = (outcome, owners)
+	for tile, (owners, _labels) in plan.kept_join.get(name, {}).items():
+		result[tile] = ("join", owners)
+	return result
+
+
+def report_footprints(world, maps, plan, categories, list_rows):
+	by_category = {}                # category -> {outcome: unique tiles}; a shared tile counts for each owning category
+	log("")
+	log("== per map (unique footprint tiles; clear = map bit to remove, water/edge/join = kept by an exclusion, "
+		"open = the map does not block it)")
+	log("{:<20} {:>10} {:>7} {:>7} {:>6} {:>6} {:>7} {:>7}".format("map", "placements", "tiles", "clear", "water",
+		"edge", "join", "open"))
+	totals = dict.fromkeys(OUTCOMES, 0)
+	for name in sorted(maps):
+		outcomes = tile_outcomes(plan, name)
+		counts = dict.fromkeys(OUTCOMES, 0)
+		for outcome, owners in outcomes.values():
+			counts[outcome] += 1
+			for category in {world.catalog[g]["category"] for g in owners}:
+				by_category.setdefault(category, dict.fromkeys(OUTCOMES, 0))[outcome] += 1
+		for outcome in OUTCOMES:
+			totals[outcome] += counts[outcome]
+		if outcomes:
+			log("{:<20} {:>10} {:>7} {:>7} {:>6} {:>6} {:>7} {:>7}".format(name, plan.placements.get(name, 0),
+				len(outcomes), *(counts[o] for o in OUTCOMES)))
+	log("")
+	log("== totals by category (a tile shared by two categories counts in both)")
+	log("{:<10} {:>10} {:>7} {:>7} {:>6} {:>6} {:>7} {:>7}".format("category", "placements", "tiles", "clear", "water",
+		"edge", "join", "open"))
+	placements_by_category = {}
+	for gameobject_id, count in plan.observed.items():
+		category = world.catalog[gameobject_id]["category"]
+		placements_by_category[category] = placements_by_category.get(category, 0) + count
+	for category in sorted(categories):
+		counts = by_category.get(category, dict.fromkeys(OUTCOMES, 0))
+		log("{:<10} {:>10} {:>7} {:>7} {:>6} {:>6} {:>7} {:>7}".format(CATEGORY_LABELS.get(category, "?"),
+			placements_by_category.get(category, 0), sum(counts.values()), *(counts[o] for o in OUTCOMES)))
+	log("")
+	log("== totals (unique map tiles)")
+	log("placements on loaded maps: {} ({} on maps with no .map file)".format(sum(plan.placements.values()),
+		plan.unobserved))
+	log("footprint tiles: {}   to clear: {}   kept water: {}   kept edge: {}   kept join: {}   not map-blocked: {}".format(
+		sum(totals.values()), totals["clear"], totals["water"], totals["edge"], totals["join"], totals["open"]))
+	by_type = {}
+	for s_tiles in plan.strip.values():
+		for owners in s_tiles.values():
+			for gameobject_id in owners:
+				by_type[gameobject_id] = by_type.get(gameobject_id, 0) + 1
+	log("cleared by type: {}".format(", ".join("{}:{}".format(k, by_type[k]) for k in sorted(by_type))))
+	for name in sorted(plan.kept_edge):
+		for (x, y), owners in sorted(plan.kept_edge[name].items()):
+			log("  edge kept: {} ({}, {}) type {}".format(name, x, y, ",".join(str(g) for g in sorted(owners))))
+	for name in sorted(plan.kept_join):
+		for (x, y), (owners, labels) in sorted(plan.kept_join[name].items()):
+			sizes = sorted((plan.region_sizes[name][label] for label in labels), reverse=True)
+			log("  join kept: {} ({}, {}) type {} regions {}".format(name, x, y,
+				",".join(str(g) for g in sorted(owners)), "/".join(str(s) for s in sizes)))
+	review = wall_review(maps, plan)
+	sealed = sum(1 for row in review if row[4] == NEIGHBOUR_COUNT)
+	listed = [row for row in review if row[4] < NEIGHBOUR_COUNT]
+	log("")
+	log("== wall/cliff review: cleared tiles with {}-{} of 8 neighbours impassable (other cleared tiles discounted), "
+		"so one or two open sides: {}".format(WALL_NEIGHBOURS, NEIGHBOUR_COUNT - 1, len(listed)))
+	log("   (not listed: {} tiles with all 8 neighbours impassable - sealed in blocked ground, clearing one only "
+		"makes an unreachable pocket)".format(sealed))
+	by_review = {}
+	for name, x, y, owners, count in listed:
+		for category in {world.catalog[g]["category"] for g in owners}:
+			by_review[category] = by_review.get(category, 0) + 1
+	log("   listed by category: {}".format(", ".join("{} {}".format(CATEGORY_LABELS.get(k, "?"), by_review[k])
+		for k in sorted(by_review)) or "none"))
+	for name, x, y, owners, count in listed[:list_rows] if list_rows else listed:
+		log("  {} ({}, {}) type {} neighbours {}".format(name, x, y, ",".join(str(g) for g in sorted(owners)), count))
+
+
 def stripped_attributes(entry, tiles):
 	plane = bytearray(entry.attributes)
 	for x, y in tiles:
@@ -583,6 +755,13 @@ def parse_arguments():
 	parser.add_argument("--include-edges", action="store_true", help="strip edge row/column tiles too (default: kept)")
 	parser.add_argument("--allow-joins", action="store_true",
 		help="strip tiles that join regions separate today (default: kept blocked)")
+	parser.add_argument("--per-placement", action="store_true",
+		help="HB-0750: clear the blocked bit on each placement's own hb_world footprint tiles, nothing else. Reads "
+			"MySQL only (--source seed is refused). Decals are INCLUDED by default here (--categories drops them); "
+			"--include-decals does not apply in this mode")
+	parser.add_argument("--categories", default=",".join(str(c) for c in sorted(CATEGORY_LABELS)),
+		help="--per-placement: gameobject categories included (default: all)")
+	parser.add_argument("--list-rows", type=int, default=0, help="--per-placement: wall review rows listed (0 = all)")
 	parser.add_argument("--self-test", action="store_true", help="run the writer self-test and exit")
 	return parser.parse_args()
 
@@ -596,11 +775,33 @@ def main():
 	options = strip_options(arguments.include_decals, arguments.include_edges, arguments.allow_joins)
 	maps = load_maps(arguments.maps_dir)
 	log("maps: {} from {}".format(len(maps), os.path.relpath(arguments.maps_dir, footprint_data.REPO)))
-	world = footprint_data.load_world(arguments.source)
+	if arguments.per_placement and arguments.source == "seed":
+		raise SystemExit("--per-placement reads placements and footprints from the live hb_world: --source seed is refused")
+	world = footprint_data.load_world("mysql" if arguments.per_placement else arguments.source)
 	log("world: {} ({} catalog types, {} placements)".format(world.source, len(world.catalog),
 		sum(len(v) for v in world.spawns.values())))
-	frames = footprint_data.load_art({row["display_id"] for row in world.catalog.values()}, arguments.hbacli)
+	if arguments.per_placement:
+		categories = {int(c) for c in arguments.categories.split(",") if c.strip()}
+		db_footprints = load_db_footprints()
+		log("footprints: hb_world.gameobject_footprints ({} types, {} tiles); categories {}".format(len(db_footprints),
+			sum(len(v) for v in db_footprints.values()), sorted(categories)))
+		plan = build_footprint_plan(world, maps, db_footprints, options, categories)
+		report_footprints(world, maps, plan, categories, arguments.list_rows)
+		reachable = safety_check(maps, plan)
+		log("")
+		log("== tester samples: reachable newly walkable tiles (walkable after the strip + runtime footprints)")
+		for sample in pick_samples(world, plan, reachable, arguments.samples):
+			log("{:<20} x={:<4} y={:<4} type {:<5} {}".format(*sample))
+		if arguments.write:
+			out_dir = arguments.out_dir or arguments.maps_dir
+			os.makedirs(out_dir, exist_ok=True)
+			write_maps(maps, plan, out_dir)
+		else:
+			log("")
+			log("dry run: nothing written (--write rewrites the maps)")
+		return 0
 	authored = footprint_data.authored_store(arguments.footprints)
+	frames = footprint_data.load_art({row["display_id"] for row in world.catalog.values()}, arguments.hbacli)
 	log("footprints: {} ({} entries, every entry applied, reviewed or not)".format(
 		os.path.relpath(arguments.footprints, footprint_data.REPO), len(authored.entries)))
 	log("exclusions: decals {}, edge tiles {}, region joins {}".format(

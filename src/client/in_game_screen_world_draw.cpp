@@ -129,17 +129,34 @@ namespace hb::client
 		return ref.frame + static_cast<std::size_t>(offset);
 	}
 
-	in_game_screen::object_art_ref in_game_screen::object_art_of(std::uint16_t display_id) const
+	in_game_screen::object_art_ref in_game_screen::object_art_of(std::uint16_t display_id, bool stump) const
 	{
 		const object_animations::animation* anim = object_animations::find(display_id);
 		const game::object_sheet_cell cell = game::object_sheet_cell_of(display_id);
+		if (stump)
+		{
+			// HB-0750: the felled tree's own stump sheet; a type without one is an empty sprite, which draws nothing
+			const std::size_t stump_sheet =
+				anim != nullptr && anim->sheet == object_animations::art_sheet::trees
+					? anim->tree_slot + object_animations::tree_stump_slot_offset
+					: 0;
+			sprite* stump_art = anim != nullptr && anim->sheet == object_animations::art_sheet::trees
+				? m_context.tree_sprites.find(stump_sheet)
+				: nullptr;
+			if (stump_art != nullptr && stump_art->get_frame_count() > 0 && m_context.tree_shadows.is_loaded())
+			{
+				return object_art_ref{stump_art, &m_context.tree_shadows, stump_sheet, 0, nullptr};
+			}
+			// no shadow caster either: a stump-less felled tree casts nothing (the shadow passes skip a null caster)
+			return object_art_ref{&sprite_collection::empty_sprite(), nullptr, stump_sheet, 0, nullptr};
+		}
 		if (anim != nullptr && anim->sheet == object_animations::art_sheet::trees)
 		{
-			sprite* wind_art = m_context.tree_sprites.find(animated_tree_sheet);
-			const std::size_t wind_needed = *anim->first_frame + static_cast<std::size_t>(anim->frame_count);
+			sprite* wind_art = m_context.tree_sprites.find(anim->tree_slot);
+			const std::size_t wind_needed = static_cast<std::size_t>(anim->frame_count);
 			if (wind_art != nullptr && wind_art->get_frame_count() >= wind_needed && m_context.tree_shadows.is_loaded())
 			{
-				return object_art_ref{wind_art, &m_context.tree_shadows, animated_tree_sheet, *anim->first_frame, anim};
+				return object_art_ref{wind_art, &m_context.tree_shadows, anim->tree_slot, 0, anim};
 			}
 			// a missing or short trees sheet (the load warned): the tree falls back to its object frame
 		}
@@ -161,7 +178,7 @@ namespace hb::client
 	{
 		const hb::shared::net::gameobject_interaction_cache_row* row =
 			m_context.content.gameobject_interaction_of(object.gameobject_id);
-		if (row == nullptr || row->color_id == 0)
+		if (object.is_stump() || row == nullptr || row->color_id == 0)
 		{
 			return nullptr;
 		}
@@ -175,7 +192,7 @@ namespace hb::client
 		{
 			const bool on_trees = anim.sheet == object_animations::art_sheet::trees;
 			const game::object_sheet_cell cell = game::object_sheet_cell_of(anim.display_id);
-			sprite* art = on_trees ? tree_sprites.find(animated_tree_sheet) : object_sprites.find(cell.sprite);
+			sprite* art = on_trees ? tree_sprites.find(anim.tree_slot) : object_sprites.find(cell.sprite);
 			if (art == nullptr)
 			{
 				if (!on_trees)
@@ -184,7 +201,11 @@ namespace hb::client
 				}
 				continue; // a missing trees sheet: the load already warned
 			}
-			const std::size_t first_frame = anim.first_frame.value_or(cell.frame);
+			const std::size_t first_frame = on_trees ? 0 : anim.first_frame.value_or(cell.frame);
+			if (on_trees && tree_sprites.find(anim.tree_slot + object_animations::tree_stump_slot_offset) == nullptr)
+			{
+				hb::log::warning("animated tree {}: no stump sheet (it leaves nothing when felled)", anim.display_id);
+			}
 			if (!on_trees)
 			{
 				if (first_frame + static_cast<std::size_t>(anim.frame_count) > art->get_frame_count())
@@ -388,7 +409,7 @@ namespace hb::client
 		{
 			const map_object& object = entry.second;
 			// HB-0340: by the art rect, not the anchor, so a building whose anchor is off-view still draws
-			const object_art_extent extent = object_art_extent_of(object.display_id);
+			const object_art_extent extent = object_art_extent_of(object.display_id, object.is_stump());
 			const rect art{origin_x + object.tile_x * tile_pixels + extent.left,
 			               origin_y + object.tile_y * tile_pixels + extent.top, extent.width, extent.height};
 			const bool art_in_view = reaches_view(art, object_cull_margin_pixels);
@@ -704,10 +725,12 @@ namespace hb::client
 			else if (item.object != nullptr)
 			{
 				// a wind tree draws from the trees sheet, anything else from its object frame (object_art_of)
-				const object_art_ref ref = object_art_of(item.object->display_id);
+				const object_art_ref ref = object_art_of(item.object->display_id, item.object->is_stump());
 				// anchor like the original (tile screen pixel); the sprite's own per-frame pivot is added in draw
 				// (the object's ground shadow is already down - PASS 1 laid the whole shadow field first)
-				const int anchor_x = origin_x + item.object->tile_x * tile_pixels - object_anchor_offset;
+				// HB-0750: a struck tree's shake is a draw offset only (footprint and picking stay put)
+				const int anchor_x = origin_x + item.object->tile_x * tile_pixels - object_anchor_offset
+				                     + object_shake_offset_px(*item.object);
 				const int anchor_y = origin_y + item.object->tile_y * tile_pixels - object_anchor_offset;
 				// HB-0662: a tinted type (a gem rock) draws its recoloured copy, as frame 0 of its own one-frame sprite
 				sprite* const tinted = object_tinted_art(*item.object);
@@ -742,7 +765,13 @@ namespace hb::client
 						target.end_bubble_fade();
 					}
 				};
-				if (object_animations::is_tree(item.object->display_id))
+				if (item.object->felled && item.object->depleted)
+				{
+					// HB-0750: a felled tree fades out over the stump it leaves (a type without stump art: nothing under)
+					const object_art_ref stump_ref = object_art_of(item.object->display_id, true);
+					stump_ref.art->draw(target, stump_ref.frame, anchor_x, anchor_y);
+				}
+				if (object_animations::is_tree(item.object->display_id) && !item.object->is_stump())
 				{
 					// trees live: a wind tree cycles its frames and fireflies circle the crown - the far half of
 					// each orbit draws UNDER the art here, the near half OVER it below (after the grass when it waits)

@@ -130,7 +130,9 @@ def read_database_block():
 		return {}
 
 
-def load_world_mysql():
+def connect_world():
+	"""(open pymysql connection, schema name) for hb_world, read from worldserver.json or HB_DB_USER / HB_DB_PASSWORD.
+	The one place the connection is made; the caller closes it."""
 	import pymysql
 	block = read_database_block()
 	schema = (block.get("schemas") or {}).get("world", "hb_world")
@@ -140,6 +142,11 @@ def load_world_mysql():
 		raise RuntimeError("no database credentials in worldserver.json or HB_DB_USER / HB_DB_PASSWORD")
 	connection = pymysql.connect(host=block.get("host") or "127.0.0.1", port=int(block.get("port") or 3306),
 		user=user, password=password, database=schema, charset="utf8mb4", connect_timeout=5)
+	return connection, schema
+
+
+def load_world_mysql():
+	connection, schema = connect_world()
 	try:
 		with connection.cursor() as cursor:
 			results = []

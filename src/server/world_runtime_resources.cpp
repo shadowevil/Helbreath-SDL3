@@ -179,20 +179,7 @@ namespace hb::server
 		{
 			return resource_placement{.object_id = std::nullopt, .refusal = resource_place_refusal::tile};
 		}
-		// nobody may be walled in: no entity on the anchor or any footprint tile, a corpse included (the tile index lists
-		// living bodies only, and a node over a corpse would hide it and trap the revived player)
-		const auto body_on = [this, map_id](int tile_x, int tile_y)
-		{
-			return tile_occupied(map_id, tile_x, tile_y, 0) ||
-			       std::ranges::any_of(m_clients, [map_id, tile_x, tile_y](const client_session& client)
-			                           { return client.entered && client.dead && client.map_id == map_id &&
-			                                    client.entity.tile_x() == tile_x && client.entity.tile_y() == tile_y; });
-		};
-		const bool occupied =
-			body_on(x, y) ||
-			std::ranges::any_of(definition->footprint, [&body_on, x, y](const hb::shared::game::footprint_offset& tile)
-			                    { return body_on(x + tile.dx, y + tile.dy); });
-		if (occupied)
+		if (body_on_footprint(map_id, *definition, x, y))
 		{
 			return resource_placement{.object_id = std::nullopt, .refusal = resource_place_refusal::body};
 		}
@@ -204,6 +191,22 @@ namespace hb::server
 		const std::optional<std::uint32_t> placed = m_maps.place_resource_node(map_id, gameobject_id, x, y);
 		return resource_placement{.object_id = placed,
 		                          .refusal = placed.has_value() ? resource_place_refusal::none : resource_place_refusal::tile};
+	}
+
+	bool world_runtime::body_on_footprint(std::int64_t map_id, const gameobject_definition& definition, int x, int y)
+	{
+		// nobody may be walled in: no entity on the anchor or any footprint tile, a corpse included (the tile index lists
+		// living bodies only, and a node over a corpse would hide it and trap the revived player)
+		const auto body_on = [this, map_id](int tile_x, int tile_y)
+		{
+			return tile_occupied(map_id, tile_x, tile_y, 0) ||
+			       std::ranges::any_of(m_clients, [map_id, tile_x, tile_y](const client_session& client)
+			                           { return client.entered && client.dead && client.map_id == map_id &&
+			                                    client.entity.tile_x() == tile_x && client.entity.tile_y() == tile_y; });
+		};
+		return body_on(x, y) ||
+		       std::ranges::any_of(definition.footprint, [&body_on, x, y](const hb::shared::game::footprint_offset& tile)
+		                           { return body_on(x + tile.dx, y + tile.dy); });
 	}
 
 	bool world_runtime::is_dead_spot(const hb::shared::game::map_data& map, int x, int y,
@@ -431,10 +434,15 @@ namespace hb::server
 			broadcast_swing_without_harm(attacker_id, swing, net::swing_outcome::missed);
 			return;
 		}
+		resource_node_state& node_state = state->second;
+		if (node_state.tree_map_id != no_map_id)
+		{
+			land_tree_strike(session, swing, *gates, node_state, now); // HB-0750: logs, not a harvest chance
+			return;
+		}
 		const gameobject_resource_rule& rule = *gates->rule;
 		const int skill = gates->skill;
 		const std::int64_t gameobject_id = gates->node->gameobject_id;
-		resource_node_state& node_state = state->second;
 		// The harvest roll; on a success the rule's drop chance (HB-0662), then its drop table (HB-0659).
 		const int chance = game::profession_harvest_chance_percent(skill, rule.required_skill);
 		const int roll = m_roll.range(1, game::profession_harvest_chance_full);
@@ -464,26 +472,32 @@ namespace hb::server
 			place_resource_drop(session, *drop, gameobject_id);
 		}
 
-		// The skill, by the gap (shared/game/profession.h), then the tool: one durability every second strike.
-		static_cast<void>(
-			raise_profession(session, rule.profession_id, game::profession_gain_hundredths(skill, rule.required_skill)));
-		++session.profession_strikes;
-		if (session.profession_strikes % game::profession_strikes_per_wear == 0)
-		{
-			wear_item(session, *gates->tool, game::profession_tool_wear); // a break unequips it; not read after
-		}
+		train_and_wear(session, *gates);
 		if (depleted)
 		{
 			deplete_resource_node(swing.target_id, now); // object_vanished after the resolution
 		}
 	}
 
-	int world_runtime::roll_resource_charges(const gameobject_resource_rule& rule)
+	void world_runtime::train_and_wear(client_session& session, const resource_strike_gates& gates)
 	{
 		namespace game = hb::shared::game;
+		// The skill, by the gap (shared/game/profession.h), then the tool: one durability every second strike.
+		const gameobject_resource_rule& rule = *gates.rule;
+		static_cast<void>(raise_profession(session, rule.profession_id,
+		                                   game::profession_gain_hundredths(gates.skill, rule.required_skill)));
+		++session.profession_strikes;
+		if (session.profession_strikes % game::profession_strikes_per_wear == 0)
+		{
+			wear_item(session, *gates.tool, game::profession_tool_wear); // a break unequips it; not read after
+		}
+	}
+
+	int world_runtime::roll_resource_charges(const gameobject_resource_rule& rule, int floor)
+	{
 		const int ceiling = std::max(1, rule.hits_to_deplete);
-		const int floor = std::min(game::resource_min_charges, ceiling);
-		return floor == ceiling ? ceiling : m_roll.range(floor, ceiling);
+		const int lowest = std::min(floor, ceiling);
+		return lowest == ceiling ? ceiling : m_roll.range(lowest, ceiling);
 	}
 
 	std::optional<world_runtime::resource_drop> world_runtime::roll_resource_drop(const gameobject_resource_rule& rule,
@@ -547,6 +561,12 @@ namespace hb::server
 		const auto state = m_resource_nodes.find(object_id);
 		if (state == m_resource_nodes.end())
 		{
+			return;
+		}
+		if (const std::int64_t tree_map_id = state->second.tree_map_id; tree_map_id != no_map_id)
+		{
+			static_cast<void>(fell_tree(object_id, tree_map_id, now)); // HB-0750: a static tree returns at its own spot
+			m_resource_nodes.erase(object_id); // even when it could not fell: the node is spent
 			return;
 		}
 		const std::int64_t rock_map_id = state->second.rock_map_id;

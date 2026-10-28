@@ -43,7 +43,7 @@ namespace hb::client
 				continue;
 			}
 			// the art rect the object is drawn with: anchor tile + the frame's own pivot
-			const object_art_ref art_ref = object_art_of(object.display_id);
+			const object_art_ref art_ref = object_art_of(object.display_id, object.is_stump());
 			const hb::shared::sprite_sheet::sprite_frame frame = art_ref.art->get_frame(art_ref.frame);
 			const double art_left = object.tile_x * tile_pixels - object_anchor_offset + frame.pivot_x;
 			const double art_top = object.tile_y * tile_pixels - object_anchor_offset + frame.pivot_y;
@@ -52,8 +52,9 @@ namespace hb::client
 			{
 				continue;
 			}
-			// HB-0648: a strike node takes the pointer only on its opaque pixels (one lookup, rect-gated above)
-			if (art_ref.shadows != nullptr && object_is_resource(object))
+			// HB-0648/HB-0750: a strike node (a tree too) takes the pointer only on its opaque pixels,
+			// so open ground past a trunk still moves (one lookup, rect-gated above)
+			if (art_ref.shadows != nullptr && is_strike_node(object))
 			{
 				const std::size_t frame_now = object_frame_now(object, art_ref, m_ambient_life_seconds);
 				const int frame_x = static_cast<int>(std::floor(world_x - art_left));
@@ -77,10 +78,11 @@ namespace hb::client
 
 	void in_game_screen::block_object_tiles([[maybe_unused]] std::uint32_t object_id, map_object& object)
 	{
-		if (object.depleted)
+		if (object.depleted && !object.felled)
 		{
 			return; // HB-0645: a depleted node fading out blocks nothing (a footprint refresh must not restore it)
 		}
+		// HB-0750: a felled tree keeps its tiles blocked through its fade and as a stump (user: the tile stays blocked)
 		const std::span<const game::footprint_offset> tiles =
 			m_context.content.object_footprint_of(object.gameobject_id);
 		object.footprint.assign(tiles.begin(), tiles.end());
@@ -166,7 +168,7 @@ namespace hb::client
 			return nullptr;
 		}
 		const auto found = m_map_objects.find(object_id);
-		if (found == m_map_objects.end() || found->second.depleted)
+		if (found == m_map_objects.end() || found->second.depleted || found->second.felled)
 		{
 			return nullptr;
 		}
@@ -181,18 +183,30 @@ namespace hb::client
 		return row;
 	}
 
-	bool in_game_screen::object_is_resource(const map_object& object) const
+	const hb::shared::net::gameobject_interaction_cache_row* in_game_screen::strike_row_of(const map_object& object) const
 	{
 		const hb::shared::net::gameobject_interaction_cache_row* row =
 			m_context.content.gameobject_interaction_of(object.gameobject_id);
-		return row != nullptr && row->action == static_cast<std::uint8_t>(game::gameobject_action::strike);
+		return row != nullptr && row->action == static_cast<std::uint8_t>(game::gameobject_action::strike) ? row : nullptr;
+	}
+
+	bool in_game_screen::is_strike_node(const map_object& object) const
+	{
+		return strike_row_of(object) != nullptr;
+	}
+
+	bool in_game_screen::object_is_resource(const map_object& object) const
+	{
+		// HB-0750: a wood node (a tree) keeps its own see-through and hit-testing, not the rock behaviour
+		const hb::shared::net::gameobject_interaction_cache_row* row = strike_row_of(object);
+		return row != nullptr && row->action_kind != static_cast<std::uint8_t>(game::profession_wood_gathering_id);
 	}
 
 	const hb::shared::net::gameobject_interaction_cache_row* in_game_screen::resource_interaction(
 		std::uint32_t object_id) const
 	{
 		const auto found = m_map_objects.find(object_id);
-		if (found == m_map_objects.end() || found->second.depleted)
+		if (found == m_map_objects.end() || found->second.depleted || found->second.felled)
 		{
 			return nullptr;
 		}
@@ -227,11 +241,16 @@ namespace hb::client
 		return m_cursor_object_id;
 	}
 
-	int in_game_screen::object_cursor_frame(const hb::shared::net::gameobject_interaction_cache_row& row)
+	int in_game_screen::object_cursor_frame(const hb::shared::net::gameobject_interaction_cache_row& row) const
 	{
 		// HB-0645: a strike node's kind is a profession id, not a cursor key; striking reads as an attack
 		if (row.action == static_cast<std::uint8_t>(game::gameobject_action::strike))
 		{
+			// HB-0750: a tree shows the hatchet only with the tool equipped, else the plain pointer (user rule)
+			if (row.action_kind == static_cast<std::uint8_t>(game::profession_wood_gathering_id))
+			{
+				return strike_tool_equipped(row) ? cursor_frame_hatchet : cursor_frame_default;
+			}
 			return cursor_frame_sword;
 		}
 		for (const object_cursor_rule& rule : object_cursor_rules)
@@ -389,6 +408,19 @@ namespace hb::client
 		return false;
 	}
 
+	int in_game_screen::object_shake_offset_px(const map_object& object) const
+	{
+		if (object.shake_seconds <= 0.0)
+		{
+			return 0;
+		}
+		const double elapsed = object_shake_seconds - object.shake_seconds;
+		const double share = std::clamp(elapsed / object_shake_seconds, 0.0, 1.0);
+		const std::size_t step = std::min(static_cast<std::size_t>(share * object_shake_steps_px.size()),
+		                                  object_shake_steps_px.size() - 1);
+		return object_shake_steps_px[step];
+	}
+
 	void in_game_screen::begin_object_strike(std::uint32_t object_id)
 	{
 		const hb::shared::net::gameobject_interaction_cache_row* row = object_interaction(object_id);
@@ -461,17 +493,31 @@ namespace hb::client
 		}
 	}
 
-	void in_game_screen::play_mining_swing(std::uint32_t object_id, const map_object& object, std::uint32_t swinger_id)
+	std::string_view in_game_screen::strike_swing_event(std::uint8_t action_kind)
+	{
+		if (action_kind == static_cast<std::uint8_t>(game::profession_mining_id))
+		{
+			return "mining_hit";
+		}
+		if (action_kind == static_cast<std::uint8_t>(game::profession_wood_gathering_id))
+		{
+			return "wood_chop";
+		}
+		return {};
+	}
+
+	void in_game_screen::play_strike_swing(std::uint32_t object_id, const map_object& object, std::uint32_t swinger_id)
 	{
 		const auto* row = resource_interaction(object_id);
-		if (row == nullptr || row->action_kind != static_cast<std::uint8_t>(game::profession_mining_id))
+		const std::string_view event_name = row != nullptr ? strike_swing_event(row->action_kind) : std::string_view{};
+		if (event_name.empty())
 		{
 			return;
 		}
-		// every swing sounds, hit or miss: one of the mining_hit variants, heard at the rock, capped per swinger
-		const double rock_x = object.tile_x * tile_pixels + tile_pixels / 2.0;
-		const double rock_y = object.tile_y * tile_pixels + tile_pixels / 2.0;
-		m_context.audio.play(sound_bindings::event_random("mining_hit"), rock_x, rock_y, swinger_id);
+		// every swing sounds, hit or miss: one variant of the node's event, heard at the node, capped per swinger
+		const double node_x = object.tile_x * tile_pixels + tile_pixels / 2.0;
+		const double node_y = object.tile_y * tile_pixels + tile_pixels / 2.0;
+		m_context.audio.play(sound_bindings::event_random(event_name), node_x, node_y, swinger_id);
 	}
 
 	void in_game_screen::strike_object(std::uint32_t object_id, const map_object& object)
@@ -486,7 +532,7 @@ namespace hb::client
 		m_strike_swung = true;
 		if (m_player.is_combat_stance())
 		{
-			play_mining_swing(object_id, object, m_player.id()); // a peace-stance strike is refused by the server
+			play_strike_swing(object_id, object, m_player.id()); // a peace-stance strike is refused by the server
 		}
 		if (m_networked)
 		{
@@ -497,7 +543,8 @@ namespace hb::client
 	void in_game_screen::begin_object_depletion(std::uint32_t object_id, double delay_seconds)
 	{
 		const auto found = m_map_objects.find(object_id);
-		if (found == m_map_objects.end() || found->second.depleted)
+		// a stump (felled arrived before the killing blow's harm packet) must not turn back into a fading tree
+		if (found == m_map_objects.end() || found->second.depleted || found->second.is_stump())
 		{
 			return;
 		}
@@ -512,6 +559,28 @@ namespace hb::client
 		{
 			set_pending_object_use(0, pending_use_object_gone);
 		}
+	}
+
+	void in_game_screen::play_tree_fall(std::uint32_t object_id)
+	{
+		// once per felling: a depleted node is skipped, so a killing blow and the felled flag never both sound
+		const auto found = m_map_objects.find(object_id);
+		const auto* row = resource_interaction(object_id);
+		if (found == m_map_objects.end() || found->second.depleted || row == nullptr
+		    || row->action_kind != static_cast<std::uint8_t>(game::profession_wood_gathering_id))
+		{
+			return;
+		}
+		m_context.audio.play(sound_bindings::event_random("tree_fall"),
+		                     found->second.tile_x * tile_pixels + tile_pixels / 2.0,
+		                     found->second.tile_y * tile_pixels + tile_pixels / 2.0);
+	}
+
+	void in_game_screen::fell_object(std::uint32_t object_id, map_object& object)
+	{
+		play_tree_fall(object_id); // reads the strike row, so before the node counts as felled
+		object.felled = true;
+		begin_object_depletion(object_id, 0.0); // a node already fading from its killing blow keeps that fade
 	}
 
 	void in_game_screen::flash_struck_object(std::uint32_t object_id)
@@ -535,13 +604,19 @@ namespace hb::client
 		const map_object& object = found->second;
 		if (impact.show_number)
 		{
-			const object_art_ref art_ref = object_art_of(object.display_id);
+			const object_art_ref art_ref = object_art_of(object.display_id, object.is_stump());
 			const hb::shared::sprite_sheet::sprite_frame frame = art_ref.art->get_frame(art_ref.frame);
 			const double centre_x = object.tile_x * tile_pixels + tile_pixels / 2.0;
 			const double art_top = object.tile_y * tile_pixels - object_anchor_offset + frame.pivot_y;
 			spawn_damage_number(impact.target_id, impact.amount, centre_x, art_top);
 		}
 		flash_struck_object(impact.target_id);
+		const hb::shared::net::gameobject_interaction_cache_row* row = resource_interaction(impact.target_id);
+		if (row != nullptr && row->action_kind == static_cast<std::uint8_t>(game::profession_wood_gathering_id))
+		{
+			// a landed blow on a tree shakes it (harmless on the killing blow: a draw offset on a fading node)
+			found->second.shake_seconds = object_shake_seconds;
+		}
 	}
 
 	void in_game_screen::track_animating_object(std::uint32_t object_id)
@@ -574,9 +649,19 @@ namespace hb::client
 			}
 			map_object& object = found->second;
 			object.hit_flash_seconds = std::max(0.0, object.hit_flash_seconds - step_seconds);
+			object.shake_seconds = std::max(0.0, object.shake_seconds - step_seconds);
 			if (object.depleted)
 			{
 				object.depletion_seconds -= step_seconds;
+				if (object.depletion_seconds <= 0.0 && object.felled)
+				{
+					// HB-0750: a felled tree's fade is over: the stump stays, tiles still blocked
+					object.depleted = false;
+					object.depletion_seconds = 0.0;
+					object.hit_flash_seconds = 0.0;
+					object.shake_seconds = 0.0;
+					return true;
+				}
 				if (object.depletion_seconds <= 0.0)
 				{
 					unblock_object_tiles(object_id, object);
@@ -584,7 +669,7 @@ namespace hb::client
 					return true;
 				}
 			}
-			return !object.depleted && object.hit_flash_seconds <= 0.0;
+			return !object.depleted && object.hit_flash_seconds <= 0.0 && object.shake_seconds <= 0.0;
 		});
 	}
 

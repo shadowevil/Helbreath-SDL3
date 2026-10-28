@@ -800,7 +800,7 @@ namespace hb::client
 		{
 			return;
 		}
-		std::vector<loaded_sprite> tree_frames = m_context.archives.load_group(tree_frames_group);
+		std::vector<loaded_sprite> tree_frames = object_animations::load_tree_sheets(m_context.archives, tree_frames_group);
 		const bool trees_shadowed = m_context.tree_shadows.load_decoded(tree_frames, tree_frames_group);
 		if (!trees_shadowed
 		    || !m_context.tree_sprites.load_decoded(m_context.target, std::move(tree_frames), tree_frames_group))

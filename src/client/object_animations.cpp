@@ -1,5 +1,6 @@
 #include "object_animations.h"
 
+#include "asset_archives.h"
 #include "client_config.h"
 
 #include "shared/util/log.h"
@@ -63,10 +64,6 @@ namespace hb::client::object_animations
 			{
 				throw std::runtime_error("animation " + std::to_string(anim.display_id) + " has a bad cycle");
 			}
-			if (anim.sheet == art_sheet::trees && !anim.first_frame.has_value())
-			{
-				throw std::runtime_error("tree animation " + std::to_string(anim.display_id) + " needs first_frame");
-			}
 			return anim;
 		}
 	} // namespace
@@ -87,9 +84,15 @@ namespace hb::client::object_animations
 			{
 				data.trees.insert(id.get<std::uint16_t>());
 			}
+			std::size_t tree_count = 0;
 			for (const auto& node : document.at("animations"))
 			{
 				animation anim = parse_animation(node);
+				if (anim.sheet == art_sheet::trees)
+				{
+					anim.tree_slot = tree_count * tree_slots_per_tree; // load order = slot order (load_tree_sheets)
+					++tree_count;
+				}
 				if (anim.follows_tree_sway)
 				{
 					data.settle_seconds = std::max(
@@ -108,6 +111,29 @@ namespace hb::client::object_animations
 			data = table{};
 			return false;
 		}
+	}
+
+	std::vector<loaded_sprite> load_tree_sheets(const asset_archives& archives, std::string_view group)
+	{
+		std::vector<loaded_sprite> sheets;
+		for (const animation& anim : store().animations)
+		{
+			if (anim.sheet != art_sheet::trees)
+			{
+				continue;
+			}
+			std::vector<loaded_sprite> own = archives.load_group(std::string(group) + "/" + std::to_string(anim.display_id));
+			if (own.empty())
+			{
+				log::warning("tree {}: no sheets in '{}'", anim.display_id, group);
+			}
+			sheets.resize(std::max(sheets.size(), anim.tree_slot + tree_slots_per_tree));
+			for (std::size_t i = 0; i < own.size() && i < tree_slots_per_tree; ++i)
+			{
+				sheets[anim.tree_slot + i] = std::move(own[i]);
+			}
+		}
+		return sheets;
 	}
 
 	const animation* find(std::uint16_t display_id)

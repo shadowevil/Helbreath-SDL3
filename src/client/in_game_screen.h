@@ -123,6 +123,11 @@ namespace hb::client
 		bool depleted = false;
 		double depletion_seconds = 0.0;
 		double hit_flash_seconds = 0.0;
+		double shake_seconds = 0.0; // HB-0750: time left of a wood node's shake
+		// HB-0750: the server keeps a felled tree (object_appeared felled = 1): it fades out over its stump, then the
+		// stump stands, blocks its tiles, and takes no strike or click
+		bool felled = false;
+		[[nodiscard]] bool is_stump() const { return felled && !depleted; }
 		// HB-0660: a placed object (a campfire) counts its life down; the server sends the remaining time once and
 		// again when it is cut to the tail, so the clock runs here
 		bool placed = false;
@@ -448,6 +453,7 @@ namespace hb::client
 		static constexpr int cursor_frame_hourglass = 8;   // input blocked (warps/transitions)
 		static constexpr int cursor_frame_mailbox = 12;    // a mailbox object: a click opens the Mailbox (HB-0326)
 		static constexpr int cursor_frame_interact = 13;   // an NPC with a chat script or a shop (HB-0636)
+		static constexpr int cursor_frame_hatchet = 14;    // a choppable tree, hatchet equipped (HB-0750); tip-anchored
 		// The object hover cursor is DERIVED from the cache row's (action, action_kind), never stored (user,
 		// 2026-10-03); an interactive pair not listed here shows cursor_frame_actionable.
 		static constexpr std::array<object_cursor_rule, 1> object_cursor_rules{{
@@ -1077,7 +1083,6 @@ namespace hb::client
 
 		// Map-object animation (data/object_animations.json -> object_animations): the wind trees and the campfire
 		// cycle their frames through one path. A tree-sway animation settles smoothly on the Tree sway toggle.
-		static constexpr std::size_t animated_tree_sheet = 0; // sprites/trees/00 in the tree sprite group
 		// Tree sway toggles remembered, so a toggle made while trees are still settling from the last stays smooth;
 		// more than the toggle can be mashed within one settle window.
 		static constexpr std::size_t tree_sway_toggle_memory = 16;
@@ -1100,7 +1105,9 @@ namespace hb::client
 			std::size_t frame = 0;
 			const object_animations::animation* animation = nullptr; // cycles its frames from `frame`
 		};
-		[[nodiscard]] object_art_ref object_art_of(std::uint16_t display_id) const;
+		// `stump`: the felled tree's stump art (its own sheet), else the standing one. A type without stump art gets an
+		// empty sprite (zero-size frames), so it draws nothing while its tiles stay blocked.
+		[[nodiscard]] object_art_ref object_art_of(std::uint16_t display_id, bool stump = false) const;
 		// HB-0662: the recoloured art of an object whose type carries a tint (gameobjects.color_id), else nullptr
 		[[nodiscard]] sprite* object_tinted_art(const map_object& object) const;
 		// The frame an object shows at `time`: a wind tree's current wind frame, anything else ref.frame. The ground
@@ -1656,8 +1663,9 @@ namespace hb::client
 		[[nodiscard]] int depth_view_tile_y() const;
 
 		// --- HB-0340 art-extent culling ---
-		// By value: the table grows on first sight of an id, which would move a returned reference.
-		[[nodiscard]] object_art_extent object_art_extent_of(std::uint16_t display_id);
+		// By value: the table grows on first sight of an id, which would move a returned reference. A stump has its
+		// own extent (its own art).
+		[[nodiscard]] object_art_extent object_art_extent_of(std::uint16_t display_id, bool stump = false);
 		// Whether a view-pixel rect, grown by `margin` on every side, touches the world view.
 		[[nodiscard]] bool reaches_view(const rect& area, int margin) const;
 		[[nodiscard]] static bool rects_overlap(const rect& a, const rect& b);
@@ -2394,7 +2402,10 @@ namespace hb::client
 		void refresh_object_footprints();
 		// the footprint resource's cache stamp the streamed objects were last blocked against
 		std::uint64_t m_footprint_cache_generation = 0;
-		// HB-0340: art rects by display id, measured on first sight (agent_pivots_reloaded re-measures)
+		// HB-0340: art rects by display id and stump flag (display id << extent_slot_stump_bits | stump flag), measured
+		// on first sight (agent_pivots_reloaded re-measures)
+		static constexpr std::size_t extent_slot_stump_bits = 1; // one low bit holds the stump flag
+		static constexpr std::size_t extent_slot_stump_flag = 1;
 		std::vector<object_art_extent> m_object_art_extents;
 #ifdef DEF_CLAUDE_TESTING
 		// HB-0540: the object_shadows revision the shadow reaches and bands were derived from; a reload (the shadow
@@ -2867,8 +2878,11 @@ namespace hb::client
 		// node, or a strike node the equipped tool does not fit: HB-0645, the normal cursor then shows).
 		[[nodiscard]] const hb::shared::net::gameobject_interaction_cache_row* object_interaction(
 			std::uint32_t object_id) const;
-		// HB-0648: whether the placement's type is a strike node (depleted or not): picked by its opaque pixels and
-		// faded by the bubble only when it hides most of the player.
+		// The placement's strike row (depleted or not), or nullptr when its type is not a strike node.
+		[[nodiscard]] const hb::shared::net::gameobject_interaction_cache_row* strike_row_of(const map_object& object) const;
+		// Any strike node, wood included (HB-0648): picked on its opaque pixels only.
+		[[nodiscard]] bool is_strike_node(const map_object& object) const;
+		// The rock-only subset (wood keeps its own see-through): faded by the bubble only when it hides the player.
 		[[nodiscard]] bool object_is_resource(const map_object& object) const;
 		// HB-0653: the click-to-use object under the point; our own drawn body in front hides any object but a
 		// strike node, which the player standing against it must still be able to mine.
@@ -2880,7 +2894,7 @@ namespace hb::client
 		// streamed entity in front takes the pointer first. The hover cursor and the hover brightening both read it.
 		[[nodiscard]] std::uint32_t hovered_object_id() const;
 		// The hover cursor an interaction shows: object_cursor_rules, else cursor_frame_actionable.
-		[[nodiscard]] static int object_cursor_frame(const hb::shared::net::gameobject_interaction_cache_row& row);
+		[[nodiscard]] int object_cursor_frame(const hb::shared::net::gameobject_interaction_cache_row& row) const;
 		// Click-to-use: request now when within use_range, else walk in (user ruling) and request on arrival.
 		void begin_object_use(std::uint32_t object_id);
 		// The walkable tile within `use_range` of the object's anchor nearest the player; false when none is.
@@ -2893,18 +2907,27 @@ namespace hb::client
 		// Whether an EQUIPPED item has the node's tool type and sub-type (the items cache has no profession; the
 		// server re-checks the tool, the profession and the skill).
 		[[nodiscard]] bool strike_tool_equipped(const hb::shared::net::gameobject_interaction_cache_row& row) const;
+		// Horizontal draw offset in px of a struck wood node's shake (0 when still); a draw offset, never the footprint.
+		[[nodiscard]] int object_shake_offset_px(const map_object& object) const;
 		// A click on a strike node: walk next to it, then strike; a held button keeps striking.
 		void begin_object_strike(std::uint32_t object_id);
 		// Once per update: walk in, strike when ready, drop the node when it is gone or the walk ended short.
 		void update_object_strike();
 		// One swing at the node: face it, play the pose, send attack_request with the object id.
 		void strike_object(std::uint32_t object_id, const map_object& object);
-		// One random mining_hit clip at the rock: the local swing and a viewer's attack_event both land here, each client
-		// picking its own clip (the pick is never sent). Silent unless the node trains mining (a tree is not a rock).
-		void play_mining_swing(std::uint32_t object_id, const map_object& object, std::uint32_t swinger_id);
+		// The swing event of a strike node by profession (empty = silent).
+		[[nodiscard]] static std::string_view strike_swing_event(std::uint8_t action_kind);
+		// One random clip of the node's swing event at the node, from the local swing and a viewer's attack_event
+		// (each client picks its own clip). Also stamps a wood node as recently struck.
+		void play_strike_swing(std::uint32_t object_id, const map_object& object, std::uint32_t swinger_id);
 		// The node's last blow was dealt: no more clicks now, its fade begins at the blow's impact `delay_seconds`
 		// from now, and object_vanished lifts its footprint while it fades.
 		void begin_object_depletion(std::uint32_t object_id, double delay_seconds);
+		// The tree-fall sound at a live wood node, once per felling (a node already fading is skipped).
+		void play_tree_fall(std::uint32_t object_id);
+		// HB-0750: a standing tree the server now keeps felled: its fall sounds (unless its killing blow already
+		// did), it fades out over its stump, and its footprint stays blocked.
+		void fell_object(std::uint32_t object_id, map_object& object);
 		// A blow's impact on a node: its flash (and, when it depleted the node, the fade already set).
 		void flash_struck_object(std::uint32_t object_id);
 		void track_animating_object(std::uint32_t object_id); // once per node in m_animating_objects
@@ -2923,6 +2946,9 @@ namespace hb::client
 		// a depleted node fades out over this long; a struck one flashes this long
 		static constexpr double object_depletion_fade_seconds = 0.6;
 		static constexpr double object_hit_flash_seconds = 0.15;
+		// HB-0750: a struck tree shakes through these px offsets, evenly over the duration, then rests at 0
+		static constexpr double object_shake_seconds = 0.1;
+		static constexpr std::array<int, 4> object_shake_steps_px{2, -2, 1, -1};
 		// id-only senders (no-ops when not networked)
 		void send_object_interact_request(std::uint32_t object_id);
 		void send_object_dialog_close_request();

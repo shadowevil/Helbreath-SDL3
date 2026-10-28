@@ -235,7 +235,7 @@ namespace hb::client
 			static_cast<void>(m_object_shadows.load(*m_assets, objects_group));
 			// HB-0613: one decode feeds the tree shadow masks, then the sprites take it over (HB-0173); a missing
 			// group leaves every wind tree on its static object frame
-			std::vector<loaded_sprite> tree_frames = m_assets->load_group(tree_frames_group);
+			std::vector<loaded_sprite> tree_frames = object_animations::load_tree_sheets(*m_assets, tree_frames_group);
 			const bool trees_shadowed = m_tree_shadows.load_decoded(tree_frames, tree_frames_group);
 			if (!trees_shadowed || !m_tree_sprites.load_decoded(target, std::move(tree_frames), tree_frames_group))
 			{
@@ -592,12 +592,20 @@ namespace hb::client
 		// the map object art (with its shadow bakes, in the same anchor space), the two UI groups, the item icons
 		std::vector<pivot_reload_group> groups{
 			pivot_reload_group{std::string(objects_group), &m_object_sprites, &m_object_shadows},
-			pivot_reload_group{std::string(tree_frames_group), &m_tree_sprites, &m_tree_shadows},
 			pivot_reload_group{std::string(ui_widgets_group), &m_ui_widgets, nullptr},
 			pivot_reload_group{std::string(ui_screens_group), &m_ui_screens, nullptr},
 			pivot_reload_group{std::string(item_catalog::item_atlas_group), &m_item_atlases, nullptr,
 			                   {item_catalog::atlas_sheet_names.begin(), item_catalog::atlas_sheet_names.end()}},
 		};
+		// each wind tree's own folder: its wind and stump sheets sit at the tree's slots of the tree sprite group
+		for (const object_animations::animation& anim : object_animations::all())
+		{
+			if (anim.sheet == object_animations::art_sheet::trees)
+			{
+				groups.push_back(pivot_reload_group{std::string(tree_frames_group) + "/" + std::to_string(anim.display_id),
+				                                    &m_tree_sprites, &m_tree_shadows, {}, anim.tree_slot});
+			}
+		}
 		// each widget family sheet lives in its own slot of the ui_widgets collection (HB-0546)
 		for (const ui_widgets::family_sheet& family : ui_widgets::family_sheets)
 		{

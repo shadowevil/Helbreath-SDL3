@@ -630,6 +630,9 @@ namespace hb::server
 			check(world_runtime::self_test_rocks(world, maps),
 			      "rocks: the pool filters match the render tool; the cap, cluster decay and closure, one roll per spawn, "
 			      "tier weights, the 24 h tile cooldown, the boot decision and restore, and the depletion hook");
+			check(world_runtime::self_test_trees(world, maps),
+			      "trees: Hatchet gates, strikes per log by skill, the shared log, the fell and the return in place, "
+			      "and the region rebuild cost");
 			check(world_runtime::self_test_placed_objects(world, maps),
 			      "placed objects: placement refusals, the object and its lifetime on the wire, one per owner with the 5 s "
 			      "tail, Despawn, and expiry on the tick");

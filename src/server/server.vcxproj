@@ -133,6 +133,8 @@
     <ClCompile Include="world_runtime_rocks.cpp" />
     <ClCompile Include="world_runtime_self_test_rocks.cpp" />
     <ClCompile Include="world_runtime_self_test_professions.cpp" />
+    <ClCompile Include="world_runtime_trees.cpp" />
+    <ClCompile Include="world_runtime_self_test_trees.cpp" />
     <ClCompile Include="world_runtime_persistence.cpp" />
     <ClCompile Include="world_runtime_sessions.cpp" />
     <ClCompile Include="world_runtime_shops.cpp" />

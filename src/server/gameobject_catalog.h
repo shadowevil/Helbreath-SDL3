@@ -47,7 +47,7 @@ namespace hb::server
 		int required_item_type = 0;     // the EQUIPPED tool's items.item_type
 		int required_item_sub_type = 0; // and items.item_sub_type
 		int required_skill = 1;         // the least profession skill (1..400)
-		int hits_to_deplete = 1;        // landed strikes until the node vanishes
+		int hits_to_deplete = 1;        // the most charges (drops; a tree's logs, HB-0750) before the node vanishes
 		// HB-0662: the yield tiers, RAREST FIRST. A landed strike rolls them in order; the first to hit drops its table
 		// and ends the strike (a strike never yields two tiers), and a miss falls through to the next. Today the
 		// rule's own columns fill the single rare tier; a common tier (ore) is a later entry with chance 1000.
@@ -66,7 +66,8 @@ namespace hb::server
 		std::optional<hb::shared::game::gameobject_dialog_kind> dialog;
 		// HB-0661: set on a station-category type with a gameobject_stations row; its window follows the station type
 		std::optional<hb::shared::game::station_type> station;
-		// HB-0645: set on a resource-category type with a gameobject_resource_rules row (struck, not used)
+		// HB-0645: set on a resource-category type with a gameobject_resource_rules row (struck, not used); HB-0750: or a
+		// tree-category type, whose static placements are felled and return in place
 		std::optional<gameobject_resource_rule> resource;
 		// hb_world gameobject_footprints (HB-0321): the tiles a placement blocks, sorted by (dy, dx); empty = none.
 		std::vector<hb::shared::game::footprint_offset> footprint;

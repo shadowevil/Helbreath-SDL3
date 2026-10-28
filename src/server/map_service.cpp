@@ -488,11 +488,29 @@ namespace hb::server
 		for (const auto& [name, entry] : m_active)
 		{
 			m_active_by_id.emplace(entry.id, &entry);
-			for (const map_object_instance& object : entry.objects)
-			{
-				m_objects_by_id.emplace(object.object_id, object_ref{entry.id, &object});
-			}
+			index_static_objects(entry);
 		}
+	}
+
+	void map_service::index_static_objects(const loaded_map& entry)
+	{
+		std::erase_if(m_objects_by_id, [&entry](const auto& indexed) { return indexed.second.map_id == entry.id; });
+		for (const map_object_instance& object : entry.objects)
+		{
+			m_objects_by_id.emplace(object.object_id, object_ref{entry.id, &object});
+		}
+	}
+
+	map_object_instance* map_service::static_object_mutable(std::uint32_t object_id)
+	{
+		const auto found = m_objects_by_id.find(object_id);
+		loaded_map* entry = found != m_objects_by_id.end() ? active_of_mutable(found->second.map_id) : nullptr;
+		if (entry == nullptr)
+		{
+			return nullptr;
+		}
+		const auto object = std::ranges::find(entry->objects, object_id, &map_object_instance::object_id);
+		return object != entry->objects.end() ? &*object : nullptr;
 	}
 
 	const map_object_instance* map_service::object_on(std::int64_t map_id, std::uint32_t object_id) const
@@ -550,10 +568,66 @@ namespace hb::server
 
 	bool map_service::is_resource_node(std::uint32_t object_id) const
 	{
+		if (const auto placed = m_objects_by_id.find(object_id); placed != m_objects_by_id.end())
+		{
+			// HB-0750: a static placement is struck only as a standing tree
+			const map_object_instance& tree = *placed->second.object;
+			const gameobject_definition* type = tree.felled ? nullptr : gameobject_of(tree.gameobject_id);
+			return type != nullptr && type->resource.has_value() &&
+			       type->category == hb::shared::game::gameobject_category::tree;
+		}
 		const auto node_map = m_runtime_map_by_id.find(object_id);
 		const map_object_instance* node = node_map != m_runtime_map_by_id.end() ? object_on(node_map->second, object_id) : nullptr;
 		const gameobject_definition* definition = node != nullptr ? gameobject_of(node->gameobject_id) : nullptr;
 		return definition != nullptr && definition->resource.has_value();
+	}
+
+	std::vector<static_resource_node> map_service::static_resource_nodes() const
+	{
+		std::vector<static_resource_node> nodes;
+		for (const auto& [name, entry] : m_active)
+		{
+			for (const map_object_instance& object : entry.objects)
+			{
+				const gameobject_definition* definition = gameobject_of(object.gameobject_id);
+				if (definition != nullptr && definition->resource.has_value() &&
+				    definition->category == hb::shared::game::gameobject_category::tree)
+				{
+					nodes.push_back(static_resource_node{.object_id = object.object_id, .map_id = entry.id});
+				}
+			}
+		}
+		return nodes;
+	}
+
+	bool map_service::is_felled(std::uint32_t object_id) const
+	{
+		const auto placed = m_objects_by_id.find(object_id);
+		return placed != m_objects_by_id.end() && placed->second.object->felled;
+	}
+
+	std::optional<std::int64_t> map_service::fell_static_object(std::uint32_t object_id)
+	{
+		map_object_instance* object = static_object_mutable(object_id);
+		loaded_map* entry = object != nullptr ? active_of_mutable(m_objects_by_id.at(object_id).map_id) : nullptr;
+		if (entry == nullptr || object->felled)
+		{
+			return std::nullopt;
+		}
+		// the stump keeps the footprint blocked (user 2026-10-27): only the flag changes
+		object->felled = true;
+		return entry->id;
+	}
+
+	bool map_service::restore_static_object(std::uint32_t object_id)
+	{
+		map_object_instance* object = static_object_mutable(object_id);
+		if (object == nullptr || !object->felled)
+		{
+			return false;
+		}
+		object->felled = false; // the footprint never opened, so nothing to re-block
+		return true;
 	}
 
 	bool map_service::resource_tile_free(std::int64_t map_id, std::int64_t gameobject_id, int x, int y) const
@@ -722,6 +796,7 @@ namespace hb::server
 		{
 			for (const map_object_instance& object : *placed)
 			{
+				// a felled tree streams too, flagged felled (HB-0750: its stump)
 				if (hb::shared::game::chebyshev_distance(object.x, object.y, cx, cy) <= object.stream_radius_tiles)
 				{
 					out.push_back(object);
@@ -1202,6 +1277,47 @@ namespace hb::server
 			return true;
 		}
 		return false;
+	}
+
+	std::optional<std::uint32_t> map_service::self_test_add_static_object(std::int64_t map_id, std::int64_t gameobject_id,
+	                                                                      int x, int y)
+	{
+		loaded_map* entry = active_of_mutable(map_id);
+		const gameobject_definition* definition = gameobject_of(gameobject_id);
+		if (entry == nullptr || definition == nullptr)
+		{
+			return std::nullopt;
+		}
+		map_object_instance object;
+		object.object_id = m_next_object_id++;
+		object.gameobject_id = gameobject_id;
+		object.display_id = definition->display_id;
+		object.x = x;
+		object.y = y;
+		object.stream_radius_tiles = hb::shared::game::gameobject_stream_radius_tiles(definition->category, 0);
+		static_cast<void>(hb::shared::game::apply_object_footprint(entry->data, x, y, definition->footprint));
+		entry->objects.push_back(object);
+		index_static_objects(*entry); // the push may have moved every placement of the map
+		return object.object_id;
+	}
+
+	bool map_service::self_test_remove_static_object(std::uint32_t object_id)
+	{
+		const map_object_instance* object = static_object_mutable(object_id);
+		loaded_map* entry = object != nullptr ? active_of_mutable(m_objects_by_id.at(object_id).map_id) : nullptr;
+		if (entry == nullptr)
+		{
+			return false;
+		}
+		const gameobject_definition* definition = gameobject_of(object->gameobject_id);
+		if (definition != nullptr)
+		{
+			static_cast<void>(
+				hb::shared::game::remove_object_footprint(entry->data, object->x, object->y, definition->footprint));
+		}
+		std::erase_if(entry->objects, [object_id](const map_object_instance& placed) { return placed.object_id == object_id; });
+		index_static_objects(*entry);
+		return true;
 	}
 #endif
 

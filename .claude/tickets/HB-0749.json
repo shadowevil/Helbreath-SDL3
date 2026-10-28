@@ -1,0 +1,24 @@
+{
+  "id": "HB-0749",
+  "summary": "light_emitters.h comment says all light radii are in tiles; halo_radius is world px",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "backlog",
+  "tags": [
+    3,
+    4,
+    12
+  ],
+  "author": "pm",
+  "created": "2026-10-25T05:11:55Z",
+  "updated": "2026-10-25T05:11:55Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/client/light_emitters.h"
+    ],
+    "tickets": []
+  },
+  "body": "The header comment on the fixture-light store says every radius in `light_emitters.json` is authored in tiles, but `halo_radius` is in world px. `src/client/light_emitters.h:19 (as of 2026-10-25)` reads \"Radii are authored in TILES.\" That holds for the pool radii, but not the halo.\n\n| fact | where (as of 2026-10-25) | status |\n|---|---|---|\n| `halo_radius` is copied unchanged from the authored light to the emitter | `in_game_screen_lighting.cpp:353` | measured (read) |\n| 0 takes the built-in `in_game_screen::source_halo_radius = 46.0f` | `in_game_screen.h:944`, `in_game_screen.cpp:2990` | measured (read) |\n| it sizes the halo quad directly as px (`core_x - halo_radius`, `halo_radius * 2.0f`) | `in_game_screen.cpp:2990-3015` | measured (read) |\n| the per-field comment (`light_emitters.h:70-72`) does not state a unit | `light_emitters.h:70-72` | measured (read) |\n\nNo behaviour changes; this is a comment fix only. The wiki page (`client/light-emitters.md`) already documents px, so the code comment is the only stale place.\n\n**Done when:** the `light_emitters.h:19` comment says which radii are in tiles, and the `halo_radius` field comment says world px, with 0 meaning the built-in 46 px.\n\nSource: PM reading of the source while answering the hb-wiki-documentation session's questions, 2026-10-25, dev 024c9a71.\n"
+}

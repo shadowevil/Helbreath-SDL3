@@ -452,11 +452,13 @@ namespace hb::server
 		for (const map_object_instance& object : in_range)
 		{
 			in_range_ids.insert(object.object_id);
-			if (known_contains(observer.known_object_ids, object.object_id))
+			const bool known = known_contains(observer.known_object_ids, object.object_id);
+			const bool known_felled = known_contains(observer.known_felled_object_ids, object.object_id);
+			if (known && known_felled == object.felled)
 			{
 				continue;
 			}
-			if (m_placed_objects.contains(object.object_id))
+			if (!known && m_placed_objects.contains(object.object_id))
 			{
 				placed_appeared.push_back(object.object_id);
 			}
@@ -466,8 +468,20 @@ namespace hb::server
 			message.x = static_cast<std::int16_t>(object.x);
 			message.y = static_cast<std::int16_t>(object.y);
 			message.gameobject_id = static_cast<std::uint32_t>(object.gameobject_id);
+			message.felled = static_cast<std::uint8_t>(object.felled); // HB-0750: the same id again re-flags a known tree
 			observer.conn.queue_message(message.serialize());
-			observer.known_object_ids.push_back(object.object_id);
+			if (!known)
+			{
+				observer.known_object_ids.push_back(object.object_id);
+			}
+			if (object.felled)
+			{
+				observer.known_felled_object_ids.push_back(object.object_id);
+			}
+			else
+			{
+				std::erase(observer.known_felled_object_ids, object.object_id);
+			}
 		}
 		if (!placed_appeared.empty())
 		{
@@ -486,6 +500,7 @@ namespace hb::server
 			hb::shared::net::object_vanished message;
 			message.object_id = id;
 			observer.conn.queue_message(message.serialize());
+			std::erase(observer.known_felled_object_ids, id);
 			observer.known_object_ids[i] = observer.known_object_ids.back();
 			observer.known_object_ids.pop_back();
 		}

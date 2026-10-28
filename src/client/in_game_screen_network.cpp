@@ -761,7 +761,7 @@ namespace hb::client
 								const game::direction face = game::direction_from_delta(
 									node->second.tile_x - attacker->tile_x(), node->second.tile_y - attacker->tile_y());
 								attacker->set_direction(static_cast<std::uint8_t>(face));
-								play_mining_swing(event->target_id, node->second, event->attacker_id);
+								play_strike_swing(event->target_id, node->second, event->attacker_id);
 							}
 							if (attacker_remote != nullptr && attacker_remote->is_creature)
 							{
@@ -980,11 +980,23 @@ namespace hb::client
 					// a static map object entered our interest area (server-streamed); store it for drawing
 					if (const auto appeared = hb::shared::net::object_appeared::deserialize(incoming))
 					{
-						// a re-sent id replaces the old placement, so its old footprint goes first
-						map_object& object = m_map_objects[appeared->object_id];
-						unblock_object_tiles(appeared->object_id, object);
-						object = map_object{appeared->display_id, appeared->x, appeared->y, appeared->gameobject_id, {}};
-						block_object_tiles(appeared->object_id, object);
+						// HB-0750: a tree the server keeps felled arrives as the same id again with felled = 1
+						const auto standing = m_map_objects.find(appeared->object_id);
+						const bool already_felled = standing != m_map_objects.end() && standing->second.felled;
+						if (appeared->felled != 0 && standing != m_map_objects.end() && !already_felled)
+						{
+							fell_object(standing->first, standing->second); // seen standing: it falls, footprint kept
+						}
+						else if (appeared->felled == 0 || !already_felled)
+						{
+							// a re-sent id replaces the old placement, so its old footprint goes first (felled = 0: a
+							// regrown tree pops back; felled = 1 on first sight: the stump alone, no fall)
+							map_object& object = m_map_objects[appeared->object_id];
+							unblock_object_tiles(appeared->object_id, object);
+							object = map_object{appeared->display_id, appeared->x, appeared->y, appeared->gameobject_id, {}};
+							object.felled = appeared->felled != 0;
+							block_object_tiles(appeared->object_id, object);
+						}
 #ifdef DEF_CLAUDE_TESTING
 						frame_timing::get().note(frame_mark::objects_appeared);
 #endif
@@ -999,7 +1011,13 @@ namespace hb::client
 							unblock_object_tiles(found->first, found->second);
 							// HB-0645: a depleted node finishes its fade first (update_object_depletion erases it);
 							// HB-0666: so does a placed object (a campfire), which fades out instead of blinking away
-							if (found->second.placed && !found->second.depleted)
+							// HB-0750: a felled tree streaming out leaves at once (its fade must not end as a stump)
+							if (found->second.felled)
+							{
+								m_map_objects.erase(found);
+							}
+							else if ((found->second.placed || resource_interaction(found->first) != nullptr)
+							    && !found->second.depleted)
 							{
 								begin_object_depletion(found->first, 0.0);
 							}
