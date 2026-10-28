@@ -490,6 +490,15 @@
     <ClCompile Include="shadow_editor_dialog.cpp">
       <Filter>helbreath\dialogs\debug</Filter>
     </ClCompile>
+    <ClCompile Include="in_game_screen_tile_editor.cpp">
+      <Filter>helbreath\screens\in_game</Filter>
+    </ClCompile>
+    <ClCompile Include="tile_editor_dialog.cpp">
+      <Filter>helbreath\dialogs\debug</Filter>
+    </ClCompile>
+    <ClCompile Include="tile_overrides.cpp">
+      <Filter>helbreath\dialogs\debug</Filter>
+    </ClCompile>
     <ClCompile Include="in_game_screen_hud.cpp">
       <Filter>helbreath\screens\in_game</Filter>
     </ClCompile>
@@ -905,6 +914,12 @@
       <Filter>helbreath\dialogs</Filter>
     </ClInclude>
     <ClInclude Include="shadow_editor_dialog.h">
+      <Filter>helbreath\dialogs\debug</Filter>
+    </ClInclude>
+    <ClInclude Include="tile_editor_dialog.h">
+      <Filter>helbreath\dialogs\debug</Filter>
+    </ClInclude>
+    <ClInclude Include="tile_overrides.h">
       <Filter>helbreath\dialogs\debug</Filter>
     </ClInclude>
     <ClInclude Include="dialog_id.h">

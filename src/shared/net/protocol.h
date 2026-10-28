@@ -270,6 +270,9 @@ namespace hb::shared::net
 		// Debug-only id. Every id is explicit, so Release keeps every other id unchanged. Compiled on both sides in
 		// Debug builds only.
 		agent_flags = 0x022F, // client: this session is an MCP-driven testing agent (HB-0723)
+		// HB-0753 teleport override tool (layouts at the structs). Ids MEASURED free on 2026-10-27.
+		debug_teleport_query = 0x0237, // client: send me my map's teleport rows and the map list
+		debug_teleport_table = 0x0238, // server -> the CALLER ONLY: those rows and maps
 #endif
 	};
 
@@ -3876,6 +3879,63 @@ namespace hb::shared::net
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<agent_flags> deserialize(const message& received);
+	};
+
+	// HB-0753 caps on the debug teleport table: one map's rows, and the loaded maps. Far above the seeded data.
+	inline constexpr std::size_t max_debug_teleport_rows = 1000;
+	inline constexpr std::size_t max_debug_teleport_maps = 200;
+	// dest_x / dest_y of a row that leads to the destination map's spawn point (map_service.h map_teleport).
+	inline constexpr std::int16_t debug_teleport_spawn_coord = -1;
+	inline constexpr std::size_t debug_teleport_row_wire_size = 12; // i16 x, i16 y, u32 dest map, i16 x, i16 y
+	// u32 id + u16 name length + the name + u16 width + u16 height
+	inline constexpr std::size_t debug_map_entry_wire_size = 4 + 2 + map_name_size + 2 + 2;
+	static_assert(2 + 4 + 2 + max_debug_teleport_rows * debug_teleport_row_wire_size + 2 +
+	                      max_debug_teleport_maps * debug_map_entry_wire_size <=
+	                  max_payload_size,
+	              "the debug teleport table fits one message at its caps");
+
+	// Client -> server (Debug builds only): send me the teleport rows of my current map and the list of loaded maps.
+	// Empty body, trailing bytes refused. Answered with debug_teleport_table; dropped silently outside the world.
+	struct debug_teleport_query
+	{
+		static constexpr message_id id = message_id::debug_teleport_query;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<debug_teleport_query> deserialize(const message& received);
+	};
+
+	// One teleport row as booted. dest_x / dest_y of debug_teleport_spawn_coord = the destination map's spawn.
+	struct debug_teleport_row
+	{
+		std::int16_t x = 0;
+		std::int16_t y = 0;
+		std::uint32_t dest_map_id = 0;
+		std::int16_t dest_x = 0;
+		std::int16_t dest_y = 0;
+	};
+
+	// One loaded map: its id, internal name (the wire carries the INTERNAL name) and tile size.
+	struct debug_map_entry
+	{
+		std::uint32_t map_id = 0;
+		std::string name; // <= map_name_size
+		std::uint16_t width = 0;
+		std::uint16_t height = 0;
+	};
+
+	// Server -> the caller only (Debug builds only). Layout: u32 map_id (the caller's current map); u16 row count, then
+	// per row i16 x, i16 y, u32 dest_map_id, i16 dest_x, i16 dest_y; u16 map count, then per map u32 map_id, string
+	// name (u16 length + bytes), u16 width, u16 height. A count over its cap, a short read or trailing bytes is refused.
+	struct debug_teleport_table
+	{
+		static constexpr message_id id = message_id::debug_teleport_table;
+
+		std::uint32_t map_id = 0;
+		std::vector<debug_teleport_row> rows;
+		std::vector<debug_map_entry> maps;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<debug_teleport_table> deserialize(const message& received);
 	};
 #endif
 

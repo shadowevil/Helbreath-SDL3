@@ -210,6 +210,9 @@ namespace hb::server
 		void teleports_in_interest(std::int64_t map_id, int cx, int cy, int radius,
 		                           std::vector<map_teleport>& out) const;
 
+		// Every teleport row of the map as booted; empty when the map is not active. Read-only (HB-0753 debug table).
+		[[nodiscard]] std::vector<map_teleport> teleports_of(std::int64_t map_id) const;
+
 		[[nodiscard]] std::size_t active_count() const { return m_active.size(); }
 
 		// The id and internal name of every loaded map - the per-map sky simulation seeds one state each.

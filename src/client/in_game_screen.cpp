@@ -319,6 +319,7 @@ namespace hb::client
 		g.debug_tints = false;
 		g.debug_overview = false;
 		g.debug_free_cam = false;
+		g.debug_teleport_editor = false;
 		g.debug_camera_zoom = default_camera_zoom;
 		g.debug_minimap_zoom = default_minimap_zoom;
 	}
@@ -427,6 +428,9 @@ namespace hb::client
 		// Fresh entry: the streamed sets are owned by the spawn/warp reset.
 		clear_map_objects();
 		m_teleport_tiles.clear();
+#ifdef DEF_CLAUDE_TESTING
+		reset_teleport_tiles();
+#endif
 		m_teleport_smoke.invalidate();
 		m_destination_aim.reset();
 		m_released_destination.reset();
@@ -605,6 +609,9 @@ namespace hb::client
 		const std::string previous_map = m_map_name;
 #endif
 		m_map_name = warp.map_name;
+#ifdef DEF_CLAUDE_TESTING
+		reset_teleport_tiles(); // the new map's override-added pads (the streamed set was emptied above)
+#endif
 		apply_pending_weather_for_current_map(); // the destination's weather rides the same flush as this warp
 		m_map_damage_allowed = warp.damage_allowed != 0;
 #ifdef DEF_CLAUDE_TESTING
@@ -633,6 +640,12 @@ namespace hb::client
 		// Only our own Teleport (to a tile we just aimed at, on this map) skips the fade and the reload and slides the
 		// camera; a Recall, a revive and a warp that finds a fade already running keep the full transition.
 		const bool in_place = is_own_teleport(warp) && !m_player_dead && m_warp_fade == warp_fade::none;
+		if (in_place && m_released_destination_is_gm)
+		{
+			// a GM click-teleport faces its tile only once the server grants it, so the art plays that way
+			const game::direction dir = game::direction_to(m_player.tile_x(), m_player.tile_y(), warp.x, warp.y);
+			m_player.set_direction(static_cast<std::uint8_t>(dir));
+		}
 		m_released_destination.reset(); // any warp ends the claim, so a later Recall to that tile cannot borrow it
 		m_pending_warp = warp;
 		if (!in_place)
@@ -744,6 +757,9 @@ namespace hb::client
 			{
 				m_map = hb::shared::game::load_map(map_path);
 			}
+#ifdef DEF_CLAUDE_TESTING
+			apply_blocked_overrides(true); // HB-0754: the client-side blocked edits, before the regions read the map
+#endif
 			build_path_regions();
 
 #ifdef DEF_CLAUDE_TESTING
@@ -1568,6 +1584,7 @@ namespace hb::client
 			m_sky_time01 = *m_agent_sky_time_override; // set_time_of_day: the lighting holds this t
 		}
 		shadow_editor_watch();
+		teleport_editor_watch();
 #endif
 		m_ambient_life_seconds += step_seconds;  // the tree wind / firefly clock
 		note_tree_sway_setting();

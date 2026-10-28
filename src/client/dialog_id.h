@@ -39,6 +39,8 @@ namespace hb::client
 		profession_unlearn_confirm, // the Professions tab's "forget <profession>?" Yes/No (HB-0645)
 		cooking_station, // the cooking station's window (HB-0661): opened by the server's object_dialog_open
 		shadow_editor,   // the debug shadow editor (HB-0680): DEF_CLAUDE_TESTING authoring tool
+		tile_editor, // the debug Tile Editor (HB-0753 / HB-0754): DEF_CLAUDE_TESTING authoring tool
+		tile_clear_confirm, // its "clear every override?" Yes/No (HB-0753 / HB-0754)
 	};
 
 	// A short stable name for logs / diagnostics only - NOT user-facing text (that lives in lang.json).
@@ -104,6 +106,10 @@ namespace hb::client
 			return "cooking_station";
 		case dialog_id::shadow_editor:
 			return "shadow_editor";
+		case dialog_id::tile_editor:
+			return "tile_editor";
+		case dialog_id::tile_clear_confirm:
+			return "tile_clear_confirm";
 		default:
 			return "unknown";
 		}

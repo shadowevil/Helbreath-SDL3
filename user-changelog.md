@@ -1,9 +1,7 @@
-## Holiday floors: the shop, blacksmith, warehouse and wizard tower dress up for five holidays on a yearly schedule
+## Tile Editor: a developer tool for fixing teleport pads and blocked tiles in game
 
 **Added**
-- The shop, blacksmith, warehouse and wizard tower dress up for Carnival, Easter, Halloween, the Day of the Dead and Christmas.
-- Holidays follow the calendar: Carnival the six days before Shrove Tuesday, Easter from Good Friday to Easter Monday, Halloween October 24 to 31, the Day of the Dead November 1 to 2, and Christmas December 18 to 26.
-- The decorations change while you are inside, as soon as a holiday starts or ends.
-- Game Masters can force a holiday or return to the calendar with a chat command.
+- Developers have a Tile Editor (Debug builds only) to mark teleport pads and blocked tiles that need fixing, right on the map; the fixes are applied to the game afterwards.
 
-Summary: Four town buildings now decorate themselves for five holidays through the year. (2026-10-27)
+**Fixed**
+- A Game Master's middle click no longer turns a running character around when click-teleport is switched off.

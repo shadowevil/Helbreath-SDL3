@@ -94,6 +94,7 @@ namespace hb::client
 			game::apply_object_footprint(m_map, object.tile_x, object.tile_y, object.footprint);
 		note_path_footprint_changed(object);
 #ifdef DEF_CLAUDE_TESTING
+		apply_blocked_overrides(false); // HB-0754: a footprint tile refuses a blocked edit
 		journal_object_footprint("object_footprint_set", object_id, object, change);
 #endif
 	}
@@ -108,6 +109,7 @@ namespace hb::client
 			game::remove_object_footprint(m_map, object.tile_x, object.tile_y, object.footprint);
 		note_path_footprint_changed(object);
 #ifdef DEF_CLAUDE_TESTING
+		apply_blocked_overrides(false); // HB-0754: a freed tile takes its edit again
 		journal_object_footprint("object_footprint_cleared", object_id, object, change);
 #endif
 		object.footprint.clear();

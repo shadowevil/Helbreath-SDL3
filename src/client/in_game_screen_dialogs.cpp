@@ -30,6 +30,13 @@ namespace hb::client
 		m_dialogs.register_dialog(dialog_id::big_map, [this]() { return make_big_map_dialog(); });
 #ifdef DEF_CLAUDE_TESTING
 		m_dialogs.register_dialog(dialog_id::shadow_editor, [this]() { return make_shadow_editor_dialog(); });
+		m_dialogs.register_dialog(dialog_id::tile_editor, [this]() { return make_tile_editor_dialog(); });
+		m_dialogs.register_dialog(dialog_id::tile_clear_confirm, [this]()
+		                          { return std::make_unique<yes_no_dialog>(
+		                                yes_no_spec{dialog_id::tile_clear_confirm, "teleport_editor.clear_title",
+		                                             "teleport_editor.clear_yes", "teleport_editor.clear_no", {}},
+		                                [this](bool confirmed, bool) { on_teleport_clear_confirm(confirmed); }); });
+		m_tile_overrides.load(m_context.asset_root / tile_overrides_directory / tile_overrides_local_file);
 #endif
 		m_dialogs.register_dialog(dialog_id::settings, [this]()
 		                          {

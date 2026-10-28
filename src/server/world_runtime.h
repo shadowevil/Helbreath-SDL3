@@ -3066,6 +3066,9 @@ namespace hb::server
 		// refused with one debug line.
 		void handle_debug_status(client_session& session, const hb::shared::net::debug_status_request& request,
 		                         double now);
+		// DEBUG (debug_teleport_query, HB-0753): answers the caller with its map's teleport rows as booted and every
+		// loaded map. Read-only; entered sessions only (dispatch_entered_message).
+		void handle_debug_teleport_query(client_session& session, const hb::shared::net::debug_teleport_query& request);
 #endif
 		// Retire creatures whose dying linger has elapsed: tell every observer that knows them they vanished and
 		// erase them from the live population. (Respawn on the spawn timer is a later slice.)
@@ -4305,6 +4308,8 @@ namespace hb::server
 		// HB-0724: god mode - every damage path lands 0 and no death; afflictions still land; no prey, retaliation,
 		// summon defence or strike; on drops a chase; off restores; the bot bit needs bit 0.
 		[[nodiscard]] static bool self_test_god_mode(hb::shared::db::database& world, map_service& maps);
+		// HB-0753: the debug_teleport_query / debug_teleport_table wire round trips and the reply for a session.
+		[[nodiscard]] static bool self_test_debug_teleport_table(hb::shared::db::database& world, map_service& maps);
 		// HB-0751: holiday_changed reaches entered sessions alone and only on a change; every /holiday branch.
 		[[nodiscard]] static bool self_test_holidays(hb::shared::db::database& world, map_service& maps);
 		// HB-0732: the spell_forgotten wire; the bot grant (role, resolve, blob, its re-send) and its target guard;

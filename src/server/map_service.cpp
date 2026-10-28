@@ -915,6 +915,16 @@ namespace hb::server
 		within_radius(found->teleports, cx, cy, radius, out);
 	}
 
+	std::vector<map_teleport> map_service::teleports_of(std::int64_t map_id) const
+	{
+		const loaded_map* found = active_of(map_id);
+		if (found == nullptr)
+		{
+			return {};
+		}
+		return found->teleports;
+	}
+
 #ifdef DEF_CLAUDE_TESTING
 	bool map_service::self_test_object_footprints()
 	{

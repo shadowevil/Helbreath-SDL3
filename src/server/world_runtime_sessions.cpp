@@ -835,6 +835,9 @@ namespace hb::server
 		case message_id::debug_kill_request:
 			route_timed_request<debug_kill_request, &world_runtime::handle_debug_kill>(session, incoming, now);
 			break;
+		case message_id::debug_teleport_query:
+			route_request<debug_teleport_query, &world_runtime::handle_debug_teleport_query>(session, incoming);
+			break;
 		case message_id::debug_status_request:
 			route_timed_request<debug_status_request, &world_runtime::handle_debug_status>(session, incoming, now);
 			break;

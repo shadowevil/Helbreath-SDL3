@@ -530,6 +530,8 @@ namespace hb::server
 			      "invulnerable target: forced swing, bolt, single and area spell, status and prey all refused");
 			check(world_runtime::self_test_god_mode(world, maps),
 			      "god mode: every damage path lands 0, no death, no prey/retaliation/summons/strike, chase dropped, off restores");
+			check(world_runtime::self_test_debug_teleport_table(world, maps),
+			      "debug teleports: query/table wire, refusals, the reply carries the map's rows and every loaded map");
 			check(world_runtime::self_test_gm_character_commands(world, maps),
 			      "gm character commands: spell_forgotten wire, bot grant and blob, target guard, level, stats, spells");
 			check(world_runtime::self_test_holidays(world, maps),

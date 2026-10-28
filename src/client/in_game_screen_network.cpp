@@ -1230,18 +1230,26 @@ namespace hb::client
 					// a teleport tile entered our interest area (server-authoritative; we only mark it)
 					if (const auto appeared = hb::shared::net::teleport_tile_appeared::deserialize(incoming))
 					{
+#ifdef DEF_CLAUDE_TESTING
+						note_streamed_teleport(appeared->x, appeared->y, true); // HB-0753: the overrides lay over it
+#else
 						m_teleport_tiles.insert(pack_tile(appeared->x, appeared->y));
 						m_teleport_smoke.invalidate();
 						note_path_tile_changed(appeared->x, appeared->y);
+#endif
 					}
 				}
 				else if (id == hb::shared::net::message_id::teleport_tile_vanished)
 				{
 					if (const auto vanished = hb::shared::net::teleport_tile_vanished::deserialize(incoming))
 					{
+#ifdef DEF_CLAUDE_TESTING
+						note_streamed_teleport(vanished->x, vanished->y, false);
+#else
 						m_teleport_tiles.erase(pack_tile(vanished->x, vanished->y));
 						m_teleport_smoke.invalidate();
 						note_path_tile_changed(vanished->x, vanished->y);
+#endif
 					}
 				}
 				else if (id == hb::shared::net::message_id::server_time_response)
@@ -1671,6 +1679,14 @@ namespace hb::client
 					}
 				}
 #ifdef DEF_CLAUDE_TESTING
+				else if (id == hb::shared::net::message_id::debug_teleport_table)
+				{
+					// HB-0753: the current map's teleport rows and every map, for the teleport editor
+					if (const auto table = hb::shared::net::debug_teleport_table::deserialize(incoming))
+					{
+						on_teleport_table(*table);
+					}
+				}
 				else if (id == hb::shared::net::message_id::creature_spawn_region)
 				{
 					// DEBUG: a creature spawn region for the tint overlay (home anchor + spawn rectangle)

@@ -873,11 +873,8 @@ namespace hb::client
 	void dropdown::set_options(std::vector<std::string> options)
 	{
 		m_options = std::move(options);
-		m_selected = std::clamp(m_selected, 0, static_cast<int>(m_options.size()) - 1);
-		if (m_options.empty())
-		{
-			m_selected = 0;
-		}
+		// an empty list has no upper bound to clamp to (clamp's low must not pass its high)
+		m_selected = m_options.empty() ? 0 : std::clamp(m_selected, 0, static_cast<int>(m_options.size()) - 1);
 		m_list.scroll_to_top();
 		sync_list();
 	}

@@ -425,6 +425,20 @@ namespace hb::client
 			}
 		}
 #endif
+#ifdef DEF_CLAUDE_TESTING
+		// HB-0753: with the teleport editor on, a left click on a map tile picks it (or is the move target)
+		if (m_context.game.debug_teleport_editor && incoming.type == event_type::mouse_button_down
+		    && incoming.button == mouse_button::left && !m_dialogs.blocks_world_input())
+		{
+			const hb::shared::game::tile_coord tile = tile_at_screen(incoming.x, incoming.y);
+			if (m_map.in_bounds(tile.x, tile.y))
+			{
+				pick_teleport_tile(tile.x, tile.y);
+				take_press(incoming, press_owner::dialogs);
+				return;
+			}
+		}
+#endif
 		// an open NPC conversation: the bar hit-tests its own buttons and CONSUMES every other world click
 		// (the world stays visible but not clickable), while the HUD - handled above - keeps working.
 		if (m_npc_bar.active() && m_npc_bar.handle_event(incoming))

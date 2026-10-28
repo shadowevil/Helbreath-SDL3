@@ -2546,6 +2546,87 @@ namespace hb::shared::net
 			return true;
 		});
 	}
+
+	message debug_teleport_query::serialize() const
+	{
+		payload_writer writer(id);
+		return writer.take();
+	}
+
+	std::optional<debug_teleport_query> debug_teleport_query::deserialize(const message& received)
+	{
+		return read_exact_message<debug_teleport_query>(received, [](payload_reader&, auto&) { return true; });
+	}
+
+	message debug_teleport_table::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_u32(map_id);
+		const std::size_t row_count = std::min(rows.size(), max_debug_teleport_rows);
+		writer.write_u16(static_cast<std::uint16_t>(row_count));
+		for (std::size_t at = 0; at < row_count; ++at)
+		{
+			writer.write_u16(static_cast<std::uint16_t>(rows[at].x));
+			writer.write_u16(static_cast<std::uint16_t>(rows[at].y));
+			writer.write_u32(rows[at].dest_map_id);
+			writer.write_u16(static_cast<std::uint16_t>(rows[at].dest_x));
+			writer.write_u16(static_cast<std::uint16_t>(rows[at].dest_y));
+		}
+		const std::size_t map_count = std::min(maps.size(), max_debug_teleport_maps);
+		writer.write_u16(static_cast<std::uint16_t>(map_count));
+		for (std::size_t at = 0; at < map_count; ++at)
+		{
+			writer.write_u32(maps[at].map_id);
+			writer.write_string(std::string_view(maps[at].name).substr(0, map_name_size));
+			writer.write_u16(maps[at].width);
+			writer.write_u16(maps[at].height);
+		}
+		return writer.take();
+	}
+
+	std::optional<debug_teleport_table> debug_teleport_table::deserialize(const message& received)
+	{
+		return read_exact_message<debug_teleport_table>(received, [](payload_reader& reader, auto& value)
+		{
+			value.map_id = reader.read_u32();
+			const std::size_t row_count = reader.read_u16();
+			if (row_count > max_debug_teleport_rows)
+			{
+				return false; // refused, never clamped
+			}
+			value.rows.reserve(row_count);
+			for (std::size_t at = 0; at < row_count && reader.is_valid(); ++at)
+			{
+				debug_teleport_row row;
+				row.x = static_cast<std::int16_t>(reader.read_u16());
+				row.y = static_cast<std::int16_t>(reader.read_u16());
+				row.dest_map_id = reader.read_u32();
+				row.dest_x = static_cast<std::int16_t>(reader.read_u16());
+				row.dest_y = static_cast<std::int16_t>(reader.read_u16());
+				value.rows.push_back(row);
+			}
+			const std::size_t map_count = reader.read_u16();
+			if (map_count > max_debug_teleport_maps)
+			{
+				return false;
+			}
+			value.maps.reserve(map_count);
+			for (std::size_t at = 0; at < map_count && reader.is_valid(); ++at)
+			{
+				debug_map_entry entry;
+				entry.map_id = reader.read_u32();
+				entry.name = reader.read_string();
+				entry.width = reader.read_u16();
+				entry.height = reader.read_u16();
+				if (entry.name.size() > map_name_size)
+				{
+					return false;
+				}
+				value.maps.push_back(std::move(entry));
+			}
+			return true;
+		});
+	}
 #endif
 
 	message gm_teleport_request::serialize() const

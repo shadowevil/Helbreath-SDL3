@@ -161,6 +161,10 @@ namespace hb::client
 			}
 		}
 
+#ifdef DEF_CLAUDE_TESTING
+		draw_teleport_override_marks(target); // HB-0753: added / removed / picked teleport pads
+#endif
+
 		// creature spawn regions (server-streamed): tint each home anchor tile and outline its spawn rectangle
 		// so spawn placement + roam area can be checked against the terrain. Drawn last so they sit on top.
 		for (const spawn_region& spawn : m_creature_spawns)

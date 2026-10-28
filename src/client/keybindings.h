@@ -56,6 +56,7 @@ namespace hb::client
 		debug_path,
 		debug_tints,
 		debug_free_cam,
+		debug_teleport_editor,
 #endif
 
 		count, // the number of actions (a per-action table's size), never an action itself

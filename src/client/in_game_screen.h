@@ -53,6 +53,7 @@
 #include "ui_badges.h"       // badge_size - the HUD mail badge, measured once per count
 #include "ui_text_memo.h"    // face_stamp - that badge measured once per face bake
 #include "teleport_smoke.h"  // the smoke over teleport tiles (HB-0348)
+#include "tile_overrides.h" // the debug teleport editor overrides (HB-0753); gated internally
 #include "tile_atlas.h"
 #include "tile_sheet_cache.h"
 #include "tile_variant.h"
@@ -2482,6 +2483,42 @@ namespace hb::client
 #endif
 		// This map's teleport tiles as packed keys, streamed; the teleport decision is server-side.
 		std::unordered_set<std::uint32_t> m_teleport_tiles;
+#ifdef DEF_CLAUDE_TESTING
+		// HB-0753, the teleport editor: m_teleport_tiles above is the streamed set with the client-side overrides laid
+		// on (a removed tile is dropped, an added one kept), so the cursor, smoke, tints and pathing all follow them.
+		// The streamed set is kept raw beside it so a changed override can be re-applied.
+		std::unordered_set<std::uint32_t> m_teleport_streamed;
+		tile_overrides m_tile_overrides;
+		teleport_table m_teleport_table;
+		std::string m_teleport_table_map; // the map the table was asked for ("" = none yet)
+		bool m_teleport_editor_was_on = false;
+		// one streamed tile appeared or vanished: record it raw, then settle its place in m_teleport_tiles
+		void note_streamed_teleport(int x, int y, bool present);
+		// settles one tile's place in m_teleport_tiles from the streamed set and the overrides
+		void refresh_teleport_tile(int x, int y);
+		// re-applies the overrides to every tile (an override changed, or the file was cleared)
+		void rebuild_teleport_tiles();
+		// HB-0754: teleports and blocked edits both re-applied (an override changed, or the file was cleared)
+		void apply_tile_overrides();
+		// lays the blocked overrides on the client's map; a new map arrives without the last application to undo
+		void apply_blocked_overrides(bool map_is_new);
+		[[nodiscard]] tile_block_report tile_block_state(int x, int y) const;
+		std::unordered_set<std::uint32_t> m_blocked_forced_on;  // terrain bits an override set
+		std::unordered_set<std::uint32_t> m_blocked_forced_off; // terrain bits an override cleared
+		std::unordered_set<std::uint32_t> m_blocked_skip_logged; // footprint-held entries already logged on this map
+		// a map change empties the sets; the new map's added tiles go in
+		void reset_teleport_tiles();
+		void teleport_editor_watch();
+		void ask_teleport_table();
+		void on_teleport_table(const hb::shared::net::debug_teleport_table& table);
+		[[nodiscard]] std::unique_ptr<dialog> make_tile_editor_dialog();
+		void pick_teleport_tile(int x, int y);
+		void ask_teleport_clear();
+		void on_teleport_clear_confirm(bool confirmed);
+		// marks the override state on the H tile tints: an added pad, a removed pad, the picked tile
+		void draw_teleport_override_marks(renderer& target);
+		bool m_teleport_editor_forced_tints = false; // the editor switched the H overlay on, so it switches it off
+#endif
 		// The motes rising from them (HB-0348); told whenever the set above changes.
 		teleport_smoke m_teleport_smoke;
 		// The Teleport aim patch (HB-0411): a one-tile smoke of its own (the only part with haze and glow), drawn beside the one above.

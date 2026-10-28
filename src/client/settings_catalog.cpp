@@ -528,7 +528,7 @@ namespace hb::client::settings_catalog
 
 #ifdef DEF_CLAUDE_TESTING
 		// the dev diagnostics: every row session-only except the shadow copy of the real graphics setting
-		constexpr std::array<entry, 23> debug_entries{{
+		constexpr auto debug_entries = std::to_array<entry>({
 			{setting_id::debug_perf, kind::toggle, "settings.row_debug_perf", "settings.hint_debug_perf", {},
 			 [](const settings_bundle& values) { return setting_value::from_bool(values.game.debug_perf); },
 			 [](settings_bundle& values, setting_value chosen) { values.game.debug_perf = chosen.as_bool(); },
@@ -554,6 +554,11 @@ namespace hb::client::settings_catalog
 			 "settings.hint_debug_shadow_editor", {},
 			 [](const settings_bundle& values) { return setting_value::from_bool(values.game.debug_shadow_editor); },
 			 [](settings_bundle& values, setting_value chosen) { values.game.debug_shadow_editor = chosen.as_bool(); },
+			 session_only},
+			{setting_id::debug_teleport_editor, kind::toggle, "settings.row_debug_teleport_editor",
+			 "settings.hint_debug_teleport_editor", {},
+			 [](const settings_bundle& values) { return setting_value::from_bool(values.game.debug_teleport_editor); },
+			 [](settings_bundle& values, setting_value chosen) { values.game.debug_teleport_editor = chosen.as_bool(); },
 			 session_only},
 			{setting_id::debug_overview, kind::toggle, "settings.row_debug_overview", "settings.hint_debug_overview", {},
 			 [](const settings_bundle& values) { return setting_value::from_bool(values.game.debug_overview); },
@@ -653,7 +658,7 @@ namespace hb::client::settings_catalog
 			 [](const settings_bundle& values) { return setting_value::from_bool(values.game.debug_clouds); },
 			 [](settings_bundle& values, setting_value chosen) { values.game.debug_clouds = chosen.as_bool(); },
 			 session_only},
-		}};
+		});
 #endif
 
 	} // namespace

@@ -684,6 +684,11 @@ namespace hb::client
 		                                                    ? nlohmann::json(m_map_objects.at(m_debug_target_object).display_id)
 		                                                    : nlohmann::json(nullptr)},
 		                          {"unsaved_ids", object_shadows::session_edited_ids()}};
+		// HB-0753 / HB-0754: the tile editor's mode, whether the server's table arrived, and the saved override count
+		state["tile_editor"] = {{"on", m_context.game.debug_teleport_editor},
+		                        {"dialog_open", m_dialogs.is_open(dialog_id::tile_editor)},
+		                        {"table_received", m_teleport_table.received},
+		                        {"override_count", m_tile_overrides.count()}};
 		if (m_phase == phase::entered)
 		{
 			state["self_box"] = nlohmann::json::parse(agent_self_box_json());

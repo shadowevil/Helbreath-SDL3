@@ -158,6 +158,7 @@ namespace hb::client
 		bool debug_tints = false;    // teleport/object/non-walkable tile tints (key h)
 		bool debug_object_ids = false; // a display-id label at each map object's art corner
 		bool debug_shadow_editor = false; // left-click an object to outline it and edit its shadow (HB-0680)
+		bool debug_teleport_editor = false; // left-click a tile to pick it and author client-side teleport overrides (HB-0753)
 		bool debug_overview = false; // whole-map overview - every tile (key v)
 		bool debug_free_cam = false; // detach the camera and pan it with the arrow keys (key c)
 		float debug_camera_zoom = default_camera_zoom; // the camera zoom-out factor (key z)
