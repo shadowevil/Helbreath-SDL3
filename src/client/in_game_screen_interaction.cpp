@@ -15,6 +15,7 @@
 #include "shared/game/item.h"
 #include "shared/game/ranged_attack.h" // the shot reach and the ranged-weapon test, shared with the server
 #include "shared/game/relationship.h"
+#include "shared/game/tile_flags.h"
 #include "shared/game/tile_geometry.h"
 #include "shared/net/protocol.h"
 #include "shared/util/log.h"
@@ -39,8 +40,8 @@ namespace hb::client
 	bool in_game_screen::zone_blocks_damage(const game::entity& target) const
 	{
 		// In a no-combat zone a swing does nothing, so the cursor does not advertise one.
-		return !m_map_damage_allowed || m_map.is_nodamage(m_player.tile_x(), m_player.tile_y()) ||
-		       m_map.is_nodamage(target.tile_x(), target.tile_y());
+		return !m_map_damage_allowed || game::is_no_damage_tile(m_map, m_player.tile_x(), m_player.tile_y()) ||
+		       game::is_no_damage_tile(m_map, target.tile_x(), target.tile_y());
 	}
 
 	bool in_game_screen::attackable_target(const remote_entity& remote) const

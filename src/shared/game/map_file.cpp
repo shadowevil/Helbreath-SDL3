@@ -43,8 +43,9 @@ namespace hb::shared::game
 			const std::uint16_t version = reader.read_le<std::uint16_t>();
 			if (version != map_format_version)
 			{
-				throw std::runtime_error(std::format("{}: unsupported map version {}",
-				                                     path.filename().string(), version));
+				throw std::runtime_error(std::format("{}: unsupported map version {} (this build reads version {} only; "
+				                                     "re-author the file)",
+				                                     path.filename().string(), version, map_format_version));
 			}
 			static_cast<void>(reader.read_le<std::uint16_t>()); // flags (reserved)
 
@@ -105,7 +106,11 @@ namespace hb::shared::game
 
 	map_data load_map(const std::filesystem::path& path)
 	{
-		auto data = read_whole_file(path);
+		return parse_map(read_whole_file(path), path);
+	}
+
+	map_data parse_map(std::span<const std::uint8_t> data, const std::filesystem::path& path)
+	{
 		map_byte_reader reader(data, path.filename().string());
 		reader.require(data.size() >= map_header_fixed_size, "truncated header");
 
@@ -159,10 +164,18 @@ namespace hb::shared::game
 			case map_section::attributes:
 				reader.require(!have_attributes, "duplicate attributes section");
 				reader.require(raw.size() == tile_count, "attributes section wrong size");
-				// object_blocked is runtime state with a count beside it; a file carrying it could never be cleared
-				reader.require(std::ranges::none_of(raw, [](std::uint8_t flags)
-				                                    { return (flags & map_flags::object_blocked) != 0; }),
-				               "attributes carry the runtime-only object_blocked bit");
+				// v3 (HB-0757): only blocked and water; farm / no-damage are hb_world rows, object blocking is runtime
+				if (const auto bad = std::ranges::find_if(raw, [](std::uint8_t flags)
+				                                          { return (flags & ~map_flags::file_bits) != 0; });
+				    bad != raw.end())
+				{
+					const std::size_t at = static_cast<std::size_t>(bad - raw.begin());
+					reader.require(false, std::format("corrupt attributes: tile ({},{}) carries bits {:#04x} outside "
+					                                  "blocked/water",
+					                                  at % static_cast<std::size_t>(map.width),
+					                                  at / static_cast<std::size_t>(map.width),
+					                                  *bad & ~map_flags::file_bits));
+				}
 				map.attributes = std::move(raw);
 				have_attributes = true;
 				break;

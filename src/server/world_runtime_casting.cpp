@@ -757,17 +757,17 @@ namespace hb::server
 		{
 			const bool zone_forbids =
 				!m_maps.damage_allowed(session.map_id) ||
-				map->is_nodamage(session.entity.tile_x(), session.entity.tile_y()) ||
-				map->is_nodamage(aim_x, aim_y);
+				hb::shared::game::is_no_damage_tile(*map, session.entity.tile_x(), session.entity.tile_y()) ||
+				hb::shared::game::is_no_damage_tile(*map, aim_x, aim_y);
 			if (zone_refuses_spell(spell->category, zone_forbids, spell->castable_in_no_damage_zone))
 			{
 				log::debug("release refused: player {} - no-damage zone (map '{}' allows {}, caster tile {}, "
 				           "aim tile {}, castable_in_no_damage_zone {})",
 				           session.entity.id(), m_maps.label_of(session.map_id),
 				           m_maps.damage_allowed(session.map_id) ? 1 : 0,
-				           map->is_nodamage(session.entity.tile_x(), session.entity.tile_y()) ? "nodamage"
+				           hb::shared::game::is_no_damage_tile(*map, session.entity.tile_x(), session.entity.tile_y()) ? "nodamage"
 				                                                                             : "ok",
-				           map->is_nodamage(aim_x, aim_y) ? "nodamage" : "ok",
+				           hb::shared::game::is_no_damage_tile(*map, aim_x, aim_y) ? "nodamage" : "ok",
 				           spell->castable_in_no_damage_zone ? 1 : 0);
 				send_action_notice(session, hb::shared::net::notice_code::magic_forbidden);
 				return;
@@ -966,7 +966,7 @@ namespace hb::server
 	{
 		const hb::shared::game::map_data* map = m_maps.map_of(session.map_id);
 		const bool zone_forbids = !m_maps.damage_allowed(session.map_id) ||
-		                          (map != nullptr && map->is_nodamage(session.entity.tile_x(), session.entity.tile_y()));
+		                          (map != nullptr && hb::shared::game::is_no_damage_tile(*map, session.entity.tile_x(), session.entity.tile_y()));
 		return zone_refuses_spell(spell.category, zone_forbids, spell.castable_in_no_damage_zone);
 	}
 

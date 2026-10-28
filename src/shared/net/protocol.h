@@ -270,6 +270,9 @@ namespace hb::shared::net
 		// Debug-only id. Every id is explicit, so Release keeps every other id unchanged. Compiled on both sides in
 		// Debug builds only.
 		agent_flags = 0x022F, // client: this session is an MCP-driven testing agent (HB-0723)
+		// HB-0753 teleport override tool (layouts at the structs). Ids MEASURED free on 2026-10-27.
+		debug_teleport_query = 0x0237, // client: send me my map's teleport rows and the map list
+		debug_teleport_table = 0x0238, // server -> the CALLER ONLY: those rows and maps
 #endif
 	};
 
@@ -913,6 +916,12 @@ namespace hb::shared::net
 		// APPENDED (HB-0751), the LAST field (after server_window), optional on read: hb::shared::game::holiday active
 		// now; the client re-skins the indoor floors. An older server leaves it 0 (none).
 		std::uint8_t holiday = 0;
+		// APPENDED (HB-0752), the LAST field, optional on read: the map whose .map file holds this map's tiles (maps that
+		// share one layout). Fixed map_name_size; empty = the map's own file (same as map_name).
+		std::string layout_name; // <= map_name_size
+		// APPENDED (HB-0757), the LAST field, after layout_name, optional on read (absent = 0): the map's OWN hb_world id (never
+		// the layout's), the key of its rows in the map_tile_flags cache.
+		std::uint32_t map_id = 0;
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<world_enter_response> deserialize(const message& received);
@@ -1980,6 +1989,10 @@ namespace hb::shared::net
 		// strings (HB-0666): EVERY localization namespace no other loc_* resource claims ('gameobject.*', ...), so a new
 		// namespace ships without a new resource - world-enter phase.
 		loc_other = 28,
+		// structure (HB-0757): the server-owned tile flags per map (serialize_map_tile_flags_blob) - world-enter phase.
+		// SUPPLIED by the world server from the flags it applied, never rebuilt from hb_world. Keyed on the map's OWN
+		// id, so maps that share a layout flag independently.
+		map_tile_flags = 29,
 	};
 	// Whether a resource is a per-locale localization slice. An explicit list: the old id bands (structure 1..9,
 	// strings 10..19) ran out, so the id alone no longer says.
@@ -2191,6 +2204,30 @@ namespace hb::shared::net
 		std::uint8_t no_see_through = 0;
 	};
 
+	// The map_tile_flags cache (HB-0757): per map, the tiles that carry a server-owned flag (game::tile_flag ids =
+	// hb_world tile_flag_kinds.id). Maps with no flag are not listed.
+	struct map_tile_flag_cache_row
+	{
+		std::uint16_t x = 0;
+		std::uint16_t y = 0;
+		std::uint8_t flag_id = 0; // never 0; an id this build does not know is carried through and ignored by readers
+
+		[[nodiscard]] bool operator==(const map_tile_flag_cache_row&) const = default;
+	};
+	struct map_tile_flags_cache_map
+	{
+		std::uint32_t map_id = 0; // hb_world maps.id
+		std::vector<map_tile_flag_cache_row> rows;
+
+		[[nodiscard]] bool operator==(const map_tile_flags_cache_map&) const = default;
+	};
+	// Caps, both a u16 count on the wire; the whole blob must also fit max_cache_blob_size. Over any of them the
+	// serializer refuses (nullopt) and the parser rejects.
+	inline constexpr std::size_t max_map_tile_flag_maps = max_cache_rows;
+	inline constexpr std::size_t max_map_tile_flags_per_map = max_cache_rows;
+	// Row bytes on the wire: u16 x, u16 y, u8 flag_id.
+	inline constexpr std::size_t map_tile_flag_row_size = 2 * sizeof(std::uint16_t) + sizeof(std::uint8_t);
+
 	// The NPC dialogue STRUCTURE as its cache carries it (.claude/design/decisions/npc-dialogue.md); internal names
 	// build the 'dialogue.<name>.body/.label' keys, and the text rides loc_dialogue.
 	struct npc_offering_row // one top-level button of an NPC's interaction menu
@@ -2277,6 +2314,14 @@ namespace hb::shared::net
 	[[nodiscard]] std::vector<std::uint8_t> serialize_object_footprints_blob(
 		const std::vector<object_footprint_cache_row>& rows);
 	[[nodiscard]] std::vector<object_footprint_cache_row> parse_object_footprints_blob(
+		std::span<const std::uint8_t> bytes);
+
+	// u16 map_count, then per map: u32 map_id, u16 row_count, row_count x (u16 x, u16 y, u8 flag_id). Callers sort maps by
+	// id and rows by (y, x, flag_id) for stable bytes. nullopt = over a cap above or a zero flag_id.
+	[[nodiscard]] std::optional<std::vector<std::uint8_t>> serialize_map_tile_flags_blob(
+		const std::vector<map_tile_flags_cache_map>& maps);
+	// nullopt = a short body, trailing bytes, a count over a cap, or a zero flag_id (the client keeps no flags then).
+	[[nodiscard]] std::optional<std::vector<map_tile_flags_cache_map>> parse_map_tile_flags_blob(
 		std::span<const std::uint8_t> bytes);
 
 	// One appearance colour as the appearance_colors cache carries it (HB-0442, HB-0569); 10 bytes on the wire.
@@ -3877,6 +3922,63 @@ namespace hb::shared::net
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<agent_flags> deserialize(const message& received);
 	};
+
+	// HB-0753 caps on the debug teleport table: one map's rows, and the loaded maps. Far above the seeded data.
+	inline constexpr std::size_t max_debug_teleport_rows = 1000;
+	inline constexpr std::size_t max_debug_teleport_maps = 200;
+	// dest_x / dest_y of a row that leads to the destination map's spawn point (map_service.h map_teleport).
+	inline constexpr std::int16_t debug_teleport_spawn_coord = -1;
+	inline constexpr std::size_t debug_teleport_row_wire_size = 12; // i16 x, i16 y, u32 dest map, i16 x, i16 y
+	// u32 id + u16 name length + the name + u16 width + u16 height
+	inline constexpr std::size_t debug_map_entry_wire_size = 4 + 2 + map_name_size + 2 + 2;
+	static_assert(2 + 4 + 2 + max_debug_teleport_rows * debug_teleport_row_wire_size + 2 +
+	                      max_debug_teleport_maps * debug_map_entry_wire_size <=
+	                  max_payload_size,
+	              "the debug teleport table fits one message at its caps");
+
+	// Client -> server (Debug builds only): send me the teleport rows of my current map and the list of loaded maps.
+	// Empty body, trailing bytes refused. Answered with debug_teleport_table; dropped silently outside the world.
+	struct debug_teleport_query
+	{
+		static constexpr message_id id = message_id::debug_teleport_query;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<debug_teleport_query> deserialize(const message& received);
+	};
+
+	// One teleport row as booted. dest_x / dest_y of debug_teleport_spawn_coord = the destination map's spawn.
+	struct debug_teleport_row
+	{
+		std::int16_t x = 0;
+		std::int16_t y = 0;
+		std::uint32_t dest_map_id = 0;
+		std::int16_t dest_x = 0;
+		std::int16_t dest_y = 0;
+	};
+
+	// One loaded map: its id, internal name (the wire carries the INTERNAL name) and tile size.
+	struct debug_map_entry
+	{
+		std::uint32_t map_id = 0;
+		std::string name; // <= map_name_size
+		std::uint16_t width = 0;
+		std::uint16_t height = 0;
+	};
+
+	// Server -> the caller only (Debug builds only). Layout: u32 map_id (the caller's current map); u16 row count, then
+	// per row i16 x, i16 y, u32 dest_map_id, i16 dest_x, i16 dest_y; u16 map count, then per map u32 map_id, string
+	// name (u16 length + bytes), u16 width, u16 height. A count over its cap, a short read or trailing bytes is refused.
+	struct debug_teleport_table
+	{
+		static constexpr message_id id = message_id::debug_teleport_table;
+
+		std::uint32_t map_id = 0;
+		std::vector<debug_teleport_row> rows;
+		std::vector<debug_map_entry> maps;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<debug_teleport_table> deserialize(const message& received);
+	};
 #endif
 
 	// Client -> server: the OWNER sends the placed object into its tail. Layout: u32 object_id. Trailing bytes
@@ -4074,6 +4176,10 @@ namespace hb::shared::net
 		std::int16_t y = 0;
 		std::uint8_t direction = 0;
 		std::uint8_t damage_allowed = 1; // 0 = the destination map is a no-combat safe zone (cursor suppression)
+		// APPENDED (HB-0752), optional on read: the map whose .map file holds the tiles; empty = map_name's own file.
+		std::string layout_name; // <= map_name_size
+		// APPENDED (HB-0757), after layout_name, optional on read (absent = 0): the destination map's OWN hb_world id.
+		std::uint32_t map_id = 0;
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<world_warp> deserialize(const message& received);

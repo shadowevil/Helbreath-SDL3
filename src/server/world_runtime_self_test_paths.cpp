@@ -72,7 +72,8 @@ namespace hb::server
 		check(enter_back.has_value() && enter_back->archetype_id == mage_id && enter_back->character_id == character,
 		      "path wire: world_enter_response carries the archetype and character id as its trailing pair");
 		// HB-0751 appended the holiday byte after the pair
-		constexpr std::size_t holiday_tail_bytes = sizeof(std::uint8_t);
+		// HB-0752 then appended the fixed layout name after the holiday byte, and HB-0757 the u32 map id after that
+		constexpr std::size_t holiday_tail_bytes = sizeof(std::uint8_t) + net::map_name_size + sizeof(std::uint32_t);
 		check(enter_wire.payload.size() >= tail_bytes + holiday_tail_bytes &&
 		          enter_wire.payload[enter_wire.payload.size() - tail_bytes - holiday_tail_bytes] == mage_id,
 		      "path wire: the pair is the 5 bytes before the holiday byte (u8 archetype_id, then u32 character_id)");

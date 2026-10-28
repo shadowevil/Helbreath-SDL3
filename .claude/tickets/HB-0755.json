@@ -1,0 +1,23 @@
+{
+  "id": "HB-0755",
+  "summary": "Object Editor: shadow + footprint editing in game, tile tints over a selected object (debug only)",
+  "status": "in_review",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    7,
+    4
+  ],
+  "author": "user",
+  "created": "2026-10-28T14:03:02Z",
+  "updated": "2026-10-28T14:47:48Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0754"
+    ]
+  },
+  "body": "User, 2026-10-28: \"can we migrate that [the footprint web tool, src/tools/footprint_editor, HB-0321] into an object editor - this should combine the shadow editor as well. I also noticed that the tile overlays are below the objects. When an object is selected the tile overlays should move in front. But it should not automatically enable the tile overlay, because shadow editing needs fidelity\".\n\nDesign (PM):\n- One in-game Object Editor (DEF_CLAUDE_TESTING only) replaces the separate shadow editor (HB-0680): pick an object, then edit its shadow (as today) or its footprint (which tiles its catalog type blocks, per type, as the web tool does).\n- Opening it never turns on the H tile tints. When the user has the tints on and an object is selected, the tints draw in front of objects so the footprint reads.\n- Footprint edits follow the Tile Editor pattern: applied live on the client (blocking, tints, path planning), saved to a local override file, applied by the PM to the authored footprint data and DB, then cleared. The server is unchanged until applied.\n- The web footprint editor is retired once the in-game one is confirmed (user's call).\n"
+}

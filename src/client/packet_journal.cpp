@@ -110,6 +110,8 @@ namespace hb::client::packet_journal
 		{message_id::chat_value_options, "chat_value_options"},
 		{message_id::debug_kill_request, "debug_kill_request"},
 		{message_id::debug_status_request, "debug_status_request"},
+		{message_id::debug_teleport_query, "debug_teleport_query"},
+		{message_id::debug_teleport_table, "debug_teleport_table"},
 		{message_id::preload_request, "preload_request"},
 		{message_id::preload_response, "preload_response"},
 		{message_id::preload_cancel, "preload_cancel"},

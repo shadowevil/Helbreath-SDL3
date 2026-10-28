@@ -319,6 +319,7 @@ namespace hb::client
 		g.debug_tints = false;
 		g.debug_overview = false;
 		g.debug_free_cam = false;
+		g.debug_teleport_editor = false;
 		g.debug_camera_zoom = default_camera_zoom;
 		g.debug_minimap_zoom = default_minimap_zoom;
 	}
@@ -415,6 +416,8 @@ namespace hb::client
 		const std::string previous_map = m_map_name;
 #endif
 		m_map_name = spawn.map_name;
+		m_map_layout_name = spawn.layout_name;
+		m_map_id = spawn.map_id;
 		apply_pending_weather_for_current_map(); // the entry weather rides the same flush as this response
 		m_phase = phase::entered;
 		m_mail.forget_takes(); // HB-0605: a take from before this entry is never answered now
@@ -427,6 +430,9 @@ namespace hb::client
 		// Fresh entry: the streamed sets are owned by the spawn/warp reset.
 		clear_map_objects();
 		m_teleport_tiles.clear();
+#ifdef DEF_CLAUDE_TESTING
+		reset_teleport_tiles();
+#endif
 		m_teleport_smoke.invalidate();
 		m_destination_aim.reset();
 		m_released_destination.reset();
@@ -605,6 +611,11 @@ namespace hb::client
 		const std::string previous_map = m_map_name;
 #endif
 		m_map_name = warp.map_name;
+		m_map_layout_name = warp.layout_name;
+		m_map_id = warp.map_id;
+#ifdef DEF_CLAUDE_TESTING
+		reset_teleport_tiles(); // the new map's override-added pads (the streamed set was emptied above)
+#endif
 		apply_pending_weather_for_current_map(); // the destination's weather rides the same flush as this warp
 		m_map_damage_allowed = warp.damage_allowed != 0;
 #ifdef DEF_CLAUDE_TESTING
@@ -633,6 +644,12 @@ namespace hb::client
 		// Only our own Teleport (to a tile we just aimed at, on this map) skips the fade and the reload and slides the
 		// camera; a Recall, a revive and a warp that finds a fade already running keep the full transition.
 		const bool in_place = is_own_teleport(warp) && !m_player_dead && m_warp_fade == warp_fade::none;
+		if (in_place && m_released_destination_is_gm)
+		{
+			// a GM click-teleport faces its tile only once the server grants it, so the art plays that way
+			const game::direction dir = game::direction_to(m_player.tile_x(), m_player.tile_y(), warp.x, warp.y);
+			m_player.set_direction(static_cast<std::uint8_t>(dir));
+		}
 		m_released_destination.reset(); // any warp ends the claim, so a later Recall to that tile cannot borrow it
 		m_pending_warp = warp;
 		if (!in_place)
@@ -730,7 +747,8 @@ namespace hb::client
 			// Tile sheets decode lazily, only inside this scope; a decode escaping it is reported as a fault.
 			const tile_sheet_load_scope load_scope;
 
-			const std::filesystem::path map_path = map_file_path(m_context.asset_root, m_map_name);
+			const std::filesystem::path map_path = map_file_path(
+				m_context.asset_root, m_map_layout_name.empty() ? m_map_name : m_map_layout_name); // HB-0752: file data uses the layout
 #ifdef DEF_CLAUDE_TESTING
 			const auto load_t0 = std::chrono::steady_clock::now();
 #endif
@@ -744,6 +762,10 @@ namespace hb::client
 			{
 				m_map = hb::shared::game::load_map(map_path);
 			}
+			apply_server_tile_flags(); // HB-0757: the no-damage plane of this map's own id
+#ifdef DEF_CLAUDE_TESTING
+			apply_blocked_overrides(true); // HB-0754: the client-side blocked edits, before the regions read the map
+#endif
 			build_path_regions();
 
 #ifdef DEF_CLAUDE_TESTING
@@ -1567,7 +1589,8 @@ namespace hb::client
 		{
 			m_sky_time01 = *m_agent_sky_time_override; // set_time_of_day: the lighting holds this t
 		}
-		shadow_editor_watch();
+		object_editor_watch();
+		teleport_editor_watch();
 #endif
 		m_ambient_life_seconds += step_seconds;  // the tree wind / firefly clock
 		note_tree_sway_setting();
@@ -1792,11 +1815,20 @@ namespace hb::client
 				refresh_spell_book();
 			}
 		}
+		// HB-0757: the tile-flag rows arrived or changed: refill the plane
+		if (m_context.content.generation_of({hb::shared::net::cache_resource::map_tile_flags}) !=
+		    m_tile_flag_cache_generation)
+		{
+			apply_server_tile_flags();
+		}
 		// the footprint cache arrived or changed under the streamed objects: re-block them from the fresh rows
 		if (m_context.content.generation_of({hb::shared::net::cache_resource::object_footprints}) !=
 		    m_footprint_cache_generation)
 		{
 			refresh_object_footprints();
+#ifdef DEF_CLAUDE_TESTING
+			push_footprint_view(); // the Object Editor's tile count follows the fresh rows
+#endif
 		}
 		m_pickup_cooldown_seconds = std::max(0.0, m_pickup_cooldown_seconds - step_seconds); // pickup anti-spam
 		m_status_feed.update(step_seconds); // the status lines' ages, slides and fades (HB-0480)
@@ -2452,7 +2484,8 @@ namespace hb::client
 				{
 					draw_path_debug(target); // planned-path overlay sits on the ground, beneath objects
 				}
-				if (m_map_ready && m_context.game.debug_tints)
+				// HB-0755: with an object picked in the Object Editor the tints move in front of the objects (below)
+				if (m_map_ready && m_context.game.debug_tints && !object_editor_selected())
 				{
 					draw_tile_tints(target); // teleport/object/non-walkable tints, on the ground beneath objects
 				}
@@ -3093,6 +3126,16 @@ namespace hb::client
 				{
 					draw_tile_grid(target);
 				}
+				// HB-0755: the same tint pass, moved (never doubled) in front of the objects and unlit while the Object
+				// Editor has an object picked, so a footprint reads through the art; the editor never turns them on
+				if (m_map_ready && object_editor_selected())
+				{
+					if (m_context.game.debug_tints)
+					{
+						draw_tile_tints(target);
+					}
+					draw_object_footprint_marks(target); // Footprint tab only: the type's tiles and its anchor
+				}
 				if (m_context.game.debug_light_overlay)
 				{
 					draw_light_overlay_world(target); // the ray toward the lamp + its ground marker, in-world
@@ -3127,7 +3170,7 @@ namespace hb::client
 				{ return say_anchor(speaker_id, extra_seconds, center_x, foot_y); },
 				             world_text_scale());
 #ifdef DEF_CLAUDE_TESTING
-				if (m_context.game.debug_object_ids || m_context.game.debug_shadow_editor)
+				if (m_context.game.debug_object_ids || m_context.game.debug_object_editor)
 				{
 					draw_object_id_labels(target); // per-object display ids, same crisp UI overlay layer
 				}

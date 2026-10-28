@@ -62,6 +62,15 @@ namespace hb::client::world_colors
 	inline constexpr color debug_tint_teleport{120, 200, 255, 90};    // low alpha so the ground reads through
 	inline constexpr color debug_tint_object{120, 255, 140, 90};
 	inline constexpr color debug_tint_blocked{255, 110, 110, 90};
+	inline constexpr color debug_tint_no_damage{255, 215, 60, 100};   // H overlay: a no-damage tile (HB-0757), gold
+	inline constexpr color debug_tint_farm{200, 140, 70, 100};        // H overlay: a farm tile (HB-0757), amber-brown
+	inline constexpr color debug_teleport_pick{255, 220, 80, 255};   // the teleport editor picked-tile outline
+	inline constexpr color debug_teleport_added{80, 255, 120, 255};   // an override-added pad's outline
+	inline constexpr color debug_teleport_removed{255, 90, 90, 140};  // an override-removed pad's faint outline
+	inline constexpr color debug_block_added{255, 150, 40, 255};      // an override-blocked tile's inset outline, orange
+	inline constexpr color debug_block_removed{255, 70, 200, 255};    // an override-opened tile's inset outline, magenta
+	inline constexpr color debug_footprint_tile{80, 230, 255, 255};   // the Object Editor's footprint tile outline, cyan
+	inline constexpr color debug_footprint_anchor{255, 255, 255, 255}; // its anchor tile's mark, white
 	inline constexpr color debug_spawn_anchor{210, 120, 255, 120};
 	inline constexpr color debug_spawn_outline{255, 220, 90, 200};
 	inline constexpr color debug_grid{255, 255, 255, 64};             // faint white lattice on tile seams

@@ -362,6 +362,9 @@ namespace hb::client
 		case input_action::debug_free_cam:
 			dev.debug_free_cam = !dev.debug_free_cam;
 			break;
+		case input_action::debug_teleport_editor:
+			dev.debug_teleport_editor = !dev.debug_teleport_editor;
+			break;
 		default:
 			break;
 		}

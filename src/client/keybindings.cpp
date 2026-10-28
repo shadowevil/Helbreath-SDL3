@@ -188,6 +188,8 @@ namespace hb::client
 		     "settings.list_test_build", plain(key_code::h)},
 			{input_action::debug_free_cam, on_release, "debug_free_cam", "hotkeys.action_debug_free_cam",
 		     "settings.list_test_build", with_shift(key_code::c)},
+			{input_action::debug_teleport_editor, on_release, "debug_teleport_editor",
+		     "hotkeys.action_debug_teleport_editor", "settings.list_test_build", with_shift(key_code::t)},
 #endif
 		});
 		static_assert(definitions.size() == input_action_count, "one definition per input_action");

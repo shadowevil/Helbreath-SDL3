@@ -53,6 +53,7 @@
     <ClCompile Include="world_runtime_self_test_cast_on_attack.cpp" />
     <ClCompile Include="world_runtime_self_test_invulnerable.cpp" />
     <ClCompile Include="world_runtime_self_test_god_mode.cpp" />
+    <ClCompile Include="world_runtime_debug_teleports.cpp" />
     <ClCompile Include="world_runtime_self_test_holidays.cpp" />
     <ClCompile Include="world_runtime_self_test_paths.cpp" />
     <ClCompile Include="world_runtime_self_test_swings.cpp" />

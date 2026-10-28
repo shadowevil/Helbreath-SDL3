@@ -10,8 +10,9 @@ namespace hb::shared::game
 {
 
 	// Placed-object footprints (HB-0321, .claude/design/plans/object_footprints.md sect. 3): the tiles an object type
-	// blocks, as offsets from its placement tile. Applying one sets map_flags::object_blocked on each tile and counts
-	// it, so objects that share a tile stay blocking until the last of them is removed. Runtime only: nothing here
+	// blocks, as offsets from its placement tile. Applying one counts it on each tile (map_data::object_block_counts;
+	// the attribute byte is untouched, HB-0757), so objects that share a tile stay blocking until the last of them
+	// is removed. Runtime only: nothing here
 	// touches a file, and the server and the client apply the same footprints through these functions.
 
 	// One blocked tile of a footprint, as an offset from the placement (anchor) tile. i8 on the wire (cache resource 7).
@@ -54,12 +55,12 @@ namespace hb::shared::game
 	footprint_change apply_object_footprint(map_data& map, int anchor_x, int anchor_y,
 	                                        std::span<const footprint_offset> tiles);
 
-	// Undoes one apply_object_footprint with the same anchor and tiles: each tile's count drops by one and its
-	// object_blocked bit clears at zero. A tile with no count is left alone (nothing was applied there).
+	// Undoes one apply_object_footprint with the same anchor and tiles: each tile's count drops by one; a tile
+	// at zero is no longer object-blocked. A tile with no count is left alone (nothing was applied there).
 	footprint_change remove_object_footprint(map_data& map, int anchor_x, int anchor_y,
 	                                         std::span<const footprint_offset> tiles);
 
-	// Drops every object block on the map: the bits and the counts. Terrain blocking is untouched.
+	// Drops every object block on the map: the counts. Terrain blocking is untouched.
 	void clear_object_footprints(map_data& map);
 
 	// How many applied footprints block (x, y); 0 out of bounds or before any apply.

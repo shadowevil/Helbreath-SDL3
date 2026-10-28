@@ -9,6 +9,7 @@
 #include "renderer.h"
 #include "sprite.h"
 
+#include "shared/game/tile_flags.h"
 #include "shared/game/tile_geometry.h"
 
 #include <algorithm>
@@ -108,12 +109,22 @@ namespace hb::client
 		}
 
 		// outline the player's own tile so character-on-tile alignment is unambiguous
-		const int tile_left = origin_x + player_x * tile_pixels;
-		const int tile_top = origin_y + player_y * tile_pixels;
-		target.fill_rect(rect{tile_left, tile_top, tile_pixels, 1}, player_tile_color);
-		target.fill_rect(rect{tile_left, tile_top + tile_pixels - 1, tile_pixels, 1}, player_tile_color);
-		target.fill_rect(rect{tile_left, tile_top, 1, tile_pixels}, player_tile_color);
-		target.fill_rect(rect{tile_left + tile_pixels - 1, tile_top, 1, tile_pixels}, player_tile_color);
+		draw_tile_outline(target, player_x, player_y, player_tile_color, 0);
+	}
+
+	void in_game_screen::draw_tile_outline(renderer& target, int tile_x, int tile_y, const color& ink, int inset)
+	{
+		const int left = m_camera.origin_x() + tile_x * tile_pixels + inset;
+		const int top = m_camera.origin_y() + tile_y * tile_pixels + inset;
+		const int side = tile_pixels - 2 * inset;
+		if (side <= 0)
+		{
+			return;
+		}
+		target.fill_rect(rect{left, top, side, 1}, ink);
+		target.fill_rect(rect{left, top + side - 1, side, 1}, ink);
+		target.fill_rect(rect{left, top, 1, side}, ink);
+		target.fill_rect(rect{left + side - 1, top, 1, side}, ink);
 	}
 
 	void in_game_screen::draw_tile_tints(renderer& target)
@@ -145,6 +156,17 @@ namespace hb::client
 					continue;
 
 				const std::uint32_t key = pack_tile(tile_x, tile_y);
+				// HB-0757: the server-owned flags lay their own tints over the base chain below
+				const rect tile_rect{origin_x + tile_x * tile_pixels, origin_y + tile_y * tile_pixels, tile_pixels,
+				                     tile_pixels};
+				if (game::has_tile_flag(m_map, tile_x, tile_y, game::tile_flag::no_damage))
+				{
+					target.fill_rect(tile_rect, world_colors::debug_tint_no_damage);
+				}
+				if (game::has_tile_flag(m_map, tile_x, tile_y, game::tile_flag::farm))
+				{
+					target.fill_rect(tile_rect, world_colors::debug_tint_farm);
+				}
 				std::optional<color> tint;
 				if (m_teleport_tiles.contains(key))
 					tint = tint_teleport_color;
@@ -160,6 +182,10 @@ namespace hb::client
 				                 *tint);
 			}
 		}
+
+#ifdef DEF_CLAUDE_TESTING
+		draw_teleport_override_marks(target); // HB-0753: added / removed / picked teleport pads
+#endif
 
 		// creature spawn regions (server-streamed): tint each home anchor tile and outline its spawn rectangle
 		// so spawn placement + roam area can be checked against the terrain. Drawn last so they sit on top.

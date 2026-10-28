@@ -86,6 +86,8 @@ namespace hb::client
 			return "status_effects";
 		case net::cache_resource::object_footprints:
 			return "object_footprints";
+		case net::cache_resource::map_tile_flags:
+			return "map_tile_flags";
 		case net::cache_resource::gameobject_interactions:
 			return "gameobject_interactions";
 		case net::cache_resource::loc_archetype:
@@ -315,6 +317,9 @@ namespace hb::client
 			break;
 		case net::cache_resource::object_footprints:
 			rebuild_object_footprints();
+			break;
+		case net::cache_resource::map_tile_flags:
+			rebuild_map_tile_flags();
 			break;
 		case net::cache_resource::appearance_colors:
 			rebuild_appearance_colors();
@@ -650,6 +655,26 @@ namespace hb::client
 		}
 	}
 
+	void content_cache::rebuild_map_tile_flags()
+	{
+		m_map_tile_flags.clear();
+		const std::vector<std::uint8_t>* bytes = bytes_of(net::cache_resource::map_tile_flags);
+		if (bytes == nullptr)
+		{
+			return;
+		}
+		std::optional<std::vector<net::map_tile_flags_cache_map>> maps = net::parse_map_tile_flags_blob(*bytes);
+		if (!maps.has_value())
+		{
+			hb::log::warning("cache: the map_tile_flags blob ({} byte(s)) is not valid; no tile flags", bytes->size());
+			return;
+		}
+		for (net::map_tile_flags_cache_map& map : *maps)
+		{
+			m_map_tile_flags.insert_or_assign(map.map_id, std::move(map.rows));
+		}
+	}
+
 	void content_cache::rebuild_npc_dialogue()
 	{
 		// the NPC dialogue views; offerings and choices re-sort from id order to their authored sort_order
@@ -798,6 +823,17 @@ namespace hb::client
 	bool content_cache::object_no_see_through(std::uint32_t gameobject_id) const
 	{
 		return m_no_see_through_objects.contains(gameobject_id);
+	}
+
+	std::span<const hb::shared::net::map_tile_flag_cache_row> content_cache::map_tile_flags_of(
+		std::uint32_t map_id) const
+	{
+		const auto found = m_map_tile_flags.find(map_id);
+		if (found == m_map_tile_flags.end())
+		{
+			return {};
+		}
+		return found->second;
 	}
 
 	std::span<const hb::shared::game::footprint_offset> content_cache::object_footprint_of(

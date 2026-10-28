@@ -28,6 +28,18 @@ namespace hb::shared::config
 		return document.dump(json_indent_width, json_indent_char);
 	}
 
+	// Writes `text` to a scratch file beside `file`, then renames it over `file`, so a failed write never leaves a
+	// half file; the scratch is removed on failure. False with `error` set.
+	[[nodiscard]] bool write_text_atomic(const std::filesystem::path& file, std::string_view text, std::string& error);
+
+	// A document in the authored style, plus the final newline, written through write_text_atomic.
+	template <typename json_type>
+	[[nodiscard]] bool write_authored_json_atomic(const std::filesystem::path& file, const json_type& document,
+	                                              std::string& error)
+	{
+		return write_text_atomic(file, dump_authored_json(document) + '\n', error);
+	}
+
 	// Loads <app>.json from the working directory (// comments allowed). A missing file writes and returns the
 	// defaults; a parse error logs and returns them, leaving the broken file for inspection.
 	[[nodiscard]] nlohmann::json load_or_create(const std::filesystem::path& config_file,

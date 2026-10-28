@@ -1,9 +1,16 @@
-## Holiday floors: the shop, blacksmith, warehouse and wizard tower dress up for five holidays on a yearly schedule
+## Matching buildings: every shop, warehouse, smithy and hall in both towns and both farms works like Elvine's
+
+**Changed**
+- Every building in Aresden, Elvine and both farms now has the same doors and the same inside as its Elvine twin: you walk in and out at the same spots, and the floor blocks in the same places.
+- All warehouses share one layout, and their exits put you just outside the door.
+- Several Elvine doors and exits were moved so you no longer walk into a wall or a corner on the way in or out.
+- The Aresden City Hall and Cathedral now block exactly as their Elvine twins do.
+- Some buildings and objects have better-placed shadows.
+- The Christmas warehouse floor has new art.
+- Farm land is now kept by the server instead of the map files; it is in the same places as before.
 
 **Added**
-- The shop, blacksmith, warehouse and wizard tower dress up for Carnival, Easter, Halloween, the Day of the Dead and Christmas.
-- Holidays follow the calendar: Carnival the six days before Shrove Tuesday, Easter from Good Friday to Easter Monday, Halloween October 24 to 31, the Day of the Dead November 1 to 2, and Christmas December 18 to 26.
-- The decorations change while you are inside, as soon as a holiday starts or ends.
-- Game Masters can force a holiday or return to the calendar with a chat command.
+- Developers have a Tile Editor and an Object Editor (Debug builds only) to fix teleport pads, blocked, farm and safe tiles, object footprints and shadows right in the game.
 
-Summary: Four town buildings now decorate themselves for five holidays through the year. (2026-10-27)
+**Fixed**
+- A Game Master's middle click no longer turns a running character around when click-teleport is switched off.

@@ -26,6 +26,13 @@ planar split + deflate is ~96% smaller (~1.1MB).
   bits), and `provenance` (JSON: source file, FNV-1a-64 source hash, generator). **No object
   plane, no region plane, and no teleport flag** — the `.amd` object id/frame data is read only
   for provenance during conversion, never emitted into the `.map`.
+- **Format v3 (HB-0757, user directive 2026-10-28):** the attribute plane holds ONLY `0x01 blocked` and
+  `0x04 water`; a v3 file with any other bit is corrupt. Farm (was `0x02`) and no-damage (was `0x08`) are
+  server data in `hb_world.map_tile_flags` (kinds 1 no_damage, 2 farm), sent to the client as a cache; object
+  footprint blocking is a runtime plane, never a tile bit. All maps were converted by
+  `src/tools/map_footprint_strip/convert_v3.py` (the 8,079 farm tiles moved by world migration 0150). Several
+  maps may share one file through `hb_world.maps.layout_map_id` (HB-0752). The paragraph below is the v2
+  history.
 - **Attributes:** blocked / farm bits, plus **water baked at compile time** from
   `floor_id == 19` into an explicit flag (kills the 1999 magic number). The **teleport flag
   is removed from the `.map`** (extracted to a sidecar, below). Non-square maps are

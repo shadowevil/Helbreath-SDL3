@@ -2230,9 +2230,9 @@ namespace hb::server
 		const game::tile_coord centre = found_field->centre;
 		const game::map_data* field_map = maps.map_of(found_field->identity.id);
 		const bool zone_allows = maps.damage_allowed(found_field->identity.id) && field_map != nullptr &&
-		                         !field_map->is_nodamage(centre.x, centre.y) &&
-		                         !field_map->is_nodamage(centre.x + shot_tiles, centre.y) &&
-		                         !field_map->is_nodamage(centre.x + long_shot_tiles, centre.y);
+		                         !hb::shared::game::is_no_damage_tile(*field_map, centre.x, centre.y) &&
+		                         !hb::shared::game::is_no_damage_tile(*field_map, centre.x + shot_tiles, centre.y) &&
+		                         !hb::shared::game::is_no_damage_tile(*field_map, centre.x + long_shot_tiles, centre.y);
 		check(zone_allows, "ranged shot: the test ground allows damage");
 		if (!zone_allows)
 		{
@@ -3209,8 +3209,8 @@ namespace hb::server
 		const game::map_data* field_map = maps.map_of(found_field->identity.id);
 		const bool ready = blizzard != nullptr && blizzard->can_target_self && !blizzard->outcomes.empty() &&
 		                   maps.damage_allowed(found_field->identity.id) && field_map != nullptr &&
-		                   !field_map->is_nodamage(centre.x, centre.y) &&
-		                   !field_map->is_nodamage(centre.x + hand_melee_reach_tiles, centre.y);
+		                   !hb::shared::game::is_no_damage_tile(*field_map, centre.x, centre.y) &&
+		                   !hb::shared::game::is_no_damage_tile(*field_map, centre.x + hand_melee_reach_tiles, centre.y);
 		check(ready, "attack modes: hb_world holds blizzard (can target self) and the test ground allows damage");
 		if (!ready)
 		{
@@ -16460,8 +16460,8 @@ namespace hb::server
 		const game::map_data* field_map = maps.map_of(map_id);
 		const status_effect_definition* poison = rig.spells.status_of_name("poison");
 		const bool ready = poison != nullptr && poison->default_tick_ms > 0 && maps.damage_allowed(map_id) &&
-		                   field_map != nullptr && !field_map->is_nodamage(centre.x, centre.y) &&
-		                   !field_map->is_nodamage(centre.x + shooter_east, centre.y);
+		                   field_map != nullptr && !hb::shared::game::is_no_damage_tile(*field_map, centre.x, centre.y) &&
+		                   !hb::shared::game::is_no_damage_tile(*field_map, centre.x + shooter_east, centre.y);
 		check(ready, "health funnel: hb_world holds a periodic poison and the test ground allows damage");
 		if (!ready)
 		{
@@ -17170,9 +17170,9 @@ namespace hb::server
 			}
 		}
 		const bool ready = damage_spell != nullptr && maps.damage_allowed(map_id) && field_map != nullptr &&
-		                   !field_map->is_nodamage(centre.x - blast_radius, centre.y) &&
-		                   !field_map->is_nodamage(centre.x + blast_radius, centre.y) &&
-		                   !field_map->is_nodamage(centre.x, centre.y + blast_radius);
+		                   !hb::shared::game::is_no_damage_tile(*field_map, centre.x - blast_radius, centre.y) &&
+		                   !hb::shared::game::is_no_damage_tile(*field_map, centre.x + blast_radius, centre.y) &&
+		                   !hb::shared::game::is_no_damage_tile(*field_map, centre.x, centre.y + blast_radius);
 		check(ready, "creature cast: hb_world holds a damage spell and the test ground allows damage");
 		if (!ready)
 		{
@@ -17330,8 +17330,8 @@ namespace hb::server
 			}
 		}
 		const bool ready = damage_spell != nullptr && maps.damage_allowed(map_id) && field_map != nullptr &&
-		                   !field_map->is_nodamage(centre.x + near_tiles, centre.y) &&
-		                   !field_map->is_nodamage(centre.x + far_tiles, centre.y);
+		                   !hb::shared::game::is_no_damage_tile(*field_map, centre.x + near_tiles, centre.y) &&
+		                   !hb::shared::game::is_no_damage_tile(*field_map, centre.x + far_tiles, centre.y);
 		check(ready, "dying caster: hb_world holds a damage spell and the test ground allows damage");
 		if (!ready)
 		{

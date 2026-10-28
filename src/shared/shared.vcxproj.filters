@@ -87,6 +87,9 @@
     <ClCompile Include="game\object_footprint.cpp">
       <Filter>helbreath\game\maps</Filter>
     </ClCompile>
+    <ClCompile Include="game\tile_flags.cpp">
+      <Filter>helbreath\game\maps</Filter>
+    </ClCompile>
     <ClCompile Include="game\path_candidates.cpp">
       <Filter>helbreath\game\pathfinding</Filter>
     </ClCompile>
@@ -213,6 +216,9 @@
       <Filter>helbreath\game\maps</Filter>
     </ClInclude>
     <ClInclude Include="game\object_footprint.h">
+      <Filter>helbreath\game\maps</Filter>
+    </ClInclude>
+    <ClInclude Include="game\tile_flags.h">
       <Filter>helbreath\game\maps</Filter>
     </ClInclude>
     <ClInclude Include="game\map_repository.h">

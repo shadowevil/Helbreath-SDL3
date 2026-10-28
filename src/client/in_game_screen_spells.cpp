@@ -307,9 +307,7 @@ namespace hb::client
 #endif
 			return;
 		}
-		// face the target as the Teleport release does, so the art plays in the same direction
-		const game::direction dir = game::direction_to(m_player.tile_x(), m_player.tile_y(), tile.x, tile.y);
-		m_player.set_direction(static_cast<std::uint8_t>(dir));
+		// no facing here: the server may refuse (its toggle is off), so the turn waits for the warp (begin_warp)
 		hb::shared::net::gm_teleport_request request;
 		request.tile_x = static_cast<std::uint16_t>(tile.x);
 		request.tile_y = static_cast<std::uint16_t>(tile.y);

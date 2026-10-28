@@ -1487,8 +1487,8 @@ namespace hb::server
 		const hb::shared::game::map_data* attacker_map = m_maps.map_of(attacker.map_id);
 		const hb::shared::game::map_data* target_map = m_maps.map_of(target_map_id);
 		const bool attacker_on_pad =
-			attacker_map != nullptr && attacker_map->is_nodamage(attacker.entity.tile_x(), attacker.entity.tile_y());
-		const bool target_on_pad = target_map != nullptr && target_map->is_nodamage(target_x, target_y);
+			attacker_map != nullptr && hb::shared::game::is_no_damage_tile(*attacker_map, attacker.entity.tile_x(), attacker.entity.tile_y());
+		const bool target_on_pad = target_map != nullptr && hb::shared::game::is_no_damage_tile(*target_map, target_x, target_y);
 		return !attacker_on_pad && !target_on_pad;
 	}
 

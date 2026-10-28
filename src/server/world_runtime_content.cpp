@@ -386,6 +386,13 @@ namespace hb::server
 		{
 			updates.push_back(std::move(*footprints));
 		}
+		// HB-0757: the server-owned tile flags, from the planes the maps applied. They load at boot and no content
+		// reload refreshes them: a map_tile_flags migration needs a restart.
+		if (std::optional<hb::shared::net::cache_update> tile_flags =
+		        m_cache.supply_structure(cache_resource::map_tile_flags, m_maps.tile_flags_blob()))
+		{
+			updates.push_back(std::move(*tile_flags));
+		}
 		if (std::optional<hb::shared::net::cache_update> interactions =
 		        m_cache.supply_structure(cache_resource::gameobject_interactions, catalog.interactions_blob()))
 		{

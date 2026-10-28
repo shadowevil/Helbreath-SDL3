@@ -112,9 +112,8 @@ namespace hb::client
 		{
 			return single_row; // HB-0750: a stump is low and never a walk-behind occluder
 		}
-		constexpr int key_display_bits = 16; // display ids are u16
 		const std::uint64_t key =
-			(static_cast<std::uint64_t>(object.gameobject_id) << key_display_bits) | object.display_id;
+			(static_cast<std::uint64_t>(object.gameobject_id) << depth_column_key_display_bits) | object.display_id;
 		if (const auto found = m_object_depth_columns.find(key); found != m_object_depth_columns.end())
 		{
 			return found->second;
@@ -132,8 +131,7 @@ namespace hb::client
 		};
 		columns.first_dx = tile_column_of(extent.left);
 		const int column_count = tile_column_of(extent.left + extent.width - 1) - columns.first_dx + 1;
-		const std::span<const game::footprint_offset> footprint =
-			m_context.content.object_footprint_of(object.gameobject_id);
+		const std::span<const game::footprint_offset> footprint = type_footprint(object.gameobject_id);
 		if (column_count > 1 && !footprint.empty())
 		{
 			if (static_cast<std::size_t>(column_count) > column_depth_max_columns)

@@ -17,6 +17,38 @@
 namespace hb::shared::config
 {
 
+	bool write_text_atomic(const std::filesystem::path& file, std::string_view text, std::string& error)
+	{
+		std::filesystem::path scratch_path = file;
+		scratch_path += ".tmp"; // beside the target, so the rename stays on one volume
+		std::error_code ignored;
+		{
+			std::ofstream stream(scratch_path, std::ios::binary | std::ios::trunc);
+			if (!stream)
+			{
+				error = "cannot open " + scratch_path.string();
+				return false;
+			}
+			stream.write(text.data(), static_cast<std::streamsize>(text.size()));
+			stream.close();
+			if (!stream)
+			{
+				error = "write failed for " + scratch_path.string();
+				std::filesystem::remove(scratch_path, ignored);
+				return false;
+			}
+		}
+		std::error_code file_error;
+		std::filesystem::rename(scratch_path, file, file_error);
+		if (file_error)
+		{
+			error = "cannot replace " + file.string();
+			std::filesystem::remove(scratch_path, ignored); // no leftover scratch
+			return false;
+		}
+		return true;
+	}
+
 	nlohmann::json load_or_create(const std::filesystem::path& config_file, const nlohmann::json& defaults)
 	{
 		if (!std::filesystem::exists(config_file))

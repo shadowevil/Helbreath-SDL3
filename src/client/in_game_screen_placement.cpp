@@ -108,7 +108,7 @@ namespace hb::client
 			return verdict;
 		}
 		// the whole footprint, not only the anchor
-		for (const game::footprint_offset& offset : m_context.content.object_footprint_of(m_placing_gameobject_id))
+		for (const game::footprint_offset& offset : type_footprint(m_placing_gameobject_id))
 		{
 			if (!placement_free_tile(verdict.tile.x + offset.dx, verdict.tile.y + offset.dy))
 			{

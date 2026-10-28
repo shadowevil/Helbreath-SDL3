@@ -1,0 +1,23 @@
+{
+  "id": "HB-0754",
+  "summary": "Tile Editor: blocked tile overrides beside the teleport editor (debug only)",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    7,
+    4
+  ],
+  "author": "user",
+  "created": "2026-10-28T03:58:23Z",
+  "updated": "2026-10-28T14:06:27Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0753"
+    ]
+  },
+  "body": "User, 2026-10-27: \"Lets also add a blocked tile editor next, which allows me to modify blocked tiles as an override. With that we could probably author a Tile Editor debug system which can hold teleport, and blocked tile editing capabilities.\" / \"Blocked tile would just need add/remove with a coordinate storage and map\".\n\nDesign (PM, on dev-42 since it extends the unmerged HB-0753 tool):\n- The teleport editor becomes a Tile Editor (DEF_CLAUDE_TESTING only, same Shift+T / Settings Debug row) with two modes: Teleports (HB-0753 as built) and Blocked.\n- Blocked mode: pick a tile, Add (block) or Remove (unblock); overrides store map name, map id, x, y. Client-only like teleports: the client's blocked grid, H tints and path planning follow them; the server is unchanged.\n- Overrides act on the map's blocked bit only. A tile blocked by an object footprint (data-owned, HB-0750 rule) says so and cannot be unblocked here.\n- One file, data/tile_overrides.local.json: {\"teleports\": [...], \"blocked\": [...]}; Clear empties both after the PM applies them (teleports: map_teleports migration; blocked: the .map files).\n"
+}

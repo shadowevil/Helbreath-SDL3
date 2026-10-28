@@ -319,7 +319,7 @@ namespace hb::server
 				continue;
 			}
 			// A no-damage zone refuses the cell rather than placing a harmless burning wall.
-			if (map->is_nodamage(x, y))
+			if (hb::shared::game::is_no_damage_tile(*map, x, y))
 			{
 				++refused_nodamage;
 				continue;

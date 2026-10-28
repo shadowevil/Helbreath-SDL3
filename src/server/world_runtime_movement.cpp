@@ -372,6 +372,8 @@ namespace hb::server
 		warp.y = static_cast<std::int16_t>(dest_y);
 		warp.direction = arrival_direction;
 		warp.damage_allowed = m_maps.damage_allowed(session.map_id) ? 1 : 0;
+		warp.layout_name = std::string(m_maps.layout_name_of(session.map_id)); // HB-0752
+		warp.map_id = static_cast<std::uint32_t>(session.map_id); // HB-0757: the map's own id, not the layout's
 		session.conn.queue_message(warp.serialize());
 		// the destination's sky rides the same flush, so the arrival fades in under the right weather
 		hb::shared::net::map_weather weather;

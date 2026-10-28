@@ -400,6 +400,8 @@ namespace hb::server
 		response.result = world_enter_result::ok;
 		response.object_id = object_id;
 		response.map_name = std::string(m_maps.label_of(claimed->map_id));
+		response.layout_name = std::string(m_maps.layout_name_of(claimed->map_id)); // HB-0752
+		response.map_id = static_cast<std::uint32_t>(claimed->map_id); // HB-0757: the map's own id, not the layout's
 		response.x = claimed->spawn.x;
 		response.y = claimed->spawn.y;
 		response.direction = static_cast<std::uint8_t>(claimed->spawn.direction);
@@ -834,6 +836,9 @@ namespace hb::server
 			break;
 		case message_id::debug_kill_request:
 			route_timed_request<debug_kill_request, &world_runtime::handle_debug_kill>(session, incoming, now);
+			break;
+		case message_id::debug_teleport_query:
+			route_request<debug_teleport_query, &world_runtime::handle_debug_teleport_query>(session, incoming);
 			break;
 		case message_id::debug_status_request:
 			route_timed_request<debug_status_request, &world_runtime::handle_debug_status>(session, incoming, now);

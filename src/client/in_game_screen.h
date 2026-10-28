@@ -53,6 +53,8 @@
 #include "ui_badges.h"       // badge_size - the HUD mail badge, measured once per count
 #include "ui_text_memo.h"    // face_stamp - that badge measured once per face bake
 #include "teleport_smoke.h"  // the smoke over teleport tiles (HB-0348)
+#include "tile_overrides.h" // the debug teleport editor overrides (HB-0753); gated internally
+#include "object_footprint_overrides.h" // the Object Editor's footprint overrides (HB-0755); gated internally
 #include "tile_atlas.h"
 #include "tile_sheet_cache.h"
 #include "tile_variant.h"
@@ -2208,15 +2210,34 @@ namespace hb::client
 		// outlined and whose art-local pixels the cursor probe reads. 0 = none; cleared when it streams out.
 		std::uint32_t m_debug_target_object = 0;
 
-		// HB-0680, the shadow editor (debug_shadow_editor): a left click on a map object outlines it and opens the
-		// editor dialog; the watch discards unsaved edits when the mode goes off and gives the sky back on close.
-		[[nodiscard]] std::unique_ptr<dialog> make_shadow_editor_dialog();
-		void open_shadow_editor(std::uint32_t object_id);
-		void shadow_editor_watch();
-		bool m_shadow_editor_was_on = false;          // the mode as last seen, to catch it switching off
-		bool m_shadow_editor_dialog_was_open = false; // the dialog as last seen, to catch it closing
-		bool m_shadow_editor_sky_touched = false;     // the time slider froze the sky
-		std::optional<double> m_shadow_editor_prior_sky; // the sky override to restore on close
+		// HB-0755, the Object Editor (debug_object_editor, was the HB-0680 shadow editor): Shift+left-click on a map
+		// object picks it (so does a plain click while the editor is shut or on its Shadow tab); a plain click on the
+		// Footprint tab toggles a tile of the picked type. The watch discards unsaved shadow edits when the mode goes
+		// off and gives the sky back on close. It never turns on the H tints.
+		[[nodiscard]] std::unique_ptr<dialog> make_object_editor_dialog();
+		void open_object_editor(std::uint32_t object_id);
+		void object_editor_watch();
+		// a world left press while the mode is on; true when the editor took it
+		bool object_editor_click(const event& incoming);
+		void toggle_footprint_tile(int x, int y);
+		// re-blocks every streamed placement of the type from its current footprint (an override changed)
+		void reapply_type_footprint(std::uint32_t gameobject_id);
+		void push_footprint_view();
+		void revert_footprint_type();
+		void ask_footprint_clear();
+		void on_footprint_clear_confirm(bool confirmed);
+		void say_footprint_saved(bool saved, const std::string& error);
+		// the editor is open with an object picked: the H tints (when on) draw in front of objects
+		[[nodiscard]] bool object_editor_selected();
+		// the picked type's tiles outlined, its anchor marked; Footprint tab only, in front of everything
+		void draw_object_footprint_marks(renderer& target);
+		// one tile's 1 px outline inset by `inset` px (the tile editor's pad marks share it)
+		void draw_tile_outline(renderer& target, int tile_x, int tile_y, const color& ink, int inset);
+		object_footprint_overrides m_footprint_overrides;
+		bool m_object_editor_was_on = false;          // the mode as last seen, to catch it switching off
+		bool m_object_editor_dialog_was_open = false; // the dialog as last seen, to catch it closing
+		bool m_object_editor_sky_touched = false;     // the time slider froze the sky
+		std::optional<double> m_object_editor_prior_sky; // the sky override to restore on close
 
 		// The Debug tab's time-of-day slider, local only: a move the window wrote holds the sky through
 		// agent_set_time_of_day, the Server time button releases it, and the live sky is mirrored back each frame.
@@ -2273,6 +2294,8 @@ namespace hb::client
 
 		hb::shared::game::player m_player;
 		std::string m_map_name;
+		std::uint32_t m_map_id = 0; // HB-0757: the map's OWN hb_world id (never the layout's); 0 = an older server
+		std::string m_map_layout_name; // HB-0752: the .map file this map's tiles come from; empty = m_map_name
 
 		hb::shared::game::map_data m_map;
 		tile_atlas m_tiles;
@@ -2397,7 +2420,10 @@ namespace hb::client
 		std::unordered_map<std::uint32_t, map_object> m_map_objects;
 		// --- object footprints (HB-0321): a streamed object blocks its type's tiles on m_map, so click-to-move routes
 		// around it. Only objects in the interest area are known; the server's grid stays the authority. ---
-		// Sets the type's cached footprint at the object's anchor and keeps the copy on the object.
+		// The tiles a type blocks: the cache's rows, or (DEF_CLAUDE_TESTING) the Object Editor's override of them.
+		[[nodiscard]] std::span<const hb::shared::game::footprint_offset> type_footprint(
+			std::uint32_t gameobject_id) const;
+		// Sets the type's footprint at the object's anchor and keeps the copy on the object.
 		void block_object_tiles(std::uint32_t object_id, map_object& object);
 		// Clears exactly the copy the object holds (ref-counted, so a tile another object blocks stays blocked).
 		void unblock_object_tiles(std::uint32_t object_id, map_object& object);
@@ -2407,6 +2433,11 @@ namespace hb::client
 		void refresh_object_footprints();
 		// the footprint resource's cache stamp the streamed objects were last blocked against
 		std::uint64_t m_footprint_cache_generation = 0;
+		// HB-0757: rebuilds m_map.tile_flag_bits from the cached rows of this map's own id (the editor's overrides
+		// laid on top in a testing build); entry, warp and every cache refresh call it
+		void apply_server_tile_flags();
+		// the tile_flags resource's cache stamp the plane was last filled against
+		std::uint64_t m_tile_flag_cache_generation = 0;
 		// HB-0340: art rects by display id and stump flag (display id << extent_slot_stump_bits | stump flag), measured
 		// on first sight (agent_pivots_reloaded re-measures)
 		static constexpr std::size_t extent_slot_stump_bits = 1; // one low bit holds the stump flag
@@ -2419,6 +2450,7 @@ namespace hb::client
 		void adopt_object_shadow_edits();
 #endif
 		// HB-0341: walk-behind columns by type, (gameobject_id << 16) | display_id; refresh_object_footprints clears
+		static constexpr int depth_column_key_display_bits = 16; // display ids are u16
 		std::unordered_map<std::uint64_t, object_depth_columns> m_object_depth_columns;
 		// this frame's large objects in view, in draw order (collect_walk_behind_occluders)
 		std::vector<walk_behind_occluder> m_walk_behind_occluders;
@@ -2482,6 +2514,45 @@ namespace hb::client
 #endif
 		// This map's teleport tiles as packed keys, streamed; the teleport decision is server-side.
 		std::unordered_set<std::uint32_t> m_teleport_tiles;
+#ifdef DEF_CLAUDE_TESTING
+		// HB-0753, the teleport editor: m_teleport_tiles above is the streamed set with the client-side overrides laid
+		// on (a removed tile is dropped, an added one kept), so the cursor, smoke, tints and pathing all follow them.
+		// The streamed set is kept raw beside it so a changed override can be re-applied.
+		std::unordered_set<std::uint32_t> m_teleport_streamed;
+		tile_overrides m_tile_overrides;
+		teleport_table m_teleport_table;
+		std::string m_teleport_table_map; // the map the table was asked for ("" = none yet)
+		bool m_teleport_editor_was_on = false;
+		// one streamed tile appeared or vanished: record it raw, then settle its place in m_teleport_tiles
+		void note_streamed_teleport(int x, int y, bool present);
+		// settles one tile's place in m_teleport_tiles from the streamed set and the overrides
+		void refresh_teleport_tile(int x, int y);
+		// re-applies the overrides to every tile (an override changed, or the file was cleared)
+		void rebuild_teleport_tiles();
+		// HB-0754: teleports and blocked edits both re-applied (an override changed, or the file was cleared)
+		void apply_tile_overrides();
+		// lays the blocked overrides on the client's map; a new map arrives without the last application to undo
+		void apply_blocked_overrides(bool map_is_new);
+		// lays the flag overrides (add sets, remove clears) on the plane apply_server_tile_flags just filled
+		void apply_flag_overrides();
+		[[nodiscard]] tile_flag_report tile_flag_state(int x, int y) const;
+		[[nodiscard]] tile_block_report tile_block_state(int x, int y) const;
+		std::unordered_set<std::uint32_t> m_blocked_forced_on;  // terrain bits an override set
+		std::unordered_set<std::uint32_t> m_blocked_forced_off; // terrain bits an override cleared
+		std::unordered_set<std::uint32_t> m_blocked_skip_logged; // footprint-held entries already logged on this map
+		// a map change empties the sets; the new map's added tiles go in
+		void reset_teleport_tiles();
+		void teleport_editor_watch();
+		void ask_teleport_table();
+		void on_teleport_table(const hb::shared::net::debug_teleport_table& table);
+		[[nodiscard]] std::unique_ptr<dialog> make_tile_editor_dialog();
+		void pick_teleport_tile(int x, int y);
+		void ask_teleport_clear();
+		void on_teleport_clear_confirm(bool confirmed);
+		// marks the override state on the H tile tints: an added pad, a removed pad, the picked tile
+		void draw_teleport_override_marks(renderer& target);
+		bool m_teleport_editor_forced_tints = false; // the editor switched the H overlay on, so it switches it off
+#endif
 		// The motes rising from them (HB-0348); told whenever the set above changes.
 		teleport_smoke m_teleport_smoke;
 		// The Teleport aim patch (HB-0411): a one-tile smoke of its own (the only part with haze and glow), drawn beside the one above.
@@ -2870,11 +2941,13 @@ namespace hb::client
 		bool m_npc_bar_holds_pointer = false;
 
 		// --- click-to-use game objects (HB-0326) ---
-		// Which streamed objects object_at considers: every one (the debug probe) or click-to-use ones only.
+		// Which streamed objects object_at considers: every one (the debug probe), click-to-use ones only, or every one
+		// on its opaque pixels only (the Object Editor, HB-0755: a house's box over a tree's trunk must not take it).
 		enum class object_pick_filter : std::uint8_t
 		{
 			any,
 			interactive,
+			opaque,
 		};
 		// The topmost streamed object whose drawn art rect holds the UI-logical point (draw order: greater tile y,
 		// then x, wins). 0 when the point hits none.
