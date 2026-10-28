@@ -807,6 +807,7 @@ namespace hb::client
 			}
 			if (harm.killed != 0)
 			{
+				play_tree_fall(harm.target_id);
 				begin_object_depletion(harm.target_id, impact_seconds);
 			}
 			return;

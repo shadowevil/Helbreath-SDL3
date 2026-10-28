@@ -381,7 +381,7 @@ namespace hb::client
 				continue;
 			}
 			// the frame the object draws now, so an animated fixture's light follows its art (decision 4)
-			const object_art_ref art_ref = object_art_of(object.display_id);
+			const object_art_ref art_ref = object_art_of(object.display_id, object.is_stump());
 			const std::size_t frame_now = object_frame_now(object, art_ref, frame_seconds);
 			const hb::shared::sprite_sheet::sprite_frame frame = art_ref.art->get_frame(frame_now);
 			const std::size_t frame_offset = frame_now - art_ref.frame;
@@ -634,7 +634,7 @@ namespace hb::client
 		const int view_h = m_camera.view_height();
 		for (const auto& [object_id, object] : m_map_objects)
 		{
-			if (!object_animations::is_tree(object.display_id))
+			if (!object_animations::is_tree(object.display_id) || object.is_stump())
 			{
 				continue;
 			}
@@ -808,7 +808,11 @@ namespace hb::client
 				{
 					return;
 				}
-				const object_art_ref art_ref = object_art_of(item.object->display_id);
+				const object_art_ref art_ref = object_art_of(item.object->display_id, item.object->is_stump());
+				if (art_ref.shadows == nullptr)
+				{
+					return; // HB-0750: a stump-less felled tree casts nothing
+				}
 				const int anchor_x =
 					origin_x + item.object->tile_x * tile_pixels - object_anchor_offset + knobs->offset_x;
 				const int anchor_y =
@@ -834,9 +838,13 @@ namespace hb::client
 		if (item.object != nullptr)
 		{
 			// the canopy's current wind frame, so the mask hole and depth stamp move with the drawn tree
-			const object_art_ref art_ref = object_art_of(item.object->display_id);
+			const object_art_ref art_ref = object_art_of(item.object->display_id, item.object->is_stump());
 			const std::size_t frame =
 				object_frame_now(*item.object, art_ref, m_ambient_life_seconds + extra_seconds);
+			if (art_ref.shadows == nullptr)
+			{
+				return; // HB-0750: a stump-less felled tree stamps nothing
+			}
 			art_ref.shadows->draw_silhouette(
 				target, art_ref.sheet, frame,
 				m_camera.origin_x() + item.object->tile_x * tile_pixels - object_anchor_offset,

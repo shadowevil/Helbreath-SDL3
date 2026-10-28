@@ -223,9 +223,11 @@ namespace hb::server
 			if (tiles != nullptr)
 			{
 				m_tiles.add_map(map.id, tiles->width, tiles->height);
-				m_regions_by_id[map.id].build(map_passability(*tiles), tiles->width, tiles->height);
+				// m_map_data_by_id holds the tiles now; the boot's pass is not a serving stall, so it is not reported
+				static_cast<void>(rebuild_regions_of(map.id, region_rebuild_report::quiet));
 			}
 		}
+		seed_tree_nodes(); // HB-0750: every static tree with a rule stands with fresh logs
 
 		rebuild_level_table();
 
@@ -729,6 +731,7 @@ namespace hb::server
 				}
 				step_world_second(now);
 				tick_resource_areas(now); // HB-0645: depleted nodes return after their area's delay
+				tick_felled_trees(now);   // HB-0750: felled trees return at their own spot
 				tick_rock_spawners(hb::shared::util::now_unix_seconds()); // HB-0676: wall clock, as the rows store it
 				tick_placed_objects(now); // HB-0660: placed objects past their time go, on a 1 s cadence
 				step_cooking(now);        // HB-0661: crafts whose 2 s wait is over complete

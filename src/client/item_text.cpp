@@ -405,6 +405,16 @@ namespace hb::client::item_text
 		return text;
 	}
 
+	std::string tool_value(const content_cache& content, int profession_id)
+	{
+		constexpr int not_a_tool = 0; // items.profession_id 0 = no profession
+		if (profession_id == not_a_tool)
+		{
+			return {};
+		}
+		return rich_text::escape(content.profession_name(static_cast<std::uint16_t>(profession_id)));
+	}
+
 	std::string footer_material(int material_type)
 	{
 		return rich_text::escape(material_name(material_type));

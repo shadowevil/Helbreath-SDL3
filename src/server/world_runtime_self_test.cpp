@@ -2074,6 +2074,8 @@ namespace hb::server
 		arrow_row.unique_equipped_limit = probe_wear_limit;
 		arrow_row.is_unique = 1;
 		arrow_row.bind_type = static_cast<std::uint8_t>(game::item_bind::account_bound);
+		constexpr std::uint16_t probe_profession = 0x0304; // two distinct bytes, so the u16's byte order shows
+		arrow_row.profession_id = probe_profession;
 		net::item_catalog_cache arrow_catalog;
 		arrow_catalog.items.push_back(arrow_row);
 		const std::vector<std::uint8_t> blob = net::serialize_items_blob(arrow_catalog);
@@ -2081,11 +2083,15 @@ namespace hb::server
 		// an empty effect list's u16 count and the item count, then the row: fixed 45 bytes (HB-0388: four u16 effect
 		// slots; HB-0450 appended the u16 color_id after ammo_sub_type; HB-0463 the u8 faction_restriction; HB-0493 the i8 mastery_id; HB-0502 three u8 binding fields;
 		// HB-0521 the i32 buy_price became a u8 is_sellable) plus its name, then the empty set list's u16 count (HB-0465).
-		constexpr std::size_t item_row_fixed_bytes = 47; // HB-0597 appended the u8 is_dyable
+		// HB-0597 appended the u8 is_dyable, HB-0750 the u16 profession_id
+		constexpr std::size_t item_row_fixed_bytes = 49;
 		const std::size_t expected_blob_bytes =
 			3 * sizeof(std::uint16_t) + item_row_fixed_bytes + arrow_row.item_name.size();
-		// from the end: the set count, bind_type, is_unique, unique_equipped_limit, mastery_id, faction_restriction, color_id, then ammo_sub_type
-		constexpr std::size_t bind_from_end = sizeof(std::uint16_t) + 2; // past the trailing is_dyable (HB-0597)
+		// from the end: the set count, profession_id, is_dyable, bind_type, is_unique, unique_equipped_limit, mastery_id,
+		// faction_restriction, color_id, then ammo_sub_type
+		constexpr std::size_t profession_low_from_end = 2 * sizeof(std::uint16_t); // little-endian: low byte first
+		constexpr std::size_t profession_high_from_end = profession_low_from_end - 1;
+		constexpr std::size_t bind_from_end = 2 * sizeof(std::uint16_t) + 2; // past is_dyable (HB-0597)
 		constexpr std::size_t wear_limit_from_end = bind_from_end + 2;
 		constexpr std::size_t mastery_from_end = wear_limit_from_end + 1;
 		constexpr std::size_t faction_from_end = mastery_from_end + 1;
@@ -2097,8 +2103,13 @@ namespace hb::server
 		          blob[blob.size() - wear_limit_from_end] == arrow_row.unique_equipped_limit && parsed.size() == 1 &&
 		          parsed.front().is_unique == 1 && parsed.front().bind_type == arrow_row.bind_type &&
 		          parsed.front().ammo_sub_type == arrow_row.ammo_sub_type &&
-		          parsed.front().faction_restriction == arrow_row.faction_restriction,
-		      std::format("ranged wire: the item row ends in ammo_sub_type, color_id, faction_restriction, mastery_id, the binding fields, {} bytes for "
+		          parsed.front().faction_restriction == arrow_row.faction_restriction &&
+		          blob[blob.size() - profession_low_from_end] == static_cast<std::uint8_t>(probe_profession) &&
+		          blob[blob.size() - profession_high_from_end] ==
+		              static_cast<std::uint8_t>(probe_profession >> std::numeric_limits<std::uint8_t>::digits) &&
+		          parsed.front().profession_id == probe_profession,
+		      std::format("ranged wire: the item row ends in ammo_sub_type, color_id, faction_restriction, mastery_id, the binding fields, "
+		                  "is_dyable and the u16 profession_id (HB-0750), {} bytes for "
 		                  "one arrow row and no sets (got {})",
 		                  expected_blob_bytes, blob.size()));
 		// the set section round-trips: a set naming two pieces, one shared with another set
@@ -13107,7 +13118,8 @@ namespace hb::server
 		constexpr std::size_t id_and_byte_bytes = net::message_id_size + u32_bytes + u8_bytes; // 7
 		constexpr std::size_t appeared_u16_fields = 3; // display_id, x, y
 		constexpr std::size_t gameobject_id_at = net::message_id_size + u32_bytes + appeared_u16_fields * u16_bytes;
-		constexpr std::size_t appeared_bytes = gameobject_id_at + u32_bytes; // 16
+		constexpr std::size_t felled_flag_bytes = 1; // HB-0750: the felled u8 appended after the type
+		constexpr std::size_t appeared_bytes = gameobject_id_at + u32_bytes + felled_flag_bytes; // 17
 		constexpr std::uint32_t low_byte_mask = 0xFF;
 		// id, range, action, kind, then (HB-0645) the strike tool's type and sub-type and the required skill
 		constexpr std::size_t action_kind_at = u32_bytes + u8_bytes + u8_bytes;
@@ -13146,6 +13158,7 @@ namespace hb::server
 		appeared.x = tile_x;
 		appeared.y = tile_y;
 		appeared.gameobject_id = gameobject_id;
+		appeared.felled = 1;
 		const net::message appeared_message = appeared.serialize();
 		const std::optional<net::object_appeared> appeared_back = net::object_appeared::deserialize(appeared_message);
 		bool tail_is_type = appeared_message.payload.size() == appeared_bytes;
@@ -13156,8 +13169,8 @@ namespace hb::server
 		}
 		check(tail_is_type && appeared_back.has_value() && appeared_back->object_id == object_id &&
 		          appeared_back->display_id == display_id && appeared_back->x == tile_x && appeared_back->y == tile_y &&
-		          appeared_back->gameobject_id == gameobject_id,
-		      "object wire: object_appeared is 16 bytes, the u32 gameobject_id last, and round-trips");
+		          appeared_back->gameobject_id == gameobject_id && appeared_back->felled == 1,
+		      "object wire: object_appeared is 17 bytes, the u32 gameobject_id then the felled u8, and round-trips");
 
 		// 3. THE FOUR MESSAGES: sizes and round trips.
 		const net::message request_message = net::object_interact_request{.object_id = object_id}.serialize();

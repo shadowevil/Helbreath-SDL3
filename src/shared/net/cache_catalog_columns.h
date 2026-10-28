@@ -107,7 +107,8 @@ namespace hb::shared::net
 			{"id", "item_name", "display_id", "equip_position", "material_type", "item_type", "item_sub_type",
 			 "effect_id1", "effect_id2", "effect_id3", "effect_id4", "max_stack", "damage_min", "damage_max",
 			 "defense", "sex_restriction", "value", "is_sellable", "max_durability", "ammo_sub_type", "color_id",
-			 "faction_restriction", "mastery_id", "unique_equipped_limit", "is_unique", "bind_type", "is_dyable"});
+			 "faction_restriction", "mastery_id", "unique_equipped_limit", "is_unique", "bind_type", "is_dyable",
+			 "profession_id"});
 		static constexpr hb::shared::db::column_index id = position_of(names, "id");
 		static constexpr hb::shared::db::column_index item_name = position_of(names, "item_name");
 		static constexpr hb::shared::db::column_index display_id = position_of(names, "display_id");
@@ -133,6 +134,7 @@ namespace hb::shared::net
 		static constexpr hb::shared::db::column_index is_unique = position_of(names, "is_unique");
 		static constexpr hb::shared::db::column_index bind_type = position_of(names, "bind_type");
 		static constexpr hb::shared::db::column_index is_dyable = position_of(names, "is_dyable");
+		static constexpr hb::shared::db::column_index profession_id = position_of(names, "profession_id");
 	};
 
 	struct item_set_definition_columns

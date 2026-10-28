@@ -47,6 +47,16 @@ namespace hb::server
 		// Chebyshev tiles from the anchor within which a player is streamed this object (HB-0340): its category's
 		// view + art extent + margin, widened to its use range. Set at placement.
 		int stream_radius_tiles = 0;
+		// HB-0750: a static tree felled by Wood Gathering: streamed as a stump (object_appeared felled=1), not strikable,
+		// its footprint still blocked, until it returns at its own spot (the runtime's respawn). Runtime objects never set it.
+		bool felled = false;
+	};
+
+	// HB-0750: a static placement whose type has a resource rule (a tree), as the runtime seeds its node state.
+	struct static_resource_node
+	{
+		std::uint32_t object_id = 0;
+		std::int64_t map_id = 0;
 	};
 
 	// The id an unresolved map reference holds: hb_world's maps ids auto-increment from 1, so 0 is never a row.
@@ -140,8 +150,19 @@ namespace hb::server
 		// Unblocks the footprint and drops a runtime object (a resource node or a placed station); false when no such
 		// object is placed.
 		bool remove_runtime_object(std::uint32_t object_id);
-		// Whether this instance id is a live resource node (on any map).
+		// Whether this instance id is a live resource node (on any map): a runtime node, or a standing static tree.
 		[[nodiscard]] bool is_resource_node(std::uint32_t object_id) const;
+
+		// --- static resource placements (HB-0750: trees), felled and returned in place, never stored ---
+		// Every static tree placement whose type has a resource rule, standing or felled.
+		[[nodiscard]] std::vector<static_resource_node> static_resource_nodes() const;
+		// Whether this static placement is felled.
+		[[nodiscard]] bool is_felled(std::uint32_t object_id) const;
+		// Fells a standing static placement: it streams as a stump and stops being struck; its footprint stays blocked.
+		// Its map id, or nullopt when it is not a standing static placement.
+		std::optional<std::int64_t> fell_static_object(std::uint32_t object_id);
+		// Stands a felled placement back up; false when it is not felled.
+		bool restore_static_object(std::uint32_t object_id);
 		// Whether this instance id is a live runtime object of either kind.
 		[[nodiscard]] bool is_runtime_object(std::uint32_t object_id) const
 		{
@@ -216,6 +237,11 @@ namespace hb::server
 		// HB-0483: no seeded map is inactive, so a test takes a loaded one out of service (still in the catalog, as an
 		// active = 0 row) and puts it back. False when the map is not loaded.
 		bool self_test_set_active(std::int64_t map_id, bool active);
+		// HB-0750: a static placement added to a loaded map (its footprint applied, the map's objects re-indexed) and
+		// taken off again; a test removes what it added. nullopt / false when the map or the type is not loaded.
+		[[nodiscard]] std::optional<std::uint32_t> self_test_add_static_object(std::int64_t map_id,
+		                                                                       std::int64_t gameobject_id, int x, int y);
+		bool self_test_remove_static_object(std::uint32_t object_id);
 #endif
 
 	private:
@@ -286,6 +312,10 @@ namespace hb::server
 		[[nodiscard]] const loaded_map* active_of(std::int64_t map_id) const;
 		// The same, writable: for the resource node place / remove (a scan of the few maps).
 		[[nodiscard]] loaded_map* active_of_mutable(std::int64_t map_id);
+		// HB-0750: a static placement by instance id, writable, with its map; nullptr when it is not a static one.
+		[[nodiscard]] map_object_instance* static_object_mutable(std::uint32_t object_id);
+		// Re-points m_objects_by_id at one map's static objects (after its vector changed).
+		void index_static_objects(const loaded_map& entry);
 		// Every placement on the map: the static objects, then the live resource nodes (HB-0645).
 		[[nodiscard]] static std::vector<const map_object_instance*> placed_objects(const loaded_map& entry);
 		// Whether (x, y) is a teleport source or an initial spawn point of the map.

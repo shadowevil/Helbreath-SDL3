@@ -376,6 +376,12 @@ namespace hb::shared::net
 				row.is_unique = cell_int(record, columns::is_unique) != 0 ? 1 : 0;
 				row.bind_type = static_cast<std::uint8_t>(bind_known ? bind : static_cast<std::int64_t>(game::item_bind::none));
 				row.is_dyable = cell_int(record, columns::is_dyable) != 0 ? 1 : 0; // HB-0597
+				// HB-0750: NULL reads 0 (none); the boot refuses an id professions lacks, so only a corrupt row is outside
+				// the wire's u16, and it travels as none rather than naming another profession
+				const std::int64_t profession_id = cell_int(record, columns::profession_id);
+				const bool profession_fits =
+					profession_id > 0 && profession_id <= std::numeric_limits<std::uint16_t>::max();
+				row.profession_id = static_cast<std::uint16_t>(profession_fits ? profession_id : 0);
 				// RULE (mirrors item_service): only armor or clothing carries defense; zero it on any other type so the
 				// client never shows / sums defense on a non-defensive item.
 				if (row.item_type != static_cast<std::uint16_t>(game::item_type::armor) &&

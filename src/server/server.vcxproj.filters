@@ -462,6 +462,12 @@
     <ClCompile Include="world_runtime_self_test_rocks.cpp">
       <Filter>helbreath\self_test</Filter>
     </ClCompile>
+    <ClCompile Include="world_runtime_trees.cpp">
+      <Filter>helbreath\professions</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_self_test_trees.cpp">
+      <Filter>helbreath\self_test</Filter>
+    </ClCompile>
     <ClCompile Include="world_runtime_self_test_professions.cpp">
       <Filter>helbreath\self_test</Filter>
     </ClCompile>

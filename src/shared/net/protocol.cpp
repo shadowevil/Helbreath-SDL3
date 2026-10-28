@@ -3637,6 +3637,7 @@ namespace hb::shared::net
 			writer.write_u8(row.is_unique);
 			writer.write_u8(row.bind_type);
 			writer.write_u8(row.is_dyable); // appended (HB-0597)
+			writer.write_u16(row.profession_id); // appended (HB-0750)
 		}
 		const std::size_t set_count = std::min(catalog.sets.size(), max_cache_rows);
 		writer.write_u16(static_cast<std::uint16_t>(set_count));
@@ -3707,6 +3708,7 @@ namespace hb::shared::net
 			row.is_unique = reader.read_u8();
 			row.bind_type = reader.read_u8();
 			row.is_dyable = reader.read_u8();
+			row.profession_id = reader.read_u16(); // HB-0750
 			catalog.items.push_back(std::move(row));
 		}
 		const std::size_t set_count = std::min<std::size_t>(reader.read_u16(), max_cache_rows);
@@ -5552,6 +5554,7 @@ namespace hb::shared::net
 		writer.write_u16(static_cast<std::uint16_t>(x));
 		writer.write_u16(static_cast<std::uint16_t>(y));
 		writer.write_u32(gameobject_id);
+		writer.write_u8(felled);
 		return writer.take();
 	}
 
@@ -5564,6 +5567,7 @@ namespace hb::shared::net
 			value.x = static_cast<std::int16_t>(reader.read_u16());
 			value.y = static_cast<std::int16_t>(reader.read_u16());
 			value.gameobject_id = reader.read_u32();
+			value.felled = reader.read_u8();
 		});
 	}
 

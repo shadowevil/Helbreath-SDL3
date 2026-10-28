@@ -76,13 +76,10 @@ namespace hb::client
 		const bool broken = item.max_durability > 0 && item.current_durability == 0;
 		grid("item.tooltip.label.durability", item_text::durability_value(item.current_durability, item.max_durability),
 		     broken ? ui_colors::requirement_unmet : ui_colors::tooltip_name);
-		if (item.mastery_id == hb::shared::net::mastery_not_applicable)
-		{
-			return;
-		}
 		for (const hb::shared::net::mastery_cache_row& mastery : ctx.content.masteries())
 		{
-			if (static_cast<int>(mastery.id) != item.mastery_id)
+			if (item.mastery_id == hb::shared::net::mastery_not_applicable
+			    || static_cast<int>(mastery.id) != item.mastery_id)
 			{
 				continue;
 			}
@@ -92,6 +89,8 @@ namespace hb::client
 			grid("item.tooltip.label.mastery", item_text::mastery_value(name, std::max(0, held)),
 			     ui_colors::tooltip_name);
 		}
+		// HB-0750: a gathering tool names its profession, after the other stats
+		grid("item.tooltip.label.tool", item_text::tool_value(ctx.content, item.profession_id), ui_colors::tooltip_name);
 	}
 
 	void inventory_panel::add_requirement_rows(std::vector<row_spec>& rows, screen_context& ctx,
@@ -244,6 +243,7 @@ namespace hb::client
 		                                                                                 : no_mastery_pct;
 		key.content_generation = ctx.content.generation_of({resource::items, resource::loc_item, resource::loc_effect,
 		                                                    resource::masteries, resource::loc_mastery,
+		                                                    resource::professions, resource::loc_profession,
 		                                                    resource::spells, resource::loc_spell});
 		return key;
 	}

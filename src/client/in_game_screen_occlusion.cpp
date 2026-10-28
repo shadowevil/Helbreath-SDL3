@@ -38,22 +38,27 @@ namespace hb::client
 	// HB-0340: objects cull by their art rect, measured once per display id; ground items by their tile.
 	//=============================================================================
 
-	in_game_screen::object_art_extent in_game_screen::object_art_extent_of(std::uint16_t display_id)
+	in_game_screen::object_art_extent in_game_screen::object_art_extent_of(std::uint16_t display_id, bool stump)
 	{
-		if (display_id >= m_object_art_extents.size())
+		// a stump has art of its own, so it takes the slot beside its tree's: (display id, stump flag)
+		const std::size_t slot = (static_cast<std::size_t>(display_id) << extent_slot_stump_bits)
+		                         | (stump ? extent_slot_stump_flag : 0);
+		if (slot >= m_object_art_extents.size())
 		{
-			m_object_art_extents.resize(static_cast<std::size_t>(display_id) + 1);
+			m_object_art_extents.resize(slot + 1);
 		}
-		object_art_extent& extent = m_object_art_extents[display_id];
+		object_art_extent& extent = m_object_art_extents[slot];
 		if (extent.measured)
 		{
 			return extent;
 		}
-		const object_art_ref art_ref = object_art_of(display_id);
+		const object_art_ref art_ref = object_art_of(display_id, stump);
 		const hb::shared::sprite_sheet::sprite_frame frame = art_ref.art->get_frame(art_ref.frame);
 		if (frame.width == 0 || frame.height == 0)
 		{
+			// a stump-less felled tree is measured empty for good (nothing to draw, never reaches the view); any other
 			// art not loaded yet, or a blank cell: an empty rect never reaches the view, and is measured again
+			extent.measured = stump;
 			return extent;
 		}
 		// the rect the object is drawn at: anchor tile + the frame's own pivot, as draw_world_sprites places it
@@ -103,6 +108,10 @@ namespace hb::client
 	{
 		// the answer for a type not yet derivable (its art is not loaded): the single anchor row, not cached
 		static const object_depth_columns single_row{};
+		if (object.is_stump())
+		{
+			return single_row; // HB-0750: a stump is low and never a walk-behind occluder
+		}
 		constexpr int key_display_bits = 16; // display ids are u16
 		const std::uint64_t key =
 			(static_cast<std::uint64_t>(object.gameobject_id) << key_display_bits) | object.display_id;
@@ -110,7 +119,7 @@ namespace hb::client
 		{
 			return found->second;
 		}
-		const object_art_extent extent = object_art_extent_of(object.display_id);
+		const object_art_extent extent = object_art_extent_of(object.display_id, object.is_stump());
 		if (!extent.measured)
 		{
 			return single_row;
@@ -184,7 +193,7 @@ namespace hb::client
 			{
 				continue;
 			}
-			const object_art_extent extent = object_art_extent_of(item.object->display_id);
+			const object_art_extent extent = object_art_extent_of(item.object->display_id, item.object->is_stump());
 			item.occluder_index = static_cast<int>(m_walk_behind_occluders.size());
 			m_walk_behind_occluders.push_back(walk_behind_occluder{
 				index, item.object, item.depth_columns,
@@ -318,8 +327,9 @@ namespace hb::client
 
 	bool in_game_screen::object_can_hide(const map_object& object)
 	{
-		// standing art casts a shadow (objects, trees) or blocks tiles (buildings); a decal or a walk-on does neither
-		return object_shadows::casts(object.display_id) || !object.footprint.empty();
+		// standing art casts a shadow (objects, trees) or blocks tiles (buildings); a decal or a walk-on does neither;
+		// HB-0750: a stump is too low to hide anyone
+		return !object.is_stump() && (object_shadows::casts(object.display_id) || !object.footprint.empty());
 	}
 
 	void in_game_screen::prepare_bubble(renderer& target, double extra_seconds)
@@ -417,7 +427,7 @@ namespace hb::client
 					continue;
 				}
 			}
-			const object_art_extent extent = object_art_extent_of(item.object->display_id);
+			const object_art_extent extent = object_art_extent_of(item.object->display_id, item.object->is_stump());
 			const rect art{origin_x + item.object->tile_x * tile_pixels + extent.left,
 			               origin_y + item.object->tile_y * tile_pixels + extent.top, extent.width, extent.height};
 			if (!rects_overlap(art, m_bubble_grown))
@@ -433,7 +443,7 @@ namespace hb::client
 			if (overlaps_body)
 			{
 				// resolved once per candidate: the masks and the frame it draws now (a wind tree's wind frame)
-				const object_art_ref art_ref = object_art_of(item.object->display_id);
+				const object_art_ref art_ref = object_art_of(item.object->display_id, item.object->is_stump());
 				const std::size_t frame =
 					object_frame_now(*item.object, art_ref, m_ambient_life_seconds + extra_seconds);
 				const bubble_candidate candidate{&item, art, after, art_ref.shadows, art_ref.sheet, frame};

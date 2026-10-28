@@ -358,6 +358,7 @@ namespace hb::server
 		// fresh, and reset the blocked-teleport log so it is once-per-tile per visit.
 		session.known_ids.clear();
 		session.known_object_ids.clear();
+		session.known_felled_object_ids.clear();
 		session.known_teleport_tiles.clear();
 		session.logged_blocked_teleports.clear();
 		// Field cells are cleared, unlike known_ground_item_ids: a stale cell's vanish carries a reason and would

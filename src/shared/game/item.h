@@ -175,6 +175,8 @@ namespace hb::shared::game
 		gold = 33,            // currency: THE wallet currency (HB-0468); exactly one items row carries it
 		gem = 34,             // resource, a mined gem (HB-0662); refined by a future Jeweler
 		ore = 35,             // resource, a mined ore or coal; the metal, if any, is the material
+		log = 36,             // resource, a log cut from a tree by Wood Gathering (HB-0750)
+		plank = 37,           // resource, wooden planks made from logs (HB-0750)
 		// sword, axe, plate, ... added as items need them
 	};
 

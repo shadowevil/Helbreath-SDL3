@@ -898,6 +898,8 @@ namespace hb::server
 			std::vector<std::uint32_t> known_ids;
 			// Static map-object ids told to this connection, apart from known_ids; changes only as the observer moves.
 			std::vector<std::uint32_t> known_object_ids;
+			// The subset of known_object_ids last sent as a stump (object_appeared felled=1), HB-0750.
+			std::vector<std::uint32_t> known_felled_object_ids;
 			// teleport tiles this connection has been told about, as packed (x<<16|y) keys (a parallel
 			// interest set, like known_object_ids). Teleport tiles never move; the client renders them.
 			std::vector<std::uint32_t> known_teleport_tiles;
@@ -3169,12 +3171,25 @@ namespace hb::server
 			// Candidate tiles refused as dead_spots (the node would cut the only route through), since boot.
 			int dead_spots_rejected = 0;
 		};
-		// A live node's remaining strikes and what placed it: a spawn area, or (HB-0676) a map's rock spawner.
+		// A live node's remaining strikes and what placed it: a spawn area, (HB-0676) a map's rock spawner, or (HB-0750)
+		// the map itself, for a static tree.
 		struct resource_node_state
 		{
 			std::size_t area_index = 0;
-			int hits_left = 0;
+			int hits_left = 0; // charges left: a rock's drops, a tree's logs
 			std::int64_t rock_map_id = no_map_id; // the rock spawner's map; no_map_id = an area's node (area_index)
+			// HB-0750: a static tree's map (no_map_id = not a tree), the landed strikes into its current log, shared by
+			// every striker, and that log's draw in [0, wood_log_draw_scale)
+			std::int64_t tree_map_id = no_map_id;
+			int log_strikes = 0;
+			int log_draw = 0;
+		};
+		// HB-0750: a felled tree waiting to return at its own spot (world clock), never stored.
+		struct felled_tree
+		{
+			std::uint32_t object_id = 0;
+			std::int64_t map_id = 0;
+			double due_seconds = 0.0;
 		};
 		// The most tile draws one area makes per tick while filling (a crowded rectangle retries next tick).
 		static constexpr int resource_place_attempts_per_tick = 32;
@@ -3220,8 +3235,9 @@ namespace hb::server
 		std::optional<resource_drop> roll_resource_drop(const gameobject_resource_rule& rule, int skill);
 		// Puts a rolled drop on the miner's own tile.
 		void place_resource_drop(client_session& session, const resource_drop& drop, std::int64_t gameobject_id);
-		// A fresh node's charges: uniform in [resource_min_charges, rule.hits_to_deplete], clamped to the ceiling.
-		int roll_resource_charges(const gameobject_resource_rule& rule);
+		// A fresh node's charges: uniform in [floor, rule.hits_to_deplete], the floor clamped to the ceiling.
+		int roll_resource_charges(const gameobject_resource_rule& rule,
+		                          int floor = hb::shared::game::resource_min_charges);
 		// The strike gates on `node_id` for `session`: the node on their map within reach, the tool, the learned
 		// profession and its skill. Sends the refusal notice when `notify`. Null when a gate refuses.
 		struct resource_strike_gates
@@ -3236,6 +3252,37 @@ namespace hb::server
 		// The equipped, unbroken item that serves `rule` (type, sub-type and profession), or nullptr.
 		[[nodiscard]] hb::shared::net::inventory_item* resource_tool_of(client_session& session,
 		                                                                const gameobject_resource_rule& rule);
+		// The skill gain and the tool wear every landed strike earns (HB-0645), whatever it yielded.
+		void train_and_wear(client_session& session, const resource_strike_gates& gates);
+		// --- trees (HB-0750; world_runtime_trees.cpp): static placements felled by Wood Gathering ---
+		// Gives every standing static resource placement its node state (fresh logs) and drops the state of any whose
+		// type lost its rule. Boot, and after a catalog swap.
+		void seed_tree_nodes();
+		// A standing tree's fresh state: its logs rolled, its first log drawn.
+		[[nodiscard]] resource_node_state fresh_tree_state(std::int64_t map_id, const gameobject_resource_rule& rule);
+		// A tree strike at its impact (the gates passed): one more strike into the shared log; the strike that completes
+		// it drops the log on the striker's tile and spends one of the tree's logs, the last one fells it.
+		void land_tree_strike(client_session& session, const pending_swing& swing, const resource_strike_gates& gates,
+		                      resource_node_state& node_state, double now);
+		// Fells a tree whose last log was cut: streamed as a stump (felled=1), footprint stays blocked, respawn queued. False
+		// (nothing changed) when it is not a standing static placement.
+		[[nodiscard]] bool fell_tree(std::uint32_t object_id, std::int64_t map_id, double now);
+		// Stands every due felled tree back up (object_appeared felled=0); the tile never opened, so nothing holds it.
+		void tick_felled_trees(double now);
+		// Whether a region rebuild reports its cost past region_rebuild_report_seconds: the boot's one pass per map does
+		// not, a rebuild while serving (a fell, a return, a catalog swap) does.
+		enum class region_rebuild_report
+		{
+			quiet,
+			past_threshold,
+		};
+		// Builds a map's path regions from its tiles (boot, and after its blocking moved); the seconds it took.
+		double rebuild_regions_of(std::int64_t map_id,
+		                          region_rebuild_report report = region_rebuild_report::past_threshold);
+		// A region rebuild slower than this is reported on the console (HB-0750: one per felled or returned tree).
+		static constexpr double region_rebuild_report_seconds = 0.005;
+		// Whether a living body or a corpse stands on the anchor or a footprint tile of `definition` at (x, y).
+		[[nodiscard]] bool body_on_footprint(std::int64_t map_id, const gameobject_definition& definition, int x, int y);
 		// Removes a depleted node, tells everyone who knew it, and holds its area slot for the respawn delay.
 		void deplete_resource_node(std::uint32_t object_id, double now);
 		// Re-streams objects to every entered player on the map (a node appeared or went).
@@ -4542,6 +4589,10 @@ namespace hb::server
 		// HB-0676: the rock pool filters on a synthetic map, the cap, cluster decay and closure, one roll per spawn, the
 		// tier weights (seeded), the 24 h tile cooldown, the boot decision and restore, and the depletion hook in a world.
 		[[nodiscard]] static bool self_test_rocks(hb::shared::db::database& world, map_service& maps);
+		// HB-0750: a static tree struck with the Hatchet: the gates, strikes per log by skill, the shared log, the fell
+		// (footprint, regions, streaming), the 30-minute return in place held by a body, the catalog swap, and the
+		// region rebuild's cost on the largest loaded map.
+		[[nodiscard]] static bool self_test_trees(hb::shared::db::database& world, map_service& maps);
 		// The rock tests' stand-in world: takes every tile it is offered (unless refused) and remembers what went where.
 		struct self_test_rock_world
 		{
@@ -5708,6 +5759,7 @@ namespace hb::server
 		std::vector<profession_definition> m_profession_roster; // HB-0645, by id; boot only
 		std::vector<resource_area> m_resource_areas;            // HB-0645; boot only
 		std::unordered_map<std::uint32_t, resource_node_state> m_resource_nodes; // HB-0645: live nodes by instance id
+		std::vector<felled_tree> m_felled_trees; // HB-0750: felled static trees waiting to return
 		std::vector<rock_map_settings> m_rock_settings; // HB-0676: boot only
 		std::vector<rock_spawner> m_rock_spawners;      // HB-0676: one per map with rocks, built in run()
 		row_id_sequence m_rock_respawn_ids;             // HB-0676: hb_gamedata rock_respawns ids, MAX + 1

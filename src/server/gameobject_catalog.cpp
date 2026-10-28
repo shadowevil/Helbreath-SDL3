@@ -172,7 +172,7 @@ namespace hb::server
 			const auto found = m_definitions.find(gameobject_id);
 			// the key and the CHECKs make these unreachable; the wire carries the ids and the type as u8
 			constexpr std::int64_t wire_byte_max = std::numeric_limits<std::uint8_t>::max();
-			if (found == m_definitions.end() || found->second.category != game::gameobject_category::resource ||
+			if (found == m_definitions.end() || !game::is_strikable_category(found->second.category) ||
 			    rule.profession_id < 1 || rule.profession_id > wire_byte_max || item_type < 0 ||
 			    item_type > wire_byte_max || item_sub_type < 0 || item_sub_type > wire_byte_max ||
 			    required_skill < game::profession_required_skill_min ||
@@ -180,7 +180,7 @@ namespace hb::server
 			    hits > std::numeric_limits<int>::max())
 			{
 				m_report.severe("map service: gameobject_resource_rules row for id {} (profession {}, tool {}/{}, skill "
-				                "{}, hits {}) is outside the catalog, not a resource type, or outside the table's "
+				                "{}, hits {}) is outside the catalog, not a resource or tree type, or outside the table's "
 				                "ranges (left out)",
 				                gameobject_id, rule.profession_id, item_type, item_sub_type, required_skill, hits);
 				continue;

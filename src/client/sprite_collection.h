@@ -81,6 +81,10 @@ namespace hb::client
 
 		static constexpr float native_render_density = 1.0f; // the art IS its on-screen size
 
+		// The shared fallback every missing slot resolves to; drawing it is a no-op (public: a felled tree whose
+		// type has no stump art draws it deliberately, HB-0750).
+		[[nodiscard]] static sprite& empty_sprite();
+
 	private:
 
 		// The shared body of the loads; the sharp pair is null for an ordinary group. With a resampler, only the
@@ -92,9 +96,6 @@ namespace hb::client
 		                              enlarge_filter enlarge, std::span<const std::size_t> sharp_slots,
 		                              ui_smoothing smoothing, std::span<const std::size_t> smoothed_slots,
 		                              bool keep_pixels, std::span<const std::size_t> keep_pixel_slots = {});
-
-		// The shared fallback every missing slot resolves to; drawing it is a no-op.
-		[[nodiscard]] static sprite& empty_sprite();
 
 		std::string m_name;
 		std::vector<std::unique_ptr<sprite>> m_slots;

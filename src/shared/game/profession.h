@@ -15,6 +15,7 @@ namespace hb::shared::game
 	inline constexpr std::int64_t profession_mining_id = 1;
 	inline constexpr std::int64_t profession_cooking_id = 2;
 	inline constexpr std::int64_t profession_fishing_id = 3; // HB-0715
+	inline constexpr std::int64_t profession_wood_gathering_id = 4; // HB-0750
 
 	// hb_world professions.kind (HB-0661): primary professions are taught by a path trainer, secondary ones are cheap
 	// extras (fishing, cooking). Stored, so never renumbered.
@@ -123,6 +124,43 @@ namespace hb::shared::game
 		const int clamped = std::clamp(skill - required_skill, 0, span);
 		return at_requirement + (at_max - at_requirement) * clamped / span;
 	}
+
+	// WOOD GATHERING (HB-0750, user 2026-10-27): a tree holds logs instead of a harvest chance. Each log takes a
+	// random count of landed strikes, 10-20 at skill 1 and 5-10 at skill 400, both ends moving linearly between.
+	// A tree's logs roll in [this, its rule's hits_to_deplete]: it always yields at least three.
+	inline constexpr int wood_logs_min = 3;
+	inline constexpr int wood_strikes_low_at_start = 10;
+	inline constexpr int wood_strikes_high_at_start = 20;
+	inline constexpr int wood_strikes_low_at_max = 5;
+	inline constexpr int wood_strikes_high_at_max = 10;
+	// A log's draw is uniform in [0, this): the fraction of its strike range it needs, so a tree shared by players of
+	// different skill asks each of them for the same share of their own range.
+	inline constexpr int wood_log_draw_scale = 1000;
+	// A felled tree returns at its own spot this long after it fell (world clock seconds).
+	inline constexpr double tree_respawn_seconds = 1800.0;
+
+	// One end of the strike range at `skill`: linear from at_start (skill start) to at_max (skill max), rounded.
+	[[nodiscard]] constexpr int wood_strikes_end(int skill, int at_start, int at_max)
+	{
+		constexpr int span = profession_skill_max - profession_skill_start;
+		const int gap = std::clamp(skill, profession_skill_start, profession_skill_max) - profession_skill_start;
+		const int drop = at_start - at_max;
+		return at_start - (drop * gap * 2 + span) / (2 * span);
+	}
+
+	// The landed strikes a log needs at `skill` for its draw in [0, wood_log_draw_scale).
+	[[nodiscard]] constexpr int wood_strikes_per_log(int skill, int draw)
+	{
+		const int low = wood_strikes_end(skill, wood_strikes_low_at_start, wood_strikes_low_at_max);
+		const int high = wood_strikes_end(skill, wood_strikes_high_at_start, wood_strikes_high_at_max);
+		const int clamped = std::clamp(draw, 0, wood_log_draw_scale - 1);
+		return low + (high - low + 1) * clamped / wood_log_draw_scale;
+	}
+
+	static_assert(wood_strikes_per_log(1, 0) == 10 && wood_strikes_per_log(1, wood_log_draw_scale - 1) == 20 &&
+	                  wood_strikes_per_log(400, 0) == 5 && wood_strikes_per_log(400, wood_log_draw_scale - 1) == 10 &&
+	                  wood_strikes_per_log(200, 0) == 8 && wood_strikes_per_log(200, wood_log_draw_scale - 1) == 15,
+	              "HB-0750: 10-20 strikes a log at skill 1, 5-10 at 400, linear between");
 
 	static_assert(profession_gain_hundredths(1, 1) == 100 && profession_gain_hundredths(26, 1) == 55 &&
 	                  profession_gain_hundredths(51, 1) == 10 && profession_gain_hundredths(300, 1) == 10 &&

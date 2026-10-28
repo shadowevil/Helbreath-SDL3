@@ -473,7 +473,7 @@ namespace hb::client
 		{
 			for (const auto& [object_id, object] : m_map_objects)
 			{
-				const object_art_ref art_ref = object_art_of(object.display_id);
+				const object_art_ref art_ref = object_art_of(object.display_id, object.is_stump());
 				const hb::shared::sprite_sheet::sprite_frame frame = art_ref.art->get_frame(art_ref.frame);
 				const double art_left = object.tile_x * tile_pixels - object_anchor_offset + frame.pivot_x;
 				const double art_top = object.tile_y * tile_pixels - object_anchor_offset + frame.pivot_y;
@@ -498,7 +498,7 @@ namespace hb::client
 			return;
 		}
 		const auto& object = found->second;
-		const object_art_ref art_ref = object_art_of(object.display_id);
+		const object_art_ref art_ref = object_art_of(object.display_id, object.is_stump());
 		const hb::shared::sprite_sheet::sprite_frame frame = art_ref.art->get_frame(art_ref.frame);
 		const double art_left = object.tile_x * tile_pixels - object_anchor_offset + frame.pivot_x;
 		const double art_top = object.tile_y * tile_pixels - object_anchor_offset + frame.pivot_y;

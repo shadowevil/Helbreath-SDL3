@@ -436,7 +436,7 @@ namespace hb::server
 			return;
 		}
 		const gameobject_definition* definition = m_maps.gameobject_of(object->gameobject_id);
-		if (definition == nullptr || !definition->interactive())
+		if (definition == nullptr || object->felled || !definition->interactive()) // a felled tree is streamed as a stump
 		{
 			log::debug("object use: '{}' clicked object {} (type {}), which is not interactive (dropped)", session.name,
 			           request.object_id, object->gameobject_id);

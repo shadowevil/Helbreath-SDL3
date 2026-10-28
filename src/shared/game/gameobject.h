@@ -16,7 +16,8 @@ namespace hb::shared::game
 		building = 2,
 		prop = 3,
 		decal = 4,
-		// HB-0645: a harvestable node (an ore rock; trees next) - struck, depleted, respawned by a spawn area
+		// HB-0645: a harvestable node (an ore rock) - struck, depleted, respawned by a spawn area; a tree with a resource
+		// rule is struck too (HB-0750), but stays a static placement
 		resource = 5,
 		// HB-0661: a crafting station (a campfire); usable, with a gameobject_stations row naming its station_type
 		station = 6,
@@ -160,6 +161,13 @@ namespace hb::shared::game
 	// A node's charges (drops until it vanishes) roll in [this, hits_to_deplete]: a rock always yields at least two
 	// drops (user 2026-10-23); a ceiling below it clamps, so a ceiling of 1 is exactly 1.
 	inline constexpr int resource_min_charges = 2;
+
+	// The categories a gameobject_resource_rules row may make strikable: a resource node placed at runtime, or (HB-0750)
+	// a static map tree, felled by Wood Gathering and returned at its own spot.
+	[[nodiscard]] constexpr bool is_strikable_category(gameobject_category category)
+	{
+		return category == gameobject_category::resource || category == gameobject_category::tree;
+	}
 
 	// HB-0660: an item effect places_gameobject's lifetime_seconds is 1..this.
 	inline constexpr std::int64_t placed_gameobject_lifetime_max_s = 86400;

@@ -332,15 +332,11 @@ namespace hb::server
 	void world_runtime::refresh_object_catalog()
 	{
 		const map_service::catalog_swap& swap = m_maps.last_catalog_swap();
+		seed_tree_nodes(); // HB-0750: a tree type that gained or lost its rule is struck, or no longer, from now
 		// 1. THE SERVER: path regions follow the blocking the maps now hold.
 		for (const std::int64_t map_id : swap.blocking_changed_map_ids)
 		{
-			const auto tiles = m_map_data_by_id.find(map_id);
-			if (tiles != m_map_data_by_id.end() && tiles->second != nullptr)
-			{
-				m_regions_by_id[map_id].build(map_passability(*tiles->second), tiles->second->width,
-				                              tiles->second->height);
-			}
+			static_cast<void>(rebuild_regions_of(map_id));
 		}
 		// 2. THE OBSERVERS: a placement whose art changed is shown again; the stream pass also settles any radius
 		// that moved, and an open object dialog whose type stopped being usable ends (object_gone).
@@ -364,6 +360,7 @@ namespace hb::server
 				hb::shared::net::object_vanished gone;
 				gone.object_id = object_id;
 				observer.conn.queue_message(gone.serialize());
+				std::erase(observer.known_felled_object_ids, object_id);
 				observer.known_object_ids[i] = observer.known_object_ids.back();
 				observer.known_object_ids.pop_back();
 				++shown_again;

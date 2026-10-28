@@ -73,7 +73,8 @@ namespace hb::client
 		std::function<void()> run; // performs this phase's blocking load
 	};
 
-	// HB-0613: the authored tree wind frames' sprite group (screen_context::tree_sprites / tree_shadows)
+	// HB-0613/HB-0750: the wind trees' sprite group (screen_context::tree_sprites / tree_shadows): one folder per
+	// tree, "<group>/<display_id>", holding its wind sheet (00) and its stump sheet (01)
 	inline constexpr std::string_view tree_frames_group = "sprites/trees";
 
 	// Everything a screen needs to live: shared assets plus the manager that owns it

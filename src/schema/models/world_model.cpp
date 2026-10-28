@@ -259,9 +259,10 @@ namespace hb::shared::schema::models
 			}
 
 			{
-				// HB-0645: how a resource object type (category resource) is harvested; a type with no row is not
+				// HB-0645: how a resource object type (resource or tree) is harvested; a type with no row is not
 				// harvestable. A strike needs an equipped item of required_item_type / required_item_sub_type and the
 				// profession at required_skill or above; the object is depleted after hits_to_deplete landed strikes.
+				// On a tree, hits_to_deplete is the most logs (floor 3) and the drop-chance columns are ignored.
 				table_builder t("gameobject_resource_rules");
 				// Identity.
 				t.integer("gameobject_id").key();

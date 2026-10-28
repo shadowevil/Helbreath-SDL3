@@ -59,6 +59,8 @@ namespace hb::client::item_text
 	[[nodiscard]] std::string durability_value(int current_durability, int max_durability);
 	// "Axe **40%**" - the mastery's roster name and the character's percent in it
 	[[nodiscard]] std::string mastery_value(std::string_view mastery_name, int percent);
+	// a gathering tool's profession (markup, name escaped, raw until delivered); "" when the item is no tool
+	[[nodiscard]] std::string tool_value(const content_cache& content, int profession_id);
 
 	// the footer: the material on the left, "**30** gold each" / "Not sold" on the right
 	[[nodiscard]] std::string footer_material(int material_type);
