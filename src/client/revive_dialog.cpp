@@ -25,7 +25,7 @@ namespace hb::client
 
 	int revive_dialog::page_content_height(int /*page*/) const
 	{
-		return content_region_height; // under the viewport so it never overflows -> no scrollbar
+		return fits_viewport; // the content is laid out to the viewport itself, so it never scrolls -> no scrollbar
 	}
 
 	void revive_dialog::layout_page(int /*page*/, const rect& area, int /*top_y*/, screen_context& /*ctx*/)
