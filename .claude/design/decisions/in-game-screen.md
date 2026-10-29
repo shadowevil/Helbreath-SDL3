@@ -442,6 +442,15 @@ Inbound `0x00BB-0x00BF` + `0x00C6`, outbound `0x00C3-0x00C5`; the spec is `plans
 
 ## click, move and turn input (client, filed 2026-09-29)
 
+- **A ground click always walks as near as it can (HB-0765, 2026-10-28).** A click on a blocked tile, or on one no
+  walk reaches, walks to the nearest reachable tile (octile to the click; ties to the tile nearer the player, then
+  ring order). Teleports keep HB-0348's rule - never crossed or stepped on unless the click is on the teleport's own
+  cluster - but nearer ground past one no longer refuses the click: the walk stops at the nearest tile reachable
+  without a teleport (verdict `teleport_avoided`). This retires the HB-0348 refusal (`move_refused`, "only a
+  teleport leads there"), which left every wall tile around a door a dead click. User: "I am not a fan of clicking
+  beyond my destination, even if it's a blocked tile, and not moving. ... that makes it difficult to move up to a
+  wall unless I click the tile just before the wall." A click on our own tile is still a stop; the held-drag repath
+  follows the same rule.
 - **A turn is adopted locally, then corrected** (unlike the stance toggle, which waits for the server): a turn is
   frequent and throttled, so a round trip before the sprite moves would put ~one RTT of lag on the most
   twitch-responsive input in the game. Authority is kept - a facing the server refuses (its rate limit) is

@@ -84,9 +84,8 @@ def fmt_seconds(s):
 # ---- the maps: uses, maps per tile, a few placements with the tiles around them --------------------------------------
 def load_maps():
 	maps = {}
-	for name in sorted(os.listdir(pd.MAPS_DIR)):
-		if name.endswith(".map"):
-			maps[name[:-4]] = pd.load_map(os.path.join(pd.MAPS_DIR, name))[0].astype(numpy.int64)
+	for name, path in pd.hbm_file.index_maps(pd.MAPS_DIR).items():
+		maps[name] = pd.load_map(path)[0].astype(numpy.int64)
 	return maps
 
 

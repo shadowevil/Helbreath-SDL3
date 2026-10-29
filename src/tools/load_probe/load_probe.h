@@ -60,7 +60,6 @@ namespace hb::tools
 		static constexpr std::uint8_t stat_minor = hb::shared::net::character_stat_base + 1;
 		static constexpr std::array<std::uint8_t, hb::shared::net::character_stat_count> new_character_stats{
 			stat_major, stat_major, stat_major, stat_minor, stat_minor, stat_minor, stat_minor};
-		static constexpr std::string_view map_extension = ".map";
 
 		// Worker threads: one thread polling a thousand sockets takes milliseconds per pass - the size of the
 		// thing being measured - so each worker owns a slice of the bots from login to the end.

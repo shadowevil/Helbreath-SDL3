@@ -1,0 +1,24 @@
+{
+  "id": "HB-0765",
+  "summary": "Click-to-move: a click on a blocked or unreachable tile walks to the nearest reachable tile instead of not moving; teleport pads are still avoided unless clicked",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    7,
+    4
+  ],
+  "author": "user",
+  "created": "2026-10-28T23:39:56Z",
+  "updated": "2026-10-29T01:45:57Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/shared/game/path_planner.cpp",
+      "src/client/in_game_screen_movement.cpp"
+    ],
+    "tickets": []
+  },
+  "body": ""
+}

@@ -38,7 +38,7 @@ namespace hb::server
 		if (session.dead)
 		{
 			save_hp = session.max_hp;
-			const map_teleport home = revive_destination(session);
+			const map_teleport home = revive_target_for(session).teleport;
 			if (const auto spawn =
 			        m_maps.resolve_spawn(home.dest_map_id, home.dest_x, home.dest_y, default_spawn_facing))
 			{
@@ -78,6 +78,13 @@ namespace hb::server
 			                      {"experience", static_cast<std::int64_t>(session.experience)},
 			                      {"engagement", static_cast<std::int64_t>(session.entity.get_engagement())},
 			                      {"criminal_count", static_cast<std::int64_t>(session.entity.get_criminal_count())}}));
+		// HB-0767: the jail sentence rides the same unit: its remaining time while it runs (counted down online
+		// only), nothing once it is over (release_jail deletes the row).
+		if (jail_locked(session))
+		{
+			unit.ops.push_back(jail_row_overwrite(session.character_id, session.jail_map_id,
+			                                      static_cast<std::int64_t>(std::ceil(jail_remaining_seconds(session)))));
+		}
 		// The stat block + unspent pool alongside (banks the world-enter reconciliation + any allocation).
 		unit.ops.push_back(stats_statement(session));
 		take_worn_durability(session, unit);

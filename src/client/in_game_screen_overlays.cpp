@@ -907,6 +907,77 @@ namespace hb::client
 		return false;
 	}
 
+	void in_game_screen::handle_jail_status(const hb::shared::net::message& incoming)
+	{
+		const auto status = hb::shared::net::jail_status::deserialize(incoming);
+		if (!status.has_value())
+		{
+			return;
+		}
+		// each message resyncs the local clock; 0 = released
+		m_jail_seconds_left = static_cast<double>(status->remaining_seconds);
+		m_jail_releasing = status->phase == hb::shared::net::jail_status::phase_releasing;
+		m_jail_label_text.clear(); // the phase picks the lang key, so rebuild the plate text
+		// the server sends world_warp then jail_status in one tick: while the fade-out runs the map is swapped only at
+		// its midpoint (apply_warp), so the countdown belongs to the map being warped into
+		m_jail_map_id = m_warp_fade == warp_fade::out ? m_pending_warp.map_id : m_map_id;
+	}
+
+	void in_game_screen::update_jail_timer(double step_seconds)
+	{
+		if (m_jail_seconds_left <= 0.0)
+		{
+			return;
+		}
+		// leaving the jail map hides it even if the release message lags
+		// (not mid fade-out: the old map is still current until apply_warp swaps in the jail map)
+		if (m_warp_fade != warp_fade::out && m_map_id != m_jail_map_id)
+		{
+			m_jail_seconds_left = 0.0;
+			return;
+		}
+		m_jail_seconds_left = std::max(0.0, m_jail_seconds_left - step_seconds);
+	}
+
+	void in_game_screen::draw_jail_timer(renderer& target, double extra_seconds)
+	{
+		if (m_jail_seconds_left <= 0.0 || m_player_dead)
+		{
+			return;
+		}
+		// whole seconds rounded up, so a live sentence never reads 0:00
+		const auto whole = static_cast<std::int64_t>(std::ceil(m_jail_seconds_left));
+		const float world_scale = world_text_scale();
+		font& face = world_label_font(world_scale);
+		if (m_jail_label_text.empty() || whole != m_jail_label_seconds || world_scale != m_jail_label_scale)
+		{
+			constexpr std::int64_t seconds_per_minute = 60;
+			const std::int64_t minutes = whole / seconds_per_minute;
+			const std::int64_t seconds = whole % seconds_per_minute;
+			if (m_jail_releasing)
+			{
+				m_jail_label_text = std::vformat(lang::get("world.jail.release"), std::make_format_args(whole));
+			}
+			else
+			{
+				m_jail_label_text = std::vformat(lang::get("world.jail.timer"), std::make_format_args(minutes, seconds));
+			}
+			m_jail_label_seconds = whole;
+			m_jail_label_scale = world_scale;
+			m_jail_label_width = static_cast<float>(face.measure_text(m_jail_label_text)) * world_scale;
+		}
+		float center_x = 0.0f;
+		float foot_y = 0.0f;
+		entity_overlay_anchor(m_player, extra_seconds, center_x, foot_y);
+		const float head_y = foot_y + static_cast<float>(m_hitmask.silhouette_top(m_player, true));
+		const world_label_style style = world_label_style_at(world_scale, ui_colors::ground_label_plate);
+		const float text_h = static_cast<float>(face.get_line_height()) * world_scale;
+		const float height = text_h + style.pad_y * 2.0f;
+		const float bottom = head_y - jail_timer_gap_px * world_scale;
+		const world_label_box box = world_label_box_at(center_x, bottom - height, m_jail_label_width, text_h, style);
+		draw_world_label(target, face, m_jail_label_text, box, style);
+	}
+
 	std::string in_game_screen::plate_summon_countdown_of(const remote_entity& remote)
 	{
 		if (!remote.summon_timed || remote.dead)

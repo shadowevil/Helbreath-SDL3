@@ -13,6 +13,7 @@
 #include "shared/net/connection.h"
 #include "shared/net/protocol.h"
 #include "shared/net/tcp_socket.h"
+#include "tools/common/map_lookup.h"
 
 #include <algorithm>
 #include <array>
@@ -830,21 +831,24 @@ namespace hb::tools
 				              max_x - min_x + 1, max_y - min_y + 1, single_map ? first_map : "SEVERAL maps");
 			}
 
-			const std::filesystem::path map_path = std::filesystem::path(run.map_dir) / (first_map + std::string{map_extension});
 			if (entered == 0 || !single_map)
 			{
 				hb::log::error("load: cannot spread - {}", entered == 0 ? "no bot entered" : "the bots are on several maps");
+				ok = false;
+			}
+			else if (const std::optional<std::filesystem::path> map_path = find_map_file(run.map_dir, first_map); !map_path.has_value())
+			{
 				ok = false;
 			}
 			else
 			{
 				try
 				{
-					map = hb::shared::game::load_map(map_path);
+					map = hb::shared::game::load_map(*map_path);
 				}
 				catch (const std::exception& failure)
 				{
-					hb::log::error("load: cannot load '{}' to plan the spread: {}", map_path.string(), failure.what());
+					hb::log::error("load: cannot load '{}' to plan the spread: {}", map_path->string(), failure.what());
 					ok = false;
 				}
 			}

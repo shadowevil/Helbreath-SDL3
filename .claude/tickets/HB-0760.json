@@ -1,0 +1,25 @@
+{
+  "id": "HB-0760",
+  "summary": "Add the four mid maps (aremidl/aremidr/elvmidl/elvmidr) as roads between the towns and the Middle Land",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "sql",
+  "target_patch": "next",
+  "tags": [
+    7,
+    14,
+    13,
+    4
+  ],
+  "author": "user",
+  "created": "2026-10-28T20:57:31Z",
+  "updated": "2026-10-29T01:45:57Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0759"
+    ]
+  },
+  "body": "# HB-0760 mid maps: the four roads between the towns and the Middle Land (PM contract, 2026-10-28)\n\nUser ruling: add aremidl, aremidr, elvmidl, elvmidr as maps BETWEEN each town exit and the Middle Land.\n\nSource: 2.03 server configs (official). In 2.03 nothing linked INTO these maps any more, so the arrivals\ninside them are ours to choose; their own exit pads are taken from the configs verbatim (they match the\nconverted .map files in `working/old_maps/converted/`, 130x130 each).\n\n## Today (measured, hb_world.map_teleports)\n| Pad | Tiles | Goes to (dest) |\n|---|---|---|\n| aresden west | x 27-35, y 20 (9) | middleland (152,500) |\n| aresden east | x 258-266, y 20 (9) | middleland (353,500) |\n| elvine west | x 21-26, y 277 (6) | middleland (103,23) |\n| elvine east | x 250-257, y 274 (8) | middleland (314,23) |\n| middleland -> aresden west | x 147-158, y 503 (12) | aresden (31,28) |\n| middleland -> aresden east | x 344-356, y 503 (13) | aresden (259,23) |\n| middleland -> elvine west | x 99-107, y 20 (9) | elvine (27,271) |\n| middleland -> elvine east | x 309-320, y 20 (12) | elvine (254,267) |\n\n## Target\nEach town exit and the Middle Land pad that faces it now lead INTO the mid map. The mid map's own pads lead\nout to where the old direct links landed (the same dest coordinates as today, so the arrival spots stay).\n\n| Mid map | Town-side pads (from config) -> dest | Middle-Land-side pads -> dest |\n|---|---|---|\n| aremidl | x 54-65, y 109 -> aresden (31,28) | x 54-65, y 20 -> middleland (152,500) |\n| aremidr | x 47-65, y 109 -> aresden (259,23) | x 47-59, y 20 -> middleland (353,500) |\n| elvmidl | x 45-68, y 20 -> elvine (27,271) | x 43-50, y 109 -> middleland (103,23) |\n| elvmidr | x 51-65, y 20 -> elvine (254,267) | x 55-71, y 109 -> middleland (314,23) |\n\nRerouted pads (source tiles unchanged, only the destination changes):\n- aresden west -> aremidl, arriving just inside its town-side pads (near y 105).\n- middleland -> aresden west -> aremidl, arriving just inside its Middle-Land-side pads (near y 24).\n- The same pattern for aremidr (aresden east), elvmidl (elvine west: town side is y 20), elvmidr (elvine east).\n\nArrival tiles: the nearest walkable (not blocked, not a pad) tile 3-5 tiles inward from the middle of the\npad row, read from the converted map's blocked plane. Every destination is checked walkable.\n\nSpawn point (`map_spawn_points`): the config `initial-point`: aremidl (52,65), aremidr (47,71), elvmidl (52,61),\nelvmidr (52,60); each checked walkable.\n"
+}

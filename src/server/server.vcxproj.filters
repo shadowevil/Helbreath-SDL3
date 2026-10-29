@@ -232,6 +232,9 @@
     <ClCompile Include="world_runtime_self_test_god_mode.cpp">
       <Filter>helbreath\self_test</Filter>
     </ClCompile>
+    <ClCompile Include="world_runtime_self_test_revive_jail.cpp">
+      <Filter>helbreath\self_test</Filter>
+    </ClCompile>
     <ClCompile Include="world_runtime_debug_teleports.cpp">
       <Filter>helbreath\self_test</Filter>
     </ClCompile>

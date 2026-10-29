@@ -241,6 +241,7 @@ namespace hb::client
 		{
 			hb::log::debug("self-test ok: rich_text");
 		}
+		static_cast<void>(game::path_planner_self_test()); // HB-0765: each check logs its own ok / FAIL line
 #endif
 		// say never enters the log - it goes over the speaker's head instead, anchored to their entity
 		m_chat.m_on_say = [this](const hb::shared::net::chat_message& line) { m_say.speak(line); };
@@ -747,8 +748,17 @@ namespace hb::client
 			// Tile sheets decode lazily, only inside this scope; a decode escaping it is reported as a fault.
 			const tile_sheet_load_scope load_scope;
 
-			const std::filesystem::path map_path = map_file_path(
-				m_context.asset_root, m_map_layout_name.empty() ? m_map_name : m_map_layout_name); // HB-0752: file data uses the layout
+			// HB-0752: file data uses the layout; HB-0758: found by the name in the file header
+			const std::optional<std::filesystem::path> found_path =
+				m_context.world.map_path(m_map_layout_name.empty() ? m_map_name : m_map_layout_name);
+			if (!found_path.has_value())
+			{
+				// logged by map_path; leave the map unready exactly as a failed load does
+				abandon_world_map();
+				load_map_objects();
+				return;
+			}
+			const std::filesystem::path& map_path = *found_path;
 #ifdef DEF_CLAUDE_TESTING
 			const auto load_t0 = std::chrono::steady_clock::now();
 #endif
@@ -820,17 +830,22 @@ namespace hb::client
 		catch (const std::exception& error)
 		{
 			hb::log::warning("could not load map '{}': {}", m_map_name, error.what());
-			m_map_ready = false;
-			m_tile_lights.clear(); // never the previous map's wall lamps either
-			m_tile_lights_generation = light_emitters::generation();
-			m_water.clear(); // never the previous map's water over this one
-			m_fish.clear();
-			m_grass.clear();
-			m_grass_presses.clear();
+			abandon_world_map();
 		}
 
 		load_map_objects();
 		// update() reconciles the minimap dialog each frame against the setting and the map's minimap data.
+	}
+
+	void in_game_screen::abandon_world_map()
+	{
+		m_map_ready = false;
+		m_tile_lights.clear(); // never the previous map's wall lamps either
+		m_tile_lights_generation = light_emitters::generation();
+		m_water.clear(); // never the previous map's water over this one
+		m_fish.clear();
+		m_grass.clear();
+		m_grass_presses.clear();
 	}
 
 	void in_game_screen::ensure_water_tiles()
@@ -1085,6 +1100,10 @@ namespace hb::client
 			break;
 		case hb::shared::net::notice_code::fishing_bag_full:
 			id = "world.notice.fishing_bag_full";
+			break;
+		// HB-0767: a pad or a teleport spell refused while the jail lock runs
+		case hb::shared::net::notice_code::map_locked:
+			id = "world.notice.map_locked";
 			break;
 		case hb::shared::net::notice_code::none:
 		default:
@@ -2075,6 +2094,7 @@ namespace hb::client
 		update_object_depletion(step_seconds);
 		tick_placed_objects(step_seconds); // HB-0660: the placed objects' clocks
 		refresh_cooking_view(step_seconds); // HB-0661: the open station's bag counts, craft and despawn clock
+		update_jail_timer(step_seconds);    // HB-0767: the own jail countdown
 		update_fishing(step_seconds);       // HB-0715: the rod's disarm checks, the bobbers and their clocks
 		update_object_loops();              // HB-0715: the object_sounds.json loops in hearing range
 
@@ -3163,6 +3183,7 @@ namespace hb::client
 				// Alt-revealed ground-item name labels, in the same crisp UI overlay layer
 				draw_ground_item_labels(target);
 				draw_fishing_label(target); // HB-0715: the own bobber's hint, the same world label
+				draw_jail_timer(target, extra_seconds); // HB-0767: the own jail countdown, the same world label
 
 				// Say bubbles draw in the world pass, so the chrome clips them (chat_system.md, draw order).
 				m_say.render(target, [this, extra_seconds](std::uint32_t speaker_id, float& center_x,

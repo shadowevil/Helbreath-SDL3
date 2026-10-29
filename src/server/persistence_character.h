@@ -129,6 +129,13 @@ namespace hb::server
 		std::int64_t direction = 0;
 	};
 
+	// hb_player.character_jail (HB-0767); absent = not jailed.
+	struct stored_jail
+	{
+		std::int64_t map_id = 0;
+		std::int64_t remaining_seconds = 0;
+	};
+
 	// One hb_player.player_items row.
 	struct stored_item
 	{
@@ -196,6 +203,7 @@ namespace hb::server
 		stored_character_status status = stored_character_status::read_failed;
 		stored_character_row row;
 		std::optional<stored_position> position;
+		std::optional<stored_jail> jail; // HB-0767
 		std::vector<stored_item> items;
 		std::vector<stored_spell> spells;
 		std::vector<stored_mastery> masteries;

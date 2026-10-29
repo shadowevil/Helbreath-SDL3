@@ -352,7 +352,7 @@ class fake_client:
 			self.dialog_page = self.dialog_categories.index(wid[len("settings.cat_"):])
 		elif wid in ("settings.switch_character", "settings.logout"):
 			cid = self.character_ids.get(self.character, 1)
-			self.log(self.world_log, "save queued: character {} -> 'default' ({},{}) dir 4 - 3 statement(s)".format(cid, *self.player))
+			self.log(self.world_log, "save queued: character {} -> 'travelerzone' ({},{}) dir 4 - 3 statement(s)".format(cid, *self.player))
 			self.log(self.world_log, "client session closed (0 session(s))")
 			self.log(self.world_log, "persistence: batch 3 statement(s) in 1 unit(s)")
 			self.dialog_open = False
@@ -488,14 +488,14 @@ class fake_client:
 
 	def spawn(self):
 		self.record("net.packet", "packet_in", message="world_enter_response", bytes=90)
-		self.record("state.map", "map_changed", **{"from": "", "to": "default", "x": self.player[0], "y": self.player[1], "reason": "entry"})
+		self.record("state.map", "map_changed", **{"from": "", "to": "travelerzone", "x": self.player[0], "y": self.player[1], "reason": "entry"})
 		self.record("ui.window", "window_closed", window="entering", via="dismissed")
 		self.spawned = True
 		if self.emit_ready_markers:
 			if self.screen == "in_game_screen":
 				self.record("ui.screen", "first_frame_presented", screen="in_game_screen")
 				self.record("ui.screen", "screen_active", screen="in_game_screen")
-			self.record("ui.screen", "world_ready", map="default", tile_x=self.player[0], tile_y=self.player[1])
+			self.record("ui.screen", "world_ready", map="travelerzone", tile_x=self.player[0], tile_y=self.player[1])
 
 	def settle(self):
 		replies = []
@@ -583,11 +583,11 @@ class fake_client:
 				self.record("state.player", "walk_started", from_x=goal[0], from_y=goal[1], goal_x=goal[0], goal_y=goal[1],
 				            path_len=0, reachable=True, source="walk_to")
 				self.end_walk(True)
-				return {"goal": list(goal), "from": list(self.player), "map": "default", "status": "arrived",
+				return {"goal": list(goal), "from": list(self.player), "map": "travelerzone", "status": "arrived",
 				        "path_len": 0, "reachable": True}
 			origin = list(self.player)
 			self.start_walk(goal, "walk_to")
-			return {"goal": list(goal), "from": origin, "map": "default", "status": "walking",
+			return {"goal": list(goal), "from": origin, "map": "travelerzone", "status": "walking",
 			        "path_len": max(abs(goal[0] - origin[0]), abs(goal[1] - origin[1])), "reachable": True}
 		if cmd == "ping":
 			return {"pong": True, "build": "0.0.0-selftest"}
@@ -703,7 +703,7 @@ class fake_db:
 		self.accounts = {1: "hbdaccount", 2: "ShadowEvil"}
 		self.characters = {"Hbdchar": (100, 1), "Owned": (200, 2)}
 		self.positions = {100: [1, 134, 37, 4], 200: [1, 10, 10, 4]}
-		self.maps = {1: "default", 77: "wrhus_2f"}
+		self.maps = {1: "travelerzone", 77: "efarmwarehouse"}
 		self.updates = 0
 
 	def query(self, sql, schema):
@@ -816,10 +816,10 @@ def test_logs():
 		handle.write("[2026-09-30 09:00:00.000] [INFO] old line before the mark\n")
 	watch = server_logs.log_watch(log_path)
 	lines = [
-		"[2026-09-30 09:00:01.000] [DEBUG] save queued: character 9 -> 'default' (134,37) dir 4 - 3 statement(s)",
+		"[2026-09-30 09:00:01.000] [DEBUG] save queued: character 9 -> 'travelerzone' (134,37) dir 4 - 3 statement(s)",
 		"[2026-09-30 09:00:01.500] [INFO] world save (periodic): 0.7 ms",
 		"[2026-09-30 09:00:02.000] [DEBUG] persistence: batch 3 statement(s)",
-		"[2026-09-30 09:00:05.000] [DEBUG] save queued: character 9 -> 'wrhus_2f' (56,36) dir 2 (dead -> revived state) - 3 statement(s)",
+		"[2026-09-30 09:00:05.000] [DEBUG] save queued: character 9 -> 'efarmwarehouse' (56,36) dir 2 (dead -> revived state) - 3 statement(s)",
 		"[2026-09-30 09:00:05.001] [INFO] client session closed (0 session(s))",
 		"[2026-09-30 09:00:05.030] [DEBUG] persistence: batch 3 statement(s) in 1 unit(s)",
 	]
@@ -827,7 +827,7 @@ def test_logs():
 		handle.write("\n".join(lines) + "\n")
 	proof = server_logs.logout_save(watch.records(), 9)
 	check("a periodic save (no session close) is not a logout proof; the logout save is",
-	      proof and (proof["map"], proof["x"], proof["y"], proof["direction"]) == ("wrhus_2f", 56, 36, 2), proof)
+	      proof and (proof["map"], proof["x"], proof["y"], proof["direction"]) == ("efarmwarehouse", 56, 36, 2), proof)
 	check("another character has no proof", server_logs.logout_save(watch.records(), 10) is None)
 	check("records before the mark are not read", all("old line" not in r["text"] for r in watch.records()))
 	record = server_logs.parse_line(lines[0])
@@ -854,36 +854,36 @@ def test_position_guard():
 			handle.write("")
 		watch = server_logs.log_watch(log_path)
 		with open(log_path, "a") as handle:
-			handle.write("[2026-09-30 09:00:05.000] [DEBUG] save queued: character 100 -> 'default' (134,37) dir 4 - 3 statement(s)\n"
+			handle.write("[2026-09-30 09:00:05.000] [DEBUG] save queued: character 100 -> 'travelerzone' (134,37) dir 4 - 3 statement(s)\n"
 			             "[2026-09-30 09:00:05.001] [INFO] client session closed (0 session(s))\n"
 			             "[2026-09-30 09:00:05.030] [DEBUG] persistence: batch 3 statement(s)\n")
 		proof = server_logs.wait_logout_saved(watch, 100, 1.0)
 		base = dict(logout_proof=proof, snapshot_set="20260930-000000-unit")
 		expect_error("refused: a character another account owns",
-		             lambda: player_db.write_position(db, ident, "Owned", "wrhus_2f", 56, 36, **base), "belongs to account")
+		             lambda: player_db.write_position(db, ident, "Owned", "efarmwarehouse", 56, 36, **base), "belongs to account")
 		expect_error("refused: a character not created by this tooling",
-		             lambda: player_db.write_position(db, ident, "Nobody", "wrhus_2f", 56, 36, **base), "not created")
+		             lambda: player_db.write_position(db, ident, "Nobody", "efarmwarehouse", 56, 36, **base), "not created")
 		expect_error("refused: no logout proof",
-		             lambda: player_db.write_position(db, ident, "Hbdchar", "wrhus_2f", 56, 36, snapshot_set="20260930-000000-unit"),
+		             lambda: player_db.write_position(db, ident, "Hbdchar", "efarmwarehouse", 56, 36, snapshot_set="20260930-000000-unit"),
 		             "logout_proof")
 		expect_error("refused: no snapshot",
-		             lambda: player_db.write_position(db, ident, "Hbdchar", "wrhus_2f", 56, 36, logout_proof=proof), "snapshot")
+		             lambda: player_db.write_position(db, ident, "Hbdchar", "efarmwarehouse", 56, 36, logout_proof=proof), "snapshot")
 		expect_error("refused: a snapshot set with no hb_player dump",
-		             lambda: player_db.write_position(db, ident, "Hbdchar", "wrhus_2f", 56, 36, logout_proof=proof,
+		             lambda: player_db.write_position(db, ident, "Hbdchar", "efarmwarehouse", 56, 36, logout_proof=proof,
 		                                              snapshot_set="20260930-999999-none"), "no hb_player dump")
 		db.positions[100] = [1, 135, 37, 4]
 		expect_error("refused: the row differs from the logged save",
-		             lambda: player_db.write_position(db, ident, "Hbdchar", "wrhus_2f", 56, 36, **base), "does not equal")
+		             lambda: player_db.write_position(db, ident, "Hbdchar", "efarmwarehouse", 56, 36, **base), "does not equal")
 		db.positions[100] = [1, 134, 37, 4]
 		check("no UPDATE was issued by any refusal", db.updates == 0)
-		result = player_db.write_position(db, ident, "Hbdchar", "wrhus_2f", 56, 36, **base)
-		check("the guarded write lands and is re-read", result["after"]["map"] == "wrhus_2f"
+		result = player_db.write_position(db, ident, "Hbdchar", "efarmwarehouse", 56, 36, **base)
+		check("the guarded write lands and is re-read", result["after"]["map"] == "efarmwarehouse"
 		      and (result["after"]["x"], result["after"]["y"]) == (56, 36) and db.updates == 1, result)
 		with open(log_path, "a") as handle:
-			handle.write("[2026-09-30 09:00:09.000] [INFO] player entered: 'Hbdchar' (object 5) at (56,36) on 'wrhus_2f' [hp 1/1]\n")
+			handle.write("[2026-09-30 09:00:09.000] [INFO] player entered: 'Hbdchar' (object 5) at (56,36) on 'efarmwarehouse' [hp 1/1]\n")
 		db.positions[100] = [1, 134, 37, 4]
 		expect_error("refused: the character entered the world after its logout save",
-		             lambda: player_db.write_position(db, ident, "Hbdchar", "default", 1, 1, **base), "entered the world")
+		             lambda: player_db.write_position(db, ident, "Hbdchar", "travelerzone", 1, 1, **base), "entered the world")
 	finally:
 		common.backups_dir = saved_backups
 
@@ -1211,7 +1211,7 @@ def test_flows():
 		flows.enter_world(sess, name)
 		flows.switch_character(sess)
 		proof = server_logs.wait_logout_saved(watch_world, game.character_ids[name], 3)
-		check("the logout save is proven from the world log", proof["x"] == 138 and proof["map"] == "default", proof)
+		check("the logout save is proven from the world log", proof["x"] == 138 and proof["map"] == "travelerzone", proof)
 
 		game.spawn_after_swap = True  # the pre-HB-0156 order must work too
 		timing = world.time_entry(sess, name, capture_logs=True)
@@ -1236,7 +1236,7 @@ def test_flows():
 		check("time_entry uses world_ready / first_frame_presented / screen_active when the client sends them",
 		      timing["ready_marker"] == "world_ready" and points["world_ready"] is not None
 		      and points["first_frame_presented"] is not None and points["screen_active"] is not None
-		      and timing["world_ready_at"]["map"] == "default"
+		      and timing["world_ready_at"]["map"] == "travelerzone"
 		      and timing["spans_ms"]["start_to_world_ready"] == points["world_ready"] - points["A_start_click"]
 		      and timing["spans_ms"]["world_ready_to_move_request"] is not None, timing)
 

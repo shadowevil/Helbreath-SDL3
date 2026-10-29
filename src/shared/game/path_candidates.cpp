@@ -956,7 +956,6 @@ namespace hb::shared::game
 					row.median_ms = warm_median(timings);
 					row.stats = plan.stats;
 					row.end = plan.path.empty() ? entry.start : plan.path.back();
-					row.refused = plan.refused;
 					rows.push_back(std::move(row));
 				}
 			}
@@ -1109,8 +1108,7 @@ namespace hb::shared::game
 			{
 				continue;
 			}
-			if (baseline->stats.cost != row.stats.cost || baseline->end != row.end ||
-			    baseline->refused != row.refused)
+			if (baseline->stats.cost != row.stats.cost || baseline->end != row.end)
 			{
 				mismatched.push_back(index);
 			}

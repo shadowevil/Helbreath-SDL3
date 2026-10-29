@@ -32,7 +32,7 @@
 --
 --   slot 0  Wave2Test  faction 0  Traveler  UNTOUCHED - kits were retired (HB-0732); formerly (kit,
 --                                           stats, spell book, which includes Recall; a traveler's
---                                           Recall lands on 'default', where the training dummy is).
+--                                           Recall lands on 'travelerzone', where the training dummy is).
 --                                           Reads both faction channels, speaks on neither, and is
 --                                           the only character that sees the [Aresden] / [Elvine]
 --                                           tags.
@@ -71,12 +71,12 @@
 -- orphaned column from legacy migration 0010, still NOT NULL, so it takes the base floor (10) and is
 -- never read; cur_hp / cur_mp / cur_sp are NULL, "not stored yet", so the server derives full pools;
 -- and the position row is the starting map with the (-1,-1) use-initial-point sentinel and direction
--- 4 - the identical row create-character writes. All three enter on 'default' at its single spawn
+-- 4 - the identical row create-character writes. All three enter on 'travelerzone' at its single spawn
 -- point (134,37), beside Wave2Test's Recall destination. Death re-homes a factioned character for good
--- (revive_destination: Aresden -> 'aresden', Elvine -> 'elvine', persisted), and this file does NOT
+-- (revive_destination: Aresden -> 'aresdencity', Elvine -> 'elvinecity', persisted), and this file does NOT
 -- move them back - its position insert is guarded. To re-park them, with the three OUT of the world:
 --   UPDATE character_position
---     SET map_id = (SELECT id FROM hb_world.maps WHERE internal_name = 'default'), x = -1, y = -1, direction = 4
+--     SET map_id = (SELECT id FROM hb_world.maps WHERE internal_name = 'travelerzone'), x = -1, y = -1, direction = 4
 --     WHERE character_id IN (SELECT c.id FROM characters c JOIN accounts a ON a.id = c.account_id
 --                            WHERE a.name = 'wave2test' AND c.name IN ('Corwin', 'Isolde', 'Sigrun'));
 --
@@ -103,7 +103,7 @@
 --   wave2test_slots_full_nothing_was_changed         the account would pass net::character_slot_count
 --                                                    (4); characters_of would silently drop the extra.
 --   starting_map_missing_from_world_nothing_was_changed
---                                                    hb_world has no map 'default' to start them on.
+--                                                    hb_world has no map 'travelerzone' to start them on.
 --
 -- COST: this takes wave2test to 4 of its 4 slots. A further test character needs a new account,
 -- created through the client the usual way.
@@ -150,7 +150,7 @@ SELECT a.id
 	JOIN characters c ON c.account_id = a.id
 	WHERE a.name = 'wave2test'
 	  AND c.name = 'Wave2Test';
-SET @faction_start_map_id = (SELECT id FROM hb_world.maps WHERE internal_name = 'default');
+SET @faction_start_map_id = (SELECT id FROM hb_world.maps WHERE internal_name = 'travelerzone');
 
 -- 3. Fail loudly: every CHECK's name is its error message, and nothing in hb_player is written yet.
 --    slots_after = the account's characters now + the roster names it does not own yet. One statement
@@ -198,7 +198,7 @@ INSERT INTO characters
 	ORDER BY r.slot_order;
 
 -- 5. The starting-position row every character must have before the world server can read it
---    (accounts.cpp writes the pair in one transaction). map_id is hb_world's id for 'default'.
+--    (accounts.cpp writes the pair in one transaction). map_id is hb_world's id for 'travelerzone'.
 INSERT INTO character_position (character_id, map_id, x, y, direction)
 	SELECT c.id, @faction_start_map_id, -1, -1, 4
 	FROM characters c

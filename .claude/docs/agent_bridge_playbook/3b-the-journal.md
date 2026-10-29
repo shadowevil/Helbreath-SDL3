@@ -60,7 +60,7 @@ what has actually bitten someone. All of it was measured 2026-09-03.
   `hb_walk_to`): `walk_started {from_x, from_y, goal_x, goal_y, path_len, reachable, source}` (`source` is
   `walk_to` for the tool, `order` for anything else), then exactly one of `walk_arrived {tile_x, tile_y, goal_x,
   goal_y, arrived:true}` or `walk_stopped {..., arrived:false, reason}`. Reasons: `new_order` (another order took
-  over), `refused` (only a teleport leads there - `move_refused` is journalled beside it), `blocked` (no path, or the
+  over), `blocked` (no path, or the
   path ended short of the goal), `interrupted` (an action cleared the path), `map_changed`, `dead`, and `in_range`
   (the target - an NPC or an object - came within use range, so the walk ended there). Match on `goal_x` / `goal_y`
   so the previous walk's own end is not mistaken for this one's.

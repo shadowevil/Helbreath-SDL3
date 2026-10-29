@@ -1,13 +1,18 @@
 #include "shared/game/path_planner.h"
 
 #include "shared/game/direction.h"
+#include "shared/util/self_test.h" // gated internally by DEF_CLAUDE_TESTING
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <format>
 #include <limits>
 #include <optional>
+#include <string>
+#include <string_view>
 #include <vector>
 
 namespace hb::shared::game
@@ -335,8 +340,8 @@ namespace hb::shared::game
 			return "goal_unreachable";
 		case reach_verdict::no_tile:
 			return "no_tile";
-		case reach_verdict::teleport_refused:
-			return "teleport_refused";
+		case reach_verdict::teleport_avoided:
+			return "teleport_avoided";
 		case reach_verdict::not_checked:
 		default:
 			return "not_checked";
@@ -441,22 +446,8 @@ namespace hb::shared::game
 			out.path = search(*request.open, start, goal, request, out.stats);
 			return;
 		}
-		std::vector<tile_coord> path = search(*request.safe, start, goal, request, out.stats);
-		if (!path.empty() && path.back() == goal)
-		{
-			out.path = std::move(path);
-			return;
-		}
-		// short of the goal: when the open map gets strictly nearer, only a teleport stood between
-		const std::vector<tile_coord> open_path = search(*request.open, start, goal, request, out.stats);
-		const tile_coord safe_end = path.empty() ? start : path.back();
-		const tile_coord open_end = open_path.empty() ? start : open_path.back();
-		if (octile_between(open_end, goal) < octile_between(safe_end, goal))
-		{
-			out.refused = true;
-			return;
-		}
-		out.path = std::move(path);
+		// HB-0765: short of the goal is still a walk, to the nearest tile no teleport lies between
+		out.path = search(*request.safe, start, goal, request, out.stats);
 	}
 
 	void path_planner::plan_checked(const path_request& request, path_plan& out)
@@ -477,6 +468,7 @@ namespace hb::shared::game
 				.value_or(start);
 		tile_coord end = open_end;
 		const passability* walk = request.open;
+		bool teleport_nearer = false;
 		if (has_teleports)
 		{
 			const std::uint32_t safe_home = request.safe_regions->region_of(start.x, start.y);
@@ -486,12 +478,8 @@ namespace hb::shared::game
 					: nearest_reachable_tile(*request.safe, *request.safe_regions, start, goal, request.width,
 				                             request.height)
 						  .value_or(start);
-			if (octile_between(open_end, goal) < octile_between(safe_end, goal))
-			{
-				out.refused = true;
-				out.stats.verdict = reach_verdict::teleport_refused;
-				return;
-			}
+			// HB-0765: nearer ground past a teleport is never a refusal; the walk stops short on this side of it
+			teleport_nearer = octile_between(open_end, goal) < octile_between(safe_end, goal);
 			end = safe_end;
 			walk = request.safe;
 		}
@@ -503,6 +491,10 @@ namespace hb::shared::game
 		if (end == goal)
 		{
 			out.stats.verdict = reach_verdict::as_given;
+		}
+		else if (teleport_nearer)
+		{
+			out.stats.verdict = reach_verdict::teleport_avoided;
 		}
 		else
 		{
@@ -524,5 +516,166 @@ namespace hb::shared::game
 		stats.add(cost);
 		return path;
 	}
+
+#ifdef DEF_CLAUDE_TESTING
+	namespace
+	{
+		// A shop with a door teleport in its bottom wall (the interior is reached only through it), a teleport out on
+		// open ground, and a wall column at the right edge. '#' is blocked; a teleport tile is walkable terrain, as
+		// on a real map, and each teleport here is a one-tile cluster of its own.
+		constexpr std::array<std::string_view, 8> self_test_rows{
+			"............",
+			"...######...",
+			"...#....#...",
+			"...##.###...",
+			"..........#.",
+			"..........#.",
+			"..........#.",
+			"..........#.",
+		};
+		constexpr char self_test_wall = '#';
+		constexpr tile_coord self_test_door{5, 3};
+		constexpr tile_coord self_test_field_pad{2, 5};
+		constexpr std::array<tile_coord, 2> self_test_pads{self_test_door, self_test_field_pad};
+
+		[[nodiscard]] bool is_pad(tile_coord tile)
+		{
+			return std::find(self_test_pads.begin(), self_test_pads.end(), tile) != self_test_pads.end();
+		}
+
+		class text_map final : public passability
+		{
+		public:
+			[[nodiscard]] bool is_walkable(int x, int y) const override
+			{
+				if (x < 0 || y < 0 || y >= static_cast<int>(self_test_rows.size()) ||
+				    x >= static_cast<int>(self_test_rows[static_cast<std::size_t>(y)].size()))
+				{
+					return false;
+				}
+				return self_test_rows[static_cast<std::size_t>(y)][static_cast<std::size_t>(x)] != self_test_wall;
+			}
+		};
+
+		// the map with every teleport walled but the goal's own (the client's goal-cluster rule, HB-0348)
+		class pad_walled final : public passability
+		{
+		public:
+			pad_walled(const passability& inner, std::optional<tile_coord> open_pad)
+				: m_inner(inner), m_open_pad(open_pad)
+			{
+			}
+
+			[[nodiscard]] bool is_walkable(int x, int y) const override
+			{
+				const tile_coord tile{x, y};
+				return m_inner.is_walkable(x, y) && (!is_pad(tile) || m_open_pad == tile);
+			}
+
+		private:
+			const passability& m_inner;
+			std::optional<tile_coord> m_open_pad;
+		};
+
+		// whether the walk steps on any teleport but the goal (the start is not part of a path)
+		[[nodiscard]] bool steps_on_other_pad(const std::vector<tile_coord>& path, tile_coord goal)
+		{
+			return std::any_of(path.begin(), path.end(), [goal](tile_coord tile)
+			{
+				return is_pad(tile) && !(tile == goal);
+			});
+		}
+
+		[[nodiscard]] tile_coord path_end(tile_coord start, const std::vector<tile_coord>& path)
+		{
+			return path.empty() ? start : path.back();
+		}
+	} // namespace
+
+	bool path_planner_self_test()
+	{
+		hb::shared::util::self_test_checks check;
+		const int width = static_cast<int>(self_test_rows.front().size());
+		const int height = static_cast<int>(self_test_rows.size());
+		const text_map terrain{};
+		const pad_walled terrain_less_pads(terrain, std::nullopt);
+		chunk_regions open_regions;
+		open_regions.build(terrain, width, height);
+		chunk_regions safe_regions;
+		safe_regions.build(terrain_less_pads, width, height);
+		const auto plan_one = [&](tile_coord start, tile_coord goal, bool reach_check)
+		{
+			const pad_walled safe(terrain, is_pad(goal) ? std::optional<tile_coord>(goal) : std::nullopt);
+			path_request request;
+			request.open = &terrain;
+			request.safe = &safe;
+			request.open_regions = &open_regions;
+			request.safe_regions = &safe_regions;
+			request.start = start;
+			request.goal = goal;
+			request.width = width;
+			request.height = height;
+			path_planner planner;
+			planner.set_reach_check(reach_check);
+			return planner.plan(request);
+		};
+
+		// The pre-check is on in every shipped path; off is the bench's baseline. On a tie the two may pick different
+		// tiles (the pre-check: nearer the player, then ring order; the search: cheaper, then its pop order), so each
+		// mode's own answer is checked, never their agreement.
+		for (const bool reach_check : {true, false})
+		{
+			const auto named = [reach_check](std::string_view what)
+			{
+				return std::format("path_planner: {}{}", what, reach_check ? "" : " (pre-check off)");
+			};
+			const auto walks_to = [&](tile_coord start, tile_coord goal, tile_coord expected, std::string_view what)
+			{
+				const path_plan plan = plan_one(start, goal, reach_check);
+				check(!plan.path.empty() && plan.path.back() == expected && !steps_on_other_pad(plan.path, goal),
+				      named(what));
+				return plan;
+			};
+			const auto stays = [&](tile_coord start, tile_coord goal, std::string_view what)
+			{
+				const path_plan plan = plan_one(start, goal, reach_check);
+				check(plan.path.empty(), named(what));
+				return plan;
+			};
+
+			// a blocked goal against a wall: up to it, never to the equally near tile past the wall
+			const path_plan to_wall = walks_to({8, 6}, {10, 6}, {9, 6}, "a blocked goal walks up to the wall");
+			// two tiles equally near the click AND the player: the pre-check takes the first in ring order
+			const tile_coord tie_start{10, 2};
+			const tile_coord tie_goal{10, 7};
+			const tile_coord tie_first{9, 7};
+			const tile_coord tie_second{11, 7};
+			const path_plan tie = plan_one(tie_start, tie_goal, reach_check);
+			const tile_coord tie_end = path_end(tie_start, tie.path);
+			check(reach_check ? tie_end == tie_first : (tie_end == tie_first || tie_end == tie_second),
+			      named("a full tie goes to the rule's tile"));
+			// a goal only the door leads to: short of the door, never onto it
+			const path_plan behind = walks_to({5, 6}, {5, 2}, {5, 4}, "a goal behind a teleport walks short of it");
+			walks_to({5, 6}, self_test_door, self_test_door, "a goal on a teleport walks onto it");
+			// a straight line would cross the field teleport: the walk goes round it
+			const path_plan around =
+				walks_to({2, 7}, {2, 3}, {2, 3}, "a route past a teleport goes round it, never across");
+			walks_to(self_test_door, {5, 6}, {5, 6}, "a start on a teleport walks off it");
+			const path_plan outside = walks_to({8, 6}, {5, 20}, {5, 7}, "a goal outside the map walks to the edge");
+			const path_plan own = stays({5, 6}, {5, 6}, "a goal on the start is no walk");
+			const path_plan nearest = stays({9, 6}, {10, 6}, "standing on the nearest tile is no walk");
+			if (reach_check)
+			{
+				check(to_wall.stats.verdict == reach_verdict::goal_unreachable &&
+				          behind.stats.verdict == reach_verdict::teleport_avoided &&
+				          around.stats.verdict == reach_verdict::as_given &&
+				          outside.stats.verdict == reach_verdict::goal_unreachable &&
+				          own.stats.verdict == reach_verdict::no_tile && nearest.stats.verdict == reach_verdict::no_tile,
+				      named("each request's verdict"));
+			}
+		}
+		return check.ok();
+	}
+#endif
 
 } // namespace hb::shared::game

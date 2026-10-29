@@ -1454,9 +1454,6 @@ namespace hb::client
 			m_agent_walk.map = m_map_name;
 			agent_walk_end("arrived");
 			break;
-		case agent_walk_outcome::refused:
-			error = std::format("walk_to refused: only a teleport leads to ({},{})", tile_x, tile_y);
-			return false;
 		case agent_walk_outcome::no_path:
 			error = std::format("walk_to: no step leads nearer to ({},{})", tile_x, tile_y);
 			return false;
@@ -1717,8 +1714,7 @@ namespace hb::client
 			                 {"budget_spent", row.stats.budget_spent},
 			                 {"steps", row.stats.steps},
 			                 {"cost", row.stats.cost},
-			                 {"end", {row.end.x, row.end.y}},
-			                 {"refused", row.refused}});
+			                 {"end", {row.end.x, row.end.y}}});
 		}
 		reply["rows"] = std::move(table);
 		reply["mismatches"] = game::path_bench_mismatches(rows);
@@ -1746,7 +1742,6 @@ namespace hb::client
 			                  {"budget_spent", record.stats.budget_spent},
 			                  {"steps", record.stats.steps},
 			                  {"cost", record.stats.cost},
-			                  {"refused", record.refused},
 			                  {"from", {record.start.x, record.start.y}},
 			                  {"goal", {record.goal.x, record.goal.y}}});
 		}

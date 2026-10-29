@@ -3,7 +3,7 @@ and the world seed's content.
 
 Boots the world server against a fresh, isolated set of MySQL schemas, with an explicit config whose
 assets_dir points at a staged server run dir. Confirms the world map registry seeds, the active map
-('default') loads from its compiled .map, the starting map's initial spawn point resolves to a valid
+('travelerzone') loads from its compiled .map, the starting map's initial spawn point resolves to a valid
 (walkable, in-bounds) tile, every schema is built from the model with its stamp and data migrations
 recorded, and the world schema's CONTENT hashes to the value its seed's header states. Reads the servers'
 log files rather than stdout. Exits non-zero on failure.
@@ -132,8 +132,8 @@ def run(args) -> int:
 				raise VerifyFail(f"{side} server refused the world link: {mismatch.group(0)}")
 		# The per-map and spawn lines are DEBUG-level, so Release proves the load by the INFO total instead.
 		if configuration == "Debug":
-			if "map 'default' loaded" not in log:
-				raise VerifyFail("active map 'default' not loaded from registry")
+			if "map 'travelerzone' loaded" not in log:
+				raise VerifyFail("active map 'travelerzone' not loaded from registry")
 			if not re.search(SPAWN_LINE, log):
 				raise VerifyFail("starting spawn did not validate at (134,37)")
 		elif not re.search(r"map service: (\d+) of \1 map\(s\) loaded", log):
@@ -177,7 +177,7 @@ def run(args) -> int:
 			raise VerifyFail(f"world content hash {measured} != {seed.id}'s header {seed.content_sha256} - the seed did not land whole")
 		say(f"      {seed.id}: {measured} ({counts})")
 
-		map_claim = "'default' active and loaded, initial spawn (134,37) valid" if configuration == "Debug" else "every active map loaded (spawn check is Debug-only)"
+		map_claim = "'travelerzone' active and loaded, initial spawn (134,37) valid" if configuration == "Debug" else "every active map loaded (spawn check is Debug-only)"
 		say(f"PASS: world + login REACHED A SERVING STATE with no errors, registry seeded, {map_claim}, world/gamedata/player/logistics "
 			f"built from the model, stamped and with their data migrations recorded, world content hash equals {seed.id}'s header")
 		exit_code = 0

@@ -418,9 +418,9 @@ class fake_bridge(threading.Thread):
         if cmd == "walk_to":
             args = request.get("args") or {}
             if args.get("x") == 99:
-                return {"id": rid, "ok": False, "error": "walk_to refused: only a teleport leads to (99,9)"}
+                return {"id": rid, "ok": False, "error": "walk_to refused: (99,9) is outside the map"}
             return {"id": rid, "ok": True, "result": {"goal": [args["x"], args["y"]], "from": [134, 37],
-                                                      "map": "default", "status": "walking", "path_len": 6,
+                                                      "map": "travelerzone", "status": "walking", "path_len": 6,
                                                       "reachable": True}}
         if cmd == "set_time_of_day":
             t01 = (request.get("args") or {}).get("t01")
@@ -436,17 +436,17 @@ class fake_bridge(threading.Thread):
         if cmd == "path_bench":
             args = request.get("args") or {}
             return {"id": rid, "ok": True, "result": {
-                "map": "default", "size": [128, 128], "teleports": 4, "occupants": 2,
+                "map": "travelerzone", "size": [128, 128], "teleports": 4, "occupants": 2,
                 "repeats": args.get("repeats", 3), "fixture": args.get("fixture"),
                 "cases": [{"label": "occupied", "start": [10, 10], "goal": [18, 10], "goal_occupied": True}],
                 "rows": [{"label": "occupied", "candidate": "astar_hashed", "reach_check": False,
                           "verdict": "not_checked", "first_ms": 240.0, "median_ms": 230.0, "searches": 2,
                           "nodes": 20000, "scanned": 0, "budget_spent": True, "steps": 7, "cost": 70,
-                          "end": [17, 10], "refused": False},
+                          "end": [17, 10]},
                          {"label": "occupied", "candidate": "jump_point", "reach_check": True,
                           "verdict": "goal_occupied", "first_ms": 0.4, "median_ms": 0.2, "searches": 1,
                           "nodes": 3, "scanned": 40, "budget_spent": False, "steps": 7, "cost": 70,
-                          "end": [17, 10], "refused": False}],
+                          "end": [17, 10]}],
                 "mismatches": []}}
         if cmd == "inject_message":
             args = request.get("args") or {}

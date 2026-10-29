@@ -1,6 +1,7 @@
 #pragma once
 
 #include "shared/game/pathfinding.h"
+#include "shared/util/claude_testing.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -27,7 +28,7 @@ namespace hb::shared::game
 		goal_occupied,    // reachable ground with someone on it: retargeted to the nearest free tile
 		goal_unreachable, // ground no walk can reach: retargeted to the nearest tile the start can reach
 		no_tile,          // nothing reachable is nearer the goal than the start itself: no search
-		teleport_refused, // only a teleport stands between: refused, as the shipped two-search rule does
+		teleport_avoided, // nearer ground lies past a teleport: retargeted to the nearest tile short of it (HB-0765)
 	};
 
 	[[nodiscard]] std::string_view reach_verdict_name(reach_verdict verdict);
@@ -117,8 +118,9 @@ namespace hb::shared::game
 		std::uint32_t m_region_count = 0;
 	};
 
-	// The free tile of the start's region nearest the goal (octile; a tie goes to the one nearer the start), found by
-	// rings around the goal without searching. Empty when the start has no region or the region has no free tile.
+	// The free tile of the start's region nearest the goal (octile; a tie goes to the one nearer the start, then to the
+	// first in ring order, so it is deterministic), found by rings around the goal without searching. Empty when the
+	// start has no region or the region has no free tile.
 	[[nodiscard]] std::optional<tile_coord> nearest_reachable_tile(const passability& live, const chunk_regions& regions,
 	                                                               tile_coord start, tile_coord goal, int width,
 	                                                               int height);
@@ -158,8 +160,7 @@ namespace hb::shared::game
 
 	struct path_plan
 	{
-		std::vector<tile_coord> path;
-		bool refused = false; // the goal sits beyond a teleport: no walk, the shipped refusal notice
+		std::vector<tile_coord> path; // empty: nothing reachable is nearer the goal than the start
 		path_plan_stats stats;
 	};
 
@@ -192,7 +193,7 @@ namespace hb::shared::game
 		[[nodiscard]] path_plan plan(const path_request& request);
 
 	private:
-		// search the safe map; short of the goal, refuse when the open map gets strictly nearer
+		// search the safe map: short of the goal, the walk ends at the nearest tile no teleport lies between
 		void plan_unchecked(const path_request& request, path_plan& out);
 		// the pre-check: the goal settled from the regions first, then one search to a goal known reachable
 		void plan_checked(const path_request& request, path_plan& out);
@@ -202,5 +203,12 @@ namespace hb::shared::game
 		path_searcher* m_searcher = nullptr;
 		bool m_reach_check = true;
 	};
+
+#ifdef DEF_CLAUDE_TESTING
+	// HB-0765: the click rules on a small fixed map - a blocked or teleport-guarded goal walks to the nearest tile
+	// short of it, a goal on a teleport walks onto it, a start on one walks off, no route crosses one, and a goal on the
+	// start (or with nothing nearer) is no walk. Both pre-check settings.
+	bool path_planner_self_test();
+#endif
 
 } // namespace hb::shared::game

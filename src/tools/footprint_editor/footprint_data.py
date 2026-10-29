@@ -23,6 +23,8 @@ REPO = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), 
 # ---- where things live -----------------------------------------------------------------------------------
 TILES_HBA = os.path.join(REPO, "stage", "client", "data", "tiles.hba")
 MAPS_DIR = os.path.join(REPO, "stage", "shared", "maps")
+sys.path.insert(0, os.path.join(REPO, "src", "tools", "map_footprint_strip"))
+import hbm_file  # noqa: E402 - the header index (internal name -> .map path)
 SEED_DIR = os.path.join(REPO, "stage", "server", "db", "world", "data")
 SERVER_CONFIG = os.path.join(REPO, "bin", "server", "worldserver.json")
 # The authored footprint JSON. A subdirectory of the world migration chain: Schemata and both verify scripts
@@ -92,6 +94,7 @@ class world_data:
 		self.catalog = {}          # id -> {"id", "display_id", "category"}
 		self.spawns = {}           # gameobject_id -> [(map_id, x, y)]
 		self.maps = {}             # map id -> internal_name
+		self.layouts = {}          # map id -> layout_map_id, for layout-instance maps (no .map file of their own)
 		self.teleports = []        # (map_id, x, y) teleport SOURCE tiles
 		self.spawn_points = []     # (map_id, x, y)
 
@@ -100,8 +103,10 @@ class world_data:
 			self.catalog[int(row_id)] = {"id": int(row_id), "display_id": int(display_id), "category": int(category)}
 		for gameobject_id, map_id, x, y in spawn_rows:
 			self.spawns.setdefault(int(gameobject_id), []).append((int(map_id), int(x), int(y)))
-		for map_id, name in map_rows:
-			self.maps[int(map_id)] = str(name)
+		for row in map_rows:
+			self.maps[int(row[0])] = str(row[1])
+			if len(row) > 2 and row[2] is not None:  # the seed baseline predates layout_map_id and carries no third column
+				self.layouts[int(row[0])] = int(row[2])
 		self.teleports = [(int(m), int(x), int(y)) for m, x, y in teleport_rows]
 		self.spawn_points = [(int(m), int(x), int(y)) for m, x, y in spawn_point_rows]
 		return self
@@ -111,7 +116,7 @@ class world_data:
 # dropped, and review state lives only in the authored JSON.
 CATALOG_QUERY = "SELECT id, display_id, category FROM gameobjects ORDER BY id"
 SPAWN_QUERY = "SELECT gameobject_id, map_id, x_pos, y_pos FROM gameobject_spawns ORDER BY id"
-MAP_QUERY = "SELECT id, internal_name FROM maps ORDER BY id"
+MAP_QUERY = "SELECT id, internal_name, layout_map_id FROM maps ORDER BY id"
 TELEPORT_QUERY = "SELECT source_map_id, source_x, source_y FROM map_teleports ORDER BY id"
 SPAWN_POINT_QUERY = "SELECT map_id, x, y FROM map_spawn_points ORDER BY id"
 
@@ -287,14 +292,18 @@ class map_store:
 	def __init__(self, world):
 		self.world = world
 		self.planes = {}
+		self.files = None
 		self.lock = threading.Lock()
 
 	def get(self, map_id):
 		with self.lock:
 			if map_id not in self.planes:
-				name = self.world.maps.get(map_id)
-				path = os.path.join(MAPS_DIR, "{}.map".format(name)) if name else None
-				self.planes[map_id] = read_map(path) if path and os.path.isfile(path) else None
+				if self.files is None:
+					self.files = hbm_file.index_maps(MAPS_DIR)
+				layout_id = self.world.layouts.get(map_id, map_id)  # a layout instance draws on its layout map's file
+				name = self.world.maps.get(layout_id)
+				path = self.files.get(name) if name else None
+				self.planes[map_id] = read_map(path) if path else None
 			return self.planes[map_id]
 
 

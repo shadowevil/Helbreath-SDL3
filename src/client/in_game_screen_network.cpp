@@ -1062,6 +1062,10 @@ namespace hb::client
 				{
 					handle_fishing_state(incoming); // HB-0715: our own line
 				}
+				else if (id == hb::shared::net::message_id::jail_status)
+				{
+					handle_jail_status(incoming); // HB-0767: our own jail countdown
+				}
 				else if (id == hb::shared::net::message_id::fishing_bobbers)
 				{
 					handle_fishing_bobbers(incoming); // HB-0715: other players' bobbers

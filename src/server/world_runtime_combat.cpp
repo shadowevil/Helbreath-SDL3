@@ -236,6 +236,14 @@ namespace hb::server
 		{
 			delta = 0;
 		}
+		// HB-0767: a no-damage map (maps.damage_allowed = 0, the jails among them) refuses every harm to the player
+		// standing on it, whatever its source: a creature's spell, a field and a poison tick all end here. Not
+		// `other` (nothing struck: a potion the player drank, and the DEF_CLAUDE_TESTING debug kill, which must be
+		// able to force a death anywhere to exercise the death paths). GM tools heal or warp and never harm.
+		if (delta < 0 && delivery != damage_delivery::other && !m_maps.damage_allowed(victim.map_id))
+		{
+			delta = 0;
+		}
 		// The damage hooks (HB-0395), after armour, before HP lands: a blow cut to 0 lands as a zero one.
 		if (delta < 0)
 		{
@@ -1992,6 +2000,12 @@ namespace hb::server
 		// A target still loading the map (HB-0151) or in god mode (HB-0724) is not swung at: no swing, no cadence; the
 		// next decision drops it.
 		if (victim.player != nullptr && shuns_creatures(*victim.player, now))
+		{
+			return;
+		}
+		// HB-0767: the health funnel already lands 0 on a no-damage map; this only saves the swing (animation,
+		// cadence, pending swing) a creature would spend on a target it cannot hurt.
+		if (victim.player != nullptr && !m_maps.damage_allowed(victim.player->map_id))
 		{
 			return;
 		}

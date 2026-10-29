@@ -122,9 +122,8 @@ class grass_model:
 		self.world = fd.load_world(source)
 		log("world: {}".format(self.world.source))
 		self.maps = {}
-		for name in sorted(os.listdir(pd.MAPS_DIR)):
-			if name.endswith(".map"):
-				self.maps[name[:-4]] = pd.load_map(os.path.join(pd.MAPS_DIR, name))
+		for name, path in pd.hbm_file.index_maps(pd.MAPS_DIR).items():
+			self.maps[name] = pd.load_map(path)
 		self.by_map = {}
 		for gid, spawns in self.world.spawns.items():
 			row = self.world.catalog.get(gid)

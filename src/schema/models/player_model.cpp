@@ -218,6 +218,21 @@ namespace hb::shared::schema::models
 			}
 
 			{
+				// HB-0767: one row per jailed character, absent when free. The lock counts down only while the character is
+				// online (1999 m_iLockedMapTime), so logging out does not serve the sentence.
+				table_builder t("character_jail");
+				t.integer("character_id").key();
+				// world maps(id): the jail map. NO ACTION, as character_position: a jail map in use cannot be deleted.
+				t.integer("map_id");
+				// A duration in seconds; the unit is in the name.
+				t.integer("remaining_seconds").check("remaining_seconds >= 0");
+				t.references("character_id", "characters", "id", schemata::ReferentialAction::cascade);
+				t.references_in("map_id", "world", "maps", "id", schemata::ReferentialAction::no_action);
+				t.index("idx_character_jail_map_id", {"map_id"});
+				model.add_table(t.take());
+			}
+
+			{
 				table_builder t("character_spells");
 				t.integer("id").key().rowid();
 				t.integer("account_id");

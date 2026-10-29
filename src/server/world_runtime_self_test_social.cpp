@@ -61,7 +61,7 @@ namespace hb::server
 		      "social wire: ids 0x020F..0x0214 follow the whisper block");
 		net::social_list list;
 		list.visibility = {net::social_visibility::hidden, net::social_visibility::anyone};
-		list.friends = {{"Bob", 1, bob_level, "aresden"}, {"Dan", 0, net::social_hidden_level, ""}};
+		list.friends = {{"Bob", 1, bob_level, "aresdencity"}, {"Dan", 0, net::social_hidden_level, ""}};
 		list.ignores = {"Carl"};
 		const net::message list_wire = list.serialize();
 		const std::optional<net::social_list> list_back = net::social_list::deserialize(list_wire);
@@ -112,7 +112,7 @@ namespace hb::server
 		          result_back->reason == net::social_reason::not_listed && result_back->name == "Ghost",
 		      "social wire: social_result round-trips kind, operation, reason and name");
 		net::friend_presence presence_wire;
-		presence_wire.entries = {{"Bob", 1, bob_level, "elvine"}};
+		presence_wire.entries = {{"Bob", 1, bob_level, "elvinecity"}};
 		const std::optional<net::friend_presence> presence_back =
 			net::friend_presence::deserialize(presence_wire.serialize());
 		net::message presence_over_cap = presence_wire.serialize();

@@ -360,8 +360,8 @@ def say(text: str) -> None:
 
 
 def require_staged_map() -> None:
-	if not (REPO_ROOT / "stage" / "shared" / "maps" / "default.map").exists():
-		raise VerifyFail("stage/shared/maps/default.map missing - run map_convert_verify.ps1 first")
+	if not (REPO_ROOT / "stage" / "shared" / "maps" / "travelerzone.map").exists():
+		raise VerifyFail("stage/shared/maps/travelerzone.map missing - run map_convert_verify.ps1 first")
 
 
 def build_projects(msbuild, projects, configuration) -> None:

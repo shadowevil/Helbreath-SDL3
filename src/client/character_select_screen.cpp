@@ -452,7 +452,11 @@ namespace hb::client
 		const std::string& map_name = characters[static_cast<std::size_t>(m_selected_slot)].map_name;
 		if (!map_name.empty())
 		{
-			m_context.world.tiles.prefetch_map(map_file_path(m_context.asset_root, map_name));
+			// a layout-instance map has no file of its own: a miss only loses the head start
+			if (const std::optional<std::filesystem::path> map_path = m_context.world.map_path(map_name, false))
+			{
+				m_context.world.tiles.prefetch_map(*map_path);
+			}
 		}
 	}
 

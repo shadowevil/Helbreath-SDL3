@@ -4,6 +4,12 @@
     <Filter Include="application">
       <UniqueIdentifier>{cabd8274-1744-5458-a7e7-696a735eaf73}</UniqueIdentifier>
     </Filter>
+    <Filter Include="helbreath">
+      <UniqueIdentifier>{fb791b22-d0a0-40a0-8146-688d7f4565d1}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\maps">
+      <UniqueIdentifier>{513f81c6-f8dc-4e9d-8501-b09c178f2183}</UniqueIdentifier>
+    </Filter>
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="main.cpp" />
@@ -11,6 +17,9 @@
   <ItemGroup>
     <ClInclude Include="map_timing.h">
       <Filter>application</Filter>
+    </ClInclude>
+    <ClInclude Include="..\common\map_lookup.h">
+      <Filter>helbreath\maps</Filter>
     </ClInclude>
   </ItemGroup>
 </Project>

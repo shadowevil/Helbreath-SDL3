@@ -1,0 +1,23 @@
+{
+  "id": "HB-0764",
+  "summary": "Holiday tiles: apply the user's re-authored Christmas and Carnival shop floors (christmas_shop_new.png, carnival_shop.png) 1:1",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    7,
+    4
+  ],
+  "author": "user",
+  "created": "2026-10-28T23:18:30Z",
+  "updated": "2026-10-29T01:45:57Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0751"
+    ]
+  },
+  "body": ""
+}

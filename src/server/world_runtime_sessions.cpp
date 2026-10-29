@@ -377,6 +377,20 @@ namespace hb::server
 		}
 		load_character_masteries(session, preloaded.masteries);
 		load_character_professions(session, preloaded.professions); // HB-0645
+		// HB-0767: a stored sentence is picked up where it stopped (place_entry put the player on the jail map).
+		if (preloaded.jail.has_value())
+		{
+			if (preloaded.jail->remaining_seconds > 0 && is_jail_map(preloaded.jail->map_id))
+			{
+				// place_entry put the player on that jail map; if it could not, the periodic check returns them.
+				restore_jail_lock(session, static_cast<double>(preloaded.jail->remaining_seconds),
+				                  preloaded.jail->map_id);
+			}
+			else
+			{
+				release_jail(session); // a spent or stranded row: clear it
+			}
+		}
 		// HB-0478: the role, validated against hb_world roles; an unknown level acts as a player.
 		session.gm_available = preloaded.gm_available;
 		session.account_name = preloaded.account_name; // HB-0562: the chat log names accounts
@@ -945,6 +959,7 @@ namespace hb::server
 		begin_mail_load(session);       // HB-0605: the inbox, off the tick; its completion sends mail_unread
 		session.pet_stale = true; // a pendant already worn brings its pet out with the arrival
 		on_map_entered(session, map_change_reason::login); // whole on both sides: the client has the world
+		send_jail_status(session); // HB-0767: a restored sentence starts the player's own countdown
 		return true;
 	}
 

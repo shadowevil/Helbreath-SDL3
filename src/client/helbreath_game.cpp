@@ -163,6 +163,7 @@ namespace hb::client
 		m_entities.emplace(target, *m_assets);
 		m_content_cache.emplace(asset_root / cache_directory);
 		m_world_assets.emplace(*m_assets, m_entity_registry);
+		m_world_assets->scan_maps(asset_root); // every map file, by its header name
 		m_creatures.emplace(target, *m_assets, m_entity_registry, m_world_assets->hitmask); // shares the hitmask
 #ifdef DEF_CLAUDE_TESTING
 		// the live pivot reload derives its default watch directory from the runtime root (pivot_reload.h)

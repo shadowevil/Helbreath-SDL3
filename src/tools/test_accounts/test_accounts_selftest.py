@@ -312,8 +312,8 @@ def test_world_presence_and_store_path(c):
 	def records(*texts):
 		return [{"text": text, "line": stamp + text} for text in texts]
 
-	enter = "player entered: 'Pool01' (object 1) at (134,37) on 'default' [hp 30/92]"
-	save = "save queued: character 7 -> 'default' (134,37) dir 4 - 3 statement(s)"
+	enter = "player entered: 'Pool01' (object 1) at (134,37) on 'travelerzone' [hp 30/92]"
+	save = "save queued: character 7 -> 'travelerzone' (134,37) dir 4 - 3 statement(s)"
 	close = "client session closed (1 session(s))"
 	c.expect(ta.world_presence(records("x"), "Pool01", 7) is None, "no entry: out of the world")
 	c.expect(ta.world_presence(records(enter), "Pool01", 7), "entry with no leave: in the world")

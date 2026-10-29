@@ -17,7 +17,7 @@
 	"spawns": [
 		{
 			"creature": "training_dummy",
-			"map": "default",
+			"map": "travelerzone",
 			"point": [138, 37],
 			"rect": {"x": 135, "y": 34, "w": 7, "h": 7},
 			"spawn_limit": 1,

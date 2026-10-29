@@ -17,6 +17,7 @@ import re
 import shutil
 import struct
 import subprocess
+import sys
 import threading
 import zlib
 
@@ -29,6 +30,8 @@ TILES_HBA = os.path.join(REPO, "stage", "client", "data", "tiles.hba")
 GENERAL_HBA = os.path.join(REPO, "stage", "client", "data", "general.hba")
 TABLE_ENTRY = "data/water_tiles.json"
 MAPS_DIR = os.path.join(REPO, "stage", "shared", "maps")
+sys.path.insert(0, os.path.join(REPO, "src", "tools", "map_footprint_strip"))
+import hbm_file  # noqa: E402 - the header index (internal name -> .map path)
 PAINTED_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "painted_tiles.json")
 CACHE_DIR = os.path.join(REPO, "build", "water_painter")
 HBACLI_DEFAULT = os.path.abspath(os.path.join(REPO, "..", "hba-lib", "build", "bin", "x64", "release", "hbacli.exe"))
@@ -235,9 +238,8 @@ class painter_model:
 		self.art = tile_art_cache(hbacli)
 		self.hbacli = hbacli
 		self.maps = {}
-		for name in sorted(os.listdir(MAPS_DIR)):
-			if name.endswith(".map"):
-				self.maps[name[:-4]] = load_map(os.path.join(MAPS_DIR, name))
+		for name, path in hbm_file.index_maps(MAPS_DIR).items():
+			self.maps[name] = load_map(path)
 		self.table_path, self.table = self.load_table(table_path)
 		self.lists = {key: set(self.table.get(key, [])) for key in ("full", "masked", "no_foam")}
 		self.lock = threading.Lock()

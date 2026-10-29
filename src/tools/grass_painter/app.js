@@ -1441,7 +1441,7 @@ async function poll() {
 	$("map").replaceChildren(...s.maps.map(m => el("option", { value: m, text: m })));
 	let place = null;
 	try { place = JSON.parse(localStorage.getItem("grass_painter.place")); } catch (e) { /* blocked */ }
-	if (!place || !s.maps.includes(place.map)) place = { map: s.maps.includes("arefarm") ? "arefarm" : s.maps[0], x: 38, y: 84 };
+	if (!place || !s.maps.includes(place.map)) place = { map: s.maps.includes("afarm") ? "afarm" : s.maps[0], x: 38, y: 84 };
 	renderQueue(); refreshCounts();
 	setStatus("world: " + s.world);
 	await loadRegion(place, true);

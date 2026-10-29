@@ -1,0 +1,24 @@
+{
+  "id": "HB-0759",
+  "summary": "Import archived old maps: add their missing tiles and convert them for the map editor",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    7,
+    4,
+    16
+  ],
+  "author": "user",
+  "created": "2026-10-28T20:33:06Z",
+  "updated": "2026-10-28T20:40:43Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0758"
+    ]
+  },
+  "body": "## Goal (user, 2026-10-28)\nBring the archived maps we never had (from github.com/Original-Helbreath/History, downloaded to `working/old_maps/`) into our format so the user can open them in the map editor. Research only for now: nothing is added to the game's map set.\n\n## State\n- 7 maps already convert (every tile registered): aremidl, aremidr, elvmidl, elvmidr, penalty, fightzone10, catacombs -> `working/old_maps/converted/`.\n- 4 need tiles our set lacks: lost (~2,944 distinct), asgarde (580), qusmarsh (22), stadium (4). All are 32x32 cells of 1999 paks we hold (`working/reference/original/Helbreath/SPRITES/`: Structures1 sheets 0, 2-4, 8-19, maptiles1, maptiles5, Tile462-473).\n- Plan: append the missing (floor_id, frame) pairs to the tile registry and to `tiles.hba` in tile_id order, then convert the 4 maps.\n- Backup: set 20261028-153257-tileset-before-old-maps (tiles.hba + tile_registry.json).\n"
+}

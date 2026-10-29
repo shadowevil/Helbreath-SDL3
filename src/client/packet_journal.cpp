@@ -137,6 +137,7 @@ namespace hb::client::packet_journal
 		{message_id::object_dialog_open, "object_dialog_open"},
 		{message_id::object_dialog_close_request, "object_dialog_close_request"},
 		{message_id::object_dialog_end, "object_dialog_end"},
+		{message_id::jail_status, "jail_status"},
 		{message_id::entity_subtitle_changed, "entity_subtitle_changed"},
 		{message_id::script_text, "script_text"},
 		{message_id::ranged_impact, "ranged_impact"},
