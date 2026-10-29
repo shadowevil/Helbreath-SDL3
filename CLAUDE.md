@@ -165,6 +165,9 @@ table) and its sections - read the section you are about to write code in.
   rule, 2026-10-29: "dialogs may draw their own UI only when it would ever be used for that dialog and no where
   else"): anything another dialog could use goes in the kit from its first use. The test is future use, not
   today's count (user, 2026-10-29: "We would only do 1 if is not or would not be used elsewhere. 2 if it would").
+  **New functionality for a piece the kit already has is proven in place, then folded into that piece** as an extra
+  format or feature, never a sibling (user, 2026-10-29: "it's best to build it out first, make sure it works then add
+  it to the UI Kit as an additional format or feature").
 - **Resize art ON THE ASSET, not in code** (binding user rule) - never add render-time draw-scaling unless asked;
   there is no supported re-bake, so ask the user. Exception (user, 2026-09-07): art that scales with a bar, panel or
   the window keeps a high-resolution source and scales in-game (`ui-kit/art-on-the-asset.md`).
@@ -187,6 +190,8 @@ table) and its sections - read the section you are about to write code in.
 
 - **Tickets are JSON files in `.claude/tickets/`**, edited with `src/tools/tickets/tickets.py` through the
   `tickets` project skill. How to file and update: `.claude/docs/tickets.md`.
+- **Tickets are for the game only** (user rule, 2026-10-29: "we don't need any hook tickets. If it's not pertaining
+  to the game, it doesn't deserve a ticket"): no tickets for hooks, guards or other Claude workflow tooling.
 - **Start the ticket service whenever you are asked to do work** (user rule, 2026-09-29: "start the ticket
   service whenever requested to do work"): if this session has no ticket-viewer background task, run
   `python src/tools/tickets/serve.py --stop` then `python -u src/tools/tickets/serve.py --foreground` **as a

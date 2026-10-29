@@ -2584,10 +2584,14 @@ namespace hb::server
 			catalog_protection_scale(sim.m_spells, target.statuses, game::ranged_pass_aspects());
 		const int hp_before_ward = target.current_hp;
 		const std::optional<net::ranged_impact> warded = land(at + delay_seconds(shot_tiles));
-		const int expected_warded = protection_scaled_damage(
-			std::max(landed_damage_floor, absorbed_damage(warded_raw, warded_absorb) - target.flat_defense), ward_scale);
-		check(arrow_ward != nullptr && ward_scale < 1.0 && warded.has_value() && warded->damage == expected_warded &&
-		          target.current_hp == hp_before_ward - expected_warded,
+		// the flat cut is rolled and capped, so the shot lands anywhere in a range; the ward scales both ends
+		const landed_damage_range warded_range = landed_damage_range_of(
+			sim.m_combat.physical, absorbed_damage(warded_raw, warded_absorb), target.flat_defense);
+		const int warded_least = protection_scaled_damage(warded_range.least, ward_scale);
+		const int warded_most = protection_scaled_damage(warded_range.most, ward_scale);
+		const int expected_warded = warded.has_value() ? warded->damage : -1;
+		check(arrow_ward != nullptr && ward_scale < 1.0 && warded.has_value() && expected_warded >= warded_least &&
+		          expected_warded <= warded_most && target.current_hp == hp_before_ward - expected_warded,
 		      std::format("ranged shot: Arrow Protection at impact scales the shot by {:.2f} ({} -> {})", ward_scale,
 		                  warded_raw, warded.has_value() ? warded->damage : -1));
 		target.statuses.clear();
@@ -2634,8 +2638,10 @@ namespace hb::server
 		for (std::size_t index = 0; index < game::hit_location_count; ++index)
 		{
 			const int cut = flat_cut_at(sim.m_combat.physical, victim_profile, static_cast<game::hit_location>(index));
-			const int expected = std::max(landed_damage_floor, absorbed_damage(victim_raw, victim_profile.absorb_pct) - cut);
-			victim_cut_known = victim_cut_known || (on_victim.has_value() && on_victim->damage == expected);
+			const landed_damage_range expected = landed_damage_range_of(
+				sim.m_combat.physical, absorbed_damage(victim_raw, victim_profile.absorb_pct), cut);
+			victim_cut_known = victim_cut_known || (on_victim.has_value() && on_victim->damage >= expected.least &&
+			                                        on_victim->damage <= expected.most);
 		}
 		check(victim_profile.shield_worn && victim_shield_cut == shield->defense && victim_cut_known &&
 		          victim.current_hp == victim_hp - on_victim->damage && on_victim->killed == 0,
@@ -16731,11 +16737,15 @@ namespace hb::server
 		                  pool_hp - victim.current_hp));
 		victim.current_hp = pool_hp;
 		victim.flat_defense = armoured;
-		const int through_armour = std::max(landed_damage_floor, sim.creature_outgoing_damage(attacker) - armoured);
+		// the armour is rolled and capped (HB-0770), so the blow lands anywhere in a range
+		const landed_damage_range through_armour =
+			landed_damage_range_of(sim.m_combat.physical, sim.creature_outgoing_damage(attacker), armoured);
 		sim.creature_attack_creature(attacker, victim, start);
-		check(victim.flat_defense == armoured && pool_hp - victim.current_hp == through_armour,
-		      std::format("creature damage: armour {} cuts it to {} on the same point (took {})", armoured,
-		                  through_armour, pool_hp - victim.current_hp));
+		const int armoured_took = pool_hp - victim.current_hp;
+		check(victim.flat_defense == armoured && armoured_took >= through_armour.least &&
+		          armoured_took <= through_armour.most,
+		      std::format("creature damage: armour {} cuts it to {}..{} on the same point (took {})", armoured,
+		                  through_armour.least, through_armour.most, armoured_took));
 		return check.ok();
 	}
 

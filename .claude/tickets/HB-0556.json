@@ -1,7 +1,7 @@
 {
   "id": "HB-0556",
   "summary": "Write/delete guard gaps: -LiteralPath writes and xargs deletes",
-  "status": "open",
+  "status": "wont_do",
   "severity": "medium",
   "owner_area": "project",
   "target_patch": "next",
@@ -11,7 +11,7 @@
   ],
   "author": "pm",
   "created": "2026-10-14T16:09:34Z",
-  "updated": "2026-10-21T02:25:19Z",
+  "updated": "2026-10-29T20:12:38Z",
   "links": {
     "commits": [],
     "files": [],
@@ -19,5 +19,5 @@
       "HB-0373"
     ]
   },
-  "body": "From the HB-0373 round-5 re-review. Both are pre-existing and also present on live:\n\n1. MEDIUM: W3 misses PowerShell write cmdlets whose target is given through -LiteralPath. `Set-Content -LiteralPath C:\\outside\\x` is allowed, while the -Path form is caught. Check Add-Content, Out-File and New-Item as well.\n2. LOW: W2 allows an untokenizable delete behind xargs (`xargs rm -rf a\" \"b`), because xargs is not in the wrapper-skip set.\n"
+  "body": "From the HB-0373 round-5 re-review. Both are pre-existing and also present on live:\n\n1. MEDIUM: W3 misses PowerShell write cmdlets whose target is given through -LiteralPath. `Set-Content -LiteralPath C:\\outside\\x` is allowed, while the -Path form is caught. Check Add-Content, Out-File and New-Item as well.\n2. LOW: W2 allows an untokenizable delete behind xargs (`xargs rm -rf a\" \"b`), because xargs is not in the wrapper-skip set.\n\n## Won't do 2026-10-29\nUser: \"we don't need any hook tickets. If it's not pertaining to the game, it doesn't deserve a ticket.\"\n"
 }

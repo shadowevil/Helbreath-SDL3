@@ -454,18 +454,19 @@ namespace hb::client
 			lay_out(layout, faces);
 		}
 
-		// the kit tooltip anchor at the cursor tip (tooltip_style::cursor_anchor)
+		// the kit tooltip anchor at the cursor tip (tooltip_style::cursor_anchor); a held sprite is centred on the
+		// cursor, so it needs its half-size clearance on every side
 		const tooltip_style::anchor_point at =
 			tooltip_style::cursor_anchor(ctx, overlay_scale, layout.width, layout.height, dialog_view_height,
 			                             held ? tooltip_style::held_item_clearance : 0);
 		int box_x = at.x;
 		int box_y = at.y;
-		const overlay_bounds x_range =
-			cursor_overlay_bounds(overlay_scale, ctx.mouse_x, layout.width, ctx.target.ui_width());
-		const overlay_bounds y_range =
-			cursor_overlay_bounds(overlay_scale, ctx.mouse_y, layout.height, dialog_view_height);
 		if (avoid != nullptr && avoid->width > 0 && avoid->height > 0)
 		{
+			const overlay_bounds x_range =
+				cursor_overlay_bounds(overlay_scale, ctx.mouse_x, layout.width, ctx.target.ui_width());
+			const overlay_bounds y_range =
+				cursor_overlay_bounds(overlay_scale, ctx.mouse_y, layout.height, dialog_view_height);
 			// the region into the pre-image of the scale-about-cursor scope the box is placed in
 			const auto pre = [&](int screen, int cursor)
 			{ return cursor + static_cast<int>(std::lround(static_cast<float>(screen - cursor) / overlay_scale)); };

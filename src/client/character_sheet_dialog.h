@@ -9,6 +9,7 @@
 #include "item_hitmask.h"     // pixel-perfect equip-doll hit-testing
 #include "profession_page.h"  // the Professions tab (HB-0645)
 #include "sprite_collection.h"
+#include "tooltip_style.h"    // sections - the Defense breakdown's table
 #include "ui_controls.h" // dropdown
 #include "ui_layout.h"   // two_pane - the two stat columns
 
@@ -91,6 +92,10 @@ namespace hb::client
 			int dodge = 0;
 			// the flat cut when each hit location is struck, in hit_location order: body, legs, arms, head, shield
 			std::array<int, hb::shared::game::hit_location_count> defense{};
+			// the shown Defense (expected cut per landed hit) and the roll's live settings, for the hover breakdown
+			int defense_average = 0;
+			int defense_roll_min_pct = 0; // the roll's floor as a % of a piece's defense
+			int defense_flat_cap_pct = 0; // the most of a blow the cut may take
 			int physical_absorb_pct = 0;
 			int block_chance_pct = 0; // 0 = no shield
 			int critical_flat = 0;
@@ -161,6 +166,7 @@ namespace hb::client
 		{
 			m_hover_slot = -1; // occluded: drop the slot + doll hover
 			m_hover_worn_guid = 0;
+			m_hover_defense = false;
 			m_professions.clear_hover();
 		}
 		void cancel_drag() override; // a modal stole focus / the sheet closed mid-drag: just drop the grab
@@ -170,6 +176,7 @@ namespace hb::client
 		{
 			std::string_view label;
 			std::string value;
+			bool defense = false; // the Defense row: hovering it opens the per-part breakdown
 		};
 		struct stat_category
 		{
@@ -324,6 +331,21 @@ namespace hb::client
 		void draw_slot(renderer& target, screen_context& ctx, const rect& cell, int equip_position, bool weapon, bool hovered);
 		// draws the selected category's stat rows inside one column's pane
 		void draw_stat_column(renderer& target, screen_context& ctx, pane_side side, int category_index);
+		// the hovered Defense row's tooltip: each part's roll range plus the closing line (kit stat table)
+		void render_defense_tooltip(renderer& target, screen_context& ctx);
+		// what the breakdown's strings were built from: they are rebuilt only when this moves
+		struct defense_key
+		{
+			std::array<int, hb::shared::game::hit_location_count> defense{};
+			int roll_min_pct = 0;
+			int flat_cap_pct = 0;
+			int block_chance_pct = 0;
+			[[nodiscard]] bool operator==(const defense_key&) const = default;
+		};
+		defense_key m_defense_key;
+		bool m_defense_built = false;
+		float m_defense_scale = 0.0f; // the UI scale the note was wrapped at
+		tooltip_style::sections m_defense_content; // table rows + the note block, laid out once per rebuild
 
 		sprite_collection m_doll; // equip_doll_{male,female}.pak (body / underwear / hair masks)
 		int m_doll_sex = -1;
@@ -351,6 +373,8 @@ namespace hb::client
 
 		int m_hover_slot = -1;           // the equip slot box under the cursor (-1 = none), for the slot wash
 		std::uint64_t m_hover_worn_guid = 0; // the worn item under the cursor (slot OR doll), lit on both
+		bool m_hover_defense = false; // the cursor is on the Defense row (tested in dialog space, like the slots)
+		std::array<rect, 2> m_defense_rects{}; // each column's visible Defense row this frame (empty when off-screen)
 
 		// drag-source state: a press on a worn item ARMS a drag; the cursor passing a small threshold promotes it
 		// (so a stationary press stays a candidate double-click-to-unequip). m_drag_guid != 0 = a live drag.

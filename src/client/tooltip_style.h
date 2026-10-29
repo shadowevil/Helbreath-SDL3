@@ -120,8 +120,9 @@ namespace hb::client
 		// a divider and an optional owner-drawn footer under another. The item tooltip keeps its richer layout B.
 		struct stat_line
 		{
-			std::string text; // a lang.json "Label: value" row; empty = not shown
+			std::string text; // a lang.json "Label: value" row (or just the label of a table row); empty = not shown
 			color ink = ui_colors::tooltip_stat;
+			std::string value; // table format: drawn right-aligned in the row's far column; empty = a plain row
 		};
 		struct sections
 		{

@@ -1,7 +1,7 @@
 {
   "id": "HB-0770",
   "summary": "Combat stats: 1999 hit ratio vs dodge, per-location armor %, flat defense, critical damage %, for players and creatures",
-  "status": "in_review",
+  "status": "done",
   "severity": "medium",
   "owner_area": "server",
   "target_patch": "next",
@@ -11,7 +11,7 @@
   ],
   "author": "user",
   "created": "2026-10-29T02:29:25Z",
-  "updated": "2026-10-29T05:48:40Z",
+  "updated": "2026-10-29T20:12:37Z",
   "links": {
     "commits": [],
     "files": [
@@ -19,5 +19,5 @@
     ],
     "tickets": []
   },
-  "body": "Design: .claude/design/plans/combat_stats.md (user rulings 2026-10-28).\n"
+  "body": "Design: .claude/design/plans/combat_stats.md (user rulings 2026-10-28).\n\n## Done 2026-10-29\nUser hand test: \"0770 - everything looks good\". Built clean, world self-test passed, defense tooltip verified in game (Pool03). Commits on dev-47-combat-stats: 901e0cf8, 64f966ec, 4c0f68a0; merged into dev-48-ui-kit-audit with the defense table folded into the kit's sectioned tooltip.\n"
 }

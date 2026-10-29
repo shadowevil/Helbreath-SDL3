@@ -1686,6 +1686,9 @@ namespace hb::client
 			{
 				sheet_stats.defense[i] = m_combat_stats.defense[i];
 			}
+			sheet_stats.defense_average = m_combat_stats.defense_average;
+			sheet_stats.defense_roll_min_pct = m_combat_stats.defense_roll_min_pct;
+			sheet_stats.defense_flat_cap_pct = m_combat_stats.defense_flat_cap_pct;
 			sheet_stats.physical_absorb_pct = m_combat_stats.physical_absorb_pct;
 			sheet_stats.block_chance_pct = m_combat_stats.block_chance_pct;
 			sheet_stats.critical_flat = m_combat_stats.critical_flat;

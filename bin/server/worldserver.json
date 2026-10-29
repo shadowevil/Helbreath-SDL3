@@ -191,6 +191,12 @@
 			// The most of a blow item and status absorb take, together. Unit: %. Range: 0 to 100. [live]
 			"cap_pct": 80
 		},
+		"defense": {
+			// The low end of a piece's defense roll on each blow, as a share of its defense. Unit: %. Range: 0 to 100. [live]
+			"roll_min_pct": 33,
+			// The most of a blow flat defense removes. Unit: %. Range: 0 to 100. [live]
+			"flat_cap_pct": 75
+		},
 		"block": {
 			// How much Shield skill raises a shield's own block chance at full skill. Unit: % of the shield's value. Range: 0 to 1000. [live]
 			"skill_bonus_pct": 50,

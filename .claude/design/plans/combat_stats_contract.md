@@ -300,7 +300,12 @@ leash evade). 4a: "Block, %, flat, floor 1".
    - Player: base = piece_defense[location] + (location != shield ? floor(shield_defense x off_location_pct /
      100) : 0); cut = floor(base x (100 + defense_percent) / 100) + flat_bonus[location].
    - Creature: cut = its column `defense`.
-   - damage -= cut.
+   - **Roll and cap** (user ruling 2026-10-29, "I think the roll and 75% cap is good. Lets go with that"; their
+     idea: "if the defense is 53... We would take 1/3 and roll between 1/3 and 53 - and that is the damage
+     mitigation"): rolled = uniform in [max(1, ceil(cut x `defense.roll_min_pct` / 100)), cut] (cut 0 stays 0);
+     applied = min(rolled, floor(damage x `defense.flat_cap_pct` / 100)). Settings `combat.defense.roll_min_pct`
+     33 and `combat.defense.flat_cap_pct` 75. The shield share rolls with the piece, as one cut.
+   - damage -= applied.
 7. **Floor** at 1. Then the health funnel runs as today (scripts, the `armored` modifier, the protection scale on
    arrows).
 

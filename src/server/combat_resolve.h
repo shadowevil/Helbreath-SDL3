@@ -113,6 +113,19 @@ namespace hb::server
 	// Step 6 for a player: the flat cut when `location` is struck (0 at the shield location with no shield).
 	[[nodiscard]] int flat_cut_at(const physical_rules& rules, const defender_profile& defender,
 	                              hb::shared::game::hit_location location);
+	// Step 6 for any target: rolls `cut` in [game::defense_roll_floor, cut] (no draw when the range is one value), then
+	// caps it at flat_cap_pct of `damage`. Returns what the flat step takes off.
+	[[nodiscard]] int applied_flat_cut(const physical_rules& rules, int cut, int damage, blow_rolls& roll);
+	// The damage a blow leaves after the rolled, capped flat step, floor of 1 in: its least and most over every roll.
+	struct landed_damage_range
+	{
+		int least = 0;
+		int most = 0;
+	};
+	[[nodiscard]] landed_damage_range landed_damage_range_of(const physical_rules& rules, int absorbed, int cut);
+	// The expected cut per landed hit on a player, damage cap ignored: the location-weighted mean of each location's
+	// roll midpoint (floor + cut) / 2, rounded to nearest. The shield's weight joins only when one is worn.
+	[[nodiscard]] int defense_average_of(const physical_rules& rules, const defender_profile& defender);
 	// Step 5: what the percent cut leaves of `damage`.
 	[[nodiscard]] int absorbed_damage(int damage, int absorb_pct);
 	// The cut when every location the roll covers cuts alike (an unarmored player), else nullopt: a roll is needed.

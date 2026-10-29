@@ -177,7 +177,8 @@ namespace hb::client::tooltip_style
 			{
 				if (!line.text.empty())
 				{
-					content_w = std::max(content_w, template_width(faces.stat, line.text, faces.stat_scale));
+					const int value_w = line.value.empty() ? 0 : stat_gap + template_width(faces.stat, line.value, faces.stat_scale);
+					content_w = std::max(content_w, template_width(faces.stat, line.text, faces.stat_scale) + value_w);
 					box_h += stat_h;
 				}
 			}
@@ -230,6 +231,12 @@ namespace hb::client::tooltip_style
 				if (!line.text.empty())
 				{
 					draw_template(target, faces.stat, line.text, text_x, y, faces.stat_scale, line.ink);
+					if (!line.value.empty())
+					{
+						const int value_w = template_width(faces.stat, line.value, faces.stat_scale);
+						draw_template(target, faces.stat, line.value, text_x + divider_w - value_w, y, faces.stat_scale,
+						              line.ink);
+					}
 					y += stat_h;
 				}
 			}

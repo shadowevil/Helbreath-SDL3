@@ -36,6 +36,8 @@ and `tooltip_style`, the one look (chrome, inks, scales, faces) every cursor-anc
   `section_faces::desc` at `desc_wrap`), size it with `measure_sections(faces, content)` (0 wide = nothing to show), then `draw_sections(target, faces, content, box)` draws the chrome, the name, the stat rows, the divided
   description, and the rule over a footer; it returns the footer's top for the owner's own footer (the study price).
   `section_faces{name, name_scale, stat, stat_scale, desc}` carries the faces from `bind_fonts` and the call's scales.
+  Table format (HB-0770, the character sheet Defense breakdown): a `stat_line` with a `value` is a table row, `text`
+  the label left and `value` right-aligned in the row's ink; the closing note rides in `desc`, under the divider.
 - `inventory_panel.h`: `render_item_tooltip(target, ctx, item, held = false, avoid = nullptr)`, the item tooltip at
   the cursor. `avoid` is a LOGICAL screen rect the box must not cover (a window's footer buttons): it moves above
   it, else beside it (HB-0629, path_choice_dialog).

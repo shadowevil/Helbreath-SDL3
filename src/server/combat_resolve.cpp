@@ -17,6 +17,7 @@ namespace hb::server
 		namespace game = hb::shared::game;
 
 		constexpr int lowest_dodge = 1;
+		constexpr int midpoint_halves = 2;    // (floor + cut) / 2
 
 		[[nodiscard]] constexpr std::size_t index_of(game::hit_location location)
 		{
@@ -111,6 +112,49 @@ namespace hb::server
 		return std::max(0, scaled + defender.flat_bonus[at]);
 	}
 
+	int applied_flat_cut(const physical_rules& rules, int cut, int damage, blow_rolls& roll)
+	{
+		if (cut <= 0)
+		{
+			return 0;
+		}
+		const int roll_floor = game::defense_roll_floor(cut, rules.defense_roll_min_pct);
+		const int rolled = roll_floor < cut ? roll.range(roll_floor, cut) : cut;
+		return std::min(rolled, percent_of(std::max(0, damage), std::clamp(rules.defense_flat_cap_pct, 0, game::percent_whole)));
+	}
+
+	landed_damage_range landed_damage_range_of(const physical_rules& rules, int absorbed, int cut)
+	{
+		const int cap = percent_of(std::max(0, absorbed), std::clamp(rules.defense_flat_cap_pct, 0, game::percent_whole));
+		const int most_taken = std::min(std::max(0, cut), cap);
+		const int least_taken = std::min(game::defense_roll_floor(cut, rules.defense_roll_min_pct), cap);
+		return landed_damage_range{.least = std::max(landed_damage_floor, absorbed - most_taken),
+		                           .most = std::max(landed_damage_floor, absorbed - least_taken)};
+	}
+
+	int defense_average_of(const physical_rules& rules, const defender_profile& defender)
+	{
+		const int total = location_weight_total(rules, defender.shield_worn);
+		if (total <= 0)
+		{
+			return 0;
+		}
+		std::int64_t weighted = 0; // sum of weight x (floor + cut), i.e. twice the weighted midpoint
+		for (std::size_t index = 0; index < game::hit_location_count; ++index)
+		{
+			const auto location = static_cast<game::hit_location>(index);
+			if (location == game::hit_location::shield && !defender.shield_worn)
+			{
+				continue;
+			}
+			const int cut = flat_cut_at(rules, defender, location);
+			weighted += static_cast<std::int64_t>(std::max(0, rules.location_weights[index])) *
+			            (game::defense_roll_floor(cut, rules.defense_roll_min_pct) + cut);
+		}
+		const std::int64_t divisor = static_cast<std::int64_t>(total) * midpoint_halves;
+		return static_cast<int>((weighted + divisor / 2) / divisor);
+	}
+
 	int absorbed_damage(int damage, int absorb_pct)
 	{
 		return damage - percent_of(damage, std::clamp(absorb_pct, 0, game::percent_whole));
@@ -184,7 +228,8 @@ namespace hb::server
 			}
 		}
 		// 5. The percent, 6. the flat, 7. the floor.
-		damage = absorbed_damage(damage, defender.absorb_pct) - cut;
+		damage = absorbed_damage(damage, defender.absorb_pct);
+		damage -= applied_flat_cut(rules, cut, damage, roll);
 		outcome.result = blow_result::landed;
 		outcome.damage = std::max(landed_damage_floor, damage);
 		return outcome;
@@ -381,21 +426,75 @@ namespace hb::server
 		creature.creature_defense = flat_twenty;
 		const attacker_profile sure{.hit_ratio = raw_hundred};
 		{
-			scripted_rolls rolls({1});
+			scripted_rolls rolls({1, flat_twenty});
 			const physical_outcome landed =
 				resolve_physical_blow(rules, sure, creature, physical_blow{.raw_damage = raw_hundred}, rolls);
 			check(landed.result == blow_result::landed && landed.damage == percent_then_flat &&
 			          !landed.location.has_value(),
-			      "order: raw 100, absorb 50, flat 20 -> 30 (percent before flat); a creature draws no location");
-			check(rolls.draws() == 1, "order: a creature with no block draws only the hit roll");
+			      "order: raw 100, absorb 50, flat 20 (rolled high) -> 30 (percent before flat); a creature draws no location");
+			check(rolls.draws() == 2, "order: a creature with no block draws the hit roll and the defense roll");
 		}
 		{
+			// the floor of 1 holds when the cap is lifted: raw 7 against a cut of 100 rolled to its top
+			physical_rules uncapped = rules;
+			uncapped.defense_flat_cap_pct = game::percent_whole;
 			defender_profile wall = creature;
+			wall.absorb_pct = 0;
 			wall.creature_defense = raw_hundred;
-			scripted_rolls rolls({1});
-			check(resolve_physical_blow(rules, sure, wall, physical_blow{.raw_damage = raw_seven}, rolls).damage ==
+			scripted_rolls rolls({1, raw_hundred});
+			check(resolve_physical_blow(uncapped, sure, wall, physical_blow{.raw_damage = raw_seven}, rolls).damage ==
 			          landed_damage_floor,
 			      "order: anything below 1 lands as 1");
+		}
+
+		// 13. The rolled, capped flat cut (user ruling 2026-10-29): defaults roll_min 33, cap 75.
+		constexpr int cut_fifty_three = 53;
+		constexpr int floor_of_fifty_three = 18; // ceil(53 x 33 / 100)
+		constexpr int cut_one = 1;
+		constexpr int cut_three = 3;
+		constexpr int floor_of_three = 1;        // ceil(0.99)
+		constexpr int damage_forty = 40;
+		constexpr int cap_of_forty = 30;         // floor(40 x 75 / 100)
+		check(game::defense_roll_floor(cut_fifty_three, rules.defense_roll_min_pct) == floor_of_fifty_three &&
+		          game::defense_roll_floor(cut_three, rules.defense_roll_min_pct) == floor_of_three && game::defense_roll_floor(cut_one, rules.defense_roll_min_pct) == cut_one &&
+		          game::defense_roll_floor(0, rules.defense_roll_min_pct) == 0,
+		      "defense roll: the floor is ceil(cut x 33 / 100), at least 1, never over the cut; 0 stays 0");
+		{
+			scripted_rolls low({0});
+			scripted_rolls high({cut_fifty_three * 2});
+			const int at_floor = applied_flat_cut(rules, cut_fifty_three, raw_hundred, low);
+			const int at_top = applied_flat_cut(rules, cut_fifty_three, raw_hundred, high);
+			check(at_floor == floor_of_fifty_three && at_top == cut_fifty_three && low.draws() == 1,
+			      "defense roll: a cut of 53 rolls 18..53 (the bounds the roll is asked for)");
+		}
+		{
+			scripted_rolls rolls({cut_fifty_three});
+			check(applied_flat_cut(rules, cut_fifty_three, damage_forty, rolls) == cap_of_forty,
+			      "defense cap: a cut of 53 rolled high on a 40 hit takes 30 (75%), not 53");
+		}
+		{
+			scripted_rolls rolls({cut_fifty_three});
+			check(applied_flat_cut(rules, cut_fifty_three, raw_hundred * 2, rolls) == cut_fifty_three,
+			      "defense cap: on a 200 hit the cap (150) does not bite");
+		}
+		{
+			scripted_rolls rolls({1});
+			check(applied_flat_cut(rules, 0, raw_hundred, rolls) == 0 && rolls.draws() == 0,
+			      "defense roll: a cut of 0 takes 0 and draws no roll");
+		}
+		{
+			scripted_rolls rolls({1});
+			check(applied_flat_cut(rules, cut_one, raw_hundred, rolls) == cut_one && rolls.draws() == 0,
+			      "defense roll: a cut of 1 has one value and draws no roll");
+		}
+		{
+			// through the whole resolve: raw 40 on a creature of defense 53 -> cut rolled high, capped to 30, leaves 10
+			defender_profile wall = creature;
+			wall.absorb_pct = 0;
+			wall.creature_defense = cut_fifty_three;
+			scripted_rolls rolls({1, cut_fifty_three});
+			const int left = resolve_physical_blow(rules, sure, wall, physical_blow{.raw_damage = damage_forty}, rolls).damage;
+			check(left == damage_forty - cap_of_forty, "defense cap: the resolve takes the capped cut off (40 -> 10)");
 		}
 
 		// 1 / 4. The roll order: a dodge draws no block roll; a block at its chance holds, one above it fails.
@@ -417,18 +516,18 @@ namespace hb::server
 			      "block roll: 15 at a chance of 15 blocks");
 		}
 		{
-			scripted_rolls rolls({1, block_fifteen + 1, 1});
+			scripted_rolls rolls({1, block_fifteen + 1, 1, 1000});
 			const physical_outcome through =
 				resolve_physical_blow(rules, sure, blocker, physical_blow{.raw_damage = raw_twenty}, rolls);
-			check(through.result == blow_result::landed && rolls.draws() == 3 &&
+			check(through.result == blow_result::landed && rolls.draws() == 4 &&
 			          through.location == game::hit_location::body,
-			      "block roll: 16 does not block; the location roll follows");
+			      "block roll: 16 does not block; the location roll and the defense roll follow");
 		}
 		{
-			scripted_rolls rolls({1, 1});
+			scripted_rolls rolls({1, 1, 1});
 			const physical_outcome behind = resolve_physical_blow(
 				rules, sure, blocker, physical_blow{.raw_damage = raw_twenty, .from_behind = true}, rolls);
-			check(behind.result == blow_result::landed && rolls.draws() == 2,
+			check(behind.result == blow_result::landed && rolls.draws() == 3,
 			      "block roll: from behind never blocks and draws no block roll (default)");
 		}
 		{
@@ -437,8 +536,8 @@ namespace hb::server
 			scripted_rolls rolls({1});
 			const physical_outcome sure_hit =
 				resolve_physical_blow(certain, sure, armored, physical_blow{.raw_damage = raw_twenty}, rolls);
-			check(sure_hit.result == blow_result::landed && rolls.draws() == 1,
-			      "hit roll: a chance of 100 draws none, nor does a block chance of 0 (only the location roll)");
+			check(sure_hit.result == blow_result::landed && rolls.draws() == 2,
+			      "hit roll: a chance of 100 draws none, nor does a block chance of 0 (only the location and defense rolls)");
 		}
 		{
 			defender_profile unarmored;
@@ -449,6 +548,14 @@ namespace hb::server
 			check(plain.damage == raw_twenty && rolls.draws() == 1 && !plain.location.has_value(),
 			      "location: a player cut alike everywhere (unarmored) draws no location roll");
 		}
+		// 14. The expected cut per landed hit: weights 35/20/15/10/20, plate 37, tower 35, shield share 17.
+		constexpr int average_with_shield = 22; // (35 x 72 + 20 x 23 + 15 x 23 + 10 x 23 + 20 x 47) / 200 = 22.475
+		constexpr int average_without_shield = 11; // 35 x (13 + 37) / (80 x 2) = 10.94, the shield's 20 handed back
+		check(defense_average_of(rules, armored) == average_with_shield,
+		      "defense average: plate 37 + tower 35 over the 100 weights -> 22");
+		check(defense_average_of(rules, bare) == average_without_shield,
+		      "defense average: plate 37 and no shield over the 80 weights -> 11");
+		check(defense_average_of(rules, defender_profile{}) == 0, "defense average: an unarmored player -> 0");
 		return check.ok();
 	}
 #endif
