@@ -246,6 +246,19 @@ namespace hb::client
 			in_game_screen::check_object_animations(m_object_sprites, m_tree_sprites);
 #endif
 		}});
+		m_loading_stages.push_back(loading_stage{"loading.step_world_tables", [this]()
+		{
+			// the water and grass tile tables, once a session: a map entry never parses them (HB-0768). Only what the
+			// graphics settings want; a setting turned on later reads its table then.
+			if (m_screen_context->graphics.animated_water)
+			{
+				m_world_assets->ensure_water_table(*m_assets);
+			}
+			if (m_screen_context->graphics.grass)
+			{
+				m_world_assets->ensure_grass_table(*m_assets);
+			}
+		}});
 		m_loading_stages.push_back(loading_stage{"loading.step_effects", [this, &target]()
 		{
 			// the effect catalogue and its per-pixel lightmap bake: under the bar, never on map entry or a first

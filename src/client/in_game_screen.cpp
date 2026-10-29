@@ -786,8 +786,8 @@ namespace hb::client
 			// keeps nothing; turned on later, the world draw reads the map then (draw_map's caller)
 			if (m_context.graphics.animated_water)
 			{
-				ensure_water_tiles();
-				m_water.reset(m_map, sheets, m_water_tiles);
+				m_context.world.ensure_water_table(m_context.archives); // read at loading; this is the fallback
+				m_water.reset(m_map, sheets, m_context.world.water_table);
 			}
 			else
 			{
@@ -798,7 +798,7 @@ namespace hb::client
 			m_grass_presses.clear();
 			if (m_context.graphics.grass)
 			{
-				ensure_grass_tiles(); // once a session: its read lands in the map load, never in a drawn frame
+				m_context.world.ensure_grass_table(m_context.archives); // read at loading; this is the fallback
 			}
 			sheets.trim(); // the atlas holds its copy now, so the cache may drop what is over its budget
 #ifdef DEF_CLAUDE_TESTING
@@ -846,17 +846,6 @@ namespace hb::client
 		m_fish.clear();
 		m_grass.clear();
 		m_grass_presses.clear();
-	}
-
-	void in_game_screen::ensure_water_tiles()
-	{
-		// read once per session, on the first map that wants animated water; a bad table stays bad (logged once)
-		if (m_water_tiles_read)
-		{
-			return;
-		}
-		m_water_tiles_read = true;
-		static_cast<void>(m_water_tiles.load(m_context.archives.read_data(water_tiles::data_entry)));
 	}
 
 	void in_game_screen::load_map_objects()
@@ -2456,8 +2445,8 @@ namespace hb::client
 							// turned on mid-map: the rocky tiles' art is read now, past the load's trim. The
 							// decode is the player's own choice, so it is scoped as a load, not reported as a hitch
 							const tile_sheet_load_scope load_scope;
-							ensure_water_tiles();
-							m_water.reset(m_map, m_context.world.tiles, m_water_tiles);
+							m_context.world.ensure_water_table(m_context.archives);
+							m_water.reset(m_map, m_context.world.tiles, m_context.world.water_table);
 							m_context.world.tiles.trim();
 						}
 						const bool water_shown = m_water.prepare(target, m_camera.origin_x(), m_camera.origin_y(),

@@ -1,4 +1,4 @@
-## A cleaner death dialog
+## Faster entry into the world
 
 **Fixed**
-- The "You Have Died" window no longer shows an empty scrollbar.
+- Entering the world, and coming back in after leaving it, no longer pauses while grass and water data are loaded.
