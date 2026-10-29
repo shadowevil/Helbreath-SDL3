@@ -1,7 +1,7 @@
 {
   "id": "HB-0771",
   "summary": "Character window: an Attributes tab with inline +/- replaces the footer Level-Up button and the attributes dropdown",
-  "status": "in_progress",
+  "status": "done",
   "severity": "low",
   "owner_area": "client",
   "target_patch": "next",
@@ -11,11 +11,13 @@
   ],
   "author": "user",
   "created": "2026-10-29T13:44:06Z",
-  "updated": "2026-10-29T13:44:06Z",
+  "updated": "2026-10-29T14:07:21Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "64f966ec"
+    ],
     "files": [],
     "tickets": []
   },
-  "body": "User, 2026-10-29: \"It is kind of difficult to see the attributes area in the character dialog. Can we find a better place for the level up button\". Chosen: \"Own tab in Character\" - an Attributes tab (with the unspent count in its title) beside Professions; the seven stats as large rows with -/+ inline, points to spend at the top, Reset/Apply; the footer Level-Up button and the attributes dropdown entry are removed.\n"
+  "body": "User, 2026-10-29: \"It is kind of difficult to see the attributes area in the character dialog. Can we find a better place for the level up button\". Chosen: \"Own tab in Character\" - an Attributes tab (with the unspent count in its title) beside Professions; the seven stats as large rows with -/+ inline, points to spend at the top, Reset/Apply; the footer Level-Up button and the attributes dropdown entry are removed.\n\n## Evidence (2026-10-29)\n- Debug solution build clean; review PASS (low findings only); world self-test PASS.\n- Bridge-verified on pool03:\n  - Attributes tab: stage, Reset and Apply all work (STR 30->32, AGI 20->21, unspent 7->4).\n  - The HUD Character button opens the window on the Attributes tab.\n  - The hand slots are swapped.\n  - Block Chance is 20% with a Tower Shield at Shield skill 0, which matches the new formula.\n- Screenshots: build/screenshots/HB-0771/ (08, 09, 10, 01).\n- Commit 64f966ec on dev-47-combat-stats (local).\n"
 }
