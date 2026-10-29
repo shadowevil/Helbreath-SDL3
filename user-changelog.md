@@ -1,4 +1,4 @@
-## Fishing has a description
+## Faster entry into the world
 
 **Fixed**
-- The Fishing profession now shows a description like the other professions.
+- Entering the world, and coming back in after leaving it, no longer pauses while grass and water data are loaded.

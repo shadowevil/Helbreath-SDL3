@@ -2302,13 +2302,8 @@ namespace hb::client
 		tile_atlas m_tiles;
 		water_surface m_water; // the map's water mask, baked per chunk, and the pass that ripples it
 		water_fish m_fish;     // the ambient fish it draws under its surface (HB-0721)
-		water_tiles m_water_tiles; // which tiles show water (data/water_tiles.json), read by ensure_water_tiles
-		bool m_water_tiles_read = false;
-		void ensure_water_tiles();
-		grass_tiles m_grass_tiles; // which tiles grow grass and the look (data/grass_tiles.json), read once
-		grass_field m_grass; // the grass blades (HB-0742), baked per chunk, swayed and drawn after the sprites; after
-		                     // the table it points at, so it goes first
-		bool m_grass_tiles_read = false;
+		// the water and grass tables live in world_assets (read once per session, at the loading screen)
+		grass_field m_grass; // the grass blades (HB-0742), baked per chunk, swayed and drawn after the sprites
 		bool m_grass_live = false; // this frame draws grass (set at the ground pass, read after the sprites)
 		bool m_effects_after_grass = false; // HB-0747: this frame's effect art waits for the blades (draw_world_sprites)
 		bool m_smoke_after_grass = false;   // HB-0747: and the teleport smoke with it, cut by the depth stamp
@@ -2316,7 +2311,6 @@ namespace hb::client
 		// they were made for: turned off they all go, High to Standard its late layer goes
 		bool m_grass_gpu_held = false;
 		grass_quality m_grass_gpu_quality = grass_quality::standard;
-		void ensure_grass_tiles();
 		// HB-0742: the grass under the view, its ground copy and tint (straight after the ground)
 		void prepare_grass(renderer& target, double frame_seconds);
 		// the bodies standing in the grass, from this frame's draw list, for the next frame's fill (a frame behind, so

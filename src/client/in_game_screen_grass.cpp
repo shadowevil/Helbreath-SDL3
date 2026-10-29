@@ -3,6 +3,7 @@
 #include "graphics_settings.h"
 #include "object_animations.h" // is_tree: grass grows under a canopy
 #include "shared/util/log.h"
+#include "world_assets.h" // the grass table lives there
 
 #include <algorithm>
 #include <chrono>
@@ -14,29 +15,6 @@
 namespace hb::client
 {
 
-	namespace
-	{
-		// the table read is a one-off on the frame that first wants grass: say so only when it costs a visible hitch
-		constexpr double grass_table_report_ms = 50.0;
-	}
-
-	void in_game_screen::ensure_grass_tiles()
-	{
-		// read once per session, on the first map that wants grass; a bad table stays bad (logged once)
-		if (m_grass_tiles_read)
-		{
-			return;
-		}
-		m_grass_tiles_read = true;
-		const auto start = std::chrono::steady_clock::now();
-		static_cast<void>(m_grass_tiles.load(m_context.archives.read_data(grass_tiles::data_entry)));
-		const double spent = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
-		if (spent >= grass_table_report_ms)
-		{
-			hb::log::info("grass: tile table read {:.1f} ms", spent);
-		}
-	}
-
 	bool in_game_screen::object_blocks_grass_roots(const map_object& object) const
 	{
 		// sim.js rootAllowed, at the painter's view options: trees never (the depth test hides what is behind a
@@ -45,7 +23,7 @@ namespace hb::client
 		{
 			return false;
 		}
-		const grass_tiles::view_options& view = m_grass_tiles.view();
+		const grass_tiles::view_options& view = m_context.world.grass_table.view();
 		return object_can_hide(object) ? !view.roots_under_art : view.decals_block_roots;
 	}
 
@@ -195,8 +173,8 @@ namespace hb::client
 		m_grass.set_options({m_context.graphics.grass_density, m_context.graphics.grass_height});
 		if (!m_grass.is_loaded())
 		{
-			ensure_grass_tiles();
-			m_grass.reset(m_map, m_map_name, m_grass_tiles);
+			m_context.world.ensure_grass_table(m_context.archives);
+			m_grass.reset(m_map, m_map_name, m_context.world.grass_table);
 		}
 		// zoomed out past the normal view, a share of the tufts so the blade count stays near the normal view's (the
 		// view's area grows with the zoom squared)
@@ -218,7 +196,7 @@ namespace hb::client
 				m_grass.block_tile(object.tile_x, object.tile_y);
 				continue;
 			}
-			const double weight = displacement ? m_grass_tiles.displace_weight(object.display_id) : 0.0;
+			const double weight = displacement ? m_context.world.grass_table.displace_weight(object.display_id) : 0.0;
 			for (const hb::shared::game::footprint_offset offset : object.footprint)
 			{
 				m_grass.block_tile(object.tile_x + offset.dx, object.tile_y + offset.dy);

@@ -9,11 +9,14 @@
 #include "sprite_collection.h"
 #include "status_overlays.h"
 #include "tile_sheet_cache.h"
+#include "grass_tiles.h"
+#include "water_tiles.h"
 
 #include "shared/game/entity_registry.h"
 #include "shared/game/map_repository.h"
 #include "shared/util/log.h"
 
+#include <chrono>
 #include <filesystem>
 #include <optional>
 #include <map>
@@ -24,6 +27,9 @@
 
 namespace hb::client
 {
+
+	// the grass table read is a one-off: say so only when it costs a visible hitch
+	inline constexpr double grass_table_report_ms = 50.0;
 
 	// Where a map's .map file sits under the runtime asset root.
 	inline constexpr std::string_view map_data_directory = "data";
@@ -70,6 +76,35 @@ namespace hb::client
 			return std::nullopt;
 		}
 
+		// Reads data/water_tiles.json once per session (the loading screen asks; a map load is the fallback). A bad
+		// table stays bad and is logged once, by the reader.
+		void ensure_water_table(const asset_archives& from)
+		{
+			if (water_table_read)
+			{
+				return;
+			}
+			water_table_read = true;
+			static_cast<void>(water_table.load(from.read_data(water_tiles::data_entry)));
+		}
+
+		// Reads data/grass_tiles.json once per session; reports its cost only when it is a visible hitch.
+		void ensure_grass_table(const asset_archives& from)
+		{
+			if (grass_table_read)
+			{
+				return;
+			}
+			grass_table_read = true;
+			const auto start = std::chrono::steady_clock::now();
+			static_cast<void>(grass_table.load(from.read_data(grass_tiles::data_entry)));
+			const double spent = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+			if (spent >= grass_table_report_ms)
+			{
+				hb::log::info("grass: tile table read {:.1f} ms", spent);
+			}
+		}
+
 		world_assets(const world_assets&) = delete;
 		world_assets& operator=(const world_assets&) = delete;
 
@@ -85,6 +120,10 @@ namespace hb::client
 		sprite_collection mastery_icon_sheet{"mastery_icons"}; // the Skills and Mastery window's icons
 		bool mastery_icons_tried = false; // attempted once, whatever the outcome
 		light_bakes lights;
+		water_tiles water_table;                          // which tiles show water (data/water_tiles.json)
+		bool water_table_read = false;                    // attempted once, whatever the outcome
+		grass_tiles grass_table;                          // which tiles grow grass and the look (data/grass_tiles.json)
+		bool grass_table_read = false;                    // attempted once, whatever the outcome
 	};
 
 } // namespace hb::client

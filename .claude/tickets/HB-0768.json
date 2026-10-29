@@ -1,7 +1,7 @@
 {
   "id": "HB-0768",
   "summary": "Entering the world hitches ~1.2 s on Debug: grass tile table read 554 ms on the first frame, water scan 137 ms, atlas build 1128 ms",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "client",
   "target_patch": "next",
@@ -11,7 +11,7 @@
   ],
   "author": "user",
   "created": "2026-10-29T02:01:16Z",
-  "updated": "2026-10-29T02:03:30Z",
+  "updated": "2026-10-29T02:14:25Z",
   "links": {
     "commits": [],
     "files": [
