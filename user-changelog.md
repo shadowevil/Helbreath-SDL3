@@ -1,4 +1,4 @@
-## A cleaner death dialog
+## Fishing has a description
 
 **Fixed**
-- The "You Have Died" window no longer shows an empty scrollbar.
+- The Fishing profession now shows a description like the other professions.

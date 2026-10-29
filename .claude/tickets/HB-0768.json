@@ -1,0 +1,23 @@
+{
+  "id": "HB-0768",
+  "summary": "Entering the world hitches ~1.2 s on Debug: grass tile table read 554 ms on the first frame, water scan 137 ms, atlas build 1128 ms",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    2,
+    4
+  ],
+  "author": "user",
+  "created": "2026-10-29T02:01:16Z",
+  "updated": "2026-10-29T02:03:30Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/client/in_game_screen_grass.cpp"
+    ],
+    "tickets": []
+  },
+  "body": "User, 2026-10-28: \"It appears our entering the game has started to lag.\" / \"Not by much - at least on debug\".\n\nMeasured (Debug, client.log, ShadowEvil entering elvinecity at 21:00:25):\n- server side is fast: preload read 11.9 ms, preload -> player entered 109 ms.\n- client: \"entered world\" 25.318 -> map ready 26.499 = ~1.18 s, of which\n  - grass: tile table read 554.5 ms (one-off per session, on the first frame that wants grass; in_game_screen_grass.cpp ensure_grass_tiles)\n  - water surface map scan 137.5 ms\n  - atlas build (incl. sheet decode) 1127.9 ms total (map read + sheet directory 51.8 ms)\nRelease not measured yet (performance_measurement.md requires both). No older baseline in the log, so \"started to\" is unverified as a regression.\nCandidate: do the one-off grass table read during asset loading (before assets_ready) instead of the first in-world frame.\n\n## Audit (client agent, read-only, 2026-10-28; PM verified finding 1)\nDebug world entry ~1.18 s main thread: grass table 554.5 ms (47%), ground atlas ~436 ms (derived), water scan 137.5 ms, map read 51.8 ms, minimap ~13 ms.\nDefects:\n1. VERIFIED: grass (in_game_screen_grass.cpp:21-37) and water (in_game_screen.cpp:851) tables are re-parsed on EVERY world entry, not once a session: their read flags are in_game_screen members (in_game_screen.h:2306/2311) and character_select_screen.cpp:643 builds a new in_game_screen per entry. Fix: hold both tables in a session-lifetime owner (world_assets / screen_context).\n2. The grass parse (nlohmann parse + per-tile hex rows, grass_tiles.cpp:90-160, 298) runs on the main thread in load_world_map; belongs at loading or on the tile_sheet_cache worker.\nIdeas: cache water masks per tile id for the session (water_surface.cpp:195-314); holiday overlay also reloads per in_game_screen; warm lazy SPIR-V / shadow casters (~320 ms after the first frame, derived) at loading.\nRelease not measured.\n"
+}

@@ -1,7 +1,7 @@
 {
   "id": "HB-0762",
   "summary": "Fishing profession has no profession.fishing.description localization row (0131 seeded only the name)",
-  "status": "open",
+  "status": "in_review",
   "severity": "low",
   "owner_area": "sql",
   "target_patch": "next",
@@ -11,7 +11,7 @@
   ],
   "author": "pm",
   "created": "2026-10-28T22:34:54Z",
-  "updated": "2026-10-28T22:36:02Z",
+  "updated": "2026-10-29T01:58:25Z",
   "links": {
     "commits": [],
     "files": [

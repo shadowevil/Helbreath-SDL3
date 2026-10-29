@@ -1,6 +1,6 @@
-## Death dialog: no empty scrollbar (HB-0766)
+## Fishing profession description (HB-0762)
 
-### Client
+### SQL
 
-**Fixed**
-- HB-0766: the "You Have Died" dialog no longer draws an empty scrollbar track. `revive_dialog::page_content_height` reported 76 px (panel height minus a guessed 44 px headroom), taller than the real interior viewport, so `scroll_view` counted it as overflowing. It now reports 0 through one `fits_viewport` constant (the dialog lays out against the viewport itself), replacing `viewport_headroom` and `content_region_height`. The dialog base was correct and is unchanged; the Settings Hotkeys tab still shows its scrollbar when it overflows.
+**Added**
+- HB-0762: `0157_fishing_description.sql` seeds `profession.fishing.description` (enUS, "Cast a line with a fishing pole into water to catch fish."), which 0131 left out; same upsert shape as 0122/0131. `db_migrate_verify.py` passes and `check_server_lang_keys.py` reports 0 missing (702 keys).
