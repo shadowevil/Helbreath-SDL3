@@ -1,7 +1,7 @@
 {
   "id": "HB-0770",
   "summary": "Combat stats: 1999 hit ratio vs dodge, per-location armor %, flat defense, critical damage %, for players and creatures",
-  "status": "in_progress",
+  "status": "in_review",
   "severity": "medium",
   "owner_area": "server",
   "target_patch": "next",
@@ -11,7 +11,7 @@
   ],
   "author": "user",
   "created": "2026-10-29T02:29:25Z",
-  "updated": "2026-10-29T17:51:01Z",
+  "updated": "2026-10-29T18:19:39Z",
   "links": {
     "commits": [],
     "files": [
