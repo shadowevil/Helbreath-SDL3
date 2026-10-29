@@ -35,8 +35,7 @@ namespace hb::client
 	private:
 		static constexpr int panel_width = 240;
 		static constexpr int panel_height = 120;
-		static constexpr int viewport_headroom = 44; // keeps the content under the interior viewport: no scrollbar
-		static constexpr int content_region_height = panel_height - viewport_headroom;
+		static constexpr int fits_viewport = 0; // reported height: never exceeds any viewport, so no scroll track
 		static constexpr int line_gap = 2;       // extra px between wrapped message lines
 		static constexpr int message_top_pad = 8;
 
