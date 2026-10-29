@@ -8,6 +8,7 @@
 #include "shared/game/ranged_attack.h"
 #include "shared/game/skill_curve.h"
 #include "shared/game/spell.h"
+#include "shared/game/swing_mastery.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -23,6 +24,20 @@
 
 namespace hb::server
 {
+
+	namespace
+	{
+		// The shared swing rule's view of an item definition; the callers skip a broken item before asking.
+		hb::shared::game::swing_item swing_item_of(const item_definition& def, bool broken)
+		{
+			return {.held = true,
+			        .item_type = def.item_type,
+			        .damage_max = def.damage_max,
+			        .mastery_id = def.mastery_id,
+			        .ranged = hb::shared::game::is_ranged_weapon(def.item_type, def.ammo_sub_type),
+			        .broken = broken};
+		}
+	} // namespace
 
 	void world_runtime::load_mastery_roster()
 	{
@@ -275,14 +290,20 @@ namespace hb::server
 				continue;
 			}
 			const item_definition* weapon = m_items.definition_of(static_cast<int>(worn.item_id));
-			if (weapon != nullptr && weapon->item_type == static_cast<int>(hb::shared::game::item_type::weapon) &&
-			    !hb::shared::game::is_ranged_weapon(weapon->item_type, weapon->ammo_sub_type) &&
-			    weapon->damage_max > 0)
+			// Melee only here: the bow is not drawn (bow_drawn false), the shared rule picks the swinging weapon.
+			if (weapon != nullptr && hb::shared::game::trains_swing(swing_item_of(*weapon, false), false))
 			{
 				return weapon->mastery_id;
 			}
 		}
 		return hand_to_hand_mastery_id;
+	}
+
+	bool world_runtime::critical_mastery_full(const client_session& session, const item_definition* bow) const
+	{
+		const int mastery_id =
+			bow != nullptr ? hb::shared::game::swing_mastery_id(swing_item_of(*bow, false), true) : melee_mastery_of(session);
+		return hb::shared::game::critical_mastery_full(mastery_value(session, mastery_id));
 	}
 
 	const item_definition* world_runtime::equipped_shield(const client_session& session) const

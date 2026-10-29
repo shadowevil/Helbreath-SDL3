@@ -677,7 +677,7 @@ namespace hb::shared::schema::models
 				t.integer("damage_min").defaults("0");
 				t.integer("damage_max").defaults("0");
 				t.integer("defense").defaults("0");
-				// A shield's block chance in percent at Shield mastery 100, before bonuses; only a shield uses it (HB-0770).
+				// A shield's own block chance in percent at Shield mastery 0 (mastery and bonuses raise it); only a shield uses it (HB-0770).
 				t.integer("block_chance").defaults("0").check("block_chance BETWEEN 0 AND 100");
 				// The masteries.id this item trains when used (HB-0489); 0 = Hand to hand, -1 = not applicable (HB-0490), both real rows.
 				t.integer("mastery_id").defaults("-1").check("mastery_id >= -1");

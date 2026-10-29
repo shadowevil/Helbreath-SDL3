@@ -3353,7 +3353,8 @@ namespace hb::client
 				}
 				if (m_critical_strike_count.has_value() && *m_critical_strike_count > 0)
 				{
-					draw_critical_count(target, hud_scale_rect(t, hud_stance_rect()), *m_critical_strike_count);
+					draw_critical_count(target, hud_scale_rect(t, hud_stance_rect()), *m_critical_strike_count,
+					                    !weapon_mastery_full());
 				}
 				if (hud_stance_rect().contains(hover_x, hover_y))
 				{
@@ -3589,7 +3590,7 @@ namespace hb::client
 		return {};
 	}
 
-	void in_game_screen::draw_critical_count(renderer& target, const rect& frame, int count)
+	void in_game_screen::draw_critical_count(renderer& target, const rect& frame, int count, bool dimmed)
 	{
 		font& body = m_context.font_combat;
 		const std::string text = std::to_string(count);
@@ -3605,13 +3606,28 @@ namespace hb::client
 		// the glyphs' baseline, not the line box, floors on the frame's bottom edge
 		const float y = static_cast<float>(frame.y + frame.height) - hud_critical_count_bottom_inset * frame_scale -
 		                body.get_ascent() * glyph_scale;
-		rich_text::draw_span(target, digits, digits.text, face_set, x, y, ui_colors::critical_count_text,
-		                     ui_colors::text_shadow);
+		rich_text::draw_span(target, digits, digits.text, face_set, x, y,
+		                     dimmed ? ui_colors::critical_count_text_dim : ui_colors::critical_count_text,
+		                     dimmed ? ui_colors::critical_count_shadow_dim : ui_colors::text_shadow);
 	}
 
 	bool in_game_screen::critical_strike_held() const
 	{
-		return !m_critical_strike_count.has_value() || *m_critical_strike_count > 0;
+		return weapon_mastery_full() && (!m_critical_strike_count.has_value() || *m_critical_strike_count > 0);
+	}
+
+	bool in_game_screen::weapon_mastery_full() const
+	{
+		// read live from the mastery snapshot (the skills dialog's source); an absent entry is 0
+		const int skill = game::swing_mastery_id(wielded_swing_item(), m_player.is_combat_stance());
+		for (const hb::shared::net::character_mastery_entry& held : m_character_masteries)
+		{
+			if (static_cast<int>(held.mastery_id) == skill)
+			{
+				return game::critical_mastery_full(held.mastery);
+			}
+		}
+		return game::critical_mastery_full(0);
 	}
 
 	std::vector<chat_value_candidate> in_game_screen::item_ref_candidates() const

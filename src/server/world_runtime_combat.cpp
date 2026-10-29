@@ -1031,8 +1031,10 @@ namespace hb::server
 		std::uint8_t attack_type =
 			((bow != nullptr && request.attack_type == attack_type_dash) || peace_with_bow) ? attack_type_basic
 			                                                                                 : request.attack_type;
-		// A critical needs one held (HB-0424); with none it goes out as a basic swing, seamlessly.
-		if (attack_type == attack_type_critical && session.critical_strikes <= 0)
+		// A critical needs one held (HB-0424) and full mastery in the weapon's skill (HB-0774, user 2026-10-29); lacking
+		// either it goes out as a basic swing, seamlessly, and no charge is spent (the spend below keys on attack_type).
+		if (attack_type == attack_type_critical &&
+		    (session.critical_strikes <= 0 || !critical_mastery_full(session, bow)))
 		{
 			attack_type = attack_type_basic;
 		}

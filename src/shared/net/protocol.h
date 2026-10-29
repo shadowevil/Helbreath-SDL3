@@ -2125,8 +2125,8 @@ namespace hb::shared::net
 		// APPENDED (HB-0750), last on the row: items.profession_id, the profession a gathering tool serves (the
 		// tooltip names it); 0 = none (NULL)
 		std::uint16_t profession_id = 0;
-		// APPENDED (HB-0770), last on the row: items.block_chance, a SHIELD's block % at Shield mastery 100 before
-		// bonuses (0 on every other item)
+		// APPENDED (HB-0770), last on the row: items.block_chance, a SHIELD's own block % at Shield mastery 0, before
+		// mastery and bonuses (0 on every other item)
 		std::uint8_t block_chance = 0;
 	};
 

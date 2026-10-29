@@ -402,6 +402,19 @@ namespace hb::server
 		const bool unlimited_was = sim.m_combat.critical_strikes_unlimited;
 		sim.m_combat.critical_strikes_unlimited = false;
 		player.critical_strikes = 1;
+		// HB-0774: below full mastery a critical request goes out as a basic swing and keeps the held charge.
+		constexpr int partial_mastery = net::mastery_max - 1;
+		check(sim.set_mastery(player, trained_mastery_id, partial_mastery, 0), "pending swings: the sword's mastery is set");
+		at += between_swings;
+		mark = mark_now();
+		swing(at, attack_type_critical);
+		const bool charge_kept = player.critical_strikes == 1;
+		sim.resolve_pending_swings(at + swing_seconds);
+		seen = self_test_swing_resolutions(player, mark);
+		check(charge_kept && !seen.empty() && seen.front().attack_type == attack_type_basic,
+		      "pending swings: a critical below full mastery lands as a basic swing and keeps the held charge");
+		check(sim.set_mastery(player, trained_mastery_id, net::mastery_max, 0),
+		      "pending swings: the sword's mastery is raised to full");
 		at += between_swings;
 		hp_before = target().current_hp;
 		mark = mark_now();

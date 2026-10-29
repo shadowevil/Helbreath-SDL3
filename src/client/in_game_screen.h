@@ -73,6 +73,7 @@
 
 #include "shared/game/caster_gear.h" // casting_hands - the hand rule the book greys requires_wand spells by
 #include "shared/game/chat_command_id.h" // chat_command_id::teleport marks a GM
+#include "shared/game/swing_mastery.h" // swing_item - which mastery a swing uses (client and server agree)
 #include "shared/game/dialogue.h" // offering_kind (the talk-vs-shop offering click routing)
 #include "shared/game/gameobject.h" // gameobject_action / gameobject_dialog_kind (the object hover cursor + window)
 #include "shared/game/holiday.h"
@@ -1573,9 +1574,13 @@ namespace hb::client
 		// The flash's area bloom over the composited world (the over-expose pass), capped by daylight.
 		void draw_pet_flash_blooms(renderer& target);
 		// HB-0424: the critical-strike count centred on the stance face, in the cast name's bold face and backdrop
-		void draw_critical_count(renderer& target, const rect& frame, int count);
+		void draw_critical_count(renderer& target, const rect& frame, int count, bool dimmed);
 		// HB-0424: false only once the server has said none are held; a critical is then never armed or sent
 		bool critical_strike_held() const;
+		// HB-0774: criticals need 100% mastery in the wielded weapon's skill (bare hands: Hand to hand)
+		[[nodiscard]] bool weapon_mastery_full() const;
+		// The item in the right hand or both hands as the shared swing rule reads it (held = false: bare hands).
+		[[nodiscard]] hb::shared::game::swing_item wielded_swing_item() const;
 		// The angel's alpha under its summon flash: hidden at the peak, revealed as the flash fades.
 		[[nodiscard]] double pet_flash_level(const pet& subject) const;
 		// A lit tier's ground light (the lifted pool, HB-0397) and the base tier's shadow pool.

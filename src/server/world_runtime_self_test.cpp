@@ -2413,6 +2413,8 @@ namespace hb::server
 		sim.self_test_place(target, centre.x + long_shot_tiles, centre.y);
 		at += between_shots;
 		const int hp_before_critical = target.current_hp;
+		// A critical needs full mastery in the bow's skill (HB-0774).
+		check(sim.set_mastery(player, bow->mastery_id, net::mastery_max, 0), "critical strikes: the bow's mastery is full");
 		player.critical_strikes = 1; // one held (HB-0424), spent by this shot
 		const shot_result critical = shoot(at, attack_type_critical);
 		check(player.critical_strikes == 0, "critical strikes: an accepted critical spends the one held");
@@ -2434,10 +2436,21 @@ namespace hb::server
 		check(is_arrow(downgraded.event) && downgraded.event->attack_type == attack_type_basic &&
 		          player.critical_strikes == 0,
 		      "critical strikes: a critical with none held is shot as a basic, nothing spent");
+		// HB-0774: with one held but the bow's mastery short of full, the critical is shot as a basic and keeps the charge.
+		check(sim.set_mastery(player, bow->mastery_id, net::mastery_max - 1, 0), "critical strikes: the bow's mastery is lowered");
+		player.critical_strikes = 1;
+		at += between_shots;
+		const shot_result partial_critical = shoot(at, attack_type_critical);
+		static_cast<void>(land(at + delay_seconds(long_shot_tiles)));
+		check(is_arrow(partial_critical.event) && partial_critical.event->attack_type == attack_type_basic &&
+		          player.critical_strikes == 1,
+		      "critical strikes: a critical below full mastery is shot as a basic and keeps the held charge");
+		check(sim.set_mastery(player, bow->mastery_id, net::mastery_max, 0), "critical strikes: the bow's mastery is full again");
+		player.critical_strikes = 0;
 		sim.m_combat.physical.critical_flat_min = seeded_bonus;
 		sim.self_test_place(target, centre.x + shot_tiles, centre.y);
 
-		constexpr int shots_from_second_stack = 1; // the downgraded critical; the critical itself spent none
+		constexpr int shots_from_second_stack = 2; // the two downgraded criticals; the critical itself spent none
 		// 5. NO AMMO (the arrows moved to storage): the draw is announced, nothing spent, worn, dealt or scheduled.
 		held(second_stack_guid)->location = location_storage;
 		const int hp_before_dry = target.current_hp;

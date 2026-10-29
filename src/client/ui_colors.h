@@ -26,6 +26,9 @@ namespace hb::client::ui_colors
 	inline constexpr color text_shadow{5, 5, 5, 255};
 	// HB-0424: the critical-strike count on the stance button - white over text_shadow, the cast name's backdrop
 	inline constexpr color critical_count_text{255, 255, 255, 255};
+	// HB-0774: the same count while the wielded weapon's mastery is below 100 - faded, still readable
+	inline constexpr color critical_count_text_dim{255, 255, 255, 110};
+	inline constexpr color critical_count_shadow_dim{5, 5, 5, 110};
 
 	// REMAKE: light body text for the stone panel (the original drew plain black, no shadow).
 	inline constexpr color panel_body{244, 238, 222, 255};

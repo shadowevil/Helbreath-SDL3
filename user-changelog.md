@@ -10,6 +10,7 @@
 
 **Changed**
 - Critical strikes add a bonus that grows a little with your level.
+- Critical strikes need 100% mastery in the weapon you are using (Hand to Hand when bare-handed); below that your critical count shows faded and attacks land as normal swings.
 - Defense Shield and Greater Defense Shield now absorb a share of physical damage.
 - Chain Hose is worn on the legs; anyone wearing it finds it back in their bag.
 - The Character tab's stat lists are taller, and your weapon and shield slots have swapped sides.

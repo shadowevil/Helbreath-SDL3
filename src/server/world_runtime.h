@@ -35,6 +35,7 @@
 #include "shared/game/shop.h"
 #include "shared/game/spawn.h"
 #include "shared/game/spell.h"
+#include "shared/game/swing_mastery.h"
 #include "shared/net/cache_service.h"
 #include "shared/net/connection.h"
 #include "shared/net/protocol.h"
@@ -3629,7 +3630,8 @@ namespace hb::server
 		// HB-0645: the shared curve (shared/game/skill_curve.h) over the mastery span, progress in whole units.
 		static constexpr hb::shared::game::skill_curve mastery_curve{
 			.span = hb::shared::net::mastery_max, .step_cost_floor = mastery_step_cost_floor, .progress_scale = 1};
-		static constexpr int hand_to_hand_mastery_id = 0;   // an unarmed swing's mastery (masteries id 0)
+		// An unarmed swing's mastery; the rule lives in shared/game/swing_mastery.h, this keeps the short name here.
+		static constexpr int hand_to_hand_mastery_id = hb::shared::game::hand_to_hand_mastery_id;
 		// What one advance did: the new value and its carried-over progress.
 		struct mastery_advance
 		{
@@ -3655,6 +3657,9 @@ namespace hb::server
 		[[nodiscard]] int mastery_for_gain(mastery_gain_type gain, int element = any_element) const;
 		// The attack mastery of the worn melee weapon (items.mastery_id), Hand to hand when none is worn or it broke.
 		[[nodiscard]] int melee_mastery_of(const client_session& session) const;
+		// HB-0774: a critical needs 100% in the mastery the swing trains - `bow`'s, else the worn melee weapon's (Hand
+		// to hand bare-handed), the same pick as the hit ratio.
+		[[nodiscard]] bool critical_mastery_full(const client_session& session, const item_definition* bow) const;
 		// A mastery's value 0..100, 0 when not held (held_mastery inserts, so it cannot serve a const read).
 		[[nodiscard]] int mastery_value(const client_session& session, int mastery_id) const;
 		// The worn shield's definition, nullptr when none (item_sub_type::shield).

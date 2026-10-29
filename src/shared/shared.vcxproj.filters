@@ -257,6 +257,9 @@
     <ClInclude Include="game\ranged_attack.h">
       <Filter>helbreath\game\combat</Filter>
     </ClInclude>
+    <ClInclude Include="game\swing_mastery.h">
+      <Filter>helbreath\game\combat</Filter>
+    </ClInclude>
     <ClInclude Include="game\character_creation.h">
       <Filter>helbreath\game\entities</Filter>
     </ClInclude>

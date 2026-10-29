@@ -1,0 +1,25 @@
+{
+  "id": "HB-0774",
+  "summary": "Critical strikes need 100% mastery in the equipped weapon; HUD count dims below it",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    2,
+    13,
+    4,
+    8
+  ],
+  "author": "user",
+  "created": "2026-10-29T20:20:10Z",
+  "updated": "2026-10-29T20:43:40Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0424"
+    ]
+  },
+  "body": "User 2026-10-29: \"It appears I am able to crit even though I don't have 100% mastery - critical strike activation should only be awarded once hitting 100% mastery. If we have a weapon equipped that we don't have 100% mastery for, the critical strike number should show a faded/dim number but still be readable.\"\n\n- Server: a critical request is sent out as a basic swing unless the wielder's mastery in the equipped weapon's skill is 100% (bare hands: the hand-attack skill; bow: archery). Gate beside the held-count check in world_runtime_combat.cpp (~1035).\n- Client: the HUD critical count is drawn dimmed (still readable) while the equipped weapon's mastery is under 100%; the crit input path treats it as unavailable.\n"
+}
