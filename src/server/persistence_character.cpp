@@ -168,6 +168,18 @@ namespace hb::server
 				                                  stored.integer("direction")};
 			}
 
+			const auto jail = source.select(schema_kind::player, std::string(character_jail_table),
+			                                {"map_id", "remaining_seconds"}, by_character);
+			if (!jail.has_value())
+			{
+				return stored_character_status::read_failed;
+			}
+			if (!jail->empty())
+			{
+				const strict_row stored(*jail, (*jail)[0]);
+				loaded.jail = stored_jail{stored.integer("map_id"), stored.integer("remaining_seconds")};
+			}
+
 			const auto items = source.select(schema_kind::player, std::string(player_items_table),
 			                                 {"guid", "item_id", "quantity", "location", "worn_slot", "pos_x", "pos_y", "pos_z",
 			                                  "current_durability", "usage_count", "is_soulbound", "color_id"},

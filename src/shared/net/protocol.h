@@ -266,6 +266,8 @@ namespace hb::shared::net
 		spell_forgotten = 0x0235, // server -> the OWNER ONLY: a GM /forgetspell took this spell from the book
 		// HB-0751 (layout at the struct). Id MEASURED free on 2026-10-27.
 		holiday_changed = 0x0236, // server -> every in-world session: the active holiday changed
+		// HB-0767 (layout at the struct). Id MEASURED free on 2026-10-28.
+		jail_status = 0x0239, // server -> the JAILED PLAYER ALONE: seconds left on the jail lock, or the release countdown (phase byte)
 #ifdef DEF_CLAUDE_TESTING
 		// Debug-only id. Every id is explicit, so Release keeps every other id unchanged. Compiled on both sides in
 		// Debug builds only.
@@ -615,7 +617,7 @@ namespace hb::shared::net
 		hb::shared::game::appearance look{};
 		std::uint16_t level = 1;
 		std::vector<worn_item> worn;   // equipped pieces, for the dressed slot-doll
-		std::string map_name;          // raw internal map id the character last stood on (e.g. "aresden")
+		std::string map_name;          // raw internal map id the character last stood on (e.g. "aresdencity")
 	};
 
 	// A character-creation archetype preset from the archetype_presets cache resource; the name is INTERNAL and
@@ -925,6 +927,27 @@ namespace hb::shared::net
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<world_enter_response> deserialize(const message& received);
+	};
+
+	// Server -> the jailed player ALONE (HB-0767): the jail lock's remaining time, whole seconds rounded up so a live
+	// sentence never reads 0. Sent when the lock starts, at world entry with a restored lock, again when a prisoner
+	// found off the jail map is returned to it, as {5, releasing} when the sentence ends, and as {0, 0} (hide) once the
+	// player is warped home. The client counts down from the last value and draws it over its
+	// own head; every message resyncs. Body: u32 remaining_seconds, u8 phase. phase 0 = locked (remaining_seconds is the
+	// sentence left; {0, 0} hides the label), 1 = releasing (the sentence is over; the server warps the player to their
+	// home town when remaining_seconds, the 5 s countdown, runs out).
+	struct jail_status
+	{
+		static constexpr message_id id = message_id::jail_status;
+
+		static constexpr std::uint8_t phase_locked = 0;
+		static constexpr std::uint8_t phase_releasing = 1;
+
+		std::uint32_t remaining_seconds = 0;
+		std::uint8_t phase = phase_locked;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<jail_status> deserialize(const message& received);
 	};
 
 	// Server -> every in-world session (HB-0751): the active holiday changed (date rollover or the GM /holiday). Layout:
@@ -3353,6 +3376,8 @@ namespace hb::shared::net
 		fishing_not_water = 56,    // refused: the aimed point is not a water tile
 		fishing_out_of_range = 57, // refused: the aimed point is beyond the attack reach circle
 		fishing_bag_full = 58,     // refused: the cast only; the bag has room for no fish the catch table holds
+		// HB-0767: a jail holds its prisoner for 3 minutes; a pad or Recall inside it is refused with this.
+		map_locked = 59,           // refused: the jail lock has not run out yet
 	};
 
 	// Server -> client: a brief reason an action was rejected (drop onto a full tile, pickup with a full bag,

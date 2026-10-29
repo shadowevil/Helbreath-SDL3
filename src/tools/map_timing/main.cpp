@@ -4,6 +4,7 @@
 
 #include "shared/game/map_file.h"
 #include "shared/util/log.h"
+#include "tools/common/map_lookup.h"
 
 #include <hba/archive.h>
 
@@ -28,8 +29,12 @@ namespace hb::tools
 			return exit_bad_arguments;
 		}
 
-		const std::filesystem::path map_path =
-			opts.asset_root / "data" / "maps" / (opts.map_name + ".map");
+		const std::optional<std::filesystem::path> found_map = find_map_file(opts.asset_root / "data" / "maps", opts.map_name);
+		if (!found_map.has_value())
+		{
+			return exit_missing_map;
+		}
+		const std::filesystem::path& map_path = *found_map;
 		const std::filesystem::path archive_path = opts.asset_root / "data" / opts.archive_name;
 
 		hb::log::info("map_timing - {} build, {} repeat(s)", build_configuration(), opts.repeats);

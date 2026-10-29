@@ -251,10 +251,9 @@ namespace hb::server
 
 	bool world_runtime::teleport_allowed(const client_session& session, const map_teleport& teleport) const
 	{
-		// No requirements yet; the one hook for future per-teleport and map-entry gates.
-		static_cast<void>(session);
+		// The one hook for per-teleport and map-entry gates. Today: the jail lock (HB-0767).
 		static_cast<void>(teleport);
-		return true;
+		return !jail_locked(session);
 	}
 
 	bool world_runtime::perform_warp(client_session& session, const map_teleport& teleport, warp_landing landing)
@@ -417,6 +416,10 @@ namespace hb::server
 			}
 			else
 			{
+				if (jail_locked(session))
+				{
+					send_action_notice(session, hb::shared::net::notice_code::map_locked);
+				}
 				const std::uint32_t key = pack_tile_key(teleport.x, teleport.y);
 				if (session.logged_blocked_teleports.insert(key).second)
 				{

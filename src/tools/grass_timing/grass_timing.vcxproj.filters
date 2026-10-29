@@ -10,6 +10,9 @@
     <Filter Include="helbreath\grass">
       <UniqueIdentifier>{2b7c9e14-6d3a-5f80-a1c5-4e8b0d2f6a39}</UniqueIdentifier>
     </Filter>
+    <Filter Include="helbreath\maps">
+      <UniqueIdentifier>{10c7e2de-da2b-4c51-a9bb-bd974b936686}</UniqueIdentifier>
+    </Filter>
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="main.cpp" />
@@ -32,6 +35,9 @@
     </ClInclude>
     <ClInclude Include="..\..\client\grass_tiles.h">
       <Filter>helbreath\grass</Filter>
+    </ClInclude>
+    <ClInclude Include="..\common\map_lookup.h">
+      <Filter>helbreath\maps</Filter>
     </ClInclude>
   </ItemGroup>
 </Project>

@@ -51,6 +51,7 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="path_bench.h" />
+    <ClInclude Include="..\common\map_lookup.h" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="$(SolutionDir)src\shared\shared.vcxproj">

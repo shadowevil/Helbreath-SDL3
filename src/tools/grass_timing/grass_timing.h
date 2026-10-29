@@ -31,7 +31,7 @@ namespace hb::tools
 		static constexpr int exit_bad_arguments = 2;
 		static constexpr int exit_missing_data = 1;
 		// a grassy farm map, the one the painter's look was tuned on
-		static constexpr std::string_view default_map = "arefarm";
+		static constexpr std::string_view default_map = "afarm";
 		static constexpr std::string_view general_archive = "general.hba";
 		// the client's default camera (zoom 1.25: an 800x600 view) plus the world layer's 2 px margin
 		static constexpr int default_view_width = 802;

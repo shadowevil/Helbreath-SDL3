@@ -1,0 +1,25 @@
+{
+  "id": "HB-0763",
+  "summary": "check_server_lang_keys.py cannot replay join-UPDATE migrations (0151, 0155), so it judges map keys against stale names",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [
+    2,
+    16
+  ],
+  "author": "pm",
+  "created": "2026-10-28T22:36:02Z",
+  "updated": "2026-10-28T22:36:02Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/tools/scripts/check_server_lang_keys.py"
+    ],
+    "tickets": [
+      "HB-0762"
+    ]
+  },
+  "body": ""
+}

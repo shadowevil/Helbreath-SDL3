@@ -1322,6 +1322,8 @@ namespace hb::client
 		// A warp is our own Teleport when it stays on this map and lands on the tile we just aimed a destination spell at.
 		[[nodiscard]] bool is_own_teleport(const hb::shared::net::world_warp& warp) const;
 		void load_world_map();
+		// A map that did not load: unready, and none of the previous map's lamps, water, fish or grass left over.
+		void abandon_world_map();
 		// The ground atlas for the loaded map, with the active holiday's overlay when one is on.
 		void build_ground_atlas(tile_sheet_cache& sheets);
 		// Stores the server's holiday (unknown value = none) and re-skins the loaded map's ground now.
@@ -2034,7 +2036,8 @@ namespace hb::client
 		// facing paths); a no-op when the cursor is over the player's own tile.
 		void face_cursor(int screen_x, int screen_y);
 		// Pathfind to the tile and adopt the result. Illusion's mirror is applied at the intent call sites only.
-		// Teleports are routed around unless the goal is one (HB-0348); a goal only a teleport leads to is refused.
+		// Teleports are routed around unless the goal is one (HB-0348); a goal past one walks to the nearest tile
+		// short of it, as an unreachable or blocked goal walks to the nearest reachable tile (HB-0765).
 		void issue_move_to(int tile_x, int tile_y);
 		// HB-0400: whether the last issue_move_to toward `goal` ordered a walk (a path adopted, nothing locking the
 		// player) - read straight after it, never for an older order.
@@ -2042,8 +2045,6 @@ namespace hb::client
 		// The teleport tiles 8-connected to `tile` (itself included), or empty when it is not a teleport: one
 		// cluster has one destination, so any of its tiles is the same warp.
 		[[nodiscard]] std::unordered_set<std::uint32_t> teleport_cluster_at(hb::shared::game::tile_coord tile) const;
-		// Drops the move intent of a refused click: nothing new is walked, and a step in flight settles at its tile.
-		void refuse_move(hb::shared::game::tile_coord goal);
 		// HB-0429: the pathfinder pre-check's regions follow the map's walkable shape - built whole when a map loads,
 		// then a tile an object footprint or a teleport changed is taken in locally.
 		void build_path_regions();
@@ -2675,7 +2676,6 @@ namespace hb::client
 			hb::shared::game::tile_coord goal;
 			hb::shared::game::path_candidate candidate = hb::shared::game::path_candidate::astar_hashed;
 			hb::shared::game::path_plan_stats stats;
-			bool refused = false;
 		};
 		static constexpr std::size_t path_history_size = 16; // the requests hb_get_state reports, newest last
 		hb::shared::game::candidate_searcher m_path_searcher; // the Debug tab's pathfinder row
@@ -2838,6 +2838,20 @@ namespace hb::client
 		void draw_fishing(renderer& target);
 		// the overlay: the own bobber's hint ("Esc to cancel", "Click to catch")
 		void draw_fishing_label(renderer& target);
+
+		// HB-0767: the jail countdown over the own head. The server tells the jailed player alone (jail_status); the
+		// client counts down from the last value and hides at 0 or when the map changes.
+		static constexpr float jail_timer_gap_px = 6.0f; // world px between the head and the plate
+		bool m_jail_releasing = false;                   // phase 1: show "Leaving jail in {0}" instead of the lock time
+		double m_jail_seconds_left = 0.0;                // 0 = not jailed
+		std::uint32_t m_jail_map_id = 0;                 // the map the countdown belongs to
+		std::string m_jail_label_text;
+		std::int64_t m_jail_label_seconds = -1;          // the whole seconds the text was built for
+		float m_jail_label_scale = 0.0f;
+		float m_jail_label_width = 0.0f;
+		void handle_jail_status(const hb::shared::net::message& incoming);
+		void update_jail_timer(double step_seconds);
+		void draw_jail_timer(renderer& target, double extra_seconds);
 #ifdef DEF_CLAUDE_TESTING
 		// the bridge's fishing_auto_strike: strike on the next pull (a catch) or nibble (a spook), after a delay
 		enum class fishing_auto : std::uint8_t
@@ -4077,7 +4091,6 @@ namespace hb::client
 			none,    // an early return: dead, teleporting or casting
 			started, // a path was adopted
 			here,    // the goal is the player's own tile
-			refused, // only a teleport leads there (HB-0348)
 			no_path, // no step leads any nearer
 		};
 		// The source a walk_started names: an ordinary order (a click, an approach) or the bridge's walk_to.

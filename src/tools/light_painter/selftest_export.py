@@ -79,7 +79,7 @@ def main():
 		{"object_id": 480, "lights": [light(brightness=1.4), light(x=12, y=36)]},
 		{"object_id": 727, "lights": [light(pool_brightness=0.6, pool_rim=False, tint=[255, 176, 105])]},
 		{"tile_id": 9476, "lights": [light(depth_row=2)]},
-		{"map": "toh1", "tile_x": 45, "tile_y": 23, "lights": []},
+		{"map": "tohlv1", "tile_x": 45, "tile_y": 23, "lights": []},
 	]
 	merged, report = le.merge(BASE, authored)
 	check("replaced, added, kept counted", report["replaced"] == ["object_id:480"] and len(report["added"]) == 3
@@ -94,7 +94,7 @@ def main():
 	check("result parses by the client's rules, 5 entries", len(parsed) == 5, len(parsed))
 	check("480 now has two lights, brightness 1.4", len(parsed[("object_id", 480)]["lights"]) == 2
 		and parsed[("object_id", 480)]["lights"][0]["brightness"] == 1.4)
-	check("map entry with no lights", parsed[("map", "toh1", 45, 23)]["lights"] == [])
+	check("map entry with no lights", parsed[("map", "tohlv1", 45, 23)]["lights"] == [])
 	check("no blank lines", blank_lines(merged) == [], blank_lines(merged))
 	check("tabs only for indentation", not any(line.startswith(" ") for line in merged.split("\n")))
 	check("one line ending", "\r" not in merged)
@@ -104,9 +104,9 @@ def main():
 	check("second merge is identical", again == merged and not report2["added"])
 
 	# --- 3. removal of an entry the painter exported before
-	removed, report3 = le.merge(merged, authored[:2], remove_keys=[("tile_id", 9476), ("map", "toh1", 45, 23)])
+	removed, report3 = le.merge(merged, authored[:2], remove_keys=[("tile_id", 9476), ("map", "tohlv1", 45, 23)])
 	keys3 = [k for k, _e in le.client_parse(removed)]
-	check("removed keys gone, others kept", ("tile_id", 9476) not in keys3 and ("map", "toh1", 45, 23) not in keys3
+	check("removed keys gone, others kept", ("tile_id", 9476) not in keys3 and ("map", "tohlv1", 45, 23) not in keys3
 		and ("object_id", 727) in keys3 and ("object_id", 583) in keys3, keys3)
 	check("comments survive a removal", "// footer comment inside the array" in removed and "// the glass lamp post" in removed)
 	removed_first, _ = le.merge(BASE, [], remove_keys=[("object_id", 583)])
@@ -131,7 +131,7 @@ def main():
 		"exactly one of")
 	refused("id past uint16 refused", lambda: le.merge(BASE, [{"object_id": 70000, "lights": [light()]}]), "0..65535")
 	refused("empty lights on an object refused", lambda: le.merge(BASE, [{"object_id": 9, "lights": []}]), "no lights")
-	refused("map entry without tile_x refused", lambda: le.merge(BASE, [{"map": "toh1", "tile_y": 3, "lights": []}]), "tile_x")
+	refused("map entry without tile_x refused", lambda: le.merge(BASE, [{"map": "tohlv1", "tile_y": 3, "lights": []}]), "tile_x")
 	refused("non-numeric brightness refused", lambda: le.merge(BASE, [{"object_id": 9, "lights": [light(brightness="hot")]}]),
 		"brightness")
 	refused("bad tint refused", lambda: le.merge(BASE, [{"object_id": 9, "lights": [light(tint=[1, 2])]}]), "tint")
@@ -164,9 +164,9 @@ def main():
 	refused("tile_id past uint16 refused", lambda: le.merge(BASE, [{"tile_id": 65536, "lights": [light()]}]), "0..65535")
 	refused("negative object_id refused", lambda: le.merge(BASE, [{"object_id": -1, "lights": [light()]}]), "0..65535")
 	refused("float id refused (the client wants an integer)", lambda: le.merge(BASE, [{"object_id": 5.0, "lights": [light()]}]), "0..65535")
-	refused("map tile_x past 65535 refused", lambda: le.merge(BASE, [{"map": "toh1", "tile_x": 70000, "tile_y": 1, "lights": []}]), "0..65535")
-	refused("negative tile_y refused", lambda: le.merge(BASE, [{"map": "toh1", "tile_x": 1, "tile_y": -2, "lights": []}]), "0..65535")
-	refused("map entry with object_id too refused", lambda: le.merge(BASE, [{"map": "toh1", "tile_x": 1, "tile_y": 1, "object_id": 3, "lights": []}]), "exactly one of")
+	refused("map tile_x past 65535 refused", lambda: le.merge(BASE, [{"map": "tohlv1", "tile_x": 70000, "tile_y": 1, "lights": []}]), "0..65535")
+	refused("negative tile_y refused", lambda: le.merge(BASE, [{"map": "tohlv1", "tile_x": 1, "tile_y": -2, "lights": []}]), "0..65535")
+	refused("map entry with object_id too refused", lambda: le.merge(BASE, [{"map": "tohlv1", "tile_x": 1, "tile_y": 1, "object_id": 3, "lights": []}]), "exactly one of")
 	refused("frames[].frame 256 refused", lambda: le.merge(BASE, [{"object_id": 9, "lights": [light(frames=[{"frame": 256}])]}]), "0..255")
 	refused("frames[].frame -1 refused", lambda: le.merge(BASE, [{"object_id": 9, "lights": [light(frames=[{"frame": -1}])]}]), "0..255")
 	refused("a non-integer depth_row refused", lambda: le.merge(BASE, [{"tile_id": 9, "lights": [light(depth_row=1.5)]}]), "depth_row")

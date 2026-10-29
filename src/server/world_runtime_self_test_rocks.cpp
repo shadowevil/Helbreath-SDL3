@@ -80,7 +80,7 @@ namespace hb::server
 		                  pool.counts.wall_adjacent, pool.counts.reachable, pool.counts.not_choke,
 		                  pool.counts.wide_enough, pool.counts.roomy, pool.counts.clear_of_entries));
 
-		// The 3x3 clearance: a slanted two-wide gap (a window of elvined1 around (166,147), cut at (155,138)) crosses none
+		// The 3x3 clearance: a slanted two-wide gap (a window of edungeonlv1 around (166,147), cut at (155,138)) crosses none
 		// of the four width axes, so the old width rule kept its tiles; the clearance drops the 7 that fit no 3x3 square.
 		// Counts from render_walkability.py's narrow_rocks on the same layout, 2026-10-19.
 		constexpr int slant_width = 27;
@@ -154,11 +154,11 @@ namespace hb::server
 		constexpr int full_density = 100;
 
 		// 2. THE CAP: floor(pool * density / 100 / 20).
-		constexpr int dglv2_pool = 8275; // dglv2's pool by the render tool (3x3 clearance): 206 at density 50
-		constexpr int dglv2_cap = 206;
+		constexpr int dungeonlv2_pool = 8275; // dungeonlv2's pool by the render tool (3x3 clearance): 206 at density 50
+		constexpr int dungeonlv2_cap = 206;
 		check(game::rock_cap(static_cast<int>(pool.tiles.size()), standard_density) == reference_cap_density_50 &&
 		          game::rock_cap(static_cast<int>(pool.tiles.size()), full_density) == reference_cap_density_100 &&
-		          game::rock_cap(dglv2_pool, standard_density) == dglv2_cap && game::rock_cap(dglv2_pool, 0) == 0,
+		          game::rock_cap(dungeonlv2_pool, standard_density) == dungeonlv2_cap && game::rock_cap(dungeonlv2_pool, 0) == 0,
 		      "rocks: the cap is floor(pool * density / 2000) (104 -> 2 at 50, 5 at 100; 8275 -> 206 at 50; 0 at 0)");
 
 		// DEAD SPOTS: a rock floods 4-way, so it is refused where the route past it survives only as a corner cut; a

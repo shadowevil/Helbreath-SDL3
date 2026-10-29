@@ -1201,7 +1201,7 @@ def contact_sheet(tiles, shape_key, shape_title, results, args, teleports, marke
 
 def main():
 	parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-	parser.add_argument("maps", nargs="+", help="map names without .map")
+	parser.add_argument("maps", nargs="+", help="internal map names (the header name)")
 	parser.add_argument("--maps-dir", default=DEFAULT_MAPS_DIR)
 	parser.add_argument("--out-dir", default=DEFAULT_OUT_DIR)
 	parser.add_argument("--sheets", action="store_true", help="narrowed candidates, three 6K contact sheets")
@@ -1239,7 +1239,11 @@ def main():
 	parser.add_argument("--seed", type=int, default=DEFAULT_SEED)
 	args = parser.parse_args()
 	os.makedirs(args.out_dir, exist_ok=True)
-	tiles = [tilemap(name, os.path.join(args.maps_dir, name + ".map")) for name in args.maps]
+	map_files = hbm_file.index_maps(args.maps_dir)
+	unknown = [name for name in args.maps if name not in map_files]
+	if unknown:
+		raise SystemExit("no map with internal name {} under {}".format(", ".join(unknown), args.maps_dir))
+	tiles = [tilemap(name, map_files[name]) for name in args.maps]
 
 	if not args.sheets and not args.veins and not args.vein_sim and not args.pool_sim:
 		for t in tiles:

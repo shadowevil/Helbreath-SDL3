@@ -150,6 +150,10 @@ namespace hb::server
 		m_starting_map_id = m_maps.id_of(hb::shared::game::starting_map_name).value_or(no_map_id);
 		m_aresden_home_map_id = m_maps.id_of(aresden_home_map).value_or(no_map_id);
 		m_elvine_home_map_id = m_maps.id_of(elvine_home_map).value_or(no_map_id);
+		m_aresden_revival_map_id = m_maps.id_of(aresden_revival_map).value_or(no_map_id);
+		m_elvine_revival_map_id = m_maps.id_of(elvine_revival_map).value_or(no_map_id);
+		m_aresden_jail_map_id = m_maps.id_of(aresden_jail_map).value_or(no_map_id);
+		m_elvine_jail_map_id = m_maps.id_of(elvine_jail_map).value_or(no_map_id);
 
 		// The world-enter cache the client hash-validates against (plans/partial/cache-system.md); refresh_cache
 		// re-hashes it on a timer. NPCs are in-world content, so the world server owns npc_dialogue. The object
@@ -869,6 +873,7 @@ namespace hb::server
 
 			// Teleports fire on the 2 ms poll, not the 50 ms sim tick, so a ready warp does not wait a tick.
 			resolve_pending_teleports(now);
+			update_jail_locks(); // HB-0767: a sentence that ran out starts its release; a prisoner off the jail map is returned
 
 			// Stops on the 2 ms poll too: a late stop is a visible extra stride (1999's DEF_OBJECTSTOP).
 			settle_stopped_players(now);

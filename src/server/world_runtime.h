@@ -32,6 +32,7 @@
 #include "shared/game/profession.h"
 #include "shared/game/relationship.h"
 #include "shared/game/shop.h"
+#include "shared/game/spawn.h"
 #include "shared/game/spell.h"
 #include "shared/net/cache_service.h"
 #include "shared/net/connection.h"
@@ -575,8 +576,19 @@ namespace hb::server
 		static constexpr std::string_view chat_trim_bytes = " \t\r\n\v\f";
 
 		// --- faction-home revive maps (internal map names, resolved to ids once at construction) ---
-		static constexpr std::string_view aresden_home_map = hb::shared::game::aresden_faction_name;
-		static constexpr std::string_view elvine_home_map = hb::shared::game::elvine_faction_name;
+		static constexpr std::string_view aresden_home_map = hb::shared::game::aresden_home_map_name;
+		static constexpr std::string_view elvine_home_map = hb::shared::game::elvine_home_map_name;
+		// HB-0767: the Halls of Rebirth a citizen revives in, and the jails an enemy-city death lands in.
+		static constexpr std::string_view aresden_revival_map = hb::shared::game::aresden_revival_map_name;
+		static constexpr std::string_view elvine_revival_map = hb::shared::game::elvine_revival_map_name;
+		static constexpr std::string_view aresden_jail_map = hb::shared::game::aresden_jail_map_name;
+		static constexpr std::string_view elvine_jail_map = hb::shared::game::elvine_jail_map_name;
+		// How long a jailed player cannot leave the jail: 1999's m_iLockedMapTime = 60 * 3 (Game.cpp:41780).
+		static constexpr double jail_lock_seconds = 180.0;
+		// User, 2026-10-28: a released prisoner is warped home after a 5 s countdown (shown by jail_status phase 1).
+		static constexpr double jail_release_countdown_seconds = 5.0;
+		// How often a prisoner standing off their jail map (a GM warp) is sent back.
+		static constexpr double jail_return_check_seconds = 5.0;
 
 		// --- world-enter wire scaling ---
 		static constexpr double per_mille_unit = 1000.0; // world_rules carries a fraction x1000
@@ -849,6 +861,12 @@ namespace hb::server
 			// Arrival grace deadline (HB-0151), 0 when none: set on world entry and on a map change, cleared by
 			// the player's first input. Read only through arrival_protected.
 			double arrival_grace_until = 0.0;
+			// HB-0767: held in the jail map until this time (0 = free). The sentence counts down only while online, so
+			// the deadline is the clock plus the remaining time; hb_player.character_jail stores the remaining time.
+			double jail_locked_until = 0.0;
+			std::int64_t jail_map_id = no_map_id; // the jail the sentence is served in (valid while locked)
+			bool jail_return_failed = false;      // the off-map return already failed and was logged this sentence
+			double jail_release_at = 0.0;         // the sentence is over: warp home at this time (0 = not releasing)
 			bool dead = false;                // killed and awaiting a player-triggered revive: immovable, cannot act,
 			                                  // and never persisted as a death state (save writes the revived state)
 			// Vital pools, computed from stats at enter; HP is authoritative here and mirrored by entity_hp. Harm lowers
@@ -3045,10 +3063,35 @@ namespace hb::server
 		};
 		[[nodiscard]] std::optional<entry_placement> place_entry(const stored_character& loaded,
 		                                                         const std::string& character_name) const;
-		// The faction-home map's initial spawn a revive sends a player to (the starting map for travelers, or when
-		// the home map is not loaded).
-		[[nodiscard]] map_teleport revive_destination(const client_session& session) const;
-		// Revive a dead player: clear the dead flag, restore full hp, and warp to revive_destination (the faction-
+		// HB-0767: where a revive lands, at any level: the enemy city's death sends a citizen to that faction's jail
+		// (jail = true, the caller locks them in); otherwise the faction's Hall of Rebirth; a traveler, or an unloaded
+		// map, the starting map. Crusade lock-out timers (1999's m_iDeadPenaltyTime) would be decided here.
+		struct revive_target
+		{
+			map_teleport teleport{};
+			bool jail = false;
+		};
+		[[nodiscard]] revive_target revive_target_for(const client_session& session) const;
+		// HB-0767: the jail lock. Held in a jail until jail_locked_until; pads and Recall refuse meanwhile.
+		[[nodiscard]] bool jail_locked(const client_session& session) const;
+		[[nodiscard]] bool is_jail_map(std::int64_t map_id) const;
+		void lock_in_jail(client_session& session, double now);
+		// Seconds of the sentence left (0 when free); what character_jail.remaining_seconds holds.
+		[[nodiscard]] double jail_remaining_seconds(const client_session& session) const;
+		// Login: put back a stored sentence with `remaining` seconds left (a relog keeps the time, 1999 rule).
+		void restore_jail_lock(client_session& session, double remaining, std::int64_t jail_map);
+		// Clears the lock and the stored row, and hides the label (jail_status {0, 0}) if a lock or release was running.
+		void release_jail(client_session& session);
+		// The sentence ran out: deletes the row, tells the player jail_status {5, releasing}, and schedules the warp home.
+		void begin_jail_release(client_session& session);
+		// A prisoner found off their jail map is warped back to its spawn point, lock unchanged.
+		void return_to_jail(client_session& session);
+		// Tells the player alone the seconds left (rounded up), when a lock stands.
+		void send_jail_status(client_session& session);
+		// Each poll: starts the release of every sentence that has run out, warps home those whose countdown ended,
+		// and every jail_return_check_seconds returns prisoners found off their jail map.
+		void update_jail_locks();
+		// Revive a dead player: clear the dead flag, restore full hp, and warp to revive_target_for (the Hall of Rebirth,
 		// home town spawn), snapping + re-streaming there and refreshing the hp bar. Reuses the warp path.
 		void revive_player(client_session& session, double now);
 		// The dead player chose to revive (revive_request): revive_player, ignored unless actually dead.
@@ -4308,6 +4351,10 @@ namespace hb::server
 		// HB-0724: god mode - every damage path lands 0 and no death; afflictions still land; no prey, retaliation,
 		// summon defence or strike; on drops a chase; off restores; the bot bit needs bit 0.
 		[[nodiscard]] static bool self_test_god_mode(hb::shared::db::database& world, map_service& maps);
+		// HB-0767: where a revive lands (Hall of Rebirth, enemy-city jail, traveler start map) and the 3-minute jail
+		// lock (pad and Recall refused, expiry, the release countdown and home-town warp, the off-map return check, and
+		// place_entry for a jail map with and without a live sentence). save_player's row is not covered.
+		[[nodiscard]] static bool self_test_revive_jail(hb::shared::db::database& world, map_service& maps);
 		// HB-0753: the debug_teleport_query / debug_teleport_table wire round trips and the reply for a session.
 		[[nodiscard]] static bool self_test_debug_teleport_table(hb::shared::db::database& world, map_service& maps);
 		// HB-0751: holiday_changed reaches entered sessions alone and only on a change; every /holiday branch.
@@ -5791,6 +5838,11 @@ namespace hb::server
 		std::int64_t m_starting_map_id = no_map_id;     // hb::shared::game::starting_map_name
 		std::int64_t m_aresden_home_map_id = no_map_id; // aresden_home_map
 		std::int64_t m_elvine_home_map_id = no_map_id;  // elvine_home_map
+		std::int64_t m_aresden_revival_map_id = no_map_id; // aresden_revival_map (HB-0767)
+		std::int64_t m_elvine_revival_map_id = no_map_id;  // elvine_revival_map
+		double m_next_jail_return_check = 0.0;             // when the next off-jail-map prisoner sweep runs
+		std::int64_t m_aresden_jail_map_id = no_map_id;    // aresden_jail_map
+		std::int64_t m_elvine_jail_map_id = no_map_id;     // elvine_jail_map
 		// --- scripts (HB-0395): the registry and every entity's hook table. Declared after the catalogs it reads and
 		// after the script layers whose pointers it holds (next to m_cache), so it is destroyed before them.
 		script_bridge m_script_bridge{*this};

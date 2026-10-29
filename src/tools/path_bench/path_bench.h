@@ -19,7 +19,7 @@ namespace hb::tools
 	{
 	public:
 		// [--asset-root <path>] [--map <name>]... [--fixture <file>]... [--start <x>,<y>] [--repeat N]
-		// With neither --map nor --fixture it benches the Traveler Zone's map ("default").
+		// With neither --map nor --fixture it benches the Traveler Zone's map ("travelerzone").
 		static int run(const std::vector<std::string>& arguments);
 
 	private:
@@ -32,7 +32,7 @@ namespace hb::tools
 		// enough warm runs for a stable median past the cold first one
 		static constexpr int default_repeats = 5;
 		// the Traveler Zone, where the hitch was measured (HB-0398)
-		static constexpr std::string_view default_map = "default";
+		static constexpr std::string_view default_map = "travelerzone";
 		// the tool builds into build/bin/x64/<config>, four levels below the repo root; two more for slack
 		static constexpr int asset_root_search_depth = 6;
 		// the --start value is "x,y"

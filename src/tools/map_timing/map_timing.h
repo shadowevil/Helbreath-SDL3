@@ -25,12 +25,14 @@ namespace hb::tools
 		using clock_type = std::chrono::steady_clock;
 
 		static constexpr int exit_bad_arguments = 2;
+		// No .map under the asset root carries the requested internal name.
+		static constexpr int exit_missing_map = 1;
 
 		// Enough repeats to separate a cold first read from the warm steady state, without making a run
 		// tedious. The first sample is reported separately for exactly that reason.
 		static constexpr int default_repeats = 5;
 		// the map the town spawn uses - the one every login pays for
-		static constexpr std::string_view default_map = "default";
+		static constexpr std::string_view default_map = "travelerzone";
 		// the tile sheets a map load decodes, and the archive holding them; the sheets are the split group
 		// sprites/tiles1/NN, sprites/tiles2/NN, ... which the client loads as base "sprites/tiles"
 		static constexpr std::string_view default_archive = "tiles.hba";

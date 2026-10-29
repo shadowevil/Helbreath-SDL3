@@ -46,6 +46,7 @@
   <ItemGroup>
     <ClInclude Include="load_probe.h" />
     <ClInclude Include="occupancy_grid.h" />
+    <ClInclude Include="..\common\map_lookup.h" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="$(SolutionDir)src\shared\shared.vcxproj">

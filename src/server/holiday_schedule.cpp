@@ -487,8 +487,8 @@ namespace hb::server
 		// HB-0752: layout_name, empty and set, on both messages that name a map
 		constexpr std::uint32_t own_map_id = 0x00010203;
 		net::world_enter_response laid = enter;
-		laid.map_name = "wrhus_1";
-		laid.layout_name = "wrhus_2";
+		laid.map_name = "awarehouse2";
+		laid.layout_name = "ewarehouse2";
 		laid.map_id = own_map_id;
 		net::world_enter_response skewed_laid = laid;
 		skewed_laid.result = net::world_enter_result::clock_skew;
@@ -497,27 +497,27 @@ namespace hb::server
 			net::world_enter_response::deserialize(skewed_laid.serialize());
 		const std::optional<net::world_enter_response> laid_back = net::world_enter_response::deserialize(laid.serialize());
 		net::world_warp warp;
-		warp.map_name = "wrhus_1";
+		warp.map_name = "awarehouse2";
 		const std::optional<net::world_warp> warp_empty = net::world_warp::deserialize(warp.serialize());
-		warp.layout_name = "wrhus_2";
+		warp.layout_name = "ewarehouse2";
 		warp.map_id = own_map_id;
 		const std::optional<net::world_warp> warp_set = net::world_warp::deserialize(warp.serialize());
 		check(enter_back.has_value() && enter_back->layout_name.empty() && laid_back.has_value() &&
-		          laid_back->layout_name == "wrhus_2" && laid_back->map_name == "wrhus_1" &&
+		          laid_back->layout_name == "ewarehouse2" && laid_back->map_name == "awarehouse2" &&
 		          laid_back->holiday == enter.holiday && older_back.has_value() && older_back->layout_name.empty() &&
-		          warp_empty.has_value() && warp_empty->layout_name.empty() && warp_empty->map_name == "wrhus_1" &&
-		          warp_set.has_value() && warp_set->layout_name == "wrhus_2" && warp_set->map_name == "wrhus_1",
+		          warp_empty.has_value() && warp_empty->layout_name.empty() && warp_empty->map_name == "awarehouse2" &&
+		          warp_set.has_value() && warp_set->layout_name == "ewarehouse2" && warp_set->map_name == "awarehouse2",
 		      "layout wire: world_enter_response and world_warp round-trip an empty and a set layout_name");
 		net::message without_id = laid.serialize();
 		without_id.payload.resize(without_id.payload.size() - sizeof(std::uint32_t));
 		const std::optional<net::world_enter_response> without_id_back = net::world_enter_response::deserialize(without_id);
-		check(without_id_back.has_value() && without_id_back->map_id == 0 && without_id_back->layout_name == "wrhus_2",
+		check(without_id_back.has_value() && without_id_back->map_id == 0 && without_id_back->layout_name == "ewarehouse2",
 		      "map id wire: a world_enter_response without the trailing id still parses, map_id 0");
 		check(enter_back.has_value() && enter_back->map_id == 0 && warp_empty.has_value() && warp_empty->map_id == 0 &&
 		          laid_back.has_value() && laid_back->map_id == own_map_id && warp_set.has_value() &&
 		          warp_set->map_id == own_map_id && skewed_laid_back.has_value() &&
 		          skewed_laid_back->map_id == own_map_id && skewed_laid_back->server_window == skewed_laid.server_window &&
-		          skewed_laid_back->layout_name == "wrhus_2" && skewed_laid_back->holiday == enter.holiday,
+		          skewed_laid_back->layout_name == "ewarehouse2" && skewed_laid_back->holiday == enter.holiday,
 		      "map id wire: world_enter_response and world_warp carry the map's own id after layout_name (absent = 0), "
 		      "also behind a clock_skew window");
 

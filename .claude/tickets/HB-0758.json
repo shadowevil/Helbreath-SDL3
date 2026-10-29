@@ -1,0 +1,25 @@
+{
+  "id": "HB-0758",
+  "summary": "Readable map names; maps load by header name, not file name",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [
+    7,
+    4,
+    13,
+    14
+  ],
+  "author": "user",
+  "created": "2026-10-28T19:35:03Z",
+  "updated": "2026-10-29T01:45:57Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0752"
+    ]
+  },
+  "body": "## Goal (user, 2026-10-28)\n- Rename the maps' internal names to readable ones, and rename their enUS display names.\n- The client (and server) stop relying on the `.map` file name: read every `.map` file, check the HBM1 magic and the expected version, and index each by the internal name in its header. File names become irrelevant (e.g. a GUID at deploy).\n\n## Plan\n1. The user fills the rename table (artifact https://claude.ai/artifact/Lpzba7da2wYatP3JcV1U1E, collection `maps`).\n2. Contract: the map repository scans and indexes by the header name; `layout_name` on the wire is the layout's internal name; a duplicate header name is fatal at load.\n3. Migration: `maps.internal_name` renames plus `localization` key and text updates (`map.<name>.name`); every name-keyed client asset (lights, minimap, grass, music, weather, holiday overlay, editor overrides) is renamed in the same change.\n4. Rewrite each `.map` header name; deploy writes files under arbitrary names.\n\nBranch: dev-43-map-names.\n\n## Evidence (2026-10-28)\n\n- Built: server + login (Debug), client (Debug, check_lang_keys 1267 ids / 0 unresolved), tools path_bench, grass_timing, map_timing, load_probe.\n- World self-test: 3340/3340 PASSED (after the home-town fix; before it, 10 citizenship/engagement checks failed).\n- Migration 0155 applied on DEV at boot (\"1 after_schema data migration(s) applied (0155_map_renames)\"); all 80 maps load under their new names; map repository: 58 maps.\n- Reviews: first pass found one high (home towns looked up by faction name) + lows, all fixed; second pass PASS.\n- In game (pool07/char 37): aresdencity, elvinecity, awarehouse2, abarrackslv1rm1, dungeonlv2, middledungeon, travelerzone each load with the new internal and display name, minimap groups load by new name, pads warp to renamed maps, character-select re-entry clean, no map warnings. Shots: build/screenshots/hb0758_0*.jpg.\n- Not verified in game: citizen revive to aresdencity/elvinecity (the test character is a traveler); covered by the self-test's town lookup only.\n"
+}

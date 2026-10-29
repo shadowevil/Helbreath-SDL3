@@ -1,0 +1,23 @@
+{
+  "id": "HB-0767",
+  "summary": "Revive per the 1999 rule: aligned players revive in their Hall of Rebirth at any level; death in the enemy city jails them there 3 min; travelers at the Crossroads",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    7,
+    13
+  ],
+  "author": "user",
+  "created": "2026-10-28T23:42:56Z",
+  "updated": "2026-10-29T01:45:58Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/server/world_runtime_death.cpp"
+    ],
+    "tickets": []
+  },
+  "body": "\n\n## Release warp + periodic return (PM, 2026-10-28)\nUser rulings: \"Warp on release after a 5s count down\"; \"They should get warped to their town, not the rebirth\"; \"periodic checks to force move any player who has a jail entry to jail.\"\n- Built (full Debug solution, exit 0); review (Opus) findings fixed (timer re-sent on return, failure logged once, stale comments, test gaps); world_self_test_verify PASS.\n- In game, two clients (Pool07 + Pool08, both temporarily Aresden), 20:03-20:16:\n  - login with a spent sentence on ejail -> aresdencity (140,49): verified.\n  - both die on elvinecity -> both held in ejail 180s, each sees only its own \"Jail m:ss\": verified.\n  - expiry -> \"leaving jail in 5s\" log, \"Leaving jail in 4\" label (shot_20261028_201532_c1.jpg), released 5 s later into aresdencity: verified (both).\n  - no-damage in jail: unverified live - same-faction players are not attackable and no enemy citizen can reach ejail (no map-warp GM command); covered by the server self-test only.\n  - 5 s off-map return check: unverified live (self-test only).\n- Pool07/Pool08 reverted to faction 0, no jail rows, both leased accounts released.\n"
+}

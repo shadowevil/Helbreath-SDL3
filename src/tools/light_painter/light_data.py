@@ -62,11 +62,11 @@ FLAG_BLOCKED, FLAG_WATER = 0x01, 0x04
 # the glow test of the finder (build/lighting_candidates/halos.py): a bright, warm-but-not-saturated pixel
 HALO_LUM, HALO_WARM_MIN, HALO_WARM_MAX = 165, 8, 140
 LUMA = numpy.array([0.299, 0.587, 0.114])
-TEST_MAPS = ["default", "aresden", "elvine", "godh", "inferniaa"]   # where an unplaced object is shown
+TEST_MAPS = ["travelerzone", "aresdencity", "elvinecity", "heldeniantemple", "infernia1"]   # where an unplaced object is shown
 TEST_SPOTS_PER_MAP = 1
 
 # the queue: object fixtures by display id, tile clusters by letter (plan sect. 2). Crystals get no light (decision 14),
-# the lit windows wait for phase 4, and toh1 clusters F and G are left as painted.
+# the lit windows wait for phase 4, and tohlv1 clusters F and G are left as painted.
 OBJECT_GROUPS = [
 	("lamps (authored)", [480, 583]),
 	("braziers", [725, 727, 728]),
@@ -139,9 +139,8 @@ class light_model:
 		self.world = fd.load_world(source)
 		log("world: {}".format(self.world.source))
 		self.maps = {}
-		for name in sorted(os.listdir(pd.MAPS_DIR)):
-			if name.endswith(".map"):
-				self.maps[name[:-4]] = pd.load_map(os.path.join(pd.MAPS_DIR, name))
+		for name, path in pd.hbm_file.index_maps(pd.MAPS_DIR).items():
+			self.maps[name] = pd.load_map(path)
 		self.index_placements()
 		self.fixtures = self.define_fixtures()
 		self.dynamic = {}

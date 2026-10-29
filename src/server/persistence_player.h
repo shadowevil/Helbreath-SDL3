@@ -23,6 +23,7 @@ namespace hb::server
 	inline constexpr std::string_view placed_gameobjects_key = "id"; // server-assigned, MAX + 1 at boot
 	inline constexpr std::string_view characters_table = "characters";
 	inline constexpr std::string_view character_position_table = "character_position";
+	inline constexpr std::string_view character_jail_table = "character_jail"; // HB-0767
 	inline constexpr std::string_view buyback_history_table = "buyback_history";
 	inline constexpr std::string_view buyback_history_key = "id";
 	inline constexpr std::string_view ground_items_table = "ground_items";
@@ -95,6 +96,11 @@ namespace hb::server
 	// The whole position row as an upsert: also puts back a row a character lacks (HB-0483's recall).
 	[[nodiscard]] write_op position_row_overwrite(std::int64_t character_id, std::int64_t map_id, std::int64_t x,
 	                                              std::int64_t y, std::int64_t direction);
+
+	// --- hb_player.character_jail (HB-0767): one row per jailed character, absent when free ---
+	[[nodiscard]] write_op jail_row_overwrite(std::int64_t character_id, std::int64_t map_id,
+	                                          std::int64_t remaining_seconds);
+	[[nodiscard]] write_op jail_row_remove(std::int64_t character_id);
 
 	// --- hb_gamedata.buyback_history, keyed by id ---
 	[[nodiscard]] write_op buyback_row_insert(std::int64_t id, hb::shared::db::fields values);

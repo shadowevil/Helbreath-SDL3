@@ -7960,7 +7960,8 @@ namespace hb::server
 		{
 			probing_row_source probe(fake.store(), player_items_table);
 			const stored_character failed = load_stored_character(probe, character_id, account_id);
-			check(failed.status == stored_character_status::read_failed && probe.reads() == 3 &&
+			// row, position, jail (HB-0767), then the items read that fails: 4 reads
+			check(failed.status == stored_character_status::read_failed && probe.reads() == 4 &&
 			          failed.row.name.empty() && !failed.position.has_value() && failed.items.empty(),
 			      "async preload: a read that fails after the row and position discards them - nothing partial");
 			db::connection unopened;
@@ -8740,7 +8741,7 @@ namespace hb::server
 		constexpr int start_attempts = 64;  // rolls allowed to find a walkable start
 		constexpr int short_budget = 64;    // a budget most searches spend: the partial path and the verdict
 		// A hunting field, a map with ground a walker cannot reach, and a town of doors and walls.
-		constexpr std::array<std::string_view, 3> probe_maps = {"middleland", "icebound", "aresden"};
+		constexpr std::array<std::string_view, 3> probe_maps = {"middleland", "icebound", "aresdencity"};
 
 		hb::shared::util::rng roll(pair_seed);
 		game::path_scratch scratch;

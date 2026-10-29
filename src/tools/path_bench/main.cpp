@@ -3,6 +3,7 @@
 #include "path_bench.h"
 
 #include "shared/util/log.h"
+#include "tools/common/map_lookup.h"
 
 #include <algorithm>
 #include <charconv>
@@ -36,13 +37,17 @@ namespace hb::tools
 		bool all_match = true;
 		for (const std::string& name : opts.maps)
 		{
-			const std::filesystem::path map_path = opts.asset_root / "data" / "maps" / (name + ".map");
-			const std::optional<game::path_fixture> fixture = fixture_from_map(map_path, opts.start);
+			const std::optional<std::filesystem::path> map_path = find_map_file(opts.asset_root / "data" / "maps", name);
+			if (!map_path.has_value())
+			{
+				return exit_bad_input;
+			}
+			const std::optional<game::path_fixture> fixture = fixture_from_map(*map_path, opts.start);
 			if (!fixture.has_value())
 			{
 				return exit_bad_input;
 			}
-			all_match = bench(*fixture, map_path.string(), opts.repeats) && all_match;
+			all_match = bench(*fixture, map_path->string(), opts.repeats) && all_match;
 		}
 		for (const std::filesystem::path& file : opts.fixtures)
 		{
@@ -250,12 +255,12 @@ namespace hb::tools
 		                         "reach", "first_ms", "median_ms", "nodes", "scanned", "steps", "cost", "verdict");
 		for (const game::path_bench_row& row : rows)
 		{
-			std::cout << std::format("{:<12} {:<13} {:<5} {:>9.3f} {:>9.3f} {:>6} {:>7} {:>5} {:>6}  {}{}{}\n",
+			std::cout << std::format("{:<12} {:<13} {:<5} {:>9.3f} {:>9.3f} {:>6} {:>7} {:>5} {:>6}  {}{}\n",
 			                         row.label, game::path_candidate_name(row.candidate),
 			                         row.reach_check ? "on" : "off", row.first_ms, row.median_ms,
 			                         row.stats.expanded_nodes, row.stats.scanned_tiles, row.stats.steps,
 			                         row.stats.cost, game::reach_verdict_name(row.stats.verdict),
-			                         row.refused ? " REFUSED" : "", row.stats.budget_spent ? " BUDGET" : "");
+			                         row.stats.budget_spent ? " BUDGET" : "");
 		}
 		const std::vector<std::size_t> mismatched = game::path_bench_mismatches(rows);
 		if (mismatched.empty())

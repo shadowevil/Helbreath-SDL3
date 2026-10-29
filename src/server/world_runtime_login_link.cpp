@@ -116,6 +116,28 @@ namespace hb::server
 			bad_y = static_cast<int>(position.y);
 			direction = static_cast<int>(position.direction);
 		}
+		// HB-0767: a stored jail sentence keeps the player in its jail, however the saved position reads.
+		const bool sentence_live = loaded.jail.has_value() && loaded.jail->remaining_seconds > 0 &&
+		                           is_jail_map(loaded.jail->map_id);
+		if (is_jail_map(bad_map) && !sentence_live)
+		{
+			// Saved in a jail with no sentence (released, or logged out during the release countdown): home town.
+			const std::int64_t town_map = home_map_for(static_cast<game::faction>(loaded.row.faction));
+			const auto town = m_maps.resolve_spawn(town_map, game::position_use_initial_point,
+			                                       game::position_use_initial_point, game::default_spawn_direction);
+			if (town.has_value())
+			{
+				return entry_placement{town_map, *town, false};
+			}
+		}
+		if (sentence_live && loaded.jail->map_id != bad_map)
+		{
+			if (const auto cell = m_maps.resolve_spawn(loaded.jail->map_id, game::position_use_initial_point,
+			                                           game::position_use_initial_point, game::default_spawn_direction))
+			{
+				return entry_placement{loaded.jail->map_id, *cell, false};
+			}
+		}
 		if (const auto stored = m_maps.resolve_spawn(bad_map, bad_x, bad_y, direction))
 		{
 			return entry_placement{bad_map, *stored, false};

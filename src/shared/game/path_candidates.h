@@ -121,14 +121,13 @@ namespace hb::shared::game
 		double median_ms = 0.0; // the warm runs after it
 		path_plan_stats stats;  // the last run's counts (identical every run)
 		tile_coord end;         // where the path ends (the start when it is empty)
-		bool refused = false;
 	};
 
 	// Every case of the fixture under every candidate, with the pre-check off then on.
 	[[nodiscard]] std::vector<path_bench_row> run_path_bench(const path_fixture& fixture, int repeats);
 
-	// The correctness check: within a case and pre-check setting, every candidate's path costs the same, ends on
-	// the same tile and makes the same refusal. Returns the rows that disagree with that case's baseline.
+	// The correctness check: within a case and pre-check setting, every candidate's path costs the same and ends on
+	// the same tile. Returns the rows that disagree with that case's baseline.
 	[[nodiscard]] std::vector<std::size_t> path_bench_mismatches(const std::vector<path_bench_row>& rows);
 
 	// What keeping the pre-check's regions current costs on a fixture, and whether they still match a whole flood.

@@ -123,15 +123,207 @@ namespace hb::server
 		return home_map;
 	}
 
-	map_teleport world_runtime::revive_destination(const client_session& session) const
+	world_runtime::revive_target world_runtime::revive_target_for(const client_session& session) const
 	{
 		namespace game = hb::shared::game;
-		// The faction-home town's initial point; a traveler, or an unloaded home map, falls back to the start map.
-		map_teleport home{};
-		home.dest_map_id = home_map_for(session.entity.get_faction());
-		home.dest_x = game::position_use_initial_point;
-		home.dest_y = game::position_use_initial_point;
-		return home;
+		// HB-0767, the 1999 rule minus its level split (user, 2026-10-28): a citizen who died on the ENEMY city map
+		// goes to that faction's jail; any other citizen to their Hall of Rebirth; the rest to the start map. A map
+		// that is not loaded falls through to the next choice. Crusade lock-out timers (1999 m_iDeadPenaltyTime)
+		// would be decided here; none for now.
+		std::int64_t jail_map = no_map_id;
+		std::int64_t revival_map = no_map_id;
+		switch (session.entity.get_faction())
+		{
+		case game::faction::aresden:
+			jail_map = session.map_id == m_elvine_home_map_id ? m_elvine_jail_map_id : no_map_id;
+			revival_map = m_aresden_revival_map_id;
+			break;
+		case game::faction::elvine:
+			jail_map = session.map_id == m_aresden_home_map_id ? m_aresden_jail_map_id : no_map_id;
+			revival_map = m_elvine_revival_map_id;
+			break;
+		case game::faction::traveler:
+		case game::faction::neutral:
+		case game::faction::enemy:
+		default:
+			break;
+		}
+		revive_target target;
+		target.teleport.dest_x = game::position_use_initial_point;
+		target.teleport.dest_y = game::position_use_initial_point;
+		if (jail_locked(session))
+		{
+			// HB-0767 fallback: a prisoner who dies anyway (a jail is a no-damage map, so this is a backstop) wakes
+			// in the same jail with the time left unchanged; revive_player only starts a lock when none runs.
+			target.teleport.dest_map_id = session.jail_map_id;
+			target.jail = true;
+			return target;
+		}
+		if (jail_map != no_map_id && m_maps.is_active(jail_map))
+		{
+			target.teleport.dest_map_id = jail_map;
+			target.jail = true;
+		}
+		else if (revival_map != no_map_id && m_maps.is_active(revival_map))
+		{
+			target.teleport.dest_map_id = revival_map;
+		}
+		else
+		{
+			target.teleport.dest_map_id = m_starting_map_id; // a traveler, or the hall is not loaded
+		}
+		return target;
+	}
+
+	bool world_runtime::is_jail_map(std::int64_t map_id) const
+	{
+		return map_id != no_map_id && (map_id == m_aresden_jail_map_id || map_id == m_elvine_jail_map_id);
+	}
+
+	bool world_runtime::jail_locked(const client_session& session) const
+	{
+		// Lazy expiry: the lock is a deadline, so it runs out by comparison and needs no timer tick. It holds the
+		// player wherever they stand: off the jail map they are sent back by update_jail_locks.
+		return session.jail_locked_until > m_now_seconds && is_jail_map(session.jail_map_id);
+	}
+
+	double world_runtime::jail_remaining_seconds(const client_session& session) const
+	{
+		return jail_locked(session) ? session.jail_locked_until - m_now_seconds : 0.0;
+	}
+
+	void world_runtime::restore_jail_lock(client_session& session, double remaining, std::int64_t jail_map)
+	{
+		session.jail_locked_until = m_now_seconds + remaining;
+		session.jail_map_id = jail_map;
+	}
+
+	void world_runtime::send_jail_status(client_session& session)
+	{
+		if (!jail_locked(session))
+		{
+			return;
+		}
+		hb::shared::net::jail_status status;
+		status.remaining_seconds = static_cast<std::uint32_t>(std::ceil(jail_remaining_seconds(session)));
+		session.conn.queue_message(status.serialize());
+	}
+
+	void world_runtime::release_jail(client_session& session)
+	{
+		const bool was_held = session.jail_locked_until > 0.0 || session.jail_release_at > 0.0;
+		session.jail_locked_until = 0.0;
+		session.jail_release_at = 0.0;
+		if (session.character_id != 0)
+		{
+			write_unit unit = atomic_unit(unit_player_save);
+			unit.ops.push_back(jail_row_remove(session.character_id));
+			enqueue_player_unit(session.character_id, std::move(unit));
+		}
+		if (was_held)
+		{
+			session.conn.queue_message(hb::shared::net::jail_status{}.serialize()); // 0 = released
+			log::info("player {} ({}) is released from jail", session.entity.id(), session.name);
+		}
+	}
+
+	void world_runtime::begin_jail_release(client_session& session)
+	{
+		session.jail_locked_until = 0.0;
+		session.jail_release_at = m_now_seconds + jail_release_countdown_seconds;
+		if (session.character_id != 0)
+		{
+			write_unit unit = atomic_unit(unit_player_save);
+			unit.ops.push_back(jail_row_remove(session.character_id));
+			enqueue_player_unit(session.character_id, std::move(unit));
+		}
+		hb::shared::net::jail_status status;
+		status.remaining_seconds = static_cast<std::uint32_t>(jail_release_countdown_seconds);
+		status.phase = hb::shared::net::jail_status::phase_releasing;
+		session.conn.queue_message(status.serialize());
+		log::info("player {} ({}) served the sentence - leaving jail in {:.0f}s", session.entity.id(), session.name,
+		          jail_release_countdown_seconds);
+	}
+
+	void world_runtime::return_to_jail(client_session& session)
+	{
+		map_teleport dest{};
+		dest.dest_map_id = session.jail_map_id;
+		dest.dest_x = hb::shared::game::position_use_initial_point;
+		dest.dest_y = hb::shared::game::position_use_initial_point;
+		if (perform_warp(session, dest))
+		{
+			send_jail_status(session); // the client hid the label on leaving the jail map: restart its countdown
+			log::info("player {} ({}) was off their jail map - returned to '{}'", session.entity.id(), session.name,
+			          m_maps.label_of(session.jail_map_id));
+		}
+		else if (!session.jail_return_failed)
+		{
+			session.jail_return_failed = true; // once per sentence, not every check
+			log::error("jail return: jail spawn for player {} ('{}') did not resolve on '{}'", session.entity.id(),
+			           session.name, m_maps.label_of(session.jail_map_id));
+		}
+	}
+
+	void world_runtime::update_jail_locks()
+	{
+		const bool sweep = m_now_seconds >= m_next_jail_return_check;
+		if (sweep)
+		{
+			m_next_jail_return_check = m_now_seconds + jail_return_check_seconds;
+		}
+		for (client_session& session : m_clients)
+		{
+			if (!session.entered)
+			{
+				continue;
+			}
+			if (session.jail_release_at > 0.0)
+			{
+				if (m_now_seconds < session.jail_release_at)
+				{
+					continue;
+				}
+				// The countdown is over: home town, through the normal warp (a corpse revives home by the normal
+				// rule; a player already moved off the jail map stays where they are).
+				const bool warp_home = !session.dead && is_jail_map(session.map_id);
+				release_jail(session);
+				if (warp_home)
+				{
+					map_teleport dest{};
+					dest.dest_map_id = home_map_for(session.entity.get_faction());
+					dest.dest_x = hb::shared::game::position_use_initial_point;
+					dest.dest_y = hb::shared::game::position_use_initial_point;
+					if (!perform_warp(session, dest))
+					{
+						log::error("jail release: home spawn for player {} ('{}') did not resolve",
+						           session.entity.id(), session.name);
+					}
+				}
+			}
+			else if (session.jail_locked_until > 0.0)
+			{
+				if (!jail_locked(session))
+				{
+					begin_jail_release(session);
+				}
+				else if (sweep && !session.dead && session.map_id != session.jail_map_id)
+				{
+					return_to_jail(session);
+				}
+			}
+		}
+	}
+
+	void world_runtime::lock_in_jail(client_session& session, double now)
+	{
+		session.jail_locked_until = now + jail_lock_seconds;
+		session.jail_map_id = session.map_id;
+		session.jail_return_failed = false;
+		send_jail_status(session);
+		save_player(session); // the stored sentence starts with the lock (a crash must not free the prisoner)
+		log::info("player {} ({}) is held in '{}' for {:.0f}s", session.entity.id(), session.name,
+		          m_maps.label_of(session.map_id), jail_lock_seconds);
 	}
 
 	void world_runtime::handle_revive(client_session& session, const hb::shared::net::revive_request&, double now)
@@ -154,7 +346,8 @@ namespace hb::server
 		// re-stream shows a live player, and restored if the warp aborts so Revive can be retried.
 		session.current_hp = revive_hp_of(session.max_hp, m_combat.revive_hp_fraction);
 		session.dead = false;
-		const map_teleport home = revive_destination(session);
+		const revive_target target = revive_target_for(session);
+		const map_teleport home = target.teleport;
 		if (!perform_warp(session, home))
 		{
 			session.dead = true;    // no valid home spawn: remain a corpse, Revive stays available
@@ -163,6 +356,10 @@ namespace hb::server
 			log::error("revive: home spawn for player {} ('{}') did not resolve - staying dead",
 			           session.entity.id(), session.name);
 			return;
+		}
+		if (target.jail && !jail_locked(session))
+		{
+			lock_in_jail(session, now);
 		}
 		// A revive resets the movement budget to one floor from now: no free burst, no throttled first step.
 		session.move_ready_at_seconds = now + move_floor_of(session);
@@ -185,7 +382,11 @@ namespace hb::server
 	void world_runtime::recall_player(client_session& session)
 	{
 		// Recall (spells.md 4.50 item 6): warp a live player to a random spawn point of their home town.
-		map_teleport dest = revive_destination(session); // the faction-home map, initial-point sentinel by default
+		// The faction-home CITY (not the Hall of Rebirth a revive uses), initial-point sentinel by default.
+		map_teleport dest{};
+		dest.dest_map_id = home_map_for(session.entity.get_faction());
+		dest.dest_x = hb::shared::game::position_use_initial_point;
+		dest.dest_y = hb::shared::game::position_use_initial_point;
 		const std::vector<spawn_point> points = m_maps.spawn_points_of(dest.dest_map_id);
 		if (!points.empty())
 		{

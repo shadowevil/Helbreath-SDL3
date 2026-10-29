@@ -844,6 +844,13 @@ namespace hb::server
 			note_victim(pending, std::format("{} skip teleport on a creature (no recall point)", label));
 			return;
 		}
+		if (jail_locked(*victim_player))
+		{
+			// HB-0767: a prisoner cannot recall out of the jail.
+			send_action_notice(*victim_player, hb::shared::net::notice_code::map_locked);
+			note_victim(pending, std::format("{} skip teleport - held in jail", label));
+			return;
+		}
 		// The victim may now be on another map; later beats stay on the cast's map and simply stop finding them.
 		const std::int64_t from_map = victim_player->map_id;
 		const int from_x = victim_player->entity.tile_x();

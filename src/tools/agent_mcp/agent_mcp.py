@@ -1497,8 +1497,9 @@ TOOLS = [
 		               "Returns when the walk STARTS (status walking, path_len, reachable) unless wait:true, "
 		               "which blocks until the client journals walk_arrived or walk_stopped for this goal (or "
 		               "timeout_ms passes) and reports how it ended. Refused with a named reason when the player "
-		               "is dead, teleporting, in a shop or conversation, casting, the tile is outside the map or "
-		               "only a teleport leads there. It is not a click: to test what a real click does, use "
+		               "is dead, teleporting, in a shop or conversation, casting, or the tile is outside the map. A "
+		               "blocked or unreachable tile walks as near as it can, never over a teleport (HB-0765). It "
+		               "is not a click: to test what a real click does, use "
 		               "hb_click / hb_flow click_tile.",
 		"inputSchema": {
 			"type": "object",
@@ -3967,10 +3968,10 @@ def format_path_bench(result):
 	lines.append("{:<12} {:<13} {:<5} {:>9} {:>9} {:>6} {:>7} {:>5} {:>6}  {}".format(
 		"case", "candidate", "reach", "first_ms", "median_ms", "nodes", "scanned", "steps", "cost", "verdict"))
 	for row in result.get("rows") or []:
-		lines.append("{:<12} {:<13} {:<5} {:>9.3f} {:>9.3f} {:>6} {:>7} {:>5} {:>6}  {}{}{}".format(
+		lines.append("{:<12} {:<13} {:<5} {:>9.3f} {:>9.3f} {:>6} {:>7} {:>5} {:>6}  {}{}".format(
 			row.get("label"), row.get("candidate"), "on" if row.get("reach_check") else "off", row.get("first_ms", 0.0),
 			row.get("median_ms", 0.0), row.get("nodes"), row.get("scanned"), row.get("steps"), row.get("cost"),
-			row.get("verdict"), " REFUSED" if row.get("refused") else "", " BUDGET" if row.get("budget_spent") else ""))
+			row.get("verdict"), " BUDGET" if row.get("budget_spent") else ""))
 	mismatches = result.get("mismatches") or []
 	rows = result.get("rows") or []
 	if mismatches:

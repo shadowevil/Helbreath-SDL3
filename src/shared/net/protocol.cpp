@@ -3394,6 +3394,24 @@ namespace hb::shared::net
 		});
 	}
 
+	message jail_status::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_u32(remaining_seconds);
+		writer.write_u8(phase);
+		return writer.take();
+	}
+
+	std::optional<jail_status> jail_status::deserialize(const message& received)
+	{
+		return read_exact_message<jail_status>(received, [](payload_reader& reader, auto& value)
+		{
+			value.remaining_seconds = reader.read_u32();
+			value.phase = reader.read_u8();
+			return true;
+		});
+	}
+
 	message holiday_changed::serialize() const
 	{
 		payload_writer writer(id);

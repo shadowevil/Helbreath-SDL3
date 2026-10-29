@@ -11,8 +11,11 @@
 #include "tile_sheet_cache.h"
 
 #include "shared/game/entity_registry.h"
+#include "shared/game/map_repository.h"
+#include "shared/util/log.h"
 
 #include <filesystem>
+#include <optional>
 #include <map>
 #include <memory>
 #include <string>
@@ -25,13 +28,6 @@ namespace hb::client
 	// Where a map's .map file sits under the runtime asset root.
 	inline constexpr std::string_view map_data_directory = "data";
 	inline constexpr std::string_view map_directory = "maps";
-	inline constexpr std::string_view map_file_extension = ".map";
-
-	[[nodiscard]] inline std::filesystem::path map_file_path(const std::filesystem::path& asset_root,
-	                                                         std::string_view map_name)
-	{
-		return asset_root / map_data_directory / map_directory / (std::string(map_name) + std::string(map_file_extension));
-	}
 
 	// The in-world night light textures, baked on the first night frame of the session.
 	struct light_bakes
@@ -54,9 +50,30 @@ namespace hb::client
 		{
 		}
 
+		// Indexes every data/maps/*.map by the name in its header (the file names never matter). A duplicate name throws.
+		void scan_maps(const std::filesystem::path& asset_root)
+		{
+			maps.scan(asset_root / map_data_directory / map_directory);
+		}
+
+		// The file of the map whose header carries `internal_name`; nullopt (logged) if no scanned map has it.
+		[[nodiscard]] std::optional<std::filesystem::path> map_path(std::string_view internal_name, bool report = true) const
+		{
+			if (const std::filesystem::path* found = maps.path_of(internal_name))
+			{
+				return *found;
+			}
+			if (report)
+			{
+				hb::log::warning("no map file carries the name '{}'", internal_name);
+			}
+			return std::nullopt;
+		}
+
 		world_assets(const world_assets&) = delete;
 		world_assets& operator=(const world_assets&) = delete;
 
+		hb::shared::game::map_repository maps;           // map files by header name (scan_maps)
 		tile_sheet_cache tiles;                           // decoded tile sheets, and the pool that decodes them
 		minimap_cache minimaps;                           // per-map minimap pyramids on the GPU
 		entity_hitmask hitmask;                           // body silhouettes for cursor picks, per kind

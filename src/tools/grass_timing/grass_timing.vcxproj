@@ -61,6 +61,7 @@
     <ClInclude Include="grass_timing.h" />
     <ClInclude Include="..\..\client\grass_bake.h" />
     <ClInclude Include="..\..\client\grass_tiles.h" />
+    <ClInclude Include="..\common\map_lookup.h" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="$(SolutionDir)src\shared\shared.vcxproj">

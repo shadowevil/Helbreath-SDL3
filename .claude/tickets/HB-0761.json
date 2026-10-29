@@ -1,0 +1,23 @@
+{
+  "id": "HB-0761",
+  "summary": "Archive the Korean client's Old Aresden and Old Elvine maps with their tile and object art in working/old_maps/korea",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [
+    7,
+    16
+  ],
+  "author": "pm",
+  "created": "2026-10-28T22:19:09Z",
+  "updated": "2026-10-28T22:24:19Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0758"
+    ]
+  },
+  "body": "\n\n## Done (2026-10-28)\n\n- `working/old_maps/korea/`: 21,111 files, 240.6 MB (measured). `maps/` holds oldaresden.amd and oldelvine.amd, byte-identical to the extracted client's. `tiles/` (65 sprites) and `objects/` (54 sprites) each hold a lossless sheet PNG, RGBA frame PNGs and a JSON of frame rects and pivots per sprite. Also `manifest.json`, `readme.md` (origin, pak decryption, .amd layout) and `renders/`.\n- Verification (measured): every manifest entry with art has its PNG on disk. oldaresden: 6,603 floor + 354 object entries; oldelvine: 6,965 + 339.\n- Roof fix: `oldobjects1` sits at base 249 (after objects7 = 242 + 7), not 250; ids 250-259 were one sprite high. Derived from the frame counts (each id uses exactly frames 0..n-1 of one sprite).\n- Unresolved: 9 oldaresden and 1 oldelvine object cells have no art (object 210; trees 102/103/106/107/117 with frames beyond Trees1). Floor 32-49 = structures2 is derived.\n"
+}

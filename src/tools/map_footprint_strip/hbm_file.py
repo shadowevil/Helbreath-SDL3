@@ -175,6 +175,35 @@ class hbm_file:
 		return self.rebuild({SECTION_ATTRIBUTES: (stored, len(attributes))}, self.computed_hash(attributes))
 
 
+def read_header_name(path):
+	"""The internal name in a .map header, from the first bytes only; magic HBM1 and format version 3 are required."""
+	with open(path, "rb") as handle:
+		head = handle.read(HEADER.size)
+	if len(head) < HEADER.size:
+		raise ValueError("{}: truncated header".format(path))
+	magic, version, _flags, raw_name = HEADER.unpack_from(head, 0)[:4]
+	if magic != MAP_MAGIC:
+		raise ValueError("{}: not an HBM1 map".format(path))
+	if version != MAP_FORMAT_VERSION:
+		raise ValueError("{}: unsupported map version {}".format(path, version))
+	return raw_name.split(b"\0", 1)[0].decode("ascii", "replace")
+
+
+def index_maps(maps_dir):
+	"""{internal_name: path} over maps_dir, keyed on the header name as shared/game/map_repository.cpp does (file names
+	never matter); a duplicate internal name is an error."""
+	found = {}
+	for file_name in sorted(os.listdir(maps_dir)):
+		if not file_name.endswith(".map"):
+			continue
+		path = os.path.join(maps_dir, file_name)
+		name = read_header_name(path)
+		if name in found:
+			raise ValueError("duplicate internal map name '{}' ({} and {})".format(name, found[name], path))
+		found[name] = path
+	return found
+
+
 def write_atomic(path, data):
 	"""Temp file beside the target, flushed and fsynced, then renamed over it."""
 	temp_path = path + ".tmp"

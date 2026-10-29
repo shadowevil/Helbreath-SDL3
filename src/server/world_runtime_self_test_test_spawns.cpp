@@ -22,7 +22,7 @@ namespace hb::server
 	{
 		namespace game = hb::shared::game;
 		hb::shared::util::self_test_checks check;
-		constexpr std::string_view test_map = "default";
+		constexpr std::string_view test_map = "travelerzone";
 		constexpr int test_wander = 3;
 		constexpr int good_x = 138;
 		constexpr int good_y = 37;

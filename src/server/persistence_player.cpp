@@ -168,6 +168,19 @@ namespace hb::server
 		return shaped_row(write_kind::overwrite, shape, {character_id, map_id, x, y, direction});
 	}
 
+	write_op jail_row_overwrite(std::int64_t character_id, std::int64_t map_id, std::int64_t remaining_seconds)
+	{
+		static const row_shape shape{hb::shared::db::schema_kind::player, std::string(character_jail_table),
+		                             {"character_id", "map_id", "remaining_seconds"}, {"character_id"}};
+		return shaped_row(write_kind::overwrite, shape, {character_id, map_id, remaining_seconds});
+	}
+
+	write_op jail_row_remove(std::int64_t character_id)
+	{
+		return write_op{write_kind::remove, hb::shared::db::schema_kind::player, std::string(character_jail_table),
+		                {}, {{"character_id", character_id}}};
+	}
+
 	write_op buyback_row_insert(std::int64_t id, hb::shared::db::fields values)
 	{
 		const std::string key(buyback_history_key);

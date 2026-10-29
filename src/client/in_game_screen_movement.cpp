@@ -327,11 +327,6 @@ namespace hb::client
 #ifdef DEF_CLAUDE_TESTING
 		record_path_plan(start, plan);
 #endif
-		if (plan.refused)
-		{
-			refuse_move(m_move_goal);
-			return;
-		}
 		m_path = std::move(plan.path);
 #ifdef DEF_CLAUDE_TESTING
 		agent_walk_ordered();
@@ -358,8 +353,7 @@ namespace hb::client
 #ifdef DEF_CLAUDE_TESTING
 	void in_game_screen::record_path_plan(game::tile_coord start, const game::path_plan& plan)
 	{
-		m_path_history.push_back(path_request_record{start, m_move_goal, m_path_searcher.candidate(), plan.stats,
-		                                             plan.refused});
+		m_path_history.push_back(path_request_record{start, m_move_goal, m_path_searcher.candidate(), plan.stats});
 		while (m_path_history.size() > path_history_size)
 		{
 			m_path_history.pop_front();
@@ -375,7 +369,6 @@ namespace hb::client
 				.add("budget_spent", plan.stats.budget_spent)
 				.add("steps", plan.stats.steps)
 				.add("cost", plan.stats.cost)
-				.add("refused", plan.refused)
 				.add("from_x", start.x)
 				.add("from_y", start.y)
 				.add("goal_x", m_move_goal.x)
@@ -451,35 +444,6 @@ namespace hb::client
 			}
 		}
 		return cluster;
-	}
-
-	void in_game_screen::refuse_move(game::tile_coord goal)
-	{
-		m_path.clear();
-		m_path_index = 0;
-		// a step in flight still lands: the arrival check settles it into the stand pose at the tile boundary
-		m_has_move_goal = m_player.is_moving();
-		hb::log::info("move to ({},{}) refused: only a teleport leads there", goal.x, goal.y);
-#ifdef DEF_CLAUDE_TESTING
-		journal_record(journal_channel::state_player, "move_refused", [&](journal_fields& fields)
-		{
-			fields.add("from_x", m_player.tile_x())
-				.add("from_y", m_player.tile_y())
-				.add("goal_x", goal.x)
-				.add("goal_y", goal.y)
-				.add("reason", "teleport_route");
-		});
-		// the refused order closes any walk in flight, then answers its own follower as a walk_stopped
-		m_agent_walk_outcome = agent_walk_outcome::refused;
-		if (m_agent_walk.active && !(m_agent_walk.goal == goal))
-		{
-			agent_walk_end("new_order");
-		}
-		m_agent_walk.active = true;
-		m_agent_walk.goal = goal;
-		m_agent_walk.map = m_map_name;
-		agent_walk_end("refused");
-#endif
 	}
 
 	void in_game_screen::advance_along_path()

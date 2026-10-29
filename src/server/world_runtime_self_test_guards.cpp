@@ -2136,8 +2136,8 @@ namespace hb::server
 		constexpr std::uint32_t officer_guid = creature_guid_base + 5151;
 		constexpr std::uint64_t plenty = 100'000'000; // far past the 19 -> 20 bracket
 		constexpr int far_tiles = game::npc_interaction_range_tiles + 1;
-		const std::string_view aresden_hall = "cityhall_1";
-		const std::string_view elvine_hall = "cityhall_2";
+		const std::string_view aresden_hall = "acityhall";
+		const std::string_view elvine_hall = "ecityhall";
 
 		self_test_rig rig(world, maps);
 		const std::optional<self_test_field> field = self_test_clear_field(maps, field_half);
@@ -2152,7 +2152,7 @@ namespace hb::server
 		world_runtime& sim = *rig.sim;
 		check(sim.town_of_map(*hall_one) == game::faction::aresden &&
 		          sim.town_of_map(*hall_two) == game::faction::elvine && !sim.town_of_map(field->identity.id).has_value(),
-		      "citizenship: cityhall_1 leads to Aresden, cityhall_2 to Elvine, open ground to no town");
+		      "citizenship: acityhall leads to Aresden, ecityhall to Elvine, open ground to no town");
 
 		const game::tile_coord centre = field->centre;
 		sim.m_clients.reserve(1);
@@ -2224,8 +2224,8 @@ namespace hb::server
 		constexpr std::uint32_t officer_guid = creature_guid_base + 5191;
 		constexpr std::int64_t start_unix = 1'000'000;
 		constexpr std::int64_t seconds_per_minute = 60;
-		const std::string_view aresden_hall = "cityhall_1";
-		const std::string_view elvine_hall = "cityhall_2";
+		const std::string_view aresden_hall = "acityhall";
+		const std::string_view elvine_hall = "ecityhall";
 
 		self_test_rig rig(world, maps);
 		const std::optional<self_test_field> field = self_test_clear_field(maps, field_half);

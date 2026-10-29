@@ -7,6 +7,9 @@
     <Filter Include="helbreath">
       <UniqueIdentifier>{8f2c1b7e-4a3d-4e95-b6c0-1d7e9a2f5c04}</UniqueIdentifier>
     </Filter>
+    <Filter Include="helbreath\maps">
+      <UniqueIdentifier>{4b5ce073-a9af-400a-bee4-7b51c33ac88e}</UniqueIdentifier>
+    </Filter>
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="main.cpp" />
@@ -17,6 +20,9 @@
   <ItemGroup>
     <ClInclude Include="path_bench.h">
       <Filter>application</Filter>
+    </ClInclude>
+    <ClInclude Include="..\common\map_lookup.h">
+      <Filter>helbreath\maps</Filter>
     </ClInclude>
   </ItemGroup>
 </Project>

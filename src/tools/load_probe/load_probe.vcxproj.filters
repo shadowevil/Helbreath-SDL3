@@ -7,6 +7,9 @@
     <Filter Include="helbreath">
       <UniqueIdentifier>{86a28e5c-b3de-51d5-9117-72ebce18905d}</UniqueIdentifier>
     </Filter>
+    <Filter Include="helbreath\maps">
+      <UniqueIdentifier>{c1a5eba5-7f1b-486a-973b-1ff4e345c1d8}</UniqueIdentifier>
+    </Filter>
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="main.cpp" />
@@ -17,6 +20,9 @@
     </ClInclude>
     <ClInclude Include="occupancy_grid.h">
       <Filter>helbreath</Filter>
+    </ClInclude>
+    <ClInclude Include="..\common\map_lookup.h">
+      <Filter>helbreath\maps</Filter>
     </ClInclude>
   </ItemGroup>
 </Project>

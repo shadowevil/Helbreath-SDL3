@@ -1,0 +1,23 @@
+{
+  "id": "HB-0766",
+  "summary": "You Have Died dialog draws an empty scrollbar track though its content never overflows (revive_dialog returns content height under the viewport)",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    2,
+    4
+  ],
+  "author": "user",
+  "created": "2026-10-28T23:41:36Z",
+  "updated": "2026-10-28T23:41:36Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/client/revive_dialog.cpp"
+    ],
+    "tickets": []
+  },
+  "body": ""
+}
