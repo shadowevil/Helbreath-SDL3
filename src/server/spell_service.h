@@ -351,9 +351,9 @@ namespace hb::server
 		// action-time multiplier.
 		double speed_modifier_factor = hb::shared::game::speed_modifier_factor_normal;
 		int damage_floor_hp = 0;    // 1 = its own ticks never kill (poison's rule)
-		// Moves a computed value rather than gating an action (spells.md 4.39): defense_bonus SUMS, protections
+		// Moves a computed value rather than gating an action (spells.md 4.39): physical_absorb_pct SUMS, protections
 		// multiply what each lets through (see world_runtime::catalog_protection_scale).
-		int defense_bonus = 0;      // flat, same unit as items.defense; SUMS across live statuses
+		int physical_absorb_pct = 0; // HB-0770: percent of a landed physical blow absorbed; SUMS, under the absorb cap
 		std::string display_id;     // the AURA art key; VISUAL ONLY, never validated here (like spells.display_id)
 
 		// What this status does to a damage pass of one aspect (legacy world 0078): sparse, an absent entry means the
@@ -382,7 +382,7 @@ namespace hb::server
 			const bool gates_nothing = !blocks_move && !blocks_attack && !blocks_cast && !blocks_pickup &&
 			                           !jumbles_chat && !hides_from_enemies && !inverts_movement;
 			const bool breaks_nothing = !breaks_on_damage && !breaks_on_cast && !breaks_on_attack;
-			const bool changes_nothing = default_tick_ms == 0 && defense_bonus == 0 && damage_floor_hp == 0 &&
+			const bool changes_nothing = default_tick_ms == 0 && physical_absorb_pct == 0 && damage_floor_hp == 0 &&
 			                             exclusive_group == 0 && !persists_through_death &&
 			                             speed_modifier_factor == hb::shared::game::speed_modifier_factor_normal;
 			return neutral_modifiers && gates_nothing && breaks_nothing && changes_nothing;

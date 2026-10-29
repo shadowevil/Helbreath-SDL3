@@ -43,8 +43,10 @@ namespace hb::server
 		int mp_max = 0;
 		int damage_min = 0;
 		int damage_max = 0;
-		int defense_min = 0;
-		int defense_max = 0;
+		int hit_ratio = 0;    // HB-0770: against the target's dodge
+		int dodge_min = 0;    // HB-0770: the per-instance dodge range (once defense_min / defense_max)
+		int dodge_max = 0;
+		int flat_defense = 0; // HB-0770: creatures.defense, the flat cut of every blow it takes
 		int experience_min = 0;
 		int experience_max = 0;
 		int gold_min = 0;

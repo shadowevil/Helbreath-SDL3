@@ -288,7 +288,7 @@ namespace hb::server
 		static const row_shape shape{hb::shared::db::schema_kind::gamedata,
 		                             std::string(spawned_creatures_table),
 		                             {"guid", "spawn_id", "creature_id", "x", "y", "direction", "max_hp", "current_hp",
-		                              "max_mp", "current_mp", "defense"},
+		                              "max_mp", "current_mp", "dodge"},
 		                             {"guid"}};
 		return shape;
 	}
@@ -306,7 +306,7 @@ namespace hb::server
 		        static_cast<std::int64_t>(image.current_hp),
 		        static_cast<std::int64_t>(instance.max_mp),
 		        static_cast<std::int64_t>(image.current_mp),
-		        static_cast<std::int64_t>(instance.defense)};
+		        static_cast<std::int64_t>(instance.dodge)};
 	}
 
 	write_op world_runtime::take_creature_insert(npc& instance, double now)

@@ -564,6 +564,10 @@ namespace hb::client
 		static constexpr color spell_word_color = damage_number_color;
 		// The one word for an evaded blow, melee or spell (lang.json, beside its resisted / immune siblings).
 		static constexpr std::string_view evade_word_line = "spell.hit.evaded";
+		// HB-0770: a physical blow that failed its hit roll (attacker and target see it), and one a shield stopped
+		// (everyone sees it, over the blocker)
+		static constexpr std::string_view miss_word_line = "world.combat.miss";
+		static constexpr std::string_view blocked_word_line = "world.combat.blocked";
 		// peak alpha (slightly translucent, like the original)
 		static constexpr int damage_number_base_alpha = 224;
 		// gap between the silhouette top (head) and the number
@@ -2372,8 +2376,6 @@ namespace hb::client
 		static constexpr int placeholder_hand_damage_max = 5;
 		static constexpr int placeholder_str_damage_bonus_per_mille = 1000;
 		static constexpr int placeholder_attack_swing_ms = 600;
-		static constexpr int placeholder_defense_k = 60;
-		static constexpr int placeholder_defense_cap_per_mille = 800;
 		static constexpr int placeholder_crit_attack_range = 3;
 		struct stat_state
 		{
@@ -2385,13 +2387,12 @@ namespace hb::client
 			int hand_damage_min = 1;
 			int hand_damage_max = placeholder_hand_damage_max;
 			int str_damage_bonus_per_mille = placeholder_str_damage_bonus_per_mille;
-			// attack pacing + percentage-defense config (also server-streamed) the sheet's Combat view mirrors for
-			// Attack Speed / DPS and the Damage Reduction %.
+			// attack pacing (also server-streamed) the sheet's Combat view mirrors for Attack Speed / DPS.
 			int attack_swing_ms = placeholder_attack_swing_ms;
-			int defense_k = placeholder_defense_k;
-			int defense_cap_per_mille = placeholder_defense_cap_per_mille;
 		};
 		stat_state m_stats;
+		// HB-0770: the server's own resolve numbers for the Character sheet's Combat view (owner-only push)
+		hb::shared::net::combat_stats m_combat_stats{};
 #ifdef DEF_CLAUDE_TESTING
 		// What the journal last reported, so it emits deltas; entry reads as 0 -> the real value.
 		vitals m_journal_vitals;
@@ -3894,6 +3895,8 @@ namespace hb::client
 		[[nodiscard]] bool is_local_side(std::uint32_t object_id) const;
 		// An evaded blow: the evade word, shown only when readout_is_local (HB-0401); no flinch, no hit sounds.
 		static void mark_evaded(pending_impact& impact, evade_source source, bool local_is_involved);
+		// HB-0770: queues a word (miss / blocked) over `target_id` at the impact; no flinch, no hit sounds.
+		void queue_combat_word(std::uint32_t target_id, std::string_view line_id, double impact_seconds, bool shown);
 		// Draws the evade word over the target unless one is already live there (a status tick evades per tick).
 		void spawn_evade_word(const pending_impact& impact, double foot_world_x, double readout_world_y);
 		// A landed payload: damage or healing, and whether it staggers and sounds its recoil.

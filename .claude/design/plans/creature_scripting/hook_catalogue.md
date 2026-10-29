@@ -72,7 +72,7 @@ limits nothing (user, 2026-10-08: "Aggro range is specifically for looking for e
 Entity scripts compose the physical-attack and spellcasting modules (`scripts/entity/attack_modules/`,
 `combat_script.h`); the physical module's `critical_adds_bonus_damage` flag defaults to false.
 
-## 1. Creature (21). Heard by the creature's own scripts.
+## 1. Creature (22). Heard by the creature's own scripts.
 
 | Hook | Fires | A script may change |
 |---|---|---|
@@ -91,9 +91,10 @@ Entity scripts compose the physical-attack and spellcasting modules (`scripts/en
 | `creature_on_attack` | its damage, any delivery (swing, arrow, spell, status tick, field), after the victim's armour; `victim`, `victim_id`, `delivery`, `critical`, `base_damage` | `damage` |
 | `creature_after_attack` | its damage landed; `victim`, `victim_id`, `delivery`, `damage`, `killed` | - |
 | `creature_attack_dodged` | its swing was evaded; `victim_id` | - |
+| `creature_before_block` | a melee swing or an arrow passed its hit roll and may be blocked (HB-0770; not fired without a listener, nor for a blow from behind unless `combat.block.from_behind`); `attacker_id`, `delivery` (melee / arrow) | `block_chance_pct` (starts 0, the creature has no block of its own; clamped to 0..`combat.block.hard_cap_pct`) |
 | `creature_on_hit` | damage reaching it, after the attacker's buff; `attacker_id`, `delivery`, `hp_before`, `base_damage` | `damage` |
 | `creature_after_hit` | the damage landed (the killing blow too); `attacker_id`, `delivery`, `damage`, `hp_left`, `killed` | - |
-| `creature_before_retaliate` | it was struck, lives, and may turn on the attacker; `attacker_id` | `retaliate` |
+| `creature_before_retaliate` | it was struck, lives, and may turn on the attacker; `attacker_id`. Also fires for a dodged or blocked swing or arrow (HB-0770), with no `creature_after_hit` before it. The default `retaliate` is computed after `creature_after_hit` has run. Known edges: a blow an `on_hit` script cuts to 0 does no harm, so it neither provokes nor fires this; summons engage a target only on a landed blow, never on a miss | `retaliate` |
 | `creature_before_death` | `kill_creature`, before `mark_dead`; `killer_id` | `death_spell_id`, `death_spell_hits` (`enemies_only` / `everyone`) |
 | `creature_on_death` | the kill credit, before the award; `killer_id`, `base_experience` | `experience` (0 = no award) |
 | `creature_on_regen` | a creature regen tick at the gain; `pool` (hp / mp), `base_amount` | `amount` (0 = no gain) |

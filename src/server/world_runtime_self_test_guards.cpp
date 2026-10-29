@@ -82,7 +82,6 @@ namespace hb::server
 		constexpr int pool_hp = 1000;
 		constexpr int ample_mana = 1000;
 		constexpr int fixed_roll = 20;
-		constexpr int test_critical_bonus = 10; // the seed's bonus may be 0; a known one proves it is added
 		constexpr double never = 1.0e12;
 		constexpr double now = 90.0;
 
@@ -166,25 +165,22 @@ namespace hb::server
 			sc::hook_bit(sc::hook_id::creature_before_attack) | sc::hook_bit(sc::hook_id::creature_on_attack);
 
 		// BY THE GAP: at 2 the first declared attack (the critical swing) is the one before_attack is handed, and it
-		// lands as attack_type 2 with the flat bonus, creature_on_attack told it is a critical.
+		// lands as attack_type 2 with a normal blow (HB-0770: a creature critical adds no damage), creature_on_attack
+		// told it is a critical.
 		install(sc::attack_list{critical_swing, spell_swing}, attack_hooks);
 		hunter.max_mp = ample_mana;
 		hunter.current_mp = ample_mana;
-		const int seeded_bonus = sim.m_combat.critical_flat_bonus;
-		sim.m_combat.critical_flat_bonus = test_critical_bonus;
 		const std::optional<hb::shared::net::attack_event> struck = gate(swing_reach);
 		const std::optional<sc::probe_call> handed = last_call(journal, sc::hook_id::creature_before_attack);
 		const std::optional<sc::probe_call> blow = last_call(journal, sc::hook_id::creature_on_attack);
-		const int basic_damage = sim.creature_outgoing_damage(hunter, sim.player_defense(player), attack_type_basic);
+		const int basic_damage = sim.creature_outgoing_damage(hunter);
 		const int landed = pool_hp - player.current_hp;
-		sim.m_combat.critical_flat_bonus = seeded_bonus;
-		check(struck.has_value() && struck->attack_type == attack_type_critical &&
-		          landed == basic_damage + test_critical_bonus && handed.has_value() && handed->critical &&
-		          handed->reach == swing_reach && handed->gap == swing_reach && blow.has_value() && blow->critical &&
-		          blow->base == landed,
-		      std::format("declared attacks: at {} tiles the critical swing is picked and lands as attack_type 2 with the "
-		                  "flat bonus ({} = a basic {} + {})",
-		                  swing_reach, landed, basic_damage, test_critical_bonus));
+		check(struck.has_value() && struck->attack_type == attack_type_critical && landed == basic_damage &&
+		          handed.has_value() && handed->critical && handed->reach == swing_reach &&
+		          handed->gap == swing_reach && blow.has_value() && blow->critical && blow->base == landed,
+		      std::format("declared attacks: at {} tiles the critical swing is picked and lands as attack_type 2 with a "
+		                  "normal blow ({} = a basic {})",
+		                  swing_reach, landed, basic_damage));
 
 		// At 4, with the mana, the spell swing: its motion with no blow, and the cast it carries.
 		const std::size_t casts_before = sim.m_pending_casts.size();
@@ -290,7 +286,6 @@ namespace hb::server
 		constexpr int pool_hp = 1000;
 		constexpr int guard_mana = 1000;
 		constexpr int fixed_roll = 20;
-		constexpr int test_critical_bonus = 10; // the seed's bonus may be 0; a known one proves every swing carries it
 		constexpr int near_gap = 2;
 		constexpr int cast_pause_ms = 2000;
 		constexpr int cast_roll = 0;    // under every spell's chance: the cast-first roll always casts
@@ -423,11 +418,9 @@ namespace hb::server
 		};
 
 		// A CRITICAL WITHIN 4 when the cast roll misses: adjacent-ish and at the reach's edge alike, each blow a normal
-		// one (the critical bonus is off by default, an unarmoured player), and no cast.
-		const int seeded_bonus = sim.m_combat.critical_flat_bonus;
-		sim.m_combat.critical_flat_bonus = test_critical_bonus;
+		// one (HB-0770: a creature critical adds no damage; an unarmoured player), and no cast.
 		sim.m_forced_attack_roll = no_cast_roll;
-		const int basic_blow = sim.creature_outgoing_damage(guard, sim.player_defense(player), attack_type_basic);
+		const int basic_blow = sim.creature_outgoing_damage(guard);
 		constexpr auto melee_delivery = static_cast<std::uint8_t>(hb::shared::net::attack_delivery::melee);
 		bool every_critical = true;
 		for (int gap = 1; gap <= critical_reach; ++gap)
@@ -438,9 +431,9 @@ namespace hb::server
 			                 guard.current_mp == guard_mana && !cast_after_swing();
 		}
 		check(every_critical,
-		      std::format("guard scripts: with the cast roll missing, a guard strikes a critical with a normal blow ({}, "
-		                  "no bonus {}) at every gap from 1 to 4",
-		                  basic_blow, test_critical_bonus));
+		      std::format("guard scripts: with the cast roll missing, a guard strikes a critical with a normal blow ({}) "
+		                  "at every gap from 1 to 4",
+		                  basic_blow));
 
 		// THE CAST ROLL AT 1-4: a roll under the guard's 50% casts even inside its critical reach (the full range).
 		sim.m_forced_attack_roll = cast_roll;
@@ -599,15 +592,10 @@ namespace hb::server
 		monster.step_pause = 0.0;
 		sim.run_attack_gate(placed_guard, now);
 		sim.flush_pending_swing(guard_guid, now); // HB-0637: the blow lands at its impact
-		const int monster_critical =
-			sim.creature_outgoing_damage(placed_guard, sim.creature_defense(monster), attack_type_critical);
-		const int monster_basic =
-			sim.creature_outgoing_damage(placed_guard, sim.creature_defense(monster), attack_type_basic);
-		sim.m_combat.critical_flat_bonus = seeded_bonus;
-		check(monster.current_hp == pool_hp - monster_basic && monster_critical > monster_basic,
-		      std::format("guard scripts: a monster within 4 takes the guard's critical too, a normal blow ({} against "
-		                  "the flat-bonus critical {})",
-		                  monster_basic, monster_critical));
+		const int monster_basic = sim.creature_outgoing_damage(placed_guard);
+		check(monster.current_hp == pool_hp - monster_basic,
+		      std::format("guard scripts: a monster within 4 takes the guard's critical too, a normal blow ({})",
+		                  monster_basic));
 		sim.m_forced_attack_roll.reset();
 		return check.ok();
 	}
@@ -642,7 +630,6 @@ namespace hb::server
 		constexpr int pool_hp = 1000;
 		constexpr int beast_mana = 1000;
 		constexpr int fixed_roll = 20;
-		constexpr int test_critical_bonus = 10; // the seed's bonus may be 0; a known one proves every swing carries it
 		constexpr int near_gap = 2;
 		constexpr int cast_roll = 0;     // under the 50%: the cast-first roll casts
 		constexpr int no_cast_roll = 99; // past it: the roll falls to the swings
@@ -756,11 +743,10 @@ namespace hb::server
 				return !hunter.path.empty();
 			};
 
-			// A CRITICAL WITHIN ITS REACH: each blow the basic roll plus the bonus, and never a cast there.
-			const int seeded_bonus = sim.m_combat.critical_flat_bonus;
-			sim.m_combat.critical_flat_bonus = test_critical_bonus;
+			// A CRITICAL WITHIN ITS REACH: each blow the basic roll (HB-0770: a creature critical adds no damage), and
+			// never a cast there.
 			sim.m_forced_attack_roll = no_cast_roll;
-			const int basic_blow = sim.creature_outgoing_damage(hunter, sim.player_defense(player), attack_type_basic);
+			const int basic_blow = sim.creature_outgoing_damage(hunter);
 			constexpr auto melee_delivery = static_cast<std::uint8_t>(hb::shared::net::attack_delivery::melee);
 			bool every_critical = true;
 			for (int gap = 1; gap <= animal.critical_reach; ++gap)
@@ -770,10 +756,9 @@ namespace hb::server
 				                 swing->delivery == melee_delivery && pool_hp - player.current_hp == basic_blow &&
 				                 hunter.current_mp == beast_mana && !cast_after_swing();
 			}
-			sim.m_combat.critical_flat_bonus = seeded_bonus;
-			check(every_critical, std::format("{}: with the cast roll missing, a critical with a normal blow ({}, no bonus "
-			                                  "{}) at every gap from 1 to {}",
-			                                  label, basic_blow, test_critical_bonus, animal.critical_reach));
+			check(every_critical, std::format("{}: with the cast roll missing, a critical with a normal blow ({}) at every "
+			                                  "gap from 1 to {}",
+			                                  label, basic_blow, animal.critical_reach));
 			sim.m_forced_attack_roll = cast_roll;
 
 			// PAST IT, OUT TO ITS CAST REACH: a spell swing (motion, no blow) carrying Lightning from its own mana.

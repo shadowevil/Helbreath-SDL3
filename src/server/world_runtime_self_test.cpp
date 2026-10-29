@@ -1261,7 +1261,7 @@ namespace hb::server
 		check(near(factor_of({boost, 0.5}), factor_of({0.5, boost})),
 		      "damage output: composition does not depend on the order statuses were applied");
 
-		// No floor at 1: a row authoring 0.0 means "deals nothing"; the defender's floor lives in mitigated_damage.
+		// No floor at 1: a row authoring 0.0 means "deals nothing"; the defender's floor lives in the physical resolve.
 		check(scale_damage_output(40, game::damage_modifier_factor_floor) == 0,
 		      "damage output: a factor of 0.0 deals nothing, and is not floored at 1");
 		// A non-positive roll stays nothing whatever the factor says - a resisted outcome rolls 0 and must not
@@ -2076,6 +2076,8 @@ namespace hb::server
 		arrow_row.bind_type = static_cast<std::uint8_t>(game::item_bind::account_bound);
 		constexpr std::uint16_t probe_profession = 0x0304; // two distinct bytes, so the u16's byte order shows
 		arrow_row.profession_id = probe_profession;
+		constexpr std::uint8_t probe_block_chance = 17; // HB-0770: a non-zero byte, so its place shows
+		arrow_row.block_chance = probe_block_chance;
 		net::item_catalog_cache arrow_catalog;
 		arrow_catalog.items.push_back(arrow_row);
 		const std::vector<std::uint8_t> blob = net::serialize_items_blob(arrow_catalog);
@@ -2083,15 +2085,16 @@ namespace hb::server
 		// an empty effect list's u16 count and the item count, then the row: fixed 45 bytes (HB-0388: four u16 effect
 		// slots; HB-0450 appended the u16 color_id after ammo_sub_type; HB-0463 the u8 faction_restriction; HB-0493 the i8 mastery_id; HB-0502 three u8 binding fields;
 		// HB-0521 the i32 buy_price became a u8 is_sellable) plus its name, then the empty set list's u16 count (HB-0465).
-		// HB-0597 appended the u8 is_dyable, HB-0750 the u16 profession_id
-		constexpr std::size_t item_row_fixed_bytes = 49;
+		// HB-0597 appended the u8 is_dyable, HB-0750 the u16 profession_id, HB-0770 the u8 block_chance
+		constexpr std::size_t item_row_fixed_bytes = 50;
 		const std::size_t expected_blob_bytes =
 			3 * sizeof(std::uint16_t) + item_row_fixed_bytes + arrow_row.item_name.size();
-		// from the end: the set count, profession_id, is_dyable, bind_type, is_unique, unique_equipped_limit, mastery_id,
-		// faction_restriction, color_id, then ammo_sub_type
-		constexpr std::size_t profession_low_from_end = 2 * sizeof(std::uint16_t); // little-endian: low byte first
+		// from the end: the set count, block_chance, profession_id, is_dyable, bind_type, is_unique,
+		// unique_equipped_limit, mastery_id, faction_restriction, color_id, then ammo_sub_type
+		constexpr std::size_t block_chance_from_end = sizeof(std::uint16_t) + sizeof(std::uint8_t);
+		constexpr std::size_t profession_low_from_end = block_chance_from_end + sizeof(std::uint16_t); // low byte first
 		constexpr std::size_t profession_high_from_end = profession_low_from_end - 1;
-		constexpr std::size_t bind_from_end = 2 * sizeof(std::uint16_t) + 2; // past is_dyable (HB-0597)
+		constexpr std::size_t bind_from_end = profession_low_from_end + 2; // past is_dyable (HB-0597)
 		constexpr std::size_t wear_limit_from_end = bind_from_end + 2;
 		constexpr std::size_t mastery_from_end = wear_limit_from_end + 1;
 		constexpr std::size_t faction_from_end = mastery_from_end + 1;
@@ -2107,9 +2110,11 @@ namespace hb::server
 		          blob[blob.size() - profession_low_from_end] == static_cast<std::uint8_t>(probe_profession) &&
 		          blob[blob.size() - profession_high_from_end] ==
 		              static_cast<std::uint8_t>(probe_profession >> std::numeric_limits<std::uint8_t>::digits) &&
-		          parsed.front().profession_id == probe_profession,
+		          parsed.front().profession_id == probe_profession &&
+		          blob[blob.size() - block_chance_from_end] == probe_block_chance &&
+		          parsed.front().block_chance == probe_block_chance,
 		      std::format("ranged wire: the item row ends in ammo_sub_type, color_id, faction_restriction, mastery_id, the binding fields, "
-		                  "is_dyable and the u16 profession_id (HB-0750), {} bytes for "
+		                  "is_dyable, the u16 profession_id (HB-0750) and the u8 block_chance (HB-0770), {} bytes for "
 		                  "one arrow row and no sets (got {})",
 		                  expected_blob_bytes, blob.size()));
 		// the set section round-trips: a set naming two pieces, one shared with another set
@@ -2403,8 +2408,8 @@ namespace hb::server
 
 		// 4. A CRITICAL SHOT AT LONG RANGE, past crit_attack_range: the critical IS the ammunition (HB-0461), so no
 		// arrow is spent; attack_type 2 is echoed both times, and the flat bonus is added unscaled by the falloff.
-		const int seeded_bonus = sim.m_combat.critical_flat_bonus;
-		sim.m_combat.critical_flat_bonus = test_critical_bonus;
+		const int seeded_bonus = sim.m_combat.physical.critical_flat_min;
+		sim.m_combat.physical.critical_flat_min = test_critical_bonus; // at level 1 the flat is the floor
 		sim.self_test_place(target, centre.x + long_shot_tiles, centre.y);
 		at += between_shots;
 		const int hp_before_critical = target.current_hp;
@@ -2429,7 +2434,7 @@ namespace hb::server
 		check(is_arrow(downgraded.event) && downgraded.event->attack_type == attack_type_basic &&
 		          player.critical_strikes == 0,
 		      "critical strikes: a critical with none held is shot as a basic, nothing spent");
-		sim.m_combat.critical_flat_bonus = seeded_bonus;
+		sim.m_combat.physical.critical_flat_min = seeded_bonus;
 		sim.self_test_place(target, centre.x + shot_tiles, centre.y);
 
 		constexpr int shots_from_second_stack = 1; // the downgraded critical; the critical itself spent none
@@ -2565,21 +2570,22 @@ namespace hb::server
 		          sim.m_pending_arrows.empty(),
 		      "ranged shot: an arrow landing on a map that allows no damage is wasted, no impact sent");
 
-		// 11. ARROW PROTECTION AT IMPACT: the ward the target wears when the arrow lands cuts it by its share, through
-		// landed_shot_damage.
+		// 11. ARROW PROTECTION AT IMPACT: the ward the target wears when the arrow lands cuts it by its share, after
+		// the physical resolve (HB-0770).
 		active_status ward;
 		ward.status_effect_id = arrow_ward != nullptr ? arrow_ward->id : 0;
 		target.statuses = {ward};
 		at += between_shots;
 		static_cast<void>(shoot(at, attack_type_basic));
 		const int warded_raw = sim.m_pending_arrows.empty() ? 0 : sim.m_pending_arrows.front().raw_damage;
-		const int warded_defense = std::max(0, target.defense + sim.status_defense_bonus(target.statuses));
+		const int warded_absorb =
+			std::min(sim.m_combat.physical.absorb_cap_pct, sim.status_physical_absorb_pct(target.statuses));
 		const double ward_scale =
 			catalog_protection_scale(sim.m_spells, target.statuses, game::ranged_pass_aspects());
 		const int hp_before_ward = target.current_hp;
 		const std::optional<net::ranged_impact> warded = land(at + delay_seconds(shot_tiles));
-		const int expected_warded =
-			protection_scaled_damage(sim.mitigated_damage(warded_raw, warded_defense), ward_scale);
+		const int expected_warded = protection_scaled_damage(
+			std::max(landed_damage_floor, absorbed_damage(warded_raw, warded_absorb) - target.flat_defense), ward_scale);
 		check(arrow_ward != nullptr && ward_scale < 1.0 && warded.has_value() && warded->damage == expected_warded &&
 		          target.current_hp == hp_before_ward - expected_warded,
 		      std::format("ranged shot: Arrow Protection at impact scales the shot by {:.2f} ({} -> {})", ward_scale,
@@ -2619,13 +2625,23 @@ namespace hb::server
 		                            hb::shared::units::milliseconds_per_second;
 		at += between_shots;
 		const int victim_raw = shoot_victim(at);
-		const int victim_defense = sim.player_defense(victim);
+		// HB-0770: the location is rolled, so the shot lands as one of the five cuts (the shield at full, half of it
+		// elsewhere); the victim wears no ward.
+		const defender_profile victim_profile = sim.combat_profile_of(victim).defender;
+		const int victim_shield_cut = flat_cut_at(sim.m_combat.physical, victim_profile, game::hit_location::shield);
 		const std::optional<net::ranged_impact> on_victim = land(at + victim_delay);
-		const int expected_on_victim = sim.landed_shot_damage(victim_raw, victim_defense, victim.statuses);
-		check(victim_defense >= shield->defense && on_victim.has_value() && on_victim->damage == expected_on_victim &&
-		          victim.current_hp == victim_hp - expected_on_victim && on_victim->killed == 0,
-		      std::format("ranged shot: a player target takes the shot through their defense {} at impact ({} -> {})",
-		                  victim_defense, victim_raw, on_victim.has_value() ? on_victim->damage : -1));
+		bool victim_cut_known = false;
+		for (std::size_t index = 0; index < game::hit_location_count; ++index)
+		{
+			const int cut = flat_cut_at(sim.m_combat.physical, victim_profile, static_cast<game::hit_location>(index));
+			const int expected = std::max(landed_damage_floor, absorbed_damage(victim_raw, victim_profile.absorb_pct) - cut);
+			victim_cut_known = victim_cut_known || (on_victim.has_value() && on_victim->damage == expected);
+		}
+		check(victim_profile.shield_worn && victim_shield_cut == shield->defense && victim_cut_known &&
+		          victim.current_hp == victim_hp - on_victim->damage && on_victim->killed == 0,
+		      std::format("ranged shot: a player target takes the shot through a location cut at impact (shield {}, "
+		                  "{} -> {})",
+		                  victim_shield_cut, victim_raw, on_victim.has_value() ? on_victim->damage : -1));
 		check(shield->max_durability == 0 ||
 		          victim.inventory.back().current_durability ==
 		              shield_row.max_durability - sim.m_combat.armor_wear_per_hit,
@@ -10403,7 +10419,7 @@ namespace hb::server
 		constexpr int saved_hp = 33;
 		constexpr int saved_max_mp = 21;
 		constexpr int saved_mp = 5;
-		constexpr int saved_defense = 3;
+		constexpr int saved_dodge = 3;
 		constexpr int saved_direction = 2;
 		constexpr int pinned_facing = 4;
 		constexpr int field_half = 10;
@@ -10455,7 +10471,7 @@ namespace hb::server
 					row.current_hp = saved_hp;
 					row.max_mp = saved_max_mp;
 					row.current_mp = saved_mp;
-					row.defense = saved_defense;
+					row.dodge = saved_dodge;
 					row.tile = {spawn.point_x, spawn.point_y};
 					row.direction = saved_direction;
 					++rows;
@@ -10478,7 +10494,7 @@ namespace hb::server
 					identity_kept = identity_kept && instance.entity.id() == row.guid && instance.spawn_id == spawn.id &&
 					                instance.creature_id == tmpl->id && instance.max_hp == saved_max_hp &&
 					                instance.current_hp == saved_hp && instance.max_mp == saved_max_mp &&
-					                instance.current_mp == saved_mp && instance.defense == saved_defense;
+					                instance.current_mp == saved_mp && instance.dodge == saved_dodge;
 					spawn_point_is_tile = spawn_point_is_tile && instance.spawn_x == placed.tile.x &&
 					                      instance.spawn_y == placed.tile.y && instance.entity.tile_x() == placed.tile.x &&
 					                      instance.entity.tile_y() == placed.tile.y;
@@ -10585,7 +10601,7 @@ namespace hb::server
 			row.current_hp = saved_hp;
 			row.max_mp = saved_max_mp;
 			row.current_mp = saved_mp;
-			row.defense = saved_defense;
+			row.dodge = saved_dodge;
 			row.tile = tile;
 			row.direction = saved_direction;
 			return row;
@@ -11083,6 +11099,10 @@ namespace hb::server
 		         shops.load(world) && spell_shops.load(world, spells);
 		world_config config = build_world_config(nlohmann::json::object());
 		config.max_players = 1;
+		// HB-0770: every blow hits (a chance of 100 draws no roll), so a test that is not about the hit roll keeps its
+		// rng sequence; the hit-roll tests lower it themselves.
+		config.combat.physical.chance_min_pct = percent_dice_sides;
+		config.combat.physical.chance_max_pct = percent_dice_sides;
 		sim = std::make_unique<world_runtime>(world, maps, creatures, items, dialogue, shops, spells, spell_shops, sky,
 		                                      writer, reader, config, std::uint16_t{0}, std::uint16_t{0},
 		                                      std::string{});
@@ -12141,8 +12161,9 @@ namespace hb::server
 		namespace net = hb::shared::net;
 		hb::shared::util::self_test_checks check;
 
-		// 1. THE WIRE: the id, twelve i32 in the contract's order, then the u8 INT-lift flag (HB-0568).
-		constexpr std::size_t rules_field_count = 12;
+		// 1. THE WIRE: the id, ten i32 in the contract's order (HB-0770 took the two defense fields), then the u8
+		// INT-lift flag (HB-0568).
+		constexpr std::size_t rules_field_count = 10;
 		constexpr std::size_t rules_payload_bytes =
 			net::message_id_size + rules_field_count * sizeof(std::int32_t) + sizeof(std::uint8_t);
 		constexpr std::uint8_t rules_flag_sample = 1; // the non-default value, so the byte is exercised
@@ -12155,11 +12176,9 @@ namespace hb::server
 		sample.hand_damage_min = 5;
 		sample.hand_damage_max = 6;
 		sample.str_damage_bonus_per_mille = 7;
-		sample.defense_k = 8;
-		sample.defense_cap_per_mille = 9;
-		sample.shop_buyback_markup_per_mille = 10;
-		sample.shop_repair_rate_per_mille = 11;
-		sample.ranged_max_range_tiles = 12;
+		sample.shop_buyback_markup_per_mille = 8;
+		sample.shop_repair_rate_per_mille = 9;
+		sample.ranged_max_range_tiles = 10;
 		sample.spell_int_requirement_ignored = rules_flag_sample;
 		const net::message packed = sample.serialize();
 		const std::optional<net::world_rules> read_back = net::world_rules::deserialize(packed);
@@ -12245,13 +12264,11 @@ namespace hb::server
 
 		// 2. THE DEFAULTS as world_rules carries them: fractions per-mille, the total derived.
 		constexpr std::int32_t full_bonus_per_mille = 1000;
-		constexpr std::int32_t eighty_percent_per_mille = 800;
 		constexpr std::int32_t derived_total = 557; // 80 + 3 x 159
 		const net::world_rules seeded_rules = sim.current_rules();
 		check(seeded_rules.stat_cap_per == seeded.combat.stat_cap_per && seeded_rules.stat_total_max == derived_total &&
 		          seeded_rules.attack_swing_ms == seeded.combat.attack_swing_ms &&
 		          seeded_rules.str_damage_bonus_per_mille == full_bonus_per_mille &&
-		          seeded_rules.defense_cap_per_mille == eighty_percent_per_mille &&
 		          seeded_rules.shop_buyback_markup_per_mille == game::shop_rates::default_buyback_markup_per_mille &&
 		          seeded_rules.ranged_max_range_tiles == seeded.combat.ranged.max_range_tiles,
 		      "config push: the seeded rules, per-mille fractions, the derived stat total and the bow's reach");
@@ -16659,9 +16676,8 @@ namespace hb::server
 		constexpr std::uint32_t victim_guid = creature_guid_base + 92;
 		constexpr int pool_hp = 1000;
 		constexpr int fixed_roll = 20; // damage_min == damage_max: the roll is known
-		constexpr int armoured = 25;   // a creature victim's defense, so the armour step shows
+		constexpr int armoured = 25;   // a creature victim's flat defense (HB-0770), so the armour step shows
 		constexpr int adjacent = 1;
-		constexpr int unarmoured = 0;
 		constexpr double start = 1000.0;
 
 		self_test_rig rig(world, maps);
@@ -16693,7 +16709,7 @@ namespace hb::server
 
 		// THE ONE POINT: the template roll times the creature damage factor, floored at 1 against no armour.
 		const int expected = std::max(1, scaled_creature_damage(fixed_roll, sim.m_creature_tuning.damage_factor));
-		check(sim.creature_outgoing_damage(attacker, unarmoured) == expected,
+		check(sim.creature_outgoing_damage(attacker) == expected,
 		      std::format("creature damage: the outgoing point turns a fixed {} into {}", fixed_roll, expected));
 
 		// A PLAYER victim takes it, and the swing's resolution it is told about (HB-0637) carries the same number.
@@ -16708,16 +16724,16 @@ namespace hb::server
 		      std::format("creature damage: a player takes {} and is shown it (took {})", expected,
 		                  pool_hp - player.current_hp));
 
-		// A CREATURE victim takes the same roll through the same point, its armour read by creature_defense.
+		// A CREATURE victim takes the same roll through the same point, its flat defense cut by the resolve.
 		sim.creature_attack_creature(attacker, victim, start);
 		check(pool_hp - victim.current_hp == expected,
 		      std::format("creature damage: an unarmoured creature takes the same {} (took {})", expected,
 		                  pool_hp - victim.current_hp));
 		victim.current_hp = pool_hp;
-		victim.defense = armoured;
-		const int through_armour = sim.creature_outgoing_damage(attacker, sim.creature_defense(victim));
+		victim.flat_defense = armoured;
+		const int through_armour = std::max(landed_damage_floor, sim.creature_outgoing_damage(attacker) - armoured);
 		sim.creature_attack_creature(attacker, victim, start);
-		check(sim.creature_defense(victim) == armoured && pool_hp - victim.current_hp == through_armour,
+		check(victim.flat_defense == armoured && pool_hp - victim.current_hp == through_armour,
 		      std::format("creature damage: armour {} cuts it to {} on the same point (took {})", armoured,
 		                  through_armour, pool_hp - victim.current_hp));
 		return check.ok();

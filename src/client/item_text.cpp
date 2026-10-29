@@ -385,6 +385,11 @@ namespace hb::client::item_text
 		return defense <= 0 ? std::string{} : filled("item.tooltip.value.number", "{n}", std::to_string(defense));
 	}
 
+	std::string block_chance_value(int block_chance)
+	{
+		return block_chance <= 0 ? std::string{} : filled("item.tooltip.value.percent", "{n}", std::to_string(block_chance));
+	}
+
 	std::string durability_value(int current_durability, int max_durability)
 	{
 		if (max_durability <= 0)

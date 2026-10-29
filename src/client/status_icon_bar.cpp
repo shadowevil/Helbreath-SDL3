@@ -300,7 +300,7 @@ namespace hb::client
 			return values;
 		}
 		values.emplace_back("remaining", spell_text::duration_text(remaining_ms_of(which.remaining_seconds)));
-		values.emplace_back("defense_bonus", std::to_string(row->defense_bonus));
+		values.emplace_back("physical_absorb_pct", std::to_string(row->physical_absorb_pct));
 		// percent stopped, not percent taken (legacy world 0078 inverted the column's meaning)
 		values.emplace_back("magic_protection_pct", std::to_string(row->magic_protection_pct));
 		values.emplace_back("stacks", std::to_string(static_cast<int>(which.entry.stacks)));

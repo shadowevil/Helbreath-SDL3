@@ -12,6 +12,7 @@
 #include "ui_layout.h"   // two_pane - the two stat columns
 
 #include "shared/game/appearance.h"
+#include "shared/game/item.h" // hit_location_count
 
 #include <array>
 #include <cstddef>
@@ -81,14 +82,17 @@ namespace hb::client
 			int hand_damage_min = 1;
 			int hand_damage_max = 5;
 			int str_damage_bonus_per_mille = 1000;
-			// one full swing (Attack Speed + DPS) and the server's defense formula:
-			// reduction = min(cap, defense / (defense + k))
+			// one full swing (Attack Speed + DPS)
 			int attack_swing_ms = 600;
-			int defense_k = 60;
-			int defense_cap_per_mille = 800; // the most defense removes, 800 = 80%
-			// flat defence from active statuses (status_effect_cache_row::defense_bonus, spells.md 4.39/4.41), in
-			// the items.defense unit: folded into Defense and shown separately. 0 = nothing active.
-			int status_defense_bonus = 0;
+			// HB-0770: the server's own combat numbers (the combat_stats message); the client derives none of them
+			int hit_ratio = 0;
+			int dodge = 0;
+			// the flat cut when each hit location is struck, in hit_location order: body, legs, arms, head, shield
+			std::array<int, hb::shared::game::hit_location_count> defense{};
+			int physical_absorb_pct = 0;
+			int block_chance_pct = 0; // 0 = no shield
+			int critical_flat = 0;
+			int critical_damage_pct = 0;
 		};
 		void set_stats(const sheet_stats& stats) { m_stats = stats; }
 		// opens the Level-Up allocate dialog. The owner (in_game_screen) wires this - it owns the connection the
@@ -165,11 +169,8 @@ namespace hb::client
 		// the Combat column mirrors what the server would roll (compute_combat).
 		struct combat_derived
 		{
-			int defense = 0;      // worn armour + every active status's flat bonus (what the server mitigates with)
-			int worn_defense = 0; // the worn half alone, so a buff can be shown as the difference it makes
 			int damage_min = 0;
 			int damage_max = 0;
-			int damage_reduction_pct = 0; // min(cap, defense/(defense+k)) * 100 - mirrors the server's mitigation
 			double attack_speed = 0.0;    // full swings per second (1000 / attack_swing_ms)
 			double dps = 0.0;             // average damage x attack_speed
 		};
@@ -227,7 +228,6 @@ namespace hb::client
 
 		// --- the combat math's unit conversions ---
 		static constexpr double per_mille_per_unit = 1000.0;
-		static constexpr double percent_per_unit = 100.0;
 
 		// --- shared layout/color constants (draw_slot, place_slots, layout_page, the stat columns, the footer) ---
 		static constexpr int slot_size = 28; // square equip slot (uniform, no caption)
@@ -275,7 +275,7 @@ namespace hb::client
 		// back-to-front layer of an equipped overlay on the doll (the layer_* constants above)
 		[[nodiscard]] static int equip_layer_order(int equip_position);
 		// mirrors the server's attack roll: total = round(roll * (1 + str_frac)), str_frac ramping 0..bonus across
-		// stat_base..stat_cap; the defense reduction uses the same percentage formula
+		// stat_base..stat_cap (defense and the other resolve numbers come from the server's combat_stats)
 		[[nodiscard]] static combat_derived compute_combat(const sheet_stats& s, std::span<const panel_item> items);
 		// the selectable stat categories, built from the live values the client has: Attributes and Vitals read
 		// straight off the streamed stats; Combat derives Defense + potential Damage from the worn items.

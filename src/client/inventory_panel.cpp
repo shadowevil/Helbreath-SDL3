@@ -72,6 +72,8 @@ namespace hb::client
 		grid("item.tooltip.label.damage", item_text::damage_value(item.damage_min, item.damage_max),
 		     ui_colors::tooltip_name);
 		grid("item.tooltip.label.defense", item_text::defense_value(item.defense), ui_colors::tooltip_name);
+		grid("item.tooltip.label.block_chance", item_text::block_chance_value(item.block_chance),
+		     ui_colors::tooltip_name);
 		// red when broken: unusable until repaired
 		const bool broken = item.max_durability > 0 && item.current_durability == 0;
 		grid("item.tooltip.label.durability", item_text::durability_value(item.current_durability, item.max_durability),

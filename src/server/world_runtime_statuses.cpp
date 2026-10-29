@@ -122,9 +122,9 @@ namespace hb::server
 		return game::speed_modifier_factor_normal / applied;
 	}
 
-	int world_runtime::status_defense_bonus(const std::vector<active_status>& statuses) const
+	int world_runtime::status_physical_absorb_pct(const std::vector<active_status>& statuses) const
 	{
-		// Summed, like worn armour (a quantity, not a factor); the mitigation curve bounds the result.
+		// Summed (a quantity, not a factor); combat_resolve's absorb cap bounds the result.
 		int bonus = 0;
 		for (const active_status& live : statuses)
 		{
@@ -133,7 +133,7 @@ namespace hb::server
 			{
 				continue; // a status whose catalog row went away grants nothing; the sweep will expire it
 			}
-			bonus += def->defense_bonus;
+			bonus += def->physical_absorb_pct;
 		}
 		return bonus;
 	}
@@ -238,7 +238,7 @@ namespace hb::server
 
 	int world_runtime::scale_damage_output(int raw, double factor)
 	{
-		// Nearest, not floored at 1 (that floor is mitigated_damage's); a factor of exactly 1.0 returns raw.
+		// Nearest, not floored at 1 (that floor is the physical resolve's); a factor of exactly 1.0 returns raw.
 		if (raw <= 0)
 		{
 			return 0;
@@ -812,6 +812,7 @@ namespace hb::server
 		// Concealment is reconciled here, where every status change funnels, and before the broadcast so a
 		// viewer who lost sight is dropped from known_ids first.
 		refresh_concealment(object_id, statuses);
+		mark_combat_profile_stale(object_id); // HB-0770: a status may carry physical absorb
 		// The complete set, always: the client replaces wholesale, so an empty list announces an expiry.
 		broadcast_to_observers_of(object_id, build_status_effects(object_id, statuses, now).serialize(), true);
 	}

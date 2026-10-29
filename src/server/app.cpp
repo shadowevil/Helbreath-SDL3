@@ -1,6 +1,7 @@
 #include "app.h"
 
 #include "combat_config.h"
+#include "combat_resolve.h"
 #include "drop_tables.h"
 #include "holiday_schedule.h"
 #include "leveling.h"
@@ -229,6 +230,7 @@ namespace hb::server
 			// or misleading in an ordinary play session - see the check's own message for what it verifies.
 			check(self_test_combat_config(world_key_table().defaults()["combat"]),
 			      "combat config: the default block round-trips");
+			check(self_test_combat_resolve(), "combat resolve: hit, block, critical, location, percent and flat (HB-0770)");
 			// HB-0262: the key table, the layered load and the reload, on files in the test's own folder.
 			check(hb::shared::config::self_test_key_table(std::filesystem::current_path()),
 			      "config table: types, ranges, unknown keys, comments, layering, the refusal and the change watch");
@@ -530,6 +532,8 @@ namespace hb::server
 			      "item commands: chat_value wire, /createitem limit and force, /removeitem over-ask, query gate, audit");
 			check(world_runtime::self_test_dyes(world, maps),
 			      "dyes: use_item_on_item wire, bag and worn dye persisted and broadcast, refusals free, Clear, relog");
+			check(world_runtime::self_test_combat_stats(world, maps),
+			      "combat stats: profile from gear, blocked, behind, dodged, the creature block hook, the coalesced send");
 			check(world_runtime::self_test_cast_on_attack(world, maps),
 			      "cast on attack: INT met -> bolt only, short -> melee only; refusals, hand rule, boot checks, Magic and exp");
 			check(world_runtime::self_test_invulnerable_target(world, maps),

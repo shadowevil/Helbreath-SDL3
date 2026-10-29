@@ -108,7 +108,7 @@ namespace hb::shared::net
 			 "effect_id1", "effect_id2", "effect_id3", "effect_id4", "max_stack", "damage_min", "damage_max",
 			 "defense", "sex_restriction", "value", "is_sellable", "max_durability", "ammo_sub_type", "color_id",
 			 "faction_restriction", "mastery_id", "unique_equipped_limit", "is_unique", "bind_type", "is_dyable",
-			 "profession_id"});
+			 "profession_id", "block_chance"});
 		static constexpr hb::shared::db::column_index id = position_of(names, "id");
 		static constexpr hb::shared::db::column_index item_name = position_of(names, "item_name");
 		static constexpr hb::shared::db::column_index display_id = position_of(names, "display_id");
@@ -135,6 +135,7 @@ namespace hb::shared::net
 		static constexpr hb::shared::db::column_index bind_type = position_of(names, "bind_type");
 		static constexpr hb::shared::db::column_index is_dyable = position_of(names, "is_dyable");
 		static constexpr hb::shared::db::column_index profession_id = position_of(names, "profession_id");
+		static constexpr hb::shared::db::column_index block_chance = position_of(names, "block_chance"); // HB-0770
 	};
 
 	struct item_set_definition_columns
@@ -414,13 +415,13 @@ namespace hb::shared::net
 	struct status_effect_columns
 	{
 		static constexpr auto names = std::to_array<std::string_view>(
-			{"id", "internal_name", "display_id", "positive", "defense_bonus", "disguises_factions",
+			{"id", "internal_name", "display_id", "positive", "physical_absorb_pct", "disguises_factions",
 			 "inverts_movement", "masks_identity"});
 		static constexpr hb::shared::db::column_index id = position_of(names, "id");
 		static constexpr hb::shared::db::column_index internal_name = position_of(names, "internal_name");
 		static constexpr hb::shared::db::column_index display_id = position_of(names, "display_id");
 		static constexpr hb::shared::db::column_index positive = position_of(names, "positive");
-		static constexpr hb::shared::db::column_index defense_bonus = position_of(names, "defense_bonus");
+		static constexpr hb::shared::db::column_index physical_absorb_pct = position_of(names, "physical_absorb_pct");
 		static constexpr hb::shared::db::column_index disguises_factions = position_of(names, "disguises_factions");
 		static constexpr hb::shared::db::column_index inverts_movement = position_of(names, "inverts_movement");
 		static constexpr hb::shared::db::column_index masks_identity = position_of(names, "masks_identity");

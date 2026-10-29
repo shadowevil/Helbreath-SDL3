@@ -49,6 +49,7 @@ namespace hb::client
 		entry.damage_min = static_cast<int>(def.damage_min);
 		entry.damage_max = static_cast<int>(def.damage_max);
 		entry.defense = static_cast<int>(def.defense);
+		entry.block_chance = static_cast<int>(def.block_chance);
 		entry.sex_restriction = static_cast<int>(def.sex_restriction);
 		entry.faction_restriction = static_cast<int>(def.faction_restriction);
 		entry.sell_price = def.sell_price;

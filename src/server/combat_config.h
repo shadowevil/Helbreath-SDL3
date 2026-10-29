@@ -1,5 +1,6 @@
 #pragma once
 
+#include "shared/game/item.h"
 #include "shared/game/relationship.h"
 #include "shared/game/spell_magnitude.h"
 #include "shared/util/claude_testing.h"
@@ -52,6 +53,8 @@ namespace hb::server
 		std::unordered_map<std::string, double> terms;
 
 		[[nodiscard]] int evaluate(const stat_block& stats) const;
+		// The floored sum with no "at least 1" (HB-0770 dodge: only its total, gear included, is floored at 1).
+		[[nodiscard]] int evaluate_unclamped(const stat_block& stats) const;
 		[[nodiscard]] bool operator==(const pool_formula&) const = default;
 	};
 
@@ -124,6 +127,34 @@ namespace hb::server
 		[[nodiscard]] bool operator==(const ranged_config&) const = default;
 	};
 
+	// HB-0770: the physical blow rules (worldserver.json combat.hit / .location / .absorb / .block / .critical;
+	// combat_stats_contract.md sect. 2.2). Defaults are the 1999 numbers unless the contract says otherwise.
+	struct physical_rules
+	{
+		int chance_min_pct = 15;   // floor of the hit chance (1999 DEF_MINIMUMHITRATIO)
+		int chance_max_pct = 99;   // ceiling (DEF_MAXIMUMHITRATIO); 100 or more draws no hit roll
+		int ratio_scale = 50;      // chance = hit ratio / dodge x this
+		int base_hit_ratio = 50;   // flat player hit ratio
+		int dex_bonus_above = 50;  // DEX above this adds to hit ratio
+		double dex_bonus_per_point = 1.0;
+		pool_formula dodge;        // player dodge from stats ({"agi": 2.0}), floored at 1
+		int dash_hit_ratio_bonus = 20;
+		int critical_hit_ratio_bonus = 100;   // a melee critical
+		int bow_critical_hit_ratio_bonus = 0; // a bow critical (user, 2026-10-28)
+		int behind_dodge_divisor = 2;         // a blow from behind divides dodge by this
+		// hit location weights in game::hit_location order (body, legs, arms, head, shield)
+		std::array<int, hb::shared::game::hit_location_count> location_weights{35, 20, 15, 10, 20};
+		int shield_off_location_pct = 50; // the share of the shield's defense when another location is struck
+		int absorb_cap_pct = 80;          // the one cap on item + status absorb
+		int block_base_cap_pct = 20;      // the most the mastery-scaled base block reaches
+		int block_hard_cap_pct = 50;      // the most block chance ever reaches, bonuses included
+		bool block_from_behind = false;   // whether a blow from behind may be blocked
+		int critical_flat_min = 10;       // a player critical's flat damage floor
+		int critical_flat_level_divisor = 10; // flat = max(min, level / this)
+
+		[[nodiscard]] bool operator==(const physical_rules&) const = default;
+	};
+
 	// Tunable combat numbers, loaded from the worldserver.json "combat" block (so non-technical edits need
 	// no DB tool). Defaults mirror the verified original formulas, applied when a key is missing.
 	struct combat_config
@@ -132,12 +163,10 @@ namespace hb::server
 		int hand_damage_max = 5;          // bare-hand attack roll ceiling
 		int attack_swing_ms = 600;        // ms per melee swing and the minimum interval between swings
 		int dash_flat_bonus = 0;          // flat damage on a dash (attack_type 1) (see decisions/server-tuning.md)
-		int critical_flat_bonus = 0;      // flat damage on a critical (attack_type 2) (see decisions/server-tuning.md)
 		int crit_attack_range = 3;        // tiles (Chebyshev) a critical's reach overrides the 1-tile melee range with
 
 		double str_damage_bonus_max = 1.0; // melee damage multiplier at max STR (1.0 = +100%), linear from the floor
-		int defense_k = 60;                 // mitigation = min(cap, defense/(defense+k)); larger k = weaker defense
-		double defense_cap = 0.80;          // hard cap on defense mitigation; a hit always deals at least 1
+		physical_rules physical;           // HB-0770: hit, block, location, absorb and critical rules
 
 		pool_formula max_hp; // VIT*3 + Level*2 + STR/2 (original)
 		pool_formula max_mp; // MAG*2 + Level*2 + INT/2
@@ -195,6 +224,9 @@ namespace hb::server
 	// (world_config.h: types, ranges, unknown keys). A missing key keeps its seeded default; an empty object gives
 	// the defaults, which the key table reads from here.
 	[[nodiscard]] combat_config parse_combat_config(const nlohmann::json& combat);
+
+	// The combat.location.weights key naming a hit location ("body", "legs", "arms", "head", "shield").
+	[[nodiscard]] std::string_view hit_location_name(hb::shared::game::hit_location location);
 
 #ifdef DEF_CLAUDE_TESTING
 	// `default_combat` is the "combat" block a fresh worldserver.json is written with (the key table's defaults):

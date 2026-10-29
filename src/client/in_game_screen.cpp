@@ -477,8 +477,6 @@ namespace hb::client
 		m_stats.hand_damage_max = static_cast<int>(rules.hand_damage_max);
 		m_stats.str_damage_bonus_per_mille = static_cast<int>(rules.str_damage_bonus_per_mille);
 		m_stats.attack_swing_ms = static_cast<int>(rules.attack_swing_ms);
-		m_stats.defense_k = static_cast<int>(rules.defense_k);
-		m_stats.defense_cap_per_mille = static_cast<int>(rules.defense_cap_per_mille);
 		// time the player's swing animation + pacing to the server's authoritative swing speed, so the
 		// animation lasts exactly one swing and the client never swings faster than a hit can land
 		m_attack_swing_seconds = static_cast<double>(rules.attack_swing_ms) / units::milliseconds_per_second;
@@ -510,8 +508,6 @@ namespace hb::client
 				.add("hand_damage_min", rules.hand_damage_min)
 				.add("hand_damage_max", rules.hand_damage_max)
 				.add("str_damage_bonus_per_mille", rules.str_damage_bonus_per_mille)
-				.add("defense_k", rules.defense_k)
-				.add("defense_cap_per_mille", rules.defense_cap_per_mille)
 				.add("shop_buyback_markup_per_mille", rules.shop_buyback_markup_per_mille)
 				.add("shop_repair_rate_per_mille", rules.shop_repair_rate_per_mille)
 				.add("ranged_max_range_tiles", rules.ranged_max_range_tiles)
@@ -1682,19 +1678,17 @@ namespace hb::client
 			sheet_stats.hand_damage_max = m_stats.hand_damage_max;
 			sheet_stats.str_damage_bonus_per_mille = m_stats.str_damage_bonus_per_mille;
 			sheet_stats.attack_swing_ms = m_stats.attack_swing_ms;
-			sheet_stats.defense_k = m_stats.defense_k;
-			sheet_stats.defense_cap_per_mille = m_stats.defense_cap_per_mille;
-			// Flat defence from active statuses, summed as the server sums it; an unresolved status adds nothing.
-			int status_defense = 0;
-			for (const hb::shared::net::active_status_entry& live : m_player_statuses)
+			// HB-0770: the resolve numbers come from the server's combat_stats push
+			sheet_stats.hit_ratio = m_combat_stats.hit_ratio;
+			sheet_stats.dodge = m_combat_stats.dodge;
+			for (std::size_t i = 0; i < sheet_stats.defense.size(); ++i)
 			{
-				if (const hb::shared::net::status_effect_cache_row* row =
-				        m_context.content.status_effect_of(live.status_effect_id))
-				{
-					status_defense += row->defense_bonus * std::max<int>(1, live.stacks);
-				}
+				sheet_stats.defense[i] = m_combat_stats.defense[i];
 			}
-			sheet_stats.status_defense_bonus = status_defense;
+			sheet_stats.physical_absorb_pct = m_combat_stats.physical_absorb_pct;
+			sheet_stats.block_chance_pct = m_combat_stats.block_chance_pct;
+			sheet_stats.critical_flat = m_combat_stats.critical_flat;
+			sheet_stats.critical_damage_pct = m_combat_stats.critical_damage_pct;
 			sheet->set_stats(sheet_stats);
 			// HB-0645: the Professions tab rebuilds only when the roster, its names or the learned skills moved
 			const std::uint64_t professions_roster = m_context.content.generation_of(

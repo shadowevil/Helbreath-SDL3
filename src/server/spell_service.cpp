@@ -346,7 +346,7 @@ namespace hb::server
 			// NEITHER PROTECTION NOR THE DAMAGE FACTOR IS READ HERE, and that is not an omission: both moved off
 			// this table into status_effect_damage_modifiers, which is read once after this loop closes.
 			status.damage_floor_hp = static_cast<int>(status_columns.integer(record, "damage_floor_hp"));
-			status.defense_bonus = static_cast<int>(status_columns.integer(record, "defense_bonus"));
+			status.physical_absorb_pct = static_cast<int>(status_columns.integer(record, "physical_absorb_pct"));
 			// NULL is "no aura" since the standards wave (it was ''), and cell_text reads NULL as "" - so memory keeps
 			// its one spelling of "none" while the column keeps its own.
 			status.display_id = status_columns.text(record, "display_id");

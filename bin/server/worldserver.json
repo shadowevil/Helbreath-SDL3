@@ -57,8 +57,6 @@
 		"attack_swing_ms": 600,
 		// Flat damage added to a dash attack. Unit: HP. Range: 0 to 1000000. [live]
 		"dash_flat_bonus": 0,
-		// Flat damage added to a critical attack. Unit: HP. Range: 0 to 1000000. [live]
-		"critical_flat_bonus": 0,
 		// How many critical strikes a character holds and whether they run out.
 		"critical_strikes": {
 			// Critical strikes every character may hold, at any level; 0 = one per 10 levels. It travels as a u8. Range: 0 to 255. [live]
@@ -159,11 +157,53 @@
 		},
 		// Melee damage bonus at the STR cap (1.0 = +100%). Range: 0 to 100. [live]
 		"str_damage_bonus_max": 1.0,
-		"defense": {
-			// Mitigation = defense / (defense + k), up to the cap; a larger k weakens defense. Range: 1 to 1000000. [live]
-			"k": 60,
-			// The most damage defense can remove (0.8 = 80%). Range: 0 to 1. [live]
-			"cap": 0.8
+		"hit": {
+			// The least chance a blow has to hit, whatever the dodge. Unit: %. Range: 0 to 100. [live]
+			"chance_min_pct": 15,
+			// The most chance a blow has to hit; 100 = a sure hit. Unit: %. Range: 0 to 100. [live]
+			"chance_max_pct": 99,
+			// Hit chance = hit ratio / dodge x this (equal ratio and dodge hit this often). Unit: %. Range: above 0, up to 1000000. [live]
+			"ratio_scale": 50,
+			// The hit ratio every player swings with before skill and gear. Range: 0 to 1000000. [live]
+			"base_hit_ratio": 50,
+			// DEX above this adds to hit ratio. Range: 0 to 65535. [live]
+			"dex_bonus_above": 50,
+			// Hit ratio per DEX point above the threshold. Range: 0 to 1000. [live]
+			"dex_bonus_per_point": 1.0,
+			// Player dodge = sum of (stat or level) x weight, floored; gear adds to it and the total is at least 1. Range: 0 to 1000. Terms: str vit dex int mag spi agi level. [live]
+			"dodge": {"agi":2.0},
+			// Hit ratio a dash adds. Range: 0 to 1000000. [live]
+			"dash_hit_ratio_bonus": 20,
+			// Hit ratio a melee critical adds. Range: 0 to 1000000. [live]
+			"critical_hit_ratio_bonus": 100,
+			// Hit ratio a critical bow shot adds. Range: 0 to 1000000. [live]
+			"bow_critical_hit_ratio_bonus": 0,
+			// A blow from behind (both facing one way) divides dodge by this. Range: 1 to 100. [live]
+			"behind_dodge_divisor": 2
+		},
+		"location": {
+			// How often each place is struck on a player; the shield joins only when one is worn, and the others share its part. Range: 0 to 1000000. Terms: body legs arms head shield. [live]
+			"weights": {"arms":15,"body":35,"head":10,"legs":20,"shield":20},
+			// The share of a worn shield's defense that guards every other place struck. Unit: %. Range: 0 to 100. [live]
+			"shield_off_location_pct": 50
+		},
+		"absorb": {
+			// The most of a blow item and status absorb take, together. Unit: %. Range: 0 to 100. [live]
+			"cap_pct": 80
+		},
+		"block": {
+			// The most a shield blocks from its own value at full Shield skill, before bonuses. Unit: %. Range: 0 to 100. [live]
+			"base_cap_pct": 20,
+			// The most block chance ever reaches, bonuses included. Unit: %. Range: 0 to 100. [live]
+			"hard_cap_pct": 50,
+			// Whether a blow from behind can be blocked. [live]
+			"from_behind": false
+		},
+		"critical": {
+			// The least flat damage a player's critical adds. Unit: HP. Range: 0 to 1000000. [live]
+			"flat_min": 10,
+			// A player's critical adds level / this, when that beats the minimum. Range: 1 to 1000000. [live]
+			"flat_level_divisor": 10
 		},
 		"pvp": {
 			// A traveler neither deals nor takes player damage. [live]

@@ -9,6 +9,7 @@
 
 #include <array>
 #include <cstddef>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -46,9 +47,11 @@ namespace hb::server
 		// range is its shot's roll before falloff; an arrow's is added to the shot whole.
 		int damage_min = 0;
 		int damage_max = 0;
-		// Defense for a defensive garment, summed into the wearer's total when equipped; forced to 0 at load
-		// for anything not ARMOR or CLOTHING, even if the DB column is set.
+		// HB-0770: the flat cut of a piece with a hit location (an armor slot, or a shield: full at its own location,
+		// a share at every other); forced to 0 at load for anything with no location, even if the DB column is set.
 		int defense = 0;
+		// HB-0770: a shield's block percent at Shield mastery 100, before bonuses; 0 at load for a non-shield.
+		int block_chance = 0;
 		// HB-0489: the masteries.id this item trains when used (0 = Hand to hand); boot refuses an id with no row.
 		int mastery_id = 0;
 		// HB-0645: the professions.id this tool serves (0 = none, items.profession_id NULL); a resource strike needs
@@ -115,6 +118,38 @@ namespace hb::server
 		double physical_damage_factor = hb::shared::game::magic_damage_factor_normal;
 		double magic_damage_factor = hb::shared::game::magic_damage_factor_normal;
 	};
+
+	// HB-0770: is this a shield (item_sub_type shield)?
+	[[nodiscard]] inline bool is_shield(const item_definition& item)
+	{
+		return item.item_sub_type == static_cast<int>(hb::shared::game::item_sub_type::shield);
+	}
+
+	// HB-0770: where a blow on this piece lands (shared/game/item.h hit_location_of), nullopt for none.
+	[[nodiscard]] inline std::optional<hb::shared::game::hit_location> hit_location_of_item(const item_definition& item)
+	{
+		return hb::shared::game::hit_location_of(static_cast<hb::shared::game::equip_position>(item.equip_position),
+		                                         item.item_sub_type);
+	}
+
+	// HB-0770: one of the combat stat kinds (hit_ratio_bonus .. item_effect_last), read only on_equip. A kind
+	// appended after them must move this bound, or the on_equip boot check covers it too.
+	[[nodiscard]] inline bool is_combat_stat_effect(int kind)
+	{
+		namespace game = hb::shared::game;
+		return kind >= static_cast<int>(game::item_effect::hit_ratio_bonus) &&
+		       kind <= static_cast<int>(game::item_effect_last);
+	}
+
+	// HB-0770: a combat effect where it never counts - a dodge bonus on a shield, a block bonus off one.
+	[[nodiscard]] inline bool combat_effect_misplaced(int kind, bool on_shield)
+	{
+		namespace game = hb::shared::game;
+		const bool block_kind = kind == static_cast<int>(game::item_effect::block_chance_bonus) ||
+		                        kind == static_cast<int>(game::item_effect::block_chance_percent_bonus);
+		const bool dodge_kind = kind == static_cast<int>(game::item_effect::dodge_bonus);
+		return on_shield ? dodge_kind : block_kind;
+	}
 
 	// An item whose effect slot names neither 0 (empty) nor an item_effects row.
 	struct unresolved_effect

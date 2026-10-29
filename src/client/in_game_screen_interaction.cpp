@@ -826,6 +826,14 @@ namespace hb::client
 			mark_evaded(impact, evade_source::melee, local_is_involved);
 			m_pending_impacts.push_back(impact);
 		}
+		else if (harm.outcome == net::swing_outcome::dodged && target != nullptr)
+		{
+			queue_combat_word(harm.target_id, miss_word_line, impact_seconds, local_is_involved);
+		}
+		else if (harm.outcome == net::swing_outcome::blocked && target != nullptr)
+		{
+			queue_combat_word(harm.target_id, blocked_word_line, impact_seconds, true);
+		}
 
 		// Killed: the target plays and holds its dying pose; the local player's death opens the revive flow.
 		if (harm.killed != 0 && target != nullptr)
@@ -1101,6 +1109,8 @@ namespace hb::client
 				.add("target_id", impact.target_id)
 				.add("hit", impact.hit == hb::shared::net::attack_hit_landed)
 				.add("evaded", impact.hit == hb::shared::net::attack_hit_evaded)
+				.add("dodged", impact.hit == hb::shared::net::attack_hit_dodged)
+				.add("blocked", impact.hit == hb::shared::net::attack_hit_blocked)
 				.add("killed", impact.killed != 0)
 				.add("damage", static_cast<int>(impact.damage))
 				.add("held_for_arrow", waiting != m_arrow_shots.end());
@@ -1145,6 +1155,14 @@ namespace hb::client
 				impact.target_id = target_id;
 				mark_evaded(impact, evade_source::melee, local_is_involved);
 				m_pending_impacts.push_back(impact);
+			}
+			else if (hit == hb::shared::net::attack_hit_dodged)
+			{
+				queue_combat_word(target_id, miss_word_line, 0.0, local_is_involved);
+			}
+			else if (hit == hb::shared::net::attack_hit_blocked)
+			{
+				queue_combat_word(target_id, blocked_word_line, 0.0, true);
 			}
 		}
 		if (killed)

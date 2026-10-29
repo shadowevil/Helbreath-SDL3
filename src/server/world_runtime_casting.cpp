@@ -60,7 +60,7 @@ namespace hb::server
 			}
 			if (item.max_durability > 0 && item.current_durability == 0)
 			{
-				continue; // a broken piece is not worn for any rule (player_defense)
+				continue; // a broken piece is not worn for any rule (build_combat_profile)
 			}
 			return true;
 		}
@@ -106,7 +106,7 @@ namespace hb::server
 		{
 			if (item.location != location_equipped || (item.max_durability > 0 && item.current_durability == 0))
 			{
-				continue; // a bag copy or a broken piece gives nothing (the rule player_defense states)
+				continue; // a bag copy or a broken piece gives nothing (the rule build_combat_profile states)
 			}
 			const item_definition* def = items.definition_of(static_cast<int>(item.item_id));
 			if (def == nullptr)

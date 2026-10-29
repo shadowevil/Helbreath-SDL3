@@ -449,7 +449,7 @@ namespace hb::server
 		const int sword_critical_before = hp_of(adjacent);
 		static_cast<void>(swing(adjacent, stance_combat, attack_type_critical));
 		const int sword_critical = sword_critical_before - hp_of(adjacent);
-		check(sim.m_combat.critical_flat_bonus <= 0 || sword_critical > sword_basic,
+		check(sim.m_combat.physical.critical_flat_min <= 0 || sword_critical > sword_basic,
 		      std::format("cast on attack: another weapon's critical keeps its bonus ({} vs basic {})", sword_critical,
 		                  sword_basic));
 		player.critical_strikes = 1;

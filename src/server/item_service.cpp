@@ -58,16 +58,23 @@ namespace hb::server
 			def.mastery_id = static_cast<int>(items_columns.integer(row, "mastery_id"));
 			def.profession_id = static_cast<int>(items_columns.integer(row, "profession_id")); // NULL -> 0
 			def.sex_restriction = static_cast<int>(items_columns.integer(row, "sex_restriction"));
-			// RULE: only armor or clothing carries defense. A weapon/consumable/resource with a non-zero defense is a
-			// mis-author - ignore it (zero it) and warn, so defense can never leak onto a non-defensive item.
-			const bool defensive = def.item_type == static_cast<int>(game::item_type::armor) ||
-			                       def.item_type == static_cast<int>(game::item_type::clothing);
-			if (def.defense != 0 && !defensive)
+			def.block_chance = static_cast<int>(items_columns.integer(row, "block_chance"));
+			// HB-0770 RULE: defense counts only on a piece with a hit location (an armor slot or a shield); anywhere else
+			// (a cape, a ring, a weapon) it is reported and ignored, so it can never leak into the resolve.
+			if (def.defense != 0 && !hit_location_of_item(def).has_value())
 			{
-				m_report.fault("item '{}' (type {}) has defense {} but is not armor/clothing - ignored", def.item_name,
-				             def.item_type, def.defense);
+				m_report.fault("item '{}' (equip position {}) has defense {} but no hit location - ignored",
+				               def.item_name, def.equip_position, def.defense);
 				def.defense = 0;
 			}
+			// Block chance is a shield's alone (user, 2026-10-28); the column is a percent.
+			if (def.block_chance != 0 && !is_shield(def))
+			{
+				m_report.fault("item '{}' has block_chance {} but is not a shield - ignored", def.item_name,
+				               def.block_chance);
+				def.block_chance = 0;
+			}
+			def.block_chance = std::clamp(def.block_chance, 0, game::percent_whole);
 			for (std::size_t slot = 0; slot < def.effect_ids.size(); ++slot)
 			{
 				def.effect_ids[slot] = static_cast<int>(items_columns.integer(row, effect_slot_columns[slot]));
@@ -118,6 +125,13 @@ namespace hb::server
 				m_report.fault("items: effect '{}' (id {}) has value_max {} below value_min {} - read as the fixed {}",
 				               eff.effect_name, eff.id, eff.value_max, eff.value_min, eff.value_min);
 				eff.value_max = eff.value_min;
+			}
+			// HB-0770: the combat stat kinds are read from worn items only; any other trigger never applies.
+			if (is_combat_stat_effect(eff.kind) && eff.trigger != static_cast<int>(game::effect_trigger::on_equip))
+			{
+				m_report.fault("items: effect '{}' (id {}) is combat stat kind {} with trigger {}, not on_equip - it "
+				               "never applies",
+				               eff.effect_name, eff.id, eff.kind, eff.trigger);
 			}
 			m_effects.emplace(eff.id, std::move(eff));
 		}
@@ -221,6 +235,21 @@ namespace hb::server
 			m_report.fault("items: item '{}' (id {}) names effect {} in a slot, which is neither 0 (empty) nor an "
 			             "item_effects row - the slot does nothing",
 			             m_definitions.at(fault.item_id).item_name, fault.item_id, fault.effect_id);
+		}
+		// HB-0770: a dodge bonus on a shield, or a block bonus off one, never applies (the profile skips it).
+		for (const auto& [item_id, definition] : m_definitions)
+		{
+			for (const int effect_id : definition.effect_ids)
+			{
+				const effect_definition* effect = effect_of(effect_id);
+				if (effect != nullptr && combat_effect_misplaced(effect->kind, is_shield(definition)))
+				{
+					m_report.fault("items: item '{}' (id {}) carries effect '{}' (kind {}), which does not count on {} - "
+					               "ignored",
+					               definition.item_name, item_id, effect->effect_name, effect->kind,
+					               is_shield(definition) ? "a shield" : "anything but a shield");
+				}
+			}
 		}
 
 		log::info("items: loaded {} definition(s), {} localized string(s); {} effect(s), {} effect string(s), {} "

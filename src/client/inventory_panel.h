@@ -40,6 +40,7 @@ namespace hb::client
 		int damage_min = 0;
 		int damage_max = 0;
 		int defense = 0; // defense for an armor/clothing item (0 otherwise); the tooltip shows "Defense: N"
+		int block_chance = 0; // a shield's block % at full Shield skill (0 otherwise); the tooltip shows "Block chance: N%"
 		int sex_restriction = 0; // sex_requirement enum (0 = any); gates equip + shows a "<sex> only" tooltip line
 		int faction_restriction = 0; // game::faction (0 = any); gates equip + shows a "<faction> only" tooltip line
 		// the gameplay definition id (items cache / the wire) that keys cache lookups; 0 = unknown (a cache miss)

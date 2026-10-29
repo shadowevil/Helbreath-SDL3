@@ -1,6 +1,45 @@
-## Entering the world: grass and water tables read once a session (HB-0768)
+## Combat stats: hit ratio, dodge, block, location defense, critical damage (HB-0770)
+
+Design and every user ruling: `.claude/design/plans/combat_stats.md`, contract `combat_stats_contract.md` (sect. 4a binding, sect. 4 PM defaults).
+
+### Server
+
+**Added**
+- One physical resolver (`combat_resolve.h/.cpp`) runs every melee, bow and creature blow in a fixed order: refusals (reach, zone, permission, god mode, arrival grace, invulnerable, leash) before any roll; hit roll (hit ratio vs dodge x 50, clamped 15-99, dodge halved from behind); shield block roll; critical; hit location; percent absorb (shared 80 cap); flat cut; floor 1.
+- Hit ratio = weapon mastery + 50 + max(0, DEX - 50) + gear; dodge = AGI x 2 + gear (VIT only feeds life).
+- Hit location for players: body 35 / legs 20 / arms 15 / head 10 / shield 20 (the shield share is handed back when none is worn); the struck piece's flat defense cuts, plus 50% of a shield not struck.
+- Shield block: `items.block_chance` x Shield mastery / 100, base cap 20, then the % and flat block effects, hard cap 50; shields only, never from behind, bows blockable; a block wears the shield and trains Shield +2. Creatures block only through the new `creature_before_block` hook (none yet).
+- Player critical: flat max(10, level / 10) plus the worn critical-damage %; creature criticals add no damage (range only). Bow criticals get no hit bonus by default (setting).
+- Dodged / blocked outcomes: `swing_outcome` and `ranged_impact.hit` 4 and 5. A dodged or blocked PvP blow still records the aggression mark, and a dodged or blocked blow still provokes the creature (`consider_retaliation`).
+- `combat_stats` 0x023A (owner only, 20 bytes): hit ratio, dodge, defense per location, absorb %, block %, critical flat and %; sent at world entry and on change, at most once per tick.
+- Item effect kinds 15-22 (on_equip): hit_ratio, dodge, defense, defense %, physical absorb %, critical damage %, block chance, block chance %; boot checks report misplaced combat effects (block on a non-shield, dodge on a shield, a wrong trigger, defense with no hit location).
+- `worldserver.json` gains the `combat.hit / location / absorb / block / critical` blocks. The world self-test passes 3444/3444, with a new `combat_resolve` (scripted rolls) and `combat_stats` suite.
+
+**Changed**
+- Defense Shield / Greater Defense Shield absorb 10% / 20% of physical damage instead of a flat cut.
+- Creature `defense_min/max` became `dodge_min/max` (the 1999 DR they always held); creatures gain `hit_ratio` and a flat `defense` (0).
+
+**Removed**
+- `mitigated_damage`, `player_defense`, `creature_defense`, `landed_shot_damage`, the `combat.defense.*` and `critical_flat_bonus` settings, and the two `world_rules` defense fields.
 
 ### Client
 
-**Fixed**
-- HB-0768: the grass and water tile tables were re-parsed on every world entry: their read-once flags were `in_game_screen` members, and character select builds a new `in_game_screen` per entry. The tables, their read state and the grass cost log now live in `world_assets` (session lifetime), and a new loading stage (`loading.step_world_tables`, "grass and water") reads them before `assets_ready` when the matching setting is on; the map load keeps `ensure_*` as an on-demand fallback (a setting turned on later). Measured, Debug: the grass read (513.8 ms) now lands on the loading screen once per launch; a re-entry takes 163 ms Start-to-world (was ~554 ms of table read on top), a warp's map load 38.9 ms, and the first elvinecity entry 705 ms (incl. the 114.8 ms water scan). Release not measured. Audit ideas left open on the ticket: a per-tile water-mask cache, the holiday overlay per entry, warming lazy shaders.
+**Added**
+- Floating "Miss" (`world.combat.miss`, attacker and target only) and "Blocked" (`world.combat.blocked`, over the blocker, all observers) for melee and bow shots.
+- The character sheet's combat column shows the server's `combat_stats`; the shield tooltip shows Block Chance (the value at full Shield skill).
+
+**Removed**
+- The client-side defense / damage-reduction math and the `charsheet.defense` / `charsheet.damage_reduction` keys.
+
+### SQL
+
+**Added**
+- `items.block_chance` (shields, 5-20 from 1999 value1 x 20 / 35), `creatures.hit_ratio` (1999 NPC.cfg, all 106), `creatures.defense`, the eight effect descriptions; migrations 0158-0161, the world baseline 0162 (a fresh schema builds in the new column shape), and player 0007 (worn Chain Hose to the bag).
+
+**Changed**
+- `chain_hose` (103) moved to the pants slot; `status_effects.defense_bonus` -> `physical_absorb_pct`; `spawned_creatures.defense` -> `dodge`; the item-effect kind CHECK widened to 1-22. `db_migrate_verify.py` passes all 10 steps; the DEV upgrade needed the one-launch `--allow-destructive-schema` (a CHECK on a renamed column).
+
+### Tools
+
+**Changed**
+- `extract_world_seed.py` TABLE_ORDER lists the tile-flag and rock-tier tables (the 0162 extraction had put a child before its parent); `forge_drift.py` checks `block_chance`.

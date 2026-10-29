@@ -268,6 +268,8 @@ namespace hb::shared::net
 		holiday_changed = 0x0236, // server -> every in-world session: the active holiday changed
 		// HB-0767 (layout at the struct). Id MEASURED free on 2026-10-28.
 		jail_status = 0x0239, // server -> the JAILED PLAYER ALONE: seconds left on the jail lock, or the release countdown (phase byte)
+		// HB-0770 (layout at the struct). Id MEASURED free on 2026-10-28.
+		combat_stats = 0x023A, // server -> the OWNER ONLY: hit ratio, dodge, defense per location, absorb, block, crit
 #ifdef DEF_CLAUDE_TESTING
 		// Debug-only id. Every id is explicit, so Release keeps every other id unchanged. Compiled on both sides in
 		// Debug builds only.
@@ -950,6 +952,30 @@ namespace hb::shared::net
 		[[nodiscard]] static std::optional<jail_status> deserialize(const message& received);
 	};
 
+	// Server -> the OWNER ONLY (HB-0770): the character's physical combat totals, as the server resolves a blow with
+	// them; the character window shows them and computes none. Sent after world entry and whenever one moves (equip,
+	// unequip, a break, a weapon or shield mastery step, stat allocation, a level, a status on or off, a config reload),
+	// at most once per tick. Layout (20 bytes, little-endian): u16 hit_ratio, u16 dodge, u16 x5 defense (body, legs,
+	// arms, head, shield: game::hit_location order), u8 physical_absorb_pct, u8 block_chance_pct, u16 critical_flat,
+	// u16 critical_damage_pct. Deserialize refuses any short or trailing byte.
+	struct combat_stats
+	{
+		static constexpr message_id id = message_id::combat_stats;
+
+		std::uint16_t hit_ratio = 0; // a basic swing with the worn weapon (no dash or critical bonus)
+		std::uint16_t dodge = 0;     // facing the attacker (halved from behind)
+		// the flat cut when each location is struck: base + the shield share, defense effects applied
+		std::array<std::uint16_t, hb::shared::game::hit_location_count> defense{};
+		std::uint8_t physical_absorb_pct = 0;  // item + status, capped
+		std::uint8_t block_chance_pct = 0;     // at the current Shield mastery, bonuses applied, capped; 0 = no shield
+		std::uint16_t critical_flat = 0;       // max(flat_min, level / flat_level_divisor)
+		std::uint16_t critical_damage_pct = 0; // worn critical_damage_bonus total
+
+		[[nodiscard]] bool operator==(const combat_stats&) const = default;
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<combat_stats> deserialize(const message& received);
+	};
+
 	// Server -> every in-world session (HB-0751): the active holiday changed (date rollover or the GM /holiday). Layout:
 	// u8 holiday (hb::shared::game::holiday; 0 = none). Deserialize refuses a short body and trailing bytes.
 	struct holiday_changed
@@ -977,8 +1003,7 @@ namespace hb::shared::net
 		std::int32_t hand_damage_min = 0;               // the bare-hand roll, HP
 		std::int32_t hand_damage_max = 0;
 		std::int32_t str_damage_bonus_per_mille = 0;    // melee bonus at the STR cap, 1000 = +100%
-		std::int32_t defense_k = 0;                     // mitigation = min(cap, defense / (defense + k))
-		std::int32_t defense_cap_per_mille = 0;         // the most defense removes, 800 = 80%
+		// (HB-0770: defense_k / defense_cap_per_mille removed; combat_stats carries the defensive totals)
 		std::int32_t shop_buyback_markup_per_mille = 0; // unused, always 1000: a buy-back costs the sale value (HB-0565 retires it)
 		std::int32_t shop_repair_rate_per_mille = 0;    // a full repair costs the sell price times this, 500 = 0.5
 		// a bow shot's farthest reach in tiles (Euclidean), inside the shared attack circle (game/attack_reach.h)
@@ -2069,8 +2094,8 @@ namespace hb::shared::net
 		std::int16_t max_stack = 1;       // 1 = no stacking; N = stack to N; -1 = unlimited
 		std::uint16_t damage_min = 0;     // melee damage range for a WEAPON (0 for non-weapons); shown in the tooltip
 		std::uint16_t damage_max = 0;     // (the server rolls this range on an attack; the client only displays it)
-		std::uint16_t defense = 0;        // defense for an ARMOR/CLOTHING item (0 otherwise, enforced server-side);
-		                                  // shown in the tooltip + summed into the wearer's total defense on the sheet
+		// the flat cut of an ARMOR/CLOTHING piece or shield when its hit location is struck (HB-0770; 0 otherwise)
+		std::uint16_t defense = 0;
 		std::uint8_t sex_restriction = 0; // sex_requirement enum (0 = any); the client blocks a wrong-sex equip too
 		// shop economics (HB-0521): the after-tax unit payout at the default buy rate - what a sale pays and what a
 		// repair is priced from (0 = worthless) - whether any shop buys it, and full durability (0 = indestructible).
@@ -2095,6 +2120,9 @@ namespace hb::shared::net
 		// APPENDED (HB-0750), last on the row: items.profession_id, the profession a gathering tool serves (the
 		// tooltip names it); 0 = none (NULL)
 		std::uint16_t profession_id = 0;
+		// APPENDED (HB-0770), last on the row: items.block_chance, a SHIELD's block % at Shield mastery 100 before
+		// bonuses (0 on every other item)
+		std::uint8_t block_chance = 0;
 	};
 
 	// One ITEM SET as the items cache carries it (HB-0465): its pieces and the bonus a full set grants. The name
@@ -2178,9 +2206,10 @@ namespace hb::shared::net
 		std::string internal_name; // internal name (loc_status key 'status_effect.<name>.name' + raw fallback)
 		std::string display_id;    // client display catalog key for the AURA art ("" = no aura is drawn)
 		std::uint8_t positive = 0; // 1 = a boon, 0 = an affliction (tints the icon; never a gameplay decision)
-		// display copies of the two numbers a player can see: flat defense (items.defense units) and the percent of a
-		// spell stopped (0 none, 100 immune; inverted in legacy world 0078, keyed on `elemental` from 0112)
-		std::int32_t defense_bonus = 0;
+		// display copies of the numbers a player can see: the percent of a landed physical blow absorbed (HB-0770,
+		// status_effects.physical_absorb_pct; was the flat defense_bonus) and the percent of a spell stopped (0 none,
+		// 100 immune; inverted in legacy world 0078, keyed on `elemental` from 0112)
+		std::int32_t physical_absorb_pct = 0;
 		std::uint16_t magic_protection_pct = 0;
 		std::uint16_t arrow_protection_pct = 0; // the same, for the `arrow` delivery row (HB-0380); wire-appended last
 		// the illusion flags ride the VIEWER, not the wire (.claude/design/decisions/wire-protocol.md sect. 5): each
@@ -2934,6 +2963,10 @@ namespace hb::shared::net
 	// HB-0637: a melee swing whose harm is still to come. Its attack_event plays the swing only (damage 0, killed 0);
 	// the outcome follows in a swing_resolutions entry at the swing's impact.
 	inline constexpr std::uint8_t attack_hit_pending = 3;
+	// HB-0770, ranged_impact.hit only: the shot failed its hit roll (the client draws "Miss" over the target) ...
+	inline constexpr std::uint8_t attack_hit_dodged = 4;
+	// ... or the target's shield blocked it (the client draws "Blocked" over the target). Damage 0, killed 0.
+	inline constexpr std::uint8_t attack_hit_blocked = 5;
 
 	// attack_event.delivery: how the blow travels (HB-0375). An arrow is drawn in flight from attacker to target.
 	// A spell swing (HB-0401) is the motion of a creature's cast: attack_type 0, hit/killed/damage 0; the client plays
@@ -2978,7 +3011,7 @@ namespace hb::shared::net
 		std::uint32_t attacker_id = 0;
 		std::uint32_t target_id = 0;
 		std::uint8_t attack_type = 0; // the shot's echoed type: 0 basic, 2 critical
-		std::uint8_t hit = 0;         // attack_hit_landed, or attack_hit_evaded (a leash-pulled creature)
+		std::uint8_t hit = 0; // attack_hit_landed, attack_hit_evaded (a leash-pulled creature), _dodged or _blocked
 		std::uint8_t killed = 0;      // 1 = this arrow dropped the target to 0 HP
 		std::int32_t damage = 0;
 
@@ -2994,8 +3027,10 @@ namespace hb::shared::net
 		evaded = 1,    // a leash-pulled creature turned it aside: damage 0, the client draws the word
 		missed = 2,    // found nothing at impact (target gone or out of reach, a safe tile, peace stance)
 		cancelled = 3, // the attacker was flinched, killed, stepped or warped first: draws nothing on its own
+		dodged = 4,    // HB-0770: the hit roll failed: damage 0, the client draws "Miss" over the target
+		blocked = 5,   // HB-0770: the target's shield blocked it: damage 0, the client draws "Blocked" over the target
 	};
-	inline constexpr std::uint8_t swing_outcome_last = static_cast<std::uint8_t>(swing_outcome::cancelled);
+	inline constexpr std::uint8_t swing_outcome_last = static_cast<std::uint8_t>(swing_outcome::blocked);
 	// u32 attacker + u32 target + u8 outcome + u8 attack_type + i32 damage + u8 killed
 	inline constexpr std::size_t swing_resolution_entry_size = 15;
 	// a full bundle fits one 1460 B segment (96 x 15 + 3 = 1443)

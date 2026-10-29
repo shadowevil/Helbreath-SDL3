@@ -13,6 +13,8 @@ Second: `0002_chat_command_roles.sql` (HB-0478) records the chat-command role ta
 
 Third: `0003_character_resistance_masteries.sql` (HB-0489) gives every existing character the six resistance masteries (world `masteries` 10-15) at 5 in the new `character_masteries`; new characters get them from the server at creation.
 
+Fourth: `0007_worn_chain_hose_to_bag.sql` (HB-0770) moves every worn `chain_hose` (world item 103) to the inventory, since world 0158 moved that item to the pants slot; it ships no rows.
+
 **While the project is in development those contents are DISPOSABLE** (user rule, 2026-09-16:
 "anything in the user-space is temporary, so can be lost"). A change to the model is deployed by
 dropping the schema and letting the login server build it fresh - not by a migration here, and not by

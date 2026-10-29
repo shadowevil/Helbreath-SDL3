@@ -382,12 +382,18 @@ namespace hb::shared::net
 				const bool profession_fits =
 					profession_id > 0 && profession_id <= std::numeric_limits<std::uint16_t>::max();
 				row.profession_id = static_cast<std::uint16_t>(profession_fits ? profession_id : 0);
-				// RULE (mirrors item_service): only armor or clothing carries defense; zero it on any other type so the
-				// client never shows / sums defense on a non-defensive item.
-				if (row.item_type != static_cast<std::uint16_t>(game::item_type::armor) &&
-				    row.item_type != static_cast<std::uint16_t>(game::item_type::clothing))
+				// HB-0770 RULE (mirrors item_service): defense counts only on a piece with a hit location (an armor slot or
+				// a shield); zero it anywhere else (a cape, a ring) so the client never shows a defense the item lacks.
+				if (!game::hit_location_of(static_cast<game::equip_position>(row.equip_position), row.item_sub_type)
+				         .has_value())
 				{
 					row.defense = 0;
+				}
+				// HB-0770 (mirrors item_service): block chance counts on a shield only, so no other item shows one
+				if (row.item_sub_type == static_cast<std::uint16_t>(game::item_sub_type::shield))
+				{
+					row.block_chance = static_cast<std::uint8_t>(std::clamp<std::int64_t>(
+						cell_int(record, columns::block_chance), 0, hb::shared::game::percent_whole));
 				}
 				catalog.items.push_back(std::move(row));
 				return true;
@@ -877,7 +883,7 @@ namespace hb::shared::net
 			row.internal_name = cell_text(record, status_column::internal_name);
 			row.display_id = cell_text(record, status_column::display_id); // NULL -> "" = no aura drawn
 			row.positive = static_cast<std::uint8_t>(cell_int(record, status_column::positive) != 0 ? 1 : 0);
-			row.defense_bonus = static_cast<std::int32_t>(cell_int(record, status_column::defense_bonus));
+			row.physical_absorb_pct = static_cast<std::int32_t>(cell_int(record, status_column::physical_absorb_pct));
 			// clamped to the resolver's range; silent, since spell_service warns once at boot and this re-runs every recheck
 			row.magic_protection_pct = static_cast<std::uint16_t>(
 				std::clamp(magic_protection_pct, hb::shared::game::protection_pct_none,
@@ -1691,7 +1697,7 @@ namespace hb::shared::net
 			cells[columns::internal_name] = std::string("illusion_movement");
 			cells[columns::display_id] = std::string("aura_illusion");
 			cells[columns::positive] = static_cast<std::int64_t>(0);
-			cells[columns::defense_bonus] = static_cast<std::int64_t>(3);
+			cells[columns::physical_absorb_pct] = static_cast<std::int64_t>(3);
 			for (const auto& [name, flag] : flags)
 			{
 				cells[table.column(name)] = flag;
@@ -1749,7 +1755,7 @@ namespace hb::shared::net
 		// --- THE SIX FIELDS THAT WERE ALREADY THERE, so appending two did not disturb a neighbour ---
 		check(disguise.id == 17 && disguise.internal_name == "illusion_movement" &&
 		          disguise.display_id == "aura_illusion" && disguise.positive == 0 &&
-		          disguise.defense_bonus == 3,
+		          disguise.physical_absorb_pct == 3,
 		      "status projection: the six pre-existing fields still project unchanged");
 		const status_effect_cache_row protected_row = project_status_effect_row(seeded({})[0], 250, 250);
 		check(protected_row.magic_protection_pct == hb::shared::game::magic_protection_pct_immune,
@@ -1768,7 +1774,7 @@ namespace hb::shared::net
 		both.magic_protection_pct = 40;
 		both.arrow_protection_pct = 25;
 		const std::vector<std::uint8_t> blob = serialize_status_effects_blob({both});
-		// u16 count + u16 id + two length-prefixed strings + u8 positive + i32 defense + u16 protection +
+		// u16 count + u16 id + two length-prefixed strings + u8 positive + i32 physical absorb + u16 protection +
 		// three u8 flags + u16 arrow protection. The strings are what they are seeded as above, so this is an exact number.
 		const std::size_t expected_bytes = sizeof(std::uint16_t) + sizeof(std::uint16_t) +
 		                                   sizeof(std::uint16_t) + both.internal_name.size() +
@@ -1788,7 +1794,7 @@ namespace hb::shared::net
 			check(parsed.front().id == both.id && parsed.front().internal_name == both.internal_name &&
 			          parsed.front().display_id == both.display_id &&
 			          parsed.front().positive == both.positive &&
-			          parsed.front().defense_bonus == both.defense_bonus &&
+			          parsed.front().physical_absorb_pct == both.physical_absorb_pct &&
 			          parsed.front().magic_protection_pct == both.magic_protection_pct &&
 			          parsed.front().arrow_protection_pct == both.arrow_protection_pct,
 			      "status blob: every field of the row survives the round trip at its offset");

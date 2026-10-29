@@ -101,7 +101,7 @@ namespace hb::server
 		int current_hp = 0;
 		int max_mp = 0;
 		int current_mp = 0;
-		int defense = 0;
+		int dodge = 0; // HB-0770: rolled from creatures.dodge_min / dodge_max (once its defense)
 		// What its row holds (or will, once the persistence worker lands it); never set on a summon.
 		creature_save_image saved;
 		double last_synced_seconds = 0.0; // when that image was last queued (memory only; logs and tests)
@@ -131,6 +131,8 @@ namespace hb::server
 		// single source the shared relationship() reads - so they are NOT duplicated here.
 		int damage_min = 1;        // per-strike damage roll (from the template), applied to a player target
 		int damage_max = 1;
+		int hit_ratio = 0;         // HB-0770: creatures.hit_ratio, against the target's dodge
+		int flat_defense = 0;      // HB-0770: creatures.defense, cut from every blow it takes
 		int attack_delay_ms = 1000; // the LONGEST rest between its strikes (its ATime); creature_swing_rest_seconds
 
 		// HB-0394: the template's ATime (move_delay_ms) and this creature's own once-rolled addition to its action

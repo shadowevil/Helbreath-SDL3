@@ -51,6 +51,7 @@
     <ClCompile Include="world_runtime_self_test_chat_commands.cpp" />
     <ClCompile Include="world_runtime_self_test_item_commands.cpp" />
     <ClCompile Include="world_runtime_self_test_cast_on_attack.cpp" />
+    <ClCompile Include="world_runtime_self_test_combat_stats.cpp" />
     <ClCompile Include="world_runtime_self_test_invulnerable.cpp" />
     <ClCompile Include="world_runtime_self_test_god_mode.cpp" />
     <ClCompile Include="world_runtime_self_test_revive_jail.cpp" />
@@ -88,6 +89,7 @@
     <ClCompile Include="chat_commands\cmd_remove_item.cpp" />
     <ClCompile Include="app.cpp" />
     <ClCompile Include="combat_config.cpp" />
+    <ClCompile Include="combat_resolve.cpp" />
     <ClCompile Include="content_reload.cpp" />
     <ClCompile Include="creature_activity.cpp" />
     <ClCompile Include="creature_service.cpp" />
@@ -212,6 +214,7 @@
     <ClInclude Include="active_status.h" />
     <ClInclude Include="app.h" />
     <ClInclude Include="combat_config.h" />
+    <ClInclude Include="combat_resolve.h" />
     <ClInclude Include="content_reload.h" />
     <ClInclude Include="creature_activity.h" />
     <ClInclude Include="creature_service.h" />

@@ -226,6 +226,9 @@
     <ClCompile Include="world_runtime_self_test_cast_on_attack.cpp">
       <Filter>helbreath\self_test</Filter>
     </ClCompile>
+    <ClCompile Include="world_runtime_self_test_combat_stats.cpp">
+      <Filter>helbreath\self_test</Filter>
+    </ClCompile>
     <ClCompile Include="world_runtime_self_test_invulnerable.cpp">
       <Filter>helbreath\self_test</Filter>
     </ClCompile>
@@ -413,6 +416,9 @@
     </ClCompile>
     <ClCompile Include="world_runtime_chat.cpp">
       <Filter>helbreath\chat</Filter>
+    </ClCompile>
+    <ClCompile Include="combat_resolve.cpp">
+      <Filter>helbreath\combat</Filter>
     </ClCompile>
     <ClCompile Include="world_runtime_combat.cpp">
       <Filter>helbreath\combat</Filter>
@@ -681,6 +687,9 @@
       <Filter>helbreath\spells</Filter>
     </ClInclude>
     <ClInclude Include="app.h" />
+    <ClInclude Include="combat_resolve.h">
+      <Filter>helbreath\combat</Filter>
+    </ClInclude>
     <ClInclude Include="combat_config.h">
       <Filter>helbreath\config</Filter>
     </ClInclude>

@@ -132,6 +132,7 @@ namespace hb::client::packet_journal
 		{message_id::profession_unlearn_result, "profession_unlearn_result"},
 		{message_id::entity_status_effects, "entity_status_effects"},
 		{message_id::world_rules, "world_rules"},
+		{message_id::combat_stats, "combat_stats"},
 		{message_id::holiday_changed, "holiday_changed"},
 		{message_id::object_interact_request, "object_interact_request"},
 		{message_id::object_dialog_open, "object_dialog_open"},

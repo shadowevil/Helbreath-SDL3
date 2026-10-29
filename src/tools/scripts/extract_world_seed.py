@@ -228,6 +228,11 @@ TABLE_ORDER = [
     "creature_spawns",
     # HB-0416: a map's creature ceiling, keyed on maps alone.
     "map_creature_limits",
+    # HB-0757 tile flags (kinds before the per-map rows that key on them); rock tiers key on gameobjects.
+    "tile_flag_kinds",
+    "map_tile_flags",
+    "rock_tier_gameobjects",
+    "rock_tier_weights",
     # HB-0391: a map's random-spawn rule before its weighted members (members key on the rule's map_id).
     "map_random_spawn_rules",
     "map_random_spawn_members",

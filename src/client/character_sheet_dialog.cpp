@@ -37,6 +37,16 @@ namespace hb::client
 	namespace game = hb::shared::game;
 	namespace units = hb::shared::units;
 
+	namespace
+	{
+		// the combat_stats defense array is indexed by hit_location
+		constexpr std::size_t body_defense = static_cast<std::size_t>(game::hit_location::body);
+		constexpr std::size_t legs_defense = static_cast<std::size_t>(game::hit_location::legs);
+		constexpr std::size_t arms_defense = static_cast<std::size_t>(game::hit_location::arms);
+		constexpr std::size_t head_defense = static_cast<std::size_t>(game::hit_location::head);
+		constexpr std::size_t shield_defense = static_cast<std::size_t>(game::hit_location::shield);
+	}
+
 	int character_sheet_dialog::equip_layer_order(int equip_position)
 	{
 		// a lower layer draws first (further back)
@@ -81,7 +91,6 @@ namespace hb::client
 			{
 				continue;
 			}
-			out.defense += item.defense; // non-armor items carry 0, so summing every worn piece is safe
 			// the first worn weapon with a real range replaces the bare-hand range, as on the server
 			if (!weapon_worn && item.item_type == static_cast<int>(game::item_type::weapon) && item.damage_max > 0)
 			{
@@ -90,20 +99,12 @@ namespace hb::client
 				weapon_worn = true;
 			}
 		}
-		// active statuses add flat defence (spells.md 4.41); the worn total is kept to show the buff as its own term
-		out.worn_defense = out.defense;
-		out.defense = std::max(0, out.defense + s.status_defense_bonus);
 		const int strength = s.attributes[attribute_strength];
 		const double span = static_cast<double>(std::max(1, s.stat_cap - s.stat_base));
 		const double str_frac = std::clamp(static_cast<double>(strength - s.stat_base) / span, 0.0, 1.0) *
 		                        (s.str_damage_bonus_per_mille / per_mille_per_unit);
 		out.damage_min = static_cast<int>(std::lround(base_min * (1.0 + str_frac)));
 		out.damage_max = static_cast<int>(std::lround(base_max * (1.0 + str_frac)));
-		// percentage-defense mitigation, exactly as the server rolls it: reduction = min(cap, defense/(defense + k))
-		const double k = static_cast<double>(std::max(1, s.defense_k));
-		const double raw_reduction = static_cast<double>(out.defense) / (static_cast<double>(out.defense) + k);
-		const double reduction = std::min(s.defense_cap_per_mille / per_mille_per_unit, raw_reduction);
-		out.damage_reduction_pct = static_cast<int>(std::lround(reduction * percent_per_unit));
 		// attack speed (full swings per second) + DPS (average damage across that cadence)
 		out.attack_speed =
 			s.attack_swing_ms > 0 ? units::milliseconds_per_second / static_cast<double>(s.attack_swing_ms) : 0.0;
@@ -130,13 +131,18 @@ namespace hb::client
 			  {lang::get("charsheet.attack_speed"), std::vformat(lang::get("charsheet.attack_speed_value"),
 			                                                     std::make_format_args(combat.attack_speed))},
 			  {lang::get("charsheet.dps"), std::format("{:.1f}", combat.dps)},
-			  // "65 (+15)" while a status adds to it (signed, so an affliction reads "(-5)"): the total the server
-			  // mitigates with, and the buff beside it
-			  {lang::get("charsheet.defense"),
-			   combat.defense == combat.worn_defense
-			       ? std::format("{}", combat.defense)
-			       : std::format("{} ({:+})", combat.defense, combat.defense - combat.worn_defense)},
-			  {lang::get("charsheet.damage_reduction"), std::format("{}%", combat.damage_reduction_pct)}}},
+			  // HB-0770: the resolve numbers, as the server computes them (combat_stats)
+			  {lang::get("charsheet.hit_ratio"), std::format("{}", s.hit_ratio)},
+			  {lang::get("charsheet.dodge"), std::format("{}", s.dodge)},
+			  {lang::get("charsheet.defense_body"), std::format("{}", s.defense[body_defense])},
+			  {lang::get("charsheet.defense_legs"), std::format("{}", s.defense[legs_defense])},
+			  {lang::get("charsheet.defense_arms"), std::format("{}", s.defense[arms_defense])},
+			  {lang::get("charsheet.defense_head"), std::format("{}", s.defense[head_defense])},
+			  {lang::get("charsheet.defense_shield"), std::format("{}", s.defense[shield_defense])},
+			  {lang::get("charsheet.physical_absorb"), std::format("{}%", s.physical_absorb_pct)},
+			  {lang::get("charsheet.block_chance"), std::format("{}%", s.block_chance_pct)},
+			  {lang::get("charsheet.critical_flat"), std::format("{}", s.critical_flat)},
+			  {lang::get("charsheet.critical_damage"), std::format("{}%", s.critical_damage_pct)}}},
 			{lang::get("charsheet.general"),
 			 {{lang::get("charsheet.level"), std::format("{}", s.level)},
 			  {lang::get("charsheet.exp"),
