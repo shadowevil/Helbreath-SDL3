@@ -1,5 +1,7 @@
 # 0012 - a character can exist with no character_position row, and nothing prevents it
 
+> **Status (2026-10-29, HB-0773 sweep): OPEN (unverified) - no migration adds a constraint tying `characters` to `character_position`; the loader has a missing-position branch (`persistence_character.cpp`).**
+
 Logged 2026-09-05, found by the SQL agent while building the multi-client sync fixtures and confirmed
 by the PM against the live player.db.
 

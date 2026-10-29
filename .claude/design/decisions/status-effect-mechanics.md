@@ -2,14 +2,14 @@
 
 _Part of the decisions ledger - update it here when this decision evolves. Index: `.claude/design/decisions.md`.
 The spell/status DESIGN decisions this implements (Hold Person, Berserk, Confusion, speed/slow rulings,
-magic protection, persists-through-death) are `.claude/design/plans/spells.md`, numbered `4.50` (the status
+magic protection, persists-through-death) are `.claude/design/plans/partial/spells.md`, numbered `4.50` (the status
 catalogue) onward - this file is the runtime MATH and composition rules behind that catalogue, moved out of
 source comments where `spells.md` records only the design intent._
 
 _Moved verbatim (condensed) from `world_runtime.cpp` comments by the 2026-09-28 short-comments sweep; the
 code keeps a one-line summary._
 
-_KEPT WHOLE at ~17 KB. Every section answers the same one question from a different angle - "how do two
+_KEPT WHOLE at ~17 KB (re-measured 2026-10-29: 36,527 bytes). Every section answers the same one question from a different angle - "how do two
 statuses on one entity combine" - and the three-composition-rules section at the top is the key the other
 four sections all read through (gates OR, speed multiplies-with-a-floor, protection/damage-output multiply
 mirrored columns, defense sums). A reader who does not have the top section in view cannot safely reason

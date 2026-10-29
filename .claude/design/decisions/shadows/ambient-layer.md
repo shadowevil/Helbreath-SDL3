@@ -1,6 +1,6 @@
 # the ambient light layer: the world lives the day cycle (BUILT 2026-07-03, user)
 
-_Split out of `.claude/design/decisions/shadows.md` to keep lookups cheap; this is still part of the decisions ledger - update it here when this decision evolves. Index: `.claude/design/decisions.md`._
+_Index: `.claude/design/decisions/shadows.md` (ledger: `.claude/design/decisions.md`)._
 
 _Assessed 2026-09-28 at ~10.3 KB after the wave 2 batch 6b short-comments sweep added the sun-colour
 luminance-cost measurement and the focus light's two exemptions. KEPT WHOLE: both additions extend decisions

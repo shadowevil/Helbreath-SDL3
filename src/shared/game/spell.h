@@ -103,7 +103,7 @@ namespace hb::shared::game
 		summon = 9,
 		teleport = 10,
 		resurrect = 11,
-		// place a persistent ground field (.claude/design/plans/ground_fields.md; legacy world 0093): the only outcome with
+		// place a persistent ground field (.claude/design/plans/completed/ground_fields.md; legacy world 0093): the only outcome with
 		// a lifetime, carrying shape, cadence and a payload set; inert while field_shape is 0
 		place_field = 12,
 		// return a target's HP and MP to the CASTER ALONE (Scan, spells.md 4.60): reads state and changes nothing;
@@ -120,7 +120,7 @@ namespace hb::shared::game
 		teleport_to_aim = 16,
 	};
 
-	// WHY A GROUND-FIELD CELL WENT AWAY (.claude/design/plans/ground_fields.md 8): `expired` plays the outro,
+	// WHY A GROUND-FIELD CELL WENT AWAY (.claude/design/plans/completed/ground_fields.md 8): `expired` plays the outro,
 	// `left_area` drops the instance with none.
 	enum class field_vanish_reason : std::uint8_t
 	{

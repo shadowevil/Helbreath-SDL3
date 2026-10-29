@@ -69,6 +69,7 @@ namespace hb::client
 		m_boxes.add(m_account);
 		m_boxes.add(m_password);
 		m_boxes.activate(0);
+		m_remember.set_bounds(rect{checkbox_x, checkbox_y, field_width, checkbox_hit_size});
 
 		// Login / Return: a centred pair near the bottom of the panel
 		kit_button::place_centred_pair(m_login, m_return, panel_area,
@@ -87,20 +88,14 @@ namespace hb::client
 		if (!m_remembered_name.empty())
 		{
 			m_account.set_value(m_remembered_name);
-			m_remember = true;
+			m_remember.set_value(true);
 			m_boxes.activate(password_box_index);
 		}
 	}
 
-	rect login_screen::checkbox_rect()
+	void login_screen::apply_remember()
 	{
-		return rect{checkbox_x, checkbox_y, checkbox_hit_size, checkbox_hit_size};
-	}
-
-	void login_screen::toggle_remember()
-	{
-		m_remember = !m_remember;
-		if (m_remember)
+		if (m_remember.value())
 		{
 			m_remembered_name = m_account.get_value();
 			write_remembered(m_context.asset_root, m_remembered_name);
@@ -139,12 +134,13 @@ namespace hb::client
 		}
 
 		// the checkbox and both buttons fire on a release inside their own press
-		bool fired = false;
-		m_remember_press.handle(incoming, checkbox_rect().contains(incoming.x, incoming.y), true, fired);
-		if (fired)
+		bool changed = false;
+		m_remember.handle_event(incoming, changed);
+		if (changed)
 		{
-			toggle_remember();
+			apply_remember();
 		}
+		bool fired = false;
 		m_login.handle_event(incoming, m_context.audio, fired);
 		if (fired)
 		{
@@ -160,7 +156,7 @@ namespace hb::client
 
 	void login_screen::cancel_controls_press()
 	{
-		m_remember_press.disarm();
+		m_remember.cancel_press();
 		m_login.cancel_press();
 		m_return.cancel_press();
 	}
@@ -246,9 +242,9 @@ namespace hb::client
 		}
 
 		// editing the account away from the remembered name forgets it (and clears the file)
-		if (m_remember && m_account.get_value() != m_remembered_name)
+		if (m_remember.value() && m_account.get_value() != m_remembered_name)
 		{
-			m_remember = false;
+			m_remember.set_value(false);
 			m_remembered_name.clear();
 			delete_remembered(m_context.asset_root);
 		}
@@ -356,7 +352,7 @@ namespace hb::client
 
 	void login_screen::render(renderer& target)
 	{
-		target.clear(background_color);
+		target.clear(ui_colors::screen_backdrop);
 		sprite& backdrop = m_context.ui_screens[ui_screens::login];
 		backdrop.draw_screen_cover(target, 0);
 
@@ -393,19 +389,14 @@ namespace hb::client
 		draw_content_box_title(target, box, panel_area, m_context.font_title, plate);
 
 		font& regular = m_context.font_general;
-		regular.draw_text_shadowed(target, lang::get("login.account"), field_x, account_label_y, label_color,
-		                           label_shadow_color);
-		regular.draw_text_shadowed(target, lang::get("login.password"), field_x, password_label_y, label_color,
-		                           label_shadow_color);
+		constexpr field_label_style front_end_label{.shadowed = true};
+		draw_field_label_above(target, regular, lang::get("login.account"), m_account.bounds(), front_end_label);
+		draw_field_label_above(target, regular, lang::get("login.password"), m_password.bounds(), front_end_label);
 		m_boxes.render(target);
 
-		// the remember-username checkbox (the kit checkbox), brightened under the cursor, and the label to the right
-		const rect cb = checkbox_rect();
-		const int box_y = cb.y + (cb.height - checkbox_size) / 2;
-		draw_checkbox(target, checkbox_font(m_context.fonts), cb.x, box_y, m_remember,
-		              cb.contains(m_context.mouse_x, m_context.mouse_y) ? checkbox_look::hover : checkbox_look::normal);
-		regular.draw_text_shadowed(target, lang::get("login.remember_username"), cb.x + checkbox_size + checkbox_label_gap,
-		                           cb.y + (cb.height - regular.get_line_height()) / 2, label_color, label_shadow_color);
+		// the remember-username checkbox (the kit toggle), its label in the form's gold
+		m_remember.render(target, checkbox_font(m_context.fonts), regular, lang::get("login.remember_username"),
+		                  ui_colors::gold_label);
 
 		sprite& buttons = m_context.ui_widgets[ui_widgets::buttons];
 		m_login.render(target, buttons, m_context.font_general_label, lang::get("login.button_login"));
@@ -426,7 +417,7 @@ namespace hb::client
 		add_widget_value(out, "login.password", widget_kind::text_field, lang::get("login.password"),
 		                 m_password.bounds(), field_value(m_password.get_value(), m_password.is_masked()), live);
 		add_widget_value(out, "login.remember", widget_kind::checkbox, lang::get("login.remember_username"),
-		                 checkbox_rect(), std::string(checkbox_value(m_remember)), live);
+		                 m_remember.bounds(), std::string(checkbox_value(m_remember.value())), live);
 		add_widget(out, "login.login", widget_kind::button, lang::get("login.button_login"),
 		           m_login.bounds(), live);
 		add_widget(out, "login.return", widget_kind::button, lang::get("login.button_return"),

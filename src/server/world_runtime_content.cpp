@@ -580,6 +580,7 @@ namespace hb::server
 				continue;
 			}
 			session.grants_stale = true; // a content push may change what a worn item grants (HB-0643)
+			invalidate_combat_profile(session); // HB-0770: and its defense, block chance and effects
 			pruned += std::erase_if(session.known_spells,
 			                        [this](int spell_id) { return m_spells.definition_of(spell_id) == nullptr; });
 		}
@@ -630,7 +631,7 @@ namespace hb::server
 		instance.current_hp = std::min(instance.current_hp, instance.max_hp);
 		instance.max_mp = into_range(instance.max_mp, tmpl.mp_min, tmpl.mp_max);
 		instance.current_mp = std::min(instance.current_mp, instance.max_mp);
-		instance.defense = into_range(instance.defense, tmpl.defense_min, tmpl.defense_max);
+		instance.dodge = into_range(instance.dodge, tmpl.dodge_min, tmpl.dodge_max);
 
 		creature_refresh refreshed;
 		refreshed.reannounce = announced(instance) != before;

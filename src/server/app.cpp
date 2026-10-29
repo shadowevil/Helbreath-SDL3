@@ -1,6 +1,7 @@
 #include "app.h"
 
 #include "combat_config.h"
+#include "combat_resolve.h"
 #include "drop_tables.h"
 #include "holiday_schedule.h"
 #include "leveling.h"
@@ -229,6 +230,7 @@ namespace hb::server
 			// or misleading in an ordinary play session - see the check's own message for what it verifies.
 			check(self_test_combat_config(world_key_table().defaults()["combat"]),
 			      "combat config: the default block round-trips");
+			check(self_test_combat_resolve(), "combat resolve: hit, block, critical, location, percent and flat (HB-0770)");
 			// HB-0262: the key table, the layered load and the reload, on files in the test's own folder.
 			check(hb::shared::config::self_test_key_table(std::filesystem::current_path()),
 			      "config table: types, ranges, unknown keys, comments, layering, the refusal and the change watch");
@@ -284,7 +286,7 @@ namespace hb::server
 			// spells.md 4.56.
 			check(world_runtime::self_test_aim_tolerance(), "spell aim one-tile target tolerance");
 			check(world_runtime::self_test_regen_stat_weighting(), "passive regen stat weight maps");
-			// plans/ground_fields.md; the straddle cap and u16 countdown cases repeat a fault spells.md 4.41
+			// plans/completed/ground_fields.md; the straddle cap and u16 countdown cases repeat a fault spells.md 4.41
 			// already shipped once.
 			check(world_runtime::self_test_ground_field_rules(), "persistent ground field rules");
 			// Poison's damage was invisible until 2026-09-07: broadcast_spell_hit was reachable only from the spell
@@ -530,6 +532,8 @@ namespace hb::server
 			      "item commands: chat_value wire, /createitem limit and force, /removeitem over-ask, query gate, audit");
 			check(world_runtime::self_test_dyes(world, maps),
 			      "dyes: use_item_on_item wire, bag and worn dye persisted and broadcast, refusals free, Clear, relog");
+			check(world_runtime::self_test_combat_stats(world, maps),
+			      "combat stats: profile from gear, blocked, behind, dodged, the creature block hook, the coalesced send");
 			check(world_runtime::self_test_cast_on_attack(world, maps),
 			      "cast on attack: INT met -> bolt only, short -> melee only; refusals, hand rule, boot checks, Magic and exp");
 			check(world_runtime::self_test_invulnerable_target(world, maps),

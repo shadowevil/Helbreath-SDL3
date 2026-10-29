@@ -1,6 +1,6 @@
 # shadow casting: the projection, what casts, and how it is built (BUILT 2026-06-15, user)
 
-_Split out of `.claude/design/decisions/shadows.md` to keep lookups cheap; this is still part of the decisions ledger - update it here when this decision evolves. Index: `.claude/design/decisions.md`._
+_Index: `.claude/design/decisions/shadows.md` (ledger: `.claude/design/decisions.md`)._
 
 _KEPT WHOLE on purpose (reassessed 2026-09-28 at ~16 KB, up from ~10 KB after the wave 2 batch 6b
 short-comments sweep added the bake's own thresholds/passes/cache rules). How a shadow is drawn, what casts

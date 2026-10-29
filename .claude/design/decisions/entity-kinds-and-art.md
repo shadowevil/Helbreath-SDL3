@@ -1,6 +1,6 @@
 # polymorphic entity kinds + entity art pipeline (2026-06-16, user-directed)
 
-_Split out of `.claude/design/decisions.md` to keep the ledger lean; this is still part of the decisions ledger - update it here when this decision evolves. Index: `.claude/design/decisions.md`._
+_Index: `.claude/design/decisions.md`._
 
 
 The 2026-06-12 base `entity` baked the player's action model in (the 12-value `entity_action`

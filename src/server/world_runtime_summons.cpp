@@ -23,7 +23,7 @@ namespace hb::server
 
 	namespace units = hb::shared::units;
 
-	// --- SUMMON CREATURE (#31; .claude/design/plans/spells.md 4.50 item 7) ---
+	// --- SUMMON CREATURE (#31; .claude/design/plans/partial/spells.md 4.50 item 7) ---
 
 	int world_runtime::live_summon_count(std::int64_t caster_character_id) const
 	{

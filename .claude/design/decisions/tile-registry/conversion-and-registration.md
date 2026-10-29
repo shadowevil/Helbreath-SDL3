@@ -1,6 +1,6 @@
 # tile registry H1: the module, the 79-map conversion, world.db registration (BUILT 2026-06-14)
 
-_Split out of `.claude/design/decisions/tile-registry.md` to keep lookups cheap; this is still part of the decisions ledger - update it here when this decision evolves. Index: `.claude/design/decisions.md`._
+_Index: `.claude/design/decisions/tile-registry.md` (ledger: `.claude/design/decisions.md`)._
 
 **H1 BUILT (2026-06-13).** The shared `tile_registry` module (append-only load/save +
 `(floor_id,frame)<->tile_id` lookup, `category` field) and the registry-driven `.amd -> .map`

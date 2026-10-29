@@ -70,6 +70,15 @@ namespace hb::client
 		}
 	}
 
+	void dialog::set_tab_pulse(int page, double amount)
+	{
+		ensure_pages();
+		if (page >= 0)
+		{
+			m_tabs.set_pulse(static_cast<std::size_t>(page), amount);
+		}
+	}
+
 	void dialog::select_tab(int index)
 	{
 		ensure_pages();

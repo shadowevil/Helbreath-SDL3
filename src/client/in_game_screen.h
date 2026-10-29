@@ -73,6 +73,7 @@
 
 #include "shared/game/caster_gear.h" // casting_hands - the hand rule the book greys requires_wand spells by
 #include "shared/game/chat_command_id.h" // chat_command_id::teleport marks a GM
+#include "shared/game/swing_mastery.h" // swing_item - which mastery a swing uses (client and server agree)
 #include "shared/game/dialogue.h" // offering_kind (the talk-vs-shop offering click routing)
 #include "shared/game/gameobject.h" // gameobject_action / gameobject_dialog_kind (the object hover cursor + window)
 #include "shared/game/holiday.h"
@@ -349,10 +350,6 @@ namespace hb::client
 		// HB-0591: an unanswered stance ask counts as in flight this long - past any sane round trip, then the
 		// server's (silent) refusal is assumed and Tab toggles from the shown pose again.
 		static constexpr std::chrono::milliseconds stance_request_window{1000};
-		static constexpr color background_color = ui_colors::status_screen_fill;
-		static constexpr color title_color = ui_colors::status_screen_title;
-		static constexpr color label_color = ui_colors::status_screen_label;
-		static constexpr color label_shadow = ui_colors::status_screen_label_shadow;
 		// An 8-bit colour channel and alpha at full, in each type the arithmetic runs in.
 		static constexpr int channel_max = 255;
 		static constexpr float channel_max_float = 255.0f;
@@ -365,21 +362,13 @@ namespace hb::client
 		static constexpr int ui_view_height = 480; // the UI view is always 480 tall (renderer: ui_width() x 480)
 
 		// creature name labels + floating damage numbers (combat feedback overlay)
-		// near-opaque black so the label reads over any background
-		static constexpr color creature_name_shadow = ui_colors::nameplate_shadow;
 		// gap from the feet down to the nameplate (drawn below the entity)
 		static constexpr int creature_name_gap_pixels = 12;
 		// Faction-line colour by relationship, as the original's DrawObjectName: foe red, neutral blue, friend green.
-		static constexpr color name_color_enemy = ui_colors::nameplate_enemy;
-		static constexpr color name_color_friendly = ui_colors::nameplate_friendly;
 		// The original neutral blue (50,50,255), brightened toward azure so it reads on dark or blue ground.
-		static constexpr color name_color_neutral = ui_colors::nameplate_neutral;
 		// The "(Unknown)" line under Confusion or Illusion: the original's own grey (Game.cpp:29127), read as no side.
-		static constexpr color name_color_unknown = ui_colors::nameplate_unknown;
 		// the NAME line (line 1): white, or red when the entity is a flagged criminal player (the original keeps the
 		// name white and shows the "Criminal" status on the faction line; we additionally redden the name itself).
-		static constexpr color name_line_color = ui_colors::nameplate_name;
-		static constexpr color name_line_criminal = ui_colors::nameplate_criminal;
 		// vertical gap between the name and faction lines
 		static constexpr int nameplate_line_gap_pixels = 1;
 
@@ -501,8 +490,6 @@ namespace hb::client
 		static constexpr int world_label_pad_y = 1;
 		static constexpr int ground_label_spacing = 1; // clear space between two nudged plates
 		// The FPS counter and the dev perf lines beneath it share one green ink.
-		static constexpr color readout_text_color = ui_colors::fps_readout_ink;
-		static constexpr color readout_shadow_color = ui_colors::fps_readout_shadow;
 #ifdef DEF_CLAUDE_TESTING
 		// Debug object-id overlay: label/probe plate style, middle-click target outline, cursor probe offset.
 		static constexpr color object_id_plate_color = world_colors::debug_object_id_plate;
@@ -557,13 +544,15 @@ namespace hb::client
 		void apply_cache_updates(std::span<const hb::shared::net::cache_update> updates);
 
 		// The original's damage yellow: RGB(85,85,8) at x2 brightness in RGB565 space -> (165,170,16).
-		static constexpr color damage_number_color = ui_colors::damage_number;
 		// green "+N" for an HP gain (regen / potion), same style
-		static constexpr color heal_number_color = ui_colors::heal_number;
 		// Resisted and Immune draw in the neutral melee ochre whatever the element (spells.md 4.75).
-		static constexpr color spell_word_color = damage_number_color;
+		static constexpr color spell_word_color = ui_colors::damage_number;
 		// The one word for an evaded blow, melee or spell (lang.json, beside its resisted / immune siblings).
 		static constexpr std::string_view evade_word_line = "spell.hit.evaded";
+		// HB-0770: a physical blow that failed its hit roll (attacker and target see it), and one a shield stopped
+		// (everyone sees it, over the blocker)
+		static constexpr std::string_view miss_word_line = "world.combat.miss";
+		static constexpr std::string_view blocked_word_line = "world.combat.blocked";
 		// peak alpha (slightly translucent, like the original)
 		static constexpr int damage_number_base_alpha = 224;
 		// gap between the silhouette top (head) and the number
@@ -621,7 +610,7 @@ namespace hb::client
 		// the player-end ghost's share of the (launch-end) peak
 		static constexpr double ghost_min_alpha_fraction = 0.15;
 		static constexpr double ghost_collapse_interval_seconds = 0.01;
-		// --- ranged combat (HB-0375, .claude/design/plans/bows_and_arrows.md) ---
+		// --- ranged combat (HB-0375, .claude/design/plans/completed/bows_and_arrows.md) ---
 		// The arrow in flight (HB-0375): one dense sprite (72x10, head east), resampled sharp to its drawn size.
 		static constexpr std::string_view arrow_sprite_path = "sprites/effects/arrow_projectile";
 		// The drawn length in world pixels at 1x (user, 2026-10-06: "26px in length at most") - THE knob.
@@ -756,7 +745,6 @@ namespace hb::client
 		// HUD value-text shared across the HP/MP + exp read-outs (drawn additively as a soft highlight over the bar)
 		// HP/MP + exp value text height, in HUD-local pixels
 		static constexpr float bar_number_px = 12.0f;
-		static constexpr color bar_number_color = ui_colors::hud_bar_number;
 		static constexpr int bar_number_right_margin = 4;            // gap from the HP/MP value to the bar's right end
 		// the HP bar's status label (HB-0408) sits at the bar's left end, opposite the value
 		static constexpr int bar_label_left_margin = 4;
@@ -773,9 +761,6 @@ namespace hb::client
 			poisoned,
 			burning
 		};
-		// the map-name band is the one non-additive HUD label: a flat draw under a 1px drop shadow
-		static constexpr color hud_number_shadow_color = ui_colors::hud_map_name_shadow;
-		static constexpr float hud_number_shadow_offset = 1.0f;
 		// HUD number atlases snap to this quantum of the action-bar scale so a slider drag cannot thrash the cache.
 		static constexpr float hud_number_atlas_scale_quantum = 0.25f;
 
@@ -1589,9 +1574,13 @@ namespace hb::client
 		// The flash's area bloom over the composited world (the over-expose pass), capped by daylight.
 		void draw_pet_flash_blooms(renderer& target);
 		// HB-0424: the critical-strike count centred on the stance face, in the cast name's bold face and backdrop
-		void draw_critical_count(renderer& target, const rect& frame, int count);
+		void draw_critical_count(renderer& target, const rect& frame, int count, bool dimmed);
 		// HB-0424: false only once the server has said none are held; a critical is then never armed or sent
 		bool critical_strike_held() const;
+		// HB-0774: criticals need 100% mastery in the wielded weapon's skill (bare hands: Hand to hand)
+		[[nodiscard]] bool weapon_mastery_full() const;
+		// The item in the right hand or both hands as the shared swing rule reads it (held = false: bare hands).
+		[[nodiscard]] hb::shared::game::swing_item wielded_swing_item() const;
 		// The angel's alpha under its summon flash: hidden at the peak, revealed as the flash fades.
 		[[nodiscard]] double pet_flash_level(const pet& subject) const;
 		// A lit tier's ground light (the lifted pool, HB-0397) and the base tier's shadow pool.
@@ -1731,7 +1720,7 @@ namespace hb::client
 		void gather_object_lights(double extra_seconds);
 		// Tile and map-spot lights from the map-load scan, row-culled to the view (rescanned after a reload).
 		void gather_tile_lights();
-		// The map-load scan (plans/tile_lighting.md 5.5): every lit cell of this map, row-sorted; map spots win over
+		// The map-load scan (plans/completed/tile_lighting.md 5.5): every lit cell of this map, row-sorted; map spots win over
 		// tile lights and an empty one removes its cell. Skipped on indoor maps and when nothing can light this map.
 		void scan_tile_lights();
 		// A lit cell's wall row: the first walkable row at or below the flame's cell (the floor in front of it).
@@ -1785,7 +1774,6 @@ namespace hb::client
 		// Dialog factories: build + wire a fresh instance. The manager calls these when an id is opened.
 		[[nodiscard]] std::unique_ptr<dialog> make_inventory_dialog();       // bag: drag persist + equip + unequip-drop
 		[[nodiscard]] std::unique_ptr<dialog> make_character_sheet_dialog(); // equipment doll + stats; unequip wired
-		[[nodiscard]] std::unique_ptr<dialog> make_stat_allocate_dialog();   // Level-Up window: stage + submit a stat batch
 		[[nodiscard]] std::unique_ptr<dialog> make_minimap_dialog();         // draggable corner minimap, pointed at m_minimap
 		[[nodiscard]] std::unique_ptr<dialog> make_big_map_dialog();         // near-full-screen map (M), same LOD pyramid
 		// Feeds both map windows the player's glide position at the interpolated instant the camera follows.
@@ -2372,8 +2360,6 @@ namespace hb::client
 		static constexpr int placeholder_hand_damage_max = 5;
 		static constexpr int placeholder_str_damage_bonus_per_mille = 1000;
 		static constexpr int placeholder_attack_swing_ms = 600;
-		static constexpr int placeholder_defense_k = 60;
-		static constexpr int placeholder_defense_cap_per_mille = 800;
 		static constexpr int placeholder_crit_attack_range = 3;
 		struct stat_state
 		{
@@ -2385,13 +2371,12 @@ namespace hb::client
 			int hand_damage_min = 1;
 			int hand_damage_max = placeholder_hand_damage_max;
 			int str_damage_bonus_per_mille = placeholder_str_damage_bonus_per_mille;
-			// attack pacing + percentage-defense config (also server-streamed) the sheet's Combat view mirrors for
-			// Attack Speed / DPS and the Damage Reduction %.
+			// attack pacing (also server-streamed) the sheet's Combat view mirrors for Attack Speed / DPS.
 			int attack_swing_ms = placeholder_attack_swing_ms;
-			int defense_k = placeholder_defense_k;
-			int defense_cap_per_mille = placeholder_defense_cap_per_mille;
 		};
 		stat_state m_stats;
+		// HB-0770: the server's own resolve numbers for the Character sheet's Combat view (owner-only push)
+		hb::shared::net::combat_stats m_combat_stats{};
 #ifdef DEF_CLAUDE_TESTING
 		// What the journal last reported, so it emits deltas; entry reads as 0 -> the real value.
 		vitals m_journal_vitals;
@@ -2775,7 +2760,7 @@ namespace hb::client
 		// The kit's tint colours for the ghost (valid / refused) live in world_colors.
 
 		// --- HB-0715 fishing: the rod arms a cast, a click on water casts, the bobber is struck by click or key ---
-		// the cosmetic lure's reach: the sim's authored 90 px, not a tile multiple (plans/fishing_profession.md sect. 1)
+		// the cosmetic lure's reach: the sim's authored 90 px, not a tile multiple (plans/completed/fishing_profession.md sect. 1)
 		static constexpr float fishing_lure_radius_px = 90.0f;
 		// the cast needs open water this far from the bank (client-side cosmetics; the server checks the water flag)
 		static constexpr float fishing_open_water_px = 8.0f;
@@ -3894,6 +3879,8 @@ namespace hb::client
 		[[nodiscard]] bool is_local_side(std::uint32_t object_id) const;
 		// An evaded blow: the evade word, shown only when readout_is_local (HB-0401); no flinch, no hit sounds.
 		static void mark_evaded(pending_impact& impact, evade_source source, bool local_is_involved);
+		// HB-0770: queues a word (miss / blocked) over `target_id` at the impact; no flinch, no hit sounds.
+		void queue_combat_word(std::uint32_t target_id, std::string_view line_id, double impact_seconds, bool shown);
 		// Draws the evade word over the target unless one is already live there (a status tick evades per tick).
 		void spawn_evade_word(const pending_impact& impact, double foot_world_x, double readout_world_y);
 		// A landed payload: damage or healing, and whether it staggers and sounds its recoil.
@@ -3911,7 +3898,7 @@ namespace hb::client
 		std::vector<pending_hit_sounds> m_pending_hit_sounds;
 
 		//=========================================================================
-		// Spells - the wire side (.claude/design/plans/spells.md, protocol.h 0x00BA-0x00BF)
+		// Spells - the wire side (.claude/design/plans/partial/spells.md, protocol.h 0x00BA-0x00BF)
 		//=========================================================================
 		// Every learned spell by hb_world id, additive and never revoked (4.17); castability is derived.
 		std::unordered_set<std::uint16_t> m_learned_spells;

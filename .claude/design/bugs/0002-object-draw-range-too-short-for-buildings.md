@@ -1,5 +1,7 @@
 # 0002 - buildings pop in late: the object draw range is about 3 tiles too short
 
+> **Status (2026-10-29, HB-0773 sweep): UNKNOWN - the object draw range was not re-measured in this sweep; no ticket names it.**
+
 Logged 2026-09-04, called by the user while nudging building placements in Elvine. Not being fixed
 now - it is a visual annoyance, not a correctness fault, and the placement work came first.
 

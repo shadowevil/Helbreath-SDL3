@@ -74,3 +74,9 @@ needs a different look of thumb passes colours to its own draw but keeps `scroll
 - Hit-testing must use `scroll_offset()` (displayed), not `scroll_target()`, or clicks land on the wrong row
   mid-ease.
 - A held thumb needs `cancel_press()` when a modal opens (`two_pane` forwards it to both panes).
+
+## Rail reserve (HB-0772)
+
+`scroll_view::rail_reserve` (`scrollbar_width` + `scrollbar_content_gap`, 10) is what an overflowing viewport gives up
+on its right. Content that must line up with a list's cards while the list does not scroll (the shop's cards and its
+buy-back slot) insets by it; never mirror the number in a dialog.

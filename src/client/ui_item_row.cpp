@@ -22,6 +22,13 @@ namespace hb::client
 		const std::string empty_text;
 	}
 
+	void draw_stack_count(renderer& target, font& face, std::string_view count, float scaled_width, float right,
+	                      float top, float scale)
+	{
+		face.draw_text_scaled_shadowed(target, count, right - scaled_width, top, scale, ui_colors::stack_count,
+		                               ui_colors::text_shadow);
+	}
+
 	void draw_item_row_icon(renderer& target, screen_context& ctx, const rect& area, const panel_item& item,
 	                        int wearer_sex)
 	{

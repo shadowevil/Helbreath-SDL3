@@ -1,6 +1,6 @@
 # the minimap (REBUILT 2026-06-15; supersedes the 2026-06-14 runtime-bake design)
 
-_Split out of `.claude/design/decisions/tile-registry.md` to keep lookups cheap; this is still part of the decisions ledger - update it here when this decision evolves. Index: `.claude/design/decisions.md`._
+_Index: `.claude/design/decisions/tile-registry.md` (ledger: `.claude/design/decisions.md`)._
 
 **Minimap (REBUILT 2026-06-15; supersedes the 2026-06-14 runtime-bake design).** A player-centered,
 zoomable corner minimap backed by **pre-baked per-map LOD pyramid paks** - the runtime no longer bakes

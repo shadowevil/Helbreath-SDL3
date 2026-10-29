@@ -12,6 +12,7 @@
 #include "screen_manager.h"
 #include "sound_manager.h"
 #include "sprite.h"
+#include "ui_count_stepper.h" // draw_count_readout - the derived points
 
 #include "shared/game/animation_table.h"
 #include "shared/net/protocol.h"
@@ -522,13 +523,9 @@ namespace hb::client
 		const std::array<int, derived_row_count> derived_values{health, mana, stamina};
 		for (std::size_t row = 0; row < derived_row_count; ++row)
 		{
-			body_font.draw_text(target, lang::get(derived_ids[row]), derived_label_x, derived_ys[row], ink);
-			const rect vbox = derived_box_rect(static_cast<int>(row));
-			target.fill_rect(vbox, derived_box_fill);
-			draw_outline(target, vbox, derived_box_border);
-			const std::string value = std::format("{}", derived_values[row]);
-			body_font.draw_text(target, value, vbox.x + (vbox.width - body_font.measure_text(value)) / 2,
-			                    vbox.y + (vbox.height - body_font.get_line_height()) / 2, value_ink);
+			body_font.draw_text(target, lang::get(derived_ids[row]), derived_label_x, derived_ys[row], ui_colors::panel_hint);
+			// the kit's read-only count box
+			draw_count_readout(target, body_font, derived_box_rect(static_cast<int>(row)), derived_values[row]);
 		}
 	}
 
@@ -536,7 +533,7 @@ namespace hb::client
 	{
 		// what the form still needs, under the stats
 		std::string status;
-		const color* status_color = &ink;
+		const color* status_color = &ui_colors::panel_hint;
 		if (m_name.get_value().empty())
 		{
 			status = lang::get("charcreate.status_name");
@@ -544,13 +541,12 @@ namespace hb::client
 		else if (points_left() > 0)
 		{
 			const int remaining_points = points_left();
-			status = std::vformat(std::string(lang::get("charcreate.status_points")),
-			                      std::make_format_args(remaining_points));
+			status = lang::format("charcreate.status_points", {std::to_string(remaining_points)});
 		}
 		else
 		{
 			status = lang::get("charcreate.status_ready");
-			status_color = &status_ready_ink;
+			status_color = &ui_colors::dialog_good;
 		}
 		m_context.font_general.draw_wrapped_centered(target, status, status_left, status_right - status_left,
 		                                             status_y, hint_line_height, *status_color);
@@ -571,7 +567,7 @@ namespace hb::client
 
 	void character_create_screen::render(renderer& target)
 	{
-		target.clear(background_color);
+		target.clear(ui_colors::screen_backdrop);
 		m_context.ui_screens[ui_screens::character_create].draw_screen_cover(target, 0);
 
 		sprite& box = m_context.ui_widgets[ui_widgets::content_box];
@@ -590,7 +586,8 @@ namespace hb::client
 		draw_standalone_title_plate(target, box, m_context.font_title, lang::get("charcreate.title"), native_width / 2,
 		                            top_panel_y, title_gap);
 
-		body_font.draw_text(target, lang::get("charcreate.name"), name_label_x, name_label_y, ink);
+		// the form's labels keep its hint ink (the stat and appearance rows beside it)
+		draw_field_label(target, body_font, lang::get("charcreate.name"), name_rect, name_label_x, {.ink = ui_colors::panel_hint});
 		m_boxes.render(target);
 
 		sprite& steppers = m_context.ui_widgets[ui_widgets::steppers];
@@ -601,26 +598,29 @@ namespace hb::client
 		const std::array<std::string, appearance_row_count> values{
 			std::string(lang::get(gender_value)), std::format("{}", m_skin + 1), std::format("{}", m_hair_style + 1),
 			std::format("{}", m_hair_color + 1), std::format("{}", m_underwear_color + 1)};
+		// the form's values start at a fixed column laid against the panel art
+		const label_value_style form_style{.label_ink = ui_colors::panel_hint, .value_ink = ui_colors::panel_body, .align = value_align::left};
+		const int line_h = body_font.get_line_height();
 		for (std::size_t row = 0; row < appearance_row_count; ++row)
 		{
-			body_font.draw_text(target, lang::get(appearance_lang_ids[row]), label_x,
-			                    appearance_label_ys[row], ink);
-			body_font.draw_text(target, values[row], appearance_value_x, appearance_label_ys[row], value_ink);
+			m_form_line.draw(target, body_font, lang::get(appearance_lang_ids[row]), body_font, values[row],
+			                 rect{label_x, appearance_label_ys[row], appearance_value_x - label_x, line_h},
+			                 appearance_value_x, form_style);
 			m_appearance_steppers[row].render(target, steppers);
 		}
 
 		const int remaining = points_left();
 		const std::string points =
-			std::vformat(std::string(lang::get("charcreate.points_left")), std::make_format_args(remaining));
+			lang::format("charcreate.points_left", {std::to_string(remaining)});
 		body_font.draw_text(target, points,
 		                    label_x + (value_x - label_x) / 2 - body_font.measure_text(points) / 2 + points_nudge_x,
-		                    points_y, ink);
+		                    points_y, ui_colors::panel_hint);
 
 		// stat rows: label, value, + / - steppers (left = +, right = -, the original polarity)
 		for (int row = 0; row < stat_count; ++row)
 		{
-			body_font.draw_text(target, lang::get(stat_lang_ids[row]), label_x, stat_label_ys[row], ink);
-			body_font.draw_text(target, std::format("{}", m_stats[row]), value_x, stat_label_ys[row], value_ink);
+			m_form_line.draw(target, body_font, lang::get(stat_lang_ids[row]), body_font, std::format("{}", m_stats[row]),
+			                 rect{label_x, stat_label_ys[row], value_x - label_x, line_h}, value_x, form_style);
 			m_stat_steppers[static_cast<std::size_t>(row)].render(target, steppers);
 		}
 
@@ -631,7 +631,7 @@ namespace hb::client
 		if (const std::string_view hint_id = hover_hint_id(); !hint_id.empty())
 		{
 			body_font.draw_wrapped_centered(target, lang::get(hint_id), hint_left, hint_right - hint_left, hint_y,
-			                                hint_line_height, ink);
+			                                hint_line_height, ui_colors::panel_hint);
 		}
 
 		// the live preview: a player entity walking in the porthole, exactly as in game

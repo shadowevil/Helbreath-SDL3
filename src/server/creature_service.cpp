@@ -129,8 +129,10 @@ namespace hb::server
 			tmpl.mp_max = static_cast<int>(creatures_columns.integer(row, "mp_max"));
 			tmpl.damage_min = static_cast<int>(creatures_columns.integer(row, "damage_min"));
 			tmpl.damage_max = static_cast<int>(creatures_columns.integer(row, "damage_max"));
-			tmpl.defense_min = static_cast<int>(creatures_columns.integer(row, "defense_min"));
-			tmpl.defense_max = static_cast<int>(creatures_columns.integer(row, "defense_max"));
+			tmpl.hit_ratio = static_cast<int>(creatures_columns.integer(row, "hit_ratio"));
+			tmpl.dodge_min = static_cast<int>(creatures_columns.integer(row, "dodge_min"));
+			tmpl.dodge_max = static_cast<int>(creatures_columns.integer(row, "dodge_max"));
+			tmpl.flat_defense = static_cast<int>(creatures_columns.integer(row, "defense"));
 			tmpl.experience_min = static_cast<int>(creatures_columns.integer(row, "experience_min"));
 			tmpl.experience_max = static_cast<int>(creatures_columns.integer(row, "experience_max"));
 			tmpl.gold_min = static_cast<int>(creatures_columns.integer(row, "gold_min"));

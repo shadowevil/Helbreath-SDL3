@@ -1,6 +1,6 @@
 # agent bridge playbook sect. 4 - coordinates (READ THIS)
 
-*Part of [`agent_bridge_playbook.md`](../agent_bridge_playbook.md) (the index). Read before your first mouse call, and again whenever a click lands in the wrong place. The most expensive mistake in this area. Section numbers cited inside ("sect. 2b") are the playbook's; the index maps each to its file.*
+*Part of [`agent_bridge_playbook.md`](../agent_bridge_playbook.md) (the index). Read before your first mouse call, and again whenever a click lands in the wrong place. The most expensive mistake in this area. Section numbers cited inside are the playbook's (the index maps each to its file).*
 
 Three spaces:
 - **window / output pixels** - what a screenshot shows (1920x1080 by default here).

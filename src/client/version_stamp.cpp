@@ -9,7 +9,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <format>
 #include <string>
 
 namespace hb::client
@@ -28,9 +27,9 @@ namespace hb::client
 	{
 		// formatted once (lang.json is loaded at boot, before any screen draws the stamp)
 		static const std::string_view release = hb::shared::version_string(hb::shared::component::client);
-		static const std::string line = std::vformat(lang::get("menu.version_stamp"), std::make_format_args(release));
-		const color ink = at_stamp_opacity(version_stamp_ink);
-		const color shadow = at_stamp_opacity(version_stamp_shadow);
+		static const std::string line = lang::format("menu.version_stamp", {release});
+		const color ink = at_stamp_opacity(ui_colors::version_stamp_ink);
+		const color shadow = at_stamp_opacity(ui_colors::front_end_text_shadow);
 
 		int out_w = 0;
 		int out_h = 0;
@@ -49,11 +48,7 @@ namespace hb::client
 		const int y = out_h - margin - face.line_height_pixels();
 
 		target.begin_overlay();
-		for (const auto& [shadow_dx, shadow_dy] : version_stamp_shadow_offsets)
-		{
-			face.draw_text_pixels(target, line, x + shadow_dx * shadow_step, y + shadow_dy * shadow_step, shadow);
-		}
-		face.draw_text_pixels(target, line, x, y, ink);
+		face.draw_text_pixels_shadowed(target, line, x, y, ink, shadow, shadow_step);
 		target.end_overlay();
 	}
 

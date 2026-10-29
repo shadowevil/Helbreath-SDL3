@@ -17,7 +17,7 @@ namespace hb::client
 	class asset_archives;
 	class water_surface;
 
-	// The ambient fish (HB-0721, plans/water_and_fish.md sect. 1 and 3): purely cosmetic schools and loners under the
+	// The ambient fish (HB-0721, plans/completed/water_and_fish.md sect. 1 and 3): purely cosmetic schools and loners under the
 	// animated water, ported from the locked browser preview (template.tpl stepSchools / drawSchools). They live
 	// out to the world's render distance, steer by the water bake's signed shore distance, and draw additively into
 	// the fish layer the water pass adds under its surface, so they ripple with it and never cover a front object.
@@ -52,7 +52,7 @@ namespace hb::client
 		// steps. `origin` is where world (0,0) lands. True when anything drew.
 		[[nodiscard]] bool draw(renderer& target, int origin_x, int origin_y, const rect& view_world);
 
-		// HB-0715, the cosmetic lure (plans/fishing_profession.md sect. 1): the nearest visible fish within `radius`
+		// HB-0715, the cosmetic lure (plans/completed/fishing_profession.md sect. 1): the nearest visible fish within `radius`
 		// of a bobber swims over and hovers at it. False when none is near (an unseen fish takes the bait instead).
 		bool lure_to(float world_x, float world_y, float radius);
 		// a nibble or the pull: the lured fish is still interested

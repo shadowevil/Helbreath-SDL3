@@ -1,5 +1,7 @@
 # 0001 - a lost world connection is silent once you are in the world
 
+> **Status (2026-10-29, HB-0773 sweep): FIXED - `in_game_screen::mark_connection_lost` opens `connection_lost_dialog`, whose acknowledge leaves to the menu (HB-0316, done). Code read, not re-run live.**
+
 Logged 2026-09-04, seen by the user during a dev-server restart while standing in Aresden.
 
 ## What happens

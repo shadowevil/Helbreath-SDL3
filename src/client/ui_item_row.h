@@ -23,6 +23,12 @@ namespace hb::client
 	void draw_item_row_icon(renderer& target, screen_context& ctx, const rect& area, const panel_item& item,
 	                        int wearer_sex);
 
+	// HB-0772: an item stack's count (the bag, mail attachments): the grouped number in the stack ink with the kit drop
+	// shadow, its right edge at `right` and its top at `top`, post-scaled by `scale` (1 = the face as baked);
+	// `scaled_width` is the run's measured width times `scale`, measured once by the owner.
+	void draw_stack_count(renderer& target, font& face, std::string_view count, float scaled_width, float right,
+	                      float top, float scale = 1.0f);
+
 	// HB-0629: the kit's item row, lifted from the shop's ware card. One card: the pane box (hover border), the item
 	// icon on the left, the localized name on the top line and the "type - sub-type" line under it. The owner draws
 	// whatever sits on the right (a price, a count, controls) and says where the name must stop.

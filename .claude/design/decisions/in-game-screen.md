@@ -5,7 +5,7 @@ Rationale moved out of `src/client/in_game_screen.cpp` / `.h` comments by the 20
 (wave 2, batch c9; filed 2026-09-29). Sister docs for the same file: `hud-bar.md` (the bar), `status-display.md`
 (auras and body tints), `creatures-and-npcs/combat-factions-and-damage-numbers.md` (damage numbers),
 `plans/partial/lighting-rework-design.md` 1e (emitters and the depth stamp). Only what those and
-`plans/spells.md` do not already carry is here._
+`plans/partial/spells.md` do not already carry is here._
 
 **Size and judgment (2026-09-29): this file is ~93 KB, far past the 10 KB assessment threshold, and is KEPT WHOLE for
 now** because every section is rationale for ONE source file (`in_game_screen.cpp` / `.h`) and a reader touching that
@@ -40,7 +40,7 @@ section at the end goes with (1) or (2).
 
 - **The client holds no wind-up length at all.** `spell_charge_seconds = 1.28` (the 1999 client's own figure:
   16 magic frames at an effective 80 ms, `MapData.cpp:36-37` plus the sprite-omit toggle at `:1830-1836`) was
-  the last client constant that was still the source of truth for a gameplay number (`plans/spells.md` sect. 2).
+  the last client constant that was still the source of truth for a gameplay number (`plans/partial/spells.md` sect. 2).
   It went with the local prediction that used it: the wind-up is the server's `cast_ms` on `spell_cast_begin`,
   the number a haste effect will vary per cast, and the 1999 default now lives in `world.db spells.cast_ms`.
   (Every spell number on the wire is milliseconds and every clock in the screen is seconds, so the conversion
@@ -56,13 +56,13 @@ section at the end goes with (1) or (2).
   10 px in `effects.hba`, which keeps the authored per-frame track (it compensates the sheet's 35 -> 60 px
   growth) and only lowers it. The wind-up sound clip is warmed at entry: an ogg is decoded whole on first use,
   which would land the decode exactly when the sound should start (the late start); asking for its length
-  forces the decode, and the clip plays at natural speed (`plans/spells.md` 4.82).
+  forces the decode, and the clip plays at natural speed (`plans/partial/spells.md` 4.82).
 - **The scan readout holds longer than a rejection notice on purpose**: a refusal is one clause and is done the
   moment it is understood, where the scan is a name and four numbers the player spent mana to obtain. It is
   still transient because it is a SNAPSHOT nothing updates, so a line that stayed would keep asserting a
   hit-point total that stopped being true.
 - **A world click swallowed by a cast in flight** carries a closed reason token (`charging`, `aim_sent`) so the
-  one event type stays diagnosable. `cancel_too_early` was retired 2026-09-06 with `plans/spells.md` 4.35 point
+  one event type stays diagnosable. `cancel_too_early` was retired 2026-09-06 with `plans/partial/spells.md` 4.35 point
   4 (a released-but-unresolved cast is cancellable); the right button now sends `spell_cancel_request`, which
   also un-wedged the `aim_sent` dead end (an aim that never resolved used to swallow every click for the rest
   of the session with only Escape as a way out). Arming no longer swallows the aim click: the two-step cast
@@ -156,7 +156,7 @@ The fade is `begin_warp` (fade out), `apply_warp` at full black, fade in; server
   the shop" check does not read the close as a leave. The auto-advance toggle persists in settings (the
   `shop_skip_sell_confirm` idiom); no sound is played on a learn request because the confirm's Yes already played
   the kit click (1999's request sound E14 is that click).
-- **A re-arm replaces the arm** (`plans/spells.md` 4.35d): this used to be a refusal, because the server dropped a
+- **A re-arm replaces the arm** (`plans/partial/spells.md` 4.35d): this used to be a refusal, because the server dropped a
   second `spell_arm_request` silently; both halves are gone, the server cancels the old cast unconditionally, and a
   client that still refused would leave re-arm broken from the other side - the book's highlight has ALREADY moved
   to the new row when this is called, so refusing meant the screen said one spell and the server held another. The
@@ -181,7 +181,7 @@ The fade is `begin_warp` (fade out), `apply_warp` at full black, fade in; server
 ## spells on the wire: what each message does to the client (filed 2026-09-29)
 
 _The slice in one sentence (from the block comment): the client asks, and renders exactly what comes back.
-Inbound `0x00BB-0x00BF` + `0x00C6`, outbound `0x00C3-0x00C5`; the spec is `plans/spells.md`._
+Inbound `0x00BB-0x00BF` + `0x00C6`, outbound `0x00C3-0x00C5`; the spec is `plans/partial/spells.md`._
 
 - **The aim is a server statement, not something the client composes.** `spell_cast_resolved` carries
   `aim_x` / `aim_y` (the tile the resolver centred its area outcome on) because a spell's authored climax has to
@@ -338,7 +338,7 @@ Inbound `0x00BB-0x00BF` + `0x00C6`, outbound `0x00C3-0x00C5`; the spec is `plans
   its `attack_event` and a kill plays the dying voice instead.
 - **The wind-up's rune circle and voice are held by handle and DROPPED, not stopped, on a normal finish** (IS-0011):
   the circle was paced to fill exactly the wind-up window and the voice plays its natural length, which can run past
-  it (`plans/spells.md` 4.82). Only an abandoned cast ENDS them (one function does both, so a cancel cannot silence
+  it (`plans/partial/spells.md` 4.82). Only an abandoned cast ENDS them (one function does both, so a cancel cannot silence
   the voice while leaving the circle burning, or the reverse; unconditional because a handle whose instance already
   retired matches nothing). The wind-up the client holds is the server's only: selecting a spell in the book only
   ARMS it, so the player never sees a wind-up the server has not approved and the client never roots a caster the
@@ -389,7 +389,7 @@ Inbound `0x00BB-0x00BF` + `0x00C6`, outbound `0x00C3-0x00C5`; the spec is `plans
   picker and drops a single item at once. The bag reflects the drop optimistically and the server's
   `inventory_update` corrects a rejected one (a full tile).
 
-## Illusion, the client half (`plans/spells.md` 4.50 items 25-28; filed 2026-09-29)
+## Illusion, the client half (`plans/partial/spells.md` 4.50 items 25-28; filed 2026-09-29)
 
 - **Four spells, one mechanism: a status on the VICTIM that changes what the VICTIM sees.** Illusion (#80) and
   Mass Illusion (#90) share `disguises_factions`; Illusion Movement (#77) and Mass Illusion Movement (#95) share
@@ -667,7 +667,7 @@ Inbound `0x00BB-0x00BF` + `0x00C6`, outbound `0x00C3-0x00C5`; the spec is `plans
     the MELEE value (the Ctrl+A toggle minus a held Ctrl) so it agrees with `attackable` in the same reply -
     reporting the bare toggle there once made the probe say "on" while a held Ctrl was arming real same-faction PvP
     swings - and `safe_attack_spell` is the latch alone, the byte a cast puts on the wire. Polarity is
-    `plans/spells.md` 4.58: TRUE means allies and the caster are protected; this replaced the `force_attack` /
+    `plans/partial/spells.md` 4.58: TRUE means allies and the caster are protected; this replaced the `force_attack` /
     `force_attack_toggle` pair, which meant the opposite.
   - **The cast row names everything** (spell, wind-up left, wind-up length, the clicked point) so "why did my cast
     not fire" is one row. `spell` is normally SET because the two-step cast's arm outlives the aim click
@@ -813,7 +813,7 @@ against the server instead of merely looking different.
   frame 4). **Footfalls fire on `animation_STEP`, not `animation_frame`**: the frame is the direction-major sheet
   index (`direction * frames_per_direction + step`), so facing anything but north it never equals a small step
   number and the footfall silently never fires.
-- **Footfalls are never muted by a status, and that is deliberate** (user, `plans/spells.md` 4.50 item 20, *"Footstep
+- **Footfalls are never muted by a status, and that is deliberate** (user, `plans/partial/spells.md` 4.50 item 20, *"Footstep
   particles and sounds are not muted or hidden"*): it is the counterplay to Invisibility - an invisible player is
   heard, so invisibility is an advantage rather than an erasure. The footfall function consults no status set at
   all, and so does the run-dust puff; a change that silences a footfall for an invisible entity is reverting a

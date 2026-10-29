@@ -29,14 +29,15 @@ namespace hb::server
 			return 0;
 		}
 
-		// Only hp and defense roll per instance, so difficulty is effective hp, placed in the template's band.
-		const auto effective_hp = [softness = m_leveling.creature_defense_softness](double hp, double defense)
+		// Only hp and dodge (once defense, HB-0770) roll per instance, so difficulty is effective hp, placed in the
+		// template's band.
+		const auto effective_hp = [softness = m_leveling.creature_defense_softness](double hp, double dodge)
 		{
-			return std::max(1.0, hp) * (1.0 + std::max(0.0, defense) / softness);
+			return std::max(1.0, hp) * (1.0 + std::max(0.0, dodge) / softness);
 		};
-		const double ehp = effective_hp(subject.max_hp, subject.defense);
-		const double ehp_min = effective_hp(tmpl.hp_min, tmpl.defense_min);
-		const double ehp_max = effective_hp(tmpl.hp_max, tmpl.defense_max);
+		const double ehp = effective_hp(subject.max_hp, subject.dodge);
+		const double ehp_min = effective_hp(tmpl.hp_min, tmpl.dodge_min);
+		const double ehp_max = effective_hp(tmpl.hp_max, tmpl.dodge_max);
 
 		// Position in [0,1] (a zero-width band is its floor), mapped into the band, scaled; at least 1.
 		double position = 0.0;
@@ -53,6 +54,7 @@ namespace hb::server
 		session.max_hp = m_combat.max_hp.evaluate(session.stats);
 		session.max_mp = m_combat.max_mp.evaluate(session.stats);
 		session.max_sp = m_combat.max_sp.evaluate(session.stats);
+		invalidate_combat_profile(session); // HB-0770: dodge, hit ratio and the critical flat read the same stats
 	}
 
 	void world_runtime::grant_experience(client_session& session, std::uint64_t amount, experience_source source)

@@ -1,5 +1,7 @@
 # 0006 - the settings dialog and the action bar run off screen at high scale
 
+> **Status (2026-10-29, HB-0773 sweep): UNKNOWN - not re-measured at 150/200% scale. Related and OPEN: HB-0746 (settings dropdown options below the dialog edge cannot be clicked).**
+
 Logged 2026-09-04 by the `test` agent, while verifying the chat system's UI-scale support. Two
 separate surfaces with the same shape of fault, filed together because a fix for one is likely the
 fix for the other. Neither is chat's doing - chat only made them reachable to look at.

@@ -1,5 +1,7 @@
 # 0008 - internal-name columns drift from the convention, and half of them are not UNIQUE
 
+> **Status (2026-10-29, HB-0773 sweep): UNKNOWN - models now carry a lowercase check on `internal_name` and validate unique columns (HB-0226, done); whether the three drifted columns were renamed was not re-audited.**
+
 Logged 2026-09-04 from an audit of every name-shaped column across `world.db`, `gamedata.db` and
 `player.db`, prompted by the spell table's naming question. Deferred by the user to its own pass, so
 it is filed here rather than in `plans/` - nothing is in flight.

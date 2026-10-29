@@ -11,8 +11,7 @@ verdict depends on section A's split, section F's phasing depends on both, and s
 sense once you know what a PvP test has to observe. Splitting it would make every question span
 three files. Read A -> B -> C before F.*
 
-Status: **PLAN**. Reviewed 2026-09-04 by the `client` agent. No production code had been written when this
-review was made, and no client or server was launched - every statement below was read off the source
+Status: **BUILT** (commit ce87667). As written 2026-09-04 by the `client` agent, a review: no production code had been written when it was made, and no client or server was launched - every statement below was read off the source
 at the line cited, as it stood on 2026-09-04. The work has since shipped (see the banner above). See "What was not verified" at the end.
 
 **Companion document: `.claude/design/plans/completed/player_interaction.md`** covers the SERVER side - what is

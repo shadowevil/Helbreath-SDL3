@@ -3,7 +3,7 @@
 _Part of the decisions ledger. Index: `.claude/design/decisions.md`. Rationale moved out of `say_bubbles.h` /
 `say_bubbles.cpp` comments by the 2026-09-30 wave 3 sweep (batch w3c3, HB-0168). The design record (queue, 6 s, no
 segmentation, scale-agnostic, draw order under the chrome) is `plans/completed/chat_system.md`, "the say bubble"; the cast
-name is `plans/spells.md` 4.11 and 4.26; the tuning history of the constants (`say_bubble_text_scale`,
+name is `plans/partial/spells.md` 4.11 and 4.26; the tuning history of the constants (`say_bubble_text_scale`,
 `say_bubble_foot_offset`, `say_bubble_cast_yield_gap`) is `display-scaling.md`, "say bubbles and the world text scale".
 Only what those do not say is here. Size assessment (documentation_standards sect. 1): KEPT WHOLE, about 9.5 KB; one
 subject, read whole before touching `say_bubbles.*`._
@@ -50,7 +50,7 @@ subject, read whole before touching `say_bubbles.*`._
   in an actual chat bubble? scrim, border and all"). It reuses `tooltip_style.h`'s look rather than a second panel style.
   **SPEECH ONLY**: a cast line shares the path but stays bare (no plate, border or tail), because it is not speech, it is
   already the loudest thing over a caster's head, and plating it would change the spell UI as a side effect of a chat
-  request (`plans/spells.md` 4.43). The cast line takes `black_chancery` (4.26) and its own text density, 0.75 of the
+  request (`plans/partial/spells.md` 4.43). The cast line takes `black_chancery` (4.26) and its own text density, 0.75 of the
   world scale (user, 2026-09-06, a direct 25% reduction), applied at MEASURE time so a live line is never re-flowed.
 - **Everything the block is made of reads ONE density**: the world scale times whichever channel's own text scale applies
   (speech 1.0, cast 0.75). The glyph atlas, the row pitch, the row widths and the plate's padding, radius and tail are a

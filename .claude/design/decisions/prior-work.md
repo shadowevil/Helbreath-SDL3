@@ -1,6 +1,6 @@
 # prior work and the pak verification state
 
-_Split out of `.claude/design/decisions.md` to keep the ledger lean; this is still part of the decisions ledger - update it here when this decision evolves. Index: `.claude/design/decisions.md`._
+_Index: `.claude/design/decisions.md`._
 
 ## prior work (reference only — never used directly)
 

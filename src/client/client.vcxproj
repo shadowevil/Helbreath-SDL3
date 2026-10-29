@@ -228,6 +228,7 @@
     <ClCompile Include="shop_dialog.cpp" />
     <ClCompile Include="cooking_dialog.cpp" />
     <ClCompile Include="path_choice_dialog.cpp" />
+    <ClCompile Include="attribute_page.cpp" />
     <ClCompile Include="profession_page.cpp" />
     <ClCompile Include="shop_confirm_dialog.cpp" />
     <ClCompile Include="settings_catalog.cpp" />
@@ -236,7 +237,6 @@
     <ClCompile Include="sound_catalog.cpp" />
     <ClCompile Include="sound_manager.cpp" />
     <ClCompile Include="sound_settings.cpp" />
-    <ClCompile Include="stat_allocate_dialog.cpp" />
     <ClCompile Include="settings_screen.cpp" />
     <ClCompile Include="sprite_collection.cpp" />
     <ClCompile Include="pixel_art_upscaler.cpp" />
@@ -255,6 +255,8 @@
     <ClCompile Include="ui_conversation.cpp" />
     <ClCompile Include="ui_badges.cpp" />
     <ClCompile Include="ui_item_row.cpp" />
+    <ClCompile Include="ui_message_popup.cpp" />
+    <ClCompile Include="ui_gold_price.cpp" />
     <ClCompile Include="ui_icons.cpp" />
     <ClCompile Include="ui_return_pill.cpp" />
     <ClCompile Include="ui_list_popup.cpp" />
@@ -416,9 +418,9 @@
     <ClInclude Include="cooking_dialog.h" />
     <ClInclude Include="item_use_state.h" />
     <ClInclude Include="path_choice_dialog.h" />
+    <ClInclude Include="attribute_page.h" />
     <ClInclude Include="profession_page.h" />
     <ClInclude Include="shop_confirm_dialog.h" />
-    <ClInclude Include="stat_allocate_dialog.h" />
     <ClInclude Include="settings_screen.h" />
     <ClInclude Include="ui_colors.h" />
     <ClInclude Include="ui_math.h" />
@@ -433,6 +435,8 @@
     <ClInclude Include="ui_conversation.h" />
     <ClInclude Include="ui_badges.h" />
     <ClInclude Include="ui_item_row.h" />
+    <ClInclude Include="ui_message_popup.h" />
+    <ClInclude Include="ui_gold_price.h" />
     <ClInclude Include="ui_icons.h" />
     <ClInclude Include="ui_return_pill.h" />
     <ClInclude Include="ui_list_popup.h" />

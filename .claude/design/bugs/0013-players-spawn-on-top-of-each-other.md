@@ -1,5 +1,7 @@
 # 0013 - a player spawns onto an occupied tile instead of the nearest free one
 
+> **Status (2026-10-29, HB-0773 sweep): OPEN (unverified) - no nearest-free-tile placement for entering players was found in `src/server`; the user judged it cosmetic.**
+
 Logged 2026-09-05, reported by the user after watching characters enter the world on a shared spawn
 point, and confirmed against the code by the PM.
 

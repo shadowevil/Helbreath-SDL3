@@ -266,6 +266,9 @@ namespace hb::server
 		// 3b3. The critical charge: a critical spends it whether it bolts or falls back to melee (no free bolts at
 		//      critical reach).
 		sim.m_combat.critical_strikes_unlimited = false;
+		// A critical needs full mastery in the weapon's skill (HB-0774); the staff (and the sword cloned from it) train it.
+		check(sim.set_mastery(player, staff_and_wand_mastery_id, hb::shared::net::mastery_max, 0),
+		      "cast on attack: the staff's mastery is raised to full for the critical cases");
 		player.critical_strikes = 1;
 		check(swing(target.entity.id(), stance_combat, attack_type_critical) == 1 && player.critical_strikes == 0,
 		      "cast on attack: a bolt critical spends the held critical");
@@ -449,7 +452,7 @@ namespace hb::server
 		const int sword_critical_before = hp_of(adjacent);
 		static_cast<void>(swing(adjacent, stance_combat, attack_type_critical));
 		const int sword_critical = sword_critical_before - hp_of(adjacent);
-		check(sim.m_combat.critical_flat_bonus <= 0 || sword_critical > sword_basic,
+		check(sim.m_combat.physical.critical_flat_min <= 0 || sword_critical > sword_basic,
 		      std::format("cast on attack: another weapon's critical keeps its bonus ({} vs basic {})", sword_critical,
 		                  sword_basic));
 		player.critical_strikes = 1;

@@ -22,11 +22,9 @@ and what the change is meant to do. If the base is unclear, ask the PM; never re
 
 # Tools
 
-Your list is read-only: search, read, and the HBA Workbench's read tools for checking archive entries.
-
-- **Tool needs are reported** (user rule, 2026-10-20). If you hit a tool you do not have, or a tool blocks or
-  fails you, say so at the end of your report under **Tool needs**: which tool, why you needed it, and whether
-  you finished another way or could not finish.
+Your list is read-only: search, read, and the HBA Workbench's read tools for checking archive entries. If a tool
+blocked or failed you, end your report with a **Tool needs** line (which tool, why, whether you finished another way;
+`.claude/docs/team_workflow/3.2-short-runs-and-ticket-packet.md`).
 
 # Rules enforced by hooks - comply on the first try
 

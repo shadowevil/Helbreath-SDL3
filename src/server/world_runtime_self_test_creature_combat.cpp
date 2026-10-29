@@ -58,7 +58,6 @@ namespace hb::server
 		constexpr int pool_hp = 1000;
 		constexpr int ample_mana = 20'000;
 		constexpr int fixed_roll = 20;
-		constexpr int test_critical_bonus = 10; // the seed's bonus may be 0; a known one proves the flag
 		constexpr int cast_roll = 0;
 		constexpr int chill_wind_roll = 30; // past blizzard's 25, inside chill wind's 25..49
 		constexpr int swing_roll = 99;
@@ -249,27 +248,24 @@ namespace hb::server
 		          !mage_far.has_value(),
 		      "combat modules: the orc mage swings a basic blow up close on a missed cast roll, and does nothing at 2");
 
-		// THE BONUS FLAG: off, a critical keeps its look and a normal blow; on, it adds the flat bonus.
-		const int seeded_bonus = sim.m_combat.critical_flat_bonus;
-		sim.m_combat.critical_flat_bonus = test_critical_bonus;
+		// A CREATURE CRITICAL adds no damage (HB-0770, user 2026-10-28): its look and reach, with a normal blow,
+		// whether or not the bonus flag is on.
 		const std::optional<hb::shared::net::attack_event> skeleton_swing = gate(skeleton, critical_gap);
 		const int skeleton_landed = pool_hp - player.current_hp;
-		const int skeleton_basic =
-			sim.creature_outgoing_damage(skeleton, sim.player_defense(player), attack_type_basic, false);
+		const int skeleton_basic = sim.creature_outgoing_damage(skeleton);
 		const std::optional<hb::shared::net::attack_event> wyvern_swing = gate(wyvern, critical_gap);
 		const int wyvern_landed = pool_hp - player.current_hp;
-		const int wyvern_basic = sim.creature_outgoing_damage(wyvern, sim.player_defense(player), attack_type_basic);
+		const int wyvern_basic = sim.creature_outgoing_damage(wyvern);
 		const std::optional<hb::shared::net::attack_event> wyvern_adjacent = gate(wyvern, adjacent_gap);
 		const int adjacent_landed = pool_hp - player.current_hp;
-		sim.m_combat.critical_flat_bonus = seeded_bonus;
 		check(skeleton_swing.has_value() && skeleton_swing->attack_type == attack_type_critical &&
 		          skeleton_landed == skeleton_basic && wyvern_swing.has_value() &&
-		          wyvern_swing->attack_type == attack_type_critical &&
-		          wyvern_landed == wyvern_basic + test_critical_bonus && wyvern_adjacent.has_value() &&
-		          wyvern_adjacent->attack_type == attack_type_basic && adjacent_landed == wyvern_basic,
-		      std::format("combat modules: bonus off, the skeleton's critical lands a normal {}; bonus on, the wyvern's "
-		                  "lands {} (a basic {} + {}); adjacent it swings a basic {}",
-		                  skeleton_landed, wyvern_landed, wyvern_basic, test_critical_bonus, adjacent_landed));
+		          wyvern_swing->attack_type == attack_type_critical && wyvern_landed == wyvern_basic &&
+		          wyvern_adjacent.has_value() && wyvern_adjacent->attack_type == attack_type_basic &&
+		          adjacent_landed == wyvern_basic,
+		      std::format("combat modules: the skeleton's critical lands a normal {}, the wyvern's a normal {} (basic {}); "
+		                  "adjacent it swings a basic {}",
+		                  skeleton_landed, wyvern_landed, wyvern_basic, adjacent_landed));
 
 		// THE AIM PAST THE TARGET: the demon's Bloody Shock Wave exactly 3 past; the wyvern's Blizzard a random 0-2.
 		sim.m_forced_attack_roll = cast_roll;

@@ -1,6 +1,6 @@
 # status display - the icon bar and the body tints (BUILT)
 
-_Part of the decisions ledger. Index: `.claude/design/decisions.md`. Spec: `plans/spells.md` 4.43, 4.47,
+_Part of the decisions ledger. Index: `.claude/design/decisions.md`. Spec: `plans/partial/spells.md` 4.43, 4.47,
 4.50, 4.53, 4.76, 4.80. Moved from `status_icon_bar.*` and `status_overlays.h` comments by the 2026-09-28
 short-comments sweep (the icon-table history recovered from the pre-sweep backup). Since 2026-09-29 (wave 2, batch c9)
 it also carries the client's aura draw, body draw and status body overlay rationale, so it is now ~29 KB, past the 10 KB
@@ -155,7 +155,7 @@ server-side rename reports instead of silently unbinding.
 
 ## the aura draw: where an aura sits and how it sorts (client, filed 2026-09-29)
 
-_Moved from `in_game_screen.cpp` comments (wave-2 batch c9). Spec: `plans/spells.md` 4.39, 4.43, 4.53, 4.76._
+_Moved from `in_game_screen.cpp` comments (wave-2 batch c9). Spec: `plans/partial/spells.md` 4.39, 4.43, 4.53, 4.76._
 
 - **The aura idiom is the 1999 successor's, copied deliberately** (`CheckActiveAura`): stateless - no instance, no
   registry, no lifetime - blitting at the entity's CURRENT position from a global frame counter. Three
@@ -250,7 +250,7 @@ _Moved from `in_game_screen.cpp` comments (wave-2 batch c9). Spec: `plans/spells
 
 ## the body draw: ripple bands, illusion, corpses (client, filed 2026-09-29)
 
-- **The body's ripple is the trees' band mechanism cut by a CLIP instead of a source rect** (`plans/spells.md`
+- **The body's ripple is the trees' band mechanism cut by a CLIP instead of a source rect** (`plans/partial/spells.md`
   4.80), because a body is not one sheet: it is the body, every worn piece and any treatment stamped over them,
   and a source-rect band per layer would need every layer to agree on where its rows are. Clipping the whole
   composite to one band and drawing at that band's offset lands exactly the pixels a band of one flattened
@@ -297,7 +297,7 @@ _Moved from `in_game_screen.cpp` comments (wave-2 batch c9). Spec: `plans/spells
 
 ## the status body overlay (client, filed 2026-09-29)
 
-_From the block comment over the status body draw (`plans/spells.md` 4.47 tint, 4.50 items 18 and 20 additive
+_From the block comment over the status body draw (`plans/partial/spells.md` 4.47 tint, 4.50 items 18 and 20 additive
 treatments, 4.53 every status authors one, 4.76 two layers, 4.79, 4.80)._
 
 - **The ring under the feet and the body treatment are different mechanisms and coexist**: a warded, chilled

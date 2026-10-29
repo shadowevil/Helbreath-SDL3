@@ -692,7 +692,7 @@
     <ClCompile Include="sound_settings.cpp">
       <Filter>application\settings</Filter>
     </ClCompile>
-    <ClCompile Include="stat_allocate_dialog.cpp">
+    <ClCompile Include="attribute_page.cpp">
       <Filter>helbreath\dialogs\character</Filter>
     </ClCompile>
     <ClCompile Include="settings_screen.cpp">
@@ -741,6 +741,12 @@
       <Filter>engine\ui\widgets</Filter>
     </ClCompile>
     <ClCompile Include="ui_item_row.cpp">
+      <Filter>engine\ui\widgets</Filter>
+    </ClCompile>
+    <ClCompile Include="ui_message_popup.cpp">
+      <Filter>engine\ui\widgets</Filter>
+    </ClCompile>
+    <ClCompile Include="ui_gold_price.cpp">
       <Filter>engine\ui\widgets</Filter>
     </ClCompile>
     <ClCompile Include="ui_conversation.cpp">
@@ -1144,7 +1150,7 @@
     <ClInclude Include="shop_confirm_dialog.h">
       <Filter>helbreath\dialogs\shop</Filter>
     </ClInclude>
-    <ClInclude Include="stat_allocate_dialog.h">
+    <ClInclude Include="attribute_page.h">
       <Filter>helbreath\dialogs\character</Filter>
     </ClInclude>
     <ClInclude Include="settings_screen.h">
@@ -1178,6 +1184,12 @@
       <Filter>engine\ui\widgets</Filter>
     </ClInclude>
     <ClInclude Include="ui_item_row.h">
+      <Filter>engine\ui\widgets</Filter>
+    </ClInclude>
+    <ClInclude Include="ui_message_popup.h">
+      <Filter>engine\ui\widgets</Filter>
+    </ClInclude>
+    <ClInclude Include="ui_gold_price.h">
       <Filter>engine\ui\widgets</Filter>
     </ClInclude>
     <ClInclude Include="ui_conversation.h">

@@ -10,7 +10,8 @@
 #include "lang.h"
 #include "panel.h"         // draw_outline
 #include "screen.h"        // screen_context
-#include "shop_dialog.h"   // gold_price: an attachment reads as it does in the shop
+#include "inventory_panel.h" // render_item_tooltip
+#include "ui_gold_price.h" // gold_price: an attachment reads as it does in the shop
 #include "ui_item_row.h"   // draw_item_row_icon
 #include "sound_manager.h"
 #include "sprite.h"
@@ -109,7 +110,7 @@ namespace hb::client
 	{
 		two_pane_style style{};
 		style.left_width = list_width;
-		style.gutter = pane_gutter;
+		style.gutter = compact_pane_gutter;
 		m_panes.set_style(style);
 		m_panes.set_scrollable(pane_side::left, true);
 		m_panes.set_footer_height(pane_side::left, list_footer_height);
@@ -557,7 +558,6 @@ namespace hb::client
 		{
 			y += small_gap + label_line;
 		}
-		m_letter_header = rect{m_letter_box.x, m_letter_box.y, m_letter_box.width, y - m_letter_box.y};
 		const int body_top = y + pad;
 		m_body_view = rect{m_letter_box.x, body_top, m_letter_box.width, std::max(regular_line, body_bottom - body_top)};
 		m_body_scroll.set_viewport(m_body_view);
@@ -655,14 +655,8 @@ namespace hb::client
 		m_panes.begin(target, pane_side::left);
 		if (m_row_text.empty())
 		{
-			const rect list = m_panes.content_rect(pane_side::left);
 			const std::string_view hint = m_book.inbox_received() ? lang::get(id_empty) : lang::get(id_loading);
-			const rich_text::faces faces{ctx.dialog_font_regular};
-			const rich_text::block& laid =
-				m_pane_hint.layout(hint, {}, rich_text::all_syntax, faces, std::max(1, list.width - 2 * pad));
-			rich_text::draw(target, laid, faces, list.x + pad, std::max(1, list.width - 2 * pad),
-			                static_cast<float>(list.y + pad), rich_text::align::centre, ui_colors::input_placeholder,
-			                ui_colors::no_shadow, 1.0);
+			draw_empty_notice(target, m_pane_hint, hint, ctx, m_panes.content_rect(pane_side::left));
 		}
 		else
 		{
@@ -701,35 +695,31 @@ namespace hb::client
 			}
 			const row_text& row = m_row_text[static_cast<std::size_t>(item)];
 			const rect box = m_rows.item_rect(item);
+			const int line_h = regular.get_line_height();
+			list_row_line sender_line(box, row_pad_x, box.y + row_pad_y, line_h);
+			list_row_line subject_line(box, row_pad_x, box.y + row_pad_y + line_h + row_line_gap, line_h);
+			// the letter icon leads both lines, centred on the row
 			m_icons.draw(target, row.icon,
-			             rect{box.x + row_pad_x, box.y + (box.height - row_icon_size) / 2, row_icon_size, row_icon_size});
-			const int text_x = box.x + row_pad_x + row_icon_size + label_gap;
-			const int right = box.x + box.width - row_pad_x;
-			const int line1 = box.y + row_pad_y;
-			const int line2 = line1 + regular.get_line_height() + row_line_gap;
-			font& name_face = row.unread ? bold : regular;
+			             rect{sender_line.lead(row_icon_size, label_gap), box.y + (box.height - row_icon_size) / 2,
+			                  row_icon_size, row_icon_size});
+			subject_line.lead(row_icon_size, label_gap);
 			const color ink = row.unread ? ui_colors::gold_title : ui_colors::panel_body;
 			// the time left at the top right; the sender takes the rest of the line
-			int name_right = right;
 			if (row.when_width > 0)
 			{
-				small.draw_text(target, row.when, right - row.when_width,
-				                line1 + (regular.get_line_height() - small.get_line_height()) / 2, ui_colors::bubble_time);
-				name_right = right - row.when_width - small_gap;
+				small.draw_text(target, row.when, sender_line.trail(row.when_width, small_gap),
+				                sender_line.centre_y(small.get_line_height()), ui_colors::bubble_time);
 			}
-			target.push_clip(rect{text_x, box.y, std::max(0, name_right - text_x), box.height});
-			name_face.draw_text_shadowed(target, row.sender, text_x, line1, ink, ui_colors::text_shadow);
-			target.pop_clip();
+			sender_line.draw_name(target, row.unread ? bold : regular, row.sender, ink);
 			// the subject under it, with the attachment mark at its right end
-			int subject_right = right;
 			if (row.attachments)
 			{
-				glyphs.draw_icon(target, ui_icons::attach_file, right - attach_w,
-				                 line2 + (regular.get_line_height() - glyphs.get_line_height()) / 2, ui_colors::gold_label);
-				subject_right = right - attach_w - small_gap;
+				glyphs.draw_icon(target, ui_icons::attach_file, subject_line.trail(attach_w, small_gap),
+				                 subject_line.centre_y(glyphs.get_line_height()), ui_colors::gold_label);
 			}
-			const int subject_w = std::max(0, subject_right - text_x);
-			target.push_clip(rect{text_x, box.y, subject_w, box.height});
+			const int text_x = subject_line.name_x();
+			const int line2 = subject_line.centre_y(line_h);
+			target.push_clip(subject_line.name_clip());
 			rich_text::draw(target, row.subject,
 			                rich_text::faces{row.unread ? bold : regular, nullptr, nullptr, &emoji}, text_x,
 			                std::max(1, row.subject.wrap_width), static_cast<float>(line2), rich_text::align::left,
@@ -746,8 +736,7 @@ namespace hb::client
 		{
 			if (!m_row_text.empty())
 			{
-				rich_text::draw_centred_in(target, m_pane_hint, lang::get(id_choose), rich_text::all_syntax,
-				                           ctx.dialog_font_regular, m_letter_box, 0, ui_colors::input_placeholder);
+				draw_empty_notice(target, m_pane_hint, lang::get(id_choose), ctx, m_letter_box);
 			}
 			render_answer(target, ctx, m_inbox_answer);
 			return;
@@ -755,17 +744,14 @@ namespace hb::client
 		font& bold = ctx.dialog_font_bold;
 		font& small = ctx.dialog_font_label;
 		const bool read = (listed->flags & net::mail_flag_read) != 0;
+		const detail_header_style header_style{letter_icon_size, label_gap};
 		m_icons.draw(target, mail_icons::for_letter(listed->sender_kind, read),
-		             rect{m_letter_box.x, m_letter_box.y, letter_icon_size, letter_icon_size});
-		const int text_x = m_letter_box.x + letter_icon_size + label_gap;
-		const int text_w = std::max(1, m_letter_box.width - letter_icon_size - label_gap);
-		target.push_clip(rect{text_x, m_letter_box.y, text_w, m_letter_header.height});
-		bold.draw_text_shadowed(target, m_letter_sender, text_x, m_letter_box.y, ui_colors::gold_title,
-		                        ui_colors::text_shadow);
-		small.draw_text(target, m_letter_sent, text_x, m_letter_box.y + bold.get_line_height(), ui_colors::bubble_time);
-		target.pop_clip();
-		const int header_h = std::max(letter_icon_size, bold.get_line_height() + small.get_line_height());
-		int y = m_letter_box.y + header_h + small_gap;
+		             detail_header_icon(m_letter_box, header_style));
+		const std::array<header_line, letter_header_lines> header{{
+			{bold, m_letter_sender, ui_colors::gold_title},
+			{small, m_letter_sent, ui_colors::bubble_time},
+		}};
+		int y = m_letter_box.y + draw_detail_header(target, m_letter_box, header, header_style) + small_gap;
 		rich_text::draw(target, m_letter_subject, rich_text::faces{bold, nullptr, nullptr, &emoji_face(ctx)},
 		                m_letter_box.x, m_letter_box.width, static_cast<float>(y), rich_text::align::left,
 		                ui_colors::panel_body, ui_colors::no_shadow, 1.0);
@@ -774,9 +760,7 @@ namespace hb::client
 		{
 			small.draw_text(target, m_letter_expiry, m_letter_box.x, y + small_gap, ui_colors::bubble_time);
 		}
-		target.fill_rect(rect{m_letter_box.x, m_body_view.y - pad / 2 - section_rule_thickness, m_letter_box.width,
-		                      section_rule_thickness},
-		                 ui_colors::section_rule);
+		draw_section_rule(target, m_letter_box.x, m_body_view.y - pad / 2 - section_rule_thickness, m_letter_box.width);
 
 		const mail_book::letter_view* letter = m_book.letter(m_selected_letter);
 		if (letter == nullptr)
@@ -840,9 +824,9 @@ namespace hb::client
 				slot.count_stamp.take(small);
 				slot.count_width = small.measure_text(slot.count_text);
 			}
-			small.draw_text_shadowed(target, slot.count_text, slot.box.x + slot.box.width - small_gap - slot.count_width,
-			                         slot.box.y + slot.box.height - small.get_line_height(), ui_colors::panel_body,
-			                         ui_colors::text_shadow);
+			draw_stack_count(target, small, slot.count_text, static_cast<float>(slot.count_width),
+			                 static_cast<float>(slot.box.x + slot.box.width - small_gap),
+			                 static_cast<float>(slot.box.y + slot.box.height - small.get_line_height()));
 		}
 	}
 
@@ -875,10 +859,9 @@ namespace hb::client
 	{
 		sync_write_text(ctx);
 		font& label = ctx.dialog_font_label;
-		label.draw_text_shadowed(target, lang::get(id_to), m_to_label.x, m_to_label.y, ui_colors::gold_label,
-		                         ui_colors::text_shadow);
-		label.draw_text_shadowed(target, lang::get(id_subject), m_subject_label.x, m_subject_label.y,
-		                         ui_colors::gold_label, ui_colors::text_shadow);
+		constexpr field_label_style mail_label{.shadowed = true};
+		draw_field_label(target, label, lang::get(id_to), m_to->bounds(), m_to_label.x, mail_label);
+		draw_field_label(target, label, lang::get(id_subject), m_subject->bounds(), m_subject_label.x, mail_label);
 		m_to->render(target); // its placeholder while empty and unfocused
 		if (m_book.viewer_gm_mode())
 		{
@@ -982,9 +965,7 @@ namespace hb::client
 			return; // on Write the open slots light instead
 		}
 		// over the inbox: a veil and one line saying where the item will go
-		target.fill_rect(area, ui_colors::drop_veil_inbox);
-		rich_text::draw_centred_in(target, m_drop_cue, lang::get(id_drop_cue), rich_text::all_syntax, ctx.dialog_font_bold,
-		                           area, pad, ui_colors::gold_title, ui_colors::text_shadow);
+		draw_drop_cue(target, m_drop_cue, lang::get(id_drop_cue), ctx, area);
 	}
 
 	void mailbox_dialog::render_page_overlay(renderer& target, int page, screen_context& /*ctx*/)

@@ -6,11 +6,7 @@ DEV is the active development environment.
 > `$(HbEnvironment)` defaults to `DEV` so no build command has to say so. See
 > [`implementation.md`](implementation.md).
 
-Shared rules:
-
-- [`release_versioning.md`](release_versioning.md)
-- [`build_id.md`](build_id.md)
-- [`version_display.md`](version_display.md)
+Shared rules: [`versioning_standards.md`](versioning_standards.md) (release, Build ID and display rules).
 
 ## Canonical Format
 

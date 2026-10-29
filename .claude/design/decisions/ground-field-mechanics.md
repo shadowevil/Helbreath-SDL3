@@ -1,7 +1,7 @@
 # ground field mechanics: placement, per-cell gates, and ticking
 
 _Part of the decisions ledger - update it here when this decision evolves. Index: `.claude/design/decisions.md`.
-This file is an IMPLEMENTATION companion to `.claude/design/plans/ground_fields.md` (which records the design
+This file is an IMPLEMENTATION companion to `.claude/design/plans/completed/ground_fields.md` (which records the design
 plan and is numbered 1-9 - a citation like "ground_fields.md 6c" points there). `spell-resolution-mechanics.md`
 keeps the hashable-key packers (`same_field_slot`, `pack_field_hit_key`, `perpendicular_of`) in its own
 geometry section since they sit beside the cast-time geometry code; this file covers everything else a placed
@@ -177,7 +177,7 @@ old behaviour - it restores the exemption by another road, since a player is sam
 
 The gate uses `is_passable` (movement's own predicate, refusing blocked AND water). `is_walkable` taken
 literally put fire on water (a cell nothing can ever step onto) - the exact "hazard nobody can reach" fault the
-gate exists to prevent. `plans/ground_fields.md` section 9 named `is_walkable` until 2026-09-28; corrected.
+gate exists to prevent. `plans/completed/ground_fields.md` section 9 named `is_walkable` until 2026-09-28; corrected.
 
 ## `place_field` is a kind, not a flag (filed 2026-09-30, HB-0168 wave 3)
 

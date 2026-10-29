@@ -302,6 +302,15 @@ namespace hb::client
 				}
 				continue;
 			}
+			// HB-0770: the owner's resolve numbers (after world entry and whenever the profile changes)
+			if (id == hb::shared::net::message_id::combat_stats)
+			{
+				if (const auto stats = hb::shared::net::combat_stats::deserialize(incoming))
+				{
+					m_combat_stats = *stats;
+				}
+				continue;
+			}
 			// The server's holiday changed mid-session: store it and re-skin the loaded map's interior ground.
 			if (id == hb::shared::net::message_id::holiday_changed)
 			{

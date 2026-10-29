@@ -2,16 +2,19 @@
 
 #include "appearance_colors.h" // item_color
 #include "attribute_labels.h" // attribute_count - the seven primary attributes
+#include "attribute_page.h"   // the Attributes tab (HB-0771)
 #include "dialog.h"
 #include "inventory_panel.h"  // panel_item
 #include "item_drop_target.h" // the doll/equip box accepts a bag item dropped on it (-> equip)
 #include "item_hitmask.h"     // pixel-perfect equip-doll hit-testing
 #include "profession_page.h"  // the Professions tab (HB-0645)
 #include "sprite_collection.h"
+#include "tooltip_style.h"    // sections - the Defense breakdown's table
 #include "ui_controls.h" // dropdown
 #include "ui_layout.h"   // two_pane - the two stat columns
 
 #include "shared/game/appearance.h"
+#include "shared/game/item.h" // hit_location_count
 
 #include <array>
 #include <cstddef>
@@ -78,22 +81,40 @@ namespace hb::client
 			// ramp bounds, the bare-hand range and the STR bonus at max STR in basis points (1000 = +100%)
 			int stat_base = 10;
 			int stat_cap = 200;
+			int stat_total_max = stat_cap * static_cast<int>(attribute_count); // most the seven may sum to
 			int hand_damage_min = 1;
 			int hand_damage_max = 5;
 			int str_damage_bonus_per_mille = 1000;
-			// one full swing (Attack Speed + DPS) and the server's defense formula:
-			// reduction = min(cap, defense / (defense + k))
+			// one full swing (Attack Speed + DPS)
 			int attack_swing_ms = 600;
-			int defense_k = 60;
-			int defense_cap_per_mille = 800; // the most defense removes, 800 = 80%
-			// flat defence from active statuses (status_effect_cache_row::defense_bonus, spells.md 4.39/4.41), in
-			// the items.defense unit: folded into Defense and shown separately. 0 = nothing active.
-			int status_defense_bonus = 0;
+			// HB-0770: the server's own combat numbers (the combat_stats message); the client derives none of them
+			int hit_ratio = 0;
+			int dodge = 0;
+			// the flat cut when each hit location is struck, in hit_location order: body, legs, arms, head, shield
+			std::array<int, hb::shared::game::hit_location_count> defense{};
+			// the shown Defense (expected cut per landed hit) and the roll's live settings, for the hover breakdown
+			int defense_average = 0;
+			int defense_roll_min_pct = 0; // the roll's floor as a % of a piece's defense
+			int defense_flat_cap_pct = 0; // the most of a blow the cut may take
+			int physical_absorb_pct = 0;
+			int block_chance_pct = 0; // 0 = no shield
+			int critical_flat = 0;
+			int critical_damage_pct = 0;
 		};
-		void set_stats(const sheet_stats& stats) { m_stats = stats; }
-		// opens the Level-Up allocate dialog. The owner (in_game_screen) wires this - it owns the connection the
-		// allocate batch is sent on and the dialog manager the allocate window lives in.
-		void set_level_up_handler(std::function<void()> handler) { m_on_level_up = std::move(handler); }
+		void set_stats(const sheet_stats& stats)
+		{
+			m_stats = stats;
+			m_attributes_page.set_state(stats.attributes, stats.unspent_points, stats.stat_cap, stats.stat_total_max);
+			m_attributes_page.set_hints(stats.hit_ratio, stats.dodge);
+		}
+		// HB-0771: the Attributes tab's Apply sends the staged per-stat batch; the owner (in_game_screen) owns the
+		// connection it goes out on
+		void set_allocate_handler(std::function<void(const attribute_page::attribute_values&)> handler)
+		{
+			m_attributes_page.set_apply_handler(std::move(handler));
+		}
+		// opens straight to the Attributes tab (the HUD Character button does when points are unspent)
+		void open_attributes_tab() { select_tab(attributes_page); }
 		// The two columns' starting categories (dropdown indices). The dialog is re-minted each open, so the owner
 		// persists the choice, and the change handler reports every switch back.
 		void set_selected_categories(int left, int right)
@@ -121,9 +142,8 @@ namespace hb::client
 		[[nodiscard]] int header_kind() const override { return header_banner; }
 		[[nodiscard]] std::vector<std::string> tab_labels() const override;
 		[[nodiscard]] int page_content_height(int page) const override;
-		// a fixed footer band carrying the Level-Up button (opens the allocate dialog); always present so it
-		// reads as a permanent action, not a points notification (the badge is deliberately omitted).
-		void on_open(screen_context& ctx) override; // measures the Level-Up frame for the footer band
+		// the Attributes tab's footer band carries Apply / Reset; the Character tab has none
+		void on_open(screen_context& ctx) override; // measures the tabs' footer heights
 		[[nodiscard]] int page_footer_height(int page) const override;
 		void render_page_footer(renderer& target, int page, const rect& footer, screen_context& ctx) override;
 		bool handle_page_footer_event(const event& incoming, int page, const rect& footer,
@@ -133,7 +153,8 @@ namespace hb::client
 		void render_page_overlay(renderer& target, int page, screen_context& ctx) override;
 		void render_cursor_overlay(renderer& target, screen_context& ctx) override; // equip-slot tooltip
 		[[nodiscard]] bool page_has_open_popup(int page) const override;
-		[[nodiscard]] bool page_is_capturing() const override { return m_drag_guid != 0; } // keep events mid-drag
+		// keep events mid-drag, and while an attribute stud's middle-button hold repeats
+		[[nodiscard]] bool page_is_capturing() const override { return m_drag_guid != 0 || m_attributes_page.capturing(); }
 		bool handle_page_event(const event& incoming, int page, screen_context& ctx) override;
 		void cancel_page_press() override;
 		void update(double step_seconds) override;
@@ -145,6 +166,7 @@ namespace hb::client
 		{
 			m_hover_slot = -1; // occluded: drop the slot + doll hover
 			m_hover_worn_guid = 0;
+			m_hover_defense = false;
 			m_professions.clear_hover();
 		}
 		void cancel_drag() override; // a modal stole focus / the sheet closed mid-drag: just drop the grab
@@ -154,6 +176,7 @@ namespace hb::client
 		{
 			std::string_view label;
 			std::string value;
+			bool defense = false; // the Defense row: hovering it opens the per-part breakdown
 		};
 		struct stat_category
 		{
@@ -165,11 +188,8 @@ namespace hb::client
 		// the Combat column mirrors what the server would roll (compute_combat).
 		struct combat_derived
 		{
-			int defense = 0;      // worn armour + every active status's flat bonus (what the server mitigates with)
-			int worn_defense = 0; // the worn half alone, so a buff can be shown as the difference it makes
 			int damage_min = 0;
 			int damage_max = 0;
-			int damage_reduction_pct = 0; // min(cap, defense/(defense+k)) * 100 - mirrors the server's mitigation
 			double attack_speed = 0.0;    // full swings per second (1000 / attack_swing_ms)
 			double dps = 0.0;             // average damage x attack_speed
 		};
@@ -197,9 +217,10 @@ namespace hb::client
 			bool weapon = false;
 		};
 
-		// --- the pages: the Character tab, then the Professions tab (HB-0645) ---
+		// --- the pages: the Character tab, the Attributes tab (HB-0771), then the Professions tab (HB-0645) ---
 		static constexpr int character_page = 0;
-		static constexpr int professions_page = 1;
+		static constexpr int attributes_page = 1;
+		static constexpr int professions_page = 2;
 
 		// --- the panel ---
 		static constexpr int panel_width = 335; // 25% wider than the original 268 so the stat columns breathe
@@ -227,7 +248,6 @@ namespace hb::client
 
 		// --- the combat math's unit conversions ---
 		static constexpr double per_mille_per_unit = 1000.0;
-		static constexpr double percent_per_unit = 100.0;
 
 		// --- shared layout/color constants (draw_slot, place_slots, layout_page, the stat columns, the footer) ---
 		static constexpr int slot_size = 28; // square equip slot (uniform, no caption)
@@ -235,8 +255,7 @@ namespace hb::client
 		static constexpr int box_inset = 5;  // inner padding inside a bordered box
 		static constexpr int box_margin = 2; // the equipment + stats boxes, in from the content edges
 		static constexpr int box_gap = 4;    // between the equipment box and the stats box
-		static constexpr int stat_row_h = 15;
-		static constexpr int footer_pad = 3; // tightened band around the Level-Up button (button_width::l, its frame's size)
+		static constexpr int stat_row_h = 18; // HB-0771: roomier rows now the columns reach the window's bottom
 
 		// --- the equip slots: left / right columns, then the two weapon slots below ---
 		static constexpr int equip_left_col_count = 5;
@@ -254,6 +273,7 @@ namespace hb::client
 		// --- the banner ---
 		static constexpr int banner_pad_x = 8;
 		static constexpr int banner_top = 4;
+		static constexpr std::size_t banner_lines = 2; // the name, the faction line
 		static constexpr int banner_to_equip_gap = 6; // below the banner's second line, to the equipment box
 
 		// --- the two stat columns ---
@@ -267,27 +287,22 @@ namespace hb::client
 		static constexpr int stat_column_top_pad = 3;
 		static constexpr int stat_column_bottom_pad = 8; // extra scroll height below the last row
 
-		// --- the Level-Up button's breathe while points are unspent (~1.7s period) ---
+		// --- the Attributes tab's breathe while points are unspent (~1.7s period) ---
 		static constexpr double pulse_speed = 3.6; // rad/s
-		static constexpr double level_up_glow_peak_alpha = 130.0;
 
 		// --- doll draw order + combat math (compute_combat / all_categories / draw_doll) ---
 		// back-to-front layer of an equipped overlay on the doll (the layer_* constants above)
 		[[nodiscard]] static int equip_layer_order(int equip_position);
 		// mirrors the server's attack roll: total = round(roll * (1 + str_frac)), str_frac ramping 0..bonus across
-		// stat_base..stat_cap; the defense reduction uses the same percentage formula
+		// stat_base..stat_cap (defense and the other resolve numbers come from the server's combat_stats)
 		[[nodiscard]] static combat_derived compute_combat(const sheet_stats& s, std::span<const panel_item> items);
 		// the selectable stat categories, built from the live values the client has: Attributes and Vitals read
 		// straight off the streamed stats; Combat derives Defense + potential Damage from the worn items.
 		[[nodiscard]] static std::vector<stat_category> all_categories(const sheet_stats& s,
 		                                                               std::span<const panel_item> items);
 		[[nodiscard]] static int category_content_height(const stat_category& cat);
-		static void draw_stat_line(renderer& target, font& f, int left_x, int right_x, int y, std::string_view label,
-		                           std::string_view value);
 		// the lang id naming an EMPTY equip slot (Head, Body, Cape, ...), keyed by equip_position
 		[[nodiscard]] static std::string_view slot_lang_id(int equip_position);
-		// seats the Level-Up button bottom-right of the footer band
-		void place_level_up(const rect& footer);
 
 		void ensure_doll(screen_context& ctx);
 		// item drag SOURCE: a worn item grabbed off a slot or the doll starts a brokered drag (dropped on the bag it
@@ -313,9 +328,24 @@ namespace hb::client
 		void draw_banner(renderer& target, screen_context& ctx, const rect& area);
 		// the y just under the banner's two lines plus its gap: where a page's boxes begin
 		[[nodiscard]] static int banner_bottom(const rect& area, screen_context& ctx);
-		void draw_slot(renderer& target, screen_context& ctx, const rect& cell, int equip_position, bool weapon);
+		void draw_slot(renderer& target, screen_context& ctx, const rect& cell, int equip_position, bool weapon, bool hovered);
 		// draws the selected category's stat rows inside one column's pane
 		void draw_stat_column(renderer& target, screen_context& ctx, pane_side side, int category_index);
+		// the hovered Defense row's tooltip: each part's roll range plus the closing line (kit stat table)
+		void render_defense_tooltip(renderer& target, screen_context& ctx);
+		// what the breakdown's strings were built from: they are rebuilt only when this moves
+		struct defense_key
+		{
+			std::array<int, hb::shared::game::hit_location_count> defense{};
+			int roll_min_pct = 0;
+			int flat_cap_pct = 0;
+			int block_chance_pct = 0;
+			[[nodiscard]] bool operator==(const defense_key&) const = default;
+		};
+		defense_key m_defense_key;
+		bool m_defense_built = false;
+		float m_defense_scale = 0.0f; // the UI scale the note was wrapped at
+		tooltip_style::sections m_defense_content; // table rows + the note block, laid out once per rebuild
 
 		sprite_collection m_doll; // equip_doll_{male,female}.pak (body / underwear / hair masks)
 		int m_doll_sex = -1;
@@ -327,13 +357,10 @@ namespace hb::client
 		std::vector<panel_item> m_items;
 		std::function<void(std::uint64_t)> m_on_unequip;
 		std::function<void(std::uint64_t, std::uint8_t)> m_on_equip; // a bag item dropped on the window equips it
-		std::function<void()> m_on_level_up;           // opens the allocate dialog (owner-wired)
-		kit_button m_level_up{ui_widgets::button_width::l};
-		int m_level_up_h = 0; // the button frame's height, measured once in on_open (the footer band fits it)
-		// a slow brightness breathe for the Level-Up button while points are unspent: m_points_pulse rides 0..1 off
-		// the accumulating phase, driven in update() and read by render_page_footer.
+		// a slow breathe for the Attributes tab's title while points are unspent: rides 0..1 off the accumulating
+		// phase, driven in update()
 		double m_pulse_phase = 0.0;
-		double m_points_pulse = 0.0;
+		int m_badge_shown = -1; // the unspent count the tab's badge shows (-1 = never set)
 
 		// live banner data (fed by the owner); falls back to the sample strings when unset
 		std::string m_char_name;
@@ -346,6 +373,8 @@ namespace hb::client
 
 		int m_hover_slot = -1;           // the equip slot box under the cursor (-1 = none), for the slot wash
 		std::uint64_t m_hover_worn_guid = 0; // the worn item under the cursor (slot OR doll), lit on both
+		bool m_hover_defense = false; // the cursor is on the Defense row (tested in dialog space, like the slots)
+		std::array<rect, 2> m_defense_rects{}; // each column's visible Defense row this frame (empty when off-screen)
 
 		// drag-source state: a press on a worn item ARMS a drag; the cursor passing a small threshold promotes it
 		// (so a stationary press stays a candidate double-click-to-unequip). m_drag_guid != 0 = a live drag.
@@ -368,13 +397,15 @@ namespace hb::client
 		dropdown m_cat_left;
 		dropdown m_cat_right;
 		two_pane m_stat_panes; // the two columns' bordered boxes, each owning its scroll
+		label_value_row m_stat_line; // every stat line in both columns (its value widths memoised there)
 		bool m_stats_init = false;
 		// the starting categories (Attributes, Combat by default) and the callback that reports a switch back
 		int m_initial_cat_left = 0;
 		int m_initial_cat_right = 1;
 		std::function<void(int, int)> m_on_category_change;
 
-		profession_page m_professions; // the Professions tab (HB-0645)
+		attribute_page m_attributes_page; // the Attributes tab (HB-0771)
+		profession_page m_professions;    // the Professions tab (HB-0645)
 
 		// double-click detection (no native double-click event): a second left-press close in time + space.
 		double m_double_click_timer = 0.0;

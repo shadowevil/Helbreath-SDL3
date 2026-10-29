@@ -1,5 +1,5 @@
 """db_migrate_verify.py - auto-test for the database schema + data-migration system, ALL THREE SCHEMAS, on
-MySQL (plan .claude/design/plans/mysql_transition.md sect. 7; contract .claude/scratch/sql/c2_contract.md
+MySQL (plan .claude/design/plans/completed/mysql_transition.md sect. 7; contract .claude/scratch/sql/c2_contract.md
 sect. 1-4).
 
 THE SYSTEM THIS TESTS. Schema is code-first (Schemata, hb_schema library). The login server ensures

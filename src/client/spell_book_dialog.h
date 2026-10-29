@@ -224,7 +224,6 @@ namespace hb::client
 		static constexpr int dev_row_height = 16;
 		static constexpr int dev_text_pad_x = 6;
 		static constexpr int dev_btn_gap = 4;
-		static constexpr int dev_footer_pad = 3;
 		static constexpr std::array<std::string_view, dev_button_count> dev_button_labels{"Clear", "Def", "Add",
 		                                                                                  "Alpha", "None"};
 		static constexpr std::array<std::string_view, dev_button_count> dev_button_ids{
@@ -247,10 +246,6 @@ namespace hb::client
 		// amendment 2026-09-15) - the footer beside the circle strip it toggles the behaviour of.
 		void layout_study_toggle(const rect& footer);
 		void draw_row_tooltip(renderer& target, screen_context& ctx, const spell_book_entry& entry) const;
-		// A spell's name; while it cools down (`cooldown` 1 -> 0) the shroud ink covers the letters, receding from the
-		// top down so the normal ink shows over a growing slice of them.
-		void draw_name_with_shroud(renderer& target, font& name_font, const std::string& text, int x, int row_y,
-		                           int name_y, const color& ink, double cooldown) const;
 
 		// STUDY MODE: the dimmed state word ("Known" / "Not for sale") the row tail and its tooltip share; empty
 		// for the priced states, which draw the gold price instead.
@@ -275,7 +270,7 @@ namespace hb::client
 		// two rows of the kit XS buttons (their frame's size, measured in measure_metrics) and the pads
 		[[nodiscard]] int dev_footer_height() const
 		{
-			return dev_footer_pad * 2 + m_dev_button_size.height * 2 + dev_btn_gap;
+			return 2 * footer_band_pad + m_dev_button_size.height * 2 + dev_btn_gap;
 		}
 		[[nodiscard]] bool dev_button_is_lit(dev_button which) const;
 		// dev_button::clear's own case body (handle_page_footer_event): drops the armed row and tells the

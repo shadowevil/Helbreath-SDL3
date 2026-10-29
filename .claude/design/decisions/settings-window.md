@@ -101,7 +101,7 @@ bullets share the catalog vocabulary (row, binding, applies, surface) and the wi
 - **Rows whose feature reads the flag every frame carry only a persist apply.** Tree sway and the invisible
   body's ripple are read live by the draw, so nothing renderer-side re-applies and the row's apply just saves the choice.
   The ripple switch turns the ripple on and off and nothing else: the translucency is the status's, so an unticked box
-  still draws an invisible ally faint and steady (`plans/spells.md` 4.80). The chat log's resize grip works the same way,
+  still draws an invisible ally faint and steady (`plans/partial/spells.md` 4.80). The chat log's resize grip works the same way,
   and turning it OFF locks the current size rather than resetting it.
 - **A "don't warn me" row is the inverse of what is stored.** Both confirmation rows are phrased as "don't warn me", so
   the CHECKED box means the warning is off, while `client.json` stores both positively (`game.confirm_drop`,

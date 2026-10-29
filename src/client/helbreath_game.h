@@ -103,7 +103,7 @@ namespace hb::client
 		// The combat face pins at its BIG tier (1999 type 0), the size the cast shout draws at; the medium
 		// tier is a smaller lazy bake.
 		static constexpr float combat_text_height = 18.0f;
-		// The general UI face. The 1999 Tahoma was 16; 13 / 10 keep today's widths (plans/font_overhaul.md Q4).
+		// The general UI face. The 1999 Tahoma was 16; 13 / 10 keep today's widths (plans/completed/font_overhaul.md Q4).
 		static constexpr float general_text_height = 13.0f;
 		static constexpr float general_label_height = 10.0f;
 		// The 1999 type 2 sprite font: 8px capitals in an 11px cell, about 10 of our height units.

@@ -1061,8 +1061,6 @@ namespace hb::shared::net
 		writer.write_i32(hand_damage_min);
 		writer.write_i32(hand_damage_max);
 		writer.write_i32(str_damage_bonus_per_mille);
-		writer.write_i32(defense_k);
-		writer.write_i32(defense_cap_per_mille);
 		writer.write_i32(shop_buyback_markup_per_mille);
 		writer.write_i32(shop_repair_rate_per_mille);
 		writer.write_i32(ranged_max_range_tiles);
@@ -1081,8 +1079,6 @@ namespace hb::shared::net
 			rules.hand_damage_min = reader.read_i32();
 			rules.hand_damage_max = reader.read_i32();
 			rules.str_damage_bonus_per_mille = reader.read_i32();
-			rules.defense_k = reader.read_i32();
-			rules.defense_cap_per_mille = reader.read_i32();
 			rules.shop_buyback_markup_per_mille = reader.read_i32();
 			rules.shop_repair_rate_per_mille = reader.read_i32();
 			rules.ranged_max_range_tiles = reader.read_i32();
@@ -3091,7 +3087,7 @@ namespace hb::shared::net
 #endif // DEF_CLAUDE_TESTING
 
 	//----------------------------------------------------------------------------
-	// spells (.claude/design/plans/spells.md 4.32)
+	// spells (.claude/design/plans/partial/spells.md 4.32)
 	//----------------------------------------------------------------------------
 
 	message spell_arm_request::serialize() const
@@ -3412,6 +3408,46 @@ namespace hb::shared::net
 		});
 	}
 
+	message combat_stats::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_u16(hit_ratio);
+		writer.write_u16(dodge);
+		for (const std::uint16_t cut : defense)
+		{
+			writer.write_u16(cut);
+		}
+		writer.write_u8(physical_absorb_pct);
+		writer.write_u8(block_chance_pct);
+		writer.write_u16(critical_flat);
+		writer.write_u16(critical_damage_pct);
+		writer.write_u16(defense_average);
+		writer.write_u8(defense_roll_min_pct);
+		writer.write_u8(defense_flat_cap_pct);
+		return writer.take();
+	}
+
+	std::optional<combat_stats> combat_stats::deserialize(const message& received)
+	{
+		return read_exact_message<combat_stats>(received, [](payload_reader& reader, auto& value)
+		{
+			value.hit_ratio = reader.read_u16();
+			value.dodge = reader.read_u16();
+			for (std::uint16_t& cut : value.defense)
+			{
+				cut = reader.read_u16();
+			}
+			value.physical_absorb_pct = reader.read_u8();
+			value.block_chance_pct = reader.read_u8();
+			value.critical_flat = reader.read_u16();
+			value.critical_damage_pct = reader.read_u16();
+			value.defense_average = reader.read_u16();
+			value.defense_roll_min_pct = reader.read_u8();
+			value.defense_flat_cap_pct = reader.read_u8();
+			return true;
+		});
+	}
+
 	message holiday_changed::serialize() const
 	{
 		payload_writer writer(id);
@@ -3515,7 +3551,7 @@ namespace hb::shared::net
 		});
 	}
 
-	// PERSISTENT GROUND FIELDS (.claude/design/plans/ground_fields.md 8): the byte order is the frozen contract,
+	// PERSISTENT GROUND FIELDS (.claude/design/plans/completed/ground_fields.md 8): the byte order is the frozen contract,
 	// reader order matching writer order; 26 bytes appeared, 5 vanished.
 	message ground_field_appeared::serialize() const
 	{
@@ -3775,6 +3811,7 @@ namespace hb::shared::net
 			writer.write_u8(row.bind_type);
 			writer.write_u8(row.is_dyable); // appended (HB-0597)
 			writer.write_u16(row.profession_id); // appended (HB-0750)
+			writer.write_u8(row.block_chance);   // appended (HB-0770)
 		}
 		const std::size_t set_count = std::min(catalog.sets.size(), max_cache_rows);
 		writer.write_u16(static_cast<std::uint16_t>(set_count));
@@ -3846,6 +3883,7 @@ namespace hb::shared::net
 			row.bind_type = reader.read_u8();
 			row.is_dyable = reader.read_u8();
 			row.profession_id = reader.read_u16(); // HB-0750
+			row.block_chance = reader.read_u8();   // HB-0770
 			catalog.items.push_back(std::move(row));
 		}
 		const std::size_t set_count = std::min<std::size_t>(reader.read_u16(), max_cache_rows);
@@ -4123,7 +4161,7 @@ namespace hb::shared::net
 			writer.write_string(row.internal_name);
 			writer.write_string(row.display_id);
 			writer.write_u8(row.positive);
-			writer.write_i32(row.defense_bonus);
+			writer.write_i32(row.physical_absorb_pct);
 			writer.write_u16(row.magic_protection_pct);
 			// appended, so every field above keeps its offset
 			writer.write_u8(row.disguises_factions);
@@ -4149,7 +4187,7 @@ namespace hb::shared::net
 			row.internal_name = reader.read_string();
 			row.display_id = reader.read_string();
 			row.positive = reader.read_u8();
-			row.defense_bonus = reader.read_i32();
+			row.physical_absorb_pct = reader.read_i32();
 			row.magic_protection_pct = reader.read_u16();
 			row.disguises_factions = reader.read_u8();
 			row.inverts_movement = reader.read_u8();

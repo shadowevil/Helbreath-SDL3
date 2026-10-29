@@ -26,7 +26,6 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <format>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -136,7 +135,7 @@ namespace hb::client
 			m_slot_dolls.emplace_back(character, entry.x + entry_doll_dx, entry.y + entry_doll_dy);
 			const int level = summaries[i].level;
 			// already abbreviated ("Lv. N"); drawn in the smaller subtext font under the name
-			m_slot_levels.push_back(std::vformat(lang::get("charselect.level"), std::make_format_args(level)));
+			m_slot_levels.push_back(lang::format("charselect.level", {std::to_string(level)}));
 		}
 	}
 
@@ -704,9 +703,9 @@ namespace hb::client
 		const std::string name_line = rich_text::escape(name_label) + std::string(delete_name_markup);
 		const std::array<std::string, 1> name_argument{m_delete_name};
 		rich_text::draw_centred(target, m_delete_text[0], name_line, name_argument, rich_text::all_syntax, body, 0,
-		                        area.x, area.width, row1_y, dialog_label);
+		                        area.x, area.width, row1_y, ui_colors::panel_hint);
 		rich_text::draw_centred(target, m_delete_text[1], question, {}, rich_text::all_syntax, body, 0, area.x,
-		                        area.width, row2_y, dialog_label);
+		                        area.width, row2_y, ui_colors::panel_hint);
 
 		// Yes is the action the query asks for (bold); No backs out
 		sprite& buttons = m_context.ui_widgets[ui_widgets::buttons];
@@ -729,13 +728,18 @@ namespace hb::client
 		font& body = m_context.font_general;
 		draw_content_box_title(target, box, area, m_context.font_title, plate);
 
-		for (std::size_t row = 0; row < password_row_count; ++row)
+		// the account row, then one label per password field, each beside its box
+		constexpr field_label_style front_end_label{.shadowed = true};
+		draw_field_label(target, body, lang::get(password_label_ids[0]), password_account_rect, password_label_x,
+		                 front_end_label);
+		body.draw_text_shadowed(target, m_context.session.account, password_value_x,
+		                        password_account_rect.y + (password_account_rect.height - body.get_line_height()) / 2,
+		                        ui_colors::panel_body, ui_colors::text_shadow);
+		for (std::size_t row = 1; row < password_row_count; ++row)
 		{
-			body.draw_text(target, lang::get(password_label_ids[row]), password_label_x,
-			               password_row_ys[row], dialog_label);
+			draw_field_label(target, body, lang::get(password_label_ids[row]), password_field_rects[row - 1],
+			                 password_label_x, front_end_label);
 		}
-		body.draw_text(target, m_context.session.account, password_value_x, password_row_ys[0],
-		               dialog_value);
 		m_password_boxes.render(target);
 
 		// live feedback and directions between the form and the buttons
@@ -750,11 +754,11 @@ namespace hb::client
 			const bool match = m_new_password.get_value() == m_confirm_password.get_value();
 			draw_centered(m_password_text[0],
 			              lang::get(match ? "charselect.password_match" : "charselect.password_nomatch"),
-			              password_match_y, match ? dialog_good : dialog_bad);
+			              password_match_y, match ? ui_colors::dialog_good : ui_colors::dialog_bad);
 		}
-		draw_centered(m_password_text[1], lang::get("charselect.password_hint1"), password_hint1_y, dialog_label);
-		draw_centered(m_password_text[2], lang::get("charselect.password_hint2"), password_hint2_y, dialog_label);
-		draw_centered(m_password_text[3], lang::get("charselect.password_warning"), password_warning_y, dialog_bad);
+		draw_centered(m_password_text[1], lang::get("charselect.password_hint1"), password_hint1_y, ui_colors::panel_hint);
+		draw_centered(m_password_text[2], lang::get("charselect.password_hint2"), password_hint2_y, ui_colors::panel_hint);
+		draw_centered(m_password_text[3], lang::get("charselect.password_warning"), password_warning_y, ui_colors::dialog_bad);
 
 		// Change is the action the form asks for (bold); Cancel backs out
 		sprite& buttons = m_context.ui_widgets[ui_widgets::buttons];
@@ -805,10 +809,10 @@ namespace hb::client
 
 			const int text_x = entry.x + entry_text_dx;
 			const int name_y = entry.y + entry_name_dy;
-			name_font.draw_text_shadowed(target, characters[idx].name, text_x, name_y, name_color,
+			name_font.draw_text_shadowed(target, characters[idx].name, text_x, name_y, ui_colors::charselect_name,
 			                             ui_colors::text_shadow);
 			const int level_y = name_y + name_font.get_line_height() + level_line_gap;
-			sub_font.draw_text_shadowed(target, m_slot_levels[idx], text_x, level_y, subtext_color,
+			sub_font.draw_text_shadowed(target, m_slot_levels[idx], text_x, level_y, ui_colors::charselect_subtext,
 			                            ui_colors::text_shadow);
 			if (!characters[idx].map_name.empty())
 			{
@@ -818,14 +822,14 @@ namespace hb::client
 				const std::string map_label = m_context.content.localization().resolve(
 					hb::shared::game::localization::ns_map, characters[idx].map_name,
 					hb::shared::game::localization::field_name, characters[idx].map_name);
-				sub_font.draw_text_shadowed(target, map_label, text_x, map_y, subtext_color, ui_colors::text_shadow);
+				sub_font.draw_text_shadowed(target, map_label, text_x, map_y, ui_colors::charselect_subtext, ui_colors::text_shadow);
 			}
 		}
 	}
 
 	void character_select_screen::render(renderer& target)
 	{
-		target.clear(background_color);
+		target.clear(ui_colors::screen_backdrop);
 		m_context.ui_screens[ui_screens::character_select].draw_screen_cover(target, 0);
 
 		sprite& box = m_context.ui_widgets[ui_widgets::content_box];
@@ -874,7 +878,7 @@ namespace hb::client
 		if (m_mode != panel_mode::none)
 		{
 			// dim the WHOLE window (not just the 4:3 view) to give focus to the modal dialog
-			target.fill_output(dialog_veil);
+			target.fill_output(ui_colors::modal_veil);
 		}
 		if (m_mode == panel_mode::confirm_delete)
 		{

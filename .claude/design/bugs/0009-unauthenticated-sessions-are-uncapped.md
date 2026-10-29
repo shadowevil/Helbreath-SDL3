@@ -1,5 +1,7 @@
 # 0009 - the world server accepts unlimited unauthenticated sessions, and answers them
 
+> **Status (2026-10-29, HB-0773 sweep): OPEN (unverified) - the login server caps connections (`max_connections`), and HB-0573 caps the refusal log line; no cap on unauthenticated world-server sessions was found in `src/server`.**
+
 Logged 2026-09-04, found by the server-side review of player-to-player streaming
 (`.claude/design/plans/completed/player_interaction.md`, section G) and verified independently by the PM before
 filing. Not a chat bug, not a PvP bug - a session-lifecycle bug, which is why it is here rather than

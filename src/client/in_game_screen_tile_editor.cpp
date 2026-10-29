@@ -13,7 +13,6 @@
 #include "yes_no_dialog.h"
 
 #include <algorithm>
-#include <format>
 #include <memory>
 #include <string>
 #include <unordered_set>
@@ -383,7 +382,7 @@ namespace hb::client
 		if (auto* editor = m_dialogs.find_as<tile_editor_dialog>(dialog_id::tile_editor))
 		{
 			editor->set_status(saved ? std::string(lang::get("teleport_editor.cleared"))
-			                         : std::vformat(lang::get("teleport_editor.save_failed"), std::make_format_args(error)));
+			                         : lang::format("teleport_editor.save_failed", {error}));
 			editor->refresh();
 		}
 	}

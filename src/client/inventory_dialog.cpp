@@ -13,6 +13,7 @@
 #include "screen.h"
 #include "sprite.h"
 #include "ui_colors.h"
+#include "ui_item_row.h" // draw_stack_count
 
 #include "shared/game/item.h"
 #include "shared/game/sprite_sheet.h"
@@ -179,7 +180,7 @@ namespace hb::client
 		const int frame = item_catalog::frame_for(item.display_id, m_wearer_sex, false);
 		if (frame < 0)
 		{
-			target.fill_rect(rect{x, y, missing_icon_size, missing_icon_size}, missing_icon_color);
+			target.fill_rect(rect{x, y, missing_icon_size, missing_icon_size}, ui_colors::missing_icon_magenta);
 			return;
 		}
 		// the icon, or its recolor when the item has a tint (HB-0441)
@@ -203,7 +204,7 @@ namespace hb::client
 		}
 	}
 
-	void inventory_dialog::draw_stack_count(renderer& target, screen_context& ctx, const panel_item& item)
+	void inventory_dialog::draw_item_stack_badge(renderer& target, screen_context& ctx, const panel_item& item)
 	{
 		const int frame = item_catalog::frame_for(item.display_id, m_wearer_sex, false);
 		if (item.quantity <= 1 || frame < 0)
@@ -218,7 +219,7 @@ namespace hb::client
 		const int icon_h = f.design_height != 0 ? f.design_height : f.height;
 		const std::string count = item_text::grouped_number(item.quantity); // 100000 -> "100,000" (gold, big stacks)
 		// drawn inside the dialog's UI scale AND post-scaled, so the atlas density is their PRODUCT (fonts-and-text.md);
-		// the shadowed helper is unscaled, so the drop shadow is hand-drawn
+		// the kit stack count takes the post-scale and draws the kit shadow
 		font& count_font = ctx.fonts.at(font_face::general, ctx.font_label.get_pixel_height(),
 		                                effective_ui_scale(ctx.graphics.ui_scale) * stack_count_font_scale);
 		const float text_w = static_cast<float>(count_font.measure_text(count)) * stack_count_font_scale;
@@ -242,12 +243,8 @@ namespace hb::client
 		}
 		const float right_edge =
 			static_cast<float>(art_left) + stack_count_width_fraction * static_cast<float>(art_right - art_left);
-		const float badge_x = right_edge - text_w;                                  // right-aligned, flows left
 		const float badge_y = static_cast<float>(art_bottom + stack_count_below_gap); // just below the art
-		count_font.draw_text_scaled(target, count, badge_x + stack_count_shadow_offset,
-		                            badge_y + stack_count_shadow_offset, stack_count_font_scale, ui_colors::text_shadow);
-		count_font.draw_text_scaled(target, count, badge_x, badge_y, stack_count_font_scale,
-		                            ui_colors::gold_label);
+		draw_stack_count(target, count_font, count, text_w, right_edge, badge_y, stack_count_font_scale);
 	}
 
 	void inventory_dialog::render_contents(renderer& target, int /*page*/, const rect& /*area*/, screen_context& ctx)
@@ -282,7 +279,7 @@ namespace hb::client
 		// every count above every icon: a count belongs to its stack, never to whatever overlaps it
 		for (const std::size_t idx : order)
 		{
-			draw_stack_count(target, ctx, m_items[idx]);
+			draw_item_stack_badge(target, ctx, m_items[idx]);
 		}
 	}
 

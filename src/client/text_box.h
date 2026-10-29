@@ -291,6 +291,24 @@ namespace hb::client
 		bool m_dragging = false;
 	};
 
+	// HB-0772: a field's label - the one look for the name beside or above a text box, dropdown, stepper or slider: the
+	// gold field-label ink, with the kit drop shadow where the surface's text carries one (the front-end forms, mail).
+	struct field_label_style
+	{
+		color ink = ui_colors::gold_label;
+		bool shadowed = false;
+	};
+	// a label above its field: the air between the label's line and the field's top
+	inline constexpr int field_label_gap = 2;
+	// beside the field: at `label_x`, centred on the field's height
+	void draw_field_label(renderer& target, font& face, std::string_view text, const rect& field, int label_x,
+	                      const field_label_style& style = {});
+	// the y of a label line above `field` in `face` (a run sharing that line, a hint beside the label)
+	[[nodiscard]] int field_label_above_y(font& face, const rect& field);
+	// above the field: at its left edge, its line ending field_label_gap over the field's top
+	void draw_field_label_above(renderer& target, font& face, std::string_view text, const rect& field,
+	                            const field_label_style& style = {});
+
 	// Owns the single-active-box rule for one screen: routes events, click-to-focus, tab / shift+tab
 	// cycling. The boxes themselves are owned by the screen.
 	class text_box_group

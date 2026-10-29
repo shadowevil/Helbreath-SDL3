@@ -1,6 +1,7 @@
 #pragma once
 
 #include "combat_config.h"
+#include "combat_resolve.h"
 #include "content_reload.h"
 #include "creature_activity.h"
 #include "holiday_schedule.h"
@@ -34,6 +35,7 @@
 #include "shared/game/shop.h"
 #include "shared/game/spawn.h"
 #include "shared/game/spell.h"
+#include "shared/game/swing_mastery.h"
 #include "shared/net/cache_service.h"
 #include "shared/net/connection.h"
 #include "shared/net/protocol.h"
@@ -823,6 +825,16 @@ namespace hb::server
 			std::uint8_t tier = 0;
 		};
 
+		// HB-0770: a player's side of the physical resolve, minus the per-blow attack-type bonus and the swung
+		// weapon's mastery (both added at the blow, combat_resolve.h).
+		struct session_combat_profile
+		{
+			int hit_ratio_base = 0;      // base_hit_ratio + the DEX bonus + hit_ratio_bonus effects
+			int critical_flat = 0;       // max(flat_min, level / flat_level_divisor)
+			int critical_damage_pct = 0; // critical_damage_bonus effects
+			defender_profile defender;
+		};
+
 		struct client_session
 		{
 			hb::shared::net::connection conn;
@@ -1106,6 +1118,15 @@ namespace hb::server
 			std::unordered_set<std::uint8_t> masteries_unsaved;
 			bool masteries_unsent = false;
 
+			// --- combat stats (HB-0770) ---
+			// The worn gear and stats as the physical resolve reads them, rebuilt by combat_profile_of when stale (an
+			// equip, an unequip or break, a mastery move, a stat or level change, a status change, a config reload).
+			session_combat_profile combat_profile;
+			bool combat_profile_stale = true;
+			bool combat_stats_unsent = false; // a change since the last flush_combat_stats
+			// What the owner last received (combat_stats 0x023A); flush_combat_stats sends only a change.
+			std::optional<hb::shared::net::combat_stats> combat_stats_sent;
+
 			// --- professions (HB-0645): one entry per learned profession, sorted by id; absent = not learned ---
 			// step_cost is filled on send. Gains only mark these; flush_profession_sends / take_profession_progress
 			// bundle them, as the masteries do.
@@ -1115,7 +1136,7 @@ namespace hb::server
 			// Landed resource strikes this session: every profession_strikes_per_wear-th wears the tool. Never stored.
 			int profession_strikes = 0;
 
-			// --- spells (.claude/design/plans/spells.md) ---
+			// --- spells (.claude/design/plans/partial/spells.md) ---
 			// The book as hb_world spell ids (4.14/4.17: vanished spells' rows deleted, unmet ones kept).
 			std::vector<int> known_spells;
 			// HB-0643: the spells the worn items grant (grants_spell_while_equipped), apart from the book and never
@@ -1538,7 +1559,7 @@ namespace hb::server
 			double next_tick_at = 0.0; // each cell fires on its OWN clock, seeded one interval after placement
 		};
 
-		// --- the spell beat schedule (.claude/design/plans/spells.md 4.4a / 4.4b) ---
+		// --- the spell beat schedule (.claude/design/plans/partial/spells.md 4.4a / 4.4b) ---
 		// Who a beat finds on its tile, and how much: a mover occupies both tiles, the two shares summing to 1.
 		struct tile_occupancy
 		{
@@ -1557,6 +1578,7 @@ namespace hb::server
 			std::uint8_t attack_type = 0; // echoed on ranged_impact (basic or critical)
 			int raw_damage = 0;           // after the shooter's output scale; armour and wards apply at impact
 			int mastery_id = 0;           // the bow's items.mastery_id, trained at impact (HB-0490)
+			std::uint8_t shooter_facing = 0; // HB-0770: the facing at the shot; the target's at impact decides "behind"
 			double impact_at_seconds = 0.0;
 		};
 
@@ -2149,7 +2171,7 @@ namespace hb::server
 		// Tell every observer that already knows this item that it vanished, and forget it from their sets.
 		void broadcast_ground_item_vanished(std::uint32_t instance_id);
 
-		// --- persistent ground fields (.claude/design/plans/ground_fields.md) ---
+		// --- persistent ground fields (.claude/design/plans/completed/ground_fields.md) ---
 
 		// The one way a field reaches the ground: lays the row's shape through the per-cell gates and streams the
 		// survivors. Returns the cells placed; 0 is not an error and sends no notice (ground_fields.md 9).
@@ -2342,7 +2364,7 @@ namespace hb::server
 			int current_hp = 0;
 			int max_mp = 0;
 			int current_mp = 0;
-			int defense = 0;
+			int dodge = 0;
 			hb::shared::game::tile_coord tile;
 			int direction = 0;
 		};
@@ -2747,18 +2769,69 @@ namespace hb::server
 
 		// --- combat (melee core) ---
 
-		// A player's attack on a creature or player: target, cooldown and PvP gates, hand damage minus defense
-		// (min 1), wear on both sides, then apply_health_delta applies, announces and kills. With a ranged weapon
-		// equipped it is a bow shot instead: the ranged reach and one arrow spent at the click, the falloff damage
+		// A player's attack on a creature or player: target, cooldown and PvP gates, then the physical resolve at the
+		// impact (combat_resolve.h), wear on both sides, then apply_health_delta applies, announces and kills. With a
+		// ranged weapon equipped it is a bow shot instead: the ranged reach and one arrow spent at the click, the falloff damage
 		// landing as the arrow arrives (loose_arrow, resolve_pending_arrows).
 		void handle_attack(client_session& session, const hb::shared::net::attack_request& request, double now);
-		// Percentage defense mitigation, min(defense_cap, defense / (defense + defense_k)), floored at 1; every
-		// combat damage site routes through it.
-		[[nodiscard]] int mitigated_damage(int raw, int defense) const;
-		// The sum of every equipped armor piece's defense (only armor carries any), recomputed per hit.
-		[[nodiscard]] int player_defense(const client_session& session) const;
 
-		// --- combat (bow shots, HB-0375; plans/bows_and_arrows.md sect. 2-3) ---
+		// --- combat (the physical resolve, HB-0770; combat_resolve.h, plans/combat_stats_contract.md sect. 2.1) ---
+
+		// The player's cached profile, rebuilt first when stale.
+		[[nodiscard]] const session_combat_profile& combat_profile_of(client_session& session);
+		// Builds the profile from the worn, unbroken gear, the stats, the masteries and the statuses.
+		[[nodiscard]] session_combat_profile build_combat_profile(const client_session& session) const;
+		// A player striking with `mastery_id`: its mastery on the cached base, plus the dash or critical bonus.
+		[[nodiscard]] attacker_profile player_attacker_profile(client_session& session, std::uint8_t attack_type,
+		                                                       int mastery_id, bool bow);
+		// A creature striking: its hit_ratio plus the dash or melee critical bonus (the latter only when
+		// `adds_critical_bonus`); no critical damage (user, 2026-10-28).
+		[[nodiscard]] attacker_profile creature_attacker_profile(const npc& subject, std::uint8_t attack_type,
+		                                                         bool adds_critical_bonus) const;
+		// A creature struck: its dodge, its flat defense, status absorb (its block is asked late, resolve_blow).
+		[[nodiscard]] defender_profile creature_defender_profile(const npc& subject) const;
+		// The creature a blow may be blocked by through its script hook, asked only at the block roll.
+		struct creature_block_ask
+		{
+			const npc* creature = nullptr; // nullptr: the defender profile's own block chance
+			std::uint32_t attacker_id = 0;
+			damage_delivery delivery = damage_delivery::melee;
+			double now = 0.0;
+		};
+		// The struck side of a dodged or blocked blow: a player records the striker as the aggressor (an attack is an
+		// attack, harm or not), a block wears the player's shield and trains it; a creature wakes. No health delta.
+		void note_blow_unharmed(client_session* target_player, npc* target_npc, const health_source& source,
+		                        blow_result result, double now);
+		// A struck creature, alive, may turn on `source` (combat_design sect. 10), creature_before_retaliate deciding
+		// last: called by the health funnel for a blow that hurt and by note_blow_unharmed for one that missed.
+		void consider_retaliation(npc& victim, const health_source& source, double now);
+		// A player no blow reaches (god mode, arrival grace, invulnerable): decided before the hit roll.
+		[[nodiscard]] static bool player_shields_blow(const client_session& target, double now);
+		// What hook_creature_before_block leaves (0 without a listener), clamped to the hard cap.
+		[[nodiscard]] int creature_block_chance(const npc& subject, std::uint32_t attacker_id, damage_delivery delivery,
+		                                        double now);
+		// A blow from behind: the striker faces the way its target faces.
+		[[nodiscard]] static bool blow_from_behind(const hb::shared::game::entity& attacker,
+		                                           const hb::shared::game::entity& target);
+		// The resolve on the world's rng; a creature target's block chance comes from creature_block_chance.
+		[[nodiscard]] physical_outcome resolve_blow(const attacker_profile& attacker, const defender_profile& defender,
+		                                            const physical_blow& blow, const creature_block_ask& ask);
+		// The owner's combat_stats as the profile stands (the hit ratio of a basic blow with the worn weapon).
+		[[nodiscard]] hb::shared::net::combat_stats combat_stats_of(client_session& session);
+		// Sends combat_stats when it differs from what the owner last received; world entry forces it.
+		void send_combat_stats(client_session& session, bool force);
+		// One combat_stats per owner whose profile went stale this pass.
+		void flush_combat_stats();
+		// Marks the profile stale and the owner's combat_stats owed (bundled by flush_combat_stats).
+		static void invalidate_combat_profile(client_session& session);
+		// The same by object id (a status change; a creature id is ignored).
+		void mark_combat_profile_stale(std::uint32_t object_id);
+		// A blocked blow wears the blocker's shield and nothing else.
+		void apply_shield_wear(client_session& session);
+		// A blow a player's shield blocked: its mastery gains a success.
+		void note_blow_blocked(client_session& victim);
+
+		// --- combat (bow shots, HB-0375; plans/completed/bows_and_arrows.md sect. 2-3) ---
 
 		// The equipped, unbroken ranged weapon (shared/game/ranged_attack.h is_ranged_weapon), or nullptr: melee.
 		[[nodiscard]] const item_definition* equipped_ranged_weapon(const client_session& session) const;
@@ -2784,14 +2857,10 @@ namespace hb::server
 		// A shot's damage before the attacker's output scale and the target's defense: the bow's roll times the
 		// falloff, ROUNDED TO NEAREST (half away from zero), plus the arrow's roll, never reduced. Pure.
 		[[nodiscard]] static int ranged_raw_damage(int bow_roll, int arrow_roll, double falloff);
-		// A shot's damage at the click: bow roll x falloff + arrow roll, a critical's flat bonus (unscaled by the
-		// falloff, as melee adds it), then Berserk on {arrow, physical}.
+		// A shot's raw damage at the click: bow roll x falloff + arrow roll, then Berserk on {arrow, physical}. A
+		// critical's bonus is the resolve's, at the impact.
 		[[nodiscard]] int roll_shot_damage(const item_definition& bow, const item_definition* arrow, int dx, int dy,
-		                                   std::uint8_t attack_type, double output_scale);
-		// What a landing arrow deals: armour (floored at 1, as a swing), then the target's protection on
-		// {arrow, physical} with no floor (Arrow Protection).
-		[[nodiscard]] int landed_shot_damage(int raw_damage, int target_defense,
-		                                     const std::vector<active_status>& target_statuses) const;
+		                                   double output_scale);
 		// Fires one arrow: rolls it, spends one unit of `ammo` (invalid afterwards), wears the bow and schedules the
 		// impact arrow_impact_delay_ms from now.
 		void loose_arrow(client_session& session, const item_definition& bow, hb::shared::net::inventory_item* ammo,
@@ -2843,10 +2912,10 @@ namespace hb::server
 		// no-damage pad. Shared by the click and an arrow's impact.
 		[[nodiscard]] bool damage_allowed_between(const client_session& attacker, std::int64_t target_map_id,
 		                                          int target_x, int target_y) const;
-		// A melee swing's damage as dealt: the worn melee weapon's roll (else the hand's) scaled by STR, the
-		// dash/critical bonus, Berserk, then armour.
+		// A melee swing's raw damage: the worn melee weapon's roll (else the hand's) scaled by STR, the dash
+		// bonus, then Berserk. The critical bonus and every cut are the resolve's.
 		[[nodiscard]] int roll_swing_damage(const client_session& session, std::uint8_t attack_type,
-		                                    double output_scale, int target_defense);
+		                                    double output_scale);
 		// The source of a blow struck by a player / by a creature. Named makers rather than raw aggregate
 		// init so no call site can fill the session pointer and leave the id disagreeing with it.
 		[[nodiscard]] static health_source struck_by(client_session& attacker);
@@ -2928,29 +2997,27 @@ namespace hb::server
 		[[nodiscard]] static int mana_regen_amount(int max_mp, int percent);
 		// A creature's damage roll for one swing, with creatures.damage_factor applied.
 		[[nodiscard]] int roll_creature_damage(const npc& subject);
-		// THE one blow a creature deals, whoever takes it (HB-0395): its roll plus a critical's flat bonus (HB-0401, as
-		// a player's critical adds it), its output scale on {melee, physical}, then the victim's `target_defense`.
-		// `adds_critical_bonus` false: a critical's look and reach, with a normal blow (HB-0413).
-		[[nodiscard]] int creature_outgoing_damage(const npc& subject, int target_defense,
-		                                           std::uint8_t attack_type = attack_type_basic,
-		                                           bool adds_critical_bonus = true);
-		// A creature's defense as a blow meets it: its rolled defense plus any status bonus, never below 0.
-		[[nodiscard]] int creature_defense(const npc& subject) const;
+		// THE one blow a creature deals, whoever takes it (HB-0395): its roll scaled on {melee, physical}, raw. A
+		// creature critical adds no damage (HB-0770); the resolve cuts it.
+		[[nodiscard]] int creature_outgoing_damage(const npc& subject);
 		// The motion of a creature's swing at `target_id`, before the funnel stamps its number.
 		[[nodiscard]] static hb::shared::net::attack_event creature_swing_event(const npc& subject,
 		                                                                        std::uint32_t target_id,
 		                                                                        std::uint8_t attack_type);
 		// The HP the Revive button stands a player up with: a share of the maximum, at least 1.
 		[[nodiscard]] static int revive_hp_of(int max_hp, double fraction);
-		// A creature's blow LANDS on its player target (HB-0637: the impact of creature_strike's swing): damage, wear,
-		// then apply_health_delta, announced as a swing resolution. The attack type is basic, or critical when a
-		// script asked for one (HB-0401). A target still loading the map is missed.
+		// A creature's blow LANDS on its player target (HB-0637: the impact of creature_strike's swing): the physical
+		// resolve, wear, then apply_health_delta, announced as a swing resolution. The attack type is basic, or
+		// critical when a script asked for one (HB-0401). A target still loading the map is missed.
 		void creature_attack(npc& subject, client_session& target, double now,
 		                     std::uint8_t attack_type = attack_type_basic, bool adds_critical_bonus = true);
-		// A creature's blow lands on another creature (a guard on a monster): damage minus defense, then
+		// A creature's blow lands on another creature (a guard on a monster): the physical resolve, then
 		// apply_health_delta, which also lets the victim retaliate.
 		void creature_attack_creature(npc& subject, npc& victim, double now,
 		                              std::uint8_t attack_type = attack_type_basic, bool adds_critical_bonus = true);
+		// A creature's dodged or blocked swing, as its swing resolution (HB-0770).
+		void broadcast_creature_blow_unharmed(const npc& subject, std::uint32_t target_id, std::uint8_t attack_type,
+		                                      blow_result result);
 		// A creature swings at whichever kind its gate resolved: cadence, facing and the pending attack_event now, the
 		// blow at its impact (HB-0637). `reach_tiles` is the swing's reach, judged again at the impact.
 		void creature_strike(npc& subject, const creature_victim& victim, double now, int reach_tiles,
@@ -3124,7 +3191,7 @@ namespace hb::server
 		[[nodiscard]] std::optional<scripts::despawn_reason> summon_dismissal(const npc& summon, double now,
 		                                                                      bool check_abandoned) const;
 
-		// --- spells (.claude/design/plans/spells.md; the wire contract is 4.32) ---
+		// --- spells (.claude/design/plans/partial/spells.md; the wire contract is 4.32) ---
 
 		// The gates a status can impose, collapsed over everything an entity carries. speed_scale is an ACTION-TIME
 		// multiplier, derived by inverting the product of speed_modifier_factor (fold_speed_factor).
@@ -3563,7 +3630,8 @@ namespace hb::server
 		// HB-0645: the shared curve (shared/game/skill_curve.h) over the mastery span, progress in whole units.
 		static constexpr hb::shared::game::skill_curve mastery_curve{
 			.span = hb::shared::net::mastery_max, .step_cost_floor = mastery_step_cost_floor, .progress_scale = 1};
-		static constexpr int hand_to_hand_mastery_id = 0;   // an unarmed swing's mastery (masteries id 0)
+		// An unarmed swing's mastery; the rule lives in shared/game/swing_mastery.h, this keeps the short name here.
+		static constexpr int hand_to_hand_mastery_id = hb::shared::game::hand_to_hand_mastery_id;
 		// What one advance did: the new value and its carried-over progress.
 		struct mastery_advance
 		{
@@ -3589,6 +3657,11 @@ namespace hb::server
 		[[nodiscard]] int mastery_for_gain(mastery_gain_type gain, int element = any_element) const;
 		// The attack mastery of the worn melee weapon (items.mastery_id), Hand to hand when none is worn or it broke.
 		[[nodiscard]] int melee_mastery_of(const client_session& session) const;
+		// HB-0774: a critical needs 100% in the mastery the swing trains - `bow`'s, else the worn melee weapon's (Hand
+		// to hand bare-handed), the same pick as the hit ratio.
+		[[nodiscard]] bool critical_mastery_full(const client_session& session, const item_definition* bow) const;
+		// A mastery's value 0..100, 0 when not held (held_mastery inserts, so it cannot serve a const read).
+		[[nodiscard]] int mastery_value(const client_session& session, int mastery_id) const;
 		// The worn shield's definition, nullptr when none (item_sub_type::shield).
 		[[nodiscard]] const item_definition* equipped_shield(const client_session& session) const;
 		// A blow (melee or arrow) reaching a player: a shield worn earns its mastery a hit-through attempt.
@@ -3946,7 +4019,7 @@ namespace hb::server
 		[[nodiscard]] static bool chase_replan_due(const npc& subject, hb::shared::game::tile_coord here,
 		                                           hb::shared::game::tile_coord target);
 
-		// --- why a chase ends (.claude/design/plans/spells.md 4.67) ---
+		// --- why a chase ends (.claude/design/plans/partial/spells.md 4.67) ---
 
 		// Six reasons and one exit, named so the log tells them apart. Pure so the precedence is pinned: a GONE
 		// target is reported gone even if it was concealed a moment earlier.
@@ -4064,7 +4137,7 @@ namespace hb::server
 		// the caller's gate 4), or nullopt. The order is the rule, so it is testable.
 		[[nodiscard]] static std::optional<hb::shared::net::notice_code> stat_gate_notice(
 			int intelligence, int level, int spirit, int required_int, int required_level, int required_spirit);
-		// Is this item WORN: equipped and not broken (the rule player_defense states)? A bag copy never counts.
+		// Is this item WORN: equipped and not broken (the rule the combat profile states)? A bag copy never counts.
 		[[nodiscard]] static bool wears_item(const std::vector<hb::shared::net::inventory_item>& inventory, int item_id);
 		// The item gate (spells.required_item_id, HB-0388): open when the spell names none or its item is worn. Asked
 		// at arm, release and resolve, so a cast never resolves - or pays - without the item in hand.
@@ -4345,6 +4418,9 @@ namespace hb::server
 		[[nodiscard]] static bool self_test_dyes(hb::shared::db::database& world, map_service& maps);
 		// HB-0630: a hit casts the weapon's spell; no target, a kill or a peace swing does not; Magic and exp are earned.
 		[[nodiscard]] static bool self_test_cast_on_attack(hb::shared::db::database& world, map_service& maps);
+		// HB-0770: the combat profile from worn gear, a blocked, a from-behind and a dodged blow, the creature block
+		// hook and the coalesced combat_stats send.
+		[[nodiscard]] static bool self_test_combat_stats(hb::shared::db::database& world, map_service& maps);
 		// HB-0638: an invulnerable creature refuses a forced swing, a staff bolt, a single-target and an area spell,
 		// a harmful status and creature prey, with no hit, number or aggro.
 		[[nodiscard]] static bool self_test_invulnerable_target(hb::shared::db::database& world, map_service& maps);
@@ -4897,7 +4973,7 @@ namespace hb::server
 		// which apply_health_delta would read as a second kill.
 		[[nodiscard]] static bool player_takes_status_ticks(const client_session& session);
 
-		// --- statuses (.claude/design/plans/spell_effects.md sect. 7) ---
+		// --- statuses (.claude/design/plans/partial/spell_effects.md sect. 7) ---
 		// Who carries a status list, named by both status funnels so a status hook can find its carrier (HB-0395).
 		struct status_carrier
 		{
@@ -4995,11 +5071,11 @@ namespace hb::server
 			std::string_view status_name; // a view into the catalog row, for the record
 		};
 
-		// --- what a status does to a number (.claude/design/plans/spells.md 4.39) ---
+		// --- what a status does to a number (.claude/design/plans/partial/spells.md 4.39) ---
 
-		// The flat defence a set of statuses adds, SUMMED in items.defense units for mitigated_damage(); two
-		// shields stack.
-		[[nodiscard]] int status_defense_bonus(const std::vector<active_status>& statuses) const;
+		// HB-0770: the percent of a landed physical blow a set of statuses absorbs, SUMMED (two shields stack); the
+		// resolver caps it with the item absorb.
+		[[nodiscard]] int status_physical_absorb_pct(const std::vector<active_status>& statuses) const;
 		// Does any status here scramble chat (jumbles_chat; Confuse Language #42)? Its own query, not a gates_of
 		// field, since chat asks it alone per line and per delivery.
 		[[nodiscard]] bool status_jumbles_chat(const std::vector<active_status>& statuses) const;
@@ -5027,7 +5103,7 @@ namespace hb::server
 		// something at zero ("deals nothing"). Pure.
 		[[nodiscard]] static double fold_damage_output_factor(double running, double authored);
 		// Applies a composed output factor, rounded to nearest and NOT floored at 1: the floor is the defender's
-		// rule in mitigated_damage, and 0.0 must still deal nothing. Pure.
+		// rule in the physical resolve, and 0.0 must still deal nothing. Pure.
 		[[nodiscard]] static int scale_damage_output(int raw, double factor);
 
 		// --- a status that ends because of something that happened to or by its carrier ---

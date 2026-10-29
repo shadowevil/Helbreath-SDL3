@@ -1,7 +1,7 @@
 {
   "id": "HB-0628",
   "summary": "Agent bridge: key names, backspace repeat, off-screen widgets, time-of-day arg",
-  "status": "open",
+  "status": "wont_do",
   "severity": "low",
   "owner_area": "client",
   "target_patch": "next",
@@ -13,7 +13,7 @@
   ],
   "author": "test",
   "created": "2026-10-18T04:31:10Z",
-  "updated": "2026-10-21T02:25:31Z",
+  "updated": "2026-10-29T20:15:46Z",
   "links": {
     "commits": [],
     "files": [],
@@ -21,5 +21,5 @@
       "HB-0625"
     ]
   },
-  "body": "More agent bridge gaps from the 2026-10-17 test pass (follow-up to HB-0625): hb_key rejects 'Enter'/'Return' (lowercase only) and its key list lacks 'i'; escape did not close the chat input; hb_key backspace repeat:6 deleted one char; hb_set_time_of_day takes t01 (document or accept 'value'); hb_widgets reports widgets outside the logical view at 150% scale (tabs at y=571 vs 480) with no off-screen / covered_by flag, and hb_click_widget clicks a target outside the window - it should refuse it. Note: HB-0625's button/identity changes only load in sessions started after them.\n"
+  "body": "More agent bridge gaps from the 2026-10-17 test pass (follow-up to HB-0625): hb_key rejects 'Enter'/'Return' (lowercase only) and its key list lacks 'i'; escape did not close the chat input; hb_key backspace repeat:6 deleted one char; hb_set_time_of_day takes t01 (document or accept 'value'); hb_widgets reports widgets outside the logical view at 150% scale (tabs at y=571 vs 480) with no off-screen / covered_by flag, and hb_click_widget clicks a target outside the window - it should refuse it. Note: HB-0625's button/identity changes only load in sessions started after them.\n\n## Won't do 2026-10-29\nUser rule: tickets are for the game only (\"If it's not pertaining to the game, it doesn't deserve a ticket\"); the user confirmed closing this one (\"Yes close those\").\n"
 }

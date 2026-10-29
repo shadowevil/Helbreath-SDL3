@@ -8,6 +8,7 @@
 #include "ui_colors.h"
 #include "ui_controls.h"
 #include "ui_effects.h"
+#include "ui_layout.h" // row_list - the category nav
 
 #include "shared/util/claude_testing.h"
 
@@ -76,9 +77,7 @@ namespace hb::client
 			}
 		};
 
-		static constexpr color background_color = ui_colors::screen_backdrop;
 		static constexpr float round_to_nearest = 0.5f;
-		static constexpr color scrim_color = ui_colors::settings_scrim;
 		static constexpr int no_sound_channel = -1;
 
 		// Chrome bands within the 480-tall UI view (horizontal placement anchors to ui_width()).
@@ -89,11 +88,7 @@ namespace hb::client
 		static constexpr int panel_gap = 14;  // between the nav list and the panel
 		static constexpr int sidebar_w = 150; // the nav column width
 		static constexpr int sidebar_item_gap = 2;
-		static constexpr int sidebar_edge_w = 3;       // the gold edge on the selected entry
 		static constexpr int sidebar_text_inset = 12;
-		static constexpr color sidebar_selected_fill = ui_colors::settings_sidebar_selected_fill;
-		static constexpr color sidebar_fill = ui_colors::settings_sidebar_fill;
-		static constexpr color sidebar_edge = ui_colors::settings_sidebar_edge;
 		static constexpr int back_button_gap = 16; // below the content band
 #ifdef DEF_CLAUDE_TESTING
 		static constexpr int emoji_probe_gap = 8; // spacing inside the dev-only emoji/icon probe strip
@@ -152,7 +147,6 @@ namespace hb::client
 		static constexpr int preview_sample_field_lift = 3; // the field box sits this far above its text row
 		static constexpr int preview_sample_field_w = 130;
 		static constexpr int preview_sample_field_h = 20;
-		static constexpr color preview_sample_field_fill = ui_colors::settings_preview_field_fill;
 		static constexpr int hud_authored_width = 640;  // the HUD art's native width (the fallback when absent)
 		static constexpr int hud_authored_height = 82;
 		static constexpr int hud_portrait_x = 29;      // the inset pieces' HUD-local positions
@@ -171,7 +165,6 @@ namespace hb::client
 		static constexpr int preview_track_y_offset = 28; // below title_y
 		static constexpr int preview_strip_y_offset = 22; // the dim strip behind the track bars, below title_y
 		static constexpr int preview_strip_padding = 12;
-		static constexpr color preview_strip_color = ui_colors::settings_preview_strip;
 		static constexpr int preview_done_y_offset = 2;
 		static constexpr int preview_bar_track = 0; // preview_slider_rect's index for each track bar
 		static constexpr int preview_ui_track = 1;
@@ -249,6 +242,9 @@ namespace hb::client
 #endif
 
 		category m_selected = category::graphics;
+		// the category nav: the kit row list (hover and selection washes, the press picks), laid out once
+		row_list m_nav;
+		[[nodiscard]] rect nav_column() const; // the nav's pane box
 		// the panel scrolls (Graphics already overflows); scroll_view supplies the clip, input and scrollbar
 		scroll_view m_scroll;
 		double m_elapsed = 0.0;

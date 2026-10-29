@@ -6,7 +6,10 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <string>
+#include <string_view>
 
 namespace hb::server
 {
@@ -84,7 +87,80 @@ namespace hb::server
 			return weights;
 		}
 
+		// The hit location names, in game::hit_location order (the combat.location.weights keys).
+		constexpr std::array<std::string_view, hb::shared::game::hit_location_count> location_names = {
+			"body", "legs", "arms", "head", "shield"};
+
+		// HB-0770: combat.hit / .location / .absorb / .block / .critical. The key table has already checked types and
+		// ranges; a missing key keeps its seeded default.
+		void read_physical_rules(const nlohmann::json& combat, physical_rules& rules)
+		{
+			if (combat.contains("hit") && combat["hit"].is_object())
+			{
+				const auto& hit = combat["hit"];
+				rules.chance_min_pct = hit.value("chance_min_pct", rules.chance_min_pct);
+				rules.chance_max_pct = hit.value("chance_max_pct", rules.chance_max_pct);
+				rules.ratio_scale = hit.value("ratio_scale", rules.ratio_scale);
+				rules.base_hit_ratio = hit.value("base_hit_ratio", rules.base_hit_ratio);
+				rules.dex_bonus_above = hit.value("dex_bonus_above", rules.dex_bonus_above);
+				rules.dex_bonus_per_point = hit.value("dex_bonus_per_point", rules.dex_bonus_per_point);
+				if (hit.contains("dodge"))
+				{
+					rules.dodge = read_formula(hit["dodge"], rules.dodge);
+				}
+				rules.dash_hit_ratio_bonus = hit.value("dash_hit_ratio_bonus", rules.dash_hit_ratio_bonus);
+				rules.critical_hit_ratio_bonus = hit.value("critical_hit_ratio_bonus", rules.critical_hit_ratio_bonus);
+				rules.bow_critical_hit_ratio_bonus =
+					hit.value("bow_critical_hit_ratio_bonus", rules.bow_critical_hit_ratio_bonus);
+				rules.behind_dodge_divisor = std::max(1, hit.value("behind_dodge_divisor", rules.behind_dodge_divisor));
+			}
+			if (combat.contains("location") && combat["location"].is_object())
+			{
+				const auto& location = combat["location"];
+				if (location.contains("weights") && location["weights"].is_object())
+				{
+					const auto& weights = location["weights"];
+					for (std::size_t at = 0; at < location_names.size(); ++at)
+					{
+						const std::string name(location_names[at]);
+						rules.location_weights[at] =
+							std::max(0, static_cast<int>(weights.value(name, static_cast<double>(rules.location_weights[at]))));
+					}
+				}
+				rules.shield_off_location_pct = location.value("shield_off_location_pct", rules.shield_off_location_pct);
+			}
+			if (combat.contains("absorb") && combat["absorb"].is_object())
+			{
+				rules.absorb_cap_pct = combat["absorb"].value("cap_pct", rules.absorb_cap_pct);
+			}
+			if (combat.contains("defense") && combat["defense"].is_object())
+			{
+				const auto& defense = combat["defense"];
+				rules.defense_roll_min_pct = defense.value("roll_min_pct", rules.defense_roll_min_pct);
+				rules.defense_flat_cap_pct = defense.value("flat_cap_pct", rules.defense_flat_cap_pct);
+			}
+			if (combat.contains("block") && combat["block"].is_object())
+			{
+				const auto& block = combat["block"];
+				rules.block_skill_bonus_pct = block.value("skill_bonus_pct", rules.block_skill_bonus_pct);
+				rules.block_hard_cap_pct = block.value("hard_cap_pct", rules.block_hard_cap_pct);
+				rules.block_from_behind = block.value("from_behind", rules.block_from_behind);
+			}
+			if (combat.contains("critical") && combat["critical"].is_object())
+			{
+				const auto& critical = combat["critical"];
+				rules.critical_flat_min = critical.value("flat_min", rules.critical_flat_min);
+				rules.critical_flat_level_divisor =
+					std::max(1, critical.value("flat_level_divisor", rules.critical_flat_level_divisor));
+			}
+		}
+
 	} // namespace
+
+	std::string_view hit_location_name(hb::shared::game::hit_location location)
+	{
+		return location_names[static_cast<std::size_t>(location)];
+	}
 
 	std::optional<int> stat_term_value(std::string_view term, const stat_block& stats)
 	{
@@ -109,6 +185,12 @@ namespace hb::server
 
 	int pool_formula::evaluate(const stat_block& stats) const
 	{
+		// never let a pool drop below 1
+		return std::max(1, evaluate_unclamped(stats));
+	}
+
+	int pool_formula::evaluate_unclamped(const stat_block& stats) const
+	{
 		double sum = 0.0;
 		for (const auto& [term, multiplier] : terms)
 		{
@@ -119,8 +201,8 @@ namespace hb::server
 			}
 			sum += static_cast<double>(*value) * multiplier;
 		}
-		// floor to match the original's integer math, and never let a pool drop below 1
-		return std::max(1, static_cast<int>(std::floor(sum)));
+		// floor to match the original's integer math
+		return static_cast<int>(std::floor(sum));
 	}
 
 	combat_config parse_combat_config(const nlohmann::json& combat)
@@ -146,6 +228,7 @@ namespace hb::server
 		config.regen_hp.interval.terms = {{"vit", 0.5}, {"spi", 0.5}};
 		config.regen_sp.amount.terms = {{"spi", 1.0}};
 		config.regen_sp.interval.terms = {{"spi", 1.0}};
+		config.physical.dodge.terms = {{"agi", 2.0}}; // HB-0770: Agility drives dodge (user, 2026-10-28)
 
 		if (!combat.is_object())
 		{
@@ -165,7 +248,6 @@ namespace hb::server
 		}
 		config.attack_swing_ms = combat.value("attack_swing_ms", config.attack_swing_ms);
 		config.dash_flat_bonus = combat.value("dash_flat_bonus", config.dash_flat_bonus);
-		config.critical_flat_bonus = combat.value("critical_flat_bonus", config.critical_flat_bonus);
 		config.corpse_linger_seconds = combat.value("corpse_linger_seconds", config.corpse_linger_seconds);
 		const int min_sight = combat.value("creature_min_sight_range_tiles", config.creature_min_sight_range_tiles);
 		if (min_sight < 0)
@@ -444,14 +526,9 @@ namespace hb::server
 			config.critical_strike_cap_override = strikes.value("cap_override", config.critical_strike_cap_override);
 			config.critical_strikes_unlimited = strikes.value("unlimited", config.critical_strikes_unlimited);
 		}
-		// STR melee scaling + percentage defense mitigation (the 80% cap lives here so it retunes without a rebuild)
+		// STR melee scaling
 		config.str_damage_bonus_max = combat.value("str_damage_bonus_max", config.str_damage_bonus_max);
-		if (combat.contains("defense") && combat["defense"].is_object())
-		{
-			const auto& defense = combat["defense"];
-			config.defense_k = defense.value("k", config.defense_k);
-			config.defense_cap = std::clamp(defense.value("cap", config.defense_cap), 0.0, 1.0);
-		}
+		read_physical_rules(combat, config.physical);
 		return config;
 	}
 

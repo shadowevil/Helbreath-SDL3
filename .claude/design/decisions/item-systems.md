@@ -73,7 +73,7 @@ Interim DESCRIPTION handling: the description text stays OFF the wire (cache del
 carries a `has_description` existence bit so the client shows a placeholder line "description:
 <internal_name>" for items that have one (instead of a blank), replaced by the real text when the cache
 lands. Stacked items render their quantity as a small count badge on the bag icon and a "Quantity: N" tooltip line.
-Bag cap (as built here; SUPERSEDED 2026-10-01 by HB-0282, plans/inventory_limit.md): a stack counted toward
+Bag cap (as built here; SUPERSEDED 2026-10-01 by HB-0282, plans/completed/inventory_limit.md): a stack counted toward
 ground_items.inventory_item_max (default 50) by its FULL quantity (`bag_item_load`, since removed). Today the
 limit counts SLOTS (`bag_slots_used` / `bag_intake_of`): a stack is one slot up to the item's max_stack, worn
 pieces count, currency (gold) takes none, and a pickup takes what fits and leaves the rest on the ground.

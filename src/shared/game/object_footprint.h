@@ -9,7 +9,7 @@
 namespace hb::shared::game
 {
 
-	// Placed-object footprints (HB-0321, .claude/design/plans/object_footprints.md sect. 3): the tiles an object type
+	// Placed-object footprints (HB-0321, .claude/design/plans/completed/object_footprints.md sect. 3): the tiles an object type
 	// blocks, as offsets from its placement tile. Applying one counts it on each tile (map_data::object_block_counts;
 	// the attribute byte is untouched, HB-0757), so objects that share a tile stay blocking until the last of them
 	// is removed. Runtime only: nothing here

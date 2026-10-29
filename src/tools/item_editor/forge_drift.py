@@ -33,7 +33,7 @@ NAME_LOCALE = "enUS"
 # (is_equippable, is_sellable) as bools. Buy prices live per shop (shop_item_costs), so items has none to compare.
 COLUMNS = ("display_id", "color_id", "equip_position", "material_type", "item_type", "item_sub_type",
 	"is_equippable", "max_stack", "max_usage", "max_durability", "damage_min", "damage_max", "defense",
-	"mastery_id", "profession_id", "sex_restriction", "value", "is_sellable", "bind_type", "is_unique", "unique_equipped_limit",
+	"block_chance", "mastery_id", "profession_id", "sex_restriction", "value", "is_sellable", "bind_type", "is_unique", "unique_equipped_limit",
 	"faction_restriction", "is_dyable")
 EFFECT_SLOTS = ("effect_id1", "effect_id2", "effect_id3", "effect_id4")
 NAMED_EFFECT_COLUMNS = ("spell_id", "pet_id", "pet_tier", "gameobject_id", "color_id", "lifetime_seconds")

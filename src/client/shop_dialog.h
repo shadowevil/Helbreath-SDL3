@@ -6,6 +6,7 @@
 #include "inventory_panel.h"  // panel_item (the shared item-surface unit) + render_item_tooltip
 #include "item_drop_target.h" // the Sell tab opts INTO receiving a dropped bag item (-> sell)
 #include "ui_count_stepper.h" // draw_count_readout - a Buy ware's quantity box
+#include "ui_gold_price.h"    // gold_price - every card's price read-out
 #include "ui_item_row.h"      // item_row - the card each ware and sold row draws on
 #include "ui_layout.h"        // row_list - the Buy and Sell card lists
 #include "ui_stepper.h"       // kit_stepper - a Buy ware's quantity
@@ -60,32 +61,6 @@ namespace hb::client
 	{
 		panel_item item;
 		int sale_value = 0;
-	};
-
-	// The gold price read-out the shop cards, the shop confirm and the studying spell book share: price < 0 draws
-	// nothing (not for sale), 0 draws "Free", > 0 the gold coin + the grouped value, red when not `affordable`.
-	class gold_price
-	{
-	public:
-		static void draw(renderer& target, screen_context& ctx, int x, int y, int price, bool affordable = true);
-		[[nodiscard]] static int width(screen_context& ctx, int price); // the same width, 0 when nothing draws
-		// Any currency item the same way gold draws: its icon (centred on the label line) + the amount, so every
-		// currency of a listing reads "<icon> <amount>" on one shared line (HB-0528).
-		static void draw_currency(renderer& target, screen_context& ctx, int x, int y, std::uint32_t currency_item_id,
-		                          std::string_view amount_text, const color& ink);
-		[[nodiscard]] static int currency_width(screen_context& ctx, std::uint32_t currency_item_id,
-		                                        std::string_view amount_text);
-		// the width of an amount (or a fixed label beside a price) in `face`, measured once per bake (text_memo)
-		[[nodiscard]] static int amount_width(font& face, std::string_view amount_text);
-
-	private:
-		static constexpr int no_coin_display_id = -1; // coin_display_id when the currency has no items row
-		static constexpr int coin_gap = 3; // between the coin and the amount
-
-		[[nodiscard]] static int coin_display_id(screen_context& ctx, std::uint32_t currency_item_id);
-		// the icon scaled to the label line height; {0, 0} while its display cannot resolve
-		[[nodiscard]] static std::pair<int, int> coin_dims(screen_context& ctx, std::uint32_t currency_item_id);
-		static constexpr std::size_t amount_width_cache_cap = 512; // past this many the memo starts over
 	};
 
 	// The in-game Shop window: Buy (a search + filter header over the ware list, and a buy-back slot), Sell (a
@@ -215,8 +190,6 @@ namespace hb::client
 		static constexpr int footer_extra = 12;  // separator + padding around the buy-back slot band
 		static constexpr int buyback_slot_top = 6;    // the buy-back slot, down from the footer's separator
 		static constexpr int buyback_label_gap = 10;  // the "Buy Back" heading, left of the slot
-		static constexpr int scroll_gutter = 10; // mirror the scroll_view rail reserve so the price clears the scrollbar
-		static constexpr int empty_hint_lift = 6; // an empty list's hint sits this far above the list's centre
 
 		// the Repair tab: a centre drop box, 50% larger than the original 76 (the icon inside stays native-size)
 		static constexpr int repair_box_size = 114;
@@ -238,9 +211,6 @@ namespace hb::client
 		static constexpr int search_width_percent = 42; // the search field's share of the header row
 		static constexpr int percent_whole = 100;
 		static constexpr std::size_t search_max_chars = 24;
-
-		// the drop cue reads as a banner over the darkened list, so it is drawn at twice the body-bold size
-		static constexpr float sell_overlay_text_scale = 2.0f;
 
 		// One entry card's action controls: the +/- quantity stepper (Buy wares only) + the action button, whose
 		// size is its kit frame's (m_card_button_size, measured once).
@@ -274,6 +244,8 @@ namespace hb::client
 		}
 		static constexpr int search_hint_inset = 6; // the search placeholder, in from the field's left edge
 		item_row m_item_row; // the kit card under every ware and sold row (its fitted names are memoised there)
+		rich_text::paragraph m_empty_notice; // the Buy or Sell list's empty notice (never both on screen)
+		rich_text::paragraph m_drop_cue;     // the Sell list's drop cue line
 
 		void ensure_controls(screen_context& ctx); // build the search field once
 		void layout_header_controls(const rect& header); // place the search field + dropdowns (render + event share)

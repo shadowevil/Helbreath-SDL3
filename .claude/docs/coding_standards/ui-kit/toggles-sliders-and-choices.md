@@ -42,7 +42,7 @@ positions it and feeds it events. A settings row gets the right one by declaring
 - `dropdown`: `set_options`, `set_selected`, `set_bounds`, `natural_width`, `set_visible_count`, `set_enabled`,
   `captures_point`, `close`, `render_closed(target, label_font)`, `render_popup(target, label_font)` (last: it draws unclipped; neither takes a sprite), `handle_event(event,
   changed)`.
-- `tab_strip`: `set_tabs`, `set_badge(index, count)`, `layout(left, top, label_font, tab_sheet)`, `measure_total_width`
+- `tab_strip`: `set_tabs`, `set_badge(index, count)`, `set_pulse(index, amount)` (label-ink glow, 0..1), `layout(left, top, label_font, tab_sheet)`, `measure_total_width`
   (size the panel to seat its tabs), `render(target, tab_sheet, label_font)`, `handle_event` (true when the selection changed).
 - `draw_field_box(target, box, hot, fill)`: the flat dark field with a 1 px border (dropdown box and list,
   segmented frame).
@@ -110,6 +110,31 @@ A new Settings row needs no painter change: declare it in `settings_catalog`. A 
 style or the view, never a second painter.
 
 A row's control may instead be a kit button (HB-0633): set `button` (a `kit_button` the surface owns), `button_label` (its live text) and `button_sheet` (the buttons sheet). `layout_row` seats it right-aligned at its own frame size, vertically centred in the row; `draw_row` draws the label, then the button in the segment face. The surface feeds the button its events and acts on activation, as any kit button. Used by the Settings Hotkeys page (`settings_hotkeys_page`), one per bound action in the XL frame.
+
+## Sentence choice row (`settings_controls.h`, HB-0772)
+
+**Use it when** a choice reads as part of a sentence and its consequence must stay visible: "Show my level to
+[People I've added]", with a line under it saying what the current choice means (privacy, and the same shape for
+party or guild visibility, trade or duel requests, notifications). **Use `settings_row_painter` instead** for a
+settings list: a label, a control in the right-hand column and an optional hint behind a hover marker. The two are
+separate pieces; never bend one into the other.
+
+- `sentence_choice_row::set_text(lead, options, explanations, trail = {})`: resolved text - the lead, one option label
+  per choice, one explanation per choice (rich-text markup allowed) and an optional trailing text after the choice.
+- `layout(y, width, lead_face, explain_faces, metrics)`: unscrolled, from content offset `y`; returns the y below the
+  explanation. The sentence stays on one line when lead + choice (+ trail) fit `width`, else the choice and its trail
+  drop under the lead. Re-run only when the width moved or `choice_moved()`.
+- `place(left, top, width, lead_face, metrics)`: seats the choice's box at the scrolled top (every layout pass, like
+  any control in a scroll view).
+- `layout`, `place` and `draw` take the SAME `sentence_choice_metrics`; keep one `static constexpr` per owner.
+- `draw(target, lead_face, explain_faces, left, top, width, metrics)`: the lead and trail in the panel ink, shadowed, the
+  closed choice, the explanation in `ui_colors::choice_explanation`. The owner draws `choice().render_popup` last and
+  feeds `choice().handle_event` (one list open at a time is the owner's rule across its rows).
+- `sentence_choice_metrics{choice_gap = 6, choice_height = 18, line_gap = 3}`; `choice()`, `lead()` for the agent
+  report.
+
+User: the Social pane's privacy rows (`chat_social_pane`), whose look and bridge widgets (`social.privacy.level`,
+`social.privacy.map`, their `.optionN` items) it kept.
 
 ## Properties and variants
 

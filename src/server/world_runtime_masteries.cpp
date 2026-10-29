@@ -8,6 +8,7 @@
 #include "shared/game/ranged_attack.h"
 #include "shared/game/skill_curve.h"
 #include "shared/game/spell.h"
+#include "shared/game/swing_mastery.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -23,6 +24,20 @@
 
 namespace hb::server
 {
+
+	namespace
+	{
+		// The shared swing rule's view of an item definition; the callers skip a broken item before asking.
+		hb::shared::game::swing_item swing_item_of(const item_definition& def, bool broken)
+		{
+			return {.held = true,
+			        .item_type = def.item_type,
+			        .damage_max = def.damage_max,
+			        .mastery_id = def.mastery_id,
+			        .ranged = hb::shared::game::is_ranged_weapon(def.item_type, def.ammo_sub_type),
+			        .broken = broken};
+		}
+	} // namespace
 
 	void world_runtime::load_mastery_roster()
 	{
@@ -161,6 +176,7 @@ namespace hb::server
 		unit.ops.push_back(mastery_row_overwrite(session.character_id, mastery_id, value, progress));
 		enqueue_player_unit(session.character_id, std::move(unit));
 		send_character_masteries(session);
+		invalidate_combat_profile(session); // HB-0770: hit ratio and block chance read the masteries
 		return true;
 	}
 
@@ -224,6 +240,7 @@ namespace hb::server
 		}
 		hb::shared::net::character_mastery_entry& held = held_mastery(session, mastery_id);
 		const mastery_advance after = advance_mastery(held.mastery, held.progress, units, cost->second);
+		const std::uint8_t before_mastery = held.mastery;
 		if (after.mastery == held.mastery && after.progress == held.progress)
 		{
 			return false; // already at 100: nothing moved, nothing to send
@@ -232,7 +249,19 @@ namespace hb::server
 		held.progress = after.progress;
 		session.masteries_unsaved.insert(held.mastery_id);
 		session.masteries_unsent = true;
+		if (after.mastery != static_cast<int>(before_mastery))
+		{
+			invalidate_combat_profile(session); // HB-0770: hit ratio and block chance read the masteries
+		}
 		return true;
+	}
+
+	int world_runtime::mastery_value(const client_session& session, int mastery_id) const
+	{
+		const auto found = std::ranges::find_if(session.masteries,
+		                                        [mastery_id](const hb::shared::net::character_mastery_entry& held)
+		                                        { return held.mastery_id == mastery_id; });
+		return found != session.masteries.end() ? static_cast<int>(found->mastery) : 0;
 	}
 
 	int world_runtime::mastery_for_gain(mastery_gain_type gain, int element) const
@@ -261,14 +290,20 @@ namespace hb::server
 				continue;
 			}
 			const item_definition* weapon = m_items.definition_of(static_cast<int>(worn.item_id));
-			if (weapon != nullptr && weapon->item_type == static_cast<int>(hb::shared::game::item_type::weapon) &&
-			    !hb::shared::game::is_ranged_weapon(weapon->item_type, weapon->ammo_sub_type) &&
-			    weapon->damage_max > 0)
+			// Melee only here: the bow is not drawn (bow_drawn false), the shared rule picks the swinging weapon.
+			if (weapon != nullptr && hb::shared::game::trains_swing(swing_item_of(*weapon, false), false))
 			{
 				return weapon->mastery_id;
 			}
 		}
 		return hand_to_hand_mastery_id;
+	}
+
+	bool world_runtime::critical_mastery_full(const client_session& session, const item_definition* bow) const
+	{
+		const int mastery_id =
+			bow != nullptr ? hb::shared::game::swing_mastery_id(swing_item_of(*bow, false), true) : melee_mastery_of(session);
+		return hb::shared::game::critical_mastery_full(mastery_value(session, mastery_id));
 	}
 
 	const item_definition* world_runtime::equipped_shield(const client_session& session) const
@@ -290,11 +325,18 @@ namespace hb::server
 
 	void world_runtime::note_blow_on_shield(client_session& victim)
 	{
-		// Gain 1 (block): a hit through the shield is an attempt. A blocked blow (+2) needs a block roll, which does
-		// not exist yet; it would sit where the blow resolves, before apply_health_delta.
+		// Gain 1 (block): a hit through the shield is an attempt; a blocked blow is note_blow_blocked's +2.
 		if (const item_definition* shield = equipped_shield(victim))
 		{
 			static_cast<void>(raise_mastery(victim, shield->mastery_id, mastery_units_attempt));
+		}
+	}
+
+	void world_runtime::note_blow_blocked(client_session& victim)
+	{
+		if (const item_definition* shield = equipped_shield(victim))
+		{
+			static_cast<void>(raise_mastery(victim, shield->mastery_id, mastery_units_success));
 		}
 	}
 

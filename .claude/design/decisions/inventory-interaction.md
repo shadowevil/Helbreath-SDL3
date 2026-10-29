@@ -1,6 +1,6 @@
 # item system direction: inventory interaction (hit-test, drag, tooltip)
 
-_Split out of `.claude/design/decisions.md` to keep the ledger lean; this is still part of the decisions ledger - update it here when this decision evolves. Index: `.claude/design/decisions.md`._
+_Index: `.claude/design/decisions.md`._
 
 - **Inventory item interaction: pixel-perfect, hold-to-inspect, drag-to-arrange** (2026-06-28): items on the
   panel are interactive. Hit-testing is PIXEL-PERFECT against the pack icon's silhouette via `item_hitmask`
@@ -35,7 +35,7 @@ _Split out of `.claude/design/decisions.md` to keep the ledger lean; this is sti
 ## the inventory window and the stack-count badge (2026-09-30 wave 3, batch w3c2)
 
 _Moved from `inventory_dialog.*` comments (HB-0168). The window as a drag source and target is `ui-window-system.md`;
-the silhouette mask is `hit-testing.md`; the tooltip's look is `plans/spells.md` 4.28. This section holds what is
+the silhouette mask is `hit-testing.md`; the tooltip's look is `plans/partial/spells.md` 4.28. This section holds what is
 particular to the chest window's drawing and drag lifecycle._
 
 - **The count badge is measured against the icon's ACTUAL OPAQUE art, not the frame or the design box.** The atlas is

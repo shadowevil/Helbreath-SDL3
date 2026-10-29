@@ -1,5 +1,7 @@
 # 0011 - handoff_verify.ps1 hardcodes the dev servers' own ports, so it cannot run while they are up
 
+> **Status (2026-10-29, HB-0773 sweep): UNKNOWN - `handoff_verify.ps1` was replaced by `handoff_verify.py` (via `verify_servers.py`); whether it still uses the dev servers' ports was not re-read.**
+
 Logged 2026-09-05. Hit for real by the server agent during the player-state streaming work: the
 script reported a failure that was a PORT COLLISION, not a defect in the code under test.
 

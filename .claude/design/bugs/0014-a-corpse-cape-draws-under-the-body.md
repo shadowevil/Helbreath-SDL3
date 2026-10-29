@@ -1,5 +1,7 @@
 # 0014 - a dead player's cape draws UNDER the body instead of lying over it
 
+> **Status (2026-10-29, HB-0773 sweep): UNKNOWN - the cape draw order on a corpse was not re-checked.**
+
 Logged 2026-09-05, reported by the user while testing player-versus-player death, and traced to the
 cause by the PM before filing.
 

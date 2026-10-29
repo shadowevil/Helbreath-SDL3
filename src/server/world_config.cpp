@@ -39,6 +39,7 @@ namespace hb::server
 		constexpr double whole = 1.0;           // a fraction or a chance tops out here
 		constexpr double percent_whole = 100.0; // and a percent here
 		constexpr double amount_high = 1'000'000.0;  // points, damage, counts
+		constexpr double block_skill_bonus_high = 1000.0; // a shield's block may be raised up to ten-fold by skill
 		constexpr double factor_low = 0.01;          // a factor that divides may not be zero
 		constexpr double factor_high = 1000.0;
 		constexpr double tiles_high = 200.0;         // no map distance is longer
@@ -226,6 +227,72 @@ namespace hb::server
 			                            "Who drives how often a tick fires: shares that sum to 1.0."));
 		}
 
+		// HB-0770: the physical blow rules (combat_stats_contract.md sect. 2.2).
+		void add_physical_keys(std::vector<key_spec>& keys, const physical_rules& seeded)
+		{
+			keys.push_back(integer_key("combat.hit.chance_min_pct", seeded.chance_min_pct, 0.0, percent_whole,
+			                           reload_class::live, "The least chance a blow has to hit, whatever the dodge.", "%"));
+			keys.push_back(integer_key("combat.hit.chance_max_pct", seeded.chance_max_pct, 0.0, percent_whole,
+			                           reload_class::live, "The most chance a blow has to hit; 100 = a sure hit.", "%"));
+			keys.push_back(above(integer_key("combat.hit.ratio_scale", seeded.ratio_scale, 0.0, amount_high,
+			                                 reload_class::live,
+			                                 "Hit chance = hit ratio / dodge x this (equal ratio and dodge hit this often).",
+			                                 "%")));
+			keys.push_back(integer_key("combat.hit.base_hit_ratio", seeded.base_hit_ratio, 0.0, amount_high,
+			                           reload_class::live, "The hit ratio every player swings with before skill and gear."));
+			keys.push_back(integer_key("combat.hit.dex_bonus_above", seeded.dex_bonus_above, 0.0, stat_cap_per_high,
+			                           reload_class::live, "DEX above this adds to hit ratio."));
+			keys.push_back(number_key("combat.hit.dex_bonus_per_point", seeded.dex_bonus_per_point, 0.0, weight_high,
+			                          reload_class::live, "Hit ratio per DEX point above the threshold."));
+			keys.push_back(stat_map_key("combat.hit.dodge", seeded.dodge.terms, weight_high, reload_class::live,
+			                            "Player dodge = sum of (stat or level) x weight, floored; gear adds to it and the total is at least 1."));
+			keys.push_back(integer_key("combat.hit.dash_hit_ratio_bonus", seeded.dash_hit_ratio_bonus, 0.0, amount_high,
+			                           reload_class::live, "Hit ratio a dash adds."));
+			keys.push_back(integer_key("combat.hit.critical_hit_ratio_bonus", seeded.critical_hit_ratio_bonus, 0.0,
+			                           amount_high, reload_class::live, "Hit ratio a melee critical adds."));
+			keys.push_back(integer_key("combat.hit.bow_critical_hit_ratio_bonus", seeded.bow_critical_hit_ratio_bonus,
+			                           0.0, amount_high, reload_class::live, "Hit ratio a critical bow shot adds."));
+			keys.push_back(integer_key("combat.hit.behind_dodge_divisor", seeded.behind_dodge_divisor, 1.0, percent_whole,
+			                           reload_class::live, "A blow from behind (both facing one way) divides dodge by this."));
+			key_spec weights = make_key("combat.location.weights", value_kind::number_map, nlohmann::json::object(),
+			                            reload_class::live,
+			                            "How often each place is struck on a player; the shield joins only when one is "
+			                            "worn, and the others share its part.");
+			for (std::size_t at = 0; at < seeded.location_weights.size(); ++at)
+			{
+				const std::string name(hit_location_name(static_cast<hb::shared::game::hit_location>(at)));
+				weights.fallback[name] = seeded.location_weights[at];
+				weights.map_terms.push_back(name);
+			}
+			weights.low = 0.0;
+			weights.high = amount_high;
+			keys.push_back(std::move(weights));
+			keys.push_back(integer_key("combat.location.shield_off_location_pct", seeded.shield_off_location_pct, 0.0,
+			                           percent_whole, reload_class::live,
+			                           "The share of a worn shield's defense that guards every other place struck.", "%"));
+			keys.push_back(integer_key("combat.absorb.cap_pct", seeded.absorb_cap_pct, 0.0, percent_whole,
+			                           reload_class::live, "The most of a blow item and status absorb take, together.",
+			                           "%"));
+			keys.push_back(integer_key("combat.defense.roll_min_pct", seeded.defense_roll_min_pct, 0.0, percent_whole,
+			                           reload_class::live,
+			                           "A blow's flat defense is rolled between this share of the cut and all of it.", "%"));
+			keys.push_back(integer_key("combat.defense.flat_cap_pct", seeded.defense_flat_cap_pct, 0.0, percent_whole,
+			                           reload_class::live, "The most of a blow's damage the flat defense can take.", "%"));
+			keys.push_back(integer_key("combat.block.skill_bonus_pct", seeded.block_skill_bonus_pct, 0.0,
+			                           block_skill_bonus_high, reload_class::live,
+			                           "How much Shield skill raises a shield's own block chance at full skill.",
+			                           "% of the shield's value"));
+			keys.push_back(integer_key("combat.block.hard_cap_pct", seeded.block_hard_cap_pct, 0.0, percent_whole,
+			                           reload_class::live, "The most block chance ever reaches, bonuses included.", "%"));
+			keys.push_back(switch_key("combat.block.from_behind", seeded.block_from_behind, reload_class::live,
+			                          "Whether a blow from behind can be blocked."));
+			keys.push_back(integer_key("combat.critical.flat_min", seeded.critical_flat_min, 0.0, amount_high,
+			                           reload_class::live, "The least flat damage a player's critical adds.", "HP"));
+			keys.push_back(integer_key("combat.critical.flat_level_divisor", seeded.critical_flat_level_divisor, 1.0,
+			                           amount_high, reload_class::live,
+			                           "A player's critical adds level / this, when that beats the minimum."));
+		}
+
 		void add_combat_keys(std::vector<key_spec>& keys)
 		{
 			const combat_config seeded = parse_combat_config(nlohmann::json::object());
@@ -243,8 +310,6 @@ namespace hb::server
 			                           "ms"));
 			keys.push_back(integer_key("combat.dash_flat_bonus", seeded.dash_flat_bonus, 0.0, amount_high,
 			                           reload_class::live, "Flat damage added to a dash attack.", "HP"));
-			keys.push_back(integer_key("combat.critical_flat_bonus", seeded.critical_flat_bonus, 0.0, amount_high,
-			                           reload_class::live, "Flat damage added to a critical attack.", "HP"));
 			keys.push_back(integer_key("combat.critical_strikes.cap_override", seeded.critical_strike_cap_override, 0.0,
 			                           static_cast<double>(std::numeric_limits<std::uint8_t>::max()), reload_class::live,
 			                           "Critical strikes every character may hold, at any level; 0 = one per 10 levels. "
@@ -302,10 +367,7 @@ namespace hb::server
 			                           "The most one stat may hold. A reload never lowers it below what a character holds."));
 			keys.push_back(number_key("combat.str_damage_bonus_max", seeded.str_damage_bonus_max, 0.0, percent_whole,
 			                          reload_class::live, "Melee damage bonus at the STR cap (1.0 = +100%)."));
-			keys.push_back(integer_key("combat.defense.k", seeded.defense_k, 1.0, amount_high, reload_class::live,
-			                           "Mitigation = defense / (defense + k), up to the cap; a larger k weakens defense."));
-			keys.push_back(number_key("combat.defense.cap", seeded.defense_cap, 0.0, whole, reload_class::live,
-			                          "The most damage defense can remove (0.8 = 80%)."));
+			add_physical_keys(keys, seeded.physical);
 			keys.push_back(switch_key("combat.pvp.traveler_immunity", seeded.pvp.traveler_immunity, reload_class::live,
 			                          "A traveler neither deals nor takes player damage."));
 			keys.push_back(switch_key("combat.pvp.civilian_immunity", seeded.pvp.civilian_immunity, reload_class::live,
@@ -697,6 +759,25 @@ namespace hb::server
 	{
 		std::vector<std::string> faults;
 		check_ordered(document, "combat.hand.base_damage.min", "combat.hand.base_damage.max", faults);
+		check_ordered(document, "combat.hit.chance_min_pct", "combat.hit.chance_max_pct", faults);
+		// HB-0770: a player with no shield must still have somewhere to be struck.
+		if (const nlohmann::json* weights = config::key_table::value_at(document, "combat.location.weights");
+		    weights != nullptr && weights->is_object())
+		{
+			double armor_weight = 0.0;
+			for (const hb::shared::game::hit_location location : hb::shared::game::armor_hit_locations)
+			{
+				const std::string name(hit_location_name(location));
+				if (weights->contains(name) && (*weights)[name].is_number())
+				{
+					armor_weight += (*weights)[name].get<double>();
+				}
+			}
+			if (armor_weight <= 0.0)
+			{
+				faults.push_back("'combat.location.weights' gives body, legs, arms and head no weight");
+			}
+		}
 		for (const std::string_view pool : {"hp", "mp", "sp"})
 		{
 			const std::string prefix = std::format("combat.regen.{}.", pool);
@@ -1031,6 +1112,22 @@ namespace hb::server
 		          per_class[static_cast<std::size_t>(reload_class::restart)]);
 		check(described && faults.empty() && unknown.empty() && cross_check_world_config(defaults).empty(),
 		      "world config: every key has a description, and the defaults pass every check");
+
+		// HB-0770: the three retired defense keys are reported as read by nothing; a base block cap above the hard
+		// cap is refused.
+		const nlohmann::json retired = {
+			{"combat", {{"critical_flat_bonus", 0}, {"defense", {{"k", 60}, {"cap", 0.8}}}}}};
+		std::vector<std::string> retired_faults;
+		std::vector<std::string> retired_unknown;
+		table.check(retired, "retired", retired_faults, retired_unknown);
+		const auto reported = [&retired_unknown](std::string_view path)
+		{
+			return std::ranges::any_of(retired_unknown, [path](const std::string& entry)
+			                           { return entry.find(path) != std::string::npos; });
+		};
+		check(retired_faults.empty() && reported("'combat.critical_flat_bonus'") && reported("'combat.defense.k'") &&
+		          reported("'combat.defense.cap'") && !reported("'combat.defense.roll_min_pct'"),
+		      "world config: the retired combat.defense k and cap and combat.critical_flat_bonus are reported unknown");
 
 		// ONE SOURCE OF DEFAULTS: the table's defaults build exactly what the parsers seed on an empty file.
 		const world_config seeded = build_world_config(nlohmann::json::object());

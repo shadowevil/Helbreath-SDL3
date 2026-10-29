@@ -95,8 +95,11 @@ namespace hb::server
 		      "swing wire: attacker, target, outcome, attack_type, damage, killed - little-endian, in that order");
 		check(static_cast<int>(net::swing_outcome::landed) == 0 && static_cast<int>(net::swing_outcome::evaded) == 1 &&
 		          static_cast<int>(net::swing_outcome::missed) == 2 && static_cast<int>(net::swing_outcome::cancelled) == 3 &&
-		          net::attack_hit_pending == 3,
-		      "swing wire: outcomes landed 0, evaded 1, missed 2, cancelled 3; attack_event hit pending is 3");
+		          static_cast<int>(net::swing_outcome::dodged) == 4 && static_cast<int>(net::swing_outcome::blocked) == 5 &&
+		          net::swing_outcome_last == static_cast<std::uint8_t>(net::swing_outcome::blocked) && net::attack_hit_pending == 3 &&
+		          net::attack_hit_dodged == 4 && net::attack_hit_blocked == 5,
+		      "swing wire: outcomes landed 0, evaded 1, missed 2, cancelled 3, dodged 4, blocked 5 (the last); attack_event "
+		      "hit pending is 3; ranged_impact dodged 4, blocked 5");
 
 		// Refusals: count 0, an unknown outcome, a short entry, a trailing byte, a count over the cap.
 		const auto with = [&packed](std::size_t index, std::uint8_t value)
@@ -107,7 +110,8 @@ namespace hb::server
 		};
 		constexpr std::size_t count_at = net::message_id_size;
 		constexpr std::size_t first_outcome_at = header_bytes + 2 * sizeof(std::uint32_t);
-		constexpr std::uint8_t unknown_outcome = 4;
+		// the first value past the last outcome (HB-0770 made 4 dodged and 5 blocked)
+		constexpr auto unknown_outcome = static_cast<std::uint8_t>(static_cast<int>(net::swing_outcome_last) + 1);
 		net::message short_one = packed;
 		short_one.payload.pop_back();
 		net::message trailing = packed;
@@ -398,6 +402,19 @@ namespace hb::server
 		const bool unlimited_was = sim.m_combat.critical_strikes_unlimited;
 		sim.m_combat.critical_strikes_unlimited = false;
 		player.critical_strikes = 1;
+		// HB-0774: below full mastery a critical request goes out as a basic swing and keeps the held charge.
+		constexpr int partial_mastery = net::mastery_max - 1;
+		check(sim.set_mastery(player, trained_mastery_id, partial_mastery, 0), "pending swings: the sword's mastery is set");
+		at += between_swings;
+		mark = mark_now();
+		swing(at, attack_type_critical);
+		const bool charge_kept = player.critical_strikes == 1;
+		sim.resolve_pending_swings(at + swing_seconds);
+		seen = self_test_swing_resolutions(player, mark);
+		check(charge_kept && !seen.empty() && seen.front().attack_type == attack_type_basic,
+		      "pending swings: a critical below full mastery lands as a basic swing and keeps the held charge");
+		check(sim.set_mastery(player, trained_mastery_id, net::mastery_max, 0),
+		      "pending swings: the sword's mastery is raised to full");
 		at += between_swings;
 		hp_before = target().current_hp;
 		mark = mark_now();

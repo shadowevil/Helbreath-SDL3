@@ -5,7 +5,7 @@
 #include "rich_text.h"
 #include "screen.h"       // screen_context (fonts, ui kit, content cache) + events
 #include "sprite_collection.h"
-#include "ui_colors.h" // role_color
+#include "ui_colors.h" // gold_label, the role line
 #include "ui_typewriter.h"
 
 #include "shared/game/dialogue.h" // offering_kind
@@ -175,17 +175,10 @@ namespace hb::client
 		// typewriter beat: a silent hold, a quick reveal, a slow caret (see .claude/design/decisions/npc-dialogue.md)
 		static constexpr double typewriter_hold_seconds = 0.5;
 		static constexpr double typewriter_chars_per_second = 60.0;
-		static constexpr int caret_blink_ms = 1000;
-		static constexpr int caret_width = 6;
-		static constexpr int caret_height_inset = 2; // the caret block is the line height minus this
-
-		static constexpr int button_label_pad = 8; // a kit button label keeps at least this much air per side
 
 		// client chrome labels (lang.json); choice labels are server content and never come from here
 		static constexpr std::string_view back_label_id = "npc.action.back";
 		static constexpr std::string_view leave_label_id = "npc.action.leave";
-
-		static constexpr color role_color = ui_colors::gold_label;
 
 		screen_context& m_context;
 		sprite_collection m_portraits{"npc_portraits"};
@@ -208,7 +201,6 @@ namespace hb::client
 		std::vector<bar_button> m_button_specs;
 
 		ui_typewriter m_typewriter;
-		double m_caret_seconds = 0.0; // the caret blink clock (runs while active)
 
 		// layout cache keys: rebuilt when the content generation, the window width, or the anchor moves
 		bar_layout m_layout;

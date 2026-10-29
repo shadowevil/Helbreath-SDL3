@@ -668,19 +668,13 @@ namespace hb::client
 		target.draw_text_quads(atlas, quads, additive);
 	}
 
-	void font::draw_text_pixels(renderer& target, std::string_view text, int x, int y, const color& text_color)
+	void font::append_pixel_run(std::string_view text, int x, int y, const color& text_color,
+	                            std::vector<text_quad>& out) const
 	{
-		bake_if_pending();
-		if (m_atlas == nullptr)
-		{
-			return;
-		}
 		// atlas pixels per logical font unit: offsets and advances are logical, sources are atlas pixels
 		const float to_pixels = m_atlas_scale;
 		const float baseline = static_cast<float>(y) + std::round(m_ascent * to_pixels);
 		float pen = static_cast<float>(x);
-		std::vector<text_quad>& quads = run_scratch();
-		quads.clear();
 		for (const char character : text)
 		{
 			const glyph* current = find_glyph(character);
@@ -692,11 +686,41 @@ namespace hb::client
 			{
 				const float glyph_x = std::round(pen + current->x_offset * to_pixels);
 				const float glyph_y = std::round(baseline + current->y_offset * to_pixels);
-				quads.push_back(text_quad{current->source, glyph_x, glyph_y, static_cast<float>(current->source.width),
-				                          static_cast<float>(current->source.height), text_color});
+				out.push_back(text_quad{current->source, glyph_x, glyph_y, static_cast<float>(current->source.width),
+				                        static_cast<float>(current->source.height), text_color});
 			}
 			pen += current->advance * to_pixels;
 		}
+	}
+
+	void font::draw_text_pixels(renderer& target, std::string_view text, int x, int y, const color& text_color)
+	{
+		bake_if_pending();
+		if (m_atlas == nullptr)
+		{
+			return;
+		}
+		std::vector<text_quad>& quads = run_scratch();
+		quads.clear();
+		append_pixel_run(text, x, y, text_color, quads);
+		target.draw_text_quads(*m_atlas, quads, false);
+	}
+
+	void font::draw_text_pixels_shadowed(renderer& target, std::string_view text, int x, int y,
+	                                     const color& text_color, const color& shadow_color, int shadow_step)
+	{
+		bake_if_pending();
+		if (m_atlas == nullptr)
+		{
+			return;
+		}
+		std::vector<text_quad>& quads = run_scratch();
+		quads.clear();
+		// the same three passes, in the same order, as append_shadow_passes
+		append_pixel_run(text, x, y + shadow_step, shadow_color, quads);
+		append_pixel_run(text, x + shadow_step, y + shadow_step, shadow_color, quads);
+		append_pixel_run(text, x + shadow_step, y, shadow_color, quads);
+		append_pixel_run(text, x, y, text_color, quads);
 		target.draw_text_quads(*m_atlas, quads, false);
 	}
 

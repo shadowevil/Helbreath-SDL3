@@ -64,6 +64,10 @@ namespace hb::client
 				return "missed";
 			case hb::shared::net::swing_outcome::cancelled:
 				return "cancelled";
+			case hb::shared::net::swing_outcome::dodged:
+				return "dodged";
+			case hb::shared::net::swing_outcome::blocked:
+				return "blocked";
 			}
 			return "unknown";
 		}

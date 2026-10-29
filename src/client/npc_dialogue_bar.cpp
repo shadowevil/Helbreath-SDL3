@@ -202,7 +202,6 @@ namespace hb::client
 		{
 			// authored dialogue may be formatted (all_syntax); the reveal counts what reads, never the markup
 			m_typewriter.begin(rich_text::visible_units(rich_text::parse(body_text, {}, rich_text::all_syntax)));
-			m_caret_seconds = 0.0;
 			m_layout_dirty = true;
 		}
 		const bool buttons_changed =
@@ -405,22 +404,11 @@ namespace hb::client
 
 		// each button is the smallest kit frame (m -> l -> xl) that fits its label: the art draws at native size
 		layout.buttons = m_button_specs;
-		static constexpr std::array<ui_widgets::button_width, 3> kit_widths = {
-			ui_widgets::button_width::m, ui_widgets::button_width::l, ui_widgets::button_width::xl};
 		int row_w = 0;
 		int btn_h_max = 0;
 		for (bar_button& button : layout.buttons)
 		{
-			const int label_w = m_context.font_label.measure_text(button.label);
-			button.width = kit_widths.back(); // widest as the fallback for very long labels
-			for (const ui_widgets::button_width width : kit_widths)
-			{
-				if (ui_widgets::button_preset_size(width).width >= label_w + 2 * button_label_pad)
-				{
-					button.width = width;
-					break;
-				}
-			}
+			button.width = fit_button_width(m_context.font_label.measure_text(button.label));
 			const ui_widgets::button_size chosen = ui_widgets::button_preset_size(button.width);
 			button.area.width = chosen.width;
 			button.area.height = chosen.height;
@@ -586,7 +574,6 @@ namespace hb::client
 			return;
 		}
 		m_typewriter.update(step_seconds);
-		m_caret_seconds += step_seconds;
 		// re-resolve only when a live cache push bumped the generation, not every frame
 		const bool combatant = m_is_combatant && m_is_combatant();
 		if (content_revision() != m_last_content_generation || combatant != m_last_combatant)
@@ -652,7 +639,7 @@ namespace hb::client
 		m_context.font_label.draw_text_shadowed(
 			target, m_role_text,
 			m_layout.text_x + m_context.font_title.measure_text(m_name_text) + bar_role_gap,
-			m_layout.name_y + bar_role_baseline_nudge, role_color, ui_colors::text_shadow);
+			m_layout.name_y + bar_role_baseline_nudge, ui_colors::gold_label, ui_colors::text_shadow);
 
 		// the message, wrapped, revealed by the typewriter; the caret block trails the reveal head and
 		// parks at the end, blinking slowly throughout
@@ -663,14 +650,7 @@ namespace hb::client
 			                         static_cast<float>(m_layout.msg_y), ui_colors::panel_body, ui_colors::text_shadow,
 			                         m_typewriter.visible_count());
 		const int caret_x = static_cast<int>(head.x) + (m_typewriter.visible_count() > 0 ? portrait_frame_px : 0);
-		const int caret_y = static_cast<int>(head.y);
-		const int caret_ms = static_cast<int>(m_caret_seconds * hb::shared::units::milliseconds_per_second);
-		const bool caret_on = (caret_ms % (2 * caret_blink_ms)) < caret_blink_ms;
-		if (caret_on)
-		{
-			target.fill_rect(rect{caret_x, caret_y, caret_width, line_h - caret_height_inset},
-			                 ui_colors::gold_title);
-		}
+		m_typewriter.draw_caret(target, caret_x, static_cast<int>(head.y), line_h, ui_colors::gold_title);
 
 		// the buttons (offerings / choices + Leave), inside the panel along the interior bottom
 		sprite& buttons_sprite = m_context.ui_widgets[ui_widgets::buttons];

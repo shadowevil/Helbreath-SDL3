@@ -1,6 +1,6 @@
 # documentation structure: index files plus sidecar directories (2026-09-03, user-directed)
 
-_Split out of `.claude/design/decisions.md` to keep the ledger lean; this is still part of the decisions ledger - update it here when this decision evolves. Index: `.claude/design/decisions.md`._
+_Index: `.claude/design/decisions.md`._
 
 Docs are structured as an **index file plus a sidecar directory**, so a lookup costs one small file
 instead of a monolith. How to comply - the assessment questions, the pattern, index-entry rules,
@@ -34,6 +34,5 @@ cannot be undone - is never demoted to a pointer; it stays stated in full in `CL
 file every session loads (*amended 2026-10-20, HB-0702: the global `~/.claude/CLAUDE.md` also loads in every session and agent, so two files auto-load and a binding rule must be readable in one of them - `documentation_standards.md` sect. 4*). And nothing is duplicated: an index points, it never restates, because two
 copies of a fact disagree within a week and nobody can tell which is current.
 
-**A plan leaves `.claude/design/plans/` when its work is done**, with anything durable extracted to
-`.claude/docs/` first (`working/reference/` is gitignored, so retiring a doc whole would drop that content out
-of the repo). The label and the location have to agree.
+**A finished plan moves to `plans/completed/` (partly built: `plans/partial/`)** - `documentation_standards.md` sect. 7; anything durable is extracted to
+`.claude/docs/` first, and label and location must agree. (Amended 2026-10-29, HB-0773: the 2026-09-03 wording, "a plan LEAVES plans/ when its work is done", was superseded by the 2026-09-05 `completed/` ruling, which exists because `working/reference/` is gitignored and a retired plan dropped out of the repo.)

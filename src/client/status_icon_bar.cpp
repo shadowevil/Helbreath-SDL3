@@ -300,7 +300,7 @@ namespace hb::client
 			return values;
 		}
 		values.emplace_back("remaining", spell_text::duration_text(remaining_ms_of(which.remaining_seconds)));
-		values.emplace_back("defense_bonus", std::to_string(row->defense_bonus));
+		values.emplace_back("physical_absorb_pct", std::to_string(row->physical_absorb_pct));
 		// percent stopped, not percent taken (legacy world 0078 inverted the column's meaning)
 		values.emplace_back("magic_protection_pct", std::to_string(row->magic_protection_pct));
 		values.emplace_back("stacks", std::to_string(static_cast<int>(which.entry.stacks)));
@@ -357,89 +357,27 @@ namespace hb::client
 
 		const std::vector<std::pair<std::string, std::string>> values = description_values(which);
 		// the server's sentence escaped, its values in the "value" colour: one rich-text block, laid out once here
-		const rich_text::faces desc_faces{body_font, nullptr, nullptr, nullptr, ts::item_desc_scale};
-		const rich_text::block desc = rich_text::layout(
-			rich_text::parse(spell_text::weave_markup(display_desc, values), {}, rich_text::all_syntax), desc_faces,
-			ts::desc_wrap);
-
-		const bool has_name = !display_name.empty();
-		const bool has_stats = !remaining_str.empty() || !stacks_str.empty();
-		const bool has_desc = !desc.rows.empty();
-		if (!has_name && !has_stats && !has_desc)
+		const ts::section_faces section_faces{.name = name_font,
+		                                      .name_scale = ts::item_name_scale,
+		                                      .stat = stat_font,
+		                                      .stat_scale = ts::item_stat_scale,
+		                                      .desc = rich_text::faces{body_font, nullptr, nullptr, nullptr,
+		                                                               ts::item_desc_scale}};
+		ts::sections content;
+		content.name = display_name;
+		content.stats = {{remaining_str}, {stacks_str}};
+		content.desc = rich_text::layout(
+			rich_text::parse(spell_text::weave_markup(display_desc, values), {}, rich_text::all_syntax),
+			section_faces.desc, ts::desc_wrap);
+		const rect size = ts::measure_sections(section_faces, content);
+		if (size.width <= 0)
 		{
 			return;
 		}
-
-		const int name_h = ts::scaled_height(name_font, ts::item_name_scale);
-		const int stat_h = ts::scaled_height(stat_font, ts::item_stat_scale);
-
-		int content_w = has_name ? ts::scaled_width(name_font, display_name, ts::item_name_scale) : 0;
-		content_w = std::max(content_w, ts::template_width(stat_font, remaining_str, ts::item_stat_scale));
-		content_w = std::max(content_w, ts::template_width(stat_font, stacks_str, ts::item_stat_scale));
-		for (const rich_text::row& line : desc.rows)
-		{
-			content_w = std::max(content_w, line.width);
-		}
-		content_w = std::min(content_w, ts::max_content_width);
-
-		int box_h = ts::pad_y;
-		if (has_name)
-		{
-			box_h += name_h;
-		}
-		if (has_stats)
-		{
-			box_h += (has_name ? ts::section_gap : 0) + (remaining_str.empty() ? 0 : stat_h) +
-			         (stacks_str.empty() ? 0 : stat_h);
-		}
-		if (has_desc)
-		{
-			box_h += 2 * ts::section_gap + ts::divider_thickness + desc.height;
-		}
-		box_h += ts::pad_y;
-		const int box_w = content_w + 2 * ts::pad_x;
-
-		// clamped like the item and spell tooltips; outside any UI-scale scope this is the plain clamp
-		const overlay_bounds x_range =
-			cursor_overlay_bounds(overlay_scale, m_context.mouse_x, box_w, m_context.target.ui_width());
-		const overlay_bounds y_range = cursor_overlay_bounds(overlay_scale, m_context.mouse_y, box_h, native_height);
-		const int box_x = std::clamp(m_context.mouse_x + ts::cursor_offset, x_range.low, x_range.high);
-		// the row sits near the view's bottom, so the box prefers to go up from the pointer
-		const int box_y = std::clamp(m_context.mouse_y - box_h - ts::cursor_offset, y_range.low, y_range.high);
-
-		tooltip_style::draw_box(target, rect{box_x, box_y, box_w, box_h});
-
-		const int text_x = box_x + ts::pad_x;
-		int y = box_y + ts::pad_y;
-		if (has_name)
-		{
-			name_font.draw_text_scaled(target, display_name, static_cast<float>(text_x), static_cast<float>(y),
-			                           ts::item_name_scale, ui_colors::tooltip_name);
-			y += name_h;
-		}
-		if (has_stats)
-		{
-			y += has_name ? ts::section_gap : 0;
-			const auto stat_row = [&](const std::string& text)
-			{
-				if (text.empty())
-				{
-					return;
-				}
-				ts::draw_template(target, stat_font, text, text_x, y, ts::item_stat_scale, ui_colors::tooltip_stat);
-				y += stat_h;
-			};
-			stat_row(remaining_str);
-			stat_row(stacks_str);
-		}
-		if (has_desc)
-		{
-			y += ts::section_gap;
-			ts::draw_divider(target, text_x, y, box_w - 2 * ts::pad_x);
-			y += ts::divider_thickness + ts::section_gap;
-			rich_text::draw(target, desc, desc_faces, text_x, desc.wrap_width, static_cast<float>(y),
-			                rich_text::align::left, ui_colors::tooltip_desc, ui_colors::no_shadow, 1.0);
-		}
+		// the kit anchor: down-right of the pointer, flipping up where the status row sits near the view's bottom
+		const ts::anchor_point at =
+			ts::cursor_anchor(m_context, overlay_scale, size.width, size.height, native_height);
+		ts::draw_sections(target, section_faces, content, rect{at.x, at.y, size.width, size.height});
 	}
 
 #ifdef DEF_CLAUDE_TESTING

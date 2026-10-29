@@ -1,6 +1,6 @@
 # agent bridge playbook sect. 3c - finding and reaching things (`hb_entities`, `hb_click_entity`, `hb_walk_to`, `hb_tile_to_screen`, `hb_set_time_of_day`, `hb_cast_at`)
 
-*Part of [`agent_bridge_playbook.md`](../agent_bridge_playbook.md) (the index). Read before locating a creature or tile, walking, attacking, casting, or forcing the sky. Section numbers cited inside ("sect. 2b") are the playbook's; the index maps each to its file.*
+*Part of [`agent_bridge_playbook.md`](../agent_bridge_playbook.md) (the index). Read before locating a creature or tile, walking, attacking, casting, or forcing the sky. Section numbers cited inside are the playbook's (the index maps each to its file).*
 
 Bridge batch 2 (2026-10-05; `hb_cast_at` since HB-0361). They replace guessing a pixel: the client itself says where
 a creature is, what a click on it would do and how to walk to a tile. All six need the entered world, are batchable
@@ -102,7 +102,10 @@ and take a closed key set (an unknown key is refused, naming the valid ones).
   **A refused aim leaves the spell armed**, so `out_of_range` / `no_valid_target` / `magic_forbidden`
   cost you a click, not the cast. `cast_interrupted` / `cast_failed` disarm. To cast at a creature, NPC or player,
   use `hb_cast_at` (sect. 3c) - it does both clicks and reports the outcome; `hb_get_state` `armed_spell` says what is
-  armed, so no probe or screenshot is needed to find out. Aiming at a TILE by hand is still possible but unreliable.
+  armed, so no probe or screenshot is needed to find out. Aiming at a TILE by hand is still possible but unreliable. A SELF-target cast from the spell book completes over
+  the bridge (`spell_release_request`, `spell_cast_resolved`, `vitals_update`; measured 2026-09-28), but a
+  double-click on the list item arms TWICE (the second arm cancels the first) and ends armed, not cast (measured
+  2026-09-29): close the book and click your own sprite to release it.
 - **No spell fizzles yet** (user ruling, 2026-10-06, HB-0261). Magic failure is not built: `spell_success_chance` is 100
   at every INT (the lowest spell requirement is INT 12). When it lands, the roll is made once at the RELEASE (the target
   click), never during the wind-up, against INT and later a skill value; release timing will not change the odds. A

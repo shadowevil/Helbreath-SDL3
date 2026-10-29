@@ -56,6 +56,8 @@ namespace hb::client::item_text
 	// the stats grid's values; "" when the item has none
 	[[nodiscard]] std::string damage_value(int damage_min, int damage_max);
 	[[nodiscard]] std::string defense_value(int defense);
+	// a shield's block chance at full skill, "N%"; empty for 0 (HB-0770)
+	[[nodiscard]] std::string block_chance_value(int block_chance);
 	[[nodiscard]] std::string durability_value(int current_durability, int max_durability);
 	// "Axe **40%**" - the mastery's roster name and the character's percent in it
 	[[nodiscard]] std::string mastery_value(std::string_view mastery_name, int percent);

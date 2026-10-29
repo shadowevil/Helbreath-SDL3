@@ -27,7 +27,6 @@ namespace hb::client
 		}
 
 	private:
-		static constexpr color background_color = ui_colors::screen_backdrop;
 
 		// A plain darkened panel (no header or ornaments), like the create/select screens, sized to the text.
 		static constexpr float panel_fill_opacity = 0.75f; // 25% transparent, like create/select
@@ -36,8 +35,6 @@ namespace hb::client
 		static constexpr int panel_pad_x = 34;             // gap from the text to the frame, horizontally
 		static constexpr int panel_pad_y = 26;             // and vertically
 		static constexpr int line_gap = 8;                 // extra space between message lines
-		static constexpr color text_color = ui_colors::panel_body;
-		static constexpr color text_shadow = ui_colors::text_shadow;
 
 		// original timing: the window destroys itself at frame count 100 (Game.cpp:25524+)
 		static constexpr double original_quit_frame = 100.0;

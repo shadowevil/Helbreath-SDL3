@@ -89,7 +89,7 @@ namespace hb::client
 				h += sections.gap_above + sections.heading_h + static_cast<int>(entry.spells.size()) * line;
 			}
 			m_content_h = h + content_pad;
-			m_footer_h = footer_pad + m_confirm.frame_size().height + footer_pad;
+			m_footer_h = footer_band_height(m_confirm.frame_size().height);
 		}
 		m_view_dirty = false;
 		set_content_size(content_width, std::min(m_content_h, max_content_height) + m_footer_h, ctx);
@@ -103,8 +103,7 @@ namespace hb::client
 			return;
 		}
 		m_focus = index;
-		m_open_path = index;
-		m_hover_item = -1;
+		m_open_path = index; // the page's first layout hovers the card under the cursor (row_list keeps the pointer)
 		for (kit_button& button : m_path_buttons)
 		{
 			button.unplace(); // the list's buttons take no press on the page
@@ -116,8 +115,7 @@ namespace hb::client
 	void path_choice_dialog::back_to_list()
 	{
 		m_open_path = no_path;
-		m_hover_item = -1;
-		m_row_rects.clear();
+		m_item_rows.clear();
 		m_back.unplace();
 		m_confirm.unplace();
 		m_waiting = false; // leaving the page drops the wait; a late result still lands in the owner
@@ -182,18 +180,20 @@ namespace hb::client
 			return;
 		}
 		const path_choice_entry& entry = open_entry();
-		m_row_rects.clear();
 		m_page_top = top_y;
 		int y = top_y + content_pad + ctx.dialog_font_bold.get_line_height() + name_gap;
 		if (!entry.items.empty())
 		{
 			y += sections.heading_h;
-			for (std::size_t i = 0; i < entry.items.size(); ++i)
-			{
-				m_row_rects.push_back(rect{area.x + content_pad, y, area.width - 2 * content_pad, row_h - row_gap});
-				y += row_h;
-			}
 		}
+		const int count = static_cast<int>(entry.items.size());
+		if (m_item_rows.item_count() != count)
+		{
+			m_item_rows.set_item_height(row_h, row_gap);
+			m_item_rows.set_items(count);
+		}
+		// the list's gap sits above each card, the page's air under it: start one gap early so the cards keep their y
+		m_item_rows.layout(rect{area.x + content_pad, area.y, area.width - 2 * content_pad, area.height}, y - row_gap);
 	}
 
 	void path_choice_dialog::render_contents(renderer& target, int /*page*/, const rect& area, screen_context& ctx)
@@ -216,28 +216,25 @@ namespace hb::client
 		bold.draw_text_centered(target, entry.name, area.x, area.width, y, ui_colors::gold_label);
 		y += bold.get_line_height() + name_gap;
 
-		// the hovered card drives the tooltip; a card scrolled out of the viewport is not hovered
-		int cursor_x = 0;
-		int cursor_y = 0;
-		cursor_local_point(ctx, cursor_x, cursor_y);
-		m_hover_item = -1;
+		// the hovered card (row_list: a card scrolled out of the viewport is never hovered) drives the tooltip
 		if (!entry.items.empty())
 		{
 			draw_section_header(target, label, lang::get("path.items"), area.x + content_pad, y,
 			                    area.width - 2 * content_pad, sections, section_ink::plain);
-			for (std::size_t i = 0; i < entry.items.size() && i < m_row_rects.size(); ++i)
+			for (int item = 0; item < m_item_rows.item_count(); ++item)
 			{
-				const rect& card = m_row_rects[i];
-				const bool hovered = area.contains(cursor_x, cursor_y) && card.contains(cursor_x, cursor_y);
-				if (hovered)
+				if (!m_item_rows.item_visible(item))
 				{
-					m_hover_item = static_cast<int>(i);
+					continue;
 				}
+				const std::size_t i = static_cast<std::size_t>(item);
+				const rect card = m_item_rows.item_rect(item);
 				const std::string& count = entry.counts[i];
 				const int count_w =
 					count.empty() ? 0 : m_count_width.get(label, 0, count, [&] { return label.measure_text(count); });
 				const int name_right = item_row::inner_right(card) - (count.empty() ? 0 : count_w + count_gap);
-				m_item_row.draw(target, ctx, card, entry.items[i], m_wearer_sex, hovered, name_right);
+				m_item_row.draw(target, ctx, card, entry.items[i], m_wearer_sex, m_item_rows.hovered() == item,
+				                name_right, m_item_rows.state_of(item));
 				if (!count.empty())
 				{
 					label.draw_text_shadowed(target, count, item_row::inner_right(card) - count_w,
@@ -268,7 +265,7 @@ namespace hb::client
 		}
 		draw_footer_rule(target, footer);
 		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
-		kit_button::place_centred_pair(m_back, m_confirm, footer, footer.y + footer_pad);
+		kit_button::place_centred_pair(m_back, m_confirm, footer, footer.y + footer_band_pad);
 		m_back.set_enabled(!m_waiting);
 		m_confirm.set_enabled(!m_waiting);
 		const rect& back = m_back.bounds();
@@ -286,7 +283,7 @@ namespace hb::client
 			return false;
 		}
 		kit_button::place_centred_pair(m_back, m_confirm, footer,
-		                               footer.y + footer_pad);
+		                               footer.y + footer_band_pad);
 		bool activated = false;
 		if (m_back.handle_event(incoming, ctx.audio, activated))
 		{
@@ -311,6 +308,8 @@ namespace hb::client
 
 	bool path_choice_dialog::handle_page_event(const event& incoming, int /*page*/, screen_context& ctx)
 	{
+		// the pointer is tracked on the list too, so a page opened under a still cursor hovers its card at once
+		m_item_rows.track_hover(incoming);
 		if (!on_list())
 		{
 			if (incoming.type == event_type::key_down && incoming.key == key_code::backspace && !m_waiting)
@@ -352,7 +351,8 @@ namespace hb::client
 
 	void path_choice_dialog::render_cursor_overlay(renderer& target, screen_context& ctx)
 	{
-		if (on_list() || m_hover_item < 0 || m_hover_item >= static_cast<int>(open_entry().items.size()))
+		const int hovered = m_item_rows.hovered();
+		if (on_list() || hovered < 0 || hovered >= static_cast<int>(open_entry().items.size()))
 		{
 			return;
 		}
@@ -366,13 +366,13 @@ namespace hb::client
 		                  static_cast<int>(std::lround(pivot_y + (static_cast<float>(local.y) - pivot_y) * scale)),
 		                  static_cast<int>(std::lround(static_cast<float>(local.width) * scale)),
 		                  static_cast<int>(std::lround(static_cast<float>(local.height) * scale))};
-		inventory_panel::render_item_tooltip(target, ctx, open_entry().items[static_cast<std::size_t>(m_hover_item)],
+		inventory_panel::render_item_tooltip(target, ctx, open_entry().items[static_cast<std::size_t>(hovered)],
 		                                     false, &footer);
 	}
 
 	void path_choice_dialog::clear_hover()
 	{
-		m_hover_item = -1;
+		m_item_rows.clear_hover();
 		for (kit_button& button : m_path_buttons)
 		{
 			button.clear_hover();
@@ -404,13 +404,14 @@ namespace hb::client
 			return;
 		}
 		const path_choice_entry& entry = open_entry();
-		for (std::size_t i = 0; i < entry.items.size() && i < m_row_rects.size(); ++i)
+		for (std::size_t i = 0; i < entry.items.size() && i < static_cast<std::size_t>(m_item_rows.item_count()); ++i)
 		{
-			add_widget(out, "item." + entry.items[i].name, widget_kind::button, entry.items[i].name, m_row_rects[i]);
+			add_widget(out, "item." + entry.items[i].name, widget_kind::button, entry.items[i].name,
+			           m_item_rows.item_rect(static_cast<int>(i)));
 		}
 		const rect footer = agent_footer_rect(ctx);
 		kit_button::place_centred_pair(m_back, m_confirm, footer,
-		                               footer.y + footer_pad);
+		                               footer.y + footer_band_pad);
 		add_widget(out, "back", widget_kind::button, lang::get("path.back"), m_back.bounds(), !m_waiting);
 		add_widget(out, "confirm", widget_kind::button, lang::get("path.confirm"), m_confirm.bounds(), !m_waiting);
 	}

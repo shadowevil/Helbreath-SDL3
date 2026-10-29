@@ -127,8 +127,17 @@ namespace hb::client
 				}
 				else if (cell == hud_character_cell)
 				{
-					// the (0,0) action button toggles the Character window (equipment + stats)
+					// the (0,0) action button toggles the Character window (equipment + stats); opening it with points
+					// unspent lands on the Attributes tab (HB-0771)
+					const bool was_open = m_dialogs.find_as<character_sheet_dialog>(dialog_id::character_sheet) != nullptr;
 					run_action(input_action::character);
+					if (!was_open && m_stats.unspent_points > 0)
+					{
+						if (auto* sheet = m_dialogs.find_as<character_sheet_dialog>(dialog_id::character_sheet))
+						{
+							sheet->open_attributes_tab();
+						}
+					}
 				}
 				else if (cell == hud_spellbook_cell)
 				{

@@ -477,8 +477,6 @@ namespace hb::client
 		m_stats.hand_damage_max = static_cast<int>(rules.hand_damage_max);
 		m_stats.str_damage_bonus_per_mille = static_cast<int>(rules.str_damage_bonus_per_mille);
 		m_stats.attack_swing_ms = static_cast<int>(rules.attack_swing_ms);
-		m_stats.defense_k = static_cast<int>(rules.defense_k);
-		m_stats.defense_cap_per_mille = static_cast<int>(rules.defense_cap_per_mille);
 		// time the player's swing animation + pacing to the server's authoritative swing speed, so the
 		// animation lasts exactly one swing and the client never swings faster than a hit can land
 		m_attack_swing_seconds = static_cast<double>(rules.attack_swing_ms) / units::milliseconds_per_second;
@@ -510,8 +508,6 @@ namespace hb::client
 				.add("hand_damage_min", rules.hand_damage_min)
 				.add("hand_damage_max", rules.hand_damage_max)
 				.add("str_damage_bonus_per_mille", rules.str_damage_bonus_per_mille)
-				.add("defense_k", rules.defense_k)
-				.add("defense_cap_per_mille", rules.defense_cap_per_mille)
 				.add("shop_buyback_markup_per_mille", rules.shop_buyback_markup_per_mille)
 				.add("shop_repair_rate_per_mille", rules.shop_repair_rate_per_mille)
 				.add("ranged_max_range_tiles", rules.ranged_max_range_tiles)
@@ -1678,23 +1674,25 @@ namespace hb::client
 			// by STR) and cap the STR ramp - the same formula the server rolls
 			sheet_stats.stat_base = hb::shared::net::character_stat_base;
 			sheet_stats.stat_cap = m_stats.cap;
+			sheet_stats.stat_total_max = m_stats.total_max;
 			sheet_stats.hand_damage_min = m_stats.hand_damage_min;
 			sheet_stats.hand_damage_max = m_stats.hand_damage_max;
 			sheet_stats.str_damage_bonus_per_mille = m_stats.str_damage_bonus_per_mille;
 			sheet_stats.attack_swing_ms = m_stats.attack_swing_ms;
-			sheet_stats.defense_k = m_stats.defense_k;
-			sheet_stats.defense_cap_per_mille = m_stats.defense_cap_per_mille;
-			// Flat defence from active statuses, summed as the server sums it; an unresolved status adds nothing.
-			int status_defense = 0;
-			for (const hb::shared::net::active_status_entry& live : m_player_statuses)
+			// HB-0770: the resolve numbers come from the server's combat_stats push
+			sheet_stats.hit_ratio = m_combat_stats.hit_ratio;
+			sheet_stats.dodge = m_combat_stats.dodge;
+			for (std::size_t i = 0; i < sheet_stats.defense.size(); ++i)
 			{
-				if (const hb::shared::net::status_effect_cache_row* row =
-				        m_context.content.status_effect_of(live.status_effect_id))
-				{
-					status_defense += row->defense_bonus * std::max<int>(1, live.stacks);
-				}
+				sheet_stats.defense[i] = m_combat_stats.defense[i];
 			}
-			sheet_stats.status_defense_bonus = status_defense;
+			sheet_stats.defense_average = m_combat_stats.defense_average;
+			sheet_stats.defense_roll_min_pct = m_combat_stats.defense_roll_min_pct;
+			sheet_stats.defense_flat_cap_pct = m_combat_stats.defense_flat_cap_pct;
+			sheet_stats.physical_absorb_pct = m_combat_stats.physical_absorb_pct;
+			sheet_stats.block_chance_pct = m_combat_stats.block_chance_pct;
+			sheet_stats.critical_flat = m_combat_stats.critical_flat;
+			sheet_stats.critical_damage_pct = m_combat_stats.critical_damage_pct;
 			sheet->set_stats(sheet_stats);
 			// HB-0645: the Professions tab rebuilds only when the roster, its names or the learned skills moved
 			const std::uint64_t professions_roster = m_context.content.generation_of(
@@ -1708,12 +1706,6 @@ namespace hb::client
 			const std::uint64_t roster = m_context.content.generation_of(
 				{hb::shared::net::cache_resource::masteries, hb::shared::net::cache_resource::loc_mastery});
 			skills->set_masteries(m_context.content, m_character_masteries, roster + m_character_masteries_revision);
-		}
-		// feed the open Level-Up window the live attributes + pool + caps each frame (staging is kept locally in the
-		// dialog; a server stats_updated flows in through m_stats and re-syncs it).
-		if (auto* allocate = m_dialogs.find_as<stat_allocate_dialog>(dialog_id::stat_allocate))
-		{
-			allocate->set_state(m_stats.attributes, m_stats.unspent_points, m_stats.cap, m_stats.total_max);
 		}
 		// feed the open inventory window the live bag items + wearer sex each frame (it is a dialog now; its
 		// double-click timer counts down in its own update via the manager).
@@ -2399,7 +2391,7 @@ namespace hb::client
 
 		// a drop keeps the last in-world view on screen, frozen, under the connection-lost notice
 		const bool world_shown = m_phase == phase::entered || m_phase == phase::disconnected;
-		target.clear(world_shown ? world_void_color : background_color);
+		target.clear(world_shown ? world_void_color : ui_colors::status_screen_fill);
 		font& body = m_context.font_regular;
 
 		if (world_shown)
@@ -3205,8 +3197,8 @@ namespace hb::client
 				const std::string_view shadow_text = shadow_mode_label(m_context.graphics.shadow);
 				const double fade = std::clamp(m_shadow_label_seconds / shadow_label_fade_seconds, 0.0, 1.0);
 				const auto alpha = static_cast<std::uint8_t>(std::lround(fade * channel_max_double));
-				const color text{title_color.r, title_color.g, title_color.b, alpha};
-				const color shade{label_shadow.r, label_shadow.g, label_shadow.b, alpha};
+				const color text = ui_colors::at_alpha(ui_colors::status_screen_title, alpha);
+				const color shade = ui_colors::at_alpha(ui_colors::status_screen_label_shadow, alpha);
 				const int label_x = (ui_w - body.measure_text(shadow_text)) / 2;
 				body.draw_text_shadowed(target, shadow_text, label_x, location_y + body.get_line_height(), text,
 				                        shade);
@@ -3313,7 +3305,7 @@ namespace hb::client
 						const rect anchor{hud_x + hud_hp_x, hud_y + local_y, hud_bar_h_w - bar_number_right_margin,
 						                  hud_bar_h_h};
 						draw_hud_number(target, t, anchor, hud_number_align::right, text, font_face::general_bold,
-						                bar_number_px, bar_number_color, true);
+						                bar_number_px, ui_colors::hud_bar_number, true);
 					};
 					draw_bar_value(hud_hp_y, m_vitals.hp, m_vitals.max_hp);
 					draw_bar_value(hud_mp_y, m_vitals.mp, m_vitals.max_mp);
@@ -3361,7 +3353,8 @@ namespace hb::client
 				}
 				if (m_critical_strike_count.has_value() && *m_critical_strike_count > 0)
 				{
-					draw_critical_count(target, hud_scale_rect(t, hud_stance_rect()), *m_critical_strike_count);
+					draw_critical_count(target, hud_scale_rect(t, hud_stance_rect()), *m_critical_strike_count,
+					                    !weapon_mastery_full());
 				}
 				if (hud_stance_rect().contains(hover_x, hover_y))
 				{
@@ -3389,7 +3382,7 @@ namespace hb::client
 					const rect slot = hud_scale_rect(t, hud_action_cell_rect(i));
 					controls.draw_scaled(target, frame, fit_action_cell_art(slot, controls.get_frame(frame)));
 				}
-				// pulse the Character button while stat points are unspent (mirrors the sheet's Level-Up pulse), so
+				// pulse the Character button while stat points are unspent (mirrors the Attributes tab's pulse), so
 				// the player is nudged to spend them without a separate badge.
 				if (m_stats.unspent_points > 0)
 				{
@@ -3399,7 +3392,7 @@ namespace hb::client
 						ui_widgets::widget_state::normal, static_cast<std::size_t>(hud_character_cell));
 					const auto glow = static_cast<std::uint8_t>(std::lround(pulse_peak_alpha * m_hud_pulse));
 					// re-draw the button's OWN icon additively (not a flat rect) so the glow is exactly the button
-					// shape + size at any HUD scale, matching the sheet's Level-Up pulse.
+					// shape + size at any HUD scale.
 					controls.draw_tinted_scaled_additive(target, char_frame,
 					                                     fit_action_cell_art(cchar, controls.get_frame(char_frame)),
 					                                     with_alpha_value(ui_colors::level_up_glow, glow));
@@ -3431,7 +3424,7 @@ namespace hb::client
 					const int gh = static_cast<int>(hud.get_frame(exp_fill_frame).logical_height());
 					const rect anchor{exp_left, layer_y, hud_exp_w, gh}; // centre on the bar's midline
 					draw_hud_number(target, t, anchor, hud_number_align::centred, text, font_face::general_bold,
-					                bar_number_px, bar_number_color, true);
+					                bar_number_px, ui_colors::hud_bar_number, true);
 				}
 
 				// The level badge over the portrait disc, drawn last; its number is additive.
@@ -3597,7 +3590,7 @@ namespace hb::client
 		return {};
 	}
 
-	void in_game_screen::draw_critical_count(renderer& target, const rect& frame, int count)
+	void in_game_screen::draw_critical_count(renderer& target, const rect& frame, int count, bool dimmed)
 	{
 		font& body = m_context.font_combat;
 		const std::string text = std::to_string(count);
@@ -3613,13 +3606,28 @@ namespace hb::client
 		// the glyphs' baseline, not the line box, floors on the frame's bottom edge
 		const float y = static_cast<float>(frame.y + frame.height) - hud_critical_count_bottom_inset * frame_scale -
 		                body.get_ascent() * glyph_scale;
-		rich_text::draw_span(target, digits, digits.text, face_set, x, y, ui_colors::critical_count_text,
-		                     ui_colors::text_shadow);
+		rich_text::draw_span(target, digits, digits.text, face_set, x, y,
+		                     dimmed ? ui_colors::critical_count_text_dim : ui_colors::critical_count_text,
+		                     dimmed ? ui_colors::critical_count_shadow_dim : ui_colors::text_shadow);
 	}
 
 	bool in_game_screen::critical_strike_held() const
 	{
-		return !m_critical_strike_count.has_value() || *m_critical_strike_count > 0;
+		return weapon_mastery_full() && (!m_critical_strike_count.has_value() || *m_critical_strike_count > 0);
+	}
+
+	bool in_game_screen::weapon_mastery_full() const
+	{
+		// read live from the mastery snapshot (the skills dialog's source); an absent entry is 0
+		const int skill = game::swing_mastery_id(wielded_swing_item(), m_player.is_combat_stance());
+		for (const hb::shared::net::character_mastery_entry& held : m_character_masteries)
+		{
+			if (static_cast<int>(held.mastery_id) == skill)
+			{
+				return game::critical_mastery_full(held.mastery);
+			}
+		}
+		return game::critical_mastery_full(0);
 	}
 
 	std::vector<chat_value_candidate> in_game_screen::item_ref_candidates() const
@@ -3751,8 +3759,7 @@ namespace hb::client
 			}
 			const bool worn = (item.flags & hb::shared::net::chat_value_flag_worn) != 0;
 			out.push_back(chat_value_candidate{
-				std::vformat(std::string(lang::get(worn ? "chat.value.held_worn" : "chat.value.held")),
-				             std::make_format_args(name, item.quantity)),
+				lang::format(worn ? "chat.value.held_worn" : "chat.value.held", {name, std::to_string(item.quantity)}),
 				std::to_string(item.item_id)});
 		}
 		if (out.empty())

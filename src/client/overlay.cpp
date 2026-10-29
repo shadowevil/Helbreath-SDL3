@@ -169,7 +169,7 @@ namespace hb::client
 		}
 
 		// the WHOLE window, side strips included, so the cover-fit backdrop is fully veiled
-		target.fill_output(veil_color);
+		target.fill_output(ui_colors::modal_veil);
 
 		// the content-box panel (thick frame + header 2 label, no bottom ornament), centered
 		sprite& box = m_context.ui_widgets[ui_widgets::content_box];

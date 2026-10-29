@@ -74,7 +74,7 @@ namespace hb::client
 		void draw_pack_item(renderer& target, screen_context& ctx, const panel_item& item, bool highlighted);
 		// the stack count just below the icon's opaque art, right-aligned to a fraction of its width; drawn in a pass
 		// after every icon, so no overlapping item ever covers a count (HB-0105)
-		void draw_stack_count(renderer& target, screen_context& ctx, const panel_item& item);
+		void draw_item_stack_badge(renderer& target, screen_context& ctx, const panel_item& item);
 
 		// the page events, one per mouse action
 		bool handle_mouse_down(const event& incoming, screen_context& ctx);
@@ -95,7 +95,6 @@ namespace hb::client
 
 		// placeholder for an item whose display_id the catalog cannot resolve: a small magenta square in its place.
 		static constexpr int missing_icon_size = 8;
-		static constexpr color missing_icon_color = ui_colors::missing_icon_magenta;
 
 		// hover/grab reach this many px (Chebyshev) past the icon's silhouette, so small items are easier to grab
 		static constexpr int item_hit_margin = 4;
@@ -119,7 +118,6 @@ namespace hb::client
 		static constexpr float stack_count_width_fraction = 0.8f;
 		static constexpr int stack_count_below_gap = 1;               // px between the art bottom and the count
 		static constexpr float stack_count_font_scale = 13.0f / 11.0f; // the 11px label font read at ~13px
-		static constexpr float stack_count_shadow_offset = 1.0f;       // the hand-drawn drop shadow, logical px
 
 		std::vector<panel_item> m_items; // a copy fed by the owner each frame (a live drag mutates this copy)
 		int m_wearer_sex = 0;

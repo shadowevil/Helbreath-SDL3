@@ -1,5 +1,5 @@
 """db_schemas.py - MySQL schema helpers for the verify scripts and PM tools (plan
-.claude/design/plans/mysql_transition.md sect. 7). Import it (no side
+.claude/design/plans/completed/mysql_transition.md sect. 7). Import it (no side
 effects on import):
 
     import db_schemas

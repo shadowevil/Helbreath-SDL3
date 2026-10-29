@@ -6,7 +6,7 @@ _Split out of `.claude/docs/coding_standards.md` to keep lookups cheap. Section 
 
 ## 1. Encoding, Indentation & Whitespace
 
-- **ASCII only** in all source files — code, comments, and string literals. No unicode
+- **ASCII only** in all source files (`CLAUDE.md`, "code"). No unicode
   characters, ever (em dashes, curly quotes, accented letters, emoji). Console/log output is
   therefore ASCII by construction; user-facing text is data in `data/lang.json` (an entry inside
   `stage/client/data/general.hba` - see `.claude/docs/assets.md`), not

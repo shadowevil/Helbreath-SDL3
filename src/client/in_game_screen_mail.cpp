@@ -260,8 +260,7 @@ namespace hb::client
 		m_mail_badge_stamp.take(badge_face);
 		m_mail_badge_text = unread_badge_text(unread);
 		m_mail_badge_size = measure_unread_badge(badge_face, m_mail_badge_text);
-		m_mail_tooltip_text = lang::localized(unread == 1 ? id_unread_one : id_unread);
-		lang::inject(m_mail_tooltip_text, "{0}", std::to_string(unread));
+		m_mail_tooltip_text = lang::format(unread == 1 ? id_unread_one : id_unread, {std::to_string(unread)});
 	}
 
 	void in_game_screen::draw_mail_icon_tooltip(renderer& target)

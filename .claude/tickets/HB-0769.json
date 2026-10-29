@@ -1,0 +1,21 @@
+{
+  "id": "HB-0769",
+  "summary": "Korean client items we lack: inventory them, then import their art into items.hba ready to author",
+  "status": "blocked",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    4,
+    7
+  ],
+  "author": "user",
+  "created": "2026-10-29T02:20:43Z",
+  "updated": "2026-10-29T03:20:05Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User, 2026-10-28: \"What I want to know from the Korean version is which items they have that we don't. I want those moved into the items.hba to be ready to author whenever.\"\nSource: working/helbreath_com/extracted (CONTENTS/*Itemcfg.txt, ItemName.cfg; unencrypted_SPRITES/item-*.pak). Phase 1 inventory (read-only), phase 2 import the art into stage/client/data/items.hba.\n"
+}

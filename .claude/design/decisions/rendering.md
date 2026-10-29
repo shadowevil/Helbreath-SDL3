@@ -1,6 +1,6 @@
 # rendering & engine direction
 
-_Split out of `.claude/design/decisions.md` to keep the ledger lean; this is still part of the decisions ledger - update it here when this decision evolves. Index: `.claude/design/decisions.md`._
+_Index: `.claude/design/decisions.md`._
 
 
 - Original client: **800×600×16 display, 640×480 native game view** centered via

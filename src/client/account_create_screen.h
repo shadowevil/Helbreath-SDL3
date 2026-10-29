@@ -40,10 +40,6 @@ namespace hb::client
 			button_count,
 		};
 
-		static constexpr color background_color = ui_colors::screen_backdrop;
-		static constexpr color label_color = ui_colors::gold_label;
-		static constexpr color label_shadow_color = ui_colors::text_shadow;
-
 		// the panel sits right of centre so the background art stays visible
 		static constexpr rect panel_area{310, 84, 300, 330};
 
@@ -51,7 +47,6 @@ namespace hb::client
 		static constexpr int field_x = 340;
 		static constexpr int field_width = 240;
 		static constexpr int field_height = 20;
-		static constexpr int label_to_box = 16;
 		static constexpr std::array<int, field_count> field_ys{146, 194, 242, 290}; // box tops; labels sit above
 
 		// Create / Clear / Cancel as kit L buttons (their frame's own size), a row near the bottom of the panel

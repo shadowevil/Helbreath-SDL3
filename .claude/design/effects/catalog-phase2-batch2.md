@@ -126,7 +126,7 @@ sets (directional / colour) are given ONE row with a note rather than a row each
 
 ## CORRECTION 2026-09-06: three of these are AURAS, not one-shots
 
-Found while researching the status/aura wave (`.claude/design/plans/spells.md` 4.39). Three sheets catalogued
+Found while researching the status/aura wave (`.claude/design/plans/partial/spells.md` 4.39). Three sheets catalogued
 here by appearance are in fact the LOOPING status auras, and their real consumer is the original's
 `CheckActiveAura` (`working/reference/original/Client/Game.cpp:42095`). The frame counts match its moduli
 exactly, which is what identifies them:

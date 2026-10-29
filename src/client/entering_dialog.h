@@ -2,6 +2,7 @@
 
 #include "content_box.h" // kit_button
 #include "dialog.h"
+#include "ui_message_popup.h" // message_popup_body - the kit popup layout
 
 #include <cstddef>
 #include <functional>
@@ -49,10 +50,7 @@ namespace hb::client
 		static constexpr int placeholder_width = 380;
 		static constexpr int placeholder_height = 128;
 		static constexpr int content_width = 340; // wide enough for a failure reason to wrap to two or three lines
-		static constexpr int message_band_height = 48; // the message centres within this band above the button row
-		static constexpr int button_gap = 6;  // between the message band and the button row
-		static constexpr int bottom_gap = 4;  // under the button to the panel's inner edge
-		static constexpr int line_gap = 2;    // extra px between wrapped message lines
+		static constexpr int reserved_lines = 3;  // the band a failure reason may fill, reserved from the start
 
 		// the button's label for the current phase (Cancel while waiting, the way back once failed)
 		[[nodiscard]] std::string_view button_label() const;
@@ -60,7 +58,7 @@ namespace hb::client
 
 		std::function<void()> m_on_leave;
 		std::string m_message;
-		rich_text::paragraph m_body; // m_message laid out; again only when the message changes
+		message_popup_body m_body; // m_message laid out; again only when the message changes
 		bool m_failed = false;
 		bool m_left = false;      // one way back only: the screen is already on its way out
 		double m_elapsed = 0.0;   // since the popup opened, against the shared waiting delay
@@ -69,6 +67,7 @@ namespace hb::client
 		static constexpr ui_widgets::button_width back_width = ui_widgets::button_width::xl;
 		kit_button m_button{cancel_width};
 		int m_row_h = 0; // the taller of the two frames, measured once in on_open, so the panel never resizes
+		int m_sized_height = 0; // the content height the panel was last sized for: a longer failure reason re-sizes
 	};
 
 } // namespace hb::client

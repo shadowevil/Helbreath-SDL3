@@ -1,6 +1,6 @@
 # item system direction: art, atlases, and on-character models
 
-_Split out of `.claude/design/decisions.md` to keep the ledger lean; this is still part of the decisions ledger - update it here when this decision evolves. Index: `.claude/design/decisions.md`._
+_Index: `.claude/design/decisions.md`._
 
 
 Prior remake's design (reference only) proved out: per-item paks with genders merged

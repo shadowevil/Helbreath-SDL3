@@ -49,7 +49,7 @@ namespace hb::client
 
 	void loading_screen::render(renderer& target)
 	{
-		target.clear(background_color);
+		target.clear(ui_colors::screen_backdrop);
 
 		// the bar fills by COMPLETED phases: 0 at the start, one notch per finished stage, full when done
 		const std::size_t total = m_context.loading_stages.size();
@@ -91,8 +91,8 @@ namespace hb::client
 		const std::string status = std::format("{} {}", lang::get("loading.title"), lang::get(label_id));
 		const int text_x = (target.ui_width() - m_context.font_general.measure_text(status)) / 2;
 		const int text_y = bar_y - text_gap - m_context.font_general.get_line_height();
-		m_context.font_general.draw_text_shadowed(target, status, text_x, text_y, loading_text_color,
-		                                          loading_text_shadow);
+		m_context.font_general.draw_text_shadowed(target, status, text_x, text_y, ui_colors::loading_text,
+		                                          ui_colors::front_end_text_shadow);
 
 		// the exact build, so a non-production build says so on sight (version_display.md)
 		draw_version_stamp(target, m_context);

@@ -5,6 +5,7 @@
 Living ledger of every decision made for the ground-up remake. **This file is the INDEX.** Each
 decision lives in its own file under `.claude/design/decisions/`, so looking one up costs that one small
 file instead of the whole ledger. Add a line here when a new one lands. Read the entry you need, never all of them.
+Every file under `decisions/` is part of this ledger (split out of it to keep lookups cheap): update a decision in the file where its detail lives. Each carries only an `_Index: <parent>_` line.
 
 ## foundations and project-wide rules
 
@@ -57,9 +58,9 @@ file instead of the whole ledger. Add a line here when a new one lands. Read the
 - **entity architecture** - shared simulation core, one action enum, appearance as semantic data, optimistic actions, client/server rendering split. Read before changing the entity model. -> [`decisions/entity-architecture.md`](decisions/entity-architecture.md)
 - **polymorphic entity kinds + entity art pipeline** - the generic base entity with per-kind action sets and the recipe-to-action-sheet art pipeline. Read before adding an entity kind or its art. -> [`decisions/entity-kinds-and-art.md`](decisions/entity-kinds-and-art.md)
 - **creature / npc data + server-side entity systems** - its own index: creature data model, spawning, wander, PvE melee, combat timing and reach, dash and criticals, regen and safe zones, combat UI, factions and retaliation. Read its index, then the one phase you need (canonical plan: [`combat_design.md`](combat_design.md)). -> [`decisions/creatures-and-npcs.md`](decisions/creatures-and-npcs.md)
-- **status effect mechanics** - the runtime composition rules behind the status catalogue (gates OR, speed multiply, defense sum, protection, damage output, break/survive/expire). Read before changing how statuses combine (the design decisions are in `plans/spells.md`). -> [`decisions/status-effect-mechanics.md`](decisions/status-effect-mechanics.md)
-- **spell resolution mechanics** - gate ordering in `handle_spell_arm` / `handle_spell_release`, line/splash/scatter/strike geometry, the self-tests pinning them. Read before editing spell resolution (companion to `plans/spells.md`). -> [`decisions/spell-resolution-mechanics.md`](decisions/spell-resolution-mechanics.md)
-- **ground field mechanics** - `place_field` geometry and per-cell gates, field identity and ownership, tick timing and resolution. Read before editing ground fields (companion to `plans/ground_fields.md`). -> [`decisions/ground-field-mechanics.md`](decisions/ground-field-mechanics.md)
+- **status effect mechanics** - the runtime composition rules behind the status catalogue (gates OR, speed multiply, defense sum, protection, damage output, break/survive/expire). Read before changing how statuses combine (the design decisions are in `plans/partial/spells.md`). -> [`decisions/status-effect-mechanics.md`](decisions/status-effect-mechanics.md)
+- **spell resolution mechanics** - gate ordering in `handle_spell_arm` / `handle_spell_release`, line/splash/scatter/strike geometry, the self-tests pinning them. Read before editing spell resolution (companion to `plans/partial/spells.md`). -> [`decisions/spell-resolution-mechanics.md`](decisions/spell-resolution-mechanics.md)
+- **ground field mechanics** - `place_field` geometry and per-cell gates, field identity and ownership, tick timing and resolution. Read before editing ground fields (companion to `plans/completed/ground_fields.md`). -> [`decisions/ground-field-mechanics.md`](decisions/ground-field-mechanics.md)
 - **chat mechanics** - why moderation-log and wire refusal vocabularies are separate, say vs faction delivery scope, Confuse Language scrambling. Read before editing server chat (design: `plans/completed/chat_system.md`). -> [`decisions/chat-mechanics.md`](decisions/chat-mechanics.md)
 
 ## items, inventory and equipment
@@ -113,11 +114,8 @@ assetc, mapedit; SDL3_image not used).
 
 ## live plans (not decisions yet)
 
-Agreed work in flight lives in `.claude/design/plans/`, one file per effort; status is in each file:
+Every plan is indexed, with its status, date, ticket and WHEN to read, in [`plans.md`](plans.md); the plan's FOLDER (`plans/completed/`, `plans/partial/`, `plans/` root) states how far it got. Entries whose reading advice matters here:
 
-- [`plans/partial/cache-system.md`](plans/partial/cache-system.md) - the client content cache. Read before touching the cache.
-- [`plans/partial/lighting-rework.md`](plans/partial/lighting-rework.md) - the lighting field rework: current state, open work, measured performance. Read before touching lighting.
-- [`plans/partial/lighting-rework-design.md`](plans/partial/lighting-rework-design.md) - that rework's design record, sects. 1 through 10b (where a citation to a numbered lighting section resolves).
 - [`effects.md`](effects.md) - the effect and spell authoring index. Read before authoring an effect or spell.
-- [`plans/mysql_transition.md`](plans/mysql_transition.md) - moving world/player/gamedata to three MySQL 8.4 schemas, real cross-schema foreign keys; sect. 11 is what the built layer does and why. Read before touching `src/shared/db/`, a model's references, a data migration or a verify script's database setup.
-- [`plans/cleanup_backlog.md`](plans/cleanup_backlog.md) - the 2026-09-08 whole-project review's deliberately-not-acted findings (every open one is a ticket, HB-0100..HB-0150); the file is the history and reasoning. Read sect. 1 before any `world.db` rebuild (four Blizzard values exist only on live rows, in no migration), and for why verification scripts can PASS having proved nothing.
+- [`plans/completed/mysql_transition.md`](plans/completed/mysql_transition.md) - moving world/player/gamedata to three MySQL 8.4 schemas, real cross-schema foreign keys; sect. 11 is what the built layer does and why. Read before touching `src/shared/db/`, a model's references, a data migration or a verify script's database setup.
+- [`plans/partial/cleanup_backlog.md`](plans/partial/cleanup_backlog.md) - the 2026-09-08 whole-project review's deliberately-not-acted findings (every open one is a ticket, HB-0100..HB-0150); the file is the history and reasoning. Read sect. 1 before any `world.db` rebuild (four Blizzard values exist only on live rows, in no migration), and for why verification scripts can PASS having proved nothing.

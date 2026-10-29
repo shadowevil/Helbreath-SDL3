@@ -21,5 +21,5 @@
     "files": [],
     "tickets": []
   },
-  "body": "User 2026-10-12: build the in-game Skills and Mastery dialog, DESIGN FIRST with placeholder content (functionality second). Spec: .claude/design/plans/skills.md sect. 7.7; mockup working/.claude-working/pm/skill_mastery_dialog_layout.html.\n\n## Done 2026-10-13 (merged in shadowevil/Helbreath-SDL3#13)\nDialog built (e256cbe); the Mastery tab now runs on real data (HB-0489/0490). The Skills tab keeps placeholder content until actionable skills are built, which is separate work.\n"
+  "body": "User 2026-10-12: build the in-game Skills and Mastery dialog, DESIGN FIRST with placeholder content (functionality second). Spec: .claude/design/plans/partial/skills.md sect. 7.7; mockup working/.claude-working/pm/skill_mastery_dialog_layout.html.\n\n## Done 2026-10-13 (merged in shadowevil/Helbreath-SDL3#13)\nDialog built (e256cbe); the Mastery tab now runs on real data (HB-0489/0490). The Skills tab keeps placeholder content until actionable skills are built, which is separate work.\n"
 }

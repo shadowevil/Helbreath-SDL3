@@ -3,16 +3,16 @@
 #include "appearance_colors.h"
 #include "ui_slots.h"
 #include "sound_manager.h"
-#include "content_box.h" // kit_button (the Level-Up footer button), draw_hint_tooltip
+#include "content_box.h" // draw_hint_tooltip
 #include "item_art.h"
 #include "item_catalog.h"
 #include "item_text.h" // display_name: the name a slot row reports
 #include "doll_layout.h" // the on-doll overlay anchors, shared with the portrait
 #include "item_ui_constants.h" // item_double_click_window / _slop
 #include "lang.h"
-#include "nine_slice_batch.h" // the Level-Up glow: the button's own art, additive
 #include "screen.h"
 #include "sprite.h"
+#include "tooltip_style.h"
 #include "ui_colors.h"
 
 #include "shared/game/animation_table.h"
@@ -25,7 +25,6 @@
 #include <cstdint>
 #include <cstdlib>
 #include <format>
-#include <iterator>
 #include <span>
 #include <string>
 #include <string_view>
@@ -36,6 +35,23 @@ namespace hb::client
 {
 	namespace game = hb::shared::game;
 	namespace units = hb::shared::units;
+
+	namespace
+	{
+		// the combat_stats defense array is indexed by hit_location
+		constexpr std::size_t body_defense = static_cast<std::size_t>(game::hit_location::body);
+		constexpr std::size_t legs_defense = static_cast<std::size_t>(game::hit_location::legs);
+		constexpr std::size_t arms_defense = static_cast<std::size_t>(game::hit_location::arms);
+		constexpr std::size_t head_defense = static_cast<std::size_t>(game::hit_location::head);
+		constexpr std::size_t shield_defense = static_cast<std::size_t>(game::hit_location::shield);
+
+		// a part's per-blow roll as text: "lo-hi", one value when the two meet (and "0" for no cover)
+		[[nodiscard]] std::string defense_range_text(int high, int roll_min_pct)
+		{
+			const int low = game::defense_roll_floor(high, roll_min_pct);
+			return low == high ? std::format("{}", high) : std::format("{}-{}", low, high);
+		}
+	}
 
 	int character_sheet_dialog::equip_layer_order(int equip_position)
 	{
@@ -81,7 +97,6 @@ namespace hb::client
 			{
 				continue;
 			}
-			out.defense += item.defense; // non-armor items carry 0, so summing every worn piece is safe
 			// the first worn weapon with a real range replaces the bare-hand range, as on the server
 			if (!weapon_worn && item.item_type == static_cast<int>(game::item_type::weapon) && item.damage_max > 0)
 			{
@@ -90,20 +105,12 @@ namespace hb::client
 				weapon_worn = true;
 			}
 		}
-		// active statuses add flat defence (spells.md 4.41); the worn total is kept to show the buff as its own term
-		out.worn_defense = out.defense;
-		out.defense = std::max(0, out.defense + s.status_defense_bonus);
 		const int strength = s.attributes[attribute_strength];
 		const double span = static_cast<double>(std::max(1, s.stat_cap - s.stat_base));
 		const double str_frac = std::clamp(static_cast<double>(strength - s.stat_base) / span, 0.0, 1.0) *
 		                        (s.str_damage_bonus_per_mille / per_mille_per_unit);
 		out.damage_min = static_cast<int>(std::lround(base_min * (1.0 + str_frac)));
 		out.damage_max = static_cast<int>(std::lround(base_max * (1.0 + str_frac)));
-		// percentage-defense mitigation, exactly as the server rolls it: reduction = min(cap, defense/(defense + k))
-		const double k = static_cast<double>(std::max(1, s.defense_k));
-		const double raw_reduction = static_cast<double>(out.defense) / (static_cast<double>(out.defense) + k);
-		const double reduction = std::min(s.defense_cap_per_mille / per_mille_per_unit, raw_reduction);
-		out.damage_reduction_pct = static_cast<int>(std::lround(reduction * percent_per_unit));
 		// attack speed (full swings per second) + DPS (average damage across that cadence)
 		out.attack_speed =
 			s.attack_swing_ms > 0 ? units::milliseconds_per_second / static_cast<double>(s.attack_swing_ms) : 0.0;
@@ -116,27 +123,21 @@ namespace hb::client
 		const sheet_stats& s, std::span<const panel_item> items)
 	{
 		const auto over = [](std::uint64_t a, std::uint64_t b) { return std::format("{} / {}", a, b); };
-		// the attributes by their FULL names (the character-creation labels) - the wider dialog has the room
-		std::vector<stat_row> attribute_rows;
-		for (std::size_t i = 0; i < std::size(attribute_lang_ids); ++i)
-		{
-			attribute_rows.push_back({lang::get(attribute_lang_ids[i]), std::format("{}", s.attributes[i])});
-		}
 		const combat_derived combat = compute_combat(s, items);
 		return {
-			{lang::get("charsheet.attributes"), std::move(attribute_rows)},
 			{lang::get("charsheet.combat"),
 			 {{lang::get("charsheet.damage"), std::format("{}-{}", combat.damage_min, combat.damage_max)},
-			  {lang::get("charsheet.attack_speed"), std::vformat(lang::get("charsheet.attack_speed_value"),
-			                                                     std::make_format_args(combat.attack_speed))},
+			  {lang::get("charsheet.attack_speed"), lang::format("charsheet.attack_speed_value",
+			                                                     {std::format("{:.2f}", combat.attack_speed)})},
 			  {lang::get("charsheet.dps"), std::format("{:.1f}", combat.dps)},
-			  // "65 (+15)" while a status adds to it (signed, so an affliction reads "(-5)"): the total the server
-			  // mitigates with, and the buff beside it
-			  {lang::get("charsheet.defense"),
-			   combat.defense == combat.worn_defense
-			       ? std::format("{}", combat.defense)
-			       : std::format("{} ({:+})", combat.defense, combat.defense - combat.worn_defense)},
-			  {lang::get("charsheet.damage_reduction"), std::format("{}%", combat.damage_reduction_pct)}}},
+			  // HB-0770: the resolve numbers, as the server computes them (combat_stats)
+			  {lang::get("charsheet.hit_ratio"), std::format("{}", s.hit_ratio)},
+			  {lang::get("charsheet.dodge"), std::format("{}", s.dodge)},
+			  {lang::get("charsheet.defense"), std::format("{}", s.defense_average), true},
+			  {lang::get("charsheet.physical_absorb"), std::format("{}%", s.physical_absorb_pct)},
+			  {lang::get("charsheet.block_chance"), std::format("{}%", s.block_chance_pct)},
+			  {lang::get("charsheet.critical_flat"), std::format("{}", s.critical_flat)},
+			  {lang::get("charsheet.critical_damage"), std::format("{}%", s.critical_damage_pct)}}},
 			{lang::get("charsheet.general"),
 			 {{lang::get("charsheet.level"), std::format("{}", s.level)},
 			  {lang::get("charsheet.exp"),
@@ -151,14 +152,6 @@ namespace hb::client
 	int character_sheet_dialog::category_content_height(const stat_category& cat)
 	{
 		return static_cast<int>(cat.rows.size()) * stat_row_h + stat_column_bottom_pad;
-	}
-
-	void character_sheet_dialog::draw_stat_line(renderer& target, font& f, int left_x, int right_x, int y,
-	                                            std::string_view label, std::string_view value)
-	{
-		f.draw_text_shadowed(target, label, left_x, y, ui_colors::sheet_stat_label, ui_colors::sheet_status_shadow);
-		f.draw_text_shadowed(target, value, right_x - f.measure_text(value), y, ui_colors::sheet_stat_value,
-		                     ui_colors::sheet_status_shadow);
 	}
 
 	std::string_view character_sheet_dialog::slot_lang_id(int equip_position)
@@ -215,7 +208,8 @@ namespace hb::client
 
 	std::vector<std::string> character_sheet_dialog::tab_labels() const
 	{
-		return {std::string(lang::get("charsheet.tab.character")), lang::localized("charsheet.tab.professions")};
+		return {std::string(lang::get("charsheet.tab.character")), std::string(lang::get("charsheet.tab.attributes")),
+		        lang::localized("charsheet.tab.professions")};
 	}
 
 	void character_sheet_dialog::ensure_stats_init()
@@ -547,11 +541,12 @@ namespace hb::client
 		const int center_x = box.x + box.width / 2;
 		const int total = weapon_slot_count * slot_size + weapon_slot_gap;
 		const int wx = center_x - total / 2;
-		// left hand (off-hand, shield, bow) first, then the right-hand weapon
+		// HB-0771: the doll faces the viewer, so its right hand is on the viewer's left: the right-hand weapon first,
+		// then the left hand (off-hand, shield, bow). Only the screen positions swap; the equip positions are the wire's
 		m_slot_rects[static_cast<std::size_t>(n++)] = {rect{wx, weapon_y, slot_size, slot_size},
-		                                               static_cast<int>(ep::left_hand), true};
+		                                               static_cast<int>(ep::right_hand), true};
 		m_slot_rects[static_cast<std::size_t>(n++)] = {
-			rect{wx + slot_size + weapon_slot_gap, weapon_y, slot_size, slot_size}, static_cast<int>(ep::right_hand),
+			rect{wx + slot_size + weapon_slot_gap, weapon_y, slot_size, slot_size}, static_cast<int>(ep::left_hand),
 			true};
 	}
 
@@ -559,37 +554,49 @@ namespace hb::client
 	{
 		font& name_font = ctx.dialog_font_bold;
 		font& small = ctx.dialog_font_label;
-		const int text_left = area.x + banner_pad_x;
-		const int right_edge = area.x + area.width - banner_pad_x;
-		const int y = area.y + banner_top;
+		const rect banner{area.x + banner_pad_x, area.y + banner_top, area.width - 2 * banner_pad_x,
+		                  area.height - banner_top};
+		const int right_edge = banner.x + banner.width;
 
 		// the live name + faction label (e.g. "Traveler") and location, with sample strings for the dev host
-		const std::string name = m_char_name.empty() ? std::string(lang::get("charsheet.sample_name")) : m_char_name;
-		const std::string faction =
-			m_char_faction.empty() ? std::string(lang::get("charsheet.sample_title")) : m_char_faction;
-		name_font.draw_text_shadowed(target, name, text_left, y, ui_colors::sheet_banner_name,
-		                             ui_colors::sheet_status_shadow);
-		const int line2 = y + name_font.get_line_height();
-		small.draw_text_shadowed(target, faction, text_left, line2, ui_colors::sheet_banner_subtitle,
-		                         ui_colors::sheet_status_shadow);
+		const std::string_view name = m_char_name.empty() ? lang::get("charsheet.sample_name")
+		                                                  : std::string_view(m_char_name);
+		const std::string_view faction = m_char_faction.empty() ? lang::get("charsheet.sample_title")
+		                                                        : std::string_view(m_char_faction);
+		const std::array<header_line, banner_lines> lines{{
+			{name_font, name, ui_colors::sheet_banner_name},
+			{small, faction, ui_colors::sheet_banner_subtitle},
+		}};
+		draw_detail_header(target, banner, lines, detail_header_style{.shadow = ui_colors::sheet_status_shadow});
+		const int line2 = banner.y + name_font.get_line_height();
 		// m_char_map is the raw INTERNAL map identifier, shown as-is (no display transform); its localized name
 		// is a future-cache deliverable, not lang.json content
-		const std::string loc = m_has_location
-		                            ? std::format("{}   ({}, {})", m_char_map, m_char_x, m_char_y)
-		                            : std::format("{}   {}", lang::get("charsheet.sample_map"),
-		                                          lang::get("charsheet.sample_coords"));
+		const std::string loc =
+			m_has_location
+				? lang::format("charsheet.location", {m_char_map, std::to_string(m_char_x), std::to_string(m_char_y)})
+				: lang::format("charsheet.location", {lang::get("charsheet.sample_map"), lang::get("charsheet.sample_x"),
+				                                      lang::get("charsheet.sample_y")});
 		small.draw_text_shadowed(target, loc, right_edge - small.measure_text(loc), line2,
 		                         ui_colors::sheet_banner_location, ui_colors::sheet_status_shadow);
 	}
 
 	void character_sheet_dialog::draw_slot(renderer& target, screen_context& ctx, const rect& cell,
-	                                       int equip_position, bool weapon)
+	                                       int equip_position, bool weapon, bool hovered)
 	{
-		draw_item_slot(target, cell, equipped_in(equip_position) != nullptr ? item_slot_state::filled
-		                                                                    : item_slot_state::empty, weapon);
-		if (cell_blocked_by_suit(equip_position))
+		// a worn body suit replaces this slot: the kit's locked well; the hovered slot takes the hot rim
+		const bool blocked = cell_blocked_by_suit(equip_position);
+		item_slot_state state = equipped_in(equip_position) != nullptr ? item_slot_state::filled : item_slot_state::empty;
+		if (blocked)
 		{
-			target.fill_rect(cell, ui_colors::sheet_slot_blocked); // a worn body suit replaces this slot
+			state = item_slot_state::locked;
+		}
+		else if (hovered)
+		{
+			state = item_slot_state::hot;
+		}
+		draw_item_slot(target, cell, state, weapon);
+		if (blocked)
+		{
 			return;
 		}
 		const panel_item* worn = equipped_in(equip_position);
@@ -654,10 +661,26 @@ namespace hb::client
 		m_stat_panes.begin(target, side);
 		const rect cr = m_stat_panes.content_rect(side);
 		int y = cr.y - m_stat_panes.scroll(side).scroll_offset() + stat_column_top_pad;
+		m_defense_rects[static_cast<std::size_t>(side)] = rect{};
+		const label_value_style style{.label_ink = ui_colors::sheet_stat_label, .value_ink = ui_colors::sheet_stat_value,
+		                              .shadow = ui_colors::sheet_status_shadow};
+		const int right_x = cr.x + cr.width - stat_column_pad_x;
 		for (const stat_row& row : cat.rows)
 		{
-			draw_stat_line(target, f, cr.x + stat_column_pad_x, cr.x + cr.width - stat_column_pad_x, y, row.label,
-			               row.value);
+			const rect line{cr.x + stat_column_pad_x, y, right_x - cr.x - stat_column_pad_x, f.get_line_height()};
+			m_stat_line.draw(target, f, row.label, f, row.value, line, right_x, style);
+			if (row.defense)
+			{
+				// only the part scrolled into the pane answers a hover
+				const rect hover_line{cr.x, y, cr.width, stat_row_h};
+				const int top = std::max(hover_line.y, cr.y);
+				const int bottom = std::min(hover_line.y + hover_line.height, cr.y + cr.height);
+				if (bottom > top)
+				{
+					m_defense_rects[static_cast<std::size_t>(side)] =
+						rect{hover_line.x, top, hover_line.width, bottom - top};
+				}
+			}
 			y += stat_row_h;
 		}
 		m_stat_panes.end(target, side, scrollbar);
@@ -670,71 +693,48 @@ namespace hb::client
 
 	void character_sheet_dialog::on_open(screen_context& ctx)
 	{
-		m_level_up_h = m_level_up.frame_size().height;
+		m_attributes_page.measure(ctx);
 		m_professions.measure(ctx);
-	}
-
-	void character_sheet_dialog::place_level_up(const rect& footer)
-	{
-		const rect size = m_level_up.frame_size();
-		m_level_up.place(footer.x + footer.width - size.width - footer_pad,
-		                 footer.y + (footer.height - size.height) / 2);
 	}
 
 	int character_sheet_dialog::page_footer_height(int page) const
 	{
+		if (page == attributes_page)
+		{
+			return m_attributes_page.footer_height(); // the Apply / Reset band
+		}
 		if (page == professions_page)
 		{
 			return m_professions.footer_height(); // the Unlearn button's band, the same kit button height
 		}
-		return m_level_up_h + 2 * footer_pad; // a fixed band for the Level-Up button
+		return 0; // the Character tab's columns reach the window's bottom
 	}
 
 	void character_sheet_dialog::render_page_footer(renderer& target, int page, const rect& footer,
 	                                                screen_context& ctx)
 	{
-		if (page == professions_page)
+		if (page == attributes_page)
+		{
+			m_attributes_page.render_footer(target, footer, ctx);
+		}
+		else if (page == professions_page)
 		{
 			m_professions.render_footer(target, footer, ctx);
-			return;
-		}
-		// a separator, then the Level-Up button; its pulsing glow is the only "you have points" signal
-		draw_footer_rule(target, footer);
-		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
-		place_level_up(footer);
-		m_level_up.render(target, buttons, ctx.dialog_font_label, lang::get("charsheet.level_up"));
-		const rect& button = m_level_up.bounds();
-		// pulse the button's OWN art additively (not a flat rect) so the glow matches its exact shape + size;
-		// m_points_pulse is a 0..1 triangle driven in update().
-		if (m_stats.unspent_points > 0)
-		{
-			color glow = ui_colors::level_up_glow;
-			glow.a = static_cast<std::uint8_t>(std::lround(level_up_glow_peak_alpha * m_points_pulse));
-			// the batch declines only under the debug overview's render scale; skipping the pulse there is harmless
-			static_cast<void>(draw_nine_slice_batched(target, buttons,
-			                                          ui_widgets::button_nine(ui_widgets::widget_state::normal), button,
-			                                          ui_widgets::bake_density, glow, pixel_blend::additive));
 		}
 	}
 
 	bool character_sheet_dialog::handle_page_footer_event(const event& incoming, int page, const rect& footer,
 	                                                      screen_context& ctx)
 	{
+		if (page == attributes_page)
+		{
+			return m_attributes_page.handle_footer_event(incoming, footer, ctx);
+		}
 		if (page == professions_page)
 		{
 			return m_professions.handle_footer_event(incoming, footer, ctx);
 		}
-		place_level_up(footer);
-		bool activated = false;
-		if (!m_level_up.handle_event(incoming, ctx.audio, activated))
-		{
-			return false;
-		}
-		if (activated && m_on_level_up)
-		{
-			m_on_level_up();
-		}
-		return true;
+		return false;
 	}
 
 	int character_sheet_dialog::banner_bottom(const rect& area, screen_context& ctx)
@@ -745,6 +745,13 @@ namespace hb::client
 
 	void character_sheet_dialog::layout_page(int page, const rect& area, int /*top_y*/, screen_context& ctx)
 	{
+		if (page == attributes_page)
+		{
+			m_attributes_page.layout(rect{area.x + box_margin, area.y + box_margin, area.width - 2 * box_margin,
+			                              std::max(0, area.height - 2 * box_margin)},
+			                         ctx);
+			return;
+		}
 		if (page == professions_page)
 		{
 			// no banner here (Character page only); the list fills the content area, in from its edges like the Character tab's boxes
@@ -801,6 +808,11 @@ namespace hb::client
 
 	void character_sheet_dialog::render_contents(renderer& target, int page, const rect& area, screen_context& ctx)
 	{
+		if (page == attributes_page)
+		{
+			m_attributes_page.render(target, ctx);
+			return;
+		}
 		if (page == professions_page)
 		{
 			m_professions.render(target, ctx);
@@ -814,11 +826,7 @@ namespace hb::client
 		for (std::size_t i = 0; i < m_slot_rects.size(); ++i)
 		{
 			const slot_rect& s = m_slot_rects[i];
-			draw_slot(target, ctx, s.area, s.equip_position, s.weapon);
-			if (static_cast<int>(i) == m_hover_slot)
-			{
-				target.fill_rect(s.area, ui_colors::sheet_slot_hover); // light wash on the hovered slot
-			}
+			draw_slot(target, ctx, s.area, s.equip_position, s.weapon, static_cast<int>(i) == m_hover_slot);
 		}
 
 		// stats box: two columns - a category dropdown over a scrolling content area each
@@ -832,7 +840,7 @@ namespace hb::client
 
 	void character_sheet_dialog::render_page_overlay(renderer& target, int page, screen_context& ctx)
 	{
-		if (page == professions_page)
+		if (page != character_page)
 		{
 			return; // the dropdowns are the Character tab's
 		}
@@ -858,6 +866,12 @@ namespace hb::client
 		if (active_page() != character_page)
 		{
 			return; // the slot and doll tooltips are the Character tab's
+		}
+		// the Defense row under the cursor opens its per-part breakdown (none while a dropdown list covers it)
+		if (m_hover_defense && !page_has_open_popup(character_page))
+		{
+			render_defense_tooltip(target, ctx);
+			return;
 		}
 		// the equip slot under the cursor shows its item's tooltip; an EMPTY slot shows a label naming the slot.
 		if (m_hover_slot >= 0 && m_hover_slot < static_cast<int>(m_slot_rects.size()))
@@ -890,6 +904,54 @@ namespace hb::client
 		}
 	}
 
+	void character_sheet_dialog::render_defense_tooltip(renderer& target, screen_context& ctx)
+	{
+		// the row strings are rebuilt only when the combat numbers they show change
+		const defense_key key{m_stats.defense, m_stats.defense_roll_min_pct, m_stats.defense_flat_cap_pct,
+		                      m_stats.block_chance_pct};
+		const float overlay_scale = target.active_ui_scale();
+		const tooltip_style::fonts faces = tooltip_style::bind_fonts(
+			ctx, overlay_scale, font_face::general_bold, tooltip_style::item_name_scale, tooltip_style::item_stat_scale,
+			tooltip_style::item_desc_scale);
+		const tooltip_style::section_faces section_faces{
+			.name = faces.name,
+			.name_scale = tooltip_style::item_name_scale,
+			.stat = faces.stat,
+			.stat_scale = tooltip_style::item_stat_scale,
+			.desc = rich_text::faces{faces.desc, nullptr, nullptr, nullptr, tooltip_style::item_desc_scale}};
+		if (!m_defense_built || key != m_defense_key || overlay_scale != m_defense_scale)
+		{
+			const auto part = [&](std::string_view label_id, std::size_t location)
+			{
+				return tooltip_style::stat_line{.text = std::string(lang::get(label_id)),
+				                                .value = defense_range_text(key.defense[location], key.roll_min_pct)};
+			};
+			std::vector<tooltip_style::stat_line>& rows = m_defense_content.stats;
+			rows.clear();
+			rows.push_back(part("charsheet.defense_body", body_defense));
+			rows.push_back(part("charsheet.defense_legs", legs_defense));
+			rows.push_back(part("charsheet.defense_arms", arms_defense));
+			rows.push_back(part("charsheet.defense_head", head_defense));
+			// the Shield row shows only with a shield worn: it blocks, or carries a defense of its own
+			if (key.block_chance_pct > 0 || key.defense[shield_defense] > 0)
+			{
+				rows.push_back(part("charsheet.defense_shield", shield_defense));
+			}
+			// the cap note is the closing description, wrapped once here rather than every frame
+			const std::string note = lang::format("charsheet.defense_note", {std::to_string(key.flat_cap_pct)});
+			m_defense_content.desc = rich_text::layout(rich_text::parse(note, {}, rich_text::all_syntax),
+			                                           section_faces.desc, tooltip_style::desc_wrap);
+			m_defense_key = key;
+			m_defense_scale = overlay_scale;
+			m_defense_built = true;
+		}
+		const rect size = tooltip_style::measure_sections(section_faces, m_defense_content);
+		const tooltip_style::anchor_point at =
+			tooltip_style::cursor_anchor(ctx, overlay_scale, size.width, size.height, dialog_view_height);
+		tooltip_style::draw_sections(target, section_faces, m_defense_content,
+		                             rect{at.x, at.y, size.width, size.height});
+	}
+
 	bool character_sheet_dialog::page_has_open_popup(int page) const
 	{
 		return page == character_page && (m_cat_left.is_open() || m_cat_right.is_open());
@@ -897,6 +959,12 @@ namespace hb::client
 
 	bool character_sheet_dialog::handle_page_event(const event& incoming, int page, screen_context& ctx)
 	{
+		if (page == attributes_page)
+		{
+			m_hover_slot = -1; // the Character tab's hover never carries over
+			m_hover_worn_guid = 0;
+			return m_attributes_page.handle_event(incoming, ctx);
+		}
 		if (page == professions_page)
 		{
 			m_hover_slot = -1; // the Character tab's hover never carries over
@@ -923,8 +991,14 @@ namespace hb::client
 		{
 			m_hover_slot = -1;
 			m_hover_worn_guid = 0;
+			m_hover_defense = false;
 			if (!page_has_open_popup(character_page))
 			{
+				// the rects are in the same dialog space as the event (as the slot rects are)
+				for (const rect& row : m_defense_rects)
+				{
+					m_hover_defense = m_hover_defense || (row.width > 0 && row.contains(incoming.x, incoming.y));
+				}
 				for (std::size_t i = 0; i < m_slot_rects.size(); ++i)
 				{
 					if (m_slot_rects[i].area.contains(incoming.x, incoming.y))
@@ -1048,19 +1122,30 @@ namespace hb::client
 		closable_dialog::update(step_seconds);
 		m_stat_panes.update(step_seconds);
 		m_professions.update(step_seconds);
+		m_attributes_page.update(step_seconds);
 		if (m_double_click_timer > 0.0)
 		{
 			m_double_click_timer = std::max(0.0, m_double_click_timer - step_seconds);
 		}
-		// gentle brightness "breathe" for the Level-Up button while points are unspent (0..1)
+		// the Attributes tab shows the unspent count as a badge and breathes while points remain (0..1)
+		if (m_badge_shown != m_stats.unspent_points)
+		{
+			m_badge_shown = m_stats.unspent_points;
+			set_tab_badge(attributes_page, m_badge_shown);
+		}
 		m_pulse_phase += step_seconds * pulse_speed;
-		m_points_pulse = 0.5 + 0.5 * std::sin(m_pulse_phase);
+		set_tab_pulse(attributes_page, m_stats.unspent_points > 0 ? 0.5 + 0.5 * std::sin(m_pulse_phase) : 0.0);
 	}
 
 #ifdef DEF_CLAUDE_TESTING
 	// (see .claude/design/decisions/agent-test-harness.md)
 	void character_sheet_dialog::agent_page_widgets(std::vector<agent_widget>& out, screen_context& ctx)
 	{
+		if (active_page() == attributes_page)
+		{
+			m_attributes_page.agent_widgets(out, agent_footer_rect(ctx));
+			return;
+		}
 		if (active_page() == professions_page)
 		{
 			m_professions.agent_widgets(out, agent_footer_rect(ctx));
@@ -1086,16 +1171,12 @@ namespace hb::client
 				widget.quantity = worn->quantity;
 			}
 		}
-		// the footer's Level-Up button (HB-0625), placed as the footer pass places it; `value` is the unspent points
-		place_level_up(agent_footer_rect(ctx));
-		add_widget_value(out, "level_up", widget_kind::button, lang::get("charsheet.level_up"), m_level_up.bounds(),
-		                 std::to_string(m_stats.unspent_points), m_level_up.enabled());
 	}
 #endif
 
 	void character_sheet_dialog::cancel_page_press()
 	{
-		m_level_up.cancel_press();
+		m_attributes_page.cancel_press();
 		m_armed_guid = 0; // no equip drag may begin from a press the modal took
 		m_stat_panes.cancel_press();
 		m_professions.cancel_press();

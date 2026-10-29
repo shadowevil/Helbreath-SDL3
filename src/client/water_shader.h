@@ -15,7 +15,7 @@ namespace hb::client
 	inline constexpr std::string_view water_surface_hlsl = R"hlsl(
 // WATER SURFACE (HB-0714): the ground just drawn into the world layer, rippled inside the baked water mask, with
 // shore foam, a wet swash band, light shimmer and sparkle. Ported from the locked browser preview
-// (plans/water_and_fish.md 1-2). t0 is a copy of the world target; t1 the view mask, aligned 1:1 with it: red = the
+// (plans/completed/water_and_fish.md 1-2). t0 is a copy of the world target; t1 the view mask, aligned 1:1 with it: red = the
 // soft per-pixel water mask, green = how much shore foam is allowed (0 at a canal's near lip, whose waterline the wall
 // in front hides), blue = the signed shore distance (128 at the waterline, 255 = 32 px in, 0 = 16 px up), alpha = the
 // class code: 0 a sticky pixel (a dry tile, a solid object), 1 a front object the pass never draws over, 2 shore or

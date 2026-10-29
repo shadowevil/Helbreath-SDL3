@@ -104,7 +104,7 @@ namespace hb::client
 	std::string in_game_screen::damage_readout_text(int amount, bool is_heal)
 	{
 		return is_heal ? "+" + std::to_string(amount)
-		               : std::vformat(lang::get("world.damage_readout"), std::make_format_args(amount));
+		               : lang::format("world.damage_readout", {std::to_string(amount)});
 	}
 
 	float in_game_screen::overlay_scale() const
@@ -405,9 +405,8 @@ namespace hb::client
 					const auto draw_line = [&](const std::string& text, int width, float y, color tint)
 					{
 						const float x = center_x - static_cast<float>(width) * plate_scale / 2.0f;
-						plate_font.draw_text_scaled(target, text, x + 1.0f, y + 1.0f, plate_scale,
-						                            creature_name_shadow);
-						plate_font.draw_text_scaled(target, text, x, y, plate_scale, tint);
+						plate_font.draw_text_scaled_shadowed(target, text, x, y, plate_scale, tint,
+						                                     ui_colors::nameplate_shadow);
 					};
 
 					// The whole plate comes from one identity, so Illusion (#80 / #90) cannot mix honest and lying
@@ -417,7 +416,7 @@ namespace hb::client
 					// line 1: the name - white, or red for a flagged criminal player
 					const bool is_criminal = subject_is_player && displayed.criminal_count > 0;
 					draw_line(name, plate_font.measure_text(name), top_y,
-					          is_criminal ? name_line_criminal : name_line_color);
+					          is_criminal ? ui_colors::nameplate_criminal : ui_colors::nameplate_name);
 
 					// The script subtitle lines (HB-0395), slot order, each in its own colour; measured once per text
 					// or scale change, so only the draw runs per frame.
@@ -469,7 +468,7 @@ namespace hb::client
 					const std::string allegiance = plate_allegiance_of(subject, subject_is_player);
 					if (illusion_disguises_factions())
 					{
-						draw_line(allegiance, plate_font.measure_text(allegiance), faction_y, name_color_unknown);
+						draw_line(allegiance, plate_font.measure_text(allegiance), faction_y, ui_colors::nameplate_unknown);
 					}
 					else
 					{
@@ -478,9 +477,9 @@ namespace hb::client
 						target_identity.invulnerable = false;
 						const game::relationship rel =
 							game::compute_relationship(identity_of(m_player, true), target_identity);
-						const color faction_color = rel == game::relationship::enemy      ? name_color_enemy
-						                            : rel == game::relationship::friendly ? name_color_friendly
-						                                                                  : name_color_neutral;
+						const color faction_color = rel == game::relationship::enemy      ? ui_colors::nameplate_enemy
+						                            : rel == game::relationship::friendly ? ui_colors::nameplate_friendly
+						                                                                  : ui_colors::nameplate_neutral;
 						draw_line(allegiance, plate_font.measure_text(allegiance), faction_y, faction_color);
 					}
 				}
@@ -553,14 +552,13 @@ namespace hb::client
 			// A spell's number takes its element's ink; from_spell decides, not the element (0 is Magic, 4.73b).
 			// Heals are always green (user, 2026-09-06), words always neutral (spells.md 4.75).
 			const color base_col =
-				number.is_heal ? heal_number_color
+				number.is_heal ? ui_colors::heal_number
 				               : (!number.label.empty() ? spell_word_color
 				                                        : (number.from_spell ? ui_colors::element_color(number.element)
-				                                                             : damage_number_color));
+				                                                             : ui_colors::damage_number));
 			const color fill{base_col.r, base_col.g, base_col.b, alpha};
 			const color shadow = ui_colors::at_alpha(ui_colors::floating_number_shadow, static_cast<std::uint8_t>(alpha / 2));
-			draw_font.draw_text_scaled(target, text, draw_x + 1.0f, draw_y + 1.0f, draw_scale, shadow);
-			draw_font.draw_text_scaled(target, text, draw_x, draw_y, draw_scale, fill);
+			draw_font.draw_text_scaled_shadowed(target, text, draw_x, draw_y, draw_scale, fill, shadow);
 		}
 	}
 
@@ -854,8 +852,7 @@ namespace hb::client
 		                      strings.resolve(loc::ns_creature, internal, loc::field_role, {})};
 		if (remote.summoned && !remote.summoner_name.empty())
 		{
-			heading.name = std::vformat(lang::get("world.summon.owned_name"),
-			                            std::make_format_args(remote.summoner_name, heading.name));
+			heading.name = lang::format("world.summon.owned_name", {remote.summoner_name, heading.name});
 		}
 		return heading;
 	}
@@ -891,7 +888,7 @@ namespace hb::client
 		{
 			return name;
 		}
-		return std::vformat(lang::get("world.creature_titled_name"), std::make_format_args(name, role));
+		return lang::format("world.creature_titled_name", {name, role});
 	}
 
 	bool in_game_screen::is_berserked(const remote_entity& remote) const
@@ -956,11 +953,12 @@ namespace hb::client
 			const std::int64_t seconds = whole % seconds_per_minute;
 			if (m_jail_releasing)
 			{
-				m_jail_label_text = std::vformat(lang::get("world.jail.release"), std::make_format_args(whole));
+				m_jail_label_text = lang::format("world.jail.release", {std::to_string(whole)});
 			}
 			else
 			{
-				m_jail_label_text = std::vformat(lang::get("world.jail.timer"), std::make_format_args(minutes, seconds));
+				m_jail_label_text =
+					lang::format("world.jail.timer", {std::to_string(minutes), std::format("{:02}", seconds)});
 			}
 			m_jail_label_seconds = whole;
 			m_jail_label_scale = world_scale;
@@ -993,7 +991,7 @@ namespace hb::client
 		constexpr std::int64_t seconds_per_minute = 60;
 		const std::int64_t minutes = left.count() / seconds_per_minute;
 		const std::int64_t seconds = left.count() % seconds_per_minute;
-		return std::vformat(lang::get("world.summon.remaining"), std::make_format_args(minutes, seconds));
+		return lang::format("world.summon.remaining", {std::to_string(minutes), std::format("{:02}", seconds)});
 	}
 
 	color in_game_screen::subtitle_tint_of(const hb::shared::net::subtitle_line& line)

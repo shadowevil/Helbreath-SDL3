@@ -18,7 +18,7 @@
     "commits": [],
     "files": [
       "src/shared/db/database.h",
-      ".claude/design/plans/db_off_tick.md"
+      ".claude/design/plans/completed/db_off_tick.md"
     ],
     "tickets": [
       "HB-0183"

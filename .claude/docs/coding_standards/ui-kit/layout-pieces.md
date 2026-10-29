@@ -36,6 +36,8 @@ columns.
 - **Footer rule** (HB-0560): `draw_footer_rule` for the 1px rule along the top of a window's footer band (shop,
   character sheet, spell book, settings). Don't draw the rule with your own colour.
 - **World label** (HB-0497, lifted for HB-0715, `world_label.h`): `draw_world_label` for any short text anchored to a point in the world and drawn in the overlay over it - the Alt ground-item names, the fishing bobber's "Esc to cancel" / "Click to catch". Don't hand-roll a `fill_rounded_rect` + `draw_text_scaled` pair for it. A say line is not one: say bubbles are `say_bubbles`.
+- **Footer band, empty notice, label / value row, list row line, gold price** (HB-0772): see the sections at the end
+  of this entry.
 - Don't copy a pane into its sibling (the audit found one) and don't write a list's row hit-test by hand.
 
 ## API (`ui_layout.h`)
@@ -116,7 +118,122 @@ parameters of the one piece. A second kind of list row look is a parameter of `d
   from `render_cursor_overlay` (shop_dialog, path_choice_dialog).
 - `item_gap` is air above each item and is taken from the item's height, not added to it.
 - `row_list::layout` takes the SCROLLED content top: pass `viewport.y - scroll_offset()`.
+- `track_hover` remembers the pointer and `layout` re-resolves the hover against it (HB-0772), so a wheel scroll or a
+  refill under a still cursor moves the hover with the rows; `clear_hover` forgets the pointer. Forward every
+  mouse_move, and call `layout` before the draw that reads `hovered`.
 - A world label's width is measured once per text and scale (the ground labels keep a map, the bobber hint one cached string), never per frame.
 - Row selection picks on the press (`pressed_item`); an action inside a row is a pressable and fires on release.
 - Static measures (a bar's layout, widths) are computed when the width changes, not per frame
   ([progress-bar](progress-bar.md) shows the pattern).
+
+## Footer band (HB-0772)
+
+`content_box.h`. A window's footer band has ONE air on every side, `footer_band_pad` (4); a band holding one row is
+`footer_band_height(row_height)` tall. A button pins to an end with `kit_button::place_in_footer(footer, footer_edge,
+offset)` ([buttons](buttons.md)); a one-line read-out with `draw_footer_text(target, face, text, footer, footer_edge,
+ink, text_width)` (a right-pinned run passes its width, measured once: the skills points counter, the cooking
+can-make count, the Settings apply prompt). A multi-row footer insets its rows by `footer_band_pad` too (cooking,
+the path choice, the chat input row). Never redeclare a `footer_pad` in a dialog (the audit found eight, holding 1,
+2, 3, 4 and 6).
+
+## Empty-list notice (HB-0772)
+
+`draw_empty_notice(target, cache, text, ctx, box)`: the one look for an empty list or pane ("No recipes known", an
+empty inbox, no conversation, no friends) - the dialog body face (`dialog_font_regular`), `ui_colors::empty_notice`,
+wrapped to `box` less `empty_notice_inset` (8) either side and centred both ways; the text is a lang.json string (it
+may carry markup) laid out once through the owner's `rich_text::paragraph`. Pass the list's visible box (the pane's
+`content_rect`, the page area), never a top-of-list y. Users: cooking, professions, the shop's Buy / Sell, the mailbox
+inbox, the chat Messages and Social panes. The list popups keep their own no-match notice ([list-popups](list-popups.md)).
+
+## Label / value row (HB-0772)
+
+`label_value_row` (one per owner: it memoises the value widths per face bake) and `draw(target, label_face, label,
+value_face, value, row, value_edge, style)`: the label at `row.x`, the value in its column, both centred top to
+bottom in `row`. `label_value_style{label_ink = panel_hint, value_ink = panel_body, shadow = no_shadow, align}`: an
+opaque `shadow` gives both runs the kit drop shadow (the character sheet); `value_align::right` (default) ends the
+value at `value_edge` (a number column: the attribute rows, the sheet's stats, the System page), `value_align::left`
+starts it there (a front-end form laid against its art: character create). A row with controls (a toggle, a slider)
+is a settings row, not this ([toggles-sliders-and-choices](toggles-sliders-and-choices.md)).
+
+## List row line (HB-0772)
+
+`list_row_line(row, pad_x, line_top, line_height)` (or `(row, left, right, line_top, line_height)`): one line of a list
+row, laid out from both ends. `lead(width, gap)` takes a lead mark at the left (presence dot, letter icon, glyph) and
+returns its x; `trail(width, gap)` packs a piece in from the right (a time, a count, an unread badge, an attachment
+mark, a mana cost) and returns its x; `trail_if_name_fits(width, gap, name_width)` only while the whole name still
+fits (-1 otherwise: the Social sections' counts); `trail_from(x, gap)` for pieces the owner placed (a row's icon
+buttons). `centre_y(height)` centres a run on the line; `draw_name(target, face, text, ink, shadow = text_shadow)`
+draws the name cut at `name_right()`; `name_clip()` is that cut over the row's full height, for an owner-drawn name
+or sub-line (a rich-text subject, a level / map line). A two-line row holds one per line (mail: sender + time, then
+subject + attachment; the spell book: name + mana, then element + lock reason). Users: chat Messages, Social sections
+and friend rows, the mailbox inbox, the spell book. Never measure a trailing piece and clip the name by hand.
+
+```cpp
+list_row_line line(row, row_pad_x, row.y, row.height);
+draw_presence_dot(target, line.lead(presence_dot_size, dot_gap) + presence_dot_size / 2, row.y + row.height / 2, online);
+small_face.draw_text(target, time, line.trail(time_width, trailing_gap), line.centre_y(small_face.get_line_height()),
+                     ui_colors::bubble_time);
+line.draw_name(target, name_face, name, ink);
+```
+
+## Gold price (HB-0772, lifted from the shop)
+
+`ui_gold_price.h`: `gold_price`, the one price read-out (the shop cards and repair cost, the shop confirm, the
+studying spell book's rows and tooltip footer, the mailbox's postage and attachments). `draw(target, ctx, x, y,
+price, affordable = true)`: price < 0 draws nothing (not for sale), 0 "Free" (`shop.free`), > 0 the gold coin and the
+grouped value, red (`requirement_unmet`) when not affordable; `width(ctx, price)` measures the same (0 when nothing
+draws). `draw_currency(target, ctx, x, y, currency_item_id, amount_text, ink)` / `currency_width` draw any currency
+item the same way ("<icon> <amount>", HB-0528); `amount_width(face, text)` is a memoised width for an amount or a label
+beside a price. Everything draws in `dialog_font_label`, shadowed, the coin scaled to that line. Never draw a coin and
+a number by hand.
+
+## Section rule, drop cue, detail header (HB-0772)
+
+`draw_section_rule(target, x, y, width)` is the one 1 px rule under a heading (`section_rule_thickness`,
+`ui_colors::section_rule`): `draw_section_header`, `draw_titled_section` and the mailbox letter's rule all draw it.
+
+`draw_drop_cue(target, cache, text, ctx, area)`: while a dragged item is over a drop target, `area` takes the drop
+veil (`ui_colors::drop_veil`) and the lang.json line saying where the item goes sits centred in it, bold gold,
+shadowed, laid out once through the owner's `rich_text::paragraph`. Users: the mailbox's attach area, the shop's Sell
+list. Never fill a veil and centre a banner by hand.
+
+A detail header: an icon square at the top left of the area and a stack of lines beside it, top-aligned.
+`detail_header_style{icon_size, icon_gap, shadow = text_shadow}`; `detail_header_icon(area, style)` is where the owner
+draws its art (a mastery icon, a letter icon), `detail_header_text_x(area, style)` the column's x, and
+`draw_detail_header(target, area, lines, style)` draws `header_line{face, text, ink}` rows shadowed, clipped to the
+column, returning the header's height (the taller of icon and lines). With `icon_size` 0 it is a banner (the character
+sheet's name and faction). Users: the skills mastery detail, the mailbox letter, the character sheet banner.
+
+```cpp
+const detail_header_style style{letter_icon_size, label_gap};
+m_icons.draw(target, icon, detail_header_icon(box, style));
+const std::array<header_line, 2> lines{{{bold, sender, ui_colors::gold_title}, {small, sent, ui_colors::bubble_time}}};
+int y = box.y + draw_detail_header(target, box, lines, style) + gap;
+```
+
+## Placeholder row (HB-0772)
+
+`draw_placeholder_frame(target, row)`: the stand-in look for a row of an unbuilt system - a dashed 1 px rim
+(`placeholder_dash` / `placeholder_gap`, 3 / 3) `placeholder_inset` (1) inside the row, in `ui_colors::placeholder_rim`;
+the owner draws its muted text inside `placeholder_inner(row)`. User: the Skills tab's draft rows. The dashed and plain
+outlines underneath are `draw_dashed_outline` / `draw_outline` (`panel.h`); call those only for a non-placeholder
+outline.
+
+## Cooling-down label (HB-0772)
+
+`draw_cooldown_text(target, face, text, x, y, ink, cooldown)`: `cooldown` is the fraction still to run; above 0 the
+whole text draws in `ui_colors::spell_cooldown_shroud` and the true `ink` shows over the slice the shroud has receded
+from, right to left; 0 or less is plain text. It measures only while cooling. User: the spell book's names; any row
+with a cooldown (a skill) uses the same. The countdown over an icon is `fill_pie_sweep` ([shapes-and-borders](shapes-and-borders.md)).
+
+## Item stack count (HB-0772)
+
+`ui_item_row.h`: `draw_stack_count(target, face, count, scaled_width, right, top, scale = 1)` - an item stack's
+grouped count in `ui_colors::stack_count`, kit-shadowed, its right edge at `right`; `scaled_width` is the owner's
+measured width times `scale`. Users: the bag's stack badge, the mailbox attachment slots.
+
+## Pane insets (HB-0772)
+
+`pane_viewport_inset` (2) is a scrolling pane's viewport in from its border - `two_pane_style::viewport_inset`'s
+default and any lone pane box (professions, the settings window). `compact_pane_gutter` (6) is the narrow gutter
+(chat panes, mailbox, settings). Never redeclare a `pane_inset` / `pane_gutter`.

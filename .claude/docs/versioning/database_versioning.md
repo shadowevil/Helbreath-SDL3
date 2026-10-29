@@ -1,6 +1,6 @@
 # database versioning
 
-*Kept whole (assessed 2026-10-20, HB-0705): one continuous argument (layers, the two numbers, bring-up, change, migrate) that each later section presupposes, read start to finish when touching schema versioning. Contents: The three layers, Two numbers, How a schema is brought up, Changing the schema, Authoring a data migration, The retired `schema_migrations` table, Upgrading an old-shape database, Verifying, History.*
+*Kept whole (assessed 2026-10-20, HB-0705): one continuous argument (layers, the two numbers, bring-up, change, migrate) that each later section presupposes, read start to finish when touching schema versioning. Contents: The three layers, Two numbers, How a schema is brought up, Changing the schema, Authoring a data migration, Verifying, History (the retired SQLite era and `schema_migrations`).*
 
 How the versioning standard reaches the databases, and how a database's shape is versioned at all.
 The release rules ([`release_versioning.md`](release_versioning.md)) and Build ID rules
@@ -10,10 +10,8 @@ them produced its current shape.
 Applies to all three databases: `world`, `player` and `gamedata`, which are the MySQL 8.4 schemas
 `hb_world`, `hb_player` and `hb_gamedata`. They version independently.
 
-*Rewritten 2026-09-29 for the MySQL switch (plan P4; `.claude/design/plans/mysql_transition.md`). The
-SQLite era - a versioned `.sql` runner, then a code-first model over three `.db` files - is history and
-is kept as history at the bottom. Code citations are function names, with `(file:line as of 2026-09-29)`
-only as a navigation snapshot - see `.claude/docs/documentation_standards.md` sect. 9.*
+*Code citations are function names, with `(file:line as of <date>)` only as a navigation snapshot - see
+`.claude/docs/documentation_standards.md` sect. 9.*
 
 ## The three layers
 
@@ -35,16 +33,11 @@ A schema's content comes from three places, and only one of them is a versioned 
   `db_migrate_verify.py` step 1 (numbering from `0001`, no duplicate number, a `-- release:` header on
   every file, and a sha256 of every file against `src/tools/scripts/db_legacy_chain.sha256`, which catches
   an edited, added or deleted file by name) and `world_boot_verify.py`'s header re-lint.
-- **Data migrations** hold only what a schema differ cannot work out - seed content, backfills.
-  Today only `world` ships any: `0001` to `0006_seed_world_content.sql` (all superseded; 0005 corrected 10 teleport
-  destinations and btfield's start point, HB-0152, and 0006 stated the object catalog `gameobjects` +
-  `gameobject_spawns`, HB-0321), `0007` (before_schema: empties the old placements so the table can be reshaped),
-  `0008_seed_world_content.sql`, the current baseline (2026-10-03, MySQL merge form), and the files after it, which
-  run on top of it: `0009_mailbox_interactions.sql` and `0010` to `0013_object_footprints.sql` (the blocked tiles
-  of every object type). `player/data/` and
-  `gamedata/data/` hold only a README, since `hb_player` and `hb_gamedata` start empty and are
-  throwaway. `stage/server/db/world/data/README.md` is the authoring guide for the seed. The proof that
-  a live `hb_world` still equals the seed:
+- **Data migrations** hold only what a schema differ cannot work out - seed content, backfills. Today only `world`
+  ships any; its file-by-file list (which file is the current baseline, what each later one does) and the authoring
+  guide for the seed are in `stage/server/db/world/data/README.md`, not here, so this page does not rot with every
+  migration. `player/data/` and `gamedata/data/` hold only a README, since `hb_player` and `hb_gamedata` start empty
+  and are throwaway. The proof that a live `hb_world` still equals the seed:
   `python src/tools/scripts/extract_world_seed.py --hash --mysql hb_world --config bin/server/worldserver.json`.
 
 ## Two numbers, still - but neither is a schema `NNNN` any more
@@ -200,21 +193,6 @@ advisory:
 - **Nothing enforces the frozen legacy chain at run time.** An edit to a `NNNN_*.sql` file there is
   caught only by the static check, against its stored checksum.
 
-## The retired `schema_migrations` table
-
-Migration history is Schemata's `__schemata_migrations`, read back through
-`database::applied_data_migrations()`. The SQLite-era `schema_migrations` table (the legacy chain's number,
-plus one synthetic baseline row on a model-built schema) was **retired 2026-09-30 (HB-0227)**: nothing read
-it once the chain froze. Every model calls `retire_table("schema_migrations")`, so a DEV
-`--allow-destructive-schema` boot drops it after the `__pd_` copy, and an ordinary boot refuses by name while
-it is present. A fresh schema never has it, and the verify scripts assert it is absent.
-
-## Upgrading an old-shape database
-
-There is no upgrade path from a SQLite file; the retired files are archived under
-`working/reference/historical/databases/` (P6, 2026-09-30). A schema built from an older model is handled
-by the schema pass and the destructive opt-in above.
-
 ## Verifying
 
 `src/tools/scripts/db_migrate_verify.py` (Debug only: `--run-seconds` is wrapped in
@@ -243,15 +221,18 @@ and re-lints every release header. The helpers the scripts share are `db_schemas
 
 ## History (kept as history)
 
-- Before 2026-09-29 the three databases were SQLite files, `bin/server/data/{player,world,gamedata}.db`. A
-  versioned-`.sql` migration runner (`NNNN` chain, `schema_migrations` ledger with backfill and
-  checksum-drift checks) was retired for the code-first system earlier the same day: a model handed to
-  `schemata::ensure_schema` from `database::open`, `PRAGMA user_version` no longer the schema version,
-  `VACUUM INTO ... .pre_destructive_<stamp>.bak` as the destructive opt-in's copy, an edited data migration
-  refused on its statements' checksum (so a comment-only edit was accepted), and no record of a migration's
-  release (upstream requirement R20).
-- The `schema_migrations` table itself (by then only the frozen chain's number and one synthetic baseline
-  row) was retired 2026-09-30 (HB-0227); history is `__schemata_migrations` alone.
-- The MySQL switch (P4) replaced all of that: `hb_schema` owns the schema work, the stamp and the copy;
-  the runtime facade `shared/db` only reads and writes rows; P5 deleted the boot reference sweep and
-  `autoincrement()`; P6 (2026-09-30) removed the SQLite backend, libraries and files.
+- Before 2026-09-29 the three databases were SQLite files, `bin/server/data/{player,world,gamedata}.db`, versioned by a
+  `.sql` runner (`NNNN` chain, `schema_migrations` ledger with backfill and checksum-drift checks). That runner was
+  retired the same day for the code-first system (a model handed to `schemata::ensure_schema`), and the MySQL switch
+  (P4) replaced the rest: `hb_schema` owns the schema work, the stamp and the copy; the runtime facade `shared/db` only
+  reads and writes rows. P5 deleted the boot reference sweep and `autoincrement()`; P6 (2026-09-30) removed the SQLite
+  backend, libraries and files (archived under `working/reference/historical/databases/`). There is no upgrade path
+  from a SQLite file; a schema built from an older model is handled by the schema pass and the destructive opt-in above.
+- Two things changed with it. An edited data migration was once refused on its statements' checksum (so a
+  comment-only edit was accepted); it is now refused on the raw bytes. And a migration's release was not recorded
+  (upstream requirement R20); it is now the `__schemata_migrations` note.
+- The `schema_migrations` table (by then only the frozen chain's number and one synthetic baseline row) was retired
+  2026-09-30 (HB-0227): history is `__schemata_migrations` alone, read back through
+  `database::applied_data_migrations()`. Every model calls `retire_table("schema_migrations")`, so a DEV
+  `--allow-destructive-schema` boot drops it after the `__pd_` copy and an ordinary boot refuses by name while it is
+  present; a fresh schema never has it (the verify scripts assert that, Verifying step 3).

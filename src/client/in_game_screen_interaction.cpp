@@ -691,26 +691,38 @@ namespace hb::client
 		}
 	}
 
-	bool in_game_screen::wields_ranged_weapon() const
+	game::swing_item in_game_screen::wielded_swing_item() const
 	{
 		for (const panel_item& piece : m_equipped_items)
 		{
 			const auto slot = static_cast<game::equip_position>(piece.equip_position);
 			const bool weapon_slot = slot == game::equip_position::right_hand || game::occupies_both_hands(slot);
-			// 0 of a positive max is broken, and a broken weapon is no weapon (the server's rule too)
-			const bool broken = piece.max_durability > 0 && piece.current_durability <= 0;
-			if (!weapon_slot || broken)
+			if (!weapon_slot)
 			{
 				continue;
 			}
 			const hb::shared::net::item_cache_row* definition =
 				m_context.content.item_of(static_cast<std::uint16_t>(piece.item_id));
-			if (definition != nullptr && game::is_ranged_weapon(definition->item_type, definition->ammo_sub_type))
+			if (definition != nullptr)
 			{
-				return true;
+				game::swing_item item;
+				item.held = true;
+				item.item_type = definition->item_type;
+				item.damage_max = piece.damage_max;
+				item.mastery_id = definition->mastery_id;
+				item.ranged = game::is_ranged_weapon(definition->item_type, definition->ammo_sub_type);
+				// 0 of a positive max is broken, and a broken weapon is no weapon (the server's rule too)
+				item.broken = piece.max_durability > 0 && piece.current_durability <= 0;
+				return item;
 			}
 		}
-		return false;
+		return {};
+	}
+
+	bool in_game_screen::wields_ranged_weapon() const
+	{
+		const game::swing_item item = wielded_swing_item();
+		return item.held && !item.broken && item.ranged;
 	}
 
 	bool in_game_screen::shoots_arrows() const
@@ -825,6 +837,14 @@ namespace hb::client
 			impact.remaining_seconds = impact_seconds;
 			mark_evaded(impact, evade_source::melee, local_is_involved);
 			m_pending_impacts.push_back(impact);
+		}
+		else if (harm.outcome == net::swing_outcome::dodged && target != nullptr)
+		{
+			queue_combat_word(harm.target_id, miss_word_line, impact_seconds, local_is_involved);
+		}
+		else if (harm.outcome == net::swing_outcome::blocked && target != nullptr)
+		{
+			queue_combat_word(harm.target_id, blocked_word_line, impact_seconds, true);
 		}
 
 		// Killed: the target plays and holds its dying pose; the local player's death opens the revive flow.
@@ -1101,6 +1121,8 @@ namespace hb::client
 				.add("target_id", impact.target_id)
 				.add("hit", impact.hit == hb::shared::net::attack_hit_landed)
 				.add("evaded", impact.hit == hb::shared::net::attack_hit_evaded)
+				.add("dodged", impact.hit == hb::shared::net::attack_hit_dodged)
+				.add("blocked", impact.hit == hb::shared::net::attack_hit_blocked)
 				.add("killed", impact.killed != 0)
 				.add("damage", static_cast<int>(impact.damage))
 				.add("held_for_arrow", waiting != m_arrow_shots.end());
@@ -1145,6 +1167,14 @@ namespace hb::client
 				impact.target_id = target_id;
 				mark_evaded(impact, evade_source::melee, local_is_involved);
 				m_pending_impacts.push_back(impact);
+			}
+			else if (hit == hb::shared::net::attack_hit_dodged)
+			{
+				queue_combat_word(target_id, miss_word_line, 0.0, local_is_involved);
+			}
+			else if (hit == hb::shared::net::attack_hit_blocked)
+			{
+				queue_combat_word(target_id, blocked_word_line, 0.0, true);
 			}
 		}
 		if (killed)

@@ -11,11 +11,13 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <string>
 #include <vector>
 
-// The world runtime's combat: mitigation, aggression and PK rules, health deltas, attacks, creature kills.
+// The world runtime's combat: the physical profiles (HB-0770), aggression and PK rules, health deltas, attacks,
+// creature kills.
 // Members declared in world_runtime.h.
 
 namespace hb::server
@@ -24,44 +26,400 @@ namespace hb::server
 	namespace units = hb::shared::units;
 	namespace unix_time = hb::shared::util;
 
-	int world_runtime::mitigated_damage(int raw, int defense) const
+	namespace
 	{
-		if (raw <= 0)
+		namespace game = hb::shared::game;
+
+		// A defense effect's reach (PM default D2): on a location piece only where it is struck, on a shield in full at
+		// the shield and its share elsewhere, on a full_body suit at the four armor locations, on anything else (a
+		// ring, a cape) everywhere.
+		void add_scoped(location_values& values, std::optional<game::hit_location> location, bool full_body,
+		                int value, int shield_share_pct)
 		{
-			return 0;
+			const auto at = [&values](game::hit_location where) -> int& { return values[static_cast<std::size_t>(where)]; };
+			if (!location.has_value())
+			{
+				for (int& each : values)
+				{
+					each += value;
+				}
+				return;
+			}
+			if (*location == game::hit_location::shield)
+			{
+				for (const game::hit_location armor : game::armor_hit_locations)
+				{
+					at(armor) += value * shield_share_pct / game::percent_whole;
+				}
+				at(game::hit_location::shield) += value;
+				return;
+			}
+			if (full_body)
+			{
+				for (const game::hit_location armor : game::armor_hit_locations)
+				{
+					at(armor) += value;
+				}
+				return;
+			}
+			at(*location) += value;
 		}
-		if (defense <= 0)
+
+		[[nodiscard]] bool counts_on_equip(const effect_definition& effect, game::item_effect kind)
 		{
-			return std::max(1, raw); // no defense (or none yet, e.g. players pre-armor) - full damage, floored at 1
+			return effect.trigger == static_cast<int>(game::effect_trigger::on_equip) &&
+			       effect.kind == static_cast<int>(kind);
 		}
-		// Defense removes a capped fraction, min(cap, def/(def+k)): tanky but never immune.
-		const double mitigation =
-			std::min(m_combat.defense_cap, static_cast<double>(defense) / (defense + m_combat.defense_k));
-		return std::max(1, static_cast<int>(std::lround(raw * (1.0 - mitigation))));
+
+		// What the worn effects add, summed before the profile takes them.
+		struct worn_combat_effects
+		{
+			int hit_ratio = 0;
+			int dodge = 0;
+			int absorb_pct = 0;
+			int critical_damage_pct = 0;
+			int block_flat = 0;    // on the shield only
+			int block_percent = 0; // on the shield only
+		};
 	}
 
-	int world_runtime::player_defense(const client_session& session) const
+	world_runtime::session_combat_profile world_runtime::build_combat_profile(const client_session& session) const
 	{
-		int defense = 0;
+		const physical_rules& rules = m_combat.physical;
+		session_combat_profile profile;
+		defender_profile& defender = profile.defender;
+		defender.has_locations = true;
+		worn_combat_effects worn;
+		const item_definition* shield = nullptr;
 		for (const hb::shared::net::inventory_item& item : session.inventory)
+		{
+			// A bag copy or a broken piece gives nothing (user, 2026-09-08: a broken piece protects nobody).
+			if (item.location != location_equipped || (item.max_durability > 0 && item.current_durability == 0))
+			{
+				continue;
+			}
+			const item_definition* def = m_items.definition_of(static_cast<int>(item.item_id));
+			if (def == nullptr)
+			{
+				continue;
+			}
+			const std::optional<game::hit_location> location = hit_location_of_item(*def);
+			const bool full_body = def->equip_position == static_cast<int>(game::equip_position::full_body);
+			const bool on_shield = location == game::hit_location::shield;
+			if (on_shield)
+			{
+				shield = def;
+				defender.shield_worn = true;
+				defender.shield_defense += def->defense;
+				defender.piece_defense[static_cast<std::size_t>(game::hit_location::shield)] += def->defense;
+			}
+			else if (location.has_value())
+			{
+				// A suit's defense spreads like its effects; item_service zeroed defense on anything with no location.
+				location_values spread{};
+				add_scoped(spread, location, full_body, def->defense, rules.shield_off_location_pct);
+				for (std::size_t index = 0; index < spread.size(); ++index)
+				{
+					defender.piece_defense[index] += spread[index];
+				}
+			}
+			for (const int effect_id : def->effect_ids)
+			{
+				const effect_definition* effect = m_items.effect_of(effect_id);
+				if (effect == nullptr)
+				{
+					continue;
+				}
+				const int value = effect->value_min;
+				if (counts_on_equip(*effect, game::item_effect::hit_ratio_bonus))
+				{
+					worn.hit_ratio += value;
+				}
+				else if (counts_on_equip(*effect, game::item_effect::dodge_bonus) && !on_shield)
+				{
+					worn.dodge += value;
+				}
+				else if (counts_on_equip(*effect, game::item_effect::defense_bonus))
+				{
+					add_scoped(defender.flat_bonus, location, full_body, value, rules.shield_off_location_pct);
+				}
+				else if (counts_on_equip(*effect, game::item_effect::defense_percent_bonus))
+				{
+					add_scoped(defender.defense_percent, location, full_body, value, rules.shield_off_location_pct);
+				}
+				else if (counts_on_equip(*effect, game::item_effect::physical_absorb))
+				{
+					worn.absorb_pct += value;
+				}
+				else if (counts_on_equip(*effect, game::item_effect::critical_damage_bonus))
+				{
+					worn.critical_damage_pct += value;
+				}
+				else if (counts_on_equip(*effect, game::item_effect::block_chance_bonus) && on_shield)
+				{
+					worn.block_flat += value;
+				}
+				else if (counts_on_equip(*effect, game::item_effect::block_chance_percent_bonus) && on_shield)
+				{
+					worn.block_percent += value;
+				}
+			}
+		}
+		defender.dodge = std::max(1, rules.dodge.evaluate_unclamped(session.stats) + worn.dodge);
+		defender.absorb_pct =
+			std::clamp(worn.absorb_pct + status_physical_absorb_pct(session.statuses), 0, rules.absorb_cap_pct);
+		defender.block_chance_pct =
+			shield != nullptr ? shield_block_chance(rules, shield->block_chance, mastery_value(session, shield->mastery_id),
+			                                        worn.block_percent, worn.block_flat)
+			                  : 0;
+		const int dex_above = std::max(0, session.stats.dexterity - rules.dex_bonus_above);
+		profile.hit_ratio_base = rules.base_hit_ratio +
+		                         static_cast<int>(std::floor(dex_above * rules.dex_bonus_per_point)) + worn.hit_ratio;
+		profile.critical_flat = critical_flat_of(rules, session.stats.level);
+		profile.critical_damage_pct = worn.critical_damage_pct;
+		return profile;
+	}
+
+	const world_runtime::session_combat_profile& world_runtime::combat_profile_of(client_session& session)
+	{
+		if (session.combat_profile_stale)
+		{
+			session.combat_profile = build_combat_profile(session);
+			session.combat_profile_stale = false;
+		}
+		return session.combat_profile;
+	}
+
+	void world_runtime::invalidate_combat_profile(client_session& session)
+	{
+		session.combat_profile_stale = true;
+		session.combat_stats_unsent = true;
+	}
+
+	void world_runtime::mark_combat_profile_stale(std::uint32_t object_id)
+	{
+		if (client_session* session = find_session(object_id))
+		{
+			invalidate_combat_profile(*session);
+		}
+	}
+
+	attacker_profile world_runtime::player_attacker_profile(client_session& session, std::uint8_t attack_type,
+	                                                        int mastery_id, bool bow)
+	{
+		const physical_rules& rules = m_combat.physical;
+		const session_combat_profile& profile = combat_profile_of(session);
+		int hit_ratio = profile.hit_ratio_base + mastery_value(session, mastery_id);
+		if (attack_type == attack_type_dash)
+		{
+			hit_ratio += rules.dash_hit_ratio_bonus;
+		}
+		else if (attack_type == attack_type_critical)
+		{
+			hit_ratio += bow ? rules.bow_critical_hit_ratio_bonus : rules.critical_hit_ratio_bonus;
+		}
+		return attacker_profile{.hit_ratio = hit_ratio,
+		                        .critical_flat = profile.critical_flat,
+		                        .critical_damage_pct = profile.critical_damage_pct};
+	}
+
+	attacker_profile world_runtime::creature_attacker_profile(const npc& subject, std::uint8_t attack_type,
+	                                                          bool adds_critical_bonus) const
+	{
+		const physical_rules& rules = m_combat.physical;
+		int hit_ratio = subject.hit_ratio;
+		if (attack_type == attack_type_dash)
+		{
+			hit_ratio += rules.dash_hit_ratio_bonus;
+		}
+		else if (attack_type == attack_type_critical && adds_critical_bonus)
+		{
+			hit_ratio += rules.critical_hit_ratio_bonus;
+		}
+		return attacker_profile{.hit_ratio = hit_ratio};
+	}
+
+	defender_profile world_runtime::creature_defender_profile(const npc& subject) const
+	{
+		defender_profile defender;
+		defender.dodge = std::max(1, subject.dodge);
+		defender.creature_defense = std::max(0, subject.flat_defense);
+		defender.absorb_pct =
+			std::clamp(status_physical_absorb_pct(subject.statuses), 0, m_combat.physical.absorb_cap_pct);
+		return defender;
+	}
+
+	void world_runtime::consider_retaliation(npc& victim, const health_source& source, double now)
+	{
+		// Retaliation (combat_design sect. 10): an untargeted creature that can wander or is aggressive turns on its
+		// attacker; a summon never on its summoner's side (their splash lands beside them). Judged by the id, since a
+		// splash, a field or a status tick carries no session (HB-0455). A blow that reaches a leash-pulled creature
+		// came from inside its spawn leash, and ends the pull (take_target).
+		const bool struck_by_own_summoner = owner_side_of(victim, source.id);
+		// HB-0724: never on a player in god mode, found by the id as well since a field or a tick carries no session.
+		const client_session* striking_player = source.player != nullptr ? source.player : find_session(source.id);
+		const bool struck_by_god = striking_player != nullptr && in_god_mode(*striking_player);
+		if (source.id == 0 || struck_by_own_summoner || struck_by_god)
+		{
+			return;
+		}
+		bool retaliate = victim.target_id == 0 && victim.state != npc::ai_state::chase &&
+		                 (victim.wander_radius > 0 || victim.is_aggressive);
+		static_cast<void>(fire_hook<scripts::hook_creature_before_retaliate>(
+			victim, now,
+			[&](const scripts::hook_context& context)
+			{
+				return scripts::hook_creature_before_retaliate{
+					.context = context, .attacker_id = source.id, .retaliate = retaliate};
+			}));
+		if (retaliate)
+		{
+			// A chaser a script turns keeps its leash anchor; an idle one takes the attacker as today.
+			switch_target(victim, source.id);
+			victim.next_decision_time = now; // re-plan toward the attacker immediately
+		}
+	}
+
+	bool world_runtime::player_shields_blow(const client_session& target, double now)
+	{
+		return shuns_creatures(target, now) || target.invulnerable;
+	}
+
+	void world_runtime::note_blow_unharmed(client_session* target_player, npc* target_npc,
+	                                       const health_source& source, blow_result result, double now)
+	{
+		if (target_player != nullptr)
+		{
+			// A swing that missed or was blocked was still an attack: the striker is the aggressor of record, so a
+			// defender who kills them back is not branded (review of HB-0770; replaces PM default D7).
+			note_harm_aggression(*target_player, source, true, m_combat.criminal.mutual_combat_window_seconds, now);
+			if (result == blow_result::blocked)
+			{
+				apply_shield_wear(*target_player);
+				note_blow_blocked(*target_player);
+			}
+		}
+		if (target_npc != nullptr)
+		{
+			// A blow that missed still provokes (PM, 2026-10-29): every blow once landed, so a creature always
+			// answered one; it wakes, then may turn on the striker by the funnel's own rule.
+			wake_creature(*target_npc, now, scripts::wake_cause::struck);
+			consider_retaliation(*target_npc, source, now);
+		}
+	}
+
+	int world_runtime::creature_block_chance(const npc& subject, std::uint32_t attacker_id, damage_delivery delivery,
+	                                         double now)
+	{
+		int block_chance_pct = 0;
+		static_cast<void>(fire_hook<scripts::hook_creature_before_block>(
+			subject, now,
+			[&](const scripts::hook_context& context)
+			{
+				return scripts::hook_creature_before_block{.context = context,
+				                                           .attacker_id = attacker_id,
+				                                           .delivery = delivery_kind_of(delivery),
+				                                           .block_chance_pct = block_chance_pct};
+			}));
+		return std::clamp(block_chance_pct, 0, m_combat.physical.block_hard_cap_pct);
+	}
+
+	bool world_runtime::blow_from_behind(const hb::shared::game::entity& attacker,
+	                                     const hb::shared::game::entity& target)
+	{
+		return attacker.facing() == target.facing();
+	}
+
+	physical_outcome world_runtime::resolve_blow(const attacker_profile& attacker, const defender_profile& defender,
+	                                             const physical_blow& blow, const creature_block_ask& ask)
+	{
+		// The creature's hook, asked at the block roll; a local class shares this member's access.
+		class hook_block final : public late_block_source
+		{
+		public:
+			hook_block(world_runtime& world, const creature_block_ask& request) : m_world(world), m_ask(request) {}
+			[[nodiscard]] int block_chance_pct() override
+			{
+				return m_world.creature_block_chance(*m_ask.creature, m_ask.attacker_id, m_ask.delivery, m_ask.now);
+			}
+
+		private:
+			world_runtime& m_world;
+			const creature_block_ask& m_ask;
+		};
+		rng_blow_rolls rolls(m_roll);
+		hook_block asked(*this, ask);
+		return resolve_physical_blow(m_combat.physical, attacker, defender, blow, rolls,
+		                             ask.creature != nullptr ? &asked : nullptr);
+	}
+
+	hb::shared::net::combat_stats world_runtime::combat_stats_of(client_session& session)
+	{
+		namespace net = hb::shared::net;
+		const physical_rules& rules = m_combat.physical;
+		const session_combat_profile& profile = combat_profile_of(session);
+		const item_definition* bow = equipped_ranged_weapon(session);
+		const int mastery_id = bow != nullptr ? bow->mastery_id : melee_mastery_of(session);
+		const auto wire16 = [](int value)
+		{ return static_cast<std::uint16_t>(std::clamp<int>(value, 0, std::numeric_limits<std::uint16_t>::max())); };
+		const auto wire8 = [](int value)
+		{ return static_cast<std::uint8_t>(std::clamp<int>(value, 0, std::numeric_limits<std::uint8_t>::max())); };
+		net::combat_stats stats;
+		stats.hit_ratio = wire16(profile.hit_ratio_base + mastery_value(session, mastery_id));
+		stats.dodge = wire16(profile.defender.dodge);
+		for (std::size_t index = 0; index < stats.defense.size(); ++index)
+		{
+			stats.defense[index] =
+				wire16(flat_cut_at(rules, profile.defender, static_cast<hb::shared::game::hit_location>(index)));
+		}
+		stats.physical_absorb_pct = wire8(profile.defender.absorb_pct);
+		stats.block_chance_pct = wire8(profile.defender.block_chance_pct);
+		stats.critical_flat = wire16(profile.critical_flat);
+		stats.critical_damage_pct = wire16(profile.critical_damage_pct);
+		stats.defense_average = wire16(defense_average_of(rules, profile.defender));
+		stats.defense_roll_min_pct = wire8(rules.defense_roll_min_pct);
+		stats.defense_flat_cap_pct = wire8(rules.defense_flat_cap_pct);
+		return stats;
+	}
+
+	void world_runtime::send_combat_stats(client_session& session, bool force)
+	{
+		const hb::shared::net::combat_stats stats = combat_stats_of(session);
+		session.combat_stats_unsent = false;
+		if (!force && session.combat_stats_sent.has_value() && *session.combat_stats_sent == stats)
+		{
+			return; // nothing the owner sees moved
+		}
+		session.conn.queue_message(stats.serialize());
+		session.combat_stats_sent = stats;
+	}
+
+	void world_runtime::flush_combat_stats()
+	{
+		for (client_session& session : m_clients)
+		{
+			if (session.entered && session.combat_stats_unsent)
+			{
+				send_combat_stats(session, false);
+			}
+		}
+	}
+
+	void world_runtime::apply_shield_wear(client_session& session)
+	{
+		for (hb::shared::net::inventory_item& item : session.inventory)
 		{
 			if (item.location != location_equipped)
 			{
 				continue;
 			}
-			// A broken piece protects nobody (user, 2026-09-08): this line is the rule, the auto-unequip the tidiness.
-			if (item.max_durability > 0 && item.current_durability == 0)
+			const item_definition* def = m_items.definition_of(static_cast<int>(item.item_id));
+			if (def != nullptr && is_shield(*def))
 			{
-				continue;
-			}
-			// Only armor carries defense (item_service enforces it).
-			if (const item_definition* def = m_items.definition_of(static_cast<int>(item.item_id)))
-			{
-				defense += def->defense;
+				wear_item(session, item, m_combat.armor_wear_per_hit);
+				return; // one shield at most
 			}
 		}
-		// Plus any status bonus, folded in here so defence has one definition; floored at 0 against a debuff.
-		return std::max(0, defense + status_defense_bonus(session.statuses));
 	}
 
 	bool world_runtime::is_retaliating_against(client_session& subject, std::uint32_t aggressor_id, double now)
@@ -280,7 +638,7 @@ namespace hb::server
 				           -delta, source.id);
 				broadcast_status_effects(victim.entity.id(), victim.statuses, now);
 			}
-			// Gain 1 (HB-0490): a blow that got through a worn shield. Blocked blows (+2) wait on a block roll.
+			// Gain 1 (HB-0490): a blow that got through a worn shield; a blocked one is note_blow_blocked's +2.
 			if (delivery == damage_delivery::melee || delivery == damage_delivery::arrow)
 			{
 				note_blow_on_shield(victim);
@@ -434,19 +792,8 @@ namespace hb::server
 			restart_regen_clock(victim, now);
 		}
 
-		// Retaliation (combat_design sect. 10): an untargeted creature that can wander or is aggressive turns on its
-		// attacker; a summon never on its summoner's side (their splash lands beside them). Judged by the id, since a
-		// splash, a field or a status tick carries no session (HB-0455). A blow that lands on a leash-pulled creature
-		// came from inside its spawn leash, and ends the pull (take_target).
-		const bool struck_by_own_summoner = owner_side_of(victim, source.id);
-		// HB-0724: never on a player in god mode, found by the id as well since a field or a tick carries no session.
-		const client_session* striking_player = source.player != nullptr ? source.player : find_session(source.id);
-		const bool struck_by_god = striking_player != nullptr && in_god_mode(*striking_player);
-		const bool may_turn = harmful && !killed && source.id != 0 && !struck_by_own_summoner && !struck_by_god;
-		bool retaliate = may_turn && victim.target_id == 0 && victim.state != npc::ai_state::chase &&
-		                 (victim.wander_radius > 0 || victim.is_aggressive);
 		// creature_after_hit (HB-0395), the blow landed; then, survived, creature_before_retaliate may turn it on its
-		// attacker or hold it back.
+		// attacker or hold it back (consider_retaliation, after the flinch).
 		if (harmful)
 		{
 			static_cast<void>(fire_hook<scripts::hook_creature_after_hit>(
@@ -461,16 +808,6 @@ namespace hb::server
 					                                        .killed = killed};
 				}));
 		}
-		if (may_turn)
-		{
-			static_cast<void>(fire_hook<scripts::hook_creature_before_retaliate>(
-				victim, now,
-				[&](const scripts::hook_context& context)
-				{
-					return scripts::hook_creature_before_retaliate{
-						.context = context, .attacker_id = source.id, .retaliate = retaliate};
-				}));
-		}
 		const bool flinches = harmful && !killed && delivery_flinches(delivery);
 		if (harmful && !killed)
 		{
@@ -480,12 +817,7 @@ namespace hb::server
 				victim.flinch_until =
 					now + victim.entity.action_duration(static_cast<std::uint8_t>(game::creature_action::hit));
 			}
-			if (retaliate && may_turn)
-			{
-				// A chaser a script turns keeps its leash anchor; an idle one takes the attacker as today.
-				switch_target(victim, source.id);
-				victim.next_decision_time = now; // re-plan toward the attacker immediately
-			}
+			consider_retaliation(victim, source, now);
 		}
 		// Target inheritance, offensive half: in the damage funnel so spells count, never on the killing blow.
 		if (harmful && !killed && source.player != nullptr)
@@ -699,8 +1031,10 @@ namespace hb::server
 		std::uint8_t attack_type =
 			((bow != nullptr && request.attack_type == attack_type_dash) || peace_with_bow) ? attack_type_basic
 			                                                                                 : request.attack_type;
-		// A critical needs one held (HB-0424); with none it goes out as a basic swing, seamlessly.
-		if (attack_type == attack_type_critical && session.critical_strikes <= 0)
+		// A critical needs one held (HB-0424) and full mastery in the weapon's skill (HB-0774, user 2026-10-29); lacking
+		// either it goes out as a basic swing, seamlessly, and no charge is spent (the spend below keys on attack_type).
+		if (attack_type == attack_type_critical &&
+		    (session.critical_strikes <= 0 || !critical_mastery_full(session, bow)))
 		{
 			attack_type = attack_type_basic;
 		}
@@ -1066,14 +1400,52 @@ namespace hb::server
 			return;
 		}
 
-		// Defense read as the blow lands, so the armour and shields on NOW mitigate it.
-		const int target_defense = target_player != nullptr ? player_defense(*target_player) : creature_defense(*target_npc);
-		// HB-0630: a bolt swing's blow lands for nothing; the bolt is the damage.
-		const int damage =
-			swing.bolt.has_value() ? 0 : roll_swing_damage(session, swing.rolled_type, swing.output_scale, target_defense);
-		// Wear on both sides, outside apply_health_delta: metal met metal, which a spell must not inherit. A god-mode
-		// target (HB-0724) takes no blow, so its armour takes no wear.
-		if (target_player != nullptr && !in_god_mode(*target_player))
+		// The physical resolve (HB-0770), against the gear on NOW. A bolt swing's blow lands for nothing and rolls
+		// nothing (HB-0630: the bolt is the damage). A shielded player (god mode, arrival grace, invulnerable), an
+		// invulnerable creature and the leash evade decide before the hit roll: the funnel answers them as it always
+		// has, with no roll, block, wear or Miss.
+		const int mastery_id = melee_mastery_of(session);
+		const bool refused = target_player != nullptr
+		                         ? player_shields_blow(*target_player, now)
+		                         : refuses_harm(*target_npc) || strike_evaded(*target_npc, attacker_id);
+		int damage = 0;
+		if (!swing.bolt.has_value())
+		{
+			damage = roll_swing_damage(session, swing.rolled_type, swing.output_scale);
+			if (!refused)
+			{
+				const physical_blow blow{.raw_damage = damage,
+				                         .critical = swing.rolled_type == attack_type_critical,
+				                         .from_behind = blow_from_behind(session.entity, target)};
+				const physical_outcome result =
+					resolve_blow(player_attacker_profile(session, swing.rolled_type, mastery_id, false),
+				                 target_player != nullptr ? combat_profile_of(*target_player).defender
+				                                          : creature_defender_profile(*target_npc),
+				                 blow,
+				                 creature_block_ask{.creature = target_npc,
+				                                    .attacker_id = attacker_id,
+				                                    .delivery = damage_delivery::melee,
+				                                    .now = now});
+				if (result.result != blow_result::landed)
+				{
+					// A block met metal (the weapon wears); a dodge met air. Either way a miss trains +1.
+					if (result.result == blow_result::blocked)
+					{
+						apply_weapon_wear(session);
+					}
+					note_blow_unharmed(target_player, target_npc, struck_by(session), result.result, now);
+					broadcast_swing_without_harm(attacker_id, swing,
+					                             result.result == blow_result::blocked ? net::swing_outcome::blocked
+					                                                                   : net::swing_outcome::dodged);
+					static_cast<void>(raise_mastery(session, mastery_id, mastery_units_attempt));
+					return;
+				}
+				damage = result.damage;
+			}
+		}
+		// Wear on both sides, outside apply_health_delta: metal met metal, which a spell must not inherit. A shielded
+		// target (god mode HB-0724, arrival grace, invulnerable) takes no blow, so its armour takes no wear.
+		if (target_player != nullptr && !refused)
 		{
 			apply_armor_wear(*target_player);
 		}
@@ -1084,15 +1456,14 @@ namespace hb::server
 		event.target_id = swing.target_id;
 		event.attack_type = swing.attack_type;
 		event.hit = net::attack_hit_pending; // the funnel announces it as this swing's resolution
-		// The one health path (plans/spells.md sect. 5).
+		// The one health path (plans/partial/spells.md sect. 5).
 		const health_outcome outcome =
 			target_player != nullptr
 				? apply_health_delta(*target_player, -damage, struck_by(session), &event, now, damage_delivery::melee)
 				: apply_health_delta(*target_npc, -damage, struck_by(session), &event, now, damage_delivery::melee);
-		// Gain 0 (HB-0490): an evade is a miss. Every other swing lands until the hit roll exists (skills plan 7.7) -
-		// that roll's miss is the +1 here.
-		static_cast<void>(raise_mastery(session, melee_mastery_of(session),
-		                                outcome.evaded ? mastery_units_attempt : mastery_units_success));
+		// Gain 0 (HB-0490): an evade is a miss (+1); a landed blow +2.
+		static_cast<void>(
+			raise_mastery(session, mastery_id, outcome.evaded ? mastery_units_attempt : mastery_units_success));
 		if (swing.bolt.has_value())
 		{
 			static_cast<void>(fire_pending_bolt(session, swing, now));
@@ -1366,7 +1737,7 @@ namespace hb::server
 	}
 
 	int world_runtime::roll_swing_damage(const client_session& session, std::uint8_t attack_type,
-	                                     double output_scale, int target_defense)
+	                                     double output_scale)
 	{
 		// The worn melee weapon's range replaces the bare-hand range (not additive); a ranged weapon is never one.
 		int dmg_min = m_combat.hand_damage_min;
@@ -1377,7 +1748,7 @@ namespace hb::server
 			{
 				continue;
 			}
-			// A broken weapon swings as a bare hand (the rule player_defense states).
+			// A broken weapon swings as a bare hand (the rule build_combat_profile states).
 			if (worn.max_durability > 0 && worn.current_durability == 0)
 			{
 				continue;
@@ -1393,20 +1764,16 @@ namespace hb::server
 				break;
 			}
 		}
-		// Roll, scale by STR (+0% at the base floor to +str_damage_bonus_max at the cap), add the dash/critical
-		// bonus. No hit roll yet: that belongs to the skills effort.
+		// Roll, scale by STR (+0% at the base floor to +str_damage_bonus_max at the cap), add the dash bonus. A
+		// critical's bonus, the hit roll and every cut are the resolve's (HB-0770).
 		const double str_frac = stat_ramp(session.stats.strength) * m_combat.str_damage_bonus_max;
 		int total = static_cast<int>(std::lround(m_roll.range(dmg_min, dmg_max) * (1.0 + str_frac)));
 		if (attack_type == attack_type_dash)
 		{
 			total += m_combat.dash_flat_bonus;
 		}
-		else if (attack_type == attack_type_critical)
-		{
-			total += m_combat.critical_flat_bonus;
-		}
-		// Berserk scales the raw total, flat bonuses included, before mitigation - a boon, not armour-piercing.
-		return mitigated_damage(scale_damage_output(total, output_scale), target_defense);
+		// Berserk scales the raw total, the dash bonus included, before the resolve - a boon, not armour-piercing.
+		return scale_damage_output(total, output_scale);
 	}
 
 	void world_runtime::loose_arrow(client_session& session, const item_definition& bow,
@@ -1423,7 +1790,8 @@ namespace hb::server
 		flight.map_id = session.map_id;
 		flight.mastery_id = bow.mastery_id;
 		flight.attack_type = attack_type;
-		flight.raw_damage = roll_shot_damage(bow, arrow, dx, dy, attack_type, output_scale);
+		flight.raw_damage = roll_shot_damage(bow, arrow, dx, dy, output_scale);
+		flight.shooter_facing = session.entity.facing();
 		flight.impact_at_seconds =
 			now + hb::shared::game::arrow_impact_delay_ms(m_combat.attack_swing_ms, dx, dy) /
 			          units::milliseconds_per_second;
@@ -1432,34 +1800,23 @@ namespace hb::server
 		{
 			consume_ammo_unit(session, *ammo);
 		}
-		apply_weapon_wear(session); // a bow wears per shot as a blade does per swing (plans/bows_and_arrows.md)
+		apply_weapon_wear(session); // a bow wears per shot as a blade does per swing (plans/completed/bows_and_arrows.md)
 	}
 
 	int world_runtime::roll_shot_damage(const item_definition& bow, const item_definition* arrow, int dx, int dy,
-	                                    std::uint8_t attack_type, double output_scale)
+	                                    double output_scale)
 	{
 		namespace game = hb::shared::game;
 
-		// No stat scales a shot (user, 2026-10-06) and it always hits: the bow's roll falls off with the distance at
-		// the click, the arrowhead's does not. A critical adds melee's flat bonus the way melee adds it: unscaled.
+		// No stat scales a shot (user, 2026-10-06): the bow's roll falls off with the distance at the click, the
+		// arrowhead's does not. The hit roll and a critical's bonus are the resolve's, at the impact (HB-0770).
 		const double distance = game::ranged_distance_tiles(dx, dy);
 		const double falloff = game::ranged_falloff(distance, m_combat.ranged.max_range_tiles,
 		                                            m_combat.ranged.min_damage_pct, m_combat.ranged.falloff_exponent);
 		const int bow_roll = m_roll.range(bow.damage_min, bow.damage_max);
 		const int arrow_roll = arrow != nullptr ? m_roll.range(arrow->damage_min, arrow->damage_max) : 0;
-		const int critical_bonus = attack_type == attack_type_critical ? m_combat.critical_flat_bonus : 0;
-		const int raw = ranged_raw_damage(bow_roll, arrow_roll, falloff) + critical_bonus;
+		const int raw = ranged_raw_damage(bow_roll, arrow_roll, falloff);
 		return scale_damage_output(raw, output_scale); // Berserk, before the target's armour
-	}
-
-	int world_runtime::landed_shot_damage(int raw_damage, int target_defense,
-	                                      const std::vector<active_status>& target_statuses) const
-	{
-		// Armour as for a swing (floored at 1), then the target's protection on {arrow, physical} (Arrow
-		// Protection), rounded with no floor so a full ward leaves nothing.
-		const double ward =
-			catalog_protection_scale(m_spells, target_statuses, hb::shared::game::ranged_pass_aspects());
-		return protection_scaled_damage(mitigated_damage(raw_damage, target_defense), ward);
 	}
 
 	void world_runtime::resolve_pending_arrows(double now)
@@ -1556,23 +1913,52 @@ namespace hb::server
 			static_cast<void>(raise_mastery(*shooter, arrow.mastery_id, mastery_units_attempt)); // gain 0: a miss
 			return;
 		}
-		// The target's armour and wards as they stand when the arrow arrives; the number shown is what the funnel let
-		// through (an arriving player's grace shows 0).
+		// The physical resolve (HB-0770) against the gear as it stands when the arrow arrives; a shielded player (god
+		// mode HB-0724, arrival grace, invulnerable) decides before the hit roll, as the funnel answers it. The arrow
+		// is spent whatever the outcome.
+		int landed = arrow.raw_damage;
+		const bool refused = player_alive && player_shields_blow(*target_player, now);
+		if (!refused)
+		{
+			const physical_blow blow{.raw_damage = arrow.raw_damage,
+			                         .critical = arrow.attack_type == attack_type_critical,
+			                         .from_behind = arrow.shooter_facing == target_entity.facing()};
+			const physical_outcome result = resolve_blow(
+				player_attacker_profile(*shooter, arrow.attack_type, arrow.mastery_id, true),
+				player_alive ? combat_profile_of(*target_player).defender : creature_defender_profile(*target_npc),
+				blow,
+				creature_block_ask{.creature = player_alive ? nullptr : target_npc,
+				                   .attacker_id = arrow.attacker_id,
+				                   .delivery = damage_delivery::arrow,
+				                   .now = now});
+			if (result.result != blow_result::landed)
+			{
+				note_blow_unharmed(player_alive ? target_player : nullptr, player_alive ? nullptr : target_npc, source,
+				                   result.result, now);
+				impact.hit = result.result == blow_result::blocked ? hb::shared::net::attack_hit_blocked
+				                                                   : hb::shared::net::attack_hit_dodged;
+				broadcast_ranged_impact(impact);
+				static_cast<void>(raise_mastery(*shooter, arrow.mastery_id, mastery_units_attempt)); // a miss
+				return;
+			}
+			landed = result.damage;
+		}
+		// Then the target's protection on {arrow, physical} with no floor (Arrow Protection), so a full ward leaves
+		// nothing; the number shown is what the funnel let through (an arriving player's grace shows 0).
+		const std::vector<active_status>& wards = player_alive ? target_player->statuses : target_npc->statuses;
+		landed = protection_scaled_damage(
+			landed, catalog_protection_scale(m_spells, wards, hb::shared::game::ranged_pass_aspects()));
 		health_outcome outcome;
 		if (player_alive)
 		{
-			const int landed = landed_shot_damage(arrow.raw_damage, player_defense(*target_player),
-			                                      target_player->statuses);
-			if (!in_god_mode(*target_player))
+			if (!refused)
 			{
-				apply_armor_wear(*target_player); // a god-mode target (HB-0724) takes no blow, so no wear
+				apply_armor_wear(*target_player); // a shielded target takes no blow, so no wear
 			}
 			outcome = apply_health_delta(*target_player, -landed, source, nullptr, now, damage_delivery::arrow);
 		}
 		else
 		{
-			const int landed = landed_shot_damage(arrow.raw_damage, creature_defense(*target_npc),
-			                                      target_npc->statuses);
 			outcome = apply_health_delta(*target_npc, -landed, source, nullptr, now, damage_delivery::arrow);
 		}
 		// After the health path, as a spell's hit is: the number and, for a creature, its death.
@@ -1748,18 +2134,13 @@ namespace hb::server
 		                              m_creature_tuning.damage_factor);
 	}
 
-	int world_runtime::creature_outgoing_damage(const npc& subject, int target_defense, std::uint8_t attack_type,
-	                                            bool adds_critical_bonus)
+	int world_runtime::creature_outgoing_damage(const npc& subject)
 	{
 		namespace game = hb::shared::game;
-		// The template roll plus a critical's flat bonus (added unscaled, as a player's critical adds it), scaled like
-		// every melee site ({melee, physical}), then the victim's armour.
-		const int critical_bonus =
-			attack_type == attack_type_critical && adds_critical_bonus ? m_combat.critical_flat_bonus : 0;
-		return mitigated_damage(
-			scale_damage_output(roll_creature_damage(subject) + critical_bonus,
-			                    catalog_damage_output_scale(m_spells, subject.statuses, game::melee_pass_aspects())),
-			target_defense);
+		// The template roll scaled like every melee site ({melee, physical}); the resolve cuts it (HB-0770). A creature
+		// critical adds no damage (user, 2026-10-28: any bonus comes through its script).
+		return scale_damage_output(roll_creature_damage(subject),
+		                           catalog_damage_output_scale(m_spells, subject.statuses, game::melee_pass_aspects()));
 	}
 
 	int world_runtime::attacker_damage_buff(const health_source& source, scripts::victim_kind victim,
@@ -1934,11 +2315,6 @@ namespace hb::server
 		}
 	}
 
-	int world_runtime::creature_defense(const npc& subject) const
-	{
-		return std::max(0, subject.defense + status_defense_bonus(subject.statuses));
-	}
-
 	hb::shared::net::attack_event world_runtime::creature_swing_event(const npc& subject, std::uint32_t target_id,
 	                                                                 std::uint8_t attack_type)
 	{
@@ -1964,8 +2340,25 @@ namespace hb::server
 			return;
 		}
 
-		const int damage = creature_outgoing_damage(subject, player_defense(target), attack_type, adds_critical_bonus);
-		apply_armor_wear(target); // outside the health path, as in handle_attack
+		// The physical resolve (HB-0770): a creature critical adds no damage, only its hit ratio bonus. An
+		// invulnerable target (HB-0568) decides before the hit roll: the funnel lands it as nothing.
+		int damage = creature_outgoing_damage(subject);
+		const bool refused = player_shields_blow(target, now);
+		if (!refused)
+		{
+			const physical_blow blow{.raw_damage = damage, .from_behind = blow_from_behind(subject.entity, target.entity)};
+			const physical_outcome result = resolve_blow(
+				creature_attacker_profile(subject, attack_type, adds_critical_bonus), combat_profile_of(target).defender,
+				blow, creature_block_ask{}); // a player blocks with the shield its profile carries
+			if (result.result != blow_result::landed)
+			{
+				note_blow_unharmed(&target, nullptr, struck_by(subject), result.result, now);
+				broadcast_creature_blow_unharmed(subject, target.entity.id(), attack_type, result.result);
+				return;
+			}
+			damage = result.damage;
+			apply_armor_wear(target); // outside the health path, as in handle_attack
+		}
 
 		// creature_on_attack runs in the funnel (HB-0405), as for every other delivery
 		const hb::shared::net::attack_event event = creature_swing_event(subject, target.entity.id(), attack_type);
@@ -1975,10 +2368,40 @@ namespace hb::server
 	void world_runtime::creature_attack_creature(npc& subject, npc& victim, double now, std::uint8_t attack_type,
 	                                             bool adds_critical_bonus)
 	{
-		const int damage = creature_outgoing_damage(subject, creature_defense(victim), attack_type, adds_critical_bonus);
+		int damage = creature_outgoing_damage(subject);
+		// An invulnerable victim and the leash evade decide before the hit roll; the funnel answers them.
+		if (!refuses_harm(victim) && !strike_evaded(victim, subject.entity.id()))
+		{
+			const physical_blow blow{.raw_damage = damage, .from_behind = blow_from_behind(subject.entity, victim.entity)};
+			const physical_outcome result =
+				resolve_blow(creature_attacker_profile(subject, attack_type, adds_critical_bonus),
+			                 creature_defender_profile(victim), blow,
+			                 creature_block_ask{.creature = &victim,
+			                                    .attacker_id = subject.entity.id(),
+			                                    .delivery = damage_delivery::melee,
+			                                    .now = now});
+			if (result.result != blow_result::landed)
+			{
+				note_blow_unharmed(nullptr, &victim, struck_by(subject), result.result, now);
+				broadcast_creature_blow_unharmed(subject, victim.entity.id(), attack_type, result.result);
+				return;
+			}
+			damage = result.damage;
+		}
 		const hb::shared::net::attack_event event = creature_swing_event(subject, victim.entity.id(), attack_type);
 		// the victim retaliates in there
 		apply_health_delta(victim, -damage, struck_by(subject), &event, now, damage_delivery::melee);
+	}
+
+	void world_runtime::broadcast_creature_blow_unharmed(const npc& subject, std::uint32_t target_id,
+	                                                     std::uint8_t attack_type, blow_result result)
+	{
+		namespace net = hb::shared::net;
+		broadcast_swing_resolution(net::swing_resolution{
+			.attacker_id = subject.entity.id(),
+			.target_id = target_id,
+			.outcome = result == blow_result::blocked ? net::swing_outcome::blocked : net::swing_outcome::dodged,
+			.attack_type = attack_type});
 	}
 
 	void world_runtime::creature_strike(npc& subject, const creature_victim& victim, double now, int reach_tiles,

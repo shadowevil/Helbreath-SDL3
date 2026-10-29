@@ -1,6 +1,6 @@
 # verification probes: handoff_probe and load_probe (2026-09-29)
 
-_Split out of `.claude/design/decisions.md` to keep the ledger lean; this is still part of the decisions ledger - update it here when this decision evolves. Index: `.claude/design/decisions.md`._
+_Index: `.claude/design/decisions.md`._
 
 _KEPT WHOLE: two small tools' design rationale, read together when touching either; too short to split._
 

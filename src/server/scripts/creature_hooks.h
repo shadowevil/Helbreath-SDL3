@@ -188,6 +188,18 @@ namespace hb::server::scripts
 
 	// --- being attacked ---
 
+	// HB-0770: a blow that passed its hit roll may be blocked. A creature has no block of its own: block_chance_pct
+	// starts at 0 and what the script leaves is clamped to the hard cap. Fired only when something listens.
+	struct hook_creature_before_block
+	{
+		static constexpr hook_id id = hook_id::creature_before_block;
+		static constexpr hook_family family = hook_family::creature;
+		const hook_context& context;
+		const std::uint32_t attacker_id = 0;
+		const delivery_kind delivery = delivery_kind::melee;
+		int& block_chance_pct;
+	};
+
 	// The health funnel, after evade, after the attacker's on_attack, before HP lands. A damage cut to 0 lands as a
 	// zero blow: announced, with no harm, stagger, retaliation or kill.
 	struct hook_creature_on_hit

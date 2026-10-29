@@ -5,7 +5,7 @@
 
 // gamedata - runtime state a running world produces: schema, plus a seed only for rows that must exist from the start
 // (town_treasuries); rebuilt by dropping it. Every reference out of
-// it is a cross-schema key by integer id; ensured LAST (.claude/design/plans/mysql_transition.md sect. 2.6).
+// it is a cross-schema key by integer id; ensured LAST (.claude/design/plans/completed/mysql_transition.md sect. 2.6).
 
 namespace hb::shared::schema::models
 {
@@ -117,7 +117,7 @@ namespace hb::shared::schema::models
 				t.integer("current_hp");
 				t.integer("max_mp").defaults("0");
 				t.integer("current_mp").defaults("0");
-				t.integer("defense").defaults("0");
+				t.integer("dodge").defaults("0").renamed_from("defense");
 				t.references_in("spawn_id", "world", "creature_spawns", "id", schemata::ReferentialAction::cascade);
 				t.references_in("creature_id", "world", "creatures", "id", schemata::ReferentialAction::cascade);
 				t.index("idx_spawned_creatures_spawn_id", {"spawn_id"});

@@ -1,7 +1,7 @@
 # spell resolution mechanics: gate ordering, geometry, and self-tests (server batch G2, 2026-09-28)
 
 _Part of the decisions ledger - update it here when this decision evolves. Index: `.claude/design/decisions.md`.
-This file is an IMPLEMENTATION companion to `.claude/design/plans/spells.md`'s numbered design decisions
+This file is an IMPLEMENTATION companion to `.claude/design/plans/partial/spells.md`'s numbered design decisions
 (4.1 onward) and `.claude/design/effects/staged.md`: where those record WHAT was decided and WHY (with the
 user's own words), this file records the code-level mechanics - gate ordering inside `handle_spell_arm`/
 `handle_spell_release`, the line/splash/scatter geometry, and the self-tests that pin them - that the design
@@ -11,7 +11,7 @@ decision this mechanism implements; nothing here restates that decision's substa
 _Moved verbatim (condensed) from `world_runtime.cpp` comments by the 2026-09-28 short-comments sweep; the
 code keeps a one-line summary._
 
-_KEPT WHOLE on arrival at ~34 KB, unlike most docs this size. The sections are a strict pipeline (arm -> release
+_KEPT WHOLE on arrival at ~34 KB (re-measured 2026-10-29: 74,227 bytes; reassess before it grows further), unlike most docs this size. The sections are a strict pipeline (arm -> release
 -> cancel/resolve -> geometry -> the self-tests that pin the geometry) and the geometry section in particular
 is read alongside the self-test section constantly - "why does the corridor union work this way" and "what does
 the self-test prove about it" are the same question asked twice. This mirrors why `spells.md` itself and
@@ -378,7 +378,7 @@ _CORRECTED 2026-09-28 (server batch G4): the three tests named here, and `self_t
 `world_runtime_self_test.cpp` (see `world-runtime-self-tests.md`). The assertions below are unchanged._
 
 `world_runtime.cpp` keeps exactly three self-tests that could not move to `world_runtime_self_test.cpp` in
-the 2026-09-08 promotion (`.claude/design/plans/cleanup_backlog.md` 3a) - the other twenty moved at zero
+the 2026-09-08 promotion (`.claude/design/plans/partial/cleanup_backlog.md` 3a) - the other twenty moved at zero
 promotion cost; these three touch something private to this translation unit (an anonymous-namespace
 constant or key packer), and promoting a symbol just to follow them was rejected. Each names its anchor:
 
@@ -681,7 +681,7 @@ constant or key packer), and promoting a symbol just to follow them was rejected
   Output scale first because it is about the roll, not where it landed. An impact tile skips splash
   arithmetic. Splash scales THIS application's own roll, never re-rolled. Berserk's row keys on "physical",
   which no spell declares (the loader refuses one that would). Magic mitigation did not exist before the aura
-  wave (spells.md 4.39, design origin `plans/spells.md` ~1477; file only the delta): roll -> graze ->
+  wave (spells.md 4.39, design origin `plans/partial/spells.md` ~1477; file only the delta): roll -> graze ->
   `apply_health_delta` with no reduction, not even armour (worn armour deliberately does NOT reduce spell
   damage). Rounded to nearest, NO FLOOR (unlike melee's floor-at-1) - world.db 0078 inverted which end of
   `magic_protection_pct` means immunity, and a floor of 1 would leak damage through 100, the one value that

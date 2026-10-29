@@ -45,6 +45,7 @@ namespace hb::server::scripts
 		creature_after_attack,
 		creature_attack_dodged,
 		// creature: being attacked
+		creature_before_block,
 		creature_on_hit,
 		creature_after_hit,
 		creature_before_retaliate,
@@ -75,7 +76,7 @@ namespace hb::server::scripts
 		player_on_cast,
 		player_on_regen,
 	};
-	inline constexpr std::size_t hook_count = 39;
+	inline constexpr std::size_t hook_count = 40;
 
 	// A table's subscribed hooks, one bit per hook_id: an unsubscribed fire is one bit test.
 	using hook_mask = std::uint64_t;
@@ -108,6 +109,7 @@ namespace hb::server::scripts
 		{hook_id::creature_on_attack, "creature_on_attack"},
 		{hook_id::creature_after_attack, "creature_after_attack"},
 		{hook_id::creature_attack_dodged, "creature_attack_dodged"},
+		{hook_id::creature_before_block, "creature_before_block"},
 		{hook_id::creature_on_hit, "creature_on_hit"},
 		{hook_id::creature_after_hit, "creature_after_hit"},
 		{hook_id::creature_before_retaliate, "creature_before_retaliate"},

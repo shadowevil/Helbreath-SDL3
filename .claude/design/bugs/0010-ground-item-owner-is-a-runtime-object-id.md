@@ -1,5 +1,7 @@
 # 0010 - ground-item drop protection is keyed on a RUNTIME object id, and it is persisted
 
+> **Status (2026-10-29, HB-0773 sweep): FIXED (code evidence) - ground items now persist `owner_character_id` and resolve the runtime id from the live session (`world_runtime_ground_items.cpp`). Not re-run live.**
+
 Logged 2026-09-05, found by the server agent during the player-state streaming work and verified by
 the PM before filing. A player-versus-player loot fault, which is why it is filed rather than left in
 the plan: it is small, it is real, and it will be invisible until someone is robbed by it.

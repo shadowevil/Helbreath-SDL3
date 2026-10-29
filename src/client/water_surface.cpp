@@ -24,7 +24,7 @@ namespace hb::client
 		constexpr std::array<std::array<int, 2>, 4> four_neighbours{{{-1, 0}, {1, 0}, {0, -1}, {0, 1}}};
 
 		// The look the user locked in the browser preview on the Elvine Farm bank (2026-10-21,
-		// plans/water_and_fish.md sect. 1). Distances are map px.
+		// plans/completed/water_and_fish.md sect. 1). Distances are map px.
 		constexpr float locked_ripple_strength = 3.8f;
 		constexpr float locked_ripple_speed = 0.25f;
 		constexpr float locked_ripple_size = 2.5f;

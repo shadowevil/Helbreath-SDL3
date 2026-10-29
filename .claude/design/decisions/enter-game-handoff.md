@@ -1,6 +1,6 @@
 # enter-game handoff, db roles, and map pipeline (2026-06-13)
 
-_Split out of `.claude/design/decisions.md` to keep the ledger lean; this is still part of the decisions ledger - update it here when this decision evolves. Index: `.claude/design/decisions.md`._
+_Index: `.claude/design/decisions.md`._
 
 
 The character enter-game feature (login -> world handoff) drives these decisions and the
@@ -144,7 +144,7 @@ branches into a `switch` on `message_id` (`dispatch_entered_message`).
    receipt alone retires the fixed deadline, and whether entry succeeds is `handle_world_enter`'s business.
    On success the entry snapshot follows (`send_entry_snapshot`):
    - **the spell book**, as one `spell_learned` per known spell. This closes a hole in the frozen contract
-     (`plans/spells.md` 4.32), which had no "here is your book" message: the spells cache says what spells
+     (`plans/partial/spells.md` 4.32), which had no "here is your book" message: the spells cache says what spells
      EXIST, and nothing said which ones this character knows, so the book could not gate a row and the
      client could not arm a cast. Reusing `spell_learned` keeps the contract frozen - each line still means
      "you have this spell". It does not break 4.17 (never revokes): a spell whose `required_int` is no longer

@@ -22,7 +22,7 @@ namespace hb::client
 {
 	class content_cache;
 
-	// THE SKILLS AND MASTERY WINDOW (HB-0487, .claude/design/plans/skills.md sect. 7.7): two bottom tabs, each a
+	// THE SKILLS AND MASTERY WINDOW (HB-0487, .claude/design/plans/partial/skills.md sect. 7.7): two bottom tabs, each a
 	// grouped list of rows on the left and the selected row's detail on the right. The Mastery tab shows the server
 	// roster (HB-0489) and the character's masteries; the Skills tab is still placeholder content.
 	class skills_dialog final : public closable_dialog
@@ -67,6 +67,7 @@ namespace hb::client
 		static constexpr int row_icon_size = 32;
 		static constexpr int group_icon_size = 16;
 		static constexpr int detail_icon_size = 64;
+		static constexpr std::size_t detail_header_lines = 3; // name, group, rank
 
 		// a list row: icon, then the name over its bar or cost line
 		static constexpr int row_pad_x = 4;
@@ -78,10 +79,7 @@ namespace hb::client
 		static constexpr int group_icon_gap = 5; // between the category slot and its heading text
 		static constexpr int list_pad_y = 4;     // air above the first heading and below the last row, inside the pane
 
-		// the Skills tab's draft look: a dashed 1px row border, the script face, and the PLACEHOLDER stamp
-		static constexpr int draft_dash_px = 3;
-		static constexpr int draft_gap_px = 3;
-		static constexpr int draft_row_inset = 1;      // the dashed border sits this far inside the row
+		// the Skills tab's draft look: the kit placeholder frame (ui_layout.h), the script face, and the PLACEHOLDER stamp
 		// the script face's logical height for a row name: a little under the regular face, so the draft names sit
 		// quieter than the mastery names beside them (black_chancery runs large for its nominal size)
 		static constexpr float draft_name_height = 12.0f;
@@ -90,10 +88,6 @@ namespace hb::client
 		static constexpr int stamp_margin = 6;         // the stamp's air from the window's bottom-right corner
 		static constexpr int stamp_pad_x = 5;          // the stamp text's air inside its border
 		static constexpr int stamp_pad_y = 2;
-
-		// the slim footer band under the panes: the mastery points counter, right-aligned
-		static constexpr int footer_pad_y = 1;
-		static constexpr int footer_pad_x = 4;
 
 		// the detail pane
 		static constexpr int detail_pad = 6;
@@ -197,8 +191,7 @@ namespace hb::client
 		face_stamp m_text_stamp;      // the label face's bake the widths were measured in
 		face_stamp m_text_bold_stamp; // and the bold label face's
 		// a list row's progress bar, measured once against a row at x 0 / y 0 and offset per row
-		progress_bar_layout m_row_bar{};
-		int m_row_bar_width = -1; // the row width m_row_bar was measured for
+		meter_row m_row_meter;
 
 		// measured once at open
 		int m_name_line = 0;

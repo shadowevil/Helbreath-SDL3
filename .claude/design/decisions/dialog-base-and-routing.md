@@ -226,7 +226,7 @@ _From the 2026-09-30 wave 3 sweep of `drop_confirm_dialog`, `quantity_dialog`, `
   missing, so the second is all hits and no lookup can evict a reference already handed out (`font_cache.h`), and a
   row's display width and height come from shared helpers so the measure pass and the draw pass cannot round
   differently: the measure decides the box, the draw fills it. The item and spell scales differ deliberately
-  (`plans/spells.md` 4.28).
+  (`plans/partial/spells.md` 4.28).
 
 ## the agent-bridge widget report from a window
 

@@ -167,7 +167,7 @@ namespace hb::client::settings_catalog
 					}
 				}
 			}
-			return std::vformat(lang::get("settings.value_resolution_ratio"), std::make_format_args(width, height, tag));
+			return lang::format("settings.value_resolution_ratio", {std::to_string(width), std::to_string(height), tag});
 		}
 
 		std::vector<std::string> resolution_option_texts(const runtime_options& display)
@@ -188,7 +188,7 @@ namespace hb::client::settings_catalog
 				// the unit is text, so it is authored - "Hz" is not universal and the placement varies
 				out.push_back(rate == unlimited_refresh_rate
 				                  ? std::string(lang::get("settings.value_unlimited"))
-				                  : std::vformat(lang::get("settings.value_hz"), std::make_format_args(rate)));
+				                  : lang::format("settings.value_hz", {std::to_string(rate)}));
 			}
 			return out;
 		}
@@ -307,7 +307,7 @@ namespace hb::client::settings_catalog
 			 [](settings_bundle& values, setting_value chosen) { values.graphics.tree_sway = chosen.as_bool(); },
 			 live_graphics},
 
-			// the invisible body's RIPPLE only (plans/spells.md 4.80): unticked, an invisible ally still draws faint
+			// the invisible body's RIPPLE only (plans/partial/spells.md 4.80): unticked, an invisible ally still draws faint
 			{setting_id::invisibility_ripple, kind::toggle, "settings.row_invisibility_ripple",
 			 "settings.hint_invisibility_ripple", section_quality,
 			 [](const settings_bundle& values) { return setting_value::from_bool(values.graphics.invisibility_ripple); },

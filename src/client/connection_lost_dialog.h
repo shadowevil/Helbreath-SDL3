@@ -2,6 +2,7 @@
 
 #include "content_box.h" // kit_button
 #include "dialog.h"
+#include "ui_message_popup.h" // message_popup_body - the kit popup layout
 
 #include "renderer.h"
 
@@ -37,21 +38,10 @@ namespace hb::client
 #endif
 
 	private:
-		// wide enough for the message to sit on one or two lines
-		static constexpr int content_width = 260;
-		// the message is centred within this band above the button
-		static constexpr int message_band_height = 44;
-		// space between the message band and the button, and under the button to the panel's inner edge
-		static constexpr int button_gap = 6;
-		static constexpr int bottom_gap = 4;
-		static constexpr int line_gap = 2; // extra px between wrapped message lines
-
 		void acknowledge();
 
 		std::function<void()> m_on_acknowledge;
-		rich_text::paragraph m_body;      // the message, laid out once in on_open
-		int m_block_height = 0;           // the wrapped message's height, centred in the message band
-		int m_button_h = 0; // the kit frame's own height, measured once in on_open
+		message_popup_body m_body; // the message, laid out once in on_open
 		kit_button m_ok{ui_widgets::button_width::l, kit_button_role::primary};
 		bool m_acknowledged = false; // one acknowledgement only: the screen is already on its way out
 	};

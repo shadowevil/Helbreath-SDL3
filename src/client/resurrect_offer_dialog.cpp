@@ -31,10 +31,12 @@ namespace hb::client
 
 	void resurrect_offer_dialog::fit(screen_context& ctx)
 	{
-		const int line = ctx.dialog_font_regular.get_line_height();
-		m_content_h = content_pad + message_lines * line + countdown_gap + line + content_pad +
-		              m_yes.frame_size().height + content_pad;
-		set_content_size(kit_button::pair_width(m_yes, m_no), m_content_h, ctx);
+		font& body = ctx.dialog_font_regular;
+		const int width = kit_button::pair_width(m_yes, m_no);
+		m_body.fit(lang::get("world.resurrect_offer_body"), m_caster_name, body, width);
+		// the countdown line stacks under the message
+		m_content_h = m_body.content_height(countdown_gap + body.get_line_height(), m_yes.frame_size().height);
+		set_content_size(width, m_content_h, ctx);
 	}
 
 	void resurrect_offer_dialog::on_open(screen_context& ctx)
@@ -78,18 +80,15 @@ namespace hb::client
 
 	void resurrect_offer_dialog::layout_page(int /*page*/, const rect& area, int /*top_y*/, screen_context& /*ctx*/)
 	{
-		const int by = area.y + area.height - m_yes.frame_size().height - content_pad;
-		kit_button::place_centred_pair(m_yes, m_no, area, by);
+		kit_button::place_centred_pair(m_yes, m_no, area,
+		                               message_popup_body::button_row_y(area, m_yes.frame_size().height));
 	}
 
 	void resurrect_offer_dialog::render_contents(renderer& target, int /*page*/, const rect& area,
 	                                             screen_context& ctx)
 	{
 		font& body = ctx.dialog_font_regular;
-		int y = area.y + content_pad;
-		y += rich_text::draw_centred(target, m_body, lang::get("world.resurrect_offer_body"), m_caster_name,
-		                             rich_text::all_syntax, body, message_line_gap, area.x, area.width, y,
-		                             ui_colors::panel_body);
+		const int y = m_body.draw(target, lang::get("world.resurrect_offer_body"), m_caster_name, body, area);
 
 		// the countdown as one substituted sentence, not a number glued to a label (lets translation reorder it);
 		// ceil so the last whole second reads "1", not "0", for its whole duration

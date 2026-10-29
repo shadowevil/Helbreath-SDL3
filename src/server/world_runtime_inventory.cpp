@@ -69,6 +69,7 @@ namespace hb::server
 		item.worn_slot = 0;
 		session.pet_stale = true; // a pendant coming off takes its pet with it (settle_pets)
 		session.grants_stale = true; // a granting item coming off takes its spell with it (settle_spell_grants)
+		invalidate_combat_profile(session); // HB-0770: its defense, block and effects come off
 		session.pet_summoned = true;
 		on_item_unequipped(session, item, cause);
 	}
@@ -302,6 +303,7 @@ namespace hb::server
 		broadcast_equipment_change(session); // observers re-skin the now-armed player
 		session.pet_stale = true; // a pendant going on brings out its pet (settle_pets)
 		session.grants_stale = true; // a granting item going on grants its spell (settle_spell_grants)
+		invalidate_combat_profile(session); // HB-0770: its defense, block and effects go on
 		session.pet_summoned = true;
 	}
 

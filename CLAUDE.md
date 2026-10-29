@@ -35,13 +35,13 @@ rules live in `~/.claude/CLAUDE.md` and are not repeated here.
   number, NOT a version. Existing branches keep their names. **After a merge into `dev`, delete the feature
   branch locally and on the remote** (user rule, 2026-10-20: "Whenever we merge into dev, always remove the local and
   remote feature branches"), then work from an updated `dev` until the next branch is cut.
-- **Backup before modifying**: before editing or deleting any existing file, save it into a change set with
-  `src/tools/scripts/backup.py` (verbs and the restore caveat: `environment.md` sect. 1.3). Keep the set until the
-  change builds and the user confirms it works, then purge it. **Sets older than 48 hours are purged without
-  asking** (user rule, confirmed 2026-09-29: "48 hours"). **Git counts as the backup** (user rule, 2026-10-22: "Backups
-  that can be retrieved from git should be fine to not backup as long as there is a way to retrieve the previous
-  edit"): a tracked file with no uncommitted changes needs no copy, since `git show HEAD:<path>` retrieves it. Back up
-  only untracked or ignored files, files with uncommitted edits, and databases.
+- **Backup before modifying**: save existing files into a `src/tools/scripts/backup.py` change set before editing or
+  deleting (verbs, restore caveat: `environment.md` sect. 1.3); keep it until the change builds and the user
+  confirms, then purge. **Sets older than 48 hours are purged without asking** (user rule, confirmed 2026-09-29:
+  "48 hours"). **Git counts as the backup** (user rule, 2026-10-22: "Backups that can be retrieved from git should be
+  fine to not backup as long as there is a way to retrieve the previous edit"): a tracked, clean file needs no copy
+  (`git show HEAD:<path>`); back up only untracked or ignored files, files with uncommitted edits, and databases.
+  Deletes follow the global rule; quoting and the `.claude*` workaround: `environment.md` sect. 1.4.
 - **Leftover databases are dropped when found** (user rule, 2026-10-07: "Make sure we drop what is not needed
   when we detect that they are there"): `__pd_` copies once their change is confirmed (48 h sweep), stray
   `hb_verify_*` schemas after 24 h. Mechanism: `environment.md` sect. 1.3.
@@ -49,18 +49,16 @@ rules live in `~/.claude/CLAUDE.md` and are not repeated here.
   then `user-changelog.md` (what a player would notice). Each holds exactly **one living entry**, cleared **when a
   NEW BRANCH is cut, never at a commit** (user rule, 2026-09-05); the commit message is assembled from
   `user-changelog.md`. Format and the merge-not-stack test: `.claude/docs/changelog_format.md`.
-- **Deletes:** global rule (global write guard). Single-quoted literals and the `.claude*` workaround:
-  `environment.md` sect. 1.4.
-- **Never blanket-kill `client_d.exe` (Debug) or `client.exe` (Release)** - a running one may be the user testing.
-  `LNK1168` means the exe is locked - check `Get-Process` before asking the user to close it.
+- **Never blanket-kill `client_d.exe` (Debug) or `client.exe` (Release)** - a running one may be the user testing;
+  `LNK1168` = the exe is locked, so check `Get-Process` before asking the user to close it.
 - **One `.hba` open at a time, and the Workbench STAYS OPEN** (user, 2026-10-14: "once the workshop is open, do
   not close the workshop. Leave it open, open the hba files in the same workshop."): reuse the running instance,
   `close_archive` / `open_archive` between files, launch it only if it is not running, never `quit` or `taskkill`
   it. Always pass `archive` explicitly to `save_archive` (its default is the ACTIVE archive). Verify a save by
   re-reading the value from disk - a success message is not proof the bytes changed.
-- **20MB is a hard cap on `build/screenshots/`** (user rule, restated 2026-09-03; it is the documented exception
-  to the global `.claude/scratch/` layout, user ruling 2026-10-20), not a threshold with an
-  exemption for shot-heavy tasks: check the size when adding captures and prune back under it before finishing; nothing in it is precious.
+- **20MB is a hard cap on `build/screenshots/`** (user rule, restated 2026-09-03; the documented exception to the
+  scratch layout, 2026-10-20), with no exemption for shot-heavy tasks: prune back under it before finishing; nothing
+  in it is precious.
 
 ## the team, and who may write where (binding)
 
@@ -76,10 +74,9 @@ dispatches, builds, and owns everything the user sees. Briefs: `.claude/agents/{
   crosses a boundary is coordinated, never reached across.
 - **The offline demo is not part of this project** (user, 2026-10-16: "Demo repo moved, no longer part of your
   project"): it lives in https://github.com/shadowevil/Helbreath-SDL3-Demo.
-- **Scratch lives in `.claude/scratch/<role>/<task>/` (this project's documented scratch folder), never the system
-  temp scratchpad, and is deleted before the agent reports** (user rule, 2026-09-10), including the working
-  directory of anything it launches. Writes under `C:\Users\ShadowEvil\.claude` are also allowed. Check
-  `git status --short` after every wave. Detail: `environment.md` sect. 1.2.
+- **Scratch lives in `.claude/scratch/<role>/<task>/` and is deleted before the agent reports** (user rule,
+  2026-09-10), including the working directory of anything it launches. Check `git status --short` after every
+  wave. Detail: `environment.md` sect. 1.2.
 - **Every code or SQL change is reviewed** (user rule, 2026-10-14: "a required review after any change to any
   code or SQL. Even if it's a simple sonnet review check"), narrowed 2026-10-14: "Simple fixes do not need a
   review" (a few lines, one place, obvious intent; protocol, economy, permissions, persistence, security,
@@ -164,7 +161,13 @@ table) and its sections - read the section you are about to write code in.
   items"), never the spell cursor; fishing included.
 - **Reuse the UI kit, never copy-paste it**: `content_box` helpers, `ui_colors.h`, `screen_context` fonts; check
   the catalogue (`coding_standards/ui-kit.md`) before writing a draw; a second copy is lifted into the kit
-  (2026-10-16 audit).
+  (2026-10-16 audit). **A dialog draws its own UI only when that piece could never be used anywhere else** (user
+  rule, 2026-10-29: "dialogs may draw their own UI only when it would ever be used for that dialog and no where
+  else"): anything another dialog could use goes in the kit from its first use. The test is future use, not
+  today's count (user, 2026-10-29: "We would only do 1 if is not or would not be used elsewhere. 2 if it would").
+  **New functionality for a piece the kit already has is proven in place, then folded into that piece** as an extra
+  format or feature, never a sibling (user, 2026-10-29: "it's best to build it out first, make sure it works then add
+  it to the UI Kit as an additional format or feature").
 - **Resize art ON THE ASSET, not in code** (binding user rule) - never add render-time draw-scaling unless asked;
   there is no supported re-bake, so ask the user. Exception (user, 2026-09-07): art that scales with a bar, panel or
   the window keeps a high-resolution source and scales in-game (`ui-kit/art-on-the-asset.md`).
@@ -187,6 +190,8 @@ table) and its sections - read the section you are about to write code in.
 
 - **Tickets are JSON files in `.claude/tickets/`**, edited with `src/tools/tickets/tickets.py` through the
   `tickets` project skill. How to file and update: `.claude/docs/tickets.md`.
+- **Tickets are for the game only** (user rule, 2026-10-29: "we don't need any hook tickets. If it's not pertaining
+  to the game, it doesn't deserve a ticket"): no tickets for hooks, guards or other Claude workflow tooling.
 - **Start the ticket service whenever you are asked to do work** (user rule, 2026-09-29: "start the ticket
   service whenever requested to do work"): if this session has no ticket-viewer background task, run
   `python src/tools/tickets/serve.py --stop` then `python -u src/tools/tickets/serve.py --foreground` **as a

@@ -30,6 +30,11 @@ glyph in a small well), and `press_state`, the pointer core both share.
   modal's answer row, centred, and its width (the row sizes the panel).
 - `kit_button::place_centred_row(span<kit_button* const>, area, y, gap)` and `row_width(span, gap)`:
   the same for a row of any length (the cooking window's Cook / Cancel / Despawn); the pair functions stay for two.
+- `kit_button::place_in_footer(footer, footer_edge, offset = 0)` (HB-0772): a button pinned to the `left` or `right`
+  end of a window's footer band, `footer_band_pad` in from it plus `offset` (a second button beside the first),
+  centred top to bottom. The footer band itself (`footer_band_pad`, `footer_band_height`, `draw_footer_text`) is in
+  [layout-pieces](layout-pieces.md#footer-band-hb-0772). Users: Settings (Apply right; Switch / Logout left), the
+  hotkeys Reset, the profession Unlearn, the shop's Repair All / Repair One. Never hand-compute a footer edge.
 - `handle_event(event, sound_manager&, bool& activated)`: true = consumed; `activated` is set on the firing
   release, and the click has already played. `cancel_press()` lets go of an armed press. `clear_hover()`.
 - `render(target, buttons, kit_button_faces, label)`: a popup button, the role picks the regular or bold face.
@@ -176,3 +181,9 @@ const int amount = m_count.value();
 
 `kit_button::track_pointer(x, y)` sets the hover from a known pointer, for buttons minted under a resting cursor
 (the npc dialogue bar's re-list).
+
+## A preset that fits a runtime label (HB-0772)
+
+`fit_button_width(label_width)` (`content_box.h`): the smallest kit preset (m -> l -> xl) that holds the label with
+`button_label_air` (8) either side; a label wider than xl takes xl. Measure the label once (at layout), never per
+frame. User: the NPC dialogue bar's offering and choice buttons.

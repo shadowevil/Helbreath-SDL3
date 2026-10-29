@@ -7,6 +7,7 @@
 #include "screen.h" // screen_context
 #include "ui_text_memo.h" // the stat rows, laid out once per bake
 
+#include <algorithm>
 #include <bit>
 #include <cmath>
 #include <cstddef>
@@ -113,6 +114,145 @@ namespace hb::client::tooltip_style
 	int scaled_height(font& face, float scale)
 	{
 		return round_px(static_cast<float>(face.get_line_height()) * scale);
+	}
+
+	anchor_point cursor_anchor(screen_context& ctx, float overlay_scale, int width, int height, int view_height,
+	                           int held_room)
+	{
+		// the cursor art is unscaled by the UI, hence the divide; a held sprite is centred on the cursor, so it needs its
+		// half-size clearance on every side
+		const int art_w = static_cast<int>(std::lround(static_cast<float>(ctx.cursor_art_width) / overlay_scale));
+		const int art_h = static_cast<int>(std::lround(static_cast<float>(ctx.cursor_art_height) / overlay_scale));
+		const int right_clear = std::max(art_w, held_room) + cursor_art_gap;
+		const int down_clear = std::max(art_h, held_room) + cursor_art_gap;
+		const int back_clear = held_room + cursor_art_gap; // up / left of the tip: no cursor art there
+		const overlay_bounds x_range = cursor_overlay_bounds(overlay_scale, ctx.mouse_x, width, ctx.target.ui_width());
+		const overlay_bounds y_range = cursor_overlay_bounds(overlay_scale, ctx.mouse_y, height, view_height);
+		int box_x = ctx.mouse_x + right_clear;
+		int box_y = ctx.mouse_y + down_clear;
+		if (box_x > x_range.high)
+		{
+			box_x = ctx.mouse_x - width - back_clear;
+		}
+		if (box_y > y_range.high)
+		{
+			box_y = ctx.mouse_y - height - back_clear;
+		}
+		return anchor_point{std::clamp(box_x, x_range.low, x_range.high), std::clamp(box_y, y_range.low, y_range.high)};
+	}
+
+	namespace
+	{
+		// the gap, rule and gap that set a section off from the one above it
+		constexpr int divided_gap = 2 * section_gap + divider_thickness;
+
+		[[nodiscard]] bool has_stats(const sections& content)
+		{
+			return std::any_of(content.stats.begin(), content.stats.end(),
+			                   [](const stat_line& line) { return !line.text.empty(); });
+		}
+	}
+
+	rect measure_sections(const section_faces& faces, const sections& content)
+	{
+		const bool named = !content.name.empty();
+		const bool stats = has_stats(content);
+		const bool described = !content.desc.rows.empty();
+		const bool footed = content.footer_height > 0;
+		if (!named && !stats && !described && !footed)
+		{
+			return {};
+		}
+		const int stat_h = scaled_height(faces.stat, faces.stat_scale);
+		int content_w = named ? scaled_width(faces.name, content.name, faces.name_scale) : 0;
+		int box_h = pad_y;
+		if (named)
+		{
+			box_h += scaled_height(faces.name, faces.name_scale);
+		}
+		if (stats)
+		{
+			box_h += named ? section_gap : 0;
+			for (const stat_line& line : content.stats)
+			{
+				if (!line.text.empty())
+				{
+					const int value_w = line.value.empty() ? 0 : stat_gap + template_width(faces.stat, line.value, faces.stat_scale);
+					content_w = std::max(content_w, template_width(faces.stat, line.text, faces.stat_scale) + value_w);
+					box_h += stat_h;
+				}
+			}
+		}
+		for (const rich_text::row& line : content.desc.rows)
+		{
+			content_w = std::max(content_w, line.width);
+		}
+		if (described)
+		{
+			box_h += divided_gap + content.desc.height;
+		}
+		if (footed)
+		{
+			// a divided footer, or a bare one with nothing above it to set it off from
+			box_h += (named || stats || described ? divided_gap : 0) + content.footer_height;
+			content_w = std::max(content_w, content.footer_width);
+		}
+		box_h += pad_y;
+		return rect{0, 0, std::min(content_w, max_content_width) + 2 * pad_x, box_h};
+	}
+
+	int draw_sections(renderer& target, const section_faces& faces, const sections& content, const rect& box)
+	{
+		draw_box(target, box);
+		const int text_x = box.x + pad_x;
+		const int divider_w = box.width - 2 * pad_x;
+		const bool named = !content.name.empty();
+		const bool stats = has_stats(content);
+		const bool described = !content.desc.rows.empty();
+		int y = box.y + pad_y;
+		const auto divide = [&]
+		{
+			y += section_gap;
+			draw_divider(target, text_x, y, divider_w);
+			y += divider_thickness + section_gap;
+		};
+		if (named)
+		{
+			faces.name.draw_text_scaled(target, content.name, static_cast<float>(text_x), static_cast<float>(y),
+			                            faces.name_scale, ui_colors::tooltip_name);
+			y += scaled_height(faces.name, faces.name_scale);
+		}
+		if (stats)
+		{
+			y += named ? section_gap : 0;
+			const int stat_h = scaled_height(faces.stat, faces.stat_scale);
+			for (const stat_line& line : content.stats)
+			{
+				if (!line.text.empty())
+				{
+					draw_template(target, faces.stat, line.text, text_x, y, faces.stat_scale, line.ink);
+					if (!line.value.empty())
+					{
+						const int value_w = template_width(faces.stat, line.value, faces.stat_scale);
+						draw_template(target, faces.stat, line.value, text_x + divider_w - value_w, y, faces.stat_scale,
+						              line.ink);
+					}
+					y += stat_h;
+				}
+			}
+		}
+		if (described)
+		{
+			divide();
+			rich_text::draw(target, content.desc, faces.desc, text_x, content.desc.wrap_width, static_cast<float>(y),
+			                rich_text::align::left, ui_colors::tooltip_desc, ui_colors::no_shadow, opaque_alpha);
+			y += content.desc.height;
+		}
+		if (content.footer_height > 0 && (named || stats || described))
+		{
+			divide();
+		}
+		return y;
 	}
 
 } // namespace hb::client::tooltip_style

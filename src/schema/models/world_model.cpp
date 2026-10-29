@@ -156,8 +156,13 @@ namespace hb::shared::schema::models
 				t.integer("mp_max").defaults("0");
 				t.integer("damage_min").defaults("0");
 				t.integer("damage_max").defaults("0");
-				t.integer("defense_min").defaults("0");
-				t.integer("defense_max").defaults("0");
+				// The 1999 NPC.cfg HR: what a blow of this creature rolls against the target's dodge (HB-0770).
+				t.integer("hit_ratio").defaults("0").check("hit_ratio >= 0");
+				// What the 1999 DR was: the dodge a blow rolls against, rolled per instance in [min, max] (HB-0770, was defense_*).
+				t.integer("dodge_min").defaults("0").renamed_from("defense_min");
+				t.integer("dodge_max").defaults("0").renamed_from("defense_max");
+				// A flat cut on every landed blow; 0 on every row (HB-0770).
+				t.integer("defense").defaults("0").check("defense >= 0");
 				t.integer("experience_min").defaults("0");
 				t.integer("experience_max").defaults("0");
 				t.integer("gold_min").defaults("0");
@@ -456,7 +461,10 @@ namespace hb::shared::schema::models
 				// game::item_effect and game::effect_trigger (shared/game/item.h); widen the range when one is appended,
 				// retiring the old range so the database drops it.
 				t.integer("kind").check(std::format("kind BETWEEN {} AND {}", static_cast<int>(game::item_effect::heal),
-				                                    static_cast<int>(game::item_effect::places_gameobject)));
+				                                    static_cast<int>(game::item_effect_last)));
+				// The range before the eight combat-stat kinds (HB-0770).
+				t.retire_check(std::format("kind BETWEEN {} AND {}", static_cast<int>(game::item_effect::heal),
+				                           static_cast<int>(game::item_effect::places_gameobject)));
 				// The 0017 range, before magic_damage_penalty (HB-0388), and the one before summon_pet (HB-0436).
 				t.retire_check(std::format("kind BETWEEN {} AND {}", static_cast<int>(game::item_effect::heal),
 				                           static_cast<int>(game::item_effect::mana_save)));
@@ -545,6 +553,11 @@ namespace hb::shared::schema::models
 				t.table_check("ck_item_effects_place_kind",
 				              std::format("((gameobject_id IS NOT NULL) = (kind = {0})) AND ((lifetime_seconds IS NOT NULL) = (kind = {0}))",
 				                          static_cast<int>(game::item_effect::places_gameobject)));
+				// The combat-stat kinds carry one fixed value of at least 1 (HB-0770).
+				t.table_check("ck_item_effects_fixed_stat_bonus",
+				              std::format("kind NOT BETWEEN {} AND {} OR (value_min = value_max AND value_min >= 1)",
+				                          static_cast<int>(game::item_effect::hit_ratio_bonus),
+				                          static_cast<int>(game::item_effect_last)));
 				model.add_table(t.take());
 			}
 
@@ -664,6 +677,8 @@ namespace hb::shared::schema::models
 				t.integer("damage_min").defaults("0");
 				t.integer("damage_max").defaults("0");
 				t.integer("defense").defaults("0");
+				// A shield's own block chance in percent at Shield mastery 0 (mastery and bonuses raise it); only a shield uses it (HB-0770).
+				t.integer("block_chance").defaults("0").check("block_chance BETWEEN 0 AND 100");
 				// The masteries.id this item trains when used (HB-0489); 0 = Hand to hand, -1 = not applicable (HB-0490), both real rows.
 				t.integer("mastery_id").defaults("-1").check("mastery_id >= -1");
 				t.integer("sex_restriction").defaults("0");
@@ -1278,7 +1293,8 @@ namespace hb::shared::schema::models
 				t.integer("speed_scale_pct").defaults("100").check("speed_scale_pct > 0");
 				t.real("speed_modifier_factor").defaults("1.0").check("speed_modifier_factor > 0");
 				t.integer("damage_floor_hp").defaults("0").check("damage_floor_hp >= 0");
-				t.integer("defense_bonus").defaults("0");
+				// The percent of a landed physical blow the status absorbs (HB-0770, was defense_bonus).
+				t.integer("physical_absorb_pct").defaults("0").check("physical_absorb_pct BETWEEN 0 AND 100").renamed_from("defense_bonus");
 				t.integer("magic_damage_pct").defaults("100").check("magic_damage_pct >= 0");
 				t.integer("cast_success_modifier_pct").defaults("0");
 				t.integer("jumbles_chat").defaults("0").flag();

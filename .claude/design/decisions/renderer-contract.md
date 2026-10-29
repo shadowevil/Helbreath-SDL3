@@ -23,7 +23,7 @@ _Size assessment (2026-09-29, documentation_standards sect. 1): KEPT WHOLE for n
   sprite is a different look from light taken OUT of it, not a degraded version of it.
 - **`draw_tinted_scaled_max` (lighten) and `..._screen` are DORMANT ON PURPOSE.** No caller today: every live
   light pool draws additively. The Graphics toggle meant to choose between them (`light_screen_blend`) read
-  nothing on the draw path and was removed (`plans/spells.md` 4.79). They stay as the accumulation models the
+  nothing on the draw path and was removed (`plans/partial/spells.md` 4.79). They stay as the accumulation models the
   lighting field may yet merge with - a missing caller is not a licence to delete them. Both ignore blend
   factors and source alpha, so the source arrives fully formed: falloff in the texture RGB, intensity
   pre-scaled into the tint RGB (`tint.a` ignored), i.e. the PREMULTIPLIED glow, never the alpha-falloff one.

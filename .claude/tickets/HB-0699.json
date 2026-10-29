@@ -1,7 +1,7 @@
 {
   "id": "HB-0699",
   "summary": "Agent bridge: a drag that lands where asked, or a dialog rect read-back after the drop",
-  "status": "open",
+  "status": "wont_do",
   "severity": "low",
   "owner_area": "project",
   "target_patch": "next",
@@ -12,11 +12,11 @@
   ],
   "author": "pm",
   "created": "2026-10-20T19:31:26Z",
-  "updated": "2026-10-21T02:25:42Z",
+  "updated": "2026-10-29T20:15:46Z",
   "links": {
     "commits": [],
     "files": [],
     "tickets": []
   },
-  "body": "PM evidence 2026-10-20 (HB-0685 layered captures): dialog drags via separate mouse calls landed short of the commanded delta; agents had to nudge and re-read hb_widgets. Add hb_drag {from, to, steps} or return the dialog rect after a drop. Not visible as an error in the user's data; kept on direct evidence."
+  "body": "PM evidence 2026-10-20 (HB-0685 layered captures): dialog drags via separate mouse calls landed short of the commanded delta; agents had to nudge and re-read hb_widgets. Add hb_drag {from, to, steps} or return the dialog rect after a drop. Not visible as an error in the user's data; kept on direct evidence.\n\n## Won't do 2026-10-29\nUser rule: tickets are for the game only (\"If it's not pertaining to the game, it doesn't deserve a ticket\"); the user confirmed closing this one (\"Yes close those\").\n"
 }

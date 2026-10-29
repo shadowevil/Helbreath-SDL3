@@ -2,9 +2,12 @@
 
 #include "font_cache.h" // font_face (which TTF a bound face is cut from)
 #include "renderer.h"   // color
+#include "rich_text.h"  // the sectioned tooltip's description block
 #include "ui_colors.h"  // the tooltip inks (tooltip_*)
 
+#include <string>
 #include <string_view>
+#include <vector>
 
 namespace hb::client
 {
@@ -101,6 +104,46 @@ namespace hb::client
 		[[nodiscard]] int template_width(font& face, std::string_view text, float scale);
 		void draw_template(renderer& target, font& face, std::string_view text, int x, int y, float scale,
 		                   const color& ink);
+
+		// HB-0772: every tooltip's place at the cursor (the item tooltip's anchor): the top-left just past the cursor
+		// art, flowing down and right, flipped up / left only at the view's edges, then clamped to the view's
+		// pre-image under the scale-about-cursor scope. `held_room` clears a held item's sprite (0 when none).
+		struct anchor_point
+		{
+			int x = 0;
+			int y = 0;
+		};
+		[[nodiscard]] anchor_point cursor_anchor(screen_context& ctx, float overlay_scale, int width, int height,
+		                                         int view_height, int held_room = 0);
+
+		// HB-0772: the sectioned tooltip a spell row and a status icon share - a name, stat rows, the description under
+		// a divider and an optional owner-drawn footer under another. The item tooltip keeps its richer layout B.
+		struct stat_line
+		{
+			std::string text; // a lang.json "Label: value" row (or just the label of a table row); empty = not shown
+			color ink = ui_colors::tooltip_stat;
+			std::string value; // table format: drawn right-aligned in the row's far column; empty = a plain row
+		};
+		struct sections
+		{
+			std::string_view name;            // server content, drawn plain; empty = no name
+			std::vector<stat_line> stats;
+			rich_text::block desc;            // laid out by the owner with desc_faces, wrapped to desc_wrap
+			int footer_width = 0;             // the owner's footer (a price); 0 tall = none
+			int footer_height = 0;
+		};
+		struct section_faces
+		{
+			font& name;
+			float name_scale = 1.0f;
+			font& stat;
+			float stat_scale = 1.0f;
+			rich_text::faces desc;
+		};
+		// the box's size (x, y 0) for `content`; 0 wide when there is nothing to show
+		[[nodiscard]] rect measure_sections(const section_faces& faces, const sections& content);
+		// draws the chrome and the sections in `box` (sized by measure_sections); returns the footer's top
+		int draw_sections(renderer& target, const section_faces& faces, const sections& content, const rect& box);
 
 	} // namespace tooltip_style
 } // namespace hb::client

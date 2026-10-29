@@ -1,6 +1,6 @@
 # Working environment (read before running anything)
 
-*SPLIT 2026-10-20 (HB-0701): this file is the INDEX; the rules live in `.claude/docs/environment/`, one sidecar per topic. Judgment (documentation_standards.md sect. 1): readers arrive for ONE section (a delete rule, the build line, a DB query), and the sections stand alone, so a lookup now costs this index plus one target instead of 30 KB. Section 6 is small and stays here in full. **Section numbers are unchanged** - "environment.md sect. N" still resolves, to the sidecar named below. Binding rules stay in full in `CLAUDE.md` or the global `~/.claude/CLAUDE.md` (the two auto-loaded files; `documentation_standards.md` sect. 4); the sidecars carry the mechanism.*
+*Index. The rules live in `.claude/docs/environment/`, one sidecar per topic; section numbers are unchanged, so "environment.md sect. N" resolves to the sidecar named below (section 6 is small and stays here in full). Binding rules stay in full in `CLAUDE.md` or the global `~/.claude/CLAUDE.md`; the sidecars carry the mechanism.*
 
 How to build, run, verify and inspect this project. Facts in the sidecars are checked against the source,
 not remembered - each one is cited so it can be re-checked when it rots.
@@ -56,15 +56,11 @@ Registered in `.mcp.json`; each only answers while its backing process runs.
   See `agent_bridge_playbook.md`.
 - **`hba-workbench`** - the archive editor. See `hba-workbench-mcp.md` and `assets.md`.
 
-Their tools load into the agent's toolset only at session start. If they are absent, you do not need a
-restart: both speak a documented raw protocol you can drive from a script - a newline-delimited JSON
-socket for the client bridge, JSON-RPC over HTTP for the workbench. The client bridge's is written up in
-`agent_bridge_playbook/2-launch-a-client.md` (the raw-socket bullet) and
-`agent_bridge_playbook/8-test-fixtures-and-direct-wire.md` (the snippet). The workbench's is NOT written up as a
-procedure: `hba-workbench-mcp/1-connect.md` gives only the endpoint and bearer token and says to call it as
-JSON-RPC over HTTP (checked 2026-09-29; the upstream `hba-workshop` copy of that doc has no such section either).
+Their tools load into the agent's toolset only at session start. Absent or silent, you do not need a restart: see
+`hba-workbench-mcp/1-connect.md` (the workbench: endpoint, bearer token, JSON-RPC over HTTP) and
+`agent_bridge_playbook/2-launch-a-client.md` plus `8-test-fixtures-and-direct-wire.md` (the client bridge: a
+newline-delimited JSON socket, with a snippet).
 
-One caveat on the client bridge: it accepts a **single** connection at a time (kept by user decision,
-2026-10-05). If the MCP server is already attached, a second raw socket just waits, and so does the
-`hb_flow.py` CLI (it times out on `ping`): once a client is registered, run flows with the MCP `hb_flow` tool
+The client bridge accepts a **single** connection at a time (kept by user decision, 2026-10-05): with the MCP server
+attached, a second raw socket or the `hb_flow.py` CLI just waits, so run flows with the MCP `hb_flow` tool
 (`agent_bridge_playbook/2b-reusable-flows.md`).

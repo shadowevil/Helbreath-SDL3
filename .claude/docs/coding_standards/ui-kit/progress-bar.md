@@ -34,18 +34,18 @@ a pale sub-progress line along the bottom inside the track.
 
 ## Example
 
-Measure once per width, offset to the row each frame (from `skills_dialog.cpp`):
+Measure once per width through a `meter_row`, moved onto the row each frame (from `skills_dialog.cpp`):
 
 ```cpp
 // layout: every row shares x and width, so one bar measure serves them all
-m_row_bar = measure_progress_bar(rect{text_x, 0, row.width - row_pad_x - text_x, m_row_height},
-                                 progress_bar_size::normal, &ctx.dialog_font_label);
+if (m_row_meter.stale(row.width))
+{
+	m_row_meter.set(row.width, measure_progress_bar(rect{text_x, 0, row.width - row_pad_x - text_x, m_row_height},
+	                                                progress_bar_size::normal, &ctx.dialog_font_label));
+}
 
-// render: move the cached layout onto this row
-progress_bar_layout bar = m_row_bar;
-bar.track.x += row.x;
-bar.readout_right += row.x;
-bar.readout_y += row.y;
+// render: the cached layout moved onto this row (this row also re-seats the track under its name)
+progress_bar_layout bar = m_row_meter.on_row(row);
 bar.track.y = name_y + m_name_line + row_line_gap + (m_label_line - bar.track.height) / 2;
 draw_progress_bar(target, bar, text.fraction, mastery_bar_palette, &ctx.dialog_font_label);
 ```
@@ -60,3 +60,11 @@ bar look (segments, vertical) is a new mode of this piece, with its own draw pat
 - Heights are LOGICAL px; the minimum is 2 so a thin bar still shows its fill.
 - The layout is measured once; never call `measure_progress_bar` per row per frame.
 - A readout uses a font; pass the dialog-density label face (`ctx.dialog_font_label`).
+
+## Meter row (HB-0772)
+
+A list whose every row holds the same bar (a name over or beside a mastery bar) measures it once: `meter_row` holds
+the bar laid out against the shared row width with the row at (0, 0). `stale(row_width)` says the rows' width moved;
+`set(row_width, layout)` stores a fresh `measure_progress_bar` / `measure_labelled_progress_bar` result; `on_row(row)`
+returns it moved onto a row (track and readout alike) for `draw_progress_bar`. Users: the Skills masteries, the
+Professions rows. Never copy a layout and shift its fields by hand.

@@ -983,6 +983,7 @@ namespace hb::server
 		send_spell_grants(session);
 		send_character_masteries(session); // HB-0489: complete, to the owner alone
 		send_profession_skills(session);   // HB-0645: complete, to the owner alone
+		send_combat_stats(session, true);  // HB-0770: the sheet's combat numbers, to the owner alone
 		// The sky as it stands, phase durations included (see decisions/enter-game-handoff.md).
 		const sky_service::phase_durations phases = m_sky.wire_phase_durations();
 		session.conn.queue_message(

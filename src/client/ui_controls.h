@@ -89,6 +89,10 @@ namespace hb::client
 	{
 	public:
 		static constexpr int scrollbar_width = 8; // rail / thumb width, hugging the viewport's right edge
+		static constexpr int scrollbar_content_gap = 2; // between the content and the rail
+		// HB-0772: what an overflowing viewport gives up on its right; content that must line up with a scrolled
+		// list's cards while the list does not scroll insets by this
+		static constexpr int rail_reserve = scrollbar_width + scrollbar_content_gap;
 
 		void set_viewport(const rect& viewport);
 		[[nodiscard]] const rect& viewport() const { return m_viewport; }
@@ -164,6 +168,9 @@ namespace hb::client
 		// them, and the next layout() makes room.
 		void set_badge(std::size_t index, int count);
 		[[nodiscard]] int badge_at(std::size_t index) const { return index < m_badges.size() ? m_badges[index] : 0; }
+		// A breathing glow on a tab's label: 0 = none, 1 = full (the label ink blends toward ui_colors::level_up_glow).
+		// The owner drives it each frame; it never changes the tab's size.
+		void set_pulse(std::size_t index, double amount);
 		[[nodiscard]] bool empty() const { return m_labels.empty(); }
 		[[nodiscard]] std::size_t count() const { return m_labels.size(); }
 
@@ -204,6 +211,7 @@ namespace hb::client
 		std::vector<std::string> m_labels;
 		std::vector<int> m_badges;              // per-tab unread count, 0 = none
 		std::vector<std::string> m_badge_texts; // what each badge shows, built once by set_badge (empty = none)
+		std::vector<double> m_pulses;           // per-tab label glow, 0 = none
 		std::vector<rect> m_rects; // per-tab hit rects, filled by layout()
 		std::vector<int> m_label_widths;          // measured by measure_runs
 		std::vector<int> m_run_widths;            // label + badge, measured by measure_runs

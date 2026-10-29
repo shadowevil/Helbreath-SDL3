@@ -258,30 +258,22 @@ namespace hb::client
 		const rect row = m_rows.item_rect(item);
 		font& name_face = ctx.dialog_font_regular;
 		font& small_face = ctx.dialog_font_label;
-		const int centre_y = row.y + row.height / 2;
+		list_row_line line(row, row_pad_x, row.y, row.height);
 
 		// the presence dot leads the row: green online, a stone ring offline (an ignorer reads offline too)
-		const int dot_x = row.x + row_pad_x + presence_dot_size / 2;
-		draw_presence_dot(target, dot_x, centre_y, talk.online);
+		draw_presence_dot(target, line.lead(presence_dot_size, dot_gap) + presence_dot_size / 2,
+		                  row.y + row.height / 2, talk.online);
 
 		// the time sits at the right edge, the unread badge before it, and the name takes what is left
-		const int right = row.x + row.width - row_pad_x;
-		const int time_x = right - text.time_width;
-		small_face.draw_text(target, talk.last_clock, time_x, centre_y - small_face.get_line_height() / 2,
+		const int small_y = line.centre_y(small_face.get_line_height());
+		small_face.draw_text(target, talk.last_clock, line.trail(text.time_width, trailing_gap), small_y,
 		                     ui_colors::bubble_time);
-		int name_right = time_x - trailing_gap;
 		if (text.badge_width > 0)
 		{
-			const int badge_x = name_right - text.badge_width;
-			draw_unread_badge(target, small_face, text.badge, badge_x, centre_y - small_face.get_line_height() / 2);
-			name_right = badge_x - trailing_gap;
+			draw_unread_badge(target, small_face, text.badge, line.trail(text.badge_width, trailing_gap), small_y);
 		}
-		const int name_x = row.x + row_pad_x + presence_dot_size + dot_gap;
 		const color ink = m_rows.state_of(item) == row_state::selected ? ui_colors::gold_title : ui_colors::panel_body;
-		target.push_clip(rect{name_x, row.y, std::max(0, name_right - name_x), row.height});
-		name_face.draw_text_shadowed(target, talk.name, name_x, centre_y - name_face.get_line_height() / 2, ink,
-		                             ui_colors::text_shadow);
-		target.pop_clip();
+		line.draw_name(target, name_face, talk.name, ink);
 	}
 
 	void chat_messages_pane::render_conversation(renderer& target, screen_context& ctx)
@@ -304,9 +296,7 @@ namespace hb::client
 	void chat_messages_pane::render_empty(renderer& target, screen_context& ctx)
 	{
 		// no conversation yet: a line saying how one starts, centred in the right pane
-		rich_text::draw_centred_in(target, m_empty_hint, lang::get(id_empty), rich_text::no_syntax,
-		                           ctx.dialog_font_regular, m_panes.content_rect(pane_side::right), view_pad,
-		                           ui_colors::input_placeholder);
+		draw_empty_notice(target, m_empty_hint, lang::get(id_empty), ctx, m_panes.content_rect(pane_side::right));
 	}
 
 	//========================================================================

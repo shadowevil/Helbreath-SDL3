@@ -1,5 +1,7 @@
 # 0017 - a single ground click sometimes walks the character across the map unattended
 
+> **Status (2026-10-29, HB-0773 sweep): UNKNOWN - never reproduced on demand. HB-0362 (done: a click while the big map was open left the left button held, and the player auto-walked ~100 tiles) is the likely cause of the same symptom.**
+
 Observed 2026-09-06 by the client agent building the cast-cancel wire, twice in one session, while
 driving a real client against the live world server. **Not reproduced on demand**, so this is a
 report of a measurement rather than a diagnosis - it is written down because an unwritten finding on

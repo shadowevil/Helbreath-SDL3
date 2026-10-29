@@ -16,6 +16,7 @@
 #include <functional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -104,13 +105,13 @@ namespace hb::client
 		static constexpr int content_pad = 6;
 		static constexpr int card_height = 52; // item_row's icon + padding
 		static constexpr int card_gap = 4;
-		static constexpr int footer_pad = 6;
 		static constexpr int footer_row_gap = 6;
 		static constexpr int button_gap = 6;
 		static constexpr int field_w = 56;
 		static constexpr int field_h = 20;
 		static constexpr int max_gap = 10; // the count group -> the Max button
-		static constexpr int input_gap = 10; // between two input lines on a card
+		static constexpr std::string_view input_separator = "   "; // between two inputs on a card's line
+		static constexpr double full_opacity = 1.0;                 // the inputs line never fades
 		static constexpr int count_min = 1;
 		static constexpr int count_max = hb::shared::net::cook_count_max; // the wire's cap
 		static constexpr int no_recipe = -1;
@@ -120,16 +121,15 @@ namespace hb::client
 		static constexpr int unbuilt = -1;
 
 		// One card's text, built when the held counts, the skill or the font change and not every frame.
-		struct card_input
-		{
-			int have = -1; // the count the text was built for
-			std::string text;
-			int width = 0;
-		};
 		struct card_text
 		{
 			std::string requires_text; // "Cooking 30 required", for a recipe the skill is short of
-			std::vector<card_input> inputs;
+			std::vector<int> haves;    // the held counts the inputs line was built for
+			// the inputs line: one ink run per input ("{N}" in panel ink, or warning ink when short), the
+			// "name held/needed" texts going in as arguments (server names are data, never markup)
+			std::string inputs_markup;
+			std::vector<std::string> input_texts;
+			rich_text::paragraph inputs_line;
 		};
 		void refresh_card_text(screen_context& ctx);
 		[[nodiscard]] int held_of(const cooking_ingredient& input) const;
@@ -151,6 +151,7 @@ namespace hb::client
 		cooking_dialog_actions m_actions;
 		row_list m_rows; // the recipe cards: hover, selection, hit-test
 		item_row m_item_row;
+		rich_text::paragraph m_empty_notice; // no recipe known
 		std::vector<card_text> m_card_text;
 		int m_cached_skill = -1;
 		int m_cached_label_height = 0; // a font re-bake changes the measured widths
@@ -167,8 +168,7 @@ namespace hb::client
 		std::string m_can_make_text;
 		int m_can_make_width = 0;
 		face_stamp m_can_make_stamp; // the width was measured in this face bake
-		int m_info_y = 0;
-		int m_info_right = 0;
+		rect m_info_band{}; // the footer's top line (the can-make count), placed in layout
 		progress_bar_layout m_chance_bar{};
 		int m_content_w = min_content_width;
 		int m_content_h = 0;

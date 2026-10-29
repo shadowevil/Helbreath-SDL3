@@ -28,6 +28,16 @@ and `tooltip_style`, the one look (chrome, inks, scales, faces) every cursor-anc
   `bind_item_fonts`; `scaled_width` / `scaled_height` (shared so measure and draw round alike);
   `template_width` / `draw_template` (a lang.json row read as markup; server content never comes through it);
   `draw_divider(target, x, y, width)`, the rule between two sections (HB-0560: the item, spell and status tooltips).
+- `tooltip_style.h` (HB-0772): `cursor_anchor(ctx, overlay_scale, width, height, view_height, held_room = 0)` is every
+  tooltip's place at the cursor - down-right past the cursor art, flipped up / left only at the view's edges, then
+  clamped to the view's pre-image (the item, spell row and status icon tooltips all take it; no plain clamp, no
+  "prefer above"). The sectioned tooltip a spell row and a status icon share: fill a `sections{name, stats, desc,
+  footer_width, footer_height}` (`stat_line{text, ink}`, an empty text is skipped; `desc` laid out by the owner with
+  `section_faces::desc` at `desc_wrap`), size it with `measure_sections(faces, content)` (0 wide = nothing to show), then `draw_sections(target, faces, content, box)` draws the chrome, the name, the stat rows, the divided
+  description, and the rule over a footer; it returns the footer's top for the owner's own footer (the study price).
+  `section_faces{name, name_scale, stat, stat_scale, desc}` carries the faces from `bind_fonts` and the call's scales.
+  Table format (HB-0770, the character sheet Defense breakdown): a `stat_line` with a `value` is a table row, `text`
+  the label left and `value` right-aligned in the row's ink; the closing note rides in `desc`, under the divider.
 - `inventory_panel.h`: `render_item_tooltip(target, ctx, item, held = false, avoid = nullptr)`, the item tooltip at
   the cursor. `avoid` is a LOGICAL screen rect the box must not cover (a window's footer buttons): it moves above
   it, else beside it (HB-0629, path_choice_dialog).
@@ -50,7 +60,26 @@ if (m_hover.ready())
 
 A rich strip: measure the rows once when the shown thing changes, then per frame
 `tooltip_style::draw_box(target, rect{box_x, box_y, layout.width, layout.height}, layout.band_height);` and draw
-the rows (`inventory_panel.cpp`, `spell_book_dialog.cpp`).
+the rows (`inventory_panel.cpp`).
+
+A sectioned strip (shape of `status_icon_bar.cpp`):
+
+```cpp
+namespace ts = tooltip_style;
+const ts::section_faces faces{.name = name_font, .name_scale = ts::item_name_scale, .stat = stat_font,
+                              .stat_scale = ts::item_stat_scale,
+                              .desc = rich_text::faces{body_font, nullptr, nullptr, nullptr, ts::item_desc_scale}};
+ts::sections content;
+content.name = display_name;
+content.stats = {{remaining_str}, {stacks_str}};
+content.desc = rich_text::layout(rich_text::parse(markup, {}, rich_text::all_syntax), faces.desc, ts::desc_wrap);
+const rect size = ts::measure_sections(faces, content);
+if (size.width > 0)
+{
+	const ts::anchor_point at = ts::cursor_anchor(ctx, overlay_scale, size.width, size.height, view_height);
+	ts::draw_sections(target, faces, content, rect{at.x, at.y, size.width, size.height});
+}
+```
 
 Between two sections of a rich strip (HB-0560), the one divider: leave `section_gap` above, then
 

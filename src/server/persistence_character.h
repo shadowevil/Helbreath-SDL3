@@ -20,7 +20,7 @@
 namespace hb::server
 {
 
-	// THE CHARACTER A PRELOAD HANDS THE WORLD ENTER (.claude/design/plans/db_off_tick.md P4): read on the writer in
+	// THE CHARACTER A PRELOAD HANDS THE WORLD ENTER (.claude/design/plans/completed/db_off_tick.md P4): read on the writer in
 	// queue order, so the enter reads nothing itself. Every type here is a plain value (risk R5).
 
 	// Where a character load reads from: the worker's connection, or the self-test's store.

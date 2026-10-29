@@ -1,5 +1,5 @@
 """verify_servers.py - server plumbing shared by the verify scripts on MySQL (plan
-.claude/design/plans/mysql_transition.md sect. 7). Import it (no side
+.claude/design/plans/completed/mysql_transition.md sect. 7). Import it (no side
 effects on import):
 
     import verify_servers as vs

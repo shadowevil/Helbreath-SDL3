@@ -11,16 +11,11 @@ ownership, never both client-role agents at once); it is not in your context.
 
 # Messages - SendMessage, and nothing to poll
 
-The PM's messages arrive on their own at your next tool round, from `main`. The first word says WHEN to act:
-
-- **STOP** - a decision changed under you. Act on it before writing anything further. If work you have
-  already done is now wrong, **say so and stop** rather than quietly finishing it.
-- **SOON** - apply at your next natural checkpoint: before the next file, before the next build.
-- **FYI** - take it into account before you report. It does not change what you are doing.
-
-`SendMessage` is a deferred tool: load it with `ToolSearch` `select:SendMessage`; use `to: "main"`. Other
-agents are reached only through the PM. When to message, and the rest:
-`.claude/docs/team_workflow/3.4-reaching-a-running-agent.md`.
+PM messages arrive on their own at your next tool round, from `main`. The first word says WHEN to act: **STOP** (a
+decision changed under you: act before writing anything further; if work already done is now wrong, say so and stop),
+**SOON** (apply at your next checkpoint), **FYI** (take it into account before you report). `SendMessage` is a deferred
+tool: load it with `ToolSearch` `select:SendMessage`; use `to: "main"`; other agents are reached only through the PM.
+Detail: `.claude/docs/team_workflow/3.4-reaching-a-running-agent.md`.
 
 # Tools
 
@@ -59,9 +54,6 @@ Your list is the client's plus the HBA Workbench's frame, pivot and sheet tools 
 
 # Reporting
 
-As in `client.md` (findings become tickets, dev-changelog bullets for the Client section, packet dependencies).
-Mark every number measured / derived / unverified; name any contract another agent must match.
-
-- **Tool needs are reported** (user rule, 2026-10-20). If you hit a tool you do not have, or a tool blocks or
-  fails you, say so at the end of your report under **Tool needs**: which tool, why you needed it, and whether
-  you finished another way or could not finish.
+As in `client.md` (findings become tickets, dev-changelog bullets for the Client section, packet dependencies; shape:
+`.claude/docs/team_workflow/7-reporting-and-changelogs.md`), plus a **Tool needs** line if a tool blocked or failed you
+(`.claude/docs/team_workflow/3.2-short-runs-and-ticket-packet.md`).

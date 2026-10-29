@@ -18,7 +18,7 @@
 namespace hb::client
 {
 
-	// LIVE LIGHT RELOAD (testing builds, plans/tile_lighting.md 5.6): a loose light_emitters.json at
+	// LIVE LIGHT RELOAD (testing builds, plans/completed/tile_lighting.md 5.6): a loose light_emitters.json at
 	// <asset root>/dev/light_emitters.json overrides the archive's copy while it exists. It is polled like the pivot
 	// reload; a parse goes into a fresh store that is swapped in only on success, and the in-world screen rescans its
 	// tile lights when it sees the store's generation move. Deleting the file goes back to the archive's copy.

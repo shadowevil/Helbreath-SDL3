@@ -6,7 +6,7 @@ The world server's named tuning constants (`world_runtime`'s private static memb
 are in one line; the incidents and rulings that set them live here. Moved from source comments by the
 2026-09-28 short-comments sweep.
 
-_ASSESSED 2026-09-28 (server batch G3) at ~21 KB. KEPT WHOLE: every section is a short, independent story
+_ASSESSED 2026-09-28 (server batch G3) at ~21 KB (re-measured 2026-10-29: 40,379 bytes, so the reassess trigger below has fired; verdict stands until a reviewed split). KEPT WHOLE: every section is a short, independent story
 about ONE named constant or gate, found by its heading rather than by reading the file start to finish: a
 sidecar split would trade this for a folder of files a few hundred bytes to a couple of KB each, more hops for
 no cohesion gained (documentation standards sect. 6). Reassess if any one section's own story grows past what

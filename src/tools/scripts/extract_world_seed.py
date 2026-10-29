@@ -15,7 +15,7 @@ the live schema and re-extract, not to hand-edit an INSERT.
     python src/tools/scripts/extract_world_seed.py --mysql hb_world --hash-names
     python src/tools/scripts/extract_world_seed.py --mysql <schema> --out <path> --release 0.2.0-alpha
 
-READING (plan .claude/design/plans/mysql_transition.md sect. 5.3 and 5.7). --mysql <schema> is the
+READING (plan .claude/design/plans/completed/mysql_transition.md sect. 5.3 and 5.7). --mysql <schema> is the
 source, and the only one (the SQLite reader went with P6): one pymysql session inside START
 TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY, so every table is the same moment. Rows are sorted
 here by primary key (text by its UTF-8 bytes, numbers by value), never by the server's collation, so
@@ -228,6 +228,11 @@ TABLE_ORDER = [
     "creature_spawns",
     # HB-0416: a map's creature ceiling, keyed on maps alone.
     "map_creature_limits",
+    # HB-0757 tile flags (kinds before the per-map rows that key on them); rock tiers key on gameobjects.
+    "tile_flag_kinds",
+    "map_tile_flags",
+    "rock_tier_gameobjects",
+    "rock_tier_weights",
     # HB-0391: a map's random-spawn rule before its weighted members (members key on the rule's map_id).
     "map_random_spawn_rules",
     "map_random_spawn_members",

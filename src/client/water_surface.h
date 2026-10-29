@@ -25,7 +25,7 @@ namespace hb::client
 	class tile_sheet_source;
 	class water_tiles;
 
-	// The animated water (HB-0714, plans/water_and_fish.md 1-2): the per-pixel water mask and signed shore distance,
+	// The animated water (HB-0714, plans/completed/water_and_fish.md 1-2): the per-pixel water mask and signed shore distance,
 	// baked at runtime per 8x8-tile chunk from the map and its tile art, and the world-layer pass that ripples and
 	// foams the ground with them. A chunk's bake runs on a worker when it first nears the view; the frame only uploads
 	// finished chunks, a few at a time, so a bake never stalls a frame. A chunk not ready yet shows its still tile art.

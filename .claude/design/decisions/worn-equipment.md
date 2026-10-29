@@ -1,6 +1,6 @@
 # item system direction: worn equipment on the in-world character
 
-_Split out of `.claude/design/decisions.md` to keep the ledger lean; this is still part of the decisions ledger - update it here when this decision evolves. Index: `.claude/design/decisions.md`._
+_Index: `.claude/design/decisions.md`._
 
 - **Worn equipment renders on the in-world character (local + remote), streamed on the player visual** (2026-06-29):
   equipped gear now draws over the world avatar, not just the Character-window paper-doll. A new

@@ -15,7 +15,7 @@
   "links": {
     "commits": [],
     "files": [
-      ".claude/design/plans/creature_scripting/hook_catalogue.md",
+      ".claude/design/plans/completed/creature_scripting/hook_catalogue.md",
       "src/server/scripts/creature_hooks.h",
       "working/.claude-working/server/hook_naming_audit.md"
     ],

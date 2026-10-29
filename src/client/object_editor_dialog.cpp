@@ -7,12 +7,12 @@
 #include "renderer.h"
 #include "screen.h" // screen_context
 #include "sprite.h"
+#include "text_box.h" // draw_field_label
 #include "ui_colors.h"
 #include "ui_count_stepper.h"
 
 #include <algorithm>
 #include <cmath>
-#include <format>
 #include <optional>
 #include <span>
 #include <type_traits>
@@ -124,9 +124,9 @@ namespace hb::client
 		m_display_id = display_id;
 		m_gameobject_id = gameobject_id;
 		m_placements = placements;
-		m_heading = std::vformat(lang::get("shadow_editor.target"), std::make_format_args(m_display_id));
-		m_type_text = std::vformat(lang::get("object_editor.footprint_type"),
-		                           std::make_format_args(m_gameobject_id, m_display_id, m_placements));
+		m_heading = lang::format("shadow_editor.target", {std::to_string(m_display_id)});
+		m_type_text = lang::format("object_editor.footprint_type",
+		                           {std::to_string(m_gameobject_id), std::to_string(m_display_id), std::to_string(m_placements)});
 		m_status.clear();
 		m_time.set_value(static_cast<float>(time01));
 		m_time_text = time_text(m_time.value());
@@ -155,9 +155,9 @@ namespace hb::client
 		}
 		else
 		{
-			m_tiles_text = std::vformat(lang::get(m_footprint.edited ? "object_editor.footprint_tiles_edited"
-			                                                         : "object_editor.footprint_tiles"),
-			                            std::make_format_args(m_footprint.tiles));
+			m_tiles_text = lang::format(m_footprint.edited ? "object_editor.footprint_tiles_edited"
+			                                                 : "object_editor.footprint_tiles",
+			                            {std::to_string(m_footprint.tiles)});
 		}
 		m_revert_type.set_enabled(m_footprint.edited);
 		m_clear.set_enabled(m_footprint.edited_types > 0);
@@ -219,7 +219,7 @@ namespace hb::client
 		}
 		else
 		{
-			m_status = std::vformat(lang::get("shadow_editor.save_failed"), std::make_format_args(error));
+			m_status = lang::format("shadow_editor.save_failed", {error});
 		}
 		pull_entry();
 	}
@@ -370,14 +370,14 @@ namespace hb::client
 		sprite& steppers = ctx.ui_widgets[ui_widgets::steppers];
 		for (const knob_row& row : m_knobs)
 		{
-			body.draw_text(target, lang::get(row.lang_key), area.x + pad,
-			               row.field.y + (row.field.height - body.get_line_height()) / 2, ui_colors::panel_body);
+			draw_field_label(target, body, lang::get(row.lang_key), row.field, area.x + pad);
 			row.stepper.render(target, steppers);
 			draw_count_readout(target, label, row.field, row.get(m_entry));
 		}
 
-		body.draw_text(target, lang::get("shadow_editor.time"), area.x + pad,
-		               m_time.bounds().y + (row_h - body.get_line_height()) / 2, ui_colors::panel_body);
+		const rect& time_bounds = m_time.bounds();
+		draw_field_label(target, body, lang::get("shadow_editor.time"), rect{time_bounds.x, time_bounds.y, 0, row_h},
+		                 area.x + pad);
 		m_time.render(target, ctx.ui_widgets[ui_widgets::scrollbar], label);
 
 		const int status_y = m_time.bounds().y + row_h + line_gap;

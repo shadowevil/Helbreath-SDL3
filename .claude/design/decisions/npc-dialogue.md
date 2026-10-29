@@ -1,6 +1,6 @@
 # npc dialogue, slice 1 (BUILT 2026-07-05, user-approved plan)
 
-_Split out of `.claude/design/decisions.md` to keep the ledger lean; this is still part of the decisions ledger - update it here when this decision evolves. Index: `.claude/design/decisions.md`._
+_Index: `.claude/design/decisions.md`._
 
 
 Full design in `working/reference/historical/docs/plans/npc-dialogue.md`; this records the landed architecture. The 7 named town

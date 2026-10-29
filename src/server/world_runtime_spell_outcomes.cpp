@@ -23,7 +23,7 @@ namespace hb::server
 	namespace unix_time = hb::shared::util;
 	namespace units = hb::shared::units;
 
-	// --- SCAN (#67; .claude/design/plans/spells.md 4.60) ---
+	// --- SCAN (#67; .claude/design/plans/partial/spells.md 4.60) ---
 
 	void world_runtime::send_scan_result(client_session& caster, std::uint32_t target_id,
 	                                     const std::string& target_name, int hp, int max_hp, int mp,

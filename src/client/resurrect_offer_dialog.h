@@ -2,7 +2,9 @@
 
 #include "content_box.h" // kit_button
 #include "dialog.h"
+#include "ui_message_popup.h" // message_popup_body - the kit popup layout
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -47,17 +49,14 @@ namespace hb::client
 		// re-fits the panel to the message, which only exists once an offer arrives (a long name wraps further)
 		void fit(screen_context& ctx);
 
-		// the button row is the widest fixed element; two message lines fit any reasonable caster name
-		static constexpr int message_lines = 2;
-		static constexpr int content_pad = 6;
-		static constexpr int countdown_gap = 4;
-		static constexpr int message_line_gap = 2;         // extra px between wrapped message lines
+		// the button row is the widest fixed element; the kit's two-line band fits any reasonable caster name
+		static constexpr int countdown_gap = 4; // the countdown line, under the message band
 		static constexpr int placeholder_width = 240;      // the size minted with, before fit() sizes it
 		static constexpr int placeholder_height = 140;
 		static constexpr int placeholder_content_h = 100;
 
 		std::array<std::string, 1> m_caster_name; // the body template's argument: server content, never parsed
-		rich_text::paragraph m_body;
+		message_popup_body m_body;
 		rich_text::paragraph m_countdown;
 		std::function<void(bool)> m_on_answer;
 		std::uint32_t m_caster_id = 0;

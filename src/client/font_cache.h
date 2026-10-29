@@ -19,7 +19,7 @@ namespace hb::client
 	class asset_archives;
 
 	// Which shipped TrueType face a cache entry is cut from - the bytes and how they rasterize, never a size.
-	// Named for the ROLE a call site draws (plans/font_overhaul.md), so the file can change under it.
+	// Named for the ROLE a call site draws (plans/completed/font_overhaul.md), so the file can change under it.
 	enum class font_face
 	{
 		icons,

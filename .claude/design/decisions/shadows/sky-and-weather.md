@@ -1,6 +1,6 @@
 # the sky, weather, and ambient life (BUILT 2026-07-04, user)
 
-_Split out of `.claude/design/decisions/shadows.md` to keep lookups cheap; this is still part of the decisions ledger - update it here when this decision evolves. Index: `.claude/design/decisions.md`; shadow casting itself: `.claude/design/decisions/shadows.md`._
+_Index: `.claude/design/decisions/shadows.md` (ledger: `.claude/design/decisions.md`); shadow casting itself: `.claude/design/decisions/shadows.md`._
 
 _Assessed 2026-09-28 at ~16.5 KB after the wave 2 batch 6b short-comments sweep added the lightning-ring bug
 fix, the cloud-coverage-sampler bug, cloud-space culling, the no-flat-dimming rationale, the firefly depth

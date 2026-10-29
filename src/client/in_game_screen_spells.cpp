@@ -869,6 +869,16 @@ namespace hb::client
 		impact.evade = source;
 	}
 
+	void in_game_screen::queue_combat_word(std::uint32_t target_id, std::string_view line_id, double impact_seconds,
+	                                       bool shown)
+	{
+		pending_impact impact;
+		impact.target_id = target_id;
+		impact.remaining_seconds = impact_seconds;
+		mark_spell_word(impact, line_id, shown);
+		m_pending_impacts.push_back(std::move(impact));
+	}
+
 	void in_game_screen::spawn_evade_word(const pending_impact& impact, double foot_world_x,
 	                                      double readout_world_y)
 	{

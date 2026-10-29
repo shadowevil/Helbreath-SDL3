@@ -2,6 +2,7 @@
 
 #include "chat_message_face.h" // the chat font slider's range and its px read-out
 #include "content_box.h"       // the row painter's hint marker and checkbox metrics
+#include "font.h"              // the sentence choice row measures and draws its lead
 #include "graphics_settings.h" // the scale sliders' ranges
 #include "lang.h"
 #include "renderer.h"          // the display query behind detect_resolutions / detect_refresh_rates
@@ -74,8 +75,8 @@ namespace hb::client
 		for (int offset = chat_font_offset_min; offset <= chat_font_offset_max; ++offset)
 		{
 			const int face_px = chat_face_px_for(offset);
-			readouts.push_back(std::vformat(lang::get("settings.value_chat_font_size"),
-			                                std::make_format_args(offset, face_px)));
+			readouts.push_back(lang::format("settings.value_chat_font_size",
+			                                {std::format("{:+}", offset), std::to_string(face_px)}));
 		}
 		control.set_step_readouts(std::move(readouts));
 	}
@@ -440,6 +441,81 @@ namespace hb::client
 			rates.push_back(rate);
 		}
 		return rates;
+	}
+
+	// ---------------------------------------------------------------- sentence choice row (HB-0772)
+
+	void sentence_choice_row::set_text(std::string lead, std::vector<std::string> options,
+	                                   std::vector<std::string> explanations, std::string trail)
+	{
+		m_lead = std::move(lead);
+		m_trail = std::move(trail);
+		m_explanations = std::move(explanations);
+		m_choice.set_options(std::move(options));
+		m_choice_seen = unseen; // the next layout lays the explanation out again
+	}
+
+	int sentence_choice_row::layout(int y, int width, font& lead_face, const rich_text::faces& explain_faces,
+	                                const sentence_choice_metrics& metrics)
+	{
+		const int lead_height = lead_face.get_line_height();
+		m_lead_width = lead_face.measure_text(m_lead);
+		m_trail_width = m_trail.empty() ? 0 : lead_face.measure_text(m_trail);
+		const int trail_room = m_trail.empty() ? 0 : metrics.choice_gap + m_trail_width;
+		const int choice_width = m_choice.natural_width(lead_face);
+		// "Show my level to [People I've added]" reads as one sentence when it fits; else the choice goes under
+		m_choice_below = m_lead_width + metrics.choice_gap + choice_width + trail_room > width;
+		if (m_choice_below)
+		{
+			m_lead_y = y;
+			y += lead_height + metrics.line_gap;
+			m_choice_y = y;
+			y += metrics.choice_height;
+		}
+		else
+		{
+			const int band = std::max(lead_height, metrics.choice_height);
+			m_lead_y = y + (band - lead_height) / 2;
+			m_choice_y = y + (band - metrics.choice_height) / 2;
+			y += band;
+		}
+		y += metrics.line_gap;
+		m_choice_seen = m_choice.selected();
+		m_explain = rich_text::block{};
+		if (!m_explanations.empty())
+		{
+			const auto shown = static_cast<std::size_t>(
+				std::clamp(m_choice_seen, 0, static_cast<int>(m_explanations.size()) - 1));
+			m_explain = rich_text::make(m_explanations[shown], {}, explain_faces, width);
+		}
+		m_explain_y = y;
+		return y + m_explain.height;
+	}
+
+	void sentence_choice_row::place(int left, int top, int width, font& lead_face,
+	                                const sentence_choice_metrics& metrics)
+	{
+		const int choice_width = std::min(m_choice.natural_width(lead_face), width);
+		const int choice_x = left + (m_choice_below ? 0 : m_lead_width + metrics.choice_gap);
+		m_choice.set_bounds(rect{choice_x, top + m_choice_y, choice_width, metrics.choice_height});
+	}
+
+	void sentence_choice_row::draw(renderer& target, font& lead_face, const rich_text::faces& explain_faces, int left,
+	                               int top, int width, const sentence_choice_metrics& metrics) const
+	{
+		lead_face.draw_text_shadowed(target, m_lead, left, top + m_lead_y, ui_colors::panel_body,
+		                             ui_colors::text_shadow);
+		m_choice.render_closed(target, lead_face);
+		if (!m_trail.empty())
+		{
+			// on the choice's line, centred on its box as the lead is
+			const rect& box = m_choice.bounds();
+			lead_face.draw_text_shadowed(target, m_trail, box.x + box.width + metrics.choice_gap,
+			                             top + m_choice_y + (metrics.choice_height - lead_face.get_line_height()) / 2,
+			                             ui_colors::panel_body, ui_colors::text_shadow);
+		}
+		rich_text::draw(target, m_explain, explain_faces, left, width, static_cast<float>(top + m_explain_y),
+		                rich_text::align::left, ui_colors::choice_explanation, ui_colors::no_shadow, full_opacity);
 	}
 
 	std::string local_time_string()

@@ -58,8 +58,6 @@ namespace hb::client
 			message,
 		};
 
-		static constexpr color veil_color = ui_colors::modal_veil;
-
 		// The content-box panel: fixed and centred (content_box derives its slice geometry from the area).
 		static constexpr int panel_width = 320;
 		static constexpr int panel_height = 160;

@@ -410,6 +410,14 @@ namespace hb::server
 		                                      m_combat.max_sp != old_combat.max_sp,
 		                       .hunger_moved = m_combat.hunger_max != old_combat.hunger_max};
 		const std::vector<std::uint32_t> levelled = refresh_held_copies(swap);
+		if (m_combat.physical != old_combat.physical)
+		{
+			// HB-0770: the physical rules shape every profile; each owner gets its new numbers at the next flush.
+			for (client_session& session : m_clients)
+			{
+				invalidate_combat_profile(session);
+			}
+		}
 		push_after_swap(swap, levelled, old_rules, shop_moved, clock_moved);
 	}
 
@@ -515,8 +523,6 @@ namespace hb::server
 		rules.hand_damage_max = m_combat.hand_damage_max;
 		rules.str_damage_bonus_per_mille =
 			static_cast<std::int32_t>(std::llround(m_combat.str_damage_bonus_max * per_mille_unit));
-		rules.defense_k = m_combat.defense_k;
-		rules.defense_cap_per_mille = static_cast<std::int32_t>(std::llround(m_combat.defense_cap * per_mille_unit));
 		rules.shop_buyback_markup_per_mille = m_shop_rates.buyback_markup_per_mille;
 		rules.shop_repair_rate_per_mille = m_shop_rates.repair_rate_per_mille;
 		rules.ranged_max_range_tiles = m_combat.ranged.max_range_tiles;
@@ -900,6 +906,7 @@ namespace hb::server
 			flush_durability_sends(); // HB-0335: one 0x00AB per owner per pass, last value per item
 			flush_mastery_sends(); // HB-0490: one 0x0205 per owner per pass, however many gains it held
 			flush_profession_sends(); // HB-0645: one 0x0222 per owner per pass
+			flush_combat_stats();     // HB-0770: one 0x023A per owner whose profile moved this pass
 			service_clients(now); // flush queued messages + read/dispatch incoming client packets, every iteration
 			if (now - m_last_world_save_seconds >= world_save_interval_seconds)
 			{

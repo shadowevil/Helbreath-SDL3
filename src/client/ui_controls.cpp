@@ -74,9 +74,7 @@ namespace hb::client
 
 	rect scroll_view::content_rect() const
 	{
-		constexpr int scrollbar_content_gap = 2; // gap between the content and the rail
-
-		const int reserve = overflowing() ? (scrollbar_width + scrollbar_content_gap) : 0;
+		const int reserve = overflowing() ? rail_reserve : 0;
 		return rect{m_viewport.x, m_viewport.y, m_viewport.width - reserve, m_viewport.height};
 	}
 
@@ -691,6 +689,7 @@ namespace hb::client
 		m_rects.assign(m_labels.size(), rect{});
 		m_badges.assign(m_labels.size(), 0);
 		m_badge_texts.assign(m_labels.size(), std::string{});
+		m_pulses.assign(m_labels.size(), 0.0);
 		m_measured.reset();
 		m_selected = 0;
 		m_hover = -1;
@@ -707,6 +706,14 @@ namespace hb::client
 				m_badge_texts[index] = std::move(text);
 				m_measured.reset();
 			}
+		}
+	}
+
+	void tab_strip::set_pulse(std::size_t index, double amount)
+	{
+		if (index < m_pulses.size())
+		{
+			m_pulses[index] = std::clamp(amount, 0.0, 1.0);
 		}
 	}
 
@@ -792,7 +799,9 @@ namespace hb::client
 			                   ui_widgets::tab_frame(state, ui_widgets::three_slice::mid),
 			                   ui_widgets::tab_frame(state, ui_widgets::three_slice::right), m_rects[i]);
 
-			const color ink = (static_cast<int>(i) == m_selected) ? ui_colors::gold_title : ui_colors::button_label;
+			const color base_ink = (static_cast<int>(i) == m_selected) ? ui_colors::gold_title : ui_colors::button_label;
+			const color ink = m_pulses[i] > 0.0 ? ui_colors::mix_color(base_ink, ui_colors::level_up_glow, m_pulses[i])
+			                                    : base_ink;
 			const int run_w = measured ? m_run_widths[i] : run_width(i, label_font);
 			const int label_w = measured ? m_label_widths[i] : label_font.measure_text(m_labels[i]);
 			const int text_x = m_rects[i].x + (m_rects[i].width - run_w) / 2;

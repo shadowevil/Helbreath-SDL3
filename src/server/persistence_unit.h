@@ -16,7 +16,7 @@
 namespace hb::server
 {
 
-	// WHAT THE TICK HANDS THE PERSISTENCE WORKER (.claude/design/plans/db_off_tick.md sect. 4). Everything
+	// WHAT THE TICK HANDS THE PERSISTENCE WORKER (.claude/design/plans/completed/db_off_tick.md sect. 4). Everything
 	// here is a VALUE copied at enqueue time: the worker never reads tick memory (risk R5).
 
 	enum class write_kind

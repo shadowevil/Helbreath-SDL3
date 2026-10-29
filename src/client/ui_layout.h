@@ -2,13 +2,16 @@
 
 #include "events.h"
 #include "renderer.h"
+#include "rich_text.h" // paragraph - the empty notice's laid-out hint
 #include "ui_colors.h" // the mastery bar palette
 #include "ui_controls.h" // scroll_view, which each two_pane pane owns
+#include "ui_text_memo.h" // text_memo - a label / value row's value widths
 
 #include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -20,6 +23,7 @@ namespace hb::client
 
 	class font;
 	class sprite;
+	struct screen_context;
 
 	// --- section headings: their own band, a pale heading over a dim 1px rule, rows indented under it ----------
 	// Each surface passes its own metrics (the two Settings surfaces differ in size today).
@@ -39,6 +43,10 @@ namespace hb::client
 		plain,
 		shadowed
 	};
+
+	// HB-0772: the section rule alone, `width` wide at (x, y), section_rule_thickness tall (a rule between two blocks
+	// of a pane, with no heading over it: the mailbox letter's header and body)
+	void draw_section_rule(renderer& target, int x, int y, int width);
 
 	// One heading at (x, y): its text in the heading ink, then the rule `width` wide under it.
 	void draw_section_header(renderer& target, font& face, std::string_view text, int x, int y, int width,
@@ -130,12 +138,18 @@ namespace hb::client
 		[[nodiscard]] int item_at(int x, int y) const;
 
 		[[nodiscard]] int hovered() const { return m_hovered; }
-		void clear_hover() { m_hovered = -1; }
+		// drops the hover and the remembered pointer (the cursor left the window, or the list went away)
+		void clear_hover()
+		{
+			m_hovered = -1;
+			m_pointer_known = false;
+		}
 		[[nodiscard]] int selected() const { return m_selected; }
 		void set_selected(int item);
 		[[nodiscard]] row_state state_of(int item) const;
 
-		// mouse_move updates the hovered item; never consumes.
+		// mouse_move updates the hovered item and remembers the pointer; never consumes. layout() re-resolves the
+		// hover against that pointer, so a scroll or a refill under a still cursor moves the hover with the rows.
 		void track_hover(const event& incoming);
 		// The item a left press lands on, or -1 (the owner decides what a press does).
 		[[nodiscard]] int pressed_item(const event& incoming) const;
@@ -179,6 +193,10 @@ namespace hb::client
 		int m_item_width = 0;
 		int m_hovered = -1;
 		int m_selected = -1;
+		// the last mouse_move's point, for layout() to re-resolve the hover (HB-0772)
+		int m_pointer_x = 0;
+		int m_pointer_y = 0;
+		bool m_pointer_known = false;
 	};
 
 	// --- the two-pane split -----------------------------------------------------------------------------------
@@ -209,15 +227,134 @@ namespace hb::client
 	void draw_footer_rule(renderer& target, const rect& footer);
 	inline constexpr int footer_rule_thickness = 1;
 
-	// the chat dialog's panes (Messages, Social): the gutter between their two boxes
+	// HB-0772: the one empty-list notice ("No recipes known", "No mail") - a hint in the dialog body face and the
+	// empty-notice ink, laid out once through `cache`, wrapped to `box` less empty_notice_inset either side and
+	// centred in it both ways. The owner passes a lang.json string; it may carry rich_text markup.
+	inline constexpr int empty_notice_inset = 8;
+	void draw_empty_notice(renderer& target, rich_text::paragraph& cache, std::string_view text, screen_context& ctx,
+	                       const rect& box);
+
+	// HB-0772: the one label / value row - a label at the row's left, a value in its column, both centred top to bottom
+	// in the row (the attribute rows, the character sheet's stats, the System page's read-outs, character creation).
+	enum class value_align : std::uint8_t
+	{
+		right, // the value ends at the column edge (a number column)
+		left,  // the value starts at the column edge (a front-end form laid against its art)
+	};
+	struct label_value_style
+	{
+		color label_ink = ui_colors::panel_hint;
+		color value_ink = ui_colors::panel_body;
+		color shadow = ui_colors::no_shadow; // opaque = both runs take the kit drop shadow
+		value_align align = value_align::right;
+	};
+	class label_value_row
+	{
+	public:
+		// `value_edge` is the value column's right edge (value_align::right) or left edge (value_align::left). The value's
+		// width is measured as drawn, once per text and face bake.
+		void draw(renderer& target, font& label_face, std::string_view label, font& value_face, std::string_view value,
+		          const rect& row, int value_edge, const label_value_style& style);
+
+	private:
+		static constexpr std::size_t width_cache_cap = 256; // past this many values the memo starts over
+		text_memo<int> m_value_widths{width_cache_cap};
+	};
+
+	// HB-0772: the one drop cue - while a dragged item is over a drop target, `area` takes the drop veil and `text` (a
+	// lang.json line saying where the item goes) sits centred in it, bold gold, shadowed, laid out once through `cache`
+	void draw_drop_cue(renderer& target, rich_text::paragraph& cache, std::string_view text, screen_context& ctx,
+	                   const rect& area);
+
+	// HB-0772: a cooling-down label - the whole text in the cooldown shroud, the true `ink` over the slice the shroud
+	// has receded from (right to left). `cooldown` is the fraction still to run (0 or less = plain text in `ink`).
+	void draw_cooldown_text(renderer& target, font& face, std::string_view text, int x, int y, const color& ink,
+	                        double cooldown);
+
+	// HB-0772: the placeholder row look (stand-in UI for an unbuilt system): a dashed 1 px rim just inside `row`, in the
+	// placeholder ink; the owner draws its muted text inside placeholder_inner(row)
+	inline constexpr int placeholder_dash = 3;
+	inline constexpr int placeholder_gap = 3;
+	inline constexpr int placeholder_inset = 1; // the rim sits this far inside the row
+	[[nodiscard]] rect placeholder_inner(const rect& row);
+	void draw_placeholder_frame(renderer& target, const rect& row);
+
+	// HB-0772: a detail header -an icon square at the top left of `area` (the owner draws the art into
+	// detail_header_icon) and a stack of lines beside it, top-aligned, each shadowed and clipped to the text column.
+	// With icon_size 0 the lines start at area.x (a banner).
+	struct header_line
+	{
+		font& face;
+		std::string_view text;
+		color ink;
+	};
+	struct detail_header_style
+	{
+		int icon_size = 0;
+		int icon_gap = 0; // between the icon and the text column
+		color shadow = ui_colors::text_shadow;
+	};
+	[[nodiscard]] rect detail_header_icon(const rect& area, const detail_header_style& style);
+	// the x the lines start at (a line drawn beside them, such as a right-aligned location, lines up on it)
+	[[nodiscard]] int detail_header_text_x(const rect& area, const detail_header_style& style);
+	// draws the lines; returns the header's height - the taller of the icon and the stacked lines
+	int draw_detail_header(renderer& target, const rect& area, std::span<const header_line> lines,
+	                       const detail_header_style& style);
+
+	// HB-0772: one line of a list row, laid out from both ends - a lead mark (presence dot, icon, glyph) at the left,
+	// trailing pieces (a time, a count, a badge, a mark) packed in from the right, and the name between them, cut where
+	// the trailing pieces begin. The owner draws each piece at the x this hands back; a two-line row uses one per line.
+	class list_row_line
+	{
+	public:
+		// a line spanning [left, right) of `row`, its band `line_top`..`line_top + line_height`
+		list_row_line(const rect& row, int left, int right, int line_top, int line_height);
+		// the same, inset `pad_x` from both sides of the row
+		list_row_line(const rect& row, int pad_x, int line_top, int line_height)
+			: list_row_line(row, row.x + pad_x, row.x + row.width - pad_x, line_top, line_height)
+		{
+		}
+
+		// a lead mark `width` wide at the left; the name starts `gap` after it. Returns the mark's x.
+		int lead(int width, int gap);
+		// a piece `width` wide packed in from the right, the name ending `gap` before it. Returns its x.
+		int trail(int width, int gap);
+		// the same only while the name (`name_width` wide) still fits whole beside it: not_placed, and nothing taken,
+		// otherwise
+		static constexpr int not_placed = -1;
+		int trail_if_name_fits(int width, int gap, int name_width);
+		// a piece the owner placed itself at `x` (a row's icon buttons): the name ends `gap` before it
+		void trail_from(int x, int gap);
+
+		// the top that centres a run `height` tall on the line
+		[[nodiscard]] int centre_y(int height) const { return m_line_top + (m_line_height - height) / 2; }
+		[[nodiscard]] int name_x() const { return m_left; }
+		[[nodiscard]] int name_right() const { return m_right; }
+		// the band the name may draw in: its columns, the row's full height (an owner-drawn name or sub-line clips here)
+		[[nodiscard]] rect name_clip() const;
+		// the name in `face`, centred on the line and cut at name_right
+		void draw_name(renderer& target, font& face, std::string_view text, const color& ink,
+		               const color& shadow = ui_colors::text_shadow) const;
+
+	private:
+		rect m_row{};
+		int m_left = 0;
+		int m_right = 0;
+		int m_line_top = 0;
+		int m_line_height = 0;
+	};
+
+	// the compact gutter between two pane boxes (the chat panes, the mailbox, the settings window)
 	inline constexpr int compact_pane_gutter = 6;
+	// HB-0772: a scrolling pane's viewport, in from its 1 px border - two_pane's, and a lone pane box's alike
+	inline constexpr int pane_viewport_inset = 2;
 
 	struct two_pane_style
 	{
 		int split_percent = 50; // the left pane's share of the width left after the gutter
 		int left_width = 0;     // a fixed left pane width in px instead (0 = split_percent); the right takes the rest
 		int gutter = 8;         // between the panes
-		int viewport_inset = 2; // a scrolling pane's viewport, in from its border
+		int viewport_inset = pane_viewport_inset;
 	};
 
 	// Two side-by-side bordered boxes, each optionally owning a scroll_view, laid into one rect.
@@ -348,5 +485,21 @@ namespace hb::client
 	void draw_progress_bar(renderer& target, const progress_bar_layout& bar, double fraction,
 	                       const progress_bar_palette& palette, font* readout_font = nullptr,
 	                       double sub_fraction = -1.0, std::string_view centre_label = {});
+
+	// HB-0772: a list's meter row - one bar, measured once against the shared row width with the row at (0, 0), then
+	// moved onto each row at draw (track and readout alike).
+	class meter_row
+	{
+	public:
+		// the owner re-measures when the rows' width moved off the one measured for
+		[[nodiscard]] bool stale(int row_width) const { return row_width != m_width; }
+		void set(int row_width, const progress_bar_layout& row_relative);
+		[[nodiscard]] progress_bar_layout on_row(const rect& row) const;
+
+	private:
+		static constexpr int never_measured = -1;
+		progress_bar_layout m_bar{};
+		int m_width = never_measured;
+	};
 
 } // namespace hb::client

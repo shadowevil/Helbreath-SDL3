@@ -140,6 +140,10 @@ namespace hb::server::scripts
 		{
 			return hook.stop_at_tiles;
 		}
+		else if constexpr (requires(hook_type& h) { h.block_chance_pct = 0; })
+		{
+			return hook.block_chance_pct;
+		}
 		else
 		{
 			return 0;
@@ -186,6 +190,10 @@ namespace hb::server::scripts
 		else if constexpr (requires(hook_type& h) { h.cooldown_ms = 0; })
 		{
 			probe_set_number(hook.cooldown_ms, config);
+		}
+		else if constexpr (requires(hook_type& h) { h.block_chance_pct = 0; })
+		{
+			probe_set_number(hook.block_chance_pct, config);
 		}
 	}
 
@@ -484,7 +492,8 @@ namespace hb::server::scripts
 			               hook_creature_before_chase, hook_creature_after_disengage, hook_creature_before_attack,
 			               hook_creature_on_cast, hook_creature_after_cast, hook_creature_cast_refused,
 			               hook_creature_on_attack, hook_creature_after_attack, hook_creature_attack_dodged,
-			               hook_creature_on_hit, hook_creature_after_hit, hook_creature_before_retaliate,
+			               hook_creature_before_block, hook_creature_on_hit, hook_creature_after_hit,
+			               hook_creature_before_retaliate,
 			               hook_creature_before_death, hook_creature_on_death, hook_creature_on_regen,
 			               hook_item_before_equip, hook_item_before_use, hook_item_on_lose_durability,
 			               hook_item_after_break, hook_item_after_unequip, hook_map_after_player_enter,

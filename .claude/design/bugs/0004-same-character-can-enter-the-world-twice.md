@@ -1,5 +1,7 @@
 # 0004 - the SAME character can enter the world twice, at once
 
+> **Status (2026-10-29, HB-0773 sweep): FIXED - a character still in the world is refused as `already_in_game` (self-test in `src/server/app.cpp`); the client shows the reason (HB-0329, done).**
+
 Logged 2026-09-04, during the chat system's phase 7 verification. Suspected from source by the `sql`
 agent while seeding faction fixtures, then reproduced live by the `test` agent with two clients.
 Not being fixed now because it is unrelated to the chat work that found it.

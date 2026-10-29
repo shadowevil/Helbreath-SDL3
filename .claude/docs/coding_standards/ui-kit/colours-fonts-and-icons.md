@@ -37,6 +37,11 @@ _Entry of the UI kit index (`../ui-kit.md`, sect. 14). Read before using a colou
 - Maths: `scaled_length(length, factor)` for a kit length at a density (rounded, a positive length never collapses
   below 1 px); `scaled_alpha`, `with_alpha(color, strength)` (fade an ink by 0..1), `with_alpha_value(color, alpha)`.
   Don't write local rounding for these.
+- **The kit text shadow** (HB-0772): the original's three-tap drop shadow, one logical px at any scale -
+  `font::draw_text_shadowed`, `draw_text_scaled_shadowed` (world-anchored and HUD text: nameplates, damage numbers,
+  the map-name band) and `draw_text_pixels_shadowed(target, text, x, y, ink, shadow, shadow_step)` for a 1:1
+  output-pixel run (the version stamp; `shadow_step` is whole output pixels). Never draw a single-tap shadow by hand
+  (a second `draw_text` one pixel off): it reads thinner than every other shadowed run.
 - UI frame sizes from art: `ui_frame_sizes` (`data/ui_frame_sizes.json` in general.hba) carries per-frame logical
   sizes for art whose pixel density differs from its group, so layout follows the art, not constants in code.
 

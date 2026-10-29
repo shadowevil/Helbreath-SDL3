@@ -71,7 +71,7 @@ namespace hb::shared::db
 	};
 
 	// The channel guard alone, for the parser's self-test (connection::open runs it first): empty = admitted, else the
-	// reason; live names everywhere, a DEV build also a verify set (.claude/design/plans/mysql_transition.md sect. 6).
+	// reason; live names everywhere, a DEV build also a verify set (.claude/design/plans/completed/mysql_transition.md sect. 6).
 	[[nodiscard]] std::string schema_names_problem(const schema_names& names);
 
 	// What a connection is called in its log lines. The first one a server opens is the primary; a second
@@ -79,7 +79,7 @@ namespace hb::shared::db
 	inline constexpr std::string_view primary_connection_name = "main";
 
 	// ONE THREAD'S CONNECTION TO MYSQL, and the views of its schemas: only the thread that opened it may use it
-	// (.claude/design/plans/db_off_tick.md C1). It reopens itself; last_failure() says why a call failed.
+	// (.claude/design/plans/completed/db_off_tick.md C1). It reopens itself; last_failure() says why a call failed.
 	class connection
 	{
 	public:

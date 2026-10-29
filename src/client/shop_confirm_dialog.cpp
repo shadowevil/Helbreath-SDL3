@@ -6,7 +6,7 @@
 #include "lang.h"
 #include "screen.h" // screen_context
 #include "item_text.h"   // display_name
-#include "shop_dialog.h" // gold_price
+#include "ui_gold_price.h" // gold_price
 #include "ui_item_row.h" // draw_item_row_icon
 #include "sprite.h"
 #include "ui_colors.h"

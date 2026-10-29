@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -313,7 +314,18 @@ namespace hb::shared::game
 		grants_spell_while_equipped = 13, // on_equip: the wearer may cast spell_id while the item is worn, unlearned (HB-0643)
 		// on_item_use: places gameobject_id for lifetime_seconds (not a range); the item is not consumed (HB-0660)
 		places_gameobject = 14,
+		// HB-0770 combat stats, all on_equip with a fixed value_min (combat_stats_contract.md sect. 1.3):
+		hit_ratio_bonus = 15,            // + hit ratio points
+		dodge_bonus = 16,                // + dodge points; ignored on a shield
+		defense_bonus = 17,              // + flat defense (on a location piece only where it is struck)
+		defense_percent_bonus = 18,      // + percent on the struck base piece defense
+		physical_absorb = 19,            // percent of a landed physical blow absorbed, under the shared absorb cap
+		critical_damage_bonus = 20,      // + percent on a player critical's damage
+		block_chance_bonus = 21,         // + block chance points; counts on a shield only
+		block_chance_percent_bonus = 22, // + percent on the mastery-scaled base block chance; on a shield only
 	};
+	// The last kind: the schema's item_effects.kind CHECK reads its upper bound from here.
+	inline constexpr item_effect item_effect_last = item_effect::block_chance_percent_bonus;
 
 	// The named item_effects columns of one row (HB-0665); NULL reads as 0. The kind decides which are used.
 	struct effect_named_values
@@ -357,7 +369,10 @@ namespace hb::shared::game
 		item_effect::heal, item_effect::satiate_hunger, item_effect::magic_damage_bonus, item_effect::mana_save,
 		item_effect::magic_damage_penalty, item_effect::summon_pet, item_effect::restore_mana,
 		item_effect::restore_stamina, item_effect::cure_poison, item_effect::cast_on_self, item_effect::dye_item,
-		item_effect::cast_on_attack, item_effect::grants_spell_while_equipped, item_effect::places_gameobject};
+		item_effect::cast_on_attack, item_effect::grants_spell_while_equipped, item_effect::places_gameobject,
+		item_effect::hit_ratio_bonus, item_effect::dodge_bonus, item_effect::defense_bonus,
+		item_effect::defense_percent_bonus, item_effect::physical_absorb, item_effect::critical_damage_bonus,
+		item_effect::block_chance_bonus, item_effect::block_chance_percent_bonus};
 
 	// The kind's localization key segment: 'effect.<key>.description'. Empty for none or an unknown code.
 	[[nodiscard]] constexpr std::string_view item_effect_key(item_effect kind)
@@ -392,6 +407,22 @@ namespace hb::shared::game
 			return "grants_spell_while_equipped";
 		case item_effect::places_gameobject:
 			return "places_gameobject";
+		case item_effect::hit_ratio_bonus:
+			return "hit_ratio_bonus";
+		case item_effect::dodge_bonus:
+			return "dodge_bonus";
+		case item_effect::defense_bonus:
+			return "defense_bonus";
+		case item_effect::defense_percent_bonus:
+			return "defense_percent_bonus";
+		case item_effect::physical_absorb:
+			return "physical_absorb";
+		case item_effect::critical_damage_bonus:
+			return "critical_damage_bonus";
+		case item_effect::block_chance_bonus:
+			return "block_chance_bonus";
+		case item_effect::block_chance_percent_bonus:
+			return "block_chance_percent_bonus";
 		case item_effect::none:
 			break;
 		}
@@ -409,6 +440,63 @@ namespace hb::shared::game
 			}
 		}
 		return std::nullopt;
+	}
+
+	// HB-0770: where a physical blow lands on a player (combat_stats_contract.md sect. 1.6). STABLE: these codes are
+	// the combat_stats defense array order. A creature has no locations.
+	enum class hit_location : std::uint8_t
+	{
+		body = 0,
+		legs = 1,
+		arms = 2,
+		head = 3,
+		shield = 4,
+	};
+	inline constexpr std::size_t hit_location_count = 5;
+	// The four armor locations, every one but the shield; a full_body piece counts at each.
+	inline constexpr std::array<hit_location, 4> armor_hit_locations = {hit_location::body, hit_location::legs,
+	                                                                    hit_location::arms, hit_location::head};
+	inline constexpr int percent_whole = 100; // a percent of the whole (100% = all of it)
+
+	// HB-0770: the least a flat defense cut rolls, shared by the server's resolve and the client's sheet:
+	// max(1, ceil(cut x roll_min_pct / 100)), never over the cut; 0 for a cut of 0. The percent clamps to 0..100.
+	[[nodiscard]] constexpr int defense_roll_floor(int cut, int roll_min_pct)
+	{
+		constexpr int lowest_floor = 1; // a rolled cut is at least 1
+		if (cut <= 0)
+		{
+			return 0;
+		}
+		const std::int64_t scaled = static_cast<std::int64_t>(cut) * std::clamp(roll_min_pct, 0, percent_whole);
+		const int ceiling = static_cast<int>((scaled + percent_whole - 1) / percent_whole);
+		return std::min(cut, std::max(lowest_floor, ceiling));
+	}
+
+	// The location a worn piece guards, or nullopt for one that guards none (neck, weapons, fingers, back). A
+	// full_body suit answers body; the caller spreads it over armor_hit_locations.
+	[[nodiscard]] constexpr std::optional<hit_location> hit_location_of(equip_position position, int sub_type)
+	{
+		switch (position)
+		{
+		case equip_position::body:
+		case equip_position::full_body:
+			return hit_location::body;
+		case equip_position::pants:
+		case equip_position::feet:
+			return hit_location::legs;
+		case equip_position::under_armor:
+			return hit_location::arms;
+		case equip_position::head:
+			return hit_location::head;
+		case equip_position::left_hand:
+			if (sub_type == static_cast<int>(item_sub_type::shield))
+			{
+				return hit_location::shield;
+			}
+			return std::nullopt;
+		default:
+			return std::nullopt;
+		}
 	}
 
 } // namespace hb::shared::game

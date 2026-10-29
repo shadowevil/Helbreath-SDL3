@@ -163,7 +163,7 @@ namespace hb::server
 		const hb::shared::db::column_index current_hp_at = creature_rows.column("current_hp");
 		const hb::shared::db::column_index max_mp_at = creature_rows.column("max_mp");
 		const hb::shared::db::column_index current_mp_at = creature_rows.column("current_mp");
-		const hb::shared::db::column_index defense_at = creature_rows.column("defense");
+		const hb::shared::db::column_index dodge_at = creature_rows.column("dodge");
 		const hb::shared::db::column_index x_at = creature_rows.column("x");
 		const hb::shared::db::column_index y_at = creature_rows.column("y");
 		const hb::shared::db::column_index direction_at = creature_rows.column("direction");
@@ -200,7 +200,7 @@ namespace hb::server
 			saved.current_hp = static_cast<int>(as_int64(row.cell(current_hp_at)));
 			saved.max_mp = static_cast<int>(as_int64(row.cell(max_mp_at)));
 			saved.current_mp = static_cast<int>(as_int64(row.cell(current_mp_at)));
-			saved.defense = static_cast<int>(as_int64(row.cell(defense_at)));
+			saved.dodge = static_cast<int>(as_int64(row.cell(dodge_at)));
 			saved.tile = {static_cast<int>(as_int64(row.cell(x_at))), static_cast<int>(as_int64(row.cell(y_at)))};
 			saved.direction = static_cast<int>(as_int64(row.cell(direction_at)));
 			// A fake spawn (user, 2026-10-01): the saved tile places nothing, a fresh roll does.
@@ -357,7 +357,7 @@ namespace hb::server
 		instance.current_hp = row.current_hp;
 		instance.max_mp = row.max_mp;
 		instance.current_mp = row.current_mp;
-		instance.defense = row.defense;
+		instance.dodge = row.dodge;
 		instance.action_jitter_ms = roll_action_jitter();
 		instance.entity.set_id(row.guid);
 		// Its row as read, first: that is what `saved` must say the row holds.
@@ -425,6 +425,8 @@ namespace hb::server
 		instance.is_aggressive = tmpl.is_aggressive;
 		instance.damage_min = tmpl.damage_min;
 		instance.damage_max = tmpl.damage_max;
+		instance.hit_ratio = tmpl.hit_ratio;
+		instance.flat_defense = tmpl.flat_defense;
 		instance.attack_delay_ms = tmpl.attack_delay_ms;
 		instance.regen_delay_ms = tmpl.regen_time;
 		instance.regen_percent = tmpl.regen_percent;
@@ -605,7 +607,7 @@ namespace hb::server
 		instance.current_hp = instance.max_hp;
 		instance.max_mp = m_roll.range(tmpl.mp_min, tmpl.mp_max);
 		instance.current_mp = instance.max_mp;
-		instance.defense = m_roll.range(tmpl.defense_min, tmpl.defense_max);
+		instance.dodge = m_roll.range(tmpl.dodge_min, tmpl.dodge_max);
 		instance.action_jitter_ms = roll_action_jitter();
 
 		// Home on the creature's OWN spawn tile, not the shared anchor, which collapsed a spawn into a jam.

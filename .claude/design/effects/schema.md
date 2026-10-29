@@ -188,8 +188,8 @@ described something else; it is now a pointer back here. When the schema changes
 with it in the same change set - a schema documented only in the data it describes is a schema nobody
 outside the file can find.
 
-Related: `.claude/design/plans/spell_rendering.md` (what the renderer must be TOLD, and the multi-hit render
-contract), `.claude/design/plans/spells.md` sect. 3 (the settled vocabulary: **effect** = visual,
+Related: `.claude/design/plans/partial/spell_rendering.md` (what the renderer must be TOLD, and the multi-hit render
+contract), `.claude/design/plans/partial/spells.md` sect. 3 (the settled vocabulary: **effect** = visual,
 **outcome** = what a cast does, **status** = a timed state on an entity; this pointer used to name a
 `spell_decisions.md` that is not in the repo).
 

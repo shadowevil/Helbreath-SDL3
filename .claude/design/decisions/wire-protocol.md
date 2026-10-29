@@ -3,7 +3,7 @@
 _Cut from the comments of `src/shared/net/protocol.h`, `protocol.cpp`, `cache_service.*` and the shared enum headers,
 which keep only the field list. Each section stands alone (they are a reference to look one thing up in, not an
 argument), so this stays whole: read the section you need. The client<->server contract process is
-`.claude/docs/team_workflow/4-coordination-pairs.md`; the spell design behind these rows is `plans/spells.md` (4.32, 4.74, 4.78), the cache
+`.claude/docs/team_workflow/4-coordination-pairs.md`; the spell design behind these rows is `plans/partial/spells.md` (4.32, 4.74, 4.78), the cache
 delivery is `plans/partial/cache-system.md`. Citations name the FUNCTION; a line number is a dated snapshot._
 
 Contents: 1 message ids - 2 stable codes and strings - 3 cache blobs: the widening rule - 4 the spell cache row and its

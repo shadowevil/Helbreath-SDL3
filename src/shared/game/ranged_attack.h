@@ -10,7 +10,7 @@
 namespace hb::shared::game
 {
 
-	// RANGED ATTACK RULES (HB-0375, plans/bows_and_arrows.md sect. 2-3): shared so the client decides "close enough
+	// RANGED ATTACK RULES (HB-0375, plans/completed/bows_and_arrows.md sect. 2-3): shared so the client decides "close enough
 	// to shoot" exactly as the server validates it.
 
 	// min_damage_pct is a percentage of the bow's roll; this is 100%.

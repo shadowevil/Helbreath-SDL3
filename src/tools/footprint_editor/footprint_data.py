@@ -1,4 +1,4 @@
-"""Data layer of the footprint editor (HB-0321, plan .claude/design/plans/object_footprints.md P1).
+"""Data layer of the footprint editor (HB-0321, plan .claude/design/plans/completed/object_footprints.md P1).
 
 Everything here READS its sources and never writes them: the hb_world catalog and placements (MySQL, SELECT
 only; the newest seed baseline as the fallback), the object art in stage/client/data/tiles.hba (through

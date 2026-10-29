@@ -119,7 +119,7 @@ namespace hb::client
 		m_label_line = ctx.dialog_font_label.get_line_height();
 		const int bar_height = labelled_progress_bar_height(ctx.dialog_font_label);
 		m_row_height = 2 * row_pad_y + std::max(m_name_line, bar_height);
-		m_footer_height = m_unlearn.frame_size().height + 2 * footer_pad;
+		m_footer_height = footer_band_height(m_unlearn.frame_size().height);
 		rebuild_list();
 	}
 
@@ -141,20 +141,21 @@ namespace hb::client
 		}
 		m_box = area;
 		m_scroll.set_viewport(
-			rect{area.x + pane_inset, area.y + pane_inset, area.width - 2 * pane_inset, area.height - 2 * pane_inset});
+			rect{area.x + pane_viewport_inset, area.y + pane_viewport_inset, area.width - 2 * pane_viewport_inset,
+			     area.height - 2 * pane_viewport_inset});
 		const rect viewport = m_scroll.content_rect();
 		m_list.layout(viewport, viewport.y + list_pad_y - m_scroll.scroll_offset());
 		m_scroll.set_content_height(m_list.content_height() + 2 * list_pad_y);
 		measure_groups();
-		if (m_list.item_count() > 0 && (remeasured || m_list.item_rect(0).width != m_row_bar_width))
+		if (m_list.item_count() > 0 && (remeasured || m_row_meter.stale(m_list.item_rect(0).width)))
 		{
 			// every row shares x and width, so one bar measure serves them all (progress-bar.md); it starts past
 			// the widest name
 			const rect row = m_list.item_rect(0);
-			m_row_bar_width = row.width;
 			const int bar_x = row_pad_x + m_name_column + name_bar_gap;
-			m_row_bar = measure_labelled_progress_bar(rect{bar_x, 0, std::max(0, row.width - bar_x - row_pad_x), m_row_height},
-			                                          ctx.dialog_font_label);
+			m_row_meter.set(row.width, measure_labelled_progress_bar(
+			                               rect{bar_x, 0, std::max(0, row.width - bar_x - row_pad_x), m_row_height},
+			                               ctx.dialog_font_label));
 		}
 	}
 
@@ -163,8 +164,7 @@ namespace hb::client
 		draw_pane_box(target, m_box);
 		if (m_rows.empty())
 		{
-			rich_text::draw_centred_in(target, m_empty_paragraph, m_empty_line, rich_text::all_syntax,
-			                           ctx.dialog_font_regular, m_box, empty_inset, ui_colors::panel_hint);
+			draw_empty_notice(target, m_empty_paragraph, m_empty_line, ctx, m_box);
 			return;
 		}
 		m_scroll.begin(target);
@@ -209,10 +209,7 @@ namespace hb::client
 		ctx.dialog_font_regular.draw_text(target, text.name, row.x + row_pad_x, row.y + (row.height - m_name_line) / 2,
 		                                  ui_colors::panel_body);
 		// the labelled mastery bar beside the name, moved onto this row, the skill centred inside (progress-bar.md)
-		progress_bar_layout bar = m_row_bar;
-		bar.track.x += row.x;
-		bar.track.y += row.y;
-		draw_progress_bar(target, bar, text.fraction, mastery_bar_palette, &ctx.dialog_font_label, -1.0,
+		draw_progress_bar(target, m_row_meter.on_row(row), text.fraction, mastery_bar_palette, &ctx.dialog_font_label, -1.0,
 		                  text.skill_line);
 	}
 
@@ -258,9 +255,7 @@ namespace hb::client
 
 	void profession_page::place_unlearn(const rect& footer)
 	{
-		const rect size = m_unlearn.frame_size();
-		m_unlearn.place(footer.x + footer.width - size.width - footer_pad,
-		                footer.y + (footer.height - size.height) / 2);
+		m_unlearn.place_in_footer(footer, footer_edge::right);
 		m_unlearn.set_enabled(selected_row() != nullptr);
 	}
 

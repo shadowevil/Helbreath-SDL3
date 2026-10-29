@@ -1,6 +1,6 @@
 # placed lights: the glass lamp post, map environments, tile lights (RETIRED 2026-07-28)
 
-_Split out of `.claude/design/decisions/shadows.md` to keep lookups cheap; this is still part of the decisions ledger - update it here when this decision evolves. Index: `.claude/design/decisions.md`; shadow casting itself: `.claude/design/decisions/shadows.md`._
+_Index: `.claude/design/decisions/shadows.md` (ledger: `.claude/design/decisions.md`); shadow casting itself: `.claude/design/decisions/shadows.md`._
 
 _Assessed 2026-09-28 at ~12 KB after the wave 2 batch 6b short-comments sweep added the retired system's
 authored-data tuning history (flame colour, flicker ceiling, brightness ceiling). KEPT WHOLE: this is a

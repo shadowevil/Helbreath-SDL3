@@ -1,6 +1,7 @@
 #pragma once
 
 #include "rich_text.h"
+#include "settings_controls.h" // sentence_choice_row - the privacy rows
 #include "social_book.h"
 #include "ui_controls.h"
 #include "ui_icon_button.h"
@@ -105,9 +106,8 @@ namespace hb::client
 		static constexpr int view_pad = 5;     // the right pane's air inside its box
 		static constexpr int strip_gap = 2;    // between the answer line and the field under it
 		static constexpr int privacy_row_gap = 9;   // between two privacy rows
-		static constexpr int privacy_line_gap = 3;  // between a row's choice and its explanation
-		static constexpr int choice_label_gap = 6;  // between "Show my level to" and its choice
-		static constexpr int choice_height = 18;    // the choice's closed box
+		// the privacy rows take the kit sentence choice row's own metrics
+		static constexpr sentence_choice_metrics privacy_metrics{};
 		// how long an answer stays in the add band before the band's own hint returns
 		static constexpr double answer_seconds = 6.0;
 		// m_built_revision before the first build: no book revision can equal it
@@ -163,21 +163,6 @@ namespace hb::client
 			icon_button remove;
 		};
 
-		// one privacy row: the sentence's lead, its choice, and the explanation of the current choice
-		struct privacy_row
-		{
-			std::string label;
-			int label_width = 0;
-			dropdown choice;
-			rich_text::block explain;
-			int choice_seen = -1; // the choice the explanation was laid out for
-			// placed by layout (unscrolled content offsets from the pane's content top)
-			int label_y = 0;
-			int choice_y = 0;
-			int explain_y = 0;
-			bool choice_below = false; // the lead and the choice did not fit one line
-		};
-
 		[[nodiscard]] bool friends_closed() const; // Friends shows for a traveler, who keeps no list
 		[[nodiscard]] bool shows_input() const;
 		[[nodiscard]] social_kind current_kind() const;
@@ -219,7 +204,8 @@ namespace hb::client
 		section m_selected = section::friends;
 		row_list m_rows;
 		std::vector<row_controls> m_row_controls;
-		std::array<privacy_row, social_visibility_field_count> m_privacy{};
+		// one kit sentence choice row per visibility field: the lead, its choice, the current choice's explanation
+		std::array<sentence_choice_row, social_visibility_field_count> m_privacy{};
 		rich_text::block m_intro;
 		int m_privacy_width = no_width;
 		int m_privacy_height = 0;

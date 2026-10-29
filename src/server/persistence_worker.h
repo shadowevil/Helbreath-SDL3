@@ -87,7 +87,7 @@ namespace hb::server
 		std::uint64_t read_jobs = 0;
 	};
 
-	// THE WORLD SERVER'S PERSISTENCE WORKER (.claude/design/plans/db_off_tick.md sect. 4): one thread, one
+	// THE WORLD SERVER'S PERSISTENCE WORKER (.claude/design/plans/completed/db_off_tick.md sect. 4): one thread, one
 	// connection, one FIFO queue in total order; the tick never waits, and a failed batch is retried whole (4.4).
 	class persistence_worker
 	{

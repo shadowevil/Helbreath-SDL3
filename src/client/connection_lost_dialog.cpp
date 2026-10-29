@@ -23,13 +23,8 @@ namespace hb::client
 
 	void connection_lost_dialog::on_open(screen_context& ctx)
 	{
-		m_button_h = m_ok.frame_size().height;
-		font& body = ctx.dialog_font_regular;
-		const rich_text::block& laid =
-			m_body.layout(lang::get("world.connection_lost"), {}, rich_text::all_syntax,
-			              rich_text::faces{body, nullptr, nullptr, nullptr, 1.0f, line_gap}, content_width);
-		m_block_height = laid.rows.empty() ? 0 : laid.height - line_gap;
-		set_content_size(content_width, page_content_height(0), ctx);
+		m_body.fit(lang::get("world.connection_lost"), {}, ctx.dialog_font_regular, message_popup_body::message_width);
+		set_content_size(message_popup_body::message_width, page_content_height(0), ctx);
 	}
 
 	std::optional<color> connection_lost_dialog::modal_backdrop() const
@@ -39,21 +34,18 @@ namespace hb::client
 
 	int connection_lost_dialog::page_content_height(int /*page*/) const
 	{
-		return message_band_height + button_gap + m_button_h + bottom_gap;
+		return m_body.content_height(0, m_ok.frame_size().height);
 	}
 
 	void connection_lost_dialog::layout_page(int /*page*/, const rect& area, int /*top_y*/, screen_context& /*ctx*/)
 	{
-		m_ok.place(area.x + (area.width - m_ok.frame_size().width) / 2,
-		           area.y + area.height - bottom_gap - m_button_h);
+		const rect size = m_ok.frame_size();
+		m_ok.place(area.x + (area.width - size.width) / 2, message_popup_body::button_row_y(area, size.height));
 	}
 
 	void connection_lost_dialog::render_contents(renderer& target, int /*page*/, const rect& area, screen_context& ctx)
 	{
-		font& body = ctx.dialog_font_regular;
-		rich_text::draw_centred(target, m_body, lang::get("world.connection_lost"), {}, rich_text::all_syntax, body,
-		                        line_gap, area.x, area.width, area.y + (message_band_height - m_block_height) / 2,
-		                        ui_colors::panel_body);
+		m_body.draw(target, lang::get("world.connection_lost"), {}, ctx.dialog_font_regular, area);
 		// OK is the action the notice asks for (bold)
 		m_ok.render(target, ctx.ui_widgets[ui_widgets::buttons], ctx.dialog_button_faces(),
 		            lang::get("world.connection_lost_ok"));
