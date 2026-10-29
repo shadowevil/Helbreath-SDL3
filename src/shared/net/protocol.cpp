@@ -3421,6 +3421,9 @@ namespace hb::shared::net
 		writer.write_u8(block_chance_pct);
 		writer.write_u16(critical_flat);
 		writer.write_u16(critical_damage_pct);
+		writer.write_u16(defense_average);
+		writer.write_u8(defense_roll_min_pct);
+		writer.write_u8(defense_flat_cap_pct);
 		return writer.take();
 	}
 
@@ -3438,6 +3441,9 @@ namespace hb::shared::net
 			value.block_chance_pct = reader.read_u8();
 			value.critical_flat = reader.read_u16();
 			value.critical_damage_pct = reader.read_u16();
+			value.defense_average = reader.read_u16();
+			value.defense_roll_min_pct = reader.read_u8();
+			value.defense_flat_cap_pct = reader.read_u8();
 			return true;
 		});
 	}

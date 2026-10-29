@@ -454,34 +454,18 @@ namespace hb::client
 			lay_out(layout, faces);
 		}
 
-		// Anchored at the cursor tip: the top-left sits just past the cursor art (it hangs down-right from the tip),
-		// flowing down and right; it flips up / left only at the view's edges, then clamps to the view's pre-image
-		// under the scale-about-cursor scope (cursor_overlay_bounds). A held sprite is centred on the cursor, so it
-		// needs its half-size clearance on every side. The cursor art is unscaled by the UI, hence the divide.
-		const int art_w = static_cast<int>(std::lround(static_cast<float>(ctx.cursor_art_width) / overlay_scale));
-		const int art_h = static_cast<int>(std::lround(static_cast<float>(ctx.cursor_art_height) / overlay_scale));
-		const int held_room = held ? tooltip_style::held_item_clearance : 0;
-		const int right_clear = std::max(art_w, held_room) + tooltip_style::cursor_art_gap;
-		const int down_clear = std::max(art_h, held_room) + tooltip_style::cursor_art_gap;
-		const int back_clear = held_room + tooltip_style::cursor_art_gap; // up / left of the tip: no cursor art there
-		const overlay_bounds x_range =
-			cursor_overlay_bounds(overlay_scale, ctx.mouse_x, layout.width, ctx.target.ui_width());
-		const overlay_bounds y_range =
-			cursor_overlay_bounds(overlay_scale, ctx.mouse_y, layout.height, dialog_view_height);
-		int box_x = ctx.mouse_x + right_clear;
-		int box_y = ctx.mouse_y + down_clear;
-		if (box_x > x_range.high)
-		{
-			box_x = ctx.mouse_x - layout.width - back_clear;
-		}
-		if (box_y > y_range.high)
-		{
-			box_y = ctx.mouse_y - layout.height - back_clear;
-		}
-		box_x = std::clamp(box_x, x_range.low, x_range.high);
-		box_y = std::clamp(box_y, y_range.low, y_range.high);
+		// Anchored at the cursor tip (tooltip_style::cursor_anchor, shared by every sheet tooltip); a held sprite is
+		// centred on the cursor, so it needs its half-size clearance on every side.
+		const tooltip_style::anchor placed =
+			tooltip_style::cursor_anchor(target, ctx, layout.width, layout.height, dialog_view_height, held);
+		int box_x = placed.x;
+		int box_y = placed.y;
 		if (avoid != nullptr && avoid->width > 0 && avoid->height > 0)
 		{
+			const overlay_bounds x_range =
+				cursor_overlay_bounds(overlay_scale, ctx.mouse_x, layout.width, ctx.target.ui_width());
+			const overlay_bounds y_range =
+				cursor_overlay_bounds(overlay_scale, ctx.mouse_y, layout.height, dialog_view_height);
 			// the region into the pre-image of the scale-about-cursor scope the box is placed in
 			const auto pre = [&](int screen, int cursor)
 			{ return cursor + static_cast<int>(std::lround(static_cast<float>(screen - cursor) / overlay_scale)); };

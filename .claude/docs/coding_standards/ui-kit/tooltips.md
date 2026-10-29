@@ -28,6 +28,10 @@ and `tooltip_style`, the one look (chrome, inks, scales, faces) every cursor-anc
   `bind_item_fonts`; `scaled_width` / `scaled_height` (shared so measure and draw round alike);
   `template_width` / `draw_template` (a lang.json row read as markup; server content never comes through it);
   `draw_divider(target, x, y, width)`, the rule between two sections (HB-0560: the item, spell and status tooltips).
+- `tooltip_style::cursor_anchor(target, ctx, box_w, box_h, view_height, held = false)`: the cursor-tip anchor every sheet
+  tooltip shares (item, stat table). `draw_table(target, ctx, rows, note, view_height)`: a label / value table (values
+  right-aligned) with an optional wrapped closing note under a divider, at that anchor (HB-0770: the character
+  sheet Defense breakdown). Rows and note are lang-authored or computed text, read as markup.
 - `inventory_panel.h`: `render_item_tooltip(target, ctx, item, held = false, avoid = nullptr)`, the item tooltip at
   the cursor. `avoid` is a LOGICAL screen rect the box must not cover (a window's footer buttons): it moves above
   it, else beside it (HB-0629, path_choice_dialog).

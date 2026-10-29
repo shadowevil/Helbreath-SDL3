@@ -7,6 +7,7 @@
 #include "screen.h" // screen_context
 #include "ui_text_memo.h" // the stat rows, laid out once per bake
 
+#include <algorithm>
 #include <bit>
 #include <cmath>
 #include <cstddef>
@@ -96,6 +97,21 @@ namespace hb::client::tooltip_style
 		}
 	}
 
+	namespace
+	{
+		// The table's closing note, wrapped at desc_wrap, laid out once per (face bake, text); the memo keeps
+		// the block, so a redrawn frame only looks it up.
+		[[nodiscard]] const rich_text::block& note_layout(font& face, std::string_view text)
+		{
+			static text_memo<rich_text::block> laid_notes{template_cache_cap};
+			return laid_notes.get(face, std::bit_cast<std::int32_t>(item_desc_scale), text, [&]
+			{
+				const rich_text::faces face_set{face, nullptr, nullptr, nullptr, item_desc_scale};
+				return rich_text::layout(rich_text::parse(text, {}, rich_text::all_syntax), face_set, desc_wrap);
+			});
+		}
+	}
+
 	int template_width(font& face, std::string_view text, float scale)
 	{
 		const rich_text::block& laid = template_row(face, text, scale);
@@ -113,6 +129,83 @@ namespace hb::client::tooltip_style
 	int scaled_height(font& face, float scale)
 	{
 		return round_px(static_cast<float>(face.get_line_height()) * scale);
+	}
+
+	anchor cursor_anchor(renderer& target, const screen_context& ctx, int box_w, int box_h, int view_height, bool held)
+	{
+		// the top-left sits just past the cursor art (it hangs down-right from the tip), flowing down and right; it
+		// flips up / left only at the view's edges. The cursor art is unscaled by the UI, hence the divide.
+		const float overlay_scale = target.active_ui_scale();
+		const int art_w = static_cast<int>(std::lround(static_cast<float>(ctx.cursor_art_width) / overlay_scale));
+		const int art_h = static_cast<int>(std::lround(static_cast<float>(ctx.cursor_art_height) / overlay_scale));
+		const int held_room = held ? held_item_clearance : 0;
+		const int right_clear = std::max(art_w, held_room) + cursor_art_gap;
+		const int down_clear = std::max(art_h, held_room) + cursor_art_gap;
+		const int back_clear = held_room + cursor_art_gap; // up / left of the tip: no cursor art there
+		const overlay_bounds x_range = cursor_overlay_bounds(overlay_scale, ctx.mouse_x, box_w, target.ui_width());
+		const overlay_bounds y_range = cursor_overlay_bounds(overlay_scale, ctx.mouse_y, box_h, view_height);
+		int box_x = ctx.mouse_x + right_clear;
+		int box_y = ctx.mouse_y + down_clear;
+		if (box_x > x_range.high)
+		{
+			box_x = ctx.mouse_x - box_w - back_clear;
+		}
+		if (box_y > y_range.high)
+		{
+			box_y = ctx.mouse_y - box_h - back_clear;
+		}
+		return anchor{std::clamp(box_x, x_range.low, x_range.high), std::clamp(box_y, y_range.low, y_range.high)};
+	}
+
+	void draw_table(renderer& target, screen_context& ctx, std::span<const table_row> rows, std::string_view note,
+	                int view_height)
+	{
+		const fonts faces = bind_fonts(ctx, target.active_ui_scale(), font_face::general_bold, item_name_scale,
+		                               item_stat_scale, item_desc_scale);
+		const int row_h = scaled_height(faces.stat, item_stat_scale);
+		const rich_text::faces note_faces{faces.desc, nullptr, nullptr, nullptr, item_desc_scale};
+		const rich_text::block& note_block = note_layout(faces.desc, note);
+		const bool has_note = !note_block.rows.empty();
+
+		int content_w = 0;
+		for (const table_row& row : rows)
+		{
+			content_w = std::max(content_w, template_width(faces.stat, row.label, item_stat_scale) + stat_gap +
+			                                    template_width(faces.stat, row.value, item_stat_scale));
+		}
+		for (const rich_text::row& line : note_block.rows)
+		{
+			content_w = std::max(content_w, line.width);
+		}
+		content_w = std::min(content_w, max_content_width);
+
+		int box_h = 2 * pad_y + static_cast<int>(rows.size()) * row_h;
+		if (has_note)
+		{
+			box_h += 2 * section_gap + divider_thickness + note_block.height;
+		}
+		const int box_w = content_w + 2 * pad_x;
+		const anchor at = cursor_anchor(target, ctx, box_w, box_h, view_height);
+		draw_box(target, rect{at.x, at.y, box_w, box_h});
+
+		const int text_x = at.x + pad_x;
+		int y = at.y + pad_y;
+		for (const table_row& row : rows)
+		{
+			draw_template(target, faces.stat, row.label, text_x, y, item_stat_scale, ui_colors::tooltip_stat);
+			const int value_w = template_width(faces.stat, row.value, item_stat_scale);
+			draw_template(target, faces.stat, row.value, text_x + content_w - value_w, y, item_stat_scale,
+			              ui_colors::tooltip_stat);
+			y += row_h;
+		}
+		if (has_note)
+		{
+			y += section_gap;
+			draw_divider(target, text_x, y, content_w);
+			y += divider_thickness + section_gap;
+			rich_text::draw(target, note_block, note_faces, text_x, note_block.wrap_width, static_cast<float>(y),
+			                rich_text::align::left, ui_colors::tooltip_desc, ui_colors::no_shadow, opaque_alpha);
+		}
 	}
 
 } // namespace hb::client::tooltip_style

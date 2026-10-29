@@ -376,6 +376,9 @@ namespace hb::server
 		stats.block_chance_pct = wire8(profile.defender.block_chance_pct);
 		stats.critical_flat = wire16(profile.critical_flat);
 		stats.critical_damage_pct = wire16(profile.critical_damage_pct);
+		stats.defense_average = wire16(defense_average_of(rules, profile.defender));
+		stats.defense_roll_min_pct = wire8(rules.defense_roll_min_pct);
+		stats.defense_flat_cap_pct = wire8(rules.defense_flat_cap_pct);
 		return stats;
 	}
 

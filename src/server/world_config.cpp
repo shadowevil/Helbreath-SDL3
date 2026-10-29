@@ -273,6 +273,11 @@ namespace hb::server
 			keys.push_back(integer_key("combat.absorb.cap_pct", seeded.absorb_cap_pct, 0.0, percent_whole,
 			                           reload_class::live, "The most of a blow item and status absorb take, together.",
 			                           "%"));
+			keys.push_back(integer_key("combat.defense.roll_min_pct", seeded.defense_roll_min_pct, 0.0, percent_whole,
+			                           reload_class::live,
+			                           "A blow's flat defense is rolled between this share of the cut and all of it.", "%"));
+			keys.push_back(integer_key("combat.defense.flat_cap_pct", seeded.defense_flat_cap_pct, 0.0, percent_whole,
+			                           reload_class::live, "The most of a blow's damage the flat defense can take.", "%"));
 			keys.push_back(integer_key("combat.block.skill_bonus_pct", seeded.block_skill_bonus_pct, 0.0,
 			                           block_skill_bonus_high, reload_class::live,
 			                           "How much Shield skill raises a shield's own block chance at full skill.",
@@ -1120,8 +1125,9 @@ namespace hb::server
 			return std::ranges::any_of(retired_unknown, [path](const std::string& entry)
 			                           { return entry.find(path) != std::string::npos; });
 		};
-		check(retired_faults.empty() && reported("'combat.critical_flat_bonus'") && reported("'combat.defense'"),
-		      "world config: the retired combat.defense block and combat.critical_flat_bonus are reported unknown");
+		check(retired_faults.empty() && reported("'combat.critical_flat_bonus'") && reported("'combat.defense.k'") &&
+		          reported("'combat.defense.cap'") && !reported("'combat.defense.roll_min_pct'"),
+		      "world config: the retired combat.defense k and cap and combat.critical_flat_bonus are reported unknown");
 
 		// ONE SOURCE OF DEFAULTS: the table's defaults build exactly what the parsers seed on an empty file.
 		const world_config seeded = build_world_config(nlohmann::json::object());

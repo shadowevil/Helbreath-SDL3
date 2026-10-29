@@ -281,15 +281,24 @@ namespace hb::server
 		      "combat stats: a broken shield is no shield and never blocks");
 		worn_shield(player).current_durability = static_cast<std::uint16_t>(test_durability);
 
-		// THE WIRE (contract sect. 3.2): 20 bytes after the id, read back whole; one byte short is refused.
-		constexpr std::size_t combat_stats_payload_bytes = 20;
+		// THE WIRE (contract sect. 3.2): 24 bytes after the id, read back whole; one byte short is refused.
+		constexpr std::size_t combat_stats_payload_bytes = 24;
 		const net::combat_stats wire_sample = sim.combat_stats_of(player);
 		net::message packed = wire_sample.serialize();
 		const bool sized = packed.payload.size() == net::message_id_size + combat_stats_payload_bytes;
 		const bool round_trip = net::combat_stats::deserialize(packed) == wire_sample;
 		packed.payload.pop_back();
 		check(sized && round_trip && !net::combat_stats::deserialize(packed).has_value(),
-		      "combat stats: the message is 20 bytes, round-trips, and a short one is refused");
+		      "combat stats: the message is 24 bytes, round-trips, and a short one is refused");
+		// The roll fields: the live settings, and the average the resolver derives from the profile the sample was
+		// built from (the shield was broken just above and not re-invalidated, so `built` is no longer that profile).
+		check(wire_sample.defense_roll_min_pct == rules.defense_roll_min_pct &&
+		          wire_sample.defense_flat_cap_pct == rules.defense_flat_cap_pct &&
+		          wire_sample.defense_average == defense_average_of(rules, sim.combat_profile_of(player).defender) &&
+		          wire_sample.defense_average > 0,
+		      std::format("combat stats: the wire carries roll_min {}, cap {} and the average cut {}",
+		                  wire_sample.defense_roll_min_pct, wire_sample.defense_flat_cap_pct,
+		                  wire_sample.defense_average));
 
 		// 17. THE SEND: two changes in a pass are one combat_stats, equal to the profile; no change sends nothing.
 		invalidate_combat_profile(player);

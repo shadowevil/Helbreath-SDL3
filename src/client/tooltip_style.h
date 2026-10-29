@@ -4,6 +4,8 @@
 #include "renderer.h"   // color
 #include "ui_colors.h"  // the tooltip inks (tooltip_*)
 
+#include <span>
+#include <string>
 #include <string_view>
 
 namespace hb::client
@@ -101,6 +103,29 @@ namespace hb::client
 		[[nodiscard]] int template_width(font& face, std::string_view text, float scale);
 		void draw_template(renderer& target, font& face, std::string_view text, int x, int y, float scale,
 		                   const color& ink);
+
+		// The cursor-tip anchor every sheet tooltip shares: the box's top-left just past the cursor art, flipping up /
+		// left at the view's edges and clamped inside the view (`held` adds the held-sprite clearance).
+		struct anchor
+		{
+			int x = 0;
+			int y = 0;
+		};
+		[[nodiscard]] anchor cursor_anchor(renderer& target, const screen_context& ctx, int box_w, int box_h,
+		                                   int view_height, bool held = false);
+
+		// One label / value line of a stat table; both are lang-authored or computed text, drawn as markup.
+		struct table_row
+		{
+			std::string label;
+			std::string value;
+		};
+
+		// A small stat table at the cursor: label left, value right-aligned, then an optional closing note under a
+		// divider. Each row's width and the note's wrapped layout come from text memos keyed by (face bake, text), so a
+		// redrawn frame only looks them up; the caller keeps its row strings and rebuilds them when their source moves.
+		void draw_table(renderer& target, screen_context& ctx, std::span<const table_row> rows,
+		                std::string_view note, int view_height);
 
 	} // namespace tooltip_style
 } // namespace hb::client

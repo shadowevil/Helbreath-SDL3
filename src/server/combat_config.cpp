@@ -133,6 +133,12 @@ namespace hb::server
 			{
 				rules.absorb_cap_pct = combat["absorb"].value("cap_pct", rules.absorb_cap_pct);
 			}
+			if (combat.contains("defense") && combat["defense"].is_object())
+			{
+				const auto& defense = combat["defense"];
+				rules.defense_roll_min_pct = defense.value("roll_min_pct", rules.defense_roll_min_pct);
+				rules.defense_flat_cap_pct = defense.value("flat_cap_pct", rules.defense_flat_cap_pct);
+			}
 			if (combat.contains("block") && combat["block"].is_object())
 			{
 				const auto& block = combat["block"];

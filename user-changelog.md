@@ -5,7 +5,8 @@
 - Shields can block a blow outright, showing "Blocked" over the blocker; the shield sets the chance and your Shield skill raises it by up to half again.
 - The Character window has an Attributes tab for spending stat points: large +/- buttons, Reset and Apply, and how Dexterity and Agility feed your accuracy and dodge. The tab glows while you have points to spend.
 - Armour now protects the part of the body it covers: every blow lands on the body, legs, arms, head or shield.
-- Your character sheet shows your accuracy, dodge, defence for each body part, block chance and critical bonuses, and shields show their block chance.
+- Armour's protection rolls on every blow, from about a third of its defence up to all of it, and never removes more than three quarters of a hit, so even weak creatures still chip at heavy armour.
+- Your character sheet shows your accuracy, dodge, average defence, block chance and critical bonuses; hover Defence to see each body part's range. Shields show their block chance.
 
 **Changed**
 - Critical strikes add a bonus that grows a little with your level.

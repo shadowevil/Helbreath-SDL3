@@ -12,6 +12,7 @@
 #include "lang.h"
 #include "screen.h"
 #include "sprite.h"
+#include "tooltip_style.h"
 #include "ui_colors.h"
 
 #include "shared/game/animation_table.h"
@@ -43,6 +44,13 @@ namespace hb::client
 		constexpr std::size_t arms_defense = static_cast<std::size_t>(game::hit_location::arms);
 		constexpr std::size_t head_defense = static_cast<std::size_t>(game::hit_location::head);
 		constexpr std::size_t shield_defense = static_cast<std::size_t>(game::hit_location::shield);
+
+		// a part's per-blow roll as text: "lo-hi", one value when the two meet (and "0" for no cover)
+		[[nodiscard]] std::string defense_range_text(int high, int roll_min_pct)
+		{
+			const int low = game::defense_roll_floor(high, roll_min_pct);
+			return low == high ? std::format("{}", high) : std::format("{}-{}", low, high);
+		}
 	}
 
 	int character_sheet_dialog::equip_layer_order(int equip_position)
@@ -125,11 +133,7 @@ namespace hb::client
 			  // HB-0770: the resolve numbers, as the server computes them (combat_stats)
 			  {lang::get("charsheet.hit_ratio"), std::format("{}", s.hit_ratio)},
 			  {lang::get("charsheet.dodge"), std::format("{}", s.dodge)},
-			  {lang::get("charsheet.defense_body"), std::format("{}", s.defense[body_defense])},
-			  {lang::get("charsheet.defense_legs"), std::format("{}", s.defense[legs_defense])},
-			  {lang::get("charsheet.defense_arms"), std::format("{}", s.defense[arms_defense])},
-			  {lang::get("charsheet.defense_head"), std::format("{}", s.defense[head_defense])},
-			  {lang::get("charsheet.defense_shield"), std::format("{}", s.defense[shield_defense])},
+			  {lang::get("charsheet.defense"), std::format("{}", s.defense_average), true},
 			  {lang::get("charsheet.physical_absorb"), std::format("{}%", s.physical_absorb_pct)},
 			  {lang::get("charsheet.block_chance"), std::format("{}%", s.block_chance_pct)},
 			  {lang::get("charsheet.critical_flat"), std::format("{}", s.critical_flat)},
@@ -653,10 +657,22 @@ namespace hb::client
 		m_stat_panes.begin(target, side);
 		const rect cr = m_stat_panes.content_rect(side);
 		int y = cr.y - m_stat_panes.scroll(side).scroll_offset() + stat_column_top_pad;
+		m_defense_rects[static_cast<std::size_t>(side)] = rect{};
 		for (const stat_row& row : cat.rows)
 		{
 			draw_stat_line(target, f, cr.x + stat_column_pad_x, cr.x + cr.width - stat_column_pad_x, y, row.label,
 			               row.value);
+			if (row.defense)
+			{
+				// only the part scrolled into the pane answers a hover
+				const rect line{cr.x, y, cr.width, stat_row_h};
+				const int top = std::max(line.y, cr.y);
+				const int bottom = std::min(line.y + line.height, cr.y + cr.height);
+				if (bottom > top)
+				{
+					m_defense_rects[static_cast<std::size_t>(side)] = rect{line.x, top, line.width, bottom - top};
+				}
+			}
 			y += stat_row_h;
 		}
 		m_stat_panes.end(target, side, scrollbar);
@@ -847,6 +863,12 @@ namespace hb::client
 		{
 			return; // the slot and doll tooltips are the Character tab's
 		}
+		// the Defense row under the cursor opens its per-part breakdown (none while a dropdown list covers it)
+		if (m_hover_defense && !page_has_open_popup(character_page))
+		{
+			render_defense_tooltip(target, ctx);
+			return;
+		}
 		// the equip slot under the cursor shows its item's tooltip; an EMPTY slot shows a label naming the slot.
 		if (m_hover_slot >= 0 && m_hover_slot < static_cast<int>(m_slot_rects.size()))
 		{
@@ -876,6 +898,35 @@ namespace hb::client
 				}
 			}
 		}
+	}
+
+	void character_sheet_dialog::render_defense_tooltip(renderer& target, screen_context& ctx)
+	{
+		// the row strings are rebuilt only when the combat numbers they show change
+		const defense_key key{m_stats.defense, m_stats.defense_roll_min_pct, m_stats.defense_flat_cap_pct,
+		                      m_stats.block_chance_pct};
+		if (!m_defense_built || key != m_defense_key)
+		{
+			const auto part = [&](std::string_view label_id, std::size_t location)
+			{
+				return tooltip_style::table_row{std::string(lang::get(label_id)),
+				                                defense_range_text(key.defense[location], key.roll_min_pct)};
+			};
+			m_defense_rows.clear();
+			m_defense_rows.push_back(part("charsheet.defense_body", body_defense));
+			m_defense_rows.push_back(part("charsheet.defense_legs", legs_defense));
+			m_defense_rows.push_back(part("charsheet.defense_arms", arms_defense));
+			m_defense_rows.push_back(part("charsheet.defense_head", head_defense));
+			// the Shield row shows only with a shield worn: it blocks, or carries a defense of its own
+			if (key.block_chance_pct > 0 || key.defense[shield_defense] > 0)
+			{
+				m_defense_rows.push_back(part("charsheet.defense_shield", shield_defense));
+			}
+			m_defense_note = lang::format("charsheet.defense_note", {std::to_string(key.flat_cap_pct)});
+			m_defense_key = key;
+			m_defense_built = true;
+		}
+		tooltip_style::draw_table(target, ctx, m_defense_rows, m_defense_note, dialog_view_height);
 	}
 
 	bool character_sheet_dialog::page_has_open_popup(int page) const
@@ -917,8 +968,14 @@ namespace hb::client
 		{
 			m_hover_slot = -1;
 			m_hover_worn_guid = 0;
+			m_hover_defense = false;
 			if (!page_has_open_popup(character_page))
 			{
+				// the rects are in the same dialog space as the event (as the slot rects are)
+				for (const rect& row : m_defense_rects)
+				{
+					m_hover_defense = m_hover_defense || (row.width > 0 && row.contains(incoming.x, incoming.y));
+				}
 				for (std::size_t i = 0; i < m_slot_rects.size(); ++i)
 				{
 					if (m_slot_rects[i].area.contains(incoming.x, incoming.y))

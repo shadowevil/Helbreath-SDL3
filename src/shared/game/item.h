@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -456,6 +457,20 @@ namespace hb::shared::game
 	inline constexpr std::array<hit_location, 4> armor_hit_locations = {hit_location::body, hit_location::legs,
 	                                                                    hit_location::arms, hit_location::head};
 	inline constexpr int percent_whole = 100; // a percent of the whole (100% = all of it)
+
+	// HB-0770: the least a flat defense cut rolls, shared by the server's resolve and the client's sheet:
+	// max(1, ceil(cut x roll_min_pct / 100)), never over the cut; 0 for a cut of 0. The percent clamps to 0..100.
+	[[nodiscard]] constexpr int defense_roll_floor(int cut, int roll_min_pct)
+	{
+		constexpr int lowest_floor = 1; // a rolled cut is at least 1
+		if (cut <= 0)
+		{
+			return 0;
+		}
+		const std::int64_t scaled = static_cast<std::int64_t>(cut) * std::clamp(roll_min_pct, 0, percent_whole);
+		const int ceiling = static_cast<int>((scaled + percent_whole - 1) / percent_whole);
+		return std::min(cut, std::max(lowest_floor, ceiling));
+	}
 
 	// The location a worn piece guards, or nullopt for one that guards none (neck, weapons, fingers, back). A
 	// full_body suit answers body; the caller spreads it over armor_hit_locations.

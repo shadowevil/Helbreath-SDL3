@@ -955,9 +955,9 @@ namespace hb::shared::net
 	// Server -> the OWNER ONLY (HB-0770): the character's physical combat totals, as the server resolves a blow with
 	// them; the character window shows them and computes none. Sent after world entry and whenever one moves (equip,
 	// unequip, a break, a weapon or shield mastery step, stat allocation, a level, a status on or off, a config reload),
-	// at most once per tick. Layout (20 bytes, little-endian): u16 hit_ratio, u16 dodge, u16 x5 defense (body, legs,
+	// at most once per tick. Layout (24 bytes, little-endian): u16 hit_ratio, u16 dodge, u16 x5 defense (body, legs,
 	// arms, head, shield: game::hit_location order), u8 physical_absorb_pct, u8 block_chance_pct, u16 critical_flat,
-	// u16 critical_damage_pct. Deserialize refuses any short or trailing byte.
+	// u16 critical_damage_pct, u16 defense_average, u8 defense_roll_min_pct, u8 defense_flat_cap_pct. Deserialize refuses any short or trailing byte.
 	struct combat_stats
 	{
 		static constexpr message_id id = message_id::combat_stats;
@@ -970,6 +970,11 @@ namespace hb::shared::net
 		std::uint8_t block_chance_pct = 0;     // at the current Shield mastery, bonuses applied, capped; 0 = no shield
 		std::uint16_t critical_flat = 0;       // max(flat_min, level / flat_level_divisor)
 		std::uint16_t critical_damage_pct = 0; // worn critical_damage_bonus total
+		// The flat cut is rolled: defense[] is the top of the roll, defense_average the expected cut per landed hit
+		// (location-weighted mean of the roll's midpoints, damage cap ignored), the pcts the live settings.
+		std::uint16_t defense_average = 0;
+		std::uint8_t defense_roll_min_pct = 0; // the roll's floor as a % of the cut
+		std::uint8_t defense_flat_cap_pct = 0; // the most of a blow's damage the flat cut may take
 
 		[[nodiscard]] bool operator==(const combat_stats&) const = default;
 		[[nodiscard]] message serialize() const;
