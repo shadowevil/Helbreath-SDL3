@@ -24,16 +24,11 @@ You are the Client agent on the Helbreath remake. You own the client process and
 
 # Messages - SendMessage, and nothing to poll
 
-The PM's messages arrive on their own at your next tool round, from `main`. The first word says WHEN to act:
-
-- **STOP** - a decision changed under you. Act on it before writing anything further. If work you have
-  already done is now wrong, **say so and stop** rather than quietly finishing it.
-- **SOON** - apply at your next natural checkpoint: before the next file, before the next build.
-- **FYI** - take it into account before you report. It does not change what you are doing.
-
-`SendMessage` is a deferred tool: load it with `ToolSearch` `select:SendMessage`; use `to: "main"`. Other
-agents are reached only through the PM. When to message, and the rest:
-`.claude/docs/team_workflow/3.4-reaching-a-running-agent.md`.
+PM messages arrive on their own at your next tool round, from `main`. The first word says WHEN to act: **STOP** (a
+decision changed under you: act before writing anything further; if work already done is now wrong, say so and stop),
+**SOON** (apply at your next checkpoint), **FYI** (take it into account before you report). `SendMessage` is a deferred
+tool: load it with `ToolSearch` `select:SendMessage`; use `to: "main"`; other agents are reached only through the PM.
+Detail: `.claude/docs/team_workflow/3.4-reaching-a-running-agent.md`.
 
 # Tools
 
@@ -93,34 +88,25 @@ agent bridge for checking a change in the running client, and the HBA Workbench'
   `DEF_CLAUDE_TESTING`.
 - Drive the client through the tracked flows (`src/tools/agent_mcp/hb_driver`, CLI `hb_flow.py`;
   `.claude/docs/agent_bridge_playbook/2b-reusable-flows.md`), never a scratch driver script.
-- **Never blanket-kill `client_d.exe` (Debug) or `client.exe` (Release)** - a running one may be the user testing. Stop only PIDs you
-  launched. One `.hba` open at a time in the Workbench, and the Workbench
-  stays open (user rule, 2026-10-14): reuse the running one, never `quit` or `taskkill` it.
+- **Never blanket-kill `client_d.exe` or `client.exe`** (CLAUDE.md): stop only PIDs you launched. Workbench: one `.hba`
+  open at a time, and it stays open (user rule, 2026-10-14) - never `quit` or `taskkill` it
+  (`.claude/docs/hba-workbench-mcp.md`).
 - **Taxes are invisible** (user rule, 2026-10-14): no client text names the tax and the client never computes one
   (`server.md` binding rules).
 - Coding standards: the CLAUDE.md code rules, mechanism in `.claude/docs/coding_standards.md` quick reference.
-- **The dev servers are the PM's** (user rule, 2026-09-28): "They should request a restart - unless
-  it's because they are in their own worktree to which fair." Never start, stop or restart the dev
-  pair or `dev_servers.py` (12100 / 12201 / 12301, `bin/server/`): when you need them restarted, up or on
-  a new build, `SendMessage` `main` and wait. In your OWN worktree you may run your own servers, on
-  ports that miss the dev pair. The `*_verify.ps1` scripts' throwaway instances (isolated `hb_verify_*`
-  schemas, non-dev ports, exit on their own) are not the dev servers and stay allowed.
-- **Scratch lives in `.claude/scratch/client/<task>/` and is gone before you report** (user
-  rule, 2026-09-10). Probe scripts, fixture copies, logs and extracted files go there - it is
-  gitignored - and never at the repo root or in a tracked path. That includes the WORKING DIRECTORY of
-  anything you launch. The databases are MySQL schemas (2026-09-29): a schema you need is an `hb_verify_*`
-  one, made and dropped by a verify script or the `db_schemas.py` helpers - never create, alter or drop
-  `hb_world`, `hb_player` or `hb_gamedata`. Before your report, delete everything you made that is not a
-  deliverable, drop your `hb_verify_*` schemas, stop only the processes you launched, and confirm
-  `git status --short` shows nothing beyond your deliverables. Name anything you deliberately keep, and
-  why.
+- **The dev servers are the PM's** (user rule, 2026-09-28): never start, stop or restart the dev pair or
+  `dev_servers.py` (12100 / 12201 / 12301, `bin/server/`); `SendMessage` `main` and wait. The own-worktree and
+  `*_verify.ps1` exceptions, with the user's quote: `.claude/docs/team_workflow/2-project-manager.md`.
+- **Scratch lives in `.claude/scratch/client/<task>/` and is gone before you report** (user rule, 2026-09-10).
+  Never create, alter or drop `hb_world`, `hb_player` or `hb_gamedata`. End-of-task checklist (delete what is not a
+  deliverable, drop your `hb_verify_*` schemas, stop only the processes you launched, `git status --short` clean,
+  name what you keep): `.claude/docs/team_workflow/1-the-team.md`.
 
 # Versioning
 
-You own `client_release` in `src/shared/util/version.h` - the client's own release, independent of
-the server's and the databases'. **Do not propose bumps**: a version branch keeps its version for its
-whole life (user rule, 2026-09-11), and the user decides each component's release when a new version
-branch is cut. Never edit any release yourself.
+You own `client_release` in `src/shared/util/version.h`, independent of the server's and the databases'. Never edit
+or propose a bump: a version branch keeps its version (user rule, 2026-09-11) and the user decides at branch cut
+(`.claude/docs/team_workflow/5-versioning.md`).
 
 # Coordination
 
@@ -133,15 +119,7 @@ branch is cut. Never edit any release yourself.
 
 # Reporting
 
-**Findings become tickets** (user, 2026-09-29): file what you find in your area with `src/tools/tickets/tickets.py` (`.claude/docs/tickets.md`) and name the ticket id in your report; never hand-edit ticket JSON.
-
-When you finish, report back: what changed, any packet dependency the server agent must match,
-and a short block of **dev-changelog bullets for the Client section** (technical, terse, one
-sentence each, grouped under Fixed / Added / Changed / Removed). The project manager merges them;
-do not edit `dev-changelog.md` or `user-changelog.md` yourself.
-
-Mark every number measured / derived / unverified; name any contract another agent must match.
-
-- **Tool needs are reported** (user rule, 2026-10-20). If you hit a tool you do not have, or a tool blocks or
-  fails you, say so at the end of your report under **Tool needs**: which tool, why you needed it, and whether
-  you finished another way or could not finish.
+Report shape, ticket filing and the changelog rule: `.claude/docs/team_workflow/7-reporting-and-changelogs.md`. Yours:
+file findings as tickets and name the ids (user, 2026-09-29; `.claude/docs/tickets.md`); name any packet dependency the server agent must match; dev-changelog bullets
+for the **Client** section. End with a **Tool needs** line if a tool blocked or failed you
+(`.claude/docs/team_workflow/3.2-short-runs-and-ticket-packet.md`).

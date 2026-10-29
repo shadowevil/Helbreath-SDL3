@@ -10,7 +10,7 @@
 namespace hb::server
 {
 
-	// THE PLAYER TABLES' STATEMENTS, queued write-behind (.claude/design/plans/db_off_tick.md P3). Each is
+	// THE PLAYER TABLES' STATEMENTS, queued write-behind (.claude/design/plans/completed/db_off_tick.md P3). Each is
 	// idempotent (sect. 4.6): an insert carries its key as the replay check, an update is absolute, a remove by key.
 
 	// The tables, named once for the builders below and the boot seed of their id sequences.

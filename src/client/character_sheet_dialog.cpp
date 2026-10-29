@@ -119,8 +119,8 @@ namespace hb::client
 		return {
 			{lang::get("charsheet.combat"),
 			 {{lang::get("charsheet.damage"), std::format("{}-{}", combat.damage_min, combat.damage_max)},
-			  {lang::get("charsheet.attack_speed"), std::vformat(lang::get("charsheet.attack_speed_value"),
-			                                                     std::make_format_args(combat.attack_speed))},
+			  {lang::get("charsheet.attack_speed"), lang::format("charsheet.attack_speed_value",
+			                                                     {std::format("{:.2f}", combat.attack_speed)})},
 			  {lang::get("charsheet.dps"), std::format("{:.1f}", combat.dps)},
 			  // HB-0770: the resolve numbers, as the server computes them (combat_stats)
 			  {lang::get("charsheet.hit_ratio"), std::format("{}", s.hit_ratio)},
@@ -148,14 +148,6 @@ namespace hb::client
 	int character_sheet_dialog::category_content_height(const stat_category& cat)
 	{
 		return static_cast<int>(cat.rows.size()) * stat_row_h + stat_column_bottom_pad;
-	}
-
-	void character_sheet_dialog::draw_stat_line(renderer& target, font& f, int left_x, int right_x, int y,
-	                                            std::string_view label, std::string_view value)
-	{
-		f.draw_text_shadowed(target, label, left_x, y, ui_colors::sheet_stat_label, ui_colors::sheet_status_shadow);
-		f.draw_text_shadowed(target, value, right_x - f.measure_text(value), y, ui_colors::sheet_stat_value,
-		                     ui_colors::sheet_status_shadow);
 	}
 
 	std::string_view character_sheet_dialog::slot_lang_id(int equip_position)
@@ -558,37 +550,49 @@ namespace hb::client
 	{
 		font& name_font = ctx.dialog_font_bold;
 		font& small = ctx.dialog_font_label;
-		const int text_left = area.x + banner_pad_x;
-		const int right_edge = area.x + area.width - banner_pad_x;
-		const int y = area.y + banner_top;
+		const rect banner{area.x + banner_pad_x, area.y + banner_top, area.width - 2 * banner_pad_x,
+		                  area.height - banner_top};
+		const int right_edge = banner.x + banner.width;
 
 		// the live name + faction label (e.g. "Traveler") and location, with sample strings for the dev host
-		const std::string name = m_char_name.empty() ? std::string(lang::get("charsheet.sample_name")) : m_char_name;
-		const std::string faction =
-			m_char_faction.empty() ? std::string(lang::get("charsheet.sample_title")) : m_char_faction;
-		name_font.draw_text_shadowed(target, name, text_left, y, ui_colors::sheet_banner_name,
-		                             ui_colors::sheet_status_shadow);
-		const int line2 = y + name_font.get_line_height();
-		small.draw_text_shadowed(target, faction, text_left, line2, ui_colors::sheet_banner_subtitle,
-		                         ui_colors::sheet_status_shadow);
+		const std::string_view name = m_char_name.empty() ? lang::get("charsheet.sample_name")
+		                                                  : std::string_view(m_char_name);
+		const std::string_view faction = m_char_faction.empty() ? lang::get("charsheet.sample_title")
+		                                                        : std::string_view(m_char_faction);
+		const std::array<header_line, banner_lines> lines{{
+			{name_font, name, ui_colors::sheet_banner_name},
+			{small, faction, ui_colors::sheet_banner_subtitle},
+		}};
+		draw_detail_header(target, banner, lines, detail_header_style{.shadow = ui_colors::sheet_status_shadow});
+		const int line2 = banner.y + name_font.get_line_height();
 		// m_char_map is the raw INTERNAL map identifier, shown as-is (no display transform); its localized name
 		// is a future-cache deliverable, not lang.json content
-		const std::string loc = m_has_location
-		                            ? std::format("{}   ({}, {})", m_char_map, m_char_x, m_char_y)
-		                            : std::format("{}   {}", lang::get("charsheet.sample_map"),
-		                                          lang::get("charsheet.sample_coords"));
+		const std::string loc =
+			m_has_location
+				? lang::format("charsheet.location", {m_char_map, std::to_string(m_char_x), std::to_string(m_char_y)})
+				: lang::format("charsheet.location", {lang::get("charsheet.sample_map"), lang::get("charsheet.sample_x"),
+				                                      lang::get("charsheet.sample_y")});
 		small.draw_text_shadowed(target, loc, right_edge - small.measure_text(loc), line2,
 		                         ui_colors::sheet_banner_location, ui_colors::sheet_status_shadow);
 	}
 
 	void character_sheet_dialog::draw_slot(renderer& target, screen_context& ctx, const rect& cell,
-	                                       int equip_position, bool weapon)
+	                                       int equip_position, bool weapon, bool hovered)
 	{
-		draw_item_slot(target, cell, equipped_in(equip_position) != nullptr ? item_slot_state::filled
-		                                                                    : item_slot_state::empty, weapon);
-		if (cell_blocked_by_suit(equip_position))
+		// a worn body suit replaces this slot: the kit's locked well; the hovered slot takes the hot rim
+		const bool blocked = cell_blocked_by_suit(equip_position);
+		item_slot_state state = equipped_in(equip_position) != nullptr ? item_slot_state::filled : item_slot_state::empty;
+		if (blocked)
 		{
-			target.fill_rect(cell, ui_colors::sheet_slot_blocked); // a worn body suit replaces this slot
+			state = item_slot_state::locked;
+		}
+		else if (hovered)
+		{
+			state = item_slot_state::hot;
+		}
+		draw_item_slot(target, cell, state, weapon);
+		if (blocked)
+		{
 			return;
 		}
 		const panel_item* worn = equipped_in(equip_position);
@@ -653,10 +657,13 @@ namespace hb::client
 		m_stat_panes.begin(target, side);
 		const rect cr = m_stat_panes.content_rect(side);
 		int y = cr.y - m_stat_panes.scroll(side).scroll_offset() + stat_column_top_pad;
+		const label_value_style style{.label_ink = ui_colors::sheet_stat_label, .value_ink = ui_colors::sheet_stat_value,
+		                              .shadow = ui_colors::sheet_status_shadow};
+		const int right_x = cr.x + cr.width - stat_column_pad_x;
 		for (const stat_row& row : cat.rows)
 		{
-			draw_stat_line(target, f, cr.x + stat_column_pad_x, cr.x + cr.width - stat_column_pad_x, y, row.label,
-			               row.value);
+			const rect line{cr.x + stat_column_pad_x, y, right_x - cr.x - stat_column_pad_x, f.get_line_height()};
+			m_stat_line.draw(target, f, row.label, f, row.value, line, right_x, style);
 			y += stat_row_h;
 		}
 		m_stat_panes.end(target, side, scrollbar);
@@ -802,11 +809,7 @@ namespace hb::client
 		for (std::size_t i = 0; i < m_slot_rects.size(); ++i)
 		{
 			const slot_rect& s = m_slot_rects[i];
-			draw_slot(target, ctx, s.area, s.equip_position, s.weapon);
-			if (static_cast<int>(i) == m_hover_slot)
-			{
-				target.fill_rect(s.area, ui_colors::sheet_slot_hover); // light wash on the hovered slot
-			}
+			draw_slot(target, ctx, s.area, s.equip_position, s.weapon, static_cast<int>(i) == m_hover_slot);
 		}
 
 		// stats box: two columns - a category dropdown over a scrolling content area each

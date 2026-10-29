@@ -76,7 +76,7 @@ corpses are deliberately left targetable for future resurrection spells; player 
 targeting come with the PvP/death slice, so there is nothing to gate yet (player entities are a separate kind
 that `creature_at_cursor` does not consider).
 
-**The resurrection offer dialog runs its own clock (`resurrect_offer_dialog`, BUILT; spec: `plans/spells.md`
+**The resurrection offer dialog runs its own clock (`resurrect_offer_dialog`, BUILT; spec: `plans/partial/spells.md`
 sect. 8).** The lapse is never announced: the server sweeps its own offers and sends nothing when one runs
 out (an answer to a lapsed offer is dropped), so a dialog waiting to be told would stand on a dead player's
 screen forever. It counts down from the offer's `expires_ms` and closes itself at zero WITHOUT answering - a

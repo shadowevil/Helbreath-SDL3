@@ -116,7 +116,7 @@ namespace hb::server
 		[[nodiscard]] bool operator==(const spell_tuning&) const = default;
 	};
 
-	// A bow shot's reach and damage falloff (worldserver.json combat.ranged; HB-0375, plans/bows_and_arrows.md
+	// A bow shot's reach and damage falloff (worldserver.json combat.ranged; HB-0375, plans/completed/bows_and_arrows.md
 	// sect. 2): a shot keeps all of the bow's roll at the bow and min_damage_pct of it at max_range_tiles, on a curve.
 	struct ranged_config
 	{

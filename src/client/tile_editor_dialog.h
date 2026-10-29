@@ -153,8 +153,6 @@ namespace hb::client
 		rect m_heading_line{};
 		rect m_pick_line{};
 		rect m_info_line{};
-		rect m_suggestion_label{};
-		rect m_destination_label{};
 		rect m_x_label{};
 		rect m_y_label{};
 		rect m_range_line{};

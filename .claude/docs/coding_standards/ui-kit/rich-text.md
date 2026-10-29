@@ -47,7 +47,10 @@ text and never errors.
   and is never parsed.
 - A one-line label with no formatting can use `font::draw_text` directly.
 - A lang template with `{}` arguments and no layout: `lang::format(id, {args})`; with an explicit pattern:
-  `lang::fill(pattern, args)`. Don't write a fifth one-argument formatter (the audit found four).
+  `lang::fill(pattern, args)`. Don't write a fifth one-argument formatter (the audit found four). Never fill a lang
+  template with `std::vformat`: it throws on a malformed translation, where `lang::fill` leaves the placeholder
+  visible (HB-0772). A template carries no format spec (`{:02}`, `{:.0f}`, `{:+}` are not placeholders to
+  `lang::fill`): the code formats the number (`std::format("{:02}", seconds)`) and passes the text.
 
 ## API
 
@@ -96,3 +99,9 @@ emoji. A new markup element is added to the parser once, and every caller gets i
 - The wrap cache is the paragraph; don't keep your own plain-text wrap cache (the audit found five).
 - A newline (`\n`) is a hard row break (HB-0657): each extra one leaves a blank row, leading and trailing ones are dropped, and
   styles carry across the break. Chat never carries one (the server rejects non-printable bytes).
+
+## Typewriter caret (HB-0772)
+
+`ui_typewriter::draw_caret(target, x, y, line_height, ink)`: the caret block (`caret_width` 6, line height less
+`caret_height_inset` 2) at the reveal head, blinking on the typewriter's own clock (`caret_blink_seconds` on, then
+off; `begin` restarts it). The head comes from `rich_text::draw_revealed`. Never run a second blink clock beside it.

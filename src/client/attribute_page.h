@@ -3,6 +3,7 @@
 #include "agent_widget.h"       // gated internally by DEF_CLAUDE_TESTING
 #include "attribute_labels.h"   // attribute_count + the attribute lang ids
 #include "content_box.h"        // kit_button - Apply / Reset
+#include "ui_layout.h"          // label_value_row - each attribute's name and value
 #include "ui_slots.h"
 #include "ui_stepper.h"
 #include "ui_text_memo.h"       // face_stamp - the label column measured once per face bake
@@ -88,7 +89,6 @@ namespace hb::client
 		static constexpr int stepper_size = 20;    // +/- stud, scaled from the shared 30px art (as the old Level-Up window)
 		static constexpr int stepper_gap = 6;      // between the - and + studs
 		static constexpr int column_gap = 10;      // between the label, value, steppers and hint columns
-		static constexpr int footer_pad = 3;       // the band around the Apply / Reset pair
 		static constexpr int button_gap = 8;       // Apply / Reset sit closer than a modal's answer pair
 		static constexpr std::string_view value_sample = "000 (+00)"; // the widest value read-out, for the column
 
@@ -110,6 +110,7 @@ namespace hb::client
 		int m_value_width = 0;                             // the widest value read-out
 		face_stamp m_label_stamp;
 		face_stamp m_value_stamp;
+		label_value_row m_value_line; // every attribute's name and value
 
 		std::array<kit_stepper, attribute_count> m_steppers{};
 		kit_button m_apply{ui_widgets::button_width::l};

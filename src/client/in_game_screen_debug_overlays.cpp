@@ -629,20 +629,20 @@ namespace hb::client
 		};
 		if (fps_shows_current(mode))
 		{
-			append(std::vformat(lang::get("world.fps_current"), std::make_format_args(m_fps_current)));
+			append(lang::format("world.fps_current", {std::format("{:.0f}", m_fps_current)}));
 		}
 		if (fps_shows_average(mode))
 		{
-			append(std::vformat(lang::get("world.fps_average"), std::make_format_args(m_fps_average)));
+			append(lang::format("world.fps_average", {std::format("{:.0f}", m_fps_average)}));
 		}
 		if (fps_shows_one_percent(mode))
 		{
-			append(std::vformat(lang::get("world.fps_low"), std::make_format_args(m_fps_low)));
+			append(lang::format("world.fps_low", {std::format("{:.0f}", m_fps_low)}));
 		}
 		if (!line.empty())
 		{
-			m_context.font_regular.draw_text_shadowed(target, line, fps_x, fps_y, readout_text_color,
-			                                          readout_shadow_color);
+			m_context.font_regular.draw_text_shadowed(target, line, fps_x, fps_y, ui_colors::fps_readout_ink,
+			                                          ui_colors::fps_readout_shadow);
 		}
 	}
 } // namespace hb::client

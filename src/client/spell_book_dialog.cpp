@@ -14,6 +14,7 @@
 #include "rich_text.h"
 #include "tooltip_style.h"
 #include "ui_colors.h"
+#include "ui_gold_price.h" // gold_price - a studied spell's price
 
 #include "shared/game/localization.h" // the 'spell.<entity>.<field>' key shape
 
@@ -22,7 +23,6 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <format>
 #include <functional>
 #include <string>
 #include <string_view>
@@ -343,26 +343,29 @@ namespace hb::client
 			const std::string display_name =
 				strings.resolve(loc::ns_spell, entry.id, loc::field_name, entry.id);
 			const int name_y = row_y + row_pad_top;
+			// the two lines: the name with its mana cost trailing, the element with its lock reason trailing
+			list_row_line name_line(row, area.x + row_pad_x, mana_right, name_y, m_name_line);
+			const int sub_y = name_y + m_name_line;
+			list_row_line sub_line(row, area.x + row_pad_x + element_indent, mana_right, sub_y,
+			                       element_font.get_line_height());
 			const double cooldown = (!studying && entry.spell_id != 0 && m_callbacks.cooldown_fraction_of)
 			                            ? m_callbacks.cooldown_fraction_of(entry.spell_id)
 			                            : 0.0;
-			draw_name_with_shroud(target, name_font, display_name, area.x + row_pad_x, row_y, name_y,
-			                      dimmed ? ui_colors::spell_disabled : ui_colors::panel_body, cooldown);
+			draw_cooldown_text(target, name_font, display_name, name_line.name_x(), name_y,
+			                   dimmed ? ui_colors::spell_disabled : ui_colors::panel_body, cooldown);
 
 			// the mana cost, right-aligned on the name's line in the numeral face (a studying book draws its state here)
 			if (!studying && entry.mana > 0)
 			{
 				const std::string cost = std::to_string(entry.mana);
-				const int cost_x = mana_right - mana_font.measure_text(cost);
-				// onto the name's optical baseline: the faces' line heights differ, so matching tops would float it
-				const int cost_y = name_y + std::max(0, m_name_line - mana_font.get_line_height()) / 2;
-				mana_font.draw_text(target, cost, cost_x, cost_y,
+				// centred on the name's line: the faces' line heights differ, so matching tops would float it
+				mana_font.draw_text(target, cost, name_line.trail(mana_font.measure_text(cost), 0),
+				                    name_line.centre_y(mana_font.get_line_height()),
 				                    dimmed ? ui_colors::spell_disabled : ui_colors::gold_label);
 			}
 
 			// the element, indented under the name in its own colour - dimmed toward the disabled grey rather
 			// than replaced by it, so five elements do not collapse into one ink the moment a row locks
-			const int sub_y = name_y + m_name_line;
 			const std::string element = spell_text::element_name(entry.element);
 			if (!element.empty())
 			{
@@ -370,7 +373,7 @@ namespace hb::client
 				const color ink = dimmed ? ui_colors::mix_color(base, ui_colors::spell_disabled,
 				                                                ui_colors::spell_disabled_element_mix)
 				                         : base;
-				element_font.draw_text(target, element, area.x + row_pad_x + element_indent, sub_y, ink);
+				element_font.draw_text(target, element, sub_line.name_x(), sub_y, ink);
 			}
 			// ...and the lock REASON, right-aligned on that line (4.17); while studying the figures say it instead
 			if (!studying && dimmed)
@@ -378,15 +381,15 @@ namespace hb::client
 				const std::string reason = spell_text::lock_reason(entry.lock);
 				if (!reason.empty())
 				{
-					const int reason_x = mana_right - element_font.measure_text(reason);
-					element_font.draw_text(target, reason, reason_x, sub_y, ui_colors::spell_disabled);
+					element_font.draw_text(target, reason, sub_line.trail(element_font.measure_text(reason), 0), sub_y,
+					                       ui_colors::spell_disabled);
 				}
 			}
 			// a gear-granted row says where it came from, on the reason's spot when no reason holds it (HB-0643)
 			else if (!studying && entry.from_equipment)
 			{
 				const std::string_view marker = lang::get("spellbook.from_equipment");
-				element_font.draw_text(target, marker, mana_right - element_font.measure_text(marker), sub_y,
+				element_font.draw_text(target, marker, sub_line.trail(element_font.measure_text(marker), 0), sub_y,
 				                       ui_colors::panel_hint);
 			}
 			if (studying)
@@ -394,27 +397,6 @@ namespace hb::client
 				render_study_tail(target, ctx, entry, mana_right, name_y, sub_y);
 			}
 		}
-	}
-
-	void spell_book_dialog::draw_name_with_shroud(renderer& target, font& name_font, const std::string& text, int x,
-	                                              int row_y, int name_y, const color& ink, double cooldown) const
-	{
-		if (cooldown <= 0.0)
-		{
-			name_font.draw_text(target, text, x, name_y, ink);
-			return;
-		}
-		// the shrouded name whole, then the true ink over the slice the shroud has already receded from (right to left)
-		name_font.draw_text(target, text, x, name_y, ui_colors::spell_cooldown_shroud);
-		const int text_width = name_font.measure_text(text);
-		const int revealed = static_cast<int>(std::lround((1.0 - cooldown) * text_width));
-		if (revealed <= 0)
-		{
-			return;
-		}
-		target.push_clip(rect{x + text_width - revealed, row_y, revealed, m_row_height});
-		name_font.draw_text(target, text, x, name_y, ink);
-		target.pop_clip();
 	}
 
 	std::string_view spell_book_dialog::study_state_label(const spell_book_entry& entry)
@@ -456,7 +438,7 @@ namespace hb::client
 		// (magic-shop.md sect. 5) - on a dimmed known row too, where it says the spell can no longer be cast
 		const auto figure = [](std::string_view id, int value, bool unmet)
 		{
-			const std::string text = rich_text::escape(std::vformat(lang::get(id), std::make_format_args(value)));
+			const std::string text = rich_text::escape(lang::format(id, {std::to_string(value)}));
 			return unmet ? std::string(unmet_open) + text + std::string(unmet_close) : text;
 		};
 		std::string figures;
@@ -864,143 +846,61 @@ namespace hb::client
 		values.emplace_back("element", spell_text::element_name(entry.element));
 		values.insert(values.end(), entry.description_values.begin(), entry.description_values.end());
 		// the server's sentence escaped, its values in the "value" colour: one rich-text block, laid out once here
-		const rich_text::faces desc_faces{body_font, nullptr, nullptr, nullptr, ts::spell_desc_scale};
-		const rich_text::block desc = rich_text::layout(
-			rich_text::parse(spell_text::weave_markup(display_desc, values), {}, rich_text::all_syntax), desc_faces,
-			ts::desc_wrap);
+		const ts::section_faces section_faces{.name = name_font,
+		                                      .name_scale = ts::spell_name_scale,
+		                                      .stat = stat_font,
+		                                      .stat_scale = ts::spell_stat_scale,
+		                                      .desc = rich_text::faces{body_font, nullptr, nullptr, nullptr,
+		                                                               ts::spell_desc_scale}};
+		ts::sections content;
+		content.name = display_name;
+		content.desc = rich_text::layout(
+			rich_text::parse(spell_text::weave_markup(display_desc, values), {}, rich_text::all_syntax),
+			section_faces.desc, ts::desc_wrap);
+		// the element row carries the element's own colour: it is the same palette the row line and the floating
+		// damage number draw from, so the tooltip cannot say a different element than the row; only the gates the
+		// row itself reddens redden here (int_unmet / spirit_unmet above)
+		const auto gate = [](bool unmet) { return unmet ? ui_colors::requirement_unmet : ui_colors::tooltip_stat; };
+		content.stats = {{mana_str, ui_colors::tooltip_stat},
+		                 {element_str, ui_colors::element_color(entry.element)},
+		                 {int_str, gate(int_unmet)},
+		                 {spirit_str, gate(spirit_unmet)},
+		                 {item_str, gate(item_unmet)},
+		                 {hands_str, gate(entry.hands_unmet)}};
 
 		// STUDY FOOTER: the price or the state word, from the same two calls the row tail uses so they agree; at
 		// the row's unscaled label face, because gold_price::draw always draws at that face
 		font& footer_font = ctx.dialog_font_label;
 		const std::string_view footer_label = m_studying ? study_state_label(entry) : std::string_view{};
 		const bool footer_priced = m_studying && footer_label.empty();
-		const bool has_footer = m_studying;
-		const int footer_h = has_footer ? footer_font.get_line_height() : 0;
-		int footer_w = 0;
-		if (has_footer)
+		if (m_studying)
 		{
-			footer_w = footer_priced ? gold_price::width(ctx, entry.price) : footer_font.measure_text(footer_label);
+			content.footer_height = footer_font.get_line_height();
+			content.footer_width =
+				footer_priced ? gold_price::width(ctx, entry.price) : footer_font.measure_text(footer_label);
 		}
 
-		const bool has_name = !display_name.empty();
-		const bool has_stats = !mana_str.empty() || !element_str.empty() || !int_str.empty() ||
-		                       !spirit_str.empty() || !item_str.empty() || !hands_str.empty();
-		const bool has_desc = !desc.rows.empty();
-		if (!has_name && !has_stats && !has_desc && !has_footer)
+		const rect size = ts::measure_sections(section_faces, content);
+		if (size.width <= 0)
 		{
 			return;
 		}
-		// the footer separates from whatever is above it with the same gap-rule-gap the description uses to
-		// separate from the stats; with nothing above (a bare footer) it needs no leading rule of its own
-		const bool footer_needs_rule = has_name || has_stats || has_desc;
-		const int divided_gap = 2 * ts::section_gap + ts::divider_thickness; // gap + divider + gap
-
-		const int name_h = ts::scaled_height(name_font, ts::spell_name_scale);
-		const int stat_h = ts::scaled_height(stat_font, ts::spell_stat_scale);
-
-		int content_w = has_name ? ts::scaled_width(name_font, display_name, ts::spell_name_scale) : 0;
-		content_w = std::max(content_w, ts::template_width(stat_font, mana_str, ts::spell_stat_scale));
-		content_w = std::max(content_w, ts::template_width(stat_font, element_str, ts::spell_stat_scale));
-		content_w = std::max(content_w, ts::template_width(stat_font, int_str, ts::spell_stat_scale));
-		content_w = std::max(content_w, ts::template_width(stat_font, spirit_str, ts::spell_stat_scale));
-		content_w = std::max(content_w, ts::template_width(stat_font, item_str, ts::spell_stat_scale));
-		content_w = std::max(content_w, ts::template_width(stat_font, hands_str, ts::spell_stat_scale));
-		for (const rich_text::row& line : desc.rows)
+		const ts::anchor_point at =
+			ts::cursor_anchor(ctx, overlay_scale, size.width, size.height, dialog_view_height);
+		const int footer_y =
+			ts::draw_sections(target, section_faces, content, rect{at.x, at.y, size.width, size.height});
+		if (!m_studying)
 		{
-			content_w = std::max(content_w, line.width);
+			return;
 		}
-		content_w = std::max(content_w, footer_w);
-		content_w = std::min(content_w, ts::max_content_width);
-
-		int box_h = ts::pad_y;
-		if (has_name)
+		const int text_x = at.x + ts::pad_x;
+		if (footer_priced)
 		{
-			box_h += name_h;
+			gold_price::draw(target, ctx, text_x, footer_y, entry.price, !entry.gold_unmet);
 		}
-		if (has_stats)
+		else
 		{
-			box_h += (has_name ? ts::section_gap : 0) + (mana_str.empty() ? 0 : stat_h) +
-			         (element_str.empty() ? 0 : stat_h) + (int_str.empty() ? 0 : stat_h) +
-			         (spirit_str.empty() ? 0 : stat_h) + (item_str.empty() ? 0 : stat_h) +
-			         (hands_str.empty() ? 0 : stat_h);
-		}
-		if (has_desc)
-		{
-			box_h += divided_gap + desc.height;
-		}
-		if (has_footer)
-		{
-			box_h += (footer_needs_rule ? divided_gap : 0) + footer_h; // a divided footer, or a bare one
-		}
-		box_h += ts::pad_y;
-		const int box_w = content_w + 2 * ts::pad_x;
-
-		// anchor near the cursor, clamped to the view's pre-image under the scale-about-cursor scope (as the item
-		// tooltip does)
-		const overlay_bounds x_range =
-			cursor_overlay_bounds(overlay_scale, ctx.mouse_x, box_w, ctx.target.ui_width());
-		const overlay_bounds y_range = cursor_overlay_bounds(overlay_scale, ctx.mouse_y, box_h, dialog_view_height);
-		const int box_x = std::clamp(ctx.mouse_x + ts::cursor_offset, x_range.low, x_range.high);
-		const int box_y = std::clamp(ctx.mouse_y + ts::cursor_offset, y_range.low, y_range.high);
-
-		tooltip_style::draw_box(target, rect{box_x, box_y, box_w, box_h});
-
-		const int text_x = box_x + ts::pad_x;
-		const int divider_w = box_w - 2 * ts::pad_x;
-		int y = box_y + ts::pad_y;
-		if (has_name)
-		{
-			name_font.draw_text_scaled(target, display_name, static_cast<float>(text_x), static_cast<float>(y),
-			                           ts::spell_name_scale, ui_colors::tooltip_name);
-			y += name_h;
-		}
-		if (has_stats)
-		{
-			y += has_name ? ts::section_gap : 0;
-			const auto stat_row = [&](const std::string& text, const color& ink)
-			{
-				if (text.empty())
-				{
-					return;
-				}
-				ts::draw_template(target, stat_font, text, text_x, y, ts::spell_stat_scale, ink);
-				y += stat_h;
-			};
-			stat_row(mana_str, ui_colors::tooltip_stat);
-			// the element row carries the element's own colour: it is the same palette the row line and the
-			// floating damage number draw from, so the tooltip cannot say a different element than the row
-			stat_row(element_str, ui_colors::element_color(entry.element));
-			// only the gates the row itself reddens redden here (int_unmet / spirit_unmet above)
-			stat_row(int_str, int_unmet ? ui_colors::requirement_unmet : ui_colors::tooltip_stat);
-			stat_row(spirit_str, spirit_unmet ? ui_colors::requirement_unmet : ui_colors::tooltip_stat);
-			stat_row(item_str, item_unmet ? ui_colors::requirement_unmet : ui_colors::tooltip_stat);
-			stat_row(hands_str, entry.hands_unmet ? ui_colors::requirement_unmet : ui_colors::tooltip_stat);
-		}
-		if (has_desc)
-		{
-			y += ts::section_gap;
-			ts::draw_divider(target, text_x, y, divider_w);
-			y += ts::divider_thickness + ts::section_gap;
-			rich_text::draw(target, desc, desc_faces, text_x, desc.wrap_width, static_cast<float>(y),
-			                rich_text::align::left, ui_colors::tooltip_desc, ui_colors::no_shadow, 1.0);
-			y += desc.height;
-		}
-		if (has_footer)
-		{
-			if (footer_needs_rule)
-			{
-				y += ts::section_gap;
-				ts::draw_divider(target, text_x, y, divider_w);
-				y += ts::divider_thickness + ts::section_gap;
-			}
-			if (footer_priced)
-			{
-				gold_price::draw(target, ctx, text_x, y, entry.price, !entry.gold_unmet);
-			}
-			else
-			{
-				footer_font.draw_text(target, footer_label, text_x, y, ui_colors::spell_disabled);
-			}
+			footer_font.draw_text(target, footer_label, text_x, footer_y, ui_colors::spell_disabled);
 		}
 	}
 
@@ -1023,7 +923,7 @@ namespace hb::client
 	void spell_book_dialog::layout_dev_buttons(const rect& footer)
 	{
 		const int button_w = m_dev_button_size.width;
-		const int row1_y = footer.y + dev_footer_pad;
+		const int row1_y = footer.y + footer_band_pad;
 		const int row2_y = row1_y + m_dev_button_size.height + dev_btn_gap;
 		const int blend_span = blend_button_count * button_w + (blend_button_count - 1) * dev_btn_gap;
 		const int blend_x0 = footer.x + (footer.width - blend_span) / 2;

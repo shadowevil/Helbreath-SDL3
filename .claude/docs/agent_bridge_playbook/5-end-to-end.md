@@ -1,6 +1,6 @@
 # agent bridge playbook sect. 5 - end to end: log in -> world -> combat
 
-*Part of [`agent_bridge_playbook.md`](../agent_bridge_playbook.md) (the index). Read before logging in by hand, creating an account, or driving a first fight; also holds the wire-argument-name table. Section numbers cited inside ("sect. 2b") are the playbook's; the index maps each to its file.*
+*Part of [`agent_bridge_playbook.md`](../agent_bridge_playbook.md) (the index). Read before logging in by hand, creating an account, or driving a first fight; also holds the wire-argument-name table. Section numbers cited inside are the playbook's (the index maps each to its file).*
 
 The verified sequence (menu-screen coords are logical; in-world uses `space:"window"`).
 

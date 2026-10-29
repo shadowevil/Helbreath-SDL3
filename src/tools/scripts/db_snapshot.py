@@ -1,5 +1,5 @@
 """db_snapshot.py - MySQL schema snapshots, the companion to backup.py (which is file-only; plan
-.claude/design/plans/mysql_transition.md sect. 5.6). For hand work: take one
+.claude/design/plans/completed/mysql_transition.md sect. 5.6). For hand work: take one
 before touching a schema, restore it to roll back.
 
     python db_snapshot.py save    --label <name> --schemas <schema...>

@@ -1,6 +1,6 @@
 # teleportation (BUILT 2026-06-15; arrive-lock + fade added 2026-06-15, user)
 
-_Split out of `.claude/design/decisions/world-objects.md` to keep lookups cheap; this is still part of the decisions ledger - update it here when this decision evolves. Index: `.claude/design/decisions.md`._
+_Index: `.claude/design/decisions/world-objects.md` (ledger: `.claude/design/decisions.md`)._
 
 **Teleportation (BUILT 2026-06-15; arrive-lock + fade added 2026-06-15, user).** Teleport tiles warp a
 player across (or within) maps. Design:

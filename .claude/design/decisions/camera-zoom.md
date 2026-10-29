@@ -1,6 +1,6 @@
 # camera zoom (BUILT 2026-06-15, user)
 
-_Split out of `.claude/design/decisions.md` to keep the ledger lean; this is still part of the decisions ledger - update it here when this decision evolves. Index: `.claude/design/decisions.md`._
+_Index: `.claude/design/decisions.md`._
 
 
 A camera zoom-out that steps the world view out in quarter (linear) increments, built on the

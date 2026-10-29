@@ -1,6 +1,6 @@
 # inventory limit - plan (HB-0282)
 
-**Status: scoped, not started.** Read-only scope by the server agent, 2026-10-01. Nothing is built. Line
+**Status: BUILT (HB-0282 done, verified in game 2026-10-14).** Read-only scope by the server agent, 2026-10-01 (as written then: nothing built). Line
 numbers are the tree at `b31297f` (branch `dev-08-fonts-and-config`); database numbers were read from the dev
 schemas the same day.
 

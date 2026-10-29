@@ -1,6 +1,6 @@
 # client architecture (settled 2026-06-10)
 
-_Split out of `.claude/design/decisions.md` to keep the ledger lean; this is still part of the decisions ledger - update it here when this decision evolves. Index: `.claude/design/decisions.md`._
+_Index: `.claude/design/decisions.md`._
 
 
 Three layers, composed in a minimal entry point:

@@ -129,7 +129,7 @@ namespace hb::shared::schema::models
 		}
 
 		// A LONE integer primary key the engine fills in (AUTO_INCREMENT): never composite, TEXT or with check() (ER
-		// 3818); an explicit key is key() alone (plans/mysql_transition.md sect. 2.3).
+		// 3818); an explicit key is key() alone (plans/completed/mysql_transition.md sect. 2.3).
 		table_builder& rowid()
 		{
 			last().identity = true;
@@ -307,7 +307,7 @@ namespace hb::shared::schema::models
 	};
 
 	// Declares the collation aliases and the table default (binary) every model needs before it adds a table; nocase is
-	// utf8mb4_0900_as_ci (plans/mysql_transition.md sect. 2.2).
+	// utf8mb4_0900_as_ci (plans/completed/mysql_transition.md sect. 2.2).
 	inline void declare_collations(schemata::Model& model)
 	{
 		model.collation(nocase_collation, schemata::Dialect::mysql, mysql_nocase_collation);

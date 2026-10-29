@@ -255,6 +255,8 @@
     <ClCompile Include="ui_conversation.cpp" />
     <ClCompile Include="ui_badges.cpp" />
     <ClCompile Include="ui_item_row.cpp" />
+    <ClCompile Include="ui_message_popup.cpp" />
+    <ClCompile Include="ui_gold_price.cpp" />
     <ClCompile Include="ui_icons.cpp" />
     <ClCompile Include="ui_return_pill.cpp" />
     <ClCompile Include="ui_list_popup.cpp" />
@@ -433,6 +435,8 @@
     <ClInclude Include="ui_conversation.h" />
     <ClInclude Include="ui_badges.h" />
     <ClInclude Include="ui_item_row.h" />
+    <ClInclude Include="ui_message_popup.h" />
+    <ClInclude Include="ui_gold_price.h" />
     <ClInclude Include="ui_icons.h" />
     <ClInclude Include="ui_return_pill.h" />
     <ClInclude Include="ui_list_popup.h" />

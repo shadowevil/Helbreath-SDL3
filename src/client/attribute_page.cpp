@@ -11,7 +11,6 @@
 #include "ui_layout.h" // draw_pane_box, draw_footer_rule
 
 #include <algorithm>
-#include <format>
 #include <string>
 
 namespace hb::client
@@ -106,18 +105,19 @@ namespace hb::client
 	{
 		if (index == dexterity_row)
 		{
-			return std::format("{} {}", lang::get("charsheet.hit_ratio"), m_hit_ratio);
+			return lang::format("levelup.stat_hint",
+			                    {lang::get("charsheet.hit_ratio"), std::to_string(m_hit_ratio)});
 		}
 		if (index == agility_row)
 		{
-			return std::format("{} {}", lang::get("charsheet.dodge"), m_dodge);
+			return lang::format("levelup.stat_hint", {lang::get("charsheet.dodge"), std::to_string(m_dodge)});
 		}
 		return {};
 	}
 
 	void attribute_page::measure(screen_context& /*ctx*/)
 	{
-		m_footer_height = m_apply.frame_size().height + 2 * footer_pad;
+		m_footer_height = footer_band_height(m_apply.frame_size().height);
 	}
 
 	void attribute_page::layout(const rect& area, screen_context& ctx)
@@ -168,22 +168,23 @@ namespace hb::client
 		// the running pool: how many points are left to spend after the staged batch
 		const int remaining = points_remaining();
 		strong.draw_text(target,
-		                 std::vformat(std::string(lang::get("levelup.points_to_spend")), std::make_format_args(remaining)),
+		                 lang::format("levelup.points_to_spend", {std::to_string(remaining)}),
 		                 m_points_line.x, m_points_line.y, ui_colors::gold_title);
 
 		for (int i = 0; i < attribute_rows; ++i)
 		{
 			const auto idx = static_cast<std::size_t>(i);
 			const rect& row = m_rows[idx];
-			const int text_y = row.y + (row.height - body.get_line_height()) / 2;
-			body.draw_text(target, lang::get(attribute_lang_ids[idx]), row.x, text_y, ui_colors::panel_hint);
 			// the projected value (current + staged); highlighted while a spend is staged onto it
 			const int projected = m_attributes[idx] + m_staged[idx];
-			const std::string value = m_staged[idx] > 0 ? std::format("{} (+{})", projected, m_staged[idx])
-			                                             : std::format("{}", projected);
-			const color& value_color = m_staged[idx] > 0 ? ui_colors::dialog_good : ui_colors::panel_body;
-			strong.draw_text(target, value, m_value_right[idx] - strong.measure_text(value),
-			                 row.y + (row.height - strong.get_line_height()) / 2, value_color);
+			const std::string value =
+				m_staged[idx] > 0
+					? lang::format("levelup.staged_value", {std::to_string(projected), std::to_string(m_staged[idx])})
+					: std::to_string(projected);
+			const label_value_style style{.label_ink = ui_colors::panel_hint,
+			                              .value_ink = m_staged[idx] > 0 ? ui_colors::dialog_good : ui_colors::panel_body};
+			m_value_line.draw(target, body, lang::get(attribute_lang_ids[idx]), strong, value, row, m_value_right[idx],
+			                  style);
 			m_steppers[idx].render(target, steppers);
 			const std::string hint = hint_text(idx);
 			if (!hint.empty())

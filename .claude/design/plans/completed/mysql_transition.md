@@ -1,10 +1,10 @@
 # SQLite -> MySQL 8.4 - plan
 
-**Status: IN FLIGHT (2026-09-29) - all six phases are built (P1 integer keys, P2 vendoring, P3 MySQL-ready models, P4 the switch, P5 the workarounds deleted, P6 SQLite discarded 2026-09-30; the P6 gate's `load_measure` was not run - user decision 2026-09-30, the branch ships without it: "We've already seen a lot of performance increases"; wave 5 (HB-0241) finishes the database backlog). Sect. 11 is what the built layer does and why.** Greenlit by the user 2026-09-28 ("lets start the transition
+**Status: BUILT (all six phases done; P6 2026-09-30) - all six phases are built (P1 integer keys, P2 vendoring, P3 MySQL-ready models, P4 the switch, P5 the workarounds deleted, P6 SQLite discarded 2026-09-30; the P6 gate's `load_measure` was not run - user decision 2026-09-30, the branch ships without it: "We've already seen a lot of performance increases"; wave 5 (HB-0241) finishes the database backlog). Sect. 11 is what the built layer does and why.** Greenlit by the user 2026-09-28 ("lets start the transition
 into MySQL", then "Actually just plan it"). Branch: `dev-06-database-tooling`. Sort by the code, not by this
 line (`.claude/docs/documentation_standards.md` sect. 7).
 
-_KEPT WHOLE (2026-09-29, ~50 KB): the phases in sect. 8 are built from the mapping in sect. 2, the deletions
+_KEPT WHOLE (2026-09-29, ~50 KB; re-measured 2026-10-29: 73,044 bytes): the phases in sect. 8 are built from the mapping in sect. 2, the deletions
 in sect. 3 and the upstream gaps in sect. 4, and cite them by number throughout. Split, every question would
 span three files. A Contents block stands in for the split._
 
@@ -691,7 +691,7 @@ hash for any code change, no measurable build-time cost, and no new moving part 
   would edit an append-only migration. The live seed path is `extract_world_seed.py`.
 - `bin/server/data$d.db`: a 0-byte file, dated 2026-09-08, **tracked in git**; looks like an unexpanded
   `$d` in a script path.
-- `plans/cleanup_backlog.md` sect. 1 ("URGENT - Blizzard is tuned LIVE ONLY") is resolved: world `0107`
+- `plans/partial/cleanup_backlog.md` sect. 1 ("URGENT - Blizzard is tuned LIVE ONLY") is resolved: world `0107`
   recorded the live values, and the live world.db hashes equal to the tracked 0002 seed (sect. 0).
 - `bin/server/loginserver.json` has no `gamedata` key; the login server falls back to its compiled default
   `data/gamedata.db`. It works only because both defaults agree. The P4 config block removes the fallback.
@@ -807,7 +807,7 @@ table are `.claude/docs/versioning/database_versioning.md`; the binding schema s
   reads a missing column or a NULL as the type's zero; the player and runtime paths use `row_view`'s strict readers,
   which throw where a tolerant one would hand back a zero that becomes a stat written straight back to `hb_player` on
   the next save. Pick the side by what the table holds and do not convert a call site without saying why.
-  Whether the split is right is still open (`plans/cleanup_backlog.md` 2b).
+  Whether the split is right is still open (`plans/partial/cleanup_backlog.md` 2b).
 - **`hb_schema` owns shape, the facade owns rows.** The DEV destructive opt-in's copy is backup policy, not schema
   management: raw SQL, and only there (`ensure.cpp`, C2 Q5). `attach_ensured` is the second connection's entry (the
   world server's persistence worker): it attaches world, player and gamedata WITHOUT ensuring or migrating, after

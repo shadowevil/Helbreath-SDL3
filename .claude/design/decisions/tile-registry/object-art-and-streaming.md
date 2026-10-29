@@ -1,6 +1,6 @@
 # map objects: the object registry, the art pak, in-world render and streaming
 
-_Split out of `.claude/design/decisions/tile-registry.md` to keep lookups cheap; this is still part of the decisions ledger - update it here when this decision evolves. Index: `.claude/design/decisions.md`._
+_Index: `.claude/design/decisions/tile-registry.md` (ledger: `.claude/design/decisions.md`)._
 
 **Objects - world objects (IN PROGRESS, 2026-06-14).** The map object layer (the `.amd` object
 ids/frames, split to the `<name>.mapobj.json` sidecars at conversion) gets the SAME treatment as

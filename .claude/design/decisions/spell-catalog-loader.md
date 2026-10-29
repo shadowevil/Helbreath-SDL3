@@ -2,7 +2,7 @@
 
 _Part of the decisions ledger - update it here when this decision evolves. Index: `.claude/design/decisions.md`.
 Moved (condensed) from `spell_service.h` and `spell_service.cpp` comments by the 2026-09-28 short-comments
-sweep (server batch G4); the code keeps a one-line summary. The design is `plans/spells.md` (the item numbers
+sweep (server batch G4); the code keeps a one-line summary. The design is `plans/partial/spells.md` (the item numbers
 below are its); resolution behaviour is `spell-resolution-mechanics.md`, status behaviour is
 `status-effect-mechanics.md`, and the per-column hit-cap and stagger rulings are in `server-tuning.md`._
 
@@ -69,7 +69,7 @@ refuses and the spell book greys.
   half-extent (4.49 explains why the strike spells were refused this). `max_field_cells` stays a `constexpr`
   under the balance-dial test (`hard-rules.md`): it bounds the wire, not play, and the size a field covers is
   already authored per spell. The numbering of `ground_field_shape` is INVERTED against Magic.cfg's `Value11`
-  (1 = RECT, 2 = WALL, where 1999 has 1 = wall, 2 = field); `plans/ground_fields.md` 7 claimed otherwise and was
+  (1 = RECT, 2 = WALL, where 1999 has 1 = wall, 2 = field); `plans/completed/ground_fields.md` 7 claimed otherwise and was
   corrected in world.db 0093's header - do not name the enum off `Value11`.
 - **The field gate has two halves.** The row-only half (hard rule 9: invalid data is logged and disabled) runs in
   `outcome_fault`; the cross-set half - does each `place_field` row's payload set exist and use targets a field
@@ -93,7 +93,7 @@ refuses and the spell book greys.
   value is clamped, since the schema carries no upper-bound CHECK. `spells.duration_ms` is retired by 0093 and
   NOT read: a field's lifetime belongs on the placement outcome, `spell_outcomes.duration_ms`. The column still
   exists (SQLite cannot drop it without a table rebuild) and reads 0 on every row; do not re-add the read.
-- **Cast range is floored at load to at least view range** (`plans/spells.md` 822: seeded 9, floored to
+- **Cast range is floored at load to at least view range** (`plans/partial/spells.md` 822: seeded 9, floored to
   `spell_view_range_tiles` 13); `cache_service.cpp` floors the client's copy with the same constant so the gate
   and the book cannot disagree.
 - **`castable_in_no_damage_zone` (0081)** is read here, and this read is why the column is no longer bug 0018's
@@ -134,7 +134,7 @@ refuses and the spell book greys.
   from the wrong side. Every `spell_hit`, field and cache row follow it; `spells.element` is consulted only when
   the damage model is not seeded.
 
-- **What `damage.h` carried (filed 2026-09-30).** The model is `plans/spells.md` 4.73b; these are the code-level reasons
+- **What `damage.h` carried (filed 2026-09-30).** The model is `plans/partial/spells.md` 4.73b; these are the code-level reasons
   that header held and the comments cut from it no longer do.
   - **Codes are stable and never reissued**: they are stored in `hb_world` (`aspects.id`, `spell_aspects`,
     `status_effect_damage_modifiers.damage_type`) and 1-4 ride the wire as `damage_element`. A new type takes the next

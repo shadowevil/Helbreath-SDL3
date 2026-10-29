@@ -1,6 +1,6 @@
 # agent bridge playbook sect. 3b - the journal (`hb_journal_drain`, `hb_subscribe`, `hb_stream`, `hb_journal_config`)
 
-*Part of [`agent_bridge_playbook.md`](../agent_bridge_playbook.md) (the index). Read before reading, waiting on or filtering the event journal, or timing anything with it. Section numbers cited inside ("sect. 2b") are the playbook's; the index maps each to its file.*
+*Part of [`agent_bridge_playbook.md`](../agent_bridge_playbook.md) (the index). Read before reading, waiting on or filtering the event journal, or timing anything with it. Section numbers cited inside are the playbook's (the index maps each to its file).*
 
 The event ring. The design record is `.claude/design/plans/completed/agent_bridge_streaming.md`; what follows is only
 what has actually bitten someone. All of it was measured 2026-09-03.
@@ -11,7 +11,8 @@ what has actually bitten someone. All of it was measured 2026-09-03.
   the NEWEST events, newest at the top, headed `live (newest first), now t=...`; `from_ms`/`to_ms` or
   `after_seq`/`before_seq` scope it to history; omit them to return to live. Nothing is consumed, so
   filtered reads, reads after `hb_wait_for` and reads inside `hb_batch` cannot skip anything (real
-  click-to-`packet_out` time is 0.01-0.28 s).
+  click-to-`packet_out` time is 0.01-0.28 s; the old cursor drain once produced a false "clicks land 2-7 minutes
+  late").
 - **To judge an action:** note the header's `newest_seq`, act, then read `after_seq` = that seq
   (measured: a ground click's `move_request` 31 ms after the noted `now_ms`), or
   `hb_wait_for {channel:"net.packet", type:"packet_out", match:{message:"<name>"}}`.

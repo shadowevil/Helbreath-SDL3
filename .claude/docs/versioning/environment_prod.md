@@ -6,11 +6,7 @@ PROD is the production publishing and release environment.
 > implemented and enforced so they cannot leak into DEV, and a PROD build attempted from here stops
 > rather than producing a mislabelled binary. See [`implementation.md`](implementation.md).
 
-Shared rules:
-
-- [`release_versioning.md`](release_versioning.md)
-- [`build_id.md`](build_id.md)
-- [`version_display.md`](version_display.md)
+Shared rules: [`versioning_standards.md`](versioning_standards.md) (release, Build ID and display rules).
 
 ## Canonical Format
 

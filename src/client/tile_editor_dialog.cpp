@@ -11,9 +11,11 @@
 
 #include <algorithm>
 #include <array>
+#include <concepts>
 #include <cstdlib>
-#include <format>
 #include <span>
+#include <string>
+#include <string_view>
 #include <utility>
 
 namespace hb::client
@@ -25,11 +27,22 @@ namespace hb::client
 		constexpr int max_coordinate = 9999; // a typed coordinate is clamped here, then checked against the map
 		constexpr std::string_view reason_separator = ", ";
 
-		// a lang.json template with its arguments
-		template <typename... arguments>
-		std::string formatted(std::string_view key, arguments... values)
+		// one template argument as text: a number in decimal, a string as itself
+		std::string as_text(std::string_view value)
 		{
-			return std::vformat(lang::get(key), std::make_format_args(values...));
+			return std::string(value);
+		}
+		template <std::integral number>
+		std::string as_text(number value)
+		{
+			return std::to_string(value);
+		}
+
+		// a lang.json template with its arguments (lang::format: a malformed translation never throws)
+		template <typename... arguments>
+		std::string formatted(std::string_view key, const arguments&... values)
+		{
+			return lang::format(key, {std::string_view(as_text(values))...});
 		}
 
 		int chebyshev(int ax, int ay, int bx, int by)
@@ -632,12 +645,10 @@ namespace hb::client
 		// the Tile flags tab seats its two toggles where the destination fields sit on the Teleports tab
 		m_no_damage.set_bounds(rect{field_x, y, field_w, row_h});
 		m_farm.set_bounds(rect{field_x, y + row_h + line_gap, field_w, row_h});
-		m_suggestion_label = rect{field_x, y, field_w, label_h};
-		y += label_h + line_gap;
+		y += label_h + line_gap; // the suggestions label, drawn above its list
 		m_suggestion_list.set_bounds(rect{field_x, y, field_w, dropdown_h});
 		y += row_h + line_gap;
-		m_destination_label = rect{field_x, y, field_w, label_h};
-		y += label_h + line_gap;
+		y += label_h + line_gap; // the destination label, drawn above its list
 		m_map_list.set_bounds(rect{field_x, y, field_w, dropdown_h});
 		y += row_h + line_gap;
 
@@ -726,16 +737,12 @@ namespace hb::client
 		}
 		else
 		{
-			body.draw_text(target, lang::get("tile_editor.suggestions"), m_suggestion_label.x, m_suggestion_label.y,
-			               ui_colors::panel_body);
+			draw_field_label_above(target, body, lang::get("tile_editor.suggestions"), m_suggestion_list.bounds());
 			m_suggestion_list.render_closed(target, label);
-			body.draw_text(target, lang::get("teleport_editor.destination"), m_destination_label.x,
-			               m_destination_label.y, ui_colors::panel_body);
+			draw_field_label_above(target, body, lang::get("teleport_editor.destination"), m_map_list.bounds());
 			m_map_list.render_closed(target, label);
-			body.draw_text(target, lang::get("teleport_editor.x"), m_x_label.x,
-			               m_x_label.y + (row_h - body.get_line_height()) / 2, ui_colors::panel_body);
-			body.draw_text(target, lang::get("teleport_editor.y"), m_y_label.x,
-			               m_y_label.y + (row_h - body.get_line_height()) / 2, ui_colors::panel_body);
+			draw_field_label(target, body, lang::get("teleport_editor.x"), m_x_box->bounds(), m_x_label.x);
+			draw_field_label(target, body, lang::get("teleport_editor.y"), m_y_box->bounds(), m_y_label.x);
 			m_x_box->render(target);
 			m_y_box->render(target);
 			m_spawn.render(target, checkbox_font(ctx.fonts, window_scale(ctx)), body,

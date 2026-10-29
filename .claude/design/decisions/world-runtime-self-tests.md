@@ -21,7 +21,7 @@ no-damage-zone table; ground windows and presence; chat jumble._
 
 Every function is a static member of `world_runtime`, declared in `world_runtime.h`'s `DEF_CLAUDE_TESTING`
 block, called only from `app.cpp`'s `run_self_test`, and none is called from `world_runtime.cpp` - which made
-this the one seam in a 16,000-line file that could be cut with no header change (`plans/cleanup_backlog.md` 3a,
+this the one seam in a 16,000-line file that could be cut with no header change (`plans/partial/cleanup_backlog.md` 3a,
 2026-09-08). **All four former stay-behind tests now live here too:** `self_test_aim_tolerance`,
 `self_test_line_splash_footprint`, `self_test_ground_field_rules` and `self_test_move_rate_budget` used to stay
 in `world_runtime.cpp` because each reached an anonymous-namespace symbol (`spell_target_tolerance_tiles`;

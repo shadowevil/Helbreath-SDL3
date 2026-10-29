@@ -1,6 +1,6 @@
 # Combat system design
 
-Planning spec for the combat slice (Phase 4). Grounded in the byte-frozen original (see
+Planning spec for the combat slice (Phase 4); BUILT since (see decisions/creatures-and-npcs.md). Sect. 5's hit ratio, critical damage, hit location and armour are superseded by `plans/combat_stats.md` (built 2026-10-28, HB-0770). Grounded in the byte-frozen original (see
 `working/reference/analysis/` and the file:line refs gathered during planning) but deliberately modernized and
 data-driven. No code yet - this is the agreed shape before implementation. Tunable numbers live in
 `bin/server/worldserver.json` (so non-technical edits need no DB tool); per-creature data stays in
@@ -125,12 +125,12 @@ or *penalized* (civilian rule, criminal accrual, no-damage zone) is a separate s
 Every attack is **server-authoritative**: client sends intent, server validates and resolves, all
 observers receive the outcome. Attack types (all melee for now):
 
-| type | trigger | range | 4a treatment | future requirement (room left) |
+| type | trigger | range | 4a treatment | future requirement (room left; bow row BUILT, `plans/completed/bows_and_arrows.md`) |
 |---|---|---|---|---|
 | basic | left-click target | 1 tile | combat-stance swing | - |
 | dash | quick-dash from 2 tiles | 2 -> 1 tile | step in + flat dmg/hit bonus | stamina (SP) cost |
 | critical | hold Alt | 1 tile | flat dmg/hit bonus | super-attack charge |
-| bow | combat-stance shot | ranged: whole screen, Euclidean <= `combat.ranged.max_range_tiles` | - | bow + matching arrows (`plans/bows_and_arrows.md`) |
+| bow | combat-stance shot | ranged: whole screen, Euclidean <= `combat.ranged.max_range_tiles` | - | bow + matching arrows (`plans/completed/bows_and_arrows.md`) |
 | spell | (shelved) | - | - | spell system |
 
 Peace stance: the "attack" plays the bow animation and deals **zero** damage. Combat stance lands
@@ -154,6 +154,8 @@ pickup all wait for the tile. The dash is the sole attack that begins mid-move (
 ---
 
 ## 5. Damage, HP/MP/SP, regen (Phase 4a = reduced, faithful trajectory)
+
+*Hit ratio, critical damage, hit location and armour: superseded by `plans/combat_stats.md` (built 2026-10-28); the 4a lines below are the planning-time shape.*
 
 ### Damage (reduced model for 4a)
 - player hand: `roll(hand_damage.min .. max)` (worldserver.json, default 1..5) `+ flat bonus`

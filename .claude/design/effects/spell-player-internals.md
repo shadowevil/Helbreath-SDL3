@@ -5,7 +5,7 @@ _Added by the wave-2 filing pass (2026-09-28). Section 12 is NEW: it did not exi
 before changing how `effect_player` / `spell_player` resolve a frame, a shadow flag, a duration or a
 lookup, or before adding an authored number that ends up in a draw loop. The per-effect design is in
 `effect-light.md` (light) and `staged.md` (stages); the "why this once broke" stories are in
-`.claude/design/plans/spell_rendering.md` sect. H (H13-H18 for this pass)._
+`.claude/design/plans/partial/spell_rendering.md` sect. H (H13-H18 for this pass)._
 
 _ASSESSED, NOT SPLIT (documentation_standards sect. 1; ~46 KB against the ~10 KB prompt, 2026-09-28). The
 sections stand alone and are looked up one at a time (someone fixing a field cell has no use for the wire
@@ -384,7 +384,7 @@ briefly duplicated the 8.0 by hand, `max_layer_light_gain`, is gone), so the two
 
 ## 12g. Client ground-field cells
 
-A persistent ground field (`.claude/design/plans/ground_fields.md` 8) is the first thing in `spell_player`
+A persistent ground field (`.claude/design/plans/completed/ground_fields.md` 8) is the first thing in `spell_player`
 that is NOT fire-and-forget. Everything else is caused by a cast, lives its authored window and is never
 spoken of again; a field cell is a world object the SERVER owns - streamed in long after the cast that made
 it, outliving it, retired by a message rather than by running out. It therefore needed what nothing else did:

@@ -1,6 +1,6 @@
 # agent bridge playbook sect. 3a - dying on purpose (`hb_kill_player`)
 
-*Part of [`agent_bridge_playbook.md`](../agent_bridge_playbook.md) (the index). Read before testing anything gated on player death. Section numbers cited inside ("sect. 2b") are the playbook's; the index maps each to its file.*
+*Part of [`agent_bridge_playbook.md`](../agent_bridge_playbook.md) (the index). Read before testing anything gated on player death. Section numbers cited inside are the playbook's (the index maps each to its file).*
 
 **Why it exists:** without it, nothing gated on player death is testable at all. The server sets
 `client_session::dead` only when a creature lands a lethal blow, there is no HP-set and no god-mode

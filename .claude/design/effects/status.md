@@ -17,27 +17,10 @@ A first, dev-facing consumer so we can eyeball effects in-engine AND exercise th
 - **Q1 - RESOLVED.** `effect[6]` (blue ring) = `effect.bolt_impact`, the shared grow-then-fade **impact**
   for Energy Bolt / Lightning Arrow / Magic Missile; `effect[10]` (blue flame) = `effect.magic_missile`,
   the flying **projectile**. Source frame logic confirms the ring grows (f0-5) then RGB-fades (f6-14).
-- **Q2 (naming of `[?]` rows).** Effects with no source `case` (orbs, fire columns, lightning, particles,
-  arcane burst, tornado) are named by appearance for now. That's fine per the catalog's focus - identity +
-  likely use + blend - and the exact magic binding is deferred. Kept as `[?]` = "labelled by look, source
-  use unconfirmed."
-- **Q3 (`effects.json` shape).** Does the draft schema (single-sheet vs `layers`/sequence for composites,
-  `blend`, `anchor`, `frame_ms`, `source` provenance) look right before I commit to it across all effects?
+- **Q2, Q3 - RETIRED 2026-10-29 (HB-0773).** Q2 (effects with no source `case` labelled by look, `[?]` = "labelled by look, source use unconfirmed") stands as the catalog convention; exact magic bindings live in the spells plan. Q3 (the draft `effects.json` shape: single-sheet vs `layers`/sequence, `blend`, `anchor`, `frame_ms`, `source` provenance) was answered by building it: sect. 6 of `effects.md` is the schema as built.
 
-## 9. Next build phases (catalog done)
+## 9. Next build phases (RETIRED: all shipped in the two-layer form, 2026-10-06)
 
-The identification catalog (§5 / §5b / §5c) is complete. Remaining work, in order:
-
-1. **Bake** each effect pak with the pak_tool (`--colorkey auto` only for effect4 + the Effect7 GM tag; the
-   rest are clean black-bg).
-2. **Pack `effects.hba`** with semantic `effect.<name>` labels, ONE logical effect per sheet - applying the
-   splits flagged above (effect9's `case 6` set, EFFECT2's multi-sheet, CruEffect1 `meteor_strike`, ...) and
-   pulling `frame_ms` per effect from the original `m_dwFrameTime`.
-3. **Author `effects.json`** - base blocks (§6 layer 1) + `fx` recipes (layer 2) for the composites.
-4. **Spell-book preview dialog** (§7) to eyeball each block / `fx` in-engine.
-5. **Engine**: motion primitives + blend modes + the spell-override merge (§6 layer 3).
-
-Note: `effect5` (Energy-Ball) is loaded specially in the original (not via `MakeEffectSpr`) - bake/catalog it
-at the pack step. The `MagicWand` paks belong to the item-art pipeline, not effects.
+The pre-build list was: bake each effect pak, pack `effects.hba` (one logical effect per sheet, `frame_ms` from the original `m_dwFrameTime`), author `effects.json`, the spell-book preview (sect. 7), then the engine (motion primitives, blend modes, the spell-override merge). `stage/client/data/effects.hba` is packed and `effects.json` / `spells.json` are played by `effect_player` / `spell_player`; the `fx` recipe layer was never built. Its "pak_tool" bake step names a retired toolchain (`decisions/hba-archives.md`, pak-toolchain retirement). Kept note: `effect5` (Energy-Ball) is loaded specially in the original (not via `MakeEffectSpr`); the `MagicWand` paks belong to the item-art pipeline, not effects.
 
 ---

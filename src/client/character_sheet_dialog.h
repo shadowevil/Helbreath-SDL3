@@ -266,6 +266,7 @@ namespace hb::client
 		// --- the banner ---
 		static constexpr int banner_pad_x = 8;
 		static constexpr int banner_top = 4;
+		static constexpr std::size_t banner_lines = 2; // the name, the faction line
 		static constexpr int banner_to_equip_gap = 6; // below the banner's second line, to the equipment box
 
 		// --- the two stat columns ---
@@ -293,8 +294,6 @@ namespace hb::client
 		[[nodiscard]] static std::vector<stat_category> all_categories(const sheet_stats& s,
 		                                                               std::span<const panel_item> items);
 		[[nodiscard]] static int category_content_height(const stat_category& cat);
-		static void draw_stat_line(renderer& target, font& f, int left_x, int right_x, int y, std::string_view label,
-		                           std::string_view value);
 		// the lang id naming an EMPTY equip slot (Head, Body, Cape, ...), keyed by equip_position
 		[[nodiscard]] static std::string_view slot_lang_id(int equip_position);
 
@@ -322,7 +321,7 @@ namespace hb::client
 		void draw_banner(renderer& target, screen_context& ctx, const rect& area);
 		// the y just under the banner's two lines plus its gap: where a page's boxes begin
 		[[nodiscard]] static int banner_bottom(const rect& area, screen_context& ctx);
-		void draw_slot(renderer& target, screen_context& ctx, const rect& cell, int equip_position, bool weapon);
+		void draw_slot(renderer& target, screen_context& ctx, const rect& cell, int equip_position, bool weapon, bool hovered);
 		// draws the selected category's stat rows inside one column's pane
 		void draw_stat_column(renderer& target, screen_context& ctx, pane_side side, int category_index);
 
@@ -374,6 +373,7 @@ namespace hb::client
 		dropdown m_cat_left;
 		dropdown m_cat_right;
 		two_pane m_stat_panes; // the two columns' bordered boxes, each owning its scroll
+		label_value_row m_stat_line; // every stat line in both columns (its value widths memoised there)
 		bool m_stats_init = false;
 		// the starting categories (Attributes, Combat by default) and the callback that reports a switch back
 		int m_initial_cat_left = 0;

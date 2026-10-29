@@ -3,7 +3,7 @@
 _Part of the decisions ledger - update it here when this decision evolves. Index: `.claude/design/decisions.md`.
 Implementation rationale for `world_runtime.cpp`'s `handle_chat`, `reject_chat`, `jumble_chat_text` and
 `broadcast_chat`; the design (channels, the dead-player rule, the moderation log, rate limit) is
-`.claude/design/plans/completed/chat_system.md`, and Confuse Language's spec is `plans/spells.md` 4.50 item 22.
+`.claude/design/plans/completed/chat_system.md`, and Confuse Language's spec is `plans/partial/spells.md` 4.50 item 22.
 Moved (condensed) from code comments by the 2026-09-28 short-comments sweep; the code keeps a one-line summary._
 
 ## refusals and audiences

@@ -1,6 +1,6 @@
 # icon audit - Material Icons Outlined vs what the client draws today
 
-> **THIS IS A REVIEW, NOT A PLAN.** It is evidence gathered on 2026-09-04 against the working tree on
+> **THIS IS A REVIEW, NOT A PLAN** (kept under `plans/` because `shapes_and_icons.md` cites it; indexed in `plans.md`). It is evidence gathered on 2026-09-04 against the working tree on
 > `dev-0.0.3-chat-system`. Nothing here has been implemented and nothing here is scheduled. Every claim
 > carries a `file:line`; claims that are inference rather than something read are marked **(inferred)**.
 > The project manager routes any fix.

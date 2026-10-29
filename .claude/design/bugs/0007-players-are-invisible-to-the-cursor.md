@@ -1,5 +1,7 @@
 # 0007 - other PLAYERS are invisible to the cursor: no nameplate, no target, no attack
 
+> **Status (2026-10-29, HB-0773 sweep): FIXED (code evidence) - remote players are picked: `pick.is_player` in `in_game_screen_interaction.cpp`, `world_entity_is_player`. Not re-run live.**
+
 Logged 2026-09-04 by the `client` agent while investigating a say-bubble report, then widened
 2026-09-04 after the user asked whether player-to-player interaction had been filed. It had not - only
 its narrowest symptom had. Confirmed live with a positive control.

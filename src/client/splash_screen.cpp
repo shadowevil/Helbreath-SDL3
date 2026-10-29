@@ -41,7 +41,7 @@ namespace hb::client
 
 	void splash_screen::render(renderer& target)
 	{
-		target.clear(background_color);
+		target.clear(ui_colors::screen_backdrop);
 		m_context.ui_screens[ui_screens::splash].draw_tinted(target, 0, 0, 0,
 		                                                     ui_colors::at_alpha(untinted_color, logo_alpha(m_elapsed)));
 	}

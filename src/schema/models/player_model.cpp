@@ -8,7 +8,7 @@
 #include <string>
 
 // player - accounts, characters and their belongings: schema only, no seed, rebuilt by dropping it in development. Points
-// into world (ensured after it); gamedata points in here (.claude/design/plans/mysql_transition.md sect. 2.6).
+// into world (ensured after it); gamedata points in here (.claude/design/plans/completed/mysql_transition.md sect. 2.6).
 
 namespace hb::shared::schema::models
 {

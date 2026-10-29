@@ -1,5 +1,7 @@
 # 0005 - the "lost connection while entering the world" dialog cannot be dismissed
 
+> **Status (2026-10-29, HB-0773 sweep): FIXED - every popup, disconnect included, has a clickable button that leaves to the menu (HB-0316, done). Code read, not re-run live.**
+
 Logged 2026-09-04, found by the `test` agent during the chat system's phase 7 verification. Not
 being fixed now because it is unrelated to the chat work that found it.
 

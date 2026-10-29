@@ -113,7 +113,7 @@ namespace hb::client::ui_colors
 	inline constexpr color chat_faction{217, 122, 122, 255};     // #d97a7a - a faction line
 	inline constexpr color chat_faction_own{229, 108, 108, 255}; // #e56c6c - a faction line you spoke
 	inline constexpr color chat_say{236, 231, 219, 255};         // #ece7db - the say channel
-	// The overhead spell-name cast announcement (.claude/design/plans/spells.md 4.11), read out of the
+	// The overhead spell-name cast announcement (.claude/design/plans/partial/spells.md 4.11), read out of the
 	// original's chat type 41 draw color rather than picked (see decisions/ui-palette.md).
 	inline constexpr color chat_cast{255, 80, 80, 255};          // #ff5050 - a cast announcement
 
@@ -207,7 +207,7 @@ namespace hb::client::ui_colors
 	// the grey completion after a typed command (Tab takes it): the say ink, faded so it reads as not yet typed
 	inline constexpr color ghost_text{chat_say.r, chat_say.g, chat_say.b, 110};
 
-	// REMAKE: the five spell elements (.claude/design/plans/spells.md 4.27, renamed/completed by 4.73b),
+	// REMAKE: the five spell elements (.claude/design/plans/partial/spells.md 4.27, renamed/completed by 4.73b),
 	// shared by the spell book row and the floating damage number.
 	inline constexpr color element_earth{143, 160, 90, 255};      // #8fa05a
 	inline constexpr color element_lightning{169, 201, 220, 255}; // #a9c9dc
@@ -239,7 +239,7 @@ namespace hb::client::ui_colors
 		}
 	}
 
-	// REMAKE: the spell book's circle strip (.claude/design/plans/spells.md 4.25) - plain text, not buttons,
+	// REMAKE: the spell book's circle strip (.claude/design/plans/partial/spells.md 4.25) - plain text, not buttons,
 	// so its states are font colors rather than the kit's three art frames.
 	inline constexpr color circle_normal{150, 138, 116, 255};
 	inline constexpr color circle_hover = panel_body;
@@ -320,6 +320,12 @@ namespace hb::client::ui_colors
 	inline constexpr color icon_button_fill_pressed = at_alpha(warm_shade_hover, 235);
 	// A text field's placeholder.
 	inline constexpr color input_placeholder = secondary_ink;
+	// HB-0772: an item stack's count (draw_stack_count: the bag, mail attachments), the kit gold
+	inline constexpr color stack_count = gold_label;
+	// HB-0772: an empty list's notice (draw_empty_notice), the placeholder's stone grey
+	inline constexpr color empty_notice = secondary_ink;
+	// HB-0772: a placeholder row's dashed rim and its muted line (draw_placeholder_frame), the greyed ink
+	inline constexpr color placeholder_rim = checkbox_ink_disabled;
 	// A conversation bubble: the dark field, a stone rim for the other side and a gold one for your own, the sender's
 	// name in the panel ink (gold for you) and its time dim.
 	inline constexpr color bubble_fill = field_well;
@@ -404,10 +410,8 @@ namespace hb::client::ui_colors
 	inline constexpr color item_slot_border_accent{150, 120, 84, 255};
 	inline constexpr color item_slot_border_hot = gold_title;
 	inline constexpr color item_slot_locked_fill = pane_fill;
-	// the veil over a window's content while a dragged item is over it (the shop's Sell list)
+	// the veil over a drop target while a dragged item is over it (draw_drop_cue: the shop's Sell list, the inbox)
 	inline constexpr color drop_veil{6, 6, 8, 165};
-	// the mailbox's inbox veil is a touch lighter, so the letter list under it still reads
-	inline constexpr color drop_veil_inbox{drop_veil.r, drop_veil.g, drop_veil.b, 150};
 	// the HUD mail icon's arrival flash (HB-0605)
 	inline constexpr color mail_flash_glow{255, 232, 168, 255};
 
@@ -432,19 +436,16 @@ namespace hb::client::ui_colors
 	inline constexpr color count_readout_fill{22, 20, 18, 235};
 	inline constexpr color count_readout_border{110, 100, 84, 255};
 	inline constexpr color count_readout_text{232, 224, 206, 255};
-	inline constexpr color shop_drop_banner{212, 200, 180, 205};
 	inline constexpr color shop_durability_ok{176, 198, 150, 255};
 	// the shop confirm popup's item name
 	inline constexpr color shop_confirm_name{224, 214, 190, 255};
-	// the character sheet: the banner's three lines, the stat columns, the slot washes, the Level-Up glow (additive;
+	// the character sheet: the banner's three lines, the stat columns, the Level-Up glow (additive;
 	// its alpha rides the pulse; the HUD's Character button shares it) and the shadow under its status text
 	inline constexpr color sheet_banner_name{238, 224, 188, 255};
 	inline constexpr color sheet_banner_subtitle{176, 166, 146, 255};
 	inline constexpr color sheet_banner_location{158, 168, 150, 255};
 	inline constexpr color sheet_stat_label{188, 180, 160, 255};
 	inline constexpr color sheet_stat_value{238, 234, 224, 255};
-	inline constexpr color sheet_slot_hover{255, 240, 210, 55};
-	inline constexpr color sheet_slot_blocked{0, 0, 0, 150};
 	inline constexpr color sheet_status_shadow{16, 16, 18, 255};
 	inline constexpr color level_up_glow{255, 232, 168, 255};
 	// the HUD bar's level number (a warm near-white under ADD blend) and its map name (parchment over the wood)
@@ -502,13 +503,9 @@ namespace hb::client::ui_colors
 	inline constexpr color minimap_player_marker{255, 80, 80, 255};
 	// An item whose display id the catalog cannot resolve draws a small magenta square, loud on purpose.
 	inline constexpr color missing_icon_magenta{255, 0, 255, 255};
-	// The Settings screen: a dim cool veil so its panels read over the busy backdrop, the nav column's fill, its
-	// selected entry and edge, the dark well behind a preview sample, and the dim strip behind the preview track bars.
+	// The Settings screen: a dim cool veil so its panels read over the busy backdrop, and the dim strip behind the
+	// preview track bars (its nav is the kit row list, its sample fields the kit field box: HB-0772).
 	inline constexpr color settings_scrim{6, 8, 12, 150};
-	inline constexpr color settings_sidebar_fill{24, 22, 28, 170};
-	inline constexpr color settings_sidebar_selected_fill{60, 52, 40, 220};
-	inline constexpr color settings_sidebar_edge{50, 46, 54, 180};
-	inline constexpr color settings_preview_field_fill{30, 28, 34, 235};
 	inline constexpr color settings_preview_strip{14, 16, 22, 210};
 	// Text drawn without a shadow (alpha 0 draws none).
 	inline constexpr color no_shadow = transparent_black;

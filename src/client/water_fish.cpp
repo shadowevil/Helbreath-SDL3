@@ -20,7 +20,7 @@ namespace hb::client
 	namespace
 	{
 		// Units are map px and seconds. Every number below is the preview's (template.tpl, the user's locked look,
-		// plans/water_and_fish.md) unless its comment says otherwise.
+		// plans/completed/water_and_fish.md) unless its comment says otherwise.
 		constexpr float pi = std::numbers::pi_v<float>;
 		constexpr float two_pi = 2.0f * pi;
 		constexpr float deepest_phase = pi / 2.0f; // sin = 1: the depth cycle's bottom

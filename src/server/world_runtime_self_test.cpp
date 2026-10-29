@@ -1897,7 +1897,7 @@ namespace hb::server
 		namespace net = hb::shared::net;
 		hb::shared::util::self_test_checks check;
 
-		// THE CURVE at the shipped dials (plans/bows_and_arrows.md sect. 2 table): whole percents, as the plan rounds.
+		// THE CURVE at the shipped dials (plans/completed/bows_and_arrows.md sect. 2 table): whole percents, as the plan rounds.
 		const ranged_config dials;
 		const auto percent_at = [&dials](double distance)
 		{

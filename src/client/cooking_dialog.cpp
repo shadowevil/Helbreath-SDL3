@@ -49,12 +49,12 @@ namespace hb::client
 	{
 		const int button_h = m_cook.frame_size().height;
 		const int bottom_row_w = kit_button::row_width(action_row(), button_gap);
-		m_content_w = std::max(min_content_width, bottom_row_w + 2 * footer_pad);
+		m_content_w = std::max(min_content_width, bottom_row_w + 2 * footer_band_pad);
 		const int count = static_cast<int>(m_view.recipes.size());
 		const int list_h = content_pad + count * (card_height + card_gap) + content_pad;
 		const int bar_h = labelled_progress_bar_height(ctx.dialog_font_label);
-		m_footer_h = footer_pad + ctx.dialog_font_label.get_line_height() + footer_row_gap + bar_h + footer_row_gap
-		             + field_h + footer_row_gap + bar_h + footer_row_gap + button_h + footer_pad;
+		m_footer_h = footer_band_pad + ctx.dialog_font_label.get_line_height() + footer_row_gap + bar_h + footer_row_gap
+		             + field_h + footer_row_gap + bar_h + footer_row_gap + button_h + footer_band_pad;
 		m_content_h = std::max(list_h, ctx.dialog_font_regular.get_line_height() + 2 * content_pad);
 		set_content_size(m_content_w, std::min(m_content_h, max_content_height) + m_footer_h, ctx);
 		center_in_window(ctx);
@@ -119,19 +119,34 @@ namespace hb::client
 				text.requires_text = lang::format("cooking.requires_skill",
 				                                  {m_view.skill_name, std::to_string(recipe.required_skill)});
 			}
-			text.inputs.resize(recipe.inputs.size());
+			bool changed = text.haves.size() != recipe.inputs.size();
+			text.haves.resize(recipe.inputs.size(), unbuilt);
 			for (std::size_t k = 0; k < recipe.inputs.size(); ++k)
 			{
 				const int have = held_of(recipe.inputs[k]);
-				if (text.inputs[k].have == have)
+				changed = changed || text.haves[k] != have;
+				text.haves[k] = have;
+			}
+			if (!changed)
+			{
+				continue;
+			}
+			text.inputs_markup.clear();
+			text.input_texts.clear();
+			for (std::size_t k = 0; k < recipe.inputs.size(); ++k)
+			{
+				const int have = text.haves[k];
+				if (k > 0)
 				{
-					continue;
+					text.inputs_markup += input_separator;
 				}
-				card_input& line = text.inputs[k];
-				line.have = have;
-				line.text = lang::format("cooking.input_line", {recipe.inputs[k].name, std::to_string(have),
-				                                                std::to_string(recipe.inputs[k].need)});
-				line.width = label.measure_text(line.text);
+				text.inputs_markup += rich_text::ink_open(have >= recipe.inputs[k].need ? ui_colors::panel_body
+				                                                                         : ui_colors::status_feed_warning);
+				text.inputs_markup += "{" + std::to_string(k) + "}";
+				text.inputs_markup += rich_text::ink_close;
+				text.input_texts.push_back(lang::format(
+					"cooking.input_line",
+					{recipe.inputs[k].name, std::to_string(have), std::to_string(recipe.inputs[k].need)}));
 			}
 		}
 	}
@@ -196,8 +211,7 @@ namespace hb::client
 		font& label = ctx.dialog_font_label;
 		if (m_view.recipes.empty())
 		{
-			ctx.dialog_font_regular.draw_text_centered(target, lang::get("cooking.none"), area.x, area.width,
-			                                           m_page_top + content_pad, ui_colors::panel_hint);
+			draw_empty_notice(target, m_empty_notice, lang::get("cooking.none"), ctx, area);
 			return;
 		}
 		refresh_card_text(ctx);
@@ -215,22 +229,21 @@ namespace hb::client
 			m_item_row.draw(target, ctx, card, recipe.output, 0, false, item_row::inner_right(card),
 			                m_rows.state_of(index), false,
 			                recipe_available(recipe) ? ui_colors::shop_name : ui_colors::panel_hint);
-			int line_x = item_row::text_x(card);
+			const int line_x = item_row::text_x(card);
 			const int line_y = item_row::second_line_top(card, bold.get_line_height());
+			card_text& text = m_card_text[i];
 			if (!skilled)
 			{
-				label.draw_text(target, m_card_text[i].requires_text, line_x, line_y, ui_colors::status_feed_warning);
+				label.draw_text(target, text.requires_text, line_x, line_y, ui_colors::status_feed_warning);
 				continue;
 			}
-			// "name held/needed" per input, red when the bag is short
-			for (std::size_t k = 0; k < recipe.inputs.size(); ++k)
-			{
-				const card_input& input = m_card_text[i].inputs[k];
-				label.draw_text(target, input.text, line_x, line_y,
-				                input.have >= recipe.inputs[k].need ? ui_colors::panel_body
-				                                                    : ui_colors::status_feed_warning);
-				line_x += input.width + input_gap;
-			}
+			// "name held/needed" per input, red when the bag is short: one laid-out line of ink runs
+			const rich_text::faces input_faces{label};
+			const rich_text::block& laid = text.inputs_line.layout(text.inputs_markup, text.input_texts,
+			                                                       rich_text::all_syntax, input_faces,
+			                                                       rich_text::unwrapped_width);
+			rich_text::draw(target, laid, input_faces, line_x, rich_text::unwrapped_width, static_cast<float>(line_y),
+			                rich_text::align::left, ui_colors::panel_body, ui_colors::no_shadow, full_opacity);
 		}
 	}
 
@@ -297,10 +310,10 @@ namespace hb::client
 	{
 		const int label_h = ctx.dialog_font_label.get_line_height();
 		const int bar_h = labelled_progress_bar_height(ctx.dialog_font_label);
-		m_info_y = footer.y + footer_pad;
-		m_info_right = footer.x + footer.width - footer_pad;
-		const int chance_y = m_info_y + label_h + footer_row_gap;
-		m_chance_bar = measure_labelled_progress_bar(rect{footer.x + footer_pad, chance_y, footer.width - 2 * footer_pad, bar_h},
+		// the info line's own band: the can-make count pins to its right end
+		m_info_band = rect{footer.x, footer.y + footer_band_pad, footer.width, label_h};
+		const int chance_y = m_info_band.y + label_h + footer_row_gap;
+		m_chance_bar = measure_labelled_progress_bar(rect{footer.x + footer_band_pad, chance_y, footer.width - 2 * footer_band_pad, bar_h},
 		                                             ctx.dialog_font_label);
 		const int count_row_y = chance_y + bar_h + footer_row_gap;
 		const int max_w = m_max.frame_size().width;
@@ -310,7 +323,7 @@ namespace hb::client
 		m_max.place(group_x + count_w + max_gap, count_row_y + (field_h - m_max.frame_size().height) / 2);
 
 		const int bar_y = count_row_y + field_h + footer_row_gap;
-		m_bar = measure_labelled_progress_bar(rect{footer.x + footer_pad, bar_y, footer.width - 2 * footer_pad, bar_h},
+		m_bar = measure_labelled_progress_bar(rect{footer.x + footer_band_pad, bar_y, footer.width - 2 * footer_band_pad, bar_h},
 		                                      ctx.dialog_font_label);
 
 		const int button_y = bar_y + bar_h + footer_row_gap;
@@ -415,7 +428,8 @@ namespace hb::client
 			m_can_make_width = label.measure_text_drawn(target, m_can_make_text);
 		}
 		// right-aligned to the panel's content edge
-		label.draw_text(target, m_can_make_text, m_info_right - m_can_make_width, m_info_y, ui_colors::panel_body);
+		draw_footer_text(target, label, m_can_make_text, m_info_band, footer_edge::right, ui_colors::panel_body,
+		                 m_can_make_width);
 		const int percent =
 			recipe != nullptr ? hb::shared::game::profession_harvest_chance_percent(m_view.skill, recipe->required_skill) : 0;
 		if (percent != m_chance_percent)

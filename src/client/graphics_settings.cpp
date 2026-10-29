@@ -90,7 +90,7 @@ namespace hb::client
 				graphics.value("light_tone", client_config::name_of(light_tone_names, settings.light_tone_choice)),
 				settings.light_tone_choice, "light_tone");
 			// the retired "damage_numbers_decorative" / "damage_numbers_sprite_font" keys are ignored and
-			// dropped on the next save: combat text has one face per tier now (plans/font_overhaul.md)
+			// dropped on the next save: combat text has one face per tier now (plans/completed/font_overhaul.md)
 			// the retired bool "antialiasing" key migrates on load (true -> full world anti-aliasing, false -> none)
 			// and is dropped on the next save
 			const int migrated_world_aa = graphics.value("antialiasing", false) ? aa_strength_full : aa_strength_off;

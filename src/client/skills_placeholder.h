@@ -4,7 +4,7 @@
 
 #include <array>
 
-// PLACEHOLDER (HB-0487, HB-0534): the Skills tab's rows, until skills are built (.claude/design/plans/skills.md
+// PLACEHOLDER (HB-0487, HB-0534): the Skills tab's rows, until skills are built (.claude/design/plans/partial/skills.md
 // sect. 7). The Mastery tab reads the server roster (HB-0489); this tab only shows four unnamed draft rows under
 // their group headings, read by skills_dialog alone. No names, costs or requirements are invented here.
 namespace hb::client::skills_placeholder

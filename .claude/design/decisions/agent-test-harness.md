@@ -1,6 +1,6 @@
 # agent test harness
 
-_Split out of `.claude/design/decisions.md` to keep the ledger lean; this is still part of the decisions ledger - update it here when this decision evolves. Index: `.claude/design/decisions.md`._
+_Index: `.claude/design/decisions.md`._
 
 
 Claude drives the running CLIENT for testing EXCLUSIVELY through the MCP "agent bridge" (user rule,

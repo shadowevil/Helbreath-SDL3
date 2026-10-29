@@ -70,7 +70,7 @@ namespace hb::server
 			return place_field_fault(outcome);
 		case game::outcome_kind::teleport:
 			// Nothing to check on the row - Recall (#12) derives its destination from the subject's faction
-			// rather than authoring one (plans/spells.md 4.50 item 6).
+			// rather than authoring one (plans/partial/spells.md 4.50 item 6).
 			return {};
 		case game::outcome_kind::teleport_to_aim:
 			// No columns either (Teleport, HB-0411): the aim names the destination; the pairing with a
@@ -105,7 +105,7 @@ namespace hb::server
 
 	std::string_view spell_service::cosmetic_outcome_fault(const spell_outcome_def& outcome)
 	{
-		// Conditional on whether the row still draws (plans/spells.md 4.50 item 4, Celebrating Light) - see
+		// Conditional on whether the row still draws (plans/partial/spells.md 4.50 item 4, Celebrating Light) - see
 		// spell_service.h's cosmetic_outcome_draws. Do not re-tighten to the old unconditional refusal.
 		if (!cosmetic_outcome_draws(outcome.beat_mode))
 		{
@@ -300,7 +300,7 @@ namespace hb::server
 			status.internal_name = status_columns.text(record, "internal_name");
 			status.positive = status_columns.integer(record, "positive") != 0;
 			status.exclusive_group = static_cast<int>(status_columns.integer(record, "exclusive_group"));
-			// Checked against the enum, not copied through (hard rule 9; plans/spells.md 4.81/3913) - a u8 cast
+			// Checked against the enum, not copied through (hard rule 9; plans/partial/spells.md 4.81/3913) - a u8 cast
 			// used to wrap an unknown code onto a named policy. An unnamed policy now disables the whole status.
 			const std::int64_t authored_reapply_policy = status_columns.integer(record, "reapply_policy");
 			if (!game::is_known_reapply_policy(authored_reapply_policy))
@@ -325,7 +325,7 @@ namespace hb::server
 			// nothing".
 			status.breaks_on_cast = status_columns.integer(record, "breaks_on_cast") != 0;
 			status.breaks_on_attack = status_columns.integer(record, "breaks_on_attack") != 0;
-			// legacy world 0116 (plans/spells.md 4.79): 0 = does not persist, the ruling's default.
+			// legacy world 0116 (plans/partial/spells.md 4.79): 0 = does not persist, the ruling's default.
 			status.persists_through_death = status_columns.integer(record, "persists_through_death") != 0;
 			// legacy world 0101 system-spell columns (4.50), each 0 by default;
 			// cast_success_modifier_pct is deliberately not read (no author since 0106).
@@ -340,7 +340,7 @@ namespace hb::server
 				// A pre-CHECK database can hold a 0 or negative factor, which divides by zero in status_gates.
 				m_report.fault("spells: status '{}' (id {}) authors speed_modifier_factor {} - clamped to {}. A "
 				             "factor at or below zero is an infinite action time, not immobility; use "
-				             "blocks_move / blocks_attack for that (.claude/design/plans/spells.md 4.39)",
+				             "blocks_move / blocks_attack for that (.claude/design/plans/partial/spells.md 4.39)",
 				             status.internal_name, status.id, authored_speed, status.speed_modifier_factor);
 			}
 			// NEITHER PROTECTION NOR THE DAMAGE FACTOR IS READ HERE, and that is not an omission: both moved off
@@ -385,7 +385,7 @@ namespace hb::server
 			{
 				m_report.fault("spells: status '{}' (id {}) authors a damage modifier on retired damage type {} - no hit "
 				             "carries a retired type since legacy world 0112, so this row reduces and scales nothing "
-				             "(.claude/design/plans/spells.md 4.73b)",
+				             "(.claude/design/plans/partial/spells.md 4.73b)",
 				             owner->second.internal_name, owner->second.id, aspect);
 			}
 			// Clamped and said out loud (bug 0018's silent-clamp shape) - above 100 would flip the scale's sign
@@ -397,7 +397,7 @@ namespace hb::server
 			{
 				m_report.fault("spells: status '{}' (id {}) authors protection_pct {} on damage type {} - clamped "
 				             "to {}. Only PROTECTION is implemented ({}..{}); above {} would amplify the hit "
-				             "instead of blunting it (.claude/design/plans/spells.md 4.39)",
+				             "instead of blunting it (.claude/design/plans/partial/spells.md 4.39)",
 				             owner->second.internal_name, owner->second.id, authored_protection, aspect,
 				             modifier.protection_pct, game::magic_protection_pct_none,
 				             game::magic_protection_pct_immune, game::magic_protection_pct_immune);
@@ -461,7 +461,7 @@ namespace hb::server
 			{
 				m_report.fault("spells: outcome {} authors emits_beats {} which is not a known beat mode "
 				             "({} = none, {} = per tile, {} = one beat at the aim, {} = direct tiles only) - "
-				             "drawn per tile (.claude/design/plans/spells.md 4.42)",
+				             "drawn per tile (.claude/design/plans/partial/spells.md 4.42)",
 				             outcome.id, authored_beat_mode, static_cast<int>(beat_draw_mode::none),
 				             static_cast<int>(beat_draw_mode::per_tile),
 				             static_cast<int>(beat_draw_mode::single_at_aim),
@@ -476,7 +476,7 @@ namespace hb::server
 			{
 				m_report.fault("spells: outcome {} authors strike_count {} - clamped to {}. Each strike is one "
 				             "beat and one spell_cast_resolved carries at most {} of them, so a larger count "
-				             "cannot be drawn however it resolves (.claude/design/plans/spells.md 4.48)",
+				             "cannot be drawn however it resolves (.claude/design/plans/partial/spells.md 4.48)",
 				             outcome.id, authored_strike_count, outcome.strike_count, max_strike_count);
 			}
 			// No upper clamp on scatter: it multiplies no list and
@@ -490,7 +490,7 @@ namespace hb::server
 			{
 				m_report.fault("spells: outcome {} authors strike_step_ms {} - clamped to {}. A beat offset "
 				             "rides the wire as a u16, so a single strike's step cannot exceed the whole "
-				             "field (.claude/design/plans/spells.md 4.48)",
+				             "field (.claude/design/plans/partial/spells.md 4.48)",
 				             outcome.id, authored_strike_step_ms, outcome.strike_step_ms);
 			}
 			// A corridor has no anchor to scatter around, so multi-strike on a line target is repaired rather
@@ -501,7 +501,7 @@ namespace hb::server
 				m_report.fault("spells: outcome {} authors strike_count {} / scatter_radius {} on a "
 				             "line_caster_to_target - multi-strike scatters around ONE anchor point and a "
 				             "corridor has none, so the pair is ignored and the row keeps its corridor "
-				             "(.claude/design/plans/spells.md 4.48)",
+				             "(.claude/design/plans/partial/spells.md 4.48)",
 				             outcome.id, outcome.strike_count, outcome.scatter_radius);
 				outcome.strike_count = strike_count_single;
 				outcome.scatter_radius = scatter_radius_none;
@@ -520,7 +520,7 @@ namespace hb::server
 					m_report.fault("spells: outcome {} authors radius {} on a line_caster_to_target - clamped "
 					             "to {}. A corridor pays a splash square at every step, so one square larger "
 					             "than the whole beat schedule is a footprint no cast could draw "
-					             "(.claude/design/plans/spells.md 4.50)",
+					             "(.claude/design/plans/partial/spells.md 4.50)",
 					             outcome.id, authored_line_splash, outcome.radius);
 				}
 			}
@@ -560,7 +560,7 @@ namespace hb::server
 					m_report.fault("spells: outcome {} authors a {} field of {} cell(s) - placement stops at {}, "
 					             "so the field will be TRUNCATED to the first {} tiles it reaches and will not "
 					             "be the shape this row describes. Every cell is its own wire message "
-					             "(.claude/design/plans/ground_fields.md 9)",
+					             "(.claude/design/plans/completed/ground_fields.md 9)",
 					             outcome.id, outcome.field_shape == ground_field_shape::wall ? "wall" : "rect",
 					             authored_cells, max_field_cells, max_field_cells);
 				}
@@ -673,12 +673,12 @@ namespace hb::server
 			spell.target_kind = static_cast<int>(spell_columns.integer(record, "target_kind"));
 			spell.area_shape = static_cast<int>(spell_columns.integer(record, "area_shape"));
 			// Legacy display column - overwritten after this loop by display_element_of(aspects) once the
-			// damage model is seeded (legacy world 0112; plans/spells.md 4.73b); survives as the unseeded fallback.
+			// damage model is seeded (legacy world 0112; plans/partial/spells.md 4.73b); survives as the unseeded fallback.
 			spell.element = static_cast<int>(spell_columns.integer(record, "element"));
 			spell.category = static_cast<int>(spell_columns.integer(record, "category"));
 			spell.required_int = static_cast<int>(spell_columns.integer(record, "required_int"));
 			spell.required_level = static_cast<int>(spell_columns.integer(record, "required_level"));
-			// First requirement that is neither INT nor level (legacy world 0096; plans/spells.md 4.50 item 8).
+			// First requirement that is neither INT nor level (legacy world 0096; plans/partial/spells.md 4.50 item 8).
 			// 0 = no requirement, exactly what all shipped rows mean.
 			spell.required_spirit = static_cast<int>(spell_columns.integer(record, "required_spirit"));
 			// NULL = no item (keyed to items, like gameobject_use_rules.required_item_id); HB-0388.
@@ -702,7 +702,7 @@ namespace hb::server
 			{
 				m_report.fault("spells: '{}' (id {}) authors beat_step_ms {} - clamped to {}. The ramp rides the "
 				             "wire as spell_beat.offset_ms, a u16, so a step outside 0..{} cannot describe even "
-				             "a one-tile schedule (.claude/design/plans/spells.md 4.45)",
+				             "a one-tile schedule (.claude/design/plans/partial/spells.md 4.45)",
 				             spell.spell_name, spell.id, authored_beat_step_ms, spell.beat_step_ms,
 				             max_beat_offset_ms);
 			}
@@ -829,7 +829,7 @@ namespace hb::server
 				spell.aspects = game::magic_pass_aspects();
 			}
 			m_report.severe("spells: hb_world holds no `elemental` damage group - this server's "
-			           "damage model needs hb_world {} (.claude/design/plans/spells.md 4.73b). Running DEGRADED: every "
+			           "damage model needs hb_world {} (.claude/design/plans/partial/spells.md 4.73b). Running DEGRADED: every "
 			           "spell carries {{magic, elemental}} and shows its legacy spells.element, so Magic "
 			           "Protection still reduces every spell and Berserk still doubles every swing, but no "
 			           "element-keyed rule can match anything until the migration is applied",
@@ -867,7 +867,7 @@ namespace hb::server
 					m_report.fault("spells: damage type '{}' (id {}) has a parent chain deeper than {} - either the "
 					             "forest grew past what this loader walks, or aspects.parent_id holds a CYCLE. The "
 					             "walk is bounded so this cannot hang the boot, but the ancestors past the bound "
-					             "are not carried (.claude/design/plans/spells.md 4.73b)",
+					             "are not carried (.claude/design/plans/partial/spells.md 4.73b)",
 					             node.internal_name, id, game::max_aspect_parent_depth);
 				}
 			}
@@ -880,7 +880,7 @@ namespace hb::server
 				if (!found.has_value() || *found != static_cast<int>(parent))
 				{
 					m_report.severe("spells: hb_world `aspects` does not place damage type {} under {} (it reads {}) - "
-					           "the damage model (.claude/design/plans/spells.md 4.73b) requires that parent, and the "
+					           "the damage model (.claude/design/plans/partial/spells.md 4.73b) requires that parent, and the "
 					           "server's fixed hit sets for a swing and a status tick assume it",
 					           static_cast<int>(type), static_cast<int>(parent),
 					           found.has_value() ? std::to_string(*found) : std::string("no such row"));
@@ -937,7 +937,7 @@ namespace hb::server
 						if (!game::is_elemental_pass(declared_closure))
 						{
 							m_report.fault("spells: '{}' (id {}) declares damage type {}, which is not an element - "
-							             "a spell carries an element and never Physical (.claude/design/plans/spells.md "
+							             "a spell carries an element and never Physical (.claude/design/plans/partial/spells.md "
 							             "4.73b), so the declaration is IGNORED",
 							             spell.spell_name, spell.id, aspect_id);
 							continue;
@@ -997,7 +997,7 @@ namespace hb::server
 			};
 			log::info("spells: damage model seeded ({} type node(s)) - spells by element: magic {}, earth {}, "
 			          "lightning {}, fire {}, ice {}; {} now display differently from their legacy spells.element "
-			          "(.claude/design/plans/spells.md 4.73b)",
+			          "(.claude/design/plans/partial/spells.md 4.73b)",
 			          m_aspects.size(), count_of(game::damage_element::magic), count_of(game::damage_element::earth),
 			          count_of(game::damage_element::lightning), count_of(game::damage_element::fire),
 			          count_of(game::damage_element::ice), relabelled);
@@ -1066,7 +1066,7 @@ namespace hb::server
 		namespace game = hb::shared::game;
 
 		const aspect_parent_lookup parent_of{forest};
-		// No floor (plans/spells.md 4.73b): an empty declaration is an empty set. The union de-duplicates, so
+		// No floor (plans/partial/spells.md 4.73b): an empty declaration is an empty set. The union de-duplicates, so
 		// two declared elements share one `elemental`.
 		game::aspect_set carried;
 		for (const int start : declared)
@@ -1120,7 +1120,7 @@ namespace hb::server
 		hb::shared::util::self_test_checks check;
 		const auto sound = [](const spell_outcome_def& outcome) { return outcome_fault(outcome).empty(); };
 
-		// The conditional rule this test exists for (plans/spells.md 4.50 item 4): a cosmetic `none` row (like
+		// The conditional rule this test exists for (plans/partial/spells.md 4.50 item 4): a cosmetic `none` row (like
 		// Celebrating Light) must survive since it is the only shape that draws and applies nothing.
 		spell_outcome_def firework;
 		firework.kind = static_cast<int>(game::outcome_kind::none);
@@ -1241,7 +1241,7 @@ namespace hb::server
 		const auto code = [](game::damage_type type) { return static_cast<int>(type); };
 
 		// The 0112 forest, as a fixture rather than read from a database - the contract the seed was written
-		// against (plans/spells.md 4.73b), not a claim to be the seed (self_test_seeded_aspect_sets checks that).
+		// against (plans/partial/spells.md 4.73b), not a claim to be the seed (self_test_seeded_aspect_sets checks that).
 		const std::unordered_map<int, aspect_node> forest = {
 			{code(game::damage_type::earth), {"earth", code(game::damage_type::elemental)}},
 			{code(game::damage_type::lightning), {"lightning", code(game::damage_type::elemental)}},

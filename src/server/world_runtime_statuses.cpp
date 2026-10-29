@@ -25,7 +25,7 @@ namespace hb::server
 
 	namespace units = hb::shared::units;
 
-	// --- spells (.claude/design/plans/spells.md) ---
+	// --- spells (.claude/design/plans/partial/spells.md) ---
 
 	world_runtime::status_gates world_runtime::gates_of(const std::vector<active_status>& statuses) const
 	{
@@ -405,7 +405,7 @@ namespace hb::server
 		return candidate > current;
 	}
 
-	// --- statuses (.claude/design/plans/spell_effects.md sect. 7) ---
+	// --- statuses (.claude/design/plans/partial/spell_effects.md sect. 7) ---
 
 	bool world_runtime::apply_status(status_carrier carrier, std::vector<active_status>& statuses,
 	                                 const status_effect_definition& status, int magnitude, int duration_ms,

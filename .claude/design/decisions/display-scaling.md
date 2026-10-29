@@ -1,6 +1,6 @@
 # display scaling, upscaling, and the graphics settings object (DECIDED 2026-06-15)
 
-_Split out of `.claude/design/decisions.md` to keep the ledger lean; this is still part of the decisions ledger - update it here when this decision evolves. Index: `.claude/design/decisions.md`._
+_Index: `.claude/design/decisions.md`._
 
 
 How the true-640x480 logical view (see `rendering.md`) reaches modern displays.

@@ -1,10 +1,9 @@
-# creature / npc data + server-side entity systems (PLAN, 2026-06-16, user-directed)
+# creature / npc data + server-side entity systems (BUILT; planned 2026-06-16, user-directed)
 
-_Split out of `.claude/design/decisions.md` to keep the ledger lean; this is still part of the decisions ledger - update it here when this decision evolves. Index: `.claude/design/decisions.md`._
+_Index: `.claude/design/decisions.md`._
 
 
-The plan for bringing creatures/NPCs to life on the server. **DB schema is BUILT** (migrations on
-disk + validated); the code is a phased implementation, not yet started.
+Schema and phases 4a-G2 are BUILT; the entries below are the records (as planned 2026-06-16: schema built, code not yet started).
 
 This is the largest decision area in the ledger, so it is an INDEX: each phase lives in its own
 file under `.claude/design/decisions/creatures-and-npcs/`. Read the one you need, and update a decision

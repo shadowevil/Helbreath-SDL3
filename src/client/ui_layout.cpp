@@ -3,6 +3,7 @@
 #include "content_box.h" // fill_rounded_rect, stroke_rounded_rect
 #include "font.h"
 #include "panel.h" // draw_outline
+#include "screen.h" // screen_context - the empty notice's face
 #include "ui_colors.h"
 
 #include <algorithm>
@@ -35,7 +36,165 @@ namespace hb::client
 		target.fill_rect(rect{footer.x, footer.y, footer.width, footer_rule_thickness}, ui_colors::footer_rule);
 	}
 
+	void label_value_row::draw(renderer& target, font& label_face, std::string_view label, font& value_face,
+	                           std::string_view value, const rect& row, int value_edge, const label_value_style& style)
+	{
+		const bool shadowed = style.shadow.a > 0;
+		const auto run = [&](font& face, std::string_view text, int x, const color& ink)
+		{
+			const int y = row.y + (row.height - face.get_line_height()) / 2;
+			if (shadowed)
+			{
+				face.draw_text_shadowed(target, text, x, y, ink, style.shadow);
+				return;
+			}
+			face.draw_text(target, text, x, y, ink);
+		};
+		run(label_face, label, row.x, style.label_ink);
+		int value_x = value_edge;
+		if (style.align == value_align::right)
+		{
+			value_x -= m_value_widths.get(value_face, 0, value,
+			                              [&] { return value_face.measure_text_drawn(target, value); });
+		}
+		run(value_face, value, value_x, style.value_ink);
+	}
+
+	list_row_line::list_row_line(const rect& row, int left, int right, int line_top, int line_height)
+		: m_row(row)
+		, m_left(left)
+		, m_right(right)
+		, m_line_top(line_top)
+		, m_line_height(line_height)
+	{
+	}
+
+	int list_row_line::lead(int width, int gap)
+	{
+		const int x = m_left;
+		m_left += width + gap;
+		return x;
+	}
+
+	int list_row_line::trail(int width, int gap)
+	{
+		m_right -= width;
+		const int x = m_right;
+		m_right -= gap;
+		return x;
+	}
+
+	int list_row_line::trail_if_name_fits(int width, int gap, int name_width)
+	{
+		if (m_left + name_width + gap + width > m_right)
+		{
+			return not_placed;
+		}
+		return trail(width, gap);
+	}
+
+	void list_row_line::trail_from(int x, int gap)
+	{
+		m_right = std::min(m_right, x - gap);
+	}
+
+	rect list_row_line::name_clip() const
+	{
+		return rect{m_left, m_row.y, std::max(0, m_right - m_left), m_row.height};
+	}
+
+	void list_row_line::draw_name(renderer& target, font& face, std::string_view text, const color& ink,
+	                              const color& shadow) const
+	{
+		target.push_clip(name_clip());
+		face.draw_text_shadowed(target, text, m_left, centre_y(face.get_line_height()), ink, shadow);
+		target.pop_clip();
+	}
+
+	void draw_drop_cue(renderer& target, rich_text::paragraph& cache, std::string_view text, screen_context& ctx,
+	                   const rect& area)
+	{
+		target.fill_rect(area, ui_colors::drop_veil);
+		rich_text::draw_centred_in(target, cache, text, rich_text::all_syntax, ctx.dialog_font_bold, area,
+		                           empty_notice_inset, ui_colors::gold_title, ui_colors::text_shadow);
+	}
+
+	void draw_cooldown_text(renderer& target, font& face, std::string_view text, int x, int y, const color& ink,
+	                        double cooldown)
+	{
+		if (cooldown <= 0.0)
+		{
+			face.draw_text(target, text, x, y, ink);
+			return;
+		}
+		face.draw_text(target, text, x, y, ui_colors::spell_cooldown_shroud);
+		// measured only while cooling: the plain path above is the common one
+		const int text_width = face.measure_text(text);
+		const int revealed = static_cast<int>(std::lround((1.0 - std::min(1.0, cooldown)) * text_width));
+		if (revealed <= 0)
+		{
+			return;
+		}
+		target.push_clip(rect{x + text_width - revealed, y, revealed, face.get_line_height()});
+		face.draw_text(target, text, x, y, ink);
+		target.pop_clip();
+	}
+
+	rect placeholder_inner(const rect& row)
+	{
+		return rect{row.x + placeholder_inset, row.y + placeholder_inset, row.width - 2 * placeholder_inset,
+		            row.height - 2 * placeholder_inset};
+	}
+
+	void draw_placeholder_frame(renderer& target, const rect& row)
+	{
+		draw_dashed_outline(target, placeholder_inner(row), ui_colors::placeholder_rim, placeholder_dash,
+		                    placeholder_gap);
+	}
+
+	rect detail_header_icon(const rect& area, const detail_header_style& style)
+	{
+		return rect{area.x, area.y, style.icon_size, style.icon_size};
+	}
+
+	int detail_header_text_x(const rect& area, const detail_header_style& style)
+	{
+		return style.icon_size > 0 ? area.x + style.icon_size + style.icon_gap : area.x;
+	}
+
+	int draw_detail_header(renderer& target, const rect& area, std::span<const header_line> lines,
+	                       const detail_header_style& style)
+	{
+		const int text_x = detail_header_text_x(area, style);
+		int stacked = 0;
+		for (const header_line& line : lines)
+		{
+			stacked += line.face.get_line_height();
+		}
+		target.push_clip(rect{text_x, area.y, std::max(1, area.x + area.width - text_x), stacked});
+		int y = area.y;
+		for (const header_line& line : lines)
+		{
+			line.face.draw_text_shadowed(target, line.text, text_x, y, line.ink, style.shadow);
+			y += line.face.get_line_height();
+		}
+		target.pop_clip();
+		return std::max(style.icon_size, stacked);
+	}
+
+	void draw_empty_notice(renderer& target, rich_text::paragraph& cache, std::string_view text, screen_context& ctx,
+	                       const rect& box)
+	{
+		rich_text::draw_centred_in(target, cache, text, rich_text::all_syntax, ctx.dialog_font_regular, box,
+		                           empty_notice_inset, ui_colors::empty_notice);
+	}
+
 	// ---------------------------------------------------------------- section headings
+
+	void draw_section_rule(renderer& target, int x, int y, int width)
+	{
+		target.fill_rect(rect{x, y, width, section_rule_thickness}, ui_colors::section_rule);
+	}
 
 	void draw_section_header(renderer& target, font& face, std::string_view text, int x, int y, int width,
 	                         const section_metrics& metrics, section_ink ink)
@@ -48,8 +207,7 @@ namespace hb::client
 		{
 			face.draw_text(target, text, x, y, ui_colors::section_heading);
 		}
-		const int rule_y = y + face.get_line_height() + metrics.rule_gap;
-		target.fill_rect(rect{x, rule_y, width, section_rule_thickness}, ui_colors::section_rule);
+		draw_section_rule(target, x, y + face.get_line_height() + metrics.rule_gap, width);
 	}
 
 	void draw_titled_section(renderer& target, font& face, std::string_view title, const rect& box, const rect& band,
@@ -57,7 +215,7 @@ namespace hb::client
 	{
 		draw_pane_box(target, box, ui_colors::pane_fill_faint);
 		target.fill_rect(band, ui_colors::pane_fill);
-		target.fill_rect(rect{band.x, band.y + band.height, band.width, section_rule_thickness}, ui_colors::section_rule);
+		draw_section_rule(target, band.x, band.y + band.height, band.width);
 		face.draw_text_shadowed(target, title, band.x + title_inset, band.y + (band.height - face.get_line_height()) / 2,
 		                        ui_colors::section_heading, ui_colors::text_shadow);
 	}
@@ -157,6 +315,10 @@ namespace hb::client
 		m_viewport = viewport;
 		m_top_y = top_y;
 		m_item_width = item_width > 0 ? item_width : viewport.width;
+		if (m_pointer_known)
+		{
+			m_hovered = item_at(m_pointer_x, m_pointer_y); // the rows moved under a still cursor
+		}
 	}
 
 	const row_list::entry* row_list::item_entry(int item) const
@@ -235,6 +397,9 @@ namespace hb::client
 	{
 		if (incoming.type == event_type::mouse_move)
 		{
+			m_pointer_x = incoming.x;
+			m_pointer_y = incoming.y;
+			m_pointer_known = true;
 			m_hovered = item_at(incoming.x, incoming.y);
 		}
 	}
@@ -496,6 +661,22 @@ namespace hb::client
 		bar.size = progress_bar_size::labelled;
 		const int height = labelled_progress_bar_height(label_font);
 		bar.track = rect{row.x, row.y + (row.height - height) / 2, row.width, height};
+		return bar;
+	}
+
+	void meter_row::set(int row_width, const progress_bar_layout& row_relative)
+	{
+		m_width = row_width;
+		m_bar = row_relative;
+	}
+
+	progress_bar_layout meter_row::on_row(const rect& row) const
+	{
+		progress_bar_layout bar = m_bar;
+		bar.track.x += row.x;
+		bar.track.y += row.y;
+		bar.readout_right += row.x;
+		bar.readout_y += row.y;
 		return bar;
 	}
 

@@ -1,4 +1,4 @@
-# fishing profession (plan, no code written)
+# fishing profession (BUILT: HB-0715/HB-0730; plan as written 2026-10-21)
 
 Designed 2026-10-21 with the user in a browser simulation built on the water shader preview (source and bake
 scripts in `.claude/scratch/pm/fishing/preview/`, gitignored: `make_fishing_sim.py` builds `fishing_sim.html`). The

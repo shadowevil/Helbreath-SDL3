@@ -743,6 +743,12 @@
     <ClCompile Include="ui_item_row.cpp">
       <Filter>engine\ui\widgets</Filter>
     </ClCompile>
+    <ClCompile Include="ui_message_popup.cpp">
+      <Filter>engine\ui\widgets</Filter>
+    </ClCompile>
+    <ClCompile Include="ui_gold_price.cpp">
+      <Filter>engine\ui\widgets</Filter>
+    </ClCompile>
     <ClCompile Include="ui_conversation.cpp">
       <Filter>engine\ui\widgets</Filter>
     </ClCompile>
@@ -1178,6 +1184,12 @@
       <Filter>engine\ui\widgets</Filter>
     </ClInclude>
     <ClInclude Include="ui_item_row.h">
+      <Filter>engine\ui\widgets</Filter>
+    </ClInclude>
+    <ClInclude Include="ui_message_popup.h">
+      <Filter>engine\ui\widgets</Filter>
+    </ClInclude>
+    <ClInclude Include="ui_gold_price.h">
       <Filter>engine\ui\widgets</Filter>
     </ClInclude>
     <ClInclude Include="ui_conversation.h">

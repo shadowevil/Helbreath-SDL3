@@ -404,7 +404,7 @@ namespace hb::server
 		          m_maps.label_of(dest.dest_map_id), dest.dest_x, dest.dest_y);
 	}
 
-	// --- RESURRECTION (#94; .claude/design/plans/spells.md 4.50 item 8) ---
+	// --- RESURRECTION (#94; .claude/design/plans/partial/spells.md 4.50 item 8) ---
 
 	bool world_runtime::may_resurrect(std::uint32_t caster_id, std::int64_t caster_map, std::uint32_t target_id,
 	                                  std::int64_t target_map, bool target_dead, bool target_entered)

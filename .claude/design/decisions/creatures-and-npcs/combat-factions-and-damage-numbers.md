@@ -112,7 +112,7 @@ _Moved from `in_game_screen.cpp` comments (wave-2 batch c9)._
   clearance, which is what the clearance absorbs.
 - `damage_number_low_scale` is back to the authored 0.7 (it was briefly 0.7 x 1.25 to claw back the 20%
   `world_text_scale` was taking; that is fixed at the boundary in `graphics_settings.h`).
-- **Resist and immunity words are neutral (user, `plans/spells.md` 4.75)**: they draw in the melee figure's ochre
+- **Resist and immunity words are neutral (user, `plans/partial/spells.md` 4.75)**: they draw in the melee figure's ochre
   for every spell, because an element ink says what HURT you and "Resisted" / "Immune" report that nothing did.
 - **Ink, in order: heal first (always green), then a word (always neutral), then the element.** A spell's number
   takes its payload's element (`ui_colors::element_color`, the palette the book row's element line uses, which is

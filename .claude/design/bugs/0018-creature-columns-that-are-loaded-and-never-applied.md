@@ -1,5 +1,7 @@
 # 0018 - creature columns that are authored, loaded, and never applied
 
+> **Status (2026-10-29, HB-0773 sweep): PARTLY FIXED - regen applied (`step_creature_regen`, HB-0283); crit columns HB-0383 done and HB-0284 wont_do (kept for later). Other columns not re-audited.**
+
 Found 2026-09-06 by the SQL agent while capturing the Training Dummy as migration 0056. Not a
 regression - it appears never to have been implemented.
 

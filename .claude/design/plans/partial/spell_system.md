@@ -1,13 +1,10 @@
 # spell system
 
-> **Evidence document.** The PLAN is `.claude/design/plans/spells.md` - intent, the settled
-> decisions, the phases and the blockers. Read that first; this file is the cast pipeline, the `spells` table and the 1999 mechanics.
-> Where the plan disagrees with anything here, the plan wins: it carries the user's
-> decisions and is later.
+> **Evidence document.** The plan `.claude/design/plans/partial/spells.md` wins where they differ (later, carries the user's decisions); this file is the cast pipeline, the `spells` table and the 1999 mechanics.
 
 
 Architectural review and design for magic: the cast path, the `world.db` spells table, INT
-requirements, real damage, and the multi-hit spells. **No code has been written against this** - it is
+requirements, real damage, and the multi-hit spells. **Built 2026-09-06..08 (as written 2026-09-04: no code yet)** - it was
 the agreed shape before implementation, in the manner of `.claude/design/combat_design.md`.
 
 The principle that decides every question below is the user's, stated 2026-09-04 and binding:

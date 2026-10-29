@@ -342,7 +342,7 @@ namespace hb::server
 		// Scrambles chat, read per recipient at delivery (Confuse Language #42; spells.md 4.50 item 22).
 		bool jumbles_chat = false;
 		// Hides the carrier from enemies, read by the entity streamer so an enemy is never sent the entity at
-		// all (Invisibility #32; plans/spells.md 4.50 item 20). Allies and neutrals still see it.
+		// all (Invisibility #32; plans/partial/spells.md 4.50 item 20). Allies and neutrals still see it.
 		bool hides_from_enemies = false;
 		// Reverses the carrier's movement controls (Illusion Movement #77/#95): a client input flag the server
 		// cannot enforce, loaded and read by nothing here.

@@ -1,6 +1,6 @@
 # window-resolution UI, and the in-game window system (registry + drag broker)
 
-_Split out of `.claude/design/decisions.md` to keep the ledger lean; this is still part of the decisions ledger - update it here when this decision evolves. Index: `.claude/design/decisions.md`._
+_Index: `.claude/design/decisions.md`._
 
 ## window-resolution UI (BUILT 2026-06-24, user)
 

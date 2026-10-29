@@ -13,7 +13,6 @@
 #include "yes_no_dialog.h"
 
 #include <algorithm>
-#include <format>
 #include <memory>
 #include <optional>
 #include <string>
@@ -127,7 +126,7 @@ namespace hb::client
 		if (!object_footprint_overrides::in_reach(dx, dy))
 		{
 			const int reach = footprint_reach;
-			editor->set_status(std::vformat(lang::get("object_editor.footprint_out_of_reach"), std::make_format_args(reach)));
+			editor->set_status(lang::format("object_editor.footprint_out_of_reach", {std::to_string(reach)}));
 			return;
 		}
 		const std::uint32_t type = found->second.gameobject_id;
@@ -166,7 +165,7 @@ namespace hb::client
 			return;
 		}
 		editor->set_status(saved ? std::string(lang::get("object_editor.footprint_saved"))
-		                         : std::vformat(lang::get("object_editor.footprint_save_failed"), std::make_format_args(error)));
+		                         : lang::format("object_editor.footprint_save_failed", {error}));
 	}
 
 	void in_game_screen::push_footprint_view()

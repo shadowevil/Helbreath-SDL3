@@ -1,6 +1,6 @@
 # Combat stats: hit ratio, dodge, defense, armor, critical damage
 
-Status: designed with the user 2026-10-28, no code written. Physical (melee) only; magic is a later pass.
+Status: BUILT 2026-10-28 (HB-0770, in review; `src/server/combat_resolve.h`, commits 901e0cf8, 64f966ec); designed with the user 2026-10-28. Physical (melee) only; magic is a later pass.
 Supersedes the "future" line in `combat_design.md` sect. 5 (hit ratio, critical multiplier, hit location, absorption).
 Aim: 1999-like, with new pieces added on purpose (user, 2026-10-28: "We are aiming for 1999 like-ness, but we are
 also adding new things").

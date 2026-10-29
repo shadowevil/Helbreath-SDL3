@@ -34,7 +34,7 @@ namespace hb::client
 		explicit spell_player(effect_player& effects) : m_effects(effects) {}
 
 		// --- sound: hooks, so the spell layer decides WHEN and the screen owns the mixer -----------------
-		// Empty id = no-op, unset hook = silence; a LOOP (a field's crackle, plans/spells.md 4.82) returns a voice.
+		// Empty id = no-op, unset hook = silence; a LOOP (a field's crackle, plans/partial/spells.md 4.82) returns a voice.
 		using sound_loop = std::uint32_t;
 		static constexpr sound_loop no_sound_loop = 0;
 		// What a one-shot does at its voice cap (mirrors sound_manager's voice_cap_policy). An IMPACT restarts
@@ -103,7 +103,7 @@ namespace hb::client
 		// return to the menu leaves no crackle playing.
 		void clear();
 
-		// --- persistent ground fields (plans/ground_fields.md 8; effects/staged.md 10, 10a) ------------
+		// --- persistent ground fields (plans/completed/ground_fields.md 8; effects/staged.md 10, 10a) ------------
 		// One server cell = one tile (age_ms 0 opens, else joins mid-loop); a burning tile ADOPTS, a dup id is ignored.
 		void place_field_cell(std::uint32_t cell_id, std::uint32_t field_id, std::string_view spell_id,
 		                      double world_x, double world_y, std::uint32_t age_ms,

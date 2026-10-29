@@ -20,7 +20,7 @@
 namespace hb::shared::config
 {
 
-	// The `database` block both servers' json carry (plans/mysql_transition.md sect. 6-7). Keys are shared by
+	// The `database` block both servers' json carry (plans/completed/mysql_transition.md sect. 6-7). Keys are shared by
 	// the defaults and the parser, so they sit here once.
 	inline constexpr std::string_view database_block_key = "database";
 	inline constexpr std::string_view database_host_key = "host";

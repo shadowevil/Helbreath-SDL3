@@ -31,7 +31,7 @@ application, engine and game logic."
 - **Server scripts are scoped by type** (user, 2026-10-07): `helbreath\scripts\behavior`,
   `helbreath\scripts\entity\<entityname>`, and the later type filters mirror `src/server/scripts/<type>/`; they
   exist even with a single unit. Layout:
-  `.claude/design/plans/creature_scripting.md` sect. 3.
+  `.claude/design/plans/completed/creature_scripting.md` sect. 3.
 - Reviewers check the filter layout, filter names, and duplicate purposes under different names.
 - A file that fits two filters is a sign it mixes two kinds of work; that is a design question for its
   owner, not a reason to invent a fifth filter.

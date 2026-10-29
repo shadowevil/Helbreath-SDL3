@@ -197,12 +197,9 @@ namespace hb::client
 			                                   draw_scale, tint);
 			return;
 		}
-		// a flat label with a 1px drop shadow (only the map-name band takes this path)
-		num_font.draw_text_scaled(target, text, static_cast<float>(on.x) + hud_number_shadow_offset,
-		                          static_cast<float>(on.y) + hud_number_shadow_offset, draw_scale,
-		                          hud_number_shadow_color);
-		num_font.draw_text_scaled(target, text, static_cast<float>(on.x), static_cast<float>(on.y), draw_scale,
-		                          tint);
+		// a flat label with the kit drop shadow (only the map-name band takes this path)
+		num_font.draw_text_scaled_shadowed(target, text, static_cast<float>(on.x), static_cast<float>(on.y), draw_scale,
+		                                   tint, ui_colors::hud_map_name_shadow);
 	}
 
 	in_game_screen::hp_bar_status in_game_screen::current_hp_bar_status() const

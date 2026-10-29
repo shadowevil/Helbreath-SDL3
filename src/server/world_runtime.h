@@ -1135,7 +1135,7 @@ namespace hb::server
 			// Landed resource strikes this session: every profession_strikes_per_wear-th wears the tool. Never stored.
 			int profession_strikes = 0;
 
-			// --- spells (.claude/design/plans/spells.md) ---
+			// --- spells (.claude/design/plans/partial/spells.md) ---
 			// The book as hb_world spell ids (4.14/4.17: vanished spells' rows deleted, unmet ones kept).
 			std::vector<int> known_spells;
 			// HB-0643: the spells the worn items grant (grants_spell_while_equipped), apart from the book and never
@@ -1558,7 +1558,7 @@ namespace hb::server
 			double next_tick_at = 0.0; // each cell fires on its OWN clock, seeded one interval after placement
 		};
 
-		// --- the spell beat schedule (.claude/design/plans/spells.md 4.4a / 4.4b) ---
+		// --- the spell beat schedule (.claude/design/plans/partial/spells.md 4.4a / 4.4b) ---
 		// Who a beat finds on its tile, and how much: a mover occupies both tiles, the two shares summing to 1.
 		struct tile_occupancy
 		{
@@ -2170,7 +2170,7 @@ namespace hb::server
 		// Tell every observer that already knows this item that it vanished, and forget it from their sets.
 		void broadcast_ground_item_vanished(std::uint32_t instance_id);
 
-		// --- persistent ground fields (.claude/design/plans/ground_fields.md) ---
+		// --- persistent ground fields (.claude/design/plans/completed/ground_fields.md) ---
 
 		// The one way a field reaches the ground: lays the row's shape through the per-cell gates and streams the
 		// survivors. Returns the cells placed; 0 is not an error and sends no notice (ground_fields.md 9).
@@ -2830,7 +2830,7 @@ namespace hb::server
 		// A blow a player's shield blocked: its mastery gains a success.
 		void note_blow_blocked(client_session& victim);
 
-		// --- combat (bow shots, HB-0375; plans/bows_and_arrows.md sect. 2-3) ---
+		// --- combat (bow shots, HB-0375; plans/completed/bows_and_arrows.md sect. 2-3) ---
 
 		// The equipped, unbroken ranged weapon (shared/game/ranged_attack.h is_ranged_weapon), or nullptr: melee.
 		[[nodiscard]] const item_definition* equipped_ranged_weapon(const client_session& session) const;
@@ -3190,7 +3190,7 @@ namespace hb::server
 		[[nodiscard]] std::optional<scripts::despawn_reason> summon_dismissal(const npc& summon, double now,
 		                                                                      bool check_abandoned) const;
 
-		// --- spells (.claude/design/plans/spells.md; the wire contract is 4.32) ---
+		// --- spells (.claude/design/plans/partial/spells.md; the wire contract is 4.32) ---
 
 		// The gates a status can impose, collapsed over everything an entity carries. speed_scale is an ACTION-TIME
 		// multiplier, derived by inverting the product of speed_modifier_factor (fold_speed_factor).
@@ -4014,7 +4014,7 @@ namespace hb::server
 		[[nodiscard]] static bool chase_replan_due(const npc& subject, hb::shared::game::tile_coord here,
 		                                           hb::shared::game::tile_coord target);
 
-		// --- why a chase ends (.claude/design/plans/spells.md 4.67) ---
+		// --- why a chase ends (.claude/design/plans/partial/spells.md 4.67) ---
 
 		// Six reasons and one exit, named so the log tells them apart. Pure so the precedence is pinned: a GONE
 		// target is reported gone even if it was concealed a moment earlier.
@@ -4968,7 +4968,7 @@ namespace hb::server
 		// which apply_health_delta would read as a second kill.
 		[[nodiscard]] static bool player_takes_status_ticks(const client_session& session);
 
-		// --- statuses (.claude/design/plans/spell_effects.md sect. 7) ---
+		// --- statuses (.claude/design/plans/partial/spell_effects.md sect. 7) ---
 		// Who carries a status list, named by both status funnels so a status hook can find its carrier (HB-0395).
 		struct status_carrier
 		{
@@ -5066,7 +5066,7 @@ namespace hb::server
 			std::string_view status_name; // a view into the catalog row, for the record
 		};
 
-		// --- what a status does to a number (.claude/design/plans/spells.md 4.39) ---
+		// --- what a status does to a number (.claude/design/plans/partial/spells.md 4.39) ---
 
 		// HB-0770: the percent of a landed physical blow a set of statuses absorbs, SUMMED (two shields stack); the
 		// resolver caps it with the item absorb.

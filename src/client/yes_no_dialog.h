@@ -3,6 +3,7 @@
 #include "content_box.h" // kit_button
 #include "dialog.h"
 #include "ui_controls.h" // checkbox_label_gap
+#include "ui_message_popup.h" // message_popup_body - the kit popup layout
 
 #include <functional>
 #include <string>
@@ -62,12 +63,7 @@ namespace hb::client
 		// buttons are button_width::l, sized from their frame
 		static constexpr ui_widgets::button_width answer_width = ui_widgets::button_width::l;
 		static constexpr int checkbox_h = 18;
-		static constexpr int message_lines = 2;         // the shortest body the panel is sized for (a short confirm never shrinks)
-		static constexpr int content_top_pad = 6;
-		static constexpr int message_line_gap = 2;      // extra px between wrapped message lines
-		static constexpr int message_to_checkbox_gap = 8;
 		static constexpr int checkbox_to_button_gap = 6;
-		static constexpr int btn_bottom_pad = 4;
 		static constexpr int checkbox_side_inset = 8;   // the checkbox row's inset from each side of the content
 		static constexpr int placeholder_width = 240;   // the size minted with, before on_open fits it
 		static constexpr int placeholder_height = 140;
@@ -76,7 +72,7 @@ namespace hb::client
 		yes_no_spec m_spec;
 		std::string m_message;
 		std::vector<std::string> m_arguments;
-		rich_text::paragraph m_body;
+		message_popup_body m_body;
 		std::function<void(bool, bool)> m_on_result;
 		int m_content_h = placeholder_content_h; // fitted in fit_content (message + optional checkbox + buttons); drives page_content_height + size
 		kit_button m_yes{answer_width, kit_button_role::primary};

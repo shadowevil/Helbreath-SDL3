@@ -445,30 +445,26 @@ namespace hb::client
 			}
 			const auto index = static_cast<std::size_t>(item);
 			const rect row = m_sections.item_rect(item);
-			const int centre_y = row.y + row.height / 2;
 			const bool selected = m_sections.state_of(item) == row_state::selected;
 			const color ink = selected ? ui_colors::gold_title : ui_colors::panel_body;
 			const int glyph = section_glyphs[static_cast<std::size_t>(m_section_order[index])];
-			glyphs.draw_icon(target, glyph, row.x + row_pad_x, centre_y - glyphs.get_line_height() / 2, ink);
-			const int name_x = row.x + row_pad_x + glyphs.measure_icon(glyph) + icon_gap;
-			const int right = row.x + row.width - row_pad_x;
+			list_row_line line(row, row_pad_x, row.y, row.height);
+			glyphs.draw_icon(target, glyph, line.lead(glyphs.measure_icon(glyph), icon_gap),
+			                 line.centre_y(glyphs.get_line_height()), ink);
 			// the section name has priority: the count shows only where it fits beside the whole name
 			const std::string& count = m_section_counts[index];
-			const int count_width = m_section_count_widths[index];
-			const bool count_fits =
-				!count.empty() && name_x + m_section_name_widths[index] + icon_gap + count_width <= right;
-			int name_right = right;
-			if (count_fits)
+			if (!count.empty())
 			{
-				const int count_x = right - count_width;
-				small_face.draw_text(target, count, count_x, centre_y - small_face.get_line_height() / 2,
-				                     ui_colors::bubble_time);
-				name_right = count_x - icon_gap;
+				const int count_x =
+					line.trail_if_name_fits(m_section_count_widths[index], icon_gap, m_section_name_widths[index]);
+				if (count_x != list_row_line::not_placed)
+				{
+					small_face.draw_text(target, count, count_x, line.centre_y(small_face.get_line_height()),
+					                     ui_colors::bubble_time);
+				}
 			}
-			target.push_clip(rect{name_x, row.y, std::max(0, name_right - name_x), row.height});
-			name_face.draw_text_shadowed(target, lang::get(id_sections[static_cast<std::size_t>(m_section_order[index])]),
-			                             name_x, centre_y - name_face.get_line_height() / 2, ink, ui_colors::text_shadow);
-			target.pop_clip();
+			line.draw_name(target, name_face, lang::get(id_sections[static_cast<std::size_t>(m_section_order[index])]),
+			               ink);
 		}
 		m_panes.end(target, pane_side::left, ctx.ui_widgets[ui_widgets::scrollbar]);
 	}
@@ -495,10 +491,11 @@ namespace hb::client
 		font& name_face = ctx.dialog_font_regular;
 		font& small_face = ctx.dialog_font_label;
 		const bool is_friend = m_selected == section::friends;
+		list_row_line line(box, row_pad_x, row.name_area.y, row.name_area.height);
 		if (is_friend)
 		{
 			// the presence dot leads the row on the name line: green online, a stone ring offline
-			draw_presence_dot(target, box.x + row_pad_x + presence_dot_size / 2,
+			draw_presence_dot(target, line.lead(presence_dot_size, dot_gap) + presence_dot_size / 2,
 			                  row.name_area.y + row.name_area.height / 2, row.online);
 		}
 		// red: a friend the viewer also ignores (the hint says why); grey: a friend who is offline
@@ -511,21 +508,22 @@ namespace hb::client
 		{
 			ink = ui_colors::input_placeholder;
 		}
-		const int clip_right = (is_friend ? row.message.bounds().x : row.remove.bounds().x) - button_gap;
-		target.push_clip(rect{row.name_area.x, box.y, std::max(0, clip_right - row.name_area.x), box.height});
-		name_face.draw_text_shadowed(target, row.name, row.name_area.x, row.name_area.y, ink, ui_colors::text_shadow);
+		// the row's icon buttons trail it; the name and the detail line stop before the first
+		line.trail_from(is_friend ? row.message.bounds().x : row.remove.bounds().x, button_gap);
+		line.draw_name(target, name_face, row.name, ink);
 		if (is_friend)
 		{
 			// the level, then the map in its own column, so a list of friends reads down both columns
+			target.push_clip(line.name_clip());
 			const int detail_y = row.name_area.y + row.name_area.height + detail_gap;
-			small_face.draw_text(target, row.level, row.name_area.x, detail_y, ui_colors::bubble_time);
+			small_face.draw_text(target, row.level, line.name_x(), detail_y, ui_colors::bubble_time);
 			if (!row.map.empty())
 			{
-				small_face.draw_text(target, row.map, row.name_area.x + m_level_column + column_gap, detail_y,
+				small_face.draw_text(target, row.map, line.name_x() + m_level_column + column_gap, detail_y,
 				                     ui_colors::bubble_time);
 			}
+			target.pop_clip();
 		}
-		target.pop_clip();
 		font& glyphs = icon_button_dialog_font(ctx.fonts);
 		if (is_friend)
 		{
@@ -587,8 +585,7 @@ namespace hb::client
 
 	void chat_social_pane::render_centred_hint(renderer& target, screen_context& ctx, std::string_view id)
 	{
-		rich_text::draw_centred_in(target, m_hint, lang::get(id), rich_text::all_syntax, ctx.dialog_font_regular,
-		                           m_panes.content_rect(pane_side::right), view_pad, ui_colors::input_placeholder);
+		draw_empty_notice(target, m_hint, lang::get(id), ctx, m_panes.content_rect(pane_side::right));
 	}
 
 	//========================================================================

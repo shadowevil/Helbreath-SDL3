@@ -3,7 +3,7 @@
 *Kept whole (documentation_standards sect. 1): read start to finish once to pick the first batch; sections 2-4 cross-reference
 each other by key path, so a split would cost more reads than it saves.*
 
-Status: AUDIT, no code written (plans root: designed, not started). Written 2026-10-01 by the PM session, read-only on the
+Status: AUDIT, closed (HB-0262 done); the audit itself writes no code. Written 2026-10-01 by the PM session, read-only on the
 tree at branch `dev-07-creature-activity`. Answers the user's request of 2026-10-01 ("audit what game play rules should be
 added and put inside worldserver.json - some of these settings should also trigger a hot reload ... what is there and what
 could be there for balancing purposes"). It supersedes survey recommendation 2 of `database_reliance_survey.md`

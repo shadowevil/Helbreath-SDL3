@@ -8,7 +8,7 @@ existing reference to "section 8" or "section 10b" still resolves.
 Current state, what is still open, the measured performance figures and the Vulkan move stay in
 `.claude/design/plans/partial/lighting-rework.md` - read that first. Read this when changing how the lighting works.
 
-*KEPT WHOLE for now (documentation_standards sect. 1), though at ~75 KB after the wave-2 filing pass
+*KEPT WHOLE for now (documentation_standards sect. 1), though at ~75 KB (re-measured 2026-10-29: 119,021 bytes) after the wave-2 filing pass
 (2026-09-28) it is worth a PM review: sections 1-1d and 2 share context tightly (the controller/field
 contract each later section assumes), but 5a/6/9/10 read more like independent lookups by area. Flagging
 rather than splitting here, since a split changes citations across `src/` and other docs
@@ -443,7 +443,7 @@ sections do not already say.
   with the body under it and no strength can push it past the dark. An emitter raises that ceiling where the body
   stands (by day the sun has already filled the layer, so it adds nothing). It is an emitter like every other, in
   the one list, riding the body's FADE (`status_overlay_fade::light`) so only the light of the record that wins
-  its LAYER shines and it blooms on and ebbs off with the glow. BOTH layers are asked (`plans/spells.md` 4.76), so
+  its LAYER shines and it blooms on and ebbs off with the glow. BOTH layers are asked (`plans/partial/spells.md` 4.76), so
   an invisible berserker's pool shines: the veil does not dim the pool, since it lights the ground round the body
   and not the body. Every body is walked (other players, creatures, the local player). The flags are the
   contract: `produces_shadows` false (nothing should fall from a glow, and a light that walks with a player would
@@ -621,7 +621,7 @@ sections do not already say.
   design change for another day.
 - **Every contributor is an emitter in the one field, and every pool draws additively.** The screen and max blends
   are DORMANT (`draw_tinted_scaled_screen`, `draw_tinted_scaled_max` have no caller); the "light screen blend"
-  Graphics row that meant to choose between them read nothing on this path and was removed (`plans/spells.md`
+  Graphics row that meant to choose between them read nothing on this path and was removed (`plans/partial/spells.md`
   4.79). They are kept as the accumulation model the field may yet merge with. `begin/end_light_merge` is NOT
   dormant: it is the per-lamp shadow scope. Per-light shadowing costs a round trip only where it changes a pixel
   (a town has a dozen lamps and rarely more than one or two with a caster in the pool, and a lamp with nobody

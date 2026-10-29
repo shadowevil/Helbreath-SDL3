@@ -1,6 +1,6 @@
 # HBA Workbench - MCP Agent Guide
 
-*SPLIT 2026-10-20 (HB-0701 item 3): this file is the INDEX; the detail lives in `.claude/docs/hba-workbench-mcp/`, one sidecar per area. This reverses the earlier "stays whole" call in `documentation_standards.md` sect. 6: the gotchas are still the expensive part, but they now sit in sidecars named for the job (saving, pivots), and the binding Workbench rules are repeated here in full so no one can skip them by reading only a tool table. **Section numbers are unchanged** - "hba-workbench-mcp.md sect. N" resolves to the sidecar named below.*
+*Index. The detail lives in `.claude/docs/hba-workbench-mcp/`, one sidecar per area; section numbers are unchanged, so "hba-workbench-mcp.md sect. N" resolves to the sidecar named below. The binding Workbench rules are stated here in full so no one can skip them by reading only a tool table.*
 
 How an AI agent drives the **Helbreath Archive Workbench** (the Avalonia app that edits `.hba`
 archives) through its built-in MCP server. The server lets you inspect and edit archives - browse

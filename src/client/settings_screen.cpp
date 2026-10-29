@@ -81,6 +81,11 @@ namespace hb::client
 
 		// open on the catalog's FIRST category, so both surfaces open on the same page
 		m_selected = settings_catalog::active_categories().front();
+		// each nav item carries its gap above; the first item's gap is taken back off the top
+		m_nav.set_item_height(row_h + sidebar_item_gap, sidebar_item_gap);
+		m_nav.set_items(static_cast<int>(settings_catalog::active_categories().size()));
+		m_nav.layout(nav_column(), content_top - sidebar_item_gap);
+		m_nav.set_selected(0);
 
 		m_glow = make_glow(m_context.target, glow_texture_size);
 		m_glow_size = glow_texture_size;
@@ -255,8 +260,8 @@ namespace hb::client
 		case setting_id::info_renderer:
 			return std::string(m_context.target.get_backend_name());
 		case setting_id::info_resolution:
-			return std::vformat(lang::get("settings.value_resolution"),
-			                    std::make_format_args(m_context.graphics.output_width, m_context.graphics.output_height));
+			return lang::format("settings.value_resolution",
+			                    {std::to_string(m_context.graphics.output_width), std::to_string(m_context.graphics.output_height)});
 		case setting_id::info_window:
 			return std::string(lang::get(m_context.graphics.mode == window_mode::windowed
 			                                 ? "settings.value_windowed"
@@ -434,10 +439,15 @@ namespace hb::client
 		            f.height};
 	}
 
+	rect settings_screen::nav_column() const
+	{
+		const int count = static_cast<int>(settings_catalog::active_categories().size());
+		return rect{side_margin, content_top, sidebar_w, count * (row_h + sidebar_item_gap) - sidebar_item_gap};
+	}
+
 	rect settings_screen::sidebar_item_rect(std::size_t index) const
 	{
-		return rect{side_margin, content_top + static_cast<int>(index) * (row_h + sidebar_item_gap), sidebar_w,
-		            row_h};
+		return m_nav.item_rect(static_cast<int>(index));
 	}
 
 	rect settings_screen::panel_rect() const
@@ -536,9 +546,11 @@ namespace hb::client
 				const int ry = native.y + preview_sample_top + i * preview_sample_pitch;
 				dialog_body.draw_text(target, lang::get("settings.preview_sample_row"),
 				                      native.x + preview_sample_label_x, ry, ui_colors::gold_label);
-				target.fill_rect(rect{native.x + preview_sample_field_x, ry - preview_sample_field_lift,
-				                      preview_sample_field_w, preview_sample_field_h},
-				                 preview_sample_field_fill);
+				// the kit field box, so the preview shows what a real field looks like at that scale
+				draw_field_box(target,
+				               rect{native.x + preview_sample_field_x, ry - preview_sample_field_lift,
+				                    preview_sample_field_w, preview_sample_field_h},
+				               false, ui_colors::field_well);
 			}
 			target.pop_scale();
 		}
@@ -569,7 +581,7 @@ namespace hb::client
 
 		// the two track bars in a dim strip near the top, legible over the scene
 		target.fill_rect(rect{0, title_y + preview_strip_y_offset, ui_w, control_h + preview_strip_padding},
-		                 preview_strip_color);
+		                 ui_colors::settings_preview_strip);
 		m_preview_bar.set_bounds(preview_slider_rect(preview_bar_track));
 		m_preview_ui.set_bounds(preview_slider_rect(preview_ui_track));
 		const auto track = [&](slider& s, std::string_view text) {
@@ -746,20 +758,17 @@ namespace hb::client
 			}
 			return;
 		}
-		if (incoming.type == event_type::mouse_button_down && incoming.button == mouse_button::left)
+		// the nav picks on the press, as every kit selector does
+		m_nav.track_hover(incoming);
+		const std::span<const category> cats = settings_catalog::active_categories();
+		if (const int picked = m_nav.pressed_item(incoming); picked >= 0 && picked < static_cast<int>(cats.size()))
 		{
-			const std::span<const category> cats = settings_catalog::active_categories();
-			for (std::size_t i = 0; i < cats.size(); ++i)
-			{
-				if (sidebar_item_rect(i).contains(incoming.x, incoming.y))
-				{
-					m_selected = cats[i];
-					// a new category starts at its top, never already scrolled past its own content
-					m_scroll.set_content_height(0);
-					layout_current();
-					return;
-				}
-			}
+			m_selected = cats[static_cast<std::size_t>(picked)];
+			m_nav.set_selected(picked);
+			// a new category starts at its top, never already scrolled past its own content
+			m_scroll.set_content_height(0);
+			layout_current();
+			return;
 		}
 	}
 
@@ -816,7 +825,7 @@ namespace hb::client
 	void settings_screen::render(renderer& target)
 	{
 		layout_current();
-		target.clear(background_color);
+		target.clear(ui_colors::screen_backdrop);
 
 		sprite& backdrop = m_context.ui_screens[ui_screens::settings];
 		backdrop.draw_screen_cover(target, 0);
@@ -843,7 +852,7 @@ namespace hb::client
 		}
 		target.end_overlay();
 		// the dim veil over the whole window so the panel / preview reads clearly over the lit wall
-		target.fill_output(scrim_color);
+		target.fill_output(ui_colors::settings_scrim);
 
 		if (m_preview_mode)
 		{
@@ -867,15 +876,14 @@ namespace hb::client
 		m_back.render(target, m_context.ui_widgets[ui_widgets::buttons], m_context.font_general_label,
 		              lang::get("settings.back"));
 
-		// the category nav in the catalog's order, the selected entry lit with a gold edge
+		// the category nav in the catalog's order: a pane with the kit row washes, as the in-game Settings list
 		const std::span<const category> cats = settings_catalog::active_categories();
+		draw_pane_box(target, nav_column());
+		m_nav.draw_washes(target);
 		for (std::size_t i = 0; i < cats.size(); ++i)
 		{
 			const rect item = sidebar_item_rect(i);
 			const bool on = cats[i] == m_selected;
-			target.fill_rect(item, on ? sidebar_selected_fill : sidebar_fill);
-			target.fill_rect(rect{item.x, item.y, sidebar_edge_w, item.height},
-			                 on ? ui_colors::gold_label : sidebar_edge);
 			body.draw_text_shadowed(target, lang::get(settings_catalog::label_of(cats[i])), item.x + sidebar_text_inset,
 			                        item.y + (item.height - body.get_line_height()) / 2,
 			                        on ? ui_colors::gold_title : ui_colors::panel_body, ui_colors::text_shadow);

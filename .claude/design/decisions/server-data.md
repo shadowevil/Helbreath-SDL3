@@ -1,6 +1,6 @@
 # server data architecture (settled 2026-06-11; db roles corrected 2026-06-13)
 
-_Split out of `.claude/design/decisions.md` to keep the ledger lean; this is still part of the decisions ledger - update it here when this decision evolves. Index: `.claude/design/decisions.md`._
+_Index: `.claude/design/decisions.md`._
 
 
 **Current state (2026-10-01): three MySQL schemas, not SQLite files.** `hb_world` (content, built from the
@@ -8,7 +8,7 @@ C++ model in `src/schema/models/` plus the data migrations in `stage/server/db/w
 (live world state) and `hb_player` (accounts and characters), reached through Schemata (`external/schemata`,
 pinned in its `refresh.md`). SQLite and `external/sqlite` were removed in MySQL plan P6 (2026-09-30); the
 owner / writer roles in the table below still hold, read `world.db` as `hb_world` and so on. Everything from
-here down that speaks of files, `ATTACH`, or SQLite behaviour is history: `plans/mysql_transition.md` is the
+here down that speaks of files, `ATTACH`, or SQLite behaviour is history: `plans/completed/mysql_transition.md` is the
 record of the move.
 
 **Three SQLite databases** (history; vendored amalgamation in `external/sqlite`, public domain). The roles
@@ -101,7 +101,7 @@ _Moved verbatim from source comments by the 2026-09-28 short-comments sweep (ser
 **Superseded 2026-09-29 (MySQL P5):** the delete is now ONE transaction across `hb_gamedata` and `hb_player` -
 clear the ground item's owner and protection window, then delete the character; the cross-schema key X4 and the
 player cascades remove position, items, spells and buy-backs, and any failure rolls all of it back. Plan:
-`plans/mysql_transition.md` P5 ("C3 agreed"). The SQLite-era rationale below is history.
+`plans/completed/mysql_transition.md` P5 ("C3 agreed"). The SQLite-era rationale below is history.
 
 GAMEDATA.DB FIRST, IN ONE TRANSACTION (standards wave, 2026-09-16). The two databases are separate files,
 so no single transaction spans the delete; the order is chosen so the failure left behind is the

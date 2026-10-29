@@ -1,6 +1,6 @@
 # helbreath remake — coding standards
 
-**Convention: `snake_case` throughout**, matching the C++ standard library. All identifiers — types, functions, variables, constants, enum values — use `snake_case`. The only exceptions are template parameters (`T`, `U`), macros (`SCREAMING_CASE`), and wire-protocol structs (§11).
+**Convention: `snake_case` throughout**, matching the C++ standard library (binding rule in `CLAUDE.md`, "code"): types, functions, variables, constants, enum values. Exceptions: template parameters (`T`, `U`), macros (`SCREAMING_CASE`), and wire-protocol structs (§11).
 
 These standards apply to **all code in this repository**. This is a ground-up remake: there is no legacy code to grandfather in. The 1999 source under `working/reference/original/` is read-only reference material — it is never edited, restyled, or compiled, so no rule here applies to it. When porting logic *out* of `working/reference/original/`, the ported code is new code and follows these standards fully (Hungarian prefixes dropped, `DEF_` macros become named `constexpr`, magic numbers get names).
 
@@ -43,15 +43,13 @@ further reading.
   the root, and the top-level filters are `helbreath`, `engine`, `window`, `application`. Read before
   adding a file to a project. -> [`coding_standards/project-organization.md`](coding_standards/project-organization.md)
 
-**Enforcement.** No hook checks these; the review agent does. The project has no hooks: raw lang keys fail the
-client build (`check_lang_keys.py`, 2026-10-20). Machine-wide guards are global.
+**Enforcement.** The review agent checks these (`.claude/agents/review.md`, items 4 and 7); raw lang keys fail the
+client build (`check_lang_keys.py`).
 
 ## Quick Reference
 
 | Element | Convention | Example |
 |---------|-----------|---------|
-| Encoding | ASCII only | no unicode in code/comments/literals |
-| Indentation | Tabs | `\t` |
 | Braces | Allman house style; placement not a rule | `{\n\t...\n}` |
 | Control bodies | True path on its own line, never after the condition | `if (x)\n\treturn;` |
 | Classes/Structs | `snake_case` | `weather_manager` |
@@ -65,7 +63,6 @@ client build (`check_lang_keys.py`, 2026-10-20). Machine-wide guards are global.
 | Enum (type-safe) | `enum class snake_case` | `screen_type::login` |
 | Namespaces | `hb::<scope>::snake_case` | `hb::client::combat` |
 | Files | lowercase `snake_case` | `screen_login.cpp` |
-| Header guards | `#pragma once` | universal |
 | Namespace bodies | indented one tab | indentation means scope (§2) |
 | Includes | top of file, `#pragma once` first | never mid-file (§4) |
 | Types and state | in the header, in namespace + class | not private to a `.cpp` (§4) |

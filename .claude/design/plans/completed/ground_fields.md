@@ -4,7 +4,7 @@ The six type-14 spells of `Magic.cfg` - **Fire Wall, Fire Field, Poison Cloud, S
 Cloud Kill** - place a hazard that stays on the map after the cast resolves and acts on whoever is
 inside it. Nothing in the engine holds a lingering area today: every outcome resolves and is gone.
 
-Designed 2026-09-07. **No code written.** Items 9-14 of `spells.md` decision 4.50, and the first group
+Designed 2026-09-07. **BUILT** (six field spells live: migrations 0093/0094, `world_runtime_fields.cpp`; landed mechanics: `decisions/ground-field-mechanics.md`). As written then: no code. Items 9-14 of `spells.md` decision 4.50, and the first group
 in the build order the user set there.
 
 ## 1. Three findings that shape the work

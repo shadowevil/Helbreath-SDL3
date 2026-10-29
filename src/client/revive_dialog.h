@@ -2,6 +2,7 @@
 
 #include "content_box.h" // kit_button
 #include "dialog.h"
+#include "ui_message_popup.h" // message_popup_body - the kit popup layout
 
 #include <functional>
 
@@ -19,6 +20,7 @@ namespace hb::client
 
 		[[nodiscard]] bool dismissable() const override { return false; } // a forced choice: Escape never closes this
 		[[nodiscard]] bool is_popup() const override { return true; } // a normal-tier alert the manager keeps centred
+		void on_open(screen_context& ctx) override; // fits the panel to its message, once
 
 	protected:
 		[[nodiscard]] bool can_close() const override { return false; }        // cannot be closed - revive (or leave)
@@ -33,14 +35,11 @@ namespace hb::client
 #endif
 
 	private:
-		static constexpr int panel_width = 240;
-		static constexpr int panel_height = 120;
-		static constexpr int fits_viewport = 0; // reported height: never exceeds any viewport, so no scroll track
-		static constexpr int line_gap = 2;       // extra px between wrapped message lines
-		static constexpr int message_top_pad = 8;
+		// the size before on_open fits the panel to its content
+		static constexpr int placeholder_width = 240;
+		static constexpr int placeholder_height = 120;
 
-		rich_text::paragraph m_body; // the death message, laid out once
-		static constexpr int btn_bottom_pad = 8;
+		message_popup_body m_body; // the death message, laid out once
 
 		std::function<void()> m_on_revive;
 		kit_button m_revive{ui_widgets::button_width::l, kit_button_role::primary};

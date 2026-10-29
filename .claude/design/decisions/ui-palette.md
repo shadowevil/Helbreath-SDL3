@@ -14,7 +14,7 @@ header's comments by the 2026-09-28 short-comments sweep, so the header keeps on
 - **Faction is a single red for both sides.** Aresden and Elvine are told apart by the tag TEXT, never by
   colour - the same rule the building art follows. The "own" shade is a saturation lift at the same hue
   (#d97a7a -> #e56c6c), so your own line is findable in a moving log without becoming a second channel.
-- **The overhead spell name is read out of the original, not picked** (`plans/spells.md` 4.11). A cast
+- **The overhead spell name is read out of the original, not picked** (`plans/partial/spells.md` 4.11). A cast
   was filed as chat type 41, and the 1999 draw switch gave that type RGB(255,80,80) where plain speech took
   a variable font colour (`Client/Game.cpp` `DrawChatMsgBox`). A cast was meant to look distinct from
   speech, so it keeps its own entry.
@@ -40,7 +40,7 @@ header's comments by the 2026-09-28 short-comments sweep, so the header keeps on
   on either read the same. A server NOTICE in the log uses the same stone: a notice has no speaker and must
   never take a channel colour, or a refusal would read as something somebody said.
 
-## spell elements (`plans/spells.md` 4.27, completed by 4.73b)
+## spell elements (`plans/partial/spells.md` 4.27, completed by 4.73b)
 
 - **Shared, not the spell book's own**: two consumers read it - the book row's element line and the
   floating damage number (`spell_hit` carries the element). Keyed on the SHARED enum
@@ -60,7 +60,7 @@ header's comments by the 2026-09-28 short-comments sweep, so the header keeps on
     the palette already has there (Earth/gold 9-11, Fire/melee 13).
   The element's NAME rides beside it in the book row and the tooltip, so colour is never the only marker.
 
-## spell book (`plans/spells.md` 4.25)
+## spell book (`plans/partial/spells.md` 4.25)
 
 - **The circle strip's four states are font colours** because it is plain text, not buttons - a text
   control's states have nowhere else to come from. `normal` is quiet enough that ten numerals read as a

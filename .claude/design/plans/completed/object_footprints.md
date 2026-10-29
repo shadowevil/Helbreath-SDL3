@@ -1,6 +1,6 @@
 # object footprints: per-object tile layout, and object blocking out of the map files (DESIGNED, HB-0321)
 
-_Status: designed 2026-10-03, not started. Research by a read-only planning agent over the 79 `stage/shared/maps/*.map`
+_Status: BUILT (HB-0321 done; `src/shared/game/object_footprint.h`). Designed 2026-10-03. Research by a read-only planning agent over the 79 `stage/shared/maps/*.map`
 files, the `gameobjects` / `maps` / `map_teleports` sections of `stage/server/db/world/data/0005_seed_world_content.sql`
 and `working/reference/analysis/map_data/object_registry.json`. User request (2026-10-03): "we need to author a json
 specifically for gameobject tile positions and layout, so that when we spawn them in game, they take up the space they

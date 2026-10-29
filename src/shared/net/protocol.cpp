@@ -3087,7 +3087,7 @@ namespace hb::shared::net
 #endif // DEF_CLAUDE_TESTING
 
 	//----------------------------------------------------------------------------
-	// spells (.claude/design/plans/spells.md 4.32)
+	// spells (.claude/design/plans/partial/spells.md 4.32)
 	//----------------------------------------------------------------------------
 
 	message spell_arm_request::serialize() const
@@ -3545,7 +3545,7 @@ namespace hb::shared::net
 		});
 	}
 
-	// PERSISTENT GROUND FIELDS (.claude/design/plans/ground_fields.md 8): the byte order is the frozen contract,
+	// PERSISTENT GROUND FIELDS (.claude/design/plans/completed/ground_fields.md 8): the byte order is the frozen contract,
 	// reader order matching writer order; 26 bytes appeared, 5 vanished.
 	message ground_field_appeared::serialize() const
 	{

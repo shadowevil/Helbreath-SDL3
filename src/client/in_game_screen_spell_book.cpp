@@ -358,7 +358,7 @@ namespace hb::client
 		{
 			return std::string(lang::get("spellbook.title")); // no teacher to name: the book's own title
 		}
-		return std::vformat(lang::get("spellbook.study_title"), std::make_format_args(teacher));
+		return lang::format("spellbook.study_title", {teacher});
 	}
 
 	void in_game_screen::begin_spell_study(const hb::shared::net::spell_shop_open& open)

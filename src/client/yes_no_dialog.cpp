@@ -43,13 +43,10 @@ namespace hb::client
 		m_fitted_line = line;
 		m_fitted_scale = scale;
 		const int content_w = kit_button::pair_width(m_yes, m_no);
-		// the same layout draw_centred runs (same face set and width), so render_contents reuses this cached block
-		const rich_text::faces face_set{ctx.dialog_font_regular, nullptr, nullptr, nullptr, 1.0f, message_line_gap};
-		const int wrapped_h = m_body.layout(m_message, m_arguments, rich_text::all_syntax, face_set, content_w).height;
-		const int body_h = std::max(wrapped_h, message_lines * line);
+		// the kit popup layout; render_contents reuses this cached block
+		m_body.fit(m_message, m_arguments, ctx.dialog_font_regular, content_w);
 		const int checkbox_row = has_dont_ask() ? checkbox_h + checkbox_to_button_gap : 0;
-		const rect button = kit_button::frame_size(answer_width);
-		m_content_h = content_top_pad + body_h + message_to_checkbox_gap + checkbox_row + button.height + btn_bottom_pad;
+		m_content_h = m_body.content_height(checkbox_row, kit_button::frame_size(answer_width).height);
 		set_content_size(content_w, m_content_h, ctx); // the manager re-centres a changed popup before the draw
 	}
 
@@ -60,8 +57,7 @@ namespace hb::client
 
 	void yes_no_dialog::layout_page(int /*page*/, const rect& area, int /*top_y*/, screen_context& /*ctx*/)
 	{
-		const rect button = m_yes.frame_size();
-		const int by = area.y + area.height - button.height - btn_bottom_pad;
+		const int by = message_popup_body::button_row_y(area, m_yes.frame_size().height);
 		kit_button::place_centred_pair(m_yes, m_no, area, by);
 		// the "Don't ask again" checkbox row sits just above the buttons, left-aligned in the content
 		m_dont_ask.set_bounds(rect{area.x + checkbox_side_inset, by - checkbox_h - checkbox_to_button_gap,
@@ -70,9 +66,7 @@ namespace hb::client
 
 	void yes_no_dialog::render_contents(renderer& target, int /*page*/, const rect& area, screen_context& ctx)
 	{
-		font& body = ctx.dialog_font_regular;
-		rich_text::draw_centred(target, m_body, m_message, m_arguments, rich_text::all_syntax, body, message_line_gap,
-		                        area.x, area.width, area.y + content_top_pad, ui_colors::panel_body);
+		m_body.draw(target, m_message, m_arguments, ctx.dialog_font_regular, area);
 
 		// the "Don't ask again" checkbox: the kit checkbox (shared with the settings toggles), label right
 		if (has_dont_ask())

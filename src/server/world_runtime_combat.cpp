@@ -1451,7 +1451,7 @@ namespace hb::server
 		event.target_id = swing.target_id;
 		event.attack_type = swing.attack_type;
 		event.hit = net::attack_hit_pending; // the funnel announces it as this swing's resolution
-		// The one health path (plans/spells.md sect. 5).
+		// The one health path (plans/partial/spells.md sect. 5).
 		const health_outcome outcome =
 			target_player != nullptr
 				? apply_health_delta(*target_player, -damage, struck_by(session), &event, now, damage_delivery::melee)
@@ -1795,7 +1795,7 @@ namespace hb::server
 		{
 			consume_ammo_unit(session, *ammo);
 		}
-		apply_weapon_wear(session); // a bow wears per shot as a blade does per swing (plans/bows_and_arrows.md)
+		apply_weapon_wear(session); // a bow wears per shot as a blade does per swing (plans/completed/bows_and_arrows.md)
 	}
 
 	int world_runtime::roll_shot_damage(const item_definition& bow, const item_definition* arrow, int dx, int dy,

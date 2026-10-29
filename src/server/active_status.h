@@ -6,7 +6,7 @@ namespace hb::server
 {
 
 	// Where a live status came from, so the chain (field -> cast -> caster -> world) can be walked back
-	// (plans/spells.md 4.74). Runtime only - nothing here reaches a database or the wire; 0 means "none".
+	// (plans/partial/spells.md 4.74). Runtime only - nothing here reaches a database or the wire; 0 means "none".
 	struct status_source
 	{
 		std::uint32_t caster_id = 0; // who applied it: kill credit, PvP attribution, and the id every tick names
@@ -16,14 +16,14 @@ namespace hb::server
 	};
 
 	// One state on an entity - a freeze, a poison, a haste, a concealment - naming a hb_world status_effects row.
-	// Lives only on client_session/npc; not persisted, cleared on logout (plans/spell_effects.md sect. 7).
+	// Lives only on client_session/npc; not persisted, cleared on logout (plans/partial/spell_effects.md sect. 7).
 	struct active_status
 	{
 		int status_effect_id = 0;      // hb_world status_effects(id)
 		int magnitude = 0;             // the payload this instance carries (a poison's level, for example)
 		int stacks = 1;                // >= 1; only a `stack` reapply_policy ever raises it
 		// World-loop seconds; 0.0 is the sentinel for indefinite (never compare directly - use
-		// world_runtime::status_expired / expiry_outlasts, see plans/spells.md).
+		// world_runtime::status_expired / expiry_outlasts, see plans/partial/spells.md).
 		double expires_at = 0.0;
 		double next_tick_at = 0.0;     // next periodic fire (0 = not periodic)
 		double tick_interval = 0.0;    // seconds between ticks (0 = not periodic)

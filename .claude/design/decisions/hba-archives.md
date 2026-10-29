@@ -1,6 +1,6 @@
 # .hba asset archive format + toolkit (BUILT + game wired 2026-07-08, user-directed)
 
-_Split out of `.claude/design/decisions.md` to keep the ledger lean; this is still part of the decisions ledger - update it here when this decision evolves. Index: `.claude/design/decisions.md`._
+_Index: `.claude/design/decisions.md`._
 
 
 A custom MPQ-style binary archive, `.hba` (magic `HBA1`), to eventually replace the 1999-ported

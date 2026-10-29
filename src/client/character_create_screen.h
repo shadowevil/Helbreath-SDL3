@@ -8,6 +8,7 @@
 #include "sprite_collection.h"
 #include "text_box.h"
 #include "ui_colors.h"
+#include "ui_layout.h" // label_value_row - the form rows
 #include "ui_stepper.h"
 
 #include "shared/game/appearance.h"
@@ -53,8 +54,6 @@ namespace hb::client
 			stat_agility,
 		};
 
-		static constexpr color background_color = ui_colors::screen_backdrop;
-
 		// Three translucent panels (form, preview, hint + actions) under a title plate like character select;
 		// the form content keeps the original page positions (Game.cpp:23489-23656).
 		static constexpr int side_margin = 8;
@@ -80,7 +79,6 @@ namespace hb::client
 		static constexpr rect name_rect{193, 108, 105, 18};
 		static constexpr int label_x = 80;
 		static constexpr int name_label_x = label_x;
-		static constexpr int name_label_y = 110;
 		static constexpr std::size_t name_max_length = hb::shared::net::character_name_size;
 		static constexpr int value_x = 204;
 		static constexpr int appearance_value_x = 190; // keeps "Female" clear of the steppers
@@ -140,9 +138,6 @@ namespace hb::client
 			"charcreate.magic", "charcreate.spirit", "charcreate.agility"};
 
 		// text inks for the dark panel interior (like character select)
-		static constexpr color ink = ui_colors::panel_hint;                // labels
-		static constexpr color value_ink = ui_colors::panel_body;          // values
-		static constexpr color status_ready_ink = ui_colors::dialog_good;  // "ready" - light green on dark
 
 		// The derived Health / Mana / Stamina: the original's level-1 formulas (Game.cpp:23557-23565), each value
 		// framed like the name input box.
@@ -155,8 +150,6 @@ namespace hb::client
 		static constexpr int derived_box_h = 16;
 		static constexpr int derived_box_inset_x = 6;
 		static constexpr int derived_box_inset_y = 2;
-		static constexpr color derived_box_fill = ui_colors::text_field_fill;
-		static constexpr color derived_box_border = ui_colors::text_field_border;
 		static constexpr int derived_label_x = 445;
 		static constexpr int derived_value_x = 550;
 		static constexpr int derived_hover_width = 40; // past the value's x, the hover band's reach
@@ -208,6 +201,7 @@ namespace hb::client
 
 		text_box m_name;
 		text_box_group m_boxes;
+		label_value_row m_form_line; // the appearance and stat rows
 		overlay m_overlay;
 		server_request m_request;
 

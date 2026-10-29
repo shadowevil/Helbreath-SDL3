@@ -1,6 +1,6 @@
 # game objects in world.db + client/server asset split (2026-06-14)
 
-_Split out of `.claude/design/decisions.md` to keep the ledger lean; this is still part of the decisions ledger - update it here when this decision evolves. Index: `.claude/design/decisions.md`._
+_Index: `.claude/design/decisions.md`._
 
 
 Two linked user directives landed together.
@@ -9,7 +9,7 @@ Two linked user directives landed together.
 from the per-map `<name>.mapobj.json` sidecars (read at server boot) into a `world.db` table
 `gameobjects(id, object_id, map, x_pos, y_pos)` (migration `0004_gameobjects.sql`, index on `map`). **Since 2026-10-03
 (HB-0321)** placements are `gameobject_spawns(id, gameobject_id, map_id, x_pos, y_pos)` and `gameobjects` is the catalog
-of object TYPES (`id`, unique `display_id`, `category`, `footprint_reviewed`); see `plans/object_footprints.md`.
+of object TYPES (`id`, unique `display_id`, `category`, `footprint_reviewed`); see `plans/completed/object_footprints.md`.
 The `object_id` column holds the SINGLE stable store id - the same id the object registry calls
 `display_id` - which addresses `objects.pak` by pure arithmetic (`object_sheet_cell_of`), exactly as
 a tile's single `tile_id` addresses the tile atlas. The original sprite band id + frame are

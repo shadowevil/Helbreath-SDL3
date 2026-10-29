@@ -1,5 +1,7 @@
 # 0003 - the light-occlusion depth buffer stamps ONE row per sprite
 
+> **Status (2026-10-29, HB-0773 sweep): FIXED - per-column depth rows for large objects (HB-0341, done). Residual: HB-0344 (blocked) covers a character in front of a set-back building column.**
+
 Logged 2026-09-04, found while working out why the rebuilt buildings sort badly against entities. It
 is the same fault in a different pass: not being fixed now because the sorting question it belongs to
 is still open.

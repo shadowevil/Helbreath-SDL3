@@ -108,35 +108,50 @@ gotchas.
 
 | Job | Piece | Where | Entry |
 |---|---|---|---|
-| Text button (kit art, role, size = its frame, disabled, pressed, release-inside, its click, latched / focused looks) | `kit_button` (`place`, `set_latched`, `set_focused`, `place_centred_pair`, `pair_width`, `place_centred_row`, `row_width`, `unplace`); the draw underneath is `draw_kit_button` | `content_box.h` | [buttons](ui-kit/buttons.md) |
+| Text button (kit art, role, size = its frame, disabled, pressed, release-inside, its click, latched / focused looks) | `kit_button` (`place`, `set_latched`, `set_focused`, `place_centred_pair`, `pair_width`, `place_centred_row`, `row_width`, `place_in_footer`, `unplace`); the draw underneath is `draw_kit_button` | `content_box.h` | [buttons](ui-kit/buttons.md) |
+| A kit preset that fits a runtime label | `fit_button_width`, `button_label_air` | `content_box.h` | [buttons](ui-kit/buttons.md#a-preset-that-fits-a-runtime-label-hb-0772) |
 | Icon-only button (the kit_button pointer convention, its own icon look) | `icon_button`, `icon_button_dialog_font` | `ui_icon_button.h` | [buttons](ui-kit/buttons.md) |
 | Hover / armed / fire state for any pressable, and its one event convention | `press_state` (`handle`) | `ui_press_state.h` | [buttons](ui-kit/buttons.md) |
 | Panels, titles, plates, slice compositing | `draw_content_box`, `draw_content_box_title`, `draw_standalone_title_plate`, `draw_three_slice_h`, `draw_nine_slice`, `draw_eight_slice` | `content_box.h` | [panels-and-titles](ui-kit/panels-and-titles.md) |
 | Rounded shapes, pills, callouts, pie sweeps, the radii, borders | `fill_rounded_rect`, `stroke_rounded_rect_crisp`, `draw_pill_frame`, `draw_callout`, `fill_pie_sweep`, `ui_corner_radius_*`, `kit_border_px` | `content_box.h` | [shapes-and-borders](ui-kit/shapes-and-borders.md) |
 | Hover hint tooltip and its marker | `draw_hint_tooltip`, `draw_hint_marker`, `hover_dwell` | `content_box.h` (`draw_hint_tooltip`), `settings_controls.h` (`hover_dwell`) | [tooltips](ui-kit/tooltips.md) |
 | Tooltip chrome and inks | `tooltip_style::draw_box` (backing, optional header band, border), `tooltip_style::draw_divider` (the section rule); inks `ui_colors::tooltip_*` | `tooltip_style.h`, `ui_colors.h` | [tooltips](ui-kit/tooltips.md) |
+| Every tooltip's place at the cursor (down-right, flipped at the view's edges, clamped) | `tooltip_style::cursor_anchor` | `tooltip_style.h` | [tooltips](ui-kit/tooltips.md) |
+| Sectioned tooltip (name, stat rows, divided description, optional footer: spell row, status icon) | `tooltip_style::sections`, `stat_line`, `section_faces`, `measure_sections`, `draw_sections` | `tooltip_style.h` | [tooltips](ui-kit/tooltips.md) |
 | Toggle, slider (rail or sky time-of-day look), segmented control, settings dropdown, tab strip (with badges), checkbox, field box | `toggle`, `slider`, `segmented_control`, `dropdown`, `tab_strip`, `draw_checkbox`, `draw_field_box` | `ui_controls.h` (`draw_checkbox` in `content_box.h`) | [toggles-sliders-and-choices](ui-kit/toggles-sliders-and-choices.md) |
 | Settings row (heading walk, label, hint marker, control layout and draw, hint area, scroll height; label widths once per bake) | `settings_row_painter` (`walk`, `height`, `layout_row`, `hint_area`, `draw_row`, `bind_rows`), `settings_row_style`, `settings_row_view`, `settings_row_fonts` | `settings_controls.h` | [toggles-sliders-and-choices](ui-kit/toggles-sliders-and-choices.md) |
 | Settings row whose control is a kit button (a binding, an action) | `settings_row_view::button`, `button_label`, `button_sheet` | `settings_controls.h` | [toggles-sliders-and-choices](ui-kit/toggles-sliders-and-choices.md) |
-| Scrolling viewport (baked rail and thumb) | `scroll_view` | `ui_controls.h` | [scrolling](ui-kit/scrolling.md) |
+| Scrolling viewport (baked rail and thumb), the width its rail takes | `scroll_view`, `scroll_view::rail_reserve` | `ui_controls.h` | [scrolling](ui-kit/scrolling.md) |
 | A scrollbar thumb's rect (every scrollbar: scroll_view, list popup, chat overlay) | `scroll_thumb_rect` | `ui_controls.h` | [scrolling](ui-kit/scrolling.md) |
 | Thin flat scrubber (list popup, chat overlay) | `draw_scrubber`, `scrubber_geometry` | `ui_controls.h` | [scrolling](ui-kit/scrolling.md) |
 | Linear fade to clear (scrims, edge shades) | `fill_fade`, `fade_toward` | `ui_controls.h` | [scrolling](ui-kit/scrolling.md) |
 | List popup (palette, emoji, completions, the settings dropdown's open list): chrome, selection, scrollbar, rows, divider, no-match notice | `list_popup_rows`, `draw_list_popup_panel` / `_selection` / `_scrollbar` / `_divider`, `layout_list_popup_notice` / `draw_list_popup_notice`, `list_popup_metrics`, `list_popup_anchor` | `ui_list_popup.h` | [list-popups](ui-kit/list-popups.md) |
-| Section headings, row stacks, titled section box | `draw_section_header`, `draw_titled_section`, `section_band_walk` | `ui_layout.h` | [layout-pieces](ui-kit/layout-pieces.md) |
+| Section headings, row stacks, titled section box, the heading rule | `draw_section_header`, `draw_titled_section`, `section_band_walk`, `draw_section_rule` | `ui_layout.h` | [layout-pieces](ui-kit/layout-pieces.md) |
 | Selectable rows (hover, selection, keys, washes) | `row_list`, `draw_row_wash` | `ui_layout.h` | [layout-pieces](ui-kit/layout-pieces.md) |
-| Two bordered panes with scrolling | `two_pane` (`column_width`), `compact_pane_gutter` | `ui_layout.h` | [layout-pieces](ui-kit/layout-pieces.md) |
+| Two bordered panes with scrolling; the pane gutter and viewport inset | `two_pane` (`column_width`), `compact_pane_gutter`, `pane_viewport_inset` | `ui_layout.h` | [layout-pieces](ui-kit/layout-pieces.md) |
 | Item well (empty, filled, hot, locked; accent rim) | `draw_item_slot` | `ui_layout.h` | [layout-pieces](ui-kit/layout-pieces.md) |
 | Item card in a list (icon, localized name cut with "...", type line; the owner draws the right side), and an item icon fitted into any box | `item_row` (`draw` with row wash / owner second line / name ink, `text_x`, `text_top`, `second_line_top`, `inner_right`, `subtitle`), `draw_item_row_icon` | `ui_item_row.h` | [layout-pieces](ui-kit/layout-pieces.md) |
 | Flat filled box with a 1px rim (pane, card, art frame) | `draw_pane_box` | `ui_layout.h` | [layout-pieces](ui-kit/layout-pieces.md) |
 | The rule above a window's footer band | `draw_footer_rule`, `footer_rule_thickness` | `ui_layout.h` | [layout-pieces](ui-kit/layout-pieces.md) |
+| A footer band's one air, its height, a read-out pinned to one end (buttons: `kit_button::place_in_footer`) | `footer_band_pad`, `footer_band_height`, `footer_edge`, `draw_footer_text` | `content_box.h` | [layout-pieces](ui-kit/layout-pieces.md#footer-band-hb-0772) |
+| Drop cue (veil + centred line over a drop target) | `draw_drop_cue`; ink `ui_colors::drop_veil` | `ui_layout.h` | [layout-pieces](ui-kit/layout-pieces.md#section-rule-drop-cue-detail-header-hb-0772) |
+| Detail header (icon + title + sub-lines; a banner without the icon) | `draw_detail_header`, `detail_header_style`, `header_line`, `detail_header_icon`, `detail_header_text_x` | `ui_layout.h` | [layout-pieces](ui-kit/layout-pieces.md#section-rule-drop-cue-detail-header-hb-0772) |
+| Placeholder row (dashed rim for stand-in UI) | `draw_placeholder_frame`, `placeholder_inner`; ink `ui_colors::placeholder_rim` | `ui_layout.h` | [layout-pieces](ui-kit/layout-pieces.md#placeholder-row-hb-0772) |
+| Cooling-down label (shroud receding right to left) | `draw_cooldown_text` | `ui_layout.h` | [layout-pieces](ui-kit/layout-pieces.md#cooling-down-label-hb-0772) |
+| Item stack count (bag, mail attachments) | `draw_stack_count`; ink `ui_colors::stack_count` | `ui_item_row.h` | [layout-pieces](ui-kit/layout-pieces.md#item-stack-count-hb-0772) |
+| Empty list or pane notice | `draw_empty_notice`, `empty_notice_inset`; ink `ui_colors::empty_notice` | `ui_layout.h` | [layout-pieces](ui-kit/layout-pieces.md#empty-list-notice-hb-0772) |
+| Label / value row (a name and its value in a column, plain or shadowed, right- or left-aligned) | `label_value_row` (`draw`), `label_value_style`, `value_align` | `ui_layout.h` | [layout-pieces](ui-kit/layout-pieces.md#label--value-row-hb-0772) |
+| One line of a list row: lead mark, trailing pieces from the right, the name cut between | `list_row_line` (`lead`, `trail`, `trail_if_name_fits`, `trail_from`, `centre_y`, `draw_name`, `name_clip`) | `ui_layout.h` | [layout-pieces](ui-kit/layout-pieces.md#list-row-line-hb-0772) |
+| Price read-out (gold coin + grouped value, Free, unaffordable red; any currency item) | `gold_price` (`draw`, `width`, `draw_currency`, `currency_width`, `amount_width`) | `ui_gold_price.h` | [layout-pieces](ui-kit/layout-pieces.md#gold-price-hb-0772-lifted-from-the-shop) |
 | A world-anchored label: one plain run on a tight rounded plate, at the world text scale (ground-item names, the bobber's hint) | `world_label_style`, `world_label_box`, `world_label_box_at`, `draw_world_label`; the in-game face, style and anchor are `in_game_screen::world_label_font` / `world_label_style_at` / `world_label_anchor` | `world_label.h` | [layout-pieces](ui-kit/layout-pieces.md) |
 | Progress bar | `measure_progress_bar`, `measure_labelled_progress_bar`, `labelled_progress_bar_height`, `draw_progress_bar` | `ui_layout.h` | [progress-bar](ui-kit/progress-bar.md) |
+| A list's meter row (one bar measured once, moved onto each row) | `meter_row` (`stale`, `set`, `on_row`) | `ui_layout.h` | [progress-bar](ui-kit/progress-bar.md#meter-row-hb-0772) |
 | Unread badge, chips, presence dot | `draw_unread_badge`, `draw_chip`, `toggle_chip`, `draw_presence_dot` | `ui_badges.h` | [badges-and-chips](ui-kit/badges-and-chips.md) |
 | -/+ or arrow stepper (release-inside single step, optional middle-hold repeat; `flank` / `place_around` seat the studs round a field) | `kit_stepper` | `ui_stepper.h` | [buttons](ui-kit/buttons.md) |
 | Count field: a digits-only box between -/+ studs, one clamped number (quantity picker, cooking count); the same box read-only | `count_stepper` (`set_range`, `value`, `set_value`, `commit`, `place`, `handle_event`, `handle_key`, `focus` / `release_focus`), `draw_count_readout` | `ui_count_stepper.h` | [buttons](ui-kit/buttons.md#count_stepper-a-number-field-between---studs-hb-0672) |
 | Edit core (value, caret, selection, blink, word stops, caps, input filter, insert / erase) and the field placeholder | `edit_core`, `input_filter`, `field_placeholder` | `ui_edit_core.h` | [text-fields](ui-kit/text-fields.md) |
 | Single-line text field, and a tab-ordered group of them; a digits-only field's number and capacity | `text_box` (`set_placeholder`, `number_value`, `digit_capacity`), `text_box_group` | `text_box.h` | [text-fields](ui-kit/text-fields.md) |
+| A field's label, beside or above it (text box, dropdown, stepper, slider) | `draw_field_label`, `draw_field_label_above`, `field_label_above_y`, `field_label_style`, `field_label_gap` | `text_box.h` | [text-fields](ui-kit/text-fields.md#field-labels-hb-0772) |
 | A window's text focus handed back on a press outside it | `dialog::on_press_outside`, `dialog_manager::release_focus_outside` | `dialog.h` | [text-fields](ui-kit/text-fields.md#focus-released-by-a-press-outside-hb-0672) |
 | Multi-line text field | `text_area` | `ui_text_area.h` | [text-fields](ui-kit/text-fields.md) |
 | Text field with a send button and placeholder | `message_input` | `ui_message_input.h` | [text-fields](ui-kit/text-fields.md) |
@@ -148,14 +163,16 @@ gotchas.
 | "Back to newest" pill (rich-text label, `set_text(template, arguments)`) | `return_pill` | `ui_return_pill.h` | [chat-pieces](ui-kit/chat-pieces.md) |
 | Resize grip | `draw_resize_grip`, `resize_drag` | `ui_resize_grip.h` | [resize-grip](ui-kit/resize-grip.md) |
 | Yes / No popup | `yes_no_dialog` | `yes_no_dialog.h` | [popups](ui-kit/popups.md) |
+| A popup's message and button-row layout (every notice, confirm and waiting popup) | `message_popup_body` (`fit`, `content_height`, `button_row_y`, `draw`) | `ui_message_popup.h` | [popups](ui-kit/popups.md) |
 | Formatted text, wrap, measure | `rich_text::make` / `layout` / `draw` / `paragraph` (`laid`), `draw_centred_in`, `unwrapped_width` | `rich_text.h` | [rich-text](ui-kit/rich-text.md) |
 | A lang template with arguments (`{}` in order, `{N}` by index) | `lang::format`, `lang::fill` | `lang.h` | [rich-text](ui-kit/rich-text.md) |
-| Typewriter reveal timing (NPC dialogue) | `ui_typewriter` | `ui_typewriter.h` | [rich-text](ui-kit/rich-text.md) |
+| Typewriter reveal timing and its caret (NPC dialogue) | `ui_typewriter` (`draw_caret`) | `ui_typewriter.h` | [rich-text](ui-kit/rich-text.md) |
 | Measure-once memo: a text-derived value (width, fitted cut, laid row) per face bake; one cached measurement's bake stamp | `text_memo<T>`, `face_stamp`, `font::generation()` | `ui_text_memo.h`, `font.h` | [colours-fonts-and-icons](ui-kit/colours-fonts-and-icons.md) |
 | Scaled lengths, pixel rounding, alpha strength | `scaled_length`, `scaled_offset`, `round_px`, `with_alpha` | `ui_math.h` | [colours-fonts-and-icons](ui-kit/colours-fonts-and-icons.md) |
 | Status notices | `status_feed::push` | `status_feed.h` (HB-0480) | [status-feed](ui-kit/status-feed.md) |
 | Glyph icons (baked set) | `ui_icons::*` | `ui_icons.h` | [colours-fonts-and-icons](ui-kit/colours-fonts-and-icons.md) |
 | Colours (neutral names + semantic aliases, `at_alpha`) | `ui_colors::*` | `ui_colors.h` | [colours-fonts-and-icons](ui-kit/colours-fonts-and-icons.md) |
+| The kit text shadow (three taps, one logical px): logical, scaled and 1:1 output-pixel runs | `font::draw_text_shadowed`, `draw_text_scaled_shadowed`, `draw_text_pixels_shadowed` | `font.h` | [colours-fonts-and-icons](ui-kit/colours-fonts-and-icons.md) |
 
 The file column was checked against the headers on 2026-10-16 (the earlier audit's column had `hover_dwell` under
 `content_box.h`; it is in `settings_controls.h`). Check it again when a row is next touched. Adding a piece, and the

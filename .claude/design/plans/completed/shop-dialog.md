@@ -24,10 +24,9 @@
 
 # Shop (buy / sell / buy-back / repair) - implementation plan
 
-Status: **Phase 1 (client UI) BUILT + design-approved.** Phases 2-3 (durability, data model, cache, wire,
-server, and wiring the built UI to the server) are the actionable work below - the brief for Fable 5.
+Status: **ALL PHASES BUILT** (see the banner above). As written then: Phase 1 (client UI) built and design-approved; phases 2-3 (durability, data model, cache, wire, server, and wiring the built UI to the server) were the brief for Fable 5.
 
-Follow `docs/plans/npc-dialogue.md` + the NPC dialogue slice as the **template**: a shop is opened from an NPC
+Follow `docs/plans/npc-dialogue.md` (now `decisions/` counterpart; see the remap caveat above) + the NPC dialogue slice as the **template**: a shop is opened from an NPC
 offering exactly the way a talk is, so the open flow, the cache/wire conventions, and the server structure all
 mirror it. Obey `docs/coding_standards.md` (snake_case, Allman/tabs, `DEF_CLAUDE_TESTING` gating, lang.json for
 all UI text, the UI kit, `hb::log`, migrations append-only one-file-per-version, backups before edits, git

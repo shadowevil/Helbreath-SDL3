@@ -1,8 +1,8 @@
 # player movement, the camera, AOI streaming and pathfinding (DECIDED 2026-06-14; BUILT P0-P7)
 
-_Split out of `.claude/design/decisions/world-objects.md` to keep lookups cheap; this is still part of the decisions ledger - update it here when this decision evolves. Index: `.claude/design/decisions.md`._
+_Index: `.claude/design/decisions/world-objects.md` (ledger: `.claude/design/decisions.md`)._
 
-_KEPT WHOLE on purpose (reassessed 2026-09-28 at ~26 KB, having grown from ~16 KB by the server batch
+_KEPT WHOLE on purpose (reassessed 2026-09-28 at ~26 KB (re-measured 2026-10-29: 38,195 bytes), having grown from ~16 KB by the server batch
 G2 code-comment sweep). This is one system, and its design and its shipped state answer the same
 questions: "how does re-pathing work" needs the re-path optimization below AND the Controls entry in
 the BUILT list; "why did my move get rejected" needs the reject-reason taxonomy AND the movement

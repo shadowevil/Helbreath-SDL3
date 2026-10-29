@@ -6,7 +6,7 @@
 > did not close those, and they were not re-audited when this banner was added.
 > The landed architecture belongs in the decisions ledger (`.claude/design/decisions.md`), not here.
 
-_PLAN, opened 2026-09-04 by the `server` agent. A review of the world server's outbound stream about
+_BUILT (commit ce87667); as written, a PLAN opened 2026-09-04 by the `server` agent. A review of the world server's outbound stream about
 a player, plus a design for the two things the user asked for: **completeness** (every action reaches
 every observer in range) and **contention** (what happens when two players want the same tile). No
 production code had been written for this document AT THE TIME IT WAS WRITTEN; the work has

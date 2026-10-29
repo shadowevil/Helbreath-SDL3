@@ -10,7 +10,7 @@
 namespace hb::shared::game
 {
 
-	// WHAT A STAT-SCALED OUTCOME PAYS - the ONE copy of that arithmetic (.claude/design/plans/spells.md 4.74): the
+	// WHAT A STAT-SCALED OUTCOME PAYS - the ONE copy of that arithmetic (.claude/design/plans/partial/spells.md 4.74): the
 	// server's roll and the client's tooltip both call it, so the two cannot drift.
 
 	// The seven primary stats in canonical order (str, vit, dex, int, mag, spi, agi): stat_code's order from 1 and

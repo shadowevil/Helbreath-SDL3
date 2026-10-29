@@ -4,8 +4,6 @@
 #include "sound_manager.h"
 #include "content_box.h" // kit_button
 #include "content_cache.h" // the items cache (gold coin display id) + name localization at render
-#include "font_cache.h"    // the glyph-atlas size cache: the doubled sell cue takes its atlas from here
-#include "graphics_settings.h" // effective_ui_scale (the dialog scope the cue is drawn inside)
 #include "item_art.h"
 #include "item_catalog.h"
 #include "item_text.h" // grouped_number / type_name / sub_type_name
@@ -26,110 +24,6 @@
 
 namespace hb::client
 {
-	// --------------------------------------------------------------- gold_price
-
-	int gold_price::coin_display_id(screen_context& ctx, std::uint32_t currency_item_id)
-	{
-		// a currency is a plain item, so its icon is authored data in the items cache
-		const hb::shared::net::item_cache_row* currency =
-			ctx.content.item_of(static_cast<std::uint16_t>(currency_item_id));
-		return currency != nullptr ? static_cast<int>(currency->display_id) : no_coin_display_id; // no row: no coin
-	}
-
-	std::pair<int, int> gold_price::coin_dims(screen_context& ctx, std::uint32_t currency_item_id)
-	{
-		const int sex = ctx.wearer_sex >= 0 ? ctx.wearer_sex : 0;
-		const int display_id = coin_display_id(ctx, currency_item_id);
-		if (display_id == no_coin_display_id)
-		{
-			return {0, 0};
-		}
-		const int frame = item_catalog::frame_for(display_id, sex, false);
-		if (frame < 0)
-		{
-			return {0, 0};
-		}
-		const hb::shared::sprite_sheet::sprite_frame cf =
-			ctx.item_atlases[item_catalog::inventory_atlas_sprite].get_frame(static_cast<std::size_t>(frame));
-		const int iw = cf.logical_width();
-		const int ih = cf.logical_height();
-		if (iw <= 0 || ih <= 0)
-		{
-			return {0, 0};
-		}
-		const int line = ctx.dialog_font_label.get_line_height();
-		const double s = static_cast<double>(line) / static_cast<double>(std::max(iw, ih));
-		return {std::max(1, static_cast<int>(std::lround(iw * s))), std::max(1, static_cast<int>(std::lround(ih * s)))};
-	}
-
-	void gold_price::draw(renderer& target, screen_context& ctx, int x, int y, int price, bool affordable)
-	{
-		if (price < 0)
-		{
-			return; // not for sale: nothing drawn
-		}
-		font& f = ctx.dialog_font_label;
-		if (price == 0)
-		{
-			f.draw_text_shadowed(target, lang::get("shop.free"), x, y, ui_colors::gold_label, ui_colors::text_shadow);
-			return;
-		}
-		draw_currency(target, ctx, x, y, ctx.content.gold_item_id(), item_text::grouped_number(price),
-		              affordable ? ui_colors::gold_label : ui_colors::requirement_unmet);
-	}
-
-	void gold_price::draw_currency(renderer& target, screen_context& ctx, int x, int y,
-	                               std::uint32_t currency_item_id, std::string_view amount_text, const color& ink)
-	{
-		font& f = ctx.dialog_font_label;
-		int cursor_x = x;
-		// icon centre on the line's centre whatever its height, the amount on the shared text line y
-		if (const auto [cw, ch] = coin_dims(ctx, currency_item_id); cw > 0)
-		{
-			const int sex = ctx.wearer_sex >= 0 ? ctx.wearer_sex : 0;
-			const int display_id = coin_display_id(ctx, currency_item_id);
-			const int frame = item_catalog::frame_for(display_id, sex, false);
-			const int line = f.get_line_height();
-			const item_art::frame_ref coin =
-				item_art::resolve(target, ctx.item_atlases, item_catalog::inventory_atlas_sprite, display_id, frame,
-				                  item_art::color_of_item(ctx.content, static_cast<int>(currency_item_id)));
-			coin.art->draw_scaled(target, coin.frame, rect{cursor_x, y + (line - ch) / 2, cw, ch});
-			cursor_x += cw + coin_gap;
-		}
-		f.draw_text_shadowed(target, amount_text, cursor_x, y, ink, ui_colors::text_shadow);
-	}
-
-	int gold_price::currency_width(screen_context& ctx, std::uint32_t currency_item_id, std::string_view amount_text)
-	{
-		int w = 0;
-		if (const auto [cw, ch] = coin_dims(ctx, currency_item_id); cw > 0)
-		{
-			static_cast<void>(ch);
-			w += cw + coin_gap;
-		}
-		return w + amount_width(ctx.dialog_font_label, amount_text);
-	}
-
-	int gold_price::amount_width(font& face, std::string_view amount_text)
-	{
-		static text_memo<int> widths{amount_width_cache_cap};
-		return widths.get(face, 0, amount_text, [&] { return face.measure_text(amount_text); });
-	}
-
-	int gold_price::width(screen_context& ctx, int price)
-	{
-		if (price < 0)
-		{
-			return 0;
-		}
-		font& f = ctx.dialog_font_label;
-		if (price == 0)
-		{
-			return amount_width(f, lang::get("shop.free"));
-		}
-		return currency_width(ctx, ctx.content.gold_item_id(), item_text::grouped_number(price));
-	}
-
 	// ------------------------------------------------------------------ shop_dialog
 
 	shop_dialog::shop_dialog(dialog_id id)
@@ -532,10 +426,11 @@ namespace hb::client
 	{
 		if (page == page_repair)
 		{
-			const int height = m_repair_all.frame_size().height;
-			const int by = footer.y + repair_footer_top_pad + (footer.height - repair_footer_top_pad - height) / 2;
-			m_repair_all.place(footer.x + card_pad, by);
-			m_repair_one.place(footer.x + footer.width - card_pad - m_repair_one.frame_size().width, by);
+			// the band below the rule's air
+			const rect band{footer.x, footer.y + repair_footer_top_pad, footer.width,
+			                footer.height - repair_footer_top_pad};
+			m_repair_all.place_in_footer(band, footer_edge::left);
+			m_repair_one.place_in_footer(band, footer_edge::right);
 			return;
 		}
 		m_buyback_slot = buyback_slot_rect(footer);
@@ -548,7 +443,7 @@ namespace hb::client
 	{
 		// half the content width, right-most; align its right edge with the list cards (inset by the scroll gutter)
 		const int half = footer.width / 2;
-		const int right = footer.x + footer.width - scroll_gutter;
+		const int right = footer.x + footer.width - scroll_view::rail_reserve;
 		return rect{right - half, footer.y + buyback_slot_top, half, row_h - card_gap};
 	}
 
@@ -789,7 +684,7 @@ namespace hb::client
 		row_list& rows = page == page_buy ? m_stock_rows : m_sold_rows;
 		const std::size_t count = page == page_buy ? m_filtered_stock.size() : m_sold.size();
 		const bool overflowing = page_content_height(page) > area.height;
-		const int width = area.width - (overflowing ? 0 : scroll_gutter);
+		const int width = area.width - (overflowing ? 0 : scroll_view::rail_reserve);
 		rows.set_item_height(row_h, card_gap); // an even gap above each card
 		rows.set_items(static_cast<int>(count));
 		rows.layout(area, top_y, width);
@@ -857,9 +752,7 @@ namespace hb::client
 		{
 			if (m_filtered_stock.empty())
 			{
-				ctx.dialog_font_label.draw_text_centered(target, lang::get("shop.wares"), area.x, area.width,
-				                                         area.y + area.height / 2 - empty_hint_lift,
-				                                         ui_colors::shop_hint);
+				draw_empty_notice(target, m_empty_notice, lang::get("shop.wares"), ctx, area);
 				return;
 			}
 			m_hover_cost_valid = false;
@@ -881,8 +774,7 @@ namespace hb::client
 		// Sell tab
 		if (m_sold.empty())
 		{
-			ctx.dialog_font_label.draw_text_centered(target, lang::get("shop.empty_sold"), area.x, area.width,
-			                                         area.y + area.height / 2 - empty_hint_lift, ui_colors::shop_hint);
+			draw_empty_notice(target, m_empty_notice, lang::get("shop.empty_sold"), ctx, area);
 		}
 		for (std::size_t i = 0; i < m_sold.size() && static_cast<int>(i) < m_sold_rows.item_count(); ++i)
 		{
@@ -896,17 +788,7 @@ namespace hb::client
 		// (see .claude/design/decisions/spell-book-and-shop-windows.md)
 		if (item_drag_active() && cursor_over_panel(ctx))
 		{
-			target.fill_rect(area, ui_colors::drop_veil);
-			// the cue draws doubled INSIDE the dialog's scale scope, so its atlas is taken at both factors combined;
-			// the logical height stays the pinned face's, so the measurements below are still logical units
-			const std::string_view text = lang::get("shop.sell_overlay");
-			font& big = ctx.fonts.at(font_face::general_bold, ctx.dialog_font_bold.get_pixel_height(),
-			                         effective_ui_scale(ctx.graphics.ui_scale) * sell_overlay_text_scale);
-			const int tw = static_cast<int>(static_cast<float>(big.measure_text(text)) * sell_overlay_text_scale);
-			const int th = static_cast<int>(static_cast<float>(big.get_line_height()) * sell_overlay_text_scale);
-			big.draw_text_scaled(target, text, static_cast<float>(area.x + (area.width - tw) / 2),
-			                     static_cast<float>(area.y + (area.height - th) / 2), sell_overlay_text_scale,
-			                     ui_colors::shop_drop_banner);
+			draw_drop_cue(target, m_drop_cue, lang::get("shop.sell_overlay"), ctx, area);
 		}
 	}
 

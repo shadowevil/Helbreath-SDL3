@@ -74,8 +74,8 @@ namespace hb::client
 		for (int offset = chat_font_offset_min; offset <= chat_font_offset_max; ++offset)
 		{
 			const int face_px = chat_face_px_for(offset);
-			readouts.push_back(std::vformat(lang::get("settings.value_chat_font_size"),
-			                                std::make_format_args(offset, face_px)));
+			readouts.push_back(lang::format("settings.value_chat_font_size",
+			                                {std::format("{:+}", offset), std::to_string(face_px)}));
 		}
 		control.set_step_readouts(std::move(readouts));
 	}

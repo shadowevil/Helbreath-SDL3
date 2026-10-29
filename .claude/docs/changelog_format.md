@@ -8,21 +8,12 @@ Every completed change is recorded in **two** files at the repo root, written as
 | `dev-changelog.md` | the team | Verbose and technical, split by the agent that did the work |
 
 Both hold **exactly one living entry** covering everything done so far ON THIS BRANCH, and
-**both are cleared when a NEW BRANCH is cut - never at a commit** (binding user rule, 2026-09-05).
-They are not running histories, but they are not per-commit either: the entry accumulates across
-every commit on the branch, so that when the branch is PR'd it already describes the whole effort.
-The summary lives in `CLAUDE.md`. Committed history is `git log`.
+**both are cleared when a NEW BRANCH is cut - never at a commit** (binding user rule, 2026-09-05): clear both as the
+first act on a new branch, before any work lands. A commit never clears them; the next piece of work merges into the
+entry, so the files describe the branch, not the last commit, and the entry is complete by the time the branch is PR'd.
+They are not running histories. The summary lives in `CLAUDE.md`. Committed history is `git log`.
 
 `changelog.md` is retired. It was a single mixed file; its role is now split across the two above.
-
-## When to clear
-
-**Clearing is a BRANCH event, not a commit event.** Cut a new working branch -> clear both files as
-the first act on it, before any work lands. That is the only time either file is emptied.
-
-A commit never clears them. The entry that produced the commit message stays in place and the next
-piece of work on that branch merges into it, so the files always describe the branch, not the last
-commit.
 
 ## Before writing either file
 
@@ -34,11 +25,9 @@ commit still has a live entry that must be kept:
   its category, revise the title so it covers everything the branch has done, and revise the
   summary and date. Never stack a second titled entry below the first.
 
-**The consequence for commit messages, stated so it is not a surprise:** the message is assembled
-from `user-changelog.md`, and that entry now grows over the branch - so a later commit's message
-restates work already described by an earlier one. That is intended. The message describes the
-branch's state at that commit, and the final one is the complete entry the PR wants. Do not trim
-the entry to make one commit message tidier; the entry belongs to the branch.
+**Commit messages:** the message is assembled from `user-changelog.md`, so a later commit's message restates earlier
+work. That is intended: the message describes the branch's state at that commit, and the final one is the complete entry
+the PR wants. Do not trim the entry to tidy one message.
 
 The two files always describe the SAME pending change set and carry the SAME title. Write the
 dev entry first (it is assembled from what the agents reported), then generalize it into the user
@@ -91,11 +80,3 @@ Rules:
   msg_item_repair fields`).
 - Each agent reports its own bullets; the project manager merges them. Agents never edit this
   file directly - `.claude/docs/team_workflow/7-reporting-and-changelogs.md`.
-
-## Why
-
-The two files answer two different questions. `user-changelog.md` is the human-facing record for
-someone who does not read code, and the next commit message is assembled from it.
-`dev-changelog.md` is the engineering record of the same set, split so it is obvious which area
-each change landed in and which contracts crossed a boundary. Keeping one living entry in each
-means a commit is described by a single current pair rather than a stack of stale fragments.

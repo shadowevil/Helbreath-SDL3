@@ -14,7 +14,7 @@
 namespace hb::client::light_emitters
 {
 
-	// Data-driven fixture lights (data/light_emitters.json, plans/tile_lighting.md sect. 3). An entry is keyed by
+	// Data-driven fixture lights (data/light_emitters.json, plans/completed/tile_lighting.md sect. 3). An entry is keyed by
 	// an object display id ("object_id"), a ground-tile id on every map ("tile_id"), or one spot on one map ("map" +
 	// "tile_x"/"tile_y"); the map spot wins over a tile light at its cell. Radii are authored in TILES.
 

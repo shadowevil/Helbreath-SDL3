@@ -48,6 +48,10 @@ The app is **single-instance**: if one is already running, a second launch **for
 and **prints the running instance's MCP URL + token** to stdout, so you can connect to the existing
 window instead of spawning a duplicate.
 
+When the MCP tools are not connected, agents call the same tools as plain JSON-RPC over HTTP to that URL with the
+bearer token (from the Workbench's `settings.json`). Only the endpoint and token are documented, here and upstream;
+there is no further recipe.
+
 **This install (Helbreath).** Already registered in Helbreath's repo-root `.mcp.json` as `hba-workbench`
 (alongside the client bridge `helbreath-client`) with the real token, so nothing more to configure. On
 this machine:

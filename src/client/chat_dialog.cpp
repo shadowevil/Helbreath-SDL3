@@ -228,7 +228,7 @@ namespace hb::client
 	{
 		// over the input row, the footer's width; never above the log's top, so both lists stay inside the window
 		const int edge_y = m_input ? m_input->bounds().y : m_placed_footer.y;
-		return list_popup_anchor{m_placed_footer.x + footer_pad_x, m_palette_width, edge_y, list_popup_direction::up,
+		return list_popup_anchor{m_placed_footer.x + footer_band_pad, m_palette_width, edge_y, list_popup_direction::up,
 		                       std::max(0, edge_y - m_log_area.y)};
 	}
 
@@ -605,7 +605,7 @@ namespace hb::client
 
 	int chat_dialog::page_footer_height(int page) const
 	{
-		return page == chat_page ? m_footer_input_height + 2 * footer_pad_y : 0;
+		return page == chat_page ? footer_band_height(m_footer_input_height) : 0;
 	}
 
 	void chat_dialog::place_header(const rect& header, screen_context& ctx)
@@ -706,13 +706,13 @@ namespace hb::client
 		m_placed_footer = footer;
 		m_placed_footer_scale = scale;
 		// the lists span the footer's width; a new column or scale re-lays the palette out (refresh_palette's stamp)
-		m_palette_width = std::max(1, footer.width - 2 * footer_pad_x);
+		m_palette_width = std::max(1, footer.width - 2 * footer_band_pad);
 		m_palette_scale = scale;
-		const int row_y = footer.y + footer_pad_y;
-		m_channel_chip = rect{footer.x + footer_pad_x, row_y + (m_footer_input_height - m_chip_metrics.height) / 2,
+		const int row_y = footer.y + footer_band_pad;
+		m_channel_chip = rect{footer.x + footer_band_pad, row_y + (m_footer_input_height - m_chip_metrics.height) / 2,
 		                      m_chip_width, m_chip_metrics.height};
 		const int input_x = m_channel_chip.x + m_chip_width + input_chip_gap;
-		m_input->set_bounds(rect{input_x, row_y, std::max(1, footer.x + footer.width - footer_pad_x - input_x),
+		m_input->set_bounds(rect{input_x, row_y, std::max(1, footer.x + footer.width - footer_band_pad - input_x),
 		                         m_footer_input_height});
 		m_input->set_font(face_set.body);
 		m_input->field().set_emoji_face(&face_set.emoji);

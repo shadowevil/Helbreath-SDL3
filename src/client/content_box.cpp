@@ -1069,6 +1069,37 @@ namespace hb::client
 		return width;
 	}
 
+	void draw_footer_text(renderer& target, font& face, std::string_view text, const rect& footer, footer_edge edge,
+	                      const color& ink, int text_width)
+	{
+		const int x = edge == footer_edge::left ? footer.x + footer_band_pad
+		                                        : footer.x + footer.width - footer_band_pad - text_width;
+		face.draw_text(target, text, x, footer.y + (footer.height - face.get_line_height()) / 2, ink);
+	}
+
+	ui_widgets::button_width fit_button_width(int label_width)
+	{
+		// smallest first; xl is the fallback for a label no preset holds
+		static constexpr std::array<ui_widgets::button_width, 3> fitting_order{
+			ui_widgets::button_width::m, ui_widgets::button_width::l, ui_widgets::button_width::xl};
+		for (const ui_widgets::button_width width : fitting_order)
+		{
+			if (ui_widgets::button_preset_size(width).width >= label_width + 2 * button_label_air)
+			{
+				return width;
+			}
+		}
+		return fitting_order.back();
+	}
+
+	void kit_button::place_in_footer(const rect& footer, footer_edge edge, int offset)
+	{
+		const rect size = frame_size();
+		const int x = edge == footer_edge::left ? footer.x + footer_band_pad + offset
+		                                        : footer.x + footer.width - footer_band_pad - offset - size.width;
+		place(x, footer.y + (footer.height - size.height) / 2);
+	}
+
 	bool kit_button::handle_event(const event& incoming, sound_manager& audio, bool& activated)
 	{
 		const bool inside = m_bounds.width > 0 && m_bounds.contains(incoming.x, incoming.y);

@@ -1,6 +1,6 @@
 # item system direction: the Character window and the equip path
 
-_Split out of `.claude/design/decisions.md` to keep the ledger lean; this is still part of the decisions ledger - update it here when this decision evolves. Index: `.claude/design/decisions.md`._
+_Index: `.claude/design/decisions.md`._
 
 - **Character window: a dialog-system window + the equip path** (2026-06-28): the Character window (`character_sheet_dialog`)
   is a `closable_dialog` opened from the action bar's top-left cell - the proof that the dialog/window system
@@ -95,7 +95,7 @@ _Moved verbatim (condensed) from `world_runtime.cpp`'s `handle_equip`/`handle_un
 
 _Moved from `character_sheet_dialog.cpp` / `.h` comments (HB-0168)._
 
-- **Defense reads "65 (+15)" while a status adds to it.** An active status moves defence too (`plans/spells.md` 4.39 /
+- **Defense reads "65 (+15)" while a status adds to it.** An active status moves defence too (`plans/partial/spells.md` 4.39 /
   4.41): a Defense Shield adds a flat bonus in the SAME unit as `items.defense`, and the server adds it the same way, so
   the sheet folds it into the Defense total AND into the Damage Reduction the total drives. It is also shown SEPARATELY,
   so the player sees where the extra came from and notices when it lapses. A shield the sheet does not count is a sheet

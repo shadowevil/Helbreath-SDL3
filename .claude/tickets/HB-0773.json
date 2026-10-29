@@ -1,0 +1,21 @@
+{
+  "id": "HB-0773",
+  "summary": "Docs content audit: say more with less - deduplicate and tighten for meaning (not a forced cut)",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [
+    3,
+    6
+  ],
+  "author": "user",
+  "created": "2026-10-29T14:17:01Z",
+  "updated": "2026-10-29T16:41:16Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "\n\n## Evidence (2026-10-29)\n- Working docs: 33 of 39 findings applied, 5 deferred (including D01, the agent-brief block, which is the user's brief), 1 rejected (D13). The touched files lose about 12 KB of content.\n- Design docs: 12 findings applied, 2 in part, 8 deferred.\n  - 13 plans moved to completed/ and 6 to partial/.\n  - New indexes: plans.md, and a decisions index for spells.md.\n  - Each of the 18 bugs/ files has a status line.\n- References to the moved plans are repointed in docs, briefs, tickets, tools and src comments (bytes-preserving). Migrations are untouched because they are append-only.\n- CLAUDE.md: tightened only, with every rule and quote kept. \"Never blanket-kill\" is kept verbatim.\n- Review: PASS. No rule, ruling or quote was lost, and no pointer is broken. The workbench JSON-RPC note was added back.\n"
+}

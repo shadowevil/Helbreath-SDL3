@@ -71,7 +71,6 @@ namespace hb::client
 		void refresh_texts(screen_context& ctx);
 
 		static constexpr int label_button_gap = 12; // the least air between a label and its button
-		static constexpr int footer_pad = 6;        // padding around the Reset button
 
 		settings_row_painter m_rows;
 		std::vector<kit_button> m_buttons;  // indexed by input_action

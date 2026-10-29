@@ -112,11 +112,9 @@ namespace hb::client
 		static constexpr int chip_spacing = filter_chip_height * chip_spacing_numerator / chip_spacing_denominator;
 		static_assert(filter_chip_height > 0 && filter_chip_height + 2 * chip_gap_y <= band_height,
 		              "the filter chips and their gaps must fit the band");
-		static constexpr int footer_pad_x = 2;
 		static constexpr int recent_pill_margin = 8; // the floating button floats this far above the log's bottom edge, clear of the input line
 		static constexpr float recent_pill_face_extra = 2.0f; // its face is a control, a little larger than the message text
 
-		static constexpr int footer_pad_y = 3;
 		// the input row at the stock chat face; it floors here and grows with the live pitch by the room it has past the
 		// stock pitch (m_footer_input_height, HB-0610)
 		static constexpr int footer_input_stock_height = 20;

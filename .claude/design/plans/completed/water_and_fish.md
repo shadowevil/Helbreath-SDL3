@@ -1,4 +1,4 @@
-# water shader and ambient fish (plan, no code written)
+# water shader and ambient fish (BUILT: HB-0714 done; plan as written 2026-10-21)
 
 Designed 2026-10-21 with the user in a browser preview (artifact "Helbreath Water Shader",
 https://claude.ai/artifact/CrHukF7iYWTSP5WZGCTU4x; its source and bake scripts are in `.claude/scratch/pm/fishing/`,

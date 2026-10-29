@@ -1,6 +1,6 @@
 # asset pipeline
 
-_Split out of `.claude/design/decisions.md` to keep the ledger lean; this is still part of the decisions ledger - update it here when this decision evolves. Index: `.claude/design/decisions.md`._
+_Index: `.claude/design/decisions.md`._
 
 
 - **Runtime image format: PNG** (lossless, alpha baked in). PNG decode dependency: stb_image

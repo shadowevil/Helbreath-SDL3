@@ -1,6 +1,6 @@
 # agent bridge playbook sect. 2b - reusable flows (`hb_driver`, `hb_flow.py`)
 
-*Part of [`agent_bridge_playbook.md`](../agent_bridge_playbook.md) (the index). Read before writing any driver script, logging in, logging out, walking by click, muting, or asking the PM for a pool account. Section numbers cited inside ("sect. 2b") are the playbook's; the index maps each to its file.*
+*Part of [`agent_bridge_playbook.md`](../agent_bridge_playbook.md) (the index). Read before writing any driver script, logging in, logging out, walking by click, muting, or asking the PM for a pool account. Section numbers cited inside are the playbook's (the index maps each to its file).*
 
 Do not write a scratch driver. Import `src/tools/agent_mcp/hb_driver` or run the CLI `python
 src/tools/agent_mcp/hb_flow.py <flow> --port N` (`--help` lists the flows; the README section "Reusable

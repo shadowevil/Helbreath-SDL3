@@ -1,6 +1,6 @@
 # map data & .map format (go-forward 2026-06-13; world-composition trial shelved)
 
-_Split out of `.claude/design/decisions.md` to keep the ledger lean; this is still part of the decisions ledger - update it here when this decision evolves. Index: `.claude/design/decisions.md`._
+_Index: `.claude/design/decisions.md`._
 
 
 **The seamless-world composition experiment and the in-repo `mapedit` editor are RETIRED** (2026-08-01).

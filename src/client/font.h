@@ -136,6 +136,9 @@ namespace hb::client
 		// Draws the run 1:1 in the TARGET's own pixels (an output-space overlay): every atlas texel lands on one whole
 		// pixel, unscaled, from an integer top-left. For a face baked at exactly its on-screen pixel size (HB-0352).
 		void draw_text_pixels(renderer& target, std::string_view text, int x, int y, const color& text_color);
+		// The kit's three-pass drop shadow in the same pixel space, each pass `shadow_step` whole pixels out (HB-0772).
+		void draw_text_pixels_shadowed(renderer& target, std::string_view text, int x, int y, const color& text_color,
+		                               const color& shadow_color, int shadow_step);
 
 		// The run's line height in ATLAS pixels: the pixel height a draw_text_pixels line covers.
 		[[nodiscard]] int line_height_pixels() const;
@@ -356,6 +359,9 @@ namespace hb::client
 		// and draws nothing; `style` takes a style's glyphs instead of the regular ones.
 		void append_glyph_run(renderer& target, std::string_view text, float x, float y, float scale,
 		                      const color& text_color, const glyph_set* style, std::vector<text_quad>& out);
+		// The 1:1 pixel walk draw_text_pixels* share: one quad per inked glyph from an integer top-left.
+		void append_pixel_run(std::string_view text, int x, int y, const color& text_color,
+		                      std::vector<text_quad>& out) const;
 
 		// The original's three shadow passes (Game.cpp::PutString, cBGtype 1), one logical pixel at any scale,
 		// appended in their drawing order.

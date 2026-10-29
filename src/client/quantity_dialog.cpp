@@ -9,7 +9,6 @@
 #include "ui_colors.h"
 
 #include <algorithm>
-#include <format>
 #include <string>
 #include <utility>
 #include <vector>
@@ -86,7 +85,7 @@ namespace hb::client
 		m_count.render(target, ctx.ui_widgets[ui_widgets::steppers]);
 
 		// the range hint, centred just under the field: "1 - <max>"
-		const std::string range = std::vformat(lang::get("world.quantity_range"), std::make_format_args(m_max));
+		const std::string range = lang::format("world.quantity_range", {std::to_string(m_max)});
 		ctx.dialog_font_label.draw_text_centered(target, range, area.x, area.width,
 		                                         m_count.field_bounds().y + field_h + gap_field_hint, ui_colors::panel_hint);
 

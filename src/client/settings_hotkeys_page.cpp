@@ -57,12 +57,12 @@ namespace hb::client
 
 	int settings_hotkeys_page::footer_need_width() const
 	{
-		return m_reset.frame_size().width + 2 * footer_pad;
+		return m_reset.frame_size().width + 2 * footer_band_pad;
 	}
 
 	int settings_hotkeys_page::footer_need_height() const
 	{
-		return m_reset.frame_size().height + 2 * footer_pad;
+		return footer_band_height(m_reset.frame_size().height);
 	}
 
 	void settings_hotkeys_page::refresh_texts(screen_context& ctx)
@@ -126,9 +126,7 @@ namespace hb::client
 
 	void settings_hotkeys_page::place_reset(const rect& footer)
 	{
-		const rect size = m_reset.frame_size();
-		m_reset.place(footer.x + footer.width - footer_pad - size.width,
-		              footer.y + (footer.height - size.height) / 2);
+		m_reset.place_in_footer(footer, footer_edge::right);
 	}
 
 	void settings_hotkeys_page::render_reset(renderer& target, screen_context& ctx)

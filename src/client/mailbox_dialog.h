@@ -82,7 +82,6 @@ namespace hb::client
 
 		// --- the inbox list ---
 		static constexpr int list_width = 196;
-		static constexpr int pane_gutter = 6;
 		static constexpr int row_pad_x = 4;
 		static constexpr int row_pad_y = 3;
 		static constexpr int row_icon_size = 20; // the sender icon's square: the bake's 90 px at 1440p UI 150%
@@ -91,6 +90,7 @@ namespace hb::client
 
 		// --- the letter view ---
 		static constexpr int letter_icon_size = 26;
+		static constexpr std::size_t letter_header_lines = 2; // the sender, the sent line
 		static constexpr int slot_size = 32;   // an attachment slot, inbox and Write alike
 		static constexpr int slot_gap = 4;
 		static constexpr int slot_icon_inset = 3;
@@ -270,7 +270,6 @@ namespace hb::client
 		int m_body_height = 0;
 		scroll_view m_body_scroll;
 		rect m_letter_box{};       // the right pane's inner box
-		rect m_letter_header{};
 		rect m_body_view{};
 		std::vector<slot_view> m_letter_slots;
 		// the letter's buttons: Take all (button_width::l, beside the attachments), Reply and Delete (button_width::m, at the foot)

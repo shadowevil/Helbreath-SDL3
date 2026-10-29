@@ -80,9 +80,6 @@ namespace hb::client
 		static constexpr int row_pad_y = 3;
 		static constexpr int name_bar_gap = 8; // between the widest name and the bars
 		static constexpr int list_pad_y = 4; // air above the first row and below the last, inside the pane
-		static constexpr int pane_inset = 2; // the viewport, in from the pane's border
-		static constexpr int empty_inset = 12; // the empty line's air from the pane's sides
-		static constexpr int footer_pad = 3;   // the band around the Unlearn button (the Level-Up band's)
 		// the Primary / Secondary headings over the rows (the kit's section heading)
 		static constexpr section_metrics heading_metrics{.heading_h = 20, .gap_above = 6, .rule_gap = 2, .indent = 0};
 		static constexpr std::uint8_t secondary_kind = 2; // game::profession_kind::secondary
@@ -116,8 +113,7 @@ namespace hb::client
 		rich_text::paragraph m_empty_paragraph;
 		kit_button m_unlearn{ui_widgets::button_width::l};
 		// a row's bar, measured once against a row at x 0 / y 0 and offset per row (progress-bar.md)
-		progress_bar_layout m_row_bar{};
-		int m_row_bar_width = -1;
+		meter_row m_row_meter;
 
 		std::uint64_t m_source_stamp = never_built;
 		bool m_text_dirty = true;

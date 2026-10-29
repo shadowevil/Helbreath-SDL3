@@ -142,7 +142,7 @@ namespace hb::client
 	void settings_dialog::build_category_list(int list_w, screen_context& ctx)
 	{
 		// a label wraps inside the list's FIXED width and its row grows to fit; it never widens the list
-		const int wrap_w = std::max(1, list_w - 2 * pane_inset - 2 * list_text_pad_x);
+		const int wrap_w = std::max(1, list_w - 2 * pane_viewport_inset - 2 * list_text_pad_x);
 		const rich_text::faces label_faces{ctx.dialog_font_regular};
 		m_category_labels.clear();
 		m_categories.clear();
@@ -268,7 +268,7 @@ namespace hb::client
 		{
 			return std::string(lang::get("settings.value_none"));
 		}
-		return std::vformat(lang::get("settings.value_ping_ms"), std::make_format_args(ctx.session.server_ping_ms));
+		return lang::format("settings.value_ping_ms", {std::format("{:.0f}", ctx.session.server_ping_ms)});
 	}
 
 	int settings_dialog::page_need_width(settings_catalog::category which, screen_context& ctx) const
@@ -350,14 +350,14 @@ namespace hb::client
 		const bool has_footer = which == settings_catalog::category::graphics ||
 		                        which == settings_catalog::category::system ||
 		                        which == settings_catalog::category::hotkeys;
-		return page_height(which, window_sizing_rows) + 2 * pane_inset + (has_footer ? m_footer_band_h : 0);
+		return page_height(which, window_sizing_rows) + 2 * pane_viewport_inset + (has_footer ? m_footer_band_h : 0);
 	}
 
 	void settings_dialog::measure(screen_context& ctx)
 	{
-		m_footer_band_h = std::max({m_apply.frame_size().height + 2 * footer_pad,
-		                            m_switch.frame_size().height + 2 * footer_pad,
-		                            m_logout.frame_size().height + 2 * footer_pad,
+		m_footer_band_h = std::max({footer_band_height(m_apply.frame_size().height),
+		                            footer_band_height(m_switch.frame_size().height),
+		                            footer_band_height(m_logout.frame_size().height),
 		                            m_hotkeys.footer_need_height()});
 		m_control_w = measure_control_width(ctx);
 		// every page seats its rows across, so a test build's Debug page may widen the window (its segmented rows
@@ -375,10 +375,10 @@ namespace hb::client
 			need_h = std::max(need_h, page_need_height(which));
 		}
 		// the page pane: the rows, their side padding, the scrollbar's column and the pane's own inset
-		const int pane_w = page_w + 2 * page_pad_x + scroll_view::scrollbar_width + 2 * pane_inset;
+		const int pane_w = page_w + 2 * page_pad_x + scroll_view::scrollbar_width + 2 * pane_viewport_inset;
 		// the list is a quarter of the inner width, so the page's three quarters (less the gutter) must seat the pane
 		const int page_share = two_pane::percent_whole - list_percent;
-		int inner_w = ((pane_w + pane_gutter) * two_pane::percent_whole + page_share - 1) / page_share;
+		int inner_w = ((pane_w + compact_pane_gutter) * two_pane::percent_whole + page_share - 1) / page_share;
 		inner_w = std::max(inner_w, title_content_width(ctx));
 		two_pane_style style = pane_style;
 		style.left_width = inner_w * list_percent / two_pane::percent_whole;
@@ -389,7 +389,7 @@ namespace hb::client
 		// the tallest the content gets is what the Graphics page's first window_sizing_rows rows need with its Apply bar;
 		// a taller page (Interface, Debug, Graphics past those rows) scrolls in its pane; the list never scrolls, so it
 		// always fits
-		const int list_need = m_categories.content_height() + 2 * list_pad_y + 2 * pane_inset;
+		const int list_need = m_categories.content_height() + 2 * list_pad_y + 2 * pane_viewport_inset;
 		const int page_cap = page_need_height(settings_catalog::category::graphics);
 		m_content_h = std::max(std::min(need_h, page_cap), list_need);
 		set_content_size(m_content_w, m_content_h, ctx);
@@ -439,15 +439,10 @@ namespace hb::client
 
 	void settings_dialog::place_footer_buttons(const rect& footer)
 	{
-		const rect apply = m_apply.frame_size();
-		m_apply.place(footer.x + footer.width - footer_pad - apply.width,
-		              footer.y + (footer.height - apply.height) / 2);
-		// Switch Character then Logout, anchored bottom-left; each vertically centred on its own height
-		const rect switch_size = m_switch.frame_size();
-		const int sx = footer.x + footer_pad;
-		m_switch.place(sx, footer.y + (footer.height - switch_size.height) / 2);
-		m_logout.place(sx + switch_size.width + session_btn_gap,
-		               footer.y + (footer.height - m_logout.frame_size().height) / 2);
+		m_apply.place_in_footer(footer, footer_edge::right);
+		// Switch Character then Logout, pinned left; each vertically centred on its own height
+		m_switch.place_in_footer(footer, footer_edge::left);
+		m_logout.place_in_footer(footer, footer_edge::left, m_switch.frame_size().width + session_btn_gap);
 	}
 
 	const std::vector<bound_setting>& settings_dialog::active_rows() const
@@ -633,8 +628,9 @@ namespace hb::client
 		const std::time_t when = static_cast<std::time_t>(ctx.session.server_unix_seconds) + elapsed;
 		std::tm utc{};
 		gmtime_s(&utc, &when);
-		return std::vformat(lang::get("settings.value_server_time"),
-		                    std::make_format_args(utc.tm_hour, utc.tm_min, utc.tm_sec));
+		return lang::format("settings.value_server_time", {std::format("{:02}", utc.tm_hour),
+		                                                     std::format("{:02}", utc.tm_min),
+		                                                     std::format("{:02}", utc.tm_sec)});
 	}
 
 	std::string settings_dialog::info_value(settings_catalog::setting_id which, screen_context& ctx,
@@ -651,8 +647,8 @@ namespace hb::client
 		case settings_catalog::setting_id::info_renderer:
 			return std::string(ctx.target.get_backend_name());
 		case settings_catalog::setting_id::info_resolution:
-			return std::vformat(lang::get("settings.value_resolution"),
-			                    std::make_format_args(ctx.graphics.output_width, ctx.graphics.output_height));
+			return lang::format("settings.value_resolution",
+			                    {std::to_string(ctx.graphics.output_width), std::to_string(ctx.graphics.output_height)});
 		case settings_catalog::setting_id::info_window:
 			return std::string(lang::get(ctx.graphics.mode == window_mode::windowed ? "settings.value_windowed"
 			                                                                        : "settings.value_borderless"));
@@ -669,15 +665,13 @@ namespace hb::client
 		const std::string ping = ping_value(ctx);
 		// the labels come from the catalog like every other page; only the values are computed here
 		int y = m_rows_top + row_pad;
+		const label_value_style style{.label_ink = ui_colors::gold_label, .value_ink = ui_colors::panel_body};
 		for (const bound_setting& row : active_rows())
 		{
 			const std::string value = info_value(row.def->id, ctx, server_time, ping);
-			const int text_y = y + (row_h - body.get_line_height()) / 2;
-			body.draw_text(target, lang::get(row.def->label), area.x, text_y, ui_colors::gold_label);
-			// values right-align to the controls' margin, so System reads as one column with the other pages; measured
-			// as drawn, since a UI-scale scope can widen the run past measure_text (HB-0297)
-			body.draw_text(target, value, area.x + area.width - body.measure_text_drawn(target, value), text_y,
-			               ui_colors::panel_body);
+			// values right-align to the controls' margin, so System reads as one column with the other pages
+			m_info_line.draw(target, body, lang::get(row.def->label), body, value, rect{area.x, y, area.width, row_h},
+			                 area.x + area.width, style);
 			y += row_h;
 		}
 	}
@@ -772,9 +766,8 @@ namespace hb::client
 
 	void settings_dialog::render_apply_footer(renderer& target, const rect& footer, screen_context& ctx)
 	{
-		font& body = ctx.dialog_font_regular;
-		const int hint_y = footer.y + (footer.height - body.get_line_height()) / 2;
-		body.draw_text(target, lang::get("settings.apply_prompt"), footer.x + footer_pad, hint_y, ui_colors::gold_label);
+		draw_footer_text(target, ctx.dialog_font_regular, lang::get("settings.apply_prompt"), footer, footer_edge::left,
+		                 ui_colors::gold_label);
 		m_apply.render(target, ctx.ui_widgets[ui_widgets::buttons], ctx.dialog_font_label, lang::get("settings.apply"));
 	}
 

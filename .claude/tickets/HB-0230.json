@@ -17,7 +17,7 @@
     "commits": [],
     "files": [
       "src/schema/models/world_model.cpp",
-      ".claude/design/plans/mysql_transition.md"
+      ".claude/design/plans/completed/mysql_transition.md"
     ],
     "tickets": [
       "HB-0183"

@@ -103,7 +103,7 @@ avoid any self-damage".
 
 _Melee-sampler and player-target-gate bullets below are superseded by HB-0378 (section above); kept as history._
 
-_Moved from `in_game_screen.cpp` / `.h` comments (wave-2 batch c9). Spec: `plans/spells.md` 4.36, 4.58; the
+_Moved from `in_game_screen.cpp` / `.h` comments (wave-2 batch c9). Spec: `plans/partial/spells.md` 4.36, 4.58; the
 server side is `combat-resolution-rationale.md`._
 
 - **Display may lie; an affordance may not.** The attackable predicate uses `identity_of`, NOT

@@ -25,7 +25,7 @@ go with them") - the PM defaults in sect. 4, study mode in sect. 5c.1, the contr
 proposals in sect. 11. Sort by the code, not by this line (`.claude/docs/documentation_standards.md` sect. 7).
 
 Read this before building the magic shop, or before changing how a character acquires a spell. The spell system
-itself is `.claude/design/plans/spells.md`; the item shop this mirrors is `.claude/design/plans/completed/shop-dialog.md`.
+itself is `.claude/design/plans/partial/spells.md`; the item shop this mirrors is `.claude/design/plans/completed/shop-dialog.md`.
 
 ## 1. The ask
 

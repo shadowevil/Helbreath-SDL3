@@ -47,24 +47,34 @@ namespace hb::client
 	{
 		m_row_h = std::max(kit_button::frame_size(cancel_width).height,
 		                   kit_button::frame_size(back_width).height);
-		set_content_size(content_width, page_content_height(0), ctx);
+		m_body.fit(m_message, {}, ctx.dialog_font_regular, content_width, reserved_lines);
+		m_sized_height = page_content_height(0);
+		set_content_size(content_width, m_sized_height, ctx);
 	}
 
 	int entering_dialog::page_content_height(int /*page*/) const
 	{
 		// the button row is reserved from the start, so the panel never grows when the Cancel appears
-		return message_band_height + button_gap + m_row_h + bottom_gap;
+		return m_body.content_height(0, m_row_h);
 	}
 
-	void entering_dialog::layout_page(int /*page*/, const rect& area, int /*top_y*/, screen_context& /*ctx*/)
+	void entering_dialog::layout_page(int /*page*/, const rect& area, int /*top_y*/, screen_context& ctx)
 	{
+		// a failure swaps the message: fit re-wraps only on that change; a reason longer than the reserved band
+		// re-sizes the panel once (the manager re-centres it before the draw)
+		m_body.fit(m_message, {}, ctx.dialog_font_regular, area.width, reserved_lines);
+		if (const int height = page_content_height(0); height != m_sized_height)
+		{
+			m_sized_height = height;
+			set_content_size(content_width, height, ctx);
+		}
 		if (!offers_leave())
 		{
 			m_button.unplace(); // a wait shows no button until the shared delay has passed
 			return;
 		}
 		const rect size = m_button.frame_size();
-		const int row_y = area.y + area.height - bottom_gap - m_row_h;
+		const int row_y = message_popup_body::button_row_y(area, m_row_h);
 		m_button.place(area.x + (area.width - size.width) / 2, row_y + (m_row_h - size.height) / 2);
 	}
 
@@ -75,14 +85,7 @@ namespace hb::client
 
 	void entering_dialog::render_contents(renderer& target, int /*page*/, const rect& area, screen_context& ctx)
 	{
-		font& body = ctx.dialog_font_regular;
-		const rich_text::block& laid =
-			m_body.layout(m_message, {}, rich_text::all_syntax,
-			              rich_text::faces{body, nullptr, nullptr, nullptr, 1.0f, line_gap}, area.width);
-		const int block_height = laid.rows.empty() ? 0 : laid.height - line_gap;
-		// centred in the message band
-		rich_text::draw_centred(target, m_body, m_message, {}, rich_text::all_syntax, body, line_gap, area.x,
-		                        area.width, area.y + (message_band_height - block_height) / 2, ui_colors::panel_body);
+		m_body.draw(target, m_message, {}, ctx.dialog_font_regular, area);
 		if (!offers_leave())
 		{
 			return; // a wait shows no button until the shared delay has passed

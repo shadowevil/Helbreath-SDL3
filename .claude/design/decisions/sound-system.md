@@ -1,6 +1,6 @@
 # sound system (BUILT 2026-07-07, user-approved design)
 
-_Split out of `.claude/design/decisions.md` to keep the ledger lean; this is still part of the decisions ledger - update it here when this decision evolves. Index: `.claude/design/decisions.md`._
+_Index: `.claude/design/decisions.md`._
 
 
 Full design + the trigger-seam map in `working/reference/historical/docs/plans/sound-system.md`; this records the landed

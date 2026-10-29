@@ -88,7 +88,7 @@ namespace hb::client
 		fog.top_fade = fog_top_fade;
 		fog.depth_size_near = fog_size_near;
 		fog.depth_size_far = fog_size_far;
-		fog.tint = fog_tint;
+		fog.tint = ui_colors::menu_fog_tint;
 		fog.seed = fog_seed;
 		m_fog = std::make_unique<fog_field>(m_context.target, fog);
 
@@ -181,7 +181,7 @@ namespace hb::client
 
 	void main_menu_screen::render(renderer& target)
 	{
-		target.clear(background_color);
+		target.clear(ui_colors::screen_backdrop);
 
 		sprite& backdrop = m_context.ui_screens[ui_screens::menu_backdrop];
 		backdrop.draw_screen_cover(target, ui_screens::menu_backdrop_frame(ui_screens::menu_backdrop_layer::background));

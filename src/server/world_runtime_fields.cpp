@@ -22,7 +22,7 @@ namespace hb::server
 
 	namespace units = hb::shared::units;
 
-	// --- PERSISTENT GROUND FIELDS (.claude/design/plans/ground_fields.md) ---
+	// --- PERSISTENT GROUND FIELDS (.claude/design/plans/completed/ground_fields.md) ---
 
 	void world_runtime::collect_field_cell_offsets(ground_field_shape shape, int width, int height,
 	                                               hb::shared::game::direction facing,

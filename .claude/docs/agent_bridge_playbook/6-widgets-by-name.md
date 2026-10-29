@@ -1,6 +1,6 @@
 # agent bridge playbook sect. 6 - widgets by name, and the old coordinates as a fallback
 
-*Part of [`agent_bridge_playbook.md`](../agent_bridge_playbook.md) (the index). Read before clicking a menu or dialog control; use `hb_widgets` first, the logical 640x480 coordinates only as a fallback. Section numbers cited inside ("sect. 2b") are the playbook's; the index maps each to its file.*
+*Part of [`agent_bridge_playbook.md`](../agent_bridge_playbook.md) (the index). Read before clicking a menu or dialog control; use `hb_widgets` first, the logical 640x480 coordinates only as a fallback. Section numbers cited inside are the playbook's (the index maps each to its file).*
 
 **Ask the client what is on screen instead of remembering pixels.** `hb_widgets` reports every
 interactive control of the active screen and any open dialog - a stable id, the visible label,

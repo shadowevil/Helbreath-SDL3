@@ -40,6 +40,23 @@ shared focus rules), and `editable_text`, the small interface the emoji picker e
   `field_height`, `band_pad`, `band_height`.
 - `ui_editable_text.h`: `editable_text` (`get_value`, `get_caret` as a BYTE index, `replace_range`).
 
+## Field labels (HB-0772)
+
+Every field's name - beside or above a text box, dropdown, stepper or slider - is one kit draw (`text_box.h`), never
+a hand-placed `draw_text`:
+
+- `draw_field_label(target, face, text, field, label_x, style = {})`: beside the field, at `label_x`, centred on the
+  field's height (character select's password rows, character create's Name, mail's To / Subject, the tile and shadow
+  editors' rows).
+- `draw_field_label_above(target, face, text, field, style = {})`: above it, at its left edge, its line ending
+  `field_label_gap` (2) over the field's top (login, account create, the tile editor's list labels).
+  `field_label_above_y(face, field)` is that line's y, for a run that shares it (account create's password rule hint).
+- `field_label_style{ink = ui_colors::gold_label, shadowed = false}`: the gold field-label ink by default; `shadowed`
+  where the surface's text carries the kit shadow (the front-end forms, mail). A form whose other rows use another
+  ink keeps it as a property (character create passes its hint ink so Name matches its stat rows).
+- The label text is a lang.json string from the owner; the face is the surface's own (`font_general` on the front
+  end, `dialog_font_regular` / `_label` in windows).
+
 ## Example
 
 A pane's input band (shape of the chat panes):

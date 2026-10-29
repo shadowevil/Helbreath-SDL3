@@ -1,4 +1,4 @@
-# authored light fixtures, and a light painter (plan, no code written)
+# authored light fixtures, and a light painter (BUILT: HB-0720 done; plan as written 2026-10-22)
 
 HB-0720. Investigated 2026-10-22 in a side session of the water shader branch (`dev-27-water-shader`, HB-0714).
 The user asked for: "start a side conversation looking into lighting and how we can add lighting to tiles similarly

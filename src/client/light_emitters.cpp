@@ -290,7 +290,7 @@ namespace hb::client::light_emitters
 			return true;
 		}
 
-		// How an entry is keyed (plans/tile_lighting.md sect. 3, decision 10).
+		// How an entry is keyed (plans/completed/tile_lighting.md sect. 3, decision 10).
 		enum class entry_key
 		{
 			object,

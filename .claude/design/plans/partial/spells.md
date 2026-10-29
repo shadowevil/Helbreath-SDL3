@@ -1,7 +1,8 @@
 # the spell system - plan
 
 **Status: the CATALOGUE IS COMPLETE AT 64 SPELLS and live** (world.db schema 105+, 18 statuses,
-first shipped 2026-09-06, catalogue closed 2026-09-08). What is NOT finished is the presentation layer
+first shipped 2026-09-06, catalogue closed 2026-09-08; shipped 2026-09-09: the aspect forest 4.63 and
+status presentation 12/18 -> 16/18, sect. 8 phases 2-3). As written 2026-09-08, what was NOT finished was the presentation layer
 and one system: six statuses have no bound icon, ten of eighteen change nothing about how a body looks,
 and the aspect forest (4.63) is designed and unbuilt, which is why 25 of 64 spells still read as
 elementless. Pick this file up first: it carries the intent and every decision taken, so the three
@@ -25,6 +26,99 @@ Index of this effort:
 | `spell_system.md` | the cast pipeline, the `spells` table, and the 1999 mechanics read out of `working/reference/original/` |
 | `spell_effects.md` | the outcome vocabulary, status_effects, and the argument for sharing it with items |
 | `spell_rendering.md` | what the renderer can already do, the render contract, the multi-hit beat schedule, and the mockup states |
+
+## 4.0 Decisions index (added 2026-10-29, HB-0773)
+
+Numbers are cited from `decisions/` and `src/` and never change. Physical order: 4.1-4.49 in sect. 4, 4.39 after 4.49, 4.50-4.82 AFTER sect. 8 (search for the number; 4.35 is a `###` heading inside sect. 4).
+
+- 4.1 - Spells are addressed by a display id
+- 4.2 - The server owns the spell's NAME and its DESCRIPTION
+- 4.3 - Multi-hit is server-authored and fully configurable
+- 4.4 - A tick is an instant resolution, and re-checks its targets
+- 4.4a - A BEAT resolves at its own offset, not with the tick
+- 4.4b - A beat GRAZES a target that is mid-step
+- 4.5 - Where the numbers live
+- 4.6 - INT gates LEARNING, not casting
+- 4.7 - The 1999 values are DEFAULTS the server may override
+- 4.8 - The outcome vocabulary is SHARED with items, not a spell silo
+- 4.9 - Multi-hit renders from a server-authored beat schedule
+- 4.10 - The effects schema document was fiction and has been rewritten
+- 4.11 - The spell's NAME is drawn over the caster's head
+- 4.12 - The status catalog is `status_effects`, and it is SHARED with items
+- 4.13 - `player.db.character_spells` is addressed by internal NAME
+- 4.14 - Rows are validated at world entry and on every map change
+- 4.15 - Names are matched with a BINARY compare plus a lowercase `CHECK`
+- 4.16 - Magnitudes are a RANGE, not dice
+- 4.17 - Learning is PERMANENT; losing the INT disables, never unlearns
+- 4.18 - The resolve broadcast is ONE `spell_cast_resolved`
+- 4.19 - `circle` is 0-9 and banded by QUANTILE
+- 4.20 - `display_id` is TEXT, and stays a separate column from `spell_name`
+- 4.21 - `category` replaces the `offensive` boolean
+- 4.22 - Two acquisition gates, `learnable` and `buyable`,
+- 4.23 - The rune circle is drawn for EVERY caster
+- 4.24 - Beats are culled at the client's TILE RENDER radius, not at the visible edge
+- 4.25 - The spell book is rebuilt; the current one goes dormant behind debug
+- 4.26 - Two faces, and the split is measured
+- 4.27 - Element colours are a new palette in `ui_colors.h`
+- 4.28 - The tooltip is the ITEM tooltip's design, not a lookalike
+- 4.29 - Mana, element and required INT stay LISTED; effect values are WOVEN into the description
+- 4.30 - Blizzard is the whole first milestone, and the ONLY spell that exists
+- 4.31 - The no-damage zone gates PLAYER ACTIONS, not damage arrival
+- 4.32 - THE FROZEN WIRE CONTRACT
+- 4.33 - The VISUAL footprint is DERIVED from the damage data, never authored separately
+- 4.33a - CORRECTION, 2026-09-06: 4.33 went too far, and it is the root of most of this effort's visual
+- 4.34 - PENDING SEED VALUES - live rows only, not yet in any migration
+- 4.35 - an armed cast ends when the player ends it, and only then
+- 4.36 - The force-attack modifier works the same for casting as for melee
+- 4.37 - An arm made MID-STEP queues until the tile lands, and the queue holds exactly one
+- 4.38 - The second wave of spells, and the two gaps it opens
+- 4.39 - The THIRD wave: auras and timed statuses
+- 4.40 - A spell's `id` is an arbitrary primary key. It does NOT track the 1999 magic number
+- 4.41 - `remaining_ms` widens, and invented numbers are legitimate
+- 4.42 - An outcome says whether it is DRAWN. Splash damage need not be visible
+- 4.43 - The aura art assignment, corrected - and Defense Shield is a TINT of its greater form
+- 4.44 - A beat's `offset_ms` is when the effect LANDS, not when the client starts drawing
+- 4.45 - `beat_step_ms` becomes per-spell, and Blizzard's is 44
+- 4.46 - One protection at a time, REFUSED at the gate, and no early removal
+- 4.47 - The FOURTH wave: elemental status visuals, as a tint on the entity itself
+- 4.48 - MULTI-STRIKE outcomes: N strikes scattered in an area, each with its own splash
+- 4.49 - The four F2 spells' intended shapes
+- 4.50 - THE REMAINING 31 SPELLS, specified by the user
+- 4.51 - A SPELL PAYS FLIGHT TIME ONLY IF SOMETHING FLIES FROM THE CASTER
+- 4.52 - CACHE FIRST: a new wire field needs a REASON, not merely a need
+- 4.53 - EVERY STATUS HAS A BODY VISUAL. The icon bar is SELF-ONLY
+- 4.54 - SPEED IS A CUMULATIVE FACTOR WITH A FLOOR AT 0.25
+- 4.55 - THE STATUS PIPELINE: cache-driven, server-authoritative, client-drawn and interpolated
+- 4.56 - TARGET RESOLUTION: ENTITY -> TILE, with a one-tile tolerance
+- 4.57 - THE NO-DAMAGE ZONE GATES DAMAGE, NOT "OFFENSIVE"
+- 4.57a - THE FLAG 4.57 ADDED WAS NEVER READ - THE RULING SHIPPED AS A NO-OP
+- 4.58 - SAFE ATTACK MODE REPLACES PER-SPELL ALLY PROTECTION
+- 4.59 - A PLACED FIELD IS SERVER-TIED AND ITS KILLS ARE NOBODY'S CRIME
+- 4.60 - SCAN IS A STATUS QUESTION, NOT A DETECTION SWEEP
+- 4.61 - THE 1999 BODY TINT IS A SELF-COMPOSITE, NOT A COLOUR WASH
+- 4.62 - INVISIBILITY IS INDEFINITE AND IS SPENT BY ACTING
+- 4.63 - ELEMENTS GAIN SUB-ELEMENTS, AND ENERGY IS THE NEUTRAL ELEMENT
+- 4.64 - A RIDER'S FOOTPRINT IS ITS OWN DESIGN LEVER, NOT A COPY OF THE DAMAGE FOOTPRINT
+- 4.65 - CONFUSION HIDES ALLEGIANCE; ILLUSION MAKES EVERYONE WEAR YOUR FACE
+- 4.66 - A DURATION BELONGS TO THE STATUS; A SPELL VARIANT DIFFERS ONLY IN FOOTPRINT
+- 4.67 - INVISIBILITY BREAKS AN EXISTING CHASE. IT IS A COMBAT ESCAPE, AND THAT IS THE POINT
+- 4.68 - ABSOLUTE MAGIC PROTECTION MEANS ABSOLUTE, INCLUDING DAMAGE ALREADY INSIDE YOU
+- 4.69 - THE WARD LOCKOUT IS A COST, BUT NOT THE ONE I CLAIMED - AND I NEARLY SHIPPED THE LIE
+- 4.70 - SEVEN MORE SPELLS SIT ON THE SAME ACCIDENT 4.63 NAMED, AND 4.63 DOES NOT RULE ON THEM
+- 4.71 - TWO SPELLS TESTED FOR THE FIRST TIME, AND NEITHER CAN BE USED AS SPECIFIED
+- 4.72 - RESURRECTION WORKS, AND THE THREE BUGS BEHIND IT WERE ALL THE SAME OMISSION
+- 4.73 - THE ELEMENT MODEL IS REWORKED: THREE DAMAGE SOURCES, FIVE FLAT ELEMENTS, NO SUB-ELEMENTS
+- 4.73a - THE TREE HAS TWO ROOTS: PHYSICAL AND SPELL
+- 4.73b - ELEMENTS ARE BASE TYPES; SPELL IS NOT A CONTAINER. THIS IS THE MODEL TO BUILD
+- 4.74 - A FIELD IS THE APPLICATOR, THE STATUS IS THE DAMAGE, AND THE CHAIN OF COMMAND RUNS BACK TO THE
+- 4.75 - "RESISTED" AND "IMMUNE" STAY NEUTRAL, WHATEVER THE ELEMENT
+- 4.76 - AN INVISIBLE CHARACTER STILL SHOWS ITS STATUSES TO ITS OWN SIDE, AND ITS SHIMMER MUST ACTUALLY
+- 4.77 - A HARMFUL STATUS IS AN ATTACK, AND A STATUS TICK'S KILL IS JUDGED
+- 4.78 - A TICKING STATUS'S TOOLTIP STATES WHAT IT TICKS FOR
+- 4.79 - DEATH CLEARS EVERY STATUS, AND AN INVISIBLE BODY'S RINGS AND SPARKS FADE WITH IT
+- 4.80 - INVISIBILITY SHIMMERS THE WAY THE TREES SWAY, AND IT HAS ITS OWN TOGGLE
+- 4.81 - A RE-CAST KEEPS THE STRONGEST AND THE LONGEST
+- 4.82 - SPELL SOUNDS MATCH 1999, BOUND PER SPELL
 
 ## 1. Intent
 
@@ -1492,61 +1586,18 @@ ammo, no ranged path. A column reading 0 or 100 is exactly the failure `.claude/
 twice over: authored content that looks wired and is silently dead. The ABSENCE of the column is the
 documentation, and its localized description must promise an aura rather than protection.
 
-## 5. What must be built, in order
+## 5. What must be built, in order (SHIPPED: Blizzard 2026-09-06, the catalogue 2026-09-08)
 
-**The first milestone is Blizzard, end to end** - not the spell system with 65 rows seeded. One
-spell, cast by a real player, resolved by the server, drawn on every observer's screen, reviewed and
-tuned. The rest of the catalogue is a seeding exercise once the pipeline holds (4.30).
+Collapsed 2026-10-29 (HB-0773); the full build order and the blockers list were history once Blizzard shipped. What outlives them:
 
-Phases marked **pair** are coordinated and land in one change set.
+- **The first milestone was Blizzard, end to end** (4.30) - one spell, cast by a real player, resolved by the server, drawn on every observer's screen, reviewed and tuned on ONE spell before 64 more inherited whatever was wrong with it. The order was: extract a single `apply_health_delta` death path first (a spell must not become a fourth damage site); migration 0055 (`spells`, `spell_outcome_sets`, `spell_outcomes`, `status_effects`, `character_spells`) seeded with Blizzard alone; freeze the wire (4.32); a `character_spells` row written directly for the test character (not a debug command, not a migration seed row); the server pair (nine cast gates, success roll, line + area + tile resolution, hit caps) and the client pair (render from `beats[]`, rune circle for REMOTE casters off `spell_cast_begin`, refusals, names from the cache); the rebuilt spell book (4.25; the old two-tab book went dormant behind `DEF_CLAUDE_TESTING`); a stoppable one-shot (IS-0011); two-client verification; then the rest of the catalogue seeded.
+- **Deliberately NOT in that milestone:** the six renderer gaps, `create_dynamic`, and the other 64 spells.
 
-0. **Prerequisite - extract `apply_health_delta`.** Damage is applied inline at three sites in
-   `world_runtime.cpp` (`:3163` handle_attack, `:3298` creature_attack, `:3349` creature_attack_creature, plus handle_debug_kill) sharing only `mitigated_damage`. A spell must not
-   become a fourth, or there are two death paths. Do this before anything else.
-1. **SQL** - migration 0055: `spells`, `spell_outcome_sets`, `spell_outcomes`, `status_effects`,
-   `character_spells`. Seeded with **Blizzard alone** plus the freeze status it needs.
-2. **Contract (PM)** - freeze the wire: `spell_cast_request`, `spell_cast_begin`,
-   `spell_cast_resolved` (`cast_id` + `beats[]`), `spell_hit`, `spell_learned`.
-3. **A way to LEARN Blizzard in dev.** Nothing downstream is testable until a character can hold a
-   spell, and there is no wizard tower. Decided: a `character_spells` row written directly, not a
-   debug command, and not a seed row in a migration.
-4. **Server** *(pair with 5)* - the nine cast gates, the success roll, the line + area + tile
-   resolution, the hit caps, damage through phase 0's single path, the freeze status and its expiry,
-   and the three broadcasts.
-5. **Client** *(pair with 4)* - send the request; render from `beats[]`; draw the rune circle for
-   REMOTE casters off `spell_cast_begin` with the wind-up voice; show refusals; drop `"name"` from
-   `spells.json` and read names from the cache.
-6. **Client - the spell book, rebuilt** (4.25). The old two-tab book goes dormant behind
-   `DEF_CLAUDE_TESTING`. Exercised with client-side fixture rows (4.30), since Blizzard alone cannot
-   fill a page.
-7. **Client - a stoppable one-shot (IS-0011)**, so a cancelled or interrupted remote cast does not
-   leave a rune circle burning on empty ground.
-8. **Verify** - two clients: one casts, the other watches. The circle, the beats, the damage, the
-   freeze, its expiry, and the hit caps holding on a target standing in the corridor.
-9. **Review and tune** - on ONE spell, before 64 more inherit whatever is wrong with it.
-10. **Then** seed the rest, and only then: `circle` banded by quantile and reviewed,
-    `cast_range_tiles` hand-assigned, every spell bound to its existing `display_id`.
+## 6. Blockers to clear BEFORE starting (ALL CLEARED)
 
-**Deliberately NOT in this milestone:** the six renderer gaps (Blizzard needs none - its caster is
-rooted and its beats land on tiles), `create_dynamic`, and the other 64 spells.
-
-## 6. Blockers to clear BEFORE starting
-
-- **Nobody can acquire a spell in dev.** `character_spells` starts empty and there is no wizard
-  tower, so casting is untestable end to end whatever gets built. **RESOLVED 2026-09-05:** write the
-  `character_spells` row directly for the test character - no debug command, no development
-  database. It is phase 3 of sect. 5, on the critical path rather than beside it.
-- ~~**The agent bridge cannot drive a cast.**~~ **CLEARED 2026-09-05, and the reason it read as
-  broken is no longer true either.** It always could drive one; back then the wind-up swallowed the
-  aim click in silence. **Superseded 2026-09-06 by the two-step cast (4.35 and sect. 4.32):** the
-  spell-row click arms and starts the wind-up, the target click aims DURING it and is no longer
-  swallowed, and the whole thing no longer has to sit inside one `hb_batch`. `cast_click_ignored`
-  now carries a three-value `reason` (`charging` / `cancel_too_early` / `aim_sent`). Current
-  mechanics: `.claude/docs/agent_bridge_playbook/3c-finding-and-reaching-things.md`.
-- **`entity_status_changed` is specified in `combat_design.md` sect. 8 but was never built** - the
-  name is taken by something that does not exist. **This is now ON the critical path:** Blizzard
-  applies a freeze, so the status broadcast has to be real for phase 4 to finish. It was avoidable
-  while the test spell was undecided; picking Blizzard decides it.
+- *Nobody could acquire a spell in dev* - RESOLVED 2026-09-05 by writing the `character_spells` row directly.
+- *The agent bridge could not drive a cast* - CLEARED 2026-09-05 and superseded 2026-09-06 by the two-step cast (4.35, 4.32): the spell-row click arms and starts the wind-up, the target click aims DURING it; `cast_click_ignored` carries a three-value `reason` (`charging` / `cancel_too_early` / `aim_sent`). Current mechanics: `.claude/docs/agent_bridge_playbook/3c-finding-and-reaching-things.md`.
+- *`entity_status_changed` was specified in `combat_design.md` sect. 8 but never built* - it was on the critical path (Blizzard applies a freeze), and shipped with the status pipeline (4.55).
 
 ## 7. Traps found in the original - do not port these as features
 
@@ -1877,7 +1928,7 @@ they draw what they drew before.
 **Do not write a design for this. One exists**, it is bigger than magic, and duplicating it here is
 exactly the two-homes-for-one-fact fault the rest of this file exists to remove.
 
-`.claude/design/plans/skills.md` (reviewed 2026-09-04, not started) already carries the roster, the schema,
+`.claude/design/plans/partial/skills.md` (reviewed 2026-09-04, not started) already carries the roster, the schema,
 the gain path and a ten-phase build order. **Magic is two of its phases:**
 
 - its **phase 7, Resistances** - `magic_resistance` and `poison_resistance` read by the spell slice's
@@ -2249,7 +2300,7 @@ multiplied by observers, by statuses, by every change, forever. The same eight b
   carries only `remaining_ms`. `status_effects` has no duration column at all - duration is authored
   per-OUTCOME. So the question is whether any status is ever applied at two different durations. If
   not, a cached `default_duration_ms` is exactly right and the wire stays untouched.
-- **The ground-field design (`plans/ground_fields.md` sect. 8)** puts `age_ms` AND `remaining_ms` on
+- **The ground-field design (`plans/completed/ground_fields.md` sect. 8)** puts `age_ms` AND `remaining_ms` on
   every `ground_field_appeared`, per cell. A 5x5 Cloud Kill is 25 messages carrying two u32 timers
   each. `age_ms` is genuinely per-instance and cannot be cached - it is the whole point of a stream-in
   arriving mid-burn. `remaining_ms` may be derivable from a cached duration minus `age_ms`, which

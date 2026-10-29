@@ -27,12 +27,8 @@ World content is data, not a script's output: it rides in the data migrations in
 own transaction, run with `python src/tools/scripts/db_schemas.py --allow-write --schema hb_player --input-file <file>` (a fixture writes, so
 it needs `--allow-write`; see sect. 5.1), and its header says what it needs and what it refuses.
 
-For anything in the client, the agent bridge is the only route - see `agent_bridge_playbook.md`. It can
-log in, walk, fight, read state, drive a drag, click a control BY NAME (`hb_widgets` /
-`hb_click_widget`), HOLD a modifier (`hb_modifiers` - so Alt criticals and Shift run are reachable
-since 2026-09-05), and cast a spell in two clicks: the spell row arms it and starts the wind-up, the
-target click aims DURING that wind-up (it is no longer swallowed), and the server resolves at the end
-of its own `cast_ms`.
+For anything in the client, the agent bridge is the only route - `agent_bridge_playbook.md` says what it can
+reach (log in, walk, fight, read state, drags, controls by name, held modifiers, the two-click cast) and its traps.
 Still hand MOVING-VISUAL checks to the user rather than claiming them verified - a screenshot proves a
 frame, not an animation.
 

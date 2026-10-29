@@ -4,7 +4,7 @@
 #include "dialog.h"
 #include "inventory_panel.h" // panel_item
 #include "ui_item_row.h"     // item_row - one row per granted item
-#include "ui_layout.h"       // section_metrics
+#include "ui_layout.h"       // section_metrics, row_list
 #include "ui_text_memo.h"    // text_memo - the count widths, once per bake
 
 #include <cstddef>
@@ -85,7 +85,6 @@ namespace hb::client
 		static constexpr int count_gap = 6; // the count keeps clear of the name
 		static constexpr int name_gap = 6;  // the path name -> the first section
 		static constexpr int spell_line_gap = 2;
-		static constexpr int footer_pad = 6;
 		static constexpr section_metrics sections{.heading_h = 20, .gap_above = 8, .rule_gap = 2, .indent = 0};
 
 		std::vector<path_choice_entry> m_paths;
@@ -106,11 +105,10 @@ namespace hb::client
 		kit_button m_back{ui_widgets::button_width::m};
 		kit_button m_confirm{ui_widgets::button_width::m, kit_button_role::primary};
 		item_row m_item_row;
-		std::vector<rect> m_row_rects; // the open page's item cards, from the last layout
+		row_list m_item_rows;           // the open page's item cards: placement, hover (it drives the tooltip), washes
 		int m_page_top = 0;             // the scrolled top of the content, from the last layout
 		static constexpr std::size_t count_width_cache_cap = 64;
 		mutable text_memo<int> m_count_width{count_width_cache_cap};
-		int m_hover_item = -1;          // the item card under the cursor (-1 = none), for the tooltip
 		rect m_footer_buttons{};        // Back + Confirm, window-local, from the last draw: the tooltip keeps off them
 	};
 

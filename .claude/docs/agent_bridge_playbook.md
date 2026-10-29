@@ -1,6 +1,6 @@
 # Driving the game client via the MCP bridge (agent playbook)
 
-*SPLIT 2026-10-20 (HB-0701): this file is the INDEX; the playbook lives in `.claude/docs/agent_bridge_playbook/`, one sidecar per section, each carrying its own gotchas. Judgment (documentation_standards.md sect. 1): it was read start-to-finish before a session, but nearly every task needs ONE area (launching, the journal, casting, a fixture), and the sections stand alone, so an agent now reads this index plus the area it needs instead of 89 KB. **Section numbers are unchanged** - "playbook sect. N" still resolves, to the sidecar named below. Sections 4 and 7 are the ones that cost time when skipped; section 1 is the shared context and stays here in full.*
+*Index. The playbook lives in `.claude/docs/agent_bridge_playbook/`, one sidecar per section, each carrying its own gotchas; section numbers are unchanged, so "playbook sect. N" resolves to the sidecar named below. Sections 4 and 7 are the ones that cost time when skipped; section 1 is the shared context and stays here in full.*
 
 How to drive and inspect the **running** client for testing - screenshots, synthetic input, live
 state - without relaunching it per check. This captures the hard-won specifics (coordinate model,
@@ -51,9 +51,9 @@ combat quirks, screen layouts, test fixtures) so you do not rediscover them.
   -> [`agent_bridge_playbook/5-end-to-end.md`](agent_bridge_playbook/5-end-to-end.md)
 - **6 widgets by name** - `hb_widgets` / `hb_click_widget`, widget ids, and the old logical 640x480 coordinates as a fallback. Read before clicking any menu or dialog control. Its `## Gotchas`: stale widget bounds.
   -> [`agent_bridge_playbook/6-widgets-by-name.md`](agent_bridge_playbook/6-widgets-by-name.md)
-- **7 gotchas (a map)** - the expensive discoveries now live at the end of the sidecar for their area, under `## Gotchas`: stance and login field (5), camera lock and HUD clicks (4), state keys, held modifiers, drags, screenshot size, double-click, batch budget (3), wait ordering (3b), attack modes, the two-click cast, silent world clicks, facing, pickup (3c), stale widget bounds (6), maps, hashed passwords, dummy placement (8). Sect. 7 holds the topic -> sidecar table for old citations. Read it when resolving an old "playbook sect. 7" citation, read the `## Gotchas` of the area you are driving, and read before calling a feature broken.
+- **7 gotchas (a pointer)** - every gotcha now sits under `## Gotchas` at the end of the sidecar for its area (3, 3b, 3c, 4, 5, 6, 8; named in their entries above); sect. 7 is a stub for old citations. Read the `## Gotchas` of the area you are driving, and before calling a feature broken.
   -> [`agent_bridge_playbook/7-gotchas.md`](agent_bridge_playbook/7-gotchas.md)
-- **8 test fixtures + direct-wire check** - the PM's account pool, the bot chat commands for items / spells / level / stats, the faction fixture, shops, faction tests, the training dummy, `hb_text` first-character trap, slot order, multi-instance screenshots, server DBs, and the raw-socket Python snippet (reply nests fields under `result`). Read before using an account or fixture, or when the MCP tools are absent. Its `## Gotchas`: town vs monster maps, hashed passwords, the ranged dummy spawn.
+- **8 test fixtures + direct-wire check** - the PM's account pool, the bot chat commands for items / spells / level / stats, the faction fixture, shops, faction tests, the training dummy, `hb_text` first-character trap, slot order, multi-instance screenshots, server DBs, and the raw-socket Python snippet (reply nests fields under `result`). Read before using an account or fixture, or when the MCP tools are absent. Its `## Gotchas`: town vs monster maps, hashed passwords, the practice dummy has no fixed tile.
   -> [`agent_bridge_playbook/8-test-fixtures-and-direct-wire.md`](agent_bridge_playbook/8-test-fixtures-and-direct-wire.md)
 
 ## 1. How it fits together

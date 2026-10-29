@@ -1,12 +1,10 @@
 # measuring performance on this project
 
-Stable working knowledge, not a plan: how to get a trustworthy performance number here, and the
-instrument that exists for it. Extracted on 2026-09-03 from the load-time optimization plan, whose
-objective was met; that plan is retired to `working/reference/historical/docs/plans/load-time-optimization.md`
-(gitignored, so local only). The METHOD outlived the job, so it lives here where working rules live.
-
-The worked example behind every figure quoted below was the map-load optimization: 2987 ms -> 236 ms,
-a 92% cut against a 50% target, landed in commit `e33ab7b`.
+Stable working knowledge, not a plan: how to get a trustworthy performance number here, and the instrument that exists
+for it. Extracted 2026-09-03 from the load-time optimization plan (objective met; the plan is retired to
+`working/reference/historical/docs/plans/load-time-optimization.md`, gitignored, local only). The worked example behind
+every figure quoted below was the map-load optimization: 2987 ms -> 236 ms, a 92% cut against a 50% target, commit
+`e33ab7b`.
 
 ## The rule (binding method, user-directed)
 
@@ -26,10 +24,8 @@ The trap this exists to avoid: ratio and magnitude are INDEPENDENT. Filtering on
 artifact" throws away real work - the tile decode is 11.3x (artifact-shaped) and still 127 ms in
 Release, and it was the one route both configurations agreed on.
 
-**A correction, recorded because it was stated wrongly once.** The effect lightmap bake was called
-"a Debug phantom". It is not: 2329 ms Debug -> **293 ms Release**. Eight times smaller than it
-looked, but still the largest single boot item measured. Do not dismiss it.
-
+**A correction, recorded because it was stated wrongly once:** the effect lightmap bake was called "a Debug phantom";
+it is 2329 ms Debug -> **293 ms Release**, still the largest single boot item measured. Do not dismiss it.
 
 ## Pin every timing run to the performance cores (binding method, HB-0166)
 

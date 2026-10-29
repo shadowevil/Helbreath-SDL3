@@ -1,6 +1,6 @@
 # map tile registry + single tile_id encoding (2026-06-13)
 
-_Split out of `.claude/design/decisions.md` to keep the ledger lean; this is still part of the decisions ledger - update it here when this decision evolves. Index: `.claude/design/decisions.md`._
+_Index: `.claude/design/decisions.md`._
 
 
 Map tile storage is decoupled from the original sprite load order via a stable **tile

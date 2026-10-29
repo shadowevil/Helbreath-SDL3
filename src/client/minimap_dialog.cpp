@@ -12,7 +12,6 @@
 #include "ui_colors.h"
 
 #include <cmath>
-#include <format>
 
 namespace hb::client
 {
@@ -104,7 +103,7 @@ namespace hb::client
 		m_measured_tile_y = m_tile_y;
 		m_measured_scale = scale;
 		m_coordinates_text =
-			std::vformat(lang::get("world.coordinates"), std::make_format_args(m_tile_x, m_tile_y));
+			lang::format("world.coordinates", {std::to_string(m_tile_x), std::to_string(m_tile_y)});
 		// drawn inside the window's scale scope, so the atlas is baked at that scale (the dialog density)
 		font& face = ctx.fonts.at(font_face::overlay_small, coordinates_text_px, scale);
 		m_coordinates_text_width = face.measure_text(m_coordinates_text);

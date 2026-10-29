@@ -1,6 +1,6 @@
 # item system direction: the data model, load and sync
 
-_Split out of `.claude/design/decisions.md` to keep the ledger lean; this is still part of the decisions ledger - update it here when this decision evolves. Index: `.claude/design/decisions.md`._
+_Index: `.claude/design/decisions.md`._
 
 - **Item data model: definitions in world.db, instances in player.db** (2026-06-28): the gameplay item
   system is three tables plus shared enums. `world.db items` holds the base DEFINITION (item_name,

@@ -35,7 +35,6 @@ namespace hb::client
 #endif
 
 	private:
-		static constexpr color background_color = ui_colors::screen_backdrop;
 
 		// The panel (reduced 25% from 300x250, dropped to the lower centre); everything inside is relative to it.
 		static constexpr rect panel_area{207, 193, 225, 188};
@@ -45,23 +44,19 @@ namespace hb::client
 		static constexpr int field_x = panel_area.x + field_inset_x;
 		static constexpr int field_width = panel_area.width - 2 * field_inset_x;
 		static constexpr int field_height = 18;
-		static constexpr int account_label_y = panel_area.y + 16;
 		static constexpr int account_field_y = panel_area.y + 32;
-		static constexpr int password_label_y = panel_area.y + 58;
 		static constexpr int password_field_y = panel_area.y + 74;
 		static constexpr int password_box_index = 1; // m_boxes order: account, password
 
 		// the remember-username checkbox, its label to the right
 		static constexpr int checkbox_x = panel_area.x + field_inset_x;
 		static constexpr int checkbox_y = panel_area.y + 100;
-		// the click target stays the old 18 px square (the box is smaller than that) with the box centred in it
+		// the row (box + label) is the click target, the old 18 px tall, the box centred in it
 		static constexpr int checkbox_hit_size = 18;
 
 		// Login / Return as kit L buttons, a centred row near the bottom of the panel
 		static constexpr int button_gap = 16;
 		static constexpr int button_y = panel_area.y + 141;
-		static constexpr color label_color = ui_colors::gold_label;
-		static constexpr color label_shadow_color = ui_colors::text_shadow;
 
 		static constexpr int glow_texture_size = 128;
 
@@ -77,7 +72,7 @@ namespace hb::client
 		void on_return();
 		// the wait's Cancel: abandons the login (and any cache sync) and leaves the form idle
 		void cancel_login();
-		void toggle_remember();
+		void apply_remember(); // writes or forgets the remembered name, after the checkbox flipped
 		// After login: fetch the char-select cache (plans/partial/cache-system.md), then enter character select;
 		// success, failure and timeout all funnel through enter_character_select.
 		void begin_cache_sync();
@@ -85,7 +80,6 @@ namespace hb::client
 		void update_cache_sync(double step_seconds);
 		void update_login(double step_seconds);
 
-		[[nodiscard]] rect checkbox_rect();
 		void cancel_controls_press(); // a press held when the overlay rose lets go without firing
 		// (re)builds the dust for the output size; called on construction and whenever the window changes
 		void build_effects(int out_w, int out_h);
@@ -108,12 +102,10 @@ namespace hb::client
 		bool m_fetching_cache = false;
 		bool m_waiting_shown = false; // the overlay advanced from Connecting to Waiting
 
-		// Login / Return, seated once in the constructor; the remember checkbox's pointer (it toggles on the release)
+		// Login / Return, seated once in the constructor
 		kit_button m_login{ui_widgets::button_width::l};
 		kit_button m_return{ui_widgets::button_width::l};
-		press_state m_remember_press;
-
-		bool m_remember = false;       // the remember-username checkbox state
+		toggle m_remember; // the remember-username checkbox (the kit toggle: box, hover, label, release-inside)
 		std::string m_remembered_name; // the name currently saved to disk (empty = none)
 	};
 

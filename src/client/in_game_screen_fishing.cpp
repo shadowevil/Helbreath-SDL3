@@ -19,7 +19,7 @@
 #include <string>
 #include <string_view>
 
-// The in-game screen's fishing (HB-0715, plans/fishing_profession.md sect. 1 and 6): using the rod arms a cast; a
+// The in-game screen's fishing (HB-0715, plans/completed/fishing_profession.md sect. 1 and 6): using the rod arms a cast; a
 // left click on open water in reach casts; the bobber, drawn by fishing_bobber, is struck by a click on it or by the
 // strike key. The server alone decides every catch: this side shows its fishing_state and other players' bobbers.
 // Members declared in in_game_screen.h.

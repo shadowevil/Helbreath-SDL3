@@ -1,6 +1,6 @@
 # the tile registry and the single tile_id encoding (2026-06-13)
 
-_Split out of `.claude/design/decisions/tile-registry.md` to keep lookups cheap; this is still part of the decisions ledger - update it here when this decision evolves. Index: `.claude/design/decisions.md`._
+_Index: `.claude/design/decisions/tile-registry.md` (ledger: `.claude/design/decisions.md`)._
 
 - **Tile registry (source of truth), built MAP BY MAP (user directive).** The registry
   (`working/reference/analysis/map_data/tile_registry.json`) is the persisted, **append-only** source of truth,

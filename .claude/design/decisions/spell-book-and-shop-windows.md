@@ -3,7 +3,7 @@
 _Part of the decisions ledger - update it here when this decision evolves. Index: `.claude/design/decisions.md`.
 Rationale moved out of `spell_book_dialog.*`, `shop_dialog.*` and `shop_confirm_dialog.*` comments by the 2026-09-30
 wave 3 sweep (batch w3c1, HB-0168). The DESIGN of both windows is elsewhere and this file does not restate it: the
-book's paging, faces, tooltip and wheel are `plans/spells.md` 4.25-4.29; study mode is
+book's paging, faces, tooltip and wheel are `plans/partial/spells.md` 4.25-4.29; study mode is
 `plans/completed/magic-shop.md` sect. 5 and 5c.1; the item shop is `plans/completed/shop-dialog.md`. What is here is
 the constraints and incidents those plans do not record._
 
@@ -76,7 +76,7 @@ shop bullets are a handful of lines._
 ## the tooltip text helpers (`spell_text`; filed 2026-09-30, wave 3 batch w3c3)
 
 _`spell_text` is the twin of `item_text` and serves the spell book row tooltip AND the status icon bar's tooltip. Its split
-of who owns which string is `plans/spells.md` 4.2 (an element name and a "why you cannot cast" reason are client chrome in
+of who owns which string is `plans/partial/spells.md` 4.2 (an element name and a "why you cannot cast" reason are client chrome in
 `lang.json`; a spell's NAME and DESCRIPTION are server content through the cache, and nothing here ever names a spell)._
 
 - **A duration is milliseconds everywhere on the wire and the cache, and the tooltip shows seconds**: whole where they

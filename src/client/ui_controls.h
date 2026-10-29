@@ -89,6 +89,10 @@ namespace hb::client
 	{
 	public:
 		static constexpr int scrollbar_width = 8; // rail / thumb width, hugging the viewport's right edge
+		static constexpr int scrollbar_content_gap = 2; // between the content and the rail
+		// HB-0772: what an overflowing viewport gives up on its right; content that must line up with a scrolled
+		// list's cards while the list does not scroll insets by this
+		static constexpr int rail_reserve = scrollbar_width + scrollbar_content_gap;
 
 		void set_viewport(const rect& viewport);
 		[[nodiscard]] const rect& viewport() const { return m_viewport; }

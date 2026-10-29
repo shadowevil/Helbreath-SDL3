@@ -1,5 +1,7 @@
 # 0016 - a level above max_level mints points that no cap can hold, locking the character out forever
 
+> **Status (2026-10-29, HB-0773 sweep): FIXED (code evidence) - world entry no longer rejects: `check_entry_stats` resets an over-cap or over-spent character to base stats and refunds the points (`world_runtime_leveling.cpp`). Not re-run live.**
+
 Logged 2026-09-06 by the user, hit on their own character `ShadowEvil` (id 15). The character cannot
 enter the world at all and there is no in-game way to repair it.
 

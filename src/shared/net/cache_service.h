@@ -60,7 +60,7 @@ namespace hb::shared::net
 		std::int32_t status_ms = 0; // the first `apply_status` row's duration_ms
 		// that same apply_status row's magnitude when its status really ticks (rider_tick_band), else the zero band
 		hb::shared::game::magnitude_band status_tick;
-		// THE ONE HOP A FIELD SPELL NEEDS (legacy world 0093/0094; .claude/design/plans/ground_fields.md 7): its numbers,
+		// THE ONE HOP A FIELD SPELL NEEDS (legacy world 0093/0094; .claude/design/plans/completed/ground_fields.md 7): its numbers,
 		// rider included, live on the payload set its place_field row names
 		std::int32_t field_duration_ms = 0; // the place_field row's own duration_ms = the field's LIFETIME
 		hb::shared::game::magnitude_band field_magnitude;   // the PAYLOAD set's headline band, applied EACH TICK

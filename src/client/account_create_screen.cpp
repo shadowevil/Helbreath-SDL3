@@ -12,7 +12,6 @@
 #include "shared/util/log.h"
 
 #include <array>
-#include <format>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -33,7 +32,7 @@ namespace hb::client
 		m_boxes.add(m_confirm);
 		m_boxes.add(m_email);
 		m_boxes.activate(0);
-		m_password_hint = std::vformat(lang::get("account.password_hint"), std::make_format_args(password_max));
+		m_password_hint = lang::format("account.password_hint", {std::to_string(password_max)});
 		m_password_hint_x = field_x + field_width - context.font_general.measure_text(m_password_hint);
 		for (std::size_t i = 0; i < m_buttons.size(); ++i)
 		{
@@ -230,7 +229,7 @@ namespace hb::client
 
 	void account_create_screen::render(renderer& target)
 	{
-		target.clear(background_color);
+		target.clear(ui_colors::screen_backdrop);
 		m_context.ui_screens[ui_screens::account].draw_screen_cover(target, 0);
 
 		sprite& box = m_context.ui_widgets[ui_widgets::content_box];
@@ -247,13 +246,16 @@ namespace hb::client
 		const std::array<std::string_view, field_count> labels{
 			lang::get("account.username"), lang::get("account.password"), lang::get("account.confirm_password"),
 			lang::get("account.email")};
+		const std::array<const text_box*, field_count> fields{&m_username, &m_password, &m_confirm, &m_email};
+		constexpr field_label_style front_end_label{.shadowed = true};
 		for (std::size_t i = 0; i < field_count; ++i)
 		{
-			regular.draw_text_shadowed(target, labels[i], field_x, field_ys[i] - label_to_box,
-			                           label_color, label_shadow_color);
+			draw_field_label_above(target, regular, labels[i], fields[i]->bounds(), front_end_label);
 		}
-		regular.draw_text_shadowed(target, m_password_hint, m_password_hint_x, field_ys[1] - label_to_box,
-		                           ui_colors::panel_hint, label_shadow_color);
+		// the password rule's hint shares the label's line, right-aligned to the field
+		regular.draw_text_shadowed(target, m_password_hint, m_password_hint_x,
+		                           field_label_above_y(regular, m_password.bounds()), ui_colors::panel_hint,
+		                           ui_colors::text_shadow);
 
 		m_boxes.render(target);
 

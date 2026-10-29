@@ -6,7 +6,6 @@
 #include "font.h"
 #include "font_cache.h"
 #include "graphics_settings.h" // effective_ui_scale
-#include "panel.h" // draw_dashed_outline
 #include "lang.h"
 #include "shared/util/log.h"
 #include "screen.h"
@@ -175,7 +174,7 @@ namespace hb::client
 		m_draft_name_line =
 			ctx.fonts.at(font_face::fancy, draft_name_height, effective_ui_scale(ctx.graphics.ui_scale)).get_line_height();
 		m_skill_row_height = 2 * row_pad_y + m_draft_name_line + row_line_gap + m_label_line;
-		m_footer_height = 2 * footer_pad_y + m_label_line;
+		m_footer_height = footer_band_height(m_label_line);
 	}
 
 	void skills_dialog::build_lists()
@@ -301,8 +300,9 @@ namespace hb::client
 		{
 			return;
 		}
-		ctx.dialog_font_label.draw_text(target, m_points_line, footer.x + footer.width - footer_pad_x - m_points_width,
-		                                footer.y + footer_pad_y, ui_colors::gold_label);
+		// the slim footer band under the panes: the mastery points counter, pinned right
+		draw_footer_text(target, ctx.dialog_font_label, m_points_line, footer, footer_edge::right, ui_colors::gold_label,
+		                 m_points_width);
 	}
 
 	void skills_dialog::layout_page(int page, const rect& area, int /*top_y*/, screen_context& ctx)
@@ -322,14 +322,14 @@ namespace hb::client
 		const rect viewport = panes.content_rect(pane_side::left);
 		list.layout(viewport, viewport.y + list_pad_y - panes.scroll(pane_side::left).scroll_offset());
 		panes.set_content_height(pane_side::left, list.content_height() + 2 * list_pad_y);
-		if (page == mastery_page && list.item_count() > 0 && list.item_rect(0).width != m_row_bar_width)
+		if (page == mastery_page && list.item_count() > 0 && m_row_meter.stale(list.item_rect(0).width))
 		{
 			// every row shares x and width, so one bar measure serves them all
 			const rect row = list.item_rect(0);
-			m_row_bar_width = row.width;
 			const int text_x = row_pad_x + row_icon_size + row_icon_gap;
-			m_row_bar = measure_progress_bar(rect{text_x, 0, row.width - row_pad_x - text_x, m_row_height},
-			                                 progress_bar_size::normal, &ctx.dialog_font_label);
+			m_row_meter.set(row.width,
+			                measure_progress_bar(rect{text_x, 0, row.width - row_pad_x - text_x, m_row_height},
+			                                     progress_bar_size::normal, &ctx.dialog_font_label));
 		}
 	}
 
@@ -422,10 +422,7 @@ namespace hb::client
 		const int name_y = row.y + (row.height - (m_name_line + row_line_gap + m_label_line)) / 2;
 		ctx.dialog_font_regular.draw_text(target, text.name, text_x, name_y, ui_colors::panel_body);
 		// the percent takes its own column centred on the whole row (the mockup); the track sits under the name
-		progress_bar_layout bar = m_row_bar;
-		bar.track.x += row.x;
-		bar.readout_right += row.x;
-		bar.readout_y += row.y;
+		progress_bar_layout bar = m_row_meter.on_row(row);
 		bar.track.y = name_y + m_name_line + row_line_gap + (m_label_line - bar.track.height) / 2;
 		draw_progress_bar(target, bar, text.fraction, mastery_bar_palette, &ctx.dialog_font_label);
 	}
@@ -434,16 +431,14 @@ namespace hb::client
 	                                   screen_context& ctx) const
 	{
 		// a draft: a dashed 1px border, the script face and muted ink, no art (HB-0534)
-		draw_dashed_outline(target, rect{row.x + draft_row_inset, row.y + draft_row_inset,
-		                                 row.width - 2 * draft_row_inset, row.height - 2 * draft_row_inset},
-		                    ui_colors::checkbox_ink_disabled, draft_dash_px, draft_gap_px);
+		draw_placeholder_frame(target, row);
 		// fetched at draw: an at() face may be evicted between frames, so it is never held (font_cache.h)
 		font& script = ctx.fonts.at(font_face::fancy, draft_name_height, effective_ui_scale(ctx.graphics.ui_scale));
-		const int text_x = row.x + row_pad_x + draft_row_inset;
+		const int text_x = placeholder_inner(row).x + row_pad_x;
 		const int name_y = row.y + (row.height - (m_draft_name_line + row_line_gap + m_label_line)) / 2;
 		script.draw_text(target, text.name, text_x, name_y, ui_colors::panel_hint);
 		ctx.dialog_font_label.draw_text(target, text.cost_line, text_x, name_y + m_draft_name_line + row_line_gap,
-		                                ui_colors::checkbox_ink_disabled);
+		                                ui_colors::placeholder_rim);
 	}
 
 	void skills_dialog::draw_mastery_detail(renderer& target, const rect& box, screen_context& ctx)
@@ -459,15 +454,16 @@ namespace hb::client
 		int y = box.y + detail_pad;
 
 		// the large icon, with the name, group and rank lines beside it
-		draw_icon(target, text.icon, x, y, detail_icon_size, ctx);
-		const int text_x = x + detail_icon_size + detail_text_gap;
-		int line_y = y;
-		ctx.dialog_font_bold.draw_text(target, text.name, text_x, line_y, ui_colors::gold_title);
-		line_y += m_bold_line;
-		ctx.dialog_font_label.draw_text(target, text.group_line, text_x, line_y, ui_colors::panel_hint);
-		line_y += m_label_line;
-		ctx.dialog_font_regular.draw_text(target, text.rank_line, text_x, line_y, ui_colors::panel_body);
-		y += detail_icon_size + detail_gap;
+		const rect header_area{x, y, width, detail_icon_size};
+		const detail_header_style header_style{detail_icon_size, detail_text_gap};
+		const rect icon = detail_header_icon(header_area, header_style);
+		draw_icon(target, text.icon, icon.x, icon.y, icon.width, ctx);
+		const std::array<header_line, detail_header_lines> header{{
+			{ctx.dialog_font_bold, text.name, ui_colors::gold_title},
+			{ctx.dialog_font_label, text.group_line, ui_colors::panel_hint},
+			{ctx.dialog_font_regular, text.rank_line, ui_colors::panel_body},
+		}};
+		y += draw_detail_header(target, header_area, header, header_style) + detail_gap;
 
 		// the thick bar
 		const int thick = progress_bar_height(progress_bar_size::thick);

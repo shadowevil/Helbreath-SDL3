@@ -1,6 +1,6 @@
 # agent bridge playbook sect. 2a - several clients at once
 
-*Part of [`agent_bridge_playbook.md`](../agent_bridge_playbook.md) (the index). Read before you need two or more characters in the world together (sync, observers, contested tiles). Section numbers cited inside ("sect. 2b") are the playbook's; the index maps each to its file.*
+*Part of [`agent_bridge_playbook.md`](../agent_bridge_playbook.md) (the index). Read before you need two or more characters in the world together (sync, observers, contested tiles). Section numbers cited inside are the playbook's (the index maps each to its file).*
 
 For anything that needs two or more characters in the world together - player-state sync, say bubbles
 seen by an observer, two players contesting a tile. Verified 2026-09-05 with **eight** real debug

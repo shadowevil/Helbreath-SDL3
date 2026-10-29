@@ -176,7 +176,7 @@ namespace hb::client
 		                       const std::optional<color>& tint_override = {},
 		                       std::uint8_t alpha = opaque_alpha) const;
 		// Draw ONE absolute (clamped) frame of a PRELOADED effect. tint_override replaces the effect's own
-		// colour-mod; `alpha` fades the whole blit (.claude/design/plans/spells.md 4.79).
+		// colour-mod; `alpha` fades the whole blit (.claude/design/plans/partial/spells.md 4.79).
 		void draw_frame(renderer& target, const camera& view, std::string_view id, int frame_index,
 		                double world_x, double world_y, blend_mode blend,
 		                const std::optional<color>& tint_override = {}, std::uint8_t alpha = opaque_alpha) const;

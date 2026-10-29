@@ -74,9 +74,7 @@ namespace hb::client
 
 	rect scroll_view::content_rect() const
 	{
-		constexpr int scrollbar_content_gap = 2; // gap between the content and the rail
-
-		const int reserve = overflowing() ? (scrollbar_width + scrollbar_content_gap) : 0;
+		const int reserve = overflowing() ? rail_reserve : 0;
 		return rect{m_viewport.x, m_viewport.y, m_viewport.width - reserve, m_viewport.height};
 	}
 

@@ -1,6 +1,6 @@
 # agent bridge playbook sect. 8 - test fixtures and the direct-wire check
 
-*Part of [`agent_bridge_playbook.md`](../agent_bridge_playbook.md) (the index). Read before using a test account or fixture, planning a faction or multi-client test, or driving the raw socket without the MCP tools. Section numbers cited inside ("sect. 2b") are the playbook's; the index maps each to its file.*
+*Part of [`agent_bridge_playbook.md`](../agent_bridge_playbook.md) (the index). Read before using a test account or fixture, planning a faction or multi-client test, or driving the raw socket without the MCP tools. Section numbers cited inside are the playbook's (the index maps each to its file).*
 
 - **Test logins come from the PM's pool** (HB-0205, 2026-09-30). `hb_player` was built empty on 2026-09-29, so
   the old accounts (`wave2test`, `syncacc01`..`08`, `botprobe`) are gone; `pool01`..`pool10` (characters
@@ -19,19 +19,19 @@
   earned the points), `/learnspell <spell|all> [player] [--force]` (INT/SPI enforced unless `--force`),
   `/forgetspell <spell> [player]`. Chat commands share a rate limit: 3 at once, then one every 2 s, so space
   them out. Say in the report that level, stats, items and spells were granted, not earned.
-- **Hand-run fixtures** in `stage/server/db/dev/`: only `player_chat_faction_fixture.sql` remains (MySQL since
-  P6; run with `python src/tools/scripts/db_schemas.py --allow-write --schema hb_player --input-file <file>`,
-  PM only). A new character has no faction (faction selection is unbuilt and `characters.faction` has no
-  writer, and no command sets one), so a faction test uses this fixture.
+- **Faction tests use a hand-run fixture.** A new character has no faction (faction selection is unbuilt,
+  `characters.faction` has no writer, and no command sets one), so a faction test uses
+  `stage/server/db/dev/player_chat_faction_fixture.sql` (the only fixture left; two Elvine and one Aresden character
+  on one account, two of a side on purpose - a lone member only ever sees its own echo). It is MySQL since P6: run it
+  with `python src/tools/scripts/db_schemas.py --allow-write --schema hb_player --input-file <file>`, PM only.
 - **Shops are a walk away.** Every interactable NPC (`tom`, `gandalf`, `shopkeeper_weapon`, `marta`)
   lives on an interior; the town map's spawns are all `interactable=0`. Route from the spawn:
   `default` -> `arefarm` via tiles (80-82,75-76), then `arefarm` -> `bsmith_1f` via (73-75,86-87)
   (`hb_world.map_teleports`, which references maps by id - see the Server DBs bullet).
-- **Faction tests:** faction was a hand-placed fixture (`player_chat_faction_fixture.sql`: two Elvine and
-  one Aresden character on one account, two of a side on purpose - a lone member only ever sees its own
-  echo). It is MySQL since P6 and runs like the others.
-- **Attack target:** the `training_dummy` near the town spawn - measured at (141,35) on 2026-09-03 and
-  near (138,37) on 2026-09-28. It is the wooden post, not the pale figure beside it (that is you).
+- **Attack target:** the `training_dummy` (creature 101) near the town spawn. It is the wooden post, not the pale
+  figure beside it (that is you). It has no fixed tile: `hb_world` holds no spawn row for it (none in `creature_spawns`
+  or `map_random_spawn_members`, measured 2026-10-29), the map 1 start spawn point is (134,37), and it was seen at
+  (141,35) on 2026-09-03 and (138,37) on 2026-09-28. Find it with `hb_entities` each time.
 - **A first-character-sensitive behaviour needs that character in its OWN `hb_text` call.** A
   multi-character `hb_text` arrives as ONE text-input event, so per-keystroke logic never runs on the
   head of the string: `hb_text "!hello"` leaves a literal bang in the chat field on the SAY channel,
@@ -106,9 +106,9 @@ Client-side command names map to the tools (`probe_point` = `hb_probe`, `set_tex
   field test in town before logging out.
 
 - **Town vs monster maps.** The starting spawn (map 1, "Traveler Zone") is a safe town with NPCs and a
-  practice `dummy` at tile **(141,35)** (attackable, great for combat tests). Real monsters
+  practice dummy near the spawn (attackable, great for combat tests; "Attack target" above). Real monsters
   (slime/orc/skeleton/...) spawn on OTHER maps (see `hb_world.creature_spawns`).
 - **Passwords are hashed** in `hb_player` - you cannot recover an existing account's password. Make a
   fresh account via the New Account page when you need known credentials.
-- **The practice dummy is a RANGED spawn, not a fixed tile.** This playbook says (141,35); the live instance was at (141,35) and its successors
-  respawned at (141,35) then (136,38). Read it as "near (141,35)" and ask `hb_entities` each time.
+- **The practice dummy has no fixed tile.** See "Attack target" above: it stands near the spawn point, so ask
+  `hb_entities` each time.

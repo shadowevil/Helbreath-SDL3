@@ -9,7 +9,7 @@ the wire, the dead-player rule) is `.claude/design/plans/completed/chat_system.m
 ## what the log deliberately does not do
 
 - **Illusion does not reach the chat log, and that is a decided boundary, not an oversight**
-  (`plans/spells.md` 4.50 item 25). The nameplate lies to a victim carrying `disguises_factions`
+  (`plans/partial/spells.md` 4.50 item 25). The nameplate lies to a victim carrying `disguises_factions`
   (`in_game_screen::viewed_identity_of`); the log line does not, because it reads the side the MESSAGE ITSELF
   carries, not the entity's identity. A deceived player who checks the faction log and catches the lie is
   counterplay worth having, and extending the lie here would also mean lying about a speaker who may not be on

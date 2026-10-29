@@ -1,6 +1,6 @@
 # Combat stats: the three contracts (HB-0770)
 
-Status: CONTRACT, ready to implement (2026-10-28). Written by the server agent and revised to every answer in sect.
+Status: CONTRACT, BUILT 2026-10-28 (HB-0770, in review) - ready to implement when written. Written by the server agent and revised to every answer in sect.
 4a; nothing is implemented yet. Every ruling in `combat_stats.md` and every answer in sect. 4a is binding. Where
 they differ, the LATER line in 4a wins: "ARMOR MODEL REVISED" supersedes Q1, Q2, Q5 and Q8, and shields keep
 today's defense rather than value1 / 4. No open question blocks implementation; the minor choices are marked

@@ -91,7 +91,7 @@ namespace hb::shared::net
 		stance_change_request = 0x00B7,  // client: I drew or sheathed my weapon (peace/combat pose)
 		facing_change_request = 0x00B8,  // client: I turned in place to face this direction
 		entity_facing_changed = 0x00B9,  // server: a visible entity turned in place (no step)
-		// spells (.claude/design/plans/spells.md 4.32, the frozen wire contract; ids shifted past live messages).
+		// spells (.claude/design/plans/partial/spells.md 4.32, the frozen wire contract; ids shifted past live messages).
 		// 0x00BA IS PERMANENTLY DEAD (was spell_cast_request, retired 2026-09-06): never reuse it.
 		spell_cast_begin = 0x00BB,      // server: <caster> started a wind-up (drives the rune circle, cast_ms)
 		spell_cast_resolved = 0x00BC,   // server: the cast landed - here is its whole beat schedule
@@ -106,7 +106,7 @@ namespace hb::shared::net
 		// are free" note is a dated measurement - re-check the enum before trusting one.
 		spell_cancel_request = 0x00C5,  // client: drop whatever I have armed (right-click / any local abandon)
 		spell_cast_cancelled = 0x00C6,  // server: <caster>'s armed cast ended without firing - retract the circle
-		// persistent ground fields (.claude/design/plans/ground_fields.md 8): streamed per CELL like ground items,
+		// persistent ground fields (.claude/design/plans/completed/ground_fields.md 8): streamed per CELL like ground items,
 		// so an observer arriving late still sees them.
 		ground_field_appeared = 0x00C7, // server: a field cell is burning here - on placement AND on stream-in
 		ground_field_vanished = 0x00C8, // server: a known field cell is gone (expired / removed / left the AOI)
@@ -141,7 +141,7 @@ namespace hb::shared::net
 		chat_message = 0x00EF,         // server: someone said this - to everyone entitled to hear it, sender included
 		chat_rejected = 0x00F0,        // server: your line was refused, and why
 		debug_kill_request = 0x00F1,   // client: kill me (DEF_CLAUDE_TESTING on BOTH sides; see the struct)
-		// resurrection consent + the scan answer (.claude/design/plans/spells.md 4.50 item 8 and 4.60; frozen with
+		// resurrection consent + the scan answer (.claude/design/plans/partial/spells.md 4.50 item 8 and 4.60; frozen with
 		// the client 2026-09-08).
 		resurrect_offer = 0x00F2,  // server -> the DEAD player ALONE: <caster> offers to raise you; answer within
 		resurrect_answer = 0x00F3, // client: my answer to the standing offer (yes / no)
@@ -4270,7 +4270,7 @@ namespace hb::shared::net
 	};
 
 	//============================================================================
-	// spells (.claude/design/plans/spells.md 4.32 - THE FROZEN WIRE CONTRACT)
+	// spells (.claude/design/plans/partial/spells.md 4.32 - THE FROZEN WIRE CONTRACT)
 	//============================================================================
 	// "The client is the renderer, the server is the composer": no display text rides here. Only the ids moved
 	// from 4.32's freeze; every field layout is as frozen.
@@ -4493,7 +4493,7 @@ namespace hb::shared::net
 		[[nodiscard]] static std::optional<entity_status_effects> deserialize(const message& received);
 	};
 
-	// PERSISTENT GROUND FIELDS (.claude/design/plans/ground_fields.md 8). Server -> client: ONE BURNING CELL, on
+	// PERSISTENT GROUND FIELDS (.claude/design/plans/completed/ground_fields.md 8). Server -> client: ONE BURNING CELL, on
 	// placement and on stream-in alike (hence age_ms); the client resolves display_id from spell_id.
 	struct ground_field_appeared
 	{
@@ -4530,7 +4530,7 @@ namespace hb::shared::net
 	};
 
 	//============================================================================
-	// resurrection consent (.claude/design/plans/spells.md 4.50 item 8; frozen with the client 2026-09-08)
+	// resurrection consent (.claude/design/plans/partial/spells.md 4.50 item 8; frozen with the client 2026-09-08)
 	//============================================================================
 
 	// Server -> the DEAD player ALONE: a resurrection QUESTION (the caster is told nothing). A second offer replaces
@@ -4563,7 +4563,7 @@ namespace hb::shared::net
 	};
 
 	//============================================================================
-	// the Scan answer (.claude/design/plans/spells.md 4.60; frozen with the client 2026-09-08)
+	// the Scan answer (.claude/design/plans/partial/spells.md 4.60; frozen with the client 2026-09-08)
 	//============================================================================
 
 	// Server -> the CASTER ALONE: a SNAPSHOT of the target's pools, composed client-side from a lang.json template

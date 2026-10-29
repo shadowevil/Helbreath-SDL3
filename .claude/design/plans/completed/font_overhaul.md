@@ -1,7 +1,7 @@
-# font overhaul - every text display mapped to the locked lineup (PLAN, no code written)
+# font overhaul - every text display mapped to the locked lineup (BUILT: HB-0275 done 2026-10-04; plan as written 2026-10-01)
 
-_Ticket HB-0275, branch `dev-08-fonts-and-config`. Scoped 2026-10-01 by the client agent, read-only: nothing
-below is built. Source of truth for the 1999 side: `working/fonts/font_usage.md` (gitignored) and
+_Ticket HB-0275, branch `dev-08-fonts-and-config`. Scoped 2026-10-01 by the client agent, read-only: as written then, nothing
+below was built; HB-0275 has since shipped. Source of truth for the 1999 side: `working/fonts/font_usage.md` (gitignored) and
 `working/fonts/font_comparer/` (lineup, evidence, sheets). What is built today: `decisions/fonts-and-text.md`._
 
 _Size assessment (2026-10-01, documentation_standards sect. 1): KEPT WHOLE - a plan read start to finish
@@ -391,10 +391,10 @@ It is NOT in the locked lineup. Uses:
 5. The status overlay's title on all four account screens (`overlay`, `m_title_font`).
 6. `npc_dialogue_bar`: the NPC name line and its line-height in the bar layout.
 7. `spell_book_dialog`: the mana cost column (lazy, 14) and the ten circle numerals (pinned dialog title, 20)
-   - chosen there for its LINING figures (`plans/spells.md` 4.26).
+   - chosen there for its LINING figures (`plans/partial/spells.md` 4.26).
 8. Notices: `gen_third_party_notices.py`, `THIRD-PARTY-NOTICES.txt`, `external/fonts/avqest*`.
 9. Docs that name it: `coding_standards/ui-kit.md` ("Panel and dialog titles use `font_title` (avqest)"),
-   `decisions/fonts-and-text.md`, `decisions/display-scaling.md`, `plans/spells.md`,
+   `decisions/fonts-and-text.md`, `decisions/display-scaling.md`, `plans/partial/spells.md`,
    `plans/completed/magic-shop.md`; comments in `screen.h`, `font_cache.h`, `spell_book_dialog.{h,cpp}`.
 
 With rows F2, F3, F5, F6, F7 moved to Black Chancery, nothing uses it and it retires (Q2).
@@ -471,7 +471,7 @@ is today. Display text in a chancery italic shows it most ("To", "Wa" pairs in t
 separate change to `font`, outside this plan. The ASCII-only bake is why Gulim's Hangul never matters, and it
 is the same limit the original's sprite fonts had.
 
-**4.4 Black Chancery has old-style figures** (`plans/spells.md` 4.26: digit baselines vary by 254 units of a
+**4.4 Black Chancery has old-style figures** (`plans/partial/spells.md` 4.26: digit baselines vary by 254 units of a
 1000 em against avqest's 13; no GSUB alternates). Moving the mana column and the circle numerals to it brings
 the bounce back in an aligned column (Q3).
 

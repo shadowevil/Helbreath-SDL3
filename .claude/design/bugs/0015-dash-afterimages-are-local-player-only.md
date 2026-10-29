@@ -1,5 +1,7 @@
 # 0015 - a remote player's dash has no afterimage trail
 
+> **Status (2026-10-29, HB-0773 sweep): OPEN (unverified) - the dash afterimage capture appears only in the local player's draw path (`in_game_screen.cpp`, `in_game_screen_world_draw.cpp`).**
+
 Logged 2026-09-05, reported by the user while testing player-versus-player movement, and traced to
 the cause by the PM before filing.
 

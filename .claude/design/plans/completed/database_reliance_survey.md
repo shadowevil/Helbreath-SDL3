@@ -1,6 +1,6 @@
 # Database reliance survey - what still lives outside the database (HB-0247)
 
-Status: SURVEY, no code written. Answers the user's question of 2026-09-30 ("similar to WoW TrinityCore, can we
+Status: SURVEY, closed as answered (HB-0247 done); the survey writes no code. Answers the user's question of 2026-09-30 ("similar to WoW TrinityCore, can we
 not just live in the database or rely on it more than we are?"). Survey by the PM session overnight, 2026-10-01;
 read-only on the tree at branch `dev-07-creature-activity`. Cost: small / medium / large. Owners: sql, server,
 client, project (PM). "Tuned" = how often a designer would realistically change it once the game is playing.

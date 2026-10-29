@@ -160,6 +160,29 @@ namespace hb::client
 		primary,   // the action the popup asks the user to take (OK, Yes, Keep, ...): the bold label
 	};
 
+	// HB-0772: a window's footer band - the one air round what it holds (buttons, a read-out), on every side
+	inline constexpr int footer_band_pad = 4;
+	// the band's height for a row of content `content_height` tall
+	[[nodiscard]] constexpr int footer_band_height(int content_height)
+	{
+		return content_height + 2 * footer_band_pad;
+	}
+	// which end of a footer band a pinned control sits at
+	enum class footer_edge : std::uint8_t
+	{
+		left,
+		right,
+	};
+	// a one-line read-out pinned to `edge` of a footer band, footer_band_pad in from it, centred top to bottom; a
+	// right-pinned run passes its `text_width`, measured once
+	void draw_footer_text(renderer& target, font& face, std::string_view text, const rect& footer, footer_edge edge,
+	                      const color& ink, int text_width = 0);
+
+	// HB-0772: a label that changes at runtime takes the smallest kit preset (m -> l -> xl) that holds it with
+	// button_label_air either side; one wider than xl takes xl. `label_width` is measured once by the owner.
+	inline constexpr int button_label_air = 8;
+	[[nodiscard]] ui_widgets::button_width fit_button_width(int label_width);
+
 	// a popup's kit button; the role picks the label face, so the bold choice lives here alone
 	void draw_kit_button(renderer& target, sprite& buttons, const kit_button_faces& faces, const rect& area,
 	                     std::string_view label, bool hovered, bool pressed, kit_button_role role);
@@ -213,6 +236,9 @@ namespace hb::client
 		static void place_centred_row(std::span<kit_button* const> row, const rect& area, int y, int gap);
 		// the row's width (a window's footer sizes to its widest fixed element)
 		[[nodiscard]] static int row_width(std::span<kit_button* const> row, int gap);
+		// HB-0772: pinned to `edge` of a footer band, footer_band_pad in from it plus `offset` further along (a second
+		// button beside the first), centred top to bottom in the band
+		void place_in_footer(const rect& footer, footer_edge edge, int offset = 0);
 		[[nodiscard]] const rect& bounds() const { return m_bounds; }
 		[[nodiscard]] bool hot() const { return m_press.hot(); }
 

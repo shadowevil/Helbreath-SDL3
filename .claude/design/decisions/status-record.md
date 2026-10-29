@@ -1,7 +1,7 @@
 # the status presentation record (`statuses.json`) and its loader (BUILT)
 
 _Part of the decisions ledger. Index: `.claude/design/decisions.md`. Rationale moved out of `status_overlays.h` and
-`status_overlays.cpp` comments by the 2026-09-30 wave 3 sweep (batch w3c3, HB-0168). Spec: `plans/spells.md` 4.43, 4.47,
+`status_overlays.cpp` comments by the 2026-09-30 wave 3 sweep (batch w3c3, HB-0168). Spec: `plans/partial/spells.md` 4.43, 4.47,
 4.50, 4.53, 4.76, 4.79, 4.80. What the record DRAWS (the four 1999 mechanisms, the two layers, the fade and the
 ripple's clip bands, the aura sort) is `status-display.md`; this file is what a record IS and how the loader treats
 it. Size assessment (documentation_standards sect. 1): KEPT WHOLE, about 9 KB; one reader, one data file._
@@ -11,7 +11,7 @@ it. Size assessment (documentation_standards sect. 1): KEPT WHOLE, about 9 KB; o
 - **The record carries what the server has no column for, and lives in `effects.hba` beside the art it describes.** A
   body treatment and an aura anchor are presentation, so the file sits with `effects.json` and `spells.json` and the
   aura sheet a record names, not in `general.hba`. Keyed on `status_effects.internal_name`, the key the localization
-  strings already use (the client-side ruling and migration 0065: `plans/spells.md` 4.47).
+  strings already use (the client-side ruling and migration 0065: `plans/partial/spells.md` 4.47).
 - **The aura anchor is AUTHORED, not measured.** Two auras' ink ranges can nest with no geometric tell apart - only what
   the status MEANS differs (a ring at the feet against a cloud over the head) - so no rule over the art could derive it.
   A status with no record is `ground`, so nothing that already worked moves. `casts_shadow` is authored the same way

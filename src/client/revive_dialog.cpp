@@ -20,26 +20,29 @@ namespace hb::client
 		: dialog(dialog_id::revive, std::string(lang::get("world.death_title")), dialog_tier::normal),
 		  m_on_revive(std::move(on_revive))
 	{
-		set_size(panel_width, panel_height);
+		set_size(placeholder_width, placeholder_height);
+	}
+
+	void revive_dialog::on_open(screen_context& ctx)
+	{
+		m_body.fit(lang::get("world.death_message"), {}, ctx.dialog_font_regular, message_popup_body::message_width);
+		set_content_size(message_popup_body::message_width, page_content_height(0), ctx);
 	}
 
 	int revive_dialog::page_content_height(int /*page*/) const
 	{
-		return fits_viewport; // the content is laid out to the viewport itself, so it never scrolls -> no scrollbar
+		return m_body.content_height(0, m_revive.frame_size().height); // fitted in on_open; never scrolls
 	}
 
 	void revive_dialog::layout_page(int /*page*/, const rect& area, int /*top_y*/, screen_context& /*ctx*/)
 	{
 		const rect size = m_revive.frame_size();
-		m_revive.place(area.x + (area.width - size.width) / 2,
-		               area.y + area.height - size.height - btn_bottom_pad);
+		m_revive.place(area.x + (area.width - size.width) / 2, message_popup_body::button_row_y(area, size.height));
 	}
 
 	void revive_dialog::render_contents(renderer& target, int /*page*/, const rect& area, screen_context& ctx)
 	{
-		font& body = ctx.dialog_font_regular;
-		rich_text::draw_centred(target, m_body, lang::get("world.death_message"), {}, rich_text::all_syntax, body,
-		                        line_gap, area.x, area.width, area.y + message_top_pad, ui_colors::panel_body);
+		m_body.draw(target, lang::get("world.death_message"), {}, ctx.dialog_font_regular, area);
 		// Revive is the action the window asks for (bold)
 		m_revive.render(target, ctx.ui_widgets[ui_widgets::buttons], ctx.dialog_button_faces(),
 		                lang::get("world.revive"));

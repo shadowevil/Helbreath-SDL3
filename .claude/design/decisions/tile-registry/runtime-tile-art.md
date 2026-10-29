@@ -1,6 +1,6 @@
 # tile registry H2/H3: the runtime tile pak, the per-map GPU atlas, debug aids (BUILT 2026-06-13)
 
-_Split out of `.claude/design/decisions/tile-registry.md` to keep lookups cheap; this is still part of the decisions ledger - update it here when this decision evolves. Index: `.claude/design/decisions.md`._
+_Index: `.claude/design/decisions/tile-registry.md` (ledger: `.claude/design/decisions.md`)._
 
 **H2 BUILT (2026-06-13).** Runtime tile art is one compact pak (`stage/client/sprites/tiles.pak`)
 built from the registry by `assetc tiles <registry> <out.pak> [tiles_dir]`: exactly the

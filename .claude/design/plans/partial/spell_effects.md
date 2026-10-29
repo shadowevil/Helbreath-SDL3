@@ -1,12 +1,9 @@
 # outcome vocabulary - what a spell or an item DOES when it resolves
 
-> **Evidence document.** The PLAN is `.claude/design/plans/spells.md` - intent, the settled
-> decisions, the phases and the blockers. Read that first; this file is the outcome vocabulary, status_effects and the shared-with-items argument.
-> Where the plan disagrees with anything here, the plan wins: it carries the user's
-> decisions and is later.
+> **Evidence document.** The plan `.claude/design/plans/partial/spells.md` wins where they differ (later, carries the user's decisions); this file is the outcome vocabulary, status_effects and the shared-with-items argument.
 
 
-Status: **DESIGN REVIEW / PROPOSAL**, 2026-09-04. Nothing here is built. No code was written for it.
+Status: **BUILT 2026-09-06..08; this is the 2026-09-04 design record, the plan (`spells.md`) wins.**
 
 _KEPT WHOLE (documentation_standards sect. 6). This file is one continuous argument: the naming
 decision in sect. 1 determines the schema in sect. 4, which determines the validation answer in
@@ -16,10 +13,10 @@ source actually had._
 
 **Scope boundary.** This document answers *what happens when a spell or an item resolves*. It does
 NOT cover how a cast is requested, validated, refused, timed, or broadcast, and it does not define
-the `spells` table - that is [`.claude/design/plans/spell_system.md`](spell_system.md) (the CAST PIPELINE),
+the `spells` table - that is [`.claude/design/plans/partial/spell_system.md`](spell_system.md) (the CAST PIPELINE),
 written in parallel. Where the two meet, this file names the seam and stops. It also does not touch
 `effects.json` / `spells.json`, which are the VISUAL layer
-([`.claude/design/effects.md`](../effects.md), [`.claude/design/effects/schema.md`](../effects/schema.md)).
+([`.claude/design/effects.md`](../../effects.md), [`.claude/design/effects/schema.md`](../../effects/schema.md)).
 
 **`.claude/design/plans/spell_decisions.md` outranks this file.** (That file is no longer in the repo; the
 decisions it carried live in [`spells.md`](spells.md) sect. 4, which outranks this file in its place.) Those are the user's

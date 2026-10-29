@@ -1,7 +1,8 @@
 # the skill system - review and plan
 
-**Status: reviewed, not started.** Opened 2026-09-04 by the `server` agent. No production code, no
-schema, no migration was written for this document. Everything below is either a VERIFIED reading of
+**Status: BUILT IN PART (mastery + professions: `skill_curve.h`, `profession.h`, `fishing_rules.h`, `recipe_catalog.h`;
+commits e256cbe1, 362bb40e, 64f966ec).** Opened 2026-09-04 by the `server` agent as a review. The 1999 reading in
+sects. 3-5 is durable evidence; the "no skill system" statements below describe the tree on 2026-09-04. Everything below is either a VERIFIED reading of
 `working/reference/original/` (cited `File.cpp:line`) or a PROPOSAL, and the two are never mixed silently.
 
 **We have no skill system at all.** Given, not re-derived: the only matches for "skill" in
@@ -21,7 +22,7 @@ there are zero matches anywhere in `src/client/`. No table, no column, no wire m
 - [6. Keep, fix, drop](#6-keep-fix-drop)
 - [7. The design](#7-the-design)
 - [8. Phases](#8-phases)
-- [9. Blockers to clear BEFORE starting](#9-blockers-to-clear-before-starting)
+- [9. Blockers to clear BEFORE starting (retired)](#9-blockers-to-clear-before-starting-retired-cleared-by-the-built-mastery-and-profession-slice)
 - [10. Sequencing against spells and PvP](#10-sequencing-against-spells-and-pvp)
 - [11. Open questions](#11-open-questions)
 - [12. Release proposal, and findings reported in passing](#12-release-proposal-and-findings-reported-in-passing)
@@ -55,7 +56,7 @@ skills unlock, and section 4.1 shows it costs no packet change.
 server is the sole author: it holds mastery, judges the gain, applies the effect, and tells the client
 only what to display.
 
-Its corollary, learned on the chat channel table and restated in `.claude/design/plans/spells.md` section 2:
+Its corollary, learned on the chat channel table and restated in `.claude/design/plans/partial/spells.md` section 2:
 **the seed writes the defaults, the renderer does not hold them.** No skill number may live in a
 client constant or a client JSON - not the roster, not the caps, not the curve, not the thresholds.
 Section 7.5 says where each number lives instead.
@@ -377,7 +378,7 @@ good you are with it.
 
 ### 4.2 Magic
 
-`.claude/design/plans/spells.md` section 8 records the open question, and `spell_system.md:870-875` recommends
+`.claude/design/plans/partial/spells.md` section 8 records the open question, and `spell_system.md:870-875` recommends
 "implement the roll with a `worldserver.json` `magic_mastery_default` that seeds to 100 (never fizzle)".
 **That stand-in is confirmed as correct for the spell slice, and this plan replaces its SOURCE rather
 than its shape.** (2026-10-06: the stand-in shipped as `spell_success_chance`, 100 at every INT, rolled at the
@@ -862,34 +863,14 @@ Phases 2, 4 and 6 are **server-only** - no packet, no client work, no schema bey
 deliberate: it means the mechanically valuable half of this plan can land without a coordinated change
 set.
 
-## 9. Blockers to clear BEFORE starting
+## 9. Blockers to clear BEFORE starting (RETIRED: cleared by the built mastery and profession slice)
 
-The spell plan found that nobody in dev can acquire a spell, which would have made the whole effort
-untestable. The same question, asked of skills:
-
-**Can a character in dev acquire or raise a skill? No, and there are three reasons, not one.**
-
-1. **Nothing can grant a skill.** In 1999, acquisition is a consumable book
-   (`DEF_ITEMEFFECTTYPE_STUDYSKILL`, `Game.cpp:27841-27853`) - there is no trainer NPC. We have
-   consumables (`item_type::consumable = 3`) and a `use_item_request` (0x00AA), so the shape exists,
-   but no such item and no such effect. **And because mastery 0 blocks ALL gain
-   (`Game.cpp:25747`), a character with no grant can never raise anything** - the system is
-   completely inert until acquisition works.
-   *Fix, in order of preference:* (a) seed new characters with a small starting set at the grant level
-   - `hand_attack`, plus the weapon skill of whatever they start holding - which makes the very first
-   swing exercise the system; (b) a `DEF_CLAUDE_TESTING`-wrapped debug grant for everything else. Both
-   are cheap. Option (a) alone unblocks phases 2, 4 and 5 end to end.
-2. **There is nothing to gather, craft or enchant.** No ore nodes, no fishing spots, no recipes, no
-   crafting UI. Six of the 24 skills have no world to act on. This is why phase 9 is last and why
-   phases 4-6 (combat) are the real v1.
-3. **Pretend-Corpse has a hard prerequisite that does not exist.** It moves the player between a live
-   and a dead owner grid (`Game.cpp:31033-31035`). We have no owner grid -
-   `player_interaction.md` D-5 records that the original's `m_sOwner` was committed to and never built,
-   and D-a records that our corpses currently block tiles because of it.
-
-**One more, softer blocker.** The 1999 game had no skill panel worth speaking of and we have none at
-all. Phase 3 exists so that phases 4-6 are observable; without it a tester can only infer mastery from
-behaviour. It should not be skipped to "get to the mechanics faster".
+Retired 2026-10-29 (HB-0773). The three blockers as found 2026-09-04, kept as the reason phases were ordered as they are:
+(1) nothing could grant a skill (1999 acquisition is a consumable book, `DEF_ITEMEFFECTTYPE_STUDYSKILL`, `Game.cpp:27841-27853`;
+mastery 0 blocks ALL gain, `Game.cpp:25747`; fix: seed starting skills at the grant level, plus a `DEF_CLAUDE_TESTING` debug grant);
+(2) nothing to gather, craft or enchant, so phases 4-6 (combat) are the real v1 and phase 9 is last; (3) Pretend-Corpse needs an
+owner grid that does not exist (`player_interaction.md` D-5, D-a). The softer one stands as a rule: the skill panel (phase 3) exists
+so phases 4-6 are observable and is not skipped to reach the mechanics faster.
 
 ## 10. Sequencing against spells and PvP
 
@@ -985,13 +966,7 @@ make.
    itself never scaled damage anywhere in the original. The same wording is repeated in
    `.claude/design/decisions/creatures-and-npcs/melee-combat-timing.md:72`. Not fixed here (the brief says no
    production code); it is a one-line comment correction that should ride with phase 5.
-2. **`src/server/combat_config.h:14` cites `.claude/design/plans/progression-and-stats.md`, which does not
-   exist.** The document lives at `.claude/design/decisions/progression-and-stats.md`; the historical copy is
-   at `working/reference/historical/docs/plans/progression-and-stats.md`. The same stale path appears in
-   `stage/server/db/player/0010_stat_rework.sql:4` and
-   `stage/server/db/world/0028_archetype_presets.sql:6` (as `docs/plans/...`, an even older root).
-   Migrations are append-only so those two cannot be corrected in place - a comment in the next
-   migration that touches those tables is the honest fix.
+2. **RESOLVED (checked 2026-10-29): the stale `progression-and-stats.md` citation in `src/server/combat_config.h:14` is gone from `src/`.** The document lives at `.claude/design/decisions/progression-and-stats.md`. The same stale path in `stage/server/db/player/0010_stat_rework.sql:4` and `stage/server/db/world/0028_archetype_presets.sql:6` cannot be corrected (migrations are append-only).
 3. **`world_runtime.cpp:2671` - "Hit-ratio miss chance is a later refinement" - means every swing in
    our game currently lands.** Worth stating to the user in those words, because it is the most
    player-visible consequence of not having skills and it is not obvious from the comment.

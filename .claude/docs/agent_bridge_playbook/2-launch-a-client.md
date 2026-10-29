@@ -1,6 +1,6 @@
 # agent bridge playbook sect. 2 - launching a client to drive
 
-*Part of [`agent_bridge_playbook.md`](../agent_bridge_playbook.md) (the index). Read before launching a debug client for the bridge, or when the client comes up minimized, stale or without a bridge. Section numbers cited inside ("sect. 2b") are the playbook's; the index maps each to its file.*
+*Part of [`agent_bridge_playbook.md`](../agent_bridge_playbook.md) (the index). Read before launching a debug client for the bridge, or when the client comes up minimized, stale or without a bridge. Section numbers cited inside are the playbook's (the index maps each to its file).*
 
 1. Build debug: `& "C:\Program Files\Microsoft Visual Studio\18\Community\MSBuild\Current\Bin\MSBuild.exe" helbreath.slnx /p:Configuration=Debug /p:Platform=x64 /m /v:minimal /nologo`
 2. Run it **from `bin/client`**, in a **real window** - there is no headless mode any more:

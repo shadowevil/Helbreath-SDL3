@@ -7,7 +7,7 @@ namespace hb::shared::db
 {
 
 	// Which of the four server schemas a view is; each kind names a schemata Model in hb_schema. The keys between them
-	// are real, so they build world, player, gamedata, then logistics (.claude/design/plans/mysql_transition.md sect. 2.6).
+	// are real, so they build world, player, gamedata, then logistics (.claude/design/plans/completed/mysql_transition.md sect. 2.6).
 	enum class schema_kind
 	{
 		world,

@@ -286,7 +286,7 @@ namespace hb::server
 			// spells.md 4.56.
 			check(world_runtime::self_test_aim_tolerance(), "spell aim one-tile target tolerance");
 			check(world_runtime::self_test_regen_stat_weighting(), "passive regen stat weight maps");
-			// plans/ground_fields.md; the straddle cap and u16 countdown cases repeat a fault spells.md 4.41
+			// plans/completed/ground_fields.md; the straddle cap and u16 countdown cases repeat a fault spells.md 4.41
 			// already shipped once.
 			check(world_runtime::self_test_ground_field_rules(), "persistent ground field rules");
 			// Poison's damage was invisible until 2026-09-07: broadcast_spell_hit was reachable only from the spell

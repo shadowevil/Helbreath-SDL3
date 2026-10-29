@@ -1,6 +1,6 @@
 # the world light: a map-anchored lamp drives every shadow at draw time (BUILT 2026-07-03, user)
 
-_Split out of `.claude/design/decisions/shadows.md` to keep lookups cheap; this is still part of the decisions ledger - update it here when this decision evolves. Index: `.claude/design/decisions.md`._
+_Index: `.claude/design/decisions/shadows.md` (ledger: `.claude/design/decisions.md`)._
 
 _Assessed 2026-09-28 at ~10.5 KB after the wave 2 batch 6b short-comments sweep added the finer day-arc
 geometry (noon peak, sundial tip path, wobble shape) alongside the settled decision. KEPT WHOLE: every

@@ -177,7 +177,7 @@ namespace hb::client
 			return; // no pak for this map (e.g. an interior): draw nothing at all, not an empty framed box
 		}
 
-		target.fill_rect(widget_rect, frame_background);
+		target.fill_rect(widget_rect, ui_colors::minimap_frame_fill);
 
 		{
 			const minimap_pyramid::level& level = m_pyramid->levels[level_for(m_view_mode)];
@@ -233,7 +233,7 @@ namespace hb::client
 				// fallback dot when no marker sprite is supplied
 				target.fill_rect(rect{marker_x - player_marker_half, marker_y - player_marker_half,
 				                      player_marker_size, player_marker_size},
-				                 player_marker_color);
+				                 ui_colors::minimap_player_marker);
 			}
 			target.pop_clip();
 		}

@@ -167,8 +167,6 @@ namespace hb::client
 
 		// --- the split: the list is EXACTLY a quarter of the inner content width (user, 2026-10-15) --------
 		static constexpr int list_percent = 25; // of two_pane::percent_whole
-		static constexpr int pane_gutter = 6;
-		static constexpr int pane_inset = 2;          // a pane's viewport, in from its 1px border
 		static constexpr int list_pad_y = 4;          // above the first category row
 		static constexpr int list_text_pad_x = 8;     // a category label, in from its row's edges
 		static constexpr int list_row_pad_y = 5;      // above and below a (possibly wrapped) category label
@@ -178,13 +176,12 @@ namespace hb::client
 		// --- footer metrics (inside the page pane) -----------------------------------------------------------
 		// the buttons are sized from their kit frames (kit_button): Apply button_width::m, Switch Character button_width::xl (it
 		// fits the long label), Logout button_width::l
-		static constexpr int footer_pad = 6;    // padding around the footer's buttons
 		static constexpr int session_btn_gap = 8; // gap between the two System buttons
 		static constexpr int apply_prompt_gap = 12; // the prompt to the Apply button
 
 		// the split; measure() replaces the percentage with the list's exact width in px
-		static constexpr two_pane_style pane_style{.split_percent = list_percent, .left_width = 0, .gutter = pane_gutter,
-		                                            .viewport_inset = pane_inset};
+		static constexpr two_pane_style pane_style{.split_percent = list_percent, .left_width = 0, .gutter = compact_pane_gutter,
+		                                            .viewport_inset = pane_viewport_inset};
 
 #ifdef DEF_CLAUDE_TESTING
 		// --- widget discovery (HB-0158): one id per control, derived from its lang key so it stays stable ---
@@ -264,6 +261,7 @@ namespace hb::client
 
 		// the list beside the page; its items follow active_categories(), the selected item is the page shown
 		two_pane m_panes;
+		label_value_row m_info_line; // the System page's read-outs
 		row_list m_categories;
 		std::vector<rich_text::block> m_category_labels; // each label wrapped to the list's width, once
 		std::size_t m_category = 0;

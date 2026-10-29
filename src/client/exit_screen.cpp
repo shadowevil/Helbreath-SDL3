@@ -78,7 +78,7 @@ namespace hb::client
 
 	void exit_screen::render(renderer& target)
 	{
-		target.clear(background_color);
+		target.clear(ui_colors::screen_backdrop);
 		m_context.ui_screens[ui_screens::quit].draw_screen_cover(target, only_frame);
 
 		sprite& box = m_context.ui_widgets[ui_widgets::content_box];
@@ -95,7 +95,7 @@ namespace hb::client
 		for (const std::string_view line : m_lines)
 		{
 			const int x = m_panel.x + (m_panel.width - text_font.measure_text(line)) / 2;
-			text_font.draw_text_shadowed(target, line, x, y, text_color, text_shadow);
+			text_font.draw_text_shadowed(target, line, x, y, ui_colors::panel_body, ui_colors::text_shadow);
 			y += line_height + line_gap;
 		}
 	}

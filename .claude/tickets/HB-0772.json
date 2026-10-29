@@ -1,0 +1,21 @@
+{
+  "id": "HB-0772",
+  "summary": "Audit: every dialog's repeatable UI goes through the UI kit - count violations, what each is, code + screenshot",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    3,
+    4
+  ],
+  "author": "user",
+  "created": "2026-10-29T14:15:21Z",
+  "updated": "2026-10-29T16:41:15Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "\n\n## Evidence (2026-10-29)\n- Of the 176 audit findings, 175 are fixed. V075 (the Social pane privacy rows) is kept under the dialog-only rule and put to the user.\n- The work ran in three phases, plus a round of fixes from the review. Each one built clean in Debug, and check_lang_keys reports 0 unresolved.\n- Review: PASS. Its five low findings are fixed: row_list hover now follows a scroll, the entering popup resizes, caret_period_seconds is named, and the stack-badge rename is done.\n- In-game re-shoot: build/screenshots/HB-0772/after/. Nothing broken.\n  - Verified: the revive popup sizing, the empty notice, gold labels, path-card hover, wheel-scroll hover, the login remember row, the settings nav list, the slot hover rim and the footers.\n  - Not reachable: edge tooltips, the blocked slot, damage numbers, cooking and mailbox, and the sell cue.\n- Before/after page: https://claude.ai/artifact/Araj2GhJCY8R9WK3nggNZa\n"
+}

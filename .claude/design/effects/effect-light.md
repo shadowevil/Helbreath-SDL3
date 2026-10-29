@@ -225,7 +225,7 @@ status effect (`bolt_geometry.h`, `src/client/static_electricity.h`):
   (measured off a recording: full brightness during the FADE phase) - and a linear decay from the cast,
   which put the maximum on the dimmest part of the strike and had it already fading by the time it hit.
 - **Static electricity (the electrocuted status) reuses the same bolt geometry, scaled to the body**
-  (`.claude/design/plans/spells.md` 4.47: *"using the existing lightning system scaled down to entity
+  (`.claude/design/plans/partial/spells.md` 4.47: *"using the existing lightning system scaled down to entity
   size"*). The user, 2026-09-10, on the sprite spark ring it replaced: *"it is not lightning it is using a
   sprite instead of using how lightning is drawn today. But as static electricity... Smaller collective
   lightning pathways that spiderweb out, and more predominantly yellow than blue."* Every length is a

@@ -2388,7 +2388,7 @@ namespace hb::client
 
 		// a drop keeps the last in-world view on screen, frozen, under the connection-lost notice
 		const bool world_shown = m_phase == phase::entered || m_phase == phase::disconnected;
-		target.clear(world_shown ? world_void_color : background_color);
+		target.clear(world_shown ? world_void_color : ui_colors::status_screen_fill);
 		font& body = m_context.font_regular;
 
 		if (world_shown)
@@ -3194,8 +3194,8 @@ namespace hb::client
 				const std::string_view shadow_text = shadow_mode_label(m_context.graphics.shadow);
 				const double fade = std::clamp(m_shadow_label_seconds / shadow_label_fade_seconds, 0.0, 1.0);
 				const auto alpha = static_cast<std::uint8_t>(std::lround(fade * channel_max_double));
-				const color text{title_color.r, title_color.g, title_color.b, alpha};
-				const color shade{label_shadow.r, label_shadow.g, label_shadow.b, alpha};
+				const color text = ui_colors::at_alpha(ui_colors::status_screen_title, alpha);
+				const color shade = ui_colors::at_alpha(ui_colors::status_screen_label_shadow, alpha);
 				const int label_x = (ui_w - body.measure_text(shadow_text)) / 2;
 				body.draw_text_shadowed(target, shadow_text, label_x, location_y + body.get_line_height(), text,
 				                        shade);
@@ -3302,7 +3302,7 @@ namespace hb::client
 						const rect anchor{hud_x + hud_hp_x, hud_y + local_y, hud_bar_h_w - bar_number_right_margin,
 						                  hud_bar_h_h};
 						draw_hud_number(target, t, anchor, hud_number_align::right, text, font_face::general_bold,
-						                bar_number_px, bar_number_color, true);
+						                bar_number_px, ui_colors::hud_bar_number, true);
 					};
 					draw_bar_value(hud_hp_y, m_vitals.hp, m_vitals.max_hp);
 					draw_bar_value(hud_mp_y, m_vitals.mp, m_vitals.max_mp);
@@ -3420,7 +3420,7 @@ namespace hb::client
 					const int gh = static_cast<int>(hud.get_frame(exp_fill_frame).logical_height());
 					const rect anchor{exp_left, layer_y, hud_exp_w, gh}; // centre on the bar's midline
 					draw_hud_number(target, t, anchor, hud_number_align::centred, text, font_face::general_bold,
-					                bar_number_px, bar_number_color, true);
+					                bar_number_px, ui_colors::hud_bar_number, true);
 				}
 
 				// The level badge over the portrait disc, drawn last; its number is additive.
@@ -3740,8 +3740,7 @@ namespace hb::client
 			}
 			const bool worn = (item.flags & hb::shared::net::chat_value_flag_worn) != 0;
 			out.push_back(chat_value_candidate{
-				std::vformat(std::string(lang::get(worn ? "chat.value.held_worn" : "chat.value.held")),
-				             std::make_format_args(name, item.quantity)),
+				lang::format(worn ? "chat.value.held_worn" : "chat.value.held", {name, std::to_string(item.quantity)}),
 				std::to_string(item.item_id)});
 		}
 		if (out.empty())

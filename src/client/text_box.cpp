@@ -20,6 +20,38 @@ namespace hb::client
 		const auto last = text.find_last_not_of(' ');
 		return std::string(text.substr(first, last - first + 1));
 	}
+
+	namespace
+	{
+		void draw_label_run(renderer& target, font& face, std::string_view text, int x, int y,
+		                    const field_label_style& style)
+		{
+			if (style.shadowed)
+			{
+				face.draw_text_shadowed(target, text, x, y, style.ink, ui_colors::text_shadow);
+				return;
+			}
+			face.draw_text(target, text, x, y, style.ink);
+		}
+	}
+
+	void draw_field_label(renderer& target, font& face, std::string_view text, const rect& field, int label_x,
+	                      const field_label_style& style)
+	{
+		draw_label_run(target, face, text, label_x, field.y + (field.height - face.get_line_height()) / 2, style);
+	}
+
+	int field_label_above_y(font& face, const rect& field)
+	{
+		return field.y - field_label_gap - face.get_line_height();
+	}
+
+	void draw_field_label_above(renderer& target, font& face, std::string_view text, const rect& field,
+	                            const field_label_style& style)
+	{
+		draw_label_run(target, face, text, field.x, field_label_above_y(face, field), style);
+	}
+
 	text_box::text_box(rect bounds, font& text_font, bool masked, std::size_t max_length)
 		: m_bounds(bounds), m_font(&text_font), m_masked(masked), m_max_length(max_length)
 	{

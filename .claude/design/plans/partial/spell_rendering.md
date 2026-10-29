@@ -1,12 +1,9 @@
 # client-side spell rendering (design)
 
-> **Evidence document.** The PLAN is `.claude/design/plans/spells.md` - intent, the settled
-> decisions, the phases and the blockers. Read that first; this file is the render contract, the beat schedule and the mockup states.
-> Where the plan disagrees with anything here, the plan wins: it carries the user's
-> decisions and is later.
+> **Evidence document.** The plan `.claude/design/plans/partial/spells.md` wins where they differ (later, carries the user's decisions); this file is the render contract, the beat schedule and the mockup states.
 
 
-Status: **PLAN, 2026-09-04.** Nothing here is built. This is a clean-sheet design for how the
+Status: **BUILT 2026-09-06..08; this is the 2026-09-04 design record, the plan (`spells.md`) wins.** As written then: nothing built. This is a clean-sheet design for how the
 client DRAWS magic once the server owns it, written against a codebase where spells are 100%
 client-side decoration and the wire knows nothing about them.
 
