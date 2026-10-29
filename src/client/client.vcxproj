@@ -228,6 +228,7 @@
     <ClCompile Include="shop_dialog.cpp" />
     <ClCompile Include="cooking_dialog.cpp" />
     <ClCompile Include="path_choice_dialog.cpp" />
+    <ClCompile Include="attribute_page.cpp" />
     <ClCompile Include="profession_page.cpp" />
     <ClCompile Include="shop_confirm_dialog.cpp" />
     <ClCompile Include="settings_catalog.cpp" />
@@ -236,7 +237,6 @@
     <ClCompile Include="sound_catalog.cpp" />
     <ClCompile Include="sound_manager.cpp" />
     <ClCompile Include="sound_settings.cpp" />
-    <ClCompile Include="stat_allocate_dialog.cpp" />
     <ClCompile Include="settings_screen.cpp" />
     <ClCompile Include="sprite_collection.cpp" />
     <ClCompile Include="pixel_art_upscaler.cpp" />
@@ -416,9 +416,9 @@
     <ClInclude Include="cooking_dialog.h" />
     <ClInclude Include="item_use_state.h" />
     <ClInclude Include="path_choice_dialog.h" />
+    <ClInclude Include="attribute_page.h" />
     <ClInclude Include="profession_page.h" />
     <ClInclude Include="shop_confirm_dialog.h" />
-    <ClInclude Include="stat_allocate_dialog.h" />
     <ClInclude Include="settings_screen.h" />
     <ClInclude Include="ui_colors.h" />
     <ClInclude Include="ui_math.h" />

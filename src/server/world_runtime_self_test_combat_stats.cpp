@@ -91,8 +91,9 @@ namespace hb::server
 		constexpr int expected_body_cut = shield_share + ring_defense_bonus;
 		constexpr int expected_head_cut = helm_defense + shield_share + ring_defense_bonus + ring_defense_bonus;
 		constexpr int expected_shield_cut = shield_defense + ring_defense_bonus;
-		constexpr int block_at_mastery_zero = shield_block_bonus;
-		constexpr int block_at_mastery_full = shield_column + shield_block_bonus; // the column sits at the base cap
+		constexpr int shield_skill_gain = 10; // full Shield skill adds 50% of the column 20
+		constexpr int block_at_mastery_zero = shield_column + shield_block_bonus;
+		constexpr int block_at_mastery_full = shield_column + shield_skill_gain + shield_block_bonus;
 		constexpr int half_mastery = 50;
 		constexpr int hook_block_over_cap = 90;
 		constexpr int hook_block_full = 100;
@@ -268,11 +269,11 @@ namespace hb::server
 		          !is_combat_stat_effect(block_percent_kind + 1),
 		      "combat stats: kinds 15-22 are the combat stat kinds the on_equip boot check covers");
 		check(built.defender.block_chance_pct == block_at_mastery_zero,
-		      "combat stats: a shield at mastery 0 blocks only its flat bonus");
+		      "combat stats: a shield at mastery 0 blocks its column plus the flat bonus");
 		sim.held_mastery(player, shield_mastery_id).mastery = static_cast<std::uint8_t>(mastery_full);
 		invalidate_combat_profile(player);
 		check(sim.combat_profile_of(player).defender.block_chance_pct == block_at_mastery_full,
-		      "combat stats: at mastery 100 the column's 20 plus the flat bonus");
+		      "combat stats: at mastery 100 the column's 30 plus the flat bonus");
 		worn_shield(player).current_durability = 0;
 		invalidate_combat_profile(player);
 		check(!sim.combat_profile_of(player).defender.shield_worn &&
@@ -414,7 +415,6 @@ namespace hb::server
 
 		// 5. BLOCKED: the caps lifted so the foe's shield always holds; no harm, the shield alone wears and trains +2,
 		// the attacker trains +1, and both sides are told "blocked".
-		sim.m_combat.physical.block_base_cap_pct = percent_dice_sides;
 		sim.m_combat.physical.block_hard_cap_pct = percent_dice_sides;
 		item_definition sure_shield = shield;
 		sure_shield.id = sure_shield_item_id;

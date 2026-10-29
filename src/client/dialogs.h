@@ -21,4 +21,3 @@
 #include "chat_dialog.h"
 #include "skills_dialog.h"
 #include "spell_book_dialog.h"
-#include "stat_allocate_dialog.h"

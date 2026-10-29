@@ -39,6 +39,7 @@ namespace hb::server
 		constexpr double whole = 1.0;           // a fraction or a chance tops out here
 		constexpr double percent_whole = 100.0; // and a percent here
 		constexpr double amount_high = 1'000'000.0;  // points, damage, counts
+		constexpr double block_skill_bonus_high = 1000.0; // a shield's block may be raised up to ten-fold by skill
 		constexpr double factor_low = 0.01;          // a factor that divides may not be zero
 		constexpr double factor_high = 1000.0;
 		constexpr double tiles_high = 200.0;         // no map distance is longer
@@ -272,10 +273,10 @@ namespace hb::server
 			keys.push_back(integer_key("combat.absorb.cap_pct", seeded.absorb_cap_pct, 0.0, percent_whole,
 			                           reload_class::live, "The most of a blow item and status absorb take, together.",
 			                           "%"));
-			keys.push_back(integer_key("combat.block.base_cap_pct", seeded.block_base_cap_pct, 0.0, percent_whole,
-			                           reload_class::live,
-			                           "The most a shield blocks from its own value at full Shield skill, before bonuses.",
-			                           "%"));
+			keys.push_back(integer_key("combat.block.skill_bonus_pct", seeded.block_skill_bonus_pct, 0.0,
+			                           block_skill_bonus_high, reload_class::live,
+			                           "How much Shield skill raises a shield's own block chance at full skill.",
+			                           "% of the shield's value"));
 			keys.push_back(integer_key("combat.block.hard_cap_pct", seeded.block_hard_cap_pct, 0.0, percent_whole,
 			                           reload_class::live, "The most block chance ever reaches, bonuses included.", "%"));
 			keys.push_back(switch_key("combat.block.from_behind", seeded.block_from_behind, reload_class::live,
@@ -754,7 +755,6 @@ namespace hb::server
 		std::vector<std::string> faults;
 		check_ordered(document, "combat.hand.base_damage.min", "combat.hand.base_damage.max", faults);
 		check_ordered(document, "combat.hit.chance_min_pct", "combat.hit.chance_max_pct", faults);
-		check_ordered(document, "combat.block.base_cap_pct", "combat.block.hard_cap_pct", faults);
 		// HB-0770: a player with no shield must still have somewhere to be struck.
 		if (const nlohmann::json* weights = config::key_table::value_at(document, "combat.location.weights");
 		    weights != nullptr && weights->is_object())
@@ -1122,10 +1122,6 @@ namespace hb::server
 		};
 		check(retired_faults.empty() && reported("'combat.critical_flat_bonus'") && reported("'combat.defense'"),
 		      "world config: the retired combat.defense block and combat.critical_flat_bonus are reported unknown");
-		nlohmann::json inverted_caps = defaults;
-		inverted_caps["combat"]["block"]["base_cap_pct"] = defaults["combat"]["block"]["hard_cap_pct"].get<int>() + 1;
-		check(!cross_check_world_config(inverted_caps).empty(),
-		      "world config: a base block cap above the hard cap is refused");
 
 		// ONE SOURCE OF DEFAULTS: the table's defaults build exactly what the parsers seed on an empty file.
 		const world_config seeded = build_world_config(nlohmann::json::object());

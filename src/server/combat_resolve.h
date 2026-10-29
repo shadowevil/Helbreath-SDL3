@@ -17,7 +17,7 @@ namespace hb::server
 {
 
 	inline constexpr int percent_dice_sides = 100; // the hit and block rolls are d100
-	inline constexpr int mastery_full = 100;       // a mastery at 100 gives a shield its whole block_chance column
+	inline constexpr int mastery_full = 100;       // full Shield skill; block_skill_bonus_pct of the column is added at this mastery
 	inline constexpr int landed_damage_floor = 1;  // a landed blow always does at least this
 
 	// Where the resolve draws its rolls: the world's rng in play, a scripted sequence in a self-test.

@@ -146,7 +146,7 @@ namespace hb::server
 		std::array<int, hb::shared::game::hit_location_count> location_weights{35, 20, 15, 10, 20};
 		int shield_off_location_pct = 50; // the share of the shield's defense when another location is struck
 		int absorb_cap_pct = 80;          // the one cap on item + status absorb
-		int block_base_cap_pct = 20;      // the most the mastery-scaled base block reaches
+		int block_skill_bonus_pct = 50;   // full Shield skill raises a shield's own block by this % of itself
 		int block_hard_cap_pct = 50;      // the most block chance ever reaches, bonuses included
 		bool block_from_behind = false;   // whether a blow from behind may be blocked
 		int critical_flat_min = 10;       // a player critical's flat damage floor

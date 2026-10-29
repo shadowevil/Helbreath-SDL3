@@ -42,7 +42,7 @@ positions it and feeds it events. A settings row gets the right one by declaring
 - `dropdown`: `set_options`, `set_selected`, `set_bounds`, `natural_width`, `set_visible_count`, `set_enabled`,
   `captures_point`, `close`, `render_closed(target, label_font)`, `render_popup(target, label_font)` (last: it draws unclipped; neither takes a sprite), `handle_event(event,
   changed)`.
-- `tab_strip`: `set_tabs`, `set_badge(index, count)`, `layout(left, top, label_font, tab_sheet)`, `measure_total_width`
+- `tab_strip`: `set_tabs`, `set_badge(index, count)`, `set_pulse(index, amount)` (label-ink glow, 0..1), `layout(left, top, label_font, tab_sheet)`, `measure_total_width`
   (size the panel to seat its tabs), `render(target, tab_sheet, label_font)`, `handle_event` (true when the selection changed).
 - `draw_field_box(target, box, hot, fill)`: the flat dark field with a 1 px border (dropdown box and list,
   segmented frame).

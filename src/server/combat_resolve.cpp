@@ -56,8 +56,10 @@ namespace hb::server
 
 	int shield_block_chance(const physical_rules& rules, int column, int mastery, int percent_bonus, int flat_bonus)
 	{
-		const int scaled = percent_of(std::max(0, column), std::clamp(mastery, 0, mastery_full));
-		const int base = std::min(rules.block_base_cap_pct, scaled);
+		// The shield's own value, raised by up to skill_bonus_pct % of itself at full Shield skill.
+		const int own = std::max(0, column);
+		const int skill_share = std::clamp(mastery, 0, mastery_full) * std::max(0, rules.block_skill_bonus_pct);
+		const int base = own + own * skill_share / (game::percent_whole * mastery_full);
 		const int total = percent_of(base, game::percent_whole + percent_bonus) + flat_bonus;
 		return std::clamp(total, 0, rules.block_hard_cap_pct);
 	}
@@ -243,26 +245,32 @@ namespace hb::server
 		constexpr int half_mastery = 50;
 		constexpr int bonus_half = 50;
 		constexpr int bonus_whole = 100;
-		constexpr int flat_five = 5;
+		constexpr int flat_three = 3;
 		constexpr int flat_twenty = 20;
-		constexpr int block_at_half = 10;
-		constexpr int block_at_full = 20;
-		constexpr int block_half_bonus = 30;
-		constexpr int block_half_and_five = 35;
+		constexpr int wooden_column = 5;
+		constexpr int block_at_zero = 20;
+		constexpr int block_at_half = 25;
+		constexpr int block_at_full = 30;
+		constexpr int block_wooden_full = 7;
+		constexpr int block_half_bonus = 45;
+		constexpr int block_half_and_three = 48;
 		constexpr int block_hard_cap = 50;
-		check(shield_block_chance(rules, tower_column, 0, 0, 0) == 0, "block chance: column 20 at mastery 0 -> 0");
+		check(shield_block_chance(rules, tower_column, 0, 0, 0) == block_at_zero,
+		      "block chance: column 20 at mastery 0 -> 20");
 		check(shield_block_chance(rules, tower_column, half_mastery, 0, 0) == block_at_half,
-		      "block chance: mastery 50 -> 10");
+		      "block chance: mastery 50 -> 25");
 		check(shield_block_chance(rules, tower_column, mastery_full, 0, 0) == block_at_full,
-		      "block chance: mastery 100 -> 20");
-		check(shield_block_chance(rules, over_column, mastery_full, 0, 0) == block_at_full,
-		      "block chance: column 40 stops at the base cap 20");
+		      "block chance: mastery 100 -> 30");
+		check(shield_block_chance(rules, wooden_column, mastery_full, 0, 0) == block_wooden_full,
+		      "block chance: column 5 at mastery 100 -> 7");
+		check(shield_block_chance(rules, over_column, mastery_full, 0, 0) == block_hard_cap,
+		      "block chance: column 40 at mastery 100 -> 60 -> hard cap 50");
 		check(shield_block_chance(rules, tower_column, mastery_full, bonus_half, 0) == block_half_bonus,
-		      "block chance: 20 + 50% -> 30");
-		check(shield_block_chance(rules, tower_column, mastery_full, bonus_half, flat_five) == block_half_and_five,
-		      "block chance: then + 5 flat -> 35");
+		      "block chance: 30 + 50% -> 45");
+		check(shield_block_chance(rules, tower_column, mastery_full, bonus_half, flat_three) == block_half_and_three,
+		      "block chance: then + 3 flat -> 48");
 		check(shield_block_chance(rules, tower_column, mastery_full, bonus_whole, flat_twenty) == block_hard_cap,
-		      "block chance: 20 + 100% + 20 -> 60 -> hard cap 50");
+		      "block chance: 30 + 100% + 20 -> 80 -> hard cap 50");
 
 		// 9. Critical.
 		constexpr int level_one = 1;

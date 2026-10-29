@@ -310,13 +310,15 @@ does. On a non-location item (ring, amulet, cape) they count at every location. 
 percent effect and applies to the struck base.
 
 **Block chance** (4a caps; both are settings):
-- base = min(block_base_cap, floor(shield `block_chance` x shield mastery / 100)). It is linear in the Shield skill
-  (mastery id 9, 0..100); the column is the value at mastery 100, clamped to the 20% base cap (PM default D5).
+- base = floor(column + column x shield mastery x `block_skill_bonus_pct` / 10000). The column is the shield's own
+  block chance at Shield skill 0 (mastery id 9, 0..100); full skill adds `block_skill_bonus_pct` (50) of it. No base
+  cap (user ruling 2026-10-29: "The shield gives block chance, the shield skill increases block chance"; skill x 50%
+  of the shield; only the 50 hard cap remains). Supersedes D5.
 - total = floor(base x (100 + `block_chance_percent_bonus`) / 100) + `block_chance_bonus`. Both bonuses count only
   from effects ON THE WORN SHIELD.
 - block_chance_pct = min(block_hard_cap, total).
-- Worked example: a tower shield (20) blocks 0% at mastery 0, 10% at 50 and 20% at 100. A shield authored above 20
-  still stops at 20 before bonuses. Bonuses lift the total to 50 at most.
+- Worked example: a tower shield (20) blocks 20% at mastery 0, 25% at 50 and 30% at 100; a wooden shield (5) 5% and
+  7%. Bonuses lift the total to 50 at most.
 
 **Creature block (script only, 4a).** New hook `hook_creature_before_block`, declared in `scripts/creature_hooks.h`
 and registered in `hook_id.h` as `creature_before_block`:
@@ -385,13 +387,13 @@ and registered in `hook_id.h` as `creature_before_block`:
 | `combat.location.weights` | `{"body":35,"legs":20,"arms":15,"head":10,"shield":20}` | boot refuses a negative weight or all four armor locations at 0 |
 | `combat.location.shield_off_location_pct` | 50 | share of the shield's defense when another location is struck |
 | `combat.absorb.cap_pct` | 80 | the one cap on item + status absorb % |
-| `combat.block.base_cap_pct` | 20 | the most the mastery-scaled base reaches |
+| `combat.block.skill_bonus_pct` | 50 | how much full Shield skill adds, as a % of the shield's own value |
 | `combat.block.hard_cap_pct` | 50 | the most block chance ever reaches |
 | `combat.block.from_behind` | false | whether a blow from behind can be blocked (PM default D3) |
 | `combat.critical.flat_min` | 10 | a player critical's flat damage floor |
 | `combat.critical.flat_level_divisor` | 10 | flat = max(flat_min, level / this) |
 
-- Boot refuses `block.base_cap_pct` above `block.hard_cap_pct`.
+- (Retired 2026-10-29 with the base cap: the boot check of `block.base_cap_pct` against `block.hard_cap_pct`.)
 - The dodge term map reuses `pool_formula`'s vocabulary without its "at least 1" clamp.
 - **Retired keys:** `combat.defense.k`, `combat.defense.cap`, `combat.critical_flat_bonus`, with their
   `combat_config` fields. `dash_flat_bonus` stays.
@@ -414,7 +416,7 @@ and registered in `hook_id.h` as `creature_before_block`:
    - column 20: mastery 0 -> 0, 50 -> 10, 100 -> 20; column 40 at mastery 100 -> 20 (base cap);
    - base 20 + 50% -> 30, then + 5 flat -> 35; base 20 + 100% + 20 flat -> 60 -> 50 (hard cap);
    - a `block_chance` column or block effect on a helm is reported at boot and adds 0;
-   - `base_cap_pct` above `hard_cap_pct` is refused at boot.
+   - (Retired 2026-10-29: the base-cap ordering check.)
 7. **Creature block hook:**
    - no listener -> no block roll for a creature;
    - a probe script setting 100 -> every front blow blocked;
@@ -566,7 +568,8 @@ struct combat_stats
   counts only on a shield; on any other item it is ignored (reported at boot, not applied).
   Caps: "Block cap of 20% at 100% mastery with no bonuses. Hard cap of 50%". Base block (the shield's column,
   scaled by shield skill mastery) reaches at most 20% at mastery 100; bonus effects add on top; the total never
-  exceeds 50%. Both are settings.
+  exceeds 50%. Both are settings. SUPERSEDED 2026-10-29: "The shield gives block chance, the shield skill increases
+  block chance" - the column applies at skill 0, full skill adds 50% of it, no base cap, hard cap 50 stays.
 - Order after a hit lands: "Block, %, flat, floor 1" - block roll; then % reductions (absorb effects + Defense
   Shield 10/20 %, sharing the 80% cap); then flat defense (location piece + 50% shield when not rolled + bonuses);
   floor at 1.
@@ -587,7 +590,7 @@ overturn any of them later as a settings or data change.
   the shield, 50% elsewhere); on a non-location item it counts everywhere.
 - **D3 Block from behind:** off (`combat.block.from_behind` false); the shield faces forward.
 - **D4 Block seed:** round(value1 x 20 / 35), giving 5-20% at mastery 100.
-- **D5 Base cap applies to the scaled base:** the cap clamps the mastery-scaled base; bonuses go on top, as the 4a
+- **D5 (SUPERSEDED 2026-10-29, no base cap) Base cap applies to the scaled base:** the cap clamps the mastery-scaled base; bonuses go on top, as the 4a
   wording says.
 - **D6 Capes:** their defense 2 / 5 is kept in data but counts nowhere; the server reports it once at boot.
 - **D7 A blocked PvP blow:** ~~sets no mutual-combat mark~~ REVISED by the PM after review (2026-10-29): a dodged or

@@ -136,7 +136,7 @@ namespace hb::server
 			if (combat.contains("block") && combat["block"].is_object())
 			{
 				const auto& block = combat["block"];
-				rules.block_base_cap_pct = block.value("base_cap_pct", rules.block_base_cap_pct);
+				rules.block_skill_bonus_pct = block.value("skill_bonus_pct", rules.block_skill_bonus_pct);
 				rules.block_hard_cap_pct = block.value("hard_cap_pct", rules.block_hard_cap_pct);
 				rules.block_from_behind = block.value("from_behind", rules.block_from_behind);
 			}

@@ -2,6 +2,7 @@
 
 #include "appearance_colors.h" // item_color
 #include "attribute_labels.h" // attribute_count - the seven primary attributes
+#include "attribute_page.h"   // the Attributes tab (HB-0771)
 #include "dialog.h"
 #include "inventory_panel.h"  // panel_item
 #include "item_drop_target.h" // the doll/equip box accepts a bag item dropped on it (-> equip)
@@ -79,6 +80,7 @@ namespace hb::client
 			// ramp bounds, the bare-hand range and the STR bonus at max STR in basis points (1000 = +100%)
 			int stat_base = 10;
 			int stat_cap = 200;
+			int stat_total_max = stat_cap * static_cast<int>(attribute_count); // most the seven may sum to
 			int hand_damage_min = 1;
 			int hand_damage_max = 5;
 			int str_damage_bonus_per_mille = 1000;
@@ -94,10 +96,20 @@ namespace hb::client
 			int critical_flat = 0;
 			int critical_damage_pct = 0;
 		};
-		void set_stats(const sheet_stats& stats) { m_stats = stats; }
-		// opens the Level-Up allocate dialog. The owner (in_game_screen) wires this - it owns the connection the
-		// allocate batch is sent on and the dialog manager the allocate window lives in.
-		void set_level_up_handler(std::function<void()> handler) { m_on_level_up = std::move(handler); }
+		void set_stats(const sheet_stats& stats)
+		{
+			m_stats = stats;
+			m_attributes_page.set_state(stats.attributes, stats.unspent_points, stats.stat_cap, stats.stat_total_max);
+			m_attributes_page.set_hints(stats.hit_ratio, stats.dodge);
+		}
+		// HB-0771: the Attributes tab's Apply sends the staged per-stat batch; the owner (in_game_screen) owns the
+		// connection it goes out on
+		void set_allocate_handler(std::function<void(const attribute_page::attribute_values&)> handler)
+		{
+			m_attributes_page.set_apply_handler(std::move(handler));
+		}
+		// opens straight to the Attributes tab (the HUD Character button does when points are unspent)
+		void open_attributes_tab() { select_tab(attributes_page); }
 		// The two columns' starting categories (dropdown indices). The dialog is re-minted each open, so the owner
 		// persists the choice, and the change handler reports every switch back.
 		void set_selected_categories(int left, int right)
@@ -125,9 +137,8 @@ namespace hb::client
 		[[nodiscard]] int header_kind() const override { return header_banner; }
 		[[nodiscard]] std::vector<std::string> tab_labels() const override;
 		[[nodiscard]] int page_content_height(int page) const override;
-		// a fixed footer band carrying the Level-Up button (opens the allocate dialog); always present so it
-		// reads as a permanent action, not a points notification (the badge is deliberately omitted).
-		void on_open(screen_context& ctx) override; // measures the Level-Up frame for the footer band
+		// the Attributes tab's footer band carries Apply / Reset; the Character tab has none
+		void on_open(screen_context& ctx) override; // measures the tabs' footer heights
 		[[nodiscard]] int page_footer_height(int page) const override;
 		void render_page_footer(renderer& target, int page, const rect& footer, screen_context& ctx) override;
 		bool handle_page_footer_event(const event& incoming, int page, const rect& footer,
@@ -137,7 +148,8 @@ namespace hb::client
 		void render_page_overlay(renderer& target, int page, screen_context& ctx) override;
 		void render_cursor_overlay(renderer& target, screen_context& ctx) override; // equip-slot tooltip
 		[[nodiscard]] bool page_has_open_popup(int page) const override;
-		[[nodiscard]] bool page_is_capturing() const override { return m_drag_guid != 0; } // keep events mid-drag
+		// keep events mid-drag, and while an attribute stud's middle-button hold repeats
+		[[nodiscard]] bool page_is_capturing() const override { return m_drag_guid != 0 || m_attributes_page.capturing(); }
 		bool handle_page_event(const event& incoming, int page, screen_context& ctx) override;
 		void cancel_page_press() override;
 		void update(double step_seconds) override;
@@ -198,9 +210,10 @@ namespace hb::client
 			bool weapon = false;
 		};
 
-		// --- the pages: the Character tab, then the Professions tab (HB-0645) ---
+		// --- the pages: the Character tab, the Attributes tab (HB-0771), then the Professions tab (HB-0645) ---
 		static constexpr int character_page = 0;
-		static constexpr int professions_page = 1;
+		static constexpr int attributes_page = 1;
+		static constexpr int professions_page = 2;
 
 		// --- the panel ---
 		static constexpr int panel_width = 335; // 25% wider than the original 268 so the stat columns breathe
@@ -235,8 +248,7 @@ namespace hb::client
 		static constexpr int box_inset = 5;  // inner padding inside a bordered box
 		static constexpr int box_margin = 2; // the equipment + stats boxes, in from the content edges
 		static constexpr int box_gap = 4;    // between the equipment box and the stats box
-		static constexpr int stat_row_h = 15;
-		static constexpr int footer_pad = 3; // tightened band around the Level-Up button (button_width::l, its frame's size)
+		static constexpr int stat_row_h = 18; // HB-0771: roomier rows now the columns reach the window's bottom
 
 		// --- the equip slots: left / right columns, then the two weapon slots below ---
 		static constexpr int equip_left_col_count = 5;
@@ -267,9 +279,8 @@ namespace hb::client
 		static constexpr int stat_column_top_pad = 3;
 		static constexpr int stat_column_bottom_pad = 8; // extra scroll height below the last row
 
-		// --- the Level-Up button's breathe while points are unspent (~1.7s period) ---
+		// --- the Attributes tab's breathe while points are unspent (~1.7s period) ---
 		static constexpr double pulse_speed = 3.6; // rad/s
-		static constexpr double level_up_glow_peak_alpha = 130.0;
 
 		// --- doll draw order + combat math (compute_combat / all_categories / draw_doll) ---
 		// back-to-front layer of an equipped overlay on the doll (the layer_* constants above)
@@ -286,8 +297,6 @@ namespace hb::client
 		                           std::string_view value);
 		// the lang id naming an EMPTY equip slot (Head, Body, Cape, ...), keyed by equip_position
 		[[nodiscard]] static std::string_view slot_lang_id(int equip_position);
-		// seats the Level-Up button bottom-right of the footer band
-		void place_level_up(const rect& footer);
 
 		void ensure_doll(screen_context& ctx);
 		// item drag SOURCE: a worn item grabbed off a slot or the doll starts a brokered drag (dropped on the bag it
@@ -327,13 +336,10 @@ namespace hb::client
 		std::vector<panel_item> m_items;
 		std::function<void(std::uint64_t)> m_on_unequip;
 		std::function<void(std::uint64_t, std::uint8_t)> m_on_equip; // a bag item dropped on the window equips it
-		std::function<void()> m_on_level_up;           // opens the allocate dialog (owner-wired)
-		kit_button m_level_up{ui_widgets::button_width::l};
-		int m_level_up_h = 0; // the button frame's height, measured once in on_open (the footer band fits it)
-		// a slow brightness breathe for the Level-Up button while points are unspent: m_points_pulse rides 0..1 off
-		// the accumulating phase, driven in update() and read by render_page_footer.
+		// a slow breathe for the Attributes tab's title while points are unspent: rides 0..1 off the accumulating
+		// phase, driven in update()
 		double m_pulse_phase = 0.0;
-		double m_points_pulse = 0.0;
+		int m_badge_shown = -1; // the unspent count the tab's badge shows (-1 = never set)
 
 		// live banner data (fed by the owner); falls back to the sample strings when unset
 		std::string m_char_name;
@@ -374,7 +380,8 @@ namespace hb::client
 		int m_initial_cat_right = 1;
 		std::function<void(int, int)> m_on_category_change;
 
-		profession_page m_professions; // the Professions tab (HB-0645)
+		attribute_page m_attributes_page; // the Attributes tab (HB-0771)
+		profession_page m_professions;    // the Professions tab (HB-0645)
 
 		// double-click detection (no native double-click event): a second left-press close in time + space.
 		double m_double_click_timer = 0.0;

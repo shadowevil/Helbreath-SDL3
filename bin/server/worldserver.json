@@ -192,8 +192,8 @@
 			"cap_pct": 80
 		},
 		"block": {
-			// The most a shield blocks from its own value at full Shield skill, before bonuses. Unit: %. Range: 0 to 100. [live]
-			"base_cap_pct": 20,
+			// How much Shield skill raises a shield's own block chance at full skill. Unit: % of the shield's value. Range: 0 to 1000. [live]
+			"skill_bonus_pct": 50,
 			// The most block chance ever reaches, bonuses included. Unit: %. Range: 0 to 100. [live]
 			"hard_cap_pct": 50,
 			// Whether a blow from behind can be blocked. [live]

@@ -3,14 +3,13 @@
 #include "appearance_colors.h"
 #include "ui_slots.h"
 #include "sound_manager.h"
-#include "content_box.h" // kit_button (the Level-Up footer button), draw_hint_tooltip
+#include "content_box.h" // draw_hint_tooltip
 #include "item_art.h"
 #include "item_catalog.h"
 #include "item_text.h" // display_name: the name a slot row reports
 #include "doll_layout.h" // the on-doll overlay anchors, shared with the portrait
 #include "item_ui_constants.h" // item_double_click_window / _slop
 #include "lang.h"
-#include "nine_slice_batch.h" // the Level-Up glow: the button's own art, additive
 #include "screen.h"
 #include "sprite.h"
 #include "ui_colors.h"
@@ -25,7 +24,6 @@
 #include <cstdint>
 #include <cstdlib>
 #include <format>
-#include <iterator>
 #include <span>
 #include <string>
 #include <string_view>
@@ -117,15 +115,8 @@ namespace hb::client
 		const sheet_stats& s, std::span<const panel_item> items)
 	{
 		const auto over = [](std::uint64_t a, std::uint64_t b) { return std::format("{} / {}", a, b); };
-		// the attributes by their FULL names (the character-creation labels) - the wider dialog has the room
-		std::vector<stat_row> attribute_rows;
-		for (std::size_t i = 0; i < std::size(attribute_lang_ids); ++i)
-		{
-			attribute_rows.push_back({lang::get(attribute_lang_ids[i]), std::format("{}", s.attributes[i])});
-		}
 		const combat_derived combat = compute_combat(s, items);
 		return {
-			{lang::get("charsheet.attributes"), std::move(attribute_rows)},
 			{lang::get("charsheet.combat"),
 			 {{lang::get("charsheet.damage"), std::format("{}-{}", combat.damage_min, combat.damage_max)},
 			  {lang::get("charsheet.attack_speed"), std::vformat(lang::get("charsheet.attack_speed_value"),
@@ -221,7 +212,8 @@ namespace hb::client
 
 	std::vector<std::string> character_sheet_dialog::tab_labels() const
 	{
-		return {std::string(lang::get("charsheet.tab.character")), lang::localized("charsheet.tab.professions")};
+		return {std::string(lang::get("charsheet.tab.character")), std::string(lang::get("charsheet.tab.attributes")),
+		        lang::localized("charsheet.tab.professions")};
 	}
 
 	void character_sheet_dialog::ensure_stats_init()
@@ -553,11 +545,12 @@ namespace hb::client
 		const int center_x = box.x + box.width / 2;
 		const int total = weapon_slot_count * slot_size + weapon_slot_gap;
 		const int wx = center_x - total / 2;
-		// left hand (off-hand, shield, bow) first, then the right-hand weapon
+		// HB-0771: the doll faces the viewer, so its right hand is on the viewer's left: the right-hand weapon first,
+		// then the left hand (off-hand, shield, bow). Only the screen positions swap; the equip positions are the wire's
 		m_slot_rects[static_cast<std::size_t>(n++)] = {rect{wx, weapon_y, slot_size, slot_size},
-		                                               static_cast<int>(ep::left_hand), true};
+		                                               static_cast<int>(ep::right_hand), true};
 		m_slot_rects[static_cast<std::size_t>(n++)] = {
-			rect{wx + slot_size + weapon_slot_gap, weapon_y, slot_size, slot_size}, static_cast<int>(ep::right_hand),
+			rect{wx + slot_size + weapon_slot_gap, weapon_y, slot_size, slot_size}, static_cast<int>(ep::left_hand),
 			true};
 	}
 
@@ -676,71 +669,48 @@ namespace hb::client
 
 	void character_sheet_dialog::on_open(screen_context& ctx)
 	{
-		m_level_up_h = m_level_up.frame_size().height;
+		m_attributes_page.measure(ctx);
 		m_professions.measure(ctx);
-	}
-
-	void character_sheet_dialog::place_level_up(const rect& footer)
-	{
-		const rect size = m_level_up.frame_size();
-		m_level_up.place(footer.x + footer.width - size.width - footer_pad,
-		                 footer.y + (footer.height - size.height) / 2);
 	}
 
 	int character_sheet_dialog::page_footer_height(int page) const
 	{
+		if (page == attributes_page)
+		{
+			return m_attributes_page.footer_height(); // the Apply / Reset band
+		}
 		if (page == professions_page)
 		{
 			return m_professions.footer_height(); // the Unlearn button's band, the same kit button height
 		}
-		return m_level_up_h + 2 * footer_pad; // a fixed band for the Level-Up button
+		return 0; // the Character tab's columns reach the window's bottom
 	}
 
 	void character_sheet_dialog::render_page_footer(renderer& target, int page, const rect& footer,
 	                                                screen_context& ctx)
 	{
-		if (page == professions_page)
+		if (page == attributes_page)
+		{
+			m_attributes_page.render_footer(target, footer, ctx);
+		}
+		else if (page == professions_page)
 		{
 			m_professions.render_footer(target, footer, ctx);
-			return;
-		}
-		// a separator, then the Level-Up button; its pulsing glow is the only "you have points" signal
-		draw_footer_rule(target, footer);
-		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
-		place_level_up(footer);
-		m_level_up.render(target, buttons, ctx.dialog_font_label, lang::get("charsheet.level_up"));
-		const rect& button = m_level_up.bounds();
-		// pulse the button's OWN art additively (not a flat rect) so the glow matches its exact shape + size;
-		// m_points_pulse is a 0..1 triangle driven in update().
-		if (m_stats.unspent_points > 0)
-		{
-			color glow = ui_colors::level_up_glow;
-			glow.a = static_cast<std::uint8_t>(std::lround(level_up_glow_peak_alpha * m_points_pulse));
-			// the batch declines only under the debug overview's render scale; skipping the pulse there is harmless
-			static_cast<void>(draw_nine_slice_batched(target, buttons,
-			                                          ui_widgets::button_nine(ui_widgets::widget_state::normal), button,
-			                                          ui_widgets::bake_density, glow, pixel_blend::additive));
 		}
 	}
 
 	bool character_sheet_dialog::handle_page_footer_event(const event& incoming, int page, const rect& footer,
 	                                                      screen_context& ctx)
 	{
+		if (page == attributes_page)
+		{
+			return m_attributes_page.handle_footer_event(incoming, footer, ctx);
+		}
 		if (page == professions_page)
 		{
 			return m_professions.handle_footer_event(incoming, footer, ctx);
 		}
-		place_level_up(footer);
-		bool activated = false;
-		if (!m_level_up.handle_event(incoming, ctx.audio, activated))
-		{
-			return false;
-		}
-		if (activated && m_on_level_up)
-		{
-			m_on_level_up();
-		}
-		return true;
+		return false;
 	}
 
 	int character_sheet_dialog::banner_bottom(const rect& area, screen_context& ctx)
@@ -751,6 +721,13 @@ namespace hb::client
 
 	void character_sheet_dialog::layout_page(int page, const rect& area, int /*top_y*/, screen_context& ctx)
 	{
+		if (page == attributes_page)
+		{
+			m_attributes_page.layout(rect{area.x + box_margin, area.y + box_margin, area.width - 2 * box_margin,
+			                              std::max(0, area.height - 2 * box_margin)},
+			                         ctx);
+			return;
+		}
 		if (page == professions_page)
 		{
 			// no banner here (Character page only); the list fills the content area, in from its edges like the Character tab's boxes
@@ -807,6 +784,11 @@ namespace hb::client
 
 	void character_sheet_dialog::render_contents(renderer& target, int page, const rect& area, screen_context& ctx)
 	{
+		if (page == attributes_page)
+		{
+			m_attributes_page.render(target, ctx);
+			return;
+		}
 		if (page == professions_page)
 		{
 			m_professions.render(target, ctx);
@@ -838,7 +820,7 @@ namespace hb::client
 
 	void character_sheet_dialog::render_page_overlay(renderer& target, int page, screen_context& ctx)
 	{
-		if (page == professions_page)
+		if (page != character_page)
 		{
 			return; // the dropdowns are the Character tab's
 		}
@@ -903,6 +885,12 @@ namespace hb::client
 
 	bool character_sheet_dialog::handle_page_event(const event& incoming, int page, screen_context& ctx)
 	{
+		if (page == attributes_page)
+		{
+			m_hover_slot = -1; // the Character tab's hover never carries over
+			m_hover_worn_guid = 0;
+			return m_attributes_page.handle_event(incoming, ctx);
+		}
 		if (page == professions_page)
 		{
 			m_hover_slot = -1; // the Character tab's hover never carries over
@@ -1054,19 +1042,30 @@ namespace hb::client
 		closable_dialog::update(step_seconds);
 		m_stat_panes.update(step_seconds);
 		m_professions.update(step_seconds);
+		m_attributes_page.update(step_seconds);
 		if (m_double_click_timer > 0.0)
 		{
 			m_double_click_timer = std::max(0.0, m_double_click_timer - step_seconds);
 		}
-		// gentle brightness "breathe" for the Level-Up button while points are unspent (0..1)
+		// the Attributes tab shows the unspent count as a badge and breathes while points remain (0..1)
+		if (m_badge_shown != m_stats.unspent_points)
+		{
+			m_badge_shown = m_stats.unspent_points;
+			set_tab_badge(attributes_page, m_badge_shown);
+		}
 		m_pulse_phase += step_seconds * pulse_speed;
-		m_points_pulse = 0.5 + 0.5 * std::sin(m_pulse_phase);
+		set_tab_pulse(attributes_page, m_stats.unspent_points > 0 ? 0.5 + 0.5 * std::sin(m_pulse_phase) : 0.0);
 	}
 
 #ifdef DEF_CLAUDE_TESTING
 	// (see .claude/design/decisions/agent-test-harness.md)
 	void character_sheet_dialog::agent_page_widgets(std::vector<agent_widget>& out, screen_context& ctx)
 	{
+		if (active_page() == attributes_page)
+		{
+			m_attributes_page.agent_widgets(out, agent_footer_rect(ctx));
+			return;
+		}
 		if (active_page() == professions_page)
 		{
 			m_professions.agent_widgets(out, agent_footer_rect(ctx));
@@ -1092,16 +1091,12 @@ namespace hb::client
 				widget.quantity = worn->quantity;
 			}
 		}
-		// the footer's Level-Up button (HB-0625), placed as the footer pass places it; `value` is the unspent points
-		place_level_up(agent_footer_rect(ctx));
-		add_widget_value(out, "level_up", widget_kind::button, lang::get("charsheet.level_up"), m_level_up.bounds(),
-		                 std::to_string(m_stats.unspent_points), m_level_up.enabled());
 	}
 #endif
 
 	void character_sheet_dialog::cancel_page_press()
 	{
-		m_level_up.cancel_press();
+		m_attributes_page.cancel_press();
 		m_armed_guid = 0; // no equip drag may begin from a press the modal took
 		m_stat_panes.cancel_press();
 		m_professions.cancel_press();

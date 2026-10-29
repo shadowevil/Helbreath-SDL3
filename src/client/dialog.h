@@ -297,6 +297,8 @@ namespace hb::client
 		[[nodiscard]] int active_page() const;
 		// an unread count shown as a badge after a tab's label (HB-0562); 0 or less shows none. Call it on a change only.
 		void set_tab_badge(int page, int count);
+		// a breathing glow on a tab's label, 0..1 (HB-0771: the Character window's Attributes tab while points are unspent)
+		void set_tab_pulse(int page, double amount);
 		void request_close() { m_wants_close = true; }
 		void spawn(std::unique_ptr<dialog> child); // queue a child dialog for the manager to open
 

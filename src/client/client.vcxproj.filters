@@ -692,7 +692,7 @@
     <ClCompile Include="sound_settings.cpp">
       <Filter>application\settings</Filter>
     </ClCompile>
-    <ClCompile Include="stat_allocate_dialog.cpp">
+    <ClCompile Include="attribute_page.cpp">
       <Filter>helbreath\dialogs\character</Filter>
     </ClCompile>
     <ClCompile Include="settings_screen.cpp">
@@ -1144,7 +1144,7 @@
     <ClInclude Include="shop_confirm_dialog.h">
       <Filter>helbreath\dialogs\shop</Filter>
     </ClInclude>
-    <ClInclude Include="stat_allocate_dialog.h">
+    <ClInclude Include="attribute_page.h">
       <Filter>helbreath\dialogs\character</Filter>
     </ClInclude>
     <ClInclude Include="settings_screen.h">

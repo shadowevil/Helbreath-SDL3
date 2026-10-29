@@ -66,7 +66,6 @@ namespace hb::client
 		                          { return std::make_unique<resurrect_offer_dialog>(
 		                                [this](bool accept) { send_resurrect_answer(accept); }); });
 		// the Level-Up window: opened from the Character sheet, submits a staged stat-point batch to the server.
-		m_dialogs.register_dialog(dialog_id::stat_allocate, [this]() { return make_stat_allocate_dialog(); });
 		// the Shop window: opened by the server's shop_open (.claude/design/plans/completed/shop-dialog.md); its tabs follow the
 		// shop's capability flags and every action routes back over the wire.
 		m_dialogs.register_dialog(dialog_id::shop, [this]() { return make_shop_dialog(); });
@@ -208,8 +207,10 @@ namespace hb::client
 		sheet->set_unequip_handler([this](std::uint64_t guid) { send_unequip(guid); });
 		sheet->set_equip_handler([this](std::uint64_t guid, std::uint8_t target_slot)
 		                        { send_equip(guid, target_slot); });
-		// the Level-Up button opens the allocate window (the manager mints + wires it via its factory)
-		sheet->set_level_up_handler([this]() { m_dialogs.open(dialog_id::stat_allocate); });
+		// HB-0771: the Attributes tab's Apply submits the staged per-stat batch; the server validates + recomputes +
+		// re-sends the truth (stats_updated)
+		sheet->set_allocate_handler([this](const std::array<int, hb::shared::net::character_stat_count>& deltas)
+		                            { send_allocate_stats(deltas); });
 		// persist the two stat-column category selections across close/open (the dialog is recreated each open): seed
 		// it with the last choice and record every switch back onto the screen.
 		sheet->set_selected_categories(m_sheet_cat_left, m_sheet_cat_right);
@@ -219,15 +220,6 @@ namespace hb::client
 		sheet->set_unlearn_handler([this](std::uint16_t profession_id) { ask_profession_unlearn(profession_id); });
 		sheet->center_in(m_context.target.ui_width(), ui_view_height);
 		return sheet;
-	}
-
-	std::unique_ptr<dialog> in_game_screen::make_stat_allocate_dialog()
-	{
-		auto allocate = std::make_unique<stat_allocate_dialog>();
-		// Apply submits the staged per-stat batch; the server validates + recomputes + re-sends the truth (stats_updated).
-		allocate->set_apply_handler([this](const std::array<int, hb::shared::net::character_stat_count>& deltas)
-		                            { send_allocate_stats(deltas); });
-		return allocate;
 	}
 
 	std::unique_ptr<dialog> in_game_screen::make_minimap_dialog()

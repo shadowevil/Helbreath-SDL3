@@ -8,7 +8,7 @@ Design and every user ruling: `.claude/design/plans/combat_stats.md`, contract `
 - One physical resolver (`combat_resolve.h/.cpp`) runs every melee, bow and creature blow in a fixed order: refusals (reach, zone, permission, god mode, arrival grace, invulnerable, leash) before any roll; hit roll (hit ratio vs dodge x 50, clamped 15-99, dodge halved from behind); shield block roll; critical; hit location; percent absorb (shared 80 cap); flat cut; floor 1.
 - Hit ratio = weapon mastery + 50 + max(0, DEX - 50) + gear; dodge = AGI x 2 + gear (VIT only feeds life).
 - Hit location for players: body 35 / legs 20 / arms 15 / head 10 / shield 20 (the shield share is handed back when none is worn); the struck piece's flat defense cuts, plus 50% of a shield not struck.
-- Shield block: `items.block_chance` x Shield mastery / 100, base cap 20, then the % and flat block effects, hard cap 50; shields only, never from behind, bows blockable; a block wears the shield and trains Shield +2. Creatures block only through the new `creature_before_block` hook (none yet).
+- Shield block: `items.block_chance` (the shield's own value at Shield skill 0) plus up to `combat.block.skill_bonus_pct` (50) of itself at full Shield skill, then the % and flat block effects, hard cap 50 (no base cap); shields only, never from behind, bows blockable; a block wears the shield and trains Shield +2. Creatures block only through the new `creature_before_block` hook (none yet).
 - Player critical: flat max(10, level / 10) plus the worn critical-damage %; creature criticals add no damage (range only). Bow criticals get no hit bonus by default (setting).
 - Dodged / blocked outcomes: `swing_outcome` and `ranged_impact.hit` 4 and 5. A dodged or blocked PvP blow still records the aggression mark, and a dodged or blocked blow still provokes the creature (`consider_retaliation`).
 - `combat_stats` 0x023A (owner only, 20 bytes): hit ratio, dodge, defense per location, absorb %, block %, critical flat and %; sent at world entry and on change, at most once per tick.
@@ -26,10 +26,15 @@ Design and every user ruling: `.claude/design/plans/combat_stats.md`, contract `
 
 **Added**
 - Floating "Miss" (`world.combat.miss`, attacker and target only) and "Blocked" (`world.combat.blocked`, over the blocker, all observers) for melee and bow shots.
-- The character sheet's combat column shows the server's `combat_stats`; the shield tooltip shows Block Chance (the value at full Shield skill).
+- The character sheet's combat column shows the server's `combat_stats`; the shield tooltip shows Block Chance (the shield's own value).
+- Character window Attributes tab (`attribute_page`, HB-0771): seven -/+ rows, points to spend, Reset and Apply, DEX/AGI hit and dodge hints; the tab title carries the unspent badge and pulses (`tab_strip::set_pulse`, `dialog::set_tab_pulse`); the HUD Character button opens on it while points are unspent.
+
+**Changed**
+- Character tab: the stat columns extend into the freed footer (rows 15 -> 18 px); the right- and left-hand slots swap screen positions (layout only). Bridge: `level_up` replaced by the Attributes tab's `*_plus`, `*_minus`, `apply`, `reset`.
 
 **Removed**
 - The client-side defense / damage-reduction math and the `charsheet.defense` / `charsheet.damage_reduction` keys.
+- `stat_allocate_dialog` (+ `dialog_id::stat_allocate`), the Character footer Level-Up button, the Attributes column category, and the keys `charsheet.attributes`, `charsheet.level_up`, `levelup.title`.
 
 ### SQL
 

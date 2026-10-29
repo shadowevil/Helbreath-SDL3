@@ -1,0 +1,21 @@
+{
+  "id": "HB-0771",
+  "summary": "Character window: an Attributes tab with inline +/- replaces the footer Level-Up button and the attributes dropdown",
+  "status": "in_progress",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    7,
+    4
+  ],
+  "author": "user",
+  "created": "2026-10-29T13:44:06Z",
+  "updated": "2026-10-29T13:44:06Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User, 2026-10-29: \"It is kind of difficult to see the attributes area in the character dialog. Can we find a better place for the level up button\". Chosen: \"Own tab in Character\" - an Attributes tab (with the unspent count in its title) beside Professions; the seven stats as large rows with -/+ inline, points to spend at the top, Reset/Apply; the footer Level-Up button and the attributes dropdown entry are removed.\n"
+}

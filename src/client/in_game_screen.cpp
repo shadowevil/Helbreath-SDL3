@@ -1674,6 +1674,7 @@ namespace hb::client
 			// by STR) and cap the STR ramp - the same formula the server rolls
 			sheet_stats.stat_base = hb::shared::net::character_stat_base;
 			sheet_stats.stat_cap = m_stats.cap;
+			sheet_stats.stat_total_max = m_stats.total_max;
 			sheet_stats.hand_damage_min = m_stats.hand_damage_min;
 			sheet_stats.hand_damage_max = m_stats.hand_damage_max;
 			sheet_stats.str_damage_bonus_per_mille = m_stats.str_damage_bonus_per_mille;
@@ -1702,12 +1703,6 @@ namespace hb::client
 			const std::uint64_t roster = m_context.content.generation_of(
 				{hb::shared::net::cache_resource::masteries, hb::shared::net::cache_resource::loc_mastery});
 			skills->set_masteries(m_context.content, m_character_masteries, roster + m_character_masteries_revision);
-		}
-		// feed the open Level-Up window the live attributes + pool + caps each frame (staging is kept locally in the
-		// dialog; a server stats_updated flows in through m_stats and re-syncs it).
-		if (auto* allocate = m_dialogs.find_as<stat_allocate_dialog>(dialog_id::stat_allocate))
-		{
-			allocate->set_state(m_stats.attributes, m_stats.unspent_points, m_stats.cap, m_stats.total_max);
 		}
 		// feed the open inventory window the live bag items + wearer sex each frame (it is a dialog now; its
 		// double-click timer counts down in its own update via the manager).
@@ -3383,7 +3378,7 @@ namespace hb::client
 					const rect slot = hud_scale_rect(t, hud_action_cell_rect(i));
 					controls.draw_scaled(target, frame, fit_action_cell_art(slot, controls.get_frame(frame)));
 				}
-				// pulse the Character button while stat points are unspent (mirrors the sheet's Level-Up pulse), so
+				// pulse the Character button while stat points are unspent (mirrors the Attributes tab's pulse), so
 				// the player is nudged to spend them without a separate badge.
 				if (m_stats.unspent_points > 0)
 				{
@@ -3393,7 +3388,7 @@ namespace hb::client
 						ui_widgets::widget_state::normal, static_cast<std::size_t>(hud_character_cell));
 					const auto glow = static_cast<std::uint8_t>(std::lround(pulse_peak_alpha * m_hud_pulse));
 					// re-draw the button's OWN icon additively (not a flat rect) so the glow is exactly the button
-					// shape + size at any HUD scale, matching the sheet's Level-Up pulse.
+					// shape + size at any HUD scale.
 					controls.draw_tinted_scaled_additive(target, char_frame,
 					                                     fit_action_cell_art(cchar, controls.get_frame(char_frame)),
 					                                     with_alpha_value(ui_colors::level_up_glow, glow));
