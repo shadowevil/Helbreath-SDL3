@@ -2,11 +2,13 @@
 
 Rule recorded in CLAUDE.md (user rule, 2026-10-29): a dialog draws its own UI only when that piece could never be used anywhere else.
 
-### Client (HB-0772: 175 of 176 audit findings fixed; V075 social privacy rows kept as dialog-only)
+### Client (HB-0772: all 176 audit findings fixed)
 
 **Added**
 - Kit pieces: footer band, empty-list notice, label/value row, list row line, field labels, sectioned tooltips + cursor anchor, shadowed pixel text, shared popup message body (`ui_message_popup`), `gold_price` (`ui_gold_price`, moved from the shop).
 - Kit pieces: meter row, detail header, placeholder frame, cooldown text, drop cue, section rule, stack count, fit-to-label button width, typewriter caret, scrollbar rail reserve, pane viewport inset. Every piece has its ui-kit catalogue entry.
+- `sentence_choice_row` (settings_controls): a sentence with an inline dropdown, optional trailing text and an always-visible explanation of the current choice; the Social pane privacy rows use it (no visible change). Distinct from `settings_row_painter`, which hides the explanation behind a hover marker.
+- `row_list` keeps the pointer, so its hover follows a wheel scroll, refill or newly opened page under a still cursor (fixes every list).
 
 **Changed**
 - Every dialog uses those pieces: one 4 px footer pad, one centred empty notice, gold field labels, the 3-tap kit shadow, edge-flipping spell/status tooltips, message-sized popups.

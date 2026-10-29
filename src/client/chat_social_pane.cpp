@@ -36,13 +36,19 @@ namespace hb::client
 		for (std::size_t field = 0; field < m_privacy.size(); ++field)
 		{
 			std::vector<std::string> options;
+			std::vector<std::string> explanations;
 			options.reserve(id_privacy_options.size());
+			explanations.reserve(choice_count);
 			for (const std::string_view id : id_privacy_options)
 			{
 				options.emplace_back(lang::get(id));
 			}
-			m_privacy[field].choice.set_options(std::move(options));
-			m_privacy[field].label = std::string(lang::get(id_privacy_rows[field]));
+			for (const std::string_view id : id_privacy_explain[field])
+			{
+				explanations.emplace_back(lang::get(id));
+			}
+			m_privacy[field].set_text(std::string(lang::get(id_privacy_rows[field])), std::move(options),
+			                          std::move(explanations));
 		}
 	}
 
@@ -95,9 +101,9 @@ namespace hb::client
 		m_selected = which;
 		m_built_revision = never_built; // the right pane shows another list
 		m_panes.scroll(pane_side::right).snap_to_top();
-		for (privacy_row& row : m_privacy)
+		for (sentence_choice_row& row : m_privacy)
 		{
-			row.choice.close();
+			row.choice().close();
 		}
 		m_tip = tip_kind::none;
 		sync_placeholder();
@@ -138,9 +144,9 @@ namespace hb::client
 		sync_rows(ctx);
 		for (std::size_t field = 0; field < m_privacy.size(); ++field)
 		{
-			if (!m_privacy[field].choice.is_open())
+			if (!m_privacy[field].choice().is_open())
 			{
-				m_privacy[field].choice.set_selected(
+				m_privacy[field].choice().set_selected(
 					static_cast<int>(m_book.choice(static_cast<social_visibility_field>(field))));
 			}
 		}
@@ -280,11 +286,9 @@ namespace hb::client
 			m_panes.set_content_height(pane_side::right, m_privacy_height);
 			const rect content = m_panes.content_rect(pane_side::right);
 			const int top = content.y - view_scroll.scroll_offset();
-			for (privacy_row& row : m_privacy)
+			for (sentence_choice_row& row : m_privacy)
 			{
-				const int choice_width = std::min(row.choice.natural_width(ctx.dialog_font_regular), width);
-				const int choice_x = content.x + view_pad + (row.choice_below ? 0 : row.label_width + choice_label_gap);
-				row.choice.set_bounds(rect{choice_x, top + row.choice_y, choice_width, choice_height});
+				row.place(content.x + view_pad, top, width, ctx.dialog_font_regular, privacy_metrics);
 			}
 		}
 		else
@@ -352,49 +356,20 @@ namespace hb::client
 
 	void chat_social_pane::layout_privacy(int width, screen_context& ctx)
 	{
-		bool choices_moved = false;
-		for (const privacy_row& row : m_privacy)
-		{
-			choices_moved = choices_moved || row.choice_seen != row.choice.selected();
-		}
+		const bool choices_moved =
+			std::ranges::any_of(m_privacy, [](const sentence_choice_row& row) { return row.choice_moved(); });
 		if (width == m_privacy_width && !choices_moved)
 		{
 			return;
 		}
 		m_privacy_width = width;
-		font& lead_face = ctx.dialog_font_regular;
 		const rich_text::faces small_faces{ctx.dialog_font_label};
-		const int lead_height = lead_face.get_line_height();
 		int y = view_pad;
 		m_intro = rich_text::make(lang::get(id_privacy_intro), {}, small_faces, width);
 		y += m_intro.height + privacy_row_gap;
-		for (std::size_t field = 0; field < m_privacy.size(); ++field)
+		for (sentence_choice_row& row : m_privacy)
 		{
-			privacy_row& row = m_privacy[field];
-			row.label_width = lead_face.measure_text(row.label);
-			const int choice_width = row.choice.natural_width(lead_face);
-			// "Show my level to [People I've added]" reads as one sentence when it fits; else the choice goes under
-			row.choice_below = row.label_width + choice_label_gap + choice_width > width;
-			if (row.choice_below)
-			{
-				row.label_y = y;
-				y += lead_height + privacy_line_gap;
-				row.choice_y = y;
-				y += choice_height;
-			}
-			else
-			{
-				const int band = std::max(lead_height, choice_height);
-				row.label_y = y + (band - lead_height) / 2;
-				row.choice_y = y + (band - choice_height) / 2;
-				y += band;
-			}
-			y += privacy_line_gap;
-			row.choice_seen = row.choice.selected();
-			const auto choice = static_cast<std::size_t>(std::clamp(row.choice_seen, 0, static_cast<int>(choice_count) - 1));
-			row.explain = rich_text::make(lang::get(id_privacy_explain[field][choice]), {}, small_faces, width);
-			row.explain_y = y;
-			y += row.explain.height + privacy_row_gap;
+			y = row.layout(y, width, ctx.dialog_font_regular, small_faces, privacy_metrics) + privacy_row_gap;
 		}
 		m_privacy_height = y;
 	}
@@ -542,13 +517,9 @@ namespace hb::client
 		m_panes.begin(target, pane_side::right);
 		rich_text::draw(target, m_intro, small_faces, left, m_privacy_width, static_cast<float>(top + view_pad),
 		                rich_text::align::left, ui_colors::input_placeholder, ui_colors::no_shadow, 1.0);
-		for (const privacy_row& row : m_privacy)
+		for (const sentence_choice_row& row : m_privacy)
 		{
-			ctx.dialog_font_regular.draw_text_shadowed(target, row.label, left, top + row.label_y, ui_colors::panel_body,
-			                                           ui_colors::text_shadow);
-			row.choice.render_closed(target, ctx.dialog_font_regular);
-			rich_text::draw(target, row.explain, small_faces, left, m_privacy_width, static_cast<float>(top + row.explain_y),
-			                rich_text::align::left, ui_colors::bubble_time, ui_colors::no_shadow, 1.0);
+			row.draw(target, ctx.dialog_font_regular, small_faces, left, top, m_privacy_width, privacy_metrics);
 		}
 		m_panes.end(target, pane_side::right, scrollbar);
 	}
@@ -559,9 +530,9 @@ namespace hb::client
 		{
 			return;
 		}
-		for (const privacy_row& row : m_privacy)
+		for (const sentence_choice_row& row : m_privacy)
 		{
-			row.choice.render_popup(target, ctx.dialog_font_regular); // a no-op while closed
+			row.choice().render_popup(target, ctx.dialog_font_regular); // a no-op while closed
 		}
 	}
 
@@ -706,7 +677,7 @@ namespace hb::client
 	bool chat_social_pane::has_open_popup() const
 	{
 		return m_selected == section::privacy &&
-		       std::ranges::any_of(m_privacy, [](const privacy_row& row) { return row.choice.is_open(); });
+		       std::ranges::any_of(m_privacy, [](const sentence_choice_row& row) { return row.choice().is_open(); });
 	}
 
 	bool chat_social_pane::handle_privacy(const event& incoming, screen_context& ctx)
@@ -714,15 +685,15 @@ namespace hb::client
 		// one list open at a time: the open one takes the event first, and a press elsewhere closes it
 		for (std::size_t field = 0; field < m_privacy.size(); ++field)
 		{
-			privacy_row& row = m_privacy[field];
-			const bool was_open = row.choice.is_open();
+			dropdown& choice = m_privacy[field].choice();
+			const bool was_open = choice.is_open();
 			bool changed = false;
-			const bool consumed = row.choice.handle_event(incoming, changed);
+			const bool consumed = choice.handle_event(incoming, changed);
 			if (changed)
 			{
 				ctx.audio.play_ui_click();
 				m_book.request_audience(static_cast<social_visibility_field>(field),
-				                        static_cast<social_visibility>(row.choice.selected()));
+				                        static_cast<social_visibility>(choice.selected()));
 			}
 			if (consumed || was_open)
 			{
@@ -730,7 +701,7 @@ namespace hb::client
 				{
 					if (other != field)
 					{
-						m_privacy[other].choice.close();
+						m_privacy[other].choice().close();
 					}
 				}
 				return consumed || was_open;
@@ -840,9 +811,9 @@ namespace hb::client
 		}
 		if (!shown)
 		{
-			for (privacy_row& row : m_privacy)
+			for (sentence_choice_row& row : m_privacy)
 			{
-				row.choice.close();
+				row.choice().close();
 			}
 		}
 	}
@@ -878,9 +849,9 @@ namespace hb::client
 			static constexpr std::array<std::string_view, social_visibility_field_count> field_words{"level", "map"};
 			for (std::size_t field = 0; field < m_privacy.size(); ++field)
 			{
-				const dropdown& choice = m_privacy[field].choice;
+				const dropdown& choice = m_privacy[field].choice();
 				add_widget_value(out, std::format("social.privacy.{}", field_words[field]), widget_kind::dropdown,
-				                 m_privacy[field].label, choice.bounds(), std::string(choice.selected_text()));
+				                 m_privacy[field].lead(), choice.bounds(), std::string(choice.selected_text()));
 				if (choice.is_open())
 				{
 					for (std::size_t option = 0; option < choice.options().size(); ++option)

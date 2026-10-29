@@ -1,6 +1,7 @@
 #pragma once
 
 #include "content_box.h" // kit_button: a row's button control (the Hotkeys page)
+#include "rich_text.h"   // the sentence choice row's laid-out explanation
 #include "settings_catalog.h"
 #include "ui_controls.h"
 #include "ui_layout.h"    // the section heading bands both surfaces lay out
@@ -274,6 +275,62 @@ namespace hb::client
 		settings_row_style m_style;
 		std::vector<label_slot> m_labels;
 		const void* m_rows_identity = nullptr;
+	};
+
+	// HB-0772: a sentence choice row (lifted from the Social pane's privacy rows) - NOT a settings row. One sentence
+	// whose choice sits inline ("Show my level to [People I've added]", an optional trailing text after the choice), and
+	// under it an always-visible explanation of what the CURRENT choice means, swapped when the choice changes. When the
+	// sentence does not fit one line the choice (and its trailing text) drop to the line below the lead.
+	struct sentence_choice_metrics
+	{
+		int choice_gap = 6;     // between the lead and the choice, and the choice and its trailing text
+		int choice_height = 18; // the choice's closed box
+		int line_gap = 3;       // between the choice and the explanation (and the lead and a dropped choice)
+	};
+
+	class sentence_choice_row
+	{
+	public:
+		// resolved text: the lead, one option label per choice, one explanation per choice (markup allowed), and an
+		// optional trailing text after the choice
+		void set_text(std::string lead, std::vector<std::string> options, std::vector<std::string> explanations,
+		              std::string trail = {});
+
+		[[nodiscard]] dropdown& choice() { return m_choice; }
+		[[nodiscard]] const dropdown& choice() const { return m_choice; }
+		[[nodiscard]] const std::string& lead() const { return m_lead; }
+
+		// the choice moved off the one the explanation was laid out for: the owner re-lays out
+		[[nodiscard]] bool choice_moved() const { return m_choice_seen != m_choice.selected(); }
+		// lays the row out at content offset `y` across `width`; returns the y below the explanation. Unscrolled: the
+		// owner re-runs it when the width or the choice moved (choice_moved), never per frame
+		[[nodiscard]] int layout(int y, int width, font& lead_face, const rich_text::faces& explain_faces,
+		                         const sentence_choice_metrics& metrics);
+		// seats the choice's box at the scrolled position (`left` = the text column, `top` = the scrolled content top)
+		void place(int left, int top, int width, font& lead_face, const sentence_choice_metrics& metrics);
+		// the lead and trailing text (panel ink, shadowed), the closed choice, the explanation (the explain ink); the
+		// owner draws the choice's open list last (choice().render_popup), over everything. layout, place and draw take
+		// the SAME metrics.
+		void draw(renderer& target, font& lead_face, const rich_text::faces& explain_faces, int left, int top, int width,
+		          const sentence_choice_metrics& metrics) const;
+
+	private:
+		static constexpr int unseen = -1;
+		static constexpr double full_opacity = 1.0;
+
+		std::string m_lead;
+		std::string m_trail;
+		std::vector<std::string> m_explanations;
+		dropdown m_choice;
+		rich_text::block m_explain;
+		int m_choice_seen = unseen; // the choice the explanation was laid out for
+		int m_lead_width = 0;
+		int m_trail_width = 0;
+		// unscrolled content offsets from the owner's content top, from layout
+		int m_lead_y = 0;
+		int m_choice_y = 0;
+		int m_explain_y = 0;
+		bool m_choice_below = false; // the lead and the choice did not fit one line
 	};
 
 	// --- the display lists the two runtime-option rows are built from (run BEFORE build()) -------------

@@ -163,7 +163,8 @@ table) and its sections - read the section you are about to write code in.
   the catalogue (`coding_standards/ui-kit.md`) before writing a draw; a second copy is lifted into the kit
   (2026-10-16 audit). **A dialog draws its own UI only when that piece could never be used anywhere else** (user
   rule, 2026-10-29: "dialogs may draw their own UI only when it would ever be used for that dialog and no where
-  else"): anything another dialog could use goes in the kit from its first use.
+  else"): anything another dialog could use goes in the kit from its first use. The test is future use, not
+  today's count (user, 2026-10-29: "We would only do 1 if is not or would not be used elsewhere. 2 if it would").
 - **Resize art ON THE ASSET, not in code** (binding user rule) - never add render-time draw-scaling unless asked;
   there is no supported re-bake, so ask the user. Exception (user, 2026-09-07): art that scales with a bar, panel or
   the window keeps a high-resolution source and scales in-game (`ui-kit/art-on-the-asset.md`).

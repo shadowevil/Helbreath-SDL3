@@ -326,6 +326,8 @@ namespace hb::client::ui_colors
 	inline constexpr color empty_notice = secondary_ink;
 	// HB-0772: a placeholder row's dashed rim and its muted line (draw_placeholder_frame), the greyed ink
 	inline constexpr color placeholder_rim = checkbox_ink_disabled;
+	// HB-0772: a sentence choice row's explanation of the current choice (sentence_choice_row), the secondary stone
+	inline constexpr color choice_explanation = secondary_ink;
 	// A conversation bubble: the dark field, a stone rim for the other side and a gold one for your own, the sender's
 	// name in the panel ink (gold for you) and its time dim.
 	inline constexpr color bubble_fill = field_well;
