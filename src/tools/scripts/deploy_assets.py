@@ -140,7 +140,8 @@ def deploy_server(destination: Path) -> None:
 	# package copies an explicit file list and never takes this folder.
 	robo(STAGE / "server" / "dev", destination / "dev", ["/MIR"])
 	# HB-0751: authored server data files (holidays.json), read from <assets>/data at world boot.
-	robo(STAGE / "server" / "data", destination / "data", ["/MIR"])
+	# HB-0794: data/logistics is runtime-written (the player ledger), so the mirror neither copies nor purges it.
+	robo(STAGE / "server" / "data", destination / "data", ["/MIR", "/XD", "logistics"])
 	# The MySQL client runtime (external/mysql/mysql.props says why it is not copied by the build).
 	robo(MYSQL_RUNTIME_DIR, destination, list(SERVER_RUNTIME_DLLS))
 	# robocopy skips a missing source file silently; a server without these fails before it can log why

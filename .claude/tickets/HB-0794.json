@@ -13,11 +13,11 @@
   ],
   "author": "user",
   "created": "2026-10-30T06:09:01Z",
-  "updated": "2026-10-30T06:09:01Z",
+  "updated": "2026-10-30T06:21:16Z",
   "links": {
     "commits": [],
     "files": [],
     "tickets": []
   },
-  "body": "User 2026-10-30: \"a per player logistics on the server side, which can sit inside bin/server/data/logistics/players/. Either multiple json files per player or one jsonl capped at a reasonable size, overflowing into another. This information will be sent to the player for a view on how many entities they have killed, how many potions they have used. Experience points they've gained, etc... Essentially a ledger. Synced periodically\".\n\nDesign first (read-only proposal), then build. Note: a MySQL schema hb_logistics already exists (chat_messages); the user asked for files.\n"
+  "body": "User 2026-10-30: \"a per player logistics on the server side, which can sit inside bin/server/data/logistics/players/. Either multiple json files per player or one jsonl capped at a reasonable size, overflowing into another. This information will be sent to the player for a view on how many entities they have killed, how many potions they have used. Experience points they've gained, etc... Essentially a ledger. Synced periodically\".\n\nDesign first (read-only proposal), then build. Note: a MySQL schema hb_logistics already exists (chat_messages); the user asked for files.\n\n## 2026-10-30 user rulings\n- Server side first: \"We don't have to build the client side yet. But get the player ledger up and running.\"\n- \"I would like to be able to also see session ledger as well as whole ledger.\"\n- \"keep track of how long a player has played, session wise and accumulated.\"\n- \"I want to be able to get information about which entities and things people are using to create a data mart of information\"\n- Kill counts: \"How many of a specific entity they have killed, and a grand total counter\".\nDesign: `.claude/design/plans/player_ledger.md`. Built in (no script feeds); a script write API can come later.\nPhase 1 (dispatched 2026-10-30): one `ledger.json` per character (lifetime + session), `sessions-NNNNN.jsonl` history, play time, kills / XP / deaths / gold / player kills, per-id tables (kills, items used, spells cast, gathered, crafted). The PM builds a Python roll-up tool (data mart) from the format.\n"
 }

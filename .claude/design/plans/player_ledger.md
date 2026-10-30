@@ -7,6 +7,17 @@ User asks, 2026-10-30:
 
 This design came from a read-only Opus pass on 2026-10-30. Nothing is built. The open questions are in sect. 7.
 
+**User rulings 2026-10-30 (supersede sect. 1 history and sect. 3-4):**
+- Server side first; the client view comes later.
+- One world server.
+- Flat files: "A player gets 1 entry in the lifetime ledger. Then multiple sessions in the ledger but we only want to keep track of the last 5 sessions, anything after that can get dropped."
+  - So it is one `players/<character_id>.json` holding `lifetime`, `session` (current) and `recent_sessions` (newest first, capped by live `logistics.ledger.sessions_kept`, default 5).
+  - There is no jsonl.
+- Play time is kept per session and accumulated.
+- Rates (XP per hour, gold per hour) are derived, never stored.
+- "Literally as much player action information as we can get", and every counter costs O(1).
+- A Python roll-up tool builds a data mart across all players.
+
 ## 0. Scripts, built in, or hybrid
 
 **Recommended: a hybrid that leans on the server.** C++ owns the core counters, the store, the flush and the wire. Scripts get a single write call (`script_world::ledger_add`) for counters of their own, kept in tables 100 and up. Scripts never feed the core counters, for these reasons:
