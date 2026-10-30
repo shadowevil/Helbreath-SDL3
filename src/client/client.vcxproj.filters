@@ -267,6 +267,9 @@
     <ClCompile Include="mail_icons.cpp">
       <Filter>helbreath\dialogs\mail</Filter>
     </ClCompile>
+    <ClCompile Include="mail_widget.cpp">
+      <Filter>helbreath\dialogs\maps</Filter>
+    </ClCompile>
     <ClCompile Include="ui_text_area.cpp">
       <Filter>engine\ui\widgets</Filter>
     </ClCompile>
@@ -307,6 +310,9 @@
       <Filter>engine\fonts</Filter>
     </ClCompile>
     <ClCompile Include="client_config.cpp">
+      <Filter>application</Filter>
+    </ClCompile>
+    <ClCompile Include="character_profile.cpp">
       <Filter>application</Filter>
     </ClCompile>
     <ClCompile Include="client_logistics.cpp">
@@ -907,6 +913,9 @@
     <ClInclude Include="mail_icons.h">
       <Filter>helbreath\dialogs\mail</Filter>
     </ClInclude>
+    <ClInclude Include="mail_widget.h">
+      <Filter>helbreath\dialogs\maps</Filter>
+    </ClInclude>
     <ClInclude Include="ui_text_area.h">
       <Filter>engine\ui\widgets</Filter>
     </ClInclude>
@@ -1265,6 +1274,9 @@
       <Filter>application</Filter>
     </ClInclude>
     <ClInclude Include="dev_directory.h">
+      <Filter>application</Filter>
+    </ClInclude>
+    <ClInclude Include="character_profile.h">
       <Filter>application</Filter>
     </ClInclude>
     <ClInclude Include="client_logistics.h">

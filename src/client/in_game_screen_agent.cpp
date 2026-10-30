@@ -934,13 +934,6 @@ namespace hb::client
 		// The status icon row through the same transform; display-only slots.
 		m_status_icons.agent_widgets(screen_widgets,
 		                             [this, &transform](const rect& r) { return hud_scale_rect(transform, r); });
-		// HB-0605: the mail icon, while letters wait unread (display only: its hover names the count)
-		if (m_mail_icon_rect.width > 0)
-		{
-			add_widget_value(screen_widgets, "hud.mail", widget_kind::button, {}, m_mail_icon_rect,
-			                 std::format("unread={} flashing={}", m_mail.unread(), m_mail_flash_seconds > 0.0), live);
-		}
-
 		// The NPC bar after the HUD, as handle_event reaches it; its rects are already logical.
 		m_npc_bar.agent_widgets(screen_widgets, live);
 		m_chat.agent_widgets(screen_widgets); // HB-0529: the chat input and its command palette

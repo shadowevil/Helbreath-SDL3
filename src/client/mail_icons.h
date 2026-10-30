@@ -17,7 +17,7 @@ namespace hb::client
 
 	// HB-0605: the mail sender icons (general.hba sprites/mail_icons/00), baked at the inbox's draw size for the 1440p
 	// UI 150% target (90 px squares, Lanczos from the user's art) and drawn through the sharp resampler at every other
-	// density. The inbox shows one per letter; the HUD mail icon is the closed envelope.
+	// density. The inbox shows one per letter.
 	class mail_icons
 	{
 	public:
@@ -36,8 +36,6 @@ namespace hb::client
 
 		// the frame into the square `dest`, normal alpha
 		void draw(renderer& target, icon which, const rect& dest, std::uint8_t alpha = opaque_alpha);
-		// the same frame added over itself, for a glow in the art's own shape
-		void draw_glow(renderer& target, icon which, const rect& dest, const color& glow);
 
 		[[nodiscard]] static icon for_letter(hb::shared::net::mail_sender_kind kind, bool read);
 

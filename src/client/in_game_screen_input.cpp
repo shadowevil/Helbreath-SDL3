@@ -59,10 +59,6 @@ namespace hb::client
 
 	bool in_game_screen::pointer_on_hud(int screen_x, int screen_y) const
 	{
-		if (m_mail_icon_rect.width > 0 && m_mail_icon_rect.contains(screen_x, screen_y))
-		{
-			return true;
-		}
 		int hud_px = 0;
 		int hud_py = 0;
 		hud_local_point(screen_x, screen_y, hud_px, hud_py);
@@ -76,11 +72,6 @@ namespace hb::client
 		    || (incoming.button != mouse_button::left && incoming.button != mouse_button::right))
 		{
 			return false;
-		}
-		// HB-0605: the mail icon over the bar is a HUD control too; its press is taken (it only informs), never a walk
-		if (m_mail_icon_rect.width > 0 && m_mail_icon_rect.contains(incoming.x, incoming.y))
-		{
-			return true;
 		}
 		// map the cursor into the HUD's UNSCALED space (the bar scales about its bottom-centre) before
 		// hit-testing, so clicks land on the bar wherever the user sized it.

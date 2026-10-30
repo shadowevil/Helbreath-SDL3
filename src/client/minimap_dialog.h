@@ -1,6 +1,7 @@
 #pragma once
 
 #include "dialog.h"
+#include "mail_widget.h"
 
 #include <functional>
 #include <string>
@@ -27,6 +28,12 @@ namespace hb::client
 			m_player_y = tile_y;
 		}
 		void set_facing(int direction) { m_facing = direction; }
+		// HB-0793: the unread letter count and the envelope badge's breath clock (seconds, wrapped by the owner)
+		void set_mail(int unread, double pulse_seconds)
+		{
+			m_mail_unread = unread;
+			m_mail_pulse_seconds = pulse_seconds;
+		}
 		// the player's tile, shown in the coordinates tab hanging under the frame
 		void set_coordinates(int tile_x, int tile_y)
 		{
@@ -52,6 +59,8 @@ namespace hb::client
 		void on_window_drag_end() override; // snap to the nearest corner
 		// the coordinates tab hangs outside the panel but is part of the window: a click on it never reaches the world
 		[[nodiscard]] rect ornament_hit_rect() const override { return m_tab_shown ? coordinates_tab_rect() : rect{}; }
+		// the unread-mail envelope only informs: a click on it is taken so nothing walks or attacks through it
+		[[nodiscard]] rect inert_hit_rect() const override { return mail_badge_shown() ? mail_badge_rect() : rect{}; }
 #ifdef DEF_CLAUDE_TESTING
 		void agent_page_widgets(std::vector<agent_widget>& out, screen_context& ctx) override;
 #endif
@@ -63,6 +72,10 @@ namespace hb::client
 		[[nodiscard]] bool tab_above() const;
 		// the tab centred on the frame and tucked under its lip, above or below (window-local, unscaled)
 		[[nodiscard]] rect coordinates_tab_rect() const;
+		// HB-0793: the envelope beside the frame, on the side the corner dock leaves free (window-local, unscaled)
+		[[nodiscard]] rect mail_badge_rect() const;
+		[[nodiscard]] bool mail_badge_shown() const { return m_tab_shown && m_mail_unread > 0 && m_mail_widget.loaded(); }
+		void render_mail_badge(renderer& target, screen_context& ctx);
 		// the tab's 3-slice art (hud_coords_*) and the coordinates centred in its visible part
 		void render_coordinates_tab(renderer& target, screen_context& ctx);
 
@@ -80,6 +93,8 @@ namespace hb::client
 		static constexpr float coordinates_text_px = 10.0f;
 		static constexpr int coordinates_tab_tuck = 4;      // px of the tab's attached end hidden under the frame's lip
 		static constexpr int coordinates_label_pad = 6;     // air between the text and each end cap
+		static constexpr int mail_badge_height = 18; // logical px; baked for 1440p at the 150% UI scale (60.75 px)
+		static constexpr int mail_badge_gap = 4;     // logical px between the frame and the envelope
 		static constexpr int unmeasured_tile = -1;          // no tile is negative, so the first refresh always measures
 
 		minimap* m_minimap = nullptr; // non-owning; the screen owns it (it loads the per-map LOD pyramid)
@@ -98,6 +113,10 @@ namespace hb::client
 		int m_measured_tile_x = unmeasured_tile;
 		int m_measured_tile_y = unmeasured_tile;
 		float m_measured_scale = 0.0f;
+
+		mail_widget m_mail_widget;
+		int m_mail_unread = 0;
+		double m_mail_pulse_seconds = 0.0;
 
 		int m_ui_width = default_ui_width; // last seen UI width (for corner snapping; refreshed each frame)
 		float m_scale = 1.0f; // last seen dialog UI scale (the window renders scaled about its centre by this)

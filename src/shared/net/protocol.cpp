@@ -5488,6 +5488,7 @@ namespace hb::shared::net
 		writer.write_i32(max_mp);
 		writer.write_i32(sp);
 		writer.write_i32(max_sp);
+		writer.write_u32(experience_gained); // appended (HB-0789)
 		return writer.take();
 	}
 
@@ -5505,6 +5506,11 @@ namespace hb::shared::net
 			value.max_mp = reader.read_i32();
 			value.sp = reader.read_i32();
 			value.max_sp = reader.read_i32();
+			// HB-0789: appended; absent on an older server (stays 0, not a gain)
+			if (reader.remaining() >= sizeof(std::uint32_t))
+			{
+				value.experience_gained = reader.read_u32();
+			}
 		});
 	}
 

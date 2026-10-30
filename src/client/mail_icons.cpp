@@ -38,15 +38,6 @@ namespace hb::client
 		                             color{untinted_color.r, untinted_color.g, untinted_color.b, alpha});
 	}
 
-	void mail_icons::draw_glow(renderer& target, icon which, const rect& dest, const color& glow)
-	{
-		if (m_sprite == nullptr || glow.a == 0 || dest.width <= 0 || dest.height <= 0)
-		{
-			return;
-		}
-		m_sprite->draw_tinted_scaled_additive(target, static_cast<std::size_t>(which), dest, glow);
-	}
-
 	mail_icons::icon mail_icons::for_letter(hb::shared::net::mail_sender_kind kind, bool read)
 	{
 		switch (kind)

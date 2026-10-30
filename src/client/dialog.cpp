@@ -194,13 +194,20 @@ namespace hb::client
 
 	bool dialog::hit(int x, int y) const
 	{
-		return m_panel.contains(x, y) || m_title_band.contains(x, y) || m_tab_band.contains(x, y) || over_ornament(x, y);
+		return m_panel.contains(x, y) || m_title_band.contains(x, y) || m_tab_band.contains(x, y) || over_ornament(x, y) ||
+		       over_inert_piece(x, y);
 	}
 
 	bool dialog::over_ornament(int x, int y) const
 	{
 		const rect ornament = ornament_hit_rect();
 		return ornament.width > 0 && ornament.height > 0 && ornament.contains(x, y);
+	}
+
+	bool dialog::over_inert_piece(int x, int y) const
+	{
+		const rect piece = inert_hit_rect();
+		return piece.width > 0 && piece.height > 0 && piece.contains(x, y);
 	}
 
 	rect dialog::frame_extent() const
@@ -750,6 +757,10 @@ namespace hb::client
 		if (bands.scroll->handle_event(incoming) || press_reaches_page(incoming, page, bands, ctx))
 		{
 			return true;
+		}
+		if (over_inert_piece(incoming.x, incoming.y))
+		{
+			return true; // an indication only: taken, never a drag or a walk
 		}
 		if (hit(incoming.x, incoming.y))
 		{

@@ -1274,6 +1274,33 @@ namespace hb::server
 
 	// --- system mail ---
 
+	void world_runtime::fit_system_text(std::string& subject, std::string& body, std::int64_t recipient_id)
+	{
+		namespace net = hb::shared::net;
+		if (const std::optional<net::mail_reason> text = mail_text_refusal(subject, body))
+		{
+			log::error("mail: a system letter to character {} breaks the text rules (reason {}) - sent cut to the byte "
+			           "caps",
+			           recipient_id, static_cast<int>(*text));
+			subject = cut_to(std::move(subject), net::mail_subject_wire_size);
+			body = cut_to(std::move(body), net::mail_body_wire_size);
+		}
+	}
+
+	std::int64_t world_runtime::attach_system_gold_letter(write_unit& unit, std::int64_t recipient_character_id,
+	                                                      std::string subject, std::string body, std::int64_t gold,
+	                                                      mail_delivered_callback delivered)
+	{
+		const client_session* online = find_session_by_character(recipient_character_id);
+		if (online == nullptr || gold <= 0 || gold > unlimited_stack_cap)
+		{
+			return 0;
+		}
+		fit_system_text(subject, body, recipient_character_id);
+		return deliver_system_mail(recipient_character_id, online->account_id, subject, body, gold, {},
+		                           std::move(delivered), &unit);
+	}
+
 	bool world_runtime::send_system_mail(std::int64_t recipient_character_id, std::string subject, std::string body,
 	                                     std::int64_t gold, std::vector<mail_grant> items,
 	                                     mail_delivered_callback delivered)
@@ -1284,14 +1311,7 @@ namespace hb::server
 			log::error("mail: a system letter named no recipient - not sent");
 			return false;
 		}
-		if (const std::optional<net::mail_reason> text = mail_text_refusal(subject, body))
-		{
-			log::error("mail: a system letter to character {} breaks the text rules (reason {}) - sent cut to the byte "
-			           "caps",
-			           recipient_character_id, static_cast<int>(*text));
-			subject = cut_to(std::move(subject), net::mail_subject_wire_size);
-			body = cut_to(std::move(body), net::mail_body_wire_size);
-		}
+		fit_system_text(subject, body, recipient_character_id);
 		gold = std::max<std::int64_t>(0, gold);
 		if (const client_session* online = find_session_by_character(recipient_character_id))
 		{
@@ -1328,10 +1348,20 @@ namespace hb::server
 		return true;
 	}
 
-	void world_runtime::deliver_system_mail(std::int64_t recipient_id, std::int64_t account_id, const std::string& subject,
-	                                        const std::string& body, std::int64_t gold,
-	                                        const std::vector<mail_grant>& items, mail_delivered_callback delivered)
+	std::int64_t world_runtime::deliver_system_mail(std::int64_t recipient_id, std::int64_t account_id,
+	                                                const std::string& subject, const std::string& body,
+	                                                std::int64_t gold, const std::vector<mail_grant>& items,
+	                                                mail_delivered_callback delivered, write_unit* shared)
 	{
+		// A caller's unit takes exactly one letter: no items, and gold within one purse (programmer error otherwise).
+		if (shared != nullptr && (!items.empty() || gold <= 0 || gold > unlimited_stack_cap))
+		{
+			log::error("mail: a system letter to character {} asked for a shared unit but is not exactly one letter "
+			           "({} item grant(s), {} gold) - not sent",
+			           recipient_id, items.size(), gold);
+			return 0;
+		}
+		std::int64_t shared_letter_id = 0;
 		namespace net = hb::shared::net;
 		namespace game = hb::shared::game;
 		const unix_time::unix_seconds stamp = unix_time::now_unix_seconds();
@@ -1383,7 +1413,10 @@ namespace hb::server
 				gold_left -= letter.gold;
 				--room;
 			}
-			write_unit unit = atomic_unit(unit_mail_system);
+			// The caller's unit takes the first letter (HB-0788); every other letter is a unit of its own.
+			const bool into_shared = shared != nullptr && shared_letter_id == 0;
+			write_unit own = into_shared ? write_unit{} : atomic_unit(unit_mail_system);
+			write_unit& unit = into_shared ? *shared : own;
 			unit.ops.push_back(mail_letter_insert(letter));
 			for (; room > 0 && next_row < rows.size(); --room, ++next_row)
 			{
@@ -1421,7 +1454,8 @@ namespace hb::server
 			const std::int64_t letter_id = letter.id;
 			const std::size_t attached_count = letter.attachments.size();
 			world_runtime* const runtime = this;
-			unit.on_refused = [runtime, recipient_id, letter_id]()
+			const persistence_completion caller_refused = std::move(unit.on_refused);
+			unit.on_refused = [runtime, recipient_id, letter_id, caller_refused]()
 			{
 				log::error("mail: the database refused system letter {} to character {} - its gold and items were not "
 				           "minted",
@@ -1432,14 +1466,26 @@ namespace hb::server
 					send_mail_unread(*holder);
 				}
 				runtime->settle_system_letter(letter_id, true);
+				if (caller_refused)
+				{
+					caller_refused();
+				}
 			};
 			m_mail_system_letters[letter_id] = batch_id;
 			++batch.letters_left;
-			static_cast<void>(enqueue_mail_unit(std::move(unit), {recipient_id}, {recipient_id}, letter_id));
+			if (into_shared)
+			{
+				shared_letter_id = letter_id; // the caller queues its unit with the letter's settle
+			}
+			else
+			{
+				static_cast<void>(enqueue_mail_unit(std::move(unit), {recipient_id}, {recipient_id}, letter_id));
+			}
 			log::info("mail audit: SYSTEM letter {} to character {}: {} gold, {} item row(s)", letter_id, recipient_id,
 			          letter.gold, attached_count);
 			place_arrived_letter(std::move(letter));
 		} while (next_row < rows.size() || gold_left > 0);
+		return shared_letter_id;
 	}
 
 	void world_runtime::settle_system_letter(std::int64_t letter_id, bool refused)

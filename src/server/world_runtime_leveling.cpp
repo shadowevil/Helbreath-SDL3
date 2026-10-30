@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <format>
+#include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -20,6 +21,12 @@ namespace hb::server
 {
 
 	namespace units = hb::shared::units;
+
+	// HB-0788: the letter a level's gold travels in when the bag is full. Stored text, so it cannot be localized.
+	constexpr std::string_view level_gold_mail_subject = "Level reward";
+	constexpr std::string_view level_gold_mail_body = "Your bag was full, so your level reward comes by mail.";
+	// An action_notice carries a u16; a larger amount is clamped in the notice only (the grant is never clamped).
+	constexpr std::int64_t notice_value_max = std::numeric_limits<std::uint16_t>::max();
 
 	std::uint64_t world_runtime::creature_experience_award(const npc& subject, const creature_template& tmpl) const
 	{
@@ -79,9 +86,11 @@ namespace hb::server
 		{
 			return;
 		}
-		const bool leveled = advance_experience(session, granted);
+		std::uint64_t banked = 0;
+		const bool leveled = advance_experience(session, granted, &banked);
 		// always push the result: the bar moves on every kill, and a level-up also carries the new vital pools.
-		send_experience(session);
+		constexpr std::uint64_t gained_max = std::numeric_limits<std::uint32_t>::max(); // the wire field is a u32
+		send_experience(session, static_cast<std::uint32_t>(std::min(banked, gained_max)));
 		// The unspent pool is not on the exp message, so a level-up also pushes the stats.
 		if (leveled)
 		{
@@ -104,25 +113,51 @@ namespace hb::server
 		                                         {"experience", static_cast<std::int64_t>(session.experience)}}));
 		unit.ops.push_back(stats_statement(session));
 		bool paid = false;
-		if (gold_fits(session, amount))
+		const bool mail_instead = !gold_fits(session, amount);
+		if (!mail_instead)
 		{
 			paid = grant_gold(session, amount, gold_source::granted, unit) > 0;
+			if (!paid)
+			{
+				log::warning("level gold: character {} ('{}') earned {} gold at level {} and a script refused it",
+				             session.character_id, session.name, amount, session.stats.level);
+			}
+		}
+		const std::uint16_t notice_gold = static_cast<std::uint16_t>(std::min<std::int64_t>(amount, notice_value_max));
+		std::int64_t letter_id = 0;
+		if (mail_instead)
+		{
+			// A full purse: the letter's insert joins the level unit, so the level and its gold commit or fail together.
+			const std::int64_t character_id = session.character_id;
+			letter_id = attach_system_gold_letter(
+				unit, character_id, std::string(level_gold_mail_subject), std::string(level_gold_mail_body), amount,
+				[character_id, amount](bool landed)
+				{
+					if (!landed)
+					{
+						log::error("level gold: the mail of {} gold to character {} did not land", amount, character_id);
+					}
+				});
+			if (letter_id == 0)
+			{
+				log::error("level gold: character {} ('{}') earned {} gold at level {} and it fits no purse and no "
+				           "single letter - not paid",
+				           session.character_id, session.name, amount, session.stats.level);
+			}
+		}
+		if (letter_id != 0)
+		{
+			static_cast<void>(enqueue_mail_unit(std::move(unit), {session.character_id}, {session.character_id}, letter_id));
+			send_action_notice(session, hb::shared::net::notice_code::level_gold_mailed, 0, notice_gold);
 		}
 		else
 		{
-			// A full purse: the gold lies at the owner's feet, as a requirement-dropped item does.
-			const item_definition* gold = m_items.definition_of(m_items.gold_item_id());
-			paid = gold != nullptr && spawn_ground_item(session.map_id, session.entity.tile_x(), session.entity.tile_y(),
-			                                            *gold, static_cast<int>(amount), std::nullopt,
-			                                            session.character_id, unit) != 0;
+			enqueue_player_unit(session.character_id, std::move(unit));
 		}
-		if (!paid)
+		if (!mail_instead && paid)
 		{
-			log::warning("level gold: character {} ('{}') earned {} gold at level {} and it was not paid (a script "
-			             "refused it, or it fitted neither the purse nor the ground)",
-			             session.character_id, session.name, amount, session.stats.level);
+			send_action_notice(session, hb::shared::net::notice_code::level_gold_paid, 0, notice_gold);
 		}
-		enqueue_player_unit(session.character_id, std::move(unit));
 		if (send_snapshot)
 		{
 			send_inventory_snapshot(session);
@@ -212,11 +247,25 @@ namespace hb::server
 		return advance_experience(session, 0);
 	}
 
-	bool world_runtime::advance_experience(client_session& session, std::uint64_t amount)
+	void world_runtime::notify_traveler_cap(client_session& session)
+	{
+		if (m_now_seconds < session.next_traveler_cap_notice_seconds)
+		{
+			return;
+		}
+		session.next_traveler_cap_notice_seconds = m_now_seconds + m_leveling.traveler_cap_notice_seconds;
+		send_action_notice(session, hb::shared::net::notice_code::traveler_level_cap, 0,
+		                   static_cast<std::uint16_t>(hb::shared::game::traveler_level_cap + 1));
+	}
+
+	bool world_runtime::advance_experience(client_session& session, std::uint64_t amount, std::uint64_t* banked)
 	{
 		const int old_level = session.stats.level;
+		const std::uint64_t old_into = session.experience;
 		int level = session.stats.level;
 		std::uint64_t into = session.experience + amount;
+		std::uint64_t dropped = 0; // what a cap threw away of this grant
+		bool bank_filled = false;
 		bool leveled = false;
 
 		// A traveler stops at traveler_level_cap until it becomes a citizen (HB-0515).
@@ -233,17 +282,30 @@ namespace hb::server
 		if (level >= m_levels.max_level())
 		{
 			level = m_levels.max_level();
+			dropped = std::min(amount, into);
 			into = 0; // a capped character banks no overflow - the bar sits full with nothing more to earn
 		}
 		else if (level >= level_ceiling)
 		{
 			// A traveler at its cap banks up to the full next bracket; citizenship then settles the level.
 			const std::uint64_t next = m_levels.bracket(level);
-			into = next > 0 ? std::min(into, next) : 0;
+			const std::uint64_t kept = next > 0 ? std::min(into, next) : 0;
+			dropped = std::min(amount, into - kept);
+			bank_filled = next > 0 && kept == next && (level != old_level || old_into < next);
+			into = kept;
 		}
 
 		session.stats.level = level;
 		session.experience = into;
+		if (banked != nullptr)
+		{
+			*banked = amount - dropped;
+		}
+		// HB-0790: the bank just filled, or a grant's experience was dropped at the traveler cap.
+		if (amount > 0 && (bank_filled || (dropped > 0 && level < m_levels.max_level())))
+		{
+			notify_traveler_cap(session);
+		}
 
 		if (leveled)
 		{
@@ -277,9 +339,10 @@ namespace hb::server
 		return leveled;
 	}
 
-	void world_runtime::send_experience(client_session& session)
+	void world_runtime::send_experience(client_session& session, std::uint32_t gained)
 	{
 		hb::shared::net::entity_experience update;
+		update.experience_gained = gained;
 		update.object_id = session.entity.id();
 		update.level = static_cast<std::uint16_t>(session.stats.level);
 		update.experience = session.experience;

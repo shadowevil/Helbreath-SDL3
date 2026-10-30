@@ -1,11 +1,8 @@
 #include "in_game_screen.h"
 
-#include "content_box.h" // draw_hint_tooltip
 #include "content_cache.h"
 #include "dialogs.h"
-#include "lang.h"
-#include "ui_badges.h"   // the unread count on the HUD icon
-#include "ui_colors.h"
+#include "mail_widget.h" // pulse_period_seconds
 
 #include "shared/game/entity.h" // game::faction - a traveler sends no player mail
 #include "shared/net/protocol.h"
@@ -13,15 +10,14 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
-#include <numbers>
 #include <optional>
 #include <string>
 #include <utility>
 #include <vector>
 
 // The in-game screen's mail (HB-0605): the mailbox's requests out, the inbox, letters, answers and the unread count
-// from the wire into the mail book the mailbox dialog reads, and the HUD mail icon that shows while letters wait
-// unread. Members in in_game_screen.h.
+// from the wire into the mail book the mailbox dialog reads, and the minimap envelope's breath clock. Members in
+// in_game_screen.h.
 
 namespace hb::client
 {
@@ -31,8 +27,6 @@ namespace hb::client
 	namespace
 	{
 		constexpr std::string_view id_arrived = "mail.notice.arrived";
-		constexpr std::string_view id_unread_one = "mail.hud.unread_one";
-		constexpr std::string_view id_unread = "mail.hud.unread";
 	} // namespace
 
 	void in_game_screen::wire_mail()
@@ -202,76 +196,23 @@ namespace hb::client
 
 	void in_game_screen::handle_mail_unread(const net::mail_unread& unread)
 	{
+		const bool was_empty = m_mail.unread() <= 0;
 		const bool rose = m_mail.set_unread(unread.unread_count);
+		if (was_empty && m_mail.unread() > 0)
+		{
+			m_mail_pulse_seconds = 0.0; // a new letter's envelope starts dim
+		}
 		// the count at world entry is not an arrival; a rise after it is
 		if (rose && m_mail_unread_received)
 		{
-			m_mail_flash_seconds = mail_flash_seconds;
 			m_status_feed.push(status_kind::info, id_arrived);
 		}
 		m_mail_unread_received = true;
 	}
 
-	void in_game_screen::update_mail_icon(double step_seconds)
+	void in_game_screen::update_mail_pulse(double step_seconds)
 	{
-		m_mail_flash_seconds = std::max(0.0, m_mail_flash_seconds - step_seconds);
-		m_mail_icon_hover = m_mail_icon_rect.width > 0 && m_mail_icon_rect.contains(m_context.mouse_x, m_context.mouse_y);
-	}
-
-	void in_game_screen::draw_mail_icon(renderer& target)
-	{
-		if (m_mail.unread() <= 0)
-		{
-			m_mail_icon_rect = rect{};
-			return;
-		}
-		m_mail_icons.load(target, m_context.archives, m_context.resampler);
-		// centred over the bar, where the status rows (filled from either end) leave room; it scales with the bar
-		const rect local{hud_x + (hud_width - hud_mail_icon_size) / 2, hud_y - hud_mail_icon_gap - hud_mail_icon_size,
-		                 hud_mail_icon_size, hud_mail_icon_size};
-		m_mail_icon_rect = hud_scale_rect(local);
-		m_mail_icons.draw(target, mail_icons::icon::player_unread, m_mail_icon_rect);
-		if (m_mail_flash_seconds > 0.0)
-		{
-			// a letter arrived: the envelope pulses in its own shape, fading out with the flash
-			const double elapsed = mail_flash_seconds - m_mail_flash_seconds;
-			const double pulse = 0.5 - 0.5 * std::cos(2.0 * std::numbers::pi * mail_flash_hz * elapsed);
-			const double fade = m_mail_flash_seconds / mail_flash_seconds;
-			color glow = ui_colors::mail_flash_glow;
-			glow.a = static_cast<std::uint8_t>(std::lround(mail_flash_peak_alpha * pulse * fade));
-			m_mail_icons.draw_glow(target, mail_icons::icon::player_unread, m_mail_icon_rect, glow);
-		}
-		// the count rides the envelope's top-right corner
-		font& badge_face = m_context.font_general_label;
-		sync_mail_texts(badge_face);
-		const badge_size size = m_mail_badge_size;
-		draw_unread_badge(target, badge_face, m_mail_badge_text,
-		                  m_mail_icon_rect.x + m_mail_icon_rect.width - size.width / 2, m_mail_icon_rect.y - size.height / 2);
-	}
-
-	void in_game_screen::sync_mail_texts(font& badge_face)
-	{
-		const int unread = m_mail.unread();
-		if (unread == m_mail_text_count && m_mail_badge_stamp.current(badge_face))
-		{
-			return;
-		}
-		m_mail_text_count = unread;
-		m_mail_badge_stamp.take(badge_face);
-		m_mail_badge_text = unread_badge_text(unread);
-		m_mail_badge_size = measure_unread_badge(badge_face, m_mail_badge_text);
-		m_mail_tooltip_text = lang::format(unread == 1 ? id_unread_one : id_unread, {std::to_string(unread)});
-	}
-
-	void in_game_screen::draw_mail_icon_tooltip(renderer& target)
-	{
-		if (!m_mail_icon_hover || m_mail.unread() <= 0)
-		{
-			return;
-		}
-		sync_mail_texts(m_context.font_general_label);
-		draw_hint_tooltip(target, m_context.font_general, m_mail_tooltip_text, m_context.mouse_x, m_context.mouse_y,
-		                  m_context.target.ui_width(), native_height);
+		m_mail_pulse_seconds = std::fmod(m_mail_pulse_seconds + step_seconds, mail_widget::pulse_period_seconds);
 	}
 
 } // namespace hb::client

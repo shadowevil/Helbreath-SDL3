@@ -73,6 +73,7 @@ namespace hb::client
 		{
 			draw_eight_slice(target, frame, ui_widgets::minimap_frame_frames,
 			                 rect{m_panel.x, m_panel.y, frame_size, frame_size});
+			render_mail_badge(target, ctx);
 		}
 	}
 
@@ -150,6 +151,27 @@ namespace hb::client
 		                        ui_colors::button_label_shadow);
 	}
 
+	rect minimap_dialog::mail_badge_rect() const
+	{
+		const int width = m_mail_widget.width_for_height(mail_badge_height);
+		// beside the frame on the screen-centre side (the corner side is the screen edge), level with the frame's
+		// edge nearest its corner so it reads as part of the cluster; the coordinates tab keeps the centre line
+		const bool docked_right = m_panel.x + frame_size / 2 >= m_ui_width / 2;
+		const int x = docked_right ? m_panel.x - mail_badge_gap - width : m_panel.x + frame_size + mail_badge_gap;
+		const int y = tab_above() ? m_panel.y + frame_size - mail_badge_height : m_panel.y;
+		return rect{x, y, width, mail_badge_height};
+	}
+
+	void minimap_dialog::render_mail_badge(renderer& target, screen_context& ctx)
+	{
+		if (m_mail_unread <= 0)
+		{
+			return;
+		}
+		m_mail_widget.load(target, ctx.archives, ctx.resampler);
+		m_mail_widget.draw(target, mail_badge_rect(), mail_widget::pulse_at(m_mail_pulse_seconds));
+	}
+
 #ifdef DEF_CLAUDE_TESTING
 	void minimap_dialog::agent_page_widgets(std::vector<agent_widget>& out, screen_context& ctx)
 	{
@@ -158,6 +180,11 @@ namespace hb::client
 		if (m_minimap != nullptr && !m_minimap->is_empty())
 		{
 			add_widget(out, "coordinates", widget_kind::button, m_coordinates_text, coordinates_tab_rect(), false);
+			if (mail_badge_shown())
+			{
+				// the envelope carries no action: reported inert, with the unread count
+				add_widget(out, "mail", widget_kind::button, std::to_string(m_mail_unread), mail_badge_rect(), false);
+			}
 		}
 	}
 #endif

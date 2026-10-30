@@ -1,5 +1,6 @@
 #include "client_logistics.h"
 
+#include "character_profile.h" // move_aside_as_bad
 #include "client_config.h" // parse_with_comments
 #include "emoji_store.h"
 #include "rich_text.h"     // emoji_delimiter, is_shortcode_char
@@ -10,10 +11,8 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
-#include <charconv>
 #include <fstream>
 #include <limits>
-#include <map>
 #include <string>
 #include <system_error>
 #include <unordered_map>
@@ -29,10 +28,6 @@ namespace hb::client::client_logistics
 		constexpr std::string_view key_counts = "counts";
 		constexpr std::string_view key_count = "count";
 		constexpr std::string_view key_stamp = "stamp";
-		constexpr std::string_view temp_suffix = ".tmp";
-		constexpr std::string_view bad_suffix = ".bad"; // an unreadable file is moved here, never overwritten
-		constexpr std::string_view spell_slots_section = "spell_slots";
-		constexpr std::int64_t max_spell_id = std::numeric_limits<std::uint16_t>::max();
 		// a counter never wraps: a loaded value is clamped into [0, this]
 		constexpr std::int64_t max_count = std::numeric_limits<std::int32_t>::max();
 		constexpr std::size_t max_shortcode_length = 64; // longer is not a shortcode, so a hand-edit is dropped
@@ -46,11 +41,11 @@ namespace hb::client::client_logistics
 		struct logistics_state
 		{
 			std::filesystem::path path;
+			std::filesystem::path directory; // the client data folder, for the files beside favorite_emoji.json
 			std::unordered_map<std::string, emoji_use> emoji;
 			std::string last_used;
 			std::int64_t next_stamp = 1;
 			std::vector<std::string> pending_picks; // picked, counted, not yet sent
-			std::map<std::uint32_t, spell_slots> slots; // by character id (HB-0633)
 		};
 
 		logistics_state& state()
@@ -88,7 +83,7 @@ namespace hb::client::client_logistics
 				{
 					if (!valid_shortcode(shortcode) || !entry.is_object())
 					{
-						hb::log::warning("logistics.json: skipped emoji entry '{}'", shortcode);
+						hb::log::warning("favorite_emoji.json: skipped emoji entry '{}'", shortcode);
 						continue;
 					}
 					const emoji_use use{clamped_int(entry, key_count), clamped_int(entry, key_stamp)};
@@ -110,41 +105,6 @@ namespace hb::client::client_logistics
 			}
 		}
 
-		void read_spell_slots(const nlohmann::json& section)
-		{
-			if (!section.is_object())
-			{
-				return;
-			}
-			for (const auto& [key, saved] : section.items())
-			{
-				// the whole key must be a decimal u32: no sign, no trailing junk, nothing past its range
-				std::uint32_t character_id = 0;
-				const char* const first = key.data();
-				const char* const last = first + key.size();
-				const auto [stop, failure] = std::from_chars(first, last, character_id);
-				if (failure != std::errc{} || stop != last)
-				{
-					character_id = 0;
-				}
-				if (character_id == 0 || !saved.is_array() || saved.size() != spell_slot_count)
-				{
-					hb::log::warning("logistics.json: skipped spell slots '{}'", key);
-					continue;
-				}
-				spell_slots slots{};
-				for (std::size_t i = 0; i < spell_slot_count; ++i)
-				{
-					const nlohmann::json& id = saved[i];
-					// one bad slot is empty; the rest stand
-					slots[i] = id.is_number_integer()
-					               ? static_cast<std::uint16_t>(std::clamp(id.get<std::int64_t>(), std::int64_t{0}, max_spell_id))
-					               : 0;
-				}
-				state().slots[character_id] = slots;
-			}
-		}
-
 		void save()
 		{
 			logistics_state& s = state();
@@ -160,35 +120,10 @@ namespace hb::client::client_logistics
 			nlohmann::json document = nlohmann::json::object();
 			document[std::string(emoji_section)] = {{std::string(key_last_used), s.last_used},
 			                                        {std::string(key_counts), std::move(counts)}};
-			nlohmann::json slots = nlohmann::json::object();
-			for (const auto& [character_id, saved] : s.slots)
+			std::string error;
+			if (!hb::shared::config::write_authored_json_atomic(s.path, document, error))
 			{
-				slots[std::to_string(character_id)] = saved;
-			}
-			document[std::string(spell_slots_section)] = std::move(slots);
-
-			// atomic: the whole document goes to a temp file, then replaces the old one in one rename
-			std::filesystem::path temp = s.path;
-			temp += temp_suffix;
-			{
-				std::ofstream file(temp, std::ios::trunc | std::ios::binary); // binary: LF line ends (HB-0726)
-				if (!file.is_open())
-				{
-					hb::log::warning("could not write {}", temp.string());
-					return;
-				}
-				file << hb::shared::config::dump_authored_json(document) << '\n';
-				if (!file.good())
-				{
-					hb::log::warning("could not write {}", temp.string());
-					return;
-				}
-			}
-			std::error_code failure;
-			std::filesystem::rename(temp, s.path, failure);
-			if (failure)
-			{
-				hb::log::warning("could not replace {}: {}", s.path.string(), failure.message());
+				hb::log::warning("could not write {}: {}", s.path.string(), error);
 			}
 		}
 
@@ -206,6 +141,7 @@ namespace hb::client::client_logistics
 	{
 		logistics_state& s = state();
 		s = logistics_state{};
+		s.directory = data_directory;
 		s.path = data_directory / file_name;
 		std::ifstream file(s.path);
 		if (!file.is_open())
@@ -219,19 +155,14 @@ namespace hb::client::client_logistics
 			{
 				read_emoji(*emoji);
 			}
-			if (const auto slots = document.find(std::string(spell_slots_section)); slots != document.end())
-			{
-				read_spell_slots(*slots);
-			}
 		}
 		catch (const std::exception& error)
 		{
-			// kept aside, never overwritten by the next save, so its counts and slots can be recovered by hand
-			std::filesystem::path kept = s.path;
-			kept += bad_suffix;
+			file.close(); // Windows will not rename an open file
+			// kept aside, never overwritten by the next save, so its counts can be recovered by hand
 			std::error_code move_failure;
-			std::filesystem::rename(s.path, kept, move_failure);
-			hb::log::warning("logistics.json unreadable ({}); kept as {}, starting empty", error.what(),
+			const std::filesystem::path kept = character_profile::move_aside_as_bad(s.path, move_failure);
+			hb::log::warning("favorite_emoji.json unreadable ({}); kept as {}, starting empty", error.what(),
 			                 move_failure ? s.path.string() + " (could not move: " + move_failure.message() + ")"
 			                              : kept.string());
 			if (move_failure)
@@ -325,20 +256,9 @@ namespace hb::client::client_logistics
 		return pins;
 	}
 
-	spell_slots saved_spell_slots(std::uint32_t character_id)
+	const std::filesystem::path& client_data_directory()
 	{
-		const auto found = state().slots.find(character_id);
-		return found != state().slots.end() ? found->second : spell_slots{};
-	}
-
-	void save_spell_slots(std::uint32_t character_id, const spell_slots& slots)
-	{
-		if (character_id == 0)
-		{
-			return; // no stable id from this server: the slots last the session only
-		}
-		state().slots[character_id] = slots;
-		save();
+		return state().directory;
 	}
 
 } // namespace hb::client::client_logistics

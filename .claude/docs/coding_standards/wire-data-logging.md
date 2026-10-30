@@ -58,7 +58,9 @@ measuring whether bundling helps; the result decides bundle vs immediate.
     after).
 - **`client.json` is settings only** (user rule, 2026-10-16: "client.json is supposed to be configurable settings,
   not logistics data. We should have a json file sitting in the data folder specifically for logistics."): usage
-  counters, last-used lists and other bookkeeping go in `data/logistics.json` (`client_logistics`).
+  counters, last-used lists and other bookkeeping go in their own data-folder file, never client.json: emoji use in
+  `data/favorite_emoji.json` (`client_logistics`), per-character state in `data/profiles/<name>.json`
+  (`character_profile`).
 - **Setting names read plainly** (user, 2026-10-07: "I like plain read settings because it stops me from guessing"):
   name a setting (script settings, `worldserver.json`, `client.json`) for the effect a reader sees
   (`ignores_players_factions`), never for an internal mechanism or a double negative; retire one the moment a rule

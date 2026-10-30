@@ -1,0 +1,25 @@
+{
+  "id": "HB-0793",
+  "summary": "Unread-mail envelope beside the minimap, pulsing gently",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    7,
+    8,
+    4,
+    17
+  ],
+  "author": "user",
+  "created": "2026-10-30T05:43:01Z",
+  "updated": "2026-10-30T06:29:12Z",
+  "links": {
+    "commits": [
+      "71622658"
+    ],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User 2026-10-30: \"When we have mail, we can put this on the side of the minimap to indicate we have mail. Making it flash gently. (slowly get brighter, slowly go back to normal, repeat.) It will need resizing to fit the potential maximum size for UI scaling. Remember to resize using bicubic sharper then threshold ceil/floor for 128 alpha and up\".\n\nSource art: working/envelope_widget.png (103x63 RGBA, real alpha). Bake it ON THE ASSET at the size it needs at the maximum UI scale (open as RGBA; downscale Bicubic Sharper, then alpha threshold at 128: >= 128 -> 255, < 128 -> 0), add it to the client archive, draw it beside the minimap while the player has unread mail, with a slow brightness pulse (named period). Hidden with the minimap? Decide from how the minimap shows.\n\n## 2026-10-30 done\nUser: \"The rest of those tests were successful and good to go\". Test pass 2026-10-30: the envelope draws beside the minimap on unread > 0, a click is consumed (no walk), and it hides at 0 (screenshots build/screenshots/shot_20261030_012450.jpg, _012459.jpg). The real-letter path was not re-run by the bot (pool characters are travelers and cannot send mail). Commit 71622658.\n"
+}

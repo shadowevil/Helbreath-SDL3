@@ -3269,6 +3269,9 @@ namespace hb::shared::net
 		std::int32_t hp = 0, max_hp = 0;
 		std::int32_t mp = 0, max_mp = 0;
 		std::int32_t sp = 0, max_sp = 0;
+		// HB-0789, appended: the experience this update granted after every multiplier; 0 when it is not a gain
+		// (login, GM set, curve reload). Absent on an older server (stays 0).
+		std::uint32_t experience_gained = 0;
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<entity_experience> deserialize(const message& received);
@@ -3454,6 +3457,13 @@ namespace hb::shared::net
 		// HB-0781: a map change into a level-capped map (maps.max_level, the barracks) was refused; the character stays
 		// put. required_value = the lowest level refused (max_level + 1), subject_item_id 0.
 		map_level_cap = 69,
+		// HB-0788: level gold was paid into the purse (70) or, the bag being full, sent by system mail (71);
+		// required_value = the gold (clamped to 65535 in the notice only), subject_item_id 0.
+		level_gold_paid = 70,
+		level_gold_mailed = 71,
+		// HB-0790: a traveler's experience stopped at traveler_level_cap; required_value = the first level it cannot
+		// reach (cap + 1), subject_item_id 0.
+		traveler_level_cap = 72,
 	};
 
 	// Server -> client: a brief reason an action was rejected (drop onto a full tile, pickup with a full bag,

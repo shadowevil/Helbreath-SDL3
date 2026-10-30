@@ -107,6 +107,30 @@ namespace hb::client
 		               : lang::format("world.damage_readout", {std::to_string(amount)});
 	}
 
+	std::string in_game_screen::readout_text_of(int amount, bool is_heal, readout_pool pool)
+	{
+		if (pool == readout_pool::experience)
+		{
+			return lang::format("world.readout.experience", {std::to_string(amount)});
+		}
+		return damage_readout_text(amount, is_heal || pool != readout_pool::none);
+	}
+
+	color in_game_screen::progress_readout_color(readout_pool pool)
+	{
+		switch (pool)
+		{
+		case readout_pool::mana:
+			return ui_colors::mana_number;
+		case readout_pool::stamina:
+			return ui_colors::stamina_number;
+		case readout_pool::experience:
+			return ui_colors::experience_number;
+		default:
+			return ui_colors::heal_number;
+		}
+	}
+
 	float in_game_screen::overlay_scale() const
 	{
 		return static_cast<float>(m_context.target.ui_width()) / static_cast<float>(native_width);
@@ -496,7 +520,8 @@ namespace hb::client
 			// the face and the size come from the one helper the column's own measurements used at spawn, so
 			// what is drawn is exactly what was measured (a SPLASH figure is its direct figure scaled down, floored at the small tier)
 			const readout_style style =
-				damage_number_style(number.amount, !number.label.empty(), number.splash);
+				damage_number_style(number.pool != readout_pool::none ? number.style_amount : number.amount,
+				                    !number.label.empty(), number.splash);
 			const double value_scale = style.scale;
 
 			// pop: scale up from small with a slight overshoot over the first instant, then hold at full size
@@ -526,7 +551,7 @@ namespace hb::client
 			// heal (HP gain) reads green "+N"; damage reads "-N pts".
 			const std::string text = !number.label.empty()
 			                             ? number.label
-			                             : damage_readout_text(number.amount, number.is_heal);
+			                             : readout_text_of(number.amount, number.is_heal, number.pool);
 			// the world's scale folded into the animated one: the pop and the resting size are both world
 			// measurements, so the whole readout is drawn at this
 			const float draw_scale = static_cast<float>(scale) * world_scale;
@@ -552,10 +577,12 @@ namespace hb::client
 			// A spell's number takes its element's ink; from_spell decides, not the element (0 is Magic, 4.73b).
 			// Heals are always green (user, 2026-09-06), words always neutral (spells.md 4.75).
 			const color base_col =
-				number.is_heal ? ui_colors::heal_number
-				               : (!number.label.empty() ? spell_word_color
-				                                        : (number.from_spell ? ui_colors::element_color(number.element)
-				                                                             : ui_colors::damage_number));
+				number.pool != readout_pool::none
+					? progress_readout_color(number.pool)
+					: (number.is_heal ? ui_colors::heal_number
+					                  : (!number.label.empty() ? spell_word_color
+					                                           : (number.from_spell ? ui_colors::element_color(number.element)
+					                                                                : ui_colors::damage_number)));
 			const color fill{base_col.r, base_col.g, base_col.b, alpha};
 			const color shadow = ui_colors::at_alpha(ui_colors::floating_number_shadow, static_cast<std::uint8_t>(alpha / 2));
 			draw_font.draw_text_scaled_shadowed(target, text, draw_x, draw_y, draw_scale, fill, shadow);
@@ -734,6 +761,82 @@ namespace hb::client
 				.add("anchor", anchor_id)
 				.add("stack_offset", m_damage_numbers.back().stack_offset)
 				.add("height", m_damage_numbers.back().height);
+		});
+#endif
+	}
+
+	void in_game_screen::spawn_progress_readout(readout_pool pool, int amount)
+	{
+		if (amount <= 0 || pool == readout_pool::none)
+		{
+			return;
+		}
+		const bool is_experience = pool == readout_pool::experience;
+		const double merge_seconds = is_experience ? experience_readout_merge_seconds : pool_readout_merge_seconds;
+		const std::uint32_t anchor_id = m_player.id();
+		const readout_column column = is_experience ? readout_column::right : readout_column::left;
+
+		// A gain inside the merge window joins the live figure: one rising number, its width re-measured.
+		damage_number* live = nullptr;
+		for (damage_number& candidate : m_damage_numbers)
+		{
+			if (candidate.pool == pool && candidate.anchor_id == anchor_id && candidate.age_seconds < merge_seconds)
+			{
+				live = &candidate;
+				break;
+			}
+		}
+		if (live != nullptr)
+		{
+			live->amount += amount;
+		}
+		else
+		{
+			damage_number number;
+			number.amount = amount;
+			const world_point foot = entity_render_center(m_player, 0.0, tile_pixels);
+			number.world_x = foot.x;
+			number.world_y = foot.y;
+			number.is_heal = pool == readout_pool::health;
+			number.pool = pool;
+			number.style_amount = amount; // the face and size are fixed here; a merge never re-tiers the figure
+			number.anchor_id = anchor_id;
+			number.splash = true;
+			number.column = column;
+			// the slot is searched before the push, so the new figure never collides with itself
+			number.height = damage_number_height(amount, false, true);
+			number.stack_offset = next_damage_stack_offset(anchor_id, column, number.height);
+			m_damage_numbers.push_back(number);
+			live = &m_damage_numbers.back();
+		}
+
+		// Height and slot stay as spawned (the style is fixed, so neighbours above never overlap); a wider figure
+		// is re-measured and its centre pushed outward, so its inner edge stays at the same distance from the centre.
+		const std::string text = readout_text_of(live->amount, live->is_heal, pool);
+		const readout_style style = damage_number_style(live->style_amount, false, true);
+		const readout_style centre_style =
+			damage_number_style(damage_number_centre_reference_amount, false, false);
+		const float centre_half = damage_number_half_width(
+			damage_readout_text(damage_number_centre_reference_amount, false), centre_style);
+		live->side_offset = centre_half + static_cast<float>(damage_number_splash_side_gap_pixels)
+		                    + damage_number_half_width(text, style);
+#ifdef DEF_CLAUDE_TESTING
+		const damage_number& journaled = *live;
+		journal_record(journal_channel::visual_damage, "damage_number", [&](journal_fields& fields)
+		{
+			fields.add("amount", journaled.amount)
+				.add("heal", journaled.is_heal)
+				.add("x", journaled.world_x)
+				.add("y", journaled.world_y)
+				.add("anchor", anchor_id)
+				.add("height", journaled.height)
+				.add("splash", true)
+				.add("pool", pool == readout_pool::health    ? "health"
+				             : pool == readout_pool::mana    ? "mana"
+				             : pool == readout_pool::stamina ? "stamina"
+				                                             : "experience")
+				.add("column", is_experience ? "right" : "left")
+				.add("side_offset", journaled.side_offset);
 		});
 #endif
 	}

@@ -140,6 +140,7 @@ namespace hb::client
 		[[nodiscard]] bool is_capturing() const; // mid-drag or with an open popup - gets mouse events first
 		[[nodiscard]] bool hit(int x, int y) const;
 		[[nodiscard]] bool over_ornament(int x, int y) const; // inside ornament_hit_rect, which may be empty
+		[[nodiscard]] bool over_inert_piece(int x, int y) const; // inside inert_hit_rect, which may be empty
 		// Whether a whitespace right-click or Escape may close it. A persistent HUD widget (the minimap) or a
 		// forced-choice modal overrides to no, so Escape skips it.
 		[[nodiscard]] virtual bool dismissable() const { return true; }
@@ -158,6 +159,9 @@ namespace hb::client
 		// A piece drawn outside the panel that still takes clicks (the minimap's coordinates tab), window-local and
 		// unscaled; an empty rect adds nothing to hit().
 		[[nodiscard]] virtual rect ornament_hit_rect() const { return rect{}; }
+		// A piece drawn outside the panel that only informs (the minimap's mail envelope), window-local and unscaled:
+		// hit() counts it, and a press on it is consumed without dragging the window. An empty rect adds nothing.
+		[[nodiscard]] virtual rect inert_hit_rect() const { return rect{}; }
 		// The action bar's top (screen logical y), handed over by the manager every update; a window that docks to
 		// the bottom edge rests on it instead of sliding under the bar. Default ignores it.
 		virtual void set_dock_floor(int logical_y) { m_resize_floor_y = logical_y; }

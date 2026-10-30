@@ -297,6 +297,13 @@ namespace hb::server
 		// cut to the byte caps. False (and `delivered` never called) only for a character id of 0.
 		bool send_system_mail(std::int64_t recipient_character_id, std::string subject, std::string body,
 		                      std::int64_t gold, std::vector<mail_grant> items, mail_delivered_callback delivered = {});
+		// HB-0788: a system letter of `gold` (at most one purse) to an ONLINE character, its insert appended to the
+		// caller's `unit` so the letter and the caller's rows commit or fail together. The caller then queues the unit
+		// through enqueue_mail_unit with the returned letter id (which settles the batch). 0, and nothing appended,
+		// when the gold does not fit one letter or is not positive.
+		[[nodiscard]] std::int64_t attach_system_gold_letter(write_unit& unit, std::int64_t recipient_character_id,
+		                                                     std::string subject, std::string body, std::int64_t gold,
+		                                                     mail_delivered_callback delivered = {});
 		// --- GM item commands (HB-0593) ---
 		// An entered character by name, any case; nullopt when nobody of that name is in the world.
 		[[nodiscard]] std::optional<std::int64_t> character_by_name(std::string_view name) const;
@@ -850,6 +857,8 @@ namespace hb::server
 			// HB-0782: set while the world enter loads the bag; the level gold owed by then is paid once it has.
 			bool defer_level_gold = false;
 			std::int64_t level_gold_owed = 0;
+			// HB-0790: the earliest m_now_seconds the next traveler_level_cap notice may go to this session (a relog resets it).
+			double next_traveler_cap_notice_seconds = 0.0;
 			// Pre-entry watchdog: a FIXED deadline from accept, never refreshed; only enter_request_received
 			// retires it.
 			double accepted_at_seconds = 0.0;
@@ -3143,19 +3152,26 @@ namespace hb::server
 		void forget_spells(client_session& session, std::span<const int> spell_ids);
 		// grant_experience's state half: true when a level was gained. Pushes no experience
 		// or stats message, but a level that pays gold queues its unit and sends the inventory snapshot (pay_level_gold).
-		[[nodiscard]] bool advance_experience(client_session& session, std::uint64_t amount);
+		// `banked` (when given) receives what entered the experience bank: `amount` less what a cap dropped (HB-0789).
+		// A traveler at its cap gets the traveler_level_cap notice here (HB-0790), throttled per character.
+		[[nodiscard]] bool advance_experience(client_session& session, std::uint64_t amount,
+		                                      std::uint64_t* banked = nullptr);
+		// HB-0790: sends traveler_level_cap unless one went within experience.traveler_cap_notice_seconds.
+		void notify_traveler_cap(client_session& session);
 		// HB-0782: the gold the levels after `old_level` up to `new_level` pay (experience.level_gold per level through
 		// level_gold_last_level).
 		[[nodiscard]] std::int64_t level_gold_for(int old_level, int new_level) const;
 		// HB-0782: pays `amount` in ONE unit with the character's level, experience and stats rows, so a crash cannot
-		// keep the gold and lose the level. Into the purse, or at the owner's feet when it does not fit (a warning when
-		// that fails too). advance_experience calls it, so every level gain pays exactly once.
+		// keep the gold and lose the level. Into the purse (notice level_gold_paid), or when it does not fit by a system
+		// letter whose insert is INSIDE that unit (notice level_gold_mailed; HB-0788); an error when neither lands.
+		// advance_experience calls it, so every level gain pays exactly once.
 		void pay_level_gold(client_session& session, std::int64_t amount, bool send_snapshot);
 		// Crosses the levels the current curve says the held experience covers (a reloaded curve, a login under a
 		// new one); never at the cap, where it would drop the experience held. True when a level was gained.
 		[[nodiscard]] bool settle_level(client_session& session);
-		// entity_experience: level, experience into it, the next requirement and the three pools.
-		void send_experience(client_session& session);
+		// entity_experience: level, experience into it, the next requirement and the three pools. `gained` is the
+		// experience this update granted (HB-0789); 0 for login, GM set and curve reload sends.
+		void send_experience(client_session& session, std::uint32_t gained = 0);
 		// Applies a batch of stat-point spends all-or-nothing against the pool and per-stat cap (negatives
 		// refused), persists and answers stats_updated; a refused batch re-sends the unchanged truth.
 		void handle_allocate_stats(client_session& session, const hb::shared::net::allocate_stats_request& request);
@@ -5699,9 +5715,14 @@ namespace hb::server
 		// Player letters to `recipient_id` whose unit is still in flight (a read cannot count them yet).
 		[[nodiscard]] std::size_t in_flight_player_letters(std::int64_t recipient_id) const;
 		// The server's letters, past the account lookup: as many letters as the attachments and the gold need.
-		void deliver_system_mail(std::int64_t recipient_id, std::int64_t account_id, const std::string& subject,
-		                         const std::string& body, std::int64_t gold, const std::vector<mail_grant>& items,
-		                         mail_delivered_callback delivered);
+		// A server-authored letter's text checked like a player's: a fault is logged and the text cut to the byte caps.
+		static void fit_system_text(std::string& subject, std::string& body, std::int64_t recipient_id);
+		// `shared` (HB-0788), when given, takes the letter's ops instead of a unit of its own and is not queued here;
+		// the id of that letter is returned (0 otherwise). It supports EXACTLY ONE letter: no items and gold within one
+		// purse, else a logged error and 0 with nothing sent.
+		std::int64_t deliver_system_mail(std::int64_t recipient_id, std::int64_t account_id, const std::string& subject,
+		                                 const std::string& body, std::int64_t gold, const std::vector<mail_grant>& items,
+		                                 mail_delivered_callback delivered, write_unit* shared = nullptr);
 		// One system letter landed or was refused; its batch's caller is told once the last one is settled.
 		void settle_system_letter(std::int64_t letter_id, bool refused);
 		// A take's unit landed (its undo is dropped) or was refused (the bag gives back what it gained, the letter keeps

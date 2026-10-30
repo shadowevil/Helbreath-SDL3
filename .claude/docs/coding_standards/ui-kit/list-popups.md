@@ -82,6 +82,6 @@ row model (uniform vs spans) are the properties. Another kind of popup content i
 `draw_list_popup_divider` draws the rule for an unpickable span row (`divider_height`, `divider_inset` metrics).
 `layout_list_popup_notice` + `draw_list_popup_notice` draw the "no match" line where the list would be (palette,
 emoji). The emoji picker on a bare `:` lists the last used emoji then the top 10 by use, a divider, then all;
-use counts live in `data/logistics.json` (`client_logistics`), never client.json.
+use counts live in `data/favorite_emoji.json` (`client_logistics`), never client.json.
 
 `list_popup_rows::first_row_in_view()` gives the first row that shows, so a row draw starts there and stops at the first row past the view (the emoji picker).

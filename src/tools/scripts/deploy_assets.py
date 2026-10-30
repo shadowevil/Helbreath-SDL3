@@ -41,8 +41,8 @@ SERVER_RUNTIME_DLLS = ("libmysql.dll", "libssl-3-x64.dll", "libcrypto-3-x64.dll"
 CLIENT_PROCESS_NAMES = ("client.exe", "client_d.exe")
 # trees an older deploy left behind inside the client folder
 CLIENT_STALE_DIRS = ("sprites", "fonts", "sounds", "music", "maps", "db")
-# runtime-written client files are not stale: logistics.json is the client's bookkeeping (HB-0620)
-CLIENT_RUNTIME_JSON = ("logistics.json",)
+# runtime-written client files are not stale: favorite_emoji.json holds emoji use counts (HB-0620, HB-0787)
+CLIENT_RUNTIME_JSON = ("favorite_emoji.json",)
 # the debug editors' authored overrides (tile, object footprint, shadow) are the user's work, never stale
 CLIENT_RUNTIME_JSON_SUFFIX = ".local.json"
 
@@ -140,7 +140,8 @@ def deploy_server(destination: Path) -> None:
 	# package copies an explicit file list and never takes this folder.
 	robo(STAGE / "server" / "dev", destination / "dev", ["/MIR"])
 	# HB-0751: authored server data files (holidays.json), read from <assets>/data at world boot.
-	robo(STAGE / "server" / "data", destination / "data", ["/MIR"])
+	# HB-0794: data/logistics is runtime-written (the player ledger), so the mirror neither copies nor purges it.
+	robo(STAGE / "server" / "data", destination / "data", ["/MIR", "/XD", "logistics"])
 	# The MySQL client runtime (external/mysql/mysql.props says why it is not copied by the build).
 	robo(MYSQL_RUNTIME_DIR, destination, list(SERVER_RUNTIME_DLLS))
 	# robocopy skips a missing source file silently; a server without these fails before it can log why
