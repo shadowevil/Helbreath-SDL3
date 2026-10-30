@@ -1,0 +1,24 @@
+{
+  "id": "HB-0797",
+  "summary": "Silent Gods logo on the main menu and loading screen, same position",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    7,
+    8,
+    4
+  ],
+  "author": "user",
+  "created": "2026-10-30T17:46:53Z",
+  "updated": "2026-10-30T17:57:54Z",
+  "links": {
+    "commits": [],
+    "files": [
+      ".claude/design/branding/silent_gods.md"
+    ],
+    "tickets": []
+  },
+  "body": "User 2026-10-30: \"add the logo into the game main and loading screen. Make sure they share the same position\".\n\nSource: `working/branding/silent_gods_logo.png` (2167x726 RGBA, the \"HELBREATH / SILENT GODS\" wordmark with the Elvine eye and Aresden cross on a red-blue ring). Key art beside it: `working/branding/silent_gods_key_art.png` (not part of this ticket). Working title: `.claude/design/branding/silent_gods.md`.\n\nDone when: the logo shows on the main menu and the loading screen at the identical position and size (same anchor code, window-resolution aware), sharp at 4:3 and wide windows.\n\n## 2026-10-30 done\n`sprites/ui/logo/00` in general.hba (1200x402, 300x101 logical); shared helper `game_logo_rect` / `draw_game_logo` (src/client/game_logo.h) used by the main menu and the loading screen. Review PASS: drawn through the sharp (Lanczos) resampler; rects 1024x768 {272,45,480,162}, 1920x1080 {622,63,675,227}, 3440x1440 {1270,84,900,303} (computed). In-game at 1920x1080: identical letter bounds on both screens (build/screenshots/hb0797_*.jpg); the 1080p width matches the 300-logical entry, so the frame-size entry is live. 4:3 in game not shot. Commit a496108c.\n"
+}
