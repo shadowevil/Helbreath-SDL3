@@ -1214,6 +1214,7 @@ namespace hb::client
 	{
 		m_options = std::move(options);
 		m_label_widths.clear();
+		m_shares.clear();
 		set_selected(m_selected);
 	}
 
@@ -1256,26 +1257,71 @@ namespace hb::client
 		{
 			return rect{};
 		}
-		// each segment's share of the bounds follows its label (equal shares before measure); the last one takes
-		// what rounding leaves, so the segments always tile the bounds exactly
+		// each segment's share of the bounds follows its label (equal shares before measure), or the selection when
+		// selected_wide; the last one takes what rounding leaves, so the segments always tile the bounds exactly
 		const bool measured = m_label_widths.size() == m_options.size();
 		const auto share_of = [&](std::size_t i)
 		{
-			return measured ? m_label_widths[i] + segment_label_pad * 2 : 1;
+			if (m_widths == segment_widths::selected_wide)
+			{
+				return m_shares.size() == m_options.size() ? static_cast<double>(m_shares[i]) : target_share(i);
+			}
+			return measured ? static_cast<double>(m_label_widths[i] + segment_label_pad * 2) : 1.0;
 		};
-		int total = 0;
+		double total = 0.0;
 		for (std::size_t i = 0; i < m_options.size(); ++i)
 		{
 			total += share_of(i);
 		}
-		int x = m_box.x;
+		double along = 0.0;
 		for (std::size_t i = 0; i < index; ++i)
 		{
-			x += m_box.width * share_of(i) / total;
+			along += share_of(i);
 		}
+		const auto edge_at = [&](double weight)
+		{
+			return m_box.x + round_px(static_cast<double>(m_box.width) * weight / total);
+		};
+		const int x = edge_at(along);
 		const bool last = index + 1 == m_options.size();
-		const int right = last ? m_box.x + m_box.width : x + m_box.width * share_of(index) / total;
+		const int right = last ? m_box.x + m_box.width : edge_at(along + share_of(index));
 		return rect{x, m_box.y, right - x, m_box.height};
+	}
+
+	double segmented_control::target_share(std::size_t index) const
+	{
+		return static_cast<int>(index) == m_selected ? selected_share : unselected_share;
+	}
+
+	void segmented_control::update(double step_seconds)
+	{
+		constexpr float share_ease_speed = 14.0f; // exponential ease rate of the slide after a pick
+		constexpr float share_settle = 0.001f;    // close enough to snap the last sliver
+
+		if (m_widths != segment_widths::selected_wide)
+		{
+			return;
+		}
+		if (m_shares.size() != m_options.size())
+		{
+			// first frame (or new options): seat the shares without a slide
+			m_shares.clear();
+			for (std::size_t i = 0; i < m_options.size(); ++i)
+			{
+				m_shares.push_back(static_cast<float>(target_share(i)));
+			}
+			return;
+		}
+		const float blend = std::min(1.0f, static_cast<float>(step_seconds) * share_ease_speed);
+		for (std::size_t i = 0; i < m_shares.size(); ++i)
+		{
+			const float goal = static_cast<float>(target_share(i));
+			m_shares[i] += (goal - m_shares[i]) * blend;
+			if (std::abs(goal - m_shares[i]) < share_settle)
+			{
+				m_shares[i] = goal;
+			}
+		}
 	}
 
 	void segmented_control::render(renderer& target, font& label_font) const

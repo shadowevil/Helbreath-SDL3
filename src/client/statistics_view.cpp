@@ -282,6 +282,7 @@ namespace hb::client
 		}
 		m_mode_pick.set_options(std::move(modes));
 		m_mode_pick.set_selected(mode_session); // This session is the default
+		m_mode_pick.set_widths(segment_widths::selected_wide);
 		m_mode_pick.measure(ctx.dialog_font_label);
 
 		std::vector<std::string> titles;
@@ -578,6 +579,7 @@ namespace hb::client
 	void statistics_view::update(double step_seconds)
 	{
 		m_scroll.update(step_seconds);
+		m_mode_pick.update(step_seconds);
 	}
 
 	void statistics_view::cancel_press()

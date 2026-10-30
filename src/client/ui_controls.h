@@ -341,9 +341,19 @@ namespace hb::client
 
 	// A segmented control (HB-0396): one bordered field split into adjacent segments, one per option, the selected
 	// one highlighted. Segments are sized to their labels and share out the bounds. A click picks a segment.
+	// How a segmented control shares its bounds out between the segments.
+	enum class segment_widths
+	{
+		by_label,      // each segment's share follows its label
+		selected_wide, // the selected segment takes the larger share and slides wide when picked; the rest share evenly
+	};
+
 	class segmented_control
 	{
 	public:
+		void set_widths(segment_widths widths) { m_widths = widths; }
+		// eases selected_wide's shares toward the selection; call once per frame
+		void update(double step_seconds);
 		void set_options(std::vector<std::string> options);
 		[[nodiscard]] const std::vector<std::string>& options() const { return m_options; }
 		void set_selected(int index); // clamped into the options
@@ -368,8 +378,15 @@ namespace hb::client
 	private:
 		static constexpr int segment_label_pad = 5; // air each side of a segment's label
 		static constexpr int divider_width = 1;     // the border line between two segments
+		// selected_wide weights: 3 to 2 gives two segments a 60 / 40 split (user, 2026-10-30)
+		static constexpr int selected_share = 3;
+		static constexpr int unselected_share = 2;
 
 		std::vector<std::string> m_options;
+		segment_widths m_widths = segment_widths::by_label;
+		std::vector<float> m_shares; // selected_wide's eased share per segment (empty = snap on the next update)
+
+		[[nodiscard]] double target_share(std::size_t index) const; // selected_wide's resting share
 		std::vector<int> m_label_widths; // measure()'s result, one per option
 		int m_selected = 0;
 		int m_hover = -1;

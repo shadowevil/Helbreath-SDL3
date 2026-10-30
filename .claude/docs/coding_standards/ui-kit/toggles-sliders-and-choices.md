@@ -38,7 +38,9 @@ positions it and feeds it events. A settings row gets the right one by declaring
     control is a kit button is declared with `kind::action` and `entry::action_label`.
 - `segmented_control`: `set_options`, `set_selected`, `measure(label_font)` once, `natural_width`, `set_bounds`,
   `segment_rect`, `render(target, label_font)`, `handle_event(event, changed)`. Selected fill is
-  `ui_colors::segment_selected_fill`; 1 px dividers; labels clipped to their own segment.
+  `ui_colors::segment_selected_fill`; 1 px dividers; labels clipped to their own segment. Widths: `set_widths`
+  `segment_widths::by_label` (default, shares follow the labels) or `selected_wide` (the picked segment takes 3 parts
+  to the others' 2 and slides wide on a pick; call `update(step_seconds)` each frame). Used by the Statistics switch.
 - `dropdown`: `set_options`, `set_selected`, `set_bounds`, `natural_width`, `set_visible_count`, `set_enabled`,
   `captures_point`, `close`, `render_closed(target, label_font)`, `render_popup(target, label_font)` (last: it draws unclipped; neither takes a sprite), `handle_event(event,
   changed)`.
