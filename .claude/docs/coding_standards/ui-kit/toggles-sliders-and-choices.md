@@ -42,8 +42,19 @@ positions it and feeds it events. A settings row gets the right one by declaring
 - `dropdown`: `set_options`, `set_selected`, `set_bounds`, `natural_width`, `set_visible_count`, `set_enabled`,
   `captures_point`, `close`, `render_closed(target, label_font)`, `render_popup(target, label_font)` (last: it draws unclipped; neither takes a sprite), `handle_event(event,
   changed)`.
-- `tab_strip`: `set_tabs`, `set_badge(index, count)`, `set_pulse(index, amount)` (label-ink glow, 0..1), `layout(left, top, label_font, tab_sheet)`, `measure_total_width`
-  (size the panel to seat its tabs), `render(target, tab_sheet, label_font)`, `handle_event` (true when the selection changed).
+- `tab_strip`: `set_tabs`, `set_badge(index, count)`, `set_pulse(index, amount)` (label-ink glow, 0..1), `layout(left, top, available_width, label_font, tab_sheet)`, `measure_total_width`
+  (size the panel to seat its tabs), `render(target, tab_sheet, steppers, label_font)`, `handle_event` (true when consumed), `cancel_press`.
+  `render` also takes the steppers sheet (the overflow arrows). Fitting: tabs are snug (`tab_label_pad` 5 px a
+  side; the baked caps carry the rounded ends). `layout` gets the width the strip may use (the dialog passes its panel
+  width less the two corner insets). If every tab fits nothing else happens. If not, a left and a right arrow (the
+  kit `kit_stepper` arrows, tab-height squares) take the strip's ends and the tabs between them show only WHOLE
+  tabs, from `m_first` on; never a partial tab, never truncated labels. An arrow click or one wheel notch over the row
+  (`handle_event`, routed by the dialog's press / release / wheel) slides by one tab; an arrow is hidden (empty
+  rect, not greyed) at its end. `set_selected` scrolls an out-of-view tab into view at the next layout. Unread
+  badges of hidden tabs sum into a kit unread badge on the arrow on their side. `rect_at` is empty and `visible_at`
+  false for a hidden tab; `previous_arrow_rect` / `next_arrow_rect` feed the bridge (`tab<N>` reported `visible:
+  false`, plus `tab_previous` / `tab_next` buttons). Bridge-only (`DEF_CLAUDE_TESTING`): `tab_strip::force_width_cap`,
+  command `set_tab_width_cap {width?}`, caps every strip so overflow shows with today's dialogs.
 - `draw_field_box(target, box, hot, fill)`: the flat dark field with a 1 px border (dropdown box and list,
   segmented frame).
 

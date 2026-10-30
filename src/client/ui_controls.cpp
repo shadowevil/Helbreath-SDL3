@@ -693,6 +693,11 @@ namespace hb::client
 		m_measured.reset();
 		m_selected = 0;
 		m_hover = -1;
+		m_first = 0;
+		m_shown = 0;
+		m_follow_selected = false;
+		m_strip = rect{};
+		m_arrows.place(rect{}, rect{});
 	}
 
 	void tab_strip::set_badge(std::size_t index, int count)
@@ -745,6 +750,7 @@ namespace hb::client
 		if (index >= 0 && index < static_cast<int>(m_labels.size()))
 		{
 			m_selected = index;
+			m_follow_selected = true; // the next layout scrolls it into view when it is out of the viewport
 		}
 	}
 
@@ -759,33 +765,132 @@ namespace hb::client
 		int total = 0;
 		for (const std::string& label : labels)
 		{
-			total += label_font.measure_text(label) + tab_label_pad * 2 + cap_w + tab_gap;
+			total += label_font.measure_text(label) + tab_label_pad * 2 + cap_w + tab_gap; // the natural (tight default) width
 		}
 		return total - tab_gap; // no gap after the last tab
 	}
 
-	void tab_strip::layout(int left, int top, font& label_font, sprite& tab_sheet)
+	void tab_strip::layout(int left, int top, int available_width, font& label_font, sprite& tab_sheet)
 	{
 		m_height = tab_sheet.get_frame(tab_normal_left).logical_height();
 		const int cap_w =
 			tab_sheet.get_frame(tab_normal_left).logical_width() + tab_sheet.get_frame(tab_normal_right).logical_width();
 		m_rects.assign(m_labels.size(), rect{});
 		measure_runs(label_font);
-		int x = left;
-		for (std::size_t i = 0; i < m_labels.size(); ++i)
+		const int count = static_cast<int>(m_labels.size());
+		int width = available_width;
+#ifdef DEF_CLAUDE_TESTING
+		if (s_forced_width_cap.has_value())
 		{
-			const int tab_w = m_run_widths[i] + tab_label_pad * 2 + cap_w;
-			m_rects[i] = rect{x, top, tab_w, m_height};
+			width = std::min(width, *s_forced_width_cap);
+		}
+#endif
+		int natural = std::max(0, count - 1) * tab_gap;
+		for (int i = 0; i < count; ++i)
+		{
+			natural += tab_width(static_cast<std::size_t>(i), cap_w);
+		}
+
+		// everything fits: the tabs run left to right, no arrows
+		if (natural <= width)
+		{
+			int x = left;
+			for (int i = 0; i < count; ++i)
+			{
+				const int tab_w = tab_width(static_cast<std::size_t>(i), cap_w);
+				m_rects[static_cast<std::size_t>(i)] = rect{x, top, tab_w, m_height};
+				x += tab_w + tab_gap;
+			}
+			m_first = 0;
+			m_shown = count;
+			m_hidden_before = 0;
+			m_hidden_after = 0;
+			m_total_width = natural;
+			m_strip = rect{left, top, natural, m_height};
+			m_arrows.place(rect{}, rect{});
+			m_follow_selected = false;
+			return;
+		}
+
+		// overflow: an arrow at each end (the space is kept even when one is hidden, so the tabs do not jump), whole
+		// tabs between them
+		const int arrow = m_height;
+		const int viewport = width - 2 * (arrow + arrow_gap);
+		int max_first = 0; // the furthest the row slides: the last tab sits at the viewport's end
+		while (max_first + fit_count(max_first, viewport, cap_w) < count)
+		{
+			++max_first;
+		}
+		if (m_follow_selected)
+		{
+			m_follow_selected = false;
+			m_first = std::min(m_first, m_selected);
+			while (m_selected >= m_first + fit_count(m_first, viewport, cap_w))
+			{
+				++m_first;
+			}
+		}
+		m_first = std::clamp(m_first, 0, max_first);
+		m_shown = fit_count(m_first, viewport, cap_w);
+
+		int x = left + arrow + arrow_gap;
+		for (int i = m_first; i < m_first + m_shown; ++i)
+		{
+			const int tab_w = tab_width(static_cast<std::size_t>(i), cap_w);
+			m_rects[static_cast<std::size_t>(i)] = rect{x, top, tab_w, m_height};
 			x += tab_w + tab_gap;
 		}
-		m_total_width = (x - tab_gap) - left;
+		m_hidden_before = hidden_badges(0, m_first);
+		m_hidden_after = hidden_badges(m_first + m_shown, count);
+		const bool more_before = m_first > 0;
+		const bool more_after = m_first + m_shown < count;
+		m_arrows.place(more_before ? rect{left, top, arrow, arrow} : rect{},
+		               more_after ? rect{left + width - arrow, top, arrow, arrow} : rect{});
+		m_total_width = width;
+		m_strip = rect{left, top, width, m_height};
 	}
 
-	void tab_strip::render(renderer& target, sprite& tab_sheet, font& label_font) const
+	int tab_strip::fit_count(int first, int width, int cap_w) const
+	{
+		int used = 0;
+		int shown = 0;
+		for (int i = first; i < static_cast<int>(m_labels.size()); ++i)
+		{
+			const int next = used + (shown > 0 ? tab_gap : 0) + tab_width(static_cast<std::size_t>(i), cap_w);
+			if (shown > 0 && next > width)
+			{
+				break; // a tab that does not fit whole stays out
+			}
+			used = next;
+			++shown;
+		}
+		return shown;
+	}
+
+	int tab_strip::hidden_badges(int from, int to) const
+	{
+		int total = 0;
+		for (int i = from; i < to; ++i)
+		{
+			total += m_badges[static_cast<std::size_t>(i)];
+		}
+		return total;
+	}
+
+	void tab_strip::slide(int direction)
+	{
+		m_first = std::max(0, m_first + direction); // layout() clamps the far end
+	}
+
+	void tab_strip::render(renderer& target, sprite& tab_sheet, sprite& steppers, font& label_font) const
 	{
 		const bool measured = m_measured.current(label_font); // layout() measured in this face's bake
 		for (std::size_t i = 0; i < m_labels.size(); ++i)
 		{
+			if (m_rects[i].width <= 0)
+			{
+				continue; // scrolled out of the viewport
+			}
 			ui_widgets::tab_state state = ui_widgets::tab_state::normal;
 			if (static_cast<int>(i) == m_selected)
 			{
@@ -810,10 +915,54 @@ namespace hb::client
 			draw_unread_badge(target, label_font, m_badge_texts[i],
 			                  text_x + label_w + tab_badge_gap, text_y);
 		}
+
+		// the overflow arrows, each with a badge when unread tabs wait beyond it
+		m_arrows.render(target, steppers);
+		const auto draw_hidden_badge = [&](const rect& arrow, int unread)
+		{
+			if (arrow.width > 0 && unread > 0)
+			{
+				const badge_size size = measure_unread_badge(label_font, unread);
+				draw_unread_badge(target, label_font, unread, arrow.x + arrow.width - size.width + arrow_badge_inset,
+				                  arrow.y - arrow_badge_inset);
+			}
+		};
+		draw_hidden_badge(m_arrows.decrement_bounds(), m_hidden_before);
+		draw_hidden_badge(m_arrows.increment_bounds(), m_hidden_after);
 	}
 
 	bool tab_strip::handle_event(const event& incoming)
 	{
+		if (incoming.type == event_type::mouse_wheel)
+		{
+			// one notch over the row slides the viewport one tab (up = toward the first tab)
+			if (m_first + m_shown >= static_cast<int>(m_labels.size()) && m_first == 0)
+			{
+				return false; // nothing hidden
+			}
+			if (incoming.wheel == 0 || !m_strip.contains(incoming.x, incoming.y))
+			{
+				return false;
+			}
+			slide(incoming.wheel > 0 ? -1 : 1);
+			m_hover = -1; // the tabs moved under the cursor
+			return true;
+		}
+		if (incoming.type == event_type::mouse_move)
+		{
+			m_hover = -1; // recomputed below; an arrow taking the move must not leave a tab lit
+		}
+		stepper_step fired;
+		const bool arrow_taken = m_arrows.handle_event(incoming, fired);
+		if (fired.direction != 0)
+		{
+			slide(fired.direction);
+			m_hover = -1; // the tabs moved under the cursor
+		}
+		if (arrow_taken)
+		{
+			return true;
+		}
 		if (incoming.type == event_type::mouse_move)
 		{
 			m_hover = -1;

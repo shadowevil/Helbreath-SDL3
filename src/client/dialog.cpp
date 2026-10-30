@@ -277,7 +277,9 @@ namespace hb::client
 
 	void dialog::layout_tabs(int tabs_top, font& label_font, sprite& tab_sheet)
 	{
-		m_tabs.layout(m_panel.x + tab_left_inset, tabs_top, label_font, tab_sheet);
+		// the strip may span the panel between its two corner insets
+		const int available = m_panel.width - tab_left_inset * 2;
+		m_tabs.layout(m_panel.x + tab_left_inset, tabs_top, available, label_font, tab_sheet);
 	}
 
 	void dialog::ensure_pages()
@@ -517,7 +519,8 @@ namespace hb::client
 		if (!m_tabs.empty())
 		{
 			layout_tabs(bands.tabs_top, ctx.dialog_font_label, ctx.ui_widgets[ui_widgets::tab]);
-			m_tabs.render(target, ctx.ui_widgets[ui_widgets::tab], ctx.dialog_font_label);
+			m_tabs.render(target, ctx.ui_widgets[ui_widgets::tab], ctx.ui_widgets[ui_widgets::steppers],
+			              ctx.dialog_font_label);
 		}
 
 		// the resize grip rides over the content's corner, held gold while dragged
@@ -649,6 +652,10 @@ namespace hb::client
 
 	bool dialog::route_wheel(const event& incoming, int page, const page_bands& bands, screen_context& ctx)
 	{
+		if (m_tabs.handle_event(incoming)) // a notch over an overflowing tab row slides it
+		{
+			return true;
+		}
 		// the page scroll takes it only when it overflows under the cursor; otherwise the page handler does (a
 		// nested scroll, a band whose wheel means something else like the spell book's circles, a short list)
 		if (bands.scroll->handle_event(incoming))
@@ -798,6 +805,7 @@ namespace hb::client
 	void dialog::cancel_press()
 	{
 		m_close.disarm();
+		m_tabs.cancel_press();
 		// a move or resize cut short ends as a release would: where the panel is now, snapped and saved
 		if (m_dragging)
 		{
@@ -835,10 +843,10 @@ namespace hb::client
 		// Every release reaches the header's, the footer's and the body's controls wherever it lands: only the control
 		// that took the press fires or consumes it, and every other one lets go of a stale press (no control stays armed
 		// across bands). The bands stay opaque: a release over one never falls through to what is behind the window.
-		bool consumed = false;
+		bool consumed = m_tabs.handle_event(incoming); // an overflow arrow's own release
 		if (bands.header_area.height > 0)
 		{
-			consumed = handle_page_header_event(incoming, page, bands.header_area, ctx);
+			consumed = handle_page_header_event(incoming, page, bands.header_area, ctx) || consumed;
 		}
 		if (bands.footer_area.height > 0)
 		{
@@ -1035,6 +1043,16 @@ namespace hb::client
 				add_widget_value(out, prefix + "tab" + std::to_string(i), widget_kind::tab, m_tabs.label_at(i),
 				                 m_tabs.rect_at(i),
 				                 std::string(m_tabs.selected() == static_cast<int>(i) ? "on" : "off"));
+				out.back().visible = m_tabs.visible_at(i); // scrolled out of the strip's viewport = not clickable
+			}
+			// the overflow arrows, reported while they show (a hidden one has no rect)
+			if (m_tabs.previous_arrow_rect().width > 0)
+			{
+				add_widget(out, prefix + "tab_previous", widget_kind::button, {}, m_tabs.previous_arrow_rect());
+			}
+			if (m_tabs.next_arrow_rect().width > 0)
+			{
+				add_widget(out, prefix + "tab_next", widget_kind::button, {}, m_tabs.next_arrow_rect());
 			}
 		}
 

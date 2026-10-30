@@ -145,7 +145,8 @@ glyph is `set_icon`, another look is a property.
 ## kit_stepper (HB-0620)
 
 `kit_stepper` (`ui_stepper.h`) is the one -/+ (or arrow) pair: `place(dec, inc[, dec_hit, inc_hit])`, `set_enabled`,
-`handle_event(event, stepper_step&)` fires a single step on a left release inside the press, and
+`handle_event(event, stepper_step&)` fires a single step on a left release inside the press (a stud placed with an
+empty rect is not drawn and takes no pointer, so an owner hides one by placing it empty: the tab strip's overflow arrows), and
 `kit_stepper{glyphs, true}` adds the middle-hold repeat (`update(dt)` returns the signed repeat steps; `holding()`).
 `cancel_press` / `clear_hover` for modals. Users: quantity, cooking, stat allocate, character create, shop cards.
 `kit_stepper::flank(field, size, gap)` / `place_around(field, size, gap)` seat the two studs either side of a field,

@@ -52,11 +52,14 @@ Design: `.claude/design/plans/player_statistics.md`. Ticket HB-0794. Built as th
 - HB-0794: `statistics_request` goes out only when the tab is shown or hidden; the latest snapshot is kept in memory only. Time played syncs server to client once per login (anchored on the existing server clock) and advances locally; nothing is sent back.
 - `content_cache::map_name_of(map_id)` from the new `map_roster`; Travel rows resolve id -> raw name -> `loc_map`.
 - UI kit: `draw_stat_tile` / `stat_tile_height` / `stat_tile_style` in `ui_layout.h`, with its catalogue entry.
+- UI kit tab strip (every tabbed dialog): tight label padding (5 px a side, was 12), so Character Info's four tabs fit its frame. When tabs still exceed the width, left / right arrows (kit stepper studs) and the mouse wheel over the tab row slide a viewport of whole tabs, one tab per step; an arrow hides at its end, an out-of-view selection scrolls into view, and hidden tabs' unread counts ride on the arrow on their side. Hidden tabs report `visible=false` to the agent bridge; the arrows report as `tab_previous` / `tab_next`.
+- UI kit thin progress bar: no rim on a bar too thin for rim plus fill, so the fill shows.
 - 59 lang keys (`charsheet.tab.statistics`, `statistics.*`) in `general.hba`.
 
 ### Tooling
 
 **Added**
+- `DEF_CLAUDE_TESTING` bridge command `set_tab_width_cap {width?}` (at least 200 px; omit to lift) and its MCP tool `hb_set_tab_width_cap`, to exercise tab overflow with today's dialogs.
 - `src/tools/scripts/statistics_tool.py` (read-only) has three commands:
   - `show <id> [--sessions]`: one character with stat names and per-hour rates;
   - `mart [--out]`: every character rolled up into world totals, per-id usage and per-character rates (the data mart);
