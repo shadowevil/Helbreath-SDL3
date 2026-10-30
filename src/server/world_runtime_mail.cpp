@@ -230,6 +230,7 @@ namespace hb::server
 		if (!letter->is_read)
 		{
 			letter->is_read = true;
+			m_ledger.add(session.character_id, ledger_stat::mail_opened); // HB-0794: the received count
 			enqueue_mail_unit(single_statement_unit(unit_mail_open,
 			                                        mail_letter_update(letter->id, {{"is_read", std::int64_t{1}}})),
 			                  {session.character_id}, {}, 0);
@@ -1129,7 +1130,7 @@ namespace hb::server
 			}
 		}
 		queue_gold_debit(*debit, stamp, unit);
-		apply_gold_debit(sender, *debit);
+		apply_gold_debit(sender, *debit); // HB-0794: its gold reaches the ledger in settle_mail_send
 		if (postage > 0)
 		{
 			// The tax share goes to the SENDER's town, whatever map the mailbox stands on (HB-0605 ruling).
@@ -1167,6 +1168,12 @@ namespace hb::server
 		}
 		const std::int64_t sender_id = found->second.sender_id;
 		const std::string recipient_name = found->second.recipient_name;
+		// HB-0794: counted once the database took the letter; a sender gone offline meanwhile has no live ledger.
+		m_ledger.add(sender_id, ledger_stat::mail_sent);
+		if (found->second.refund_gold > 0)
+		{
+			m_ledger.add(sender_id, ledger_stat::gold_spent, static_cast<std::uint64_t>(found->second.refund_gold));
+		}
 		m_mail_sends.erase(found);
 		release_mail_parking(sender_id);
 		client_session* sender = find_session_by_character(sender_id);

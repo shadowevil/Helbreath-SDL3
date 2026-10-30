@@ -58,6 +58,9 @@
     <Filter Include="helbreath\items">
       <UniqueIdentifier>{d02a83ee-f4a6-54d9-85ae-b8afc24006cd}</UniqueIdentifier>
     </Filter>
+    <Filter Include="helbreath\ledger">
+      <UniqueIdentifier>{6882e75c-4e07-5d06-b0e3-1d5dd7f20293}</UniqueIdentifier>
+    </Filter>
     <Filter Include="helbreath\leveling">
       <UniqueIdentifier>{6879698a-ac02-5bee-b2bb-bb12296dbb0a}</UniqueIdentifier>
     </Filter>
@@ -383,6 +386,18 @@
     </ClCompile>
     <ClCompile Include="persistence_player.cpp">
       <Filter>engine\persistence</Filter>
+    </ClCompile>
+    <ClCompile Include="atomic_file_writer.cpp">
+      <Filter>engine\persistence</Filter>
+    </ClCompile>
+    <ClCompile Include="player_ledger.cpp">
+      <Filter>helbreath\ledger</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_ledger.cpp">
+      <Filter>helbreath\ledger</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_self_test_ledger.cpp">
+      <Filter>helbreath\self_test</Filter>
     </ClCompile>
     <ClCompile Include="persistence_worker.cpp">
       <Filter>engine\persistence</Filter>
@@ -761,6 +776,12 @@
     </ClInclude>
     <ClInclude Include="persistence_unit.h">
       <Filter>engine\persistence</Filter>
+    </ClInclude>
+    <ClInclude Include="atomic_file_writer.h">
+      <Filter>engine\persistence</Filter>
+    </ClInclude>
+    <ClInclude Include="player_ledger.h">
+      <Filter>helbreath\ledger</Filter>
     </ClInclude>
     <ClInclude Include="persistence_worker.h">
       <Filter>engine\persistence</Filter>

@@ -1,21 +1,18 @@
 #pragma once
 
+#include "server/atomic_file_writer.h"
 #include "server/scripts/script_layers.h"
 
 #include <nlohmann/json.hpp>
 
-#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
-#include <mutex>
 #include <optional>
 #include <span>
-#include <stop_token>
 #include <string>
 #include <string_view>
-#include <thread>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -40,7 +37,7 @@ namespace hb::server::scripts
 		// The state folder, inside the scripts folder.
 		static constexpr std::string_view directory_name = "metadata";
 		static constexpr std::string_view state_extension = ".state.json";
-		static constexpr std::string_view temporary_extension = ".tmp";
+		static constexpr std::string_view writer_label = "scripts"; // the writer's log lines
 		static constexpr std::string_view instances_key = "instances";
 		static constexpr std::string_view shared_key = "shared";
 		// A modifier landing on a persisted creature is written this soon after, gathering the spawns around it.
@@ -108,8 +105,6 @@ namespace hb::server::scripts
 		// creature-keyed id is dropped from memory, and the write leaves it out of the file.
 		void prune_unmatched(const std::unordered_map<const script_entry*, stem_document>& documents);
 		[[nodiscard]] std::filesystem::path file_of(const script_entry& entry) const;
-		void writer_loop(std::stop_token stop);
-		static void write_one(const pending_write& write);
 
 		std::filesystem::path m_directory;
 		std::vector<script_entry*> m_entries;
@@ -126,12 +121,7 @@ namespace hb::server::scripts
 		bool m_open = false;
 		bool m_pruned = false; // the boot prune is done: it runs once, on the first write
 
-		std::mutex m_mutex;
-		std::condition_variable_any m_wake;
-		std::condition_variable m_idle;
-		std::vector<pending_write> m_queue;
-		bool m_writing = false;
-		std::jthread m_writer; // last: started after the state it reads, stopped first
+		atomic_file_writer m_writer{std::string(writer_label)}; // last: stopped first, after the state it reads
 	};
 
 } // namespace hb::server::scripts

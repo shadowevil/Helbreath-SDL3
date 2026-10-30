@@ -87,7 +87,18 @@ namespace hb::server
 			return;
 		}
 		std::uint64_t banked = 0;
+		const int level_before = session.stats.level;
 		const bool leveled = advance_experience(session, granted, &banked);
+		// HB-0794: what play banked; a GM or test grant (source other) is not the player's doing.
+		if (source != experience_source::other)
+		{
+			m_ledger.add(session.character_id, ledger_stat::experience_gained, banked);
+			if (session.stats.level > level_before)
+			{
+				m_ledger.add(session.character_id, ledger_stat::levels_gained,
+				             static_cast<std::uint64_t>(session.stats.level - level_before));
+			}
+		}
 		// always push the result: the bar moves on every kill, and a level-up also carries the new vital pools.
 		constexpr std::uint64_t gained_max = std::numeric_limits<std::uint32_t>::max(); // the wire field is a u32
 		send_experience(session, static_cast<std::uint32_t>(std::min(banked, gained_max)));
@@ -116,7 +127,11 @@ namespace hb::server
 		const bool mail_instead = !gold_fits(session, amount);
 		if (!mail_instead)
 		{
-			paid = grant_gold(session, amount, gold_source::granted, unit) > 0;
+			const std::int64_t level_gold = grant_gold(session, amount, gold_source::granted, unit);
+			paid = level_gold > 0;
+			// HB-0794: level gold is earned by play, unlike a world control's grant of the same source.
+			m_ledger.add(session.character_id, ledger_stat::gold_gained,
+			             static_cast<std::uint64_t>(std::max<std::int64_t>(0, level_gold)));
 			if (!paid)
 			{
 				log::warning("level gold: character {} ('{}') earned {} gold at level {} and a script refused it",
@@ -418,6 +433,8 @@ namespace hb::server
 			*targets[i] += request.deltas[i];
 		}
 		session.unspent_stat_points -= spent;
+		// HB-0794: the points allocated, as the ledger counts them.
+		m_ledger.add(session.character_id, ledger_stat::stat_points_spent, static_cast<std::uint64_t>(std::max(0, spent)));
 		refresh_max_pools_no_heal(session);
 
 		// persist immediately so a spend survives a crash before the next cadence save, then push the new truth.

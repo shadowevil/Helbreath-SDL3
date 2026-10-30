@@ -421,5 +421,15 @@
 		"city_tax_percent": 3,
 		// The sales a character can buy back. A sale past it drops the oldest; a lower value drops the oldest extras at the next sale or shop open. 0 = no buy-back. Unit: sales. Range: 0 to 16. [live]
 		"buyback_pool_max": 12
+	},
+	// Server-side records kept in data/logistics.
+	"logistics": {
+		// The per-player ledger files: what each character did, lifetime and by session.
+		"ledger": {
+			// How often each online player's ledger file is rewritten; logout and a clean shutdown write it too. A crash loses at most this much. Unit: seconds. Range: 5 to 3600. [live]
+			"flush_seconds": 60.0,
+			// Closed sessions each player's ledger keeps, newest first; the oldest past it is dropped at the next close. Unit: sessions. Range: 0 to 100. [live]
+			"sessions_kept": 5
+		}
 	}
 }

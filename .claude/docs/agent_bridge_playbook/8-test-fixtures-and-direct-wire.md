@@ -28,7 +28,8 @@
   lives on an interior; the town map's spawns are all `interactable=0`. Route from the spawn:
   `default` -> `arefarm` via tiles (80-82,75-76), then `arefarm` -> `bsmith_1f` via (73-75,86-87)
   (`hb_world.map_teleports`, which references maps by id - see the Server DBs bullet).
-- **Attack target:** the `training_dummy` (creature 101) near the town spawn. It is the wooden post, not the pale
+- **Attack target:** the `training_dummy` (creature 101) by the crossroads spawn (user, 2026-10-30; it may be
+  removed later, so fall back to a weak creature or a GM `/spawn`). It is the wooden post, not the pale
   figure beside it (that is you). It has no fixed tile: `hb_world` holds no spawn row for it (none in `creature_spawns`
   or `map_random_spawn_members`, measured 2026-10-29), the map 1 start spawn point is (134,37), and it was seen at
   (141,35) on 2026-09-03 and (138,37) on 2026-09-28. Find it with `hb_entities` each time.

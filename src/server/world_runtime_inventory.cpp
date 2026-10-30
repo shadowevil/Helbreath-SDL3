@@ -520,6 +520,11 @@ namespace hb::server
 			return; // refused with its own notice (HB-0524): no cooldown, nothing spent
 		}
 		ready_at = now_ms + std::chrono::milliseconds(cooldown_ms);
+		if (apply_effect || use_up)
+		{
+			// HB-0794: a use that did something, before the consume may erase the row.
+			m_ledger.add(session.character_id, ledger_table::item_uses, static_cast<std::int64_t>(found->item_id));
+		}
 		if (use_up)
 		{
 			consume_item_usage(session, *found, *def, std::chrono::floor<std::chrono::seconds>(now_ms));
@@ -609,6 +614,11 @@ namespace hb::server
 			return;
 		}
 		ready_at = now_ms + std::chrono::milliseconds(cooldown_ms);
+		if (apply_effect || use_up)
+		{
+			// HB-0794: the dye counts as a use of its own item.
+			m_ledger.add(session.character_id, ledger_table::item_uses, static_cast<std::int64_t>(spent->item_id));
+		}
 		const unix_time::unix_seconds now_s = std::chrono::floor<std::chrono::seconds>(now_ms);
 		const bool target_worn = dyed->location == location_equipped;
 		write_unit unit = atomic_unit(unit_item_dye);

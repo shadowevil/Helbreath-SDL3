@@ -1,15 +1,4 @@
-## Progress you can see
+## Your adventure, on record
 
 **Added**
-- Experience you earn floats up beside your character as "+N XP", and quick kills add up into one figure.
-- Health, mana and stamina gains float on the other side, each in its own colour.
-- Each level reward of gold says so in the status feed with a pickup sound; if your bag is full, the gold arrives by mail instead.
-- A traveler at level 19 is told to become a citizen of a town to keep levelling.
-- An envelope beside the minimap glows gently while you have unread mail.
-
-**Changed**
-- Your own heals no longer float over your damage numbers.
-- Spell slots are saved per character, so each of your characters keeps its own.
-
-**Removed**
-- The mail envelope above the action bar; the one beside the minimap replaces it.
+- The world now keeps a ledger of what each character does: time played, kills (in total and by creature), experience, gold, deaths, distance walked, damage, fishing, cooking, the spells you cast and the items you use, and more. It holds your current session, your last five sessions and your whole life, ready for a future in-game view.

@@ -547,6 +547,12 @@ namespace hb::server
 				spawn_ground_item(session.map_id, session.entity.tile_x(), session.entity.tile_y(), *def, drop.qty,
 				                  def->max_durability, session.character_id, unit);
 			rolled += placed != 0 ? " (placed)" : " (NOT placed: tile full)";
+			if (placed != 0)
+			{
+				// HB-0794: mined or chopped, as it lands at the gatherer's feet (a lost one gathered nothing).
+				m_ledger.add(session.character_id, ledger_table::gathered, drop.item_id,
+				             static_cast<std::uint64_t>(std::max(0, drop.qty)));
+			}
 		}
 		if (!unit.ops.empty())
 		{

@@ -9,6 +9,7 @@
 #include "npc.h"
 #include "pending_entries.h"
 #include "persistence.h"
+#include "player_ledger.h"
 #include "recipe_catalog.h"
 #include "rock_spawner.h"
 #include "server_services.h"
@@ -176,6 +177,8 @@ namespace hb::server
 		// HB-0751: reads <assets>/data/holidays.json (a missing file is logged and means no holidays) and sets the
 		// active holiday for today; app.cpp calls it once at boot, before run().
 		void load_holiday_schedule(const std::filesystem::path& file);
+		// HB-0794: the player ledger's folder; run() then sweeps the files of characters that no longer exist.
+		void open_player_ledger(const std::filesystem::path& directory) { m_ledger.open(directory); }
 		// The holiday the world wears now: every world_enter_response carries it and holiday_changed announces a change.
 		[[nodiscard]] hb::shared::game::holiday active_holiday() const;
 		// For the /holiday command: force a holiday over the schedule, or nullopt to return to it. Re-evaluates at once
@@ -859,6 +862,8 @@ namespace hb::server
 			std::int64_t level_gold_owed = 0;
 			// HB-0790: the earliest m_now_seconds the next traveler_level_cap notice may go to this session (a relog resets it).
 			double next_traveler_cap_notice_seconds = 0.0;
+			// HB-0794: the ledger session this connection's world entry started (0 = none); its logout ends only that.
+			std::uint64_t ledger_session_id = 0;
 			// Pre-entry watchdog: a FIXED deadline from accept, never refreshed; only enter_request_received
 			// retires it.
 			double accepted_at_seconds = 0.0;
@@ -1969,6 +1974,19 @@ namespace hb::server
 		// Reads what every stored character holds (highest stat, stat total, level): the floor a reload may not
 		// lower a cap below. Boot only.
 		void seed_held_maxima(hb::shared::db::database& player);
+		// HB-0794: the boot sweep - the ledger files of characters not in hb_player.characters go. Boot only.
+		void sweep_player_ledgers(hb::shared::db::database& player);
+		// HB-0794: a player's melee swing or arrow, landed or not, into its ledger.
+		void ledger_note_strike(const client_session& attacker, bool landed, bool critical);
+		// HB-0794: HP a blow took, into the attacker's dealt and the victim's taken counters. `victim_creature_id` is
+		// the creature's type for a creature victim, 0 for a player.
+		void ledger_note_harm(const health_source& source, const client_session* victim_player, int victim_creature_id,
+		                      int hp_lost, bool self_inflicted);
+		// HB-0794: a debit of `amount` of a currency, counted as gold spent when the currency is gold. Beside each
+		// apply_gold_debit, which is static and cannot reach the ledger.
+		void ledger_note_gold_spent(const client_session& session, int currency_item_id, std::int64_t amount);
+		// HB-0794: a player death by its killing blow's cause.
+		void ledger_note_death(const client_session& victim, const health_source& source, bool self_inflicted);
 		// Asks the config watcher on its own timer and swaps in what it returns.
 		void poll_config_reload(double now);
 		// --- the script files and text (HB-0395; world_runtime.cpp) ---
@@ -4501,6 +4519,9 @@ namespace hb::server
 		[[nodiscard]] static bool self_test_debug_teleport_table(hb::shared::db::database& world, map_service& maps);
 		// HB-0751: holiday_changed reaches entered sessions alone and only on a change; every /holiday branch.
 		[[nodiscard]] static bool self_test_holidays(hb::shared::db::database& world, map_service& maps);
+		// HB-0794: the player ledger - taps, session close, replayed close, crash close, the kept-sessions cap, play
+		// time, the boot sweep and the file round trip, on files under .claude/scratch/server.
+		[[nodiscard]] static bool self_test_player_ledger(hb::shared::db::database& world, map_service& maps);
 		// HB-0732: the spell_forgotten wire; the bot grant (role, resolve, blob, its re-send) and its target guard;
 		// /setlevel caps and resets, /setstats bounds and budget, /learnspell gates, force and all, /forgetspell.
 		[[nodiscard]] static bool self_test_gm_character_commands(hb::shared::db::database& world, map_service& maps);
@@ -5969,6 +5990,7 @@ namespace hb::server
 		scripts::script_settings_files m_script_settings{m_script_strings}; // scripts/<stem>.json, polled
 		scripts::script_state_store m_script_state;          // scripts/metadata/<stem>.state.json, its writer
 		double m_last_script_settings_poll_seconds = 0.0;
+		player_ledger_store m_ledger; // HB-0794: data/logistics/players/<character_id>.json, its writer
 		map_service& m_maps;
 		creature_service& m_creatures; // static creature templates + spawn definitions
 		item_service& m_items;         // static base item definitions (resolves item_id -> display_id at entry)
@@ -6037,6 +6059,7 @@ namespace hb::server
 		player_tuning m_player_tuning;     // the arrival grace
 		chat_tuning m_chat_tuning;         // the chat rate limit
 		script_tuning m_script_tuning;     // the script state write cadence
+		ledger_tuning m_ledger_tuning;     // HB-0794: the player ledger's flush cadence and kept sessions
 		summon_tuning m_summon_tuning;     // how long a summon lasts
 		city_hall_tuning m_city_hall_tuning; // HB-0519: the engagement switch cooldown
 		hb::shared::game::shop_rates m_shop_rates; // shop prices, the per-mille numbers world_rules sends

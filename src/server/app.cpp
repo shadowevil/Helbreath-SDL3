@@ -548,6 +548,8 @@ namespace hb::server
 			      "gm character commands: spell_forgotten wire, bot grant and blob, target guard, level, stats, spells");
 			check(world_runtime::self_test_holidays(world, maps),
 			      "holidays: holiday_changed to entered sessions only and only on a change; /holiday tag, none, --auto, both and unknown");
+			check(world_runtime::self_test_player_ledger(world, maps),
+			      "player ledger: taps, session close, replayed close, crash close, the kept cap, play time, the sweep");
 			check(holiday_schedule::self_test(),
 			      "holidays: json parse (good, wrap-around, bad entries), window edges, force, world_enter + holiday_changed wire");
 			check(world_runtime::self_test_path_choice_wire(),
@@ -1031,6 +1033,8 @@ namespace hb::server
 		runtime.set_test_spawns_file(test_spawns); // every content reload re-reads it (HB-0582)
 		// HB-0751: the authored holiday windows; the world re-checks the date every minute and tells its clients.
 		runtime.load_holiday_schedule(assets_dir / holiday_schedule::directory_name / holiday_schedule::file_name);
+		// HB-0794: the per-player ledger, <assets>/data/logistics/players; deploy_assets.py leaves logistics alone.
+		runtime.open_player_ledger(player_ledger_store::directory_under(assets_dir));
 		// The hot reload (HB-0262): the loop asks this every few seconds and swaps a changed config between ticks.
 		config_reloader reloader(config_file, local_config_file, *loaded_config);
 		runtime.set_config_reloader(&reloader);

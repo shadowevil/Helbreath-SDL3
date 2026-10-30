@@ -154,6 +154,12 @@ namespace hb::server
 		// Only an accepted step charges the budget, so a lost tile race may retry at once (1999's
 		// m_bIsMoveBlocked). Do not move this above the validation.
 		spend_move_budget(session, now, move_floor);
+		// HB-0794: one accepted step, one tile; a warp never passes here.
+		m_ledger.add(session.character_id, ledger_stat::tiles_traversed);
+		if (running)
+		{
+			m_ledger.add(session.character_id, ledger_stat::tiles_run);
+		}
 		// Fully on the tile only once the slide finishes; creatures gate their strikes on this.
 		session.settled_at_seconds = now + session.entity.action_duration(session.entity.action());
 		hb::shared::net::move_confirm response;

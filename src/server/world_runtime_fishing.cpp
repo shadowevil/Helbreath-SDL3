@@ -333,6 +333,7 @@ namespace hb::server
 		send_fishing_state(session, net::fishing_line_state::accepted, net::fishing_end_reason::none,
 		                   next_fishing_seq(session), 0, 0);
 		note_bobber(session, net::fishing_bobber_state::floating);
+		m_ledger.add(session.character_id, ledger_stat::fishing_casts); // HB-0794: a line in the water
 	}
 
 	void world_runtime::handle_fishing_strike(client_session& session,
@@ -400,9 +401,13 @@ namespace hb::server
 			return;
 		}
 		write_unit unit = atomic_unit(unit_fishing_catch);
-		static_cast<void>(grant_item(session, *def, 1, def->max_durability, m_item_guids,
-		                             hb::shared::util::now_unix_seconds(), unit));
+		const int caught = grant_item(session, *def, 1, def->max_durability, m_item_guids,
+		                              hb::shared::util::now_unix_seconds(), unit);
 		enqueue_player_unit(session.character_id, std::move(unit));
+		// HB-0794: the fish as a catch and as a gathered item.
+		m_ledger.add(session.character_id, ledger_stat::fishing_catches);
+		m_ledger.add(session.character_id, ledger_table::gathered, job.fish_item_id,
+		             static_cast<std::uint64_t>(std::max(0, caught)));
 
 		// The rod wears per catch only (user, 2026-10-22); it stays in the bag, broken, at 0.
 		const auto rod = find_inventory_item(session, job.rod_guid);

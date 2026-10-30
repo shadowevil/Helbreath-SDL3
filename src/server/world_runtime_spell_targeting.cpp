@@ -486,6 +486,7 @@ namespace hb::server
 		// no-target cast still costs, and beats never re-charge (4.4a). The mana is what the arm worked out (HB-0395);
 		// the worn gear's damage factor is read by player_cast_caster below.
 		spend_cast_mana(session, session.cast_mana_cost);
+		m_ledger.add(session.character_id, ledger_table::spells_cast, spell.id); // HB-0794: a cast that resolved
 		if (spell.cooldown_ms > 0)
 		{
 			session.spell_cooldown_until[spell.id] =

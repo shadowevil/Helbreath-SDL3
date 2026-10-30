@@ -64,6 +64,8 @@ namespace hb::server
 		constexpr double experience_base_high = 1.0e9;
 		constexpr double chat_period_low_seconds = 0.1;
 		constexpr double state_save_low_seconds = 5.0; // below it every script state file is rewritten near constantly
+		constexpr double ledger_flush_low_seconds = 5.0; // below it every online ledger is rewritten near constantly
+		constexpr double ledger_sessions_kept_high = 100.0; // each kept session is a whole block in the player's file
 		constexpr double ground_lifetime_low_ms = 1000.0;
 		// The limit's top (user, 2026-10-14): what one inventory snapshot frame carries (HB-0282).
 		constexpr double bag_slots_high = static_cast<double>(hb::shared::net::max_inventory_items);
@@ -683,6 +685,18 @@ namespace hb::server
 			                           "The sales a character can buy back. A sale past it drops the oldest; a lower "
 			                           "value drops the oldest extras at the next sale or shop open. 0 = no buy-back.",
 			                           "sales"));
+
+			const ledger_tuning ledger;
+			keys.push_back(number_key("logistics.ledger.flush_seconds", ledger.flush_seconds, ledger_flush_low_seconds,
+			                          one_hour_seconds, reload_class::live,
+			                          "How often each online player's ledger file is rewritten; logout and a clean "
+			                          "shutdown write it too. A crash loses at most this much.",
+			                          "seconds"));
+			keys.push_back(integer_key("logistics.ledger.sessions_kept", ledger.sessions_kept, 0.0,
+			                           ledger_sessions_kept_high, reload_class::live,
+			                           "Closed sessions each player's ledger keeps, newest first; the oldest past it is "
+			                           "dropped at the next close.",
+			                           "sessions"));
 		}
 
 		[[nodiscard]] std::vector<config::block_note> world_block_notes()
@@ -711,6 +725,8 @@ namespace hb::server
 				{"chat", "The chat rate limit."},
 				{"scripts", "The script framework; each script's own tunables live in scripts/<script>.json."},
 				{"shop", "Shop prices the item rows do not carry; the client is sent the same numbers."},
+				{"logistics", "Server-side records kept in data/logistics."},
+				{"logistics.ledger", "The per-player ledger files: what each character did, lifetime and by session."},
 			};
 		}
 
@@ -882,6 +898,12 @@ namespace hb::server
 			block("scripts").value("state_save_seconds", built.scripts.state_save_seconds);
 		built.scripts.modifier_chance_percent =
 			block("scripts").value("modifier_chance_percent", built.scripts.modifier_chance_percent);
+		const auto ledger = block("logistics").find("ledger");
+		if (ledger != block("logistics").end() && ledger->is_object())
+		{
+			built.ledger.flush_seconds = ledger->value("flush_seconds", built.ledger.flush_seconds);
+			built.ledger.sessions_kept = ledger->value("sessions_kept", built.ledger.sessions_kept);
+		}
 
 		const nlohmann::json& shop = block("shop");
 		hb::shared::game::shop_rates& rates = built.shop;
@@ -1090,7 +1112,8 @@ namespace hb::server
 		{
 			return left.combat == right.combat && left.leveling == right.leveling && left.ground == right.ground &&
 			       left.sky == right.sky && left.creatures == right.creatures &&
-			       left.players == right.players && left.chat == right.chat && left.scripts == right.scripts && left.summons == right.summons &&
+			       left.players == right.players && left.chat == right.chat && left.scripts == right.scripts && left.ledger == right.ledger &&
+			       left.summons == right.summons &&
 			       left.shop == right.shop && left.city_tax_percent == right.city_tax_percent &&
 			       left.buyback_pool_max == right.buyback_pool_max &&
 			       left.city_hall == right.city_hall &&
