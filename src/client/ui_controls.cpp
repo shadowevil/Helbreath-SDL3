@@ -833,7 +833,13 @@ namespace hb::client
 		m_first = std::clamp(m_first, 0, max_first);
 		m_shown = fit_count(m_first, viewport, cap_w);
 
-		int x = left + arrow + arrow_gap;
+		int used = 0;
+		for (int i = m_first; i < m_first + m_shown; ++i)
+		{
+			used += (i > m_first ? tab_gap : 0) + tab_width(static_cast<std::size_t>(i), cap_w);
+		}
+		// the shown tabs sit centred between the arrows (user, 2026-10-30)
+		int x = left + arrow + arrow_gap + std::max(0, viewport - used) / 2;
 		for (int i = m_first; i < m_first + m_shown; ++i)
 		{
 			const int tab_w = tab_width(static_cast<std::size_t>(i), cap_w);
