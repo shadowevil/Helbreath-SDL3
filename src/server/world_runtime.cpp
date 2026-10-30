@@ -173,7 +173,10 @@ namespace hb::server
 			hb::shared::net::cache_resource::animation,      hb::shared::net::cache_resource::archetypes,
 			hb::shared::net::cache_resource::loc_archetype,  hb::shared::net::cache_resource::professions,
 			hb::shared::net::cache_resource::loc_profession,
-			hb::shared::net::cache_resource::recipes,        hb::shared::net::cache_resource::loc_other};
+			hb::shared::net::cache_resource::recipes,        hb::shared::net::cache_resource::loc_other,
+			hb::shared::net::cache_resource::map_roster}; // HB-0794: map id -> the loc_map key
+		static_assert(cache_owned.size() <= hb::shared::net::max_cache_resources,
+		              "the world's cache cannot own more resources than the enum names");
 		const std::array<std::string, 1> cache_locales = {std::string(hb::shared::net::cache_default_locale)};
 		if (!m_cache.load(world, cache_owned, cache_locales,
 		                  hb::shared::net::cache_build_options{.city_tax_percent = m_city_tax_percent}))
@@ -920,6 +923,7 @@ namespace hb::server
 			flush_mastery_sends(); // HB-0490: one 0x0205 per owner per pass, however many gains it held
 			flush_profession_sends(); // HB-0645: one 0x0222 per owner per pass
 			flush_combat_stats();     // HB-0770: one 0x023A per owner whose profile moved this pass
+			flush_statistics_pushes(now); // HB-0794: one 0x023C per open Statistics tab per push interval, if it moved
 			service_clients(now); // flush queued messages + read/dispatch incoming client packets, every iteration
 			if (now - m_last_world_save_seconds >= world_save_interval_seconds)
 			{

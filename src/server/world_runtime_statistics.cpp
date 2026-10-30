@@ -109,4 +109,88 @@ namespace hb::server
 		m_statistics.add(victim.character_id, statistic::deaths_other);
 	}
 
+	void world_runtime::handle_statistics_request(client_session& session,
+	                                              const hb::shared::net::statistics_request& request, double now)
+	{
+		using hb::shared::net::statistics_request;
+		if (request.subscribe == statistics_request::unsubscribe_value)
+		{
+			session.statistics_subscribed = false;
+			session.statistics_owed = false;
+			return;
+		}
+		if (request.subscribe != statistics_request::subscribe_value)
+		{
+			log::warning("world: refused statistics_request with subscribe {} (character {})",
+			             static_cast<int>(request.subscribe), session.character_id);
+			return;
+		}
+		session.statistics_subscribed = true;
+		session.statistics_owed = true;
+		// At most one snapshot per push interval, however often the tab is opened: inside it the next pass sends.
+		const bool sent_recently = session.statistics_sent_at >= 0.0 &&
+		                           now - session.statistics_sent_at < m_statistics_tuning.push_seconds;
+		if (!sent_recently)
+		{
+			static_cast<void>(send_statistics_snapshot(session, now));
+		}
+	}
+
+	bool world_runtime::send_statistics_snapshot(client_session& session, double now)
+	{
+		statistics_view view;
+		const statistics_view_state state = m_statistics.view(session.character_id, statistics_time::now(), view);
+		if (state == statistics_view_state::loading)
+		{
+			session.statistics_owed = true; // sent once the writer's read of the file lands
+			return false;
+		}
+		const bool moved = state == statistics_view_state::ready && view.revision != session.statistics_sent_revision;
+		if (!session.statistics_owed && !moved)
+		{
+			return false;
+		}
+		// Offline (no session open): both blocks go empty.
+		hb::shared::net::statistics_snapshot snapshot;
+		if (state == statistics_view_state::ready)
+		{
+			snapshot.session = player_statistics_store::wire_block_of(view.session);
+			snapshot.lifetime = player_statistics_store::wire_block_of(view.lifetime);
+		}
+		session.conn.queue_message(snapshot.serialize());
+		session.statistics_sent_revision = view.revision;
+		session.statistics_sent_at = now;
+		session.statistics_owed = false;
+		return true;
+	}
+
+	void world_runtime::flush_statistics_pushes(double now)
+	{
+		const bool landed = m_statistics.take_landed(); // a read any caller took since the last pass counts
+		const bool due = now - m_last_statistics_push_seconds >= m_statistics_tuning.push_seconds;
+		if (!due && !landed)
+		{
+			return;
+		}
+		if (due)
+		{
+			m_last_statistics_push_seconds = now;
+		}
+		for (client_session& session : m_clients)
+		{
+			if (!session.entered || !session.statistics_subscribed)
+			{
+				continue;
+			}
+			// Between passes only an owed snapshot whose lifetime read just landed goes, and only past the rate limit.
+			const bool rate_free = session.statistics_sent_at < 0.0 ||
+			                       now - session.statistics_sent_at >= m_statistics_tuning.push_seconds;
+			if (!due && !(session.statistics_owed && rate_free))
+			{
+				continue;
+			}
+			static_cast<void>(send_statistics_snapshot(session, now));
+		}
+	}
+
 } // namespace hb::server

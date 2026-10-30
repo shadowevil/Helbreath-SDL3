@@ -223,7 +223,7 @@ namespace hb::client
 	std::vector<std::string> character_sheet_dialog::tab_labels() const
 	{
 		return {std::string(lang::get("charsheet.tab.character")), std::string(lang::get("charsheet.tab.attributes")),
-		        lang::localized("charsheet.tab.professions")};
+		        lang::localized("charsheet.tab.professions"), lang::localized("charsheet.tab.statistics")};
 	}
 
 	void character_sheet_dialog::ensure_stats_init()
@@ -709,6 +709,7 @@ namespace hb::client
 	{
 		m_attributes_page.measure(ctx);
 		m_professions.measure(ctx);
+		m_statistics.measure(ctx);
 	}
 
 	int character_sheet_dialog::page_footer_height(int page) const
@@ -775,6 +776,14 @@ namespace hb::client
 			                     ctx);
 			return;
 		}
+		if (page == statistics_page)
+		{
+			// like the Professions tab: no banner, the page fills the content area in from its edges
+			m_statistics.layout(rect{area.x + box_margin, area.y + box_margin, area.width - 2 * box_margin,
+			                         std::max(0, area.height - 2 * box_margin)},
+			                    ctx);
+			return;
+		}
 		ensure_doll(ctx);
 		ensure_stats_init();
 
@@ -832,6 +841,11 @@ namespace hb::client
 			m_professions.render(target, ctx);
 			return;
 		}
+		if (page == statistics_page)
+		{
+			m_statistics.render(target, ctx);
+			return;
+		}
 		draw_banner(target, ctx, area);
 
 		// equipment box (doll + slots)
@@ -854,6 +868,11 @@ namespace hb::client
 
 	void character_sheet_dialog::render_page_overlay(renderer& target, int page, screen_context& ctx)
 	{
+		if (page == statistics_page)
+		{
+			m_statistics.render_overlay(target, ctx); // the section list
+			return;
+		}
 		if (page != character_page)
 		{
 			return; // the dropdowns are the Character tab's
@@ -968,6 +987,10 @@ namespace hb::client
 
 	bool character_sheet_dialog::page_has_open_popup(int page) const
 	{
+		if (page == statistics_page)
+		{
+			return m_statistics.has_open_popup();
+		}
 		return page == character_page && (m_cat_left.is_open() || m_cat_right.is_open());
 	}
 
@@ -984,6 +1007,12 @@ namespace hb::client
 			m_hover_slot = -1; // the Character tab's hover never carries over
 			m_hover_worn_guid = 0;
 			return m_professions.handle_event(incoming, ctx);
+		}
+		if (page == statistics_page)
+		{
+			m_hover_slot = -1;
+			m_hover_worn_guid = 0;
+			return m_statistics.handle_event(incoming, ctx);
 		}
 		// a live drag keeps move/release here; the release resolves the drop (the bag unequips, nothing else
 		// changes), and since m_items is never mutated there is no snap-back
@@ -1136,6 +1165,7 @@ namespace hb::client
 		closable_dialog::update(step_seconds);
 		m_stat_panes.update(step_seconds);
 		m_professions.update(step_seconds);
+		m_statistics.update(step_seconds);
 		m_attributes_page.update(step_seconds);
 		if (m_double_click_timer > 0.0)
 		{
@@ -1163,6 +1193,11 @@ namespace hb::client
 		if (active_page() == professions_page)
 		{
 			m_professions.agent_widgets(out, agent_footer_rect(ctx));
+			return;
+		}
+		if (active_page() == statistics_page)
+		{
+			m_statistics.agent_widgets(out);
 			return;
 		}
 		// the 11 equip slots in layout order (the slot index); an empty one is reported too, disabled, because it is a
@@ -1194,6 +1229,7 @@ namespace hb::client
 		m_armed_guid = 0; // no equip drag may begin from a press the modal took
 		m_stat_panes.cancel_press();
 		m_professions.cancel_press();
+		m_statistics.cancel_press();
 	}
 
 } // namespace hb::client

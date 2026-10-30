@@ -141,6 +141,7 @@ gotchas.
 | Cooling-down label (shroud receding right to left) | `draw_cooldown_text` | `ui_layout.h` | [layout-pieces](ui-kit/layout-pieces.md#cooling-down-label-hb-0772) |
 | Item stack count (bag, mail attachments) | `draw_stack_count`; ink `ui_colors::stack_count` | `ui_item_row.h` | [layout-pieces](ui-kit/layout-pieces.md#item-stack-count-hb-0772) |
 | Empty list or pane notice | `draw_empty_notice`, `empty_notice_inset`; ink `ui_colors::empty_notice` | `ui_layout.h` | [layout-pieces](ui-kit/layout-pieces.md#empty-list-notice-hb-0772) |
+| Stat tile (a bordered card: small caption, one big value, optional sub line) | `stat_tile_height`, `draw_stat_tile`, `stat_tile_style` | `ui_layout.h` | [layout-pieces](ui-kit/layout-pieces.md#stat-tile-hb-0794) |
 | Label / value row (a name and its value in a column, plain or shadowed, right- or left-aligned) | `label_value_row` (`draw`), `label_value_style`, `value_align` | `ui_layout.h` | [layout-pieces](ui-kit/layout-pieces.md#label--value-row-hb-0772) |
 | One line of a list row: lead mark, trailing pieces from the right, the name cut between | `list_row_line` (`lead`, `trail`, `trail_if_name_fits`, `trail_from`, `centre_y`, `draw_name`, `name_clip`) | `ui_layout.h` | [layout-pieces](ui-kit/layout-pieces.md#list-row-line-hb-0772) |
 | Price read-out (gold coin + grouped value, Free, unaffordable red; any currency item) | `gold_price` (`draw`, `width`, `draw_currency`, `currency_width`, `amount_width`) | `ui_gold_price.h` | [layout-pieces](ui-kit/layout-pieces.md#gold-price-hb-0772-lifted-from-the-shop) |

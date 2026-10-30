@@ -17,6 +17,17 @@ their names.
 - The proposed place is a fourth **Statistics** tab on the Character Info window, with a This session / Lifetime
   switch, four summary tiles (time played, experience, gold, tiles walked, each with its per-hour rate), and a section
   dropdown (Bestiary, Combat, Economy, Professions, Travel) over a list. Mocked up in game style on 2026-10-30.
+- **The client moves Time played itself** (user, 2026-10-30: "Server already sends server time, we just use that and
+  let the client control it's time view movement. Then sync next time the user logs in."): the first snapshot after
+  entering the world gives the base; the client advances it on the server time it already receives; later snapshots
+  do not re-sync it; play time alone never triggers a push. "Sync to client, not client to server": the server's
+  play time is the truth and flows only to the client; the client's movement is display only and is never sent back.
+- **This session is the default selection** (user, 2026-10-30: "Also default tab is session not lifetime").
+- Wire (agreed 2026-10-30, supersedes sect. 3's layout): `statistics_request` 0x023B (u8 subscribe) and
+  `statistics_snapshot` 0x023C (session block then lifetime block; per block u8 stat count {u8 id, u64}, u8 table count
+  {u8 table, u16 rows {u32 key, u64}}; zeros omitted, 200 rows per table at most). Pushed on subscribe, then every live
+  `statistics.push_seconds` (10) only when changed. Id enums move to `src/shared/game/statistics.h`.
+- Sections in the dropdown: General, Bestiary, Combat, Spells, Items, Economy, Professions, Travel.
 - **The list under the dropdown scrolls** (user, 2026-10-30: "Just make sure the bottom section is scrollable"): mouse
   wheel plus the kit scrollbar, the same as the Character tab's Combat / General boxes; the tiles and dropdown stay
   fixed above it. A section with more rows than fit (the Bestiary will) never clips or grows the window.

@@ -209,6 +209,22 @@ namespace hb::server
 		}
 	}
 
+	void statistics_totals::add(const statistics_totals& totals)
+	{
+		for (const auto& [id, value] : totals.stats)
+		{
+			stats[id] += value;
+		}
+		for (const auto& [table, rows] : totals.tables)
+		{
+			std::map<std::uint32_t, std::uint64_t>& into = tables[table];
+			for (const auto& [key, value] : rows)
+			{
+				into[key] += value;
+			}
+		}
+	}
+
 	std::uint64_t statistics_totals::stat(statistic id) const
 	{
 		const auto found = stats.find(static_cast<std::uint32_t>(id));
@@ -415,14 +431,16 @@ namespace hb::server
 		live.dirty = true;
 		tally_add(live, statistic::sessions, 1);
 		const int kept = m_sessions_kept;
-		m_writer.post([this, character_id, kept] { load_on_writer(character_id, kept); });
-		return live.session_id;
+		const std::uint64_t session_id = live.session_id;
+		m_writer.post([this, character_id, kept, session_id] { load_on_writer(character_id, kept, session_id); });
+		return session_id;
 	}
 
 	void player_statistics_store::tally_add(live_statistics& live, statistic stat, std::uint64_t amount)
 	{
 		live.unflushed.stats[static_cast<std::size_t>(stat)] += amount;
 		live.dirty = true;
+		++live.revision;
 	}
 
 	void player_statistics_store::add(std::int64_t character_id, statistic stat, std::uint64_t amount)
@@ -452,6 +470,7 @@ namespace hb::server
 		}
 		found->second.unflushed.tables[static_cast<std::size_t>(table)][static_cast<std::uint32_t>(key)] += amount;
 		found->second.dirty = true;
+		++found->second.revision;
 	}
 
 	void player_statistics_store::accrue(live_statistics& live, std::chrono::steady_clock::time_point now)
@@ -466,7 +485,9 @@ namespace hb::server
 			return;
 		}
 		const std::uint64_t seconds = static_cast<std::uint64_t>(whole);
-		tally_add(live, statistic::seconds_played, seconds);
+		// Not through tally_add: play time alone never moves the revision (the client ticks its time tile itself).
+		live.unflushed.stats[static_cast<std::size_t>(statistic::seconds_played)] += seconds;
+		live.dirty = true;
 		if (live.map_id >= 0 && live.map_id <= static_cast<std::int64_t>(std::numeric_limits<std::uint32_t>::max()))
 		{
 			const std::size_t table = static_cast<std::size_t>(statistic_table::seconds_on_map);
@@ -495,13 +516,14 @@ namespace hb::server
 		statistics_tally delta = std::move(live.unflushed);
 		live.unflushed = statistics_tally{};
 		live.dirty = false;
+		live.handed_over.add(delta); // the view keeps seeing it while the writer folds it in
 		const int kept = m_sessions_kept;
 		const std::uint64_t session_id = live.session_id;
 		const std::int64_t started_at = live.started_at;
 		m_writer.post(
 			[this, character_id, kept, closing, at, session_id, started_at, delta = std::move(delta)]
 			{
-				statistics_document& document = document_on_writer(character_id, kept);
+				statistics_document& document = document_on_writer(character_id, kept, session_id);
 				// The writer folds the delta into lifetime and the session alike, in the same rewrite.
 				if (!document.session.has_value() || document.session->session_id != session_id)
 				{
@@ -584,6 +606,111 @@ namespace hb::server
 		m_live.clear();
 	}
 
+	// --- the owner's view ---
+
+	bool player_statistics_store::take_landed()
+	{
+		take_loaded();
+		const bool landed = m_landed_unasked;
+		m_landed_unasked = false;
+		return landed;
+	}
+
+	void player_statistics_store::take_loaded()
+	{
+		if (!m_loaded_waiting.load(std::memory_order_acquire))
+		{
+			return;
+		}
+		std::vector<loaded_lifetime> landed;
+		{
+			const std::lock_guard lock(m_loaded_mutex);
+			landed.swap(m_loaded);
+			m_loaded_waiting.store(false, std::memory_order_relaxed);
+		}
+		for (loaded_lifetime& loaded : landed)
+		{
+			// A session that ended, or a later one of the same character, takes nothing from an older read.
+			const auto found = m_live.find(loaded.character_id);
+			if (found == m_live.end() || found->second.session_id != loaded.session_id ||
+			    found->second.lifetime_at_entry.has_value())
+			{
+				continue;
+			}
+			found->second.lifetime_at_entry = std::move(loaded.lifetime);
+			++found->second.revision;
+			m_landed_unasked = true;
+		}
+	}
+
+	statistics_view_state player_statistics_store::view(std::int64_t character_id, const statistics_time& now,
+	                                                    statistics_view& out)
+	{
+		take_loaded(); // take_landed still reports what this took to the flush pass
+		const auto found = m_live.find(character_id);
+		if (found == m_live.end())
+		{
+			return statistics_view_state::offline;
+		}
+		live_statistics& live = found->second;
+		accrue(live, now.steady);
+		if (!live.lifetime_at_entry.has_value())
+		{
+			return statistics_view_state::loading;
+		}
+		// The file's session block is exactly what was handed over; lifetime is the read plus all of this session.
+		out.session = live.handed_over;
+		out.session.add(live.unflushed);
+		out.lifetime = *live.lifetime_at_entry;
+		out.lifetime.add(out.session);
+		out.revision = live.revision;
+		return statistics_view_state::ready;
+	}
+
+	hb::shared::net::statistics_block player_statistics_store::wire_block_of(const statistics_totals& totals)
+	{
+		namespace net = hb::shared::net;
+		net::statistics_block block;
+		for (const auto& [id, value] : totals.stats)
+		{
+			// An id this build does not know (kept in the file) has no label and no place on the wire.
+			if (value != 0 && id != 0 && id < statistic_slots)
+			{
+				block.stats.push_back({.id = static_cast<std::uint8_t>(id), .value = value});
+			}
+		}
+		const auto higher = [](const net::statistics_row& left, const net::statistics_row& right)
+		{ return left.value != right.value ? left.value > right.value : left.key < right.key; };
+		for (const auto& [table, rows] : totals.tables)
+		{
+			if (table == 0 || table >= statistic_table_slots)
+			{
+				continue;
+			}
+			net::statistics_table_entry entry{.table_id = static_cast<std::uint8_t>(table)};
+			for (const auto& [key, value] : rows)
+			{
+				if (value != 0)
+				{
+					entry.rows.push_back({.key = key, .value = value});
+				}
+			}
+			if (entry.rows.size() > net::max_statistics_rows_per_table)
+			{
+				// The highest values stay; ties go to the lower key, then the rows go back into key order.
+				const auto cut = entry.rows.begin() + static_cast<std::ptrdiff_t>(net::max_statistics_rows_per_table);
+				std::ranges::nth_element(entry.rows, cut, higher);
+				entry.rows.erase(cut, entry.rows.end());
+				std::ranges::sort(entry.rows, {}, &net::statistics_row::key);
+			}
+			if (!entry.rows.empty())
+			{
+				block.tables.push_back(std::move(entry));
+			}
+		}
+		return block;
+	}
+
 	// --- the writer thread ---
 
 	bool player_statistics_store::move_aside_on_writer(const std::filesystem::path& file, std::int64_t character_id)
@@ -659,7 +786,7 @@ namespace hb::server
 		return move_aside_on_writer(file, character_id) ? file_read::replaced : file_read::unreadable;
 	}
 
-	void player_statistics_store::load_on_writer(std::int64_t character_id, int kept)
+	void player_statistics_store::load_on_writer(std::int64_t character_id, int kept, std::uint64_t session_id)
 	{
 		statistics_document document;
 		document.character_id = character_id;
@@ -686,14 +813,21 @@ namespace hb::server
 			log::info("statistics: character {} had session {} still open (a crash) - closed as of its last flush",
 			          character_id, closed_id);
 		}
+		// The lifetime as read (empty when unreadable or replaced): the tick adds this session's changes to it.
+		{
+			const std::lock_guard lock(m_loaded_mutex);
+			m_loaded.push_back({.character_id = character_id, .session_id = session_id, .lifetime = document.lifetime});
+			m_loaded_waiting.store(true, std::memory_order_release);
+		}
 		m_documents[character_id] = std::move(document);
 	}
 
-	statistics_document& player_statistics_store::document_on_writer(std::int64_t character_id, int kept)
+	statistics_document& player_statistics_store::document_on_writer(std::int64_t character_id, int kept,
+	                                                                  std::uint64_t session_id)
 	{
 		if (!m_documents.contains(character_id))
 		{
-			load_on_writer(character_id, kept); // only if its load never ran: begin always queues one first
+			load_on_writer(character_id, kept, session_id); // only if its load never ran: begin always queues one first
 		}
 		return m_documents[character_id];
 	}

@@ -66,6 +66,8 @@ namespace hb::server
 		constexpr double state_save_low_seconds = 5.0; // below it every script state file is rewritten near constantly
 		constexpr double statistics_flush_low_seconds = 5.0; // below it every online statistics is rewritten near constantly
 		constexpr double statistics_sessions_kept_high = 100.0; // each kept session is a whole block in the player's file
+		constexpr double statistics_push_low_seconds = 1.0;  // play time moves in whole seconds: faster shows nothing new
+		constexpr double statistics_push_high_seconds = 60.0; // past a minute an open tab reads as stale
 		constexpr double ground_lifetime_low_ms = 1000.0;
 		// The limit's top (user, 2026-10-14): what one inventory snapshot frame carries (HB-0282).
 		constexpr double bag_slots_high = static_cast<double>(hb::shared::net::max_inventory_items);
@@ -692,6 +694,11 @@ namespace hb::server
 			                          "How often each online player's statistics file is rewritten; logout and a clean "
 			                          "shutdown write it too. A crash loses at most this much.",
 			                          "seconds"));
+			keys.push_back(number_key("statistics.push_seconds", statistics.push_seconds, statistics_push_low_seconds,
+			                          statistics_push_high_seconds, reload_class::live,
+			                          "How often a player's open Statistics tab is refreshed, only when something "
+			                          "changed; opening the tab again sooner waits for the next refresh.",
+			                          "seconds"));
 			keys.push_back(integer_key("statistics.sessions_kept", statistics.sessions_kept, 0.0,
 			                           statistics_sessions_kept_high, reload_class::live,
 			                           "Closed sessions each player's statistics keeps, newest first; the oldest past it is "
@@ -900,6 +907,7 @@ namespace hb::server
 		const nlohmann::json& statistics = block("statistics");
 		built.statistics.flush_seconds = statistics.value("flush_seconds", built.statistics.flush_seconds);
 		built.statistics.sessions_kept = statistics.value("sessions_kept", built.statistics.sessions_kept);
+		built.statistics.push_seconds = statistics.value("push_seconds", built.statistics.push_seconds);
 
 		const nlohmann::json& shop = block("shop");
 		hb::shared::game::shop_rates& rates = built.shop;

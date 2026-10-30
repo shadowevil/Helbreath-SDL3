@@ -5,11 +5,13 @@
 #include "shared/game/item.h"
 #include "shared/game/object_footprint.h"
 #include "shared/game/spell_magnitude.h"
+#include "shared/game/statistics.h"
 #include "shared/net/message.h"
 #include "shared/util/claude_testing.h" // DEF_CLAUDE_TESTING: the debug_status_request harness
 
 #include <array>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <span>
 #include <string>
@@ -270,6 +272,9 @@ namespace hb::shared::net
 		jail_status = 0x0239, // server -> the JAILED PLAYER ALONE: seconds left on the jail lock, or the release countdown (phase byte)
 		// HB-0770 (layout at the struct). Id MEASURED free on 2026-10-28.
 		combat_stats = 0x023A, // server -> the OWNER ONLY: hit ratio, dodge, defense per location, absorb, block, crit
+		// HB-0794 (layouts at the structs). Ids MEASURED free on 2026-10-30.
+		statistics_request = 0x023B,  // client: my Statistics tab opened (subscribe 1) or closed (0)
+		statistics_snapshot = 0x023C, // server -> the OWNER ONLY: the session's and the lifetime statistics
 #ifdef DEF_CLAUDE_TESTING
 		// Debug-only id. Every id is explicit, so Release keeps every other id unchanged. Compiled on both sides in
 		// Debug builds only.
@@ -979,6 +984,95 @@ namespace hb::shared::net
 		[[nodiscard]] bool operator==(const combat_stats&) const = default;
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<combat_stats> deserialize(const message& received);
+	};
+
+	// HB-0794: the player statistics on the wire. Ids are hb::shared::game::statistic / statistic_table; zero values
+	// are never sent. A block: u8 stat_count, {u8 id, u64 value}..., u8 table_count, {u8 table_id, u16 row_count,
+	// {u32 key, u64 value}...}... (little-endian). A table keeps its highest-valued rows past the row cap.
+	inline constexpr std::size_t max_statistics_stats_per_block = 64;
+	inline constexpr std::size_t max_statistics_tables_per_block = 9;
+	inline constexpr std::size_t max_statistics_rows_per_table = 200;
+	inline constexpr std::size_t statistics_count_wire_size = 1;        // the u8 stat_count and table_count
+	inline constexpr std::size_t statistics_stat_wire_size = 9;         // u8 id + u64 value
+	inline constexpr std::size_t statistics_table_header_wire_size = 3; // u8 table_id + u16 row_count
+	inline constexpr std::size_t statistics_row_wire_size = 12;         // u32 key + u64 value
+	inline constexpr std::size_t statistics_blocks_per_snapshot = 2;    // the session, then the lifetime
+	inline constexpr std::size_t statistics_block_max_wire_size =
+		statistics_count_wire_size + max_statistics_stats_per_block * statistics_stat_wire_size +
+		statistics_count_wire_size +
+		max_statistics_tables_per_block *
+			(statistics_table_header_wire_size + max_statistics_rows_per_table * statistics_row_wire_size);
+	static_assert(message_id_size + statistics_blocks_per_snapshot * statistics_block_max_wire_size <= max_payload_size,
+	              "a statistics snapshot of two full blocks must fit one frame");
+	static_assert(max_statistics_stats_per_block <= std::numeric_limits<std::uint8_t>::max() &&
+	                  max_statistics_tables_per_block <= std::numeric_limits<std::uint8_t>::max() &&
+	                  max_statistics_rows_per_table <= std::numeric_limits<std::uint16_t>::max(),
+	              "the caps must fit the block's u8 and u16 counts");
+	static_assert(hb::shared::game::statistic_slots - 1 <= max_statistics_stats_per_block &&
+	                  hb::shared::game::statistic_table_slots - 1 <= max_statistics_tables_per_block,
+	              "every statistic id and table id must fit a block's caps");
+
+	struct statistics_stat_entry
+	{
+		std::uint8_t id = 0; // hb::shared::game::statistic
+		std::uint64_t value = 0;
+
+		[[nodiscard]] bool operator==(const statistics_stat_entry&) const = default;
+	};
+
+	struct statistics_row
+	{
+		std::uint32_t key = 0; // what the table's key names (a creature, item, spell or map id)
+		std::uint64_t value = 0;
+
+		[[nodiscard]] bool operator==(const statistics_row&) const = default;
+	};
+
+	struct statistics_table_entry
+	{
+		std::uint8_t table_id = 0; // hb::shared::game::statistic_table
+		std::vector<statistics_row> rows;
+
+		[[nodiscard]] bool operator==(const statistics_table_entry&) const = default;
+	};
+
+	struct statistics_block
+	{
+		std::vector<statistics_stat_entry> stats;
+		std::vector<statistics_table_entry> tables;
+
+		[[nodiscard]] bool operator==(const statistics_block&) const = default;
+	};
+
+	// Client -> server (HB-0794): the Statistics tab opened (subscribe 1: send now, then pushes while it stays open) or
+	// closed (0). Layout: u8 subscribe. The server refuses any other value.
+	struct statistics_request
+	{
+		static constexpr message_id id = message_id::statistics_request;
+
+		static constexpr std::uint8_t unsubscribe_value = 0;
+		static constexpr std::uint8_t subscribe_value = 1;
+
+		std::uint8_t subscribe = subscribe_value;
+
+		[[nodiscard]] bool operator==(const statistics_request&) const = default;
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<statistics_request> deserialize(const message& received);
+	};
+
+	// Server -> the OWNER ONLY (HB-0794): the current session's statistics, then the lifetime's, as they stand now
+	// (written plus not yet written). Layout: block session, block lifetime (statistics_block above); the session block
+	// is empty when no session is open. Deserialize refuses a count over a cap, a short body and trailing bytes.
+	struct statistics_snapshot
+	{
+		static constexpr message_id id = message_id::statistics_snapshot;
+
+		statistics_block session;
+		statistics_block lifetime;
+
+		[[nodiscard]] bool operator==(const statistics_snapshot&) const = default;
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<statistics_snapshot> deserialize(const message& received);
 	};
 
 	// Server -> every in-world session (HB-0751): the active holiday changed (date rollover or the GM /holiday). Layout:
@@ -1976,8 +2070,6 @@ namespace hb::shared::net
 	// the only locale today (the client sends it in every cache_sync_request; the server pushes it). enUS is
 	// the authoring default; multi-locale is a later slice that keys the loc_* resources per locale.
 	inline constexpr std::string_view cache_default_locale = "enUS";
-	// how many resources one cache handshake may name (well above the v1 set; the count rides as a u8)
-	inline constexpr std::size_t max_cache_resources = 32;
 	// a single resource's canonical bytes are length-prefixed by a u32; this bounds one blob well above any
 	// real content size (all localized text for a namespace is a few KB) while capping a malformed length.
 	inline constexpr std::size_t max_cache_blob_size = 1u << 20; // 1 MiB
@@ -2050,7 +2142,20 @@ namespace hb::shared::net
 		// SUPPLIED by the world server from the flags it applied, never rebuilt from hb_world. Keyed on the map's OWN
 		// id, so maps that share a layout flag independently.
 		map_tile_flags = 29,
+		// structure (HB-0794): every hb_world map, id -> raw internal name (serialize_map_roster_blob) - world-enter
+		// phase. The name keys loc_map ('map.<name>.name'), so a client can name a map it only knows by id.
+		map_roster = 30,
+		// NOT a resource: one past the highest id, so max_cache_resources follows the enum. A new resource goes
+		// ABOVE this line with the next id; this stays last and unnumbered.
+		id_end,
 	};
+	// The first resource id (0 is never one): every id from here to id_end is a resource.
+	inline constexpr std::uint16_t cache_resource_first_id = 1;
+	// How many resources one cache handshake or batch may name: every resource there is, once each.
+	inline constexpr std::size_t max_cache_resources =
+		static_cast<std::size_t>(cache_resource::id_end) - cache_resource_first_id;
+	static_assert(max_cache_resources <= std::numeric_limits<std::uint8_t>::max(),
+	              "every cache resource must fit the handshake's u8 count");
 	// Whether a resource is a per-locale localization slice. An explicit list: the old id bands (structure 1..9,
 	// strings 10..19) ran out, so the id alone no longer says.
 	[[nodiscard]] constexpr bool is_localized_cache_resource(cache_resource resource)
@@ -2218,6 +2323,17 @@ namespace hb::shared::net
 		std::uint16_t walk_ms = 0;    // HB-0394: one walk step (one tile) in ms; 0 = the shared default walk
 	};
 
+	// One MAP as the map_roster cache carries it (HB-0794): its id and raw internal name, which keys loc_map. Every
+	// row of hb_world maps, sorted by id. Layout: u16 count, then {u32 map_id, string map_name}; a name over
+	// map_name_size is refused by the parse (the loader never sends one).
+	struct map_roster_cache_row
+	{
+		std::uint32_t map_id = 0; // hb_world maps(id)
+		std::string map_name;     // maps.internal_name, raw; <= map_name_size
+
+		[[nodiscard]] bool operator==(const map_roster_cache_row&) const = default;
+	};
+
 	// One STATUS as the status_effects cache carries it (spells.md 4.39): what a client must DISPLAY and no more;
 	// the gates (blocks_move / blocks_cast / speed) stay server-only. Sorted by id.
 	struct status_effect_cache_row
@@ -2371,6 +2487,9 @@ namespace hb::shared::net
 	[[nodiscard]] item_catalog_cache parse_items_blob(std::span<const std::uint8_t> bytes);
 	[[nodiscard]] std::vector<std::uint8_t> serialize_creatures_blob(const std::vector<creature_cache_row>& rows);
 	[[nodiscard]] std::vector<creature_cache_row> parse_creatures_blob(std::span<const std::uint8_t> bytes);
+	// HB-0794: the map_roster resource. A corrupt blob, or a name over map_name_size, parses as no rows.
+	[[nodiscard]] std::vector<std::uint8_t> serialize_map_roster_blob(const std::vector<map_roster_cache_row>& rows);
+	[[nodiscard]] std::vector<map_roster_cache_row> parse_map_roster_blob(std::span<const std::uint8_t> bytes);
 	[[nodiscard]] std::vector<std::uint8_t> serialize_npc_dialogue_blob(const npc_dialogue_cache& data);
 	[[nodiscard]] npc_dialogue_cache parse_npc_dialogue_blob(std::span<const std::uint8_t> bytes);
 	[[nodiscard]] std::vector<std::uint8_t> serialize_spells_blob(const std::vector<spell_cache_row>& rows);

@@ -1717,6 +1717,9 @@ namespace hb::client
 		m_ambient.update(step_seconds, ambient_in, m_context.audio);
 		m_effects.update(step_seconds); // advance + retire any live effect-preview instances
 		m_spells.update(step_seconds);  // advance + retire any in-flight spell projectiles
+		// HB-0794: subscribe to the statistics pushes only while the Statistics tab shows (before the feed below)
+		const auto* statistics_sheet = m_dialogs.find_as<character_sheet_dialog>(dialog_id::character_sheet);
+		reconcile_statistics_subscription(statistics_sheet != nullptr && statistics_sheet->statistics_tab_open());
 		// feed the open Character window the live appearance + equipped items each frame.
 		if (auto* sheet = m_dialogs.find_as<character_sheet_dialog>(dialog_id::character_sheet))
 		{
@@ -1769,6 +1772,14 @@ namespace hb::client
 				{hb::shared::net::cache_resource::professions, hb::shared::net::cache_resource::loc_profession});
 			sheet->set_professions(m_context.content, m_profession_skills,
 			                       professions_roster + m_profession_skills_revision);
+			sheet->set_statistics(m_statistics_received ? &m_statistics : nullptr, m_statistics_revision);
+			// Time played syncs server -> client once per login (display only; nothing goes back to the server)
+			const std::uint64_t statistics_now_ms = server_now_ms();
+			if (m_statistics_received && !m_statistics_clock.set && statistics_now_ms != 0)
+			{
+				m_statistics_clock = statistics_view::anchor_from(m_statistics, statistics_now_ms);
+			}
+			sheet->set_statistics_clock(m_statistics_clock, statistics_now_ms, m_statistics_received_ms, m_map_id);
 		}
 		// feed the open Skills window the roster + the character's masteries; it rebuilds only when either moved
 		if (auto* skills = m_dialogs.find_as<skills_dialog>(dialog_id::skills))

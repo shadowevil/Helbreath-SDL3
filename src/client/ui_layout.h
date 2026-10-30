@@ -223,6 +223,24 @@ namespace hb::client
 	void draw_pane_box(renderer& target, const rect& area, const color& fill = ui_colors::pane_fill,
 	                   const color& border = ui_colors::pane_border);
 
+	// HB-0794: a stat tile - a bordered card holding a small caption, one big value and an optional sub line, all
+	// left-aligned and shadowed (the Statistics tab's summary tiles). The faces are the owner's.
+	struct stat_tile_style
+	{
+		color fill = ui_colors::pane_fill;
+		color caption_ink = ui_colors::sheet_stat_label;
+		color value_ink = ui_colors::sheet_stat_value;
+		color sub_ink = ui_colors::secondary_ink;
+		color shadow = ui_colors::sheet_status_shadow;
+	};
+	inline constexpr int stat_tile_pad_x = 6;
+	inline constexpr int stat_tile_pad_y = 4;
+	// the height that seats the three lines in these faces, with the pad above and below
+	[[nodiscard]] int stat_tile_height(font& caption_face, font& value_face, font& sub_face);
+	// an empty `sub` leaves its line blank
+	void draw_stat_tile(renderer& target, const rect& tile, font& caption_face, std::string_view caption, font& value_face,
+	                    std::string_view value, font& sub_face, std::string_view sub, const stat_tile_style& style = {});
+
 	// HB-0560: the 1px rule along the top of a window's footer band, `footer` wide
 	void draw_footer_rule(renderer& target, const rect& footer);
 	inline constexpr int footer_rule_thickness = 1;

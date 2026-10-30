@@ -677,6 +677,9 @@
     <ClCompile Include="profession_page.cpp">
       <Filter>helbreath\dialogs\character</Filter>
     </ClCompile>
+    <ClCompile Include="statistics_view.cpp">
+      <Filter>helbreath\dialogs\character</Filter>
+    </ClCompile>
     <ClCompile Include="shop_confirm_dialog.cpp">
       <Filter>helbreath\dialogs\shop</Filter>
     </ClCompile>
@@ -1154,6 +1157,9 @@
       <Filter>helbreath\dialogs\character</Filter>
     </ClInclude>
     <ClInclude Include="profession_page.h">
+      <Filter>helbreath\dialogs\character</Filter>
+    </ClInclude>
+    <ClInclude Include="statistics_view.h">
       <Filter>helbreath\dialogs\character</Filter>
     </ClInclude>
     <ClInclude Include="shop_confirm_dialog.h">

@@ -864,6 +864,14 @@ namespace hb::server
 			double next_traveler_cap_notice_seconds = 0.0;
 			// HB-0794: the statistics session this connection's world entry started (0 = none); its logout ends only that.
 			std::uint64_t statistics_session_id = 0;
+			// HB-0794: the owner's Statistics tab is open (statistics_request 1); pushes run only while it is. Ended by
+			// statistics_request 0 and by leaving the world.
+			bool statistics_subscribed = false;
+			// A snapshot is owed whatever moved: a subscribe inside the rate limit, or one waiting for the lifetime read.
+			bool statistics_owed = false;
+			// The view revision the owner last received, and when (monotonic seconds; < 0 = never).
+			std::uint64_t statistics_sent_revision = 0;
+			double statistics_sent_at = -1.0;
 			// Pre-entry watchdog: a FIXED deadline from accept, never refreshed; only enter_request_received
 			// retires it.
 			double accepted_at_seconds = 0.0;
@@ -1987,6 +1995,16 @@ namespace hb::server
 		void statistics_note_gold_spent(const client_session& session, int currency_item_id, std::int64_t amount);
 		// HB-0794: a player death by its killing blow's cause.
 		void statistics_note_death(const client_session& victim, const health_source& source, bool self_inflicted);
+		// HB-0794 statistics_request: the Statistics tab opened (a snapshot now, at most one per push interval) or
+		// closed (the pushes stop). Any other value is refused.
+		void handle_statistics_request(client_session& session, const hb::shared::net::statistics_request& request,
+		                               double now);
+		// One statistics_snapshot to the owner, unless `owed` is false and nothing moved since the last; a session
+		// whose lifetime read has not landed stays owed. False when nothing was sent.
+		bool send_statistics_snapshot(client_session& session, double now);
+		// The bundled pass: every push_seconds one snapshot per subscriber whose statistics moved (or is owed); between
+		// passes only the owed ones a lifetime read just reached.
+		void flush_statistics_pushes(double now);
 		// Asks the config watcher on its own timer and swaps in what it returns.
 		void poll_config_reload(double now);
 		// --- the script files and text (HB-0395; world_runtime.cpp) ---
@@ -4520,7 +4538,8 @@ namespace hb::server
 		// HB-0751: holiday_changed reaches entered sessions alone and only on a change; every /holiday branch.
 		[[nodiscard]] static bool self_test_holidays(hb::shared::db::database& world, map_service& maps);
 		// HB-0794: the player statistics - taps, session close, replayed close, crash close, the kept-sessions cap, play
-		// time, the boot sweep and the file round trip, on files under .claude/scratch/server.
+		// time, the boot sweep and the file round trip, on files under .claude/scratch/server; then the 0x023B / 0x023C
+		// wire, the owner's view (file + handed over + unflushed) and the Statistics tab's push rules.
 		[[nodiscard]] static bool self_test_player_statistics(hb::shared::db::database& world, map_service& maps);
 		// HB-0732: the spell_forgotten wire; the bot grant (role, resolve, blob, its re-send) and its target guard;
 		// /setlevel caps and resets, /setstats bounds and budget, /learnspell gates, force and all, /forgetspell.
@@ -6130,6 +6149,7 @@ namespace hb::server
 		// Preload tickets waiting on their barrier; a preload_cancel removes one so its completion reserves nothing.
 		std::unordered_set<std::string> m_deferred_preloads;
 		double m_last_durability_flush_seconds = 0.0; // monotonic time of the last dirty-durability flush
+		double m_last_statistics_push_seconds = 0.0;  // HB-0794: monotonic time of the last bundled statistics pass
 
 		// --- the spell beat schedule in flight ---
 		// Casts whose beats are still arriving (spells.md 4.4a); short-lived, retired by advance_pending_casts.

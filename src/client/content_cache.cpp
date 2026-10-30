@@ -88,6 +88,8 @@ namespace hb::client
 			return "object_footprints";
 		case net::cache_resource::map_tile_flags:
 			return "map_tile_flags";
+		case net::cache_resource::map_roster:
+			return "map_roster";
 		case net::cache_resource::gameobject_interactions:
 			return "gameobject_interactions";
 		case net::cache_resource::loc_archetype:
@@ -320,6 +322,9 @@ namespace hb::client
 			break;
 		case net::cache_resource::map_tile_flags:
 			rebuild_map_tile_flags();
+			break;
+		case net::cache_resource::map_roster:
+			rebuild_map_roster();
 			break;
 		case net::cache_resource::appearance_colors:
 			rebuild_appearance_colors();
@@ -673,6 +678,27 @@ namespace hb::client
 		{
 			m_map_tile_flags.insert_or_assign(map.map_id, std::move(map.rows));
 		}
+	}
+
+	void content_cache::rebuild_map_roster()
+	{
+		m_map_names.clear();
+		const std::vector<std::uint8_t>* bytes = bytes_of(net::cache_resource::map_roster);
+		if (bytes == nullptr)
+		{
+			return;
+		}
+		// a corrupt blob parses as no rows: the Travel rows then show their ids
+		for (net::map_roster_cache_row& row : net::parse_map_roster_blob(*bytes))
+		{
+			m_map_names.insert_or_assign(row.map_id, std::move(row.map_name));
+		}
+	}
+
+	const std::string* content_cache::map_name_of(std::uint32_t map_id) const
+	{
+		const auto found = m_map_names.find(map_id);
+		return found != m_map_names.end() ? &found->second : nullptr;
 	}
 
 	void content_cache::rebuild_npc_dialogue()

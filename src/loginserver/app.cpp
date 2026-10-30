@@ -1373,6 +1373,8 @@ namespace hb::server::login
 		                          hb::shared::net::cache_resource::loc_map,
 		                          hb::shared::net::cache_resource::appearance_colors,
 		                          hb::shared::net::cache_resource::animation};
+		static_assert(owned.size() <= hb::shared::net::max_cache_resources,
+		              "the login cache cannot own more resources than the enum names");
 		const std::array locales = {std::string(hb::shared::net::cache_default_locale)};
 		if (!login_cache.load(world_db, owned, locales))
 		{

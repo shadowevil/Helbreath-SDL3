@@ -31,6 +31,30 @@ namespace hb::client
 		draw_outline(target, area, border);
 	}
 
+	int stat_tile_height(font& caption_face, font& value_face, font& sub_face)
+	{
+		return 2 * stat_tile_pad_y + caption_face.get_line_height() + value_face.get_line_height() +
+		       sub_face.get_line_height();
+	}
+
+	void draw_stat_tile(renderer& target, const rect& tile, font& caption_face, std::string_view caption, font& value_face,
+	                    std::string_view value, font& sub_face, std::string_view sub, const stat_tile_style& style)
+	{
+		draw_pane_box(target, tile, style.fill);
+		const int x = tile.x + stat_tile_pad_x;
+		int y = tile.y + stat_tile_pad_y;
+		target.push_clip(tile);
+		caption_face.draw_text_shadowed(target, caption, x, y, style.caption_ink, style.shadow);
+		y += caption_face.get_line_height();
+		value_face.draw_text_shadowed(target, value, x, y, style.value_ink, style.shadow);
+		y += value_face.get_line_height();
+		if (!sub.empty())
+		{
+			sub_face.draw_text_shadowed(target, sub, x, y, style.sub_ink, style.shadow);
+		}
+		target.pop_clip();
+	}
+
 	void draw_footer_rule(renderer& target, const rect& footer)
 	{
 		target.fill_rect(rect{footer.x, footer.y, footer.width, footer_rule_thickness}, ui_colors::footer_rule);
@@ -722,7 +746,11 @@ namespace hb::client
 			                      sub_w, sub_progress_thickness},
 			                 palette.sub_progress);
 		}
-		stroke_rounded_rect(target, track, radius, palette.rim);
+		// a bar too thin for a rim and a fill inside it (the 2 px thin size) is all rim: skip the rim, keep the fill
+		if (track.height > 2 * bar_rim_thickness)
+		{
+			stroke_rounded_rect(target, track, radius, palette.rim);
+		}
 		if (!centre_label.empty() && readout_font != nullptr)
 		{
 			readout_font->draw_text_shadowed(target, centre_label,

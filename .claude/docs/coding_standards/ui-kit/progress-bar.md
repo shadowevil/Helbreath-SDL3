@@ -31,6 +31,7 @@ a pale sub-progress line along the bottom inside the track.
   shadowed (`ui_colors::text_shadow`) in the palette's readout ink, so it reads over fill and empty track alike
   (`profession_page.cpp`).
 - `progress_bar_palette{track, rim, fill_top, fill_bottom, highlight, sub_progress, readout}`.
+- A bar with no room inside its rim (`thin`, 2 px) draws no rim, so its fill shows; `normal` and up keep the rim.
 
 ## Example
 

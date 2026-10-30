@@ -232,6 +232,7 @@
     <ClCompile Include="path_choice_dialog.cpp" />
     <ClCompile Include="attribute_page.cpp" />
     <ClCompile Include="profession_page.cpp" />
+    <ClCompile Include="statistics_view.cpp" />
     <ClCompile Include="shop_confirm_dialog.cpp" />
     <ClCompile Include="settings_catalog.cpp" />
     <ClCompile Include="settings_controls.cpp" />
@@ -423,6 +424,7 @@
     <ClInclude Include="path_choice_dialog.h" />
     <ClInclude Include="attribute_page.h" />
     <ClInclude Include="profession_page.h" />
+    <ClInclude Include="statistics_view.h" />
     <ClInclude Include="shop_confirm_dialog.h" />
     <ClInclude Include="settings_screen.h" />
     <ClInclude Include="ui_colors.h" />

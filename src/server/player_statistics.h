@@ -2,15 +2,19 @@
 
 #include "atomic_file_writer.h"
 
+#include "shared/game/statistics.h"
+#include "shared/net/protocol.h"
 #include "shared/util/claude_testing.h"
 #include "shared/util/unix_time.h"
 
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <map>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -21,66 +25,17 @@
 // THE PLAYER STATISTICS (HB-0794, plan player_statistics.md): per character, what it did - lifetime totals, the session in
 // progress and its last few closed sessions - in one file, <assets>/data/statistics/players/<character_id>.json. The
 // tick only counts (one array or hash increment per tap); a writer thread owns the files and the lifetime totals,
-// and every write is one atomic whole-file rewrite, so lifetime and session never disagree after a crash.
+// and every write is one atomic whole-file rewrite, so lifetime and session never disagree after a crash. For the
+// owner's Statistics tab the tick keeps the lifetime read at entry plus what it handed over, and never reads a file.
 
 namespace hb::server
 {
 
-	// Stat ids (the file's "stats" pairs). Append only: an id is never reused or renumbered.
-	enum class statistic : std::uint8_t
-	{
-		creature_kills = 1,           // creatures this character was credited with killing (credit_creature_kill)
-		experience_gained = 2,        // experience banked from play (a GM or test grant is not counted)
-		deaths_by_creature = 3,       // deaths whose killing blow came from a creature
-		deaths_by_player = 4,         // deaths whose killing blow came from another player
-		deaths_other = 5,             // any other death (own field or spell, a debug kill)
-		gold_gained = 6,              // gold into the purse: pickups, sales, level gold (no GM grants)
-		gold_spent = 7,               // gold out of the purse through any debit: shops, fees, postage, mailed gold
-		player_kills = 8,             // other players this character killed (self-harm excluded)
-		seconds_played = 9,           // wall-clock seconds in the world
-		tiles_traversed = 10,         // accepted steps, walked or run; warps and map moves never count
-		tiles_run = 11,               // the run share of tiles_traversed
-		gold_picked_up = 12,          // gold picked up from the ground (also inside gold_gained)
-		levels_gained = 13,           // levels reached through play
-		damage_dealt_creatures = 14,  // HP this character took off creatures
-		damage_dealt_players = 15,    // HP this character took off other players
-		damage_taken_creatures = 16,  // HP this character lost to creatures
-		damage_taken_players = 17,    // HP this character lost to other players
-		physical_hits = 18,           // melee swings and arrows that landed
-		physical_misses = 19,         // melee swings and arrows that missed, were dodged or were blocked
-		critical_hits = 20,           // landed critical swings and arrows (also inside physical_hits)
-		gold_from_selling = 21,       // gold a shop paid for sales (also inside gold_gained)
-		gold_spent_buying = 22,       // gold paid to shops for wares and buy-backs (also inside gold_spent)
-		mail_sent = 23,               // letters sent to players
-		mail_opened = 24,             // letters opened for the first time (the received count)
-		map_changes = 25,             // warps onto another map (teleport tile, revive, recall)
-		chat_lines = 26,              // chat lines delivered, whispers included (a count only, never the text)
-		stat_points_spent = 27,       // stat points allocated
-		fishing_casts = 28,           // casts that put a line in the water
-		fishing_catches = 29,         // fish landed
-		revives = 30,                 // revives after a death
-		recalls = 31,                 // recalls to town
-		crafts_succeeded = 32,        // cooking crafts that produced their output
-		crafts_failed = 33,           // cooking crafts that failed their roll
-		blows_dodged = 34,            // physical blows this character dodged
-		blows_blocked = 35,           // physical blows this character blocked
-		sessions = 36,                // world entries (lifetime only means anything; a session holds 1)
-	};
-	inline constexpr std::size_t statistic_slots = 37; // one past the highest id
-
-	// Table ids (the file's "tables"): each holds [key, value] rows. Append only.
-	enum class statistic_table : std::uint8_t
-	{
-		kills_by_creature = 1,       // key creature id (hb_world creatures.id): kills credited
-		item_uses = 2,               // key item id: successful uses or consumes
-		spells_cast = 3,             // key spell id: casts that resolved (mana paid)
-		gathered = 4,                // key item id: units fished, mined or chopped
-		crafted = 5,                 // key item id: units cooked
-		seconds_on_map = 6,          // key map id (hb_world maps.id): seconds spent there; sums to seconds_played
-		damage_to_creature = 7,      // key creature id: HP taken off that kind of creature
-		deaths_to_creature = 8,      // key creature id: deaths whose killing blow it struck
-	};
-	inline constexpr std::size_t statistic_table_slots = 9; // one past the highest id
+	// The ids live in shared/game/statistics.h (the client labels them); the server names them unqualified.
+	using statistic = hb::shared::game::statistic;
+	using statistic_table = hb::shared::game::statistic_table;
+	using hb::shared::game::statistic_slots;
+	using hb::shared::game::statistic_table_slots;
 
 	// What the tick counts: stats by id, tables by id then key.
 	struct statistics_tally
@@ -96,6 +51,7 @@ namespace hb::server
 		std::map<std::uint32_t, std::map<std::uint32_t, std::uint64_t>> tables;
 
 		void add(const statistics_tally& tally);
+		void add(const statistics_totals& totals);
 		[[nodiscard]] std::uint64_t stat(statistic id) const;
 		[[nodiscard]] std::uint64_t row(statistic_table table, std::uint32_t key) const;
 	};
@@ -128,6 +84,7 @@ namespace hb::server
 	{
 		double flush_seconds = 60.0; // how often an online character's statistics file is rewritten
 		int sessions_kept = 5;       // closed sessions each file keeps, newest first
+		double push_seconds = 10.0;  // HB-0794: how often an open Statistics tab is refreshed, when anything moved
 
 		[[nodiscard]] bool operator==(const statistics_tuning&) const = default;
 	};
@@ -142,6 +99,22 @@ namespace hb::server
 		{
 			return {hb::shared::util::now_unix_millis(), std::chrono::steady_clock::now()};
 		}
+	};
+
+	// What a character's statistics stand at for its owner (statistics_snapshot): the file's totals plus every change
+	// since, handed to the writer or not.
+	struct statistics_view
+	{
+		statistics_totals session;
+		statistics_totals lifetime;
+		std::uint64_t revision = 0; // moves with every count (play time excepted); equal means nothing changed
+	};
+
+	enum class statistics_view_state : std::uint8_t
+	{
+		offline, // no session open: nothing counted
+		loading, // the session runs, but the writer has not read the lifetime from the file yet
+		ready,   // the view is filled
 	};
 
 	class player_statistics_store
@@ -192,6 +165,18 @@ namespace hb::server
 		void set_sessions_kept(int kept) { m_sessions_kept = kept; }
 		// Blocks until the writer has landed every file.
 		void drain() { m_writer.drain(); }
+
+		// --- the owner's view (HB-0794), on the tick; no file is touched ---
+		// Takes the lifetimes the writer read at world entry into their live sessions. Any caller may (a view does).
+		void take_loaded();
+		// Takes the waiting reads, then true when any reached a live session since the last call, whoever took it:
+		// the flush pass's cue to send the owed snapshots that were waiting for a read.
+		[[nodiscard]] bool take_landed();
+		// The character's statistics now, play time accrued first; `out` is filled only when ready.
+		[[nodiscard]] statistics_view_state view(std::int64_t character_id, const statistics_time& now,
+		                                         statistics_view& out);
+		// The wire block of `totals`: known ids only, zero values omitted, each table's highest rows up to the cap.
+		[[nodiscard]] static hb::shared::net::statistics_block wire_block_of(const statistics_totals& totals);
 #ifdef DEF_CLAUDE_TESTING
 		[[nodiscard]] bool is_live(std::int64_t character_id) const { return m_live.contains(character_id); }
 #endif
@@ -214,6 +199,18 @@ namespace hb::server
 			std::int64_t map_id = 0;
 			std::chrono::steady_clock::time_point accrued_until{}; // play time is counted up to here
 			bool dirty = false;
+			// HB-0794: the view's sources. Everything handed to the writer this session (the session block, less the
+			// unflushed part), the lifetime the writer read at entry (nullopt until it lands), and a change counter.
+			statistics_totals handed_over;
+			std::optional<statistics_totals> lifetime_at_entry;
+			std::uint64_t revision = 0;
+		};
+		// A lifetime the writer read for a world entry, on its way to the tick (m_loaded).
+		struct loaded_lifetime
+		{
+			std::int64_t character_id = 0;
+			std::uint64_t session_id = 0;
+			statistics_totals lifetime;
 		};
 		// What a read of a character's file found.
 		enum class file_read : std::uint8_t
@@ -230,10 +227,11 @@ namespace hb::server
 		void hand_over(std::int64_t character_id, live_statistics& live, const statistics_time& now, bool closing);
 
 		// --- the writer thread only ---
-		void load_on_writer(std::int64_t character_id, int kept);
+		// Reads the file, closes a crash's leftover session, and posts the lifetime to the tick for `session_id`.
+		void load_on_writer(std::int64_t character_id, int kept, std::uint64_t session_id);
 		[[nodiscard]] file_read read_on_writer(std::int64_t character_id, statistics_document& document);
 		[[nodiscard]] bool move_aside_on_writer(const std::filesystem::path& file, std::int64_t character_id);
-		statistics_document& document_on_writer(std::int64_t character_id, int kept);
+		statistics_document& document_on_writer(std::int64_t character_id, int kept, std::uint64_t session_id);
 		void write_on_writer(const statistics_document& document);
 		void sweep_on_writer(const std::unordered_map<std::int64_t, std::int64_t>& existing);
 
@@ -248,6 +246,11 @@ namespace hb::server
 		std::unordered_map<std::int64_t, statistics_document> m_documents;
 		std::unordered_set<std::int64_t> m_read_only;
 		std::unordered_map<std::int64_t, std::int64_t> m_created_at;
+		// The one hand-off writer -> tick: loaded lifetimes, under the mutex; the flag lets the tick skip the lock.
+		std::mutex m_loaded_mutex;
+		std::vector<loaded_lifetime> m_loaded;
+		std::atomic<bool> m_loaded_waiting{false};
+		bool m_landed_unasked = false; // the tick's: a read reached a live session since take_landed last asked
 		atomic_file_writer m_writer{std::string(writer_label)}; // last: stopped first, after the state it reads
 	};
 

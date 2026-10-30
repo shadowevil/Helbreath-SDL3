@@ -33,7 +33,26 @@ Design: `.claude/design/plans/player_statistics.md`. Ticket HB-0794. Built as th
   - the sweep and its guards;
   - broken and reused-id files;
   - the second-connection guard.
-  The world self-test passes (`world_self_test_verify.py`, after the rename).
+  - the statistics wire, the `map_roster` codec and the cache count;
+  - the view (written totals plus the unflushed change, play time not moving the revision, a landed read reported once);
+  - the subscription (rate limit, change-only pushes, close, a refused value, the logout reset).
+  The world self-test passes (`world_self_test_verify.py`).
+- HB-0794 wire: `statistics_request` (0x023B, client to server, u8 subscribe: 1 tab open, 0 closed, anything else logged and ignored) and `statistics_snapshot` (0x023C, owner only): a session block then a lifetime block, zero values left out, each table its 200 highest rows, at most 64 stats and 9 tables per block. The stat and table ids moved to `shared/game/statistics.h`.
+- HB-0794 pushes: opening the tab sends a snapshot at once (at most one per interval however often it is opened); then one bundled pass every live `statistics.push_seconds` (default 10, range 1-60) pushes only to tabs whose counts changed. Play time alone is not a change: the client moves the time itself. Closing the tab, logging out, disconnecting or leaving the world ends the pushes and resets what was sent.
+- HB-0794 values are current with no file I/O on the tick: the writer hands the lifetime it read at world entry back through a locked queue, and the tick adds what it has handed over and what it has not. A character whose file cannot be read still sees this session's counts.
+- New world-enter cache resource `map_roster` (30): every map's id and raw internal name (the `loc_map` key), so the client can name a map it only knows by id.
+
+**Changed**
+- `max_cache_resources` comes from the `cache_resource` enum (trailing `id_end`, 30 today) instead of a fixed 32. Cache handshake and batch messages naming more resources than exist are refused on read and throw on send, never silently clipped. The world, login and client resource lists are checked against it at compile time; the client's full list must name every resource exactly once.
+
+### Client
+
+**Added**
+- HB-0794: a Statistics tab on Character Info (`statistics_view`): a This session / Lifetime switch (default This session), four summary tiles (time played, experience, gold gained, tiles walked, with per-hour rates derived on the client), a section dropdown (General, Bestiary, Combat, Spells, Items, Economy, Professions, Travel) and a scrolling list. Table rows sort highest first with names from the content cache (`#<id>` when unknown); Bestiary rows get a thin bar.
+- HB-0794: `statistics_request` goes out only when the tab is shown or hidden; the latest snapshot is kept in memory only. Time played syncs server to client once per login (anchored on the existing server clock) and advances locally; nothing is sent back.
+- `content_cache::map_name_of(map_id)` from the new `map_roster`; Travel rows resolve id -> raw name -> `loc_map`.
+- UI kit: `draw_stat_tile` / `stat_tile_height` / `stat_tile_style` in `ui_layout.h`, with its catalogue entry.
+- 59 lang keys (`charsheet.tab.statistics`, `statistics.*`) in `general.hba`.
 
 ### Tooling
 

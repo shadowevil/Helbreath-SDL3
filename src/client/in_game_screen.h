@@ -2419,6 +2419,16 @@ namespace hb::client
 		stat_state m_stats;
 		// HB-0770: the server's own resolve numbers for the Character sheet's Combat view (owner-only push)
 		hb::shared::net::combat_stats m_combat_stats{};
+		// HB-0794: the latest statistics_snapshot (memory only), pushed while the Character window's Statistics tab
+		// is showing; m_statistics_subscribed is what the server was last told, so the tab's state sends only edges
+		hb::shared::net::statistics_snapshot m_statistics;
+		bool m_statistics_received = false;
+		bool m_statistics_subscribed = false;
+		// the play time of the FIRST snapshot this login with the server clock then; later snapshots never move it
+		statistics_view::time_anchor m_statistics_clock;
+		std::uint64_t m_statistics_received_ms = 0; // server_now_ms() when the newest snapshot landed
+		std::uint64_t m_statistics_revision = 0;
+		void reconcile_statistics_subscription(bool tab_showing);
 #ifdef DEF_CLAUDE_TESTING
 		// What the journal last reported, so it emits deltas; entry reads as 0 -> the real value.
 		vitals m_journal_vitals;

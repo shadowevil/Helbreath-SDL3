@@ -313,6 +313,23 @@ namespace hb::client
 				}
 				continue;
 			}
+			// HB-0794: the Statistics tab's snapshot, kept in memory only (pushed while it is subscribed)
+			if (id == hb::shared::net::message_id::statistics_snapshot)
+			{
+				if (auto snapshot = hb::shared::net::statistics_snapshot::deserialize(incoming))
+				{
+					m_statistics = std::move(*snapshot);
+					m_statistics_received = true;
+					// anchor Time played at the moment of receipt (the first snapshot holding data), never on a later frame
+					m_statistics_received_ms = server_now_ms();
+					if (!m_statistics_clock.set && m_statistics_received_ms != 0)
+					{
+						m_statistics_clock = statistics_view::anchor_from(m_statistics, m_statistics_received_ms);
+					}
+					++m_statistics_revision;
+				}
+				continue;
+			}
 			// The server's holiday changed mid-session: store it and re-skin the loaded map's interior ground.
 			if (id == hb::shared::net::message_id::holiday_changed)
 			{
@@ -1856,4 +1873,23 @@ namespace hb::client
 			m_context.audio.play(sound_bindings::event("mastery_gain")); // 1999 E23, once per snapshot
 		}
 	}
+
+	// HB-0794: the server pushes statistics only while the Statistics tab is showing, so only the edges are sent. A
+	// fresh subscribe drops the held snapshot, so the tab shows its loading line, never a stale page.
+	void in_game_screen::reconcile_statistics_subscription(bool tab_showing)
+	{
+		if (tab_showing == m_statistics_subscribed || !m_networked)
+		{
+			return;
+		}
+		m_statistics_subscribed = tab_showing;
+		if (tab_showing)
+		{
+			m_statistics_received = false;
+		}
+		hb::shared::net::statistics_request request;
+		request.subscribe = tab_showing ? request.subscribe_value : request.unsubscribe_value;
+		m_connection.queue(request.serialize());
+	}
+
 } // namespace hb::client

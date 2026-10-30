@@ -1,4 +1,4 @@
 ## Your adventure, on record
 
 **Added**
-- The world now keeps statistics on what each character does: time played, kills (in total and by creature), experience, gold, deaths, distance walked, damage, fishing, cooking, the spells you cast and the items you use, and more. It holds your current session, your last five sessions and your whole life, ready for a future in-game view.
+- Your character window has a new Statistics tab. It shows your play time, experience, gold and distance walked for this session or your whole life, with per-hour rates, and lets you browse your kills by creature, combat, spells, items, economy, professions and the time spent on each map.

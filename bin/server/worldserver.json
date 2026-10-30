@@ -426,6 +426,8 @@
 	"statistics": {
 		// How often each online player's statistics file is rewritten; logout and a clean shutdown write it too. A crash loses at most this much. Unit: seconds. Range: 5 to 3600. [live]
 		"flush_seconds": 60.0,
+		// How often a player's open Statistics tab is refreshed, only when something changed; opening the tab again sooner waits for the next refresh. Unit: seconds. Range: 1 to 60. [live]
+		"push_seconds": 10.0,
 		// Closed sessions each player's statistics keeps, newest first; the oldest past it is dropped at the next close. Unit: sessions. Range: 0 to 100. [live]
 		"sessions_kept": 5
 	}

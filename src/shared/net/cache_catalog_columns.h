@@ -169,6 +169,14 @@ namespace hb::shared::net
 		static constexpr hb::shared::db::column_index item_id = position_of(names, "item_id");
 	};
 
+	// HB-0794: the map_roster resource's read of hb_world maps.
+	struct map_roster_columns
+	{
+		static constexpr auto names = std::to_array<std::string_view>({"id", "internal_name"});
+		static constexpr hb::shared::db::column_index id = position_of(names, "id");
+		static constexpr hb::shared::db::column_index internal_name = position_of(names, "internal_name");
+	};
+
 	struct creature_columns
 	{
 		static constexpr auto names =

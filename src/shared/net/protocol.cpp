@@ -9,6 +9,8 @@
 #include <array>
 #include <bit>
 #include <format>
+#include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace hb::shared::net
@@ -195,6 +197,33 @@ namespace hb::shared::net
 				return std::nullopt;
 			}
 			return value;
+		}
+
+		// read_message for fields that can refuse what they read (a count past its cap): false refuses the message.
+		template <typename message_type, typename read_fields_type>
+		std::optional<message_type> read_checked_message(const message& received, read_fields_type&& read_fields)
+		{
+			bool well_formed = true;
+			std::optional<message_type> value = read_message<message_type>(
+				received, [&well_formed, &read_fields](payload_reader& reader, auto& fields)
+			{
+				well_formed = read_fields(reader, fields);
+			});
+			if (!well_formed)
+			{
+				return std::nullopt;
+			}
+			return value;
+		}
+
+		// The send side of a cache message: naming more resources than exist is a bug, never clipped.
+		void require_cache_resource_count(std::size_t count, std::string_view what)
+		{
+			if (count > max_cache_resources)
+			{
+				throw std::length_error(std::string(what) + " names " + std::to_string(count) +
+				                        " resources, more than the " + std::to_string(max_cache_resources) + " there are");
+			}
 		}
 
 		// HB-0573: the build token rides LAST; a body too short for a whole v2 token (legacy, or a 12-byte v1 one) reads
@@ -3456,6 +3485,104 @@ namespace hb::shared::net
 		});
 	}
 
+	//----------------------------------------------------------------------------
+	// player statistics (HB-0794)
+	//----------------------------------------------------------------------------
+
+	namespace
+	{
+		// The block layout both directions share; counts past the caps are the caller's to refuse (serialize trims none).
+		void write_statistics_block(payload_writer& writer, const statistics_block& block)
+		{
+			writer.write_u8(static_cast<std::uint8_t>(block.stats.size()));
+			for (const statistics_stat_entry& stat : block.stats)
+			{
+				writer.write_u8(stat.id);
+				writer.write_u64(stat.value);
+			}
+			writer.write_u8(static_cast<std::uint8_t>(block.tables.size()));
+			for (const statistics_table_entry& table : block.tables)
+			{
+				writer.write_u8(table.table_id);
+				writer.write_u16(static_cast<std::uint16_t>(table.rows.size()));
+				for (const statistics_row& row : table.rows)
+				{
+					writer.write_u32(row.key);
+					writer.write_u64(row.value);
+				}
+			}
+		}
+
+		[[nodiscard]] bool read_statistics_block(payload_reader& reader, statistics_block& block)
+		{
+			const std::size_t stat_count = reader.read_u8();
+			if (stat_count > max_statistics_stats_per_block)
+			{
+				return false;
+			}
+			for (std::size_t i = 0; i < stat_count && reader.is_valid(); ++i)
+			{
+				statistics_stat_entry& stat = block.stats.emplace_back();
+				stat.id = reader.read_u8();
+				stat.value = reader.read_u64();
+			}
+			const std::size_t table_count = reader.read_u8();
+			if (table_count > max_statistics_tables_per_block)
+			{
+				return false;
+			}
+			for (std::size_t i = 0; i < table_count && reader.is_valid(); ++i)
+			{
+				statistics_table_entry& table = block.tables.emplace_back();
+				table.table_id = reader.read_u8();
+				const std::size_t row_count = reader.read_u16();
+				if (row_count > max_statistics_rows_per_table)
+				{
+					return false;
+				}
+				for (std::size_t row = 0; row < row_count && reader.is_valid(); ++row)
+				{
+					statistics_row& entry = table.rows.emplace_back();
+					entry.key = reader.read_u32();
+					entry.value = reader.read_u64();
+				}
+			}
+			return reader.is_valid();
+		}
+	} // namespace
+
+	message statistics_request::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_u8(subscribe);
+		return writer.take();
+	}
+
+	std::optional<statistics_request> statistics_request::deserialize(const message& received)
+	{
+		return read_exact_message<statistics_request>(received, [](payload_reader& reader, auto& value)
+		{
+			value.subscribe = reader.read_u8();
+			return true;
+		});
+	}
+
+	message statistics_snapshot::serialize() const
+	{
+		payload_writer writer(id);
+		write_statistics_block(writer, session);
+		write_statistics_block(writer, lifetime);
+		return writer.take();
+	}
+
+	std::optional<statistics_snapshot> statistics_snapshot::deserialize(const message& received)
+	{
+		return read_exact_message<statistics_snapshot>(received, [](payload_reader& reader, auto& value)
+		{
+			return read_statistics_block(reader, value.session) && read_statistics_block(reader, value.lifetime);
+		});
+	}
+
 	message holiday_changed::serialize() const
 	{
 		payload_writer writer(id);
@@ -3969,6 +4096,43 @@ namespace hb::shared::net
 		if (!reader.is_valid())
 		{
 			return {}; // corrupt blob -> no creature defs (creatures fall back to display_id-only resolution)
+		}
+		return rows;
+	}
+
+	std::vector<std::uint8_t> serialize_map_roster_blob(const std::vector<map_roster_cache_row>& rows)
+	{
+		payload_writer writer; // framing-free
+		const std::size_t count = std::min(rows.size(), max_cache_rows);
+		writer.write_u16(static_cast<std::uint16_t>(count));
+		for (std::size_t i = 0; i < count; ++i)
+		{
+			writer.write_u32(rows[i].map_id);
+			writer.write_string(rows[i].map_name);
+		}
+		return writer.take_bytes();
+	}
+
+	std::vector<map_roster_cache_row> parse_map_roster_blob(std::span<const std::uint8_t> bytes)
+	{
+		std::vector<map_roster_cache_row> rows;
+		payload_reader reader(bytes);
+		const std::size_t count = std::min<std::size_t>(reader.read_u16(), max_cache_rows);
+		rows.reserve(count);
+		for (std::size_t i = 0; i < count && reader.is_valid(); ++i)
+		{
+			map_roster_cache_row row;
+			row.map_id = reader.read_u32();
+			row.map_name = reader.read_string();
+			if (row.map_name.size() > map_name_size)
+			{
+				return {}; // never sent by the loader: the blob is not ours
+			}
+			rows.push_back(std::move(row));
+		}
+		if (!reader.is_valid())
+		{
+			return {}; // corrupt blob -> no roster (a map known only by id shows no name)
 		}
 		return rows;
 	}
@@ -4839,22 +5003,26 @@ namespace hb::shared::net
 	{
 		payload_writer writer(id);
 		writer.write_string(locale);
-		const std::size_t count = std::min(resources.size(), max_cache_resources);
-		writer.write_u8(static_cast<std::uint8_t>(count));
-		for (std::size_t i = 0; i < count; ++i)
+		require_cache_resource_count(resources.size(), "cache_sync_request");
+		writer.write_u8(static_cast<std::uint8_t>(resources.size()));
+		for (const entry& item : resources)
 		{
-			writer.write_u16(resources[i].resource);
-			writer.write_u64(resources[i].client_hash);
+			writer.write_u16(item.resource);
+			writer.write_u64(item.client_hash);
 		}
 		return writer.take();
 	}
 
 	std::optional<cache_sync_request> cache_sync_request::deserialize(const message& received)
 	{
-		return read_message<cache_sync_request>(received, [](payload_reader& reader, auto& request)
+		return read_checked_message<cache_sync_request>(received, [](payload_reader& reader, auto& request)
 		{
 			request.locale = reader.read_string();
-			const std::size_t count = std::min<std::size_t>(reader.read_u8(), max_cache_resources);
+			const std::size_t count = reader.read_u8();
+			if (count > max_cache_resources)
+			{
+				return false; // more resources than exist: malformed
+			}
 			request.resources.reserve(count);
 			for (std::size_t i = 0; i < count; ++i)
 			{
@@ -4863,17 +5031,17 @@ namespace hb::shared::net
 				entry.client_hash = reader.read_u64();
 				request.resources.push_back(entry);
 			}
+			return true;
 		});
 	}
 
 	message cache_sync_response::serialize() const
 	{
 		payload_writer writer(id);
-		const std::size_t count = std::min(resources.size(), max_cache_resources);
-		writer.write_u8(static_cast<std::uint8_t>(count));
-		for (std::size_t i = 0; i < count; ++i)
+		require_cache_resource_count(resources.size(), "cache_sync_response");
+		writer.write_u8(static_cast<std::uint8_t>(resources.size()));
+		for (const entry& item : resources)
 		{
-			const entry& item = resources[i];
 			writer.write_u16(item.resource);
 			writer.write_u8(item.changed ? 1 : 0);
 			writer.write_u64(item.server_hash);
@@ -4887,9 +5055,13 @@ namespace hb::shared::net
 
 	std::optional<cache_sync_response> cache_sync_response::deserialize(const message& received)
 	{
-		return read_message<cache_sync_response>(received, [](payload_reader& reader, auto& response)
+		return read_checked_message<cache_sync_response>(received, [](payload_reader& reader, auto& response)
 		{
-			const std::size_t count = std::min<std::size_t>(reader.read_u8(), max_cache_resources);
+			const std::size_t count = reader.read_u8();
+			if (count > max_cache_resources)
+			{
+				return false; // more resources than exist: malformed
+			}
 			response.resources.reserve(count);
 			for (std::size_t i = 0; i < count; ++i)
 			{
@@ -4903,6 +5075,7 @@ namespace hb::shared::net
 				}
 				response.resources.push_back(std::move(entry));
 			}
+			return true;
 		});
 	}
 
@@ -4928,6 +5101,7 @@ namespace hb::shared::net
 	message cache_update_batch::serialize() const
 	{
 		payload_writer writer(id);
+		require_cache_resource_count(updates.size(), "cache_update_batch");
 		writer.write_u16(static_cast<std::uint16_t>(updates.size()));
 		for (const cache_update& update : updates)
 		{
@@ -4940,10 +5114,14 @@ namespace hb::shared::net
 
 	std::optional<cache_update_batch> cache_update_batch::deserialize(const message& received)
 	{
-		return read_message<cache_update_batch>(received, [](payload_reader& reader, auto& batch)
+		return read_checked_message<cache_update_batch>(received, [](payload_reader& reader, auto& batch)
 		{
 			const std::size_t count = reader.read_u16();
-			batch.updates.reserve(std::min(count, max_cache_resources));
+			if (count > max_cache_resources)
+			{
+				return false; // more resources than exist: malformed
+			}
+			batch.updates.reserve(count);
 			for (std::size_t i = 0; i < count; ++i)
 			{
 				cache_update update;
@@ -4956,6 +5134,7 @@ namespace hb::shared::net
 				}
 				batch.updates.push_back(std::move(update));
 			}
+			return true;
 		});
 	}
 

@@ -334,6 +334,11 @@ namespace hb::server
 			// Its own session only: a second connection of the character never ends the live one.
 			m_statistics.end(session.character_id, session.statistics_session_id, statistics_time::now());
 			session.statistics_session_id = 0;
+			// The Statistics tab's pushes end with the world, and a re-entry on this connection starts them afresh.
+			session.statistics_subscribed = false;
+			session.statistics_owed = false;
+			session.statistics_sent_revision = 0;
+			session.statistics_sent_at = -1.0;
 		}
 	}
 

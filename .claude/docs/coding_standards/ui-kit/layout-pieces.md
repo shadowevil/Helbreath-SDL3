@@ -145,6 +145,15 @@ may carry markup) laid out once through the owner's `rich_text::paragraph`. Pass
 `content_rect`, the page area), never a top-of-list y. Users: cooking, professions, the shop's Buy / Sell, the mailbox
 inbox, the chat Messages and Social panes. The list popups keep their own no-match notice ([list-popups](list-popups.md)).
 
+## Stat tile (HB-0794)
+
+`draw_stat_tile(target, tile, caption_face, caption, value_face, value, sub_face, sub, style)`: a `draw_pane_box` card with a
+small caption, one big value under it and an optional sub line, left-aligned, shadowed and clipped to the card. The owner
+passes the faces (the Statistics tab: label / bold / label) and lays the tiles out; `stat_tile_height(caption_face, value_face,
+sub_face)` is the height that seats the three lines with `stat_tile_pad_y` above and below. `stat_tile_style` holds the fill and
+the four inks (defaults: pane fill, `sheet_stat_label`, `sheet_stat_value`, `secondary_ink`, `sheet_status_shadow`). An empty
+`sub` leaves its line blank, so a row of tiles stays level.
+
 ## Label / value row (HB-0772)
 
 `label_value_row` (one per owner: it memoises the value widths per face bake) and `draw(target, label_face, label,

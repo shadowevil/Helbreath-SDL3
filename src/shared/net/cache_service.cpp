@@ -469,6 +469,29 @@ namespace hb::shared::net
 			return rows;
 		}
 
+		// HB-0794: every map's id and raw internal name (the loc_map key), sorted by id for a stable hash. A row whose
+		// id or name does not fit the wire is left out, never truncated.
+		[[nodiscard]] std::vector<map_roster_cache_row> load_map_roster(cache_catalog_reader& world)
+		{
+			std::vector<map_roster_cache_row> rows;
+			using columns = map_roster_columns;
+			world.for_each("maps", column_list(columns::names), {}, [&rows](const live_row& record)
+			{
+				const std::int64_t id = cell_int(record, columns::id);
+				std::string name(cell_text(record, columns::internal_name));
+				if (id < 0 || id > static_cast<std::int64_t>(std::numeric_limits<std::uint32_t>::max()) ||
+				    name.size() > map_name_size)
+				{
+					log::warning("cache: map {} ('{}') does not fit the map roster's row - left out", id, name);
+					return true;
+				}
+				rows.push_back({.map_id = static_cast<std::uint32_t>(id), .map_name = std::move(name)});
+				return true;
+			});
+			std::ranges::sort(rows, {}, &map_roster_cache_row::map_id);
+			return rows;
+		}
+
 		// The blocked tiles of each object type (HB-0321), types sorted by id and tiles by (dy, dx) for a stable hash. A
 		// type with an offset outside the wire's i8 is left out whole, never truncated; the world server refuses to boot
 		// on one, so this is unreachable while it runs.
@@ -1389,6 +1412,8 @@ namespace hb::shared::net
 				return serialize_professions_blob(load_professions(world));
 			case cache_resource::recipes:
 				return serialize_recipes_blob(load_recipes(world));
+			case cache_resource::map_roster:
+				return serialize_map_roster_blob(load_map_roster(world));
 			case cache_resource::animation:
 			{
 				// an invalid table serializes as nothing: every boot that parses it refuses (HB-0544)
