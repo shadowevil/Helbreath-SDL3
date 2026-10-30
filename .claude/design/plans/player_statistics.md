@@ -11,10 +11,15 @@ their names.
 - "We want to restrict the statistics to single dialog, don't add to others unless I ask." Statistics appear in one
   place only. No creature-hover counts, spell-book tooltip counts, logout summary or character-select line unless the
   user asks for them.
-- The proposed place is a fourth **Statistics** tab on the Character Info window, with a This session / Recent /
-  Lifetime switch, four summary tiles (time played, experience, gold, tiles walked, each with its per-hour rate), and a
-  section dropdown (Bestiary, Combat, Economy, Professions, Travel) over a scrolling list. Recent lists the last five
-  sessions; picking one shows its breakdown. Mocked up in game style on 2026-10-30; the layout is not yet approved.
+- "They only need to see the session, the recent is for us": `recent_sessions` is developer data (the data mart and
+  `statistics_tool.py`) and never goes on the wire. The player sees the current session; whether Lifetime stays beside
+  it is awaiting the user (assumed yes, from "see session ledger as well as whole ledger").
+- The proposed place is a fourth **Statistics** tab on the Character Info window, with a This session / Lifetime
+  switch, four summary tiles (time played, experience, gold, tiles walked, each with its per-hour rate), and a section
+  dropdown (Bestiary, Combat, Economy, Professions, Travel) over a list. Mocked up in game style on 2026-10-30.
+- **The list under the dropdown scrolls** (user, 2026-10-30: "Just make sure the bottom section is scrollable"): mouse
+  wheel plus the kit scrollbar, the same as the Character tab's Combat / General boxes; the tiles and dropdown stay
+  fixed above it. A section with more rows than fit (the Bestiary will) never clips or grows the window.
 - Sect. 3's send-only-while-open sync stands, since nothing outside the dialog reads the data.
 
 User asks, 2026-10-30:
