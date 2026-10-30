@@ -14,16 +14,5 @@
 // A bad entry (unknown creature or map, a blocked point, a rect off the map or with no walkable tile, a bad
 // value) is warned about once and skipped. Every reload respawns the test creatures from the entries as they read.
 {
-	"spawns": [
-		{
-			"creature": "training_dummy",
-			"map": "travelerzone",
-			"point": [138, 37],
-			"rect": {"x": 135, "y": 34, "w": 7, "h": 7},
-			"spawn_limit": 1,
-			"respawn_delay_ms": 1000,
-			"facing": 4,
-			"wander": 0
-		}
-	]
+	"spawns": []
 }

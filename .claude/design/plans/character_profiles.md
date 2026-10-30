@@ -94,10 +94,10 @@ chat_log_* (phase 2).
 - Phase 1 trimmed (user, 2026-10-30): the file is named by the CHARACTER NAME ("This could be the actual characters
   name for the filing since it's client side"), e.g. profiles/<name>.json, made filesystem-safe; the Profiles page is
   deferred ("Profile is mostly invisible"); no cycle hotkey ("Not needed"); so no text-prompt kit piece either.
-- User 2026-10-30: "Profiles are silent background stuff - nothing a player needs to see." No player-facing UI, message
-  or user-changelog line for profiles; phase 2 (dialog layout) saves and restores silently too.
   Phase 1 = the per-character profile store, its file and versioning, and spell slots moved into it out of
   logistics.json. One setup per character until setups get a UI.
+- User 2026-10-30: "Profiles are silent background stuff - nothing a player needs to see." No player-facing UI, message
+  or user-changelog line for profiles; phase 2 (dialog layout) saves and restores silently too.
 - logistics.json is renamed favorite_emoji.json (user, 2026-10-30: "that client side logistics file can be renamed to
   favorite_emoji.json"); it holds emoji use only.
 

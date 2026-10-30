@@ -28,11 +28,9 @@
   lives on an interior; the town map's spawns are all `interactable=0`. Route from the spawn:
   `default` -> `arefarm` via tiles (80-82,75-76), then `arefarm` -> `bsmith_1f` via (73-75,86-87)
   (`hb_world.map_teleports`, which references maps by id - see the Server DBs bullet).
-- **Attack target:** the `training_dummy` (creature 101) by the crossroads spawn (user, 2026-10-30; it may be
-  removed later, so fall back to a weak creature or a GM `/spawn`). It is the wooden post, not the pale
-  figure beside it (that is you). It has no fixed tile: `hb_world` holds no spawn row for it (none in `creature_spawns`
-  or `map_random_spawn_members`, measured 2026-10-29), the map 1 start spawn point is (134,37), and it was seen at
-  (141,35) on 2026-09-03 and (138,37) on 2026-09-28. Find it with `hb_entities` each time.
+- **Attack target:** GM `/spawn` a creature next to you, or use a weak creature. The crossroads `training_dummy` was
+  removed (user, 2026-10-30, HB-0795: its entry in `stage/server/dev/test_spawns.json` is gone); creature 101 still
+  exists in `hb_world`, so `/spawn training_dummy` gives a stationary target when one is wanted.
 - **A first-character-sensitive behaviour needs that character in its OWN `hb_text` call.** A
   multi-character `hb_text` arrives as ONE text-input event, so per-keystroke logic never runs on the
   head of the string: `hb_text "!hello"` leaves a literal bang in the chat field on the SAY channel,
@@ -106,10 +104,8 @@ Client-side command names map to the tools (`probe_point` = `hb_probe`, `set_tex
   Recall Scroll with the bot item command and use it, instead of walking (user, 2026-10-24: "Much faster"). End a
   field test in town before logging out.
 
-- **Town vs monster maps.** The starting spawn (map 1, "Traveler Zone") is a safe town with NPCs and a
-  practice dummy near the spawn (attackable, great for combat tests; "Attack target" above). Real monsters
+- **Town vs monster maps.** The starting spawn (map 1, "Traveler Zone") is a safe town with NPCs (for an attack
+  target see "Attack target" above). Real monsters
   (slime/orc/skeleton/...) spawn on OTHER maps (see `hb_world.creature_spawns`).
 - **Passwords are hashed** in `hb_player` - you cannot recover an existing account's password. Make a
   fresh account via the New Account page when you need known credentials.
-- **The practice dummy has no fixed tile.** See "Attack target" above: it stands near the spawn point, so ask
-  `hb_entities` each time.
