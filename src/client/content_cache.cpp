@@ -411,7 +411,7 @@ namespace hb::client
 		{
 			m_gold_item_id = static_cast<std::uint32_t>(*gold);
 		}
-		else
+		else if (!m_items.empty()) // an empty catalog (a stale blob before the server refresh) is not a data fault
 		{
 			hb::log::error("items cache: {} gold currency rows (exactly one required); gold prices draw no coin",
 			               gold_finder.count());

@@ -465,6 +465,23 @@ namespace hb::client
 		return c;
 	}
 
+	int shop_dialog::max_buy_quantity(const shop_stock_entry& entry) const
+	{
+		std::int64_t most = entry.purchase_max;
+		if (entry.buy_price > 0)
+		{
+			most = std::min<std::int64_t>(most, m_gold / entry.buy_price);
+		}
+		for (const shop_cost_entry& cost : entry.costs)
+		{
+			if (cost.amount > 0)
+			{
+				most = std::min<std::int64_t>(most, cost.held / cost.amount);
+			}
+		}
+		return static_cast<int>(std::max<std::int64_t>(1, most));
+	}
+
 	void shop_dialog::place_card_controls(std::size_t index, const rect& card, bool with_stepper, bool button_enabled)
 	{
 		const card_controls c = layout_card_controls(card, with_stepper);
@@ -473,10 +490,12 @@ namespace hb::client
 		if (with_stepper)
 		{
 			m_card_steppers[index].place(c.minus, c.plus);
+			m_card_steppers[index].place_max();
 		}
 		else
 		{
 			m_card_steppers[index].place(rect{}, rect{}); // a ware bought one at a time has no stepper to hit
+			m_card_steppers[index].place_max(); // the empty studs take the Max button off the screen too
 		}
 	}
 
@@ -559,6 +578,7 @@ namespace hb::client
 		{
 			stepper->render(target, ctx.ui_widgets[ui_widgets::steppers]);
 			draw_count_readout(target, small_font, layout_card_controls(card, true).qty, quantity);
+			stepper->render_max(target, ctx.ui_widgets[ui_widgets::buttons], ctx.dialog_button_faces());
 		}
 
 		// a full stack disables Buy: the kit's own disabled face
@@ -695,7 +715,9 @@ namespace hb::client
 		if (m_card_buttons.size() != count)
 		{
 			m_card_buttons.assign(count, kit_button{ui_widgets::button_width::m});
-			m_card_steppers.assign(count, kit_stepper{});
+			kit_stepper card_stepper;
+			card_stepper.enable_max(true); // a Buy ware's Max: the most the bag and the purse take
+			m_card_steppers.assign(count, card_stepper);
 		}
 		for (std::size_t i = 0; i < count; ++i)
 		{
@@ -826,11 +848,18 @@ namespace hb::client
 			{
 				const std::size_t stock_idx = m_filtered_stock[i];
 				stepper_step step;
-				consumed = m_card_steppers[i].handle_event(incoming, step) || consumed;
+				const input_modifiers held{ctx.shift_down, ctx.ctrl_down, ctx.alt_down};
+				consumed = m_card_steppers[i].handle_event(incoming, step, held) || consumed;
 				if (step.direction != 0)
 				{
-					m_stock_qty[stock_idx] =
-						std::clamp(m_stock_qty[stock_idx] + step.direction, 1, std::max(1, m_stock[stock_idx].purchase_max));
+					m_stock_qty[stock_idx] = std::clamp(m_stock_qty[stock_idx] + step.direction * step.amount, 1,
+					                                    std::max(1, m_stock[stock_idx].purchase_max));
+				}
+				bool max_activated = false;
+				consumed = m_card_steppers[i].handle_max(incoming, ctx.audio, max_activated) || consumed;
+				if (max_activated)
+				{
+					m_stock_qty[stock_idx] = max_buy_quantity(m_stock[stock_idx]);
 				}
 				consumed = m_card_buttons[i].handle_event(incoming, ctx.audio, activated) || consumed;
 				if (activated && m_on_buy)
@@ -1100,6 +1129,7 @@ namespace hb::client
 					add_widget_value(out, "qty_" + key, widget_kind::text_field, {}, controls.qty,
 					                 std::to_string(quantity), false);
 					add_widget(out, "plus_" + key, widget_kind::button, {}, controls.plus);
+					add_widget(out, "max_" + key, widget_kind::button, lang::get("world.quantity_max"), m_card_steppers[i].max_bounds());
 				}
 				// a full stack disables Buy (drawn disabled), so the bridge reports it disabled too
 				add_widget(out, "buy_" + key, widget_kind::button, lang::get("shop.buy"), controls.button,

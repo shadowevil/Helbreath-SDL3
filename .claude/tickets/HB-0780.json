@@ -1,0 +1,22 @@
+{
+  "id": "HB-0780",
+  "summary": "Creatures with a modifier give 1.5x experience",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    7,
+    8,
+    13
+  ],
+  "author": "user",
+  "created": "2026-10-30T03:01:42Z",
+  "updated": "2026-10-30T04:16:13Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User 2026-10-29: \"1.5x exp given for entities with special abilities\". Special abilities = the entity modifiers (src/server/scripts/entity_modifier/, armored, berserk, explosive, ...). The bonus is a named live setting.\n\nUser hand test 2026-10-29: working.\n"
+}

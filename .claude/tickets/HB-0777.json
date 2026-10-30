@@ -1,0 +1,24 @@
+{
+  "id": "HB-0777",
+  "summary": "Dash attack needs 100% weapon mastery",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    7,
+    4,
+    13
+  ],
+  "author": "user",
+  "created": "2026-10-30T01:14:20Z",
+  "updated": "2026-10-30T04:16:12Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0774"
+    ]
+  },
+  "body": "User, 2026-10-29: \"The dash attack needs to be gated behind 100% mastery as well.\"\n\nSame gate as the critical strike (HB-0774): a dash is only available at 100% mastery in the swing's skill (the held\nmelee weapon's mastery, Hand to Hand when bare).\n\n- Client: below 100% the dash modifier never starts the lunge; the click is a basic attack/approach.\n- Server: a dash request below 100% is resolved as a basic swing (no dash hit-ratio bonus, no dash damage), as a\n  critical without the mastery is.\n- The shared predicate (`critical_mastery_full`, swing_mastery.h) becomes the general full-mastery gate for special\n  attacks.\n\nUser hand test 2026-10-29: done.\n"
+}

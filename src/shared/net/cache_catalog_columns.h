@@ -108,7 +108,8 @@ namespace hb::shared::net
 			 "effect_id1", "effect_id2", "effect_id3", "effect_id4", "max_stack", "damage_min", "damage_max",
 			 "defense", "sex_restriction", "value", "is_sellable", "max_durability", "ammo_sub_type", "color_id",
 			 "faction_restriction", "mastery_id", "unique_equipped_limit", "is_unique", "bind_type", "is_dyable",
-			 "profession_id", "block_chance"});
+			 "profession_id", "block_chance", "required_level", "required_str", "required_dex", "required_spi",
+			 "required_agi", "required_vit", "required_int", "required_mag"});
 		static constexpr hb::shared::db::column_index id = position_of(names, "id");
 		static constexpr hb::shared::db::column_index item_name = position_of(names, "item_name");
 		static constexpr hb::shared::db::column_index display_id = position_of(names, "display_id");
@@ -136,6 +137,15 @@ namespace hb::shared::net
 		static constexpr hb::shared::db::column_index is_dyable = position_of(names, "is_dyable");
 		static constexpr hb::shared::db::column_index profession_id = position_of(names, "profession_id");
 		static constexpr hb::shared::db::column_index block_chance = position_of(names, "block_chance"); // HB-0770
+		// HB-0775: the five requirements, consecutive in select order
+		static constexpr hb::shared::db::column_index required_level = position_of(names, "required_level");
+		static constexpr hb::shared::db::column_index required_str = position_of(names, "required_str");
+		static constexpr hb::shared::db::column_index required_dex = position_of(names, "required_dex");
+		static constexpr hb::shared::db::column_index required_spi = position_of(names, "required_spi");
+		static constexpr hb::shared::db::column_index required_agi = position_of(names, "required_agi");
+		static constexpr hb::shared::db::column_index required_vit = position_of(names, "required_vit"); // round 2
+		static constexpr hb::shared::db::column_index required_int = position_of(names, "required_int");
+		static constexpr hb::shared::db::column_index required_mag = position_of(names, "required_mag");
 	};
 
 	struct item_set_definition_columns

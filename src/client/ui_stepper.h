@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ui_slots.h" // stepper_kind
+#include "content_box.h" // kit_button - the optional Max button
 #include "events.h"
 #include "renderer.h"
 #include "ui_press_state.h"
@@ -17,6 +18,7 @@ namespace hb::client
 {
 
 	class sprite;
+	class sound_manager;
 
 	// which pair of glyphs the studs carry
 	enum class stepper_glyphs : std::uint8_t
@@ -25,11 +27,13 @@ namespace hb::client
 		arrows,     // a cycler: < previous, > next
 	};
 
-	// one step the stepper fired: -1 / +1, and whether it came from the hold (which always steps by one)
+	// one step the stepper fired: -1 / +1, whether it came from the hold (which always steps by one), and how far a
+	// click goes (kit_stepper::click_amount of the modifiers handed to handle_event; 1 when none were)
 	struct stepper_step
 	{
 		int direction = 0;
 		bool from_hold = false;
+		int amount = 1;
 	};
 
 	class kit_stepper
@@ -37,6 +41,39 @@ namespace hb::client
 	public:
 		// the hold-repeat cadence: one step every 100 ms while the middle button is held
 		static constexpr double repeat_interval = 0.1;
+
+		// How far one click goes by the modifiers held: 1, Ctrl 5, Shift 10, Ctrl+Shift 100 (the kit's one step rule)
+		static constexpr int step_plain = 1;
+		static constexpr int step_ctrl = 5;
+		static constexpr int step_shift = 10;
+		static constexpr int step_ctrl_shift = 100;
+		[[nodiscard]] static constexpr int click_amount(const input_modifiers& held)
+		{
+			if (held.ctrl && held.shift)
+			{
+				return step_ctrl_shift;
+			}
+			if (held.ctrl)
+			{
+				return step_ctrl;
+			}
+			return held.shift ? step_shift : step_plain;
+		}
+
+		// The optional Max button (HB-0784): a kit XS button right of the increment stud that the owner answers with
+		// "the most there is" (the stepper only reports the click). Off until enabled.
+		static constexpr int max_gap = 6; // the + stud -> the Max button
+		void enable_max(bool enabled) { m_max_on = enabled; }
+		[[nodiscard]] bool has_max() const { return m_max_on; }
+		// the width a Max button adds to a group (gap + button), for centring
+		[[nodiscard]] static int max_extent() { return max_gap + kit_button::frame_size(ui_widgets::button_width::xs).width; }
+		void set_max_enabled(bool enabled) { m_max.set_enabled(enabled); }
+		[[nodiscard]] const rect& max_bounds() const { return m_max.bounds(); }
+		// seats the Max button after the increment stud, centred on its height (call after place)
+		void place_max();
+		// the Max click: true = consumed; `activated` is set on the firing release
+		bool handle_max(const event& incoming, sound_manager& audio, bool& activated);
+		void render_max(renderer& target, sprite& buttons, const kit_button_faces& faces) const;
 
 		kit_stepper() = default; // a minus/plus stepper with no hold
 		explicit kit_stepper(stepper_glyphs glyphs, bool hold_repeat = false)
@@ -87,7 +124,8 @@ namespace hb::client
 
 		// The pointer: true = consumed. `fired.direction` is set on a left release inside the stud that took the
 		// press, or on a middle press when hold_repeat is on (which then repeats in update until the middle release).
-		bool handle_event(const event& incoming, stepper_step& fired);
+		// `held` (the owner's modifiers) sets fired.amount for a click; the hold's steps are always one.
+		bool handle_event(const event& incoming, stepper_step& fired, const input_modifiers& held = {});
 		// the hold's repeat steps accrued this frame: a signed count (0 when nothing is held)
 		[[nodiscard]] int update(double step_seconds);
 		// a middle hold is live (the owner keeps the event stream so the release is heard anywhere)
@@ -108,13 +146,15 @@ namespace hb::client
 			press_state pointer;
 		};
 
-		bool handle_stud(stud& target, const event& incoming, int direction, stepper_step& fired);
+		bool handle_stud(stud& target, const event& incoming, int direction, stepper_step& fired, int click_amount);
 		void render_stud(renderer& target, sprite& steppers, const stud& which, ui_widgets::stepper_kind kind) const;
 
 		stepper_glyphs m_glyphs = stepper_glyphs::minus_plus;
 		bool m_hold_repeat = false;
 		stud m_decrement;
 		stud m_increment;
+		bool m_max_on = false;
+		kit_button m_max{ui_widgets::button_width::xs};
 		int m_hold_direction = 0; // -1 / +1 while a middle hold repeats
 		double m_hold_accum = 0.0;
 	};

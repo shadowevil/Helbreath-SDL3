@@ -87,6 +87,7 @@ namespace hb::client
 			int str_damage_bonus_per_mille = 1000;
 			// one full swing (Attack Speed + DPS)
 			int attack_swing_ms = 600;
+			int swing_slow_pct = 0; // HB-0775: how much slower the worn melee weapon swings at this STR
 			// HB-0770: the server's own combat numbers (the combat_stats message); the client derives none of them
 			int hit_ratio = 0;
 			int dodge = 0;
@@ -190,7 +191,7 @@ namespace hb::client
 		{
 			int damage_min = 0;
 			int damage_max = 0;
-			double attack_speed = 0.0;    // full swings per second (1000 / attack_swing_ms)
+			double attack_speed = 0.0;    // swings per second (1000 / the real swing interval)
 			double dps = 0.0;             // average damage x attack_speed
 		};
 

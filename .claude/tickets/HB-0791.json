@@ -1,0 +1,23 @@
+{
+  "id": "HB-0791",
+  "summary": "Howard the warehouse keeper is written as a town guard (title and dialogue)",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "sql",
+  "target_patch": "next",
+  "tags": [
+    2,
+    8,
+    14,
+    9
+  ],
+  "author": "user",
+  "created": "2026-10-30T04:05:03Z",
+  "updated": "2026-10-30T04:55:59Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User 2026-10-29 (screenshot: Howard in a warehouse shows \"Town Guard\" and a gate line): \"Howard, our warehouse keeper - appears to be a town guard. Make sure that gets fixed too\".\n\nData (hb_world): creature 55 howard spawns only in the six warehouse maps (awarehouse 13, ewarehouse 39, awarehouse2 74, afarmwarehouse 75, ewarehouse2 76, efarmwarehouse 77) and offers only talk (node 3790). His whole persona is a gate guard: localization creature.howard.role = \"Town Guard\", greetings howard_greet_1..3 (\"Move along...\", \"The gate's been jumpy...\", \"Keep your blade tied in town...\"), talk root \"Make it quick - I am on watch.\", topics raids / passing.\n\nFix with a new world data migration: role \"Warehouse Keeper\"; rewrite the three greetings, the talk root and the topics as a warehouse keeper (goods, storage, the ledger), in the same voice as the other town NPCs. Player-seen text describes the feature as implemented; it must not promise a storage window the NPC does not open (there is no warehouse storage offering kind yet: shared/game/dialogue.h offering_kind). Check for other NPC role / dialogue mismatches while there (the role list is creature.*.role).\n\nUser hand test 2026-10-29: working.\n"
+}

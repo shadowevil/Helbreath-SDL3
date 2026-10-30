@@ -232,6 +232,7 @@ namespace hb::server
 		session.max_hunger = m_combat.hunger_max;
 		// A curve changed while the character was away may owe it levels (HB-0311): settled as a kill would settle
 		// them, before the response, so it already carries the new level, points and pools.
+		session.defer_level_gold = true; // HB-0782: the bag loads below; the gold a settled level owes is paid after it
 		if (settle_level(session))
 		{
 			log::info("world enter: character {} reached level {} under the current experience curve",
@@ -356,6 +357,12 @@ namespace hb::server
 			           claimed->character_id, session.inventory.size(), hb::shared::net::max_inventory_items);
 		}
 		session.buyback_pool = std::move(preloaded.buyback);
+		session.defer_level_gold = false;
+		if (session.level_gold_owed > 0)
+		{
+			pay_level_gold(session, session.level_gold_owed, false); // the entry snapshot carries the bag
+			session.level_gold_owed = 0;
+		}
 
 		// The spell book (spells.md 4.14). Statuses are never persisted, so a relog sheds them, as in 1999 - through
 		// the one removal funnel, as the logout they belong to (HB-0395).
@@ -1009,11 +1016,12 @@ namespace hb::server
 	}
 
 	void world_runtime::send_action_notice(client_session& session, hb::shared::net::notice_code code,
-	                                       std::uint32_t subject_item_id)
+	                                       std::uint32_t subject_item_id, std::uint16_t required_value)
 	{
 		hb::shared::net::action_notice notice;
 		notice.code = static_cast<std::uint16_t>(code);
 		notice.subject_item_id = subject_item_id;
+		notice.required_value = required_value;
 		session.conn.queue_message(notice.serialize());
 	}
 

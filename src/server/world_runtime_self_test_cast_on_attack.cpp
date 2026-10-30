@@ -435,6 +435,22 @@ namespace hb::server
 		      std::format("cast on attack: a staff's melee critical adds no bonus ({} vs basic {}), charge spent",
 		                  staff_critical_damage, basic_damage));
 
+		// A dash needs full mastery too (HB-0777, user 2026-10-29): below it the request is a basic swing, which at the
+		// dash's two tiles is out of reach and dropped (the wielder stays put); at full mastery the lunge steps in.
+		{
+			const std::uint32_t dash_target = place_at(target_guid + 9, centre.x + dash_distance_tiles, centre.y);
+			check(sim.set_mastery(player, staff_and_wand_mastery_id, hb::shared::net::mastery_max - 1, 0),
+			      "dash: the staff's mastery is lowered below full");
+			static_cast<void>(swing(dash_target, stance_combat, attack_type_dash));
+			check(player.entity.tile_x() == centre.x && hp_of(dash_target) == sturdy_hp,
+			      "dash: below full mastery a dash is a basic swing, out of reach at two tiles, so nothing happens");
+			check(sim.set_mastery(player, staff_and_wand_mastery_id, hb::shared::net::mastery_max, 0),
+			      "dash: the staff's mastery is full again");
+			static_cast<void>(swing(dash_target, stance_combat, attack_type_dash));
+			check(player.entity.tile_x() == centre.x + 1, "dash: at full mastery the dash lunges one tile toward the target");
+			sim.self_test_place(player, centre.x, centre.y);
+		}
+
 		// Other weapons are unchanged: a sword's critical adds its bonus and keeps crit_attack_range.
 		item_definition sword = staff;
 		sword.id = sword_item_id;
@@ -512,7 +528,8 @@ namespace hb::server
 			// The swing floor (unslowed): the next swing's earliest start, and the bolt's latest fire point.
 			const double swing_floor = swing_seconds - attack_swing_grace_seconds;
 			// The adjacent target is one tile off: the bolt's travel to it sets its fire point.
-			const double fire_after = sim.on_attack_bolt_delay_seconds(*missile, hand_melee_reach_tiles, swing_floor);
+			const double fire_after =
+				sim.on_attack_bolt_delay_seconds(*missile, hand_melee_reach_tiles, swing_floor, no_swing_slow_pct);
 			constexpr double just_before = 0.001;
 			player.current_mp = bolt_cost * 3;
 			const auto raw_swing = [&sim, &player](std::uint32_t target_id, double when,
@@ -629,10 +646,12 @@ namespace hb::server
 			const double floor_seconds = swing_seconds - attack_swing_grace_seconds;
 			const double impact_point = hb::shared::game::attack_impact_fraction * swing_seconds;
 			constexpr int far_tiles = 1000; // a flight longer than any swing
-			const double near_delay = sim.on_attack_bolt_delay_seconds(*missile, hand_melee_reach_tiles, floor_seconds);
-			const double reach_delay =
-				sim.on_attack_bolt_delay_seconds(*missile, battle_staff_critical_reach_tiles, floor_seconds);
-			const double far_delay = sim.on_attack_bolt_delay_seconds(*missile, far_tiles, floor_seconds);
+			const double near_delay =
+				sim.on_attack_bolt_delay_seconds(*missile, hand_melee_reach_tiles, floor_seconds, no_swing_slow_pct);
+			const double reach_delay = sim.on_attack_bolt_delay_seconds(*missile, battle_staff_critical_reach_tiles,
+			                                                            floor_seconds, no_swing_slow_pct);
+			const double far_delay =
+				sim.on_attack_bolt_delay_seconds(*missile, far_tiles, floor_seconds, no_swing_slow_pct);
 			check(missile->beat_step_ms > 0 && reach_delay < near_delay && near_delay <= floor_seconds &&
 			          far_delay == impact_point && reach_delay >= impact_point,
 			      std::format("cast on attack: the bolt leaves earlier with distance ({:.3f}s at 1, {:.3f}s at {}) and "

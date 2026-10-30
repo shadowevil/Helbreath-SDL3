@@ -173,7 +173,8 @@ namespace hb::client
 				.add("killed", event.killed != 0)
 				.add("damage", static_cast<int>(event.damage))
 				.add("delivery", delivery_name)
-				.add("no_ammo", event.no_ammo);
+				.add("no_ammo", event.no_ammo)
+				.add("swing_slow_pct", static_cast<int>(event.swing_slow_pct)); // HB-0775
 		});
 	}
 
@@ -571,6 +572,8 @@ namespace hb::client
 						{
 							probe["swing_seconds"] =
 								subject.action_duration(static_cast<std::uint8_t>(game::entity_action::attack_combat));
+							// HB-0775: the last swing's slow percent; its real length is swing_seconds plus it
+							probe["swing_slow_pct"] = remote->swing_slow_pct;
 						}
 					}
 				}

@@ -155,7 +155,7 @@ namespace hb::shared::game
 		return true;
 	}
 
-	void entity::advance(double step_seconds)
+	void entity::advance(double step_seconds, double action_time_scale)
 	{
 		m_last_advance_seconds = step_seconds;
 		// the render slide runs on its own clock, ahead of the action gate below: a slide that outlives the
@@ -169,8 +169,10 @@ namespace hb::shared::game
 		{
 			return;
 		}
-		m_action_elapsed += step_seconds;
-		m_anim_elapsed += step_seconds; // animation phase advances alongside (it just is not reset per step)
+		// HB-0775: only the action and animation clocks take the scale (a slow swing's wind-up); 1.0 is exact
+		const double action_step = step_seconds * action_time_scale;
+		m_action_elapsed += action_step;
+		m_anim_elapsed += action_step; // animation phase advances alongside (it just is not reset per step)
 		// finish at the (possibly hold-extended) duration so a held frame plays out before the one-shot ends
 		if (!timing.loops && !m_action_finished && m_action_elapsed >= action_duration(m_action))
 		{

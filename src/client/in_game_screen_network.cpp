@@ -807,7 +807,16 @@ namespace hb::client
 									pose = game::entity_action::bow_attack;
 								}
 								attacker->start_action(static_cast<std::uint8_t>(pose));
+								// HB-0775: the server's slow percent stretches this swing's wind-up (0 = full)
+								if (attacker_remote != nullptr)
+								{
+									attacker_remote->swing_slow_pct = static_cast<int>(event->swing_slow_pct);
+								}
 							}
+						}
+						else if (event->attacker_id == m_player.id() && !by_arrow && !by_spell)
+						{
+							adopt_own_swing_slow_pct(static_cast<int>(event->swing_slow_pct));
 						}
 
 						if (by_arrow)
@@ -1191,7 +1200,7 @@ namespace hb::client
 							m_fishing_cast_pending = 0.0;
 							m_fishing_cancel_quiet = 0.0;
 						}
-						show_notice(code, notice->subject_item_id);
+						show_notice(code, notice->subject_item_id, notice->required_value);
 #ifdef DEF_CLAUDE_TESTING
 						// an object request answered with a refusal (range, level, faction, item, cooldown)
 						if (m_object_request_in_flight != 0)

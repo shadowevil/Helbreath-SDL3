@@ -36,8 +36,8 @@ namespace hb::client
 		void poll();
 
 	private:
-		// The FROZEN override path (the light painter writes it), relative to the runtime root.
-		static constexpr std::string_view override_relative = "dev/light_emitters.json";
+		// The FROZEN override file (the light painter writes it), in dev_directory under the runtime root.
+		static constexpr std::string_view override_file = "light_emitters.json";
 		// Half a second, as the pivot reload: below the "did that do anything?" threshold, and one stat per poll.
 		static constexpr std::chrono::milliseconds light_watch_interval{500};
 

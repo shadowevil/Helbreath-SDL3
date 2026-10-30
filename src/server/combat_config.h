@@ -1,6 +1,7 @@
 #pragma once
 
 #include "shared/game/item.h"
+#include "shared/game/item_requirements.h"
 #include "shared/game/relationship.h"
 #include "shared/game/spell_magnitude.h"
 #include "shared/util/claude_testing.h"
@@ -134,7 +135,7 @@ namespace hb::server
 		int chance_min_pct = 15;   // floor of the hit chance (1999 DEF_MINIMUMHITRATIO)
 		int chance_max_pct = 99;   // ceiling (DEF_MAXIMUMHITRATIO); 100 or more draws no hit roll
 		int ratio_scale = 50;      // chance = hit ratio / dodge x this
-		int base_hit_ratio = 50;   // flat player hit ratio
+		int base_hit_ratio = 20;   // flat player hit ratio
 		int dex_bonus_above = 50;  // DEX above this adds to hit ratio
 		double dex_bonus_per_point = 1.0;
 		pool_formula dodge;        // player dodge from stats ({"agi": 2.0}), floored at 1
@@ -164,10 +165,15 @@ namespace hb::server
 		int hand_damage_min = 1;          // bare-hand attack roll floor (no items yet)
 		int hand_damage_max = 5;          // bare-hand attack roll ceiling
 		int attack_swing_ms = 600;        // ms per melee swing and the minimum interval between swings
+		// HB-0775: how much slower a melee swing is at its weapon's equip minimum (half its STR requirement), in
+		// percent of a full swing; linear back to a full swing at the requirement. The extra is all wind-up.
+		int full_swing_slowest_pct = hb::shared::game::full_swing_slowest_pct_default;
 		int dash_flat_bonus = 0;          // flat damage on a dash (attack_type 1) (see decisions/server-tuning.md)
 		int crit_attack_range = 3;        // tiles (Chebyshev) a critical's reach overrides the 1-tile melee range with
 
 		double str_damage_bonus_max = 1.0; // melee damage multiplier at max STR (1.0 = +100%), linear from the floor
+		// HB-0775 (user, 2026-10-29: "200 AGI should offer 50% more weapon damage"): bow damage at the AGI cap
+		double agi_damage_bonus_max = 0.5;
 		physical_rules physical;           // HB-0770: hit, block, location, absorb and critical rules
 
 		pool_formula max_hp; // VIT*3 + Level*2 + STR/2 (original)
@@ -212,6 +218,7 @@ namespace hb::server
 
 		int weapon_wear_per_hit = 1; // durability a landed hit takes off the attacker's weapon
 		int armor_wear_per_hit = 1;  // durability a hit taken takes off one random worn piece
+		int bow_shots_per_wear = 3;  // HB-0779: a bow takes weapon_wear_per_hit once per this many shots
 		// The share of max HP the Revive button stands a player up with; MP and SP are left as they were.
 		double revive_hp_fraction = 1.0;
 		// Critical strikes (HB-0568). 0 = the cap is level / 10 as ever; above 0 it is this for every level.
@@ -221,6 +228,9 @@ namespace hb::server
 
 		[[nodiscard]] bool operator==(const combat_config&) const = default;
 	};
+
+	// A bow wears at least once per shot: fewer than one shot per wear would never come round.
+	inline constexpr int min_bow_shots_per_wear = 1;
 
 	// Builds a combat_config from the worldserver.json "combat" object, already checked against the key table
 	// (world_config.h: types, ranges, unknown keys). A missing key keeps its seeded default; an empty object gives

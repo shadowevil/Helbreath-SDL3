@@ -34,7 +34,9 @@ NAME_LOCALE = "enUS"
 COLUMNS = ("display_id", "color_id", "equip_position", "material_type", "item_type", "item_sub_type",
 	"is_equippable", "max_stack", "max_usage", "max_durability", "damage_min", "damage_max", "defense",
 	"block_chance", "mastery_id", "profession_id", "sex_restriction", "value", "is_sellable", "bind_type", "is_unique", "unique_equipped_limit",
-	"faction_restriction", "is_dyable")
+	"faction_restriction", "is_dyable",
+	"required_level", "required_str", "required_vit", "required_dex", "required_int", "required_mag",
+	"required_spi", "required_agi")  # HB-0775
 EFFECT_SLOTS = ("effect_id1", "effect_id2", "effect_id3", "effect_id4")
 NAMED_EFFECT_COLUMNS = ("spell_id", "pet_id", "pet_tier", "gameobject_id", "color_id", "lifetime_seconds")
 EFFECT_FIELDS = (("kind", "kind"), ("trigger", "trigger_type")) + tuple((name, name) for name in NAMED_EFFECT_COLUMNS) + (

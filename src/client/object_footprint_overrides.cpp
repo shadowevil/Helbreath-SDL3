@@ -161,6 +161,7 @@ namespace hb::client
 		nlohmann::ordered_json document;
 		document[std::string(key_version)] = file_version;
 		document[std::string(key_objects)] = std::move(objects);
+		ensure_parent_directory(m_file);
 		return hb::shared::config::write_authored_json_atomic(m_file, document, error);
 	}
 

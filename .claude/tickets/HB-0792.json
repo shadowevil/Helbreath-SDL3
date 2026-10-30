@@ -1,0 +1,24 @@
+{
+  "id": "HB-0792",
+  "summary": "Creature tiering tweaks: spell overrides, Abaddon, reward bands",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "sql",
+  "target_patch": "next",
+  "tags": [
+    7,
+    8,
+    14
+  ],
+  "author": "user",
+  "created": "2026-10-30T04:16:15Z",
+  "updated": "2026-10-30T04:16:15Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0778"
+    ]
+  },
+  "body": "Follow-up to HB-0778 (user 2026-10-29: \"mostly done, tweaks will happen later\"). The open items from .claude/design/plans/creature_tiering.md sect. 5: creature spell damage overrides for end-game creatures (in the script or a creature_spell table), then re-run src/tools/scripts/gen_creature_tier_migration.py; strike count, chance and bonus of a spell in the threat; Abaddon's script and spells (Earth Shock Wave, Meteor Strike); whether end-game non-bosses stay at reward 1.125; experience by kill effort (refit the levelling curve if adopted).\n"
+}

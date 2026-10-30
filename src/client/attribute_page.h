@@ -75,9 +75,6 @@ namespace hb::client
 
 		static constexpr int default_cap = 200; // the per-stat cap before the first authoritative set_state
 		static constexpr int default_total_max = default_cap * static_cast<int>(attribute_count); // no extra bound
-		static constexpr int shift_step = 10;
-		static constexpr int ctrl_step = 5;
-		static constexpr int plain_step = 1;
 		static constexpr int attribute_rows = static_cast<int>(attribute_count);
 		// canonical order (str vit dex int mag spi agi): the rows that carry a combat hint
 		static constexpr std::size_t dexterity_row = 2;

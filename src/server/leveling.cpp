@@ -18,12 +18,21 @@ namespace hb::server
 		config.base = std::max(1.0, experience.value("base", config.base));
 		config.exponent = std::clamp(experience.value("exponent", config.exponent), leveling_min_exponent,
 		                             leveling_max_exponent);
+		config.growth = std::clamp(experience.value("growth", config.growth), leveling_min_growth, leveling_max_growth);
 		config.curve_factor = std::max(leveling_min_curve_factor, experience.value("curve_factor", config.curve_factor));
 		config.gained_factor = std::max(0.0, experience.value("gained_factor", config.gained_factor));
 		config.creature_defense_softness =
 			std::max(leveling_min_defense_softness,
 			         experience.value("creature_defense_softness", config.creature_defense_softness));
 		config.level_up_full_heal = experience.value("level_up_full_heal", config.level_up_full_heal);
+		config.level_up_full_heal_last_level =
+			std::max(leveling_min_last_level,
+			         experience.value("level_up_full_heal_last_level", config.level_up_full_heal_last_level));
+		config.modifier_bonus =
+			std::max(leveling_min_modifier_bonus, experience.value("modifier_bonus", config.modifier_bonus));
+		config.level_gold = std::max(leveling_min_level_gold, experience.value("level_gold", config.level_gold));
+		config.level_gold_last_level =
+			std::max(leveling_min_last_level, experience.value("level_gold_last_level", config.level_gold_last_level));
 		return config;
 	}
 
@@ -35,8 +44,10 @@ namespace hb::server
 		for (int level = 1; level < m_max_level; ++level)
 		{
 			const double value =
-				config.base * std::pow(static_cast<double>(level), config.exponent) * config.curve_factor;
-			m_bracket[static_cast<std::size_t>(level)] = static_cast<std::uint64_t>(std::llround(std::max(1.0, value)));
+				config.base * std::pow(static_cast<double>(level), config.exponent) * config.curve_factor *
+					std::exp(config.growth * static_cast<double>(level));
+			m_bracket[static_cast<std::size_t>(level)] =
+				static_cast<std::uint64_t>(std::llround(std::clamp(value, 1.0, leveling_max_need)));
 		}
 	}
 

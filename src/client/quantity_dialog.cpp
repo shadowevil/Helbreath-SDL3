@@ -30,6 +30,7 @@ namespace hb::client
 		m_confirm_label = std::move(confirm_label);
 		m_max = std::max(1, max);
 		m_count.set_range(1, m_max);
+		m_count.enable_max(); // Max refills the whole stack after a step down
 		m_count.set_value(m_max); // default to the whole stack (a single Drop click drops it all; step down to split)
 	}
 
@@ -45,7 +46,8 @@ namespace hb::client
 		const int hint_h = ctx.dialog_font_label.get_line_height();
 		m_content_h = pad_y + prompt_h + gap_prompt_field + field_h + gap_field_hint + hint_h + gap_hint_buttons +
 		              m_confirm.frame_size().height + pad_y;
-		set_content_size(kit_button::pair_width(m_confirm, m_cancel), m_content_h, ctx);
+		set_content_size(std::max(kit_button::pair_width(m_confirm, m_cancel), count_stepper::group_width_with_max(field_w)),
+		                 m_content_h, ctx);
 		m_count.focus(); // focus the field so typing lands immediately
 	}
 
@@ -67,7 +69,8 @@ namespace hb::client
 		y += ctx.dialog_font_regular.get_line_height() + gap_prompt_field; // past the prompt line
 
 		// the numeric field, centred, flanked by the -/+ steppers
-		m_count.place(rect{area.x + (area.width - field_w) / 2, y, field_w, field_h});
+		const int group_x = area.x + (area.width - count_stepper::group_width_with_max(field_w)) / 2;
+		m_count.place(rect{group_x + count_stepper::stud_size + count_stepper::stud_gap, y, field_w, field_h});
 		y += field_h + gap_field_hint;
 		y += ctx.dialog_font_label.get_line_height() + gap_hint_buttons; // past the range hint
 
@@ -83,6 +86,7 @@ namespace hb::client
 
 		// the numeric field (its own fill + border + text + caret) and the -/+ steppers either side of it
 		m_count.render(target, ctx.ui_widgets[ui_widgets::steppers]);
+		m_count.render_max(target, ctx.ui_widgets[ui_widgets::buttons], ctx.dialog_button_faces());
 
 		// the range hint, centred just under the field: "1 - <max>"
 		const std::string range = lang::format("world.quantity_range", {std::to_string(m_max)});
@@ -145,7 +149,8 @@ namespace hb::client
 		case event_type::text_input:
 			return m_count.handle_key(incoming); // typed digits (filtered to 0-9 by the field)
 		default:
-			return m_count.handle_event(incoming); // the studs and the field's pointer
+			return m_count.handle_event(incoming, input_modifiers{ctx.shift_down, ctx.ctrl_down, ctx.alt_down},
+			                            ctx.audio); // the studs, Max and the field's pointer
 		}
 	}
 
@@ -158,6 +163,7 @@ namespace hb::client
 		                 field_value(m_count.field().get_value(), m_count.field().is_masked()));
 		add_widget(out, "minus", widget_kind::button, {}, m_count.decrement_bounds(), m_count.can_decrement());
 		add_widget(out, "plus", widget_kind::button, {}, m_count.increment_bounds(), m_count.can_increment());
+		add_widget(out, "max", widget_kind::button, lang::get("world.quantity_max"), m_count.max_bounds());
 		add_widget(out, "confirm", widget_kind::button, m_confirm_label, m_confirm.bounds());
 		add_widget(out, "cancel", widget_kind::button, lang::get("world.drop_confirm_no"), m_cancel.bounds());
 	}

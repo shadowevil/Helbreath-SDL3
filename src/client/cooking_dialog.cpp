@@ -26,6 +26,7 @@ namespace hb::client
 		  m_actions(std::move(actions)), m_count(field_font)
 	{
 		m_count.set_range(count_min, count_max);
+		m_count.enable_max();
 		m_count.set_value(count_min);
 		set_size(min_content_width, max_content_height);
 		m_rows.set_item_height(card_height, card_gap);
@@ -302,7 +303,11 @@ namespace hb::client
 		const cooking_recipe_row* recipe = selected_recipe();
 		m_cook.set_enabled(recipe != nullptr && !m_view.cooking && m_view.skill >= recipe->required_skill
 		                   && craftable(*recipe) > 0);
-		m_max.set_enabled(recipe != nullptr && !m_view.cooking);
+		m_count.set_max_enabled(recipe != nullptr && !m_view.cooking);
+		if (recipe != nullptr)
+		{
+			m_count.set_max_target(std::max(count_min, craftable(*recipe))); // Max fills what the bag can craft
+		}
 		m_despawn.set_enabled(!m_view.in_tail);
 	}
 
@@ -316,11 +321,8 @@ namespace hb::client
 		m_chance_bar = measure_labelled_progress_bar(rect{footer.x + footer_band_pad, chance_y, footer.width - 2 * footer_band_pad, bar_h},
 		                                             ctx.dialog_font_label);
 		const int count_row_y = chance_y + bar_h + footer_row_gap;
-		const int max_w = m_max.frame_size().width;
-		const int count_w = count_stepper::group_width(field_w);
-		const int group_x = footer.x + (footer.width - (count_w + max_gap + max_w)) / 2;
+		const int group_x = footer.x + (footer.width - count_stepper::group_width_with_max(field_w)) / 2;
 		m_count.place(rect{group_x + count_stepper::stud_size + count_stepper::stud_gap, count_row_y, field_w, field_h});
-		m_max.place(group_x + count_w + max_gap, count_row_y + (field_h - m_max.frame_size().height) / 2);
 
 		const int bar_y = count_row_y + field_h + footer_row_gap;
 		m_bar = measure_labelled_progress_bar(rect{footer.x + footer_band_pad, bar_y, footer.width - 2 * footer_band_pad, bar_h},
@@ -336,7 +338,7 @@ namespace hb::client
 		place_footer(footer, ctx);
 		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
 		m_count.render(target, ctx.ui_widgets[ui_widgets::steppers]);
-		m_max.render(target, buttons, ctx.dialog_button_faces(), lang::get("cooking.max"));
+		m_count.render_max(target, buttons, ctx.dialog_button_faces());
 		draw_recipe_odds(target, ctx);
 
 		const double fraction = m_view.cooking && m_view.craft_seconds > 0.0
@@ -393,17 +395,6 @@ namespace hb::client
 			}
 			return true;
 		}
-		if (m_max.handle_event(incoming, ctx.audio, activated))
-		{
-			if (activated)
-			{
-				if (const cooking_recipe_row* recipe = selected_recipe(); recipe != nullptr)
-				{
-					m_count.set_value(std::max(count_min, craftable(*recipe)));
-				}
-			}
-			return true;
-		}
 		if (m_view.owner && m_despawn.handle_event(incoming, ctx.audio, activated))
 		{
 			if (activated && !m_view.in_tail && m_actions.despawn)
@@ -412,7 +403,7 @@ namespace hb::client
 			}
 			return true;
 		}
-		return m_count.handle_event(incoming);
+		return m_count.handle_event(incoming, input_modifiers{ctx.shift_down, ctx.ctrl_down, ctx.alt_down}, ctx.audio);
 	}
 
 	void cooking_dialog::draw_recipe_odds(renderer& target, screen_context& ctx)
@@ -446,7 +437,6 @@ namespace hb::client
 		m_rows.clear_hover();
 		m_cook.clear_hover();
 		m_cancel.clear_hover();
-		m_max.clear_hover();
 		m_despawn.clear_hover();
 		m_count.clear_hover();
 	}
@@ -455,7 +445,6 @@ namespace hb::client
 	{
 		m_cook.cancel_press();
 		m_cancel.cancel_press();
-		m_max.cancel_press();
 		m_despawn.cancel_press();
 		m_count.cancel_press();
 	}
@@ -471,7 +460,7 @@ namespace hb::client
 		place_footer(agent_footer_rect(ctx), ctx);
 		add_widget_value(out, "count", widget_kind::text_field, {}, m_count.field_bounds(),
 		                 field_value(m_count.field().get_value(), m_count.field().is_masked()));
-		add_widget(out, "max", widget_kind::button, lang::get("cooking.max"), m_max.bounds());
+		add_widget(out, "max", widget_kind::button, lang::get("world.quantity_max"), m_count.max_bounds());
 		add_widget(out, "cook", widget_kind::button, lang::get("cooking.cook"), m_cook.bounds());
 		add_widget(out, "cancel", widget_kind::button, lang::get("cooking.cancel"), m_cancel.bounds());
 		if (m_view.owner)

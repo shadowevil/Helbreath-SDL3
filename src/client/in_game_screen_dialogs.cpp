@@ -35,14 +35,14 @@ namespace hb::client
 		                                yes_no_spec{dialog_id::footprint_clear_confirm, "object_editor.clear_title",
 		                                             "object_editor.clear_yes", "object_editor.clear_no", {}},
 		                                [this](bool confirmed, bool) { on_footprint_clear_confirm(confirmed); }); });
-		m_footprint_overrides.load(m_context.asset_root / tile_overrides_directory / object_footprints_local_file);
+		m_footprint_overrides.load(m_context.asset_root / dev_directory / object_footprints_local_file);
 		m_dialogs.register_dialog(dialog_id::tile_editor, [this]() { return make_tile_editor_dialog(); });
 		m_dialogs.register_dialog(dialog_id::tile_clear_confirm, [this]()
 		                          { return std::make_unique<yes_no_dialog>(
 		                                yes_no_spec{dialog_id::tile_clear_confirm, "teleport_editor.clear_title",
 		                                             "teleport_editor.clear_yes", "teleport_editor.clear_no", {}},
 		                                [this](bool confirmed, bool) { on_teleport_clear_confirm(confirmed); }); });
-		m_tile_overrides.load(m_context.asset_root / tile_overrides_directory / tile_overrides_local_file);
+		m_tile_overrides.load(m_context.asset_root / dev_directory / tile_overrides_local_file);
 #endif
 		m_dialogs.register_dialog(dialog_id::settings, [this]()
 		                          {

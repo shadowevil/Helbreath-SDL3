@@ -1,6 +1,8 @@
 #include "ui_stepper.h"
 
 #include "ui_slots.h"
+#include "lang.h"
+#include "sound_manager.h"
 #include "sprite.h"
 
 namespace hb::client
@@ -20,7 +22,34 @@ namespace hb::client
 		}
 	}
 
-	bool kit_stepper::handle_stud(stud& target, const event& incoming, int direction, stepper_step& fired)
+	void kit_stepper::place_max()
+	{
+		if (!m_max_on || m_increment.box.width <= 0) // off, or a stepper placed empty (no studs to follow)
+		{
+			m_max.unplace();
+			return;
+		}
+		const rect& stud = m_increment.box;
+		const rect size = m_max.frame_size();
+		m_max.place(stud.x + stud.width + max_gap, stud.y + (stud.height - size.height) / 2);
+	}
+
+	bool kit_stepper::handle_max(const event& incoming, sound_manager& audio, bool& activated)
+	{
+		activated = false;
+		return m_max_on && m_max.handle_event(incoming, audio, activated);
+	}
+
+	void kit_stepper::render_max(renderer& target, sprite& buttons, const kit_button_faces& faces) const
+	{
+		if (m_max_on)
+		{
+			m_max.render(target, buttons, faces, lang::get("world.quantity_max"));
+		}
+	}
+
+	bool kit_stepper::handle_stud(stud& target, const event& incoming, int direction, stepper_step& fired,
+	                              int click_amount)
 	{
 		const bool inside = target.hit.width > 0 && target.hit.contains(incoming.x, incoming.y);
 		if (m_hold_repeat && incoming.button == mouse_button::middle &&
@@ -34,7 +63,7 @@ namespace hb::client
 			{
 				m_hold_direction = direction;
 				m_hold_accum = 0.0;
-				fired = stepper_step{direction, true};
+				fired = stepper_step{direction, true, step_plain};
 			}
 			return true;
 		}
@@ -42,13 +71,14 @@ namespace hb::client
 		const bool consumed = target.pointer.handle(incoming, inside, target.enabled, activated);
 		if (activated)
 		{
-			fired = stepper_step{direction, false};
+			fired = stepper_step{direction, false, click_amount};
 		}
 		return consumed;
 	}
 
-	bool kit_stepper::handle_event(const event& incoming, stepper_step& fired)
+	bool kit_stepper::handle_event(const event& incoming, stepper_step& fired, const input_modifiers& held)
 	{
+		const int amount = click_amount(held);
 		fired = stepper_step{};
 		// the hold ends on the middle release wherever it lands
 		if (incoming.type == event_type::mouse_button_up && incoming.button == mouse_button::middle && holding())
@@ -57,8 +87,8 @@ namespace hb::client
 			return true;
 		}
 		// both studs hear every event (a release lets go of the other's stale press); either may consume
-		const bool decrement = handle_stud(m_decrement, incoming, -1, fired);
-		const bool increment = handle_stud(m_increment, incoming, 1, fired);
+		const bool decrement = handle_stud(m_decrement, incoming, -1, fired, amount);
+		const bool increment = handle_stud(m_increment, incoming, 1, fired, amount);
 		return decrement || increment;
 	}
 
@@ -82,6 +112,7 @@ namespace hb::client
 	{
 		m_decrement.pointer.disarm();
 		m_increment.pointer.disarm();
+		m_max.cancel_press();
 		m_hold_direction = 0;
 	}
 
@@ -89,6 +120,7 @@ namespace hb::client
 	{
 		m_decrement.pointer.clear();
 		m_increment.pointer.clear();
+		m_max.clear_hover();
 	}
 
 	void kit_stepper::render_stud(renderer& target, sprite& steppers, const stud& which,

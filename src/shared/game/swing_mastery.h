@@ -6,8 +6,8 @@
 namespace hb::shared::game
 {
 
-	// WHICH MASTERY A SWING USES (HB-0774): one pure rule so the server (hit ratio, training, the critical gate) and the
-	// client (critical cursor, HUD count) never disagree. Inputs are plain item fields.
+	// WHICH MASTERY A SWING USES (HB-0774): one pure rule so the server (hit ratio, training, the critical and dash gate) and the
+	// client (critical cursor, HUD count, dash) never disagree. Inputs are plain item fields.
 
 	// masteries id 0: an unarmed swing, and the fallback when nothing worn trains one.
 	inline constexpr int hand_to_hand_mastery_id = 0;
@@ -38,15 +38,15 @@ namespace hb::shared::game
 		return item.item_type == static_cast<int>(item_type::weapon) && item.damage_max > 0;
 	}
 
-	// The mastery a swing with `item` trains and reads for its hit ratio and critical gate: the item's own
+	// The mastery a swing with `item` trains and reads for its hit ratio and critical and dash gate: the item's own
 	// mastery_id (-1 included: such an item never reaches full mastery), else Hand to hand.
 	[[nodiscard]] constexpr int swing_mastery_id(const swing_item& item, bool bow_drawn)
 	{
 		return trains_swing(item, bow_drawn) ? item.mastery_id : hand_to_hand_mastery_id;
 	}
 
-	// A critical strike is only awarded at 100% mastery in the swing's skill (user, 2026-10-29).
-	[[nodiscard]] constexpr bool critical_mastery_full(int mastery_value)
+	// A critical strike and a dash are only awarded at 100% mastery in the swing's skill (user rulings, 2026-10-29).
+	[[nodiscard]] constexpr bool special_attack_mastery_full(int mastery_value)
 	{
 		return mastery_value >= static_cast<int>(hb::shared::net::mastery_max);
 	}

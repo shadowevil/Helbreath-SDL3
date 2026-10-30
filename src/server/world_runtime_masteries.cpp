@@ -25,20 +25,6 @@
 namespace hb::server
 {
 
-	namespace
-	{
-		// The shared swing rule's view of an item definition; the callers skip a broken item before asking.
-		hb::shared::game::swing_item swing_item_of(const item_definition& def, bool broken)
-		{
-			return {.held = true,
-			        .item_type = def.item_type,
-			        .damage_max = def.damage_max,
-			        .mastery_id = def.mastery_id,
-			        .ranged = hb::shared::game::is_ranged_weapon(def.item_type, def.ammo_sub_type),
-			        .broken = broken};
-		}
-	} // namespace
-
 	void world_runtime::load_mastery_roster()
 	{
 		namespace net = hb::shared::net;
@@ -280,9 +266,8 @@ namespace hb::server
 		return no_mastery;
 	}
 
-	int world_runtime::melee_mastery_of(const client_session& session) const
+	const item_definition* world_runtime::swung_melee_weapon(const client_session& session) const
 	{
-		// The weapon roll_swing_damage swings: worn, unbroken, melee, with damage.
 		for (const hb::shared::net::inventory_item& worn : session.inventory)
 		{
 			if (worn.location != location_equipped || (worn.max_durability > 0 && worn.current_durability == 0))
@@ -291,19 +276,27 @@ namespace hb::server
 			}
 			const item_definition* weapon = m_items.definition_of(static_cast<int>(worn.item_id));
 			// Melee only here: the bow is not drawn (bow_drawn false), the shared rule picks the swinging weapon.
-			if (weapon != nullptr && hb::shared::game::trains_swing(swing_item_of(*weapon, false), false))
+			if (weapon != nullptr &&
+			    hb::shared::game::trains_swing(hb::shared::game::swing_item_of(*weapon, false), false))
 			{
-				return weapon->mastery_id;
+				return weapon;
 			}
 		}
-		return hand_to_hand_mastery_id;
+		return nullptr;
 	}
 
-	bool world_runtime::critical_mastery_full(const client_session& session, const item_definition* bow) const
+	int world_runtime::melee_mastery_of(const client_session& session) const
+	{
+		const item_definition* weapon = swung_melee_weapon(session);
+		return weapon != nullptr ? weapon->mastery_id : hand_to_hand_mastery_id;
+	}
+
+	bool world_runtime::special_attack_mastery_full(const client_session& session, const item_definition* bow) const
 	{
 		const int mastery_id =
-			bow != nullptr ? hb::shared::game::swing_mastery_id(swing_item_of(*bow, false), true) : melee_mastery_of(session);
-		return hb::shared::game::critical_mastery_full(mastery_value(session, mastery_id));
+			bow != nullptr ? hb::shared::game::swing_mastery_id(hb::shared::game::swing_item_of(*bow, false), true)
+			               : melee_mastery_of(session);
+		return hb::shared::game::special_attack_mastery_full(mastery_value(session, mastery_id));
 	}
 
 	const item_definition* world_runtime::equipped_shield(const client_session& session) const

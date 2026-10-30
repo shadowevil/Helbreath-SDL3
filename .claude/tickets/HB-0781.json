@@ -1,0 +1,22 @@
+{
+  "id": "HB-0781",
+  "summary": "Barracks refuse characters level 30 and above",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    7,
+    8,
+    13
+  ],
+  "author": "user",
+  "created": "2026-10-30T03:01:43Z",
+  "updated": "2026-10-30T04:55:59Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User 2026-10-29: \"Barracks should be restricted to under level 30\". Ruling: the entrance refuses at level 30+ with a status-feed notice; a character already inside who reaches 30 may stay until they leave. Maps: abarrackslv1rm1/2, abarrackslv2rm1/2, ebarrackslv1rm1/2, ebarrackslv2rm1/2.\n\nUser hand test 2026-10-29: working.\n"
+}

@@ -45,7 +45,9 @@ namespace hb::server
 			position = std::clamp((ehp - ehp_min) / (ehp_max - ehp_min), 0.0, 1.0);
 		const double span = static_cast<double>(std::max(0, tmpl.experience_max - tmpl.experience_min));
 		const double base = static_cast<double>(tmpl.experience_min) + position * span;
-		const std::int64_t award = std::llround(base * m_leveling.gained_factor);
+		// HB-0780: a creature that rolled an entity modifier pays experience.modifier_bonus times more.
+		const double bonus = subject.modifier != scripts::entity_modifier_id{} ? m_leveling.modifier_bonus : 1.0;
+		const std::int64_t award = std::llround(base * m_leveling.gained_factor * bonus);
 		return static_cast<std::uint64_t>(std::max<std::int64_t>(1, award));
 	}
 
@@ -84,6 +86,46 @@ namespace hb::server
 		if (leveled)
 		{
 			send_stats_updated(session);
+		}
+	}
+
+	std::int64_t world_runtime::level_gold_for(int old_level, int new_level) const
+	{
+		// Levels old_level+1 .. new_level that are at or under the last paying level; a jump pays each one.
+		const int paying_levels = std::min(new_level, m_leveling.level_gold_last_level) - old_level;
+		return static_cast<std::int64_t>(std::max(0, paying_levels)) * m_leveling.level_gold;
+	}
+
+	void world_runtime::pay_level_gold(client_session& session, std::int64_t amount, bool send_snapshot)
+	{
+		write_unit unit = atomic_unit(unit_level_gold);
+		unit.ops.push_back(character_row_update(session.character_id,
+		                                        {{"level", static_cast<std::int64_t>(session.stats.level)},
+		                                         {"experience", static_cast<std::int64_t>(session.experience)}}));
+		unit.ops.push_back(stats_statement(session));
+		bool paid = false;
+		if (gold_fits(session, amount))
+		{
+			paid = grant_gold(session, amount, gold_source::granted, unit) > 0;
+		}
+		else
+		{
+			// A full purse: the gold lies at the owner's feet, as a requirement-dropped item does.
+			const item_definition* gold = m_items.definition_of(m_items.gold_item_id());
+			paid = gold != nullptr && spawn_ground_item(session.map_id, session.entity.tile_x(), session.entity.tile_y(),
+			                                            *gold, static_cast<int>(amount), std::nullopt,
+			                                            session.character_id, unit) != 0;
+		}
+		if (!paid)
+		{
+			log::warning("level gold: character {} ('{}') earned {} gold at level {} and it was not paid (a script "
+			             "refused it, or it fitted neither the purse nor the ground)",
+			             session.character_id, session.name, amount, session.stats.level);
+		}
+		enqueue_player_unit(session.character_id, std::move(unit));
+		if (send_snapshot)
+		{
+			send_inventory_snapshot(session);
 		}
 	}
 
@@ -208,7 +250,7 @@ namespace hb::server
 			// New maxes, and a level-up full-heals (as in 1999) unless experience.level_up_full_heal is off; a corpse
 			// levelled by a reloaded curve stays a corpse.
 			recompute_max_pools(session);
-			if (m_leveling.level_up_full_heal && !session.dead)
+			if (m_leveling.level_up_full_heal && old_level + 1 <= m_leveling.level_up_full_heal_last_level && !session.dead)
 			{
 				session.current_hp = session.max_hp;
 				session.current_mp = session.max_mp;
@@ -220,6 +262,16 @@ namespace hb::server
 			log::info("player {} ({}) reached level {} (hp {} mp {} sp {}, +{} stat points -> {} unspent)",
 			          session.entity.id(), session.name, level, session.max_hp, session.max_mp, session.max_sp,
 			          (level - old_level) * m_leveling.points_per_level, session.unspent_stat_points);
+			// HB-0782: every path that gains a level (a kill, citizenship, a curve reload, a world enter) pays here.
+			const std::int64_t gold = level_gold_for(old_level, level);
+			if (gold > 0 && session.defer_level_gold)
+			{
+				session.level_gold_owed += gold; // the bag is not loaded yet: the world enter pays it
+			}
+			else if (gold > 0)
+			{
+				pay_level_gold(session, gold, true);
+			}
 		}
 
 		return leveled;
@@ -321,8 +373,24 @@ namespace hb::server
 
 	double world_runtime::stat_ramp(int stat) const
 	{
-		// A stat onto 0..1 from the base floor to the per-stat cap (STR melee scaling and regen).
+		// A stat onto 0..1 from the base floor to the per-stat cap (STR melee and AGI bow scaling, and regen).
 		return ramp_fraction(stat, hb::shared::net::character_stat_base, m_combat.stat_cap_per);
+	}
+
+	hb::shared::game::requirement_stats world_runtime::full_stats_of(const client_session& session) const
+	{
+		const hb::shared::game::requirement_stats base{.level = session.stats.level,
+		                                               .strength = session.stats.strength,
+		                                               .vitality = session.stats.vitality,
+		                                               .dexterity = session.stats.dexterity,
+		                                               .intelligence = session.stats.intelligence,
+		                                               .magic = session.stats.magic,
+		                                               .spirit = session.stats.spirit,
+		                                               .agility = session.stats.agility};
+		// No item effect or status grants a stat yet (HB-0775): their sums join here when one does.
+		constexpr hb::shared::game::requirement_stats no_gear_bonus{};
+		constexpr hb::shared::game::requirement_stats no_status_bonus{};
+		return hb::shared::game::full_stats(base, no_gear_bonus, no_status_bonus);
 	}
 
 	double world_runtime::regen_weight_fraction(const regen_weights& weights, const stat_block& stats,

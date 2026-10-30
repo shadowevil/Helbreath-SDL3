@@ -561,6 +561,9 @@ namespace hb::client
 		m_player.set_direction(static_cast<std::uint8_t>(face));
 		m_player.start_action(m_player.is_combat_stance() ? game::entity_action::attack_combat
 		                                                  : game::entity_action::attack_peace);
+		// HB-0775: a resource strike always swings full: the server never slows one (its floor, impact and move hold
+		// run at full speed, and its attack_event carries swing_slow_pct 0)
+		m_own_swing_slow_pct = 0;
 		m_swing_busy_seconds = m_player.action_duration(m_player.action());
 		m_strike_swung = true;
 		if (m_player.is_combat_stance())

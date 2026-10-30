@@ -256,8 +256,27 @@ namespace hb::server
 		return !jail_locked(session);
 	}
 
+	bool world_runtime::map_level_refused(client_session& session, std::int64_t dest_map_id)
+	{
+		// HB-0781: only a MAP CHANGE is gated - a character already inside who levels past the cap stays, and GM mode
+		// does not bypass it.
+		const int cap = m_maps.max_level_of(dest_map_id);
+		if (cap <= 0 || dest_map_id == session.map_id || session.stats.level <= cap)
+		{
+			return false;
+		}
+		send_action_notice(session, hb::shared::net::notice_code::map_level_cap, 0,
+		                   static_cast<std::uint16_t>(cap + 1));
+		return true;
+	}
+
 	bool world_runtime::perform_warp(client_session& session, const map_teleport& teleport, warp_landing landing)
 	{
+		if (map_level_refused(session, teleport.dest_map_id))
+		{
+			return false;
+		}
+
 		// Resolve the destination via spawn validation (-1 -> the map's initial point, facing south); an invalid
 		// one aborts. Returns whether the warp landed.
 		std::optional<spawn_point> spawn =

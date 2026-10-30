@@ -59,6 +59,15 @@ namespace hb::server
 			def.profession_id = static_cast<int>(items_columns.integer(row, "profession_id")); // NULL -> 0
 			def.sex_restriction = static_cast<int>(items_columns.integer(row, "sex_restriction"));
 			def.block_chance = static_cast<int>(items_columns.integer(row, "block_chance"));
+			// HB-0775: the schema's CHECKs bound them; 0 = no requirement
+			def.required_level = static_cast<int>(items_columns.integer(row, "required_level"));
+			def.required_str = static_cast<int>(items_columns.integer(row, "required_str"));
+			def.required_dex = static_cast<int>(items_columns.integer(row, "required_dex"));
+			def.required_spi = static_cast<int>(items_columns.integer(row, "required_spi"));
+			def.required_agi = static_cast<int>(items_columns.integer(row, "required_agi"));
+			def.required_vit = static_cast<int>(items_columns.integer(row, "required_vit"));
+			def.required_int = static_cast<int>(items_columns.integer(row, "required_int"));
+			def.required_mag = static_cast<int>(items_columns.integer(row, "required_mag"));
 			// HB-0770 RULE: defense counts only on a piece with a hit location (an armor slot or a shield); anywhere else
 			// (a cape, a ring, a weapon) it is reported and ignored, so it can never leak into the resolve.
 			if (def.defense != 0 && !hit_location_of_item(def).has_value())

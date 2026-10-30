@@ -2,6 +2,7 @@
 
 #ifdef DEF_CLAUDE_TESTING
 
+#include "dev_directory.h"
 #include "light_emitters.h"
 
 #include "shared/util/log.h"
@@ -19,7 +20,7 @@ namespace hb::client
 	void light_reload::configure(const std::filesystem::path& asset_root,
 	                             std::function<std::vector<std::uint8_t>()> read_archive_copy)
 	{
-		m_override_path = asset_root / override_relative;
+		m_override_path = asset_root / dev_directory / override_file;
 		m_read_archive_copy = std::move(read_archive_copy);
 	}
 

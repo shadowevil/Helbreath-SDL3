@@ -1,0 +1,26 @@
+{
+  "id": "HB-0776",
+  "summary": "Stat-bonus item effects; the six angel pendants each raise one stat",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [
+    7,
+    13,
+    4,
+    14,
+    8
+  ],
+  "author": "user",
+  "created": "2026-10-29T21:17:02Z",
+  "updated": "2026-10-29T21:20:08Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0775"
+    ]
+  },
+  "body": "User 2026-10-29: stat-bonus item effects \"will come soon - which actually is what the pendants we have should be doing. Right now there should be a pendant for each stat. Amulet of Ruhiel should be for spirit and Raphael should be for agility.\"\n\nScope: on_equip item effect kinds that add a stat (STR, VIT, DEX, INT, MAG, SPI, AGI), feeding HB-0775's shared full_stats (the server's full_stats_of(session) is the single place to extend). A new kind moves item_effect_last, which the schema's item_effects.kind CHECK reads (sql + server + client coordinated change).\n\nPendant mapping (items, 1999 AngelicPandent family):\n- 62 pendant_of_geburiel -> STR\n- 63 phylactery_of_agiliel -> DEX\n- 64 kamea_of_raziel -> INT\n- 65 icon_of_jophiel -> MAG\n- 66 talisman_of_raphael -> AGI (user)\n- 67 amulet_of_ruhiel -> SPI (user)\n- VIT has no pendant today - ask the user.\nBonus amounts: open (1999 angelic pendants scaled with upgrade level).\n\n## User 2026-10-29\n\"Vitality does not have any at this time.\" - no VIT pendant; the six pendants cover STR, DEX, INT, MAG, AGI, SPI.\n\n## User 2026-10-29\n\"the pendants do not have stat requirements, they are primarily stat boosters\" and \"All pendants right now should +5 their target stat\". Each of the six pendants (62-67) gives +5 to its stat on equip; no requirements.\n\n## User 2026-10-29\n\"This addition can exceed stat value of 200\": a pendant's +5 (and any gear stat bonus) adds on top of the per-stat cap; the cap limits base stats only.\n"
+}

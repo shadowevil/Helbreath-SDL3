@@ -1,0 +1,23 @@
+{
+  "id": "HB-0789",
+  "summary": "Floating gain readouts: pool gains (HP, MP, SP) left, experience right",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    7,
+    8,
+    4,
+    17
+  ],
+  "author": "user",
+  "created": "2026-10-30T03:59:57Z",
+  "updated": "2026-10-30T03:59:57Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User 2026-10-29: show every experience gain on the player; also the health / mana / stamina gains. Ruling: layout 2, \"Pools left, experience right\" (mockup shown in chat).\n\n- Damage keeps the centre column (unchanged).\n- Pool gains (health, mana, stamina) float in the LEFT readout column over the local player, one colour per pool: health green (today's heal_number), mana blue, stamina yellow. Only gains float; spending (running, casting) does not.\n- Experience gains float in the RIGHT column: \"+N XP\" (lang key), its own colour (pink in the mockup), merged across kills that land within a short window into one rising figure.\n- Regen ticks of the same pool merge within a short window too, so the screen shows one +12 rather than three +4s.\n- Colours, merge windows and sizes are named constants or client settings; check ui_colors.h and the readout_column machinery (in_game_screen.h:1868, in_game_screen_overlays.cpp) and extend it rather than adding a second system.\n\nSources today: HP gain floats a centre-column heal at in_game_screen_network.cpp:913 (moves to the left column); mana and stamina arrive in vitals_update (in_game_screen_network.cpp:927) with no readout; experience arrives in entity_experience. The XP delta must survive a level-up (experience resets each level and the overflow carries): either derive it client-side from the old level, experience and bracket, or have the server send the amount gained. Agree it client <-> server before building if the wire changes.\n"
+}

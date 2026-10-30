@@ -1,5 +1,6 @@
 #include "inventory_panel.h"
 
+#include "attribute_labels.h" // the Requires rows name each stat as character creation does
 #include "content_box.h" // fill_rounded_rect / stroke_rounded_rect (the shared tooltip chrome)
 #include "content_cache.h"
 #include "dialog.h" // dialog_view_height
@@ -98,8 +99,9 @@ namespace hb::client
 	void inventory_panel::add_requirement_rows(std::vector<row_spec>& rows, screen_context& ctx,
 	                                           const panel_item& item)
 	{
-		// Level and stat requirements join here, first, once items carry them; the faction line stays last
+		// HB-0775: level and stat requirements first, under their "Requires" line; the faction line stays last
 		std::vector<row_spec> lines;
+		add_stat_requirement_rows(lines, ctx, item);
 		const std::string sex = item_text::sex_restriction_line(item.sex_restriction);
 		if (!sex.empty())
 		{
@@ -123,6 +125,63 @@ namespace hb::client
 		}
 		rows.push_back(row_spec{row_kind::rule});
 		rows.insert(rows.end(), lines.begin(), lines.end());
+	}
+
+	void inventory_panel::add_stat_requirement_rows(std::vector<row_spec>& lines, screen_context& ctx,
+	                                                const panel_item& item)
+	{
+		namespace game = hb::shared::game;
+		const game::item_requirements& needs = item.requirements;
+		// no local character (menus): nothing reads unmet, and the full-swing figure is not dimmed
+		const bool judged = ctx.wearer_requirement_stats.has_value();
+		const game::requirement_stats held = ctx.wearer_requirement_stats.value_or(game::requirement_stats{});
+		std::vector<row_spec> rows;
+		const auto add = [&rows, judged](std::string_view label_key, int have, int need, std::string value)
+		{
+			const bool unmet = judged && have < need;
+			rows.push_back(row_spec{row_kind::grid, lang::localized(label_key), std::move(value),
+			                        unmet ? ui_colors::requirement_unmet : ui_colors::tooltip_desc,
+			                        unmet ? ui_colors::requirement_unmet : ui_colors::tooltip_stat});
+		};
+		// the shared rule's order, level -> STR -> VIT -> DEX -> INT -> MAG -> SPI -> AGI; a stat at or below the starting stat never shows
+		if (needs.level > 0)
+		{
+			add("item.tooltip.label.level", held.level, needs.level, item_text::requirement_value(needs.level));
+		}
+		const int equip_strength = game::equip_strength_of(needs);
+		if (equip_strength > 0)
+		{
+			std::string value = item_text::requirement_value(equip_strength);
+			if (needs.melee)
+			{
+				// "Strength 52 (104)": the full-swing figure dims while this STR would swing it slow
+				const bool slow =
+					judged && game::swing_slow_pct(held.strength, needs, ctx.wearer_full_swing_slowest_pct) > 0;
+				value = item_text::full_swing_strength_value(equip_strength, needs.strength,
+				                                             slow ? &ui_colors::tooltip_dim : nullptr);
+			}
+			add(attribute_lang_ids[attribute_strength], held.strength, equip_strength, std::move(value));
+		}
+		const auto add_stat = [&add](std::size_t attribute, int have, int need)
+		{
+			if (game::stat_requirement_applies(need))
+			{
+				add(attribute_lang_ids[attribute], have, need, item_text::requirement_value(need));
+			}
+		};
+		add_stat(attribute_vitality, held.vitality, needs.vitality);
+		add_stat(attribute_dexterity, held.dexterity, needs.dexterity);
+		add_stat(attribute_intelligence, held.intelligence, needs.intelligence);
+		add_stat(attribute_magic, held.magic, needs.magic);
+		add_stat(attribute_spirit, held.spirit, needs.spirit);
+		add_stat(attribute_agility, held.agility, needs.agility);
+		if (rows.empty())
+		{
+			return;
+		}
+		lines.push_back(
+			row_spec{row_kind::line, lang::localized("item.tooltip.requires"), {}, ui_colors::tooltip_accent});
+		lines.insert(lines.end(), rows.begin(), rows.end());
 	}
 
 	void inventory_panel::add_effect_rows(std::vector<row_spec>& rows, screen_context& ctx, const panel_item& item)
@@ -239,6 +298,24 @@ namespace hb::client
 		key.wearer_spirit = ctx.wearer_spirit;
 		key.wearer_level = ctx.wearer_level;
 		key.wearer_int_gate_waived = ctx.wearer_int_gate_waived;
+		const hb::shared::game::requirement_stats unknown{.level = unknown_wearer_stat,
+		                                                  .strength = unknown_wearer_stat,
+		                                                  .vitality = unknown_wearer_stat,
+		                                                  .dexterity = unknown_wearer_stat,
+		                                                  .intelligence = unknown_wearer_stat,
+		                                                  .magic = unknown_wearer_stat,
+		                                                  .spirit = unknown_wearer_stat,
+		                                                  .agility = unknown_wearer_stat};
+		const hb::shared::game::requirement_stats full = ctx.wearer_requirement_stats.value_or(unknown);
+		key.full_level = full.level;
+		key.full_strength = full.strength;
+		key.full_vitality = full.vitality;
+		key.full_dexterity = full.dexterity;
+		key.full_intelligence = full.intelligence;
+		key.full_magic = full.magic;
+		key.full_spirit = full.spirit;
+		key.full_agility = full.agility;
+		key.wearer_full_swing_slowest_pct = ctx.wearer_full_swing_slowest_pct;
 		key.worn_items_hash = worn_items_hash(ctx.worn_item_ids);
 		const std::size_t slot = static_cast<std::size_t>(std::max(0, item.mastery_id));
 		key.mastery_pct = item.mastery_id >= 0 && slot < ctx.wearer_mastery_pct.size() ? ctx.wearer_mastery_pct[slot]

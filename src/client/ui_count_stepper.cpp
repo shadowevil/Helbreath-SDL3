@@ -32,6 +32,7 @@ namespace hb::client
 	{
 		m_field.set_bounds(field);
 		m_stepper.place_around(field, stud_size, stud_gap);
+		m_stepper.place_max();
 	}
 
 	void count_stepper::sync_studs()
@@ -39,14 +40,20 @@ namespace hb::client
 		m_stepper.set_enabled(can_decrement(), can_increment());
 	}
 
-	bool count_stepper::handle_event(const event& incoming)
+	bool count_stepper::handle_event(const event& incoming, const input_modifiers& held, sound_manager& audio)
 	{
 		sync_studs();
 		stepper_step step;
-		const bool stepper_took = m_stepper.handle_event(incoming, step);
+		bool stepper_took = m_stepper.handle_event(incoming, step, held);
 		if (step.direction != 0)
 		{
-			set_value(value() + step.direction);
+			set_value(value() + step.direction * step.amount);
+		}
+		bool max_activated = false;
+		stepper_took = m_stepper.handle_max(incoming, audio, max_activated) || stepper_took;
+		if (max_activated && !m_locked)
+		{
+			set_value(m_max_target > 0 ? m_max_target : m_high);
 		}
 		switch (incoming.type)
 		{

@@ -1,5 +1,6 @@
 #include "in_game_screen.h"
 
+#include "attribute_labels.h" // the attribute indices own_full_stats reads
 #include "content_cache.h"
 #include "dialogs.h"
 #include "item_text.h" // display_name: the drop prompt names the item as the tooltip does
@@ -11,7 +12,9 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <limits>
 #include <string>
+#include <string_view>
 #include <vector>
 
 // The in-game screen's items: item rows, bag lookups, drops and their quantity / confirm prompts, item requests.
@@ -60,7 +63,35 @@ namespace hb::client
 		entry.is_unique = def.is_unique != 0;
 		entry.bind_type = static_cast<int>(def.bind_type);
 		entry.is_dyable = def.is_dyable != 0;
+		// HB-0775: the server's own rule, so the pre-check and the tooltip judge what the server does
+		entry.requirements = hb::shared::game::requirements_of(def);
 		entry.name = def.item_name; // the raw internal name doubles as the loc key (localized at render)
+	}
+
+	game::requirement_stats in_game_screen::own_full_stats() const
+	{
+		const game::requirement_stats base{.level = m_vitals.level,
+		                                   .strength = m_stats.attributes[attribute_strength],
+		                                   .vitality = m_stats.attributes[attribute_vitality],
+		                                   .dexterity = m_stats.attributes[attribute_dexterity],
+		                                   .intelligence = m_stats.attributes[attribute_intelligence],
+		                                   .magic = m_stats.attributes[attribute_magic],
+		                                   .spirit = m_stats.attributes[attribute_spirit],
+		                                   .agility = m_stats.attributes[attribute_agility]};
+		// No item effect or status grants a stat yet (HB-0775, as the server's full_stats_of): their sums join here.
+		constexpr game::requirement_stats no_gear_bonus{};
+		constexpr game::requirement_stats no_status_bonus{};
+		return game::full_stats(base, no_gear_bonus, no_status_bonus);
+	}
+
+	std::string in_game_screen::cached_item_name(std::uint32_t item_id) const
+	{
+		// the cache row carries the internal name that keys the item's localized name
+		const hb::shared::net::item_cache_row* row =
+			item_id <= std::numeric_limits<std::uint16_t>::max()
+				? m_context.content.item_of(static_cast<std::uint16_t>(item_id))
+				: nullptr;
+		return item_text::display_name(m_context.content, row != nullptr ? row->item_name : std::string_view{});
 	}
 
 	void in_game_screen::apply_cache_updates(std::span<const hb::shared::net::cache_update> updates)
@@ -329,6 +360,18 @@ namespace hb::client
 			hb::log::info("equip blocked: item '{}' is broken (0/{} durability)", item->name, item->max_durability);
 			show_notice(hb::shared::net::notice_code::item_broken);
 			return;
+		}
+		// HB-0775 requirement gate: the shared rule on full stats, so the player hears the server's own refusal at
+		// once; the server decides and answers with the same notice
+		if (const panel_item* item = find_owned_item_by_guid(guid); item != nullptr)
+		{
+			if (const game::requirement_check check = game::check_requirements(own_full_stats(), item->requirements);
+			    !check.met())
+			{
+				show_notice(hb::shared::game::equip_notice_of(check.unmet),
+				            static_cast<std::uint32_t>(item->item_id), static_cast<std::uint16_t>(check.required));
+				return;
+			}
 		}
 		hb::shared::net::equip_request request;
 		request.guid = guid;

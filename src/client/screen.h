@@ -8,6 +8,7 @@
 #include "renderer.h"
 #include "sprite_collection.h"
 
+#include "shared/game/item_requirements.h" // requirement_stats: the wearer's full stats
 #include "shared/util/claude_testing.h" // DEF_CLAUDE_TESTING must be defined consistently for the struct
 
 #include "agent_widget.h" // gated internally by DEF_CLAUDE_TESTING (agent_widgets below)
@@ -16,6 +17,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -178,6 +180,11 @@ namespace hb::client
 		int wearer_intelligence = unknown_wearer_stat;
 		int wearer_spirit = unknown_wearer_stat;
 		int wearer_level = unknown_wearer_stat;
+		// HB-0775: the local player's FULL stats (base + gear + status) an item's Requires rows judge (empty = no
+		// local character), and how much slower a swing is at a melee weapon's equip minimum (world_rules), which
+		// dims the full-swing figure
+		std::optional<hb::shared::game::requirement_stats> wearer_requirement_stats;
+		int wearer_full_swing_slowest_pct = 0;
 		// world_rules waives the INT gate, so no INT line reds
 		bool wearer_int_gate_waived = false;
 		// the drawn cursor art's size in logical px (frame size times cursor_scale), measured each frame by the

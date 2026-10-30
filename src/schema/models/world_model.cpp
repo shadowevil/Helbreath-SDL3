@@ -687,6 +687,16 @@ namespace hb::shared::schema::models
 					.defaults("0")
 					.check(std::format("faction_restriction IN (0, {}, {})", static_cast<int>(game::faction::aresden),
 				                       static_cast<int>(game::faction::elvine)));
+				// What a character needs to equip it; 0 = no requirement. Level is capped at experience.max_level (160), each stat at the
+				// per-stat cap (200); a value at or below net::character_stat_base never applies (HB-0775).
+				t.integer("required_level").defaults("0").check(std::format("required_level BETWEEN 0 AND {}", item_required_level_max));
+				t.integer("required_str").defaults("0").check(std::format("required_str BETWEEN 0 AND {}", item_required_stat_max));
+				t.integer("required_vit").defaults("0").check(std::format("required_vit BETWEEN 0 AND {}", item_required_stat_max));
+				t.integer("required_dex").defaults("0").check(std::format("required_dex BETWEEN 0 AND {}", item_required_stat_max));
+				t.integer("required_int").defaults("0").check(std::format("required_int BETWEEN 0 AND {}", item_required_stat_max));
+				t.integer("required_mag").defaults("0").check(std::format("required_mag BETWEEN 0 AND {}", item_required_stat_max));
+				t.integer("required_spi").defaults("0").check(std::format("required_spi BETWEEN 0 AND {}", item_required_stat_max));
+				t.integer("required_agi").defaults("0").check(std::format("required_agi BETWEEN 0 AND {}", item_required_stat_max));
 				// Possession and binding (HB-0502). unique_equipped_limit: at most N of this item worn at once, 0 = no limit.
 				// is_unique: at most one held (bag + worn). bind_type: 0 none, 1 soulbound_on_pickup,
 				// 2 soulbound_on_equip, 3 account_bound.
@@ -803,6 +813,8 @@ namespace hb::shared::schema::models
 				t.index("idx_maps_layout_map_id", {"layout_map_id"});
 				t.integer("active").defaults("1").flag();
 				t.integer("damage_allowed").defaults("1").flag();
+				// HB-0781: the highest character level allowed in (the barracks); 0 = no cap.
+				t.integer("max_level").defaults("0").check(std::format("max_level BETWEEN 0 AND {}", character_level_max));
 				// HB-0676: the dungeon rock spawner. density 0 = no rocks; tier 0 = none, else the top of the cumulative
 				// tier roll (rock_tier_weights).
 				t.integer("rock_density").defaults("0").check(std::format("rock_density BETWEEN 0 AND {}", rock_density_max));

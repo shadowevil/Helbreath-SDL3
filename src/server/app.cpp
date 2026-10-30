@@ -558,6 +558,10 @@ namespace hb::server
 			      "swing resolutions: wire round trip, 15-byte entries, id 0x021E, refusals");
 			check(world_runtime::self_test_pending_swings(world, maps),
 			      "pending swings: impact timing, cancel by flinch and death, DoT no flinch, impact re-checks, creatures");
+			check(world_runtime::self_test_requirement_rules(),
+			      "item requirements: melee minimum, hard requirements, full stats with gear, wind-up timing, wire");
+			check(world_runtime::self_test_item_requirements(world, maps),
+			      "item requirements: equip refusals, half-STR swing, auto-unequip to bag and feet, AGI bow bonus");
 			check(world_runtime::self_test_whispers(world, maps),
 			      "whispers: wire, delivery and echo, to_self, unknown name, text gates, presence, chat log queue");
 			check(world_runtime::self_test_social(world, maps),

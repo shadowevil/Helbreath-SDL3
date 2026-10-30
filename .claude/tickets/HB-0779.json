@@ -1,0 +1,22 @@
+{
+  "id": "HB-0779",
+  "summary": "Bows wear 1 durability every 3 shots",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    7,
+    8,
+    13
+  ],
+  "author": "user",
+  "created": "2026-10-30T03:01:42Z",
+  "updated": "2026-10-30T04:16:13Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User 2026-10-29: a primitive bow broke after about 400 arrows. Ruling: wear 1 in 3 shots for every bow (primitive short bow 300 -> about 900 shots); item data unchanged.\n\nUser hand test 2026-10-29: working.\n"
+}

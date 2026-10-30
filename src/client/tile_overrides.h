@@ -4,6 +4,8 @@
 
 #ifdef DEF_CLAUDE_TESTING
 
+#include "dev_directory.h"
+
 #include "shared/game/tile_flags.h"
 #include "shared/net/protocol.h"
 
@@ -16,13 +18,12 @@
 
 // HB-0753 / HB-0754: the client-side tile overrides, a DEF_CLAUDE_TESTING authoring tool. The user fixes teleport
 // pads (remove, add, move, change a destination) and blocked tiles (add / remove a block) here; the client then
-// shows, hovers and paths by the overrides while the server stays untouched. The file data/tile_overrides.local.json
+// shows, hovers and paths by the overrides while the server stays untouched. The file dev/tile_overrides.local.json
 // is what the PM turns into migrations by hand, then clears. Every op carries map name AND id.
 namespace hb::client
 {
 
-	// the loose authoring file beside the client archives; never inside one
-	inline constexpr std::string_view tile_overrides_directory = "data";
+	// the loose authoring file in the client's dev directory (dev_directory.h); never inside an archive
 	inline constexpr std::string_view tile_overrides_local_file = "tile_overrides.local.json";
 
 	// Where a teleport leads. x and y of spawn_coord = the destination map's spawn point.

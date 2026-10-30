@@ -281,6 +281,7 @@ namespace hb::client
 		document[std::string(key_teleports)] = std::move(teleports);
 		document[std::string(key_blocked)] = std::move(blocked);
 		document[std::string(key_flags)] = std::move(flags);
+		ensure_parent_directory(m_file);
 		return hb::shared::config::write_authored_json_atomic(m_file, document, error);
 	}
 

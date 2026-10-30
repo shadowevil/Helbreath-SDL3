@@ -49,6 +49,7 @@ namespace hb::server
 		m_name_by_id.clear();
 		m_id_by_name.clear();
 		m_layout_id_by_id.clear();
+		m_max_level_by_id.clear();
 		m_gameobjects = gameobject_catalog{};
 		m_objects_by_id.clear();
 
@@ -66,18 +67,25 @@ namespace hb::server
 		// EVERY row, active or not: the catalog is built first, so a teleport into a later (or inactive) map
 		// resolves while the active maps below are still loading.
 		const hb::shared::db::row_set map_rows =
-			world.select_rows("maps", {"id", "internal_name", "active", "damage_allowed", "layout_map_id"}, {});
+			world.select_rows("maps", {"id", "internal_name", "active", "damage_allowed", "layout_map_id", "max_level"}, {});
 		const hb::shared::db::column_index map_id_at = map_rows.column("id");
 		const hb::shared::db::column_index map_name_at = map_rows.column("internal_name");
 		const hb::shared::db::column_index map_active_at = map_rows.column("active");
 		const hb::shared::db::column_index map_damage_allowed_at = map_rows.column("damage_allowed");
 		const hb::shared::db::column_index map_layout_at = map_rows.column("layout_map_id");
+		const hb::shared::db::column_index map_max_level_at = map_rows.column("max_level");
 		for (const hb::shared::db::row_set::row_view map_row : map_rows)
 		{
 			const std::int64_t map_id = map_row.int64(map_id_at);
 			const std::string& name = map_row.text(map_name_at);
 			m_name_by_id.emplace(map_id, name);
 			m_id_by_name.emplace(name, map_id);
+			// HB-0781: the cap is read for every row, so a catalog-only map still refuses; 0 = no cap.
+			const int map_max_level = as_int(map_row.cell(map_max_level_at));
+			if (map_max_level > 0)
+			{
+				m_max_level_by_id.emplace(map_id, map_max_level);
+			}
 			if (!map_row.is_null(map_layout_at))
 			{
 				m_layout_id_by_id.emplace(map_id, map_row.int64(map_layout_at));
@@ -434,6 +442,12 @@ namespace hb::server
 		if (found == nullptr)
 			return nullptr;
 		return &found->data;
+	}
+
+	int map_service::max_level_of(std::int64_t map_id) const
+	{
+		const auto found = m_max_level_by_id.find(map_id);
+		return found != m_max_level_by_id.end() ? found->second : 0;
 	}
 
 	bool map_service::damage_allowed(std::int64_t map_id) const
@@ -1720,6 +1734,18 @@ namespace hb::server
 		          !served.supply_structure(net::cache_resource::object_footprints, applied_footprints).has_value(),
 		      "object footprints: a supplied resource is served as given, and supplying the same bytes again moves nothing");
 		return check.ok();
+	}
+
+	void map_service::self_test_set_max_level(std::int64_t map_id, int max_level)
+	{
+		if (max_level > 0)
+		{
+			m_max_level_by_id[map_id] = max_level;
+		}
+		else
+		{
+			m_max_level_by_id.erase(map_id);
+		}
 	}
 
 	bool map_service::self_test_set_damage_allowed(std::int64_t map_id, bool allowed)

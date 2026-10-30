@@ -1,0 +1,89 @@
+-- release: 0.4.5-alpha
+-- HB-0775 (item requirements): the model gains items.required_level / required_str / required_dex / required_spi / required_agi
+--   (0 = no requirement), seeded from the user-approved table (contract .claude/design/plans/item_requirements_contract.md).
+-- Floor rule: a stat requirement below net::character_stat_base (10) is stored as 0, except a melee weapon's required_str, which
+--   keeps its authored value (the full-swing rule derives its equip minimum from it). Bows put AGI first, then STR, then DEX.
+-- Items not listed keep the column default 0. Each UPDATE is keyed by id and guarded on item_name. Re-running converges
+--   (plain UPDATEs to fixed values).
+
+UPDATE `items` SET `required_level` = 0, `required_str` = 2, `required_dex` = 10, `required_spi` = 0, `required_agi` = 0 WHERE `id` = 2 AND `item_name` = 'dagger';
+UPDATE `items` SET `required_level` = 0, `required_str` = 8, `required_dex` = 10, `required_spi` = 0, `required_agi` = 0 WHERE `id` = 3 AND `item_name` = 'short_sword';
+UPDATE `items` SET `required_level` = 0, `required_str` = 14, `required_dex` = 0, `required_spi` = 0, `required_agi` = 0 WHERE `id` = 4 AND `item_name` = 'long_sword';
+UPDATE `items` SET `required_level` = 0, `required_str` = 14, `required_dex` = 0, `required_spi` = 0, `required_agi` = 0 WHERE `id` = 5 AND `item_name` = 'hatchet';
+UPDATE `items` SET `required_level` = 0, `required_str` = 0, `required_dex` = 0, `required_spi` = 0, `required_agi` = 10 WHERE `id` = 6 AND `item_name` = 'short_bow';
+UPDATE `items` SET `required_level` = 0, `required_str` = 10, `required_dex` = 0, `required_spi` = 0, `required_agi` = 0 WHERE `id` = 14 AND `item_name` = 'pick_axe';
+UPDATE `items` SET `required_level` = 30, `required_str` = 10, `required_dex` = 0, `required_spi` = 15, `required_agi` = 0 WHERE `id` = 15 AND `item_name` = 'magic_wand';
+UPDATE `items` SET `required_level` = 30, `required_str` = 0, `required_dex` = 0, `required_spi` = 0, `required_agi` = 0 WHERE `id` = 16 AND `item_name` = 'magic_necklace';
+UPDATE `items` SET `required_level` = 0, `required_str` = 100, `required_dex` = 0, `required_spi` = 0, `required_agi` = 0 WHERE `id` = 21 AND `item_name` = 'aresdens_hero_helm';
+UPDATE `items` SET `required_level` = 0, `required_str` = 100, `required_dex` = 0, `required_spi` = 0, `required_agi` = 0 WHERE `id` = 22 AND `item_name` = 'elvines_hero_helm';
+UPDATE `items` SET `required_level` = 0, `required_str` = 15, `required_dex` = 0, `required_spi` = 10, `required_agi` = 0 WHERE `id` = 23 AND `item_name` = 'aresdens_hero_cap';
+UPDATE `items` SET `required_level` = 0, `required_str` = 15, `required_dex` = 0, `required_spi` = 10, `required_agi` = 0 WHERE `id` = 24 AND `item_name` = 'elvines_hero_cap';
+UPDATE `items` SET `required_level` = 0, `required_str` = 100, `required_dex` = 0, `required_spi` = 0, `required_agi` = 0 WHERE `id` = 25 AND `item_name` = 'aresdens_hero_chestplate';
+UPDATE `items` SET `required_level` = 0, `required_str` = 100, `required_dex` = 0, `required_spi` = 0, `required_agi` = 0 WHERE `id` = 26 AND `item_name` = 'elvines_hero_chestplate';
+UPDATE `items` SET `required_level` = 0, `required_str` = 15, `required_dex` = 0, `required_spi` = 20, `required_agi` = 0 WHERE `id` = 27 AND `item_name` = 'aresdens_hero_robe';
+UPDATE `items` SET `required_level` = 0, `required_str` = 15, `required_dex` = 0, `required_spi` = 20, `required_agi` = 0 WHERE `id` = 28 AND `item_name` = 'elvines_hero_robe';
+UPDATE `items` SET `required_level` = 0, `required_str` = 15, `required_dex` = 0, `required_spi` = 0, `required_agi` = 10 WHERE `id` = 29 AND `item_name` = 'aresdens_hero_hauberk';
+UPDATE `items` SET `required_level` = 0, `required_str` = 15, `required_dex` = 0, `required_spi` = 0, `required_agi` = 10 WHERE `id` = 30 AND `item_name` = 'elvines_hero_hauberk';
+UPDATE `items` SET `required_level` = 0, `required_str` = 15, `required_dex` = 0, `required_spi` = 0, `required_agi` = 0 WHERE `id` = 31 AND `item_name` = 'aresdens_hero_leggings';
+UPDATE `items` SET `required_level` = 0, `required_str` = 15, `required_dex` = 0, `required_spi` = 0, `required_agi` = 0 WHERE `id` = 32 AND `item_name` = 'elvines_hero_leggings';
+UPDATE `items` SET `required_level` = 0, `required_str` = 90, `required_dex` = 0, `required_spi` = 0, `required_agi` = 0 WHERE `id` = 40 AND `item_name` = 'hammer';
+UPDATE `items` SET `required_level` = 0, `required_str` = 10, `required_dex` = 0, `required_spi` = 0, `required_agi` = 0 WHERE `id` = 48 AND `item_name` = 'santa_costume';
+UPDATE `items` SET `required_level` = 0, `required_str` = 85, `required_dex` = 0, `required_spi` = 0, `required_agi` = 0 WHERE `id` = 49 AND `item_name` = 'full_helm';
+UPDATE `items` SET `required_level` = 0, `required_str` = 12, `required_dex` = 0, `required_spi` = 0, `required_agi` = 0 WHERE `id` = 50 AND `item_name` = 'hauberk';
+UPDATE `items` SET `required_level` = 0, `required_str` = 100, `required_dex` = 0, `required_spi` = 0, `required_agi` = 0 WHERE `id` = 51 AND `item_name` = 'chestplate';
+UPDATE `items` SET `required_level` = 80, `required_str` = 20, `required_dex` = 0, `required_spi` = 0, `required_agi` = 0 WHERE `id` = 52 AND `item_name` = 'knights_plate_leggings';
+UPDATE `items` SET `required_level` = 80, `required_str` = 85, `required_dex` = 0, `required_spi` = 0, `required_agi` = 0 WHERE `id` = 53 AND `item_name` = 'knights_full_helm';
+UPDATE `items` SET `required_level` = 70, `required_str` = 12, `required_dex` = 0, `required_spi` = 0, `required_agi` = 10 WHERE `id` = 54 AND `item_name` = 'knights_hauberk';
+UPDATE `items` SET `required_level` = 0, `required_str` = 100, `required_dex` = 0, `required_spi` = 0, `required_agi` = 0 WHERE `id` = 55 AND `item_name` = 'dark_knights_chestplate';
+UPDATE `items` SET `required_level` = 0, `required_str` = 20, `required_dex` = 0, `required_spi` = 0, `required_agi` = 0 WHERE `id` = 56 AND `item_name` = 'dark_knights_plate_leggings';
+UPDATE `items` SET `required_level` = 0, `required_str` = 85, `required_dex` = 0, `required_spi` = 0, `required_agi` = 0 WHERE `id` = 57 AND `item_name` = 'dark_knights_full_helm';
+UPDATE `items` SET `required_level` = 0, `required_str` = 12, `required_dex` = 0, `required_spi` = 0, `required_agi` = 15 WHERE `id` = 58 AND `item_name` = 'dark_knights_hauberk';
+UPDATE `items` SET `required_level` = 85, `required_str` = 100, `required_dex` = 0, `required_spi` = 0, `required_agi` = 0 WHERE `id` = 59 AND `item_name` = 'knights_chestplate';
+UPDATE `items` SET `required_level` = 0, `required_str` = 90, `required_dex` = 0, `required_spi` = 0, `required_agi` = 0 WHERE `id` = 60 AND `item_name` = 'battle_axe';
+UPDATE `items` SET `required_level` = 0, `required_str` = 11, `required_dex` = 10, `required_spi` = 0, `required_agi` = 0 WHERE `id` = 61 AND `item_name` = 'rapier';
+UPDATE `items` SET `required_level` = 0, `required_str` = 12, `required_dex` = 10, `required_spi` = 0, `required_agi` = 0 WHERE `id` = 71 AND `item_name` = 'saber';
+UPDATE `items` SET `required_level` = 0, `required_str` = 18, `required_dex` = 0, `required_spi` = 0, `required_agi` = 0 WHERE `id` = 72 AND `item_name` = 'scimitar';
+UPDATE `items` SET `required_level` = 0, `required_str` = 22, `required_dex` = 0, `required_spi` = 0, `required_agi` = 0 WHERE `id` = 73 AND `item_name` = 'falchion';
+UPDATE `items` SET `required_level` = 0, `required_str` = 28, `required_dex` = 0, `required_spi` = 0, `required_agi` = 0 WHERE `id` = 74 AND `item_name` = 'broadsword';
+UPDATE `items` SET `required_level` = 0, `required_str` = 33, `required_dex` = 0, `required_spi` = 0, `required_agi` = 0 WHERE `id` = 75 AND `item_name` = 'bastard_sword';
+UPDATE `items` SET `required_level` = 0, `required_str` = 40, `required_dex` = 0, `required_spi` = 0, `required_agi` = 0 WHERE `id` = 76 AND `item_name` = 'claymore';
+UPDATE `items` SET `required_level` = 0, `required_str` = 52, `required_dex` = 0, `required_spi` = 0, `required_agi` = 0 WHERE `id` = 77 AND `item_name` = 'greatsword';
+UPDATE `items` SET `required_level` = 0, `required_str` = 60, `required_dex` = 0, `required_spi` = 0, `required_agi` = 0 WHERE `id` = 78 AND `item_name` = 'flameburge';
+UPDATE `items` SET `required_level` = 100, `required_str` = 130, `required_dex` = 0, `required_spi` = 0, `required_agi` = 0 WHERE `id` = 79 AND `item_name` = 'giant_sword';
+UPDATE `items` SET `required_level` = 0, `required_str` = 10, `required_dex` = 0, `required_spi` = 0, `required_agi` = 0 WHERE `id` = 80 AND `item_name` = 'leather_shield';
+UPDATE `items` SET `required_level` = 0, `required_str` = 18, `required_dex` = 0, `required_spi` = 0, `required_agi` = 0 WHERE `id` = 81 AND `item_name` = 'targe_shield';
+UPDATE `items` SET `required_level` = 0, `required_str` = 20, `required_dex` = 0, `required_spi` = 0, `required_agi` = 0 WHERE `id` = 82 AND `item_name` = 'scooter_shield';
+UPDATE `items` SET `required_level` = 0, `required_str` = 20, `required_dex` = 0, `required_spi` = 0, `required_agi` = 0 WHERE `id` = 83 AND `item_name` = 'blonde_shield';
+UPDATE `items` SET `required_level` = 0, `required_str` = 25, `required_dex` = 0, `required_spi` = 0, `required_agi` = 0 WHERE `id` = 84 AND `item_name` = 'iron_shield';
+UPDATE `items` SET `required_level` = 0, `required_str` = 30, `required_dex` = 0, `required_spi` = 0, `required_agi` = 0 WHERE `id` = 85 AND `item_name` = 'kite_shield';
+UPDATE `items` SET `required_level` = 0, `required_str` = 32, `required_dex` = 0, `required_spi` = 0, `required_agi` = 0 WHERE `id` = 86 AND `item_name` = 'heater_shield';
+UPDATE `items` SET `required_level` = 0, `required_str` = 40, `required_dex` = 0, `required_spi` = 0, `required_agi` = 0 WHERE `id` = 87 AND `item_name` = 'tower_shield';
+UPDATE `items` SET `required_level` = 0, `required_str` = 20, `required_dex` = 0, `required_spi` = 0, `required_agi` = 0 WHERE `id` = 88 AND `item_name` = 'saxon_axe';
+UPDATE `items` SET `required_level` = 0, `required_str` = 33, `required_dex` = 0, `required_spi` = 0, `required_agi` = 0 WHERE `id` = 89 AND `item_name` = 'double_edged_axe';
+UPDATE `items` SET `required_level` = 0, `required_str` = 44, `required_dex` = 0, `required_spi` = 0, `required_agi` = 0 WHERE `id` = 90 AND `item_name` = 'war_axe';
+UPDATE `items` SET `required_level` = 60, `required_str` = 20, `required_dex` = 0, `required_spi` = 0, `required_agi` = 0 WHERE `id` = 91 AND `item_name` = 'golden_axe';
+UPDATE `items` SET `required_level` = 0, `required_str` = 0, `required_dex` = 0, `required_spi` = 0, `required_agi` = 10 WHERE `id` = 92 AND `item_name` = 'long_bow';
+UPDATE `items` SET `required_level` = 70, `required_str` = 25, `required_dex` = 15, `required_spi` = 0, `required_agi` = 40 WHERE `id` = 93 AND `item_name` = 'durable_long_bow';
+UPDATE `items` SET `required_level` = 0, `required_str` = 50, `required_dex` = 30, `required_spi` = 0, `required_agi` = 80 WHERE `id` = 94 AND `item_name` = 'dark_elvish_bow';
+UPDATE `items` SET `required_level` = 120, `required_str` = 60, `required_dex` = 0, `required_spi` = 0, `required_agi` = 0 WHERE `id` = 95 AND `item_name` = 'dark_knight_giant_sword';
+UPDATE `items` SET `required_level` = 0, `required_str` = 52, `required_dex` = 0, `required_spi` = 0, `required_agi` = 0 WHERE `id` = 96 AND `item_name` = 'dark_knight_master_sword';
+UPDATE `items` SET `required_level` = 0, `required_str` = 10, `required_dex` = 0, `required_spi` = 20, `required_agi` = 0 WHERE `id` = 97 AND `item_name` = 'advanced_magic_wand';
+UPDATE `items` SET `required_level` = 120, `required_str` = 10, `required_dex` = 0, `required_spi` = 60, `required_agi` = 0 WHERE `id` = 98 AND `item_name` = 'dark_mage_magic_wand';
+UPDATE `items` SET `required_level` = 0, `required_str` = 10, `required_dex` = 0, `required_spi` = 10, `required_agi` = 0 WHERE `id` = 99 AND `item_name` = 'dark_mage_master_wand';
+UPDATE `items` SET `required_level` = 0, `required_str` = 15, `required_dex` = 0, `required_spi` = 0, `required_agi` = 10 WHERE `id` = 100 AND `item_name` = 'leather_armor';
+UPDATE `items` SET `required_level` = 0, `required_str` = 30, `required_dex` = 0, `required_spi` = 0, `required_agi` = 0 WHERE `id` = 101 AND `item_name` = 'chainmail';
+UPDATE `items` SET `required_level` = 0, `required_str` = 20, `required_dex` = 0, `required_spi` = 0, `required_agi` = 0 WHERE `id` = 102 AND `item_name` = 'scale_mail';
+UPDATE `items` SET `required_level` = 0, `required_str` = 10, `required_dex` = 0, `required_spi` = 0, `required_agi` = 0 WHERE `id` = 103 AND `item_name` = 'chain_hose';
+UPDATE `items` SET `required_level` = 0, `required_str` = 10, `required_dex` = 0, `required_spi` = 10, `required_agi` = 0 WHERE `id` = 104 AND `item_name` = 'robe';
+UPDATE `items` SET `required_level` = 0, `required_str` = 52, `required_dex` = 0, `required_spi` = 0, `required_agi` = 0 WHERE `id` = 105 AND `item_name` = 'helmet';
+UPDATE `items` SET `required_level` = 120, `required_str` = 15, `required_dex` = 0, `required_spi` = 50, `required_agi` = 0 WHERE `id` = 106 AND `item_name` = 'wizard_hat';
+UPDATE `items` SET `required_level` = 90, `required_str` = 15, `required_dex` = 0, `required_spi` = 35, `required_agi` = 0 WHERE `id` = 107 AND `item_name` = 'wizard_cap';
+UPDATE `items` SET `required_level` = 100, `required_str` = 130, `required_dex` = 0, `required_spi` = 0, `required_agi` = 0 WHERE `id` = 108 AND `item_name` = 'winged_helm';
+UPDATE `items` SET `required_level` = 120, `required_str` = 160, `required_dex` = 0, `required_spi` = 0, `required_agi` = 0 WHERE `id` = 109 AND `item_name` = 'horned_helm';
+UPDATE `items` SET `required_level` = 70, `required_str` = 60, `required_dex` = 40, `required_spi` = 0, `required_agi` = 100 WHERE `id` = 110 AND `item_name` = 'directional_bow';
+UPDATE `items` SET `required_level` = 70, `required_str` = 40, `required_dex` = 30, `required_spi` = 0, `required_agi` = 70 WHERE `id` = 111 AND `item_name` = 'fire_bow';
+UPDATE `items` SET `required_level` = 50, `required_str` = 10, `required_dex` = 0, `required_spi` = 25, `required_agi` = 0 WHERE `id` = 112 AND `item_name` = 'advanced_magic_wand_ms20';
+UPDATE `items` SET `required_level` = 0, `required_str` = 10, `required_dex` = 0, `required_spi` = 20, `required_agi` = 0 WHERE `id` = 113 AND `item_name` = 'advanced_magic_wand_ms30';
+UPDATE `items` SET `required_level` = 40, `required_str` = 10, `required_dex` = 0, `required_spi` = 20, `required_agi` = 0 WHERE `id` = 114 AND `item_name` = 'magic_wand_ms10';
+UPDATE `items` SET `required_level` = 0, `required_str` = 10, `required_dex` = 0, `required_spi` = 10, `required_agi` = 0 WHERE `id` = 133 AND `item_name` = 'primitive_battle_staff';
+UPDATE `items` SET `required_level` = 100, `required_str` = 10, `required_dex` = 0, `required_spi` = 50, `required_agi` = 0 WHERE `id` = 134 AND `item_name` = 'staff_of_resurrection';

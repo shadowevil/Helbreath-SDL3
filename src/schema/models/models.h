@@ -57,6 +57,14 @@ namespace hb::shared::schema::models
 	// world: a map's internal name is the .map file's fixed field less its NUL: 31 characters.
 	inline constexpr int map_internal_name_max_length = static_cast<int>(hb::shared::game::map_internal_name_size) - 1;
 
+	// world: the highest character level. Mirrors the shipped setting experience.max_level (160), not a shared constant;
+	// any level limit a table states (an item's required level, a map's level cap) is bounded by it.
+	inline constexpr int character_level_max = 160;
+
+	// world: items.required_* limits (HB-0775). The stat cap mirrors the per-stat cap (stat_cap_per, 200).
+	inline constexpr int item_required_level_max = character_level_max;
+	inline constexpr int item_required_stat_max = 200;
+
 	// world: a placed object's tile travels as int16 (object_appeared), so gameobject_spawns refuses a wider one.
 	inline constexpr std::int64_t gameobject_tile_max = std::numeric_limits<std::int16_t>::max();
 	// world: a footprint offset from the placement tile. The widest object art (1134x1110 px) reaches 18 tiles from

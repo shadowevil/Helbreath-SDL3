@@ -12,6 +12,7 @@
 namespace hb::client
 {
 	class content_cache;
+	struct color;
 }
 
 namespace hb::shared::net
@@ -63,6 +64,12 @@ namespace hb::client::item_text
 	[[nodiscard]] std::string mastery_value(std::string_view mastery_name, int percent);
 	// a gathering tool's profession (markup, name escaped, raw until delivered); "" when the item is no tool
 	[[nodiscard]] std::string tool_value(const content_cache& content, int profession_id);
+
+	// HB-0775 the Requires rows' values: "**40**", and a melee weapon's STR "**52** (104)", its equip minimum then
+	// its full swing, the full-swing figure in `full_swing_ink` (dimmed while the wearer's swing is slow; null =
+	// the row's own ink). A minimum equal to the full swing shows the one figure.
+	[[nodiscard]] std::string requirement_value(int required);
+	[[nodiscard]] std::string full_swing_strength_value(int equip_minimum, int full_swing, const color* full_swing_ink);
 
 	// the footer: the material on the left, "**30** gold each" / "Not sold" on the right
 	[[nodiscard]] std::string footer_material(int material_type);

@@ -128,6 +128,7 @@
     <ClInclude Include="game\skill_curve.h" />
     <ClInclude Include="game\ranged_attack.h" />
     <ClInclude Include="game\swing_mastery.h" />
+    <ClInclude Include="game\item_requirements.h" />
     <ClInclude Include="game\relationship.h" />
     <ClInclude Include="game\spell.h" />
     <ClInclude Include="game\spell_magnitude.h" />

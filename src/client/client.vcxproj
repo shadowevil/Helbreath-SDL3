@@ -457,6 +457,7 @@
     <ClInclude Include="font_cache.h" />
     <ClInclude Include="game.h" />
     <ClInclude Include="client_config.h" />
+    <ClInclude Include="dev_directory.h" />
     <ClInclude Include="client_logistics.h" />
     <ClInclude Include="game_settings.h" />
     <ClInclude Include="graphics_settings.h" />
