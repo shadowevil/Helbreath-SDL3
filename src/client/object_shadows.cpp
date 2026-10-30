@@ -1,6 +1,7 @@
 #include "object_shadows.h"
 
 #include "client_config.h"
+#include "dev_directory.h"
 
 #include "shared/util/config.h" // dump_authored_json
 #include "shared/util/log.h"
@@ -465,6 +466,7 @@ namespace hb::client::object_shadows
 				return false;
 			}
 		}
+		ensure_parent_directory(data.overlay_path);
 		if (!hb::shared::config::write_authored_json_atomic(data.overlay_path, document, error))
 		{
 			return false;

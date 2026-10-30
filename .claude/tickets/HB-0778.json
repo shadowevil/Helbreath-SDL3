@@ -1,0 +1,21 @@
+{
+  "id": "HB-0778",
+  "summary": "Tier creature hit ratio and dodge by threat score",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "sql",
+  "target_patch": "next",
+  "tags": [
+    7,
+    14
+  ],
+  "author": "user",
+  "created": "2026-10-30T01:39:49Z",
+  "updated": "2026-10-30T04:16:13Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User, 2026-10-29: creatures should be tiered so hit ratio and dodge are relative to their HP, damage and experience\n(\"I would score by threat score based on hp, damage, then score by how much exp it offers relative to the health and\ndamage\").\n\nRulings so far (2026-10-29):\n- Early progression order: slime, ant, snake (amphis), bunny (rabbit), cat, scorpion, orc, skeleton, orc mage.\n- At 0%-10% mastery a slime is hit 50%-75%: base hit ratio 20 and slime dodge 20 (hit chance = ratio / dodge x 50%).\n- Demon, tigerworm, liche and mobs around those levels are end-game; Abaddon is the end-game boss.\n- A creature's actions stay explicit in its entity script (no 1999 magic-level fallback lists): \"being explicit on\n  actions an entity can take, is the better approach\".\n- The liche's melee damage reflects its magic output: damage 28-47, Lightning Bolt's range (was 8-48).\n\nDraft: threat = sqrt(HP x average damage); reward = experience / threat relative to the median; creature hit ratio and\ndodge on a log curve from slime (30 / 20) to Abaddon (1600 / 300). Calculator: `.claude/scratch/pm/creature_tier.py`.\n\nOpen: approve the curve for a creatures migration; whether XP outliers (reward far from 1.0) are evened out; whether\nother casters' melee should also match their spell output.\n\nUser hand test 2026-10-29: \"mostly done, tweaks will happen later\". Remaining tweaks moved to a follow-up ticket.\n"
+}

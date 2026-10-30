@@ -16,7 +16,9 @@
 #include "ui_colors.h"
 
 #include "shared/game/animation_table.h"
+#include "shared/game/entity_action.h" // attack_impact_fraction
 #include "shared/game/item.h"
+#include "shared/game/item_requirements.h" // wind_up_timing
 #include "shared/util/units.h"
 
 #include <algorithm>
@@ -25,6 +27,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <format>
+#include <iterator>
 #include <span>
 #include <string>
 #include <string_view>
@@ -112,8 +115,12 @@ namespace hb::client
 		out.damage_min = static_cast<int>(std::lround(base_min * (1.0 + str_frac)));
 		out.damage_max = static_cast<int>(std::lround(base_max * (1.0 + str_frac)));
 		// attack speed (full swings per second) + DPS (average damage across that cadence)
-		out.attack_speed =
-			s.attack_swing_ms > 0 ? units::milliseconds_per_second / static_cast<double>(s.attack_swing_ms) : 0.0;
+		// HB-0775: the real interval, the wielded melee weapon's slow wind-up included (the same shared timing the
+		// client predicts its swing with); a bow or bare hands arrive with a slow percent of 0
+		const double swing_ms =
+			game::wind_up_timing(static_cast<double>(s.attack_swing_ms), game::attack_impact_fraction, s.swing_slow_pct)
+				.total;
+		out.attack_speed = swing_ms > 0.0 ? units::milliseconds_per_second / swing_ms : 0.0;
 		const double avg_damage = (static_cast<double>(out.damage_min) + static_cast<double>(out.damage_max)) / 2.0;
 		out.dps = avg_damage * out.attack_speed;
 		return out;
@@ -123,8 +130,15 @@ namespace hb::client
 		const sheet_stats& s, std::span<const panel_item> items)
 	{
 		const auto over = [](std::uint64_t a, std::uint64_t b) { return std::format("{} / {}", a, b); };
+		// the attributes by their FULL names (the character-creation labels), each with its current value
+		std::vector<stat_row> attribute_rows;
+		for (std::size_t i = 0; i < std::size(attribute_lang_ids); ++i)
+		{
+			attribute_rows.push_back({lang::get(attribute_lang_ids[i]), std::format("{}", s.attributes[i])});
+		}
 		const combat_derived combat = compute_combat(s, items);
 		return {
+			{lang::get("charsheet.attributes"), std::move(attribute_rows)},
 			{lang::get("charsheet.combat"),
 			 {{lang::get("charsheet.damage"), std::format("{}-{}", combat.damage_min, combat.damage_max)},
 			  {lang::get("charsheet.attack_speed"), lang::format("charsheet.attack_speed_value",

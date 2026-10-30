@@ -187,6 +187,9 @@ namespace hb::client
 		static constexpr int stepper_gap = 3; // between each stepper and the quantity box
 		static constexpr int qty_box_w = 26; // the numeric quantity box between the steppers
 		static constexpr int qty_box_h = 16;
+		// the most the player can take of a ware now: the smaller of its purchase cap (max stack and the room left in
+		// the bag stack) and what the gold and every item cost afford; at least 1 so the box never reads 0
+		[[nodiscard]] int max_buy_quantity(const shop_stock_entry& entry) const;
 		static constexpr int footer_extra = 12;  // separator + padding around the buy-back slot band
 		static constexpr int buyback_slot_top = 6;    // the buy-back slot, down from the footer's separator
 		static constexpr int buyback_label_gap = 10;  // the "Buy Back" heading, left of the slot

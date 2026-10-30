@@ -1,0 +1,25 @@
+{
+  "id": "HB-0788",
+  "summary": "Level gold reward shows a status-feed line and plays the gold sound",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [
+    7,
+    8,
+    13,
+    4
+  ],
+  "author": "user",
+  "created": "2026-10-30T03:50:37Z",
+  "updated": "2026-10-30T03:52:44Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0782"
+    ]
+  },
+  "body": "User 2026-10-29: the level gold (HB-0782, levels 2-20 pay experience.level_gold) is paid silently today: pay_level_gold (src/server/world_runtime_leveling.cpp:99) only sends an inventory snapshot. Add: a new notice code from the server (next after map_level_cap = 69) carrying the amount, a status-feed line such as \"Level reward: 100 gold\" (new lang key in the same change), and the 1999 gold pickup sound on the client. A gold drop at the feet (full purse) should say so too.\n\nFull bag (user 2026-10-29: \"send it as a system mail if bag is full\"): when gold_fits fails, the level gold goes out as a system mail with the gold attached (send_system_mail, src/server/world_runtime_mail.cpp:1277) instead of the ground drop in pay_level_gold. The status line says it was mailed. Check: the mail delivery is asynchronous, so no gold may be lost or doubled if the server stops between the level unit and the letter (log the refused-batch callback). Take the subject and body text the way the existing system-mail callers do (strings have one owner).\n"
+}

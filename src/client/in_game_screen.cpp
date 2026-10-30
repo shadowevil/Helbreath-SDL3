@@ -294,6 +294,8 @@ namespace hb::client
 		m_context.audio.clear_listener();
 		// fade the time-of-day ambiance bed out so it does not linger under the menu ambiance
 		m_ambient.stop(m_context.audio);
+		// HB-0783: the map's looping theme was started at map load and nothing ever stopped it; no menu screen plays music
+		m_context.audio.stop_music();
 		// HB-0612: the chat dialog's input is attached to m_chat, which dies before m_dialogs; close the dialog while
 		// both are alive so its detach never reaches a destroyed overlay
 		m_dialogs.close_by_id(dialog_id::chat);
@@ -494,6 +496,8 @@ namespace hb::client
 		// ...and the bow's straight-line reach; the shared attack circle caps it (attack_reach.h)
 		m_ranged_max_range_tiles = static_cast<int>(rules.ranged_max_range_tiles);
 		m_spell_int_requirement_ignored = rules.spell_int_requirement_ignored != 0;
+		// HB-0775: the slowest a melee swing gets at its equip minimum; the own swing and the tooltip read it
+		m_full_swing_slowest_pct = static_cast<int>(rules.full_swing_slowest_pct);
 		// the shop prices with these exact per-mille integers, so the shown price is the debited one
 		m_shop_rates.buyback_markup_per_mille = rules.shop_buyback_markup_per_mille;
 		m_shop_rates.repair_rate_per_mille = rules.shop_repair_rate_per_mille;
@@ -511,7 +515,9 @@ namespace hb::client
 				.add("shop_buyback_markup_per_mille", rules.shop_buyback_markup_per_mille)
 				.add("shop_repair_rate_per_mille", rules.shop_repair_rate_per_mille)
 				.add("ranged_max_range_tiles", rules.ranged_max_range_tiles)
-				.add("spell_int_requirement_ignored", rules.spell_int_requirement_ignored);
+				.add("spell_int_requirement_ignored", rules.spell_int_requirement_ignored)
+				.add("agi_damage_bonus_per_mille", rules.agi_damage_bonus_per_mille)
+				.add("full_swing_slowest_pct", rules.full_swing_slowest_pct);
 		});
 #endif
 	}
@@ -869,8 +875,60 @@ namespace hb::client
 		}
 	}
 
-	void in_game_screen::show_notice(hb::shared::net::notice_code code, std::uint32_t subject_item_id)
+	bool in_game_screen::show_requirement_notice(hb::shared::net::notice_code code, std::uint32_t item_id,
+	                                             std::uint16_t required_value)
 	{
+		using hb::shared::net::notice_code;
+		// equip_requires_level .. _agi (60-64) then _vit/_int/_mag (66-68; 65 is the auto-unequip), "{0} requires ... {1}."
+		const auto push_requirement = [&](std::string_view key)
+		{
+			m_status_feed.push(status_kind::warning, key, {cached_item_name(item_id), std::to_string(required_value)});
+			return true;
+		};
+		constexpr std::size_t equip_requires_count = static_cast<std::size_t>(notice_code::equip_requires_agi) -
+		                                             static_cast<std::size_t>(notice_code::equip_requires_level) + 1;
+		static constexpr std::array<std::string_view, equip_requires_count> equip_requires_ids{
+			"world.notice.equip_requires_level", "world.notice.equip_requires_str", "world.notice.equip_requires_dex",
+			"world.notice.equip_requires_spi", "world.notice.equip_requires_agi"};
+		const int offset = static_cast<int>(code) - static_cast<int>(notice_code::equip_requires_level);
+		if (offset >= 0 && offset < static_cast<int>(equip_requires_ids.size()))
+		{
+			return push_requirement(equip_requires_ids[static_cast<std::size_t>(offset)]);
+		}
+		if (code == notice_code::equip_requires_vit)
+		{
+			return push_requirement("world.notice.equip_requires_vit");
+		}
+		if (code == notice_code::equip_requires_int)
+		{
+			return push_requirement("world.notice.equip_requires_int");
+		}
+		if (code == notice_code::equip_requires_mag)
+		{
+			return push_requirement("world.notice.equip_requires_mag");
+		}
+		if (code == notice_code::map_level_cap)
+		{
+			// HB-0781: required_value is the lowest level the map refuses
+			m_status_feed.push(status_kind::warning, "world.notice.map_level_cap", {std::to_string(required_value)});
+			return true;
+		}
+		if (code == notice_code::item_unequipped_requirements)
+		{
+			m_status_feed.push(status_kind::warning, "world.notice.item_unequipped_requirements",
+			                   {cached_item_name(item_id)});
+			return true;
+		}
+		return false;
+	}
+
+	void in_game_screen::show_notice(hb::shared::net::notice_code code, std::uint32_t subject_item_id,
+	                                 std::uint16_t required_value)
+	{
+		if (show_requirement_notice(code, subject_item_id, required_value))
+		{
+			return;
+		}
 		std::string_view id;
 		switch (code)
 		{
@@ -1019,16 +1077,8 @@ namespace hb::client
 			id = "world.notice.shop_wrong_faction";
 			break;
 		case hb::shared::net::notice_code::not_enough_currency:
-		{
-			// the cache row carries the internal name that keys the item's localized name
-			const hb::shared::net::item_cache_row* currency =
-				subject_item_id <= std::numeric_limits<std::uint16_t>::max()
-					? m_context.content.item_of(static_cast<std::uint16_t>(subject_item_id))
-					: nullptr;
 			m_status_feed.push(status_kind::warning, "world.notice.not_enough_currency",
-			                   {item_text::display_name(m_context.content,
-			                                           currency != nullptr ? currency->item_name : std::string_view{})});
-		}
+			                   {cached_item_name(subject_item_id)});
 			return;
 		// HB-0597 dyes: 43 confirms, 44 / 45 / 46 refuse
 		case hb::shared::net::notice_code::item_dyed:
@@ -1551,9 +1601,12 @@ namespace hb::client
 		update_cursor_pick();
 		// HB-0642: the item tooltip judges a cast-on-attack spell's gate against these
 		m_context.wearer_intelligence = m_stats.attributes[stat_intelligence_index];
-		m_context.wearer_spirit = m_stats.attributes[stat_spirit_index];
+		m_context.wearer_spirit = m_stats.attributes[attribute_spirit];
 		m_context.wearer_level = m_vitals.level;
 		m_context.wearer_int_gate_waived = m_spell_int_requirement_ignored;
+		// HB-0775: and an item's Requires rows judge the full stats, the full-swing figure the slowest percent
+		m_context.wearer_requirement_stats = own_full_stats();
+		m_context.wearer_full_swing_slowest_pct = m_full_swing_slowest_pct;
 		// The audio listener rides the camera centre; hearing range follows the view's larger half-extent.
 		const double view_half_extent_tiles =
 			std::max(m_camera.view_width(), m_camera.view_height()) / 2.0 / tile_pixels;
@@ -1679,6 +1732,7 @@ namespace hb::client
 			sheet_stats.hand_damage_max = m_stats.hand_damage_max;
 			sheet_stats.str_damage_bonus_per_mille = m_stats.str_damage_bonus_per_mille;
 			sheet_stats.attack_swing_ms = m_stats.attack_swing_ms;
+			sheet_stats.swing_slow_pct = own_swing_slow_pct(); // recomputed each frame: weapon or STR changes show at once
 			// HB-0770: the resolve numbers come from the server's combat_stats push
 			sheet_stats.hit_ratio = m_combat_stats.hit_ratio;
 			sheet_stats.dodge = m_combat_stats.dodge;
@@ -1761,7 +1815,7 @@ namespace hb::client
 		}
 		// the spawned player is a live entity: advance its animation clock so it idles like
 		// any other entity. (Movement/input and the camera arrive with the full game loop.)
-		m_player.advance(step_seconds);
+		advance_player(m_player, m_own_swing_slow_pct, step_seconds); // HB-0775: a slow swing's longer wind-up
 		// The swing busy window: the swing plus a recovery hold, then the stance's stand pose.
 		m_player_flinch_seconds = std::max(0.0, m_player_flinch_seconds - step_seconds); // stagger timer (move lock)
 		m_cast_lock_seconds = std::max(0.0, m_cast_lock_seconds - step_seconds); // spell cast hold (stationary lock)
@@ -1958,7 +2012,14 @@ namespace hb::client
 		// remote entities run the same clock so their slides and animations stay smooth between updates
 		for (auto& remote : m_remote_entities)
 		{
-			remote.second.sim->advance(step_seconds);
+			if (remote.second.is_creature)
+			{
+				remote.second.sim->advance(step_seconds);
+			}
+			else
+			{
+				advance_player(*remote.second.sim, remote.second.swing_slow_pct, step_seconds); // HB-0775
+			}
 			// a slain creature's corpse fades out once the server retired it (entity_vanished started the fade)
 			if (remote.second.fade_elapsed >= 0.0)
 			{
@@ -3624,10 +3685,10 @@ namespace hb::client
 		{
 			if (static_cast<int>(held.mastery_id) == skill)
 			{
-				return game::critical_mastery_full(held.mastery);
+				return game::special_attack_mastery_full(held.mastery);
 			}
 		}
-		return game::critical_mastery_full(0);
+		return game::special_attack_mastery_full(0);
 	}
 
 	std::vector<chat_value_candidate> in_game_screen::item_ref_candidates() const

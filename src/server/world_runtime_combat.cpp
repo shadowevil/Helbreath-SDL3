@@ -194,6 +194,7 @@ namespace hb::server
 	{
 		session.combat_profile_stale = true;
 		session.combat_stats_unsent = true;
+		session.requirements_stale = true; // HB-0775: the worn items are re-checked against the full stats
 	}
 
 	void world_runtime::mark_combat_profile_stale(std::uint32_t object_id)
@@ -944,11 +945,13 @@ namespace hb::server
 		}
 
 		// Swing floor: the swing duration less a grace, so a client-paced swing always lands (600 - 150 = 450 ms,
-		// the 1999 floor); a slowing status stretches it. Too soon is dropped silently.
-		const double swing_floor_seconds =
-			std::max(0.0, static_cast<double>(m_combat.attack_swing_ms) / units::milliseconds_per_second -
-			                  attack_swing_grace_seconds) *
-			attack_gates.speed_scale;
+		// the 1999 floor); a melee weapon swung below its STR requirement is longer (HB-0775, the full swing) and a
+		// slowing status stretches it. Too soon is dropped silently. A resource strike is gathering, not a swing: it
+		// is never slowed, whatever tool swings it (the client plays it at full speed too).
+		const bool resource_strike = m_maps.is_resource_node(request.target_id);
+		const int slow_pct = resource_strike ? no_swing_slow_pct : swing_slow_pct_of(session);
+		const double swing_seconds = player_swing_seconds(slow_pct);
+		const double swing_floor_seconds = player_swing_floor_seconds(attack_gates.speed_scale, slow_pct);
 		if (now - session.last_attack_seconds < swing_floor_seconds)
 		{
 			return;
@@ -958,10 +961,11 @@ namespace hb::server
 
 		// HB-0645: a resource node is struck, never fought: its own gates, no permission, no pending swing, and no
 		// stance latch (gathering never flips the stance).
-		if (m_maps.is_resource_node(request.target_id))
+		if (resource_strike)
 		{
-			handle_resource_strike(session, request, now,
-			                       player_impact_delay_seconds(attack_gates.speed_scale, swing_floor_seconds));
+			handle_resource_strike(
+				session, request, now,
+				player_impact_delay_seconds(attack_gates.speed_scale, swing_floor_seconds, slow_pct));
 			return;
 		}
 
@@ -1034,7 +1038,13 @@ namespace hb::server
 		// A critical needs one held (HB-0424) and full mastery in the weapon's skill (HB-0774, user 2026-10-29); lacking
 		// either it goes out as a basic swing, seamlessly, and no charge is spent (the spend below keys on attack_type).
 		if (attack_type == attack_type_critical &&
-		    (session.critical_strikes <= 0 || !critical_mastery_full(session, bow)))
+		    (session.critical_strikes <= 0 || !special_attack_mastery_full(session, bow)))
+		{
+			attack_type = attack_type_basic;
+		}
+		// A dash needs the same full mastery (HB-0777, user 2026-10-29); below it the request is a basic swing: no dash
+		// bonuses, and from two tiles it fails the basic reach check below like any out-of-reach swing.
+		if (attack_type == attack_type_dash && !special_attack_mastery_full(session, bow))
 		{
 			attack_type = attack_type_basic;
 		}
@@ -1053,7 +1063,7 @@ namespace hb::server
 
 		const bool staff_reach = battle_staff && (!battle_staff_reach_needs_bolt || bolt.has_value());
 		const int critical_reach = staff_reach ? battle_staff_critical_reach_tiles : m_combat.crit_attack_range;
-		// Reach by attack type (no skill-mastery gate yet): a dash lunges one tile from exactly the dash distance
+		// Reach by attack type (dash and critical already gated on full mastery above): a dash lunges one tile from exactly the dash distance
 		// then strikes (1999's DEF_OBJECTATTACKMOVE); a critical reaches crit_attack_range; a basic is adjacent.
 		int reach = game::chebyshev_distance(session.entity.tile_x(), session.entity.tile_y(),
 		                                     target_entity.tile_x(), target_entity.tile_y());
@@ -1101,7 +1111,7 @@ namespace hb::server
 			// Charged to the movement budget like any tile, or a dash chain is a speedhack.
 			spend_move_budget(session, now, move_floor_of(session));
 			// Still arriving for the swing's duration, so creatures cannot strike it mid-lunge.
-			session.settled_at_seconds = now + static_cast<double>(m_combat.attack_swing_ms) / units::milliseconds_per_second;
+			session.settled_at_seconds = now + swing_seconds;
 			broadcast_move(session);
 			reach = hand_melee_reach_tiles; // now adjacent to the target
 		}
@@ -1118,8 +1128,7 @@ namespace hb::server
 		// The swing ends one full swing after this arrival (the length the client retimes its swing to), and the
 		// move hold runs from there (HB-0354). Unslowed, as the client plays it; a dash's client-only impact hold is
 		// left out, so the server releases a dash a frame early (lenient by agreement).
-		hold_movement_after(session,
-		                    now + static_cast<double>(m_combat.attack_swing_ms) / units::milliseconds_per_second);
+		hold_movement_after(session, now + swing_seconds);
 		// The attacker's output factor (Berserk, spells.md 4.50 item 18), read before the break below, under the
 		// statuses on at commit; a swing carries {melee, physical} (spells.md 4.73b), a shot {arrow, physical}.
 		const game::aspect_set carried = bow != nullptr ? game::ranged_pass_aspects() : game::melee_pass_aspects();
@@ -1149,6 +1158,8 @@ namespace hb::server
 		                                                          : hb::shared::net::attack_delivery::melee);
 		// A complete worn set plays its visual on every bow or melee attack (HB-0465), the no-ammo draw included.
 		event.set_bonus = static_cast<std::uint8_t>(worn_set_bonus(session).visual);
+		// HB-0775: observers stretch the wind-up by it; 0 for a shot (no melee weapon is worn with a bow)
+		event.swing_slow_pct = static_cast<std::uint8_t>(slow_pct);
 
 		// With an ammo weapon a critical IS the ammunition (user, HB-0461): it spends the held critical and no arrow,
 		// so it fires from an empty bag. A normal shot with no matching ammunition still plays, so every observer
@@ -1218,7 +1229,7 @@ namespace hb::server
 		swing.reach_tiles = attack_type == attack_type_critical ? critical_reach : hand_melee_reach_tiles;
 		swing.weapon_guid = swung_weapon_guid(session);
 		swing.output_scale = attacker_output_scale;
-		double impact_delay = player_impact_delay_seconds(attack_gates.speed_scale, swing_floor_seconds);
+		double impact_delay = player_impact_delay_seconds(attack_gates.speed_scale, swing_floor_seconds, slow_pct);
 		// HB-0630: the bolt flies on every bolt swing; the spell path judges its own evade and permission.
 		if (bolt.has_value())
 		{
@@ -1229,16 +1240,42 @@ namespace hb::server
 				*bolt->spell,
 				game::chebyshev_distance(session.entity.tile_x(), session.entity.tile_y(), target_entity.tile_x(),
 			                             target_entity.tile_y()),
-				swing_floor_seconds);
+				swing_floor_seconds, slow_pct);
 		}
 		swing.resolve_at_seconds = now + impact_delay;
 		m_pending_swings.insert_or_assign(session.entity.id(), swing);
 	}
 
-	double world_runtime::player_impact_delay_seconds(double speed_scale, double swing_floor_seconds) const
+	double world_runtime::player_impact_delay_seconds(double speed_scale, double swing_floor_seconds,
+	                                                  int slow_pct) const
 	{
-		const double swing_seconds = static_cast<double>(m_combat.attack_swing_ms) / units::milliseconds_per_second;
-		return std::min(hb::shared::game::attack_impact_fraction * swing_seconds * speed_scale, swing_floor_seconds);
+		// HB-0775: the whole extra of a slow swing is wind-up, so the impact moves by all of it
+		const hb::shared::game::swing_timing timing = hb::shared::game::wind_up_timing(
+			player_swing_seconds(no_swing_slow_pct), hb::shared::game::attack_impact_fraction, slow_pct);
+		return std::min(timing.impact * speed_scale, swing_floor_seconds);
+	}
+
+	double world_runtime::player_swing_seconds(int slow_pct) const
+	{
+		const double full_swing = static_cast<double>(m_combat.attack_swing_ms) / units::milliseconds_per_second;
+		return hb::shared::game::wind_up_timing(full_swing, hb::shared::game::attack_impact_fraction, slow_pct).total;
+	}
+
+	double world_runtime::player_swing_floor_seconds(double speed_scale, int slow_pct) const
+	{
+		return std::max(0.0, player_swing_seconds(slow_pct) - attack_swing_grace_seconds) * speed_scale;
+	}
+
+	int world_runtime::swing_slow_pct_of(const client_session& session) const
+	{
+		const item_definition* weapon = swung_melee_weapon(session);
+		if (weapon == nullptr)
+		{
+			return no_swing_slow_pct;
+		}
+		namespace game = hb::shared::game;
+		return game::swing_slow_pct(full_stats_of(session).strength, game::requirements_of(*weapon),
+		                            m_combat.full_swing_slowest_pct);
 	}
 
 	double world_runtime::creature_impact_delay_seconds(const npc& subject, double now) const
@@ -1658,12 +1695,16 @@ namespace hb::server
 	}
 
 	double world_runtime::on_attack_bolt_delay_seconds(const spell_definition& spell, int reach_tiles,
-	                                                    double swing_floor_seconds) const
+	                                                    double swing_floor_seconds, int slow_pct) const
 	{
-		const double swing_seconds = static_cast<double>(m_combat.attack_swing_ms) / units::milliseconds_per_second;
+		const double full_swing_seconds = player_swing_seconds(no_swing_slow_pct);
+		// HB-0775: a slow swing's extra is all wind-up, so both points move by the whole of it
+		const double wind_up_extra = player_swing_seconds(slow_pct) - full_swing_seconds;
 		// Due before the next swing can start, so every swing bolts (user, 2026-10-18).
-		const double end_point = std::min(on_attack_bolt_swing_fraction * swing_seconds, swing_floor_seconds);
-		const double impact_point = std::min(hb::shared::game::attack_impact_fraction * swing_seconds, end_point);
+		const double end_point =
+			std::min(on_attack_bolt_swing_fraction * full_swing_seconds + wind_up_extra, swing_floor_seconds);
+		const double impact_point =
+			std::min(hb::shared::game::attack_impact_fraction * full_swing_seconds + wind_up_extra, end_point);
 		const double travel = static_cast<double>(spell_travel_ms(spell, reach_tiles)) / units::milliseconds_per_second;
 		return std::clamp(end_point - travel, impact_point, end_point);
 	}
@@ -1739,34 +1780,14 @@ namespace hb::server
 	int world_runtime::roll_swing_damage(const client_session& session, std::uint8_t attack_type,
 	                                     double output_scale)
 	{
-		// The worn melee weapon's range replaces the bare-hand range (not additive); a ranged weapon is never one.
-		int dmg_min = m_combat.hand_damage_min;
-		int dmg_max = m_combat.hand_damage_max;
-		for (const hb::shared::net::inventory_item& worn : session.inventory)
-		{
-			if (worn.location != location_equipped)
-			{
-				continue;
-			}
-			// A broken weapon swings as a bare hand (the rule build_combat_profile states).
-			if (worn.max_durability > 0 && worn.current_durability == 0)
-			{
-				continue;
-			}
-			const item_definition* weapon_def = m_items.definition_of(static_cast<int>(worn.item_id));
-			if (weapon_def != nullptr &&
-			    weapon_def->item_type == static_cast<int>(hb::shared::game::item_type::weapon) &&
-			    !hb::shared::game::is_ranged_weapon(weapon_def->item_type, weapon_def->ammo_sub_type) &&
-			    weapon_def->damage_max > 0)
-			{
-				dmg_min = weapon_def->damage_min;
-				dmg_max = weapon_def->damage_max;
-				break;
-			}
-		}
-		// Roll, scale by STR (+0% at the base floor to +str_damage_bonus_max at the cap), add the dash bonus. A
-		// critical's bonus, the hit roll and every cut are the resolve's (HB-0770).
-		const double str_frac = stat_ramp(session.stats.strength) * m_combat.str_damage_bonus_max;
+		// The worn melee weapon's range replaces the bare-hand range (not additive); a ranged weapon is never one,
+		// and a broken weapon swings as a bare hand (the rule build_combat_profile states).
+		const item_definition* weapon_def = swung_melee_weapon(session);
+		const int dmg_min = weapon_def != nullptr ? weapon_def->damage_min : m_combat.hand_damage_min;
+		const int dmg_max = weapon_def != nullptr ? weapon_def->damage_max : m_combat.hand_damage_max;
+		// Roll, scale by the full STR (+0% at the base floor to +str_damage_bonus_max at the cap; HB-0775), add the
+		// dash bonus. A critical's bonus, the hit roll and every cut are the resolve's (HB-0770).
+		const double str_frac = stat_ramp(full_stats_of(session).strength) * m_combat.str_damage_bonus_max;
 		int total = static_cast<int>(std::lround(m_roll.range(dmg_min, dmg_max) * (1.0 + str_frac)));
 		if (attack_type == attack_type_dash)
 		{
@@ -1790,7 +1811,7 @@ namespace hb::server
 		flight.map_id = session.map_id;
 		flight.mastery_id = bow.mastery_id;
 		flight.attack_type = attack_type;
-		flight.raw_damage = roll_shot_damage(bow, arrow, dx, dy, output_scale);
+		flight.raw_damage = roll_shot_damage(bow, arrow, dx, dy, full_stats_of(session).agility, output_scale);
 		flight.shooter_facing = session.entity.facing();
 		flight.impact_at_seconds =
 			now + hb::shared::game::arrow_impact_delay_ms(m_combat.attack_swing_ms, dx, dy) /
@@ -1800,23 +1821,27 @@ namespace hb::server
 		{
 			consume_ammo_unit(session, *ammo);
 		}
-		apply_weapon_wear(session); // a bow wears per shot as a blade does per swing (plans/completed/bows_and_arrows.md)
+		apply_bow_shot_wear(session); // HB-0779: a bow wears once per combat.durability.bow_shots_per_wear shots
 	}
 
 	int world_runtime::roll_shot_damage(const item_definition& bow, const item_definition* arrow, int dx, int dy,
-	                                    double output_scale)
+	                                    int full_agility, double output_scale)
 	{
 		namespace game = hb::shared::game;
 
-		// No stat scales a shot (user, 2026-10-06): the bow's roll falls off with the distance at the click, the
-		// arrowhead's does not. The hit roll and a critical's bonus are the resolve's, at the impact (HB-0770).
+		// The bow's roll falls off with the distance at the click, the arrowhead's does not. AGI scales the shot (user,
+		// 2026-10-29, HB-0775: "Agility should increase dodge, and bow damage"; it replaces 2026-10-06's "no stat
+		// scales a shot"), as STR scales a swing. The hit roll and a critical's bonus are the resolve's (HB-0770).
 		const double distance = game::ranged_distance_tiles(dx, dy);
 		const double falloff = game::ranged_falloff(distance, m_combat.ranged.max_range_tiles,
 		                                            m_combat.ranged.min_damage_pct, m_combat.ranged.falloff_exponent);
 		const int bow_roll = m_roll.range(bow.damage_min, bow.damage_max);
 		const int arrow_roll = arrow != nullptr ? m_roll.range(arrow->damage_min, arrow->damage_max) : 0;
 		const int raw = ranged_raw_damage(bow_roll, arrow_roll, falloff);
-		return scale_damage_output(raw, output_scale); // Berserk, before the target's armour
+		// +0% at the base floor to +agi_damage_bonus_max at the cap, after the falloff and before Berserk
+		const double agi_frac = stat_ramp(full_agility) * m_combat.agi_damage_bonus_max;
+		const int agile = static_cast<int>(std::lround(raw * (1.0 + agi_frac)));
+		return scale_damage_output(agile, output_scale); // Berserk, before the target's armour
 	}
 
 	void world_runtime::resolve_pending_arrows(double now)

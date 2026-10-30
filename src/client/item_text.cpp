@@ -385,6 +385,28 @@ namespace hb::client::item_text
 		return defense <= 0 ? std::string{} : filled("item.tooltip.value.number", "{n}", std::to_string(defense));
 	}
 
+	std::string requirement_value(int required)
+	{
+		return filled("item.tooltip.value.requirement", "{n}", std::to_string(required));
+	}
+
+	std::string full_swing_strength_value(int equip_minimum, int full_swing, const color* full_swing_ink)
+	{
+		if (equip_minimum >= full_swing)
+		{
+			return requirement_value(full_swing);
+		}
+		std::string full = std::to_string(full_swing);
+		if (full_swing_ink != nullptr)
+		{
+			full = rich_text::ink_open(*full_swing_ink) + full + std::string(rich_text::ink_close);
+		}
+		std::string text = lang::localized("item.tooltip.value.full_swing_strength");
+		lang::inject(text, "{min}", std::to_string(equip_minimum));
+		lang::inject(text, "{full}", full);
+		return text;
+	}
+
 	std::string block_chance_value(int block_chance)
 	{
 		return block_chance <= 0 ? std::string{} : filled("item.tooltip.value.percent", "{n}", std::to_string(block_chance));

@@ -197,6 +197,9 @@ table) and its sections - read the section you are about to write code in.
   `python src/tools/tickets/serve.py --stop` then `python -u src/tools/tickets/serve.py --foreground` **as a
   background task** (user, 2026-09-30: "the viewer should run in your background tasks so I can monitor it and see
   it's running"), and give the user its URL if they have not seen it this session. Never stop it at the end of a task.
+  **The item Forge stays running while the ticket service is on** (user rule, 2026-10-29: "Keep the forge running ...
+  Add it to the keep running rule that ticket system is on"): `python -u src/tools/item_editor/local_forge.py --forge
+  all` as a background task, never pruned with stray tasks.
 - **Ticket status tracks the work** (user rule, 2026-09-30: "make sure we are changing the status of tickets so
   I can see what is actively being worked on"): `in_progress` when work starts, `blocked` with the reason, `done`
   with evidence. Work with no ticket gets one when it starts. Detail: `tickets.md` sect. 5.

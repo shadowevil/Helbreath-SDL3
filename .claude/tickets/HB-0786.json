@@ -1,0 +1,22 @@
+{
+  "id": "HB-0786",
+  "summary": "Level-up stops restoring HP and MP after level 20",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    7,
+    8,
+    13
+  ],
+  "author": "user",
+  "created": "2026-10-30T03:01:52Z",
+  "updated": "2026-10-30T04:16:15Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User 2026-10-29: \"Leveling up should not restore health or mana after level 20\". level_up_full_heal gains a last level (20), a live setting.\n\nUser hand test 2026-10-29: working.\n"
+}

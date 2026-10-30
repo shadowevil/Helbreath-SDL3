@@ -109,7 +109,6 @@ namespace hb::client
 		static constexpr int button_gap = 6;
 		static constexpr int field_w = 56;
 		static constexpr int field_h = 20;
-		static constexpr int max_gap = 10; // the count group -> the Max button
 		static constexpr std::string_view input_separator = "   "; // between two inputs on a card's line
 		static constexpr double full_opacity = 1.0;                 // the inputs line never fades
 		static constexpr int count_min = 1;
@@ -176,7 +175,6 @@ namespace hb::client
 		int m_page_top = 0;
 
 		count_stepper m_count; // the amount box between its -/+ studs
-		kit_button m_max{ui_widgets::button_width::m};
 		kit_button m_cook{ui_widgets::button_width::m, kit_button_role::primary};
 		kit_button m_cancel{ui_widgets::button_width::m};
 		kit_button m_despawn{ui_widgets::button_width::l};

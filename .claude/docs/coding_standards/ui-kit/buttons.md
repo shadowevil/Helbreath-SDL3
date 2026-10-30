@@ -150,6 +150,12 @@ glyph is `set_icon`, another look is a property.
 `cancel_press` / `clear_hover` for modals. Users: quantity, cooking, stat allocate, character create, shop cards.
 `kit_stepper::flank(field, size, gap)` / `place_around(field, size, gap)` seat the two studs either side of a field,
 square and centred on its height (the one -/+ box layout: quantity, cooking, shop cards).
+Step by modifier (HB-0784): `handle_event(event, step, input_modifiers)` fills `step.amount` from
+`kit_stepper::click_amount` (1, Ctrl 5, Shift 10, Ctrl+Shift 100; the hold is always 1). The optional Max button:
+`enable_max(true)`, `place_max()` after `place`, `handle_max(event, audio, activated)`, `render_max(target, buttons_sheet,
+faces)`, `set_max_enabled`, `max_bounds()`; the owner decides what Max fills (label `world.quantity_max`).
+`count_stepper` carries both: `handle_event(event, modifiers, audio)`, `enable_max()`, `set_max_target(n)` (default: the
+top of the range), `render_max`, `group_width_with_max`. Attribute page keeps Ctrl+Shift = all.
 
 ## count_stepper: a number field between -/+ studs (HB-0672)
 
@@ -163,7 +169,7 @@ count).
   (studs inert, field still editable: a craft in hand).
 - Lay out: `place(field_rect)` (the studs flank it at `stud_size` / `stud_gap`); `count_stepper::group_width(field_w)`
   is the whole group's width for centring or sizing.
-- Events: `handle_event(event)` routes the studs (release-inside step) and the field's pointer (press focuses, move
+- Events: `handle_event(event, modifiers, audio)` routes the studs (release-inside step) and the field's pointer (press focuses, move
   extends a drag-select); `handle_key(event)` forwards a key / typed character; `update(dt)` blinks the caret.
 - Focus: `focus()`, `release_focus()`, `focused()`; a window that lets go of a press elsewhere also overrides
   `dialog::on_press_outside` ([text-fields](text-fields.md#focus-released-by-a-press-outside-hb-0672)).

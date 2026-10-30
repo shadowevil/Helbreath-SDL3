@@ -1015,6 +1015,10 @@ namespace hb::shared::net
 		std::int32_t ranged_max_range_tiles = 0;
 		// HB-0568: 1 = no spell's INT requirement gates learning or casting (combat.spells.ignore_int_requirement)
 		std::uint8_t spell_int_requirement_ignored = 0;
+		// APPENDED (HB-0775): bow bonus at the AGI cap, 1000 = +100% (combat.agi_damage_bonus_max), and how much
+		// slower a melee swing is at its equip minimum, whole percent (combat.full_swing.slowest_pct)
+		std::int32_t agi_damage_bonus_per_mille = 0;
+		std::uint8_t full_swing_slowest_pct = 0;
 
 		[[nodiscard]] bool operator==(const world_rules&) const = default;
 		[[nodiscard]] message serialize() const;
@@ -2128,6 +2132,17 @@ namespace hb::shared::net
 		// APPENDED (HB-0770), last on the row: items.block_chance, a SHIELD's own block % at Shield mastery 0, before
 		// mastery and bonuses (0 on every other item)
 		std::uint8_t block_chance = 0;
+		// APPENDED (HB-0775), last on the row: items.required_level / _str / _dex / _spi / _agi, 0 = none
+		// (game::item_requirements; a melee weapon's STR is its full swing). The CHECKs keep each within a u8.
+		std::uint8_t required_level = 0;
+		std::uint8_t required_str = 0;
+		std::uint8_t required_dex = 0;
+		std::uint8_t required_spi = 0;
+		std::uint8_t required_agi = 0;
+		// APPENDED (HB-0775 round 2), last on the row: items.required_vit / _int / _mag, 0 = none
+		std::uint8_t required_vit = 0;
+		std::uint8_t required_int = 0;
+		std::uint8_t required_mag = 0;
 	};
 
 	// One ITEM SET as the items cache carries it (HB-0465): its pieces and the bonus a full set grants. The name
@@ -3002,6 +3017,9 @@ namespace hb::shared::net
 		std::uint8_t delivery = static_cast<std::uint8_t>(attack_delivery::melee); // attack_delivery
 		bool no_ammo = false; // u8 on the wire: the shot found no matching ammunition in the bag
 		std::uint8_t set_bonus = 0; // APPENDED (HB-0465): game::item_set_bonus the attacker's worn set plays
+		// APPENDED (HB-0775): how much slower than a full swing this melee swing winds up, whole percent (0 = full;
+		// game::swing_slow_pct). Observers stretch the frames before the impact frame by it; a shot is always 0.
+		std::uint8_t swing_slow_pct = 0;
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<attack_event> deserialize(const message& received);
@@ -3418,6 +3436,24 @@ namespace hb::shared::net
 		fishing_bag_full = 58,     // refused: the cast only; the bag has room for no fish the catch table holds
 		// HB-0767: a jail holds its prisoner for 3 minutes; a pad or Recall inside it is refused with this.
 		map_locked = 59,           // refused: the jail lock has not run out yet
+		// HB-0775 item requirements (game::check_requirements, against FULL stats); subject_item_id = the item id,
+		// required_value = what it needs (a melee weapon's STR: its equip minimum). Only the first unmet is sent,
+		// in the order level -> STR -> VIT -> DEX -> INT -> MAG -> SPI -> AGI:
+		equip_requires_level = 60,
+		equip_requires_str = 61,
+		equip_requires_dex = 62,
+		equip_requires_spi = 63,
+		equip_requires_agi = 64,
+		// A worn item no longer qualifies and went to the bag, or to the feet with the bag full ("<item> was
+		// unequipped due to stat requirements not met."); subject_item_id = the item id, required_value 0.
+		item_unequipped_requirements = 65,
+		// HB-0775 round 2: the three further stats, same subject_item_id / required_value as 60-64.
+		equip_requires_vit = 66,
+		equip_requires_int = 67,
+		equip_requires_mag = 68,
+		// HB-0781: a map change into a level-capped map (maps.max_level, the barracks) was refused; the character stays
+		// put. required_value = the lowest level refused (max_level + 1), subject_item_id 0.
+		map_level_cap = 69,
 	};
 
 	// Server -> client: a brief reason an action was rejected (drop onto a full tile, pickup with a full bag,
@@ -3428,6 +3464,7 @@ namespace hb::shared::net
 
 		std::uint16_t code = 0; // notice_code
 		std::uint32_t subject_item_id = 0; // the item a notice names (not_enough_currency); 0 = none
+		std::uint16_t required_value = 0;  // APPENDED (HB-0775): the value an equip_requires_* notice quotes; 0 = none
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<action_notice> deserialize(const message& received);

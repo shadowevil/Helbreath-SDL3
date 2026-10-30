@@ -2,6 +2,7 @@
 
 #include "chat_commands/chat_command_manager.h"
 #include "chat_commands/cmd_teleport.h"
+#include "scripts/entity_modifiers.h"
 #include "shared/db/connection.h"
 #include "shared/game/dialogue.h"
 #include "shared/game/item.h"
@@ -1987,14 +1988,16 @@ namespace hb::server
 		          !game::is_ammunition_for(weapon, arrows, arrows),
 		      "ranged: ammunition matches a weapon by item_sub_type, never another sub-type, nothing, or a weapon");
 
-		// THE WIRE (HB-0375): attack_event appends delivery, no_ammo, then (HB-0465) set_bonus.
-		// id, attacker and target u32, attack_type / hit / killed / stance u8, damage i32, then three u8
+		// THE WIRE (HB-0375): attack_event appends delivery, no_ammo, then (HB-0465) set_bonus and (HB-0775)
+		// swing_slow_pct. id, attacker and target u32, attack_type / hit / killed / stance u8, damage i32, then four u8
 		constexpr std::size_t attack_event_payload_bytes = net::message_id_size + 2 * sizeof(std::uint32_t) +
 		                                                   4 * sizeof(std::uint8_t) + sizeof(std::int32_t) +
-		                                                   3 * sizeof(std::uint8_t);
-		constexpr std::size_t delivery_offset = attack_event_payload_bytes - 3 * sizeof(std::uint8_t);
-		constexpr std::size_t no_ammo_offset = attack_event_payload_bytes - 2 * sizeof(std::uint8_t);
-		constexpr std::size_t set_bonus_offset = attack_event_payload_bytes - sizeof(std::uint8_t);
+		                                                   4 * sizeof(std::uint8_t);
+		constexpr std::size_t delivery_offset = attack_event_payload_bytes - 4 * sizeof(std::uint8_t);
+		constexpr std::size_t no_ammo_offset = attack_event_payload_bytes - 3 * sizeof(std::uint8_t);
+		constexpr std::size_t set_bonus_offset = attack_event_payload_bytes - 2 * sizeof(std::uint8_t);
+		constexpr std::size_t swing_slow_offset = attack_event_payload_bytes - sizeof(std::uint8_t);
+		constexpr std::uint8_t wire_slow_pct = 37; // any in-range percent, so the byte is exercised
 		constexpr std::uint8_t wire_flameburst = static_cast<std::uint8_t>(game::item_set_bonus::hero_item_flameburst);
 		constexpr std::uint32_t wire_attacker_id = 1;
 		constexpr std::uint32_t wire_target_id = 2;
@@ -2006,13 +2009,16 @@ namespace hb::server
 		shot.delivery = wire_arrow;
 		shot.no_ammo = true;
 		shot.set_bonus = wire_flameburst;
+		shot.swing_slow_pct = wire_slow_pct;
 		const net::message packed = shot.serialize();
 		const std::optional<net::attack_event> read_back = net::attack_event::deserialize(packed);
 		check(packed.payload.size() == attack_event_payload_bytes && packed.payload[delivery_offset] == wire_arrow &&
 		          packed.payload[no_ammo_offset] == wire_true && packed.payload[set_bonus_offset] == wire_flameburst &&
-		          read_back.has_value() && read_back->delivery == shot.delivery && read_back->no_ammo &&
-		          read_back->set_bonus == wire_flameburst,
-		      "ranged wire: attack_event is 21 bytes with delivery, no_ammo and set_bonus appended, and round-trips");
+		          packed.payload[swing_slow_offset] == wire_slow_pct && read_back.has_value() &&
+		          read_back->delivery == shot.delivery && read_back->no_ammo && read_back->set_bonus == wire_flameburst &&
+		          read_back->swing_slow_pct == wire_slow_pct,
+		      "ranged wire: attack_event is 22 bytes with delivery, no_ammo, set_bonus and swing_slow_pct appended, "
+		      "and round-trips");
 		net::spell_cast_resolved cast;
 		cast.set_bonus = wire_flameburst;
 		const std::optional<net::spell_cast_resolved> cast_back = net::spell_cast_resolved::deserialize(cast.serialize());
@@ -2078,6 +2084,23 @@ namespace hb::server
 		arrow_row.profession_id = probe_profession;
 		constexpr std::uint8_t probe_block_chance = 17; // HB-0770: a non-zero byte, so its place shows
 		arrow_row.block_chance = probe_block_chance;
+		// HB-0775: five distinct non-zero requirement bytes, so each one's place shows
+		constexpr std::uint8_t probe_level = 21;
+		constexpr std::uint8_t probe_str = 22;
+		constexpr std::uint8_t probe_dex = 23;
+		constexpr std::uint8_t probe_spi = 24;
+		constexpr std::uint8_t probe_agi = 25;
+		arrow_row.required_level = probe_level;
+		arrow_row.required_str = probe_str;
+		arrow_row.required_dex = probe_dex;
+		arrow_row.required_spi = probe_spi;
+		arrow_row.required_agi = probe_agi;
+		constexpr std::uint8_t probe_vit = 26;
+		constexpr std::uint8_t probe_int = 27;
+		constexpr std::uint8_t probe_mag = 28;
+		arrow_row.required_vit = probe_vit;
+		arrow_row.required_int = probe_int;
+		arrow_row.required_mag = probe_mag;
 		net::item_catalog_cache arrow_catalog;
 		arrow_catalog.items.push_back(arrow_row);
 		const std::vector<std::uint8_t> blob = net::serialize_items_blob(arrow_catalog);
@@ -2085,13 +2108,19 @@ namespace hb::server
 		// an empty effect list's u16 count and the item count, then the row: fixed 45 bytes (HB-0388: four u16 effect
 		// slots; HB-0450 appended the u16 color_id after ammo_sub_type; HB-0463 the u8 faction_restriction; HB-0493 the i8 mastery_id; HB-0502 three u8 binding fields;
 		// HB-0521 the i32 buy_price became a u8 is_sellable) plus its name, then the empty set list's u16 count (HB-0465).
-		// HB-0597 appended the u8 is_dyable, HB-0750 the u16 profession_id, HB-0770 the u8 block_chance
-		constexpr std::size_t item_row_fixed_bytes = 50;
+		// HB-0597 appended the u8 is_dyable, HB-0750 the u16 profession_id, HB-0770 the u8 block_chance, HB-0775 the
+		// five u8 requirements (level, str, dex, spi, agi)
+		// HB-0775 round 2 appended u8 vit, int, mag after agi (fixed row 55 -> 58 bytes): eight requirement bytes in all
+		constexpr std::size_t requirement_bytes = 8 * sizeof(std::uint8_t);
+		constexpr std::size_t item_row_fixed_bytes = 50 + requirement_bytes;
 		const std::size_t expected_blob_bytes =
 			3 * sizeof(std::uint16_t) + item_row_fixed_bytes + arrow_row.item_name.size();
-		// from the end: the set count, block_chance, profession_id, is_dyable, bind_type, is_unique,
-		// unique_equipped_limit, mastery_id, faction_restriction, color_id, then ammo_sub_type
-		constexpr std::size_t block_chance_from_end = sizeof(std::uint16_t) + sizeof(std::uint8_t);
+		// from the end: the set count, the five requirements, block_chance, profession_id, is_dyable, bind_type,
+		// is_unique, unique_equipped_limit, mastery_id, faction_restriction, color_id, then ammo_sub_type
+		constexpr std::size_t required_mag_from_end = sizeof(std::uint16_t) + sizeof(std::uint8_t);
+		constexpr std::size_t required_agi_from_end = required_mag_from_end + 3 * sizeof(std::uint8_t); // vit, int, mag follow
+		constexpr std::size_t required_level_from_end = required_mag_from_end + requirement_bytes - sizeof(std::uint8_t);
+		constexpr std::size_t block_chance_from_end = required_mag_from_end + requirement_bytes;
 		constexpr std::size_t profession_low_from_end = block_chance_from_end + sizeof(std::uint16_t); // low byte first
 		constexpr std::size_t profession_high_from_end = profession_low_from_end - 1;
 		constexpr std::size_t bind_from_end = profession_low_from_end + 2; // past is_dyable (HB-0597)
@@ -2112,10 +2141,18 @@ namespace hb::server
 		              static_cast<std::uint8_t>(probe_profession >> std::numeric_limits<std::uint8_t>::digits) &&
 		          parsed.front().profession_id == probe_profession &&
 		          blob[blob.size() - block_chance_from_end] == probe_block_chance &&
-		          parsed.front().block_chance == probe_block_chance,
+		          parsed.front().block_chance == probe_block_chance &&
+		          blob[blob.size() - required_level_from_end] == probe_level &&
+		          blob[blob.size() - required_agi_from_end] == probe_agi && parsed.front().required_level == probe_level &&
+		          parsed.front().required_str == probe_str && parsed.front().required_dex == probe_dex &&
+		          parsed.front().required_spi == probe_spi && parsed.front().required_agi == probe_agi &&
+		          blob[blob.size() - required_mag_from_end] == probe_mag &&
+		          parsed.front().required_vit == probe_vit && parsed.front().required_int == probe_int &&
+		          parsed.front().required_mag == probe_mag,
 		      std::format("ranged wire: the item row ends in ammo_sub_type, color_id, faction_restriction, mastery_id, the binding fields, "
-		                  "is_dyable, the u16 profession_id (HB-0750) and the u8 block_chance (HB-0770), {} bytes for "
-		                  "one arrow row and no sets (got {})",
+		                  "is_dyable, the u16 profession_id (HB-0750), the u8 block_chance (HB-0770) and the eight u8 "
+		                  "requirements level / str / dex / spi / agi / vit / int / mag (HB-0775), {} bytes for one arrow row and no sets "
+		                  "(got {})",
 		                  expected_blob_bytes, blob.size()));
 		// the set section round-trips: a set naming two pieces, one shared with another set
 		constexpr std::uint16_t first_set_id = 1;
@@ -2370,8 +2407,10 @@ namespace hb::server
 		check(quantity_of(first_stack_guid) == static_cast<int>(first_stack_quantity) - 1 &&
 		          quantity_of(second_stack_guid) == static_cast<int>(second_stack_quantity) && first.inventory_sent,
 		      "ranged shot: exactly one arrow is spent at the click, from the first stack, and the inventory re-sent");
-		check(bow->max_durability == 0 || bow_durability() == fresh_bow - sim.m_combat.weapon_wear_per_hit,
-		      "ranged shot: the bow wears per shot like a melee weapon");
+		// HB-0779: the first of combat.durability.bow_shots_per_wear shots does not wear (every shot wears when the setting is 1).
+		const int first_shot_wear = sim.m_combat.bow_shots_per_wear <= 1 ? sim.m_combat.weapon_wear_per_hit : 0;
+		check(bow->max_durability == 0 || bow_durability() == fresh_bow - first_shot_wear,
+		      "ranged shot: the bow wears once per combat.durability.bow_shots_per_wear shots, not on the first");
 		check(target.current_hp == target_hp && sim.m_pending_arrows.size() == 1,
 		      "ranged shot: nothing is dealt at the click; one arrow is in flight");
 		const double impact = at + delay_seconds(shot_tiles);
@@ -12107,6 +12146,26 @@ namespace hb::server
 		          player.current_hp == player.max_hp,
 		      "config apply: as seeded a creature deals its roll, the grace is 10 s, the radius 30 tiles, and a level-up heals");
 
+		// THE GROWTH TERM (HB-0778): 0 is the plain power curve, and a positive growth lifts a level by e^(growth x level).
+		{
+			constexpr int probe_level = 100;
+			constexpr double probe_growth = 0.02;
+			leveling_config plain;
+			plain.growth = 0.0;
+			leveling_config grown = plain;
+			grown.growth = probe_growth;
+			level_table plain_table;
+			level_table grown_table;
+			plain_table.build(plain);
+			grown_table.build(grown);
+			const double power_need = plain.base * std::pow(static_cast<double>(probe_level), plain.exponent) *
+			                          plain.curve_factor;
+			const double expected_grown = power_need * std::exp(probe_growth * static_cast<double>(probe_level));
+			check(plain_table.bracket(probe_level) == static_cast<std::uint64_t>(std::llround(power_need)) &&
+			          grown_table.bracket(probe_level) == static_cast<std::uint64_t>(std::llround(expected_grown)),
+			      "leveling: growth 0 is base x L^exponent, and a positive growth multiplies a level's need by e^(growth x L)");
+		}
+
 		// THE SWAP: one call, and the next read of every key sees the new value.
 		world_config tuned = seeded;
 		tuned.creatures.damage_factor = tripled;
@@ -12146,6 +12205,150 @@ namespace hb::server
 		          phases_after.day_seconds != phases_before.day_seconds &&
 		          phases_after.day_seconds + phases_after.night_seconds == static_cast<int>(other_day_cycle_seconds),
 		      "config apply: the sky takes every key, the day length derived again (HB-0311)");
+
+		// HB-0780 / 0782 / 0786 / 0779 / 0781 on the seeded values: the experience bonus, level gold, the heal's last
+		// level, the bow's shots per wear and the map level cap.
+		sim.apply_config(seeded);
+		player.entity.set_faction(game::faction::aresden); // a traveler stops at its level cap
+		{
+			namespace net = hb::shared::net;
+			constexpr int award_experience = 100;
+			constexpr std::int64_t outside_map_id = -7; // a map id no row holds: the player "stands" outside the cap's map
+			constexpr int barracks_cap = 29;
+			constexpr int bow_shots = 3;
+			const leveling_config& rules = seeded.leveling;
+
+			// HB-0780: a modifier multiplies the kill award; a plain creature pays the template's.
+			creature_template tier;
+			tier.experience_min = award_experience;
+			tier.experience_max = award_experience;
+			npc plain = self_test_creature(creature_guid + 1, found_field->identity.id, centre.x, centre.y);
+			npc modified = self_test_creature(creature_guid + 2, found_field->identity.id, centre.x, centre.y);
+			modified.modifier = scripts::entity_modifier_id::berserk;
+			check(sim.creature_experience_award(plain, tier) == static_cast<std::uint64_t>(award_experience) &&
+			          sim.creature_experience_award(modified, tier) ==
+			              static_cast<std::uint64_t>(std::llround(award_experience * rules.modifier_bonus)),
+			      "experience: a creature that rolled an entity modifier pays experience.modifier_bonus times the award");
+
+			// HB-0782 / 0786: the level gold and the full heal both stop after their last level.
+			const auto level_from = [&sim, &player](int from_level, int levels)
+			{
+				player.stats.level = from_level;
+				player.experience = 0;
+				sim.recompute_max_pools(player);
+				player.current_hp = wounded_hp;
+				std::uint64_t need = 0;
+				for (int step = 0; step < levels; ++step)
+				{
+					need += sim.m_levels.bracket(from_level + step);
+				}
+				sim.grant_experience(player, need, experience_source::other);
+			};
+			std::int64_t purse = sim.player_gold(player);
+			const int heal_last = rules.level_up_full_heal_last_level;
+			level_from(heal_last - 1, 1);
+			check(player.stats.level == heal_last &&
+			          sim.player_gold(player) - purse == sim.level_gold_for(heal_last - 1, heal_last) &&
+			          player.current_hp == player.max_hp,
+			      "leveling: the last level in the heal range refills the pools (and pays its gold)");
+			purse = sim.player_gold(player);
+			level_from(heal_last, 1);
+			check(player.stats.level == heal_last + 1 &&
+			          sim.player_gold(player) - purse == sim.level_gold_for(heal_last, heal_last + 1) &&
+			          player.current_hp == wounded_hp,
+			      "leveling: the level past the heal range heals nothing");
+			purse = sim.player_gold(player);
+			level_from(heal_last - 1, 3);
+			check(player.stats.level == heal_last + 2 &&
+			          sim.player_gold(player) - purse == sim.level_gold_for(heal_last - 1, heal_last + 2) &&
+			          player.current_hp == player.max_hp,
+			      "leveling: a wounded jump over the last level pays only the levels in range and heals (it gained level 20)");
+			purse = sim.player_gold(player);
+			level_from(1, 2);
+			check(player.stats.level == 3 && sim.player_gold(player) - purse == 2 * rules.level_gold,
+			      "leveling: a jump of two levels from the start pays level_gold for each");
+
+			// HB-0782: citizenship lifts a banked traveler through settle_level, and that level pays its gold too.
+			player.entity.set_faction(game::faction::traveler);
+			player.stats.level = game::traveler_level_cap;
+			player.experience = sim.m_levels.bracket(game::traveler_level_cap);
+			sim.recompute_max_pools(player);
+			purse = sim.player_gold(player);
+			player.entity.set_faction(game::faction::aresden);
+			const bool settled = sim.settle_level(player);
+			check(settled && player.stats.level == rules.level_gold_last_level &&
+			          sim.player_gold(player) - purse == rules.level_gold,
+			      "leveling: the citizenship path (settle_level) pays the level 20 gold exactly once");
+
+			// HB-0782: a purse that cannot take the gold leaves it at the owner's feet, in the same call.
+			const int gold_item = sim.m_items.gold_item_id();
+			for (hb::shared::net::inventory_item& stack : player.inventory)
+			{
+				if (static_cast<int>(stack.item_id) == gold_item)
+				{
+					stack.quantity = static_cast<std::uint32_t>(unlimited_stack_cap - 1);
+				}
+			}
+			const std::size_t ground_before = sim.m_ground_items.size();
+			level_from(1, 1);
+			const bool at_feet = std::ranges::any_of(
+				sim.m_ground_items,
+				[&](const ground_item& lying)
+				{
+					return lying.item_id == gold_item && lying.quantity == rules.level_gold &&
+					       lying.map_id == player.map_id && lying.x == player.entity.tile_x() &&
+					       lying.y == player.entity.tile_y();
+				});
+			check(sim.m_ground_items.size() == ground_before + 1 && at_feet,
+			      "leveling: gold that does not fit the purse lies at the owner's feet");
+
+			// HB-0779: a bow wears once per combat.durability.bow_shots_per_wear shots (the counter alone, no bow worn here).
+			player.bow_shots_since_wear = 0;
+			for (int shot = 1; shot < bow_shots; ++shot)
+			{
+				sim.apply_bow_shot_wear(player);
+			}
+			const bool counting = player.bow_shots_since_wear == bow_shots - 1;
+			sim.apply_bow_shot_wear(player);
+			check(seeded.combat.bow_shots_per_wear == bow_shots && counting && player.bow_shots_since_wear == 0,
+			      "bow wear: the counter runs to combat.durability.bow_shots_per_wear shots, then wears and starts again");
+
+			// HB-0781: a capped map refuses a character above its cap with the notice, and no one else.
+			const std::int64_t capped_map = found_field->identity.id;
+			maps.self_test_set_max_level(capped_map, barracks_cap);
+			player.map_id = outside_map_id;
+			const auto refused_at = [&sim, &player, capped_map](int level)
+			{
+				player.stats.level = level;
+				const std::size_t mark = player.conn.queued_bytes().size();
+				const bool refused = sim.map_level_refused(player, capped_map);
+				std::optional<net::action_notice> notice;
+				for (const net::message& sent : self_test_queued_messages(player, mark))
+				{
+					if (const std::optional<net::action_notice> read = net::action_notice::deserialize(sent))
+					{
+						notice = read;
+					}
+				}
+				return std::pair{refused, notice};
+			};
+			const auto [over_refused, over_notice] = refused_at(barracks_cap + 1);
+			const auto [at_refused, at_notice] = refused_at(barracks_cap);
+			check(over_refused && over_notice.has_value() &&
+			          over_notice->code == static_cast<std::uint16_t>(net::notice_code::map_level_cap) &&
+			          over_notice->required_value == barracks_cap + 1 && !at_refused && !at_notice.has_value(),
+			      "map level cap: level 30 into a max_level 29 map is refused with map_level_cap 30; level 29 enters");
+			player.stats.level = barracks_cap + 1;
+			const map_teleport into_barracks{.x = centre.x, .y = centre.y, .dest_map_id = capped_map,
+			                                 .dest_x = centre.x, .dest_y = centre.y};
+			const bool warped = sim.perform_warp(player, into_barracks);
+			player.map_id = capped_map;
+			check(!warped && !sim.map_level_refused(player, capped_map),
+			      "map level cap: the warp is refused, and a character already inside who is over the cap stays");
+			maps.self_test_set_max_level(capped_map, 0);
+			player.map_id = outside_map_id;
+			check(!sim.map_level_refused(player, capped_map), "map level cap: max_level 0 means no cap");
+		}
 		return check.ok();
 	}
 
@@ -12181,11 +12384,15 @@ namespace hb::server
 		hb::shared::util::self_test_checks check;
 
 		// 1. THE WIRE: the id, ten i32 in the contract's order (HB-0770 took the two defense fields), then the u8
-		// INT-lift flag (HB-0568).
+		// INT-lift flag (HB-0568), then (HB-0775) the i32 AGI bow bonus and the u8 full swing slowest percent.
 		constexpr std::size_t rules_field_count = 10;
+		constexpr std::size_t rules_flag_offset = net::message_id_size + rules_field_count * sizeof(std::int32_t);
+		constexpr std::size_t rules_agi_offset = rules_flag_offset + sizeof(std::uint8_t);
 		constexpr std::size_t rules_payload_bytes =
-			net::message_id_size + rules_field_count * sizeof(std::int32_t) + sizeof(std::uint8_t);
+			rules_agi_offset + sizeof(std::int32_t) + sizeof(std::uint8_t);
 		constexpr std::uint8_t rules_flag_sample = 1; // the non-default value, so the byte is exercised
+		constexpr std::int32_t rules_agi_sample = 11;
+		constexpr std::uint8_t rules_slowest_sample = 12;
 		constexpr std::uint8_t rules_id_low = 0xF8;
 		net::world_rules sample;
 		sample.stat_cap_per = 1;
@@ -12199,6 +12406,8 @@ namespace hb::server
 		sample.shop_repair_rate_per_mille = 9;
 		sample.ranged_max_range_tiles = 10;
 		sample.spell_int_requirement_ignored = rules_flag_sample;
+		sample.agi_damage_bonus_per_mille = rules_agi_sample;
+		sample.full_swing_slowest_pct = rules_slowest_sample;
 		const net::message packed = sample.serialize();
 		const std::optional<net::world_rules> read_back = net::world_rules::deserialize(packed);
 		bool fields_in_order = packed.payload.size() == rules_payload_bytes;
@@ -12206,11 +12415,13 @@ namespace hb::server
 		{
 			fields_in_order = packed.payload[net::message_id_size + field * sizeof(std::int32_t)] == field + 1;
 		}
-		fields_in_order = fields_in_order && packed.payload.back() == rules_flag_sample;
+		fields_in_order = fields_in_order && packed.payload[rules_flag_offset] == rules_flag_sample &&
+		                  packed.payload[rules_agi_offset] == rules_agi_sample &&
+		                  packed.payload.back() == rules_slowest_sample;
 		check(fields_in_order && packed.payload[0] == rules_id_low && packed.payload[1] == 0 &&
 		          read_back.has_value() && *read_back == sample,
-		      "world_rules: id 0x00F8, twelve little-endian i32 in the contract's order, then the u8 INT-lift flag, "
-		      "51 bytes, round trip");
+		      "world_rules: id 0x00F8, ten little-endian i32 in the contract's order, the u8 INT-lift flag, then the "
+		      "i32 AGI bow bonus and the u8 full swing slowest percent (HB-0775), 48 bytes, round trip");
 
 		constexpr int field_half = 4;
 		constexpr int player_offset = 2;

@@ -395,6 +395,20 @@ namespace hb::shared::net
 					row.block_chance = static_cast<std::uint8_t>(std::clamp<std::int64_t>(
 						cell_int(record, columns::block_chance), 0, hb::shared::game::percent_whole));
 				}
+				// HB-0775: the schema's CHECKs hold each within 0..200; a u8 on the wire, clamped against a corrupt row
+				const auto requirement = [&record](hb::shared::db::column_index column)
+				{
+					constexpr std::int64_t wire_max = std::numeric_limits<std::uint8_t>::max();
+					return static_cast<std::uint8_t>(std::clamp<std::int64_t>(cell_int(record, column), 0, wire_max));
+				};
+				row.required_level = requirement(columns::required_level);
+				row.required_str = requirement(columns::required_str);
+				row.required_dex = requirement(columns::required_dex);
+				row.required_spi = requirement(columns::required_spi);
+				row.required_agi = requirement(columns::required_agi);
+				row.required_vit = requirement(columns::required_vit);
+				row.required_int = requirement(columns::required_int);
+				row.required_mag = requirement(columns::required_mag);
 				catalog.items.push_back(std::move(row));
 				return true;
 			});

@@ -38,7 +38,7 @@ namespace hb::client
 	{
 		// One book row from its cache row: every figure is the server's, for both the own and the study book.
 		const int player_int = m_stats.attributes[stat_intelligence_index];
-		const int player_spirit = m_stats.attributes[stat_spirit_index];
+		const int player_spirit = m_stats.attributes[attribute_spirit];
 		spell_book_entry entry;
 		// `id` is the INTERNAL name: the loc_spell entity ('spell.<name>.name') and the raw fallback the
 		// house rule shows until that string arrives. display_id is the separate art key.
@@ -298,7 +298,7 @@ namespace hb::client
 		// Every listed plus every known spell, each judged against the player's INT, SPI and gold (display only).
 		std::vector<spell_book_entry> rows = build_spell_book_rows();
 		const int player_int = m_stats.attributes[stat_intelligence_index];
-		const int player_spirit = m_stats.attributes[stat_spirit_index];
+		const int player_spirit = m_stats.attributes[attribute_spirit];
 		// Every row carries a study verdict, known ones included (magic-shop.md sect. 5).
 		for (spell_book_entry& mine : rows)
 		{

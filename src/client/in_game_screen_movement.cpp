@@ -575,11 +575,12 @@ namespace hb::client
 		}
 
 		// Stepping onto a teleport tile is the last step: truncate the queued path so nothing is rejected after it.
+		// The pad becomes the goal, so a refused warp (level cap, jail, no landing) settles to a stand (HB-0781).
 		if (m_teleport_tiles.contains(pack_tile(next.x, next.y)))
 		{
 			m_path.clear();
 			m_path_index = 0;
-			m_has_move_goal = false;
+			m_move_goal = next;
 		}
 	}
 

@@ -22,8 +22,8 @@
 // The in-game Object Editor (HB-0755, merging the HB-0680 shadow editor), a DEF_CLAUDE_TESTING authoring tool with two
 // tabs for the picked object. Shadow: its display's shadow knobs as steppers, add / remove shadow, a time-of-day
 // slider that previews the sun everywhere, and Save / Revert; edits preview live through
-// object_shadows::set_session_edit and Save writes data/object_shadows.local.json. Footprint: which tiles its catalog
-// type blocks; the owner toggles tiles from world clicks and saves data/object_footprints.local.json at once.
+// object_shadows::set_session_edit and Save writes dev/object_shadows.local.json. Footprint: which tiles its catalog
+// type blocks; the owner toggles tiles from world clicks and saves dev/object_footprints.local.json at once.
 namespace hb::client
 {
 

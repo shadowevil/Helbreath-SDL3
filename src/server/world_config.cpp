@@ -308,6 +308,11 @@ namespace hb::server
 			keys.push_back(integer_key("combat.attack_swing_ms", seeded.attack_swing_ms, swing_low_ms, swing_high_ms,
 			                           reload_class::live, "One melee swing, and the least time between two swings.",
 			                           "ms"));
+			keys.push_back(integer_key("combat.full_swing.slowest_pct", seeded.full_swing_slowest_pct, 0.0,
+			                           percent_whole, reload_class::live,
+			                           "How much slower a melee swing is at half its weapon's STR requirement; the "
+			                           "extra is all wind-up, and the swing is full again at the requirement.",
+			                           "%"));
 			keys.push_back(integer_key("combat.dash_flat_bonus", seeded.dash_flat_bonus, 0.0, amount_high,
 			                           reload_class::live, "Flat damage added to a dash attack.", "HP"));
 			keys.push_back(integer_key("combat.critical_strikes.cap_override", seeded.critical_strike_cap_override, 0.0,
@@ -367,6 +372,8 @@ namespace hb::server
 			                           "The most one stat may hold. A reload never lowers it below what a character holds."));
 			keys.push_back(number_key("combat.str_damage_bonus_max", seeded.str_damage_bonus_max, 0.0, percent_whole,
 			                          reload_class::live, "Melee damage bonus at the STR cap (1.0 = +100%)."));
+			keys.push_back(number_key("combat.agi_damage_bonus_max", seeded.agi_damage_bonus_max, 0.0, percent_whole,
+			                          reload_class::live, "Bow damage bonus at the AGI cap (1.0 = +100%)."));
 			add_physical_keys(keys, seeded.physical);
 			keys.push_back(switch_key("combat.pvp.traveler_immunity", seeded.pvp.traveler_immunity, reload_class::live,
 			                          "A traveler neither deals nor takes player damage."));
@@ -432,6 +439,9 @@ namespace hb::server
 			keys.push_back(integer_key("combat.durability.armor_wear_per_hit", seeded.armor_wear_per_hit, 0.0,
 			                           weight_high, reload_class::live,
 			                           "Durability a hit taken shaves off one random worn piece; 0 = armour never wears."));
+			keys.push_back(integer_key("combat.durability.bow_shots_per_wear", seeded.bow_shots_per_wear,
+			                           min_bow_shots_per_wear, weight_high, reload_class::live,
+			                           "Shots a bow fires before it takes one wear (weapon_wear_per_hit); melee wears per hit."));
 			keys.push_back(above(number_key("combat.death.revive_hp_fraction", seeded.revive_hp_fraction, 0.0, whole,
 			                                reload_class::live,
 			                                "The share of max HP a player has after the Revive button (1.0 = full).")));
@@ -448,9 +458,12 @@ namespace hb::server
 			                           "recomputed from it at their next login, and a build spent past them is reset to "
 			                           "10s with every point given back."));
 			keys.push_back(number_key("experience.base", seeded.base, 1.0, experience_base_high, reload_class::live,
-			                          "Experience needed for level 1 -> 2; need(L) = base x L^exponent x curve_factor."));
+			                          "Experience needed for level 1 -> 2; need(L) = base x L^exponent x curve_factor x e^(growth x L)."));
 			keys.push_back(number_key("experience.exponent", seeded.exponent, leveling_min_exponent,
 			                          leveling_max_exponent, reload_class::live, "How steeply the need grows."));
+			keys.push_back(number_key("experience.growth", seeded.growth, leveling_min_growth, leveling_max_growth,
+			                          reload_class::live,
+			                          "Bends the curve: each level's need is also x e^(growth x level); 0 = a plain power curve."));
 			keys.push_back(number_key("experience.curve_factor", seeded.curve_factor, leveling_min_curve_factor,
 			                          factor_high, reload_class::live, "Scales every level's need."));
 			keys.push_back(number_key("experience.gained_factor", seeded.gained_factor, 0.0, factor_high,
@@ -461,6 +474,16 @@ namespace hb::server
 			                          "in its authored band; larger = defense counts less."));
 			keys.push_back(switch_key("experience.level_up_full_heal", seeded.level_up_full_heal, reload_class::live,
 			                          "Whether gaining a level refills HP, MP and SP."));
+			keys.push_back(integer_key("experience.level_up_full_heal_last_level", seeded.level_up_full_heal_last_level,
+			                           1.0, level_high, reload_class::live,
+			                           "The last level whose level-up refills HP, MP and SP; a higher level heals nothing."));
+			keys.push_back(number_key("experience.modifier_bonus", seeded.modifier_bonus, 0.0, factor_high,
+			                          reload_class::live,
+			                          "Experience multiplier for a creature that rolled an entity modifier (1.5 = half again)."));
+			keys.push_back(integer_key("experience.level_gold", seeded.level_gold, 0.0, amount_high, reload_class::live,
+			                           "Gold paid for each level gained; 0 = none."));
+			keys.push_back(integer_key("experience.level_gold_last_level", seeded.level_gold_last_level, 1.0, level_high,
+			                           reload_class::live, "The last level that pays experience.level_gold."));
 		}
 
 		void add_ground_keys(std::vector<key_spec>& keys)
@@ -672,6 +695,7 @@ namespace hb::server
 				{"combat.ranged", "Bow shots: how far they reach and how the bow's damage falls off with distance."},
 				{"combat.durability", "Gear wear."},
 				{"combat.critical_strikes", "How many critical strikes a character holds and whether they run out."},
+				{"combat.full_swing", "A melee weapon swung below its STR requirement winds up slower."},
 				{"combat.death", "What dying costs; only the Revive button's HP exists so far."},
 				{"experience", "Levelling: the curve, the cap and what a kill pays."},
 				{"ground_items", "Items lying on the ground, and the bag cap."},
@@ -1017,7 +1041,12 @@ namespace hb::server
 			constexpr double half = 0.5;
 			const auto moved = [&spec](double value)
 			{
-				return value + step <= spec.high ? value + step : value * half;
+				// a 0 default in a range narrower than one step (experience.growth) halves to itself: take half the top
+				if (value + step <= spec.high)
+				{
+					return value + step;
+				}
+				return value != 0.0 ? value * half : spec.high * half;
 			};
 			switch (spec.kind)
 			{

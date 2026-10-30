@@ -29,6 +29,7 @@
 #include "shared/game/damage.h"
 #include "shared/game/direction.h"
 #include "shared/game/item.h"
+#include "shared/game/item_requirements.h"
 #include "shared/game/player.h"
 #include "shared/game/profession.h"
 #include "shared/game/relationship.h"
@@ -421,6 +422,7 @@ namespace hb::server
 		static constexpr std::string_view unit_drop = "drop";
 		static constexpr std::string_view unit_pickup = "pickup";
 		static constexpr std::string_view unit_world_control_grant = "world control grant";
+		static constexpr std::string_view unit_level_gold = "level gold"; // HB-0782
 		// --- world controls (HB-0568) ---
 		static constexpr int world_control_spawn_radius_tiles = 8; // spawn_creature's search around the caller
 		// spawn_creature leaves this share of a map's creature limit free, so fixed respawns and random groups still
@@ -844,6 +846,10 @@ namespace hb::server
 			std::string name;
 			hb::shared::game::player entity;
 			double last_move_seconds = 0.0;   // last accepted step (diagnostics, warp settle; NOT the speedhack test)
+			int bow_shots_since_wear = 0;     // HB-0779: shots fired since the bow last wore (combat.durability.bow_shots_per_wear)
+			// HB-0782: set while the world enter loads the bag; the level gold owed by then is paid once it has.
+			bool defer_level_gold = false;
+			std::int64_t level_gold_owed = 0;
 			// Pre-entry watchdog: a FIXED deadline from accept, never refreshed; only enter_request_received
 			// retires it.
 			double accepted_at_seconds = 0.0;
@@ -1124,6 +1130,9 @@ namespace hb::server
 			session_combat_profile combat_profile;
 			bool combat_profile_stale = true;
 			bool combat_stats_unsent = false; // a change since the last flush_combat_stats
+			// HB-0775: the full stats may have moved, so settle_worn_requirements re-checks what is worn. Set with the
+			// profile (invalidate_combat_profile), the one mark every stat, level, gear and status change passes.
+			bool requirements_stale = true;
 			// What the owner last received (combat_stats 0x023A); flush_combat_stats sends only a change.
 			std::optional<hb::shared::net::combat_stats> combat_stats_sent;
 
@@ -1261,6 +1270,7 @@ namespace hb::server
 			broken,     // its durability reached 0
 			load_fixup, // loaded worn but broken, taken off at world entry
 			removed,    // it left the character while worn: dropped, or used up
+			requirements_unmet, // HB-0775: the full stats no longer meet it (settle_worn_requirements)
 		};
 		enum class gold_source : std::uint8_t
 		{
@@ -1900,6 +1910,9 @@ namespace hb::server
 		// --- teleportation ---
 		// Whether a player may take this teleport: always true, the one hook for future entry requirements.
 		[[nodiscard]] bool teleport_allowed(const client_session& session, const map_teleport& teleport) const;
+		// HB-0781: true when the destination map's level cap (maps.max_level) refuses this character; the
+		// map_level_cap notice (required_value = cap + 1) is already sent. Same-map warps are never refused.
+		[[nodiscard]] bool map_level_refused(client_session& session, std::int64_t dest_map_id);
 		// Warps a player onto a teleport destination (the nearest free tile when it is held), re-streams and
 		// persists. Returns false, changing nothing, when it cannot resolve or is full; both revives rely on that.
 		// `exact` (Teleport, HB-0411) lands on the named tile or aborts instead of sliding to a nearby free one, and keeps
@@ -2015,6 +2028,18 @@ namespace hb::server
 		void handle_equip(client_session& session, const hb::shared::net::equip_request& request);
 		// Take an equipped item off, back to the bag (location -> inventory at a default spot), persist, re-send.
 		void handle_unequip(client_session& session, const hb::shared::net::unequip_request& request);
+		// HB-0775: the first requirement `def` asks that the FULL stats miss (game::check_requirements); met = none.
+		[[nodiscard]] hb::shared::game::requirement_check requirements_unmet_by(const client_session& session,
+		                                                                      const item_definition& def) const;
+		// HB-0775: the equip gate - an unmet requirement answers its equip_requires_* notice (the item and the value)
+		// and re-sends the bag. True = refused.
+		bool refuse_unmet_requirements(client_session& session, const item_definition& def);
+		// HB-0775: every entered requirements_stale session sheds the worn items its full stats no longer meet, one
+		// pass after another until none goes (an unequip may lower the stats); called on the poll before the pets.
+		void settle_worn_requirements();
+		// One worn item that no longer qualifies: to the bag, or dropped at the feet with the bag over its limit
+		// (a bound item, or a full tile, stays in the bag), its row written, item_unequipped_requirements sent.
+		void unequip_for_requirements(client_session& session, std::uint64_t guid);
 		// Uses a consumable: validates its on_item_use effect slot and the kind's cooldown (wall-clock ms, in memory),
 		// runs the effect in loop time, consumes one use and re-sends the inventory.
 		void handle_use_item(client_session& session, const hb::shared::net::use_item_request& request,
@@ -2156,8 +2181,9 @@ namespace hb::server
 		// its row and broadcast its vanish to observers who knew it.
 		void despawn_ground_items();
 		// Send the player a brief action-rejection reason (drop onto a full tile, pickup with a full bag, ...).
+		// subject_item_id: the item it names (HB-0506); required_value: the value it quotes (HB-0775); 0 = none.
 		void send_action_notice(client_session& session, hb::shared::net::notice_code code,
-		                        std::uint32_t subject_item_id = 0); // the item it names (HB-0506), 0 = none
+		                        std::uint32_t subject_item_id = 0, std::uint16_t required_value = 0);
 		// Build the appeared-message for a ground item (the one place the wire shape is filled, shared by the
 		// AOI stream and a fresh drop).
 		[[nodiscard]] hb::shared::net::ground_item_appeared make_ground_item_appeared(const ground_item& item) const;
@@ -2584,8 +2610,11 @@ namespace hb::server
 		// weights. Returns whether the pool gained, so the caller streams it.
 		[[nodiscard]] bool regen_pool(client_session& session, hb::shared::game::stat_pool pool, double now);
 		// Normalizes a stat onto 0..1 from the base floor (character_stat_base) to the per-stat cap - the shared
-		// ramp behind STR melee damage scaling and pool regen. At/below the floor -> 0, at/above the cap -> 1.
+		// ramp behind STR melee / AGI bow damage and pool regen. At/below the floor -> 0, at/above the cap -> 1.
 		[[nodiscard]] double stat_ramp(int stat) const;
+		// HB-0775: the FULL stats every requirement and the STR / AGI damage read: base + gear + status
+		// (game::full_stats), never capped - gear may pass the per-stat cap (user, 2026-10-29).
+		[[nodiscard]] hb::shared::game::requirement_stats full_stats_of(const client_session& session) const;
 		// The ramp with both ends named, so LEVEL uses it too (1 -> max_level) instead of the stat floor and cap.
 		// Pure, for the regen self-test.
 		[[nodiscard]] static double ramp_fraction(int value, int floor_value, int cap_value);
@@ -2857,10 +2886,10 @@ namespace hb::server
 		// A shot's damage before the attacker's output scale and the target's defense: the bow's roll times the
 		// falloff, ROUNDED TO NEAREST (half away from zero), plus the arrow's roll, never reduced. Pure.
 		[[nodiscard]] static int ranged_raw_damage(int bow_roll, int arrow_roll, double falloff);
-		// A shot's raw damage at the click: bow roll x falloff + arrow roll, then Berserk on {arrow, physical}. A
-		// critical's bonus is the resolve's, at the impact.
+		// A shot's raw damage at the click: bow roll x falloff + arrow roll, scaled by the full AGI (HB-0775), then
+		// Berserk on {arrow, physical}. A critical's bonus is the resolve's, at the impact.
 		[[nodiscard]] int roll_shot_damage(const item_definition& bow, const item_definition* arrow, int dx, int dy,
-		                                   double output_scale);
+		                                   int full_agility, double output_scale);
 		// Fires one arrow: rolls it, spends one unit of `ammo` (invalid afterwards), wears the bow and schedules the
 		// impact arrow_impact_delay_ms from now.
 		void loose_arrow(client_session& session, const item_definition& bow, hb::shared::net::inventory_item* ammo,
@@ -2883,9 +2912,18 @@ namespace hb::server
 		void land_player_swing(client_session& session, const pending_swing& swing, double now);
 		// A creature's swing at impact: the attacker and the target alive, on its map and in reach, then the blow.
 		void land_creature_swing(npc& subject, const pending_swing& swing, double now);
-		// The seconds from a player's swing request to its impact: attack_impact_fraction of the swing, stretched by a
-		// slowing status, never past the swing floor.
-		[[nodiscard]] double player_impact_delay_seconds(double speed_scale, double swing_floor_seconds) const;
+		// The seconds from a player's swing request to its impact: the wind-up (game::wind_up_timing at `slow_pct`),
+		// stretched by a slowing status, never past the swing floor.
+		[[nodiscard]] double player_impact_delay_seconds(double speed_scale, double swing_floor_seconds,
+		                                                 int slow_pct) const;
+		// HB-0775: one swing's length in seconds, S x (1 + k) (game::wind_up_timing), before any slowing status.
+		[[nodiscard]] double player_swing_seconds(int slow_pct) const;
+		// The least time between two swings: the swing less attack_swing_grace_seconds, stretched by a slowing status.
+		[[nodiscard]] double player_swing_floor_seconds(double speed_scale, int slow_pct) const;
+		// HB-0775: how much slower the worn melee weapon swings at the full STR (game::swing_slow_pct); none
+		// bare-handed or with a bow.
+		[[nodiscard]] int swing_slow_pct_of(const client_session& session) const;
+		static constexpr int no_swing_slow_pct = 0; // a full swing
 		// The seconds from a creature's swing to its impact: attack_impact_fraction of the attack action the client
 		// animates, stretched by a slowing status, never past the creature's next swing.
 		[[nodiscard]] double creature_impact_delay_seconds(const npc& subject, double now) const;
@@ -3072,7 +3110,8 @@ namespace hb::server
 			creature_kill,
 			other, // a test or tool grant
 		};
-		// Adds experience, crossing every level it covers (a level-up recomputes max pools and full-heals), and
+		// Adds experience, crossing every level it covers (a level-up recomputes max pools and full-heals, but only up to
+		// experience.level_up_full_heal_last_level), and
 		// always pushes entity_experience.
 		void grant_experience(client_session& session, std::uint64_t amount, experience_source source);
 		// What world entry makes of a stored build (user, 2026-10-03): stats are enforced, never refused.
@@ -3102,8 +3141,16 @@ namespace hb::server
 		void teach_spells(client_session& session, std::span<const spell_definition* const> spells);
 		// Forgets the given book spells in one unit: rows, book, an armed cast that lost its spell, one spell_forgotten.
 		void forget_spells(client_session& session, std::span<const int> spell_ids);
-		// grant_experience's state half: true when a level was gained. Pushes nothing.
+		// grant_experience's state half: true when a level was gained. Pushes no experience
+		// or stats message, but a level that pays gold queues its unit and sends the inventory snapshot (pay_level_gold).
 		[[nodiscard]] bool advance_experience(client_session& session, std::uint64_t amount);
+		// HB-0782: the gold the levels after `old_level` up to `new_level` pay (experience.level_gold per level through
+		// level_gold_last_level).
+		[[nodiscard]] std::int64_t level_gold_for(int old_level, int new_level) const;
+		// HB-0782: pays `amount` in ONE unit with the character's level, experience and stats rows, so a crash cannot
+		// keep the gold and lose the level. Into the purse, or at the owner's feet when it does not fit (a warning when
+		// that fails too). advance_experience calls it, so every level gain pays exactly once.
+		void pay_level_gold(client_session& session, std::int64_t amount, bool send_snapshot);
 		// Crosses the levels the current curve says the held experience covers (a reloaded curve, a login under a
 		// new one); never at the cap, where it would drop the experience held. True when a level was gained.
 		[[nodiscard]] bool settle_level(client_session& session);
@@ -3657,9 +3704,11 @@ namespace hb::server
 		[[nodiscard]] int mastery_for_gain(mastery_gain_type gain, int element = any_element) const;
 		// The attack mastery of the worn melee weapon (items.mastery_id), Hand to hand when none is worn or it broke.
 		[[nodiscard]] int melee_mastery_of(const client_session& session) const;
+		// The worn melee weapon a swing uses (worn, unbroken, the shared swing pick), nullptr = bare hand.
+		[[nodiscard]] const item_definition* swung_melee_weapon(const client_session& session) const;
 		// HB-0774: a critical needs 100% in the mastery the swing trains - `bow`'s, else the worn melee weapon's (Hand
 		// to hand bare-handed), the same pick as the hit ratio.
-		[[nodiscard]] bool critical_mastery_full(const client_session& session, const item_definition* bow) const;
+		[[nodiscard]] bool special_attack_mastery_full(const client_session& session, const item_definition* bow) const;
 		// A mastery's value 0..100, 0 when not held (held_mastery inserts, so it cannot serve a const read).
 		[[nodiscard]] int mastery_value(const client_session& session, int mastery_id) const;
 		// The worn shield's definition, nullptr when none (item_sub_type::shield).
@@ -3782,9 +3831,10 @@ namespace hb::server
 		[[nodiscard]] static int spell_travel_ms(const spell_definition& spell, int reach_tiles);
 		// When a staff's bolt leaves after the swing starts (HB-0630): early enough to land by the swing's end (its end
 		// point less the bolt's travel to the target), never before the blow connects (attack_impact_fraction), never
-		// after the end point (the fraction above, capped at the swing floor). Seconds.
+		// after the end point (the fraction above, capped at the swing floor). Seconds; a slow swing (HB-0775) moves
+		// both points by its longer wind-up.
 		[[nodiscard]] double on_attack_bolt_delay_seconds(const spell_definition& spell, int reach_tiles,
-		                                                  double swing_floor_seconds) const;
+		                                                  double swing_floor_seconds, int slow_pct) const;
 		// The on-attack cast's chance: the spell's casting chance once one exists; every cast succeeds today.
 		static constexpr int on_attack_cast_chance_percent = 100;
 		// The user's rule (2026-10-18): a battle staff's critical reaches this far and adds no damage. It overrides the
@@ -4566,6 +4616,12 @@ namespace hb::server
 		// open batch first so its entries are counted.
 		[[nodiscard]] static std::vector<hb::shared::net::swing_resolution> self_test_swing_resolutions(
 			client_session& session, std::size_t from);
+		// --- HB-0775: item requirements and the full swing (world_runtime_self_test_item_requirements.cpp) ---
+		// The shared rule: the melee minimum, hard requirements, full stats with gear, the swing and wind-up, the wire.
+		[[nodiscard]] static bool self_test_requirement_rules();
+		// The runtime: equip refusals with their notice, the swing at half STR, auto-unequip to the bag and to the
+		// feet with the bag full, and the AGI bow bonus.
+		[[nodiscard]] static bool self_test_item_requirements(hb::shared::db::database& world, map_service& maps);
 		// --- HB-0637: pending melee swings (world_runtime_self_test_swings.cpp) ---
 		// The swing_resolutions wire: round trip, the layout, every refusal.
 		[[nodiscard]] static bool self_test_swing_resolution_wire();
@@ -5415,6 +5471,8 @@ namespace hb::server
 		// --- durability (.claude/design/plans/completed/shop-dialog.md, phase 2a) ---
 		// Wears one point off the equipped weapon after a landed hit; at 0 it auto-unequips.
 		void apply_weapon_wear(client_session& session);
+		// HB-0779: one bow shot; the bow wears once per combat.durability.bow_shots_per_wear shots.
+		void apply_bow_shot_wear(client_session& session);
 		// Wear one point off ONE random worn destructible piece after the player takes a hit.
 		void apply_armor_wear(client_session& session);
 		// Shared wear core: decrement by `amount` and mark the guid worn for the snapshot flush and for the tick's

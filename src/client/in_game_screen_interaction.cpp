@@ -591,9 +591,12 @@ namespace hb::client
 		{
 			m_predicted_shots.push_back({target_id, own_release_seconds(m_player)}); // paired with its attack_event
 		}
-		// busy for the swing duration; the next swing / settle-to-stand waits it out (a plain swing has no
-		// extra hold - only the dash adds an impact hold, set in engage_target)
-		m_swing_busy_seconds = m_player.action_duration(m_player.action());
+		// HB-0775: a melee swing short of its weapon's STR winds up slower (the shot never does)
+		m_own_swing_slow_pct = pose == game::entity_action::bow_attack ? 0 : own_swing_slow_pct();
+		// busy for the swing duration, its slow wind-up included (the server's swing floor); the next swing /
+		// settle-to-stand waits it out (only the dash adds an impact hold, set in engage_target)
+		m_swing_busy_seconds =
+			m_player.action_duration(m_player.action()) + swing_wind_up_extra_seconds(m_own_swing_slow_pct);
 		if (m_networked)
 		{
 			send_attack_request(target_id, attack_type,
@@ -617,7 +620,8 @@ namespace hb::client
 		// attack type from held modifiers. A dash is a movement, so it is only a left-click option (allow_move)
 		// and only from exactly the dash distance; Alt = critical (the long-reach strike); else basic. A bow never
 		// dashes, and its critical reaches its full range (user, 2026-10-06). A bow in PEACE stance is a plain
-		// melee-reach swing whatever the modifiers (user, 2026-10-06).
+		// melee-reach swing whatever the modifiers (user, 2026-10-06). A dash, like a critical, needs full mastery
+		// in the swing's skill (HB-0777); below it the click is a basic attack.
 		const bool ranged = wields_ranged_weapon();
 		const bool peace_bow = ranged && !shoots_arrows();
 		std::uint8_t type = attack_type_basic;
@@ -625,7 +629,8 @@ namespace hb::client
 		{
 			type = attack_type_critical;
 		}
-		else if (!ranged && allow_move && action_held(input_action::run) && reach == dash_distance_tiles)
+		else if (!ranged && allow_move && action_held(input_action::run) && reach == dash_distance_tiles &&
+		         weapon_mastery_full())
 		{
 			type = attack_type_dash;
 		}
@@ -653,7 +658,10 @@ namespace hb::client
 				                                                   : game::entity_action::attack_peace));
 				// hold the down-strike frame so the lunge lands with impact (the original's attack-move beat)
 				m_player.hold_action_frame(dash_strike_frame, dash_strike_hold_extra);
-				m_swing_busy_seconds = m_player.action_duration(m_player.action()); // includes the impact hold
+				// includes the impact hold, and a slow wind-up (HB-0775) as any melee swing
+				m_own_swing_slow_pct = own_swing_slow_pct();
+				m_swing_busy_seconds =
+					m_player.action_duration(m_player.action()) + swing_wind_up_extra_seconds(m_own_swing_slow_pct);
 				if (m_networked)
 				{
 					send_attack_request(target_id, attack_type_dash,
@@ -691,32 +699,112 @@ namespace hb::client
 		}
 	}
 
-	game::swing_item in_game_screen::wielded_swing_item() const
+	const panel_item* in_game_screen::wielded_weapon_piece() const
 	{
 		for (const panel_item& piece : m_equipped_items)
 		{
 			const auto slot = static_cast<game::equip_position>(piece.equip_position);
 			const bool weapon_slot = slot == game::equip_position::right_hand || game::occupies_both_hands(slot);
-			if (!weapon_slot)
+			if (weapon_slot && m_context.content.item_of(static_cast<std::uint16_t>(piece.item_id)) != nullptr)
 			{
-				continue;
-			}
-			const hb::shared::net::item_cache_row* definition =
-				m_context.content.item_of(static_cast<std::uint16_t>(piece.item_id));
-			if (definition != nullptr)
-			{
-				game::swing_item item;
-				item.held = true;
-				item.item_type = definition->item_type;
-				item.damage_max = piece.damage_max;
-				item.mastery_id = definition->mastery_id;
-				item.ranged = game::is_ranged_weapon(definition->item_type, definition->ammo_sub_type);
-				// 0 of a positive max is broken, and a broken weapon is no weapon (the server's rule too)
-				item.broken = piece.max_durability > 0 && piece.current_durability <= 0;
-				return item;
+				return &piece;
 			}
 		}
-		return {};
+		return nullptr;
+	}
+
+	game::swing_item in_game_screen::wielded_swing_item() const
+	{
+		const panel_item* piece = wielded_weapon_piece();
+		return piece != nullptr ? piece_swing_item(*piece) : game::swing_item{};
+	}
+
+	game::swing_item in_game_screen::piece_swing_item(const panel_item& piece) const
+	{
+		const hb::shared::net::item_cache_row* definition =
+			m_context.content.item_of(static_cast<std::uint16_t>(piece.item_id));
+		if (definition == nullptr)
+		{
+			return {};
+		}
+		// 0 of a positive max is broken, and a broken weapon is no weapon (the server's rule too)
+		const bool broken = piece.max_durability > 0 && piece.current_durability <= 0;
+		return hb::shared::game::swing_item_of(*definition, broken);
+	}
+
+	int in_game_screen::own_swing_slow_pct() const
+	{
+		const panel_item* piece = wielded_weapon_piece();
+		if (piece == nullptr)
+		{
+			return 0;
+		}
+		// the server's swung_melee_weapon: a held, unbroken, damaging non-ranged weapon (a bow never slows a swing)
+		const game::swing_item swing = piece_swing_item(*piece);
+		if (swing.ranged || !game::trains_swing(swing, false))
+		{
+			return 0;
+		}
+		return game::swing_slow_pct(own_full_stats().strength, piece->requirements, m_full_swing_slowest_pct);
+	}
+
+	double in_game_screen::swing_wind_up_extra_seconds(int slow_pct) const
+	{
+		const game::swing_timing timing =
+			game::wind_up_timing(m_attack_swing_seconds, game::attack_impact_fraction, slow_pct);
+		return timing.total - m_attack_swing_seconds;
+	}
+
+	void in_game_screen::adopt_own_swing_slow_pct(int server_slow_pct)
+	{
+		// the swing the echo answers is still playing; a later one was predicted with its own stats
+		const auto action = static_cast<game::entity_action>(m_player.action());
+		const bool swinging =
+			action == game::entity_action::attack_peace || action == game::entity_action::attack_combat;
+		if (!swinging || m_player.action_finished() || m_swing_busy_seconds <= 0.0 ||
+		    server_slow_pct <= m_own_swing_slow_pct)
+		{
+			return; // never shortened: the gate already covers the server's floor
+		}
+		m_swing_busy_seconds +=
+			swing_wind_up_extra_seconds(server_slow_pct) - swing_wind_up_extra_seconds(m_own_swing_slow_pct);
+		m_own_swing_slow_pct = server_slow_pct; // the rest of the wind-up plays at the server's stretch
+	}
+
+	void in_game_screen::advance_player(game::entity& subject, int slow_pct, double step_seconds) const
+	{
+		const auto action = static_cast<game::entity_action>(subject.action());
+		const bool melee_swing =
+			action == game::entity_action::attack_peace || action == game::entity_action::attack_combat;
+		if (!melee_swing || slow_pct <= 0 || subject.action_finished() || m_attack_swing_seconds <= 0.0)
+		{
+			subject.advance(step_seconds);
+			return;
+		}
+		// The art clock runs at (f x S) / impact until it reaches the impact, then at the normal pace: the frames
+		// before the impact frame take the whole extra, and the impact lands on the same art frame. Only the action
+		// clocks scale; a slide still gliding into its tile keeps real time.
+		const game::swing_timing timing =
+			game::wind_up_timing(m_attack_swing_seconds, game::attack_impact_fraction, slow_pct);
+		const double art_impact_seconds = game::attack_impact_fraction * m_attack_swing_seconds;
+		const double wind_up_rate = timing.impact > 0.0 ? art_impact_seconds / timing.impact : 1.0;
+		const double frames = static_cast<double>(game::timing_of(action).frames_per_direction);
+		const double frame_seconds = m_attack_swing_seconds / frames; // set_attack_swing_seconds' period
+		const double art_to_impact = art_impact_seconds - subject.animation_phase() * frame_seconds;
+		if (art_to_impact <= 0.0)
+		{
+			subject.advance(step_seconds); // the follow-through: unchanged
+			return;
+		}
+		const double real_to_impact = art_to_impact / wind_up_rate;
+		if (step_seconds <= real_to_impact)
+		{
+			subject.advance(step_seconds, wind_up_rate);
+			return;
+		}
+		// the impact falls inside this step: the wind-up's last stretch, then the rest at the normal pace
+		subject.advance(real_to_impact, wind_up_rate);
+		subject.advance(step_seconds - real_to_impact);
 	}
 
 	bool in_game_screen::wields_ranged_weapon() const
@@ -766,7 +854,10 @@ namespace hb::client
 	{
 		namespace net = hb::shared::net;
 		const double swing_duration = attacker != nullptr ? attacker->action_duration(attacker->action()) : 0.0;
-		const double impact_seconds = hb::shared::game::attack_impact_fraction * swing_duration;
+		// HB-0775: a slow swing's impact moves by its whole extra wind-up, k x S of the full swing as the animation
+		// adds it (wind_up_timing), never k of a dash's hold-extended duration (the event's percent, the server's own)
+		const double impact_seconds = game::attack_impact_fraction * swing_duration +
+		                              swing_wind_up_extra_seconds(static_cast<int>(event.swing_slow_pct));
 		// HB-0365: a critical swing crackles along its path from the impact, whatever it did
 		start_critical_static(event, impact_seconds);
 		if (event.hit == net::attack_hit_pending)

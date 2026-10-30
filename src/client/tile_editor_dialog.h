@@ -23,7 +23,7 @@
 // destination fields (map, x, y, map spawn) always editable and filled in from a suggestion on request. Tile flags:
 // whether the picked tile is blocked and why, with Add block / Remove block (never for an object footprint), and a
 // toggle each for the server-owned no-damage and farm flags. Every change is
-// saved to data/tile_overrides.local.json at once; the owner applies the overrides. Overrides are client-only.
+// saved to dev/tile_overrides.local.json at once; the owner applies the overrides. Overrides are client-only.
 namespace hb::client
 {
 

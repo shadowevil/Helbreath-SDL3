@@ -83,7 +83,7 @@ namespace hb::server
 		constexpr int test_durability = 100;
 		constexpr int player_dexterity = 80; // 30 above the 50 that starts the bonus
 		constexpr int player_agility = 10;   // dodge 20 at AGI x 2
-		constexpr int seeded_base_hit_ratio = 50;
+		constexpr int seeded_base_hit_ratio = 20;
 		constexpr int dexterity_bonus = 30;
 		constexpr int agility_dodge = 20;
 		constexpr int expected_hit_ratio_base = seeded_base_hit_ratio + dexterity_bonus + ring_hit_bonus;

@@ -59,6 +59,7 @@
     <ClCompile Include="world_runtime_self_test_holidays.cpp" />
     <ClCompile Include="world_runtime_self_test_paths.cpp" />
     <ClCompile Include="world_runtime_self_test_swings.cpp" />
+    <ClCompile Include="world_runtime_self_test_item_requirements.cpp" />
     <ClCompile Include="world_runtime_self_test_dyes.cpp" />
     <ClCompile Include="world_runtime_self_test_whispers.cpp" />
     <ClCompile Include="world_runtime_self_test_social.cpp" />

@@ -4,6 +4,8 @@
 
 #ifdef DEF_CLAUDE_TESTING
 
+#include "dev_directory.h"
+
 #include "shared/game/object_footprint.h"
 
 #include <cstdint>
@@ -15,7 +17,7 @@
 
 // HB-0755: the Object Editor's footprint overrides, a DEF_CLAUDE_TESTING authoring tool. An entry replaces the whole
 // footprint of one gameobject catalog type on the client (blocking, tints, path planning, walk-behind) while the
-// server keeps the authored one. The file data/object_footprints.local.json is what the PM merges into
+// server keeps the authored one. The file dev/object_footprints.local.json is what the PM merges into
 // stage/server/db/world/authoring/object_footprints.json and a footprint migration, then clears.
 namespace hb::client
 {

@@ -66,6 +66,8 @@ namespace hb::server
 			return scripts::unequip_reason::broken;
 		case unequip_cause::load_fixup:
 			return scripts::unequip_reason::broken_at_login;
+		case unequip_cause::requirements_unmet:
+			return scripts::unequip_reason::requirements_unmet;
 		case unequip_cause::removed:
 			break;
 		}

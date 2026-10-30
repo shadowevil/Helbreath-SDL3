@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <format>
@@ -386,6 +387,51 @@ namespace hb::server
 			}
 			static_cast<void>(maps.replace_gameobjects(with_tree));
 			check(skipped, "trees: a static placement of a non-tree type with a rule is neither seeded nor strikable");
+		}
+
+		// 4b. GATHERING IS NEVER SLOWED (HB-0775): a Hatchet the player lacks the STR for would swing slower at a
+		//     creature, yet its chop at STR 10 keeps the full swing's floor and impact, and says so on the wire.
+		{
+			constexpr int heavy_tool_str = 104; // far past STR 10, so a swing at a creature would be at its slowest
+			constexpr double chop_at = now + 10.0; // past the last strike's floor
+			constexpr int tool_damage = 1; // a damaging weapon, as the seeded Hatchet is, so it is a melee weapon
+			item_definition heavy_hatchet = hatchet;
+			heavy_hatchet.required_str = heavy_tool_str;
+			heavy_hatchet.damage_min = tool_damage;
+			heavy_hatchet.damage_max = tool_damage;
+			rig.items.self_test_define(heavy_hatchet);
+			player.stats.strength = net::character_stat_base;
+			const int creature_slow_pct = sim.swing_slow_pct_of(player);
+			const bool would_slow = creature_slow_pct > no_swing_slow_pct;
+			const double full_floor = sim.player_swing_floor_seconds(1.0, no_swing_slow_pct);
+			const double full_impact = sim.player_impact_delay_seconds(1.0, full_floor, no_swing_slow_pct);
+			mark = player.conn.queued_bytes().size();
+			sim.handle_attack(player, strike, chop_at);
+			const auto pending = sim.m_pending_swings.find(player.entity.id());
+			constexpr double no_pending = -1.0;
+			const double impact_seen =
+				pending != sim.m_pending_swings.end() ? pending->second.resolve_at_seconds - chop_at : no_pending;
+			const bool impact_full = std::abs(impact_seen - full_impact) < tick_margin;
+			bool event_full = false;
+			player.conn.close_batch();
+			for (const net::message& sent : self_test_queued_messages(player, mark))
+			{
+				if (const std::optional<net::attack_event> event = net::attack_event::deserialize(sent))
+				{
+					event_full = event->target_id == tree_id && event->swing_slow_pct == no_swing_slow_pct;
+				}
+			}
+			sim.cancel_pending_swing(player.entity.id()); // nothing lands: the log counts below stay as they are
+			// the next chop one full floor later is accepted (a slowed floor would refuse it)
+			sim.handle_attack(player, strike, chop_at + full_floor + tick_margin);
+			const bool floor_full = sim.m_pending_swings.contains(player.entity.id());
+			sim.cancel_pending_swing(player.entity.id());
+			rig.items.self_test_define(hatchet);
+			check(would_slow && impact_full && event_full && floor_full,
+			      std::format("trees: a Hatchet chop at STR 10 keeps the full swing's floor and impact, swing_slow_pct 0, "
+			                  "though the same tool would swing slower at a creature (creature slow {}%, impact {:.3f}s "
+			                  "of {:.3f}s, event full {}, next chop at the full floor {:.3f}s accepted {})",
+			                  creature_slow_pct, impact_seen, full_impact, event_full, full_floor, floor_full));
 		}
 
 		// 5. THE SHARED LOG: four strikes by a skill-1 player, then a skill-400 partner's fifth cuts it and takes it.

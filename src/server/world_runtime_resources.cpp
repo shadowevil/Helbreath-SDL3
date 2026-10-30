@@ -393,8 +393,8 @@ namespace hb::server
 
 		// Accepted: a basic swing at the node, whatever the stance (gathering is not combat). As melee (HB-0637), the
 		// swing plays now and the strike lands at the impact, where a flinch, a step or a warp may have cancelled it.
-		hold_movement_after(session,
-		                    now + static_cast<double>(m_combat.attack_swing_ms) / units::milliseconds_per_second);
+		// HB-0775: a full swing, never the slowed one (handle_attack timed the floor and the impact the same way)
+		hold_movement_after(session, now + player_swing_seconds(no_swing_slow_pct));
 		session.entity.set_direction(static_cast<std::uint8_t>(game::direction_from_delta(
 			gates->node->x - session.entity.tile_x(), gates->node->y - session.entity.tile_y())));
 		net::attack_event event;
@@ -404,6 +404,7 @@ namespace hb::server
 		event.stance = request.stance;
 		event.hit = net::attack_hit_pending;
 		event.delivery = static_cast<std::uint8_t>(net::attack_delivery::melee);
+		event.swing_slow_pct = static_cast<std::uint8_t>(no_swing_slow_pct); // HB-0775: gathering plays at full speed
 		broadcast_attack(event);
 		pending_swing swing;
 		swing.target_id = request.target_id;

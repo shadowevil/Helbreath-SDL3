@@ -164,8 +164,10 @@ namespace hb::shared::game
 		bool start_rest() { return start_action(rest_action()); }
 
 		// advances the action clock; fires on_action_finished() exactly once when a one-shot action's
-		// last frame has fully elapsed
-		void advance(double step_seconds);
+		// last frame has fully elapsed. action_time_scale (HB-0775) runs the action and animation clocks at
+		// step x scale (0.5 = half speed) while the walk slide keeps real time; the server never passes one.
+		static constexpr double real_time_scale = 1.0;
+		void advance(double step_seconds, double action_time_scale = real_time_scale);
 
 		// animation step within the current direction (frame counts come from the kind's timing table,
 		// so server and client compute the identical step)

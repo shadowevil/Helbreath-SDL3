@@ -1,0 +1,22 @@
+{
+  "id": "HB-0787",
+  "summary": "Per-character setup profiles: save and switch multiple setups (spell slots, hotkeys, dialog layout, gear sets)",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    7,
+    8,
+    4
+  ],
+  "author": "user",
+  "created": "2026-10-30T03:29:27Z",
+  "updated": "2026-10-30T03:41:04Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User 2026-10-29: \"create a per account/character profile which allows saving multiple setups\" (instead of moving spell slots into client.json). Rulings: client files, per character only; one setup holds spell slots, hotkeys, dialog layout and gear sets. Design first (file layout, switching UI, gear-set equip through the normal equip requests), then build. Spell slots move out of logistics.json into the profiles; no migration (user 2026-10-29: \"Loss of layout at this time is not an issue.\").\n"
+}

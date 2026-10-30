@@ -11,6 +11,7 @@
 #include "in_game_screen.h"
 #include "item_catalog.h"
 #include "lang.h"
+#include "dev_directory.h"
 #include "light_emitters.h"
 #include "object_animations.h"
 #include "object_shadows.h"
@@ -57,7 +58,7 @@ namespace hb::client
 		// mounted first (file-backed and lazy, so cheap): every shipped asset reads from here
 		m_assets.emplace(asset_root / data_directory);
 #ifdef DEF_CLAUDE_TESTING
-		object_shadows::set_local_overlay_path(asset_root / data_directory / object_shadows_local_file);
+		object_shadows::set_local_overlay_path(asset_root / dev_directory / object_shadows_local_file);
 #endif
 
 		// the emoji set is DATA the colour atlas bakes from, so it loads before the fonts; a failure costs the

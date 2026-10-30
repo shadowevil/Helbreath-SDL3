@@ -1,0 +1,24 @@
+{
+  "id": "HB-0775",
+  "summary": "Item stat and level requirements, and 1999 full swing for melee weapons",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [
+    7,
+    13,
+    4,
+    14,
+    8
+  ],
+  "author": "user",
+  "created": "2026-10-29T21:01:36Z",
+  "updated": "2026-10-30T05:01:21Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User 2026-10-29: \"lets author str, dex, spirit and agility item requirements\" + required_level in the same change, and 1999's full swing for every melee weapon.\n\n## Agreed design (user rulings 2026-10-29)\n- items gain required_level, required_str, required_dex, required_spi, required_agi (0 = none), grouped with sex/faction restriction. Checked against the FULL computed stat (base + gear + spells): \"if we have 100 strength, and an item adds 4 strength, that 104 str required item now becomes full swing\".\n- Full swing, melee weapons only: equippable at ceil(required_str / 2); the swing is +50% slower there (\"Ideally the swing should always be 50% slower than full swing to give it a feel of impact\") and speeds up linearly to today's full swing at required_str. The extra time goes into the WIND-UP only (frames before the impact play slower; the strike and follow-through stay at full speed; impact stays on the same art frame) - user: \"We can try it\". One shared formula drives the server's swing floor + impact time and the client's animation; observers get the rate on the wire. Live setting for the slowest %.\n- Every other requirement is hard (must be met to equip). Non-weapon STR (armour, shields) is derived from 1999 too (\"Yes derive from 1999\").\n- A requirement no longer met (a melee weapon below half STR) moves the item to the bag with the event message \"<item> was unequipped due to stat requirements not met.\" (user option C).\n- Tooltip: a melee weapon's STR shows \"<equippable> (<full swing>)\", e.g. \"Strength 52 (104)\"; unmet in red.\n- Seed: derive from 1999 (STR = weight / 100, the level limit) and propose the gaps (DEX / SPI / AGI had no 1999 source) for the user's approval; a 1999 level above our max_level 160 drops to 160.\n- Forge: add the five fields plus the missing block_chance; resync (forge_drift 2026-10-29: 203 differences, block_chance absent everywhere, 194/195 sub_type + profession_id behind).\n\n## 1999 reference\nHGServer/Game.cpp ~12896: swing slowdown steps = item m_cSpeed - (STR + angelic STR) / 13, min 0; Client/MapData.cpp:1806 adds steps x 12 ms per attack frame. Client/Game.cpp:42000 refuses equip below weight / 100 STR. Item*.cfg whitespace fields, counting \"Item\" as 1 and \"=\" as 2: id 3, name 4, weight 19, speed 21, level limit 22 (verified on LongSword: weight 1400, speed 6).\n\nUser hand test 2026-10-29: working, including the Character sheet attack speed fix.\n"
+}

@@ -1,0 +1,22 @@
+{
+  "id": "HB-0782",
+  "summary": "Levels up to 20 each give 100 gold",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    7,
+    8,
+    13
+  ],
+  "author": "user",
+  "created": "2026-10-30T03:01:43Z",
+  "updated": "2026-10-30T04:16:14Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User 2026-10-29: \"Each level from 1-20 should give 100gold per level.\" Each level reached from 2 to 20 pays 100 gold; the amount and last level are live settings.\n\nUser hand test 2026-10-29: confirmed. The status message and pickup sound are HB-0788.\n"
+}

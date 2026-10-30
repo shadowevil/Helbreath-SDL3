@@ -1,0 +1,22 @@
+{
+  "id": "HB-0784",
+  "summary": "Shop quantity: a max button, Ctrl +5, Shift +10, Ctrl+Shift +100",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    7,
+    8,
+    4
+  ],
+  "author": "user",
+  "created": "2026-10-30T03:01:44Z",
+  "updated": "2026-10-30T04:55:59Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User 2026-10-29. Ruling: the max button fills the most you can buy (the smallest of max stack, what you can afford and what fits the bag). Holding Ctrl steps 5, Shift 10, both 100.\n\nUser hand test 2026-10-29: working.\n"
+}

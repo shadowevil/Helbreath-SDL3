@@ -1,0 +1,22 @@
+{
+  "id": "HB-0783",
+  "summary": "Game music keeps playing after switching characters",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    2,
+    8,
+    4
+  ],
+  "author": "user",
+  "created": "2026-10-30T03:01:43Z",
+  "updated": "2026-10-30T04:16:14Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User 2026-10-29: leaving the world to the character select keeps the in-game music playing.\n\nUser hand test 2026-10-29: fixed.\n"
+}

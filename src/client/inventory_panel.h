@@ -5,6 +5,8 @@
 #include "rich_text.h"     // the tooltip rows are laid-out rich text
 #include "tooltip_style.h" // item_fonts
 
+#include "shared/game/item_requirements.h" // item_requirements: the Requires rows and the equip pre-check
+
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -67,7 +69,9 @@ namespace hb::client
 		int bind_type = 0;
 		bool is_soulbound = false; // this instance was bound by its first equip (a soulbound_on_equip item)
 		bool is_dyable = false;    // HB-0597: a Dye may recolour this item (items.is_dyable)
-		std::string name;        // tooltip title (raw internal item name)
+		// HB-0775: items.required_* (0 = none) and whether it swings as a melee weapon; gates equip, shows Requires
+		hb::shared::game::item_requirements requirements{};
+		std::string name;       // tooltip title (raw internal item name)
 		std::string description; // tooltip body (raw interim placeholder)
 	};
 
@@ -140,6 +144,16 @@ namespace hb::client
 			int wearer_intelligence = 0;
 			int wearer_spirit = 0;
 			int wearer_level = 0;
+			// HB-0775: the wearer's full stats the Requires rows judge (unknown_wearer_stat with no character)
+			int full_level = 0;
+			int full_strength = 0;
+			int full_vitality = 0;
+			int full_dexterity = 0;
+			int full_intelligence = 0;
+			int full_magic = 0;
+			int full_spirit = 0;
+			int full_agility = 0;
+			int wearer_full_swing_slowest_pct = 0;
 			bool wearer_int_gate_waived = false;
 			// the worn set (set bonuses) folded to one value so building the key never allocates; a collision would
 			// only reuse a stale tooltip until the next change
@@ -175,6 +189,8 @@ namespace hb::client
 		static void add_binding_rows(std::vector<row_spec>& rows, const panel_item& item);
 		static void add_stat_rows(std::vector<row_spec>& rows, screen_context& ctx, const panel_item& item);
 		static void add_requirement_rows(std::vector<row_spec>& rows, screen_context& ctx, const panel_item& item);
+		// HB-0775: the "Requires" line and one label / value row per level or stat requirement, red while unmet
+		static void add_stat_requirement_rows(std::vector<row_spec>& lines, screen_context& ctx, const panel_item& item);
 		static void add_effect_rows(std::vector<row_spec>& rows, screen_context& ctx, const panel_item& item);
 		static void add_cast_gate_rows(std::vector<row_spec>& rows, screen_context& ctx,
 		                               const hb::shared::net::item_effect_cache_row& effect);

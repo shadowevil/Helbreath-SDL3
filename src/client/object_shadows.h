@@ -60,7 +60,7 @@ namespace hb::client::object_shadows
 	[[nodiscard]] shadow_bake_knobs bake_knobs_of(const caster& entry);
 
 #ifdef DEF_CLAUDE_TESTING
-	// The authoring overlay (data/object_shadows.local.json beside the client): its entries replace the archive's
+	// The authoring overlay (dev/object_shadows.local.json beside the client): its entries replace the archive's
 	// per id. Set before load(); a missing file is no overlay.
 	void set_local_overlay_path(std::filesystem::path path);
 

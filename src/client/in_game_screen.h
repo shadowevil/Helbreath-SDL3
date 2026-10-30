@@ -70,10 +70,12 @@
 #include "world_label.h"     // the world labels' plate (ground items, the bobber hint)
 #include "ui_colors.h"
 #include "world_colors.h"
+#include "attribute_labels.h" // attribute_spirit and the other stat indices
 
 #include "shared/game/caster_gear.h" // casting_hands - the hand rule the book greys requires_wand spells by
 #include "shared/game/chat_command_id.h" // chat_command_id::teleport marks a GM
 #include "shared/game/swing_mastery.h" // swing_item - which mastery a swing uses (client and server agree)
+#include "shared/game/item_requirements.h" // HB-0775: requirements, the full swing and its wind-up timing
 #include "shared/game/dialogue.h" // offering_kind (the talk-vs-shop offering click routing)
 #include "shared/game/gameobject.h" // gameobject_action / gameobject_dialog_kind (the object hover cursor + window)
 #include "shared/game/holiday.h"
@@ -253,6 +255,8 @@ namespace hb::client
 		effect_handle charge_effect = invalid_effect_handle;
 		// The complete status set as of the last entity_status_effects, replaced whole; the aura's only owner.
 		std::vector<hb::shared::net::active_status_entry> statuses;
+		// HB-0775: a player's current swing's slow percent, from its attack_event (0 = a full swing)
+		int swing_slow_pct = 0;
 		// The two status fades, one per layer (treatment and veil, spells.md 4.76), living and dying with this record.
 		status_overlay_fade status_fade;
 		status_overlay_fade status_veil_fade;
@@ -424,9 +428,8 @@ namespace hb::client
 		// --- the spell wind-up: its length is the server's (spell_cast_begin cast_ms), never a client constant ---
 		// INT's index in the seven primary stats (str, vit, dex, INT, mag, spi, agi); the book's cast gate reads it.
 		static constexpr std::size_t stat_intelligence_index = 3;
-		// And which one SPI is, in the same seven-stat order. The book's second cast gate reads it, for the same
-		// reason the first one does: the server refuses a spirit-gated spell it never told the book about.
-		static constexpr std::size_t stat_spirit_index = 5;
+		// SPI's index is attribute_spirit (attribute_labels.h): the book's second cast gate and the item
+		// requirements read it, since the server refuses a spirit-gated spell it never told the book about.
 		// How long a resolved cast is kept to anchor its hits onto its beats (beats carry a u16 offset_ms).
 		static constexpr double spell_cast_memory_seconds = 70.0;
 		// The rune circle played at the caster's feet for the whole charge; its height is authored on the sheet.
@@ -1581,6 +1584,23 @@ namespace hb::client
 		[[nodiscard]] bool weapon_mastery_full() const;
 		// The item in the right hand or both hands as the shared swing rule reads it (held = false: bare hands).
 		[[nodiscard]] hb::shared::game::swing_item wielded_swing_item() const;
+		// ...and that worn piece itself, with its cache row (nullptr: bare hands, or a row the cache lacks).
+		[[nodiscard]] const panel_item* wielded_weapon_piece() const;
+		// a worn piece as the shared swing rule reads it, from its cache row (held = false: a row the cache lacks)
+		[[nodiscard]] hb::shared::game::swing_item piece_swing_item(const panel_item& piece) const;
+		// HB-0775: the local player's FULL stats (base + gear + status) every item requirement is judged on.
+		[[nodiscard]] hb::shared::game::requirement_stats own_full_stats() const;
+		// HB-0775: how much slower than a full swing the local player's melee swing winds up, whole percent (the
+		// server's swing_slow_pct_of, from the same shared rule); 0 for bare hands, a bow or a resource strike.
+		[[nodiscard]] int own_swing_slow_pct() const;
+		// HB-0775: the real seconds a swing at `slow_pct` adds to the full swing, all of it wind-up.
+		[[nodiscard]] double swing_wind_up_extra_seconds(int slow_pct) const;
+		// HB-0775: the own swing's attack_event echo: a higher server percent (a stat change in flight) lengthens
+		// the busy gate and the stretch of the swing still playing; a lower one never shortens them.
+		void adopt_own_swing_slow_pct(int server_slow_pct);
+		// HB-0775: advances a player entity, playing a melee swing's frames before its impact slower by `slow_pct`
+		// and the rest at the normal pace, so the impact lands on the same art frame (wind_up_timing).
+		void advance_player(hb::shared::game::entity& subject, int slow_pct, double step_seconds) const;
 		// The angel's alpha under its summon flash: hidden at the peak, revealed as the flash fades.
 		[[nodiscard]] double pet_flash_level(const pet& subject) const;
 		// A lit tier's ground light (the lifted pool, HB-0397) and the base tier's shadow pool.
@@ -2584,7 +2604,14 @@ namespace hb::client
 		// time), or 0 if the clock has not synced yet. Used for the owner-window fade.
 		[[nodiscard]] std::uint64_t server_now_ms() const;
 		// A refused action's reason on the status feed (HB-0480): the wire code mapped to a lang.json line.
-		void show_notice(hb::shared::net::notice_code code, std::uint32_t subject_item_id = 0);
+		// `required_value` is the figure an equip_requires_* notice quotes (HB-0775).
+		void show_notice(hb::shared::net::notice_code code, std::uint32_t subject_item_id = 0,
+		                 std::uint16_t required_value = 0);
+		// HB-0775: the equip-requirement notices (60-64) and the stat unequip (65), which name the item
+		[[nodiscard]] bool show_requirement_notice(hb::shared::net::notice_code code, std::uint32_t item_id,
+		                                           std::uint16_t required_value);
+		// an items-cache id's display name, raw until localized ("" for an id the cache lacks)
+		[[nodiscard]] std::string cached_item_name(std::uint32_t item_id) const;
 		// A LOCAL event's status line (the force-attack latch, a client-side refusal), by lang.json id.
 		void show_local_notice(std::string_view lang_id, status_kind kind);
 		// A composed status line (the Scan readout, a script_text) on the feed.
@@ -3720,6 +3747,10 @@ namespace hb::client
 		// One melee swing in seconds, from world_rules (a world-wide rule: every player swings at it); 0 until the
 		// first push, which leaves the default animation timing in place.
 		double m_attack_swing_seconds = 0.0;
+		// HB-0775: how much slower a melee swing is at its weapon's equip minimum, whole percent (world_rules)
+		int m_full_swing_slowest_pct = hb::shared::game::full_swing_slowest_pct_default;
+		// HB-0775: the local player's current swing's slow percent, set as each swing is predicted
+		int m_own_swing_slow_pct = 0;
 		// A bow shot's farthest straight-line reach in tiles, from world_rules; the 12x9 view box bounds it anyway.
 		int m_ranged_max_range_tiles = hb::shared::game::attack_reach_tiles;
 		// World rule (HB-0568): when set, no spell's INT requirement gates learning or casting.

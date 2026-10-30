@@ -250,6 +250,9 @@
     <ClCompile Include="world_runtime_self_test_swings.cpp">
       <Filter>helbreath\self_test</Filter>
     </ClCompile>
+    <ClCompile Include="world_runtime_self_test_item_requirements.cpp">
+      <Filter>helbreath\self_test</Filter>
+    </ClCompile>
     <ClCompile Include="world_runtime_self_test_dyes.cpp">
       <Filter>helbreath\self_test</Filter>
     </ClCompile>

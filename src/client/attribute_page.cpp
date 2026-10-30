@@ -76,15 +76,8 @@ namespace hb::client
 		{
 			return is_plus ? points_remaining() : m_staged[idx];
 		}
-		if (ctx.shift_down)
-		{
-			return shift_step;
-		}
-		if (ctx.ctrl_down)
-		{
-			return ctrl_step;
-		}
-		return plain_step;
+		// the kit's 1 / 5 / 10 (the same numbers this page always used); only Ctrl+Shift stays the page's own "all"
+		return kit_stepper::click_amount(input_modifiers{ctx.shift_down, ctx.ctrl_down, false});
 	}
 
 	void attribute_page::stage_plus(int stat_index, int amount)
@@ -210,7 +203,7 @@ namespace hb::client
 			}
 			// a left click stages the modifier amount; the middle-button hold steps by one
 			const bool is_plus = step.direction > 0;
-			const int amount = step.from_hold ? plain_step : click_step(ctx, i, is_plus);
+			const int amount = step.from_hold ? kit_stepper::step_plain : click_step(ctx, i, is_plus);
 			if (is_plus)
 			{
 				stage_plus(i, amount);

@@ -24,7 +24,7 @@
   `stage/server/db/dev/player_chat_faction_fixture.sql` (the only fixture left; two Elvine and one Aresden character
   on one account, two of a side on purpose - a lone member only ever sees its own echo). It is MySQL since P6: run it
   with `python src/tools/scripts/db_schemas.py --allow-write --schema hb_player --input-file <file>`, PM only.
-- **Shops are a walk away.** Every interactable NPC (`tom`, `gandalf`, `shopkeeper_weapon`, `marta`)
+- **Shops are a walk away.** Every interactable NPC (`tom`, `gandalf`, `marta`)
   lives on an interior; the town map's spawns are all `interactable=0`. Route from the spawn:
   `default` -> `arefarm` via tiles (80-82,75-76), then `arefarm` -> `bsmith_1f` via (73-75,86-87)
   (`hb_world.map_teleports`, which references maps by id - see the Server DBs bullet).

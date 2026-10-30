@@ -249,13 +249,13 @@ namespace hb::server
 		const double swing_seconds =
 			static_cast<double>(sim.m_combat.attack_swing_ms) / hb::shared::units::milliseconds_per_second;
 		const double swing_floor = swing_seconds - attack_swing_grace_seconds;
-		const double impact = sim.player_impact_delay_seconds(1.0, swing_floor);
+		const double impact = sim.player_impact_delay_seconds(1.0, swing_floor, no_swing_slow_pct);
 
 		// 1. IMPACT TIMING: 0.45 of the swing, inside the floor; a slow stretches it, the floor still caps it.
 		check(impact == game::attack_impact_fraction * swing_seconds && impact < swing_floor,
 		      std::format("pending swings: the impact is {:.3f}s, attack_impact_fraction of the swing", impact));
-		check(sim.player_impact_delay_seconds(slowed, swing_floor * slowed) == impact * slowed &&
-		          sim.player_impact_delay_seconds(slowed, impact) == impact,
+		check(sim.player_impact_delay_seconds(slowed, swing_floor * slowed, no_swing_slow_pct) == impact * slowed &&
+		          sim.player_impact_delay_seconds(slowed, impact, no_swing_slow_pct) == impact,
 		      "pending swings: a slow stretches the impact; the swing floor caps it");
 
 		// 2. A BASIC SWING: the motion now with hit pending and no number; the harm at the impact, not before.

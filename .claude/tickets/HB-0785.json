@@ -1,0 +1,22 @@
+{
+  "id": "HB-0785",
+  "summary": "Dummies give more experience than giant ants; attack dummies more than dummies",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "sql",
+  "target_patch": "next",
+  "tags": [
+    7,
+    8,
+    14
+  ],
+  "author": "user",
+  "created": "2026-10-30T03:01:52Z",
+  "updated": "2026-10-30T04:16:14Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User 2026-10-29: exception to the threat curve. Ruling: dummy 8-22 -> 13-28, attack_dummy 15-22 -> 16-34 (giant_ant 10-22). New world data migration; the tier generator already leaves dummies alone.\n\nUser hand test 2026-10-29: working.\n"
+}

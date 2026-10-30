@@ -15,6 +15,7 @@ namespace hb::client
 {
 
 	class sprite;
+	class sound_manager;
 
 	class count_stepper
 	{
@@ -31,6 +32,19 @@ namespace hb::client
 		[[nodiscard]] static constexpr int group_width(int field_width)
 		{
 			return stud_size + stud_gap + field_width + stud_gap + stud_size;
+		}
+
+		// the whole group with the optional Max button after it
+		[[nodiscard]] static int group_width_with_max(int field_width) { return group_width(field_width) + kit_stepper::max_extent(); }
+
+		// The optional Max button: it fills `set_max_target`'s number, or the top of the range when none was set.
+		void enable_max() { m_stepper.enable_max(true); }
+		void set_max_target(int target) { m_max_target = target; }
+		void set_max_enabled(bool enabled) { m_stepper.set_max_enabled(enabled); }
+		[[nodiscard]] const rect& max_bounds() const { return m_stepper.max_bounds(); }
+		void render_max(renderer& target, sprite& buttons, const kit_button_faces& faces) const
+		{
+			m_stepper.render_max(target, buttons, faces);
 		}
 
 		// The field holds as many digits as `high` needs. The value in the field is NOT re-clamped: call set_value
@@ -62,7 +76,8 @@ namespace hb::client
 
 		// The pointer (true = consumed): a stud's release-inside steps the value, a press in the field focuses it and
 		// places the caret, a move extends a drag-selection.
-		bool handle_event(const event& incoming);
+		// `held` sets how far a stud click steps (Ctrl 5, Shift 10, Ctrl+Shift 100); the Max button needs `audio`
+		bool handle_event(const event& incoming, const input_modifiers& held, sound_manager& audio);
 		// a key or typed character for the focused field (true = consumed)
 		bool handle_key(const event& incoming) { return m_boxes.handle_event(incoming); }
 		// only the field's share of the pointer (a drag-select extends past the field); the studs are not offered it
@@ -77,6 +92,7 @@ namespace hb::client
 
 		int m_low = 1;
 		int m_high = 1;
+		int m_max_target = 0; // what Max fills; 0 = the top of the range
 		bool m_locked = false;
 		text_box m_field;
 		text_box_group m_boxes;

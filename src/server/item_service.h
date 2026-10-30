@@ -59,6 +59,16 @@ namespace hb::server
 		int profession_id = 0;
 		// sex_requirement enum (0 = any); the server rejects an equip on the wrong sex and the client blocks it.
 		int sex_restriction = 0;
+		// HB-0775: what a wearer needs (items.required_*; 0 = none), checked against FULL stats
+		// (shared/game/item_requirements.h); a melee weapon's STR is its full swing, equippable at half.
+		int required_level = 0;
+		int required_str = 0;
+		int required_dex = 0;
+		int required_spi = 0;
+		int required_agi = 0;
+		int required_vit = 0; // round 2
+		int required_int = 0;
+		int required_mag = 0;
 		// The effect slots (items.effect_id1..4, HB-0388): configured item_effects rows, filled from slot 1, 0 = empty.
 		// max_usage is activations survived before destruction.
 		std::array<int, hb::shared::game::item_effect_slot_count> effect_ids{};

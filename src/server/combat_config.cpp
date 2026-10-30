@@ -247,6 +247,13 @@ namespace hb::server
 			config.crit_attack_range = hand.value("crit_attack_range", config.crit_attack_range);
 		}
 		config.attack_swing_ms = combat.value("attack_swing_ms", config.attack_swing_ms);
+		if (combat.contains("full_swing") && combat["full_swing"].is_object())
+		{
+			// HB-0775: a percent, clamped as the shared rule clamps it
+			config.full_swing_slowest_pct =
+				std::clamp(combat["full_swing"].value("slowest_pct", config.full_swing_slowest_pct), 0,
+				           hb::shared::game::percent_whole);
+		}
 		config.dash_flat_bonus = combat.value("dash_flat_bonus", config.dash_flat_bonus);
 		config.corpse_linger_seconds = combat.value("corpse_linger_seconds", config.corpse_linger_seconds);
 		const int min_sight = combat.value("creature_min_sight_range_tiles", config.creature_min_sight_range_tiles);
@@ -515,6 +522,8 @@ namespace hb::server
 			const auto& durability = combat["durability"];
 			config.weapon_wear_per_hit = durability.value("weapon_wear_per_hit", config.weapon_wear_per_hit);
 			config.armor_wear_per_hit = durability.value("armor_wear_per_hit", config.armor_wear_per_hit);
+			config.bow_shots_per_wear =
+				std::max(min_bow_shots_per_wear, durability.value("bow_shots_per_wear", config.bow_shots_per_wear));
 		}
 		if (combat.contains("death") && combat["death"].is_object())
 		{
@@ -528,6 +537,8 @@ namespace hb::server
 		}
 		// STR melee scaling
 		config.str_damage_bonus_max = combat.value("str_damage_bonus_max", config.str_damage_bonus_max);
+		// AGI bow scaling (HB-0775)
+		config.agi_damage_bonus_max = combat.value("agi_damage_bonus_max", config.agi_damage_bonus_max);
 		read_physical_rules(combat, config.physical);
 		return config;
 	}

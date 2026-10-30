@@ -1264,6 +1264,9 @@
     <ClInclude Include="client_config.h">
       <Filter>application</Filter>
     </ClInclude>
+    <ClInclude Include="dev_directory.h">
+      <Filter>application</Filter>
+    </ClInclude>
     <ClInclude Include="client_logistics.h">
       <Filter>application</Filter>
     </ClInclude>

@@ -107,6 +107,7 @@ namespace hb::server::scripts
 		broken,
 		broken_at_login,
 		left_bag,
+		requirements_unmet, // HB-0775: the wearer's full stats fell below it (to the bag, or the feet with it full)
 	};
 
 	// Why a player entered or left a map; login and logout ride on the map hooks.

@@ -190,6 +190,8 @@ namespace hb::server
 		// Whether combat damage is permitted anywhere on this map; an unknown/unloaded map reports true.
 		// Per-tile no-damage pads are a separate check (game::is_no_damage_tile, from the map_tile_flags rows).
 		[[nodiscard]] bool damage_allowed(std::int64_t map_id) const;
+		// HB-0781: the highest character level the map admits (maps.max_level); 0 = no cap, also for an unknown map.
+		[[nodiscard]] int max_level_of(std::int64_t map_id) const;
 
 		// Every object within radius tiles of (cx, cy), one radius for all. Linear scan for now; a spatial bucket
 		// index is the documented optimization once object counts demand it.
@@ -264,6 +266,8 @@ namespace hb::server
 		// HB-0483: no seeded map is inactive, so a test takes a loaded one out of service (still in the catalog, as an
 		// active = 0 row) and puts it back. False when the map is not loaded.
 		bool self_test_set_active(std::int64_t map_id, bool active);
+		// HB-0781: sets (0 clears) a map's level cap, so a test reaches the gate without the barracks data.
+		void self_test_set_max_level(std::int64_t map_id, int max_level);
 		// HB-0750: a static placement added to a loaded map (its footprint applied, the map's objects re-indexed) and
 		// taken off again; a test removes what it added. nullopt / false when the map or the type is not loaded.
 		[[nodiscard]] std::optional<std::uint32_t> self_test_add_static_object(std::int64_t map_id,
@@ -395,6 +399,7 @@ namespace hb::server
 		std::unordered_map<std::int64_t, std::string> m_name_by_id;  // every maps row
 		std::map<std::string, std::int64_t, std::less<>> m_id_by_name; // every maps row
 		std::unordered_map<std::int64_t, std::int64_t> m_layout_id_by_id; // maps.layout_map_id where not NULL (HB-0752)
+		std::unordered_map<std::int64_t, int> m_max_level_by_id;          // maps.max_level where above 0 (HB-0781)
 		gameobject_catalog m_gameobjects; // every gameobjects row, with its rules, dialog and footprint
 		catalog_swap m_last_catalog_swap; // what the last replace_gameobjects moved
 		// A placed object found by its instance id: the map it is on, and the object inside that map's vector.

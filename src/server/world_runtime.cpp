@@ -352,8 +352,9 @@ namespace hb::server
 	{
 		// the per-level requirement table; log the curve at a few milestones for review/tuning
 		m_levels.build(m_leveling);
-		hb::log::info("leveling: cap {}, curve base {:.1f} L^{:.2f} x{:.2f}, gained x{:.2f}", m_leveling.max_level,
-		              m_leveling.base, m_leveling.exponent, m_leveling.curve_factor, m_leveling.gained_factor);
+		hb::log::info("leveling: cap {}, curve base {:.1f} L^{:.2f} x{:.2f} e^({:.4f} L), gained x{:.2f}",
+		              m_leveling.max_level, m_leveling.base, m_leveling.exponent, m_leveling.curve_factor,
+		              m_leveling.growth, m_leveling.gained_factor);
 		std::vector<int> curve_review_levels(leveling_review_levels.begin(), leveling_review_levels.end());
 		curve_review_levels.push_back(m_leveling.max_level - 1);
 		for (const int level : curve_review_levels)
@@ -403,6 +404,7 @@ namespace hb::server
 
 		const config_swap swap{.curve_moved = m_leveling.base != old_leveling.base ||
 		                                      m_leveling.exponent != old_leveling.exponent ||
+		                                      m_leveling.growth != old_leveling.growth ||
 		                                      m_leveling.curve_factor != old_leveling.curve_factor ||
 		                                      m_leveling.max_level != old_leveling.max_level,
 		                       .pools_moved = m_combat.max_hp != old_combat.max_hp ||
@@ -527,6 +529,10 @@ namespace hb::server
 		rules.shop_repair_rate_per_mille = m_shop_rates.repair_rate_per_mille;
 		rules.ranged_max_range_tiles = m_combat.ranged.max_range_tiles;
 		rules.spell_int_requirement_ignored = m_combat.spells.ignore_int_requirement ? 1 : 0;
+		// HB-0775: the AGI bow bonus and the full swing's slowest percent (the parser holds it to 0..100)
+		rules.agi_damage_bonus_per_mille =
+			static_cast<std::int32_t>(std::llround(m_combat.agi_damage_bonus_max * per_mille_unit));
+		rules.full_swing_slowest_pct = static_cast<std::uint8_t>(m_combat.full_swing_slowest_pct);
 		return rules;
 	}
 
@@ -883,6 +889,8 @@ namespace hb::server
 
 			// Stops on the 2 ms poll too: a late stop is a visible extra stride (1999's DEF_OBJECTSTOP).
 			settle_stopped_players(now);
+			// HB-0775: worn items the full stats no longer meet come off first, so the pets and grants below follow.
+			settle_worn_requirements();
 			// Pets follow equip, death and revive on the same poll, so a pendant shows its pet at once.
 			settle_pets();
 			// Granted spells follow equip on the same poll, ahead of the casts it may end (HB-0643).

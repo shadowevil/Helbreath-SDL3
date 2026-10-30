@@ -234,6 +234,12 @@ namespace hb::server
 			          request.guid);
 			return;
 		}
+		// Requirement gate (HB-0775): the client pre-checks with the same shared rule; this is the authority.
+		if (const item_definition* def = m_items.definition_of(static_cast<int>(found->item_id));
+		    def != nullptr && refuse_unmet_requirements(session, *def))
+		{
+			return;
+		}
 		// item_before_equip (HB-0395): a cancel refuses it, and the bag is sent again so the client puts it back.
 		bool cancel = false;
 		static_cast<void>(fire_hook<scripts::hook_item_before_equip>(
@@ -330,6 +336,115 @@ namespace hb::server
 		enqueue_player_unit(session.character_id, std::move(unit));
 		send_inventory_snapshot(session);
 		broadcast_equipment_change(session); // observers drop the piece from the player's overlay
+	}
+
+	hb::shared::game::requirement_check world_runtime::requirements_unmet_by(const client_session& session,
+	                                                                         const item_definition& def) const
+	{
+		return hb::shared::game::check_requirements(full_stats_of(session), hb::shared::game::requirements_of(def));
+	}
+
+	bool world_runtime::refuse_unmet_requirements(client_session& session, const item_definition& def)
+	{
+		const hb::shared::game::requirement_check check = requirements_unmet_by(session, def);
+		if (check.met())
+		{
+			return false;
+		}
+		log::info("equip: character {} does not meet item {} requirement {} (needs {}) - rejected",
+		          session.character_id, def.id, static_cast<int>(check.unmet), check.required);
+		send_action_notice(session, hb::shared::game::equip_notice_of(check.unmet),
+		                   static_cast<std::uint32_t>(def.id), static_cast<std::uint16_t>(check.required));
+		send_inventory_snapshot(session); // the client puts the item back
+		return true;
+	}
+
+	void world_runtime::settle_worn_requirements()
+	{
+		for (client_session& session : m_clients)
+		{
+			// A corpse keeps the mark until it revives; nothing is taken off a dead player.
+			if (!session.requirements_stale || !session.entered || session.dead)
+			{
+				continue;
+			}
+			// One item per pass, the full stats asked again after each: taking one off may lower them (a gear bonus)
+			// and fail another. Each pass removes a worn item, so the loop ends within the worn count.
+			bool shed_any = false;
+			bool shed = true;
+			while (shed)
+			{
+				shed = false;
+				for (const hb::shared::net::inventory_item& item : session.inventory)
+				{
+					if (item.location != location_equipped)
+					{
+						continue;
+					}
+					const item_definition* def = m_items.definition_of(static_cast<int>(item.item_id));
+					if (def != nullptr && !requirements_unmet_by(session, *def).met())
+					{
+						unequip_for_requirements(session, item.guid); // may erase the row: leave the loop
+						shed = true;
+						shed_any = true;
+						break;
+					}
+				}
+			}
+			// Cleared last: the unequips above marked it again, and they are settled.
+			session.requirements_stale = false;
+			if (shed_any)
+			{
+				// One bag snapshot and one overlay change for the whole settle, however many came off.
+				send_inventory_snapshot(session);
+				broadcast_equipment_change(session);
+			}
+		}
+	}
+
+	void world_runtime::unequip_for_requirements(client_session& session, std::uint64_t guid)
+	{
+		const auto found = find_inventory_item(session, guid);
+		if (found == session.inventory.end())
+		{
+			return;
+		}
+		const item_definition* def = m_items.definition_of(static_cast<int>(found->item_id));
+		const std::uint32_t item_id = found->item_id;
+		unequip_item(session, *found, unequip_cause::requirements_unmet);
+		// Worn rows already count against the bag, so it only lacks room when over its limit (a lowered limit, a
+		// grant allowed past it). A bound item never leaves (HB-0502), so it stays in the bag even then.
+		const bool bag_full = bag_slots_used(session) > m_ground.inventory_item_max;
+		const bool may_drop = bag_full && def != nullptr && item_may_leave(*def, *found) &&
+		                      items_may_leave(session, "requirement drop");
+		if (may_drop)
+		{
+			write_unit unit = atomic_unit(unit_drop);
+			const std::uint32_t placed =
+				spawn_ground_item(session.map_id, session.entity.tile_x(), session.entity.tile_y(), *def,
+				                  static_cast<int>(found->quantity), static_cast<int>(found->current_durability),
+				                  session.character_id, unit, found->color_id);
+			if (placed != 0)
+			{
+				// the row goes in the same unit as the ground item, as a drop's does
+				keep_or_remove_owned_stack(session, found, 0, unix_time::now_unix_seconds(), unit,
+				                           item_departure::dropped);
+				enqueue_player_unit(session.character_id, std::move(unit));
+				send_action_notice(session, hb::shared::net::notice_code::item_unequipped_requirements, item_id);
+				log::info("requirements: character {} item guid {} unequipped, bag full - dropped as instance {}",
+				          session.character_id, guid, placed);
+				return;
+			}
+			// a full tile: it stays in the bag, over the limit, rather than being lost
+		}
+		const std::int64_t now = unix_time::to_db(unix_time::now_unix_seconds()); // row stamp, whole Unix seconds
+		write_unit unit = atomic_unit(unit_equip);
+		unit.ops.push_back(item_row_update(guid, {{"location", static_cast<std::int64_t>(location_inventory)},
+		                                          {"worn_slot", std::int64_t{0}},
+		                                          {"last_updated", now}}));
+		enqueue_player_unit(session.character_id, std::move(unit));
+		send_action_notice(session, hb::shared::net::notice_code::item_unequipped_requirements, item_id);
+		log::info("requirements: character {} item guid {} unequipped to the bag", session.character_id, guid);
 	}
 
 	void world_runtime::handle_use_item(client_session& session, const hb::shared::net::use_item_request& request,
@@ -1078,6 +1193,17 @@ namespace hb::server
 				return; // one equipped weapon at most
 			}
 		}
+	}
+
+	void world_runtime::apply_bow_shot_wear(client_session& session)
+	{
+		++session.bow_shots_since_wear;
+		if (session.bow_shots_since_wear < m_combat.bow_shots_per_wear)
+		{
+			return;
+		}
+		session.bow_shots_since_wear = 0;
+		apply_weapon_wear(session);
 	}
 
 	void world_runtime::apply_armor_wear(client_session& session)

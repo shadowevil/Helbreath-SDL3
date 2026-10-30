@@ -55,6 +55,11 @@
 		},
 		// One melee swing, and the least time between two swings. Unit: ms. Range: 100 to 5000. [live]
 		"attack_swing_ms": 600,
+		// A melee weapon swung below its STR requirement winds up slower.
+		"full_swing": {
+			// How much slower a melee swing is at half its weapon's STR requirement; the extra is all wind-up, and the swing is full again at the requirement. Unit: %. Range: 0 to 100. [live]
+			"slowest_pct": 50
+		},
 		// Flat damage added to a dash attack. Unit: HP. Range: 0 to 1000000. [live]
 		"dash_flat_bonus": 0,
 		// How many critical strikes a character holds and whether they run out.
@@ -157,6 +162,8 @@
 		},
 		// Melee damage bonus at the STR cap (1.0 = +100%). Range: 0 to 100. [live]
 		"str_damage_bonus_max": 1.0,
+		// Bow damage bonus at the AGI cap (1.0 = +100%). Range: 0 to 100. [live]
+		"agi_damage_bonus_max": 0.5,
 		"hit": {
 			// The least chance a blow has to hit, whatever the dodge. Unit: %. Range: 0 to 100. [live]
 			"chance_min_pct": 15,
@@ -165,7 +172,7 @@
 			// Hit chance = hit ratio / dodge x this (equal ratio and dodge hit this often). Unit: %. Range: above 0, up to 1000000. [live]
 			"ratio_scale": 50,
 			// The hit ratio every player swings with before skill and gear. Range: 0 to 1000000. [live]
-			"base_hit_ratio": 50,
+			"base_hit_ratio": 20,
 			// DEX above this adds to hit ratio. Range: 0 to 65535. [live]
 			"dex_bonus_above": 50,
 			// Hit ratio per DEX point above the threshold. Range: 0 to 1000. [live]
@@ -263,7 +270,9 @@
 			// Durability a landed hit takes off the attacker's weapon; 0 = weapons never wear. Range: 0 to 1000. [live]
 			"weapon_wear_per_hit": 1,
 			// Durability a hit taken shaves off one random worn piece; 0 = armour never wears. Range: 0 to 1000. [live]
-			"armor_wear_per_hit": 1
+			"armor_wear_per_hit": 1,
+			// Shots a bow fires before it takes one wear (weapon_wear_per_hit); melee wears per hit. Range: 1 to 1000. [live]
+			"bow_shots_per_wear": 3
 		},
 		// What dying costs; only the Revive button's HP exists so far.
 		"death": {
@@ -277,10 +286,12 @@
 		"max_level": 160,
 		// Stat points per level gained. RETROACTIVE: every character's unspent points are recomputed from it at their next login, and a build spent past them is reset to 10s with every point given back. Range: 0 to 100. [live]
 		"points_per_level": 3,
-		// Experience needed for level 1 -> 2; need(L) = base x L^exponent x curve_factor. Range: 1 to 1000000000. [live]
-		"base": 100.0,
+		// Experience needed for level 1 -> 2; need(L) = base x L^exponent x curve_factor x e^(growth x L). Range: 1 to 1000000000. [live]
+		"base": 27.695,
 		// How steeply the need grows. Range: 0.1 to 8. [live]
-		"exponent": 0.78,
+		"exponent": 1.15,
+		// Bends the curve: each level's need is also x e^(growth x level); 0 = a plain power curve. Range: -0.1 to 0.1. [live]
+		"growth": 0.009,
 		// Scales every level's need. Range: 0.01 to 1000. [live]
 		"curve_factor": 1.0,
 		// Scales the experience every kill pays (2.0 = double). Range: 0 to 1000. [live]
@@ -288,7 +299,15 @@
 		// How much defense counts toward a creature's toughness when its reward is placed in its authored band; larger = defense counts less. Range: 1 to 1000000. [live]
 		"creature_defense_softness": 50.0,
 		// Whether gaining a level refills HP, MP and SP. [live]
-		"level_up_full_heal": true
+		"level_up_full_heal": true,
+		// The last level whose level-up refills HP, MP and SP; a higher level heals nothing. Range: 1 to 10000. [live]
+		"level_up_full_heal_last_level": 20,
+		// Experience multiplier for a creature that rolled an entity modifier (1.5 = half again). Range: 0 to 1000. [live]
+		"modifier_bonus": 1.5,
+		// Gold paid for each level gained; 0 = none. Range: 0 to 1000000. [live]
+		"level_gold": 100,
+		// The last level that pays experience.level_gold. Range: 1 to 10000. [live]
+		"level_gold_last_level": 20
 	},
 	// Items lying on the ground, and the bag cap.
 	"ground_items": {
