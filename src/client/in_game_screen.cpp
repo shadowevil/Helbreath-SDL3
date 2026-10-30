@@ -383,7 +383,7 @@ namespace hb::client
 		m_context.wearer_sex = m_player.look().sex;
 		m_player.set_id(spawn.object_id);
 		m_player.set_direction(spawn.direction);
-		load_spell_slots(spawn.character_id); // HB-0633: this character's saved spell slots (0 = none kept)
+		load_spell_slots(spawn.character_id, spawn.name); // HB-0633: this character's saved spell slots (0 = none kept)
 		m_archetype_id = spawn.archetype_id;  // HB-0629: the path chosen at the path NPC (0 = none yet)
 		m_player.set_tile(static_cast<std::int16_t>(spawn.x), static_cast<std::int16_t>(spawn.y));
 		m_player.start_action(game::entity_action::stand_peace);
@@ -911,6 +911,22 @@ namespace hb::client
 		{
 			// HB-0781: required_value is the lowest level the map refuses
 			m_status_feed.push(status_kind::warning, "world.notice.map_level_cap", {std::to_string(required_value)});
+			return true;
+		}
+		if (code == notice_code::level_gold_paid || code == notice_code::level_gold_mailed)
+		{
+			// HB-0788: required_value is the gold; the pickup sound a gold stack on the ground makes (item_obtained)
+			m_status_feed.push(status_kind::loot,
+			                   code == notice_code::level_gold_paid ? "world.notice.level_gold_paid"
+			                                                        : "world.notice.level_gold_mailed",
+			                   {std::to_string(required_value)});
+			m_context.audio.play(sound_bindings::event("item_obtained"));
+			return true;
+		}
+		if (code == notice_code::traveler_level_cap)
+		{
+			// HB-0790: required_value is the first level a traveler cannot reach
+			m_status_feed.push(status_kind::warning, "world.notice.traveler_level_cap", {std::to_string(required_value)});
 			return true;
 		}
 		if (code == notice_code::item_unequipped_requirements)
@@ -1618,7 +1634,7 @@ namespace hb::client
 		m_npc_bar.update(step_seconds); // typewriter reveal + caret clock + live localization refresh
 		// The status row's hover dwell and countdowns, aged here every frame rather than in the draw.
 		m_status_icons.update(step_seconds, m_status_icon_hover);
-		update_mail_icon(step_seconds); // HB-0605: the HUD mail icon's arrival flash and hover
+		update_mail_pulse(step_seconds); // HB-0793: the minimap envelope's breath clock
 		// HB-0423: the hovered action-bar cell's hint, shown once the cursor has rested on it
 		// none under a modal, a window or item drag, or a held cell press: the empty candidate restarts the dwell, so
 		// a window opened by the press never inherits a timed-out hint
@@ -3524,9 +3540,6 @@ namespace hb::client
 					m_status_icon_hover = m_status_icons.slot_at(sx, sy);
 				}
 
-				// HB-0605: the mail icon over the bar's centre while letters wait unread
-				draw_mail_icon(target);
-
 				// Stamina / hunger hover tooltips, hit-tested in unscaled HUD space; drawn after the modals, below
 				m_hud_vital_hint = hud_vital_hint();
 			}
@@ -3561,7 +3574,6 @@ namespace hb::client
 			// the status icon row's own tooltip, for the same reason and after the same modals: the row sits
 			// against the bottom of the view, which is precisely where the bar would paint over it.
 			m_status_icons.render_tooltip(target, m_status_icon_hover);
-			draw_mail_icon_tooltip(target); // HB-0605: how many letters wait, for the same reason
 			// the stamina / hunger read-out (HB-0560: it drew beneath the modals), last for the same reason
 			draw_hint_tooltip(target, m_context.font_general, m_hud_vital_hint, m_context.mouse_x, m_context.mouse_y,
 			                  m_context.target.ui_width(), native_height);

@@ -41,8 +41,8 @@ SERVER_RUNTIME_DLLS = ("libmysql.dll", "libssl-3-x64.dll", "libcrypto-3-x64.dll"
 CLIENT_PROCESS_NAMES = ("client.exe", "client_d.exe")
 # trees an older deploy left behind inside the client folder
 CLIENT_STALE_DIRS = ("sprites", "fonts", "sounds", "music", "maps", "db")
-# runtime-written client files are not stale: logistics.json is the client's bookkeeping (HB-0620)
-CLIENT_RUNTIME_JSON = ("logistics.json",)
+# runtime-written client files are not stale: favorite_emoji.json holds emoji use counts (HB-0620, HB-0787)
+CLIENT_RUNTIME_JSON = ("favorite_emoji.json",)
 # the debug editors' authored overrides (tile, object footprint, shadow) are the user's work, never stale
 CLIENT_RUNTIME_JSON_SUFFIX = ".local.json"
 

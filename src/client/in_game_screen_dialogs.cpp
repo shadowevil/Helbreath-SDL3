@@ -250,6 +250,7 @@ namespace hb::client
 		{
 			mm->set_player(tile_x, tile_y);
 			mm->set_coordinates(m_player.tile_x(), m_player.tile_y()); // the tab shows the tile, not the glide
+			mm->set_mail(m_mail.unread(), m_mail_pulse_seconds);       // the envelope beside the frame (HB-0793)
 		}
 		if (auto* bm = m_dialogs.find_as<bigmap_dialog>(dialog_id::big_map))
 		{

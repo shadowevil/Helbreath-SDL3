@@ -417,7 +417,7 @@ namespace hb::client::ui_colors
 	inline constexpr color item_slot_locked_fill = pane_fill;
 	// the veil over a drop target while a dragged item is over it (draw_drop_cue: the shop's Sell list, the inbox)
 	inline constexpr color drop_veil{6, 6, 8, 165};
-	// the HUD mail icon's arrival flash (HB-0605)
+	// the minimap mail envelope's breathing glow (HB-0793)
 	inline constexpr color mail_flash_glow{255, 232, 168, 255};
 
 	// the character-select card glow (hovered hint, selected pulse), HB-0689
@@ -501,6 +501,10 @@ namespace hb::client::ui_colors
 	// green "+N" of an HP gain, and their black shadow (its alpha half the number's, set per draw).
 	inline constexpr color damage_number{165, 170, 16, 255};
 	inline constexpr color heal_number{86, 222, 96, 255};
+	// The other pools' gains float in the left column (mana blue, stamina yellow), experience in the right (pink).
+	inline constexpr color mana_number{96, 150, 255, 255};
+	inline constexpr color stamina_number{240, 210, 70, 255};
+	inline constexpr color experience_number{255, 130, 200, 255};
 	inline constexpr color floating_number_shadow = opaque_black;
 	// The HP/MP and exp value text: a cool near-white glow under ADD blend.
 	inline constexpr color hud_bar_number{205, 220, 235, 255};

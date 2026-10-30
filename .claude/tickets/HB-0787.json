@@ -1,7 +1,7 @@
 {
   "id": "HB-0787",
-  "summary": "Per-character setup profiles: save and switch multiple setups (spell slots, hotkeys, dialog layout, gear sets)",
-  "status": "open",
+  "summary": "Per-character setup profiles: save and switch multiple setups (spell slots, dialog layout)",
+  "status": "in_progress",
   "severity": "medium",
   "owner_area": "client",
   "target_patch": "next",
@@ -12,11 +12,13 @@
   ],
   "author": "user",
   "created": "2026-10-30T03:29:27Z",
-  "updated": "2026-10-30T03:41:04Z",
+  "updated": "2026-10-30T06:04:11Z",
   "links": {
     "commits": [],
-    "files": [],
+    "files": [
+      ".claude/design/plans/character_profiles.md"
+    ],
     "tickets": []
   },
-  "body": "User 2026-10-29: \"create a per account/character profile which allows saving multiple setups\" (instead of moving spell slots into client.json). Rulings: client files, per character only; one setup holds spell slots, hotkeys, dialog layout and gear sets. Design first (file layout, switching UI, gear-set equip through the normal equip requests), then build. Spell slots move out of logistics.json into the profiles; no migration (user 2026-10-29: \"Loss of layout at this time is not an issue.\").\n"
+  "body": "User 2026-10-29: \"create a per account/character profile which allows saving multiple setups\" (instead of moving spell slots into client.json). Rulings: client files, per character only; one setup holds spell slots, hotkeys, dialog layout and gear sets. Design first (file layout, switching UI, gear-set equip through the normal equip requests), then build. Spell slots move out of logistics.json into the profiles; no migration (user 2026-10-29: \"Loss of layout at this time is not an issue.\").\n\nUser 2026-10-30: hotkeys stay application-wide (not in a setup); gear sets dropped. A setup = spell slots + dialog layout. Design: .claude/design/plans/character_profiles.md (sect. 5a has the rulings).\n\nUser 2026-10-30, phase 1 trimmed: file named by character name (client side); Profiles page deferred (\"Profile is mostly invisible\"); no cycle hotkey. Phase 1 = profile store + file + spell slots out of logistics.json. See character_profiles.md sect. 5a.\n"
 }

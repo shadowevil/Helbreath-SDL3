@@ -33,6 +33,9 @@ namespace hb::server
 		config.level_gold = std::max(leveling_min_level_gold, experience.value("level_gold", config.level_gold));
 		config.level_gold_last_level =
 			std::max(leveling_min_last_level, experience.value("level_gold_last_level", config.level_gold_last_level));
+		config.traveler_cap_notice_seconds =
+			std::max(leveling_min_notice_seconds,
+			         experience.value("traveler_cap_notice_seconds", config.traveler_cap_notice_seconds));
 		return config;
 	}
 

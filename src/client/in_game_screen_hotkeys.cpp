@@ -2,6 +2,7 @@
 
 #include "agent_journal.h" // gated internally by DEF_CLAUDE_TESTING
 #include "chat_dialog.h"
+#include "client_logistics.h" // the client data folder the profile lives under
 #include "content_cache.h"
 #include "dialogs.h"
 #include "game_settings.h"
@@ -278,10 +279,10 @@ namespace hb::client
 		show_local_notice(none_notice, status_kind::warning);
 	}
 
-	void in_game_screen::load_spell_slots(std::uint32_t character_id)
+	void in_game_screen::load_spell_slots(std::uint32_t character_id, std::string_view character_name)
 	{
-		m_character_id = character_id;
-		m_spell_slots = client_logistics::saved_spell_slots(character_id); // all empty for id 0
+		m_profile.open(client_logistics::client_data_directory(), character_id, character_name);
+		m_spell_slots = m_profile.slots(); // all empty for id 0
 	}
 
 	void in_game_screen::cast_spell_slot(int slot)
@@ -310,7 +311,7 @@ namespace hb::client
 			return;
 		}
 		m_spell_slots[static_cast<std::size_t>(slot)] = m_last_spell->spell_id;
-		client_logistics::save_spell_slots(m_character_id, m_spell_slots);
+		m_profile.set_slots(m_spell_slots);
 		m_status_feed.push(status_kind::info, "hotkeys.notice_slot_saved", {std::to_string(slot + 1)});
 	}
 

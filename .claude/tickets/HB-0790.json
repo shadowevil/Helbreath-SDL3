@@ -1,7 +1,7 @@
 {
   "id": "HB-0790",
   "summary": "Traveler at the level-19 cap is told to become a citizen when experience stops",
-  "status": "open",
+  "status": "done",
   "severity": "medium",
   "owner_area": "project",
   "target_patch": "next",
@@ -13,7 +13,7 @@
   ],
   "author": "user",
   "created": "2026-10-30T04:03:26Z",
-  "updated": "2026-10-30T04:03:26Z",
+  "updated": "2026-10-30T06:01:57Z",
   "links": {
     "commits": [],
     "files": [],
@@ -21,5 +21,5 @@
       "HB-0788"
     ]
   },
-  "body": "User 2026-10-29: \"Whenever we hit level 19 and we cannot gain any more experience, we should see a status message stating that we must become a citizen of a town to gain more levels.\"\n\nToday: a traveler stops at traveler_level_cap (19, shared/game/entity.h) and banks experience up to the full level-20 bracket (advance_experience, src/server/world_runtime_leveling.cpp:238-243); anything past that is dropped silently.\n\nBuild: a new server notice (the next free notice_code; HB-0788 also wants one, so number them together) sent when the bank fills, and again when a kill's experience is dropped, throttled (proposed: at most once a minute, a named live setting) so farming at the cap does not spam the feed. The client shows it in the status feed with a lang key added in the same change, e.g. \"Travelers cannot grow past level 19. Become a citizen of a town to gain more levels.\" Wording describes the feature as implemented. Citizenship itself is HB-0515.\n"
+  "body": "User 2026-10-29: \"Whenever we hit level 19 and we cannot gain any more experience, we should see a status message stating that we must become a citizen of a town to gain more levels.\"\n\nToday: a traveler stops at traveler_level_cap (19, shared/game/entity.h) and banks experience up to the full level-20 bracket (advance_experience, src/server/world_runtime_leveling.cpp:238-243); anything past that is dropped silently.\n\nBuild: a new server notice (the next free notice_code; HB-0788 also wants one, so number them together) sent when the bank fills, and again when a kill's experience is dropped, throttled (proposed: at most once a minute, a named live setting) so farming at the cap does not spam the feed. The client shows it in the status feed with a lang key added in the same change, e.g. \"Travelers cannot grow past level 19. Become a citizen of a town to gain more levels.\" Wording describes the feature as implemented. Citizenship itself is HB-0515.\n\nUser hand test 2026-10-30: successful.\n"
 }

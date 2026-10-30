@@ -12280,7 +12280,42 @@ namespace hb::server
 			          sim.player_gold(player) - purse == rules.level_gold,
 			      "leveling: the citizenship path (settle_level) pays the level 20 gold exactly once");
 
-			// HB-0782: a purse that cannot take the gold leaves it at the owner's feet, in the same call.
+			// The action notices the player was sent since a queue mark, in order.
+			const auto notices_since = [&player](std::size_t mark)
+			{
+				std::vector<net::action_notice> found;
+				for (const net::message& sent : self_test_queued_messages(player, mark))
+				{
+					if (const std::optional<net::action_notice> read = net::action_notice::deserialize(sent))
+					{
+						found.push_back(*read);
+					}
+				}
+				return found;
+			};
+			const auto count_code = [](const std::vector<net::action_notice>& notices, net::notice_code code)
+			{
+				return std::ranges::count_if(notices, [code](const net::action_notice& notice)
+				                             { return notice.code == static_cast<std::uint16_t>(code); });
+			};
+
+			// HB-0788: a level that pays into the purse sends level_gold_paid once, with the amount.
+			std::size_t mark = player.conn.queued_bytes().size();
+			level_from(1, 1);
+			std::vector<net::action_notice> paid_notices = notices_since(mark);
+			const auto notice_of = [](const std::vector<net::action_notice>& notices, net::notice_code code)
+			{
+				const auto found = std::ranges::find_if(notices, [code](const net::action_notice& notice)
+				                                        { return notice.code == static_cast<std::uint16_t>(code); });
+				return found != notices.end() ? std::optional<net::action_notice>(*found) : std::nullopt;
+			};
+			const std::optional<net::action_notice> paid_notice = notice_of(paid_notices, net::notice_code::level_gold_paid);
+			check(count_code(paid_notices, net::notice_code::level_gold_paid) == 1 &&
+			          count_code(paid_notices, net::notice_code::level_gold_mailed) == 0 && paid_notice.has_value() &&
+			          paid_notice->required_value == rules.level_gold,
+			      "level gold: a level paid into the purse sends level_gold_paid (70) once, carrying the gold");
+
+			// HB-0788: a purse that cannot take the gold gets it by system mail (never the ground) and level_gold_mailed.
 			const int gold_item = sim.m_items.gold_item_id();
 			for (hb::shared::net::inventory_item& stack : player.inventory)
 			{
@@ -12290,17 +12325,150 @@ namespace hb::server
 				}
 			}
 			const std::size_t ground_before = sim.m_ground_items.size();
-			level_from(1, 1);
-			const bool at_feet = std::ranges::any_of(
-				sim.m_ground_items,
-				[&](const ground_item& lying)
+			const std::int64_t full_purse = sim.player_gold(player);
+			const auto level_gold_letters = [&player, &rules]()
+			{
+				// A letter lands in mail_arrivals until the inbox has loaded, so both lists count.
+				const auto is_level_gold = [&rules](const mail_letter_record& letter)
 				{
-					return lying.item_id == gold_item && lying.quantity == rules.level_gold &&
-					       lying.map_id == player.map_id && lying.x == player.entity.tile_x() &&
-					       lying.y == player.entity.tile_y();
-				});
-			check(sim.m_ground_items.size() == ground_before + 1 && at_feet,
-			      "leveling: gold that does not fit the purse lies at the owner's feet");
+					return letter.sender_kind == net::mail_sender_kind::system && letter.gold == rules.level_gold;
+				};
+				return std::ranges::count_if(player.mail, is_level_gold) +
+				       std::ranges::count_if(player.mail_arrivals, is_level_gold);
+			};
+			const auto letters_before = level_gold_letters();
+			constexpr std::int64_t letter_id_floor = 70000; // a rig starts unseeded, and id 0 reads as "no letter"
+			check(sim.m_mail_letter_ids.seed(letter_id_floor), "level gold: the letter id sequence is seeded");
+			const std::size_t batches_before = sim.m_mail_system_batches.size();
+			const std::size_t gold_units_before = [&rig]()
+			{
+				std::size_t found = 0;
+				for (const write_unit& queued : rig.writer.self_test_outgoing_units())
+				{
+					found += queued.label == unit_level_gold ? 1 : 0;
+				}
+				return found;
+			}();
+			mark = player.conn.queued_bytes().size();
+			level_from(1, 1);
+			const std::vector<net::action_notice> mailed_notices = notices_since(mark);
+			const std::optional<net::action_notice> mailed_notice =
+				notice_of(mailed_notices, net::notice_code::level_gold_mailed);
+			check(sim.m_ground_items.size() == ground_before && sim.player_gold(player) == full_purse &&
+			          level_gold_letters() == letters_before + 1 &&
+			          count_code(mailed_notices, net::notice_code::level_gold_mailed) == 1 &&
+			          count_code(mailed_notices, net::notice_code::level_gold_paid) == 0 && mailed_notice.has_value() &&
+			          mailed_notice->required_value == rules.level_gold,
+			      "level gold: gold that does not fit the purse goes by system mail with level_gold_mailed (71), and "
+			      "nothing lies on the ground");
+
+			// HB-0788: the fix itself - ONE unit holds the character row and the letter insert, and its refusal takes
+			// the letter back out of memory and settles the batch as refused.
+			std::vector<write_unit> gold_units;
+			for (write_unit& queued : rig.writer.self_test_outgoing_units())
+			{
+				if (queued.label == unit_level_gold)
+				{
+					gold_units.push_back(std::move(queued));
+				}
+			}
+			const auto has_op = [](const write_unit& held, write_kind kind, std::string_view table)
+			{
+				return std::ranges::any_of(held.ops, [kind, table](const write_op& op)
+				                           { return op.kind == kind && op.table == table; });
+			};
+			check(gold_units.size() == gold_units_before + 1 && gold_units.back().atomic &&
+			          has_op(gold_units.back(), write_kind::update, characters_table) &&
+			          has_op(gold_units.back(), write_kind::insert, mail_letters_table) &&
+			          sim.m_mail_system_batches.size() == batches_before + 1,
+			      "level gold: ONE atomic unit holds the character row update and the mail letter insert");
+			if (!gold_units.empty() && gold_units.back().on_refused)
+			{
+				gold_units.back().on_refused();
+			}
+			check(level_gold_letters() == letters_before && sim.m_mail_system_batches.size() == batches_before,
+			      "level gold: a refused unit takes the letter out of memory and settles its batch as refused");
+
+			// HB-0789: experience_gained is what the grant banked, a level-up included, and 0 on a send that is no gain.
+			const auto experience_sent = [&player](std::size_t from)
+			{
+				std::optional<net::entity_experience> last;
+				for (const net::message& sent : self_test_queued_messages(player, from))
+				{
+					if (const std::optional<net::entity_experience> read = net::entity_experience::deserialize(sent))
+					{
+						last = read;
+					}
+				}
+				return last;
+			};
+			constexpr std::uint64_t small_gain = 5;
+			constexpr std::uint64_t level_up_extra = 3;
+			player.stats.level = 1;
+			player.experience = 0;
+			mark = player.conn.queued_bytes().size();
+			sim.grant_experience(player, small_gain, experience_source::other);
+			const std::optional<net::entity_experience> small_sent = experience_sent(mark);
+			const std::uint64_t first_need = sim.m_levels.bracket(1);
+			mark = player.conn.queued_bytes().size();
+			sim.grant_experience(player, first_need + level_up_extra, experience_source::other);
+			const std::optional<net::entity_experience> level_up_sent = experience_sent(mark);
+			mark = player.conn.queued_bytes().size();
+			sim.send_experience(player);
+			const std::optional<net::entity_experience> plain_sent = experience_sent(mark);
+			check(small_sent.has_value() && small_sent->experience_gained == small_gain && level_up_sent.has_value() &&
+			          level_up_sent->experience_gained == first_need + level_up_extra && plain_sent.has_value() &&
+			          plain_sent->experience_gained == 0,
+			      "experience: entity_experience carries the grant (a level-up too), and 0 on a send that is not a gain");
+
+			// HB-0789 wire: the appended field round-trips, and an older server's shorter message reads as 0.
+			net::entity_experience wired;
+			constexpr std::uint16_t wire_probe_level = 7; // any level that is not the default of 1
+			wired.level = wire_probe_level;
+			wired.experience_gained = small_gain;
+			net::message wired_message = wired.serialize();
+			const std::optional<net::entity_experience> wired_read = net::entity_experience::deserialize(wired_message);
+			wired_message.payload.resize(wired_message.payload.size() - sizeof(std::uint32_t));
+			const std::optional<net::entity_experience> old_read = net::entity_experience::deserialize(wired_message);
+			check(wired_read.has_value() && wired_read->experience_gained == small_gain && wired_read->level == wire_probe_level &&
+			          old_read.has_value() && old_read->experience_gained == 0 && old_read->level == wire_probe_level,
+			      "experience: experience_gained round-trips on the wire, and a message without it reads as 0");
+
+			// HB-0790: a traveler at its cap gets traveler_level_cap when the bank fills, then is throttled, then again.
+			constexpr std::uint64_t dropped_grant = 10;
+			player.entity.set_faction(game::faction::traveler);
+			player.stats.level = game::traveler_level_cap;
+			player.experience = 0;
+			player.next_traveler_cap_notice_seconds = 0.0;
+			const double saved_now_seconds = sim.m_now_seconds;
+			sim.m_now_seconds = 0.0;
+			const std::uint64_t cap_bracket = sim.m_levels.bracket(game::traveler_level_cap);
+			mark = player.conn.queued_bytes().size();
+			sim.grant_experience(player, cap_bracket, experience_source::other);
+			const std::vector<net::action_notice> fill_notices = notices_since(mark);
+			const std::optional<net::entity_experience> fill_sent = experience_sent(mark);
+			mark = player.conn.queued_bytes().size();
+			sim.grant_experience(player, dropped_grant, experience_source::other);
+			const std::vector<net::action_notice> throttled_notices = notices_since(mark);
+			const std::optional<net::entity_experience> dropped_sent = experience_sent(mark);
+			constexpr double past_throttle_seconds = 1.0; // just beyond the notice gap
+			sim.m_now_seconds = static_cast<double>(rules.traveler_cap_notice_seconds) + past_throttle_seconds;
+			mark = player.conn.queued_bytes().size();
+			sim.grant_experience(player, dropped_grant, experience_source::other);
+			const std::vector<net::action_notice> later_notices = notices_since(mark);
+			const auto cap_notice = std::ranges::find_if(
+				fill_notices, [](const net::action_notice& notice)
+				{ return notice.code == static_cast<std::uint16_t>(net::notice_code::traveler_level_cap); });
+			check(count_code(fill_notices, net::notice_code::traveler_level_cap) == 1 && cap_notice != fill_notices.end() &&
+			          cap_notice->required_value == game::traveler_level_cap + 1 && fill_sent.has_value() &&
+			          fill_sent->experience_gained == cap_bracket &&
+			          count_code(throttled_notices, net::notice_code::traveler_level_cap) == 0 && dropped_sent.has_value() &&
+			          dropped_sent->experience_gained == 0 &&
+			          count_code(later_notices, net::notice_code::traveler_level_cap) == 1,
+			      "traveler cap: traveler_level_cap (72, cap + 1) when the bank fills, throttled for the notice seconds "
+			      "while the experience is dropped (gained 0), and sent again once they pass");
+			player.entity.set_faction(game::faction::aresden);
+			sim.m_now_seconds = saved_now_seconds;
 
 			// HB-0779: a bow wears once per combat.durability.bow_shots_per_wear shots (the counter alone, no bow worn here).
 			player.bow_shots_since_wear = 0;

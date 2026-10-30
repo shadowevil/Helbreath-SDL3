@@ -6,7 +6,7 @@
 #include "chat_overlay.h"
 #include "social_book.h" // the friends and ignore lists the chat dialog's Social tab reads (HB-0563)
 #include "mail_book.h"   // the inbox, the letter being read and the one being written (HB-0605)
-#include "mail_icons.h"  // the mail sender icons and the HUD mail icon's envelope (HB-0605)
+#include "mail_icons.h"  // the mail sender icons (HB-0605)
 #include "critical_static.h" // the static along a critical strike's path (HB-0365)
 #include "set_shadow_trail.h" // the Dark Knights set's smoke trail and shimmer
 #include "destination_aim.h" // the aim patch of a destination spell (HB-0411)
@@ -24,7 +24,7 @@
 #include "game_settings.h" // stat_value_format / exp_value_format (the HUD bar text formatters)
 #include "graphics_settings.h"
 #include "perf_panel.h" // the Debug performance panel (gated internally by DEF_CLAUDE_TESTING)
-#include "client_logistics.h" // the saved spell slots (HB-0633)
+#include "character_profile.h" // the saved spell slots (HB-0633, HB-0787)
 #include "keybindings.h" // input_action, key_combo (HB-0633 hotkeys)
 #include "cooking_dialog.h" // cooking_station_view (the open station's window state)
 #include "inventory_panel.h" // panel_item (the shared item-surface unit) + the static item tooltip
@@ -50,8 +50,6 @@
 #include "status_overlays.h" // the colour a status casts over the entity carrying it (spells.md 4.47)
 #include "fishing_bobber.h"  // the bobbers on the water, ours and other players' (HB-0715)
 #include "tap_marker.h"      // the ring on the ground at a walk click (HB-0400)
-#include "ui_badges.h"       // badge_size - the HUD mail badge, measured once per count
-#include "ui_text_memo.h"    // face_stamp - that badge measured once per face bake
 #include "teleport_smoke.h"  // the smoke over teleport tiles (HB-0348)
 #include "tile_overrides.h" // the debug teleport editor overrides (HB-0753); gated internally
 #include "object_footprint_overrides.h" // the Object Editor's footprint overrides (HB-0755); gated internally
@@ -586,6 +584,10 @@ namespace hb::client
 		static constexpr int damage_number_splash_side_gap_pixels = 6;
 		// Side columns clear an assumed three-digit centre figure, so their offset never depends on the centre.
 		static constexpr int damage_number_centre_reference_amount = 100;
+		// Ticks of one pool (HP / MP / SP) or one experience gain merge into the live figure while it is younger
+		// than this; pools regenerate in steady ticks, an experience gain arrives per kill.
+		static constexpr double pool_readout_merge_seconds = 1.0;
+		static constexpr double experience_readout_merge_seconds = 0.5;
 		static constexpr int creature_hit_margin_pixels = 5;          // pixel-perfect hit margin (>= 5px, user spec)
 		// tile_y*stride + tile_x: a monotone draw-depth key
 		static constexpr int depth_tile_stride = 4096;
@@ -1871,6 +1873,16 @@ namespace hb::client
 			left,
 			right
 		};
+		// What a progress readout (a gain of the local player) is: the pools float in the left column, experience
+		// in the right (user, 2026-10-29, layout 2 "Pools left, experience right"). `none` is damage / a spell word.
+		enum class readout_pool : std::uint8_t
+		{
+			none,
+			health,
+			mana,
+			stamina,
+			experience
+		};
 		// Which face and size one readout draws at, shared by the draw and both measurements.
 		struct readout_style
 		{
@@ -1897,6 +1909,13 @@ namespace hb::client
 		// Spawns a direct (centre-column) number keyed on `anchor_id`; the caller picks the head or pool anchor.
 		void spawn_damage_number(std::uint32_t anchor_id, int amount, double foot_world_x, double foot_world_y,
 		                         bool is_heal = false);
+		// Floats a gain of the local player ("+N" / "+N XP") in its column; a gain of the same pool inside the merge
+		// window joins the live figure instead of stacking. Spending never reaches here.
+		void spawn_progress_readout(readout_pool pool, int amount);
+		// The text a readout draws: a label, a progress figure or a damage figure.
+		[[nodiscard]] static std::string readout_text_of(int amount, bool is_heal, readout_pool pool);
+		// The ink of a progress readout: health green, mana blue, stamina yellow, experience pink.
+		[[nodiscard]] static color progress_readout_color(readout_pool pool);
 		// Where a new readout of `height` starts: the lowest row free right now in the same column.
 		[[nodiscard]] float next_damage_stack_offset(std::uint32_t anchor_id, readout_column column,
 		                                             float height) const;
@@ -1956,8 +1975,8 @@ namespace hb::client
 		// Uses the first bag item whose use effect is `kind` (Q / W / E); a notice when the bag holds none.
 		void use_quick_potion(hb::shared::game::item_effect kind, std::string_view none_notice);
 		void cast_spell_slot(int slot);
-		// adopts the entered character's stable id and its saved slots
-		void load_spell_slots(std::uint32_t character_id);
+		// opens the entered character's profile and adopts its saved slots
+		void load_spell_slots(std::uint32_t character_id, std::string_view character_name);
 		void save_spell_slot(int slot);
 		void recast_last_spell();
 #ifdef DEF_CLAUDE_TESTING
@@ -2298,6 +2317,9 @@ namespace hb::client
 		hb::shared::net::world_warp m_pending_warp{}; // the warp applied at the fade-out midpoint
 		// The new map's AOI streamed during the fade-out, replayed after the midpoint swap.
 		std::vector<hb::shared::net::message> m_warp_aoi_buffer;
+		// Notices that arrive before the world-enter response (level gold owed at entry), shown once it lands.
+		static constexpr std::size_t max_entry_notices = 8; // a handful at most; bounds a misbehaving link
+		std::vector<hb::shared::net::message> m_entry_notices;
 		bool m_warp_replay_ready = false; // apply_warp finished the swap: drain m_warp_aoi_buffer on the next pump
 		bool m_bad_motion_bundle_logged = false; // a malformed entity_motion_bundle logs once, not at tick rate
 
@@ -2658,10 +2680,10 @@ namespace hb::client
 		std::array<bool, key_code_count> m_keys_down{};
 		std::array<std::optional<input_action>, key_code_count> m_armed_release{};
 		// the last spell armed (Ctrl+1..3 saves it, 4 recasts it; session-lived) and the three slots' spell ids (0 =
-		// empty), kept per character in logistics.json under the stable id world entry carries (0 = session only)
+		// empty), kept per character in the profile file (data/profiles/<name>.json; id 0 = session only)
 		std::optional<spell_arm> m_last_spell;
-		client_logistics::spell_slots m_spell_slots{};
-		std::uint32_t m_character_id = 0;
+		character_profile::spell_slots m_spell_slots{};
+		character_profile::profile_store m_profile; // HB-0787: opened at world entry
 		bool m_alt_click_since_press = false; // a click during this Alt hold: an Alt+click, not a label toggle
 		// Safe attack mode is the Home-key / combat-button latch in game_settings::safe_attack, persisted (2026-09-08).
 
@@ -3127,16 +3149,7 @@ namespace hb::client
 		mail_icons m_mail_icons;
 		bool m_mail_unread_received = false; // the first count (world entry) never announces an arrival
 		std::uint64_t m_mail_answer_fed = 0;  // the last mail answer (serial) the status feed has seen
-		double m_mail_flash_seconds = 0.0;   // left of the HUD icon's arrival flash
-		bool m_mail_icon_hover = false;
-		// the HUD envelope's badge and hover texts, rebuilt only when the unread count (or the badge face) changes
-		int m_mail_text_count = -1;
-		face_stamp m_mail_badge_stamp; // the badge face bake its size was measured in
-		std::string m_mail_badge_text;
-		badge_size m_mail_badge_size{};
-		std::string m_mail_tooltip_text;
-		void sync_mail_texts(font& badge_face);
-		rect m_mail_icon_rect{};             // where the HUD icon drew this frame (screen logical px; empty = hidden)
+		double m_mail_pulse_seconds = 0.0;   // the minimap envelope's breath clock (HB-0793), wrapped each period
 		void wire_mail(); // the book's requests out, and the viewer's gold, bag and GM mode, read live
 		void handle_mail_inbox(const hb::shared::net::mail_inbox& inbox);
 		void handle_mail_letter(const hb::shared::net::mail_letter& letter);
@@ -3145,15 +3158,8 @@ namespace hb::client
 		void handle_mail_unread(const hb::shared::net::mail_unread& unread);
 		[[nodiscard]] panel_item mail_item_from_wire(const hb::shared::net::inventory_item& owned) const;
 		[[nodiscard]] std::int64_t bag_gold() const;
-		// the HUD mail icon above the action bar's centre, while letters are unread; it flashes when one arrives
-		void draw_mail_icon(renderer& target);
-		void draw_mail_icon_tooltip(renderer& target);
-		void update_mail_icon(double step_seconds);
-		static constexpr int hud_mail_icon_size = 18;  // HUD px: the envelope's square above the bar
-		static constexpr int hud_mail_icon_gap = 3;    // HUD px between it and the bar's top edge
-		static constexpr double mail_flash_seconds = 3.0;
-		static constexpr double mail_flash_hz = 2.0;   // pulses per second while it flashes
-		static constexpr double mail_flash_peak_alpha = 170.0;
+		// ages the minimap envelope's breath clock (HB-0793)
+		void update_mail_pulse(double step_seconds);
 		// --- say bubbles (chat_system.md, phase 5) ---
 		// Overhead say lines, one queue per speaker, drawn in the world overlay pass.
 		say_bubbles m_say{m_context};
@@ -3634,6 +3640,11 @@ namespace hb::client
 			// A splash figure is drawn in a smaller face (damage_number_splash_scale). Carried rather than
 			// re-derived from the column so the style helper is asked the same question at spawn and at draw.
 			bool splash = false;
+			// A progress gain of the local player (health is also is_heal); none for damage and spell words.
+			readout_pool pool = readout_pool::none;
+			// The amount the progress readout's face and size were chosen from, fixed at spawn (a merge grows
+			// `amount` but never changes the style).
+			int style_amount = 0;
 			// The "Evade" word: at most one is live per target (spawn_evade_word).
 			bool evade = false;
 		};

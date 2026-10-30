@@ -21,6 +21,7 @@ namespace hb::server
 	inline constexpr int leveling_min_last_level = 1;            // the first level: a "last level" below it pays or heals nothing
 	inline constexpr double leveling_min_modifier_bonus = 0.0;   // 0 = a modified creature pays nothing; never negative
 	inline constexpr int leveling_min_level_gold = 0;            // 0 = no level gold; never negative
+	inline constexpr int leveling_min_notice_seconds = 0;        // 0 = every dropped grant notifies
 
 	// Leveling (worldserver.json "experience"): bracket(L) = base * L^exponent * curve_factor * e^(growth * L); gained_factor scales
 	// kill rewards. `base` is a placeholder (working/reference/historical/docs/plans/leveling-and-experience.md).
@@ -40,6 +41,7 @@ namespace hb::server
 		double modifier_bonus = 1.5;            // HB-0780: kill experience x this when the creature rolled an entity modifier
 		int level_gold = 100;                   // HB-0782: gold paid for each level gained, up to level_gold_last_level
 		int level_gold_last_level = 20;         // HB-0782: the last level that pays level_gold
+		int traveler_cap_notice_seconds = 60;   // HB-0790: the least gap between a character's traveler_level_cap notices
 
 		[[nodiscard]] bool operator==(const leveling_config&) const = default;
 	};

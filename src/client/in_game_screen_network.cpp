@@ -17,9 +17,11 @@
 #include "shared/util/log.h"
 #include "shared/util/units.h" // milliseconds_per_second: walk_ms to the walk's seconds
 
+#include <algorithm>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -409,6 +411,16 @@ namespace hb::client
 			}
 			if (m_phase == phase::connecting)
 			{
+				// A notice sent while the server loads the character (level gold owed at entry) precedes the enter
+				// response; it is held and shown once the world is live, never dropped.
+				if (id == hb::shared::net::message_id::action_notice)
+				{
+					if (m_entry_notices.size() < max_entry_notices)
+					{
+						m_entry_notices.push_back(incoming);
+					}
+					continue;
+				}
 				const auto spawn = hb::shared::net::world_enter_response::deserialize(incoming);
 				if (!spawn.has_value())
 				{
@@ -417,6 +429,15 @@ namespace hb::client
 				if (spawn->result == hb::shared::net::world_enter_result::ok)
 				{
 					apply_spawn(*spawn);
+					for (const hb::shared::net::message& held : m_entry_notices)
+					{
+						if (const auto notice = hb::shared::net::action_notice::deserialize(held))
+						{
+							show_notice(static_cast<hb::shared::net::notice_code>(notice->code),
+							            notice->subject_item_id, notice->required_value);
+						}
+					}
+					m_entry_notices.clear();
 					m_ticket.clear(); // single-use; no reason to keep it for the screen's life
 					m_ticket.shrink_to_fit();
 				}
@@ -424,6 +445,7 @@ namespace hb::client
 				{
 					// HB-0573 v2: learn the world's window and re-claim once on a fresh connection
 					m_entry_skew_retried = true;
+					m_entry_notices.clear(); // the first link's notices are never replayed after the second entry
 					m_context.session.learn_build_window(spawn->server_window);
 					entry_resent = begin_world_entry();
 					if (!entry_resent)
@@ -908,12 +930,11 @@ namespace hb::client
 							const int prev_hp = m_vitals.hp;
 							m_vitals.hp = hp->hp;
 							m_vitals.max_hp = hp->max_hp;
-							// An HP gain floats a green "+N" at the pool anchor: the local player's only heal readout
+							// An HP gain floats a green "+N" in the left column: the local player's only heal readout
 							// (user, 2026-09-06). prev > 0 skips a respawn.
 							if (hp->hp > prev_hp && prev_hp > 0)
 							{
-								const world_point foot = entity_render_center(m_player, 0.0, tile_pixels);
-								spawn_damage_number(m_player.id(), hp->hp - prev_hp, foot.x, foot.y, true);
+								spawn_progress_readout(readout_pool::health, hp->hp - prev_hp);
 							}
 							// defensive: an hp update that drops us to 0 also opens the revive flow (the killing
 							// attack_event is the usual trigger; this covers a death that arrives without one).
@@ -930,6 +951,16 @@ namespace hb::client
 					// message carries these incrementally, so mirror them here and let the HUD bars ease over.
 					if (const auto v = hb::shared::net::vitals_update::deserialize(incoming))
 					{
+						// MP and SP gains float in the left column, from 0 too (a sprint or a cast can empty a pool);
+						// not while dead, or before the maximum is known (a revive restores HP only)
+						if (!m_player_dead && m_vitals.max_mp > 0 && v->mp > m_vitals.mp)
+						{
+							spawn_progress_readout(readout_pool::mana, v->mp - m_vitals.mp);
+						}
+						if (!m_player_dead && m_vitals.max_sp > 0 && v->sp > m_vitals.sp)
+						{
+							spawn_progress_readout(readout_pool::stamina, v->sp - m_vitals.sp);
+						}
 						m_vitals.mp = v->mp;
 						m_vitals.max_mp = v->max_mp;
 						m_vitals.sp = v->sp;
@@ -947,6 +978,13 @@ namespace hb::client
 					{
 						if (xp->object_id == m_player.id())
 						{
+							// the server states the gain (after every multiplier); 0 is not a gain
+							if (xp->experience_gained > 0)
+							{
+								spawn_progress_readout(readout_pool::experience,
+								                       static_cast<int>(std::min<std::uint32_t>(
+								                           xp->experience_gained, std::numeric_limits<int>::max())));
+							}
 							const int new_level = static_cast<int>(xp->level);
 							if (m_vitals.level > 0 && new_level > m_vitals.level)
 							{

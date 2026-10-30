@@ -484,6 +484,11 @@ namespace hb::server
 			                           "Gold paid for each level gained; 0 = none."));
 			keys.push_back(integer_key("experience.level_gold_last_level", seeded.level_gold_last_level, 1.0, level_high,
 			                           reload_class::live, "The last level that pays experience.level_gold."));
+			keys.push_back(integer_key("experience.traveler_cap_notice_seconds", seeded.traveler_cap_notice_seconds, 0.0,
+			                           one_hour_seconds, reload_class::live,
+			                           "The least gap between one traveler's \"cannot grow past the level cap\" notices; "
+			                           "0 = every one.",
+			                           "seconds"));
 		}
 
 		void add_ground_keys(std::vector<key_spec>& keys)

@@ -1,0 +1,23 @@
+{
+  "id": "HB-0794",
+  "summary": "Per-player ledger on the server (kills, potions used, experience gained, ...) synced to the player",
+  "status": "in_progress",
+  "severity": "medium",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [
+    7,
+    8,
+    13,
+    4
+  ],
+  "author": "user",
+  "created": "2026-10-30T06:09:01Z",
+  "updated": "2026-10-30T06:09:01Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User 2026-10-30: \"a per player logistics on the server side, which can sit inside bin/server/data/logistics/players/. Either multiple json files per player or one jsonl capped at a reasonable size, overflowing into another. This information will be sent to the player for a view on how many entities they have killed, how many potions they have used. Experience points they've gained, etc... Essentially a ledger. Synced periodically\".\n\nDesign first (read-only proposal), then build. Note: a MySQL schema hb_logistics already exists (chat_messages); the user asked for files.\n"
+}

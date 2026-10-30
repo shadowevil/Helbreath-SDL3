@@ -225,7 +225,7 @@ namespace hb::client
 		}
 		if (slots_changed)
 		{
-			client_logistics::save_spell_slots(m_character_id, m_spell_slots);
+			m_profile.set_slots(m_spell_slots);
 		}
 		if (book_changed)
 		{
