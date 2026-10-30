@@ -1,0 +1,22 @@
+{
+  "id": "HB-0800",
+  "summary": "sprites/objects/04 has overlapping frame rects",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    2,
+    8,
+    4
+  ],
+  "author": "user",
+  "created": "2026-10-30T21:18:26Z",
+  "updated": "2026-10-30T21:29:12Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User 2026-10-30, with a Workbench screenshot of `sprites/objects/04`: \"objects/04 - has overlapping frames\". Frames 8-12 (the dark rock with pink crystals 8/9/12, the large pink crystal cluster 10, the blue crystal 11) sit in a row whose frame rects cross the rects of neighbouring frames above and to the left (the large boxes around them).\n\nNot from today's work: `git status` showed no .hba modified when it was reported.\n\nDone when: every frame rect in `sprites/objects/04` covers only its own art (no two rects overlap), pivots keep each object drawn where it was, the sheet is re-read from disk to confirm, and the affected objects look unchanged in the client.\n\n## 2026-10-30 done\nOne overlap: frame 1 (0,2222,640x832) ran 9 rows past its art into frame 8. Frame 1 height trimmed to 823 (art ends at row 3044, no pixels lost); every other frame, index and pivot unchanged; the frame table re-read from disk shows 21 frames and no overlaps. User: \"Leave 0800 as is, no need to repack\". Deployed in tiles.hba.\n"
+}
