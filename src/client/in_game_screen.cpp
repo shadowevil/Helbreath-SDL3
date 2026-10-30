@@ -286,6 +286,7 @@ namespace hb::client
 	{
 		// the hook captures this; windows closing below must never call back into a half-destroyed screen
 		m_dialogs.set_on_modal_opened(nullptr);
+		m_dialogs.set_placement_sink(nullptr); // closing the windows below is not the player closing them: the layout stays
 		// a burning ground field's crackle is a LOOP the mixer holds by handle, and the spell layer is what
 		// stops it - so clear that first, or the fire would play on under the menu
 		m_spells.clear();
@@ -384,6 +385,7 @@ namespace hb::client
 		m_player.set_id(spawn.object_id);
 		m_player.set_direction(spawn.direction);
 		load_spell_slots(spawn.character_id, spawn.name); // HB-0633: this character's saved spell slots (0 = none kept)
+		apply_profile_layout();                           // HB-0787: and where it left its windows
 		m_archetype_id = spawn.archetype_id;  // HB-0629: the path chosen at the path NPC (0 = none yet)
 		m_player.set_tile(static_cast<std::int16_t>(spawn.x), static_cast<std::int16_t>(spawn.y));
 		m_player.start_action(game::entity_action::stand_peace);

@@ -43,6 +43,7 @@ Design: `.claude/design/plans/player_statistics.md`. Ticket HB-0794. Built as th
 - New world-enter cache resource `map_roster` (30): every map's id and raw internal name (the `loc_map` key), so the client can name a map it only knows by id.
 
 **Changed**
+- HB-0795: the DEV test spawn list (`stage/server/dev/test_spawns.json`) is empty; the crossroads training dummy is gone. Creature 101 stays in `hb_world`, so `/spawn training_dummy` still works for tests.
 - `max_cache_resources` comes from the `cache_resource` enum (trailing `id_end`, 30 today) instead of a fixed 32. Cache handshake and batch messages naming more resources than exist are refused on read and throw on send, never silently clipped. The world, login and client resource lists are checked against it at compile time; the client's full list must name every resource exactly once.
 
 ### Client
@@ -54,6 +55,8 @@ Design: `.claude/design/plans/player_statistics.md`. Ticket HB-0794. Built as th
 - UI kit: `draw_stat_tile` / `stat_tile_height` / `stat_tile_style` in `ui_layout.h`, with its catalogue entry.
 - UI kit tab strip (every tabbed dialog): tight label padding (5 px a side, was 12), so Character Info's four tabs fit its frame. When tabs still exceed the width, left / right arrows (kit stepper studs) and the mouse wheel over the tab row slide a viewport of whole tabs, one tab per step, centred between the arrows; an arrow hides at its end, an out-of-view selection scrolls into view, and hidden tabs' unread counts ride on the arrow on their side. Hidden tabs report `visible=false` to the agent bridge; the arrows report as `tab_previous` / `tab_next`.
 - HB-0787: a character's profile (`data/profiles/<name>.json`) is written on its first entry, not only at the first spell-slot change.
+- HB-0787 phase 2: per-character window layout in the profile (`layout` key): places of the inventory, character sheet, spell book, skills, chat and minimap, which of those were open, and the chat log size. Saved silently, restored at world entry.
+- `dialog_manager` reports placements through a sink on open, close and the end of a move or resize (never per frame); fixed windows are remembered too. `dialog_geometry`, `chat_log_width` and `chat_log_height` are removed from client.json (no migration).
 - UI kit segmented control: `segment_widths::selected_wide` format, where the selected segment takes the larger share (3 to 2) and the divider slides to the new pick. The Statistics This session / Lifetime switch uses it.
 - UI kit thin progress bar: no rim on a bar too thin for rim plus fill, so the fill shows.
 - 59 lang keys (`charsheet.tab.statistics`, `statistics.*`) in `general.hba`.

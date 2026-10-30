@@ -8,10 +8,12 @@
 #include "shared/game/tile_geometry.h"
 #include "shared/net/protocol.h"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <string>
 #include <string_view>
 #include <utility>
 
@@ -20,6 +22,49 @@
 
 namespace hb::client
 {
+	namespace
+	{
+		// The windows a profile remembers (HB-0787): where they sit, and whether they were open. The minimap's
+		// open state follows its Game setting, so only its corner is kept; the chat dialog's size rides its place.
+		constexpr std::array<dialog_id, 6> profile_windows = {dialog_id::inventory, dialog_id::character_sheet,
+		                                                      dialog_id::spell_book, dialog_id::skills,
+		                                                      dialog_id::chat,       dialog_id::minimap};
+	} // namespace
+
+	void in_game_screen::apply_profile_layout()
+	{
+		m_dialogs.set_placement_sink(nullptr); // restoring is not the player moving anything
+		m_dialogs.forget_placements();         // a previous character's places must not leak into this one
+		const character_profile::profile_layout& saved = m_profile.layout();
+		for (const dialog_id id : profile_windows)
+		{
+			const auto found = saved.windows.find(std::string(dialog_id_name(id)));
+			if (found == saved.windows.end())
+			{
+				continue;
+			}
+			const character_profile::window_layout& window = found->second;
+			m_dialogs.seed_placement(id, window.x, window.y, window.width, window.height);
+			if (window.open && id != dialog_id::minimap && !m_dialogs.is_open(id))
+			{
+				m_dialogs.open(id);
+			}
+		}
+		m_chat.restore_log_size(saved.chat_log.width, saved.chat_log.height);
+		m_chat.set_log_size_sink([this](int width, int height) { m_profile.set_chat_log({width, height}); });
+		m_dialogs.set_placement_sink([this](dialog_id id, const dialog_manager::placement_report& placed)
+		                             { report_window_placement(id, placed); });
+	}
+
+	void in_game_screen::report_window_placement(dialog_id id, const dialog_manager::placement_report& placed)
+	{
+		if (std::find(profile_windows.begin(), profile_windows.end(), id) == profile_windows.end())
+		{
+			return;
+		}
+		m_profile.set_window(dialog_id_name(id), {placed.open, placed.x, placed.y, placed.width, placed.height});
+	}
+
 	void in_game_screen::register_dialogs()
 	{
 		// the registry is the explicit gate: only these ids can ever be opened, and each factory is the single

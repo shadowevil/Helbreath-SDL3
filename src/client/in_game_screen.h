@@ -1977,6 +1977,10 @@ namespace hb::client
 		void cast_spell_slot(int slot);
 		// opens the entered character's profile and adopts its saved slots
 		void load_spell_slots(std::uint32_t character_id, std::string_view character_name);
+		// HB-0787 phase 2: restores the profile's window layout (places, open windows, chat log size) and starts
+		// keeping it
+		void apply_profile_layout();
+		void report_window_placement(dialog_id id, const dialog_manager::placement_report& placed);
 		void save_spell_slot(int slot);
 		void recast_last_spell();
 #ifdef DEF_CLAUDE_TESTING
