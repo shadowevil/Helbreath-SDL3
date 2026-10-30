@@ -56,12 +56,23 @@ god had failed them, split into Aresden and Elvine and have warred for centuries
 seal in the far east is cracking, and the only thing that can save both nations is the thing neither will do: stop
 fighting each other long enough to face what their gods left behind.
 
+## Reference art (the user's own renders, `C:\Users\ShadowEvil\Pictures\`)
+
+- Faction emblems: `new hb\areselvlogo.png` (both as line art), `new hb\aresden.png` / `new hb\elvine.png` (hanging
+  banners), `Helbreath\Aresden Flag.png` / `Helbreath\Elvine Flag.png` (large banners).
+- Logo: `Helbreath\Helbreath Logo.png` (chrome "HELBREATH / THE HELDENIAN" wordmark with spider sigils).
+- Aresden's emblem is a ringed cross with a flame-like wisp rising from the top (the "ankh / looped cross" of older
+  notes); Elvine's is a horned eye on a stem.
+
 ## Art prompt (key art / title screen)
 
 > Dark fantasy key art for a classic isometric MMORPG titled "HELBREATH: SILENT GODS". Two colossal ancient god
 > statues face each other across a war-torn valley at dusk: on the left, Aresien, god of creation, in weathered red
-> stone with an ankh carved into his chest, one hand open as if shaping the world; on the right, Eldiniel, god of
-> balance, in weathered blue stone with a single carved eye on his brow, holding cracked scales. Both statues have
+> stone with the Aresden emblem carved into his chest (a long cross whose crossing is ringed by a circle, flared arm
+> tips, and a curling flame-like wisp rising from the top), one hand open as if shaping the world; on the right,
+> Eldiniel, god of balance, in weathered blue stone with the Elvine emblem carved on his brow (a wide almond eye with
+> a ringed pupil, a spike rising above it, two crescent horns curving around it, set on a tall stem), holding cracked
+> scales. Both statues have
 > their eyes closed and their mouths sealed - silent, cracked, overgrown with moss and ivy. Between them, two armies
 > under red and blue banners clash on a muddy battlefield. Far behind, on the eastern horizon, a black ruined land
 > glows with a fracturing seal of light, and a vast horned silhouette of Abaddon, god of death, is barely visible
