@@ -434,6 +434,9 @@ namespace hb::server
 			check(world_runtime::self_test_build_gate(), "build gate: admission matrix, token wire and result numbers");
 			check(world_runtime::self_test_cache_update_batch(), "cache_update_batch: wire layout and round trip");
 			check(world_runtime::self_test_cache_sync_split(), "cache_sync_response: split under the payload cap");
+			check(world_runtime::self_test_cache_ledger_wire(), "cache ledger: wire layout, round trip and refusals");
+			check(hb::shared::net::cache_service::self_test_ledger_and_pushes(),
+			      "cache ledger: service ledger, hashes, fallback and per-locale push lists");
 			check(world_runtime::self_test_chat_commands(), "chat commands: wire, parser, blob, resolve, link and audit");
 			check(hb::shared::config::self_test_database_config(), "database config: channel and credential rules");
 			check(hb::shared::schema::self_test_failed_begin(database_connection),

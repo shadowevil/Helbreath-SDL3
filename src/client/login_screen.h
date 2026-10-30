@@ -97,7 +97,7 @@ namespace hb::client
 		double m_elapsed = 0.0; // drives the lantern flicker and dust
 
 		server_request m_request;
-		// the second request, after login succeeds: it hash-validates the char-select cache before we leave
+		// after login succeeds: the cache ledger request, then the sync for what the ledger check found missing
 		server_request m_cache_request;
 		bool m_fetching_cache = false;
 		bool m_waiting_shown = false; // the overlay advanced from Connecting to Waiting

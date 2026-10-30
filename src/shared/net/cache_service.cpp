@@ -23,6 +23,7 @@
 #include <array>
 #include <chrono>
 #include <initializer_list>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <optional>
@@ -1511,6 +1512,34 @@ namespace hb::shared::net
 		                                 : std::span<const std::uint8_t>();
 	}
 
+	std::string cache_service::served_locale(const std::string& locale) const
+	{
+		if (std::find(m_locales.begin(), m_locales.end(), locale) != m_locales.end())
+		{
+			return locale;
+		}
+		return std::string(cache_default_locale);
+	}
+
+	cache_ledger cache_service::ledger(const std::string& locale) const
+	{
+		cache_ledger out;
+		out.locale = served_locale(locale);
+		out.resources.reserve(m_entries.size());
+		for (const auto& [key, entry] : m_entries)
+		{
+			if (!key.second.empty() && key.second != out.locale)
+			{
+				continue;
+			}
+			cache_ledger::entry item;
+			item.resource = static_cast<std::uint16_t>(key.first);
+			item.hash = entry.hash;
+			out.resources.push_back(item);
+		}
+		return out;
+	}
+
 	cache_sync_response cache_service::handle(const cache_sync_request& request) const
 	{
 		cache_sync_response response;
@@ -1520,7 +1549,8 @@ namespace hb::shared::net
 			cache_sync_response::entry out;
 			out.resource = requested.resource;
 			const cache_resource resource = static_cast<cache_resource>(requested.resource);
-			const std::string locale = is_localized(resource) ? request.locale : std::string();
+			// an unknown locale is answered as the fallback the ledger names, so ledger and sync always agree
+			const std::string locale = is_localized(resource) ? served_locale(request.locale) : std::string();
 			const auto found = m_entries.find({resource, locale});
 			if (found != m_entries.end())
 			{
@@ -1583,44 +1613,61 @@ namespace hb::shared::net
 		return rebuilt;
 	}
 
-	std::vector<cache_update> cache_service::apply_rebuild_all(rebuilt_set rebuilt, const std::string& push_locale)
+	void cache_service::merge_updates(locale_updates& into, const locale_updates& more)
 	{
-		std::vector<cache_update> updates;
+		for (const auto& [locale, list] : more)
+		{
+			std::vector<cache_update>& target = into[locale];
+			target.insert(target.end(), list.begin(), list.end());
+		}
+	}
+
+	void cache_service::merge_updates(locale_updates& into, locale_updates&& more)
+	{
+		for (auto& [locale, list] : more)
+		{
+			std::vector<cache_update>& target = into[locale];
+			std::move(list.begin(), list.end(), std::back_inserter(target));
+		}
+	}
+
+	cache_service::locale_updates cache_service::apply_rebuild_all(rebuilt_set rebuilt)
+	{
+		locale_updates updates;
 		for (rebuilt_resource& resource : rebuilt.resources)
 		{
-			std::optional<cache_update> update = apply_rebuild(std::move(resource), push_locale);
-			if (update.has_value())
-			{
-				updates.push_back(std::move(*update));
-			}
+			apply_rebuild(std::move(resource), updates);
 		}
 		return updates;
 	}
 
-	std::optional<cache_update> cache_service::supply_structure(cache_resource resource, std::vector<std::uint8_t> bytes)
+	cache_service::locale_updates cache_service::supply_structure(cache_resource resource,
+	                                                              std::vector<std::uint8_t> bytes)
 	{
+		locale_updates updates;
 		if (is_localized(resource) || std::find(m_owned.begin(), m_owned.end(), resource) != m_owned.end())
 		{
 			log::error("cache: resource {} cannot be supplied - it is localized or read from hb_world by this service",
 			           static_cast<std::uint16_t>(resource));
-			return std::nullopt;
+			return updates;
 		}
 		rebuilt_resource supplied;
 		supplied.resource = resource;
 		supplied.entries.emplace_back(std::string(), make_entry(std::move(bytes)));
-		return apply_rebuild(std::move(supplied), std::string());
+		apply_rebuild(std::move(supplied), updates);
+		return updates;
 	}
 
-	std::optional<cache_update> cache_service::supply_localized(
-		cache_resource resource, std::vector<std::pair<std::string, std::vector<std::uint8_t>>> per_locale,
-		const std::string& push_locale)
+	cache_service::locale_updates cache_service::supply_localized(
+		cache_resource resource, std::vector<std::pair<std::string, std::vector<std::uint8_t>>> per_locale)
 	{
+		locale_updates updates;
 		if (!is_localized(resource) || std::find(m_owned.begin(), m_owned.end(), resource) != m_owned.end())
 		{
 			log::error("cache: resource {} cannot be supplied per locale - it is a structure resource or read from "
 			           "hb_world by this service",
 			           static_cast<std::uint16_t>(resource));
-			return std::nullopt;
+			return updates;
 		}
 		rebuilt_resource supplied;
 		supplied.resource = resource;
@@ -1628,41 +1675,147 @@ namespace hb::shared::net
 		{
 			supplied.entries.emplace_back(std::move(locale), make_entry(std::move(bytes)));
 		}
-		return apply_rebuild(std::move(supplied), push_locale);
+		apply_rebuild(std::move(supplied), updates);
+		return updates;
 	}
 
-	std::optional<cache_update> cache_service::apply_rebuild(rebuilt_resource rebuilt, const std::string& push_locale)
+	void cache_service::apply_rebuild(rebuilt_resource rebuilt, locale_updates& updates)
 	{
-		bool changed = false;
 		for (auto& [locale, entry] : rebuilt.entries)
 		{
 			const auto key = std::make_pair(rebuilt.resource, locale);
 			const auto previous = m_entries.find(key);
-			if (previous == m_entries.end() || previous->second.hash != entry.hash)
+			const bool moved = previous == m_entries.end() || previous->second.hash != entry.hash;
+			resource_entry& stored = m_entries[key];
+			stored = std::move(entry);
+			if (!moved)
 			{
-				changed = true;
+				continue; // the common case: no data edit since this resource's last pass
 			}
-			m_entries[key] = std::move(entry);
+			cache_update update;
+			update.resource = static_cast<std::uint16_t>(rebuilt.resource);
+			update.server_hash = stored.hash;
+			update.bytes = stored.bytes;
+			if (locale.empty())
+			{
+				// a structure resource reaches every locale's sessions
+				// the default locale's list always exists: a session that never asked is served it
+				updates[std::string(cache_default_locale)].push_back(update);
+				for (const std::string& served : m_locales)
+				{
+					if (served != cache_default_locale)
+					{
+						updates[served].push_back(update);
+					}
+				}
+				continue;
+			}
+			updates[locale].push_back(std::move(update));
 		}
-		if (!changed)
-		{
-			return std::nullopt; // the common case: no data edit since this resource's last pass
-		}
-
-		const std::string locale = is_localized(rebuilt.resource) ? push_locale : std::string();
-		const auto found = m_entries.find({rebuilt.resource, locale});
-		if (found == m_entries.end())
-		{
-			return std::nullopt; // the pushed locale is not one this service loaded; nothing to send
-		}
-		cache_update update;
-		update.resource = static_cast<std::uint16_t>(rebuilt.resource);
-		update.server_hash = found->second.hash;
-		update.bytes = found->second.bytes;
-		return update;
 	}
 
 #ifdef DEF_CLAUDE_TESTING
+	bool cache_service::self_test_ledger_and_pushes()
+	{
+		hb::shared::util::self_test_checks check;
+		cache_service service;
+		service.m_locales = {"enUS", "frFR"};
+		const std::vector<std::uint8_t> structure_bytes = {1, 2, 3};
+		const std::vector<std::uint8_t> english = {10, 11};
+		const std::vector<std::uint8_t> french = {20, 21, 22};
+		const locale_updates structure = service.supply_structure(cache_resource::appearance_colors, structure_bytes);
+		const locale_updates strings = service.supply_localized(cache_resource::loc_archetype,
+		                                                        {{"enUS", english}, {"frFR", french}});
+
+		// the ledger: one entry per resource for the served locale, hashes of the bytes a sync returns
+		const cache_ledger served_french = service.ledger("frFR");
+		const cache_ledger fallback = service.ledger("deDE");
+		cache_sync_request ask;
+		ask.locale = "frFR";
+		for (const cache_ledger::entry& item : served_french.resources)
+		{
+			ask.resources.push_back({.resource = item.resource, .client_hash = 0});
+		}
+		const cache_sync_response answer = service.handle(ask);
+		bool hashes_match = answer.resources.size() == served_french.resources.size();
+		for (std::size_t i = 0; hashes_match && i < served_french.resources.size(); ++i)
+		{
+			hashes_match = served_french.resources[i].hash ==
+			               util::fnv1a_64(std::span<const std::uint8_t>(answer.resources[i].bytes));
+		}
+		check(served_french.locale == "frFR" && served_french.resources.size() == 2 && hashes_match,
+		      "cache ledger: the served locale's entries, each hash the fnv1a of its bytes");
+		check(fallback.locale == cache_default_locale && fallback.resources.size() == 2 &&
+		          fallback.resources[1].hash != served_french.resources[1].hash,
+		      "cache ledger: an unknown locale is served as the default and the reply says so");
+		cache_sync_request unknown_ask;
+		unknown_ask.locale = "deDE";
+		for (const cache_ledger::entry& item : fallback.resources)
+		{
+			unknown_ask.resources.push_back({.resource = item.resource, .client_hash = 0});
+		}
+		const cache_sync_response unknown_answer = service.handle(unknown_ask);
+		bool unknown_agrees = unknown_answer.resources.size() == fallback.resources.size();
+		for (std::size_t i = 0; unknown_agrees && i < fallback.resources.size(); ++i)
+		{
+			unknown_agrees = unknown_answer.resources[i].changed &&
+			                 fallback.resources[i].hash ==
+			                     util::fnv1a_64(std::span<const std::uint8_t>(unknown_answer.resources[i].bytes));
+		}
+		check(unknown_agrees, "cache ledger: a sync in an unknown locale returns the fallback bytes the ledger hashed");
+		check(cache_ledger::deserialize(served_french.serialize()).has_value(),
+		      "cache ledger: what the service builds passes the reader");
+
+		// the push lists: every locale gets the structure update and its own localized bytes, once per resource
+		const auto bytes_of = [](const locale_updates& updates, const std::string& locale, cache_resource resource)
+		{
+			const auto list = updates.find(locale);
+			if (list == updates.end())
+			{
+				return std::vector<std::uint8_t>{};
+			}
+			for (const cache_update& update : list->second)
+			{
+				if (update.resource == static_cast<std::uint16_t>(resource))
+				{
+					return update.bytes;
+				}
+			}
+			return std::vector<std::uint8_t>{};
+		};
+		locale_updates merged = structure;
+		merge_updates(merged, locale_updates(strings));
+		bool once_each = true;
+		bool encodes = true;
+		for (const auto& [locale, list] : merged)
+		{
+			std::set<std::uint16_t> seen;
+			for (const cache_update& update : list)
+			{
+				once_each = once_each && seen.insert(update.resource).second;
+			}
+			try
+			{
+				cache_update_batch batch;
+				batch.updates = list;
+				static_cast<void>(batch.serialize());
+			}
+			catch (const std::exception&)
+			{
+				encodes = false;
+			}
+		}
+		check(merged.size() == 2 && once_each && encodes &&
+		          bytes_of(merged, "enUS", cache_resource::appearance_colors) == structure_bytes &&
+		          bytes_of(merged, "frFR", cache_resource::appearance_colors) == structure_bytes &&
+		          bytes_of(merged, "enUS", cache_resource::loc_archetype) == english &&
+		          bytes_of(merged, "frFR", cache_resource::loc_archetype) == french,
+		      "cache push: each locale's list holds the structure bytes and its own localized bytes, never throws");
+		check(service.supply_structure(cache_resource::appearance_colors, structure_bytes).empty(),
+		      "cache push: supplying the same bytes again moves nothing");
+		return check.ok();
+	}
+
 	bool cache_service::self_test_loc_other()
 	{
 		hb::shared::util::self_test_checks check;

@@ -14,6 +14,7 @@
 #include "shared/game/relationship.h"
 #include "shared/game/tile_geometry.h"
 #include "shared/net/protocol.h"
+#include "shared/net/timing.h" // world_enter_deadline_seconds: the ledger wait ends at the server's entry deadline
 #include "shared/util/log.h"
 #include "shared/util/units.h" // milliseconds_per_second: walk_ms to the walk's seconds
 
@@ -270,6 +271,11 @@ namespace hb::client
 		{
 			const auto id = hb::shared::net::peek_message_id(incoming);
 			// Content cache handshake or live push; re-localizes names next frame, in any phase.
+			if (id == hb::shared::net::message_id::cache_ledger)
+			{
+				on_cache_ledger(hb::shared::net::cache_ledger::deserialize(incoming));
+				continue;
+			}
 			if (id == hb::shared::net::message_id::cache_sync_response)
 			{
 				if (const auto response = hb::shared::net::cache_sync_response::deserialize(incoming))
@@ -1781,7 +1787,15 @@ namespace hb::client
 		// entity_experience, an accepted allocate) instead of four hand-maintained emission sites
 		journal_stat_deltas();
 #endif
-		if (!alive && m_phase == phase::connecting && !entry_resent)
+		// no ledger within the entry deadline: the claim never went out, so fail the entry rather than wait on it
+		if (alive && m_phase == phase::connecting && !m_entry_claim_sent && !entry_resent &&
+		    std::chrono::duration<double>(std::chrono::steady_clock::now() - m_ledger_requested_at).count() >=
+		        hb::shared::net::world_enter_deadline_seconds)
+		{
+			hb::log::warning("no cache ledger from the world within {} s", hb::shared::net::world_enter_deadline_seconds);
+			mark_enter_failed("world.enter_failed_connect");
+		}
+		else if (!alive && m_phase == phase::connecting && !entry_resent)
 		{
 			hb::log::warning("world connection dropped before entry");
 			mark_enter_failed("world.enter_failed_connect");

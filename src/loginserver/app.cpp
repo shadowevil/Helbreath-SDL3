@@ -19,6 +19,7 @@
 #include "shared/util/claude_testing.h"
 #include "shared/util/config.h"
 #include "shared/util/database_config.h"
+#include "shared/util/hash.h"
 #include "shared/util/log.h"
 #include "shared/util/password.h"
 #include "shared/util/self_test.h"
@@ -671,6 +672,44 @@ namespace hb::server::login
 			return check.ok();
 		}
 
+		// HB-0796: the ledger a login client checks its cache against lists the entries the service holds, each hash
+		// the hash of the bytes a sync at client_hash 0 returns; an unknown locale is served as the default, and says so.
+		bool self_test_cache_ledger()
+		{
+			hb::shared::util::self_test_checks check;
+			using namespace hb::shared::net;
+
+			cache_service cache;
+			const std::vector<std::uint8_t> presets = {1, 2, 3};
+			const std::vector<std::uint8_t> names = {4, 5};
+			const bool supplied = !cache.supply_structure(cache_resource::appearance_colors, presets).empty() &&
+			                      !cache.supply_localized(cache_resource::loc_archetype, {{"enUS", names}}).empty();
+			const cache_ledger ledger = cache.ledger("xxXX");
+			cache_sync_request ask;
+			ask.locale = ledger.locale;
+			for (const cache_ledger::entry& item : ledger.resources)
+			{
+				ask.resources.push_back({.resource = item.resource, .client_hash = 0});
+			}
+			const cache_sync_response answer = cache.handle(ask);
+			bool hashes_match = answer.resources.size() == ledger.resources.size();
+			for (std::size_t i = 0; hashes_match && i < ledger.resources.size(); ++i)
+			{
+				hashes_match = answer.resources[i].changed &&
+				               ledger.resources[i].hash == hb::shared::util::fnv1a_64(
+								   std::span<const std::uint8_t>(answer.resources[i].bytes));
+			}
+			check(supplied && ledger.locale == cache_default_locale && ledger.resources.size() == 2 && hashes_match,
+			      "cache ledger: lists every entry, each hash is fnv1a of the bytes a sync returns, unknown locale falls back");
+			const std::optional<cache_ledger> back = cache_ledger::deserialize(ledger.serialize());
+			const std::optional<cache_ledger_request> request_back =
+				cache_ledger_request::deserialize(cache_ledger_request{.locale = "enUS"}.serialize());
+			check(back.has_value() && back->locale == ledger.locale && back->resources.size() == ledger.resources.size() &&
+			          request_back.has_value() && request_back->locale == "enUS",
+			      "cache ledger: the request and the ledger round trip");
+			return check.ok();
+		}
+
 		// Guards a silent failure: an unseeded hb_world yields three empty-but-valid-hash blobs, so every hash
 		// check passes and the client shows no archetype presets forever with nothing in the log to say why.
 		bool self_test_cache_cold_start()
@@ -752,12 +791,14 @@ namespace hb::server::login
 				             "the cache keeps what it had");
 				return;
 			}
-			const std::vector<hb::shared::net::cache_update> refreshed =
-				cache.apply_rebuild_all(std::move(rebuilt), std::string(hb::shared::net::cache_default_locale));
-			for (const hb::shared::net::cache_update& update : refreshed)
+			const hb::shared::net::cache_service::locale_updates refreshed = cache.apply_rebuild_all(std::move(rebuilt));
+			for (const auto& [locale, list] : refreshed)
 			{
-				log::info("cache: char-select resource {} re-read from hb_world (hash {:016x}, {} byte(s))",
-				          update.resource, update.server_hash, update.bytes.size());
+				for (const hb::shared::net::cache_update& update : list)
+				{
+					log::info("cache: char-select resource {} ({}) re-read from hb_world (hash {:016x}, {} byte(s))",
+					          update.resource, locale, update.server_hash, update.bytes.size());
+				}
 			}
 			if (!refreshed.empty())
 			{
@@ -793,6 +834,11 @@ namespace hb::server::login
 			}
 			switch (*id)
 			{
+			case message_id::cache_ledger_request:
+				// HB-0796: every resource this server serves and its hash; the client then asks only for what it lacks
+				respond<cache_ledger_request>(client, received, "cache_ledger_request",
+				                              [&](const auto& request) { return services.cache.ledger(request.locale); });
+				break;
 			case message_id::cache_sync_request:
 				// char-select cache phase: the client validates its archetype_presets + loc_archetype copies. The
 				// login server is their authority (char-select is pre-world); it answers UNCHANGED or the fresh bytes.
@@ -1286,6 +1332,11 @@ namespace hb::server::login
 		if (!self_test_async_world_requests())
 		{
 			log::error("asynchronous world-link self-test failed - refusing to start");
+			return 1;
+		}
+		if (!self_test_cache_ledger())
+		{
+			log::error("char-select cache ledger self-test failed - refusing to start");
 			return 1;
 		}
 		if (!self_test_cache_cold_start())

@@ -118,6 +118,8 @@ namespace hb::shared::net
 		cache_sync_response = 0x00C1, // server: per resource, UNCHANGED or the new hash + canonical bytes
 		cache_update = 0x00C2,        // server push: this resource changed - here is the new hash + bytes
 		cache_update_batch = 0x00C9,  // server push: several resources changed in one sweep (HB-0477)
+		cache_ledger_request = 0x00CA, // client: which resources do you serve, and under what hash? (HB-0796)
+		cache_ledger = 0x00CB,         // server: every resource id + content hash it serves for the locale (HB-0796)
 		// the server-owned sky (.claude/design/decisions/shadows.md): the world clock and each map's weather
 		world_clock = 0x00D0, // server: the global day-night time (pushed on entry and every few seconds)
 		map_weather = 0x00D1, // server: a map's cloud/precipitation levels (on entry, warp, and change)
@@ -2681,6 +2683,40 @@ namespace hb::shared::net
 	// u16 row_count, then row_count x {u16 id, string text (u16 length + bytes)}, sorted by id ascending.
 	[[nodiscard]] std::vector<std::uint8_t> serialize_script_strings_blob(const std::vector<script_string_row>& rows);
 	[[nodiscard]] std::vector<script_string_row> parse_script_strings_blob(std::span<const std::uint8_t> bytes);
+
+	// Client -> server (HB-0796): ask for the ledger of every resource this server serves. Sent before each
+	// cache_sync_request; the client then asks only for what its ledger check finds missing or mismatched.
+	struct cache_ledger_request
+	{
+		static constexpr message_id id = message_id::cache_ledger_request;
+
+		std::string locale; // e.g. "enUS"; an unknown locale is served as cache_default_locale
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<cache_ledger_request> deserialize(const message& received);
+	};
+
+	// Server -> client (HB-0796): string locale (the locale served), u8 count, count x {u16 resource, u64 hash}.
+	// One entry per resource; the hash is fnv1a_64 of the canonical bytes the server would send. Refused on read:
+	// count over max_cache_resources, an id outside [cache_resource_first_id, id_end), a repeated id, a truncation.
+	struct cache_ledger
+	{
+		static constexpr message_id id = message_id::cache_ledger;
+		// one entry: resource u16 + hash u64
+		static constexpr std::size_t entry_fixed_size = sizeof(std::uint16_t) + sizeof(std::uint64_t);
+
+		struct entry
+		{
+			std::uint16_t resource = 0; // cache_resource
+			std::uint64_t hash = 0;
+		};
+
+		std::string locale;           // the locale served (cache_default_locale when the asked one is unknown)
+		std::vector<entry> resources; // <= max_cache_resources, each id once
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<cache_ledger> deserialize(const message& received);
+	};
 
 	// Client -> server: the hashes held for a set of resources, plus the locale; sent once per loading phase
 	struct cache_sync_request

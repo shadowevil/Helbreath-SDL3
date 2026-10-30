@@ -4999,6 +4999,68 @@ namespace hb::shared::net
 		return rows;
 	}
 
+	message cache_ledger_request::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_string(locale);
+		return writer.take();
+	}
+
+	std::optional<cache_ledger_request> cache_ledger_request::deserialize(const message& received)
+	{
+		return read_message<cache_ledger_request>(received, [](payload_reader& reader, auto& request)
+		{
+			request.locale = reader.read_string();
+		});
+	}
+
+	message cache_ledger::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_string(locale);
+		require_cache_resource_count(resources.size(), "cache_ledger");
+		writer.write_u8(static_cast<std::uint8_t>(resources.size()));
+		for (const entry& item : resources)
+		{
+			writer.write_u16(item.resource);
+			writer.write_u64(item.hash);
+		}
+		return writer.take();
+	}
+
+	std::optional<cache_ledger> cache_ledger::deserialize(const message& received)
+	{
+		return read_checked_message<cache_ledger>(received, [](payload_reader& reader, auto& ledger)
+		{
+			ledger.locale = reader.read_string();
+			const std::size_t count = reader.read_u8();
+			if (count > max_cache_resources)
+			{
+				return false; // more resources than exist: malformed
+			}
+			std::array<bool, static_cast<std::size_t>(cache_resource::id_end)> seen{};
+			ledger.resources.reserve(count);
+			for (std::size_t i = 0; i < count; ++i)
+			{
+				cache_ledger::entry item;
+				item.resource = reader.read_u16();
+				item.hash = reader.read_u64();
+				if (!reader.is_valid())
+				{
+					return false; // a count past the payload's end
+				}
+				if (item.resource < cache_resource_first_id ||
+				    item.resource >= static_cast<std::uint16_t>(cache_resource::id_end) || seen[item.resource])
+				{
+					return false; // an id that is no resource, or named twice
+				}
+				seen[item.resource] = true;
+				ledger.resources.push_back(item);
+			}
+			return true;
+		});
+	}
+
 	message cache_sync_request::serialize() const
 	{
 		payload_writer writer(id);

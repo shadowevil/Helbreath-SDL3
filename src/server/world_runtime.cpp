@@ -307,12 +307,12 @@ namespace hb::server
 		{
 			per_locale.emplace_back(locale, m_script_strings.blob(locale));
 		}
-		const std::optional<net::cache_update> update = m_cache.supply_localized(
-			net::cache_resource::script_strings, std::move(per_locale), std::string(net::cache_default_locale));
+		const net::cache_service::locale_updates updates =
+			m_cache.supply_localized(net::cache_resource::script_strings, std::move(per_locale));
 		m_script_strings.mark_published();
-		if (update.has_value() && !m_clients.empty())
+		if (!updates.empty() && !m_clients.empty())
 		{
-			push_cache_update(*update);
+			push_cache_updates(updates);
 		}
 	}
 

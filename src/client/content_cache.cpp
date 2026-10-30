@@ -6,13 +6,17 @@
 #include "shared/game/item.h"
 #include "shared/util/hash.h"
 #include "shared/util/log.h"
+#include "shared/util/self_test.h"
 
 #include <algorithm>
 #include <array>
 #include <format>
 #include <fstream>
+#include <initializer_list>
 #include <iterator>
 #include <optional>
+#include <random>
+#include <string>
 #include <system_error>
 #include <utility>
 
@@ -57,9 +61,9 @@ namespace hb::client
 		}
 	}
 
-	std::filesystem::path content_cache::path_of(net::cache_resource resource) const
+	std::filesystem::path content_cache::path_of(std::uint64_t hash) const
 	{
-		return m_directory / (file_id(resource) + std::string(cache_file_extension));
+		return m_directory / (std::format("{:016x}", hash) + std::string(cache_file_extension));
 	}
 
 	bool content_cache::is_key_text_slice(net::cache_resource resource)
@@ -137,16 +141,6 @@ namespace hb::client
 		}
 	}
 
-	std::string content_cache::file_id(net::cache_resource resource)
-	{
-		const std::string seed = std::string(file_id_seed) + std::to_string(static_cast<std::uint16_t>(resource));
-		const std::uint64_t a = hb::shared::util::fnv1a_64(seed);
-		const std::uint64_t b = hb::shared::util::fnv1a_64(seed + std::string(file_id_salt));
-		return std::format("{:08x}-{:04x}-{:04x}-{:04x}-{:012x}", static_cast<std::uint32_t>(a >> guid_first_shift),
-		                   static_cast<std::uint16_t>(a >> guid_second_shift), static_cast<std::uint16_t>(a),
-		                   static_cast<std::uint16_t>(b >> guid_fourth_shift), b & guid_last_mask);
-	}
-
 	std::optional<std::vector<std::uint8_t>> content_cache::read_file(const std::filesystem::path& path)
 	{
 		std::ifstream stream(path, std::ios::binary);
@@ -170,59 +164,182 @@ namespace hb::client
 		return stream.good();
 	}
 
-	bool content_cache::store(net::cache_resource resource, std::vector<std::uint8_t> bytes, std::uint64_t hash)
+	bool content_cache::store(net::cache_resource resource, std::vector<std::uint8_t> bytes, std::uint64_t hash,
+	                          bool persist)
 	{
 		const auto held = m_blobs.find(resource);
 		if (held != m_blobs.end() && held->second.hash == hash)
 		{
 			return false; // the same bytes again: nothing to write and no view to rebuild
 		}
-		if (!m_memory_only && !write_file(path_of(resource), bytes))
+		if (persist && !m_memory_only && !write_file(path_of(hash), bytes))
 		{
 			hb::log::warning("cache: failed to write '{}' - it will re-fetch next session", resource_label(resource));
 		}
+		const bool replaced = held != m_blobs.end();
+		const std::uint64_t old_hash = replaced ? held->second.hash : 0;
 		m_blobs[resource] = blob{std::move(bytes), hash, 0};
+		if (replaced)
+		{
+			release_file(old_hash); // after the swap, so a resource sharing the old hash is seen as holding it
+		}
 		return true;
 	}
 
-	void content_cache::load(std::span<const net::cache_resource> resources)
+	void content_cache::release_file(std::uint64_t hash)
 	{
 		if (m_memory_only)
 		{
-			return; // nothing persisted to read; the handshake delivers every resource
+			return;
 		}
-		std::vector<net::cache_resource> loaded;
-		for (const net::cache_resource resource : resources)
+		const bool still_held = std::ranges::any_of(
+			m_blobs, [hash](const auto& entry) { return entry.second.hash == hash; });
+		if (still_held || m_ledger_hashes.contains(hash))
 		{
-			std::optional<std::vector<std::uint8_t>> bytes = read_file(path_of(resource));
-			if (!bytes.has_value())
-			{
-				continue; // nothing cached yet for this resource; the handshake will fetch it
-			}
-			const std::uint64_t hash = hb::shared::util::fnv1a_64(*bytes);
-			m_blobs[resource] = blob{std::move(*bytes), hash, 0};
-			loaded.push_back(resource);
+			return; // held, or named by a ledger this process saw (the other phase's copy): the next session needs it
 		}
-		rebuild_views(loaded);
-		hb::log::info("cache: loaded {} resource(s) from '{}' ({} string(s), {} preset(s), {} item(s), {} "
-		              "creature(s), {} spell(s), {} status(es))",
-		              m_blobs.size(), m_directory.string(), m_localization.size(), m_presets.size(),
-		              m_items.size(), m_creatures.size(), m_spells.size(), m_status_effects.size());
+		std::error_code ec;
+		std::filesystem::remove(path_of(hash), ec);
 	}
 
-	net::cache_sync_request content_cache::build_request(std::string locale,
-	                                                     std::span<const net::cache_resource> resources) const
+	bool content_cache::adopt_from_disk(net::cache_resource resource, std::uint64_t hash)
+	{
+		if (m_memory_only)
+		{
+			return false; // no disk reads
+		}
+		std::optional<std::vector<std::uint8_t>> bytes = read_file(path_of(hash));
+		if (!bytes.has_value())
+		{
+			return false;
+		}
+		if (hb::shared::util::fnv1a_64(*bytes) != hash)
+		{
+			hb::log::warning("cache: file '{:016x}' does not hash to its name - deleted, re-fetching '{}'", hash,
+			                 resource_label(resource));
+			std::error_code ec;
+			std::filesystem::remove(path_of(hash), ec);
+			return false;
+		}
+		store(resource, std::move(*bytes), hash, false);
+		return true;
+	}
+
+	bool content_cache::is_cache_file_stem(std::string_view stem)
+	{
+		const auto is_hex = [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); };
+		if (stem.size() == hash_digits)
+		{
+			return std::ranges::all_of(stem, is_hex);
+		}
+		// the retired guid names (8-4-4-4-12 hex digits) are ours too: the sweep removes them
+		if (stem.size() != legacy_guid_length)
+		{
+			return false;
+		}
+		for (std::size_t i = 0; i < stem.size(); ++i)
+		{
+			const bool dash_slot = std::ranges::find(legacy_guid_dashes, i) != legacy_guid_dashes.end();
+			if (dash_slot ? stem[i] != '-' : !is_hex(stem[i]))
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+
+	std::size_t content_cache::sweep()
+	{
+		if (m_memory_only || !m_login_ledger_seen)
+		{
+			return 0;
+		}
+		std::unordered_set<std::string> keep;
+		for (const std::uint64_t hash : m_ledger_hashes)
+		{
+			keep.insert(std::format("{:016x}", hash));
+		}
+		for (const auto& [resource, held] : m_blobs)
+		{
+			keep.insert(std::format("{:016x}", held.hash));
+		}
+		std::error_code ec;
+		std::vector<std::filesystem::path> doomed;
+		std::filesystem::directory_iterator it(m_directory, ec);
+		const std::filesystem::directory_iterator end;
+		while (!ec && it != end)
+		{
+			const std::filesystem::path path = it->path();
+			constexpr wchar_t ascii_end = 0x80; // cache names are ASCII; anything else is never ours
+
+			// wstring never throws on a name the ANSI codepage cannot hold, unlike string(); a non-ASCII stem stays
+			// empty and so never matches
+			const std::wstring wide_stem = path.stem().wstring();
+			std::string stem;
+			if (std::ranges::all_of(wide_stem, [](wchar_t c) { return c < ascii_end; }))
+			{
+				std::ranges::transform(wide_stem, std::back_inserter(stem), [](wchar_t c) { return static_cast<char>(c); });
+			}
+			if (it->is_regular_file(ec) && path.extension() == cache_file_extension && is_cache_file_stem(stem) &&
+			    !keep.contains(stem))
+			{
+				doomed.push_back(path);
+			}
+			it.increment(ec);
+		}
+		for (const std::filesystem::path& path : doomed)
+		{
+			std::filesystem::remove(path, ec);
+		}
+		if (!doomed.empty())
+		{
+			hb::log::info("cache: swept {} stale file(s) from '{}'", doomed.size(), m_directory.string());
+		}
+		return doomed.size();
+	}
+
+	std::optional<net::cache_sync_request> content_cache::reconcile(const net::cache_ledger& ledger,
+	                                                                ledger_phase phase)
 	{
 		net::cache_sync_request request;
-		request.locale = std::move(locale);
-		request.resources.reserve(resources.size());
-		for (const net::cache_resource resource : resources)
+		request.locale = ledger.locale;
+		std::vector<net::cache_resource> adopted;
+		for (const net::cache_ledger::entry& listed : ledger.resources)
 		{
-			net::cache_sync_request::entry entry;
-			entry.resource = static_cast<std::uint16_t>(resource);
-			const auto found = m_blobs.find(resource);
-			entry.client_hash = found != m_blobs.end() ? found->second.hash : 0;
-			request.resources.push_back(entry);
+			const net::cache_resource resource = static_cast<net::cache_resource>(listed.resource);
+			m_ledger_hashes.insert(listed.hash);
+			const auto held = m_blobs.find(resource);
+			if (held != m_blobs.end() && held->second.hash == listed.hash)
+			{
+				continue; // the bytes held are what the server serves
+			}
+			const auto unmatched = m_unmatched.find(resource);
+			if (unmatched != m_unmatched.end() && unmatched->second == listed.hash)
+			{
+				continue; // the server's own hash disagreed with its bytes: asking again would loop
+			}
+			if (adopt_from_disk(resource, listed.hash))
+			{
+				adopted.push_back(resource);
+				continue;
+			}
+			net::cache_sync_request::entry wanted;
+			wanted.resource = listed.resource;
+			wanted.client_hash = 0; // 0 never matches: the bytes always come back
+			request.resources.push_back(wanted);
+		}
+		rebuild_views(adopted);
+		if (phase == ledger_phase::login)
+		{
+			m_login_ledger_seen = true;
+		}
+		else
+		{
+			sweep();
+		}
+		if (request.resources.empty())
+		{
+			return std::nullopt;
 		}
 		return request;
 	}
@@ -237,13 +354,21 @@ namespace hb::client
 				continue; // the client's copy is already current
 			}
 			const net::cache_resource resource = static_cast<net::cache_resource>(entry.resource);
-			if (!store(resource, entry.bytes, hb::shared::util::fnv1a_64(entry.bytes)))
+			const std::uint64_t hash = hb::shared::util::fnv1a_64(entry.bytes);
+			if (hash != entry.server_hash)
+			{
+				// the file is named by the hash computed here; the claimed hash is not asked for again this session
+				hb::log::warning("cache: '{}' hashes {:016x} but the server claimed {:016x}", resource_label(resource),
+				                 hash, entry.server_hash);
+				m_unmatched[resource] = entry.server_hash;
+			}
+			if (!store(resource, entry.bytes, hash))
 			{
 				continue;
 			}
 			changed.push_back(resource);
 			hb::log::info("cache: refreshed '{}' ({} byte(s), hash {:016x})", resource_label(resource),
-			              entry.bytes.size(), entry.server_hash);
+			              entry.bytes.size(), hash);
 		}
 		rebuild_views(changed);
 		return !changed.empty();
@@ -255,9 +380,10 @@ namespace hb::client
 		const std::uint64_t hash = hb::shared::util::fnv1a_64(update.bytes);
 		if (hash != update.server_hash)
 		{
-			// the bytes are kept (they are what arrived); the next handshake offers their hash and re-fetches
+			// the bytes are kept (they are what arrived), named by their own hash; the claim is not asked for again
 			hb::log::warning("cache: pushed '{}' hashes {:016x} but the server sent {:016x}", resource_label(resource),
 			                 hash, update.server_hash);
+			m_unmatched[resource] = update.server_hash;
 		}
 		if (!store(resource, update.bytes, hash))
 		{
@@ -872,5 +998,204 @@ namespace hb::client
 		}
 		return found->second;
 	}
+
+#ifdef DEF_CLAUDE_TESTING
+	namespace
+	{
+		constexpr std::string_view self_test_locale = "xxXX"; // not a real locale: proves the served one is echoed
+		constexpr std::string_view stray_guid_file = "00000000-0000-0000-0000-000000000000.bin";
+		constexpr std::string_view stray_hash_file = "deadbeefdeadbeef.bin";
+		constexpr std::string_view foreign_file = "keep.txt";
+		constexpr std::string_view foreign_bin_file = "notes.bin"; // a .bin that is not a cache name
+		constexpr std::uint64_t bogus_server_hash = 0x1234567812345678ULL;
+
+		std::vector<std::uint8_t> self_test_bytes(std::string_view text)
+		{
+			return net::serialize_localization_blob({net::localization_row{"k", std::string(text)}});
+		}
+
+		std::filesystem::path self_test_file(const std::filesystem::path& dir, std::uint64_t hash)
+		{
+			return dir / (std::format("{:016x}", hash) + std::string(content_cache::cache_file_extension));
+		}
+
+		bool self_test_exists(const std::filesystem::path& path)
+		{
+			std::error_code ec;
+			return std::filesystem::exists(path, ec);
+		}
+
+		void self_test_write(const std::filesystem::path& path, std::span<const std::uint8_t> bytes)
+		{
+			std::error_code ec;
+			std::filesystem::create_directories(path.parent_path(), ec);
+			std::ofstream stream(path, std::ios::binary | std::ios::trunc);
+			stream.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+		}
+
+		net::cache_ledger self_test_ledger(std::initializer_list<std::pair<net::cache_resource, std::uint64_t>> listed)
+		{
+			net::cache_ledger ledger;
+			ledger.locale = std::string(self_test_locale);
+			for (const auto& [resource, hash] : listed)
+			{
+				ledger.resources.push_back({static_cast<std::uint16_t>(resource), hash});
+			}
+			return ledger;
+		}
+
+		bool self_test_wants(const std::optional<net::cache_sync_request>& request, net::cache_resource resource)
+		{
+			return request.has_value() && std::ranges::any_of(request->resources, [resource](const auto& entry)
+			                                                  { return entry.resource == static_cast<std::uint16_t>(resource); });
+		}
+
+		net::cache_sync_response self_test_response(net::cache_resource resource, std::vector<std::uint8_t> bytes,
+		                                            std::uint64_t claimed_hash)
+		{
+			net::cache_sync_response response;
+			net::cache_sync_response::entry entry;
+			entry.resource = static_cast<std::uint16_t>(resource);
+			entry.changed = true;
+			entry.server_hash = claimed_hash;
+			entry.bytes = std::move(bytes);
+			response.resources.push_back(std::move(entry));
+			return response;
+		}
+
+		net::cache_update self_test_update(net::cache_resource resource, std::vector<std::uint8_t> bytes)
+		{
+			net::cache_update update;
+			update.resource = static_cast<std::uint16_t>(resource);
+			update.server_hash = hb::shared::util::fnv1a_64(bytes);
+			update.bytes = std::move(bytes);
+			return update;
+		}
+	} // namespace
+
+	bool content_cache::self_test(const std::filesystem::path& scratch_base)
+	{
+		using phase = content_cache::ledger_phase;
+		static bool s_ran = false; // once per process, however many screens are built
+		if (s_ran || s_memory_only)
+		{
+			return true;
+		}
+		s_ran = true;
+		hb::shared::util::self_test_checks check;
+		std::error_code ec;
+		// a random per-process folder: bot clients sharing one bin/client never meet in the same files
+		const std::filesystem::path scratch = scratch_base / std::format("ledger_self_test_{:08x}", std::random_device{}());
+		std::filesystem::remove_all(scratch, ec);
+		const std::vector<std::uint8_t> kept = self_test_bytes("kept");
+		const std::vector<std::uint8_t> other = self_test_bytes("other");
+		const std::vector<std::uint8_t> third = self_test_bytes("third");
+		const std::uint64_t kept_hash = hb::shared::util::fnv1a_64(kept);
+		const std::uint64_t other_hash = hb::shared::util::fnv1a_64(other);
+		const std::uint64_t third_hash = hb::shared::util::fnv1a_64(third);
+		constexpr net::cache_resource res_a = net::cache_resource::loc_item;
+		constexpr net::cache_resource res_b = net::cache_resource::loc_other;
+		constexpr net::cache_resource res_c = net::cache_resource::loc_map;
+
+		{
+			// matching file kept, mismatched deleted and wanted, missing wanted
+			const std::filesystem::path dir = scratch / "disk";
+			self_test_write(self_test_file(dir, kept_hash), kept);
+			self_test_write(self_test_file(dir, other_hash), third); // content does not hash to its name
+			content_cache cache(dir);
+			const auto request = cache.reconcile(
+				self_test_ledger({{res_a, kept_hash}, {res_b, other_hash}, {res_c, third_hash}}), phase::login);
+			check(!self_test_wants(request, res_a) && cache.localization().resolve("k", {}) == "kept",
+			      "ledger: a file that hashes to its name is adopted, not wanted");
+			check(self_test_wants(request, res_b) && !self_test_exists(self_test_file(dir, other_hash)),
+			      "ledger: a mismatched file is deleted and wanted");
+			check(self_test_wants(request, res_c), "ledger: a missing file is wanted");
+			check(request.has_value() && request->locale == self_test_locale &&
+			          std::ranges::all_of(request->resources, [](const auto& entry) { return entry.client_hash == 0; }),
+			      "ledger: one sync request in the served locale, client_hash 0");
+			content_cache second(dir);
+			check(!second.reconcile(self_test_ledger({{res_a, kept_hash}}), phase::login).has_value(),
+			      "ledger: a returning client with every file matching asks for nothing");
+		}
+		{
+			// memory-only mode: no disk reads, writes or deletes
+			const bool before = s_memory_only;
+			s_memory_only = true;
+			const std::filesystem::path dir = scratch / "memory";
+			content_cache cache(dir);
+			s_memory_only = before;
+			cache.apply(self_test_response(res_a, kept, kept_hash));
+			check(!cache.reconcile(self_test_ledger({{res_a, kept_hash}}), phase::world).has_value(),
+			      "ledger: a resource held in memory is skipped");
+			check(self_test_wants(cache.reconcile(self_test_ledger({{res_b, other_hash}}), phase::world), res_b),
+			      "ledger: memory-only never adopts from disk");
+			check(!self_test_exists(dir), "ledger: memory-only touches no disk");
+		}
+		{
+			// the file is named by the computed hash even when the server claims another
+			const std::filesystem::path dir = scratch / "claim";
+			content_cache cache(dir);
+			cache.apply(self_test_response(res_a, kept, bogus_server_hash));
+			check(self_test_exists(self_test_file(dir, kept_hash)) &&
+			          !self_test_exists(self_test_file(dir, bogus_server_hash)),
+			      "ledger: the file is named by the hash the client computed");
+			check(!cache.reconcile(self_test_ledger({{res_a, bogus_server_hash}}), phase::login).has_value(),
+			      "ledger: a hash the server got wrong is not re-fetched");
+		}
+		{
+			// identical bytes share one file; a replace deletes it only when no resource still holds it
+			const std::filesystem::path dir = scratch / "shared";
+			content_cache cache(dir);
+			cache.apply(self_test_response(res_a, kept, kept_hash));
+			cache.apply(self_test_response(res_b, kept, kept_hash));
+			cache.apply(self_test_update(res_a, other));
+			check(self_test_exists(self_test_file(dir, kept_hash)) &&
+			          self_test_exists(self_test_file(dir, other_hash)),
+			      "ledger: a shared-hash file survives one replace");
+			cache.apply(self_test_update(res_b, other));
+			check(!self_test_exists(self_test_file(dir, kept_hash)),
+			      "ledger: the file goes when its last holder is replaced");
+		}
+		{
+			// the login phase's copy of a resource the world serves differently survives the replace
+			const std::filesystem::path dir = scratch / "phases";
+			self_test_write(self_test_file(dir, kept_hash), kept);
+			content_cache cache(dir);
+			static_cast<void>(cache.reconcile(self_test_ledger({{res_a, kept_hash}}), phase::login));
+			const auto wanted = cache.reconcile(self_test_ledger({{res_a, other_hash}}), phase::world);
+			cache.apply(self_test_response(res_a, other, other_hash));
+			check(self_test_wants(wanted, res_a) && self_test_exists(self_test_file(dir, kept_hash)) &&
+			          self_test_exists(self_test_file(dir, other_hash)),
+			      "ledger: a file a ledger named survives the other phase replacing it");
+		}
+		{
+			// the sweep keeps both phases' files and deletes the rest; a direct-to-world session never sweeps
+			const std::filesystem::path dir = scratch / "sweep";
+			self_test_write(self_test_file(dir, kept_hash), kept);
+			self_test_write(self_test_file(dir, other_hash), other);
+			self_test_write(dir / stray_guid_file, third);
+			self_test_write(dir / stray_hash_file, third);
+			self_test_write(dir / foreign_file, third);
+			self_test_write(dir / foreign_bin_file, third);
+			content_cache cache(dir);
+			static_cast<void>(cache.reconcile(self_test_ledger({{res_a, kept_hash}}), phase::login));
+			static_cast<void>(cache.reconcile(self_test_ledger({{res_b, other_hash}}), phase::world));
+			check(self_test_exists(self_test_file(dir, kept_hash)) &&
+			          self_test_exists(self_test_file(dir, other_hash)),
+			      "sweep: files named by either phase's ledger are kept");
+			check(!self_test_exists(dir / stray_guid_file) && !self_test_exists(dir / stray_hash_file),
+			      "sweep: guid-named and unreferenced files are deleted");
+			check(self_test_exists(dir / foreign_file) && self_test_exists(dir / foreign_bin_file),
+			      "sweep: only cache-named files are touched");
+			const std::filesystem::path direct = scratch / "direct";
+			self_test_write(direct / stray_guid_file, third);
+			content_cache world_only(direct);
+			static_cast<void>(world_only.reconcile(self_test_ledger({{res_a, kept_hash}}), phase::world));
+			check(self_test_exists(direct / stray_guid_file), "sweep: a direct-to-world session skips it");
+		}
+		std::filesystem::remove_all(scratch, ec);
+		return check.ok();
+	}
+#endif
 
 } // namespace hb::client

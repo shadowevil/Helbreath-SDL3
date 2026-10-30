@@ -242,6 +242,8 @@ namespace hb::client
 			hb::log::debug("self-test ok: rich_text");
 		}
 		static_cast<void>(game::path_planner_self_test()); // HB-0765: each check logs its own ok / FAIL line
+		// HB-0796: the cache ledger check, once per process, in its own folder beside the real cache
+		static_cast<void>(content_cache::self_test(m_context.content.directory()));
 #endif
 		// say never enters the log - it goes over the speaker's head instead, anchored to their entity
 		m_chat.m_on_say = [this](const hb::shared::net::chat_message& line) { m_say.speak(line); };
@@ -267,11 +269,40 @@ namespace hb::client
 #ifdef DEF_CLAUDE_TESTING
 		m_agent_flags_sent = 0; // HB-0723: a fresh link starts with no flags; sync_agent_flags re-sends once entered
 #endif
-		// Prime the content cache before the world_enter claim, so item and creature caches land first.
-		m_connection.queue(m_context.content
-		                       .build_request(std::string(hb::shared::net::cache_default_locale),
-		                                      cache_resources::world_enter)
-		                       .serialize());
+		// Ask for the ledger first (HB-0796); the world-entry claim follows it from on_cache_ledger, behind the sync
+		// for anything missing, so the item and creature caches still land before world_enter_response.
+		hb::shared::net::cache_ledger_request ledger_request;
+		ledger_request.locale = std::string(hb::shared::net::cache_default_locale);
+		m_connection.queue(ledger_request.serialize());
+		m_entry_claim_sent = false;
+		m_ledger_requested_at = std::chrono::steady_clock::now();
+		return true;
+	}
+
+	void in_game_screen::on_cache_ledger(const std::optional<hb::shared::net::cache_ledger>& ledger)
+	{
+		if (m_phase != phase::connecting || m_entry_claim_sent)
+		{
+			if (!m_late_ledger_logged)
+			{
+				hb::log::warning("cache ledger ignored: world entry is already past the cache phase");
+				m_late_ledger_logged = true;
+			}
+			return;
+		}
+		// an unreadable ledger skips the sync but still claims entry, so the server's own refusal explains a mismatch
+		if (ledger.has_value())
+		{
+			if (const auto wanted = m_context.content.reconcile(*ledger, content_cache::ledger_phase::world))
+			{
+				m_connection.queue(wanted->serialize());
+			}
+		}
+		else
+		{
+			hb::log::warning("cache ledger unreadable: entering the world without a cache sync");
+		}
+		m_entry_claim_sent = true;
 		// then the world-entry claim
 		hb::shared::net::world_enter_request request;
 		request.character = m_character;
@@ -279,7 +310,6 @@ namespace hb::client
 		request.build = hb::shared::net::make_build_token(hb::shared::net::world_enter_request::id,
 		                                                  m_context.session.build_window_offset);
 		m_connection.queue(request.serialize());
-		return true;
 	}
 
 	in_game_screen::~in_game_screen()

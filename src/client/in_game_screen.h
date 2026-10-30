@@ -1298,6 +1298,9 @@ namespace hb::client
 		void mark_enter_failed(std::string_view reason_id);
 		// Connects to the world and queues the cache prime + the signed world_enter claim (also the clock_skew resend).
 		[[nodiscard]] bool begin_world_entry();
+		// the world's cache ledger arrived: queue the sync for what is missing, then the world-entry claim
+		// (nullopt = the ledger could not be read: the claim goes out without a sync)
+		void on_cache_ledger(const std::optional<hb::shared::net::cache_ledger>& ledger);
 		// The failure notice's reason for a refused entry (world_enter_result); an unknown code gets the generic one.
 		[[nodiscard]] static std::string_view enter_refusal_reason_id(hb::shared::net::world_enter_result result);
 		// Input before entry: the entering popup is the whole screen (its button, and Escape when that shows).
@@ -2305,6 +2308,9 @@ namespace hb::client
 		std::uint16_t m_world_port = 0;
 		std::string m_ticket;
 		bool m_entry_skew_retried = false;
+		bool m_entry_claim_sent = false; // world_enter_request went out (it follows the cache ledger)
+		bool m_late_ledger_logged = false; // a ledger after the cache phase is ignored, logged once
+		std::chrono::steady_clock::time_point m_ledger_requested_at{}; // the ledger wait's start, for the deadline
 		phase m_phase = phase::connecting;
 
 		// camera zoom (HARD-CODED to default_camera_zoom, not a user setting): the linear zoom factor scales

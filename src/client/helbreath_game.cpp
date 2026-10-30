@@ -228,7 +228,6 @@ namespace hb::client
 			static_cast<void>(sound_catalog::load(m_assets->read_data(sounds_path), m_assets->read_data(music_path)));
 			// what PLAYS each sound, kept apart from the catalog so a binding edit never touches the registry
 			static_cast<void>(sound_bindings::load(*m_assets));
-			m_content_cache->load(cache_resources::all);
 		}});
 		m_loading_stages.push_back(loading_stage{"loading.step_maps", [this, &target]()
 		{

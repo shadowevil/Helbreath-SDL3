@@ -1724,14 +1724,14 @@ namespace hb::server
 		      "object footprints: the applied catalog serializes to the same resource 7 the tables project");
 		net::cache_service served;
 		const bool footprints_supplied =
-			served.supply_structure(net::cache_resource::object_footprints, applied_footprints).has_value();
+			!served.supply_structure(net::cache_resource::object_footprints, applied_footprints).empty();
 		const bool interactions_supplied =
-			served.supply_structure(net::cache_resource::gameobject_interactions, applied_interactions).has_value();
+			!served.supply_structure(net::cache_resource::gameobject_interactions, applied_interactions).empty();
 		const net::cache_sync_response answered = served.handle(request);
 		check(footprints_supplied && interactions_supplied && answered.resources.size() == owned.size() &&
 		          answered.resources[0].changed && answered.resources[0].bytes == applied_footprints &&
 		          answered.resources[1].changed && answered.resources[1].bytes == applied_interactions &&
-		          !served.supply_structure(net::cache_resource::object_footprints, applied_footprints).has_value(),
+		          served.supply_structure(net::cache_resource::object_footprints, applied_footprints).empty(),
 		      "object footprints: a supplied resource is served as given, and supplying the same bytes again moves nothing");
 		return check.ok();
 	}

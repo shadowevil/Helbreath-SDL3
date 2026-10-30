@@ -381,7 +381,7 @@ namespace hb::server
 
 	sweep_result content_reload::apply(content_build build, hb::shared::net::cache_service::rebuilt_set rebuilt,
 	                                   serving_content& serving, hb::shared::net::cache_service& cache,
-	                                   const std::string& push_locale, const sweep_hooks& hooks)
+	                                   const sweep_hooks& hooks)
 	{
 		sweep_result result;
 		if (!build.trusted || !rebuilt.trusted)
@@ -437,16 +437,15 @@ namespace hb::server
 		result.withheld = static_cast<std::size_t>(
 			std::count_if(rebuilt.resources.begin(), rebuilt.resources.end(), kept_back));
 		std::erase_if(rebuilt.resources, kept_back);
-		const std::vector<hb::shared::net::cache_update> updates =
-			cache.apply_rebuild_all(std::move(rebuilt), push_locale);
-		for (const hb::shared::net::cache_update& update : updates)
+		const hb::shared::net::cache_service::locale_updates updates = cache.apply_rebuild_all(std::move(rebuilt));
+		if (hooks.push && !updates.empty())
 		{
-			if (hooks.push)
-			{
-				hooks.push(update);
-			}
+			hooks.push(updates);
 		}
-		result.pushed = updates.size();
+		for (const auto& [locale, list] : updates)
+		{
+			result.pushed = std::max(result.pushed, list.size()); // resources moved: the fullest locale's count
+		}
 		return result;
 	}
 

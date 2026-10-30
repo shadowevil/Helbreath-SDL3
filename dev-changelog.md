@@ -44,6 +44,8 @@ Design: `.claude/design/plans/player_statistics.md`. Ticket HB-0794. Built as th
 
 **Changed**
 - HB-0795: the DEV test spawn list (`stage/server/dev/test_spawns.json`) is empty; the crossroads training dummy is gone. Creature 101 stays in `hb_world`, so `/spawn training_dummy` still works for tests.
+- HB-0796 cache ledger: `cache_ledger_request` 0x00CA (client to server, string locale) and `cache_ledger` 0x00CB (server to client: served locale, u8 count, {u16 resource, u64 FNV-1a 64 hash}) list every cache resource the server serves; both servers answer, the world adds `chat_commands` at the session's own hash. An unknown locale falls back to the default in both the ledger and the sync, so they always agree. Readers refuse over-cap counts, bad or repeated ids and truncation.
+- HB-0796 pushes are per locale: `cache_service` returns a per-locale map of updates (structure updates in every list, the default locale always included, localized ones in their own); each world session gets its served locale's list (`client_session::cache_locale`). Self-tests cover the wire, the ledger against the sync bytes, the fallback, two-locale lists and per-session routing.
 - `max_cache_resources` comes from the `cache_resource` enum (trailing `id_end`, 30 today) instead of a fixed 32. Cache handshake and batch messages naming more resources than exist are refused on read and throw on send, never silently clipped. The world, login and client resource lists are checked against it at compile time; the client's full list must name every resource exactly once.
 
 ### Client
@@ -57,6 +59,8 @@ Design: `.claude/design/plans/player_statistics.md`. Ticket HB-0794. Built as th
 - HB-0787: a character's profile (`data/profiles/<name>.json`) is written on its first entry, not only at the first spell-slot change.
 - HB-0787 phase 2: per-character window layout in the profile (`layout` key): places of the inventory, character sheet, spell book, skills, chat and minimap, which of those were open, and the chat log size. Saved silently, restored at world entry.
 - `dialog_manager` reports placements through a sink on open, close and the end of a move or resize (never per frame); fixed windows are remembered too. `dialog_geometry`, `chat_log_width` and `chat_log_height` are removed from client.json (no migration).
+- HB-0796: the client reads the cache ledger at login and world entry and fetches, in one sync request, only resources whose file is missing or whose bytes do not hash to its name. Cache files are named `<fnv1a_64 of content>.bin`; the guid names, hand-written `cache_resources` lists and the startup disk load are gone (a failed login-phase request shows character select without presets).
+- HB-0796: replacing a cache file deletes the old one unless another resource shares it or a ledger seen this process names it; a sweep after the world ledger removes old guid files and 16-hex files no ledger names, nothing else. An unreadable ledger still sends the entry claim; none within 20 s fails entry; a late ledger is ignored. `content_cache::self_test` (once per process, own folder) covers the check, naming, shared and two-phase files and the sweep.
 - UI kit segmented control: `segment_widths::selected_wide` format, where the selected segment takes the larger share (3 to 2) and the divider slides to the new pick. The Statistics This session / Lifetime switch uses it.
 - UI kit thin progress bar: no rim on a bar too thin for rim plus fill, so the fill shows.
 - 59 lang keys (`charsheet.tab.statistics`, `statistics.*`) in `general.hba`.

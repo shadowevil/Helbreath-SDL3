@@ -1218,6 +1218,8 @@ namespace hb::server
 			// HB-0395: the script host its item instances live in, set as it enters the world (on_map_entered) so the
 			// static item points can reach it; null before that, when they build nothing.
 			scripts::script_host* item_scripts = nullptr;
+			// HB-0796: the locale this session's cache is served in (the ledger's served locale); cache pushes follow it
+			std::string cache_locale = std::string(hb::shared::net::cache_default_locale);
 #ifdef DEF_CLAUDE_TESTING
 			// HB-0399 measurement; LAST, so the positional client_session{...} inits keep their meaning
 			traffic_watch traffic;
@@ -1802,6 +1804,9 @@ namespace hb::server
 		// Answers the client's cache hash-validation (loc_item/effect/map/creature). Stateless, so it is served
 		// before OR after world entry.
 		void handle_cache_sync(client_session& session, const hb::shared::net::cache_sync_request& request);
+		// HB-0796: answers with every resource id + hash served for the locale (chat_commands at this session's hash),
+		// and remembers the served locale for the session's cache pushes. Stateless like the sync: before OR after entry.
+		void handle_cache_ledger(client_session& session, const hb::shared::net::cache_ledger_request& request);
 		// HB-0555: one answer as several responses, each under the payload cap; a resource over the cap alone is
 		// logged and left out.
 		[[nodiscard]] static std::vector<hb::shared::net::cache_sync_response> split_cache_sync_response(
@@ -4502,6 +4507,8 @@ namespace hb::server
 		[[nodiscard]] static bool self_test_cache_update_batch();
 		// HB-0555: a ~75 KB cache_sync answer splits into parts under the cap, every resource kept once.
 		[[nodiscard]] static bool self_test_cache_sync_split();
+		// HB-0796: cache_ledger_request / cache_ledger ids, byte layout, round trip, and every refusal.
+		[[nodiscard]] static bool self_test_cache_ledger_wire();
 #ifdef DEF_CLAUDE_TESTING
 		// HB-0478: the wire, the shared parser's order, the per-role blob, resolve (a gated command answers byte for
 		// byte as a missing one), the link step and the audit statement.
@@ -5946,10 +5953,11 @@ namespace hb::server
 		// and pushes what changed (HB-0253). A refused catalog keeps its cache resources back.
 		void apply_cache_sweep(hb::shared::net::cache_service::rebuilt_set rebuilt, content_build content,
 		                       const std::string& reason, const migration_outcome& migrations);
-		// Sends one changed cache resource to every connected client.
-		void push_cache_update(const hb::shared::net::cache_update& update);
-		// A sweep's changed resources: one as cache_update, more as cache_update_batch, split under the payload cap.
-		void push_cache_updates(const std::vector<hb::shared::net::cache_update>& updates);
+		// Sends one changed cache resource to the connected clients served in `locale`.
+		void push_cache_update(const hb::shared::net::cache_update& update, const std::string& locale);
+		// A sweep's changed resources per locale: each session gets its locale's list, one as cache_update, more as
+		// cache_update_batch, split under the payload cap.
+		void push_cache_updates(const hb::shared::net::cache_service::locale_updates& updates);
 		// On the cache reader: applies new hb_world, then hb_gamedata data migrations, logging each verdict.
 		static migration_outcome apply_new_data_migrations(hb::shared::db::connection& connection,
 		                                                   const std::filesystem::path& assets_dir);
@@ -5987,7 +5995,7 @@ namespace hb::server
 		void refresh_object_catalog();
 		// Cache resources 7 and 8 serialized from the catalog the maps apply, so a client is served exactly what the
 		// server enforces; the updates whose hash moved, for the caller to push.
-		[[nodiscard]] std::vector<hb::shared::net::cache_update> supply_object_catalog_cache();
+		[[nodiscard]] hb::shared::net::cache_service::locale_updates supply_object_catalog_cache();
 		// Which open NPC windows a reload made stale; `conversations` is every open interaction, shops included.
 		struct stale_npc_windows
 		{

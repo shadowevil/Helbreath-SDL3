@@ -65,6 +65,22 @@ client had none) -> ship the full resource + its new hash. Each resource is hash
 one item's name resends only `items` (+ `loc_item`), nothing else. In steady state every resource is
 `UNCHANGED` and only the hashes move.
 
+### the ledger (HB-0796, server side built 2026-10-30; contract: `plans/cache_ledger.md`)
+
+```
+cache_ledger_request 0x00CA  { locale: string }
+cache_ledger         0x00CB  { locale: string (served), count: u8, count x { resource_id: u16, hash: u64 } }
+```
+
+A ledger precedes each `cache_sync_request`: every resource the server serves for the locale (structure entries plus
+the locale's localized ones; the world adds `chat_commands` at the session's own hash) with the FNV-1a 64 hash of its
+canonical bytes. The client checks its files against it and sends `cache_sync_request(locale, wanted, client_hash = 0)`
+only for what it lacks. An unknown locale is served as `cache_default_locale` and the reply names it. The reader
+refuses a count over `max_cache_resources`, an id outside `[cache_resource_first_id, id_end)`, a repeated id and a
+truncation. Pushes are per locale: `cache_service::locale_updates` maps each served locale to its list (all moved
+structure resources plus that locale's localized ones); a world session is sent the list for the locale its ledger
+request was served under.
+
 All ids and enum codes on the wire are **u16 (uniform, by decision)** so widths never need changing; value
 fields keep their natural signed types (`effect_value1/2` i32; `max_stack` i16 for the -1 "unlimited"
 sentinel). Strings ride as the existing length-prefixed wire strings.
