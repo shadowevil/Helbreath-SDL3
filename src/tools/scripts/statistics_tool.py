@@ -1,15 +1,15 @@
-"""Read the world server's player ledger (HB-0794) and roll it up into a data mart.
+"""Read the world server's player statistics (HB-0794) and roll it up into a data mart.
 
-The world writes one file per character, <assets>/data/logistics/players/<character_id>.json, holding
+The world writes one file per character, <assets>/data/statistics/players/<character_id>.json, holding
 `lifetime`, the open `session` and `recent_sessions` (newest first). Every key is an integer id; the names
-below mirror `ledger_stat` / `ledger_table` in src/server/player_ledger.h. Rates (per hour) are derived
+below mirror `statistic` / `statistic_table` in src/server/player_statistics.h. Rates (per hour) are derived
 here from stat 9 (seconds played), never stored.
 
-  python src/tools/scripts/ledger_tool.py show <character_id> [--sessions]
-  python src/tools/scripts/ledger_tool.py mart [--out <file.json>]
-  python src/tools/scripts/ledger_tool.py verify
+  python src/tools/scripts/statistics_tool.py show <character_id> [--sessions]
+  python src/tools/scripts/statistics_tool.py mart [--out <file.json>]
+  python src/tools/scripts/statistics_tool.py verify
 
-Read-only on the ledger files.
+Read-only on the statistics files.
 """
 
 import argparse
@@ -18,7 +18,7 @@ import sys
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-DEFAULT_ROOT = REPO_ROOT / "bin" / "server" / "data" / "logistics" / "players"
+DEFAULT_ROOT = REPO_ROOT / "bin" / "server" / "data" / "statistics" / "players"
 SECONDS_PER_HOUR = 3600
 SECONDS_PLAYED = 9
 SUPPORTED_FORMAT = 1
@@ -85,7 +85,7 @@ def table_name(table_id: int) -> str:
 
 
 def read_block(block) -> tuple:
-	"""A ledger block as ({stat_id: value}, {table_id: {key: value}})."""
+	"""A statistics block as ({stat_id: value}, {table_id: {key: value}})."""
 	if not block:
 		return {}, {}
 	stats = {int(stat_id): int(value) for stat_id, value in block.get("stats", [])}
@@ -116,15 +116,15 @@ def named_block(block) -> dict:
 
 
 def load_files(root: Path) -> list:
-	ledgers = []
+	records = []
 	for path in sorted(root.glob("*.json")):
 		if not path.stem.isdigit():
 			continue
 		try:
-			ledgers.append((path, json.loads(path.read_text(encoding="utf-8"))))
+			records.append((path, json.loads(path.read_text(encoding="utf-8"))))
 		except (OSError, json.JSONDecodeError) as error:
 			print(f"skipped {path.name}: {error}", file=sys.stderr)
-	return ledgers
+	return records
 
 
 def add_into(stats_total: dict, tables_total: dict, block) -> None:
@@ -140,15 +140,15 @@ def add_into(stats_total: dict, tables_total: dict, block) -> None:
 def command_show(args) -> int:
 	path = args.root / f"{args.character_id}.json"
 	if not path.is_file():
-		print(f"no ledger for character {args.character_id} at {path}", file=sys.stderr)
+		print(f"no statistics for character {args.character_id} at {path}", file=sys.stderr)
 		return 1
-	ledger = json.loads(path.read_text(encoding="utf-8"))
+	record = json.loads(path.read_text(encoding="utf-8"))
 	report = {
-		"character_id": ledger.get("character_id"),
-		"character_created_at": ledger.get("character_created_at", 0),
-		"updated_at": ledger.get("updated_at"),
-		"lifetime": named_block(ledger.get("lifetime")),
-		"session": named_block(ledger.get("session")) if ledger.get("session") else None,
+		"character_id": record.get("character_id"),
+		"character_created_at": record.get("character_created_at", 0),
+		"updated_at": record.get("updated_at"),
+		"lifetime": named_block(record.get("lifetime")),
+		"session": named_block(record.get("session")) if record.get("session") else None,
 	}
 	if args.sessions:
 		report["recent_sessions"] = [
@@ -158,7 +158,7 @@ def command_show(args) -> int:
 				"ended_at": session.get("ended_at"),
 				**named_block(session),
 			}
-			for session in ledger.get("recent_sessions", [])
+			for session in record.get("recent_sessions", [])
 		]
 	print(json.dumps(report, indent="\t"))
 	return 0
@@ -166,21 +166,21 @@ def command_show(args) -> int:
 
 def command_mart(args) -> int:
 	"""Every character's lifetime summed: world totals, per-id usage tables and per-hour rates."""
-	ledgers = load_files(args.root)
+	records = load_files(args.root)
 	stats_total = {}
 	tables_total = {}
 	characters = []
-	for _, ledger in ledgers:
-		lifetime = ledger.get("lifetime")
+	for _, record in records:
+		lifetime = record.get("lifetime")
 		add_into(stats_total, tables_total, lifetime)
 		stats, _ = read_block(lifetime)
 		characters.append({
-			"character_id": ledger.get("character_id"),
+			"character_id": record.get("character_id"),
 			"seconds_played": stats.get(SECONDS_PLAYED, 0),
 			**rates(stats),
 		})
 	mart = {
-		"characters_counted": len(ledgers),
+		"characters_counted": len(records),
 		"world": named_block({
 			"stats": list(stats_total.items()),
 			"tables": [[table_id, list(rows.items())] for table_id, rows in tables_total.items()],
@@ -190,7 +190,7 @@ def command_mart(args) -> int:
 	text = json.dumps(mart, indent="\t") + "\n"
 	if args.out:
 		Path(args.out).write_text(text, encoding="utf-8", newline="\n")
-		print(f"wrote {args.out} ({len(ledgers)} character(s))")
+		print(f"wrote {args.out} ({len(records)} character(s))")
 	else:
 		print(text, end="")
 	return 0
@@ -199,14 +199,14 @@ def command_mart(args) -> int:
 def command_verify(args) -> int:
 	"""Each file parses, has the known format, and per-id rows agree with their totals."""
 	faults = 0
-	ledgers = load_files(args.root)
-	for path, ledger in ledgers:
-		if ledger.get("format") != SUPPORTED_FORMAT:
-			print(f"{path.name}: format {ledger.get('format')} (expected {SUPPORTED_FORMAT})")
+	records = load_files(args.root)
+	for path, record in records:
+		if record.get("format") != SUPPORTED_FORMAT:
+			print(f"{path.name}: format {record.get('format')} (expected {SUPPORTED_FORMAT})")
 			faults += 1
 			continue
-		blocks = [("lifetime", ledger.get("lifetime")), ("session", ledger.get("session"))]
-		blocks += [(f"recent_sessions[{index}]", block) for index, block in enumerate(ledger.get("recent_sessions", []))]
+		blocks = [("lifetime", record.get("lifetime")), ("session", record.get("session"))]
+		blocks += [(f"recent_sessions[{index}]", block) for index, block in enumerate(record.get("recent_sessions", []))]
 		for label, block in blocks:
 			stats, tables = read_block(block)
 			kills_total = stats.get(1, 0)
@@ -219,13 +219,13 @@ def command_verify(args) -> int:
 			if tables.get(6) and seconds_by_map != seconds:
 				print(f"{path.name} {label}: seconds by map {seconds_by_map} != seconds played {seconds}")
 				faults += 1
-	print(f"verified {len(ledgers)} file(s), {faults} fault(s)")
+	print(f"verified {len(records)} file(s), {faults} fault(s)")
 	return 1 if faults else 0
 
 
 def main() -> int:
 	parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-	parser.add_argument("--root", type=Path, default=DEFAULT_ROOT, help="the players ledger folder")
+	parser.add_argument("--root", type=Path, default=DEFAULT_ROOT, help="the players statistics folder")
 	commands = parser.add_subparsers(dest="command", required=True)
 	show = commands.add_parser("show", help="one character's lifetime and session (names and rates)")
 	show.add_argument("character_id", type=int)
@@ -234,7 +234,7 @@ def main() -> int:
 	mart = commands.add_parser("mart", help="every character rolled up: world totals, usage tables, rates")
 	mart.add_argument("--out", help="write the mart JSON here instead of stdout")
 	mart.set_defaults(handler=command_mart)
-	verify = commands.add_parser("verify", help="check every ledger file")
+	verify = commands.add_parser("verify", help="check every statistics file")
 	verify.set_defaults(handler=command_verify)
 	args = parser.parse_args()
 	return args.handler(args)

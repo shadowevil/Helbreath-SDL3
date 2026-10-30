@@ -1,4 +1,21 @@
-# Per-player ledger (HB-0794) - design, awaiting the user
+# Per-player statistics (HB-0794) - server built, client view designed
+
+**Renamed 2026-10-30 (user: "rename it ... but then also rename the logistics to statistics"):** the feature was the
+"ledger"; it is now **statistics** everywhere: `src/server/player_statistics.{h,cpp}`, files in
+`<assets>/data/statistics/players/<character_id>.json`, config `statistics.flush_seconds` / `statistics.sessions_kept`,
+tool `src/tools/scripts/statistics_tool.py`. "Ledger" and "logistics" below are the historical names. The MySQL
+`hb_logistics` schema (the chat log) and the client's `client_logistics` (emoji usage) are different things and keep
+their names.
+
+**Client view, user rulings 2026-10-30:**
+- "We want to restrict the statistics to single dialog, don't add to others unless I ask." Statistics appear in one
+  place only. No creature-hover counts, spell-book tooltip counts, logout summary or character-select line unless the
+  user asks for them.
+- The proposed place is a fourth **Statistics** tab on the Character Info window, with a This session / Recent /
+  Lifetime switch, four summary tiles (time played, experience, gold, tiles walked, each with its per-hour rate), and a
+  section dropdown (Bestiary, Combat, Economy, Professions, Travel) over a scrolling list. Recent lists the last five
+  sessions; picking one shows its breakdown. Mocked up in game style on 2026-10-30; the layout is not yet approved.
+- Sect. 3's send-only-while-open sync stands, since nothing outside the dialog reads the data.
 
 User asks, 2026-10-30:
 - "a per player logistics on the server side, which can sit inside bin\server\data\logistics\players\ ... Essentially a ledger. Synced periodically".

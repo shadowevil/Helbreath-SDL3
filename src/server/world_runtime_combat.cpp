@@ -299,8 +299,8 @@ namespace hb::server
 				apply_shield_wear(*target_player);
 				note_blow_blocked(*target_player);
 			}
-			m_ledger.add(target_player->character_id,
-			             result == blow_result::blocked ? ledger_stat::blows_blocked : ledger_stat::blows_dodged);
+			m_statistics.add(target_player->character_id,
+			             result == blow_result::blocked ? statistic::blows_blocked : statistic::blows_dodged);
 		}
 		if (target_npc != nullptr)
 		{
@@ -657,7 +657,7 @@ namespace hb::server
 		const bool self_inflicted = harm_is_self_inflicted(source, victim.entity.id());
 		if (harmful)
 		{
-			ledger_note_harm(source, &victim, 0, hp_before - victim.current_hp, self_inflicted); // HB-0794
+			statistics_note_harm(source, &victim, 0, hp_before - victim.current_hp, self_inflicted); // HB-0794
 		}
 		// The mutual-combat window, by the rule a harmful status shares (spells.md 4.77).
 		note_harm_aggression(victim, source, harmful, m_combat.criminal.mutual_combat_window_seconds, now);
@@ -712,7 +712,7 @@ namespace hb::server
 				// Judged before kill_player sheds a count, or a criminal's last count turns a bounty into murder.
 				judge_player_kill(*source.player, victim, now);
 			}
-			ledger_note_death(victim, source, self_inflicted); // HB-0794: by the killing blow's cause
+			statistics_note_death(victim, source, self_inflicted); // HB-0794: by the killing blow's cause
 			// Every player death passes here (HB-0395).
 			static_cast<void>(fire_hook<scripts::hook_player_before_death>(
 				victim, now,
@@ -799,7 +799,7 @@ namespace hb::server
 		const bool killed = !restorative && victim.current_hp <= 0;
 		if (harmful)
 		{
-			ledger_note_harm(source, nullptr, victim.creature_id, hp_before - victim.current_hp, false); // HB-0794
+			statistics_note_harm(source, nullptr, victim.creature_id, hp_before - victim.current_hp, false); // HB-0794
 		}
 		if (regen_clock_restarts(harmful, victim.target_id != 0))
 		{
@@ -1416,7 +1416,7 @@ namespace hb::server
 		if (!weapon_kept || !target_here)
 		{
 			broadcast_swing_without_harm(attacker_id, swing, net::swing_outcome::missed);
-			ledger_note_strike(session, false, false);
+			statistics_note_strike(session, false, false);
 			return;
 		}
 		const game::entity& target =
@@ -1448,7 +1448,7 @@ namespace hb::server
 			log::debug("swing missed at impact: player {} target {} (reach {}, zone {}, permitted {})", attacker_id,
 			           swing.target_id, in_reach ? 1 : 0, zone_allows ? 1 : 0, permitted ? 1 : 0);
 			broadcast_swing_without_harm(attacker_id, swing, net::swing_outcome::missed);
-			ledger_note_strike(session, false, false);
+			statistics_note_strike(session, false, false);
 			return;
 		}
 
@@ -1490,7 +1490,7 @@ namespace hb::server
 					                             result.result == blow_result::blocked ? net::swing_outcome::blocked
 					                                                                   : net::swing_outcome::dodged);
 					static_cast<void>(raise_mastery(session, mastery_id, mastery_units_attempt));
-					ledger_note_strike(session, false, false);
+					statistics_note_strike(session, false, false);
 					return;
 				}
 				damage = result.damage;
@@ -1517,7 +1517,7 @@ namespace hb::server
 		// Gain 0 (HB-0490): an evade is a miss (+1); a landed blow +2.
 		static_cast<void>(
 			raise_mastery(session, mastery_id, outcome.evaded ? mastery_units_attempt : mastery_units_success));
-		ledger_note_strike(session, !outcome.evaded, !outcome.evaded && swing.rolled_type == attack_type_critical);
+		statistics_note_strike(session, !outcome.evaded, !outcome.evaded && swing.rolled_type == attack_type_critical);
 		if (swing.bolt.has_value())
 		{
 			static_cast<void>(fire_pending_bolt(session, swing, now));
@@ -1953,7 +1953,7 @@ namespace hb::server
 			impact.hit = hb::shared::net::attack_hit_evaded;
 			broadcast_ranged_impact(impact);
 			static_cast<void>(raise_mastery(*shooter, arrow.mastery_id, mastery_units_attempt)); // gain 0: a miss
-			ledger_note_strike(*shooter, false, false);
+			statistics_note_strike(*shooter, false, false);
 			return;
 		}
 		// The physical resolve (HB-0770) against the gear as it stands when the arrow arrives; a shielded player (god
@@ -1982,7 +1982,7 @@ namespace hb::server
 				                                                   : hb::shared::net::attack_hit_dodged;
 				broadcast_ranged_impact(impact);
 				static_cast<void>(raise_mastery(*shooter, arrow.mastery_id, mastery_units_attempt)); // a miss
-				ledger_note_strike(*shooter, false, false);
+				statistics_note_strike(*shooter, false, false);
 				return;
 			}
 			landed = result.damage;
@@ -2011,7 +2011,7 @@ namespace hb::server
 		impact.killed = outcome.killed ? 1 : 0;
 		broadcast_ranged_impact(impact);
 		static_cast<void>(raise_mastery(*shooter, arrow.mastery_id, mastery_units_success)); // gain 0: a hit
-		ledger_note_strike(*shooter, true, arrow.attack_type == attack_type_critical);
+		statistics_note_strike(*shooter, true, arrow.attack_type == attack_type_critical);
 	}
 
 	int world_runtime::ranged_raw_damage(int bow_roll, int arrow_roll, double falloff)
@@ -2310,8 +2310,8 @@ namespace hb::server
 	{
 		const std::uint32_t killer_id = killer.entity.id();
 		// HB-0794: the kill counts for the one player credited with it, as the experience does.
-		m_ledger.add(killer.character_id, ledger_stat::creature_kills);
-		m_ledger.add(killer.character_id, ledger_table::kills_by_creature, victim.creature_id);
+		m_statistics.add(killer.character_id, statistic::creature_kills);
+		m_statistics.add(killer.character_id, statistic_table::kills_by_creature, victim.creature_id);
 		std::uint64_t experience = award;
 		static_cast<void>(fire_hook<scripts::hook_creature_on_death>(
 			victim, now,

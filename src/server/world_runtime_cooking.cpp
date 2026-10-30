@@ -286,12 +286,12 @@ namespace hb::server
 				{
 					const int made =
 						grant_item(session, *def, output.qty, def->max_durability, m_item_guids, stamp, unit);
-					m_ledger.add(session.character_id, ledger_table::crafted, output.item_id,
+					m_statistics.add(session.character_id, statistic_table::crafted, output.item_id,
 					             static_cast<std::uint64_t>(std::max(0, made))); // HB-0794
 				}
 			}
 		}
-		m_ledger.add(session.character_id, succeeded ? ledger_stat::crafts_succeeded : ledger_stat::crafts_failed);
+		m_statistics.add(session.character_id, succeeded ? statistic::crafts_succeeded : statistic::crafts_failed);
 		enqueue_player_unit(session.character_id, std::move(unit));
 
 		// The skill, by the gap, scaled by the recipe's share (one profession_skills per pass, however many gains).

@@ -529,8 +529,8 @@ namespace hb::server
 		{
 			// HB-0794: ground gold is gold gained and its own count.
 			const std::uint64_t gold = static_cast<std::uint64_t>(taken);
-			m_ledger.add(session.character_id, ledger_stat::gold_gained, gold);
-			m_ledger.add(session.character_id, ledger_stat::gold_picked_up, gold);
+			m_statistics.add(session.character_id, statistic::gold_gained, gold);
+			m_statistics.add(session.character_id, statistic::gold_picked_up, gold);
 		}
 		const int left = ground_quantity - taken;
 		const std::uint32_t ground_id = top->instance_id;

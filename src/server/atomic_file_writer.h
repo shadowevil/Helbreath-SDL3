@@ -12,7 +12,7 @@
 
 // THE FILE WRITER THREAD (lifted from script_state, HB-0794): a queue of file jobs run in order on one jthread, so
 // the tick never waits on a disk. A whole-file write lands as a scratch file renamed over the old one, so a crash
-// mid-write leaves the last good file. Used by the script state files and the player ledger.
+// mid-write leaves the last good file. Used by the script state files and the player statistics.
 
 namespace hb::server
 {
@@ -20,7 +20,7 @@ namespace hb::server
 	class atomic_file_writer
 	{
 	public:
-		// `label` starts every log line ("scripts", "ledger").
+		// `label` starts every log line ("scripts", "statistics").
 		explicit atomic_file_writer(std::string label);
 		~atomic_file_writer();
 		atomic_file_writer(const atomic_file_writer&) = delete;

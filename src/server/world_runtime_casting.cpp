@@ -263,7 +263,7 @@ namespace hb::server
 		unit.ops.push_back(spell_row_insert(session.account_id, session.character_id, spell.id));
 		enqueue_player_unit(session.character_id, std::move(unit));
 		apply_gold_debit(session, *debit);
-		ledger_note_gold_spent(session, m_items.gold_item_id(), gold_cost); // HB-0794
+		statistics_note_gold_spent(session, m_items.gold_item_id(), gold_cost); // HB-0794
 		session.known_spells.push_back(spell.id);
 		if (gold_cost > 0)
 		{

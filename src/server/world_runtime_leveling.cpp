@@ -92,10 +92,10 @@ namespace hb::server
 		// HB-0794: what play banked; a GM or test grant (source other) is not the player's doing.
 		if (source != experience_source::other)
 		{
-			m_ledger.add(session.character_id, ledger_stat::experience_gained, banked);
+			m_statistics.add(session.character_id, statistic::experience_gained, banked);
 			if (session.stats.level > level_before)
 			{
-				m_ledger.add(session.character_id, ledger_stat::levels_gained,
+				m_statistics.add(session.character_id, statistic::levels_gained,
 				             static_cast<std::uint64_t>(session.stats.level - level_before));
 			}
 		}
@@ -130,7 +130,7 @@ namespace hb::server
 			const std::int64_t level_gold = grant_gold(session, amount, gold_source::granted, unit);
 			paid = level_gold > 0;
 			// HB-0794: level gold is earned by play, unlike a world control's grant of the same source.
-			m_ledger.add(session.character_id, ledger_stat::gold_gained,
+			m_statistics.add(session.character_id, statistic::gold_gained,
 			             static_cast<std::uint64_t>(std::max<std::int64_t>(0, level_gold)));
 			if (!paid)
 			{
@@ -433,8 +433,8 @@ namespace hb::server
 			*targets[i] += request.deltas[i];
 		}
 		session.unspent_stat_points -= spent;
-		// HB-0794: the points allocated, as the ledger counts them.
-		m_ledger.add(session.character_id, ledger_stat::stat_points_spent, static_cast<std::uint64_t>(std::max(0, spent)));
+		// HB-0794: the points allocated, as the statistics counts them.
+		m_statistics.add(session.character_id, statistic::stat_points_spent, static_cast<std::uint64_t>(std::max(0, spent)));
 		refresh_max_pools_no_heal(session);
 
 		// persist immediately so a spend survives a crash before the next cadence save, then push the new truth.

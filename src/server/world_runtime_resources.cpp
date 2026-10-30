@@ -550,7 +550,7 @@ namespace hb::server
 			if (placed != 0)
 			{
 				// HB-0794: mined or chopped, as it lands at the gatherer's feet (a lost one gathered nothing).
-				m_ledger.add(session.character_id, ledger_table::gathered, drop.item_id,
+				m_statistics.add(session.character_id, statistic_table::gathered, drop.item_id,
 				             static_cast<std::uint64_t>(std::max(0, drop.qty)));
 			}
 		}

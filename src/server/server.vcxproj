@@ -108,9 +108,9 @@
     <ClCompile Include="persistence_player.cpp" />
     <ClCompile Include="persistence_worker.cpp" />
     <ClCompile Include="atomic_file_writer.cpp" />
-    <ClCompile Include="player_ledger.cpp" />
-    <ClCompile Include="world_runtime_ledger.cpp" />
-    <ClCompile Include="world_runtime_self_test_ledger.cpp" />
+    <ClCompile Include="player_statistics.cpp" />
+    <ClCompile Include="world_runtime_statistics.cpp" />
+    <ClCompile Include="world_runtime_self_test_statistics.cpp" />
     <ClCompile Include="schema_identity.cpp" />
     <ClCompile Include="shop_service.cpp" />
     <ClCompile Include="holiday_schedule.cpp" />
@@ -245,7 +245,7 @@
     <ClInclude Include="persistence_unit.h" />
     <ClInclude Include="persistence_worker.h" />
     <ClInclude Include="atomic_file_writer.h" />
-    <ClInclude Include="player_ledger.h" />
+    <ClInclude Include="player_statistics.h" />
     <ClInclude Include="schema_identity.h" />
     <ClInclude Include="server_services.h" />
     <ClInclude Include="service_util.h" />

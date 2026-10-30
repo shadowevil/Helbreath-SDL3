@@ -2,7 +2,7 @@
 
 #include "combat_config.h"
 #include "leveling.h"
-#include "player_ledger.h"
+#include "player_statistics.h"
 #include "sky_service.h"
 
 #include "shared/game/shop.h"
@@ -127,7 +127,7 @@ namespace hb::server
 		player_tuning players;
 		chat_tuning chat;
 		script_tuning scripts;
-		ledger_tuning ledger;
+		statistics_tuning statistics;
 		summon_tuning summons;
 		city_hall_tuning city_hall;
 		hb::shared::game::shop_rates shop; // rounded to per-mille as built, the numbers world_rules sends

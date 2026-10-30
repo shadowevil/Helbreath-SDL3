@@ -422,8 +422,8 @@ namespace hb::server
 	void world_runtime::log_chat_line(const client_session& speaker, hb::shared::net::chat_channel channel,
 	                                  std::string_view text, const client_session* recipient)
 	{
-		// HB-0794: every delivered line passes here once, whispers included; the ledger keeps the count, never the text.
-		m_ledger.add(speaker.character_id, ledger_stat::chat_lines);
+		// HB-0794: every delivered line passes here once, whispers included; the statistics keeps the count, never the text.
+		m_statistics.add(speaker.character_id, statistic::chat_lines);
 		using hb::shared::db::value;
 		hb::shared::db::value_row row;
 		row.reserve(chat_messages_shape().columns.size());

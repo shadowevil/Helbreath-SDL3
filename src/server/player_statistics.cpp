@@ -1,4 +1,4 @@
-#include "player_ledger.h"
+#include "player_statistics.h"
 
 #include "shared/util/config.h"
 #include "shared/util/log.h"
@@ -38,7 +38,7 @@ namespace hb::server
 		}
 
 		// "stats" and "tables" into `out`, the shape lifetime and every session share.
-		void put_counters(ordered_json& out, const ledger_totals& counters)
+		void put_counters(ordered_json& out, const statistics_totals& counters)
 		{
 			out["stats"] = pairs_of(counters.stats);
 			ordered_json tables = ordered_json::array();
@@ -49,7 +49,7 @@ namespace hb::server
 			out["tables"] = std::move(tables);
 		}
 
-		[[nodiscard]] ordered_json session_json(const ledger_session& session)
+		[[nodiscard]] ordered_json session_json(const statistics_session& session)
 		{
 			ordered_json out = ordered_json::object();
 			out["session_id"] = session.session_id;
@@ -110,7 +110,7 @@ namespace hb::server
 			return true;
 		}
 
-		[[nodiscard]] bool read_counters(const nlohmann::json& object, ledger_totals& out)
+		[[nodiscard]] bool read_counters(const nlohmann::json& object, statistics_totals& out)
 		{
 			const auto stats = object.find("stats");
 			const auto tables = object.find("tables");
@@ -131,9 +131,9 @@ namespace hb::server
 			return true;
 		}
 
-		[[nodiscard]] std::optional<ledger_session> read_session(const nlohmann::json& object)
+		[[nodiscard]] std::optional<statistics_session> read_session(const nlohmann::json& object)
 		{
-			ledger_session session;
+			statistics_session session;
 			std::int64_t id = 0;
 			if (!object.is_object() || !read_i64(object, "session_id", id) || id <= 0 ||
 			    !read_i64(object, "started_at", session.started_at) ||
@@ -159,18 +159,18 @@ namespace hb::server
 				return std::nullopt;
 			}
 			std::string_view rest(end, static_cast<std::size_t>(name.data() + name.size() - end));
-			const std::string json = std::string(player_ledger_store::file_extension);
-			const std::string scratch = json + std::string(player_ledger_store::scratch_suffix);
+			const std::string json = std::string(player_statistics_store::file_extension);
+			const std::string scratch = json + std::string(player_statistics_store::scratch_suffix);
 			if (rest == json || rest == scratch)
 			{
 				return id;
 			}
 			// <id>.broken.json or <id>.broken<n>.json
-			if (!rest.starts_with(player_ledger_store::broken_suffix) || !rest.ends_with(json))
+			if (!rest.starts_with(player_statistics_store::broken_suffix) || !rest.ends_with(json))
 			{
 				return std::nullopt;
 			}
-			rest.remove_prefix(player_ledger_store::broken_suffix.size());
+			rest.remove_prefix(player_statistics_store::broken_suffix.size());
 			rest.remove_suffix(json.size());
 			const bool numbered = std::ranges::all_of(rest, [](char c) { return c >= '0' && c <= '9'; });
 			return numbered ? std::optional<std::int64_t>(id) : std::nullopt;
@@ -179,16 +179,16 @@ namespace hb::server
 		// <id>.broken.json for 0, <id>.broken<n>.json after.
 		[[nodiscard]] std::string broken_name(std::int64_t character_id, int number)
 		{
-			return std::to_string(character_id) + std::string(player_ledger_store::broken_suffix) +
+			return std::to_string(character_id) + std::string(player_statistics_store::broken_suffix) +
 			       (number == 0 ? std::string() : std::to_string(number)) +
-			       std::string(player_ledger_store::file_extension);
+			       std::string(player_statistics_store::file_extension);
 		}
 
 	} // namespace
 
 	// --- the counters ---
 
-	void ledger_totals::add(const ledger_tally& tally)
+	void statistics_totals::add(const statistics_tally& tally)
 	{
 		for (std::size_t id = 0; id < tally.stats.size(); ++id)
 		{
@@ -209,13 +209,13 @@ namespace hb::server
 		}
 	}
 
-	std::uint64_t ledger_totals::stat(ledger_stat id) const
+	std::uint64_t statistics_totals::stat(statistic id) const
 	{
 		const auto found = stats.find(static_cast<std::uint32_t>(id));
 		return found != stats.end() ? found->second : 0;
 	}
 
-	std::uint64_t ledger_totals::row(ledger_table table, std::uint32_t key) const
+	std::uint64_t statistics_totals::row(statistic_table table, std::uint32_t key) const
 	{
 		const auto found = tables.find(static_cast<std::uint32_t>(table));
 		if (found == tables.end())
@@ -228,7 +228,7 @@ namespace hb::server
 
 	// --- the file format ---
 
-	std::string player_ledger_store::serialize(const ledger_document& document)
+	std::string player_statistics_store::serialize(const statistics_document& document)
 	{
 		ordered_json out = ordered_json::object();
 		out["format"] = format_version;
@@ -240,7 +240,7 @@ namespace hb::server
 		out["lifetime"] = std::move(lifetime);
 		out["session"] = document.session.has_value() ? session_json(*document.session) : ordered_json(nullptr);
 		ordered_json recent = ordered_json::array();
-		for (const ledger_session& closed : document.recent_sessions)
+		for (const statistics_session& closed : document.recent_sessions)
 		{
 			recent.push_back(session_json(closed));
 		}
@@ -248,11 +248,11 @@ namespace hb::server
 		return hb::shared::config::dump_authored_json(out) + "\n";
 	}
 
-	std::optional<ledger_document> player_ledger_store::parse(std::string_view text)
+	std::optional<statistics_document> player_statistics_store::parse(std::string_view text)
 	{
 		const nlohmann::json in = nlohmann::json::parse(text.begin(), text.end(), nullptr, false);
 		std::int64_t format = 0;
-		ledger_document document;
+		statistics_document document;
 		if (in.is_discarded() || !in.is_object() || !read_i64(in, "format", format) || format != format_version ||
 		    !read_i64(in, "character_id", document.character_id) || !read_i64(in, "updated_at", document.updated_at))
 		{
@@ -282,7 +282,7 @@ namespace hb::server
 		}
 		for (const nlohmann::json& closed : *recent)
 		{
-			std::optional<ledger_session> read = read_session(closed);
+			std::optional<statistics_session> read = read_session(closed);
 			if (!read.has_value())
 			{
 				return std::nullopt;
@@ -292,9 +292,9 @@ namespace hb::server
 		return document;
 	}
 
-	bool player_ledger_store::close_into_recent(ledger_document& document, const ledger_session& closed, int kept)
+	bool player_statistics_store::close_into_recent(statistics_document& document, const statistics_session& closed, int kept)
 	{
-		const bool already = std::ranges::any_of(document.recent_sessions, [&closed](const ledger_session& session)
+		const bool already = std::ranges::any_of(document.recent_sessions, [&closed](const statistics_session& session)
 		                                         { return session.session_id == closed.session_id; });
 		if (already)
 		{
@@ -311,17 +311,17 @@ namespace hb::server
 
 	// --- the folder ---
 
-	std::filesystem::path player_ledger_store::directory_under(const std::filesystem::path& assets_dir)
+	std::filesystem::path player_statistics_store::directory_under(const std::filesystem::path& assets_dir)
 	{
-		return assets_dir / data_directory / logistics_directory / players_directory;
+		return assets_dir / data_directory / statistics_directory / players_directory;
 	}
 
-	std::filesystem::path player_ledger_store::file_of(std::int64_t character_id) const
+	std::filesystem::path player_statistics_store::file_of(std::int64_t character_id) const
 	{
 		return m_directory / (std::to_string(character_id) + std::string(file_extension));
 	}
 
-	void player_ledger_store::open(const std::filesystem::path& directory)
+	void player_statistics_store::open(const std::filesystem::path& directory)
 	{
 		m_directory = directory;
 		m_open = true;
@@ -332,13 +332,13 @@ namespace hb::server
 				std::filesystem::create_directories(directory, code);
 				if (code)
 				{
-					log::error("ledger: cannot create {} ({}) - no player ledger is kept", directory.string(),
+					log::error("statistics: cannot create {} ({}) - no player statistics is kept", directory.string(),
 					           code.message());
 				}
 			});
 	}
 
-	void player_ledger_store::sweep(std::unordered_map<std::int64_t, std::int64_t> existing)
+	void player_statistics_store::sweep(std::unordered_map<std::int64_t, std::int64_t> existing)
 	{
 		if (!m_open)
 		{
@@ -347,11 +347,11 @@ namespace hb::server
 		m_writer.post([this, existing = std::move(existing)] { sweep_on_writer(existing); });
 	}
 
-	void player_ledger_store::sweep_on_writer(const std::unordered_map<std::int64_t, std::int64_t>& existing)
+	void player_statistics_store::sweep_on_writer(const std::unordered_map<std::int64_t, std::int64_t>& existing)
 	{
 		std::error_code code;
 		std::vector<std::filesystem::path> orphans;
-		std::size_t ledger_files = 0;
+		std::size_t statistics_files = 0;
 		for (const std::filesystem::directory_entry& item : std::filesystem::directory_iterator(m_directory, code))
 		{
 			const std::optional<std::int64_t> id = character_of_file_name(item.path().filename().string());
@@ -359,7 +359,7 @@ namespace hb::server
 			{
 				continue;
 			}
-			++ledger_files;
+			++statistics_files;
 			if (!existing.contains(*id))
 			{
 				orphans.push_back(item.path());
@@ -367,16 +367,16 @@ namespace hb::server
 		}
 		if (code)
 		{
-			log::warning("ledger: could not list {} ({}) - the boot sweep is skipped", m_directory.string(),
+			log::warning("statistics: could not list {} ({}) - the boot sweep is skipped", m_directory.string(),
 			             code.message());
 			return;
 		}
-		// No characters at all beside ledger files reads as a bad read, never as "delete them all".
-		if (existing.empty() && ledger_files != 0)
+		// No characters at all beside statistics files reads as a bad read, never as "delete them all".
+		if (existing.empty() && statistics_files != 0)
 		{
-			log::warning("ledger: the characters read found none, yet {} ledger file(s) exist - the boot sweep is "
+			log::warning("statistics: the characters read found none, yet {} statistics file(s) exist - the boot sweep is "
 			             "skipped and every file stays",
-			             ledger_files);
+			             statistics_files);
 			return;
 		}
 		m_created_at = existing; // each later load checks its file against its character's
@@ -387,13 +387,13 @@ namespace hb::server
 		}
 		if (removed != 0)
 		{
-			log::info("ledger: removed {} file(s) of characters that no longer exist", removed);
+			log::info("statistics: removed {} file(s) of characters that no longer exist", removed);
 		}
 	}
 
 	// --- the tick ---
 
-	std::uint64_t player_ledger_store::begin(std::int64_t character_id, std::int64_t map_id, const ledger_time& now)
+	std::uint64_t player_statistics_store::begin(std::int64_t character_id, std::int64_t map_id, const statistics_time& now)
 	{
 		if (!m_open)
 		{
@@ -407,25 +407,25 @@ namespace hb::server
 		const std::uint64_t now_ms =
 			static_cast<std::uint64_t>(std::max<std::int64_t>(0, now.wall.time_since_epoch().count()));
 		m_last_session_id = std::max(now_ms, m_last_session_id + 1);
-		live_ledger& live = m_live[character_id];
+		live_statistics& live = m_live[character_id];
 		live.session_id = m_last_session_id;
 		live.started_at = unix_seconds_of(now.wall);
 		live.map_id = map_id;
 		live.accrued_until = now.steady;
 		live.dirty = true;
-		tally_add(live, ledger_stat::sessions, 1);
+		tally_add(live, statistic::sessions, 1);
 		const int kept = m_sessions_kept;
 		m_writer.post([this, character_id, kept] { load_on_writer(character_id, kept); });
 		return live.session_id;
 	}
 
-	void player_ledger_store::tally_add(live_ledger& live, ledger_stat stat, std::uint64_t amount)
+	void player_statistics_store::tally_add(live_statistics& live, statistic stat, std::uint64_t amount)
 	{
 		live.unflushed.stats[static_cast<std::size_t>(stat)] += amount;
 		live.dirty = true;
 	}
 
-	void player_ledger_store::add(std::int64_t character_id, ledger_stat stat, std::uint64_t amount)
+	void player_statistics_store::add(std::int64_t character_id, statistic stat, std::uint64_t amount)
 	{
 		if (amount == 0)
 		{
@@ -438,7 +438,7 @@ namespace hb::server
 		}
 	}
 
-	void player_ledger_store::add(std::int64_t character_id, ledger_table table, std::int64_t key,
+	void player_statistics_store::add(std::int64_t character_id, statistic_table table, std::int64_t key,
 	                              std::uint64_t amount)
 	{
 		if (amount == 0 || key < 0 || key > static_cast<std::int64_t>(std::numeric_limits<std::uint32_t>::max()))
@@ -454,7 +454,7 @@ namespace hb::server
 		found->second.dirty = true;
 	}
 
-	void player_ledger_store::accrue(live_ledger& live, std::chrono::steady_clock::time_point now)
+	void player_statistics_store::accrue(live_statistics& live, std::chrono::steady_clock::time_point now)
 	{
 		if (now <= live.accrued_until)
 		{
@@ -466,16 +466,16 @@ namespace hb::server
 			return;
 		}
 		const std::uint64_t seconds = static_cast<std::uint64_t>(whole);
-		tally_add(live, ledger_stat::seconds_played, seconds);
+		tally_add(live, statistic::seconds_played, seconds);
 		if (live.map_id >= 0 && live.map_id <= static_cast<std::int64_t>(std::numeric_limits<std::uint32_t>::max()))
 		{
-			const std::size_t table = static_cast<std::size_t>(ledger_table::seconds_on_map);
+			const std::size_t table = static_cast<std::size_t>(statistic_table::seconds_on_map);
 			live.unflushed.tables[table][static_cast<std::uint32_t>(live.map_id)] += seconds;
 		}
 		live.accrued_until += std::chrono::seconds(whole);
 	}
 
-	void player_ledger_store::map_changed(std::int64_t character_id, std::int64_t map_id, const ledger_time& now)
+	void player_statistics_store::map_changed(std::int64_t character_id, std::int64_t map_id, const statistics_time& now)
 	{
 		const auto found = m_live.find(character_id);
 		if (found == m_live.end() || found->second.map_id == map_id)
@@ -484,16 +484,16 @@ namespace hb::server
 		}
 		accrue(found->second, now.steady);
 		found->second.map_id = map_id;
-		tally_add(found->second, ledger_stat::map_changes, 1);
+		tally_add(found->second, statistic::map_changes, 1);
 	}
 
-	void player_ledger_store::hand_over(std::int64_t character_id, live_ledger& live, const ledger_time& now,
+	void player_statistics_store::hand_over(std::int64_t character_id, live_statistics& live, const statistics_time& now,
 	                                    bool closing)
 	{
 		accrue(live, now.steady);
 		const std::int64_t at = unix_seconds_of(now.wall);
-		ledger_tally delta = std::move(live.unflushed);
-		live.unflushed = ledger_tally{};
+		statistics_tally delta = std::move(live.unflushed);
+		live.unflushed = statistics_tally{};
 		live.dirty = false;
 		const int kept = m_sessions_kept;
 		const std::uint64_t session_id = live.session_id;
@@ -501,11 +501,11 @@ namespace hb::server
 		m_writer.post(
 			[this, character_id, kept, closing, at, session_id, started_at, delta = std::move(delta)]
 			{
-				ledger_document& document = document_on_writer(character_id, kept);
+				statistics_document& document = document_on_writer(character_id, kept);
 				// The writer folds the delta into lifetime and the session alike, in the same rewrite.
 				if (!document.session.has_value() || document.session->session_id != session_id)
 				{
-					document.session = ledger_session{.session_id = session_id, .started_at = started_at};
+					document.session = statistics_session{.session_id = session_id, .started_at = started_at};
 				}
 				document.lifetime.add(delta);
 				document.session->counters.add(delta);
@@ -513,7 +513,7 @@ namespace hb::server
 				document.updated_at = at;
 				if (closing)
 				{
-					ledger_session closed = std::move(*document.session);
+					statistics_session closed = std::move(*document.session);
 					closed.ended_at = at;
 					document.session.reset();
 					static_cast<void>(close_into_recent(document, closed, kept));
@@ -527,7 +527,7 @@ namespace hb::server
 			});
 	}
 
-	void player_ledger_store::step(double now_seconds, double flush_seconds, const ledger_time& now)
+	void player_statistics_store::step(double now_seconds, double flush_seconds, const statistics_time& now)
 	{
 		if (!m_open)
 		{
@@ -546,7 +546,7 @@ namespace hb::server
 		flush_all(now);
 	}
 
-	void player_ledger_store::flush_all(const ledger_time& now)
+	void player_statistics_store::flush_all(const statistics_time& now)
 	{
 		for (auto& [character_id, live] : m_live)
 		{
@@ -558,7 +558,7 @@ namespace hb::server
 		}
 	}
 
-	void player_ledger_store::end(std::int64_t character_id, std::uint64_t session_id, const ledger_time& now)
+	void player_statistics_store::end(std::int64_t character_id, std::uint64_t session_id, const statistics_time& now)
 	{
 		const auto found = m_live.find(character_id);
 		if (found == m_live.end())
@@ -567,7 +567,7 @@ namespace hb::server
 		}
 		if (found->second.session_id != session_id)
 		{
-			log::warning("ledger: character {} left with session {}, but session {} is the live one - it stays open",
+			log::warning("statistics: character {} left with session {}, but session {} is the live one - it stays open",
 			             character_id, session_id, found->second.session_id);
 			return;
 		}
@@ -575,7 +575,7 @@ namespace hb::server
 		m_live.erase(found);
 	}
 
-	void player_ledger_store::end_all(const ledger_time& now)
+	void player_statistics_store::end_all(const statistics_time& now)
 	{
 		for (auto& [character_id, live] : m_live)
 		{
@@ -586,7 +586,7 @@ namespace hb::server
 
 	// --- the writer thread ---
 
-	bool player_ledger_store::move_aside_on_writer(const std::filesystem::path& file, std::int64_t character_id)
+	bool player_statistics_store::move_aside_on_writer(const std::filesystem::path& file, std::int64_t character_id)
 	{
 		// Never over an earlier broken file: the first free name of .broken, .broken1, .broken2 ...
 		for (int number = 0; number < broken_names_max; ++number)
@@ -605,18 +605,18 @@ namespace hb::server
 			std::filesystem::rename(file, aside, code);
 			if (code)
 			{
-				log::warning("ledger: could not move {} aside to {} ({})", file.filename().string(),
+				log::warning("statistics: could not move {} aside to {} ({})", file.filename().string(),
 				             aside.filename().string(), code.message());
 				return false;
 			}
-			log::warning("ledger: {} moved aside to {}", file.filename().string(), aside.filename().string());
+			log::warning("statistics: {} moved aside to {}", file.filename().string(), aside.filename().string());
 			return true;
 		}
 		return false;
 	}
 
-	player_ledger_store::file_read player_ledger_store::read_on_writer(std::int64_t character_id,
-	                                                                   ledger_document& document)
+	player_statistics_store::file_read player_statistics_store::read_on_writer(std::int64_t character_id,
+	                                                                   statistics_document& document)
 	{
 		const std::filesystem::path file = file_of(character_id);
 		std::error_code code;
@@ -644,7 +644,7 @@ namespace hb::server
 				return file_read::unreadable;
 			}
 		}
-		std::optional<ledger_document> read = parse(bytes);
+		std::optional<statistics_document> read = parse(bytes);
 		const auto known = m_created_at.find(character_id);
 		const bool earlier_character = read.has_value() && known != m_created_at.end() &&
 		                               read->character_created_at != 0 && read->character_created_at != known->second;
@@ -653,21 +653,21 @@ namespace hb::server
 			document = std::move(*read);
 			return file_read::loaded;
 		}
-		log::error("ledger: {} {} - it is moved aside and character {} starts a fresh ledger", file.string(),
-		           earlier_character ? "belongs to an earlier character with this id" : "is not a ledger file",
+		log::error("statistics: {} {} - it is moved aside and character {} starts a fresh statistics", file.string(),
+		           earlier_character ? "belongs to an earlier character with this id" : "is not a statistics file",
 		           character_id);
 		return move_aside_on_writer(file, character_id) ? file_read::replaced : file_read::unreadable;
 	}
 
-	void player_ledger_store::load_on_writer(std::int64_t character_id, int kept)
+	void player_statistics_store::load_on_writer(std::int64_t character_id, int kept)
 	{
-		ledger_document document;
+		statistics_document document;
 		document.character_id = character_id;
 		if (read_on_writer(character_id, document) == file_read::unreadable)
 		{
 			// Counted in memory this session, never written: a later write must not replace what could not be read.
 			m_read_only.insert(character_id);
-			log::error("ledger: the file of character {} could not be read - this session is counted but not saved",
+			log::error("statistics: the file of character {} could not be read - this session is counted but not saved",
 			           character_id);
 		}
 		if (const auto known = m_created_at.find(character_id); known != m_created_at.end())
@@ -677,19 +677,19 @@ namespace hb::server
 		// A session a crash left open closes as of its last flush, which its counters and lifetime both reflect.
 		if (document.session.has_value())
 		{
-			ledger_session closed = std::move(*document.session);
+			statistics_session closed = std::move(*document.session);
 			closed.ended_at = closed.last_flush_at;
 			document.session.reset();
 			const std::uint64_t closed_id = closed.session_id;
 			static_cast<void>(close_into_recent(document, closed, kept));
 			write_on_writer(document);
-			log::info("ledger: character {} had session {} still open (a crash) - closed as of its last flush",
+			log::info("statistics: character {} had session {} still open (a crash) - closed as of its last flush",
 			          character_id, closed_id);
 		}
 		m_documents[character_id] = std::move(document);
 	}
 
-	ledger_document& player_ledger_store::document_on_writer(std::int64_t character_id, int kept)
+	statistics_document& player_statistics_store::document_on_writer(std::int64_t character_id, int kept)
 	{
 		if (!m_documents.contains(character_id))
 		{
@@ -698,7 +698,7 @@ namespace hb::server
 		return m_documents[character_id];
 	}
 
-	void player_ledger_store::write_on_writer(const ledger_document& document)
+	void player_statistics_store::write_on_writer(const statistics_document& document)
 	{
 		if (m_read_only.contains(document.character_id))
 		{

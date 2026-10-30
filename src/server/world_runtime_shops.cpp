@@ -313,7 +313,7 @@ namespace hb::server
 		}
 		for (const auto& [currency_item_id, amount] : charge)
 		{
-			ledger_note_gold_spent(session, currency_item_id, amount); // HB-0794
+			statistics_note_gold_spent(session, currency_item_id, amount); // HB-0794
 		}
 		return true;
 	}
@@ -659,7 +659,7 @@ namespace hb::server
 		const int granted =
 			grant_item(session, *def, quantity, def->max_durability, m_item_guids, now, unit, item_origin::bought);
 		credit_city_tax(town_of_map(session.map_id), cost, unit);
-		m_ledger.add(session.character_id, ledger_stat::gold_spent_buying,
+		m_statistics.add(session.character_id, statistic::gold_spent_buying,
 		             static_cast<std::uint64_t>(std::max<std::int64_t>(0, cost))); // HB-0794
 		enqueue_player_unit(session.character_id, std::move(unit));
 		send_inventory_snapshot(session);
@@ -790,8 +790,8 @@ namespace hb::server
 		if (credited > 0)
 		{
 			// HB-0794: exactly what the purse took (the shown price; the town's cut never enters it).
-			m_ledger.add(session.character_id, ledger_stat::gold_gained, static_cast<std::uint64_t>(credited));
-			m_ledger.add(session.character_id, ledger_stat::gold_from_selling, static_cast<std::uint64_t>(credited));
+			m_statistics.add(session.character_id, statistic::gold_gained, static_cast<std::uint64_t>(credited));
+			m_statistics.add(session.character_id, statistic::gold_from_selling, static_cast<std::uint64_t>(credited));
 		}
 		deposit_town_gold(town_of_map(session.map_id), sale_total - credit, unit);
 		enqueue_player_unit(session.character_id, std::move(unit));
@@ -881,7 +881,7 @@ namespace hb::server
 		{
 			return; // cannot happen after the check above; charged first, so a miss grants nothing
 		}
-		m_ledger.add(session.character_id, ledger_stat::gold_spent_buying,
+		m_statistics.add(session.character_id, statistic::gold_spent_buying,
 		             static_cast<std::uint64_t>(std::max<std::int64_t>(0, price))); // HB-0794
 		const int granted = grant_item(session, *def, taken, restore_durability, m_item_guids,
 		                               unix_time::now_unix_seconds(), unit, item_origin::bought_back,
@@ -1051,7 +1051,7 @@ namespace hb::server
 		// Into the caller's atomic unit, so the charge lands with what it pays for (db_off_tick 3d).
 		queue_gold_debit(*plan, unix_time::now_unix_seconds(), unit);
 		apply_gold_debit(session, *plan);
-		ledger_note_gold_spent(session, currency_item_id, amount); // HB-0794
+		statistics_note_gold_spent(session, currency_item_id, amount); // HB-0794
 		return true;
 	}
 
@@ -1115,11 +1115,11 @@ namespace hb::server
 		}
 	}
 
-	void world_runtime::ledger_note_gold_spent(const client_session& session, int currency_item_id, std::int64_t amount)
+	void world_runtime::statistics_note_gold_spent(const client_session& session, int currency_item_id, std::int64_t amount)
 	{
 		if (currency_item_id == m_items.gold_item_id() && amount > 0)
 		{
-			m_ledger.add(session.character_id, ledger_stat::gold_spent, static_cast<std::uint64_t>(amount));
+			m_statistics.add(session.character_id, statistic::gold_spent, static_cast<std::uint64_t>(amount));
 		}
 	}
 

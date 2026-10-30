@@ -377,7 +377,7 @@ namespace hb::server
 
 		log::info("player {} ({}) revived at the '{}' initial point", session.entity.id(), session.name,
 		          m_maps.label_of(home.dest_map_id));
-		m_ledger.add(session.character_id, ledger_stat::revives); // HB-0794
+		m_statistics.add(session.character_id, statistic::revives); // HB-0794
 	}
 
 	void world_runtime::recall_player(client_session& session)
@@ -403,7 +403,7 @@ namespace hb::server
 		}
 		log::info("player {} ({}) recalled to a '{}' spawn ({},{})", session.entity.id(), session.name,
 		          m_maps.label_of(dest.dest_map_id), dest.dest_x, dest.dest_y);
-		m_ledger.add(session.character_id, ledger_stat::recalls); // HB-0794
+		m_statistics.add(session.character_id, statistic::recalls); // HB-0794
 	}
 
 	// --- RESURRECTION (#94; .claude/design/plans/partial/spells.md 4.50 item 8) ---

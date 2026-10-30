@@ -286,12 +286,12 @@ namespace hb::server
 			{
 				m_scripts.build_item(item.guid, static_cast<int>(item.item_id));
 			}
-			// HB-0794: world entry starts the ledger session (a crash's leftover one is closed on the writer first).
-			session.ledger_session_id = m_ledger.begin(session.character_id, session.map_id, ledger_time::now());
+			// HB-0794: world entry starts the statistics session (a crash's leftover one is closed on the writer first).
+			session.statistics_session_id = m_statistics.begin(session.character_id, session.map_id, statistics_time::now());
 		}
 		else if (reason == map_change_reason::warp)
 		{
-			m_ledger.map_changed(session.character_id, session.map_id, ledger_time::now());
+			m_statistics.map_changed(session.character_id, session.map_id, statistics_time::now());
 		}
 		static_cast<void>(fire_hook<scripts::hook_map_after_player_enter>(
 			session.map_id, m_now_seconds,
@@ -328,12 +328,12 @@ namespace hb::server
 		                 .subject = session.entity.id(),
 		                 .map_id = session.map_id});
 #endif
-		// HB-0794: leaving the world (logout, disconnect, shutdown) ends the ledger session; a warp does not.
+		// HB-0794: leaving the world (logout, disconnect, shutdown) ends the statistics session; a warp does not.
 		if (reason == map_change_reason::logout || reason == map_change_reason::shutdown)
 		{
 			// Its own session only: a second connection of the character never ends the live one.
-			m_ledger.end(session.character_id, session.ledger_session_id, ledger_time::now());
-			session.ledger_session_id = 0;
+			m_statistics.end(session.character_id, session.statistics_session_id, statistics_time::now());
+			session.statistics_session_id = 0;
 		}
 	}
 
