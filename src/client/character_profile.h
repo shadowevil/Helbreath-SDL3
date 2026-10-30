@@ -39,7 +39,7 @@ namespace hb::client::character_profile
 	{
 	public:
 		// Opens the profile of `character_name` under `data_directory`. Character id 0 or an empty name keeps the
-		// profile in memory only (nothing is read or written). A missing file starts empty; a corrupt one is moved
+		// profile in memory only (nothing is read or written). A missing file starts empty and is written at once; a corrupt one is moved
 		// to <file>.bad (numbered if one exists) and starts empty; a file of a higher version is read but never overwritten this session.
 		void open(const std::filesystem::path& data_directory, std::uint32_t character_id,
 		          std::string_view character_name);

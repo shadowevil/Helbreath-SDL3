@@ -164,7 +164,12 @@ namespace hb::client::character_profile
 		std::ifstream file(m_path);
 		if (!file.is_open())
 		{
-			return; // nothing saved yet
+			std::error_code probe_failure;
+			if (!std::filesystem::exists(m_path, probe_failure) && !probe_failure)
+			{
+				save(); // first entry on this machine: the character's profile exists from the start
+			}
+			return;
 		}
 		try
 		{
