@@ -1,5 +1,6 @@
 #include "loading_screen.h"
 
+#include "game_logo.h"
 #include "ui_slots.h"
 #include "font_cache.h"
 #include "lang.h"
@@ -69,6 +70,8 @@ namespace hb::client
 		target.begin_overlay();
 		backdrop.draw_scaled(target, ui_screens::menu_backdrop_frame(ui_screens::menu_backdrop_layer::darkening), rect{0, out_h - dark_h, out_w, dark_h});
 		target.end_overlay();
+
+		draw_game_logo(target, m_context); // the shared logo placement, identical on the main menu
 
 		// the bar: the empty frame, the width-clipped red fill, then the gloss on top
 		sprite& bar = m_context.ui_widgets[ui_widgets::loading_bar];

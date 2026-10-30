@@ -153,6 +153,7 @@
     <ClCompile Include="skills_dialog.cpp" />
     <ClCompile Include="spell_text.cpp" />
     <ClCompile Include="tooltip_style.cpp" />
+    <ClCompile Include="game_logo.cpp" />
     <ClCompile Include="version_stamp.cpp" />
     <ClCompile Include="panel.cpp" />
     <ClCompile Include="fog_field.cpp" />
@@ -404,6 +405,7 @@
     <ClInclude Include="skills_placeholder.h" />
     <ClInclude Include="spell_text.h" />
     <ClInclude Include="tooltip_style.h" />
+    <ClInclude Include="game_logo.h" />
     <ClInclude Include="version_stamp.h" />
     <ClInclude Include="panel.h" />
     <ClInclude Include="fog_field.h" />

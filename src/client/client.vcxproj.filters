@@ -393,6 +393,9 @@
     <ClCompile Include="tooltip_style.cpp">
       <Filter>engine\ui</Filter>
     </ClCompile>
+    <ClCompile Include="game_logo.cpp">
+      <Filter>helbreath\screens</Filter>
+    </ClCompile>
     <ClCompile Include="version_stamp.cpp">
       <Filter>helbreath\screens</Filter>
     </ClCompile>
@@ -1071,6 +1074,9 @@
     </ClInclude>
     <ClInclude Include="tooltip_style.h">
       <Filter>engine\ui</Filter>
+    </ClInclude>
+    <ClInclude Include="game_logo.h">
+      <Filter>helbreath\screens</Filter>
     </ClInclude>
     <ClInclude Include="version_stamp.h">
       <Filter>helbreath\screens</Filter>

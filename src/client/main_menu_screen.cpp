@@ -8,6 +8,7 @@
 #include "cover_fit.h"
 #include "exit_screen.h"
 #include "font_cache.h"
+#include "game_logo.h"
 #include "lang.h"
 #include "login_screen.h"
 #include "screen_manager.h"
@@ -227,6 +228,8 @@ namespace hb::client
 		}
 
 		target.end_overlay();
+
+		draw_game_logo(target, m_context); // the shared logo placement, identical on the loading screen
 
 		sprite& buttons = m_context.ui_widgets[ui_widgets::buttons];
 		for (std::size_t i = 0; i < button_count; ++i)

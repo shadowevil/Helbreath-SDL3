@@ -56,6 +56,13 @@ god had failed them, split into Aresden and Elvine and have warred for centuries
 seal in the far east is cracking, and the only thing that can save both nations is the thing neither will do: stop
 fighting each other long enough to face what their gods left behind.
 
+## Final art (user, 2026-10-30; in the gitignored `working/branding/`)
+
+- `working/branding/silent_gods_logo.png` - the logo (2167x726 RGBA): "HELBREATH / SILENT GODS" over a ring that runs
+  blue (top, Elvine eye) to red (bottom, Aresden cross). On the main menu and loading screen: HB-0797.
+- `working/branding/silent_gods_key_art.png` - the key art (1672x941): the two silent god statues, the armies under
+  their banners, Abaddon's face behind the cracking seal.
+
 ## Reference art (the user's own renders, `C:\Users\ShadowEvil\Pictures\`)
 
 - Faction emblems: `new hb\areselvlogo.png` (both as line art), `new hb\aresden.png` / `new hb\elvine.png` (hanging
