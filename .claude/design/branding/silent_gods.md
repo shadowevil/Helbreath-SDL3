@@ -48,6 +48,22 @@ servants Hellclaw and Tigerworm move toward his prison, and he has already turne
 spark of a war that nearly destroyed both nations' knights. The only hope is an ancient four-part prophecy slate that
 describes how he might be bound again - not killed, only put back to sleep.
 
+### How the gods are depicted (user, 2026-10-30)
+
+Abaddon is the only god anyone has ever seen, so his is the only true image of a god. Aresien and Eldiniel are shown
+in his kind: colossal, horned and inhuman, not as robed men. Their statues are mortal guesses carved in the likeness of
+the one god who walked among them, so the faiths' holiest images echo the enemy's shape.
+
+The gods themselves are one species, not one family (user, 2026-10-30): each shares only the species traits of the
+Korean Abaddon model (`working/korean_items/entities/ghostaba`) - a tall gaunt humanoid with exposed musculature, bony
+growths, exactly two horns (growing from the top of the head, left and right, projecting forward, then curving gently
+upward and outward away from the face; never from the brow), a growth on the back of the skull, clawed feet and a long tail - and has
+individual features of its own, with subtle differences. They read as humanoid, not reptilian (user, 2026-10-30): a
+human-shaped face and body, skin and muscle rather than scales, no snout.
+
+Art never favours Aresden or Elvine (user, 2026-10-30): both gods and both banners get equal size, condition and
+prominence. A composition may be asymmetrical, but never at one faction's expense.
+
 ## The backstory in one paragraph
 
 Two gods made and kept the world of Helbreath until its people forgot them. Abaddon, god of death, came into that
