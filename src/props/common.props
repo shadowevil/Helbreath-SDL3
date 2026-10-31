@@ -48,6 +48,11 @@
       <SubSystem>Console</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
     </Link>
+    <!-- Each exe's tracked .rc includes the generated version_info.rc, which lives in $(IntDir)
+         (GenerateVersionInfo below). -->
+    <ResourceCompile>
+      <AdditionalIncludeDirectories>$(IntDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ResourceCompile>
   </ItemDefinitionGroup>
 
   <ItemDefinitionGroup Condition="'$(Configuration)'=='Debug'">
@@ -67,5 +72,17 @@
       <OptimizeReferences>true</OptimizeReferences>
     </Link>
   </ItemDefinitionGroup>
+
+  <!--
+    Windows VERSIONINFO resource (HB-0814): Properties > Details for client.exe, worldserver.exe and
+    loginserver.exe. An exe sets HbVersionComponent (client or server, the version.h release it
+    carries) and HbVersionDescription; the target is skipped by every project that sets neither.
+    The resource compiler cannot read version.h, so gen_version_info.py parses it and writes
+    $(IntDir)version_info.rc (build/, untracked, regenerated each build) before ResourceCompile; the
+    exe's tracked .rc includes it. The numbers exist only in version.h.
+  -->
+  <Target Name="GenerateVersionInfo" BeforeTargets="ResourceCompile" Condition="'$(HbVersionComponent)'!=''">
+    <Exec Command="python &quot;$(SolutionDir)src\tools\scripts\gen_version_info.py&quot; --component $(HbVersionComponent) --description &quot;$(HbVersionDescription)&quot; --original-filename $(TargetName).exe --internal-name $(TargetName) --configuration $(Configuration) --output &quot;$(IntDir)version_info.rc&quot;" />
+  </Target>
 
 </Project>

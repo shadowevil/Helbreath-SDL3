@@ -36,6 +36,9 @@
   <PropertyGroup>
     <LocalDebuggerWorkingDirectory>$(SolutionDir)bin\server\</LocalDebuggerWorkingDirectory>
     <DebuggerFlavor>WindowsLocalDebugger</DebuggerFlavor>
+    <!-- Windows VERSIONINFO (HB-0814): see GenerateVersionInfo in common.props. -->
+    <HbVersionComponent>server</HbVersionComponent>
+    <HbVersionDescription>Helbreath: Silent Gods world server</HbVersionDescription>
   </PropertyGroup>
   <ItemDefinitionGroup>
     <ClCompile>
@@ -329,6 +332,9 @@
     <ClInclude Include="scripts\script_state.h" />
     <ClInclude Include="scripts\script_strings.h" />
     <ClInclude Include="scripts\script_text.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <ResourceCompile Include="server.rc" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="$(SolutionDir)src\shared\shared.vcxproj">

@@ -44,6 +44,9 @@
          The linker's default PDB name follows TargetName, so client_d.pdb / client.pdb. -->
     <TargetName Condition="'$(Configuration)'=='Debug'">client_d</TargetName>
     <TargetName Condition="'$(Configuration)'!='Debug'">client</TargetName>
+    <!-- Windows VERSIONINFO (HB-0814): see GenerateVersionInfo in common.props. -->
+    <HbVersionComponent>client</HbVersionComponent>
+    <HbVersionDescription>Helbreath: Silent Gods client</HbVersionDescription>
   </PropertyGroup>
   <ItemDefinitionGroup>
     <ClCompile>

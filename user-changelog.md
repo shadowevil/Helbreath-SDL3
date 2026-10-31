@@ -7,5 +7,7 @@
 - Grass grows less evenly: taller and shorter stretches, fuller and sparser meadows, lone blades beside thick clumps, and blades of mixed height within a tuft.
 - The old square patches of green and dry grass are gone from the maps; the living grass covers those meadows now.
 
+- The game and server programs show their name, version and publisher in Windows file properties, which makes antivirus less likely to flag them.
+
 **Fixed**
 - Gems, fish, logs and planks no longer claim to be gathering tools in their tooltips.

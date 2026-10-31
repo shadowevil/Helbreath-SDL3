@@ -2,3 +2,6 @@
 #define IDI_HELBREATH_ICON 1
 
 IDI_HELBREATH_ICON ICON "resources/helbreath.ico"
+
+// Windows VERSIONINFO, generated into the intermediate directory by gen_version_info.py (HB-0814).
+#include "version_info.rc"
