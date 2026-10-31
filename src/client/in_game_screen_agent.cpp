@@ -1650,7 +1650,7 @@ namespace hb::client
 				.add("goal_x", m_move_goal.x)
 				.add("goal_y", m_move_goal.y)
 				.add("path_len", m_path.size())
-				.add("reachable", !m_path.empty() && m_path.back() == m_move_goal)
+				.add("reachable", !m_path.empty() && m_path.back() == m_path_aim)
 				.add("source", m_agent_walk_source);
 		});
 		if (m_path.empty())

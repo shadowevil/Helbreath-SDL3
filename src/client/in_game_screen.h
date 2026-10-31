@@ -2080,7 +2080,8 @@ namespace hb::client
 		void face_cursor(int screen_x, int screen_y);
 		// Pathfind to the tile and adopt the result. Illusion's mirror is applied at the intent call sites only.
 		// Teleports are routed around unless the goal is one (HB-0348); a goal past one walks to the nearest tile
-		// short of it, as an unreachable or blocked goal walks to the nearest reachable tile (HB-0765).
+		// short of it, as an unreachable or blocked goal walks to the nearest reachable tile (HB-0765), unless that
+		// blocked goal is just past a teleport hemmed in by walls, which it walks onto (HB-0807).
 		void issue_move_to(int tile_x, int tile_y);
 		// HB-0400: whether the last issue_move_to toward `goal` ordered a walk (a path adopted, nothing locking the
 		// player) - read straight after it, never for an older order.
@@ -2095,11 +2096,17 @@ namespace hb::client
 		void note_path_footprint_changed(const map_object& object);
 		// Plans the order (regions first, then one search), then adopts the path or refuses the click.
 		void plan_move(const hb::shared::game::passability& map, hb::shared::game::tile_coord start);
+		// HB-0807: the teleport tile a click on unwalkable ground (m_move_goal) walks onto instead of stopping short of
+		// it (path_planner.h, teleport_snap_goal); empty plans the click as given. Reads the refreshed safe regions.
+		[[nodiscard]] std::optional<hb::shared::game::tile_coord> teleport_snap_aim(
+			hb::shared::game::tile_coord start) const;
 		// Takes the tiles changed since the last request into the pre-check's regions (chunk-local; no whole flood).
 		void refresh_path_regions();
 #ifdef DEF_CLAUDE_TESTING
-		// Keeps the request for the readout, hb_get_state's path and the journal's path_planned.
-		void record_path_plan(hb::shared::game::tile_coord start, const hb::shared::game::path_plan& plan);
+		// Keeps the request for the readout, hb_get_state's path and the journal's path_planned; `aim` is the tile
+		// planned to, the click unless the teleport snap moved it.
+		void record_path_plan(hb::shared::game::tile_coord start, hb::shared::game::tile_coord aim,
+		                      const hb::shared::game::path_plan& plan);
 #endif
 
 		// --- ILLUSION (spells.md 4.50 items 25-28): both halves read the local player's own statuses ---
@@ -2879,6 +2886,7 @@ namespace hb::client
 		double m_path_regions_ms = 0.0;       // what building both cost at map load
 		double m_path_region_update_ms = 0.0; // what the last refresh with changes to take in cost
 		std::deque<path_request_record> m_path_history;
+		hb::shared::game::tile_coord m_path_aim{}; // HB-0807: the last plan's goal tile, the click or its teleport snap
 #endif
 		bool m_mouse_held = false;
 		bool m_modal_was_up = false; // HB-0576: the last frame's modal state, to catch the frame one opens

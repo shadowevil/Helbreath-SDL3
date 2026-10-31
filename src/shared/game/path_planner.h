@@ -125,6 +125,24 @@ namespace hb::shared::game
 	                                                               tile_coord start, tile_coord goal, int width,
 	                                                               int height);
 
+	// HB-0807: how far (Chebyshev tiles) a click on unwalkable ground may lie from the teleport it snaps onto
+	inline constexpr int teleport_snap_radius = 3;
+
+	// One click to test for the teleport snap: both maps are the static shape, no occupants.
+	struct teleport_snap_request
+	{
+		const passability* terrain = nullptr;           // teleport tiles walkable, as they are on the ground
+		const passability* terrain_less_pads = nullptr; // the same with every teleport tile walled
+		const chunk_regions* safe_regions = nullptr;    // built from terrain_less_pads
+		tile_coord start;
+		tile_coord click;
+	};
+
+	// HB-0807: a click on unwalkable ground walks onto a teleport when that teleport's tile is strictly nearer the click
+	// than any walkable ground and any other cluster, lies within teleport_snap_radius of it, and its cluster touches
+	// the start's ground without crossing another. Empty: plan the click as given. A pad ringed by ground never snaps.
+	[[nodiscard]] std::optional<tile_coord> teleport_snap_goal(const teleport_snap_request& request);
+
 	// The step cost of walking `path` from `start`: what the bench compares across candidates.
 	[[nodiscard]] int walked_path_cost(tile_coord start, const std::vector<tile_coord>& path);
 

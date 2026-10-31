@@ -1,0 +1,24 @@
+{
+  "id": "HB-0809",
+  "summary": "Prune the single grass-tuft objects the grass shader replaces",
+  "status": "in_progress",
+  "severity": "medium",
+  "owner_area": "sql",
+  "target_patch": "next",
+  "tags": [
+    3,
+    14,
+    8
+  ],
+  "author": "user",
+  "created": "2026-10-31T15:30:09Z",
+  "updated": "2026-10-31T15:30:09Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0805"
+    ]
+  },
+  "body": "User (2026-10-31): \"We also need to prune the old grass objects that are singles\".\n\nThe 1999 maps scatter single grass-tuft objects (gameobject spawns) that the grass shader now makes redundant. Identify the grass-tuft types by their art, count the spawns per map, show the user a contact sheet to confirm, then delete them with a world migration (keyed by map, type and tile) and keep the catalog rows.\n"
+}
