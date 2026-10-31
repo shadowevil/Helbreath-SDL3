@@ -1,7 +1,7 @@
 {
   "id": "HB-0805",
   "summary": "Combine tiled flower object pieces into single baked objects",
-  "status": "in_review",
+  "status": "done",
   "severity": "medium",
   "owner_area": "client",
   "target_patch": "next",
@@ -12,9 +12,11 @@
   ],
   "author": "user",
   "created": "2026-10-31T04:04:23Z",
-  "updated": "2026-10-31T04:29:50Z",
+  "updated": "2026-10-31T04:30:58Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "75b9eac2"
+    ],
     "files": [],
     "tickets": [
       "HB-0803"
