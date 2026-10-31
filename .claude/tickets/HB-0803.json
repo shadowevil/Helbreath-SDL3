@@ -1,7 +1,7 @@
 {
   "id": "HB-0803",
   "summary": "Ground draw layer for gameobjects, flagged per display id on the client",
-  "status": "in_review",
+  "status": "done",
   "severity": "medium",
   "owner_area": "client",
   "target_patch": "next",
@@ -12,9 +12,11 @@
   ],
   "author": "user",
   "created": "2026-10-31T01:43:26Z",
-  "updated": "2026-10-31T03:37:22Z",
+  "updated": "2026-10-31T04:18:08Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "4005ca21"
+    ],
     "files": [
       "src/client/object_shadows.h"
     ],

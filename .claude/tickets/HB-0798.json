@@ -1,7 +1,7 @@
 {
   "id": "HB-0798",
   "summary": "Ringed Silent Gods logo on the main menu and loading screen",
-  "status": "in_review",
+  "status": "done",
   "severity": "medium",
   "owner_area": "client",
   "target_patch": "next",
@@ -12,9 +12,11 @@
   ],
   "author": "user",
   "created": "2026-10-30T21:02:47Z",
-  "updated": "2026-10-30T21:05:44Z",
+  "updated": "2026-10-31T04:18:07Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "4ffa1196"
+    ],
     "files": [
       ".claude/design/branding/silent_gods.md"
     ],
