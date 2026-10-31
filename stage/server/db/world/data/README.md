@@ -109,6 +109,9 @@ anything in this directory runs (a file may ask to run before the schema pass in
 | `0170_rename_marta.sql` | Creature 53 `shopkeeper_weapon` becomes `marta` (general-goods shopkeeper, `marta_shop`): the internal name, and her two enUS localization keys follow it (user, 2026-10-29). |
 | `0171_barracks_entrance_and_footprint.sql` | The authored dev overrides go live: the afarm barracks entrance teleports move (55,132 / 55,133 / 54,133 out; 55,131 and 54,132 in; 53,133 stays), and object type 56 gains footprint tiles (7,5), (7,6), (8,5) (user, 2026-10-29). |
 | `0172_elvine_barracks_entrance.sql` | The Elvine farm (efarm) barracks entrance takes Aresden's diagonal (user, 2026-10-29: "Match Elvine to Aresden"): 95,147 / 95,148 / 96,147 / 97,148 go and 95,149 goes in, to ebarrackslv1rm1 (28,43); 96,148 and 97,147 stay, so object 56's 0171 footprint no longer covers the teleports. |
+| `0173_silent_gods_statues.sql` | Sixteen statue props of Aresien and Eldiniel (gameobjects 1063-1078, display ids 1281-1296, category 3, footprint (0,0)) (HB-0799). |
+| `0174_silent_gods_statue_line.sql` | Places the sixteen statues on travelerzone (Crossroads) in one diagonal line (HB-0799). |
+| `0175_silent_gods_statue_spacing_and_footprint.sql` | Respaces the sixteen statues to one diagonal line stepping (-3,+3), (126,37) to (81,82), so the 1.5-tile bases never overlap, and gives each a plus-shaped footprint: (0,0) plus (1,0), (-1,0), (0,1), (0,-1) (HB-0799c, user, 2026-10-30). |
 
 **What 0005 changed** (HB-0152): ten teleports and one start point aimed at tiles the server refuses
 (`map_service::resolve_spawn`: out of bounds or blocked), all three inherited from the 1999 map
