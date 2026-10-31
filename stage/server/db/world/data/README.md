@@ -114,6 +114,7 @@ anything in this directory runs (a file may ask to run before the schema pass in
 | `0175_silent_gods_statue_spacing_and_footprint.sql` | Respaces the sixteen statues to one diagonal line stepping (-3,+3), (126,37) to (81,82), so the 1.5-tile bases never overlap, and gives each a plus-shaped footprint: (0,0) plus (1,0), (-1,0), (0,1), (0,-1) (HB-0799c, user, 2026-10-30). |
 | `0176_remove_silent_gods_statue_spawns.sql` | Deletes the sixteen statue `gameobject_spawns` (gameobjects 1063-1078) on travelerzone; the catalog rows and footprints stay for re-placing with the dev placement dialog (HB-0799d, user, 2026-10-30). |
 | `0177_author_dev_object_placements.sql` | The user's dev Object Editor placements become data (HB-0802, user, 2026-10-30): five ground-pad types (gameobjects 1079-1083, display ids 1297-1301, category 3, no footprint) and seventeen placements - eleven on travelerzone, one on afarm, five on aresdencity - statues using types 1063-1078. |
+| `0178_flower_beds_as_whole_objects.sql` | Flower beds become whole ground objects (HB-0805, user, 2026-10-30): 52 types (gameobjects 1084-1135, display ids 1537-1588, category 4, no footprint), 8,443 decal piece spawns deleted (keyed by map, type, x, y) and 1,557 bed spawns placed; 171 flower/leaf/tree spawns on bed tiles stay. |
 
 **What 0005 changed** (HB-0152): ten teleports and one start point aimed at tiles the server refuses
 (`map_service::resolve_spawn`: out of bounds or blocked), all three inherited from the 1999 map
