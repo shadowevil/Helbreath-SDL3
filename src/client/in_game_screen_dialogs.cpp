@@ -81,6 +81,7 @@ namespace hb::client
 		                                             "object_editor.clear_yes", "object_editor.clear_no", {}},
 		                                [this](bool confirmed, bool) { on_footprint_clear_confirm(confirmed); }); });
 		m_footprint_overrides.load(m_context.asset_root / dev_directory / object_footprints_local_file);
+		m_display_footprints.load(m_context.asset_root / dev_directory / object_display_footprints_local_file);
 		// HB-0802: the dev placements (injected once the map is ready) and the pivot overrides (applied to the art now)
 		m_dev_placements.load(m_context.asset_root / dev_directory / object_placements_local_file);
 		m_dev_injected_map.reset();

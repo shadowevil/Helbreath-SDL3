@@ -694,7 +694,7 @@ namespace hb::client
 			nlohmann::json footprint = nlohmann::json::array();
 			if (has_pick)
 			{
-				for (const hb::shared::game::footprint_offset& tile : type_footprint(picked->second.gameobject_id))
+				for (const hb::shared::game::footprint_offset& tile : object_footprint(picked->second))
 				{
 					footprint.push_back(nlohmann::json::array({static_cast<int>(tile.dx), static_cast<int>(tile.dy)}));
 				}
@@ -801,8 +801,14 @@ namespace hb::client
 				{"target_tile", has_pick ? nlohmann::json::array({picked->second.tile_x, picked->second.tile_y})
 				                         : nlohmann::json(nullptr)},
 				{"footprint", std::move(footprint)},
-				{"footprint_edited", has_pick && m_footprint_overrides.find(picked->second.gameobject_id) != nullptr},
+				// HB-0802: a not-authored placement's footprint is keyed by its art
+				{"footprint_by_display", picked_footprint_by_display()},
+				{"footprint_edited",
+				 has_pick && (picked_footprint_by_display()
+				                  ? m_display_footprints.find(picked->second.display_id) != nullptr
+				                  : m_footprint_overrides.find(picked->second.gameobject_id) != nullptr)},
 				{"footprint_override_count", m_footprint_overrides.count()},
+				{"display_footprint_count", m_display_footprints.count()},
 				{"unsaved_ids", object_shadows::session_edited_ids()}};
 		}
 		// HB-0753 / HB-0754: the tile editor's mode, whether the server's table arrived, and the saved override count

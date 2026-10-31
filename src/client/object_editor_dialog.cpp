@@ -120,15 +120,20 @@ namespace hb::client
 	}
 
 	void object_editor_dialog::configure(std::uint16_t display_id, std::uint32_t gameobject_id, std::size_t placements,
-	                                     double time01)
+	                                     double time01, bool by_display)
 	{
 		m_has_target = true;
 		m_display_id = display_id;
 		m_gameobject_id = gameobject_id;
 		m_placements = placements;
+		m_footprint_by_display = by_display;
 		m_heading = lang::format("shadow_editor.target", {std::to_string(m_display_id)});
-		m_type_text = lang::format("object_editor.footprint_type",
-		                           {std::to_string(m_gameobject_id), std::to_string(m_display_id), std::to_string(m_placements)});
+		m_type_text = by_display
+		                  ? lang::format("object_editor.footprint_display",
+		                                 {std::to_string(m_display_id), std::to_string(m_placements)})
+		                  : lang::format("object_editor.footprint_type", {std::to_string(m_gameobject_id),
+		                                                                  std::to_string(m_display_id),
+		                                                                  std::to_string(m_placements)});
 		m_status.clear();
 		m_time.set_value(static_cast<float>(time01));
 		m_time_text = time_text(m_time.value());
@@ -327,6 +332,11 @@ namespace hb::client
 	{
 		m_footprint = view;
 		rebuild_footprint_text();
+	}
+
+	std::string_view object_editor_dialog::footprint_revert_label() const
+	{
+		return lang::get(m_footprint_by_display ? "object_editor.footprint_revert_art" : "object_editor.footprint_revert");
 	}
 
 	void object_editor_dialog::rebuild_footprint_text()
@@ -805,7 +815,7 @@ namespace hb::client
 		label.draw_text_centered(target, m_status, area.x, area.width, y, ui_colors::panel_hint);
 
 		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
-		m_revert_type.render(target, buttons, ctx.dialog_button_faces(), lang::get("object_editor.footprint_revert"));
+		m_revert_type.render(target, buttons, ctx.dialog_button_faces(), footprint_revert_label());
 		m_clear.render(target, buttons, ctx.dialog_button_faces(), lang::get("object_editor.footprint_clear"));
 		m_footprint_close.render(target, buttons, ctx.dialog_button_faces(), lang::get("shadow_editor.close"));
 	}
@@ -999,7 +1009,7 @@ namespace hb::client
 		}
 		if (footprint_page())
 		{
-			add_widget(out, "footprint_revert", widget_kind::button, lang::get("object_editor.footprint_revert"),
+			add_widget(out, "footprint_revert", widget_kind::button, footprint_revert_label(),
 			           m_revert_type.bounds(), m_revert_type.enabled());
 			add_widget(out, "footprint_clear", widget_kind::button, lang::get("object_editor.footprint_clear"),
 			           m_clear.bounds(), m_clear.enabled());

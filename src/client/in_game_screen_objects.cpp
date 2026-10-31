@@ -101,6 +101,33 @@ namespace hb::client
 		return m_context.content.object_footprint_of(gameobject_id);
 	}
 
+	std::span<const game::footprint_offset> in_game_screen::object_footprint(const map_object& object) const
+	{
+#ifdef DEF_CLAUDE_TESTING
+		if (object.dev_placed)
+		{
+			return display_footprint(object.display_id, object.gameobject_id);
+		}
+#endif
+		return type_footprint(object.gameobject_id);
+	}
+
+#ifdef DEF_CLAUDE_TESTING
+	std::span<const game::footprint_offset> in_game_screen::display_footprint(std::uint16_t display_id,
+	                                                                          std::uint32_t type) const
+	{
+		if (const footprint_override* edited = m_display_footprints.find(display_id))
+		{
+			return edited->tiles; // HB-0802: the art's own dev footprint comes before the seen type's
+		}
+		if (type == 0)
+		{
+			return {};
+		}
+		return type_footprint(type);
+	}
+#endif
+
 	void in_game_screen::block_object_tiles([[maybe_unused]] std::uint32_t object_id, map_object& object)
 	{
 		if (object.depleted && !object.felled)
@@ -108,7 +135,7 @@ namespace hb::client
 			return; // HB-0645: a depleted node fading out blocks nothing (a footprint refresh must not restore it)
 		}
 		// HB-0750: a felled tree keeps its tiles blocked through its fade and as a stump (user: the tile stays blocked)
-		const std::span<const game::footprint_offset> tiles = type_footprint(object.gameobject_id);
+		const std::span<const game::footprint_offset> tiles = object_footprint(object);
 		object.footprint.assign(tiles.begin(), tiles.end());
 		if (object.footprint.empty())
 		{

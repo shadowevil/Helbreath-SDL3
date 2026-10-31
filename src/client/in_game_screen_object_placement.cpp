@@ -22,6 +22,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <limits>
+#include <span>
 #include <string>
 #include <unordered_set>
 #include <vector>
@@ -318,6 +319,7 @@ namespace hb::client
 			map_object& object = m_map_objects[object_id];
 			object = map_object{placement.display_id, placement.x, placement.y, placement.gameobject_id_hint.value_or(0),
 			                    {}};
+			object.dev_placed = true; // its art's display-id footprint, if any, before the hinted type's
 			block_object_tiles(object_id, object);
 			m_dev_object_ids.push_back(object_id);
 		}
@@ -401,14 +403,15 @@ namespace hb::client
 		{
 			return;
 		}
-		// the armed card's art, or the object being moved (its own type's footprint)
+		// the armed card's art and the tiles a placement of it blocks (its display-id footprint, else its known type's),
+		// or the object being moved and its own
 		std::uint16_t display_id = m_dev_armed_display_id;
-		std::optional<std::uint32_t> type = known_type_of(display_id);
+		std::span<const game::footprint_offset> footprint =
+			display_footprint(display_id, known_type_of(display_id).value_or(0));
 		if (const auto moving = m_map_objects.find(m_dev_moving_object); m_dev_moving_object != 0 && moving != m_map_objects.end())
 		{
 			display_id = moving->second.display_id;
-			type = moving->second.gameobject_id != 0 ? std::optional<std::uint32_t>(moving->second.gameobject_id)
-			                                         : std::nullopt;
+			footprint = object_footprint(moving->second);
 		}
 		const game::tile_coord tile = tile_at_screen(m_context.mouse_x, m_context.mouse_y);
 		if (display_id == 0 || !m_map.in_bounds(tile.x, tile.y))
@@ -416,14 +419,10 @@ namespace hb::client
 			return;
 		}
 		draw_object_ghost(target, display_id, tile, world_colors::placement_ghost_valid, extra_seconds);
-		// the tiles it would block, when the client knows its type
-		if (type.has_value())
+		for (const game::footprint_offset& offset : footprint)
 		{
-			for (const game::footprint_offset& offset : type_footprint(*type))
-			{
-				draw_tile_outline(target, tile.x + offset.dx, tile.y + offset.dy, world_colors::debug_footprint_tile,
-				                  no_hover_inset);
-			}
+			draw_tile_outline(target, tile.x + offset.dx, tile.y + offset.dy, world_colors::debug_footprint_tile,
+			                  no_hover_inset);
 		}
 	}
 

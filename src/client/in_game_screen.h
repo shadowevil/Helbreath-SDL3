@@ -143,6 +143,9 @@ namespace hb::client
 		bool placed = false;
 		bool placed_yours = false;
 		double placed_remaining_seconds = 0.0;
+#ifdef DEF_CLAUDE_TESTING
+		bool dev_placed = false; // HB-0802: a dev placement; a display-id footprint of its art comes first
+#endif
 	};
 
 	// One row of the object hover-cursor table: an interaction (action + its kind) and the cursor frame it shows.
@@ -2265,6 +2268,10 @@ namespace hb::client
 		void toggle_footprint_tile(int x, int y);
 		// re-blocks every streamed placement of the type from its current footprint (an override changed)
 		void reapply_type_footprint(std::uint32_t gameobject_id);
+		// re-blocks every dev placement of the art (its display-id footprint changed)
+		void reapply_display_footprint(std::uint16_t display_id);
+		// the set the picked object's footprint edits go to: a dev placement's by display id, else its type's
+		[[nodiscard]] bool picked_footprint_by_display() const;
 		void push_footprint_view();
 		void revert_footprint_type();
 		void ask_footprint_clear();
@@ -2277,6 +2284,8 @@ namespace hb::client
 		// one tile's 1 px outline inset by `inset` px (the tile editor's pad marks share it)
 		void draw_tile_outline(renderer& target, int tile_x, int tile_y, const color& ink, int inset);
 		object_footprint_overrides m_footprint_overrides;
+		// HB-0802: the not-authored placements' footprints, by display id; before the seen-type fallback
+		object_footprint_overrides m_display_footprints{footprint_key::display};
 
 		// HB-0802, the Object Editor's Place and Pivot tabs (in_game_screen_object_placement.cpp). Dev placements are
 		// map objects only this client has: ids from dev_object_id_base up, never sent to the server (object_interaction
@@ -2588,6 +2597,13 @@ namespace hb::client
 		// The tiles a type blocks: the cache's rows, or (DEF_CLAUDE_TESTING) the Object Editor's override of them.
 		[[nodiscard]] std::span<const hb::shared::game::footprint_offset> type_footprint(
 			std::uint32_t gameobject_id) const;
+		// The tiles one object blocks: its type's, or (DEF_CLAUDE_TESTING, HB-0802) a dev placement's display-id footprint.
+		[[nodiscard]] std::span<const hb::shared::game::footprint_offset> object_footprint(const map_object& object) const;
+#ifdef DEF_CLAUDE_TESTING
+		// What a dev placement of this art blocks: the display-id footprint, else the seen type's (`type`, 0 = none).
+		[[nodiscard]] std::span<const hb::shared::game::footprint_offset> display_footprint(std::uint16_t display_id,
+		                                                                                    std::uint32_t type) const;
+#endif
 		// Sets the type's footprint at the object's anchor and keeps the copy on the object.
 		void block_object_tiles(std::uint32_t object_id, map_object& object);
 		// Clears exactly the copy the object holds (ref-counted, so a tile another object blocks stays blocked).
@@ -2616,6 +2632,9 @@ namespace hb::client
 #endif
 		// HB-0341: walk-behind columns by type, (gameobject_id << 16) | display_id; refresh_object_footprints clears
 		static constexpr int depth_column_key_display_bits = 16; // display ids are u16
+		// HB-0802: a dev placement's columns, apart from a server object of the same type and art (type ids are u32,
+		// so the key's top bit is never theirs)
+		static constexpr std::uint64_t depth_column_key_dev_flag = std::uint64_t{1} << 63;
 		std::unordered_map<std::uint64_t, object_depth_columns> m_object_depth_columns;
 		// this frame's large objects in view, in draw order (collect_walk_behind_occluders)
 		std::vector<walk_behind_occluder> m_walk_behind_occluders;

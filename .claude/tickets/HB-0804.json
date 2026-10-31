@@ -1,0 +1,27 @@
+{
+  "id": "HB-0804",
+  "summary": "Teleport does not fire under a dev-placed ground pad (afarm)",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    2,
+    4,
+    8
+  ],
+  "author": "user",
+  "created": "2026-10-31T03:45:36Z",
+  "updated": "2026-10-31T03:52:03Z",
+  "links": {
+    "commits": [
+      "8fbce6b0"
+    ],
+    "files": [],
+    "tickets": [
+      "HB-0802",
+      "HB-0803"
+    ]
+  },
+  "body": "User report (2026-10-30): \"When I placed a gameobject over the teleport tiles, it doesn't teleport me? Aresden Farm\"\n\nRepro (user's client): dev placement (HB-0802) of pad display id 1297 at afarm (45,101), not authored, ground draw layer (HB-0803). The player stands on the pad over the teleport tiles (the debug overlay shows them) and is not teleported.\n\nFacts so far: the placement has no gameobject_id_hint, so it should block nothing; dev objects are never sent to the server. Unknown: whether the teleport fires on those tiles with the pad removed, and how a teleport is triggered (server on step vs client request).\n"
+}
