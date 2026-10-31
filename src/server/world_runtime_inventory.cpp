@@ -157,6 +157,7 @@ namespace hb::server
 		{
 			return; // a dead player cannot change equipment - only revive
 		}
+		interrupt_gathering(session); // equipping anything ends a herb pick (HB-0815)
 		namespace game = hb::shared::game;
 		// the item's equip_position (14 for any ring); the slot it ends up in is resolve_equip_target's
 		const auto equip_slot_of = [&](const hb::shared::net::inventory_item& item) -> std::uint8_t
@@ -319,6 +320,7 @@ namespace hb::server
 		{
 			return; // a dead player cannot change equipment - only revive
 		}
+		interrupt_gathering(session); // and so does unequipping (HB-0815)
 		const auto found = find_inventory_item(session, request.guid);
 		if (found == session.inventory.end() || found->location != location_equipped)
 		{

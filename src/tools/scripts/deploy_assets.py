@@ -139,7 +139,7 @@ def deploy_server(destination: Path) -> None:
 	# HB-0582: DEV-only server files (the test spawns file). The server reads them on a DEV build only; the demo
 	# package copies an explicit file list and never takes this folder.
 	robo(STAGE / "server" / "dev", destination / "dev", ["/MIR"])
-	# HB-0751: authored server data files (holidays.json), read from <assets>/data at world boot.
+	# HB-0751: authored server data files (holidays.json, HB-0815 herb_ground.json written by grass_painter/export_grass.py), read from <assets>/data at world boot.
 	# HB-0794: data/statistics is runtime-written (the player statistics), so the mirror neither copies nor purges it.
 	robo(STAGE / "server" / "data", destination / "data", ["/MIR", "/XD", "statistics"])
 	# The MySQL client runtime (external/mysql/mysql.props says why it is not copied by the build).

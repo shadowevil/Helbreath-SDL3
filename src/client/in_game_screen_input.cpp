@@ -529,6 +529,7 @@ namespace hb::client
 			// (the nudged plate still names that tile); the same move a click on the tile issues
 			if (const placed_label* label = ground_label_at(incoming.x, incoming.y); label != nullptr)
 			{
+				cancel_herb_gather_for_click(); // HB-0815 A.5: a ground click stops the pick first
 				issue_move_to(label->tile_x, label->tile_y);
 				return;
 			}
@@ -562,16 +563,25 @@ namespace hb::client
 			if (const std::uint32_t object_id = interactive_object_past_self(incoming.x, incoming.y, self.on_sprite);
 			    object_id != 0)
 			{
+				// HB-0815 (PM ruling): a click on the plant in hand is ignored and the pick goes on; any other object's
+				// request the server answers by stopping the pick itself
+				if (object_id == m_herb_gather_object_id)
+				{
+					m_left_held = false; // nor does holding the button follow the cursor off the plant
+					return;
+				}
 				begin_object_use(object_id);
 				return;
 			}
 			// clicking your OWN character (silhouette, sprite box or foot tile) initiates a pickup, never a move.
 			if (self.on_sprite || pointer_on_self(incoming.x, incoming.y))
 			{
+				cancel_herb_gather_for_click(); // HB-0815 A.5: a self click stops the pick first
 				m_pickup_held = true; // hold to keep picking up (drains the tile's stack top-down)
 				begin_pickup();
 				return;
 			}
+			cancel_herb_gather_for_click(); // HB-0815 A.5: a ground click stops the pick first
 			m_pending_attack_id = 0;   // a plain ground click clears any queued attack
 			m_attack_target_id = 0;    // ...and disengages the hold-to-attack target
 			m_pending_interact_id = 0; // ...and abandons a walk-to-talk intent (the player changed their mind)
@@ -634,6 +644,8 @@ namespace hb::client
 				return;
 			}
 			// a right click on your own character also initiates a pickup (consumed, never a facing/move)
+			// HB-0815 A.5: a right click on self or the ground is a world click the server does not see as an action
+			cancel_herb_gather_for_click();
 			if (right_self.on_sprite || pointer_on_self(incoming.x, incoming.y))
 			{
 				m_pickup_held = true; // hold to keep picking up (drains the tile's stack top-down)

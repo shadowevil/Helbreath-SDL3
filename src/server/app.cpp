@@ -661,6 +661,9 @@ namespace hb::server
 			check(world_runtime::self_test_trees(world, maps),
 			      "trees: Hatchet gates, strikes per log by skill, the shared log, the fell and the return in place, "
 			      "and the region rebuild cost");
+			check(world_runtime::self_test_herbs(world, maps),
+			      "herbs: the pools per group, the cap, the fill and spacing, berry clusters, claims, the respawn in "
+			      "area, the wire, every gate and cancel, the roll, the yield, the gain and the viewers' bundle");
 			check(world_runtime::self_test_placed_objects(world, maps),
 			      "placed objects: placement refusals, the object and its lifetime on the wire, one per owner with the 5 s "
 			      "tail, Despawn, and expiry on the tick");
@@ -1036,6 +1039,8 @@ namespace hb::server
 		runtime.set_test_spawns_file(test_spawns); // every content reload re-reads it (HB-0582)
 		// HB-0751: the authored holiday windows; the world re-checks the date every minute and tells its clients.
 		runtime.load_holiday_schedule(assets_dir / holiday_schedule::directory_name / holiday_schedule::file_name);
+		// HB-0815: the grass tile ids the herb spawner reads, beside holidays.json.
+		runtime.load_herb_ground(assets_dir / herb_ground_directory / herb_ground_file_name);
 		// HB-0794: the per-player statistics, <assets>/data/statistics/players; deploy_assets.py leaves statistics alone.
 		runtime.open_player_statistics(player_statistics_store::directory_under(assets_dir));
 		// The hot reload (HB-0262): the loop asks this every few seconds and swaps a changed config between ticks.

@@ -624,6 +624,7 @@ namespace hb::server
 			{
 				interrupt_station_use(victim); // and a station use (HB-0661): a real hit stops the craft; a DoT tick does not
 				interrupt_fishing(victim);     // and reels in a line, by the same rule (HB-0715)
+				interrupt_gathering(victim);   // and stops a herb pick (HB-0815)
 			}
 			// Every blow funnels through here, so a flinching one breaks the cast once, here (spells.md 4.35a2), with
 			// a notice (4.35f), and before the health lands so a lethal blow cancels exactly once.
@@ -947,6 +948,7 @@ namespace hb::server
 		}
 		interrupt_station_use(session); // swinging ends a station use (HB-0661)
 		interrupt_fishing(session);     // and a line (HB-0715)
+		interrupt_gathering(session);   // and a herb pick (HB-0815)
 		// A status that blocks attacking answers with status_forbids; the two refusals above stay silent,
 		// since the client already renders those states.
 		const status_gates attack_gates = gates_of(session.statuses);

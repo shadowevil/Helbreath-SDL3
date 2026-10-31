@@ -4,6 +4,7 @@
 #include "shared/game/map_file.h"
 #include "shared/game/map_repository.h"
 #include "shared/game/pathfinding.h"
+#include "shared/game/profession.h"
 #include "shared/game/spawn.h"
 #include "shared/net/cache_catalog_columns.h"
 #include "shared/net/cache_service.h"
@@ -883,6 +884,25 @@ namespace hb::server
 		const gameobject_definition* definition = gameobject_of(gameobject_id);
 		const int use_range = definition != nullptr && definition->use_rule.has_value() ? definition->use_rule->use_range : 0;
 		return add_runtime_object(map_id, gameobject_id, x, y, use_range);
+	}
+
+	std::optional<std::uint32_t> map_service::place_herb_node(std::int64_t map_id, std::int64_t gameobject_id, int x,
+	                                                          int y)
+	{
+		const gameobject_definition* definition = gameobject_of(gameobject_id);
+		const loaded_map* entry = active_of(map_id);
+		if (definition == nullptr || !definition->herb_id.has_value() || entry == nullptr ||
+		    !footprint_tiles_free(map_id, *definition, x, y))
+		{
+			return std::nullopt;
+		}
+		const bool anchored = std::ranges::any_of(entry->runtime_objects, [x, y](const map_object_instance& object)
+		                                          { return object.x == x && object.y == y; });
+		if (anchored)
+		{
+			return std::nullopt;
+		}
+		return add_runtime_object(map_id, gameobject_id, x, y, hb::shared::game::herb_gather_range_tiles);
 	}
 
 	std::optional<std::uint32_t> map_service::add_runtime_object(std::int64_t map_id, std::int64_t gameobject_id, int x,

@@ -179,6 +179,8 @@ namespace hb::client::item_text
 			return lang::localized("item.material.rock");
 		case hb::shared::game::material_type::gemstone:
 			return lang::localized("item.material.gemstone");
+		case hb::shared::game::material_type::plant:
+			return lang::localized("item.material.plant");
 		case hb::shared::game::material_type::none:
 		default:
 			return {};

@@ -284,6 +284,7 @@
     <ClCompile Include="ground_ring.cpp" />
     <ClCompile Include="world_label.cpp" />
     <ClCompile Include="in_game_screen_fishing.cpp" />
+    <ClCompile Include="in_game_screen_herbs.cpp" />
     <ClCompile Include="in_game_screen_grass.cpp" />
     <!-- The grass bake: optimized even in Debug, as stb_vorbis.c above. Set for the per-frame fill (HB-0742 audit:
          4.6 to 1.5-1.8 ms), which moved to the GPU (HB-0745); the chunk bake on its workers keeps it. /O2

@@ -192,6 +192,13 @@ namespace hb::shared::game
 			m_hold_extra = extra_periods;
 		}
 
+		// HB-0815: ends an open-ended frame hold now. The held frame finishes its current period, then the rest of the
+		// action plays out at its normal pace. No-op without a hold.
+		void release_frame_hold();
+
+		// Seconds until the current one-shot action finishes (any frame hold included); 0 once it has.
+		[[nodiscard]] double action_seconds_left() const;
+
 		// The continuous (fractional) frame position of the current action: elapsed / frame_period, IGNORING
 		// any frame hold. Drives the dash slide so the player arrives exactly as a chosen frame appears.
 		[[nodiscard]] double animation_phase() const;

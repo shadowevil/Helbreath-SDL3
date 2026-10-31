@@ -118,6 +118,7 @@ namespace hb::shared::game
 		paper = 9,   // scrolls (HB-0524)
 		rock = 10,   // non-metal mined matter (coal)
 		gemstone = 11, // cut or raw gemstone (crystal, ruby, ...)
+		plant = 12,    // a picked herb: flower, root, berry or mushroom (HB-0815)
 		// chain, plate, ... added as items need them
 	};
 
@@ -178,6 +179,7 @@ namespace hb::shared::game
 		ore = 35,             // resource, a mined ore or coal; the metal, if any, is the material
 		log = 36,             // resource, a log cut from a tree by Wood Gathering (HB-0750)
 		plank = 37,           // resource, wooden planks made from logs (HB-0750)
+		herb = 38,            // resource, a wild plant picked by Herbalism (HB-0815)
 		// sword, axe, plate, ... added as items need them
 	};
 

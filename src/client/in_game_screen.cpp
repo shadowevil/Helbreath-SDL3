@@ -392,6 +392,7 @@ namespace hb::client
 		m_bobbers.clear();   // HB-0715: and the line; cleared first, so disarming sends no cancel down a dead link
 		end_fishing(false);
 		m_fishing_interrupt_hold = 0.0; // a held notice dies with the link too
+		reset_herb_gather();            // HB-0815: and a pick in hand
 		stop_object_loops();            // update() stops here, so the held loops would play on
 		hold_cooking_loop(false);
 		m_phase = phase::disconnected;
@@ -483,6 +484,7 @@ namespace hb::client
 		m_bobbers.clear();         // ...and the bobbers on its water (HB-0715)
 		m_fishing_seq = 0;         // a fresh session counts its fishing events from the start
 		m_fishing_has_last = false;
+		reset_herb_gather();       // HB-0815: a fresh session has no pick in hand
 		m_predicted_shots.clear(); // and our draws awaiting their answers
 		// The inventory is character-wide: cleared on entry, never on a warp.
 		m_owned_items.clear();
@@ -562,6 +564,7 @@ namespace hb::client
 		cancel_placing_object(true);   // HB-0660: and an armed placement
 		end_fishing(false);            // HB-0715: and an armed rod; the server ends the line
 		m_bobbers.clear();             // every bobber lay on the map just left
+		reset_herb_gather();           // HB-0815: and the plant being picked; the server ends the pick
 		close_object_window_dialogs(); // HB-0661: and an open station (the movement lock goes with it)
 		// Snap to the destination behind full black, then drop the old map's AOI; the buffered new AOI is
 		// flagged for replay, which drains in this same frame's pump before the draw.
@@ -1191,6 +1194,16 @@ namespace hb::client
 		// HB-0767: a pad or a teleport spell refused while the jail lock runs
 		case hb::shared::net::notice_code::map_locked:
 			id = "world.notice.map_locked";
+			break;
+		// HB-0815 herbalism (73 / 74 / 75): a refused pick
+		case hb::shared::net::notice_code::herb_weapon_equipped:
+			id = "world.notice.herb_weapon_equipped";
+			break;
+		case hb::shared::net::notice_code::herb_bag_full:
+			id = "world.notice.herb_bag_full";
+			break;
+		case hb::shared::net::notice_code::herb_in_use:
+			id = "world.notice.herb_in_use";
 			break;
 		case hb::shared::net::notice_code::none:
 		default:
@@ -2201,6 +2214,7 @@ namespace hb::client
 		refresh_cooking_view(step_seconds); // HB-0661: the open station's bag counts, craft and despawn clock
 		update_jail_timer(step_seconds);    // HB-0767: the own jail countdown
 		update_fishing(step_seconds);       // HB-0715: the rod's disarm checks, the bobbers and their clocks
+		update_herb_gathering(step_seconds); // HB-0815: the held "you stop gathering" line
 		update_object_loops();              // HB-0715: the object_sounds.json loops in hearing range
 
 

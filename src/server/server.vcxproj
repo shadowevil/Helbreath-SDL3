@@ -147,6 +147,9 @@
     <ClCompile Include="world_runtime_resources.cpp" />
     <ClCompile Include="world_runtime_rocks.cpp" />
     <ClCompile Include="world_runtime_self_test_rocks.cpp" />
+    <ClCompile Include="herb_spawner.cpp" />
+    <ClCompile Include="world_runtime_herbs.cpp" />
+    <ClCompile Include="world_runtime_self_test_herbs.cpp" />
     <ClCompile Include="world_runtime_self_test_professions.cpp" />
     <ClCompile Include="world_runtime_trees.cpp" />
     <ClCompile Include="world_runtime_self_test_trees.cpp" />
@@ -236,6 +239,7 @@
     <ClInclude Include="leveling.h" />
     <ClInclude Include="map_service.h" />
     <ClInclude Include="rock_spawner.h" />
+    <ClInclude Include="herb_spawner.h" />
     <ClInclude Include="named_columns.h" />
     <ClInclude Include="npc.h" />
     <ClInclude Include="pending_entries.h" />

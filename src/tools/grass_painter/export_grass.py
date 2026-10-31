@@ -4,6 +4,9 @@
 
 Default output: build/grass_painter/grass_tiles.json (nothing is put into a .hba here).
 
+HB-0815: also writes stage/server/data/herb_ground.json (the durable server source; --herb-out overrides): the same
+tile selection, limited to tiles whose grass mask covers >= 500 of 1024 pixels. deploy_assets.py --side server ships it.
+
 Which tiles are written (the painter's own rule, grass_data.grass_model.tile_info / app.js grows()):
 - a painted mask (painted_grass.json) always wins, with its optional Dense layer;
 - otherwise the classifier's mask, only when confidence >= 75 % (grass_classify.QUALIFY) and a mask exists, after
@@ -14,7 +17,7 @@ Layout (authored-JSON rule: tab indent, no empty lines, LF): version, look (copi
 object_displacement ({"default": 0, "objects": [{"display_id": n, "weight": w}]}, weight 0..1 scaling push strength
 only; OFF by default: only the weights the user authored in the painter are written, zeros omitted),
 object_intrusion ({"default": 1, "objects": [{"display_id": n, "scale": 0}]}, HB-0808: the flower beds and, HB-0809, the
-baked grass patches opt out of grass growing over object edges), then tiles, one tile per line sorted by id: {"id": n, "rows": [32 hex rows]} or {"id": n, "full": true}, plus optional
+baked grass patches and, HB-0815, the herb plants (display ids 1589-1619) opt out of grass growing over object edges), then tiles, one tile per line sorted by id: {"id": n, "rows": [32 hex rows]} or {"id": n, "full": true}, plus optional
 "dense": [32 hex rows]. A "full" tile means every pixel grows grass.
 
 view = the painter's view-option defaults: colour ("stretch" or "root"), decals ("object" sorts and occludes like the
@@ -46,7 +49,16 @@ FLOWER_BED_DISPLAY_IDS = range(1537, 1589)
 # HB-0809: the baked grass patches are grass art already (user, 2026-10-31: opt out like the beds)
 GRASS_PATCH_DISPLAY_IDS = (63, 67, 68, 69, 420, 421, 422, 423, 424, 528, 529, 530, 531, 532, 533, 534, 535, 536, 537,
 	538, 539, 540, 541, 542, 543, 544, 545, 575, 576, 577, 578, 579, 580, 956, 957, 959, 960, 961, 962)
-NO_INTRUSION_DISPLAY_IDS = sorted(set(FLOWER_BED_DISPLAY_IDS) | set(GRASS_PATCH_DISPLAY_IDS))
+# HB-0815: herb plants are upright object-layer plants; grass does not grow over their edges (PM ruling 2026-10-31)
+HERB_DISPLAY_IDS = range(1589, 1620)
+NO_INTRUSION_DISPLAY_IDS = sorted(set(FLOWER_BED_DISPLAY_IDS) | set(GRASS_PATCH_DISPLAY_IDS) | set(HERB_DISPLAY_IDS))
+# HB-0815: the server's notion of grass (herbalism_contracts.md C.1): tiles whose grass mask covers >= 500 of 1024 pixels
+HERB_GROUND_VERSION = 1
+HERB_GROUND_MIN_SHARE_PERMILLE = 500
+TILE_PIXELS = 1024
+HERB_GROUND_MIN_PIXELS = TILE_PIXELS * HERB_GROUND_MIN_SHARE_PERMILLE // 1000
+# the durable source (deploy_assets.py mirrors stage/server/data to <server assets>/data)
+DEFAULT_HERB_OUT = os.path.abspath(os.path.join(TOOL_DIR, "..", "..", "..", "stage", "server", "data", "herb_ground.json"))
 
 
 class result_loader(gd.grass_model):
@@ -64,6 +76,10 @@ def has_pixels(rows):
 	return any(r != EMPTY_ROW for r in rows)
 
 
+def mask_pixels(rows):
+	return sum(bin(int(r, 16)).count("1") for r in rows)
+
+
 def intersect_rows(dense, rows):
 	# Dense only counts where grass is set (app.js layeredMask)
 	return ["{:08x}".format(int(d, 16) & int(r, 16)) for d, r in zip(dense, rows)]
@@ -72,6 +88,7 @@ def intersect_rows(dense, rows):
 def main():
 	parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 	parser.add_argument("--out", default=DEFAULT_OUT)
+	parser.add_argument("--herb-out", default=DEFAULT_HERB_OUT, help="herb_ground.json (default: stage/server/data)")
 	args = parser.parse_args()
 	started = time.perf_counter()
 	build_root = os.path.dirname(os.path.abspath(gd.CACHE_DIR))
@@ -153,6 +170,17 @@ def main():
 	with open(args.out, "w", encoding="utf-8", newline="\n") as handle:
 		handle.write(text)
 	size = len(text.encode("utf-8"))
+
+	herb_tiles = sorted(tid for tid, rows in chosen.items() if mask_pixels(rows) >= HERB_GROUND_MIN_PIXELS)
+	herb_lines = ["{", '\t"version": {},'.format(HERB_GROUND_VERSION),
+		'\t"min_share_permille": {},'.format(HERB_GROUND_MIN_SHARE_PERMILLE), '\t"tiles": {}'.format(json.dumps(herb_tiles)), "}"]
+	herb_text = "\n".join(herb_lines) + "\n"
+	json.loads(herb_text)
+	os.makedirs(os.path.dirname(os.path.abspath(args.herb_out)), exist_ok=True)
+	with open(args.herb_out, "w", encoding="utf-8", newline="\n") as handle:
+		handle.write(herb_text)
+	print("herb ground: {} tiles (>= {} of {} px) -> {}".format(
+		len(herb_tiles), HERB_GROUND_MIN_PIXELS, TILE_PIXELS, args.herb_out))
 	print("grass export: {} tiles (full {}, masked {}, with dense {}; painted {}, auto {})".format(
 		len(chosen), counts["full"], counts["masked"], counts["dense"], counts["painted"], counts["auto"]))
 	print("object displacement: {} user edits, {} weighted objects written".format(len(user_weights), len(weights)))

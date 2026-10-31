@@ -39,6 +39,7 @@ namespace hb::server
 		{
 			return; // a corpse holds no conversations
 		}
+		interrupt_gathering(session); // an NPC click ends a herb pick (HB-0815)
 		npc* target = find_npc(request.npc_guid);
 		if (target == nullptr || target->dead || target->map_id != session.map_id)
 		{
@@ -436,6 +437,13 @@ namespace hb::server
 			return;
 		}
 		const gameobject_definition* definition = m_maps.gameobject_of(object->gameobject_id);
+		// HB-0815: a herb plant is picked, not used: the gather has its own gates (world_runtime_herbs.cpp)
+		if (definition != nullptr && definition->herb_id.has_value())
+		{
+			handle_herb_gather_start(session, *object, now);
+			return;
+		}
+		interrupt_gathering(session); // any other object click ends a herb pick
 		if (definition == nullptr || object->felled || !definition->interactive()) // a felled tree is streamed as a stump
 		{
 			log::debug("object use: '{}' clicked object {} (type {}), which is not interactive (dropped)", session.name,

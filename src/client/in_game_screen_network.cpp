@@ -50,6 +50,7 @@ namespace hb::client
 		case msg::object_appeared:
 		case msg::placed_object_lifetimes: // names objects the buffered appear introduces
 		case msg::fishing_bobbers:         // HB-0715: names fishers the buffered appear introduces
+		case msg::herb_gather_motions:     // HB-0815: names gatherers the buffered appear introduces
 		case msg::object_vanished:
 		case msg::ground_item_appeared:
 		case msg::ground_item_vanished:
@@ -1153,6 +1154,14 @@ namespace hb::client
 				else if (id == hb::shared::net::message_id::fishing_bobbers)
 				{
 					handle_fishing_bobbers(incoming); // HB-0715: other players' bobbers
+				}
+				else if (id == hb::shared::net::message_id::herb_gather_state)
+				{
+					handle_herb_gather_state(incoming); // HB-0815: our own pick
+				}
+				else if (id == hb::shared::net::message_id::herb_gather_motions)
+				{
+					handle_herb_gather_motions(incoming); // HB-0815: other players' held pick-up pose
 				}
 				else if (id == hb::shared::net::message_id::object_dialog_open)
 				{

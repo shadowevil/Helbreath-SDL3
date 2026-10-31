@@ -429,6 +429,7 @@ namespace hb::server
 		{
 			return; // a dead player cannot pick up items - only revive
 		}
+		interrupt_gathering(session); // a ground-item click ends a herb pick (HB-0815)
 		// A status that blocks picking up answers with status_forbids (nothing seeded sets it yet).
 		if (gates_of(session.statuses).blocks_pickup)
 		{

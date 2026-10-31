@@ -299,6 +299,7 @@ namespace hb::server
 		cancel_cast(session, std::nullopt, now);
 		interrupt_station_use(session); // casting ends a station use (HB-0661)
 		interrupt_fishing(session);     // and a line (HB-0715)
+		interrupt_gathering(session);   // and a herb pick (HB-0815)
 
 		// 1. alive, entered, not flinching - and not gated by a status
 		if (session.dead || now < session.flinch_until)

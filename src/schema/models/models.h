@@ -77,6 +77,8 @@ namespace hb::shared::schema::models
 	// rock_tier is the map's top rock tier (0 = none), and the tier weights roll every tier from 1 up to it.
 	inline constexpr int rock_density_max = 100;
 	inline constexpr int rock_tier_max = 5;
+	// world (HB-0815): a map's herb spawner density, a percentage of the full herb cap (0 = no herbs).
+	inline constexpr int herb_density_max = 100;
 	// world: a tier weight is stated in permille, so 1000 is certain (as drop_chance_permille_max).
 	inline constexpr int rock_weight_permille_max = 1000;
 

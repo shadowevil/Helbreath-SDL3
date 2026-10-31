@@ -787,6 +787,9 @@ namespace hb::server
 		case message_id::fishing_cancel_request:
 			route_request<fishing_cancel_request, &world_runtime::handle_fishing_cancel>(session, incoming);
 			break;
+		case message_id::herb_gather_cancel_request:
+			route_request<herb_gather_cancel_request, &world_runtime::handle_herb_gather_cancel>(session, incoming);
+			break;
 		case message_id::statistics_request:
 			route_timed_request<statistics_request, &world_runtime::handle_statistics_request>(session, incoming, now);
 			break;

@@ -49,6 +49,7 @@ namespace hb::server
 		cancel_cast(session, hb::shared::net::notice_code::cast_interrupted, now);
 		cancel_pending_swing(session.entity.id()); // the dead land no blow (HB-0637)
 		interrupt_fishing(session);                // nor fish (HB-0715)
+		interrupt_gathering(session);              // nor pick herbs (HB-0815)
 		end_object_dialog(session, hb::shared::net::object_dialog_end_reason::player_state, true);
 		if (end_statuses_at_death(carrier_of(session), session.statuses))
 		{

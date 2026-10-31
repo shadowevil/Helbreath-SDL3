@@ -264,6 +264,9 @@ namespace hb::client
 		std::vector<hb::shared::net::active_status_entry> statuses;
 		// HB-0775: a player's current swing's slow percent, from its attack_event (0 = a full swing)
 		int swing_slow_pct = 0;
+		// HB-0815: a player holding the pick-up frame for a herb pick (herb_gather_motions hold, until its finish)
+		bool herb_holding = false;
+		voice_handle herb_voice = invalid_voice_handle; // its pick's rustle, cut when the pick ends
 		// The two status fades, one per layer (treatment and veil, spells.md 4.76), living and dying with this record.
 		status_overlay_fade status_fade;
 		status_overlay_fade status_veil_fade;
@@ -3077,6 +3080,36 @@ namespace hb::client
 		// the overlay: the own bobber's hint ("Esc to cancel", "Click to catch")
 		void draw_fishing_label(renderer& target);
 
+		// --- HB-0815 herbalism (herbalism_contracts.md A): a click on a plant walks in and asks with
+		// object_interact_request; the server times the pick and says how it ended (herb_gather_state) ---
+		// A.7: the pick-up motion holds its second frame while the pick runs, then plays out
+		static constexpr std::uint8_t herb_hold_frame = 1;
+		// the hold in frame periods: the u8 ceiling, open-ended in effect (25 s at 100 ms against a 2 s pick); the end
+		// state releases it
+		static constexpr std::uint8_t herb_hold_periods = 0xff;
+		// an interrupted pick's line waits this long, so a death that follows inside it drops the line (fishing's rule)
+		static constexpr double herb_interrupt_hold_seconds = 0.25;
+		std::uint32_t m_herb_gather_object_id = 0; // the plant the server says we are picking (0 = none)
+		bool m_herb_holding = false;               // our body holds the pick-up frame for that pick
+		double m_herb_interrupt_hold = 0.0;        // seconds left on a held "you stop gathering" (0 = none held)
+		voice_handle m_herb_voice = invalid_voice_handle; // our pick's rustle (event herb_gather), cut when it ends
+		// the pick's rustle at a world point, for the gatherer; the previous one is cut first
+		void play_herb_gather_sound(voice_handle& voice, double world_x, double world_y, std::uint32_t gatherer_id);
+		void stop_herb_gather_sound(voice_handle& voice);
+		void handle_herb_gather_state(const hb::shared::net::message& incoming);
+		void handle_herb_gather_motions(const hb::shared::net::message& incoming);
+		// A.5: a world click the server does not see as an action (ground, self, the plant in hand) stops the pick
+		// before the click does anything else; every other trigger the server detects itself
+		void cancel_herb_gather_for_click();
+		// the held pick-up pose on any body, and its release (false when the body had already left the pose)
+		static void hold_herb_pose(hb::shared::game::entity& body);
+		[[nodiscard]] static bool release_herb_pose(hb::shared::game::entity& body);
+		// our body leaves the held pose and settles to stand once the rest of the pick-up has played
+		void release_own_herb_pose();
+		// a warp, a lost link or a new entry: the pick and its pose end without a server answer
+		void reset_herb_gather();
+		void update_herb_gathering(double step_seconds);
+
 		// HB-0767: the jail countdown over the own head. The server tells the jailed player alone (jail_status); the
 		// client counts down from the last value and hides at 0 or when the map changes.
 		static constexpr float jail_timer_gap_px = 6.0f; // world px between the head and the plate
@@ -3105,6 +3138,7 @@ namespace hb::client
 		[[nodiscard]] bool agent_fishing_auto_strike(const agent_world_request& request, std::string& reply_json,
 		                                             std::string& error);
 		void journal_fishing_state(const hb::shared::net::fishing_state& state);
+		void journal_herb_gather_state(const hb::shared::net::herb_gather_state& state); // HB-0815
 #endif
 
 		// --- HB-0661 cooking stations: the window, the craft in hand and the placed-object clocks ---

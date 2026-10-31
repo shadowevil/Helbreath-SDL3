@@ -10,6 +10,7 @@
 #include "pending_entries.h"
 #include "persistence.h"
 #include "player_statistics.h"
+#include "herb_spawner.h"
 #include "recipe_catalog.h"
 #include "rock_spawner.h"
 #include "server_services.h"
@@ -177,6 +178,9 @@ namespace hb::server
 		// HB-0751: reads <assets>/data/holidays.json (a missing file is logged and means no holidays) and sets the
 		// active holiday for today; app.cpp calls it once at boot, before run().
 		void load_holiday_schedule(const std::filesystem::path& file);
+		// HB-0815: <assets>/data/herb_ground.json, the tile ids the herb spawner counts as grass. A missing or bad file
+		// is logged once and the grass groups get no tiles. Read before run() bakes the herb pools.
+		void load_herb_ground(const std::filesystem::path& file);
 		// HB-0794: the player statistics' folder; run() then sweeps the files of characters that no longer exist.
 		void open_player_statistics(const std::filesystem::path& directory) { m_statistics.open(directory); }
 		// The holiday the world wears now: every world_enter_response carries it and holiday_changed announces a change.
@@ -421,6 +425,7 @@ namespace hb::server
 		static constexpr std::string_view unit_placed_object_remove = "placed object remove"; // HB-0660: expiry, Despawn
 		static constexpr std::string_view unit_cook = "cook";                               // HB-0661: inputs and output
 		static constexpr std::string_view unit_fishing_catch = "fishing catch";             // HB-0715: the fish granted
+		static constexpr std::string_view unit_herb_gather = "herb gather";                 // HB-0815: the herb granted
 		static constexpr std::string_view unit_starter_items = "starter items";   // HB-0629: the creation set
 		static constexpr std::string_view unit_engagement_switch = "engagement switch";
 		static constexpr std::string_view unit_inventory_move = "inventory move";
@@ -1061,6 +1066,18 @@ namespace hb::server
 			std::optional<double> last_fishing_cast_seconds;
 			// Other players' bobber changes for this viewer, sent as one fishing_bobbers at the tick's end.
 			std::vector<hb::shared::net::fishing_bobber_entry> pending_bobbers;
+			// HB-0815: the plant being picked: its instance id and map, when the 2 s wait ends (monotonic seconds) and
+			// the facing toward it. Never persisted; a logout drops it and grants nothing.
+			struct herb_gather_job
+			{
+				std::uint32_t object_id = 0;
+				std::int64_t map_id = 0;
+				double finishes_at_seconds = 0.0;
+				std::uint8_t direction = 0;
+			};
+			std::optional<herb_gather_job> herb_gather;
+			// Other players' pick-up motions for this viewer, sent as one herb_gather_motions at the tick's end.
+			std::vector<hb::shared::net::herb_gather_motion_entry> pending_herb_motions;
 			// When each placed object may next be used by this player (monotonic seconds), for types with a
 			// cooldown only; in memory, so a relog clears it. An entry is dropped once read past its time.
 			std::unordered_map<std::uint32_t, double> object_ready_at_seconds;
@@ -3572,6 +3589,67 @@ namespace hb::server
 		[[nodiscard]] static const row_shape& rock_respawn_row_shape();
 		[[nodiscard]] rock_spawner* rock_spawner_of(std::int64_t map_id);
 
+		// --- the herb spawner and gathering (HB-0815; world_runtime_herbs.cpp, the algorithm in herb_spawner.cpp) ---
+		// One map's herb settings from hb_world: maps.herb_density, and whether its rock_density makes it underground.
+		struct herb_map_settings
+		{
+			std::int64_t map_id = 0;
+			int density = 0;
+			bool underground = false;
+		};
+		// The world migration that adds maps.herb_density, herbs and gameobject_herbs; named when they cannot be read.
+		static constexpr std::string_view required_herb_migration = "0182_herbalism";
+		// Constructor: reads every map with herb_density > 0. Cheap: the pools are baked in build_herb_spawners.
+		void load_herb_settings(hb::shared::db::database& world);
+		// run(), before the creatures spawn: bakes each herb map's pools (cost logged); the first tick fills them.
+		void build_herb_spawners();
+		// The terrain a map's pools are built from: its placements, entries, fixed spawn points and the grass file.
+		[[nodiscard]] herb_terrain herb_terrain_of(std::int64_t map_id, bool underground) const;
+		// The herbs the spawner may grow: each catalog herb with a variant and an item the world defines.
+		[[nodiscard]] std::vector<herb_kind> herb_kinds() const;
+		// Every spawner's fill and due respawns; a map that gained plants is restreamed once.
+		void tick_herb_spawners(double now);
+		// The world's half of a plant placement: the map's herb placement, with no body standing on the tile.
+		[[nodiscard]] std::optional<std::uint32_t> place_herb_plant(std::int64_t map_id, int x, int y,
+		                                                            std::int64_t gameobject_id);
+		[[nodiscard]] herb_place_fn herb_placer(std::int64_t map_id);
+		[[nodiscard]] herb_spawner* herb_spawner_of(std::int64_t map_id);
+		// A gather start (object_interact_request on a herb plant): the A.4 gates in order, then the claim, the facing,
+		// herb_gather_state started and the viewers' hold.
+		void handle_herb_gather_start(client_session& session, const map_object_instance& plant, double now);
+		// herb_gather_cancel_request: the gather in hand ends cancelled / none; dropped when none runs.
+		void handle_herb_gather_cancel(client_session& session, const hb::shared::net::herb_gather_cancel_request& request);
+		// Moved, attacked, cast, hit, died, warped, equipped, or clicked something else: cancelled / interrupted.
+		void interrupt_gathering(client_session& session);
+		// Ends the gather: herb_gather_state to the owner, a finish motion to its viewers, the claim released.
+		void end_herb_gather(client_session& session, hb::shared::net::herb_gather_phase phase,
+		                     hb::shared::net::herb_gather_end_reason reason, std::uint32_t item_id = 0,
+		                     std::uint16_t qty = 0);
+		// Completes every gather whose 2 s wait is over.
+		void step_herb_gathering(double now);
+		// One completion: the gates again, the roll, the yield, the skill, the plant used up and its respawn queued.
+		void complete_herb_gather(client_session& session, double now);
+		// The plant's herb when `object_id` is a live plant of a spawner on the session's map, else nullptr.
+		[[nodiscard]] const herb_definition* live_herb_of(const client_session& session, std::uint32_t object_id);
+		// Whether another live session holds this plant's claim (a stale holder is cleared).
+		[[nodiscard]] bool herb_claimed_by_other(herb_spawner& spawner, std::uint32_t object_id,
+		                                         const client_session& session);
+		// A4 gate 6: an equipped weapon (item_type 1) or tool (item_type 8); a shield is allowed.
+		[[nodiscard]] bool herb_hands_busy(const client_session& session) const;
+		// A4 gate 7: the bag takes `qty` of the item now (the shared bag-slot rule).
+		[[nodiscard]] bool herb_yield_fits(const client_session& session, const item_definition& def, int qty) const;
+		// Queues this player's motion for every viewer that knows the player (never the gatherer).
+		void note_herb_motion(const client_session& gatherer, hb::shared::net::herb_motion_phase phase);
+		// A holding gatherer just appeared to `observer`: its hold joins the observer's next bundle.
+		void note_herb_motion_on_appear(client_session& observer, std::uint32_t subject_id);
+		// One herb_gather_motions per viewer with pending entries (split at the u8 cap).
+		void flush_herb_gather_motions();
+		herb_ground m_herb_ground;                        // HB-0815: boot only
+		std::vector<herb_map_settings> m_herb_settings;   // HB-0815: boot only
+		std::vector<herb_spawner> m_herb_spawners;        // HB-0815: one per map with herbs, built in run()
+		// The herb spawner's and the success roll's own rolls (HB-0815), apart so they never move m_roll's sequence.
+		hb::shared::util::rng m_herb_roll;
+
 		// --- placed objects (HB-0660; world_runtime_placed_objects.cpp) ---
 		// A player-placed station: its owner, the placeable item it came from, and when it goes. Rows live in hb_player
 		// placed_gameobjects; the 5 s tail after a replace or Despawn is memory only (row_id 0 then).
@@ -4852,6 +4930,10 @@ namespace hb::server
 		// (footprint, regions, streaming), the 30-minute return in place held by a body, the catalog swap, and the
 		// region rebuild's cost on the largest loaded map.
 		[[nodiscard]] static bool self_test_trees(hb::shared::db::database& world, map_service& maps);
+		// HB-0815: the herb pools on a synthetic map (each group's rule, the exclusions, disjoint groups), the cap, the
+		// boot fill and spacing, berry clusters, claims, the respawn in area and its fallback, the three messages' wire,
+		// and in a world rig every gate, each cancel, the success curve, the yield, the gain and the viewers' bundle.
+		[[nodiscard]] static bool self_test_herbs(hb::shared::db::database& world, map_service& maps);
 		// The rock tests' stand-in world: takes every tile it is offered (unless refused) and remembers what went where.
 		struct self_test_rock_world
 		{
@@ -6304,6 +6386,7 @@ namespace hb::server
 		hb::shared::util::rng m_rock_roll;
 #ifdef DEF_CLAUDE_TESTING
 		std::optional<int> m_forced_attack_roll; // the self-tests' cast roll (0..99) in place of m_attack_roll's
+		std::optional<bool> m_forced_herb_success; // HB-0815: the self-tests' gather outcome in place of the roll
 #endif
 
 		// --- network listeners + live entity populations ---

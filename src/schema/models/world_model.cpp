@@ -2,6 +2,7 @@
 #include "shared/game/appearance.h"
 #include "shared/game/entity.h"
 #include "shared/game/gameobject.h"
+#include "shared/game/herbalism.h"
 #include "shared/game/item.h"
 #include "shared/game/profession.h"
 
@@ -819,6 +820,8 @@ namespace hb::shared::schema::models
 				// tier roll (rock_tier_weights).
 				t.integer("rock_density").defaults("0").check(std::format("rock_density BETWEEN 0 AND {}", rock_density_max));
 				t.integer("rock_tier").defaults("0").check(std::format("rock_tier BETWEEN 0 AND {}", rock_tier_max));
+				// HB-0815: the herb spawner. density 0 = no herbs; the cap is herbalism_contracts.md C.5.
+				t.integer("herb_density").defaults("0").check(std::format("herb_density BETWEEN 0 AND {}", herb_density_max));
 				model.add_table(t.take());
 			}
 
@@ -841,6 +844,40 @@ namespace hb::shared::schema::models
 				t.integer("weight").defaults("1").check("weight >= 1");
 				t.references("gameobject_id", "gameobjects", "id", schemata::ReferentialAction::no_action);
 				t.index("idx_rock_tier_gameobjects_gameobject_id", {"gameobject_id"});
+				model.add_table(t.take());
+			}
+
+			{
+				// HB-0815: one row per herb (Herbalism, profession 5). Authored ids. The rank is not stored: required_skill
+				// holds the skill step (1, 50, 100, 175, 250, 325).
+				table_builder t("herbs");
+				// Identity.
+				t.integer("id").key().check("id > 0");
+				t.text("internal_name").unique().max_length(authored_name_max_length).check("internal_name = lower(internal_name)");
+				// What it is: the placement group (herb_group in shared/game/herbalism.h), the item it yields and how many.
+				t.integer("herb_group").check(std::format("herb_group BETWEEN {} AND {}", game::herb_group_first, game::herb_group_last));
+				t.integer("item_id");
+				t.integer("yield_qty").defaults("1").check(std::format("yield_qty BETWEEN 1 AND {}", game::herb_yield_qty_max));
+				// The gate.
+				t.integer("required_skill")
+					.check(std::format("required_skill BETWEEN {} AND {}", game::profession_required_skill_min,
+				                       game::profession_required_skill_max));
+				// Population: the herb's weight in its group's pick.
+				t.integer("spawn_weight").defaults("1").check("spawn_weight >= 1");
+				t.references("item_id", "items", "id", schemata::ReferentialAction::no_action);
+				t.index("idx_herbs_item_id", {"item_id"});
+				model.add_table(t.take());
+			}
+
+			{
+				// HB-0815: one row per world variant of a herb. The gameobject is category 5 (the loader refuses another);
+				// display_id is per gameobject, so each variant is its own gameobject.
+				table_builder t("gameobject_herbs");
+				t.integer("gameobject_id").key();
+				t.integer("herb_id");
+				t.references("gameobject_id", "gameobjects", "id", schemata::ReferentialAction::cascade);
+				t.references("herb_id", "herbs", "id", schemata::ReferentialAction::no_action);
+				t.index("idx_gameobject_herbs_herb_id", {"herb_id"});
 				model.add_table(t.take());
 			}
 

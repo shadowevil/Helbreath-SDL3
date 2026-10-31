@@ -277,6 +277,10 @@ namespace hb::shared::net
 		// HB-0794 (layouts at the structs). Ids MEASURED free on 2026-10-30.
 		statistics_request = 0x023B,  // client: my Statistics tab opened (subscribe 1) or closed (0)
 		statistics_snapshot = 0x023C, // server -> the OWNER ONLY: the session's and the lifetime statistics
+		// HB-0815 herbalism (layouts at the structs). Ids MEASURED free on 2026-10-31.
+		herb_gather_cancel_request = 0x023D, // client: stop my gather (a new world click)
+		herb_gather_state = 0x023E,          // server -> the OWNER ONLY: started / gathered / ruined / cancelled
+		herb_gather_motions = 0x023F,        // server -> viewers: other players' held pick-up motion, bundled
 #ifdef DEF_CLAUDE_TESTING
 		// Debug-only id. Every id is explicit, so Release keeps every other id unchanged. Compiled on both sides in
 		// Debug builds only.
@@ -3619,6 +3623,11 @@ namespace hb::shared::net
 		// HB-0790: a traveler's experience stopped at traveler_level_cap; required_value = the first level it cannot
 		// reach (cap + 1), subject_item_id 0.
 		traveler_level_cap = 72,
+		// HB-0815: a herb gather start was refused: a weapon or tool is equipped (73), the bag has no room for the
+		// herb's yield (74), or another player is already picking that plant (75). subject_item_id 0, required_value 0.
+		herb_weapon_equipped = 73,
+		herb_bag_full = 74,
+		herb_in_use = 75,
 	};
 
 	// Server -> client: a brief reason an action was rejected (drop onto a full tile, pickup with a full bag,
@@ -4430,6 +4439,88 @@ namespace hb::shared::net
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<fishing_bobbers> deserialize(const message& received);
+	};
+
+	// --- HB-0815 herbalism: a gather starts with object_interact_request on a herb plant ---
+
+	// Client -> server: stop the gather in hand. No payload; trailing bytes refused. Answered herb_gather_state
+	// cancelled / reason none; dropped silently when no gather runs.
+	struct herb_gather_cancel_request
+	{
+		static constexpr message_id id = message_id::herb_gather_cancel_request;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<herb_gather_cancel_request> deserialize(const message& received);
+	};
+
+	// herb_gather_state.state. Wire enum: stable values.
+	enum class herb_gather_phase : std::uint8_t
+	{
+		started = 0,   // the 2 s pick began on object_id; gather_ms says how long
+		gathered = 1,  // item_id x qty went into the bag (the inventory_update follows); the plant is used up
+		ruined = 2,    // the roll failed: nothing granted (item_id names the herb); the plant is used up
+		cancelled = 3, // reason says why; the plant is untouched
+	};
+
+	// herb_gather_state.reason. Wire enum: stable values.
+	enum class herb_gather_end_reason : std::uint8_t
+	{
+		none = 0,        // every non-cancel phase, and a cancel the player asked for (herb_gather_cancel_request)
+		interrupted = 1, // moved, attacked, cast, was hit, died, warped, clicked another object / NPC / ground item, equipped
+		bag_full = 2,    // the bag filled during the pick; no roll was made
+		gone = 3,        // the plant left the world during the pick (a GM despawn, a map unload)
+	};
+
+	// Server -> the OWNER ONLY, immediate. Layout: u8 state, u8 reason, u32 object_id, u32 item_id (gathered and ruined,
+	// else 0), u16 qty (gathered, else 0), u16 gather_ms (started, else 0) = 14 bytes. Trailing bytes refused; the enums
+	// pass unchecked.
+	struct herb_gather_state
+	{
+		static constexpr message_id id = message_id::herb_gather_state;
+
+		herb_gather_phase state = herb_gather_phase::started;
+		herb_gather_end_reason reason = herb_gather_end_reason::none;
+		std::uint32_t object_id = 0;
+		std::uint32_t item_id = 0;
+		std::uint16_t qty = 0;
+		std::uint16_t gather_ms = 0;
+
+		[[nodiscard]] bool operator==(const herb_gather_state&) const = default;
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<herb_gather_state> deserialize(const message& received);
+	};
+
+	// herb_gather_motion_entry.phase. Wire enum: stable values.
+	enum class herb_motion_phase : std::uint8_t
+	{
+		hold = 0,   // play entity_action::pickup to frame index 1 (its second frame) and hold it there
+		finish = 1, // play the rest of the pickup (frames 2..3), then the stand pose
+	};
+
+	// The most entries one herb_gather_motions message carries (a u8 count).
+	inline constexpr std::size_t max_herb_gather_motions = 0xff;
+
+	struct herb_gather_motion_entry
+	{
+		std::uint32_t entity_id = 0; // the gathering player
+		herb_motion_phase phase = herb_motion_phase::hold;
+		std::uint8_t direction = 0;  // 0-7, facing the plant (hold; repeated on finish)
+
+		[[nodiscard]] bool operator==(const herb_gather_motion_entry&) const = default;
+	};
+
+	// Server -> a viewer: bundled once per viewer per tick, split past max_herb_gather_motions. Layout: u8 count, count x
+	// {u32 entity_id, u8 phase, u8 direction} = 1 + 6 per entry. Never sent to the gatherer (herb_gather_state drives
+	// it). A hold also goes to a viewer that sees a holding gatherer appear. An unknown entity_id is ignored.
+	// Trailing bytes refused.
+	struct herb_gather_motions
+	{
+		static constexpr message_id id = message_id::herb_gather_motions;
+
+		std::vector<herb_gather_motion_entry> entries;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<herb_gather_motions> deserialize(const message& received);
 	};
 
 	// The server warped the player to another map: load it, reset world state and snap to (x, y). Coords are

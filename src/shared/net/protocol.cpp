@@ -2878,6 +2878,74 @@ namespace hb::shared::net
 		});
 	}
 
+	message herb_gather_cancel_request::serialize() const
+	{
+		payload_writer writer(id);
+		return writer.take();
+	}
+
+	std::optional<herb_gather_cancel_request> herb_gather_cancel_request::deserialize(const message& received)
+	{
+		return read_exact_message<herb_gather_cancel_request>(received, [](payload_reader&, auto&) { return true; });
+	}
+
+	message herb_gather_state::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_u8(static_cast<std::uint8_t>(state));
+		writer.write_u8(static_cast<std::uint8_t>(reason));
+		writer.write_u32(object_id);
+		writer.write_u32(item_id);
+		writer.write_u16(qty);
+		writer.write_u16(gather_ms);
+		return writer.take();
+	}
+
+	std::optional<herb_gather_state> herb_gather_state::deserialize(const message& received)
+	{
+		return read_exact_message<herb_gather_state>(received, [](payload_reader& reader, auto& value)
+		{
+			value.state = static_cast<herb_gather_phase>(reader.read_u8());
+			value.reason = static_cast<herb_gather_end_reason>(reader.read_u8());
+			value.object_id = reader.read_u32();
+			value.item_id = reader.read_u32();
+			value.qty = reader.read_u16();
+			value.gather_ms = reader.read_u16();
+			return true;
+		});
+	}
+
+	message herb_gather_motions::serialize() const
+	{
+		payload_writer writer(id);
+		const std::size_t count = std::min(entries.size(), max_herb_gather_motions);
+		writer.write_u8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i)
+		{
+			writer.write_u32(entries[i].entity_id);
+			writer.write_u8(static_cast<std::uint8_t>(entries[i].phase));
+			writer.write_u8(entries[i].direction);
+		}
+		return writer.take();
+	}
+
+	std::optional<herb_gather_motions> herb_gather_motions::deserialize(const message& received)
+	{
+		return read_exact_message<herb_gather_motions>(received, [](payload_reader& reader, auto& value)
+		{
+			const std::size_t count = reader.read_u8();
+			for (std::size_t i = 0; i < count && reader.is_valid(); ++i)
+			{
+				herb_gather_motion_entry entry;
+				entry.entity_id = reader.read_u32();
+				entry.phase = static_cast<herb_motion_phase>(reader.read_u8());
+				entry.direction = reader.read_u8();
+				value.entries.push_back(entry);
+			}
+			return true;
+		});
+	}
+
 	message mail_unread::serialize() const
 	{
 		payload_writer writer(id);

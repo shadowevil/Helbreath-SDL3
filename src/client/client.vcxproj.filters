@@ -426,6 +426,9 @@
     <ClCompile Include="in_game_screen_fishing.cpp">
       <Filter>helbreath\screens\in_game</Filter>
     </ClCompile>
+    <ClCompile Include="in_game_screen_herbs.cpp">
+      <Filter>helbreath\screens\in_game</Filter>
+    </ClCompile>
     <ClCompile Include="in_game_screen_grass.cpp">
       <Filter>helbreath\screens\in_game</Filter>
     </ClCompile>

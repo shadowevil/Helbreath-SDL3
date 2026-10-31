@@ -16,6 +16,7 @@ namespace hb::shared::game
 	inline constexpr std::int64_t profession_cooking_id = 2;
 	inline constexpr std::int64_t profession_fishing_id = 3; // HB-0715
 	inline constexpr std::int64_t profession_wood_gathering_id = 4; // HB-0750
+	inline constexpr std::int64_t profession_herbalism_id = 5;      // HB-0815
 
 	// hb_world professions.kind (HB-0661): primary professions are taught by a path trainer, secondary ones are cheap
 	// extras (fishing, cooking). Stored, so never renumbered.
@@ -161,6 +162,33 @@ namespace hb::shared::game
 	                  wood_strikes_per_log(400, 0) == 5 && wood_strikes_per_log(400, wood_log_draw_scale - 1) == 10 &&
 	                  wood_strikes_per_log(200, 0) == 8 && wood_strikes_per_log(200, wood_log_draw_scale - 1) == 15,
 	              "HB-0750: 10-20 strikes a log at skill 1, 5-10 at 400, linear between");
+
+	// HERBALISM (HB-0815, user 2026-10-31): a wild plant picked by hand in a 2 s server-timed wait. The success chance
+	// is linear in the player's skill (not the gap): 20% at skill 1, 80% at 400. A ruin uses the plant up too.
+	inline constexpr int herb_success_permille_at_start = 200;
+	inline constexpr int herb_success_permille_at_max = 800;
+	// The per-mille roll's top: a chance of c succeeds when range(1, this) <= c.
+	inline constexpr int herb_success_permille_scale = 1000;
+	// The pick's wait, also sent to the client as herb_gather_state.gather_ms.
+	inline constexpr int herb_gather_ms = 2000;
+	// Chebyshev tiles from the player to the plant; plants never block, so standing on it (0) is allowed.
+	inline constexpr int herb_gather_range_tiles = 1;
+	// A used plant's slot returns uniformly within [min, max] seconds ("within 30 minutes").
+	inline constexpr int herb_respawn_seconds_min = 900;
+	inline constexpr int herb_respawn_seconds_max = 1800;
+
+	// The per-mille success chance at `skill`: 200 + 600 * (skill - 1) / 399, clamped to the skill range.
+	[[nodiscard]] constexpr int herb_success_permille(int skill)
+	{
+		constexpr int span = profession_skill_max - profession_skill_start;
+		const int gap = std::clamp(skill, profession_skill_start, profession_skill_max) - profession_skill_start;
+		return herb_success_permille_at_start + (herb_success_permille_at_max - herb_success_permille_at_start) * gap / span;
+	}
+
+	static_assert(herb_success_permille(1) == 200 && herb_success_permille(400) == 800 &&
+	                  herb_success_permille(0) == 200 && herb_success_permille(500) == 800 &&
+	                  herb_success_permille(200) == 499,
+	              "HB-0815: 20% at skill 1, 80% at 400, linear in the skill");
 
 	static_assert(profession_gain_hundredths(1, 1) == 100 && profession_gain_hundredths(26, 1) == 55 &&
 	                  profession_gain_hundredths(51, 1) == 10 && profession_gain_hundredths(300, 1) == 10 &&

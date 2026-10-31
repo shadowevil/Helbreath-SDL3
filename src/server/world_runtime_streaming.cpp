@@ -147,6 +147,7 @@ namespace hb::server
 				status.dead = message.dead;
 				observer.conn.queue_message(status.serialize());
 				note_bobber_on_appear(observer, subject_id); // a line already out joins the next bobber bundle (HB-0715)
+				note_herb_motion_on_appear(observer, subject_id); // and a held pick-up its next motion bundle (HB-0815)
 			}
 			return false; // freshly appeared this call
 		}

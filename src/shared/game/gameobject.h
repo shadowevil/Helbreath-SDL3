@@ -148,6 +148,8 @@ namespace hb::shared::game
 		strike = 2,
 		// HB-0661: a crafting station; action_kind = the station_type
 		station = 3,
+		// HB-0815: a herb, picked by hand; action_kind = the professions id
+		gather = 4,
 	};
 
 	// gameobject_use_rules.use_range bounds, in Chebyshev tiles from the player's tile to the object's anchor. The

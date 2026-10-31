@@ -154,6 +154,10 @@ namespace hb::server
 		// Places a station (placed_object_tile_free first) and blocks its footprint; its instance id, or nullopt.
 		[[nodiscard]] std::optional<std::uint32_t> place_placed_object(std::int64_t map_id, std::int64_t gameobject_id,
 		                                                               int x, int y);
+		// HB-0815: places a herb plant (a type with a gameobject_herbs row) when the anchor is in bounds, passable, not an
+		// entry tile, and no runtime object is anchored there; plants block nothing. Its instance id, or nullopt.
+		[[nodiscard]] std::optional<std::uint32_t> place_herb_node(std::int64_t map_id, std::int64_t gameobject_id, int x,
+		                                                           int y);
 		// Unblocks the footprint and drops a runtime object (a resource node or a placed station); false when no such
 		// object is placed.
 		bool remove_runtime_object(std::uint32_t object_id);

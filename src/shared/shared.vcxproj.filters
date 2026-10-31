@@ -239,6 +239,9 @@
     <ClInclude Include="game\rock_pool.h">
       <Filter>helbreath\game\professions</Filter>
     </ClInclude>
+    <ClInclude Include="game\herbalism.h">
+      <Filter>helbreath\game\professions</Filter>
+    </ClInclude>
     <ClInclude Include="game\pathfinding.h">
       <Filter>helbreath\game\pathfinding</Filter>
     </ClInclude>

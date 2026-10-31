@@ -258,6 +258,12 @@ namespace hb::client
 		{
 			return nullptr;
 		}
+		// HB-0815: a herb is plain scenery until its profession is learned: no hover, no cursor, no click (A.6)
+		if (row != nullptr && row->action == static_cast<std::uint8_t>(game::gameobject_action::gather)
+		    && !profession_learned(row->action_kind))
+		{
+			return nullptr;
+		}
 		return row;
 	}
 
@@ -369,6 +375,12 @@ namespace hb::client
 		{
 			// a refusal notice (Cooking not learned) names the profession the station trains
 			m_last_strike_profession_id = m_context.content.station_profession(row->action_kind);
+		}
+		else if (row->action == static_cast<std::uint8_t>(game::gameobject_action::gather))
+		{
+			// HB-0815: a too-low or not-learned refusal names Herbalism and the herb's skill
+			m_last_strike_profession_id = row->action_kind;
+			m_last_strike_required_skill = row->required_skill;
 		}
 		// Using an object replaces every other intent; the held flags go too, as the window may eat the mouse-up.
 		m_pending_attack_id = 0;
