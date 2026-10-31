@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <string>
 #include <string_view>
 #include <unordered_map>
 #include <vector>
@@ -24,7 +25,7 @@ namespace hb::client
 		static constexpr std::string_view data_entry = "data/grass_tiles.json";
 		static constexpr int tile_px = grass_bake::tile_px;
 		// one bit per pixel, bit (31 - x) of row y: the painter's 32 x 8-hex row format
-		using bit_rows = std::array<std::uint32_t, static_cast<std::size_t>(tile_px)>;
+		using bit_rows = grass_bake::bit_rows;
 
 		// How the blades draw, as the painter's view options (`view`).
 		struct view_options
@@ -83,25 +84,31 @@ namespace hb::client
 			const auto found = m_intrusion_scales.find(display_id);
 			return found != m_intrusion_scales.end() ? found->second : m_intrusion_default;
 		}
+		// HB-0816: the map's footprint walls for connected bald patches (`walls`, the painter's static placements), one
+		// byte per tile of a width x height map, 1 = walled; all 0 when the table lists none for it
+		[[nodiscard]] std::vector<std::uint8_t> walls_for(std::string_view map_name, int width, int height) const;
 		[[nodiscard]] std::size_t tile_count() const { return m_tiles.size(); }
 		[[nodiscard]] bool grows(std::uint16_t tile_id) const { return m_tiles.contains(tile_id); }
 		// One chunk's bake input from a map's tile ids (width x height tiles, row-major): the pixel classes
 		// (grass_bake::pixel_*) around the chunk, clamped to the map, and the look to bake. The client's grass_field and
-		// the grass_timing bench both build their bakes here.
+		// the grass_timing bench both build their bakes here. `walls` (per map tile, 1 = a footprint; empty = none) is
+		// read only by a connected bald pass (HB-0816), with the tile masks round the chunk.
 		[[nodiscard]] grass_bake::bake_input bake_input_for(int chunk_x, int chunk_y, std::span<const std::uint16_t> tile_ids,
 		                                                    int map_width, int map_height, std::int64_t map_seed,
-		                                                    const grass_bake::look& scaled) const;
+		                                                    const grass_bake::look& scaled,
+		                                                    std::span<const std::uint8_t> walls = {}) const;
 
 	private:
-		struct tile_mask
-		{
-			bit_rows grass{};
-			bit_rows dense{}; // counted only where the grass bit is set
-		};
+		using tile_mask = grass_bake::tile_rows;
+
+		// the connected bald halo round the chunk into `input` (HB-0816)
+		void fill_halo(grass_bake::bake_input& input, std::span<const std::uint16_t> tile_ids, int map_width,
+		               int map_height, std::span<const std::uint8_t> walls) const;
 
 		[[nodiscard]] bool read_look(const nlohmann::json& document);
 		void read_view(const nlohmann::json& document);
 		[[nodiscard]] bool read_tiles(const nlohmann::json& document);
+		void read_walls(const nlohmann::json& document);
 		void read_high(const nlohmann::json& look_block);
 		// look.variation into m_look (HB-0812); each key clamped to the painter's range, a missing one keeps its default
 		void read_variation(const nlohmann::json& look_block);
@@ -113,6 +120,7 @@ namespace hb::client
 		                        std::unordered_map<std::uint16_t, double>& values);
 
 		std::unordered_map<std::uint16_t, tile_mask> m_tiles;
+		std::unordered_map<std::string, std::vector<std::int32_t>> m_walls; // map name -> flat x, y pairs
 		grass_bake::look m_look{};
 		view_options m_view{};
 		high_shape m_high{};

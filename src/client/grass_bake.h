@@ -103,6 +103,28 @@ namespace hb::client::grass_bake
 	inline constexpr double lone_share = 0.4;           // tuft_variance 1: 40 % of tufts are one blade
 	inline constexpr double big_gain = 1.5;             // the rest up to 2.5x blades and spread
 	inline constexpr double spread_gain = 0.7;          // blade_spread 1: a blade stands 0.3x .. 1.7x its tuft
+	// connected bald (HB-0816, sim.js buildConnected): patches grow from seeds THROUGH the pass's mask, so one stops
+	// where the mask breaks or a footprint walls it
+	inline constexpr double bald_radius_share = 0.4;      // a patch's mean radius as a share of bald_size
+	inline constexpr double bald_radius_low = 0.5;        // per-patch radius 0.5x .. 1.5x the mean
+	inline constexpr double bald_radius_span = 1.0;
+	inline constexpr double bald_radius_sq_mean = 1.0833; // E[(0.5 + u)^2]: the mean patch area in mean-radius units
+	inline constexpr double bald_wobble = 0.8;            // the edge wanders up to +-0.8 mean radii
+	inline constexpr double bald_wobble_size = 0.35;      // its noise scale as a share of bald_size
+	inline constexpr double bald_edge_min_r = 0.04;       // soft-edge half width in mean radii: softness 0 .. 1
+	inline constexpr double bald_edge_soft_r = 0.35;
+	inline constexpr double bald_stray_r = 0.3;           // strays fade in over this many mean radii inside the edge
+	inline constexpr double bald_seed_min_px = 4.0;       // the seed grid never gets finer than this
+	inline constexpr double bald_radius_min_px = 1.0;
+	inline constexpr double bald_coverage_ceiling = 1.0 - 1e-9; // keeps the Poisson log finite
+
+	// One tile's grass pixels, bit (31 - x) of row y: the painter's 32 x 8-hex row format.
+	using bit_rows = std::array<std::uint32_t, static_cast<std::size_t>(tile_px)>;
+	struct tile_rows
+	{
+		bit_rows grass{};
+		bit_rows dense{}; // counted only where the grass bit is set
+	};
 
 	// The look's global keys (painted_grass.json "look.globals").
 	struct look_globals
@@ -124,6 +146,7 @@ namespace hb::client::grass_bake
 		bool noise = true;
 		bool clumps = false;
 		bool dense_overrides_bald = false;
+		bool bald_connected = false; // "bald_mode": "connected" (HB-0816); absent or "noise" = the noise sheet
 		double density = 0.0; // 0..100
 		double tuft_size = 1.0;
 		double spacing = 2.0;
@@ -216,7 +239,41 @@ namespace hb::client::grass_bake
 		std::vector<std::uint8_t> mask;
 		std::int64_t map_seed = 0;
 		look grass_look{}; // the authored look: the player's density and height apply per frame, never to a bake
+		// HB-0816: the map tiles a connected bald pass reads round the chunk (bald_halo_of, clamped to the map): each
+		// tile's mask (an index into halo_masks, or halo_no_mask) and whether a footprint walls it. Empty with no
+		// connected pass. Tiles, not pixels, so the main thread copies a few KB.
+		int halo_tile_x = 0;
+		int halo_tile_y = 0;
+		int halo_width = 0; // tiles
+		int halo_height = 0;
+		std::vector<std::uint16_t> halo_mask_of;
+		std::vector<tile_rows> halo_masks; // dense already limited to grass
+		std::vector<std::uint8_t> halo_walls;
 	};
+	inline constexpr std::uint16_t halo_no_mask = 0xFFFF;
+
+	// A connected pass's patch shape (sim.js connectedShape), world px.
+	struct connected_shape
+	{
+		double radius = 0.0; // the mean patch radius
+		double edge = 0.0;   // the soft edge's half width
+		double wobble = 0.0;
+		double cell = 0.0;   // one candidate seed per world grid cell this wide
+		double keep = 0.0;   // the share of candidates kept
+		double bound = 0.0;  // a label past this is full grass whatever its wobble
+		double reach = 0.0;  // how far (x px) a pixel's value can depend on the mask
+	};
+	[[nodiscard]] connected_shape connected_shape_of(const pass_params& pass);
+	// How far round a chunk a pass's connected patches read the mask (x px; y px at clump_flatten): 0 for noise mode,
+	// and at coverage 0 or 1 (no patches to grow), as sim.js connectedReach.
+	struct bald_halo
+	{
+		int x_px = 0;
+		int y_px = 0;
+	};
+	[[nodiscard]] bald_halo connected_reach_of(const pass_params& pass);
+	// the most any of the look's passes needs; 0 with no connected pass
+	[[nodiscard]] bald_halo bald_halo_of(const look& subject);
 
 	struct bake_output
 	{
@@ -374,6 +431,7 @@ namespace hb::client::grass_bake
 			std::int64_t salt = 0;
 			bool mounds = false;
 			bool bald = false;
+			bool connected = false; // bald from build_connected over the chunk, never per pixel
 			float bald_threshold = 0.0f;
 			std::vector<std::uint8_t> ready;
 			std::vector<double> dome;  // mound value at the pixel
@@ -393,12 +451,40 @@ namespace hb::client::grass_bake
 			double grow = 1.0;
 			double near = 0.0;
 		};
+		// build_connected's heap entry (stale ones are skipped when popped) and one of its eight neighbour steps
+		struct label_entry
+		{
+			double label = 0.0;
+			std::int32_t at = 0;
+		};
+		struct neighbour_step
+		{
+			int dx = 0;
+			int dy = 0;
+			double cost = 0.0;
+		};
+		// build_connected's buffers, one set per worker thread and kept between bakes, so a bake allocates only when
+		// its window outgrows the largest that worker has seen
+		struct connected_scratch
+		{
+			std::vector<double> label;
+			std::vector<std::uint8_t> open;
+			std::vector<label_entry> heap;
+		};
 
 		[[nodiscard]] std::uint8_t mask_at(int world_x, int world_y) const; // pixel_bare outside the region
 		[[nodiscard]] int region_index(int world_x, int world_y) const;
 		void blur_interior();
+		// one field per pass, the connected bald ones built over the chunk
+		void make_fields();
 		// a field index for a region pixel, its values filled first
 		void fill_field(field& target, int world_x, int world_y);
+		// sim.js buildConnected over the chunk: one multi-source Dijkstra through the pass's open pixels, bounded by
+		// its reach round the chunk
+		void build_connected(field& target);
+		// the window's open pixels for a pass into `open`: its mask class and no footprint tile (from the halo)
+		void open_pixels(bool dense_only, int left, int top, int width, int height,
+		                 std::vector<std::uint8_t>& open) const;
 		[[nodiscard]] bool root_allowed(int world_x, int world_y, bool dense_only) const;
 		void bake_pass(std::vector<blade>& out, int cell_x, int cell_y, field& fields);
 		void bake_ground_tint(bake_output& out);

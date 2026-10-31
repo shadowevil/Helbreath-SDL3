@@ -6,3 +6,4 @@
 
 **Changed**
 - Trees sway in the wind more smoothly, with twice as many frames of motion.
+- Bare patches in the grass now follow the lie of the land: they spread through a meadow and stop at its edge instead of running over ridges and objects.

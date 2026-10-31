@@ -4,6 +4,7 @@
 #include <cmath>
 #include <limits>
 #include <numbers>
+#include <stdexcept>
 
 namespace hb::client::grass_bake
 {
@@ -56,6 +57,22 @@ namespace hb::client::grass_bake
 		constexpr std::int64_t salt_mound_radius = 33;
 		constexpr std::int64_t salt_bald_field = 41;
 		constexpr std::int64_t salt_bald_octave = 5;
+		// HB-0816 connected bald, each on the bald field's salt (sim.js SALT_SEED_*, SALT_WOBBLE)
+		constexpr std::int64_t salt_seed_x = 71;
+		constexpr std::int64_t salt_seed_y = 72;
+		constexpr std::int64_t salt_seed_keep = 73;
+		constexpr std::int64_t salt_seed_radius = 74;
+		constexpr std::int64_t salt_wobble = 75;
+		constexpr double bald_step_x = 1.0; // a step across costs 1; down 1 / clump_flatten (the ground's slant)
+		// the diagonal, hypot(1, 1 / 0.75), exactly as sim.js's Math.hypot rounds it: the CRT's hypot can land one ulp
+		// away, which moves the labels and breaks parity with the painter
+		constexpr double bald_step_xy = 1.6666666666666665;
+		static_assert(clump_flatten == 0.75, "bald_step_xy is hypot(1, 1 / 0.75): recompute it with sim.js for a new slant");
+		// the heap's reservation: the frontier, not the window (measured peaks 2.2k - 2.8k entries at bald_size 96 - 512),
+		// so it never regrows in practice
+		constexpr std::size_t heap_reserve_entries = 16384;
+		constexpr int row_msb_bit = 31;     // bit (31 - x) of a tile row is pixel x
+		constexpr double edge_sides = 2.0;  // a soft edge spans its half width on both sides of the line
 		constexpr std::int64_t salt_shade = 5;
 		constexpr std::int64_t bald_sample_x_row = 1;
 		constexpr std::int64_t bald_sample_y_row = 2;
@@ -556,6 +573,46 @@ namespace hb::client::grass_bake
 		return baker.run();
 	}
 
+	connected_shape connected_shape_of(const pass_params& pass)
+	{
+		// sim.js connectedShape, in its own order of operations so the doubles match
+		connected_shape shape;
+		const double r = std::max(bald_radius_min_px, pass.bald_size * bald_radius_share);
+		shape.radius = r;
+		shape.edge = r * (bald_edge_min_r + pass.bald_edge_softness * bald_edge_soft_r);
+		shape.wobble = r * bald_wobble;
+		// Poisson coverage: seeds per px so that 1 - exp(-density x mean patch area) = bald_coverage (open grass)
+		const double want = -std::log(1.0 - std::min(pass.bald_coverage, bald_coverage_ceiling))
+		                    / (std::numbers::pi * clump_flatten * r * r * bald_radius_sq_mean);
+		shape.cell = std::max(bald_seed_min_px, std::min(r, std::sqrt(1.0 / want)));
+		shape.keep = std::min(1.0, want * shape.cell * shape.cell);
+		shape.bound = shape.wobble + shape.edge;
+		shape.reach = r * (bald_radius_low + bald_radius_span) + shape.wobble + shape.edge;
+		return shape;
+	}
+
+	bald_halo connected_reach_of(const pass_params& pass)
+	{
+		if (!pass.bald_connected || !(pass.bald_coverage > 0.0) || !(pass.bald_coverage < 1.0))
+		{
+			return bald_halo{};
+		}
+		const double reach = connected_shape_of(pass).reach;
+		return bald_halo{static_cast<int>(std::ceil(reach)), static_cast<int>(std::ceil(reach * clump_flatten))};
+	}
+
+	bald_halo bald_halo_of(const look& subject)
+	{
+		bald_halo most;
+		for (const pass_params& pass : subject.passes)
+		{
+			const bald_halo reach = connected_reach_of(pass);
+			most.x_px = std::max(most.x_px, reach.x_px);
+			most.y_px = std::max(most.y_px, reach.y_px);
+		}
+		return most;
+	}
+
 	chunk_baker::chunk_baker(const bake_input& input)
 		: m_input(input)
 	{
@@ -729,11 +786,185 @@ namespace hb::client::grass_bake
 			target.dome[at] = found.value;
 			target.lean[at] = (dx / distance) * std::min(1.0, distance / found.radius);
 		}
-		if (target.bald)
+		if (target.bald && !target.connected)
 		{
 			const bald_value value = bald_at(wx, wy, *target.pass, target.salt + salt_bald_field, target.bald_threshold);
 			target.grow[at] = value.grow;
 			target.near[at] = value.near;
+		}
+	}
+
+	void chunk_baker::open_pixels(bool dense_only, int left, int top, int width, int height,
+	                              std::vector<std::uint8_t>& open) const
+	{
+		open.assign(static_cast<std::size_t>(width) * height, 0);
+		for (int y = top; y < top + height; ++y)
+		{
+			const int halo_row = y / tile_px - m_input.halo_tile_y;
+			const auto row_in_tile = static_cast<std::size_t>(y % tile_px);
+			std::uint8_t* row = open.data() + static_cast<std::size_t>(y - top) * width;
+			// one tile's run of the row at a time
+			for (int x = left; x < left + width;)
+			{
+				const int tile_x = x / tile_px;
+				const int run_end = std::min(left + width, (tile_x + 1) * tile_px);
+				const std::size_t halo_at =
+					static_cast<std::size_t>(halo_row) * m_input.halo_width + (tile_x - m_input.halo_tile_x);
+				const std::uint16_t mask_index = m_input.halo_mask_of[halo_at];
+				if (mask_index != halo_no_mask && m_input.halo_walls[halo_at] == 0)
+				{
+					const tile_rows& rows = m_input.halo_masks[mask_index];
+					const std::uint32_t bits = dense_only ? rows.dense[row_in_tile] : rows.grass[row_in_tile];
+					for (int px = x; px < run_end; ++px)
+					{
+						row[px - left] = static_cast<std::uint8_t>((bits >> (row_msb_bit - px % tile_px)) & 1U);
+					}
+				}
+				x = run_end;
+			}
+		}
+	}
+
+	void chunk_baker::build_connected(field& target)
+	{
+		const pass_params& pass = *target.pass;
+		const int left = m_input.chunk_x * chunk_px;
+		const int top = m_input.chunk_y * chunk_px;
+		const int right = std::min(left + chunk_px, m_input.map_width_px);
+		const int bottom = std::min(top + chunk_px, m_input.map_height_px);
+		// the bake reads bald values only at tuft sites and tint pixels, both inside the chunk: only those are built.
+		// Coverage 1 is bald everywhere (as the noise mode); else full grass where no patch reaches.
+		const double fill = pass.bald_coverage >= 1.0 ? 0.0 : 1.0;
+		for (int y = top; y < bottom; ++y)
+		{
+			for (int x = left; x < right; ++x)
+			{
+				const auto at = static_cast<std::size_t>(region_index(x, y));
+				target.grow[at] = fill;
+				target.near[at] = fill;
+			}
+		}
+		const bald_halo reach = connected_reach_of(pass);
+		if (reach.x_px == 0 || right <= left || bottom <= top)
+		{
+			return;
+		}
+		// the window: every seed and path a chunk pixel can depend on, never the whole map
+		const int window_left = std::max(0, left - reach.x_px);
+		const int window_top = std::max(0, top - reach.y_px);
+		const int window_right = std::min(m_input.map_width_px, right + reach.x_px);
+		const int window_bottom = std::min(m_input.map_height_px, bottom + reach.y_px);
+		if (window_left / tile_px < m_input.halo_tile_x || window_top / tile_px < m_input.halo_tile_y
+		    || (window_right - 1) / tile_px >= m_input.halo_tile_x + m_input.halo_width
+		    || (window_bottom - 1) / tile_px >= m_input.halo_tile_y + m_input.halo_height)
+		{
+			throw std::runtime_error("grass bake: the connected bald halo does not cover its window");
+		}
+		const int width = window_right - window_left;
+		const int height = window_bottom - window_top;
+		// per worker, kept between bakes (a bake runs on one thread start to finish)
+		thread_local connected_scratch scratch;
+		std::vector<std::uint8_t>& open = scratch.open;
+		open_pixels(pass.dense_only, window_left, window_top, width, height, open);
+		const connected_shape shape = connected_shape_of(pass);
+		const std::int64_t seed = target.salt + salt_bald_field;
+		std::vector<double>& label = scratch.label;
+		label.assign(open.size(), std::numeric_limits<double>::infinity());
+		std::vector<label_entry>& heap = scratch.heap;
+		heap.clear();
+		heap.reserve(heap_reserve_entries);
+		const auto later = [](const label_entry& a, const label_entry& b) { return a.label > b.label; };
+		const auto push = [&heap, &later](double value, std::int32_t at)
+		{
+			heap.push_back(label_entry{value, at});
+			std::ranges::push_heap(heap, later);
+		};
+		// seeds: one candidate per world grid cell, kept by its hash; a seed off the open pixels grows nothing
+		const std::int64_t grid_x0 = floor_to_int(window_left / shape.cell);
+		const std::int64_t grid_x1 = floor_to_int((window_right - 1) / shape.cell);
+		const std::int64_t grid_y0 = floor_to_int(window_top / shape.cell);
+		const std::int64_t grid_y1 = floor_to_int((window_bottom - 1) / shape.cell);
+		for (std::int64_t gy = grid_y0; gy <= grid_y1; ++gy)
+		{
+			for (std::int64_t gx = grid_x0; gx <= grid_x1; ++gx)
+			{
+				if (hash(gx, gy, seed + salt_seed_keep) >= shape.keep)
+				{
+					continue;
+				}
+				const std::int64_t lx =
+					floor_to_int((static_cast<double>(gx) + hash(gx, gy, seed + salt_seed_x)) * shape.cell) - window_left;
+				const std::int64_t ly =
+					floor_to_int((static_cast<double>(gy) + hash(gx, gy, seed + salt_seed_y)) * shape.cell) - window_top;
+				if (lx < 0 || ly < 0 || lx >= width || ly >= height)
+				{
+					continue;
+				}
+				const auto at = static_cast<std::int32_t>(ly * width + lx);
+				if (open[static_cast<std::size_t>(at)] == 0)
+				{
+					continue;
+				}
+				const double u = -shape.radius * (bald_radius_low + bald_radius_span * hash(gx, gy, seed + salt_seed_radius));
+				if (u < label[static_cast<std::size_t>(at)])
+				{
+					label[static_cast<std::size_t>(at)] = u;
+					push(u, at);
+				}
+			}
+		}
+		// one multi-source Dijkstra: label = min over seeds of (path length - radius), never past the bound. The result
+		// is a min over paths, so the heap's tie order cannot change it.
+		const double step_y = bald_step_x / clump_flatten;
+		const double step_xy = bald_step_xy;
+		const std::array<neighbour_step, 8> steps{{{1, 0, bald_step_x}, {-1, 0, bald_step_x}, {0, 1, step_y},
+		                                           {0, -1, step_y}, {1, 1, step_xy}, {-1, 1, step_xy},
+		                                           {1, -1, step_xy}, {-1, -1, step_xy}}};
+		while (!heap.empty())
+		{
+			std::ranges::pop_heap(heap, later);
+			const label_entry entry = heap.back();
+			heap.pop_back();
+			if (entry.label > label[static_cast<std::size_t>(entry.at)])
+			{
+				continue; // stale
+			}
+			const int x = entry.at % width;
+			const int y = entry.at / width;
+			for (const neighbour_step& next : steps)
+			{
+				const int nx = x + next.dx;
+				const int ny = y + next.dy;
+				if (nx < 0 || ny < 0 || nx >= width || ny >= height)
+				{
+					continue;
+				}
+				const auto q = static_cast<std::size_t>(ny) * width + nx;
+				const double value = entry.label + next.cost;
+				if (value > shape.bound || value >= label[q] || open[q] == 0)
+				{
+					continue;
+				}
+				label[q] = value;
+				push(value, static_cast<std::int32_t>(q));
+			}
+		}
+		const double wobble_size = pass.bald_size * bald_wobble_size;
+		for (int y = top; y < bottom; ++y)
+		{
+			for (int x = left; x < right; ++x)
+			{
+				const double value = label[static_cast<std::size_t>(y - window_top) * width + (x - window_left)];
+				if (value == std::numeric_limits<double>::infinity())
+				{
+					continue;
+				}
+				const auto at = static_cast<std::size_t>(region_index(x, y));
+				const double u = value - shape.wobble * (signed_span * bald_noise(x, y, wobble_size, seed + salt_wobble) - 1.0);
+				const double t = clamp01((u + shape.edge) / (edge_sides * shape.edge));
+				target.grow[at] = smoothstep01(t);
+				target.near[at] = u < 0.0 ? std::max(0.0, 1.0 + u / (shape.radius * bald_stray_r)) : 1.0;
+			}
 		}
 	}
 
@@ -1020,10 +1251,8 @@ namespace hb::client::grass_bake
 		}
 	}
 
-	bake_output chunk_baker::run()
+	void chunk_baker::make_fields()
 	{
-		bake_output out;
-		blur_interior();
 		const std::size_t region_pixels = m_input.mask.size();
 		m_fields.reserve(m_input.grass_look.passes.size());
 		for (const pass_params& pass : m_input.grass_look.passes)
@@ -1033,6 +1262,7 @@ namespace hb::client::grass_bake
 			made.salt = m_input.map_seed + static_cast<std::int64_t>(js_round(pass.seed)) * pass_salt;
 			made.mounds = pass.clumps;
 			made.bald = pass.bald_coverage > 0.0;
+			made.connected = made.bald && pass.bald_connected;
 			if (made.mounds || made.bald)
 			{
 				made.ready.assign(region_pixels, 0);
@@ -1046,13 +1276,27 @@ namespace hb::client::grass_bake
 			{
 				made.grow.assign(region_pixels, 1.0);
 				made.near.assign(region_pixels, 0.0);
-				if (pass.bald_coverage < 1.0)
+				if (pass.bald_coverage < 1.0 && !made.connected)
 				{
 					made.bald_threshold = bald_threshold(pass.bald_coverage, pass.bald_size, made.salt + salt_bald_field);
 				}
 			}
 			m_fields.push_back(std::move(made));
 		}
+		for (field& made : m_fields)
+		{
+			if (made.connected)
+			{
+				build_connected(made);
+			}
+		}
+	}
+
+	bake_output chunk_baker::run()
+	{
+		bake_output out;
+		blur_interior();
+		make_fields();
 		std::vector<blade> cell_blades;
 		for (int cy = 0; cy < chunk_tiles; ++cy)
 		{

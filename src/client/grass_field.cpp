@@ -56,6 +56,7 @@ namespace hb::client
 		m_table = nullptr;
 		m_look = grass_bake::look{};
 		m_tile_flags.clear();
+		m_bald_walls.clear();
 		m_flagged_list.clear();
 		m_tile_press_weight.clear();
 		m_pressers.clear();
@@ -135,6 +136,11 @@ namespace hb::client
 		m_shown = m_wanted; // a new map shows the settings as they are, no glide
 		m_tile_flags.assign(m_tile_id.size(), 0);
 		m_tile_press_weight.assign(m_tile_id.size(), 0);
+		// static, as the painter's: what streams in or depletes never moves a patch, so a chunk bakes once
+		if (grass_bake::bald_halo_of(m_look).x_px > 0)
+		{
+			m_bald_walls = table.walls_for(map_name, m_width, m_height);
+		}
 	}
 
 #ifdef DEF_CLAUDE_TESTING
@@ -262,10 +268,10 @@ namespace hb::client
 		{
 			return;
 		}
-		// the job's input is copied out here (the mask around the chunk, about 80 KB), so the worker never reads the
-		// map the frame owns
+		// the job's input is copied out here (the mask around the chunk, about 80 KB, and with a connected bald pass
+		// the tiles and walls round it), so the worker never reads the map the frame owns
 		grass_bake::bake_input input =
-			m_table->bake_input_for(chunk_x, chunk_y, m_tile_id, m_width, m_height, m_map_seed, m_look);
+			m_table->bake_input_for(chunk_x, chunk_y, m_tile_id, m_width, m_height, m_map_seed, m_look, m_bald_walls);
 		m_pending.insert(key);
 		const std::uint64_t generation = m_generation.load();
 		m_workers.submit(

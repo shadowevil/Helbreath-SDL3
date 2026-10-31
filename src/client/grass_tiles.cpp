@@ -19,6 +19,10 @@ namespace hb::client
 		constexpr std::string_view passes_key = "passes";
 		constexpr std::string_view view_key = "view";
 		constexpr std::string_view tiles_key = "tiles";
+		// walls: [{"map": name, "tiles": [x, y, x, y, ...]}] (HB-0816)
+		constexpr std::string_view walls_key = "walls";
+		constexpr std::string_view walls_map_key = "map";
+		constexpr std::size_t wall_pair = 2;
 		constexpr std::string_view id_key = "id";
 		constexpr std::string_view rows_key = "rows";
 		constexpr std::string_view full_key = "full";
@@ -32,6 +36,8 @@ namespace hb::client
 		constexpr std::string_view pass_mask_key = "mask";
 		constexpr std::string_view pass_mask_dense = "dense";
 		constexpr std::string_view pass_on_key = "on";
+		constexpr std::string_view pass_bald_mode_key = "bald_mode"; // HB-0816: "noise" (the default) or "connected"
+		constexpr std::string_view pass_bald_mode_connected = "connected";
 		// the look's keys (painted_grass.json "look.globals" and "look.passes[]"), as the grass painter writes them
 		constexpr std::string_view global_speed_key = "speed";
 		constexpr std::string_view global_gust_key = "gust";
@@ -135,6 +141,7 @@ namespace hb::client
 	bool grass_tiles::load(const std::vector<std::uint8_t>& json_bytes)
 	{
 		m_tiles.clear();
+		m_walls.clear();
 		m_look = grass_bake::look{};
 		m_view = view_options{};
 		m_high = high_shape{};
@@ -162,6 +169,7 @@ namespace hb::client
 			return false; // logged by the reader
 		}
 		read_view(document);
+		read_walls(document);
 		read_high(document[look_key]);
 		read_variation(document[look_key]);
 		read_object_reach(document[look_key]);
@@ -283,6 +291,9 @@ namespace hb::client
 			grass_bake::pass_params pass{};
 			const auto mask = block.find(pass_mask_key);
 			pass.dense_only = mask != block.end() && mask->is_string() && mask->get<std::string>() == pass_mask_dense;
+			const auto bald_mode = block.find(pass_bald_mode_key);
+			pass.bald_connected = bald_mode != block.end() && bald_mode->is_string()
+			                      && bald_mode->get<std::string>() == pass_bald_mode_connected;
 			pass.noise = flag_or(block, pass_noise_key, pass.noise);
 			pass.clumps = flag_or(block, pass_clumps_key, pass.clumps);
 			pass.dense_overrides_bald = flag_or(block, pass_dense_overrides_bald_key, pass.dense_overrides_bald);
@@ -375,9 +386,114 @@ namespace hb::client
 		return true;
 	}
 
+	void grass_tiles::read_walls(const nlohmann::json& document)
+	{
+		const auto walls = document.find(walls_key);
+		if (walls == document.end() || !walls->is_array())
+		{
+			return; // no walls: a connected patch is stopped by the mask alone
+		}
+		std::size_t dropped = 0;
+		for (const nlohmann::json& entry : *walls)
+		{
+			const auto name = entry.is_object() ? entry.find(walls_map_key) : entry.end();
+			const auto tiles = entry.is_object() ? entry.find(tiles_key) : entry.end();
+			if (name == entry.end() || !name->is_string() || tiles == entry.end() || !tiles->is_array()
+			    || tiles->size() % wall_pair != 0
+			    || !std::ranges::all_of(*tiles, [](const nlohmann::json& value) { return value.is_number_integer(); }))
+			{
+				++dropped;
+				continue;
+			}
+			std::vector<std::int32_t>& cells = m_walls[name->get<std::string>()];
+			cells.reserve(tiles->size());
+			for (const nlohmann::json& value : *tiles)
+			{
+				cells.push_back(value.get<std::int32_t>());
+			}
+		}
+		if (dropped > 0)
+		{
+			log::warning("grass tiles: {} has {} malformed walls entries - those maps have no bald walls", data_entry,
+			             dropped);
+		}
+	}
+
+	std::vector<std::uint8_t> grass_tiles::walls_for(std::string_view map_name, int width, int height) const
+	{
+		std::vector<std::uint8_t> out(static_cast<std::size_t>(width) * height, 0);
+		const auto found = m_walls.find(std::string(map_name));
+		if (found == m_walls.end())
+		{
+			return out;
+		}
+		const std::vector<std::int32_t>& cells = found->second;
+		for (std::size_t i = 0; i + 1 < cells.size(); i += wall_pair)
+		{
+			const std::int32_t x = cells[i];
+			const std::int32_t y = cells[i + 1];
+			if (x >= 0 && y >= 0 && x < width && y < height)
+			{
+				out[static_cast<std::size_t>(y) * width + x] = 1;
+			}
+		}
+		return out;
+	}
+
+	void grass_tiles::fill_halo(grass_bake::bake_input& input, std::span<const std::uint16_t> tile_ids, int map_width,
+	                            int map_height, std::span<const std::uint8_t> walls) const
+	{
+		const grass_bake::bald_halo halo = grass_bake::bald_halo_of(input.grass_look);
+		if (halo.x_px == 0)
+		{
+			return; // no connected pass: the bake never reads it
+		}
+		const int left = std::max(0, input.chunk_x * grass_bake::chunk_px - halo.x_px);
+		const int top = std::max(0, input.chunk_y * grass_bake::chunk_px - halo.y_px);
+		const int right = std::min(input.map_width_px, (input.chunk_x + 1) * grass_bake::chunk_px + halo.x_px);
+		const int bottom = std::min(input.map_height_px, (input.chunk_y + 1) * grass_bake::chunk_px + halo.y_px);
+		input.halo_tile_x = left / tile_px;
+		input.halo_tile_y = top / tile_px;
+		input.halo_width = std::max(0, std::min(map_width, (right + tile_px - 1) / tile_px) - input.halo_tile_x);
+		input.halo_height = std::max(0, std::min(map_height, (bottom + tile_px - 1) / tile_px) - input.halo_tile_y);
+		const auto tiles = static_cast<std::size_t>(input.halo_width) * input.halo_height;
+		input.halo_mask_of.assign(tiles, grass_bake::halo_no_mask);
+		input.halo_walls.assign(tiles, 0);
+		// each distinct tile's rows copied once
+		std::unordered_map<std::uint16_t, std::uint16_t> copied;
+		for (int ty = 0; ty < input.halo_height; ++ty)
+		{
+			for (int tx = 0; tx < input.halo_width; ++tx)
+			{
+				const std::size_t map_at =
+					static_cast<std::size_t>(input.halo_tile_y + ty) * map_width + (input.halo_tile_x + tx);
+				const std::size_t at = static_cast<std::size_t>(ty) * input.halo_width + tx;
+				input.halo_walls[at] = map_at < walls.size() && walls[map_at] != 0 ? 1 : 0;
+				const std::uint16_t tile_id = tile_ids[map_at];
+				const auto found = m_tiles.find(tile_id);
+				if (found == m_tiles.end())
+				{
+					continue;
+				}
+				auto [entry, fresh] = copied.try_emplace(tile_id, static_cast<std::uint16_t>(input.halo_masks.size()));
+				if (fresh)
+				{
+					grass_bake::tile_rows rows = found->second;
+					for (std::size_t row = 0; row < rows.dense.size(); ++row)
+					{
+						rows.dense[row] &= rows.grass[row];
+					}
+					input.halo_masks.push_back(rows);
+				}
+				input.halo_mask_of[at] = entry->second;
+			}
+		}
+	}
+
 	grass_bake::bake_input grass_tiles::bake_input_for(int chunk_x, int chunk_y, std::span<const std::uint16_t> tile_ids,
 	                                                   int map_width, int map_height, std::int64_t map_seed,
-	                                                   const grass_bake::look& scaled) const
+	                                                   const grass_bake::look& scaled,
+	                                                   std::span<const std::uint8_t> walls) const
 	{
 		grass_bake::bake_input input;
 		input.chunk_x = chunk_x;
@@ -419,6 +535,7 @@ namespace hb::client
 				x = run_end;
 			}
 		}
+		fill_halo(input, tile_ids, map_width, map_height, walls);
 		return input;
 	}
 

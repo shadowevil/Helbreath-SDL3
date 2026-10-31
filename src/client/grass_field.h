@@ -170,6 +170,9 @@ namespace hb::client
 		std::vector<std::size_t> m_flagged_list;         // which entries are set, to clear them next frame
 		std::vector<std::uint8_t> m_tile_press_weight;   // per map tile, a pressing tile's weight in 1..255 steps
 		std::vector<grass_bake::presser> m_pressers;     // the entities standing in the grass, this frame
+		// HB-0816: per map tile, 1 = a footprint walls the connected bald patches; the table's static set for this map,
+		// read once at reset (empty with no connected pass)
+		std::vector<std::uint8_t> m_bald_walls;
 
 		std::unordered_map<int, cached_chunk> m_chunks;
 		std::unordered_set<int> m_pending;
