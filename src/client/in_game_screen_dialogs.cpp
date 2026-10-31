@@ -84,6 +84,7 @@ namespace hb::client
 		// HB-0802: the dev placements (injected once the map is ready) and the pivot overrides (applied to the art now)
 		m_dev_placements.load(m_context.asset_root / dev_directory / object_placements_local_file);
 		m_dev_injected_map.reset();
+		m_spawn_overrides.load(m_context.asset_root / dev_directory / object_spawn_overrides_local_file); // as they stream
 		m_pivot_overrides.load(m_context.asset_root / dev_directory / object_pivots_local_file);
 		m_unsaved_pivots.clear();
 		m_saved_pivot_ids.clear();

@@ -2301,7 +2301,7 @@ namespace hb::client
 		void reinject_dev_placements();
 		// once a frame: inject on a new map, and flag placements the server now streams as authored
 		void dev_placements_watch();
-		void save_dev_placements();
+		bool save_dev_placements(); // false = not saved (the status line says why)
 		void push_place_view();
 		void draw_dev_placement_ghost(renderer& target, double extra_seconds);
 		void draw_not_authored_labels(renderer& target);
@@ -2324,14 +2324,56 @@ namespace hb::client
 		object_pivot_overrides m_pivot_overrides; // the live set; the file holds the saved one
 		std::unordered_set<std::uint16_t> m_unsaved_pivots;     // display ids whose live pivots differ from the file
 		std::unordered_set<std::uint16_t> m_saved_pivot_ids;    // the display ids the file holds
-		float m_not_authored_scale = 0.0f; // the world scale the label width below was measured at
-		float m_not_authored_width = 0.0f;
-		std::string m_not_authored_source; // the lang text it was measured from (a reloaded lang.json re-measures)
+		// the "not authored" labels: a placement's, a moved server object's, a removed one's
+		enum class not_authored_kind : std::uint8_t
+		{
+			placed,
+			moved,
+			removed,
+			count,
+		};
+		struct measured_label
+		{
+			float scale = 0.0f; // the world scale the width was measured at
+			float width = 0.0f;
+			std::string source; // the lang text it was measured from (a reloaded lang.json re-measures)
+		};
+		std::array<measured_label, static_cast<std::size_t>(not_authored_kind::count)> m_not_authored_labels{};
+		void draw_not_authored_label(renderer& target, not_authored_kind kind, int tile_x, int tile_y);
 		std::unordered_map<std::uint16_t, std::uint32_t> m_seen_object_types; // display id -> a streamed type
 		std::vector<std::uint32_t> m_dev_object_ids;  // the dev objects in m_map_objects now
 		std::optional<std::uint32_t> m_dev_injected_map; // the map they were injected for; nullopt = not yet
 		std::uint16_t m_dev_armed_display_id = 0;
 		std::uint16_t m_pivot_card_display_id = 0; // the card the Pivot tab edits (0 = the picked object)
+
+		// HB-0802 Move / Remove / Revert on the picked object. A dev placement's own entry moves or goes; a server
+		// object gets a spawn override (object_spawn_overrides), applied as it streams in: a removed one is withheld
+		// from m_map_objects (drawn as a ghost while the editor is on, so it can be picked and reverted), a moved one
+		// stands and blocks at its new tile. The server never hears of either.
+		void apply_spawn_override(std::uint32_t object_id); // object_appeared, once the object is stored and blocking
+		void forget_spawn_override_state(std::uint32_t object_id); // object_vanished
+		// an object other than `self` already carries the override of this art on this tile (one object per override)
+		[[nodiscard]] bool spawn_override_claimed(std::uint16_t display_id, int x, int y, std::uint32_t self) const;
+		// Move / Remove on a server object whose override another object carries: says so, true = refused
+		bool override_refused(std::uint32_t object_id, const map_object& object);
+		// the tile the server streams this object on (a moved one's origin)
+		[[nodiscard]] hb::shared::game::tile_coord streamed_tile_of(std::uint32_t object_id, const map_object& object) const;
+		void set_object_tile(std::uint32_t object_id, map_object& object, int x, int y); // re-blocks it there
+		void withhold_object(std::uint32_t object_id);
+		void restore_withheld_object(std::uint32_t object_id);
+		void begin_dev_move();
+		void finish_dev_move(hb::shared::game::tile_coord tile);
+		void cancel_dev_move();
+		void remove_picked_object();
+		void revert_picked_object();
+		bool save_spawn_overrides(); // false = not saved (the status line says why)
+		void push_pick_view();
+		void say_place_status(std::string text);
+		void draw_withheld_ghosts(renderer& target, double extra_seconds);
+		object_spawn_overrides m_spawn_overrides;
+		std::unordered_map<std::uint32_t, map_object> m_dev_withheld_objects; // removed server objects, at their tile
+		std::unordered_map<std::uint32_t, hb::shared::game::tile_coord> m_dev_moved_origins; // moved: id -> streamed tile
+		std::uint32_t m_dev_moving_object = 0; // Move pressed: its ghost follows the cursor until a click or Escape
 		bool m_object_editor_was_on = false;          // the mode as last seen, to catch it switching off
 		bool m_object_editor_dialog_was_open = false; // the dialog as last seen, to catch it closing
 		bool m_object_editor_sky_touched = false;     // the time slider froze the sky
@@ -3081,6 +3123,9 @@ namespace hb::client
 		// The topmost streamed object whose drawn art rect holds the UI-logical point (draw order: greater tile y,
 		// then x, wins). 0 when the point hits none.
 		[[nodiscard]] std::uint32_t object_at(int ui_x, int ui_y, object_pick_filter filter) const;
+		// object_at over any set of objects (HB-0802: the Object Editor's removed ones too)
+		[[nodiscard]] std::uint32_t topmost_object_at(const std::unordered_map<std::uint32_t, map_object>& objects,
+		                                              int ui_x, int ui_y, object_pick_filter filter) const;
 		// The click-to-use row of a streamed object instance, or nullptr (not streamed, not interactive, a depleted
 		// node, or a strike node the equipped tool does not fit: HB-0645, the normal cursor then shows).
 		[[nodiscard]] const hb::shared::net::gameobject_interaction_cache_row* object_interaction(

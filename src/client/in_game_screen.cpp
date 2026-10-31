@@ -2881,7 +2881,8 @@ namespace hb::client
 #endif
 				draw_placement_ghost(target, extra_seconds);
 #ifdef DEF_CLAUDE_TESTING
-				draw_dev_placement_ghost(target, extra_seconds); // HB-0802: the Object Editor's armed card
+				draw_withheld_ghosts(target, extra_seconds);     // HB-0802: removed server objects, editor on
+				draw_dev_placement_ghost(target, extra_seconds); // HB-0802: the armed card, or the object being moved
 				lap.split(frame_section::render_sprites);
 				journal_bubble();
 #endif
@@ -3297,7 +3298,7 @@ namespace hb::client
 				{
 					draw_object_id_labels(target); // per-object display ids, same crisp UI overlay layer
 				}
-				draw_not_authored_labels(target); // HB-0802: every dev placement says so, the editor on or not
+				draw_not_authored_labels(target); // HB-0802: every dev placement and override says so, editor on or not
 				lap.split(frame_section::render_overlays);
 #endif
 			}

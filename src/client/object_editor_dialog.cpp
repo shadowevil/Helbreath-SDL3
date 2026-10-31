@@ -195,8 +195,9 @@ namespace hb::client
 	void object_editor_dialog::set_place_view(const place_view& view)
 	{
 		m_place = view;
-		m_place_counts = lang::format("object_editor.place_counts",
-		                              {std::to_string(view.on_map), std::to_string(view.not_authored)});
+		m_place_counts = lang::format("object_editor.place_counts", {std::to_string(view.on_map),
+		                                                             std::to_string(view.not_authored),
+		                                                             std::to_string(view.overrides)});
 		m_remove_last.set_enabled(view.not_authored > 0); // an authored one is the server's now, never taken back
 	}
 
@@ -259,6 +260,59 @@ namespace hb::client
 		{
 			m_on_arm(0);
 		}
+	}
+
+	void object_editor_dialog::pick_move()
+	{
+		if (m_on_pick_move)
+		{
+			m_on_pick_move();
+		}
+	}
+
+	void object_editor_dialog::pick_remove()
+	{
+		if (m_on_pick_remove)
+		{
+			m_on_pick_remove();
+		}
+	}
+
+	void object_editor_dialog::pick_revert()
+	{
+		if (m_on_pick_revert)
+		{
+			m_on_pick_revert();
+		}
+	}
+
+	void object_editor_dialog::set_pick_actions(std::function<void()> on_move, std::function<void()> on_remove,
+	                                            std::function<void()> on_revert)
+	{
+		m_on_pick_move = std::move(on_move);
+		m_on_pick_remove = std::move(on_remove);
+		m_on_pick_revert = std::move(on_revert);
+	}
+
+	void object_editor_dialog::set_pick_view(const pick_view& view)
+	{
+		m_pick = view;
+		const bool picked = view.display_id != 0;
+		std::string_view key = "object_editor.pick_none";
+		if (picked)
+		{
+			key = view.placement ? "object_editor.pick_placement"
+			      : view.removed ? "object_editor.pick_removed"
+			      : view.moved   ? "object_editor.pick_moved"
+			                     : "object_editor.pick_server";
+		}
+		m_pick_text = picked ? lang::format(key, {std::to_string(view.display_id), std::to_string(view.x),
+		                                          std::to_string(view.y)})
+		                     : std::string(lang::get(key));
+		m_pick_move.set_enabled(picked && !view.removed && !view.moving);
+		m_pick_remove.set_enabled(picked && !view.removed);
+		// a placement has nothing to go back to: Remove takes it away
+		m_pick_revert.set_enabled(picked && !view.placement && (view.moved || view.removed));
 	}
 
 	void object_editor_dialog::set_footprint_actions(std::function<void()> on_revert_type,
@@ -396,10 +450,10 @@ namespace hb::client
 		const int footprint_h = pad + footprint_text_lines * (label_h + line_gap) + button_h + pad;
 		m_content_h = std::max(m_content_h, footprint_h);
 		set_content_size(content_w, m_content_h, ctx);
-		// HB-0802: a card is its art box over the display id line; the Place footer is a status line over the counts
-		// and the button band
+		// HB-0802: a card is its art box over the display id line; the Place footer is a status line over two button
+		// bands: the picked object's row, then the counts with Remove last / Stop
 		m_card_height = card_pad + card_art_height + card_pad + label_h + card_pad;
-		m_place_footer_h = footer_band_pad + label_h + line_gap + footer_band_height(button_h);
+		m_place_footer_h = footer_band_pad + label_h + line_gap + footer_bands * footer_band_height(button_h);
 		m_card_columns = 0;
 		m_stop.set_enabled(m_armed != 0);
 	}
@@ -631,10 +685,26 @@ namespace hb::client
 
 	void object_editor_dialog::place_footer_buttons(const rect& footer, screen_context& /*ctx*/)
 	{
-		const int band_h = footer_band_height(m_stop.frame_size().height);
-		const rect band{footer.x, footer.y + footer.height - band_h, footer.width, band_h};
+		const rect band = place_counts_band(footer);
 		m_stop.place_in_footer(band, footer_edge::right);
 		m_remove_last.place_in_footer(band, footer_edge::right, m_stop.frame_size().width + kit_button::pair_gap);
+		const rect pick = place_pick_band(footer);
+		const int step = m_pick_revert.frame_size().width + kit_button::pair_gap;
+		m_pick_revert.place_in_footer(pick, footer_edge::right);
+		m_pick_remove.place_in_footer(pick, footer_edge::right, step);
+		m_pick_move.place_in_footer(pick, footer_edge::right, 2 * step);
+	}
+
+	rect object_editor_dialog::place_counts_band(const rect& footer) const
+	{
+		const int band_h = footer_band_height(m_stop.frame_size().height);
+		return rect{footer.x, footer.y + footer.height - band_h, footer.width, band_h};
+	}
+
+	rect object_editor_dialog::place_pick_band(const rect& footer) const
+	{
+		const rect counts = place_counts_band(footer);
+		return rect{counts.x, counts.y - counts.height, counts.width, counts.height};
 	}
 
 	void object_editor_dialog::render_page_footer(renderer& target, int page, const rect& footer, screen_context& ctx)
@@ -650,12 +720,16 @@ namespace hb::client
 		                                                        : lang::get("object_editor.place_hint");
 		label.draw_text_centered(target, status, footer.x, footer.width, footer.y + footer_band_pad,
 		                         ui_colors::panel_hint);
-		const int band_h = footer_band_height(m_stop.frame_size().height);
-		const rect band{footer.x, footer.y + footer.height - band_h, footer.width, band_h};
-		draw_footer_text(target, label, m_place_counts, band, footer_edge::left, ui_colors::panel_body);
+		draw_footer_text(target, label, m_place_counts, place_counts_band(footer), footer_edge::left,
+		                 ui_colors::panel_body);
+		draw_footer_text(target, label, m_pick_text, place_pick_band(footer), footer_edge::left,
+		                 m_pick.display_id != 0 ? ui_colors::panel_body : ui_colors::panel_hint);
 		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
 		m_remove_last.render(target, buttons, ctx.dialog_button_faces(), lang::get("object_editor.remove_last"));
 		m_stop.render(target, buttons, ctx.dialog_button_faces(), lang::get("object_editor.stop_placing"));
+		m_pick_move.render(target, buttons, ctx.dialog_button_faces(), lang::get("object_editor.pick_move"));
+		m_pick_remove.render(target, buttons, ctx.dialog_button_faces(), lang::get("object_editor.pick_remove"));
+		m_pick_revert.render(target, buttons, ctx.dialog_button_faces(), lang::get("object_editor.pick_revert"));
 	}
 
 	bool object_editor_dialog::handle_page_footer_event(const event& incoming, int page, const rect& footer,
@@ -667,7 +741,10 @@ namespace hb::client
 		}
 		place_footer_buttons(footer, ctx);
 		return press_button(m_remove_last, incoming, ctx, *this, &object_editor_dialog::remove_last) ||
-		       press_button(m_stop, incoming, ctx, *this, &object_editor_dialog::stop_placing);
+		       press_button(m_stop, incoming, ctx, *this, &object_editor_dialog::stop_placing) ||
+		       press_button(m_pick_move, incoming, ctx, *this, &object_editor_dialog::pick_move) ||
+		       press_button(m_pick_remove, incoming, ctx, *this, &object_editor_dialog::pick_remove) ||
+		       press_button(m_pick_revert, incoming, ctx, *this, &object_editor_dialog::pick_revert);
 	}
 
 	void object_editor_dialog::render_shadow(renderer& target, const rect& area, screen_context& ctx)
@@ -869,6 +946,12 @@ namespace hb::client
 			           m_remove_last.bounds(), m_remove_last.enabled());
 			add_widget(out, "stop_placing", widget_kind::button, lang::get("object_editor.stop_placing"),
 			           m_stop.bounds(), m_stop.enabled());
+			add_widget(out, "pick_move", widget_kind::button, lang::get("object_editor.pick_move"), m_pick_move.bounds(),
+			           m_pick_move.enabled());
+			add_widget(out, "pick_remove", widget_kind::button, lang::get("object_editor.pick_remove"),
+			           m_pick_remove.bounds(), m_pick_remove.enabled());
+			add_widget(out, "pick_revert", widget_kind::button, lang::get("object_editor.pick_revert"),
+			           m_pick_revert.bounds(), m_pick_revert.enabled());
 			return;
 		}
 		if (pivot_page())
@@ -950,6 +1033,9 @@ namespace hb::client
 		m_pivot_save.cancel_press();
 		m_remove_last.cancel_press();
 		m_stop.cancel_press();
+		m_pick_move.cancel_press();
+		m_pick_remove.cancel_press();
+		m_pick_revert.cancel_press();
 		for (knob_row& row : m_knobs)
 		{
 			row.stepper.cancel_press();

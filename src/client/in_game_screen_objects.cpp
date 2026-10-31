@@ -30,6 +30,12 @@ namespace hb::client
 
 	std::uint32_t in_game_screen::object_at(int ui_x, int ui_y, object_pick_filter filter) const
 	{
+		return topmost_object_at(m_map_objects, ui_x, ui_y, filter);
+	}
+
+	std::uint32_t in_game_screen::topmost_object_at(const std::unordered_map<std::uint32_t, map_object>& objects,
+	                                                int ui_x, int ui_y, object_pick_filter filter) const
+	{
 		// the same UI -> world mapping the click-to-move picker uses
 		m_context.target.map_ui_to_world(ui_x, ui_y, ui_x, ui_y);
 		const double world_x = m_camera.to_world_x(static_cast<int>(std::lround(ui_x * m_camera_zoom)));
@@ -37,7 +43,7 @@ namespace hb::client
 		std::uint32_t best = 0;
 		int best_tile_y = 0;
 		int best_tile_x = 0;
-		for (const auto& [object_id, object] : m_map_objects)
+		for (const auto& [object_id, object] : objects)
 		{
 			if (filter == object_pick_filter::interactive && object_interaction(object_id) == nullptr)
 			{
@@ -139,6 +145,9 @@ namespace hb::client
 #ifdef DEF_CLAUDE_TESTING
 		m_dev_object_ids.clear(); // HB-0802: the dev placements went too; the watch re-injects the next map's
 		m_dev_injected_map.reset();
+		m_dev_withheld_objects.clear(); // and the server objects it moved or removed (re-applied as they stream in)
+		m_dev_moved_origins.clear();
+		m_dev_moving_object = 0;
 #endif
 		m_placed_object_ids.clear();
 		m_animating_objects.clear(); // HB-0645: their flashes and fades left with them

@@ -28,7 +28,8 @@
 // type blocks; the owner toggles tiles from world clicks and saves dev/object_footprints.local.json at once.
 // HB-0802 adds two tabs. Pivot: nudges the pivot of the armed card's (else the picked object's) display id; the owner
 // applies it live and Save writes dev/object_pivots.local.json. Place: every object art the client can draw as a
-// card grid; a card arms placement and the owner sets it on the clicked tile (dev/object_placements.local.json).
+// card grid; a card arms placement and the owner sets it on the clicked tile (dev/object_placements.local.json). Its
+// footer moves, removes or reverts the picked object (a placement's entry, or a server object's spawn override).
 // The window opens without a pick (on the Place tab); Shadow and Footprint then ask for one.
 namespace hb::client
 {
@@ -53,6 +54,18 @@ namespace hb::client
 		{
 			std::size_t on_map = 0;       // dev placements on the current map
 			std::size_t not_authored = 0; // of those, the ones the server does not stream
+			std::size_t overrides = 0;    // server objects moved or removed on the current map
+		};
+		// the picked object, for the Place tab's Move / Remove / Revert row
+		struct pick_view
+		{
+			std::uint16_t display_id = 0; // 0 = nothing picked
+			int x = 0;                    // the tile it stands on now (a removed one: where it stood)
+			int y = 0;
+			bool placement = false;       // a dev placement; otherwise a server object
+			bool moved = false;
+			bool removed = false;
+			bool moving = false;          // Move pressed: its ghost follows the cursor
 		};
 		// the owner's draw of one card's art, fitted into `box`
 		using card_art_draw = std::function<void(renderer&, std::uint16_t display_id, const rect& box)>;
@@ -89,6 +102,10 @@ namespace hb::client
 		// on_arm(display id) on a card press (0 = disarmed); on_remove_last drops the newest placement on this map
 		void set_place_actions(std::function<void(std::uint16_t)> on_arm, std::function<void()> on_remove_last);
 		void set_place_view(const place_view& view);
+		// Move / Remove / Revert on the picked object reach the owner, which pushes the pick view back
+		void set_pick_actions(std::function<void()> on_move, std::function<void()> on_remove,
+		                      std::function<void()> on_revert);
+		void set_pick_view(const pick_view& view);
 		// the owner disarmed (Escape, right-click): the card's highlight goes
 		void disarm();
 		void set_place_status(std::string text) { m_place_status = std::move(text); }
@@ -153,6 +170,7 @@ namespace hb::client
 		static constexpr int card_art_height = 64;
 		static constexpr int card_gap = 6;
 		static constexpr int card_pad = 4;
+		static constexpr int footer_bands = 2; // the Place footer's button bands: the pick row, the counts row
 		// 0 reads as "no override" for the two row knobs (auto-detected contact row, no crop)
 		static constexpr int row_knob_high = 4096;
 		static constexpr float time_step = 0.01f; // the sky t moves in whole percent
@@ -195,10 +213,15 @@ namespace hb::client
 		bool handle_pivot_event(const event& incoming, screen_context& ctx);
 		bool handle_place_event(const event& incoming, screen_context& ctx);
 		void place_footer_buttons(const rect& footer, screen_context& ctx);
+		[[nodiscard]] rect place_counts_band(const rect& footer) const; // the footer's bottom band
+		[[nodiscard]] rect place_pick_band(const rect& footer) const;   // the band over it
 		void pivot_save();
 		void pivot_revert();
 		void remove_last();
 		void stop_placing();
+		void pick_move();
+		void pick_remove();
+		void pick_revert();
 		[[nodiscard]] static std::string time_text(double time01);
 
 		std::uint16_t m_display_id = 0;
@@ -252,6 +275,15 @@ namespace hb::client
 		int m_card_columns = 0; // the grid's columns as last laid out; a width change refills the rows
 		kit_button m_remove_last{ui_widgets::button_width::l};
 		kit_button m_stop{ui_widgets::button_width::l};
+		// the picked object's row, over the counts
+		pick_view m_pick{};
+		std::string m_pick_text; // built when the view changes
+		std::function<void()> m_on_pick_move;
+		std::function<void()> m_on_pick_remove;
+		std::function<void()> m_on_pick_revert;
+		kit_button m_pick_move{ui_widgets::button_width::m};
+		kit_button m_pick_remove{ui_widgets::button_width::m};
+		kit_button m_pick_revert{ui_widgets::button_width::m};
 
 		std::array<knob_row, knob_count> m_knobs;
 		toggle m_casts;

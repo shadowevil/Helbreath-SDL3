@@ -120,11 +120,17 @@ namespace hb::client
 		                         [this]() { remove_last_dev_placement(); });
 		editor.set_pivot_actions([this](int dx, int dy) { nudge_pivot(dx, dy); }, [this]() { save_pivots(); },
 		                         [this]() { revert_pivot(); });
+		editor.set_pick_actions([this]() { begin_dev_move(); }, [this]() { remove_picked_object(); },
+		                        [this]() { revert_picked_object(); });
 	}
 
 	void in_game_screen::arm_dev_placement(std::uint16_t display_id)
 	{
 		// a card press arms it and makes it the Pivot tab's target; Stop (display_id 0) clears both
+		if (display_id != 0 && m_dev_moving_object != 0)
+		{
+			cancel_dev_move(); // one thing follows the cursor at a time
+		}
 		m_dev_armed_display_id = display_id;
 		m_pivot_card_display_id = display_id;
 		push_pivot_view();
@@ -143,6 +149,12 @@ namespace hb::client
 		const bool escape = incoming.type == event_type::key_down && incoming.key == key_code::escape;
 		const bool right_click = incoming.type == event_type::mouse_button_down &&
 		                         incoming.button == mouse_button::right && !over_ui;
+		if ((escape || right_click) && m_dev_moving_object != 0)
+		{
+			cancel_dev_move();
+			say_place_status(std::string(lang::get("object_editor.move_cancelled")));
+			return true;
+		}
 		if (escape || right_click)
 		{
 			disarm_dev_placement(false);
@@ -151,6 +163,11 @@ namespace hb::client
 		if (incoming.type != event_type::mouse_button_down || incoming.button != mouse_button::left || over_ui)
 		{
 			return false;
+		}
+		if (m_dev_moving_object != 0)
+		{
+			finish_dev_move(tile_at_screen(incoming.x, incoming.y));
+			return true;
 		}
 		place_dev_object(incoming);
 		return true;
@@ -193,9 +210,9 @@ namespace hb::client
 		placement.y = tile.y;
 		placement.gameobject_id_hint = known_type_of(m_dev_armed_display_id);
 		m_dev_placements.add(std::move(placement));
-		save_dev_placements();
+		const bool saved = save_dev_placements();
 		reinject_dev_placements();
-		if (editor != nullptr)
+		if (editor != nullptr && saved) // otherwise the status line keeps the save failure
 		{
 			editor->set_place_status(lang::format("object_editor.placed", {std::to_string(m_dev_armed_display_id),
 			                                                               std::to_string(tile.x), std::to_string(tile.y)}));
@@ -206,27 +223,49 @@ namespace hb::client
 	{
 		auto* editor = m_dialogs.find_as<object_editor_dialog>(dialog_id::object_editor);
 		const bool removed = m_dev_placements.remove_last_on(m_map_id);
+		bool saved = true;
 		if (removed)
 		{
-			save_dev_placements();
+			saved = save_dev_placements();
+			// the later placements' ids shift: a placement picked or being moved may now be another one, so both go
+			if (is_dev_object(m_debug_target_object))
+			{
+				m_debug_target_object = 0;
+				if (editor != nullptr)
+				{
+					editor->clear_target();
+				}
+			}
+			if (is_dev_object(m_dev_moving_object))
+			{
+				m_dev_moving_object = 0;
+			}
 			reinject_dev_placements();
+			push_pick_view();
 		}
-		if (editor != nullptr)
+		if (editor != nullptr && saved) // otherwise the status line keeps the save failure
 		{
 			editor->set_place_status(std::string(lang::get(removed ? "object_editor.removed_last"
 			                                                       : "object_editor.nothing_to_remove")));
 		}
 	}
 
-	void in_game_screen::save_dev_placements()
+	bool in_game_screen::save_dev_placements()
 	{
 		std::string error;
 		if (!m_dev_placements.save(error))
 		{
-			if (auto* editor = m_dialogs.find_as<object_editor_dialog>(dialog_id::object_editor))
-			{
-				editor->set_place_status(lang::format("object_editor.place_save_failed", {error}));
-			}
+			say_place_status(lang::format("object_editor.place_save_failed", {error}));
+			return false;
+		}
+		return true;
+	}
+
+	void in_game_screen::say_place_status(std::string text)
+	{
+		if (auto* editor = m_dialogs.find_as<object_editor_dialog>(dialog_id::object_editor))
+		{
+			editor->set_place_status(std::move(text));
 		}
 	}
 
@@ -351,23 +390,33 @@ namespace hb::client
 			++view.on_map;
 			view.not_authored += placement.authored ? 0 : 1;
 		}
+		view.overrides = m_spawn_overrides.count_on(m_map_id);
 		editor->set_place_view(view);
 	}
 
 	void in_game_screen::draw_dev_placement_ghost(renderer& target, double extra_seconds)
 	{
-		if (m_dev_armed_display_id == 0 || !m_map_ready || !m_dialogs.is_open(dialog_id::object_editor))
+		if (!m_map_ready || !m_dialogs.is_open(dialog_id::object_editor))
 		{
 			return;
+		}
+		// the armed card's art, or the object being moved (its own type's footprint)
+		std::uint16_t display_id = m_dev_armed_display_id;
+		std::optional<std::uint32_t> type = known_type_of(display_id);
+		if (const auto moving = m_map_objects.find(m_dev_moving_object); m_dev_moving_object != 0 && moving != m_map_objects.end())
+		{
+			display_id = moving->second.display_id;
+			type = moving->second.gameobject_id != 0 ? std::optional<std::uint32_t>(moving->second.gameobject_id)
+			                                         : std::nullopt;
 		}
 		const game::tile_coord tile = tile_at_screen(m_context.mouse_x, m_context.mouse_y);
-		if (!m_map.in_bounds(tile.x, tile.y))
+		if (display_id == 0 || !m_map.in_bounds(tile.x, tile.y))
 		{
 			return;
 		}
-		draw_object_ghost(target, m_dev_armed_display_id, tile, world_colors::placement_ghost_valid, extra_seconds);
-		// the tiles it would block, when the client knows a type with this art
-		if (const std::optional<std::uint32_t> type = known_type_of(m_dev_armed_display_id))
+		draw_object_ghost(target, display_id, tile, world_colors::placement_ghost_valid, extra_seconds);
+		// the tiles it would block, when the client knows its type
+		if (type.has_value())
 		{
 			for (const game::footprint_offset& offset : type_footprint(*type))
 			{
@@ -377,42 +426,431 @@ namespace hb::client
 		}
 	}
 
+	void in_game_screen::draw_withheld_ghosts(renderer& target, double extra_seconds)
+	{
+		if (!m_context.game.debug_object_editor)
+		{
+			return; // with the editor off a removed object is simply gone; only its label stays
+		}
+		for (const auto& [object_id, object] : m_dev_withheld_objects)
+		{
+			draw_object_ghost(target, object.display_id, game::tile_coord{object.tile_x, object.tile_y},
+			                  world_colors::dev_removed_ghost, extra_seconds);
+		}
+	}
+
 	void in_game_screen::draw_not_authored_labels(renderer& target)
 	{
-		if (m_dev_object_ids.empty())
+		for (const std::uint32_t object_id : m_dev_object_ids)
 		{
-			return;
+			if (const auto found = m_map_objects.find(object_id); found != m_map_objects.end())
+			{
+				draw_not_authored_label(target, not_authored_kind::placed, found->second.tile_x, found->second.tile_y);
+			}
 		}
+		for (const auto& [object_id, origin] : m_dev_moved_origins)
+		{
+			if (const auto found = m_map_objects.find(object_id); found != m_map_objects.end())
+			{
+				draw_not_authored_label(target, not_authored_kind::moved, found->second.tile_x, found->second.tile_y);
+			}
+		}
+		for (const auto& [object_id, object] : m_dev_withheld_objects)
+		{
+			draw_not_authored_label(target, not_authored_kind::removed, object.tile_x, object.tile_y);
+		}
+	}
+
+	void in_game_screen::draw_not_authored_label(renderer& target, not_authored_kind kind, int tile_x, int tile_y)
+	{
+		static constexpr std::array<std::string_view, static_cast<std::size_t>(not_authored_kind::count)> keys{
+			"object_editor.not_authored", "object_editor.moved_not_authored", "object_editor.removed_not_authored"};
+		const std::size_t slot = static_cast<std::size_t>(kind);
 		const float world_scale = world_text_scale();
 		font& face = world_label_font(world_scale);
-		const std::string_view text = lang::get("object_editor.not_authored");
-		if (world_scale != m_not_authored_scale || text != m_not_authored_source)
+		const std::string_view text = lang::get(keys[slot]);
+		measured_label& measured = m_not_authored_labels[slot];
+		if (world_scale != measured.scale || text != measured.source)
 		{
-			m_not_authored_scale = world_scale;
-			m_not_authored_source = std::string(text);
-			m_not_authored_width = static_cast<float>(face.measure_text(text)) * world_scale;
+			measured.scale = world_scale;
+			measured.source = std::string(text);
+			measured.width = static_cast<float>(face.measure_text(text)) * world_scale;
 		}
 		const world_label_style style = world_label_style_at(world_scale, ui_colors::ground_label_plate);
 		const float text_h = static_cast<float>(face.get_line_height()) * world_scale;
-		for (const std::uint32_t object_id : m_dev_object_ids)
+		// under the anchor tile, centred on it: the one spot every object has, whatever its art
+		const label_point anchor = world_label_anchor(tile_x * tile_pixels + tile_pixels / 2, (tile_y + 1) * tile_pixels);
+		const world_label_box box = world_label_box_at(anchor.x, anchor.y + not_authored_gap_px * world_scale,
+		                                               measured.width, text_h, style);
+		if (box.left + box.width < 0.0f || box.top + box.height < 0.0f || box.left > static_cast<float>(target.ui_width()) ||
+		    box.top > static_cast<float>(ui_view_height))
 		{
-			const auto found = m_map_objects.find(object_id);
-			if (found == m_map_objects.end())
-			{
-				continue;
-			}
-			// under the anchor tile, centred on it: the one spot every object has, whatever its art
-			const label_point anchor = world_label_anchor(found->second.tile_x * tile_pixels + tile_pixels / 2,
-			                                              (found->second.tile_y + 1) * tile_pixels);
-			const world_label_box box = world_label_box_at(anchor.x, anchor.y + not_authored_gap_px * world_scale,
-			                                               m_not_authored_width, text_h, style);
-			if (box.left + box.width < 0.0f || box.top + box.height < 0.0f ||
-			    box.left > static_cast<float>(target.ui_width()) || box.top > static_cast<float>(ui_view_height))
-			{
-				continue;
-			}
-			draw_world_label(target, face, text, box, style);
+			return;
 		}
+		draw_world_label(target, face, text, box, style);
+	}
+
+	// --- Move / Remove / Revert on the picked object ---
+
+	void in_game_screen::apply_spawn_override(std::uint32_t object_id)
+	{
+		const auto found = m_map_objects.find(object_id);
+		if (found == m_map_objects.end() || is_dev_object(object_id))
+		{
+			return;
+		}
+		// a felled re-send keeps the object as it stood (object_appeared does not replace it): a moved one is still on
+		// its new tile, and its override stays applied
+		if (const auto origin = m_dev_moved_origins.find(object_id); origin != m_dev_moved_origins.end() &&
+		    (found->second.tile_x != origin->second.x || found->second.tile_y != origin->second.y))
+		{
+			return;
+		}
+		// a replaced object arrives at its streamed tile again: whatever was applied before is applied afresh
+		m_dev_moved_origins.erase(object_id);
+		m_dev_withheld_objects.erase(object_id);
+		const map_object& object = found->second;
+		const spawn_override* entry = m_spawn_overrides.find(m_map_id, object.display_id, object.tile_x, object.tile_y);
+		if (entry == nullptr || spawn_override_claimed(object.display_id, object.tile_x, object.tile_y, object_id))
+		{
+			return;
+		}
+		if (entry->removed)
+		{
+			withhold_object(object_id);
+			return;
+		}
+		const game::tile_coord origin{object.tile_x, object.tile_y};
+		set_object_tile(object_id, found->second, entry->to_x, entry->to_y);
+		m_dev_moved_origins.insert_or_assign(object_id, origin);
+	}
+
+	bool in_game_screen::spawn_override_claimed(std::uint16_t display_id, int x, int y, std::uint32_t self) const
+	{
+		// one override moves or removes ONE object: the first streamed object with its art on its tile. A second one
+		// with the same art on the same tile stays as the server has it, and Move / Remove refuse it.
+		const bool moved = std::ranges::any_of(m_dev_moved_origins, [&](const auto& entry)
+		{
+			const auto standing = m_map_objects.find(entry.first);
+			return entry.first != self && standing != m_map_objects.end() && standing->second.display_id == display_id &&
+			       entry.second.x == x && entry.second.y == y;
+		});
+		const bool withheld = std::ranges::any_of(m_dev_withheld_objects, [&](const auto& entry)
+		{
+			return entry.first != self && entry.second.display_id == display_id && entry.second.tile_x == x &&
+			       entry.second.tile_y == y;
+		});
+		return moved || withheld;
+	}
+
+	bool in_game_screen::override_refused(std::uint32_t object_id, const map_object& object)
+	{
+		if (is_dev_object(object_id))
+		{
+			return false; // a placement's own entry, never an override
+		}
+		const game::tile_coord origin = streamed_tile_of(object_id, object);
+		if (!spawn_override_claimed(object.display_id, origin.x, origin.y, object_id))
+		{
+			return false;
+		}
+		say_place_status(std::string(lang::get("object_editor.override_taken")));
+		return true;
+	}
+
+	void in_game_screen::forget_spawn_override_state(std::uint32_t object_id)
+	{
+		m_dev_moved_origins.erase(object_id);
+		if (m_dev_withheld_objects.erase(object_id) > 0 && object_id == m_debug_target_object)
+		{
+			m_debug_target_object = 0; // the removed pick streamed out
+			if (auto* editor = m_dialogs.find_as<object_editor_dialog>(dialog_id::object_editor))
+			{
+				editor->clear_target();
+			}
+			push_pick_view();
+		}
+	}
+
+	game::tile_coord in_game_screen::streamed_tile_of(std::uint32_t object_id, const map_object& object) const
+	{
+		if (const auto origin = m_dev_moved_origins.find(object_id); origin != m_dev_moved_origins.end())
+		{
+			return origin->second;
+		}
+		return game::tile_coord{object.tile_x, object.tile_y};
+	}
+
+	void in_game_screen::set_object_tile(std::uint32_t object_id, map_object& object, int x, int y)
+	{
+		unblock_object_tiles(object_id, object); // exactly the tiles it held
+		object.tile_x = x;
+		object.tile_y = y;
+		block_object_tiles(object_id, object);
+		// this frame's draw items and occluders hold the old spot: rebuilt next render
+		m_walk_behind_occluders.clear();
+		m_draw_items.clear();
+	}
+
+	void in_game_screen::withhold_object(std::uint32_t object_id)
+	{
+		const auto found = m_map_objects.find(object_id);
+		if (found == m_map_objects.end())
+		{
+			return;
+		}
+		unblock_object_tiles(object_id, found->second);
+		map_object withheld = std::move(found->second);
+		const game::tile_coord origin = streamed_tile_of(object_id, withheld);
+		withheld.tile_x = origin.x; // its ghost and label stand where the server has it
+		withheld.tile_y = origin.y;
+		m_map_objects.erase(found);
+		m_dev_moved_origins.erase(object_id);
+		m_dev_withheld_objects.insert_or_assign(object_id, std::move(withheld));
+		m_walk_behind_occluders.clear();
+		m_draw_items.clear();
+	}
+
+	void in_game_screen::restore_withheld_object(std::uint32_t object_id)
+	{
+		const auto found = m_dev_withheld_objects.find(object_id);
+		if (found == m_dev_withheld_objects.end())
+		{
+			return;
+		}
+		map_object& object = m_map_objects[object_id];
+		object = std::move(found->second);
+		m_dev_withheld_objects.erase(found);
+		block_object_tiles(object_id, object);
+		m_walk_behind_occluders.clear();
+		m_draw_items.clear();
+	}
+
+	void in_game_screen::begin_dev_move()
+	{
+		const auto found = m_map_objects.find(m_debug_target_object);
+		if (found == m_map_objects.end() || override_refused(m_debug_target_object, found->second))
+		{
+			return;
+		}
+		if (m_dev_armed_display_id != 0)
+		{
+			disarm_dev_placement(true); // one thing follows the cursor at a time
+		}
+		m_dev_moving_object = m_debug_target_object;
+		say_place_status(lang::format("object_editor.moving", {std::to_string(found->second.display_id)}));
+		push_pick_view();
+	}
+
+	void in_game_screen::cancel_dev_move()
+	{
+		m_dev_moving_object = 0;
+		push_pick_view();
+	}
+
+	void in_game_screen::finish_dev_move(game::tile_coord tile)
+	{
+		const std::uint32_t object_id = m_dev_moving_object;
+		const auto found = m_map_objects.find(object_id);
+		if (found == m_map_objects.end())
+		{
+			cancel_dev_move();
+			return;
+		}
+		if (!m_map.in_bounds(tile.x, tile.y))
+		{
+			say_place_status(std::string(lang::get("object_editor.place_off_map")));
+			return; // still moving: another click may land on the map
+		}
+		m_dev_moving_object = 0;
+		const std::uint16_t display_id = found->second.display_id;
+		bool saved = false;
+		if (is_dev_object(object_id))
+		{
+			// a placement's own entry moves (its index, so its id, stays)
+			dev_placement& placement = m_dev_placements.entries()[object_id - dev_object_id_base];
+			placement.x = tile.x;
+			placement.y = tile.y;
+			saved = save_dev_placements();
+			reinject_dev_placements();
+		}
+		else
+		{
+			const game::tile_coord origin = streamed_tile_of(object_id, found->second);
+			if (origin.x == tile.x && origin.y == tile.y)
+			{
+				// back where the server has it: no override at all
+				static_cast<void>(m_spawn_overrides.revert(m_map_id, display_id, origin.x, origin.y));
+				m_dev_moved_origins.erase(object_id);
+			}
+			else
+			{
+				spawn_override entry;
+				entry.map_id = m_map_id;
+				if (const std::string* name = m_context.content.map_name_of(m_map_id))
+				{
+					entry.map_name = *name;
+				}
+				entry.display_id = display_id;
+				entry.x = origin.x;
+				entry.y = origin.y;
+				entry.to_x = tile.x;
+				entry.to_y = tile.y;
+				m_spawn_overrides.set(std::move(entry));
+				m_dev_moved_origins.insert_or_assign(object_id, origin);
+			}
+			set_object_tile(object_id, found->second, tile.x, tile.y);
+			saved = save_spawn_overrides();
+			push_place_view();
+		}
+		if (saved) // otherwise the status line keeps the save failure
+		{
+			say_place_status(lang::format("object_editor.moved_to",
+			                              {std::to_string(display_id), std::to_string(tile.x), std::to_string(tile.y)}));
+		}
+		push_pick_view();
+	}
+
+	void in_game_screen::remove_picked_object()
+	{
+		const std::uint32_t object_id = m_debug_target_object;
+		const auto found = m_map_objects.find(object_id);
+		if (found == m_map_objects.end() || override_refused(object_id, found->second))
+		{
+			return;
+		}
+		if (m_dev_moving_object == object_id)
+		{
+			m_dev_moving_object = 0;
+		}
+		const std::uint16_t display_id = found->second.display_id;
+		const game::tile_coord at{found->second.tile_x, found->second.tile_y};
+		bool saved = false;
+		if (is_dev_object(object_id))
+		{
+			// the placement's entry goes; the later ones' ids shift, so the pick goes with it
+			static_cast<void>(m_dev_placements.remove_at(object_id - dev_object_id_base));
+			saved = save_dev_placements();
+			m_debug_target_object = 0;
+			if (auto* editor = m_dialogs.find_as<object_editor_dialog>(dialog_id::object_editor))
+			{
+				editor->clear_target();
+			}
+			reinject_dev_placements();
+		}
+		else
+		{
+			spawn_override entry;
+			entry.map_id = m_map_id;
+			if (const std::string* name = m_context.content.map_name_of(m_map_id))
+			{
+				entry.map_name = *name;
+			}
+			const game::tile_coord origin = streamed_tile_of(object_id, found->second);
+			entry.display_id = display_id;
+			entry.x = origin.x;
+			entry.y = origin.y;
+			entry.removed = true;
+			m_spawn_overrides.set(std::move(entry));
+			withhold_object(object_id); // still the pick: Revert brings it back
+			saved = save_spawn_overrides();
+			push_place_view();
+		}
+		if (saved) // otherwise the status line keeps the save failure
+		{
+			say_place_status(lang::format("object_editor.removed_object",
+			                              {std::to_string(display_id), std::to_string(at.x), std::to_string(at.y)}));
+		}
+		push_pick_view();
+	}
+
+	void in_game_screen::revert_picked_object()
+	{
+		const std::uint32_t object_id = m_debug_target_object;
+		if (object_id == 0 || is_dev_object(object_id))
+		{
+			return;
+		}
+		const map_object* object = nullptr;
+		if (const auto withheld = m_dev_withheld_objects.find(object_id); withheld != m_dev_withheld_objects.end())
+		{
+			object = &withheld->second;
+		}
+		else if (const auto standing = m_map_objects.find(object_id); standing != m_map_objects.end())
+		{
+			object = &standing->second;
+		}
+		if (object == nullptr)
+		{
+			return;
+		}
+		const std::uint16_t display_id = object->display_id;
+		const game::tile_coord origin = streamed_tile_of(object_id, *object);
+		const bool carries = m_dev_withheld_objects.contains(object_id) || m_dev_moved_origins.contains(object_id);
+		if (!carries || !m_spawn_overrides.revert(m_map_id, display_id, origin.x, origin.y))
+		{
+			return;
+		}
+		if (m_dev_moving_object == object_id)
+		{
+			m_dev_moving_object = 0;
+		}
+		if (m_dev_withheld_objects.contains(object_id))
+		{
+			restore_withheld_object(object_id);
+		}
+		else if (const auto standing = m_map_objects.find(object_id); standing != m_map_objects.end())
+		{
+			set_object_tile(object_id, standing->second, origin.x, origin.y);
+			m_dev_moved_origins.erase(object_id);
+		}
+		const bool saved = save_spawn_overrides();
+		push_place_view();
+		if (saved) // otherwise the status line keeps the save failure
+		{
+			say_place_status(lang::format("object_editor.reverted_object",
+			                              {std::to_string(display_id), std::to_string(origin.x), std::to_string(origin.y)}));
+		}
+		push_pick_view();
+	}
+
+	bool in_game_screen::save_spawn_overrides()
+	{
+		std::string error;
+		if (!m_spawn_overrides.save(error))
+		{
+			say_place_status(lang::format("object_editor.override_save_failed", {error}));
+			return false;
+		}
+		return true;
+	}
+
+	void in_game_screen::push_pick_view()
+	{
+		auto* editor = m_dialogs.find_as<object_editor_dialog>(dialog_id::object_editor);
+		if (editor == nullptr)
+		{
+			return;
+		}
+		object_editor_dialog::pick_view view;
+		const std::uint32_t object_id = m_debug_target_object;
+		if (const auto withheld = m_dev_withheld_objects.find(object_id); withheld != m_dev_withheld_objects.end())
+		{
+			view.display_id = withheld->second.display_id;
+			view.x = withheld->second.tile_x;
+			view.y = withheld->second.tile_y;
+			view.removed = true;
+		}
+		else if (const auto standing = m_map_objects.find(object_id); object_id != 0 && standing != m_map_objects.end())
+		{
+			view.display_id = standing->second.display_id;
+			view.x = standing->second.tile_x;
+			view.y = standing->second.tile_y;
+			view.placement = is_dev_object(object_id);
+			view.moved = m_dev_moved_origins.contains(object_id);
+			view.moving = m_dev_moving_object == object_id;
+		}
+		editor->set_pick_view(view);
 	}
 
 	std::uint16_t in_game_screen::pivot_target()

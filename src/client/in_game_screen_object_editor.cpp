@@ -65,16 +65,21 @@ namespace hb::client
 			}
 			push_place_view();
 			push_pivot_view();
+			push_pick_view();
 		}
 		return editor;
 	}
 
 	void in_game_screen::open_object_editor(std::uint32_t object_id)
 	{
-		const auto found = m_map_objects.find(object_id);
+		auto found = m_map_objects.find(object_id);
 		if (found == m_map_objects.end())
 		{
-			return;
+			found = m_dev_withheld_objects.find(object_id); // HB-0802: a removed server object, picked by its ghost
+			if (found == m_dev_withheld_objects.end())
+			{
+				return;
+			}
 		}
 		m_debug_target_object = object_id; // the debug overlay outlines it
 		if (auto* editor = open_object_editor_window(false))
@@ -86,6 +91,8 @@ namespace hb::client
 			push_footprint_view();
 			m_pivot_card_display_id = 0; // a new pick replaces the card as the Pivot tab's target
 			push_pivot_view();
+			push_pick_view();
+			say_place_status(std::string()); // the last Move / Remove line was about another object
 		}
 	}
 
@@ -96,7 +103,21 @@ namespace hb::client
 		const bool footprint = editor != nullptr && editor->footprint_page();
 		if (shift || !footprint)
 		{
-			const std::uint32_t picked = object_at(incoming.x, incoming.y, object_pick_filter::opaque);
+			std::uint32_t picked = object_at(incoming.x, incoming.y, object_pick_filter::opaque);
+			// HB-0802: a removed server object's ghost too, so it can be reverted; of the two hits the one drawn later
+			// wins, as among standing objects (greater tile y, then x)
+			const std::uint32_t ghost =
+				topmost_object_at(m_dev_withheld_objects, incoming.x, incoming.y, object_pick_filter::opaque);
+			if (ghost != 0)
+			{
+				const map_object& under = m_dev_withheld_objects.at(ghost);
+				const auto standing = m_map_objects.find(picked);
+				if (standing == m_map_objects.end() || under.tile_y > standing->second.tile_y ||
+				    (under.tile_y == standing->second.tile_y && under.tile_x > standing->second.tile_x))
+				{
+					picked = ghost;
+				}
+			}
 			if (picked == 0 && shift)
 			{
 				// with the editor on a Shift+click is always the editor's: a miss never walks, dialog open or not; with
@@ -334,6 +355,7 @@ namespace hb::client
 			m_debug_target_object = 0; // closed: the outline goes with it
 			m_dev_armed_display_id = 0; // and an armed card, and the card the Pivot tab was editing
 			m_pivot_card_display_id = 0;
+			m_dev_moving_object = 0; // and a move in progress
 		}
 		m_object_editor_dialog_was_open = open;
 		// HB-0802: a card is armed only while the Place tab shows, so a Shadow / Footprint click is never a placement;
@@ -344,6 +366,15 @@ namespace hb::client
 			if (editor != nullptr && !editor->place_page())
 			{
 				disarm_dev_placement(true);
+			}
+		}
+		if (m_dev_moving_object != 0)
+		{
+			// a move, too, lives on the Place tab, and ends when its object streams out
+			const auto* editor = m_dialogs.find_as<object_editor_dialog>(dialog_id::object_editor);
+			if ((editor != nullptr && !editor->place_page()) || !m_map_objects.contains(m_dev_moving_object))
+			{
+				cancel_dev_move();
 			}
 		}
 		if (!open && m_object_editor_sky_touched)

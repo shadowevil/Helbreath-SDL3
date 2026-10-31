@@ -295,8 +295,9 @@ namespace hb::client
 			return;
 		}
 #ifdef DEF_CLAUDE_TESTING
-		// HB-0802: an armed Object Editor card owns Escape, right-click and a left-click on the world, as a placement does
-		if (m_dev_armed_display_id != 0 && !m_dialogs.has_modal() && !m_dialogs.any_capturing()
+		// HB-0802: an armed Object Editor card, or an object being moved, owns Escape, right-click and a left-click on the
+		// world, as a placement does
+		if ((m_dev_armed_display_id != 0 || m_dev_moving_object != 0) && !m_dialogs.has_modal() && !m_dialogs.any_capturing()
 		    && !m_dialogs.broker().active() && handle_dev_place_event(incoming))
 		{
 			take_press(incoming, press_owner::dialogs);

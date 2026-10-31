@@ -8,6 +8,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cstddef>
 #include <fstream>
 #include <iterator>
 #include <limits>
@@ -28,9 +29,14 @@ namespace hb::client
 		constexpr std::string_view key_y = "y";
 		constexpr std::string_view key_hint = "gameobject_id_hint";
 		constexpr std::string_view key_authored = "authored";
-		constexpr int file_version = 1;               // the placements file's own version
-		constexpr std::size_t document_key_count = 2; // version + placements; anything else is not the editor's file
-		constexpr std::size_t entry_key_count = 7;    // every key above but the two document ones
+		constexpr std::string_view key_overrides = "overrides";
+		constexpr std::string_view key_removed = "removed";
+		constexpr std::string_view key_to_x = "to_x";
+		constexpr std::string_view key_to_y = "to_y";
+		constexpr int file_version = 1;               // each editor file's own version
+		constexpr std::size_t document_key_count = 2; // version + the entries; anything else is not the editor's file
+		constexpr std::size_t entry_key_count = 7;    // a placement: map_id, map_name, display_id, x, y, hint, authored
+		constexpr std::size_t override_key_count = 8; // an override: map_id, map_name, display_id, x, y, removed, to_x, to_y
 		// a tile coordinate the world tables accept (gameobject_spawns x_pos / y_pos)
 		constexpr int tile_low = 0;
 		constexpr int tile_high = std::numeric_limits<std::int16_t>::max();
@@ -101,19 +107,53 @@ namespace hb::client
 			}
 			return loaded;
 		}
-	} // namespace
 
-	void object_placements::load(const std::filesystem::path& file)
-	{
-		m_file = file;
-		m_entries.clear();
-		m_load_failed = false;
-		std::error_code file_error;
-		if (!std::filesystem::exists(file, file_error))
+		spawn_override override_from_json(const nlohmann::json& entry)
 		{
-			return;
+			if (!entry.is_object() || entry.size() != override_key_count)
+			{
+				throw std::runtime_error("an override is not one the editor wrote");
+			}
+			spawn_override loaded;
+			const std::uint64_t map_id = unsigned_of(entry, key_map_id);
+			const std::uint64_t display_id = unsigned_of(entry, key_display_id);
+			if (map_id > std::numeric_limits<std::uint32_t>::max())
+			{
+				throw std::runtime_error("a map id is out of range");
+			}
+			if (display_id == 0 || display_id > std::numeric_limits<std::uint16_t>::max())
+			{
+				throw std::runtime_error("a display id is out of range");
+			}
+			loaded.map_id = static_cast<std::uint32_t>(map_id);
+			loaded.display_id = static_cast<std::uint16_t>(display_id);
+			loaded.x = tile_of(entry, key_x);
+			loaded.y = tile_of(entry, key_y);
+			const nlohmann::json& name = member(entry, key_map_name);
+			const nlohmann::json& removed = member(entry, key_removed);
+			if (!name.is_string() || !removed.is_boolean())
+			{
+				throw std::runtime_error("an override's map_name or removed is the wrong kind");
+			}
+			loaded.map_name = name.get<std::string>();
+			loaded.removed = removed.get<bool>();
+			// a removed object has no new tile; a moved one must have both
+			if (loaded.removed != member(entry, key_to_x).is_null() || loaded.removed != member(entry, key_to_y).is_null())
+			{
+				throw std::runtime_error("an override's to_x / to_y do not match removed");
+			}
+			if (!loaded.removed)
+			{
+				loaded.to_x = tile_of(entry, key_to_x);
+				loaded.to_y = tile_of(entry, key_to_y);
+			}
+			return loaded;
 		}
-		try
+
+		// one editor file: {"version": 1, "<array_key>": [...]}. Throws on anything else, so a caller keeps the file.
+		template <typename entry_type, typename parse_entry>
+		void read_entries(const std::filesystem::path& file, std::string_view array_key, parse_entry parse,
+		                  std::vector<entry_type>& out)
 		{
 			std::ifstream stream(file, std::ios::binary);
 			const nlohmann::json document = nlohmann::json::parse(stream);
@@ -122,32 +162,70 @@ namespace hb::client
 			{
 				throw std::runtime_error("the file is not the editor's shape"); // saving would drop what it holds
 			}
-			const nlohmann::json& placements = document.at(std::string(key_placements));
-			if (!placements.is_array())
+			const nlohmann::json& entries = document.at(std::string(array_key));
+			if (!entries.is_array())
 			{
-				throw std::runtime_error("placements is not an array");
+				throw std::runtime_error(std::string(array_key) + " is not an array");
 			}
-			for (const nlohmann::json& entry : placements)
+			for (const nlohmann::json& entry : entries)
 			{
-				m_entries.push_back(placement_from_json(entry));
+				out.push_back(parse(entry));
 			}
 		}
-		catch (const std::exception& problem)
+
+		// a missing file is an empty set; a file that does not parse leaves `out` empty and sets `failed`
+		template <typename entry_type, typename parse_entry>
+		void load_entries(const std::filesystem::path& file, std::string_view array_key, parse_entry parse,
+		                  std::vector<entry_type>& out, bool& failed)
 		{
-			m_entries.clear();
-			m_load_failed = true;
-			hb::log::error("object placements: {} did not parse ({}); it is left untouched", file.string(),
-			               problem.what());
+			out.clear();
+			failed = false;
+			std::error_code file_error;
+			if (!std::filesystem::exists(file, file_error))
+			{
+				return;
+			}
+			try
+			{
+				read_entries(file, array_key, parse, out);
+			}
+			catch (const std::exception& problem)
+			{
+				out.clear();
+				failed = true;
+				hb::log::error("object editor: {} did not parse ({}); it is left untouched", file.string(), problem.what());
+			}
 		}
+
+		bool write_entries(const std::filesystem::path& file, bool load_failed, std::string_view array_key,
+		                   nlohmann::ordered_json entries, std::string& error)
+		{
+			if (file.empty() || load_failed)
+			{
+				error = load_failed ? "the existing file did not parse" : "no file path";
+				return false;
+			}
+			nlohmann::ordered_json document;
+			document[std::string(key_version)] = file_version;
+			document[std::string(array_key)] = std::move(entries);
+			ensure_parent_directory(file);
+			return hb::shared::config::write_authored_json_atomic(file, document, error);
+		}
+
+		bool same_spawn(const spawn_override& entry, std::uint32_t map_id, std::uint16_t display_id, int x, int y)
+		{
+			return entry.map_id == map_id && entry.display_id == display_id && entry.x == x && entry.y == y;
+		}
+	} // namespace
+
+	void object_placements::load(const std::filesystem::path& file)
+	{
+		m_file = file;
+		load_entries(file, key_placements, placement_from_json, m_entries, m_load_failed);
 	}
 
 	bool object_placements::save(std::string& error) const
 	{
-		if (m_file.empty() || m_load_failed)
-		{
-			error = m_load_failed ? "the existing file did not parse" : "no file path";
-			return false;
-		}
 		nlohmann::ordered_json placements = nlohmann::ordered_json::array();
 		for (const dev_placement& entry : m_entries)
 		{
@@ -163,11 +241,92 @@ namespace hb::client
 			row[std::string(key_authored)] = entry.authored;
 			placements.push_back(std::move(row));
 		}
-		nlohmann::ordered_json document;
-		document[std::string(key_version)] = file_version;
-		document[std::string(key_placements)] = std::move(placements);
-		ensure_parent_directory(m_file);
-		return hb::shared::config::write_authored_json_atomic(m_file, document, error);
+		return write_entries(m_file, m_load_failed, key_placements, std::move(placements), error);
+	}
+
+	bool object_placements::remove_at(std::size_t index)
+	{
+		if (index >= m_entries.size())
+		{
+			return false;
+		}
+		m_entries.erase(m_entries.begin() + static_cast<std::ptrdiff_t>(index));
+		return true;
+	}
+
+	void object_spawn_overrides::load(const std::filesystem::path& file)
+	{
+		m_file = file;
+		load_entries(file, key_overrides, override_from_json, m_entries, m_load_failed);
+		// one entry per object key: a repeat is a file the editor never wrote, so it is kept untouched like any other
+		for (std::size_t index = 0; index < m_entries.size(); ++index)
+		{
+			const spawn_override& entry = m_entries[index];
+			const auto later = std::find_if(m_entries.begin() + static_cast<std::ptrdiff_t>(index) + 1, m_entries.end(),
+			                                [&](const spawn_override& other)
+			                                { return same_spawn(other, entry.map_id, entry.display_id, entry.x, entry.y); });
+			if (later != m_entries.end())
+			{
+				hb::log::error("object editor: {} lists map {} display {} at {}, {} twice; it is left untouched",
+				               file.string(), entry.map_id, entry.display_id, entry.x, entry.y);
+				m_entries.clear();
+				m_load_failed = true;
+				return;
+			}
+		}
+	}
+
+	bool object_spawn_overrides::save(std::string& error) const
+	{
+		nlohmann::ordered_json overrides = nlohmann::ordered_json::array();
+		for (const spawn_override& entry : m_entries)
+		{
+			nlohmann::ordered_json row;
+			row[std::string(key_map_id)] = entry.map_id;
+			row[std::string(key_map_name)] = entry.map_name;
+			row[std::string(key_display_id)] = entry.display_id;
+			row[std::string(key_x)] = std::clamp(entry.x, tile_low, tile_high);
+			row[std::string(key_y)] = std::clamp(entry.y, tile_low, tile_high);
+			row[std::string(key_removed)] = entry.removed;
+			row[std::string(key_to_x)] = entry.removed ? nlohmann::ordered_json(nullptr)
+			                                           : nlohmann::ordered_json(std::clamp(entry.to_x, tile_low, tile_high));
+			row[std::string(key_to_y)] = entry.removed ? nlohmann::ordered_json(nullptr)
+			                                           : nlohmann::ordered_json(std::clamp(entry.to_y, tile_low, tile_high));
+			overrides.push_back(std::move(row));
+		}
+		return write_entries(m_file, m_load_failed, key_overrides, std::move(overrides), error);
+	}
+
+	const spawn_override* object_spawn_overrides::find(std::uint32_t map_id, std::uint16_t display_id, int x, int y) const
+	{
+		const auto found = std::ranges::find_if(m_entries, [&](const spawn_override& entry)
+		                                        { return same_spawn(entry, map_id, display_id, x, y); });
+		return found == m_entries.end() ? nullptr : &*found;
+	}
+
+	void object_spawn_overrides::set(spawn_override entry)
+	{
+		const auto found = std::ranges::find_if(m_entries, [&](const spawn_override& existing)
+		                                        { return same_spawn(existing, entry.map_id, entry.display_id, entry.x,
+		                                                            entry.y); });
+		if (found != m_entries.end())
+		{
+			*found = std::move(entry);
+			return;
+		}
+		m_entries.push_back(std::move(entry));
+	}
+
+	bool object_spawn_overrides::revert(std::uint32_t map_id, std::uint16_t display_id, int x, int y)
+	{
+		return std::erase_if(m_entries, [&](const spawn_override& entry)
+		                     { return same_spawn(entry, map_id, display_id, x, y); }) > 0;
+	}
+
+	std::size_t object_spawn_overrides::count_on(std::uint32_t map_id) const
+	{
+		return static_cast<std::size_t>(
+			std::ranges::count_if(m_entries, [map_id](const spawn_override& entry) { return entry.map_id == map_id; }));
 	}
 
 	bool object_placements::remove_last_on(std::uint32_t map_id)

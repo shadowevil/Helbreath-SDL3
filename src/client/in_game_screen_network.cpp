@@ -1088,6 +1088,7 @@ namespace hb::client
 #ifdef DEF_CLAUDE_TESTING
 						frame_timing::get().note(frame_mark::objects_appeared);
 						note_seen_object_type(appeared->display_id, appeared->gameobject_id); // HB-0802: dev footprints
+						apply_spawn_override(appeared->object_id); // HB-0802: moved or removed on this client
 #endif
 					}
 				}
@@ -1115,6 +1116,9 @@ namespace hb::client
 								m_map_objects.erase(found);
 							}
 						}
+#ifdef DEF_CLAUDE_TESTING
+						forget_spawn_override_state(vanished->object_id); // HB-0802: a withheld one leaves too
+#endif
 						if (vanished->object_id == m_strike_object_id)
 						{
 							m_strike_object_id = 0;

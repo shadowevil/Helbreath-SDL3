@@ -725,8 +725,58 @@ namespace hb::client
 				const hb::shared::sprite_sheet::sprite_frame frame = pivot_art.art->get_frame(pivot_art.frame);
 				pivot_now = nlohmann::json::array({frame.pivot_x, frame.pivot_y});
 			}
+			// HB-0802: the pick as Move / Remove / Revert see it (a removed server object is withheld, still pickable), the
+			// move in progress, and every spawn override with the object it matched on this client
+			nlohmann::json pick = nullptr;
+			const auto withheld_pick = m_dev_withheld_objects.find(m_debug_target_object);
+			const bool pick_withheld = withheld_pick != m_dev_withheld_objects.end();
+			if (has_pick || pick_withheld)
+			{
+				const map_object& object = pick_withheld ? withheld_pick->second : picked->second;
+				const hb::shared::game::tile_coord streamed = streamed_tile_of(m_debug_target_object, object);
+				pick = {{"object_id", m_debug_target_object},
+				        {"kind", is_dev_object(m_debug_target_object) ? "placement" : "server"},
+				        {"display_id", object.display_id},
+				        {"tile", nlohmann::json::array({object.tile_x, object.tile_y})},
+				        {"streamed_tile", nlohmann::json::array({streamed.x, streamed.y})},
+				        {"moved", m_dev_moved_origins.contains(m_debug_target_object)},
+				        {"removed", pick_withheld}};
+			}
+			nlohmann::json overrides = nlohmann::json::array();
+			for (const spawn_override& entry : m_spawn_overrides.entries())
+			{
+				nlohmann::json matched = nullptr; // the streamed object it applies to now
+				for (const auto& [object_id, origin] : m_dev_moved_origins)
+				{
+					const auto standing = m_map_objects.find(object_id);
+					if (entry.map_id == m_map_id && !entry.removed && standing != m_map_objects.end() &&
+					    standing->second.display_id == entry.display_id && origin.x == entry.x && origin.y == entry.y)
+					{
+						matched = object_id;
+					}
+				}
+				for (const auto& [object_id, object] : m_dev_withheld_objects)
+				{
+					if (entry.map_id == m_map_id && entry.removed && object.display_id == entry.display_id &&
+					    object.tile_x == entry.x && object.tile_y == entry.y)
+					{
+						matched = object_id;
+					}
+				}
+				overrides.push_back({{"map_id", entry.map_id},
+				                     {"display_id", entry.display_id},
+				                     {"tile", nlohmann::json::array({entry.x, entry.y})},
+				                     {"removed", entry.removed},
+				                     {"to", entry.removed ? nlohmann::json(nullptr)
+				                                          : nlohmann::json::array({entry.to_x, entry.to_y})},
+				                     {"object_id", std::move(matched)}});
+			}
 			state["object_editor"] = {
 				{"on", m_context.game.debug_object_editor},
+				{"pick", std::move(pick)},
+				{"moving_object", m_dev_moving_object == 0 ? nlohmann::json(nullptr) : nlohmann::json(m_dev_moving_object)},
+				{"overrides", std::move(overrides)},
+				{"overrides_file", m_spawn_overrides.file().string()},
 				{"dialog_open", editor != nullptr},
 				{"page", editor == nullptr ? nlohmann::json(nullptr) : nlohmann::json(editor->page_name())},
 				{"has_target", editor != nullptr && editor->has_target()},

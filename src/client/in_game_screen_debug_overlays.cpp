@@ -520,7 +520,10 @@ namespace hb::client
 		const auto found = m_map_objects.find(m_debug_target_object);
 		if (found == m_map_objects.end())
 		{
-			m_debug_target_object = 0; // the target streamed out of the interest area
+			if (!m_dev_withheld_objects.contains(m_debug_target_object))
+			{
+				m_debug_target_object = 0; // the target streamed out (a removed one is still picked: HB-0802)
+			}
 			return;
 		}
 		const auto& object = found->second;
