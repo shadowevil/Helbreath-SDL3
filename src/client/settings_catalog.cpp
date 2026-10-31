@@ -658,6 +658,12 @@ namespace hb::client::settings_catalog
 			 [](const settings_bundle& values) { return setting_value::from_bool(values.game.debug_clouds); },
 			 [](settings_bundle& values, setting_value chosen) { values.game.debug_clouds = chosen.as_bool(); },
 			 session_only},
+			// HB-0812: the grass variation A/B, read each frame by the grass pass (unticked rebakes without it)
+			{setting_id::debug_grass_variation, kind::toggle, "settings.row_debug_grass_variation",
+			 "settings.hint_debug_grass_variation", {},
+			 [](const settings_bundle& values) { return setting_value::from_bool(values.game.debug_grass_variation); },
+			 [](settings_bundle& values, setting_value chosen) { values.game.debug_grass_variation = chosen.as_bool(); },
+			 session_only},
 		});
 #endif
 

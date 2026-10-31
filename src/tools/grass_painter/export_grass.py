@@ -106,13 +106,16 @@ def main():
 	passes = look.get("passes")
 	globals_ = look.get("globals", {})
 	high = look.get("high")      # HB-0745: the High blade shape, copied as saved (absent = the client's defaults)
-	lines.append('\t\t"globals": {}{}'.format(json.dumps(globals_, sort_keys=True), "," if passes is not None or high is not None else ""))
+	variation = look.get("variation")   # HB-0812: the variation swings, copied as saved (absent = 0, meadow_size 256)
+	lines.append('\t\t"globals": {}{}'.format(json.dumps(globals_, sort_keys=True), "," if passes is not None or high is not None or variation is not None else ""))
 	if passes is not None:
 		lines.append('\t\t"passes": [')
 		lines.append(",\n".join("\t\t\t" + json.dumps(p, sort_keys=True) for p in passes))
-		lines.append("\t\t]" + ("," if high is not None else ""))
+		lines.append("\t\t]" + ("," if high is not None or variation is not None else ""))
 	if high is not None:
-		lines.append('\t\t"high": {}'.format(json.dumps(high, sort_keys=True)))
+		lines.append('\t\t"high": {}{}'.format(json.dumps(high, sort_keys=True), "," if variation is not None else ""))
+	if variation is not None:
+		lines.append('\t\t"variation": {}'.format(json.dumps(variation, sort_keys=True)))
 	lines.append("\t},")
 	lines.append('\t"view": {},'.format(json.dumps(VIEW_DEFAULTS)))
 	# HB-0745: per-object displacement, off by default: only the weights the user authored are written

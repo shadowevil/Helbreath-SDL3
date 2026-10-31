@@ -6,7 +6,8 @@
 			{"bald_coverage": 0.1, "bald_edge_softness": 1.0, "bald_size": 200.0, "clump_merge": 0.49, "clump_radius": 19.0, "clump_variance": 1.0, "clumps": true, "dense_overrides_bald": false, "density": 81.0, "dome_lean": 1.0, "dome_shape": 0.13, "fan": 0.5, "flicker": 0.3, "height_max": 12.0, "height_min": 2.0, "mask": "grass", "name": "normal", "noise": false, "on": true, "patch_size": 352.0, "patchiness": 1.0, "seed": 581.0, "spacing": 3.0, "stray_blades": 1.0, "sway": 1.3, "tuft_size": 12.0},
 			{"bald_coverage": 0.0, "bald_edge_softness": 0.5, "bald_size": 96.0, "clump_merge": 0.3, "clump_radius": 10.0, "clump_variance": 0.4, "clumps": false, "dense_overrides_bald": true, "density": 95.0, "dome_lean": 0.4, "dome_shape": 0.5, "fan": 0.6, "flicker": 0.2, "height_max": 8.0, "height_min": 4.0, "mask": "dense", "name": "dense", "noise": true, "on": true, "patch_size": 64.0, "patchiness": 1.0, "seed": 1.0, "spacing": 4.0, "stray_blades": 0.3, "sway": 2.0, "tuft_size": 9.0}
 		],
-		"high": {"blade_width": 4.0, "midrib": 0.5, "taper": 1.2}
+		"high": {"blade_width": 4.0, "midrib": 0.5, "taper": 1.2},
+		"variation": {"blade_spread": 1.0, "height_skew": 0.55, "meadow_fullness": 0.24, "meadow_height": 0.12, "meadow_size": 384.0, "tuft_variance": 1.0}
 	},
 	"object_displacement": {},
 	"accepted": [],

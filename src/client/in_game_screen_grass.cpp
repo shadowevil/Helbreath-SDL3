@@ -206,6 +206,9 @@ namespace hb::client
 		m_grass_gpu_quality = quality;
 		// the settings first, so a new map takes them as they are and does not glide from stale ones
 		m_grass.set_options({m_context.graphics.grass_density, m_context.graphics.grass_height});
+#ifdef DEF_CLAUDE_TESTING
+		m_grass.set_variation(m_context.game.debug_grass_variation);
+#endif
 		if (!m_grass.is_loaded())
 		{
 			m_context.world.ensure_grass_table(m_context.archives);

@@ -69,6 +69,14 @@ namespace hb::client
 		constexpr std::string_view high_blade_width_key = "blade_width";
 		constexpr std::string_view high_taper_key = "taper";
 		constexpr std::string_view high_midrib_key = "midrib";
+		// look.variation: the meadow, height skew and tuft variance swings (HB-0812), each optional
+		constexpr std::string_view variation_key = "variation";
+		constexpr std::string_view variation_meadow_size_key = "meadow_size";
+		constexpr std::string_view variation_meadow_height_key = "meadow_height";
+		constexpr std::string_view variation_meadow_fullness_key = "meadow_fullness";
+		constexpr std::string_view variation_height_skew_key = "height_skew";
+		constexpr std::string_view variation_tuft_variance_key = "tuft_variance";
+		constexpr std::string_view variation_blade_spread_key = "blade_spread";
 		// look.object_reach: an object's press past its footprint, a share of the tile size (HB-0745)
 		constexpr std::string_view object_reach_key = "object_reach";
 		// object_displacement: {"default": w, "objects": [{"display_id": n, "weight": w}, ...]} (HB-0745)
@@ -155,6 +163,7 @@ namespace hb::client
 		}
 		read_view(document);
 		read_high(document[look_key]);
+		read_variation(document[look_key]);
 		read_object_reach(document[look_key]);
 		read_object_values(document, displacement_key, displacement_weight_key, displace_weight_min, displace_weight_max,
 		                   m_displace_default, m_displace_weights);
@@ -177,6 +186,28 @@ namespace hb::client
 		                          high_shape::taper_max);
 		m_high.midrib = std::clamp(number_or(*high, high_midrib_key, m_high.midrib), high_shape::midrib_min,
 		                           high_shape::midrib_max);
+	}
+
+	void grass_tiles::read_variation(const nlohmann::json& look_block)
+	{
+		const auto block = look_block.find(variation_key);
+		if (block == look_block.end() || !block->is_object())
+		{
+			return; // no variation: today's look
+		}
+		using limits = grass_bake::variation_params;
+		const auto swing = [&block](std::string_view key, double fallback)
+		{
+			return std::clamp(number_or(*block, key, fallback), limits::swing_min, limits::swing_max);
+		};
+		grass_bake::variation_params& read = m_look.variation;
+		read.meadow_size = std::clamp(number_or(*block, variation_meadow_size_key, read.meadow_size),
+		                              limits::meadow_size_min, limits::meadow_size_max);
+		read.meadow_height = swing(variation_meadow_height_key, read.meadow_height);
+		read.meadow_fullness = swing(variation_meadow_fullness_key, read.meadow_fullness);
+		read.height_skew = swing(variation_height_skew_key, read.height_skew);
+		read.tuft_variance = swing(variation_tuft_variance_key, read.tuft_variance);
+		read.blade_spread = swing(variation_blade_spread_key, read.blade_spread);
 	}
 
 	void grass_tiles::read_object_reach(const nlohmann::json& look_block)

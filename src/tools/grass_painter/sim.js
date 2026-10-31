@@ -41,6 +41,15 @@ const GrassSim = (() => {
 	const NOISE_PERIOD = 256;
 	const CLUMP_LOW = 0.32, CLUMP_HIGH = 0.68, CLUMP_GAIN = 1.8;   // the noise band that turns sparse -> dense
 	const TUFT_HEIGHT_LOW = 0.65, TUFT_HEIGHT_HIGH = 1.2;           // tufts stand a little taller than the sparse ground
+	// variation (HB-0812, mirrored by the client's grass_bake.cpp): look.variation, every swing 0 = the unvaried look
+	const NO_VARIATION = { meadow_size: 256, meadow_height: 0, meadow_fullness: 0, height_skew: 0, tuft_variance: 0, blade_spread: 0 };
+	const MEADOW_SALT = 7001;             // one meadow field shared by every pass (a tall area is tall for all of them)
+	const MEADOW_CONTRAST = 1.6;          // the raw noise sits mostly within +-0.6 of its mean: stretched toward +-1
+	const MEADOW_HEIGHT_GAIN = 0.6;       // meadow_height 1: an area stands 0.4x .. 1.6x
+	const MEADOW_COUNT_GAIN = 0.6;        // meadow_fullness 1: tufts hold 0.4x .. 1.6x blades, and the sparse end loses its sites
+	const SKEW_SHORTEN = 0.65, SKEW_POW = 4;   // height_skew 1: most tufts drop toward 0.35x; only the top of u^4 stays tall
+	const LONE_SHARE = 0.4, BIG_GAIN = 1.5;    // tuft_variance 1: 40 % of tufts are one blade, the rest up to 2.5x blades and spread
+	const SPREAD_GAIN = 0.7;              // blade_spread 1: a blade stands 0.3x .. 1.7x its tuft's height
 
 	// ---- deterministic hash: a root never moves when the page reloads or another tile is repainted ----
 	function hash(x, y, salt) {
@@ -69,6 +78,10 @@ const GrassSim = (() => {
 		const n = 0.7 * valueNoise(wx / size, wy / size, seed) + 0.3 * valueNoise(wx * 2 / size, wy * 2 / size, seed + 17);
 		const t = Math.min(1, Math.max(0, (n - CLUMP_LOW) / (CLUMP_HIGH - CLUMP_LOW)));
 		return t * t * (3 - 2 * t);
+	}
+	function meadowAt(wx, wy, size, seed) {   // -1 short / sparse .. +1 tall / full: a slow field a few tiles across
+		const n = 0.7 * valueNoise(wx / size, wy / size, seed) + 0.3 * valueNoise(wx * 2 / size, wy * 2 / size, seed + 3);
+		return Math.min(1, Math.max(-1, (n - 0.5) * 2 * MEADOW_CONTRAST));
 	}
 
 	// ---- the client's per-column rows for one object (depth_columns_of) ------------------------------
@@ -409,6 +422,7 @@ const GrassSim = (() => {
 		const pid = passId(pass.name), strength = pass.noise === false ? 0 : pass.patchiness, size = pass.patch_size;
 		const sp = Math.max(2, pass.spacing), tuftMax = Math.max(1, Math.round(pass.tuft_size));
 		const flick = pass.flicker * FLICKER_SHARE, F = fieldOf(pass);
+		const V = Object.assign({}, NO_VARIATION, look.variation), meadowOn = V.meadow_height > 0 || V.meadow_fullness > 0;
 		const cx0 = tx * TILE, cy0 = ty * TILE;
 		const gx0 = Math.floor((S.x0 + cx0) / sp) - 1, gx1 = Math.floor((S.x0 + cx0 + TILE) / sp) + 1;
 		const gy0 = Math.floor((S.y0 + cy0) / sp) - 1, gy1 = Math.floor((S.y0 + cy0 + TILE) / sp) + 1;
@@ -426,7 +440,9 @@ const GrassSim = (() => {
 			const bald = forced || !F.grow ? { grow: 1, near: 0 } : { grow: F.grow[fp], near: F.near[fp] };
 			const mound = F.v ? { v: F.v[fp] } : null;
 			if (mound && forced) mound.v = Math.max(mound.v, DENSE_FORCED_DOME);
-			const K = (1 - strength + strength * clump * CLUMP_GAIN) * lift(edge, look.edge_fade) * bald.grow * (mound ? (mound.v > 0 ? 1 : 0) : 1);
+			const meadow = meadowOn ? meadowAt(wcx, wcy, Math.max(1, V.meadow_size), S.seed + MEADOW_SALT) : 0;
+			const K = (1 - strength + strength * clump * CLUMP_GAIN) * lift(edge, look.edge_fade) * bald.grow * (mound ? (mound.v > 0 ? 1 : 0) : 1)
+				* Math.max(0, 1 + V.meadow_fullness * meadow);   // variation: a sparse meadow area keeps fewer sites
 			// the site's own threshold: a tuft shows at density d iff d > dt (the test hash < d * K); a stray shows iff d <= dt
 			const dt = K > 0 ? hash(gx, gy, salt + 13) / K : NEVER;
 			{
@@ -446,8 +462,16 @@ const GrassSim = (() => {
 			if (dt >= 1) continue;   // not kept even at full density
 			// a fuller tuft in a dense patch, a thin one at the edge
 			const fullness = (1 - strength + strength * (0.45 + 0.75 * clump)) * lift(edge, look.edge_fade);
-			const count = Math.max(1, Math.min(tuftMax, Math.round(tuftMax * fullness * (0.6 + 0.6 * hash(gx, gy, salt + 14)))));
-			const radius = Math.min(MAX_TUFT_RADIUS, Math.min(sp * 0.4, 0.8 + Math.sqrt(count) * 0.75));
+			// variation: lone blades beside big clumps (tuft_variance) and fuller tufts in a full meadow area; all 1 when off
+			const lone = hash(gx, gy, salt + 61) < V.tuft_variance * LONE_SHARE;
+			const big = 1 + V.tuft_variance * BIG_GAIN * Math.pow(hash(gx, gy, salt + 62), 2);
+			const grow = Math.max(0, 1 + V.meadow_fullness * MEADOW_COUNT_GAIN * meadow);
+			const countMax = Math.max(1, Math.round(tuftMax * (1 + V.tuft_variance * BIG_GAIN)));
+			const count = lone ? 1 : Math.max(1, Math.min(countMax, Math.round(tuftMax * fullness * (0.6 + 0.6 * hash(gx, gy, salt + 14)) * grow * big)));
+			const radius = Math.min(MAX_TUFT_RADIUS, Math.min(sp * 0.4 * big, 0.8 + Math.sqrt(count) * 0.75));
+			// variation: a skewed tuft height (most short, a few tall) and the meadow's tall / short areas
+			const tuftHeight = (1 - V.height_skew * SKEW_SHORTEN * (1 - Math.pow(hash(gx, gy, salt + 63), SKEW_POW)))
+				* Math.max(0, 1 + V.meadow_height * MEADOW_HEIGHT_GAIN * meadow);
 			const Q = (1 - strength + strength * (TUFT_HEIGHT_LOW + (TUFT_HEIGHT_HIGH - TUFT_HEIGHT_LOW) * clump)) * lift(Math.min(1, edge * 0.9 + 0.1), look.edge_fade);
 			const u15 = hash(gx, gy, salt + 15);
 			const tuft = { ph: hash(gx, gy, salt + 16) * Math.PI * 2, amp: TUFT_AMP_LOW + (TUFT_AMP_HIGH - TUFT_AMP_LOW) * hash(gx, gy, salt + 17),
@@ -470,6 +494,8 @@ const GrassSim = (() => {
 					const m = Q * (1 + TUFT_CENTRE_TALL * (1 - rim)) * jitter;
 					ha = m * (1 - u15); hb = m * u15;
 				}
+				const bladeHeight = tuftHeight * (1 + V.blade_spread * SPREAD_GAIN * (hash(gx * 31 + k, gy * 31 + k, salt + 64) * 2 - 1));
+				ha *= bladeHeight; hb *= bladeHeight;   // exactly 1 with every variation swing at 0
 				const fan = radius > 0 ? (ox / radius) * pass.fan * FAN_PX : 0;   // blades splay outward from the tuft's centre
 				const fk = hash(x + S.x0, y + S.y0, salt + 27);
 				B.push({ x, y, pid, vmin: dt, vmax: NEVER, ha, hb, hc: 0, lean: tuft.lean + fan + domeLean + (hash(x + S.x0, y + S.y0, salt + 24) - 0.5) * LEAN_JITTER,

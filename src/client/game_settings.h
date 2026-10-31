@@ -173,6 +173,8 @@ namespace hb::client
 		int debug_item_upscaler = default_debug_item_upscaler;
 		// which search plans click-to-move, an index into path_candidates (HB-0398)
 		int debug_pathfinder = default_debug_pathfinder;
+		// A/B for the grass variation (HB-0812): on is the shipped look, off rebakes the grass without it
+		bool debug_grass_variation = true;
 #endif
 	};
 

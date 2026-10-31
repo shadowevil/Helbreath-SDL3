@@ -11,6 +11,9 @@
 - HB-0809 (`general.hba: data/grass_tiles.json`): the 39 baked patches opt out of grass intrusion (scale 0), as the flower beds; `export_grass.py` writes them (`GRASS_PATCH_DISPLAY_IDS`), export identical to the archive.
 - Grass masks: the user's new painter work (`painted_grass.json`, 378 tiles) re-exported into `general.hba: data/grass_tiles.json`: 216 tiles repainted, 162 painted bare drop out (3,733 -> 3,571 grass tiles). A second pass re-tuned the look: the normal pass gets bigger, merged clumps (radius 8 -> 19, merge 0.24 -> 0.49, variance 1), patch size 352, 10% bald coverage at size 200 with soft edges, seed 581, plus `object_reach` 0.05 and the High blade shape (width 4, midrib 0.5, taper 1.2).
 
+- HB-0812: the grass bake ports the painter's variation (`sim.js`, same salts and factor order): a meadow noise field (size, height swing 0.4x-1.6x, fullness swing with site dropout), height skew, tuft variance (lone blades vs up to 2.5x blades), per-blade height spread; read from the optional `look.variation` in `grass_tiles.json` (absent = the old bake, bit for bit). Shipped values: meadow_size 384, meadow_height 0.12, meadow_fullness 0.24, height_skew 0.55, tuft_variance 1, blade_spread 1. With tuft variance on, the zoom-out thinning roll moves to salt 91 (61 is now the lone-tuft roll). Settings > Debug (`DEF_CLAUDE_TESTING` only) gains "Grass variation", default on; off rebakes the visible grass without it (jobs copy the look; the generation counter drops in-flight bakes). New lang keys `settings.row_debug_grass_variation` / `settings.hint_debug_grass_variation`.
+- Grass painter: the Variation group saves with the look (`grass_data.py` `clean_variation`, range-checked, unknown keys refused) and `export_grass.py` writes it after `high`.
+
 ### Database
 
 **Changed**

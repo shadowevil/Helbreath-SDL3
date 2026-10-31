@@ -1,0 +1,23 @@
+{
+  "id": "HB-0813",
+  "summary": "Client login server address is a build-time constant (127.0.0.1 locally); a LAN test build bakes 192.168.1.9 - servers already take every address and port from config",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    7,
+    4
+  ],
+  "author": "pm",
+  "created": "2026-10-31T19:08:23Z",
+  "updated": "2026-10-31T19:09:50Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/client/server_request.h:65"
+    ],
+    "tickets": []
+  },
+  "body": ""
+}

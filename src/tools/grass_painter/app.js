@@ -63,6 +63,17 @@ const HIGH_LOOK = [
 	["taper", "Taper", 0.2, 2, 0.05],
 	["midrib", "Midrib", 0, 0.5, 0.01],
 ];
+// look.variation (HB-0812): sliders applied to every pass, saved with the look and exported to the client.
+// Every swing defaults to 0, which reproduces the old look exactly. key, label, min, max, step
+const VARIATION_LOOK = [
+	["meadow_size", "Meadow size (px)", 64, 1024, 16],
+	["meadow_height", "Meadow height swing", 0, 1, 0.01],
+	["meadow_fullness", "Meadow fullness swing", 0, 1, 0.01],
+	["height_skew", "Height skew (many short, few tall)", 0, 1, 0.01],
+	["tuft_variance", "Tuft variance (lone blades / big clumps)", 0, 1, 0.01],
+	["blade_spread", "Blade height spread in a tuft", 0, 1, 0.01],
+];
+const VARIATION_DEFAULTS = { meadow_size: 256, meadow_height: 0, meadow_fullness: 0, height_skew: 0, tuft_variance: 0, blade_spread: 0 };
 const PASS_LABEL = { normal: "Normal", dense: "High density" };
 const DEFAULT_PASSES = [
 	// a sparse, even base cover over all grass
@@ -122,6 +133,7 @@ const state = {
 	selectSeq: 0, recentring: false, loadPending: false, strokeStart: null, strokeAxis: null, snapRef: null,
 	look: {}, lookBase: "", frames: {}, simIds: new Set(), simAll: false, simTimer: 0, bake: null, perf: [], frozenT: 0,
 	scripts: null, style: null, selObject: null, hoverObj: null, preview: null,
+	variation: Object.assign({}, VARIATION_DEFAULTS),
 };
 
 // ---- helpers ---------------------------------------------------------------------------------------------
@@ -1226,7 +1238,7 @@ $("decals").addEventListener("change", () => { if (state.anchor) loadRegion(stat
 // what the sim draws: the globals and the passes that are on (solo: only the selected pass)
 function simLook() {
 	const L = state.look, passes = state.solo ? [L.passes[state.pass]] : L.passes.filter(p => p.on);
-	return Object.assign({}, L, { passes });
+	return Object.assign({}, L, { passes, variation: state.variation });   // variation rides along, outside state.look
 }
 function slider(box, key, label, min, max, stepv, read, write) {
 	const input = el("input", { type: "range", min, max, step: stepv, id: "look-" + key });
@@ -1247,6 +1259,10 @@ function buildLook() {
 	for (const [key, label, min, max, stepv] of HIGH_LOOK) {
 		lookSync.push(slider($("look-high"), key, label, min, max, stepv, () => state.look.high[key], v => { state.look.high[key] = v; }));
 	}
+	for (const [key, label, min, max, stepv] of VARIATION_LOOK) {
+		lookSync.push(slider($("look-variation"), key, label, min, max, stepv, () => state.variation[key], v => { state.variation[key] = v; }));
+	}
+	$("btn-variation-reset").addEventListener("click", () => { state.variation = Object.assign({}, VARIATION_DEFAULTS); syncLook(); requestRebake(); });
 	const seg = $("pass-seg");
 	state.look.passes.forEach((p, i) => seg.appendChild(el("button", { "data-v": String(i), "aria-pressed": String(i === state.pass), text: PASS_LABEL[p.name] || p.name })));
 	segmented("pass-seg", v => { state.pass = Number(v); syncLook(); if (state.solo) requestRebake(); });
@@ -1274,21 +1290,24 @@ function applyLook(look) {
 		if (into) Object.assign(into, saved);
 	}
 	if (look.high) for (const [key] of HIGH_LOOK) if (look.high[key] != null) L.high[key] = look.high[key];   // a missing block = defaults
+	state.variation = Object.assign({}, VARIATION_DEFAULTS);   // a missing block = defaults
+	if (look.variation) for (const [key] of VARIATION_LOOK) if (look.variation[key] != null) state.variation[key] = look.variation[key];
 	state.look = L; syncLook();
 }
 PRESETS.forEach(([key, label]) => $("preset").appendChild(el("option", { value: key, text: label })));
 $("preset").addEventListener("change", e => {
 	const key = e.target.value; if (!key) return;
 	const keepHigh = Object.assign({}, state.look.high), presetValues = presetLook(key);
-		presetValues.high = keepHigh; presetValues.object_reach = state.look.object_reach;
+		presetValues.high = keepHigh; presetValues.variation = Object.assign({}, state.variation); presetValues.object_reach = state.look.object_reach;
 		applyLook(presetValues);
 	const night = $("night"); night.checked = !!(PRESETS.find(x => x[0] === key)[5]); night.dispatchEvent(new Event("change"));
 	requestRebake(); setStatus("preset: " + key + " (Save look to keep it)");
 });
 // The look as the page last agreed it with the disk: the sliders are "edited" when state.look differs from it.
-function markLookClean() { state.lookBase = JSON.stringify(state.look); }
+const lookSnapshot = () => JSON.stringify([state.look, state.variation]);   // the saved look = state.look + state.variation
+function markLookClean() { state.lookBase = lookSnapshot(); }
 $("btn-save-look").addEventListener("click", async () => {
-	if (!await writeStore("/api/look", { look: state.look })) return;
+	if (!await writeStore("/api/look", { look: Object.assign({}, state.look, { variation: state.variation }) })) return;
 	state.store.look = (await api("/api/store")).look;   // the server's cleaned copy, so a later poll compares like with like
 	markLookClean(); setStatus("look saved");
 });
@@ -1405,7 +1424,7 @@ async function refreshStore() {
 	const moved = id => JSON.stringify([old.tiles[id], (old.dense || {})[id]]) !== JSON.stringify([s.tiles[id], (s.dense || {})[id]]);
 	const clash = [...state.dirty].filter(moved);
 	const lookMoved = JSON.stringify(old.look) !== JSON.stringify(s.look);
-	const lookEdited = JSON.stringify(state.look) !== state.lookBase;
+	const lookEdited = lookSnapshot() !== state.lookBase;
 	Object.assign(state.store, s);
 	for (const id of clash) { state.saved.set(id, baseline(id)); updateDirty(id); }   // unsaved paint is now measured against the new disk copy
 	resetClean(); renderQueue(); showTile(); refreshCounts(); refreshPush(); renderDisplace();

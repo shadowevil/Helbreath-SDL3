@@ -126,10 +126,35 @@ namespace hb::client
 		m_table = &table;
 		m_map_seed = grass_bake::map_seed_of(map_name);
 		m_look = table.look();
+#ifdef DEF_CLAUDE_TESTING
+		if (!m_variation_on)
+		{
+			m_look.variation = grass_bake::variation_params{};
+		}
+#endif
 		m_shown = m_wanted; // a new map shows the settings as they are, no glide
 		m_tile_flags.assign(m_tile_id.size(), 0);
 		m_tile_press_weight.assign(m_tile_id.size(), 0);
 	}
+
+#ifdef DEF_CLAUDE_TESTING
+	void grass_field::set_variation(bool on)
+	{
+		if (on == m_variation_on)
+		{
+			return;
+		}
+		m_variation_on = on;
+		if (m_table == nullptr)
+		{
+			return; // no grass on this map: the next reset takes it
+		}
+		// each bake copies the look into its job, so the workers never see this change; drop_chunks moves the
+		// generation on, so a bake still running under the old look is dropped at upload
+		m_look.variation = on ? m_table->look().variation : grass_bake::variation_params{};
+		drop_chunks();
+	}
+#endif
 
 	void grass_field::set_options(const options& chosen)
 	{

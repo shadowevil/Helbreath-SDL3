@@ -103,6 +103,8 @@ namespace hb::client
 		void read_view(const nlohmann::json& document);
 		[[nodiscard]] bool read_tiles(const nlohmann::json& document);
 		void read_high(const nlohmann::json& look_block);
+		// look.variation into m_look (HB-0812); each key clamped to the painter's range, a missing one keeps its default
+		void read_variation(const nlohmann::json& look_block);
 		void read_object_reach(const nlohmann::json& look_block);
 		// a per-display-id block {"default": v, "objects": [{"display_id": n, value_key: v}, ...]}, each value clamped
 		// to [low, high]: object_displacement (weight) and object_intrusion (scale)

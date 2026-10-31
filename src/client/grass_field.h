@@ -96,6 +96,8 @@ namespace hb::client
 
 #ifdef DEF_CLAUDE_TESTING
 		[[nodiscard]] const frame_stats& stats() const { return m_stats; }
+		// HB-0812's Debug A/B: off bakes with the variation zeroed (the look without it) and rebakes every chunk
+		void set_variation(bool on);
 #endif
 
 	private:
@@ -195,6 +197,7 @@ namespace hb::client
 		std::uint64_t m_frame = 0;
 #ifdef DEF_CLAUDE_TESTING
 		frame_stats m_stats{};
+		bool m_variation_on = true; // the Debug toggle, kept across maps
 #endif
 
 		std::atomic<std::uint64_t> m_generation{0};

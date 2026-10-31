@@ -42,6 +42,14 @@ namespace hb::client::grass_bake
 		constexpr std::int64_t salt_stray_pair = 52;
 		constexpr std::int64_t salt_stray_height = 53;
 		constexpr std::int64_t salt_thin = 61; // the zoom LOD's per-tuft draw (not in sim.js: the client's own)
+		// HB-0812: sim.js's variation draws; salt_lone is salt_thin's own number, so with tuft_variance on the LOD
+		// draws from salt_thin_varied instead, else a zoomed-out view would keep only the lone blades
+		constexpr std::int64_t salt_lone = 61;
+		constexpr std::int64_t salt_big = 62;
+		constexpr std::int64_t salt_skew = 63;
+		constexpr std::int64_t salt_blade_spread = 64;
+		constexpr std::int64_t salt_thin_varied = 91; // the client's own, clear of sim.js's salts
+		constexpr std::int64_t salt_meadow_octave = 3;
 		constexpr std::int64_t salt_clump_octave = 17;
 		constexpr std::int64_t salt_mound_x = 31;
 		constexpr std::int64_t salt_mound_y = 32;
@@ -70,6 +78,7 @@ namespace hb::client::grass_bake
 		constexpr double tuft_gust_low = 0.6;
 		constexpr double tuft_gust_spread = 0.8;
 		constexpr double half = 0.5;
+		constexpr double signed_span = 2.0; // (u - 0.5) x 2 takes a 0..1 value to -1..1
 		constexpr double edge_height_share = 0.9;
 		constexpr double edge_height_floor = 0.1;
 		constexpr double jitter_low = 0.7;
@@ -608,6 +617,14 @@ namespace hb::client::grass_bake
 		return smoothstep01(clamp01((n - clump_low) / (clump_high - clump_low)));
 	}
 
+	double chunk_baker::meadow_at(double world_x, double world_y, double size, std::int64_t seed)
+	{
+		const double n = clump_first_weight * value_noise(world_x / size, world_y / size, seed)
+		                 + clump_second_weight * value_noise(world_x * clump_second_scale / size,
+		                                                     world_y * clump_second_scale / size, seed + salt_meadow_octave);
+		return std::min(1.0, std::max(-1.0, (n - half) * signed_span * meadow_contrast));
+	}
+
 	double chunk_baker::dome_profile(double t, double shape)
 	{
 		if (t >= 1.0)
@@ -749,6 +766,11 @@ namespace hb::client::grass_bake
 		const double height_max = std::max(pass.height_min, pass.height_max);
 		const double flick = pass.flicker * flicker_share;
 		const bool has_field = fields.mounds || fields.bald;
+		const variation_params& variation = m_input.grass_look.variation;
+		const bool meadow_on = variation.meadow_height > 0.0 || variation.meadow_fullness > 0.0;
+		const double meadow_size = std::max(1.0, variation.meadow_size);
+		const double count_max = std::max(1.0, js_round(tuft_max * (1.0 + variation.tuft_variance * big_gain)));
+		const std::int64_t thin_salt = variation.tuft_variance > 0.0 ? salt_thin_varied : salt_thin;
 		const int cell_left = cell_x * tile_px;
 		const int cell_top = cell_y * tile_px;
 		const std::int64_t grid_x0 = floor_to_int(cell_left / spacing) - 1;
@@ -791,8 +813,10 @@ namespace hb::client::grass_bake
 					mound_value = std::max(mound_value, dense_forced_dome);
 				}
 				const double mound_gate = fields.mounds ? (mound_value > 0.0 ? 1.0 : 0.0) : 1.0;
+				const double meadow = meadow_on ? meadow_at(site_x, site_y, meadow_size, m_input.map_seed + meadow_salt) : 0.0;
+				// variation: a sparse meadow area keeps fewer sites
 				const double keep = density * (1.0 - strength + strength * clump * clump_gain) * lift(edge, edge_fade)
-				                    * bald.grow * mound_gate;
+				                    * bald.grow * mound_gate * std::max(0.0, 1.0 + variation.meadow_fullness * meadow);
 				const double keep_roll = hash(gx, gy, salt + salt_keep);
 				if (keep_roll >= keep)
 				{
@@ -823,7 +847,7 @@ namespace hb::client::grass_bake
 							made.phase = static_cast<float>(hash(gx, gy, salt + salt_phase) * two_pi);
 							made.sway = static_cast<float>(pass.sway * stray_sway_share);
 							made.gust_gain = 1.0f;
-							made.thin = static_cast<float>(hash(gx, gy, salt + salt_thin));
+							made.thin = static_cast<float>(hash(gx, gy, salt + thin_salt));
 							made.keep = stray_keep;
 							made.flicker = key < flick ? static_cast<float>(key) : -1.0f;
 							out.push_back(made);
@@ -833,12 +857,23 @@ namespace hb::client::grass_bake
 				}
 				// a fuller tuft in a dense patch, a thin one at the edge
 				const double fullness = (1.0 - strength + strength * (fullness_low + fullness_spread * clump)) * lift(edge, edge_fade);
-				const int count = static_cast<int>(std::max(
-					1.0, std::min(tuft_max, js_round(tuft_max * fullness
-					                                 * (count_low + count_spread * hash(gx, gy, salt + salt_count))))));
+				// variation: lone blades beside big clumps (tuft_variance) and fuller tufts in a full meadow area; all 1 off
+				const bool lone = hash(gx, gy, salt + salt_lone) < variation.tuft_variance * lone_share;
+				const double big_roll = hash(gx, gy, salt + salt_big);
+				const double big = 1.0 + variation.tuft_variance * big_gain * (big_roll * big_roll);
+				const double grow = std::max(0.0, 1.0 + variation.meadow_fullness * meadow_count_gain * meadow);
+				const int count = lone ? 1
+				                       : static_cast<int>(std::max(
+					                         1.0, std::min(count_max, js_round(tuft_max * fullness
+					                                                           * (count_low + count_spread * hash(gx, gy, salt + salt_count))
+					                                                           * grow * big))));
 				const double radius = std::min(static_cast<double>(max_tuft_radius),
-				                               std::min(spacing * tuft_radius_share,
+				                               std::min(spacing * tuft_radius_share * big,
 				                                        tuft_radius_base + std::sqrt(static_cast<double>(count)) * tuft_radius_per_root));
+				// variation: a skewed tuft height (most short, a few tall) and the meadow's tall / short areas
+				const double tuft_height =
+					(1.0 - variation.height_skew * skew_shorten * (1.0 - std::pow(hash(gx, gy, salt + salt_skew), skew_pow)))
+					* std::max(0.0, 1.0 + variation.meadow_height * meadow_height_gain * meadow);
 				const double tall = (height_min + (height_max - height_min) * hash(gx, gy, salt + salt_tall))
 				                    * (1.0 - strength + strength * (tuft_height_low + (tuft_height_high - tuft_height_low) * clump))
 				                    * lift(std::min(1.0, edge * edge_height_share + edge_height_floor), edge_fade);
@@ -864,6 +899,11 @@ namespace hb::client::grass_bake
 					const double jitter = jitter_low + jitter_spread * hash(x, y, salt + salt_jitter);
 					double height = 0.0;
 					double dome_lean = 0.0;
+					// exactly 1 with every variation swing at 0
+					const double blade_height =
+						tuft_height
+						* (1.0 + variation.blade_spread * spread_gain
+						             * (hash(gx * site_spread + k, gy * site_spread + k, salt + salt_blade_spread) * signed_span - 1.0));
 					if (fields.mounds)
 					{
 						// the mound's dome at this blade's own root: tallest at the centre, short at the rim
@@ -876,12 +916,14 @@ namespace hb::client::grass_bake
 						}
 						height = std::max(1.0, std::min(max_height, js_round(height_max * value
 						                                                     * (mound_height_low + mound_height_spread
-						                                                        * hash(x, y, salt + salt_jitter)))));
+						                                                        * hash(x, y, salt + salt_jitter))
+						                                                     * blade_height)));
 						dome_lean = fields.lean[root_at] * pass.dome_lean * dome_lean_px;
 					}
 					else
 					{
-						height = std::max(1.0, std::min(max_height, js_round(tall * (1.0 + tuft_centre_tall * (1.0 - rim)) * jitter)));
+						height = std::max(1.0, std::min(max_height, js_round(tall * (1.0 + tuft_centre_tall * (1.0 - rim)) * jitter
+						                                                     * blade_height)));
 					}
 					const double fan = radius > 0.0 ? (offset_x / radius) * pass.fan * fan_px : 0.0;
 					const double key = hash(x, y, salt + salt_flicker);
@@ -895,7 +937,7 @@ namespace hb::client::grass_bake
 					made.sway = static_cast<float>(pass.sway * tuft_amp
 					                               * (blade_sway_low + blade_sway_spread * hash(k, gy, salt + salt_blade_sway)));
 					made.gust_gain = static_cast<float>(tuft_gust);
-					made.thin = static_cast<float>(hash(gx, gy, salt + salt_thin));
+					made.thin = static_cast<float>(hash(gx, gy, salt + thin_salt));
 					made.keep = tuft_keep;
 					made.flicker = key < flick ? static_cast<float>(key) : -1.0f;
 					out.push_back(made);
