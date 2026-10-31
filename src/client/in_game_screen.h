@@ -14,6 +14,7 @@
 #include "dialogs.h" // spell_book_entry (the rows the screen builds from the cache + spell_learned)
 #include "item_use_state.h"
 #include "object_animations.h" // the map-object animation table (trees, campfire)
+#include "object_draw_layers.h" // which map objects draw in the ground pass (HB-0803)
 #include "object_shadows.h"    // which map objects cast and the knobs shaping each shadow (HB-0540)
 #include "effect_player.h" // spell/combat effect playback + effect_handle (the stoppable wind-up)
 #include "entity_hitmask.h"
@@ -2314,6 +2315,8 @@ namespace hb::client
 		void nudge_pivot(int dx, int dy);
 		void save_pivots();
 		void revert_pivot();
+		// HB-0803: the Pivot tab's ground toggle for the pivot target's display id, live and saved to the dev overlay
+		void set_ground_layer(bool ground);
 		void push_pivot_view();
 		// writes one display id's frame pivots into the live art (and its shadow bakes): its edit, or `to_base` its base
 		void apply_pivot_entry(const pivot_override& entry, bool to_base);
@@ -2478,6 +2481,21 @@ namespace hb::client
 		static constexpr int ground_item_press_key_row_shift = 15;
 		// whether a placed object's art keeps grass roots off the ground under it (the depth stamp's blue)
 		[[nodiscard]] bool object_blocks_grass_roots(const map_object& object) const;
+		// HB-0803: the ground-layer objects (object_draw_layers), drawn straight after the ground and the grass tint,
+		// under everything that stands, in a fixed tile order; they stay out of the sorted list (no shadow, no walk-behind)
+		void draw_ground_layer_objects(renderer& target, double extra_seconds);
+		// marks their art into the depth stamp first, as a dropped item's is, so no blade draws over them
+		void stamp_ground_layer_objects(renderer& target, double extra_seconds);
+		// the tiles (offsets from the anchor) a ground-layer type's art covers whole, which grow no grass roots: the
+		// stamp hides blades over the art, but a root under a body standing on it would still sprout over the feet
+		[[nodiscard]] std::span<const hb::shared::game::footprint_offset> ground_cover_tiles(std::uint16_t display_id);
+		struct ground_layer_cover
+		{
+			bool measured = false;
+			std::vector<hb::shared::game::footprint_offset> tiles;
+		};
+		std::vector<ground_layer_cover> m_ground_covers;          // by display id, measured on first sight
+		std::vector<const map_object*> m_ground_layer_objects; // this frame's, in draw order (rebuilt every frame)
 		bool m_map_ready = false;
 		// Seasonal tile re-skin: the active holiday's overlay, loaded lazily and reloaded only on a change.
 		hb::shared::game::holiday m_active_holiday = hb::shared::game::holiday::none;
@@ -3185,6 +3203,10 @@ namespace hb::client
 		void track_animating_object(std::uint32_t object_id); // once per node in m_animating_objects
 		// the draw alpha of a node (opaque unless depleted and past its impact)
 		[[nodiscard]] std::uint8_t object_alpha(const map_object& object) const;
+		// One object frame at its anchor: faded by `alpha`, then brightened over the same frame while hovered or struck.
+		// Both object passes draw through it (the sorted one, and the ground layer's).
+		static void draw_object_frame(renderer& target, sprite& art, std::size_t frame, int anchor_x, int anchor_y,
+		                              std::uint8_t alpha, bool brightened);
 		// Ages the hit flashes and the fades; a finished fade leaves the map.
 		void update_object_depletion(double step_seconds);
 		// the node a click is striking (0 = none); cleared by mouse-up after its swing, another click, or its loss

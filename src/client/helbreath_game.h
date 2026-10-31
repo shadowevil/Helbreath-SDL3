@@ -118,6 +118,7 @@ namespace hb::client
 		static constexpr std::string_view map_environments_path = "data/map_environments.json";
 		static constexpr std::string_view object_animations_path = "data/object_animations.json";
 		static constexpr std::string_view object_shadows_path = "data/object_shadows.json";
+		static constexpr std::string_view object_draw_layers_path = "data/object_draw_layers.json"; // HB-0803
 #ifdef DEF_CLAUDE_TESTING
 		// the shadow editor's loose override, in the client's dev directory (dev_directory.h); never inside an archive
 		static constexpr std::string_view object_shadows_local_file = "object_shadows.local.json";

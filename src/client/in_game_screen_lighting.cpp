@@ -1002,6 +1002,11 @@ namespace hb::client
 	{
 		// the row the encoding is relative to: the tile at the view's own origin
 		const int view_tile_y = depth_view_tile_y();
+		// HB-0803: the ground-layer objects first, marked like a dropped item, so everything sorted stamps over them
+		if (m_grass_live)
+		{
+			stamp_ground_layer_objects(target, extra_seconds);
+		}
 		for (const draw_item& item : m_draw_items)
 		{
 			if (item.shadow_only)

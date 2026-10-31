@@ -171,6 +171,7 @@ namespace hb::client
 		}
 		m_pivot_save.set_enabled(view.unsaved);
 		m_pivot_revert.set_enabled(view.edited || view.unsaved);
+		m_ground.set_value(view.ground);
 	}
 
 	void object_editor_dialog::set_catalog(std::vector<std::uint16_t> display_ids)
@@ -509,7 +510,7 @@ namespace hb::client
 
 	void object_editor_dialog::layout_pivot(const rect& area, screen_context& ctx)
 	{
-		// heading, frames line, the X and Y rows, the status line, then Revert / Save
+		// heading, frames line, the X and Y rows, the ground toggle, the status line, then Revert / Save
 		const int label_h = ctx.dialog_font_label.get_line_height();
 		int y = area.y + pad + 2 * (label_h + line_gap);
 		const int group_x = area.x + area.width - pad - count_stepper::group_width(field_w);
@@ -522,6 +523,9 @@ namespace hb::client
 		m_pivot_y_field = rect{field_x, y + field_dy, field_w, count_stepper::stud_size};
 		m_pivot_y.place_around(m_pivot_y_field, count_stepper::stud_size, count_stepper::stud_gap);
 		m_pivot_y.set_enabled(m_pivot.pivot_y > -pivot_reach, m_pivot.pivot_y < pivot_reach);
+		y += row_h;
+		m_ground.set_bounds(rect{area.x + pad, y, area.width - 2 * pad, row_h});
+		m_ground.set_box_on_right(true);
 		y += row_h + line_gap + label_h + line_gap;
 		std::array<kit_button*, 2> row{&m_pivot_revert, &m_pivot_save};
 		kit_button::place_centred_row(std::span<kit_button* const>(row), area, y, kit_button::pair_gap);
@@ -638,7 +642,9 @@ namespace hb::client
 		m_pivot_y.render(target, steppers);
 		draw_count_readout(target, label, m_pivot_y_field, m_pivot.pivot_y);
 
-		const int status_y = m_pivot_y_field.y - (row_h - count_stepper::stud_size) / 2 + row_h + line_gap;
+		m_ground.render(target, checkbox_font(ctx.fonts, window_scale(ctx)), body, lang::get("object_editor.ground_layer"),
+		                ui_colors::gold_label); // as the X and Y rows above it
+		const int status_y = m_ground.bounds().y + row_h + line_gap;
 		label.draw_text_centered(target, m_pivot_status, area.x, area.width, status_y, ui_colors::panel_hint);
 
 		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
@@ -832,6 +838,15 @@ namespace hb::client
 		{
 			return true;
 		}
+		bool ground_changed = false;
+		if (m_ground.handle_event(incoming, ground_changed))
+		{
+			if (ground_changed && m_on_ground)
+			{
+				m_on_ground(m_ground.value()); // the owner pushes the view back, so a failed save restores the box
+			}
+			return true;
+		}
 		std::array<std::pair<kit_stepper*, bool>, 2> axes{{{&m_pivot_x, true}, {&m_pivot_y, false}}};
 		for (const auto& [stepper, horizontal] : axes)
 		{
@@ -974,6 +989,8 @@ namespace hb::client
 			           m_pivot_revert.bounds(), m_pivot_revert.enabled());
 			add_widget(out, "pivot_save", widget_kind::button, lang::get("object_editor.pivot_save"),
 			           m_pivot_save.bounds(), m_pivot_save.enabled());
+			add_widget_value(out, "ground_layer", widget_kind::checkbox, lang::get("object_editor.ground_layer"),
+			                 m_ground.bounds(), std::string(checkbox_value(m_ground.value())));
 			return;
 		}
 		if (!m_has_target)
@@ -1031,6 +1048,7 @@ namespace hb::client
 		m_pivot_y.cancel_press();
 		m_pivot_revert.cancel_press();
 		m_pivot_save.cancel_press();
+		m_ground.cancel_press();
 		m_remove_last.cancel_press();
 		m_stop.cancel_press();
 		m_pick_move.cancel_press();

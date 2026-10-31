@@ -120,6 +120,7 @@ namespace hb::client
 		                         [this]() { remove_last_dev_placement(); });
 		editor.set_pivot_actions([this](int dx, int dy) { nudge_pivot(dx, dy); }, [this]() { save_pivots(); },
 		                         [this]() { revert_pivot(); });
+		editor.set_ground_action([this](bool ground) { set_ground_layer(ground); });
 		editor.set_pick_actions([this]() { begin_dev_move(); }, [this]() { remove_picked_object(); },
 		                        [this]() { revert_picked_object(); });
 	}
@@ -934,6 +935,7 @@ namespace hb::client
 	{
 		// everything measured from the old pivots; the next frame re-measures on sight
 		m_object_art_extents.clear();
+		m_ground_covers.clear(); // HB-0803: the tiles a ground-layer art covers moved with it
 		m_object_depth_columns.clear();
 		m_walk_behind_occluders.clear();
 		m_draw_items.clear();
@@ -1054,8 +1056,28 @@ namespace hb::client
 			}
 			view.edited = m_pivot_overrides.find(view.display_id) != nullptr;
 			view.unsaved = m_unsaved_pivots.contains(view.display_id);
+			view.ground = object_draw_layers::is_ground(view.display_id);
 		}
 		editor->set_pivot_view(view);
+	}
+
+	void in_game_screen::set_ground_layer(bool ground)
+	{
+		const std::uint16_t display_id = pivot_target();
+		if (display_id == 0)
+		{
+			return;
+		}
+		std::string error;
+		const object_draw_layers::draw_layer layer =
+			ground ? object_draw_layers::draw_layer::ground : object_draw_layers::draw_layer::sorted;
+		const bool saved = object_draw_layers::set_and_save(display_id, layer, error);
+		push_pivot_view(); // the box shows the live table: unchanged when the save failed
+		if (auto* editor = m_dialogs.find_as<object_editor_dialog>(dialog_id::object_editor))
+		{
+			editor->set_pivot_status(saved ? std::string(lang::get("object_editor.ground_saved"))
+			                               : lang::format("object_editor.ground_save_failed", {error}));
+		}
 	}
 
 } // namespace hb::client

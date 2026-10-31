@@ -27,7 +27,8 @@
 // object_shadows::set_session_edit and Save writes dev/object_shadows.local.json. Footprint: which tiles its catalog
 // type blocks; the owner toggles tiles from world clicks and saves dev/object_footprints.local.json at once.
 // HB-0802 adds two tabs. Pivot: nudges the pivot of the armed card's (else the picked object's) display id; the owner
-// applies it live and Save writes dev/object_pivots.local.json. Place: every object art the client can draw as a
+// applies it live and Save writes dev/object_pivots.local.json; HB-0803's ground-layer toggle on the same tab applies
+// live and writes dev/object_draw_layers.local.json at once. Place: every object art the client can draw as a
 // card grid; a card arms placement and the owner sets it on the clicked tile (dev/object_placements.local.json). Its
 // footer moves, removes or reverts the picked object (a placement's entry, or a server object's spawn override).
 // The window opens without a pick (on the Place tab); Shadow and Footprint then ask for one.
@@ -48,6 +49,7 @@ namespace hb::client
 			std::size_t frames = 0;
 			bool edited = false;  // an override moves it
 			bool unsaved = false; // moved since the last save
+			bool ground = false;  // HB-0803: it draws in the ground layer (object_draw_layers)
 		};
 		// what the Place tab's footer reads
 		struct place_view
@@ -96,6 +98,8 @@ namespace hb::client
 		                       std::function<void()> on_revert);
 		void set_pivot_view(const pivot_view& view);
 		void set_pivot_status(std::string text) { m_pivot_status = std::move(text); }
+		// HB-0803: the Pivot tab's ground-layer toggle flipped (the owner applies and saves it at once)
+		void set_ground_action(std::function<void(bool)> on_ground) { m_on_ground = std::move(on_ground); }
 		// HB-0802 Place tab: the display ids listed (once), how a card's art is drawn, and what arming and Remove last do
 		void set_catalog(std::vector<std::uint16_t> display_ids);
 		void set_card_art(card_art_draw draw) { m_card_art = std::move(draw); }
@@ -163,7 +167,7 @@ namespace hb::client
 		static constexpr int pivot_page_index = 2;
 		static constexpr int place_page_index = 3;
 		static constexpr std::size_t knob_count = 7;
-		static constexpr int pivot_text_lines = 3; // heading, frames, status
+		static constexpr int pivot_text_lines = 3; // heading, frames, status (over the X, Y and ground rows)
 		static constexpr int pivot_reach = 4096;   // a pivot nudge stops this far from 0 either way
 		// the card grid: a card is at least this wide; its art box over a one-line display id
 		static constexpr int card_min_width = 88;
@@ -253,6 +257,8 @@ namespace hb::client
 		std::string m_pivot_status;
 		kit_stepper m_pivot_x{stepper_glyphs::minus_plus, true};
 		kit_stepper m_pivot_y{stepper_glyphs::minus_plus, true};
+		toggle m_ground; // HB-0803: draws on the ground
+		std::function<void(bool)> m_on_ground;
 		rect m_pivot_x_field{};
 		rect m_pivot_y_field{};
 		kit_button m_pivot_revert{ui_widgets::button_width::l};

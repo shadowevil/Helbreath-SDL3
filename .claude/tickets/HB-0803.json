@@ -1,7 +1,7 @@
 {
   "id": "HB-0803",
   "summary": "Ground draw layer for gameobjects, flagged per display id on the client",
-  "status": "open",
+  "status": "in_review",
   "severity": "medium",
   "owner_area": "client",
   "target_patch": "next",
@@ -12,7 +12,7 @@
   ],
   "author": "user",
   "created": "2026-10-31T01:43:26Z",
-  "updated": "2026-10-31T01:56:01Z",
+  "updated": "2026-10-31T03:37:22Z",
   "links": {
     "commits": [],
     "files": [

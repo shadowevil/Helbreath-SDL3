@@ -5,6 +5,7 @@
 #include "dialogs.h"
 #include "entity_hitmask.h" // hitmask_alpha_solid_threshold: objects and entities share one solid cut
 #include "sprite.h"
+#include "ui_colors.h" // object_hover_brighten
 
 #include "shared/game/profession.h" // profession_mining_id
 #include "shared/game/tile_flags.h"
@@ -43,6 +44,7 @@ namespace hb::client
 		std::uint32_t best = 0;
 		int best_tile_y = 0;
 		int best_tile_x = 0;
+		bool best_ground = false; // HB-0803: a ground-layer object draws under every sorted one, so any of those wins
 		for (const auto& [object_id, object] : objects)
 		{
 			if (filter == object_pick_filter::interactive && object_interaction(object_id) == nullptr)
@@ -71,13 +73,18 @@ namespace hb::client
 					continue;
 				}
 			}
-			// the topmost hit = the one drawn LAST (greater tile y, then greater tile x)
-			if (best == 0 || object.tile_y > best_tile_y
-			    || (object.tile_y == best_tile_y && object.tile_x > best_tile_x))
+			// the topmost hit = the one drawn LAST (the sorted layer over the ground one, then greater tile y, then
+			// greater tile x)
+			const bool ground = object_draw_layers::is_ground(object.display_id);
+			const bool same_layer = ground == best_ground;
+			if (best == 0 || (best_ground && !ground)
+			    || (same_layer && (object.tile_y > best_tile_y
+			                       || (object.tile_y == best_tile_y && object.tile_x > best_tile_x))))
 			{
 				best = object_id;
 				best_tile_y = object.tile_y;
 				best_tile_x = object.tile_x;
+				best_ground = ground;
 			}
 		}
 		return best;
@@ -885,4 +892,159 @@ namespace hb::client
 		});
 	}
 #endif
+
+	void in_game_screen::draw_object_frame(renderer& target, sprite& art, std::size_t frame, int anchor_x, int anchor_y,
+	                                       std::uint8_t alpha, bool brightened)
+	{
+		if (alpha >= opaque_alpha)
+		{
+			art.draw(target, frame, anchor_x, anchor_y);
+		}
+		else
+		{
+			art.draw_tinted(target, frame, anchor_x, anchor_y,
+			                color{untinted_color.r, untinted_color.g, untinted_color.b, alpha});
+		}
+		if (brightened)
+		{
+			// the additive brightening pass over the same frame
+			art.draw_tinted_additive(target, frame, anchor_x, anchor_y, ui_colors::object_hover_brighten);
+		}
+	}
+
+	void in_game_screen::draw_ground_layer_objects(renderer& target, double extra_seconds)
+	{
+		m_ground_layer_objects.clear(); // keeps the capacity: the steady state allocates nothing
+		if (!m_map_ready)
+		{
+			return;
+		}
+		const int origin_x = m_camera.origin_x();
+		const int origin_y = m_camera.origin_y();
+		for (const auto& entry : m_map_objects)
+		{
+			const map_object& object = entry.second;
+			if (!object_draw_layers::is_ground(object.display_id))
+			{
+				continue;
+			}
+			const object_art_extent extent = object_art_extent_of(object.display_id, object.is_stump());
+			const rect art{origin_x + object.tile_x * tile_pixels + extent.left,
+			               origin_y + object.tile_y * tile_pixels + extent.top, extent.width, extent.height};
+			if (reaches_view(art, object_cull_margin_pixels))
+			{
+				m_ground_layer_objects.push_back(&object);
+			}
+		}
+		// one fixed order where two overlap (the map's own iteration order is not one): back rows first
+		std::ranges::sort(m_ground_layer_objects, [](const map_object* left, const map_object* right)
+		{
+			if (left->tile_y != right->tile_y)
+			{
+				return left->tile_y < right->tile_y;
+			}
+			if (left->tile_x != right->tile_x)
+			{
+				return left->tile_x < right->tile_x;
+			}
+			return left->display_id < right->display_id;
+		});
+		const std::uint32_t hovered_id = hovered_object_id();
+		const map_object* hovered = nullptr;
+		if (const auto found = m_map_objects.find(hovered_id); found != m_map_objects.end())
+		{
+			hovered = &found->second;
+		}
+		for (const map_object* object : m_ground_layer_objects)
+		{
+			const object_art_ref ref = object_art_of(object->display_id, object->is_stump());
+			sprite* const tinted = object_tinted_art(*object);
+			sprite& art = tinted != nullptr ? *tinted : *ref.art;
+			const std::size_t frame =
+				tinted != nullptr ? 0 : object_frame_now(*object, ref, m_ambient_life_seconds + extra_seconds);
+			const int anchor_x = origin_x + object->tile_x * tile_pixels - object_anchor_offset
+			                     + object_shake_offset_px(*object);
+			const int anchor_y = origin_y + object->tile_y * tile_pixels - object_anchor_offset;
+			draw_object_frame(target, art, frame, anchor_x, anchor_y, object_alpha(*object),
+			                  object == hovered || object->hit_flash_seconds > 0.0);
+		}
+	}
+
+	void in_game_screen::stamp_ground_layer_objects(renderer& target, double extra_seconds)
+	{
+		// the dropped item's mark (grass_ground_item_mark): blue past coverage, so the rows keep no sprite and no light
+		// is cut, while every blade over the art is dropped; whatever stands on it stamps over the mark afterwards
+		const color mark{0, 0, grass_ground_item_mark, opaque_alpha};
+		for (const map_object* object : m_ground_layer_objects)
+		{
+			const object_art_ref ref = object_art_of(object->display_id, object->is_stump());
+			if (ref.shadows == nullptr)
+			{
+				continue;
+			}
+			const std::size_t frame = object_frame_now(*object, ref, m_ambient_life_seconds + extra_seconds);
+			ref.shadows->draw_silhouette(target, ref.sheet, frame,
+			                             m_camera.origin_x() + object->tile_x * tile_pixels - object_anchor_offset
+			                                 + object_shake_offset_px(*object),
+			                             m_camera.origin_y() + object->tile_y * tile_pixels - object_anchor_offset, mark,
+			                             tint_blend::mark);
+		}
+	}
+
+	std::span<const game::footprint_offset> in_game_screen::ground_cover_tiles(std::uint16_t display_id)
+	{
+		// a pixel the stamp's mark holds: past half coverage (grass_blades.hlsl item_mark_threshold)
+		constexpr std::uint8_t covered_alpha = 128;
+		if (display_id >= m_ground_covers.size())
+		{
+			m_ground_covers.resize(static_cast<std::size_t>(display_id) + 1);
+		}
+		ground_layer_cover& cover = m_ground_covers[display_id];
+		if (cover.measured)
+		{
+			return cover.tiles;
+		}
+		const object_art_ref ref = object_art_of(display_id);
+		const hb::shared::sprite_sheet::sprite_frame frame = ref.art->get_frame(ref.frame);
+		if (ref.shadows == nullptr || !ref.shadows->is_loaded() || frame.width == 0 || frame.height == 0)
+		{
+			return cover.tiles; // the art is not loaded yet: measured again on the next sight
+		}
+		cover.measured = true;
+		cover.tiles.clear();
+		// the art's rect relative to the anchor tile's corner, as draw_ground_layer_objects places it
+		const int art_left = frame.pivot_x - object_anchor_offset;
+		const int art_top = frame.pivot_y - object_anchor_offset;
+		const int first_x = static_cast<int>(std::floor(static_cast<double>(art_left) / tile_pixels));
+		const int first_y = static_cast<int>(std::floor(static_cast<double>(art_top) / tile_pixels));
+		const int last_x = static_cast<int>(std::floor(static_cast<double>(art_left + frame.width - 1) / tile_pixels));
+		const int last_y = static_cast<int>(std::floor(static_cast<double>(art_top + frame.height - 1) / tile_pixels));
+		const auto tile_covered = [&](int tile_dx, int tile_dy)
+		{
+			const int left = tile_dx * tile_pixels - art_left;
+			const int top = tile_dy * tile_pixels - art_top;
+			for (int y = top; y < top + tile_pixels; ++y)
+			{
+				for (int x = left; x < left + tile_pixels; ++x)
+				{
+					if (ref.shadows->alpha_at(ref.sheet, ref.frame, x, y) < covered_alpha)
+					{
+						return false;
+					}
+				}
+			}
+			return true;
+		};
+		for (int tile_dy = first_y; tile_dy <= last_y; ++tile_dy)
+		{
+			for (int tile_dx = first_x; tile_dx <= last_x; ++tile_dx)
+			{
+				if (tile_covered(tile_dx, tile_dy))
+				{
+					cover.tiles.push_back({static_cast<std::int8_t>(tile_dx), static_cast<std::int8_t>(tile_dy)});
+				}
+			}
+		}
+		return cover.tiles;
+	}
 } // namespace hb::client

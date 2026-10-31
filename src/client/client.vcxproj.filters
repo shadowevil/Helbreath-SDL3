@@ -472,6 +472,9 @@
     <ClCompile Include="object_shadows.cpp">
       <Filter>helbreath\entities\shadows</Filter>
     </ClCompile>
+    <ClCompile Include="object_draw_layers.cpp">
+      <Filter>helbreath\content\objects</Filter>
+    </ClCompile>
     <ClCompile Include="object_tint.cpp">
       <Filter>helbreath\content\objects</Filter>
     </ClCompile>
@@ -1393,6 +1396,9 @@
     </ClInclude>
     <ClInclude Include="object_shadows.h">
       <Filter>helbreath\entities\shadows</Filter>
+    </ClInclude>
+    <ClInclude Include="object_draw_layers.h">
+      <Filter>helbreath\content\objects</Filter>
     </ClInclude>
     <ClInclude Include="ogg_decode.h">
       <Filter>engine\audio\backend</Filter>

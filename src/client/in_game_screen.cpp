@@ -2594,6 +2594,8 @@ namespace hb::client
 #ifdef DEF_CLAUDE_TESTING
 				lap.split(frame_section::render_grass);
 #endif
+				// HB-0803: the ground-layer objects lie on the ground and its tint, under every mark, splash and sprite
+				draw_ground_layer_objects(target, extra_seconds);
 				// HB-0348: the teleport motes (and the aim patch's smoke) move on here; it draws once the occluder stamp exists
 				if (m_map_ready)
 				{
