@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 
 // The in-game screen's grass blades (HB-0742): the field is reset lazily on the first frame that wants it, fed the
 // tiles standing objects block, and drawn in two parts - the ground copy and tint straight after the ground, the
@@ -25,6 +26,40 @@ namespace hb::client
 		}
 		const grass_tiles::view_options& view = m_context.world.grass_table.view();
 		return object_can_hide(object) ? !view.roots_under_art : view.decals_block_roots;
+	}
+
+	std::uint8_t in_game_screen::grass_object_blue(const map_object& object) const
+	{
+		const double scale = m_context.world.grass_table.intrusion_scale(object.display_id);
+		if (object_blocks_grass_roots(object))
+		{
+			return static_cast<std::uint8_t>(grass_blocked_blue_base + std::lround(scale * grass_blocked_blue_span));
+		}
+		return static_cast<std::uint8_t>(std::lround(scale * grass_open_blue_span));
+	}
+
+	std::uint8_t in_game_screen::grass_ground_mark_blue(std::uint16_t display_id) const
+	{
+		const double scale = m_context.world.grass_table.intrusion_scale(display_id);
+		if (scale <= 0.0)
+		{
+			return grass_cover_mark;
+		}
+		return static_cast<std::uint8_t>(grass_intrusion_mark_base + std::lround(scale * grass_intrusion_mark_span));
+	}
+
+	void in_game_screen::open_footprint_front_rows()
+	{
+		// of the candidates (the blocked tiles of every object that lets grass in), those with nothing blocked below
+		// are a front row: judged once every block is in, which marking a front row leaves as it is
+		for (const grass_tile tile : m_grass_front_tiles)
+		{
+			if (!m_grass.blocks_roots(tile.x, tile.y + 1))
+			{
+				m_grass.open_front_row(tile.x, tile.y);
+			}
+		}
+		m_grass_front_tiles.clear(); // keeps the capacity: the steady state allocates nothing
 	}
 
 	void in_game_screen::collect_grass_pressers(double extra_seconds, double frame_seconds)
@@ -171,6 +206,9 @@ namespace hb::client
 		m_grass_gpu_quality = quality;
 		// the settings first, so a new map takes them as they are and does not glide from stale ones
 		m_grass.set_options({m_context.graphics.grass_density, m_context.graphics.grass_height});
+#ifdef DEF_CLAUDE_TESTING
+		m_grass.set_variation(m_context.game.debug_grass_variation);
+#endif
 		if (!m_grass.is_loaded())
 		{
 			m_context.world.ensure_grass_table(m_context.archives);
@@ -201,9 +239,17 @@ namespace hb::client
 				}
 				continue;
 			}
+			// HB-0808: an object that lets grass in and keeps roots off its art offers its blocked tiles as front-row
+			// candidates; open art (trees) already roots under itself, so its footprint stays blocked whole
+			const bool lets_grass_in = m_context.world.grass_table.intrusion_scale(object.display_id) > 0.0
+			                           && object_blocks_grass_roots(object);
 			if (object.footprint.empty())
 			{
 				m_grass.block_tile(object.tile_x, object.tile_y);
+				if (lets_grass_in)
+				{
+					m_grass_front_tiles.push_back({object.tile_x, object.tile_y});
+				}
 				continue;
 			}
 			const double weight = displacement ? m_context.world.grass_table.displace_weight(object.display_id) : 0.0;
@@ -211,8 +257,13 @@ namespace hb::client
 			{
 				m_grass.block_tile(object.tile_x + offset.dx, object.tile_y + offset.dy);
 				m_grass.press_tile(object.tile_x + offset.dx, object.tile_y + offset.dy, weight);
+				if (lets_grass_in)
+				{
+					m_grass_front_tiles.push_back({object.tile_x + offset.dx, object.tile_y + offset.dy});
+				}
 			}
 		}
+		open_footprint_front_rows();
 		// the bodies as the last frame's draw list placed them, and the presses still fading (collect_grass_pressers;
 		// none with displacement off)
 		for (const grass_bake::presser& entity : m_grass_presses.pressers())

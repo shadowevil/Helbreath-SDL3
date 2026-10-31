@@ -11,6 +11,7 @@
 #include <format>
 #include <limits>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -57,7 +58,117 @@ namespace hb::shared::game
 			return false;
 		}
 
+		// HB-0807: the snap's scan reach - every tile as near the click as a pad at the snap radius can be (octile)
+		constexpr int teleport_snap_scan_radius =
+			(path_cost_diagonal * teleport_snap_radius + path_cost_orthogonal - 1) / path_cost_orthogonal;
+
+		[[nodiscard]] bool is_teleport_tile(const teleport_snap_request& request, tile_coord tile)
+		{
+			return request.terrain->is_walkable(tile.x, tile.y) &&
+			       !request.terrain_less_pads->is_walkable(tile.x, tile.y);
+		}
+
+		// True when `other` is a tile of `from`'s teleport cluster (the 8-connected teleport tiles).
+		[[nodiscard]] bool same_teleport_cluster(const teleport_snap_request& request, tile_coord from, tile_coord other)
+		{
+			std::vector<tile_coord> cluster{from};
+			for (std::size_t next = 0; next < cluster.size() && cluster.size() <= max_cluster_tiles; ++next)
+			{
+				if (cluster[next] == other)
+				{
+					return true;
+				}
+				for (const tile_delta step : direction_deltas)
+				{
+					const tile_coord near{cluster[next].x + step.dx, cluster[next].y + step.dy};
+					if (is_teleport_tile(request, near) &&
+					    std::find(cluster.begin(), cluster.end(), near) == cluster.end())
+					{
+						cluster.push_back(near);
+					}
+				}
+			}
+			return false;
+		}
+
 	} // namespace
+
+	std::optional<tile_coord> teleport_snap_goal(const teleport_snap_request& request)
+	{
+		const tile_coord click = request.click;
+		if (request.terrain == nullptr || request.terrain_less_pads == nullptr || request.safe_regions == nullptr ||
+		    request.terrain->is_walkable(click.x, click.y))
+		{
+			return std::nullopt; // a walkable click, a teleport included, is planned as given
+		}
+		// the pads nearest the click and the nearest walkable ground of any region; the scan holds every tile as near
+		// as a pad inside the radius can be, so a nearer pad past the radius is seen and refuses below
+		std::vector<tile_coord> nearest_pads;
+		int pad_h = std::numeric_limits<int>::max();
+		int ground_h = std::numeric_limits<int>::max();
+		for (int dy = -teleport_snap_scan_radius; dy <= teleport_snap_scan_radius; ++dy)
+		{
+			for (int dx = -teleport_snap_scan_radius; dx <= teleport_snap_scan_radius; ++dx)
+			{
+				const tile_coord tile{click.x + dx, click.y + dy};
+				const int h = octile_between(tile, click);
+				if (!is_teleport_tile(request, tile))
+				{
+					if (request.terrain->is_walkable(tile.x, tile.y))
+					{
+						ground_h = std::min(ground_h, h);
+					}
+					continue;
+				}
+				if (h > pad_h)
+				{
+					continue;
+				}
+				if (h < pad_h)
+				{
+					nearest_pads.clear();
+					pad_h = h;
+				}
+				nearest_pads.push_back(tile);
+			}
+		}
+		// ground as near as the pad keeps the click as given: a pad ringed by ground is never snapped onto
+		if (nearest_pads.empty() || pad_h >= ground_h)
+		{
+			return std::nullopt;
+		}
+		// every nearest pad inside the radius, so a click deep in a wall stops short as before
+		const bool all_within = std::all_of(nearest_pads.begin(), nearest_pads.end(), [click](tile_coord tile)
+		{
+			return chebyshev_distance(tile.x, tile.y, click.x, click.y) <= teleport_snap_radius;
+		});
+		if (!all_within)
+		{
+			return std::nullopt;
+		}
+		// the pad nearest the player; any equally near pad of another cluster makes the click ambiguous
+		const tile_coord start = request.start;
+		const tile_coord pad = *std::min_element(nearest_pads.begin(), nearest_pads.end(),
+		                                         [start](tile_coord a, tile_coord b)
+		{
+			return octile_between(a, start) < octile_between(b, start);
+		});
+		for (const tile_coord other : nearest_pads)
+		{
+			if (!same_teleport_cluster(request, pad, other))
+			{
+				return std::nullopt;
+			}
+		}
+		// reached from the player's ground without crossing another teleport (terrain leaves only clusters regionless)
+		const std::uint32_t home = request.safe_regions->region_of(start.x, start.y);
+		if (home == chunk_regions::no_region ||
+		    !teleport_goal_reachable(*request.terrain, *request.safe_regions, home, pad))
+		{
+			return std::nullopt;
+		}
+		return pad;
+	}
 
 	void path_plan_stats::add(const path_search_cost& search)
 	{
@@ -538,6 +649,25 @@ namespace hb::shared::game
 		constexpr tile_coord self_test_field_pad{2, 5};
 		constexpr std::array<tile_coord, 2> self_test_pads{self_test_door, self_test_field_pad};
 
+		// HB-0807's snap map, its teleports marked 'T'. West: an exit strip at x 6 backed by a wall, a pad at (7,6) a
+		// diagonal 3 from (10,3) where the strip is a straight 4, and a pad at (2,9) ringed by ground but for the wall
+		// under it. East: two one-tile clusters equally near (19,2), and a pad at (19,10) walled in on every side.
+		constexpr std::array<std::string_view, 12> snap_test_rows{
+			"......#################",
+			"......#################",
+			"......T################",
+			"......T################",
+			"......T#########.T###T.",
+			"......##########.......",
+			".......T########.......",
+			".......#########.......",
+			"......##########.......",
+			"..T...#################",
+			"..#...#############T###",
+			"......#################",
+		};
+		constexpr char snap_test_pad = 'T';
+
 		[[nodiscard]] bool is_pad(tile_coord tile)
 		{
 			return std::find(self_test_pads.begin(), self_test_pads.end(), tile) != self_test_pads.end();
@@ -546,15 +676,26 @@ namespace hb::shared::game
 		class text_map final : public passability
 		{
 		public:
+			// `walls_pads`: a 'T' reads as a wall, giving the map less its teleports
+			explicit text_map(std::span<const std::string_view> rows, bool walls_pads = false)
+				: m_rows(rows), m_walls_pads(walls_pads)
+			{
+			}
+
 			[[nodiscard]] bool is_walkable(int x, int y) const override
 			{
-				if (x < 0 || y < 0 || y >= static_cast<int>(self_test_rows.size()) ||
-				    x >= static_cast<int>(self_test_rows[static_cast<std::size_t>(y)].size()))
+				if (x < 0 || y < 0 || y >= static_cast<int>(m_rows.size()) ||
+				    x >= static_cast<int>(m_rows[static_cast<std::size_t>(y)].size()))
 				{
 					return false;
 				}
-				return self_test_rows[static_cast<std::size_t>(y)][static_cast<std::size_t>(x)] != self_test_wall;
+				const char tile = m_rows[static_cast<std::size_t>(y)][static_cast<std::size_t>(x)];
+				return tile != self_test_wall && !(m_walls_pads && tile == snap_test_pad);
 			}
+
+		private:
+			std::span<const std::string_view> m_rows;
+			bool m_walls_pads = false;
 		};
 
 		// the map with every teleport walled but the goal's own (the client's goal-cluster rule, HB-0348)
@@ -597,7 +738,7 @@ namespace hb::shared::game
 		hb::shared::util::self_test_checks check;
 		const int width = static_cast<int>(self_test_rows.front().size());
 		const int height = static_cast<int>(self_test_rows.size());
-		const text_map terrain{};
+		const text_map terrain(self_test_rows);
 		const pad_walled terrain_less_pads(terrain, std::nullopt);
 		chunk_regions open_regions;
 		open_regions.build(terrain, width, height);
@@ -674,6 +815,41 @@ namespace hb::shared::game
 				      named("each request's verdict"));
 			}
 		}
+
+		// HB-0807: the teleport snap on its own map, from the west ground and from the east ground
+		const text_map snap_terrain(snap_test_rows);
+		const text_map snap_less_pads(snap_test_rows, true);
+		chunk_regions snap_safe_regions;
+		snap_safe_regions.build(snap_less_pads, static_cast<int>(snap_test_rows.front().size()),
+		                        static_cast<int>(snap_test_rows.size()));
+		const tile_coord west{2, 3};
+		const tile_coord east{19, 7};
+		const auto snaps = [&](tile_coord start, tile_coord click)
+		{
+			teleport_snap_request request;
+			request.terrain = &snap_terrain;
+			request.terrain_less_pads = &snap_less_pads;
+			request.safe_regions = &snap_safe_regions;
+			request.start = start;
+			request.click = click;
+			return teleport_snap_goal(request);
+		};
+		const tile_coord strip_top{6, 2};
+		const tile_coord strip_middle{6, 3};
+		const tile_coord east_left_pad{17, 4};
+		check(snaps(west, {7, 3}) == strip_middle && snaps(west, {8, 1}) == strip_top,
+		      "path_planner: a wall click within the radius of a hemmed-in strip snaps onto its nearest tile");
+		check(!snaps(west, {10, 3}).has_value(),
+		      "path_planner: the nearest pad past the radius refuses, though a farther one lies inside it");
+		check(!snaps(west, {10, 2}).has_value(), "path_planner: a wall click deep past the radius does not snap");
+		check(!snaps(west, {2, 10}).has_value(),
+		      "path_planner: a pad ringed by ground never snaps from the blocked tile beside it");
+		check(!snaps(west, {5, 3}).has_value() && !snaps(west, strip_middle).has_value(),
+		      "path_planner: a walkable click, a pad or ground beside one, is never snapped");
+		check(!snaps(east, {19, 2}).has_value() && snaps(east, {18, 3}) == east_left_pad,
+		      "path_planner: two clusters equally near refuse; one strictly nearer snaps");
+		check(!snaps(east, {20, 10}).has_value(),
+		      "path_planner: a cluster that does not touch the player's ground refuses");
 		return check.ok();
 	}
 #endif

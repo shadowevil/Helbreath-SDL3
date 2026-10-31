@@ -93,6 +93,16 @@ namespace hb::client::grass_bake
 	inline constexpr std::array<double, 3> dirt_rgb{92.0, 72.0, 46.0};
 	inline constexpr double bald_tint_alpha = 0.8;
 	inline constexpr double mound_shade_alpha = 0.55;
+	// variation (HB-0812, sim.js look.variation): every swing 0 is the look without it
+	inline constexpr std::int64_t meadow_salt = 7001;   // one meadow field shared by every pass
+	inline constexpr double meadow_contrast = 1.6;      // the raw noise sits mostly within +-0.6 of its mean
+	inline constexpr double meadow_height_gain = 0.6;   // meadow_height 1: an area stands 0.4x .. 1.6x
+	inline constexpr double meadow_count_gain = 0.6;    // meadow_fullness 1: tufts hold 0.4x .. 1.6x blades
+	inline constexpr double skew_shorten = 0.65;        // height_skew 1: most tufts drop toward 0.35x
+	inline constexpr double skew_pow = 4.0;             // only the top of u^4 stays tall
+	inline constexpr double lone_share = 0.4;           // tuft_variance 1: 40 % of tufts are one blade
+	inline constexpr double big_gain = 1.5;             // the rest up to 2.5x blades and spread
+	inline constexpr double spread_gain = 0.7;          // blade_spread 1: a blade stands 0.3x .. 1.7x its tuft
 
 	// The look's global keys (painted_grass.json "look.globals").
 	struct look_globals
@@ -136,10 +146,26 @@ namespace hb::client::grass_bake
 		double stray_blades = 0.0;
 	};
 
+	// The look's variation ("look.variation", HB-0812): the defaults are the block's absence, today's look.
+	struct variation_params
+	{
+		static constexpr double meadow_size_min = 64.0; // the painter's slider range
+		static constexpr double meadow_size_max = 1024.0;
+		static constexpr double swing_min = 0.0;
+		static constexpr double swing_max = 1.0;
+		double meadow_size = 256.0;  // world px across one meadow cell
+		double meadow_height = 0.0;  // how far tall / short areas swing the height
+		double meadow_fullness = 0.0; // how far full / sparse areas swing the sites and blade counts
+		double height_skew = 0.0;    // most tufts short, a few tall
+		double tuft_variance = 0.0;  // lone blades beside big clumps
+		double blade_spread = 0.0;   // blade heights spread inside a tuft
+	};
+
 	struct look
 	{
 		look_globals globals{};
 		std::vector<pass_params> passes;
+		variation_params variation{};
 	};
 
 	// One blade, as sim.js keeps it per root (its Float32 fields stay float, so the frame math matches).
@@ -239,6 +265,13 @@ namespace hb::client::grass_bake
 	inline constexpr double object_front_share = press_front_px / object_press_band_px;
 	// the most an object's press reaches past its footprint, a share of the tile (grass_tiles look.object_reach's top)
 	inline constexpr double object_reach_max_share = 0.10;
+	// HB-0808: grass rooted up to this far inside an object's lower edge still draws in front of it (user, 2026-10-31:
+	// "Do 10px, then we can adjust down as needed"), scaled per root by a world-seeded noise (grass_blades.hlsl)
+	inline constexpr double intrusion_depth_px = 10.0;
+	// the noise's cell, world px: about the spacing of the tufts along an edge
+	inline constexpr double intrusion_noise_cell_px = 12.0;
+	// the share of an edge carrying a tuft; the rest keeps its clean edge
+	inline constexpr double intrusion_tuft_share = 0.4;
 	// a fully pressed blade keeps this share of its height, so trodden grass still reads as grass
 	inline constexpr double pressed_height_keep = 0.4;
 	// a press never carries a blade's tip further than this from its root (and the view's reach allows for it)
@@ -282,6 +315,9 @@ namespace hb::client::grass_bake
 	// bends the blades on it and around it (any placed object's footprint, trees included).
 	inline constexpr std::uint8_t tile_blocks_roots = 1;
 	inline constexpr std::uint8_t tile_presses = 2;
+	// HB-0808: a blocked tile on an object's front row still grows the roots in its bottom intrusion_depth_px
+	// (grass_compute.hlsl root_blocked), so grass can reach in over the object's lower edge
+	inline constexpr std::uint8_t tile_front_row = 4;
 
 	// One pressing map tile, by its tile coordinates.
 	struct pressing_tile
@@ -369,6 +405,8 @@ namespace hb::client::grass_bake
 
 		[[nodiscard]] static double value_noise(double x, double y, std::int64_t seed);
 		[[nodiscard]] static double clump_at(double world_x, double world_y, double size, std::int64_t seed);
+		// sim.js meadowAt: -1 short / sparse .. +1 tall / full, a slow field a few tiles across
+		[[nodiscard]] static double meadow_at(double world_x, double world_y, double size, std::int64_t seed);
 		[[nodiscard]] static double dome_profile(double t, double shape);
 		[[nodiscard]] static mound mound_at(double world_x, double world_y, const pass_params& pass, std::int64_t seed);
 		[[nodiscard]] static double bald_noise(double world_x, double world_y, double size, std::int64_t seed);

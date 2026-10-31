@@ -79,6 +79,10 @@ namespace hb::client
 		// the blades near them. A tile presses at `weight` (0..1, the object's displace weight; the strongest wins).
 		void begin_standing();
 		void block_tile(int tile_x, int tile_y);
+		// HB-0808: whether a tile is blocked this frame (off the map counts as open), and marking a blocked tile as an
+		// object's front row, which keeps the roots in its bottom grass_bake::intrusion_depth_px
+		[[nodiscard]] bool blocks_roots(int tile_x, int tile_y) const;
+		void open_front_row(int tile_x, int tile_y);
 		void press_tile(int tile_x, int tile_y, double weight);
 		void press_at(const grass_bake::presser& entity);
 
@@ -92,6 +96,8 @@ namespace hb::client
 
 #ifdef DEF_CLAUDE_TESTING
 		[[nodiscard]] const frame_stats& stats() const { return m_stats; }
+		// HB-0812's Debug A/B: off bakes with the variation zeroed (the look without it) and rebakes every chunk
+		void set_variation(bool on);
 #endif
 
 	private:
@@ -191,6 +197,7 @@ namespace hb::client
 		std::uint64_t m_frame = 0;
 #ifdef DEF_CLAUDE_TESTING
 		frame_stats m_stats{};
+		bool m_variation_on = true; // the Debug toggle, kept across maps
 #endif
 
 		std::atomic<std::uint64_t> m_generation{0};

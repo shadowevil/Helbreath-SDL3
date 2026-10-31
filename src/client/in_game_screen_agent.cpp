@@ -801,9 +801,8 @@ namespace hb::client
 				{"target_tile", has_pick ? nlohmann::json::array({picked->second.tile_x, picked->second.tile_y})
 				                         : nlohmann::json(nullptr)},
 				{"footprint", std::move(footprint)},
-				// HB-0806: every object's footprint is keyed by its art; legacy = type-keyed entries not yet folded
+				// HB-0806: every object's footprint is keyed by its art
 				{"footprint_edited", has_pick && m_display_footprints.find(picked->second.display_id) != nullptr},
-				{"footprint_legacy_pending", m_legacy_footprints.count()},
 				{"display_footprint_count", m_display_footprints.count()},
 				{"unsaved_ids", object_shadows::session_edited_ids()}};
 		}
@@ -1650,7 +1649,7 @@ namespace hb::client
 				.add("goal_x", m_move_goal.x)
 				.add("goal_y", m_move_goal.y)
 				.add("path_len", m_path.size())
-				.add("reachable", !m_path.empty() && m_path.back() == m_move_goal)
+				.add("reachable", !m_path.empty() && m_path.back() == m_path_aim)
 				.add("source", m_agent_walk_source);
 		});
 		if (m_path.empty())

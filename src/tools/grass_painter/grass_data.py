@@ -72,6 +72,9 @@ PASS_NAME_RE = re.compile(r"^[a-z0-9_]{1,24}$")
 MAX_PASSES = 4
 # look.high (HB-0745): the High-quality blade shape. key -> (min, max); defaults 2.5 / 0.6 / 0.18 live in sim.js and the client
 HIGH_KEYS = {"blade_width": (1.0, 6.0), "taper": (0.2, 2.0), "midrib": (0.0, 0.5)}
+# look.variation (HB-0812): the meadow / skew / tuft swings. key -> (min, max); a missing key means 0 (meadow_size: 256), client side
+VARIATION_KEYS = {"meadow_size": (64.0, 1024.0), "meadow_height": (0.0, 1.0), "meadow_fullness": (0.0, 1.0),
+	"height_skew": (0.0, 1.0), "tuft_variance": (0.0, 1.0), "blade_spread": (0.0, 1.0)}
 # HB-0745: how strongly a map object pushes grass aside. Stored per display id; only the user's edits are stored. Displacement
 # is OFF by default (user, 2026-10-24): a display id with no entry has weight 0, nothing is seeded.
 MAX_DISPLAY_ID = 65535
@@ -479,17 +482,20 @@ class grass_model:
 			"rejected": sorted(t for t, s in review.items() if s == "rejected"),
 			"queue": store["queue"]}
 		# the look: one line for the globals, one line per pass
-		globals_ = {k: look[k] for k in sorted(look) if k not in ("passes", "high")}
+		globals_ = {k: look[k] for k in sorted(look) if k not in ("passes", "high", "variation")}
 		look_lines = ['\t"look": {']
 		passes = look.get("passes")
 		high = look.get("high")
-		look_lines.append('\t\t"globals": {}{}'.format(json.dumps(globals_), "," if passes is not None or high is not None else ""))
+		variation = look.get("variation")
+		look_lines.append('\t\t"globals": {}{}'.format(json.dumps(globals_), "," if passes is not None or high is not None or variation is not None else ""))
 		if passes is not None:
 			look_lines.append('\t\t"passes": [')
 			look_lines.append(",\n".join("\t\t\t" + json.dumps({k: p[k] for k in sorted(p)}) for p in passes))
-			look_lines.append("\t\t]" + ("," if high is not None else ""))
+			look_lines.append("\t\t]" + ("," if high is not None or variation is not None else ""))
 		if high is not None:
-			look_lines.append('\t\t"high": {}'.format(json.dumps({k: high[k] for k in sorted(high)})))
+			look_lines.append('\t\t"high": {}{}'.format(json.dumps({k: high[k] for k in sorted(high)}), "," if variation is not None else ""))
+		if variation is not None:
+			look_lines.append('\t\t"variation": {}'.format(json.dumps({k: variation[k] for k in sorted(variation)})))
 		look_lines.append("\t},")
 		displace = ", ".join('"{}": {}'.format(d, json.dumps(w)) for d, w in sorted(store["displacement"].items()))
 		lines = ["{", '\t"version": {},'.format(body["version"])] + look_lines + [
@@ -531,6 +537,18 @@ def clean_high(block):
 	return out
 
 
+def clean_variation(block):
+	"""look.variation: the variation swings. Only given keys are kept; unknown keys are refused."""
+	if not isinstance(block, dict):
+		raise ValueError("look.variation must be an object")
+	out = {}
+	for key, value in block.items():
+		if key not in VARIATION_KEYS:
+			raise ValueError("unknown variation key '{}'".format(key))
+		out[key] = clean_number(key, value, *VARIATION_KEYS[key])
+	return out
+
+
 def clean_pass(block):
 	if not isinstance(block, dict):
 		raise ValueError("a pass must be an object")
@@ -567,6 +585,8 @@ def clean_look(look):
 			continue
 		if key == "high":
 			out["high"] = clean_high(value)
+		elif key == "variation":
+			out["variation"] = clean_variation(value)
 		elif key in LOOK_KEYS:
 			out[key] = clean_number(key, value, *LOOK_KEYS[key])
 		elif key in PASS_KEYS:

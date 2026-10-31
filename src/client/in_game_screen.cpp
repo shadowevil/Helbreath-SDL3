@@ -465,6 +465,8 @@ namespace hb::client
 		// Fresh entry: the streamed sets are owned by the spawn/warp reset.
 		clear_map_objects();
 		m_teleport_tiles.clear();
+		m_teleport_hover = teleport_hover_cache{};
+		m_teleport_smoke.set_hovered_tile(false, 0, 0);
 #ifdef DEF_CLAUDE_TESTING
 		reset_teleport_tiles();
 #endif
@@ -565,6 +567,8 @@ namespace hb::client
 		// flagged for replay, which drains in this same frame's pump before the draw.
 		clear_map_objects();
 		m_teleport_tiles.clear();
+		m_teleport_hover = teleport_hover_cache{};
+		m_teleport_smoke.set_hovered_tile(false, 0, 0);
 		m_teleport_smoke.invalidate();
 		m_remote_entities.clear();
 		m_pets.clear();
@@ -1943,12 +1947,6 @@ namespace hb::client
 			push_footprint_view(); // the Object Editor's tile count follows the fresh rows
 #endif
 		}
-#ifdef DEF_CLAUDE_TESTING
-		if (!m_legacy_footprints.empty() && m_map_objects.size() != m_legacy_fold_object_count)
-		{
-			fold_legacy_footprints(); // HB-0806: types resolve to their art as the objects stream in
-		}
-#endif
 		m_pickup_cooldown_seconds = std::max(0.0, m_pickup_cooldown_seconds - step_seconds); // pickup anti-spam
 		m_status_feed.update(step_seconds); // the status lines' ages, slides and fades (HB-0480)
 		m_pending_pickup_seconds = std::max(0.0, m_pending_pickup_seconds - step_seconds);

@@ -59,6 +59,9 @@ namespace hb::client
 		static constexpr double object_reach_max = grass_bake::object_reach_max_share;
 		// 0, 0.02 and 0.05 compared in game (2026-10-24) and could not be told apart: the top of the user's "2-5% extra"
 		static constexpr double object_reach_default = 0.05;
+		// HB-0808: an object's edge intrusion scale (`object_intrusion`), 0 = none .. 1 = the full depth
+		static constexpr double intrusion_scale_min = 0.0;
+		static constexpr double intrusion_scale_max = 1.0;
 
 		// Parses the table; false (with one error line) when it is missing or not the expected shape.
 		bool load(const std::vector<std::uint8_t>& json_bytes);
@@ -72,6 +75,13 @@ namespace hb::client
 		{
 			const auto found = m_displace_weights.find(display_id);
 			return found != m_displace_weights.end() ? found->second : m_displace_default;
+		}
+		// HB-0808: how far grass may grow over an object's near edge, 0..1 of grass_bake::intrusion_depth_px; an object
+		// not listed takes the block's default (1 with no block); the flower beds are listed at 0
+		[[nodiscard]] double intrusion_scale(std::uint16_t display_id) const
+		{
+			const auto found = m_intrusion_scales.find(display_id);
+			return found != m_intrusion_scales.end() ? found->second : m_intrusion_default;
 		}
 		[[nodiscard]] std::size_t tile_count() const { return m_tiles.size(); }
 		[[nodiscard]] bool grows(std::uint16_t tile_id) const { return m_tiles.contains(tile_id); }
@@ -93,8 +103,14 @@ namespace hb::client
 		void read_view(const nlohmann::json& document);
 		[[nodiscard]] bool read_tiles(const nlohmann::json& document);
 		void read_high(const nlohmann::json& look_block);
+		// look.variation into m_look (HB-0812); each key clamped to the painter's range, a missing one keeps its default
+		void read_variation(const nlohmann::json& look_block);
 		void read_object_reach(const nlohmann::json& look_block);
-		void read_displacement(const nlohmann::json& document);
+		// a per-display-id block {"default": v, "objects": [{"display_id": n, value_key: v}, ...]}, each value clamped
+		// to [low, high]: object_displacement (weight) and object_intrusion (scale)
+		void read_object_values(const nlohmann::json& document, std::string_view block_key, std::string_view value_key,
+		                        double low, double high, double& default_value,
+		                        std::unordered_map<std::uint16_t, double>& values);
 
 		std::unordered_map<std::uint16_t, tile_mask> m_tiles;
 		grass_bake::look m_look{};
@@ -103,6 +119,8 @@ namespace hb::client
 		double m_object_reach = object_reach_default;
 		std::unordered_map<std::uint16_t, double> m_displace_weights;
 		double m_displace_default = displace_weight_min; // an object not listed bends nothing
+		std::unordered_map<std::uint16_t, double> m_intrusion_scales;
+		double m_intrusion_default = intrusion_scale_max; // with no block every object lets grass in
 		bool m_loaded = false;
 	};
 

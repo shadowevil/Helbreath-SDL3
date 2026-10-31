@@ -180,6 +180,10 @@ table) and its sections - read the section you are about to write code in.
   behaviour are deleted, not filtered.
 - **Window-resolution UI** - anchor against `renderer::ui_width()`, never a hardcoded 640; full-window overlays
   draw in output space. 4:3 is the regression baseline.
+- **Client addresses are baked, servers are configurable** (user rule, 2026-10-31: "The IP and ports are baked in.
+  Server is configurable"): the client's server host and ports are compiled constants, never in `client.json` or a
+  command-line flag (a LAN test build edits the constant, builds, packages, reverts); every server address and port
+  comes from its config file.
 - Logic used by both client and server goes in `shared/`. Asset paths resolve from a runtime variable. Minimize
   Windows-proprietary APIs.
 - **Scripts and tooling are Python, not PowerShell, unless PowerShell is absolutely necessary** (user rule,

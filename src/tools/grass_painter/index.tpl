@@ -140,6 +140,8 @@
 				<div id="look-pass"></div>
 				<div class="row"><strong>High blades</strong><span class="muted small">look.high - used by the High quality preview and the client</span></div>
 				<div id="look-high"></div>
+				<div class="row"><strong>Variation</strong><span class="muted small">every pass; saved with the look</span><button id="btn-variation-reset" title="Every swing back to 0: the saved look exactly">Reset</button></div>
+				<div id="look-variation"></div>
 				<div class="row">
 					<label>Colour <select id="colour">
 						<option value="stretch" selected>stretch source pixels up</option>

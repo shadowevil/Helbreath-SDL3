@@ -1,0 +1,3 @@
+// Login server resources: the Windows VERSIONINFO only. version_info.rc is generated into the
+// build's intermediate directory by gen_version_info.py (HB-0814).
+#include "version_info.rc"

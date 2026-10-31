@@ -48,4 +48,9 @@
       <Filter>engine</Filter>
     </ClInclude>
   </ItemGroup>
+  <ItemGroup>
+    <ResourceCompile Include="loginserver.rc">
+      <Filter>application</Filter>
+    </ResourceCompile>
+  </ItemGroup>
 </Project>

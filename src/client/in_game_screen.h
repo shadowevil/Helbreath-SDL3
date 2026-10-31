@@ -1056,9 +1056,20 @@ namespace hb::client
 
 		// A sort row as a stamp tint: red the whole row, green the fraction (16 bits), alpha full = a sprite is here.
 		[[nodiscard]] static color depth_tint_for(double row, int view_tile_y);
-		// HB-0742: blue full = this art keeps grass roots off the ground it covers (the grass shader reads it)
-		static constexpr std::uint8_t grass_roots_blocked = 255;
-		static constexpr std::uint8_t grass_roots_open = 0;
+		// The depth stamp's grass bands (HB-0742, HB-0745, HB-0747, HB-0808; grass_blades.hlsl reads them):
+		// - sorted art (alpha-over, premultiplied, a = coverage): red + green = the sort row; blue / a = what it is -
+		//   0..24 an open object such as a tree (roots grow under it; its edge intrusion scale over 0..24), 64 a body,
+		//   160..255 an object keeping roots off (its intrusion scale over 160..255, clear of the shader's half);
+		// - marks (tint_blend::mark: red and green 0, a -> 0, so blue - a > half): blue 192 a ground-layer object with
+		//   no intrusion (the beds), 200..250 one with intrusion (its scale over 200..250), 255 a dropped item (hard
+		//   edged). A soft mark edge reads lower blue, so it errs toward the item-like cover, never toward intrusion.
+		static constexpr std::uint8_t grass_blocked_blue_base = 160;
+		static constexpr std::uint8_t grass_blocked_blue_span = 95;
+		static constexpr std::uint8_t grass_open_blue_span = 24;
+		static constexpr std::uint8_t grass_roots_open = 0; // art that is no object: roots grow, no intrusion
+		static constexpr std::uint8_t grass_cover_mark = 192;
+		static constexpr std::uint8_t grass_intrusion_mark_base = 200;
+		static constexpr std::uint8_t grass_intrusion_mark_span = 50;
 		// HB-0745: a dropped item marks the stamp with this blue as tint_blend::mark - more blue than coverage, which no
 		// alpha-over art blend can leave - so the grass shader draws no blade over it and the item sits on top of the
 		// grass; the rows under it keep their value and lose coverage, so no light is cut by it
@@ -1286,7 +1297,21 @@ namespace hb::client
 		[[nodiscard]] bool is_hovering_ground_item() const;
 		// True when the pointer is over the world (not a window or the HUD) on a teleport pad or map-transition tile
 		// from m_teleport_tiles, the set the teleport smoke draws (HB-0679).
+		// HB-0810: also true on ground a click would snap onto a pad (teleport_snap_aim); reads the per-frame cache below.
 		[[nodiscard]] bool is_hovering_teleport_tile() const;
+		// HB-0810: settles the hovered pad once per frame (recomputed only when the hovered tile, the player's tile or
+		// the pad set changed) and tells the smoke, which doubles the emission of that pad's cluster.
+		void update_teleport_hover();
+		struct teleport_hover_cache
+		{
+			bool valid = false;    // the fields below answer for the tiles below
+			bool illusion = false; // Illusion mirrors the click, so no snap
+			bool hovering = false; // a pad (or ground that snaps to one) is under the pointer
+			hb::shared::game::tile_coord pointer_tile{};
+			hb::shared::game::tile_coord player_tile{};
+			hb::shared::game::tile_coord pad_tile{}; // the pad hovered, when hovering
+		};
+		teleport_hover_cache m_teleport_hover;
 		enum class phase : std::uint8_t
 		{
 			connecting,
@@ -2080,7 +2105,8 @@ namespace hb::client
 		void face_cursor(int screen_x, int screen_y);
 		// Pathfind to the tile and adopt the result. Illusion's mirror is applied at the intent call sites only.
 		// Teleports are routed around unless the goal is one (HB-0348); a goal past one walks to the nearest tile
-		// short of it, as an unreachable or blocked goal walks to the nearest reachable tile (HB-0765).
+		// short of it, as an unreachable or blocked goal walks to the nearest reachable tile (HB-0765), unless that
+		// blocked goal is just past a teleport hemmed in by walls, which it walks onto (HB-0807).
 		void issue_move_to(int tile_x, int tile_y);
 		// HB-0400: whether the last issue_move_to toward `goal` ordered a walk (a path adopted, nothing locking the
 		// player) - read straight after it, never for an older order.
@@ -2095,11 +2121,17 @@ namespace hb::client
 		void note_path_footprint_changed(const map_object& object);
 		// Plans the order (regions first, then one search), then adopts the path or refuses the click.
 		void plan_move(const hb::shared::game::passability& map, hb::shared::game::tile_coord start);
+		// HB-0807: the teleport tile a click on unwalkable ground (m_move_goal) walks onto instead of stopping short of
+		// it (path_planner.h, teleport_snap_goal); empty plans the click as given. Reads the refreshed safe regions.
+		[[nodiscard]] std::optional<hb::shared::game::tile_coord> teleport_snap_aim(
+			hb::shared::game::tile_coord start, hb::shared::game::tile_coord click) const;
 		// Takes the tiles changed since the last request into the pre-check's regions (chunk-local; no whole flood).
 		void refresh_path_regions();
 #ifdef DEF_CLAUDE_TESTING
-		// Keeps the request for the readout, hb_get_state's path and the journal's path_planned.
-		void record_path_plan(hb::shared::game::tile_coord start, const hb::shared::game::path_plan& plan);
+		// Keeps the request for the readout, hb_get_state's path and the journal's path_planned; `aim` is the tile
+		// planned to, the click unless the teleport snap moved it.
+		void record_path_plan(hb::shared::game::tile_coord start, hb::shared::game::tile_coord aim,
+		                      const hb::shared::game::path_plan& plan);
 #endif
 
 		// --- ILLUSION (spells.md 4.50 items 25-28): both halves read the local player's own statuses ---
@@ -2268,12 +2300,6 @@ namespace hb::client
 		void toggle_footprint_tile(int x, int y);
 		// re-blocks every streamed object of the art (its display-id footprint changed)
 		void reapply_display_footprint(std::uint16_t display_id);
-		// HB-0806: folds the retired type-keyed entries into the display set as their types are seen on the map
-		void fold_legacy_footprints();
-		// renames the retired file to .folded once nothing is pending (an empty file at load included)
-		void retire_legacy_footprints();
-		// saves the display set and tracks whether it is behind the disk (a retire waits while it is)
-		[[nodiscard]] bool save_display_footprints(std::string& error);
 		void push_footprint_view();
 		void revert_footprint_type();
 		void ask_footprint_clear();
@@ -2285,12 +2311,6 @@ namespace hb::client
 		void draw_object_footprint_marks(renderer& target);
 		// one tile's 1 px outline inset by `inset` px (the tile editor's pad marks share it)
 		void draw_tile_outline(renderer& target, int tile_x, int tile_y, const color& ink, int inset);
-		// HB-0806: the retired type-keyed file, read only to fold into m_display_footprints; never saved
-		object_footprint_overrides m_legacy_footprints;
-		std::size_t m_legacy_fold_object_count = 0; // m_map_objects size at the last fold attempt
-		bool m_display_unsaved = false; // the last display-set save failed: memory is ahead of the file
-		std::unordered_set<std::uint32_t> m_legacy_warned; // conflicting types already warned about
-		std::unordered_map<std::uint16_t, std::uint32_t> m_legacy_fold_source; // display id -> the type folded into it
 		// HB-0806: every object's footprint, by display id; before the type's cache rows
 		object_footprint_overrides m_display_footprints{footprint_key::display};
 
@@ -2497,13 +2517,29 @@ namespace hb::client
 		static constexpr int ground_item_press_key_row_shift = 15;
 		// whether a placed object's art keeps grass roots off the ground under it (the depth stamp's blue)
 		[[nodiscard]] bool object_blocks_grass_roots(const map_object& object) const;
+		// HB-0808: an object's stamp blue: whether it keeps roots off, and its grass edge intrusion scale
+		// (grass_tiles::intrusion_scale; the band map at grass_blocked_blue_base)
+		[[nodiscard]] std::uint8_t grass_object_blue(const map_object& object) const;
+		// and a ground-layer object's mark blue: the cover mark, or its intrusion scale over the intrusion band
+		[[nodiscard]] std::uint8_t grass_ground_mark_blue(std::uint16_t display_id) const;
+		// HB-0808: a standing object's front row of footprint tiles keeps the roots in its bottom intrusion band (the
+		// compute pass culls the rest), so grass can reach in over its lower edge; the stamp's art test cuts them again.
+		// The candidates are gathered while blocking and judged once every block is in
+		void open_footprint_front_rows();
+		struct grass_tile
+		{
+			int x = 0;
+			int y = 0;
+		};
+		std::vector<grass_tile> m_grass_front_tiles; // open_footprint_front_rows' scratch, reused
 		// HB-0803: the ground-layer objects (object_draw_layers), drawn straight after the ground and the grass tint,
 		// under everything that stands, in a fixed tile order; they stay out of the sorted list (no shadow, no walk-behind)
 		void draw_ground_layer_objects(renderer& target, double extra_seconds);
 		// marks their art into the depth stamp first, as a dropped item's is, so no blade draws over them
 		void stamp_ground_layer_objects(renderer& target, double extra_seconds);
 		// the tiles (offsets from the anchor) a ground-layer type's art covers whole, which grow no grass roots: the
-		// stamp hides blades over the art, but a root under a body standing on it would still sprout over the feet
+		// stamp hides blades over the art, but a root under a body standing on it would still sprout over the feet.
+		// HB-0808 leaves these whole: near-edge grass roots in the partly covered tiles, and the mark test reveals it
 		[[nodiscard]] std::span<const hb::shared::game::footprint_offset> ground_cover_tiles(std::uint16_t display_id);
 		struct ground_layer_cover
 		{
@@ -2879,6 +2915,7 @@ namespace hb::client
 		double m_path_regions_ms = 0.0;       // what building both cost at map load
 		double m_path_region_update_ms = 0.0; // what the last refresh with changes to take in cost
 		std::deque<path_request_record> m_path_history;
+		hb::shared::game::tile_coord m_path_aim{}; // HB-0807: the last plan's goal tile, the click or its teleport snap
 #endif
 		bool m_mouse_held = false;
 		bool m_modal_was_up = false; // HB-0576: the last frame's modal state, to catch the frame one opens

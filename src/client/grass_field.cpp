@@ -126,10 +126,35 @@ namespace hb::client
 		m_table = &table;
 		m_map_seed = grass_bake::map_seed_of(map_name);
 		m_look = table.look();
+#ifdef DEF_CLAUDE_TESTING
+		if (!m_variation_on)
+		{
+			m_look.variation = grass_bake::variation_params{};
+		}
+#endif
 		m_shown = m_wanted; // a new map shows the settings as they are, no glide
 		m_tile_flags.assign(m_tile_id.size(), 0);
 		m_tile_press_weight.assign(m_tile_id.size(), 0);
 	}
+
+#ifdef DEF_CLAUDE_TESTING
+	void grass_field::set_variation(bool on)
+	{
+		if (on == m_variation_on)
+		{
+			return;
+		}
+		m_variation_on = on;
+		if (m_table == nullptr)
+		{
+			return; // no grass on this map: the next reset takes it
+		}
+		// each bake copies the look into its job, so the workers never see this change; drop_chunks moves the
+		// generation on, so a bake still running under the old look is dropped at upload
+		m_look.variation = on ? m_table->look().variation : grass_bake::variation_params{};
+		drop_chunks();
+	}
+#endif
 
 	void grass_field::set_options(const options& chosen)
 	{
@@ -192,6 +217,20 @@ namespace hb::client
 	void grass_field::block_tile(int tile_x, int tile_y)
 	{
 		flag_tile(tile_x, tile_y, grass_bake::tile_blocks_roots);
+	}
+
+	bool grass_field::blocks_roots(int tile_x, int tile_y) const
+	{
+		if (m_width == 0 || tile_x < 0 || tile_y < 0 || tile_x >= m_width || tile_y >= m_height)
+		{
+			return false;
+		}
+		return (m_tile_flags[static_cast<std::size_t>(tile_y) * m_width + tile_x] & grass_bake::tile_blocks_roots) != 0;
+	}
+
+	void grass_field::open_front_row(int tile_x, int tile_y)
+	{
+		flag_tile(tile_x, tile_y, grass_bake::tile_front_row);
 	}
 
 	void grass_field::press_tile(int tile_x, int tile_y, double weight)
@@ -526,9 +565,11 @@ namespace hb::client
 			for (int tx = left; tx <= right; ++tx)
 			{
 				const std::size_t tile = static_cast<std::size_t>(ty) * m_width + tx;
-				if ((m_tile_flags[tile] & grass_bake::tile_blocks_roots) != 0)
+				// sim.js bakeCell: a blocked tile grows no tufts; HB-0808: but a front row's bottom band (the GPU culls the rest)
+				if ((m_tile_flags[tile] & grass_bake::tile_blocks_roots) != 0
+				    && (m_tile_flags[tile] & grass_bake::tile_front_row) == 0)
 				{
-					continue; // sim.js bakeCell: a blocked tile grows no tufts
+					continue;
 				}
 				const int key = (ty / chunk_tiles) * m_chunks_x + tx / chunk_tiles;
 				const auto found = m_chunks.find(key);

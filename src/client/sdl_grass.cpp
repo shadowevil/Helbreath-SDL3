@@ -583,7 +583,7 @@ namespace hb::client
 			where.scale_x, where.shift_x, where.shift_y, where.scale_y,
 			static_cast<float>(where.width), static_cast<float>(where.height), static_cast<float>(keys),
 			static_cast<float>(run_count),
-			pass.high.blade_width, pass.high.taper, pass.high.midrib, unused_uniform,
+			pass.high.blade_width, pass.high.taper, pass.high.midrib, front_row_band_px,
 			pass.density_share, pass.height_scale, pass.object_reach_px, pass.object_front_px};
 		if (sent && keys > 0)
 		{

@@ -16,6 +16,11 @@ stood up today** - TEST and PROD are implemented and enforced, but there is noth
 The generated header is never tracked: `build/` is gitignored and fully regenerable, which is
 exactly what [`build_id.md`](build_id.md) demands of an injected Build ID.
 
+The exes' Windows VERSIONINFO (HB-0814) follows the same pattern: `src/tools/scripts/gen_version_info.py`
+parses the release out of `version.h` and writes `build/obj/<project>/.../version_info.rc` (the
+`GenerateVersionInfo` target in `src/props/common.props`, before ResourceCompile); `client.rc`, `server.rc`
+and `loginserver.rc` include it. Client uses `client_release`; both servers use `server_release`.
+
 ## The Moving Parts
 
 ```

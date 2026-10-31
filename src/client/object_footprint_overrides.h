@@ -19,13 +19,11 @@
 // footprint of one art (display id) on the client (blocking, tints, path planning, walk-behind) while the server
 // keeps the authored one. HB-0806: a footprint belongs to the art, so dev/object_display_footprints.local.json is the
 // only file the editor writes; the PM carries it to every gameobjects type with that display id.
-// The type-keyed dev/object_footprints.local.json (HB-0755/0802) is retired: it is read once, folded into the display
-// set and never written.
+// The old type-keyed dev/object_footprints.local.json is dropped (user, 2026-10-31): the client never reads it.
 namespace hb::client
 {
 
 	// the loose authoring files beside the client archives; never inside one
-	inline constexpr std::string_view object_footprints_local_file = "object_footprints.local.json";
 	inline constexpr std::string_view object_display_footprints_local_file = "object_display_footprints.local.json";
 	// the farthest a footprint tile sits from its anchor: the table's gameobject_footprint_offset_limit (models.h)
 	inline constexpr int footprint_reach = 32;
@@ -64,13 +62,8 @@ namespace hb::client
 		// id not yet edited. An edit that lands back on it drops the entry.
 		void toggle(std::uint32_t id, hb::shared::game::footprint_offset tile,
 		            std::span<const hb::shared::game::footprint_offset> cached);
-		// Renames a loaded, parsed file to <name>.folded (never deletes it); false with `error` set when it cannot.
-		// A missing file is a success, a file that did not parse is left alone and refused.
-		[[nodiscard]] bool retire(std::string& error);
 		// Drops the id's entry; false when it had none.
 		bool revert(std::uint32_t id);
-		// Adds a whole entry (the HB-0806 fold of a type-keyed one); false when the id already has one.
-		bool add(footprint_override entry);
 		void clear() { m_entries.clear(); }
 
 		[[nodiscard]] static bool in_reach(int dx, int dy);

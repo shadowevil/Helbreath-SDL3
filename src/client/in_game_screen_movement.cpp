@@ -14,6 +14,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <optional>
 #include <string_view>
 #include <unordered_set>
 #include <utility>
@@ -311,8 +312,10 @@ namespace hb::client
 		m_path_planner.set_searcher(&m_path_searcher);
 #endif
 		refresh_path_regions();
+		// HB-0807: a click on unwalkable ground just past a hemmed-in teleport walks onto it; the goal stays the click
+		const game::tile_coord aim = teleport_snap_aim(start, m_move_goal).value_or(m_move_goal);
 		// HB-0348: stepping on a teleport always warps, so a route crosses none but the goal's own cluster
-		const std::unordered_set<std::uint32_t> goal_cluster = teleport_cluster_at(m_move_goal);
+		const std::unordered_set<std::uint32_t> goal_cluster = teleport_cluster_at(aim);
 		const teleport_avoiding_passability avoiding(map, m_teleport_tiles, goal_cluster);
 		game::path_request request;
 		request.open = &map;
@@ -320,17 +323,38 @@ namespace hb::client
 		request.open_regions = &m_path_open_regions;
 		request.safe_regions = &m_path_safe_regions;
 		request.start = start;
-		request.goal = m_move_goal;
+		request.goal = aim;
 		request.width = m_map.width;
 		request.height = m_map.height;
 		game::path_plan plan = m_path_planner.plan(request);
 #ifdef DEF_CLAUDE_TESTING
-		record_path_plan(start, plan);
+		record_path_plan(start, aim, plan);
 #endif
 		m_path = std::move(plan.path);
 #ifdef DEF_CLAUDE_TESTING
 		agent_walk_ordered();
 #endif
+	}
+
+	std::optional<game::tile_coord> in_game_screen::teleport_snap_aim(game::tile_coord start,
+	                                                                  game::tile_coord click) const
+	{
+		// under Illusion the click is mirrored, so a snap could warp the player somewhere they never aimed
+		if (m_teleport_tiles.empty() || illusion_inverts_movement())
+		{
+			return std::nullopt;
+		}
+		// the static shape the safe regions were built from: occupants never decide a snap
+		const std::unordered_set<std::uint32_t> nobody;
+		const map_passability terrain(m_map, nobody);
+		const teleport_avoiding_passability terrain_less_pads(terrain, m_teleport_tiles, nobody);
+		game::teleport_snap_request request;
+		request.terrain = &terrain;
+		request.terrain_less_pads = &terrain_less_pads;
+		request.safe_regions = &m_path_safe_regions;
+		request.start = start;
+		request.click = click;
+		return game::teleport_snap_goal(request);
 	}
 
 	void in_game_screen::refresh_path_regions()
@@ -344,6 +368,7 @@ namespace hb::client
 #endif
 		m_path_open_regions.refresh();
 		m_path_safe_regions.refresh();
+		m_teleport_hover.valid = false; // HB-0810: the safe regions the snap reads changed
 #ifdef DEF_CLAUDE_TESTING
 		m_path_region_update_ms =
 			std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
@@ -351,9 +376,11 @@ namespace hb::client
 	}
 
 #ifdef DEF_CLAUDE_TESTING
-	void in_game_screen::record_path_plan(game::tile_coord start, const game::path_plan& plan)
+	void in_game_screen::record_path_plan(game::tile_coord start, game::tile_coord aim, const game::path_plan& plan)
 	{
-		m_path_history.push_back(path_request_record{start, m_move_goal, m_path_searcher.candidate(), plan.stats});
+		const bool teleport_snap = !(aim == m_move_goal);
+		m_path_aim = aim;
+		m_path_history.push_back(path_request_record{start, aim, m_path_searcher.candidate(), plan.stats});
 		while (m_path_history.size() > path_history_size)
 		{
 			m_path_history.pop_front();
@@ -372,7 +399,10 @@ namespace hb::client
 				.add("from_x", start.x)
 				.add("from_y", start.y)
 				.add("goal_x", m_move_goal.x)
-				.add("goal_y", m_move_goal.y);
+				.add("goal_y", m_move_goal.y)
+				.add("teleport_snap", teleport_snap)
+				.add("aim_x", aim.x)
+				.add("aim_y", aim.y);
 		});
 	}
 #endif
@@ -401,6 +431,7 @@ namespace hb::client
 		{
 			return; // a footprint tile off the map changes nothing
 		}
+		m_teleport_hover.valid = false; // HB-0810: terrain under the snap changed
 		const bool open = m_map.is_passable(x, y);
 		m_path_open_regions.set_walkable(x, y, open);
 		m_path_safe_regions.set_walkable(x, y, open && !m_teleport_tiles.contains(pack_tile(x, y)));

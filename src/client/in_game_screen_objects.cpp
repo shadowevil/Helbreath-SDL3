@@ -992,8 +992,8 @@ namespace hb::client
 	void in_game_screen::stamp_ground_layer_objects(renderer& target, double extra_seconds)
 	{
 		// the dropped item's mark (grass_ground_item_mark): blue past coverage, so the rows keep no sprite and no light
-		// is cut, while every blade over the art is dropped; whatever stands on it stamps over the mark afterwards
-		const color mark{0, 0, grass_ground_item_mark, opaque_alpha};
+		// is cut, while every blade over the art is dropped; whatever stands on it stamps over the mark afterwards.
+		// HB-0808: the mark's blue carries the object's edge intrusion (grass_ground_mark_blue), red stays 0
 		for (const map_object* object : m_ground_layer_objects)
 		{
 			const object_art_ref ref = object_art_of(object->display_id, object->is_stump());
@@ -1001,6 +1001,7 @@ namespace hb::client
 			{
 				continue;
 			}
+			const color mark{0, 0, grass_ground_mark_blue(object->display_id), opaque_alpha};
 			const std::size_t frame = object_frame_now(*object, ref, m_ambient_life_seconds + extra_seconds);
 			ref.shadows->draw_silhouette(target, ref.sheet, frame,
 			                             m_camera.origin_x() + object->tile_x * tile_pixels - object_anchor_offset

@@ -188,7 +188,7 @@ namespace hb::client
 		m_display_footprints.toggle(display_id, tile, type != 0 ? type_footprint(type)
 		                                                         : std::span<const game::footprint_offset>{});
 		reapply_display_footprint(display_id);
-		say_footprint_saved(save_display_footprints(error), error);
+		say_footprint_saved(m_display_footprints.save(error), error);
 		push_footprint_view();
 	}
 
@@ -210,92 +210,6 @@ namespace hb::client
 		// this frame's occluders and draw items point into the erased columns: dropped too, rebuilt next render
 		m_walk_behind_occluders.clear();
 		m_draw_items.clear();
-	}
-
-	void in_game_screen::fold_legacy_footprints()
-	{
-		m_legacy_fold_object_count = m_map_objects.size();
-		std::unordered_map<std::uint32_t, std::uint16_t> display_of_type; // what the streamed objects show
-		for (const auto& [object_id, object] : m_map_objects)
-		{
-			display_of_type.try_emplace(object.gameobject_id, object.display_id);
-		}
-		std::vector<std::uint32_t> resolved;
-		std::vector<std::uint16_t> folded;
-		for (const footprint_override& entry : m_legacy_footprints.entries())
-		{
-			const auto seen = display_of_type.find(entry.id);
-			if (seen == display_of_type.end())
-			{
-				continue; // not on this map yet: tried again as objects stream in
-			}
-			const std::uint16_t display_id = seen->second;
-			const footprint_override* held = m_display_footprints.find(display_id);
-			if (held != nullptr && held->tiles == entry.tiles)
-			{
-				resolved.push_back(entry.id); // identical: nothing to carry
-			}
-			else if (held == nullptr)
-			{
-				resolved.push_back(entry.id);
-				m_display_footprints.add({display_id, entry.tiles, entry.base});
-				m_legacy_fold_source[display_id] = entry.id;
-				folded.push_back(display_id);
-				hb::log::info("object footprints: folded type {} into display {} ({} tiles)", entry.id, display_id,
-				              entry.tiles.size());
-			}
-			else if (m_legacy_warned.insert(entry.id).second)
-			{
-				// both stay: the display entry in its file, this one pending in the legacy file (not renamed while
-				// any conflict remains)
-				const auto source = m_legacy_fold_source.find(display_id);
-				hb::log::warning(
-					"object footprints: display {} disagrees: type {} has {} tiles, {} has {} tiles; kept the display "
-					"entry, the type's stays pending and {} is not renamed until it is resolved",
-					display_id, entry.id, entry.tiles.size(),
-					source != m_legacy_fold_source.end() ? "folded type " + std::to_string(source->second)
-					                                      : std::string("the display entry"),
-					held->tiles.size(), object_footprints_local_file);
-			}
-		}
-		for (const std::uint32_t type : resolved)
-		{
-			m_legacy_footprints.revert(type); // in memory only; the retired file is never written
-		}
-		std::string error;
-		if (!folded.empty())
-		{
-			if (!save_display_footprints(error))
-			{
-				hb::log::error("object footprints: saving the folded display file failed ({})", error);
-			}
-			for (const std::uint16_t display_id : folded)
-			{
-				reapply_display_footprint(display_id);
-			}
-			push_footprint_view();
-		}
-		retire_legacy_footprints();
-	}
-
-	bool in_game_screen::save_display_footprints(std::string& error)
-	{
-		const bool saved = m_display_footprints.save(error);
-		m_display_unsaved = !saved;
-		return saved;
-	}
-
-	void in_game_screen::retire_legacy_footprints()
-	{
-		if (!m_legacy_footprints.empty() || m_display_unsaved)
-		{
-			return; // a pending entry keeps the file live; entries held only in memory must not lose their source
-		}
-		std::string error;
-		if (!m_legacy_footprints.retire(error))
-		{
-			hb::log::error("object footprints: could not rename {} ({})", object_footprints_local_file, error);
-		}
 	}
 
 	void in_game_screen::say_footprint_saved(bool saved, const std::string& error)
@@ -341,7 +255,7 @@ namespace hb::client
 		const std::uint32_t target = m_debug_target_object; // the pick survives the revert
 		reapply_display_footprint(editor->display_id());
 		std::string error;
-		const bool saved = save_display_footprints(error);
+		const bool saved = m_display_footprints.save(error);
 		if (m_map_objects.contains(target))
 		{
 			open_object_editor(target); // re-picks and refreshes the dialog (configure clears the status line)
@@ -383,7 +297,7 @@ namespace hb::client
 			reapply_display_footprint(display_id);
 		}
 		std::string error;
-		const bool saved = save_display_footprints(error);
+		const bool saved = m_display_footprints.save(error);
 		if (m_map_objects.contains(target) && m_dialogs.is_open(dialog_id::object_editor))
 		{
 			open_object_editor(target);

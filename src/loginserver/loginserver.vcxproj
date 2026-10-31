@@ -33,6 +33,9 @@
   <PropertyGroup>
     <LocalDebuggerWorkingDirectory>$(SolutionDir)bin\server\</LocalDebuggerWorkingDirectory>
     <DebuggerFlavor>WindowsLocalDebugger</DebuggerFlavor>
+    <!-- Windows VERSIONINFO (HB-0814): see GenerateVersionInfo in common.props. -->
+    <HbVersionComponent>server</HbVersionComponent>
+    <HbVersionDescription>Helbreath: Silent Gods login server</HbVersionDescription>
   </PropertyGroup>
   <ItemDefinitionGroup>
     <ClCompile>
@@ -60,6 +63,9 @@
     <ClInclude Include="password_worker.h" />
     <ClInclude Include="schema_identity.h" />
     <ClInclude Include="world_link.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <ResourceCompile Include="loginserver.rc" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="$(SolutionDir)src\shared\shared.vcxproj">

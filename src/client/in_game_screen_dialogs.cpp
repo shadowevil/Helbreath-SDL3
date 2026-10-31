@@ -80,11 +80,6 @@ namespace hb::client
 		                                yes_no_spec{dialog_id::footprint_clear_confirm, "object_editor.clear_title",
 		                                             "object_editor.clear_yes", "object_editor.clear_no", {}},
 		                                [this](bool confirmed, bool) { on_footprint_clear_confirm(confirmed); }); });
-		m_legacy_footprints.load(m_context.asset_root / dev_directory / object_footprints_local_file);
-		m_legacy_fold_object_count = 0;
-		m_legacy_warned.clear();
-		m_display_unsaved = false;
-		retire_legacy_footprints(); // an empty (or absent) legacy file has nothing to fold
 		m_display_footprints.load(m_context.asset_root / dev_directory / object_display_footprints_local_file);
 		// HB-0802: the dev placements (injected once the map is ready) and the pivot overrides (applied to the art now)
 		m_dev_placements.load(m_context.asset_root / dev_directory / object_placements_local_file);

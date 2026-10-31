@@ -1105,4 +1105,9 @@
       <Filter>helbreath\scripts\services</Filter>
     </ClInclude>
   </ItemGroup>
+  <ItemGroup>
+    <ResourceCompile Include="server.rc">
+      <Filter>application</Filter>
+    </ResourceCompile>
+  </ItemGroup>
 </Project>

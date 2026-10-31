@@ -1,0 +1,24 @@
+{
+  "id": "HB-0808",
+  "summary": "Grass tufts grow over the edges of ground objects",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    7,
+    4,
+    12
+  ],
+  "author": "user",
+  "created": "2026-10-31T15:22:58Z",
+  "updated": "2026-10-31T19:54:24Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0803"
+    ]
+  },
+  "body": "User (2026-10-31): \"Can we add an addition to objects that sit on grass? I want where the object edges meet to have patches of grass intruding on the object so it looks like the object isn't just placed on the ground\". Screenshot: a stone pad (display 1297-1301, ground draw layer) with a hard straight edge against the grass.\n\nGrass is masked out by the alpha of ground-layer object art (HB-0803). Wanted: uneven tufts of grass growing over the object's edge so it sits in the ground. A mockup is confirmed with the user before anything is built.\n"
+}

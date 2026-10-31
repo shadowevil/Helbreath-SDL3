@@ -1,0 +1,26 @@
+{
+  "id": "HB-0812",
+  "summary": "Grass variation: varied lengths and cluster sizes (painter + client bake, on by default, debug off-switch)",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    7,
+    4,
+    16
+  ],
+  "author": "user",
+  "created": "2026-10-31T18:08:47Z",
+  "updated": "2026-10-31T19:54:25Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/tools/grass_painter/sim.js"
+    ],
+    "tickets": [
+      "HB-0808"
+    ]
+  },
+  "body": ""
+}

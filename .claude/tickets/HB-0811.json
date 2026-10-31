@@ -1,0 +1,23 @@
+{
+  "id": "HB-0811",
+  "summary": "Gems are typed as mining tools; give them their own type",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "sql",
+  "target_patch": "next",
+  "tags": [
+    2,
+    14,
+    4,
+    8
+  ],
+  "author": "user",
+  "created": "2026-10-31T16:10:30Z",
+  "updated": "2026-10-31T19:54:25Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User (2026-10-31): \"Also found a bug or a misunderstanding. The gems are supposed to be in their own type/subtype as they will be used for crafting and socketing (future stuff)\". Screenshot: the Amethyst tooltip reads \"Gem\", then \"Tool: Mining\", then \"Gemstone\".\n\nGems (from mining) should be their own item type/subtype, not a mining tool. Find how gems are typed today (items catalog, Forge, server use, client tooltip) and move them to a gem type/subtype without breaking mining drops, stacking, shops or saved inventories.\n"
+}

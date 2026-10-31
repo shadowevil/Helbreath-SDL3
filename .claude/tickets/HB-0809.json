@@ -1,0 +1,26 @@
+{
+  "id": "HB-0809",
+  "summary": "Grass-patch pieces removed from the maps; every combination baked as a whole object",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "sql",
+  "target_patch": "next",
+  "tags": [
+    3,
+    14,
+    8
+  ],
+  "author": "user",
+  "created": "2026-10-31T15:30:09Z",
+  "updated": "2026-10-31T19:54:24Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "stage/server/db/world/data/0181_grass_combinations_as_whole_objects.sql"
+    ],
+    "tickets": [
+      "HB-0805"
+    ]
+  },
+  "body": "User (2026-10-31): \"We also need to prune the old grass objects that are singles\".\n\nThe 1999 maps scatter single grass-tuft objects (gameobject spawns) that the grass shader now makes redundant. Identify the grass-tuft types by their art, count the spawns per map, show the user a contact sheet to confirm, then delete them with a world migration (keyed by map, type and tile) and keep the catalog rows.\n\nScope change (user, 2026-10-31): \"I don't want to remove the dry/yellow patches or the green overgrowth at this time. Please show me what you would remove before doing so\" and then \"Now I want to see every grass patch creation, similar to what we did for the flower beds before committing\".\n\nSo: like HB-0805, bake each grass patch built from 32x32 decal pieces into one whole object and show the user every baked patch (a review sheet) before anything is authored or committed. Migration 0181 (delete all grass decals) was withdrawn unapplied.\n\n## Done (2026-10-31)\n\nUser decision: remove the grass-patch pieces from the maps, bake every combination as a whole object (unplaced), drop the old flower-bed pieces; patches draw on the ground layer and opt out of grass intrusion.\n\n- Migration 0181: -28,650 piece spawns (13 maps), -311 catalog rows (222 grass, 89 flower pieces), 112 display renumbers, +39 types 1136-1174. Proven on hb_verify (re-run no-op), Opus review pass, applied on DEV boot (15,450 spawns, 857 types).\n- tiles.hba: 311 frames removed, 39 bakes in freed slots, 112 displays packed, references remapped; 807 surviving frames hash-identical. general.hba grass_tiles.json: 39 opt-outs (and the user's new painter masks).\n- In-game (Pool01): afarm, agardens, middleland - former patch areas plain with shader grass, trees animate with shadows, flower beds and props correct. Lights 12/387 not located (unverified).\n"
+}
