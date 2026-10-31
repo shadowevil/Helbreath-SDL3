@@ -4,7 +4,8 @@
 // (alpha). The colour is the average of the root's grass px in the ground copy; a blade is dropped where nearer art holds
 // the depth stamp, or whole where its root lies under standing art (the stamp's blue). HB-0747: a blade a body presses
 // also yields to every body pixel (a living body's or a corpse's) whose row is within a press's front reach of its root,
-// so pressed grass stays under the body pressing it while untouched grass in front still overlaps the feet.
+// so pressed grass stays under the body pressing it while untouched grass in front still overlaps the feet. HB-0808:
+// grass in front of an object's lower edge, or rooted up to a noisy reach inside it, draws over the object; behind, under.
 // Plain (Standard): drawn over the world layer after the sprites, one blade texel per target px; t0 is the ground
 // copy, t1 the depth stamp, t2 the blades. Built with -D HIGH_QUALITY (High): drawn over the composited world in
 // output px from two layers (the front blade and the one under it, each with its coverage), each blade's share of the
@@ -33,6 +34,8 @@ cbuffer grass_params : register(b1, space3)
 	float4 depth; // the stamp's row origin, its bias, its largest row (one 8-bit channel), the tone's range
 	float4 layer; // High: target px per output px across, the layer's origin in target px (x, y), 1 = lit
 	float4 place; // High: the layer's top-left in output px (x, y), target px per output px down; both: the press window
+	// HB-0808: target px of world x 0, the edge intrusion's depth (world px), 1 / its noise cell (world px), tuft share
+	float4 edge;
 };
 
 struct pixel_input
@@ -56,6 +59,31 @@ static const float item_mark_threshold = 0.5;
 // a body's stamp blue (in_game_screen.h grass_body_mark, 64 / 255); its edge at half coverage over open art keeps half
 static const float body_mark = 64.0 / channel_max;
 static const float body_mark_floor = body_mark * 0.5;
+// HB-0808: an object's edge intrusion scale rides its stamp blue (the band map: in_game_screen.h
+// grass_blocked_blue_base): art keeping roots off over 160..255, open art (trees) over 0..24; a ground-layer object's
+// mark over 200..250 (192 = none, 255 = a dropped item). A soft mark edge reads lower: toward none, never toward more
+static const float blocking_blue_base = 160.0 / channel_max;
+static const float blocking_blue_span = 95.0 / channel_max;
+static const float open_blue_span = 24.0 / channel_max;
+static const float intrusion_mark_base = 200.0 / channel_max;
+static const float intrusion_mark_span = 50.0 / channel_max;
+static const float item_mark_floor = 254.5 / channel_max; // a dropped item's 255, never another mark's
+// the tuft noise: two octaves of value noise, the finer one this much smaller and weaker, eased in over this band
+static const float tuft_soft = 0.25;
+static const float tuft_soft_half = tuft_soft * 0.5;
+static const float noise_detail_scale = 2.3;
+static const float noise_detail_share = 0.35;
+static const uint noise_salt_coarse = 11u;
+static const uint noise_salt_detail = 29u;
+// an integer hash of a noise cell (large odd multipliers, two xor-shifts), kept to 24 bits so a float holds it exactly
+static const uint hash_prime_x = 374761393u;
+static const uint hash_prime_y = 668265263u;
+static const uint hash_prime_salt = 2654435761u;
+static const uint hash_mix = 1274126177u;
+static const uint hash_shift_first = 13u;
+static const uint hash_shift_second = 16u;
+static const uint hash_mantissa_mask = 0xffffffu;
+static const float noise_hash_max = 16777215.0;
 static const float shown = 0.5;
 static const int patch_taps = 4;
 
@@ -91,16 +119,14 @@ bool item_mark(float4 stamp)
 	return stamp.b - stamp.a > item_mark_threshold;
 }
 
-// the stamp is premultiplied by coverage, as the light compare decodes it; a root under a dropped item still grows
-bool root_under_art(float2 root)
-{
-	const float4 under = texel_at(depth_texture, depth_sampler, root);
-	return under.a > 0.0 && !item_mark(under) && under.b / under.a > standing_art;
-}
-
 float blade_row_of(float2 root)
 {
 	return clamp((root.y - area.z + 0.5) / area.w - depth.x + depth.y, 0.0, depth.z);
+}
+
+float art_row_of(float4 stamp)
+{
+	return (stamp.r / stamp.a) * channel_max + (stamp.g / stamp.a);
 }
 
 bool body_art(float4 stamp)
@@ -109,23 +135,111 @@ bool body_art(float4 stamp)
 	return blue >= body_mark_floor && blue <= standing_art;
 }
 
+// HB-0808: 0..1, how far an object's edge lets grass in, from its stamp's blue band: a mark's (none for a dropped
+// item or the cover mark), other art's; a body takes none
+float mark_intrusion(float4 stamp)
+{
+	if (stamp.b >= item_mark_floor || stamp.b < intrusion_mark_base)
+	{
+		return 0.0;
+	}
+	return saturate((stamp.b - intrusion_mark_base) / intrusion_mark_span);
+}
+
+float art_intrusion(float4 stamp)
+{
+	const float blue = stamp.b / stamp.a;
+	if (blue > standing_art)
+	{
+		return saturate((blue - blocking_blue_base) / blocking_blue_span);
+	}
+	return blue < body_mark_floor ? saturate(blue / open_blue_span) : 0.0;
+}
+
+// HB-0808: the world-seeded value noise the tufts follow (no time input: still frame to frame)
+float noise_hash(int2 cell, uint salt)
+{
+	uint h = uint(cell.x) * hash_prime_x + uint(cell.y) * hash_prime_y + salt * hash_prime_salt;
+	h = (h ^ (h >> hash_shift_first)) * hash_mix;
+	h ^= h >> hash_shift_second;
+	return float(h & hash_mantissa_mask) / noise_hash_max;
+}
+
+float value_noise(float2 p, uint salt)
+{
+	const float2 cell = floor(p);
+	const float2 f = smoothstep(0.0, 1.0, p - cell);
+	const int2 c = int2(cell);
+	const float top = lerp(noise_hash(c, salt), noise_hash(c + int2(1, 0), salt), f.x);
+	const float low = lerp(noise_hash(c + int2(0, 1), salt), noise_hash(c + int2(1, 1), salt), f.x);
+	return lerp(top, low, f.y);
+}
+
+// the world px a root at `root` (target px) may stand inside an object's near edge and still count as in front of it
+float intrusion_reach(float2 root)
+{
+	if (edge.y <= 0.0)
+	{
+		return 0.0;
+	}
+	const float2 p = (root - float2(edge.x, area.z)) * edge.z;
+	const float n = lerp(value_noise(p, noise_salt_coarse), value_noise(p * noise_detail_scale, noise_salt_detail),
+	                     noise_detail_share);
+	const float edge_start = 1.0 - edge.w - tuft_soft_half;
+	return edge.y * smoothstep(edge_start, edge_start + tuft_soft, n);
+}
+
+// whether the stamp at `pixel` holds nothing: no art and no mark. Anything else there (the object, a body, other art)
+// counts as still on the object, so a probe that meets it never reveals grass
+bool bare_ground(float2 pixel)
+{
+	const float4 probe = texel_at(depth_texture, depth_sampler, pixel);
+	return probe.a <= 0.0 && !item_mark(probe);
+}
+
+// the stamp is premultiplied by coverage, as the light compare decodes it; a root under a dropped item still grows.
+// HB-0808: a root within its reach of the art's lower edge (bare ground once moved down by the reach) grows
+bool root_under_art(float2 root, float reach)
+{
+	const float4 under = texel_at(depth_texture, depth_sampler, root);
+	if (!(under.a > 0.0 && !item_mark(under) && under.b / under.a > standing_art))
+	{
+		return false;
+	}
+	const float shift = reach * art_intrusion(under);
+	return shift <= 0.0 || !bare_ground(root + float2(0.0, shift));
+}
+
 // 1 where no nearer art holds the stamp at `pixel` and no dropped item lies there, else 0. A pressed blade also yields
-// to a body whose row lies within the press window (place.w rows) behind its root: the body that presses it
-float open_at(float2 pixel, float blade_row, bool pressed)
+// to a body whose row lies within the press window (place.w rows) behind its root: the body that presses it.
+// HB-0808: over an object, a blade whose root moved down by its reach is past the object's lower edge in this column
+// (near-edge grass) draws in front; behind that, the object covers it. Bodies are never shifted
+float open_at(float2 pixel, float2 root, float blade_row, float reach, bool pressed)
 {
 	const float4 front = texel_at(depth_texture, depth_sampler, pixel);
 	if (item_mark(front))
 	{
-		return 0.0; // a dropped item sits on top of the grass (its mark may have taken all the coverage)
+		// a dropped item sits on top of the grass (its mark may have taken all the coverage); so does a ground object,
+		// but for grass rooted in front of its edge in this column, or within its reach of it
+		const float scale = mark_intrusion(front);
+		const bool near_edge = scale > 0.0 && bare_ground(float2(pixel.x, root.y + reach * scale));
+		return near_edge ? 1.0 : 0.0;
 	}
 	if (front.a <= 0.0)
 	{
 		return 1.0;
 	}
-	const float art_row = (front.r / front.a) * channel_max + (front.g / front.a);
+	const float art_row = art_row_of(front);
 	if (art_row > blade_row)
 	{
-		return 0.0;
+		if (body_art(front))
+		{
+			return 0.0;
+		}
+		const float shift = reach * art_intrusion(front);
+		const bool near_edge = shift > 0.0 && blade_row_of(float2(root.x, root.y + shift)) >= art_row
+		                       && bare_ground(float2(pixel.x, root.y + shift));
+		return near_edge ? 1.0 : 0.0;
 	}
 	return pressed && art_row > blade_row - place.w && body_art(front) ? 0.0 : 1.0;
 }
@@ -148,14 +262,15 @@ float3 ground_at(blade_texel b)
 
 #ifdef HIGH_QUALITY
 // the share of the output px no nearer art covers: the stamp's open test, filtered over its four nearest texels
-float open_share(float2 target, float blade_row, bool pressed)
+float open_share(float2 target, float2 root, float blade_row, float reach, bool pressed)
 {
 	const float2 p = target - 0.5;
 	const float2 base = floor(p);
 	const float2 t = p - base;
-	const float top = lerp(open_at(base, blade_row, pressed), open_at(base + float2(1.0, 0.0), blade_row, pressed), t.x);
-	const float low = lerp(open_at(base + float2(0.0, 1.0), blade_row, pressed),
-	                       open_at(base + float2(1.0, 1.0), blade_row, pressed), t.x);
+	const float top = lerp(open_at(base, root, blade_row, reach, pressed),
+	                       open_at(base + float2(1.0, 0.0), root, blade_row, reach, pressed), t.x);
+	const float low = lerp(open_at(base + float2(0.0, 1.0), root, blade_row, reach, pressed),
+	                       open_at(base + float2(1.0, 1.0), root, blade_row, reach, pressed), t.x);
 	return lerp(top, low, t.y);
 }
 
@@ -167,11 +282,12 @@ float4 layer_blade(float4 texel, float2 target)
 		return float4(0.0, 0.0, 0.0, 0.0);
 	}
 	const blade_texel b = decode(texel, floor(target));
-	if (root_under_art(b.root))
+	const float reach = intrusion_reach(b.root);
+	if (root_under_art(b.root, reach))
 	{
 		return float4(0.0, 0.0, 0.0, 0.0);
 	}
-	const float share = b.coverage * open_share(target, blade_row_of(b.root), b.pressed);
+	const float share = b.coverage * open_share(target, b.root, blade_row_of(b.root), reach, b.pressed);
 	return float4(saturate(ground_at(b) * b.tone) * share, share);
 }
 
@@ -201,7 +317,8 @@ float4 main(pixel_input input) : SV_Target0
 		discard;
 	}
 	const blade_texel b = decode(texel, pixel);
-	if (root_under_art(b.root) || open_at(pixel, blade_row_of(b.root), b.pressed) <= 0.0)
+	const float reach = intrusion_reach(b.root);
+	if (root_under_art(b.root, reach) || open_at(pixel, b.root, blade_row_of(b.root), reach, b.pressed) <= 0.0)
 	{
 		discard;
 	}

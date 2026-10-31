@@ -194,6 +194,20 @@ namespace hb::client
 		flag_tile(tile_x, tile_y, grass_bake::tile_blocks_roots);
 	}
 
+	bool grass_field::blocks_roots(int tile_x, int tile_y) const
+	{
+		if (m_width == 0 || tile_x < 0 || tile_y < 0 || tile_x >= m_width || tile_y >= m_height)
+		{
+			return false;
+		}
+		return (m_tile_flags[static_cast<std::size_t>(tile_y) * m_width + tile_x] & grass_bake::tile_blocks_roots) != 0;
+	}
+
+	void grass_field::open_front_row(int tile_x, int tile_y)
+	{
+		flag_tile(tile_x, tile_y, grass_bake::tile_front_row);
+	}
+
 	void grass_field::press_tile(int tile_x, int tile_y, double weight)
 	{
 		const auto steps = static_cast<std::uint8_t>(std::lround(std::clamp(weight, 0.0, 1.0) * grass_press_weight_steps));
@@ -526,9 +540,11 @@ namespace hb::client
 			for (int tx = left; tx <= right; ++tx)
 			{
 				const std::size_t tile = static_cast<std::size_t>(ty) * m_width + tx;
-				if ((m_tile_flags[tile] & grass_bake::tile_blocks_roots) != 0)
+				// sim.js bakeCell: a blocked tile grows no tufts; HB-0808: but a front row's bottom band (the GPU culls the rest)
+				if ((m_tile_flags[tile] & grass_bake::tile_blocks_roots) != 0
+				    && (m_tile_flags[tile] & grass_bake::tile_front_row) == 0)
 				{
-					continue; // sim.js bakeCell: a blocked tile grows no tufts
+					continue;
 				}
 				const int key = (ty / chunk_tiles) * m_chunks_x + tx / chunk_tiles;
 				const auto found = m_chunks.find(key);

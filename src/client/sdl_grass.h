@@ -1,5 +1,6 @@
 #pragma once
 
+#include "grass_bake.h" // intrusion_depth_px, the front-row band (HB-0808)
 #include "grass_gpu.h"
 #include "shared/util/claude_testing.h" // the stats members: one layout in every translation unit
 
@@ -98,7 +99,8 @@ namespace hb::client
 		static constexpr std::uint32_t readwrite_buffers = 1;     // the prepared blades
 		static constexpr std::uint32_t uniform_buffers = 1;
 		static constexpr std::size_t uniform_floats = 32;
-		static constexpr float unused_uniform = 0.0f; // a cbuffer lane no pass reads
+		// HB-0808: how far up from its bottom a front-row tile keeps its roots (grass_compute.hlsl root_blocked)
+		static constexpr float front_row_band_px = static_cast<float>(grass_bake::intrusion_depth_px);
 		// a buffer made bigger takes half again what it needs, so a growing crowd does not remake it every frame
 		static constexpr std::uint32_t headroom_divisor = 2;
 		// the runs whose compute may still be on the GPU when the next is recorded: SDL keeps up to 2 frames in flight

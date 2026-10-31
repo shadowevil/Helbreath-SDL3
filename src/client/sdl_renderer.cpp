@@ -2395,7 +2395,8 @@ namespace hb::client
 			static_cast<float>(pass.origin_y), static_cast<float>(grass_bake::tile_px),
 			pass.view_tile_y, pass.depth_bias, channel_max_f, grass_tone_range,
 			0.0f, 0.0f, 0.0f, 0.0f,
-			0.0f, 0.0f, 0.0f, grass_press_window_rows(pass.press_front_px)};
+			0.0f, 0.0f, 0.0f, grass_press_window_rows(pass.press_front_px),
+			static_cast<float>(pass.origin_x), grass_intrusion_depth, grass_intrusion_noise_rate, grass_intrusion_share};
 		if (!bind_render_state(state, params, "grass blades"))
 		{
 			m_grass_failed = true;
@@ -2504,7 +2505,9 @@ namespace hb::client
 			static_cast<float>(m_grass_high_pass.origin_y), static_cast<float>(grass_bake::tile_px),
 			m_grass_high_pass.view_tile_y, m_grass_high_pass.depth_bias, channel_max_f, grass_tone_range,
 			1.0f / scale_x, where.shift_x, where.shift_y, lit ? grass_lit : grass_unlit,
-			left, top, 1.0f / scale_y, grass_press_window_rows(m_grass_high_pass.press_front_px)};
+			left, top, 1.0f / scale_y, grass_press_window_rows(m_grass_high_pass.press_front_px),
+			static_cast<float>(m_grass_high_pass.origin_x), grass_intrusion_depth, grass_intrusion_noise_rate,
+			grass_intrusion_share};
 		// in output px: the resolve reads its layers per output pixel
 		SDL_FlushRenderer(m_renderer);
 		SDL_SetRenderLogicalPresentation(m_renderer, m_world_view_w, m_world_view_h, SDL_LOGICAL_PRESENTATION_DISABLED);

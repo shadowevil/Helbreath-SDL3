@@ -12,8 +12,9 @@ Which tiles are written (the painter's own rule, grass_data.grass_model.tile_inf
 
 Layout (authored-JSON rule: tab indent, no empty lines, LF): version, look (copied exactly as saved), view,
 object_displacement ({"default": 0, "objects": [{"display_id": n, "weight": w}]}, weight 0..1 scaling push strength
-only; OFF by default: only the weights the user authored in the painter are written, zeros omitted), then
-tiles, one tile per line sorted by id: {"id": n, "rows": [32 hex rows]} or {"id": n, "full": true}, plus optional
+only; OFF by default: only the weights the user authored in the painter are written, zeros omitted),
+object_intrusion ({"default": 1, "objects": [{"display_id": n, "scale": 0}]}, HB-0808: the flower beds opt out of grass
+growing over object edges), then tiles, one tile per line sorted by id: {"id": n, "rows": [32 hex rows]} or {"id": n, "full": true}, plus optional
 "dense": [32 hex rows]. A "full" tile means every pixel grows grass.
 
 view = the painter's view-option defaults: colour ("stretch" or "root"), decals ("object" sorts and occludes like the
@@ -38,6 +39,10 @@ FULL_ROW = "ffffffff"
 EMPTY_ROW = "00000000"
 # the painter's page defaults (index.tpl: colour, decals, decal-roots, art-roots)
 VIEW_DEFAULTS = {"colour": "stretch", "decals": "object", "decals_block_roots": True, "roots_under_art": False}
+# HB-0808: grass grows over every object's near edge (scale 1) except the flower beds (user, 2026-10-31: "all objects
+# except the flower bed objects"), display ids 1537-1588 (HB-0805)
+INTRUSION_DEFAULT = 1
+FLOWER_BED_DISPLAY_IDS = range(1537, 1589)
 
 
 class result_loader(gd.grass_model):
@@ -111,6 +116,9 @@ def main():
 	weights = gd.effective_displacement(user_weights)
 	lines.append('\t"object_displacement": {"default": 0, "objects": [')
 	lines.append(",\n".join('\t\t{{"display_id": {}, "weight": {}}}'.format(d, json.dumps(w)) for d, w in weights.items()))
+	lines.append("\t]},")
+	lines.append('\t"object_intrusion": {{"default": {}, "objects": ['.format(INTRUSION_DEFAULT))
+	lines.append(",\n".join('\t\t{{"display_id": {}, "scale": 0}}'.format(d) for d in FLOWER_BED_DISPLAY_IDS))
 	lines.append("\t]},")
 	lines.append('\t"tiles": [')
 	counts = {"full": 0, "masked": 0, "dense": 0, "painted": 0, "auto": 0}

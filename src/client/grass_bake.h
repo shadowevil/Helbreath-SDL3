@@ -239,6 +239,13 @@ namespace hb::client::grass_bake
 	inline constexpr double object_front_share = press_front_px / object_press_band_px;
 	// the most an object's press reaches past its footprint, a share of the tile (grass_tiles look.object_reach's top)
 	inline constexpr double object_reach_max_share = 0.10;
+	// HB-0808: grass rooted up to this far inside an object's lower edge still draws in front of it (user, 2026-10-31:
+	// "Do 10px, then we can adjust down as needed"), scaled per root by a world-seeded noise (grass_blades.hlsl)
+	inline constexpr double intrusion_depth_px = 10.0;
+	// the noise's cell, world px: about the spacing of the tufts along an edge
+	inline constexpr double intrusion_noise_cell_px = 12.0;
+	// the share of an edge carrying a tuft; the rest keeps its clean edge
+	inline constexpr double intrusion_tuft_share = 0.4;
 	// a fully pressed blade keeps this share of its height, so trodden grass still reads as grass
 	inline constexpr double pressed_height_keep = 0.4;
 	// a press never carries a blade's tip further than this from its root (and the view's reach allows for it)
@@ -282,6 +289,9 @@ namespace hb::client::grass_bake
 	// bends the blades on it and around it (any placed object's footprint, trees included).
 	inline constexpr std::uint8_t tile_blocks_roots = 1;
 	inline constexpr std::uint8_t tile_presses = 2;
+	// HB-0808: a blocked tile on an object's front row still grows the roots in its bottom intrusion_depth_px
+	// (grass_compute.hlsl root_blocked), so grass can reach in over the object's lower edge
+	inline constexpr std::uint8_t tile_front_row = 4;
 
 	// One pressing map tile, by its tile coordinates.
 	struct pressing_tile

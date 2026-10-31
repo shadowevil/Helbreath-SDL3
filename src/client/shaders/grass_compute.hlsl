@@ -73,13 +73,15 @@ cbuffer grass_frame : register(b0, space2)
 	float4 misc;   // keep share, the flag rect's left and top tile, its width in tiles
 	float4 layer;  // output px per target px across, the layer's origin in target px (x, y), output px per target px down
 	float4 counts; // layer width, height (px), blades (draw keys) this frame, runs
-	float4 shape;  // High: base width (world px), taper power, midrib lift (grass_tiles.json look.high), unused
+	// High: base width (world px), taper power, midrib lift (grass_tiles.json look.high); both: the front-row band (px)
+	float4 shape;
 	float4 look;   // the Density share, the height scale, an object's press reach and its toward-viewer extra (px)
 };
 
 static const uint threads = 64;
 static const int tile_px = 32;
 static const uint flag_blocks_roots = 1u;
+static const uint flag_front_row = 4u; // grass_bake tile_front_row
 static const float half_px = 0.5;
 static const float unit_range = 4.0;
 static const float unit_steps = 65535.0;
@@ -169,7 +171,13 @@ bool root_blocked(int x, int y)
 	{
 		return false;
 	}
-	return (tile_flags[ty * wide + tx] & flag_blocks_roots) != 0u;
+	const uint flags = tile_flags[ty * wide + tx];
+	if ((flags & flag_blocks_roots) == 0u)
+	{
+		return false;
+	}
+	// HB-0808: an object's front-row tile keeps the roots in its bottom intrusion band (shape.w px)
+	return (flags & flag_front_row) == 0u || float(y - (y / tile_px) * tile_px) < float(tile_px) - shape.w;
 }
 
 // one object tile's press on a root (dx, dy) px outside its footprint (0, 0 inside), scaled by the object's weight:

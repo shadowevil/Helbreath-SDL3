@@ -1056,9 +1056,20 @@ namespace hb::client
 
 		// A sort row as a stamp tint: red the whole row, green the fraction (16 bits), alpha full = a sprite is here.
 		[[nodiscard]] static color depth_tint_for(double row, int view_tile_y);
-		// HB-0742: blue full = this art keeps grass roots off the ground it covers (the grass shader reads it)
-		static constexpr std::uint8_t grass_roots_blocked = 255;
-		static constexpr std::uint8_t grass_roots_open = 0;
+		// The depth stamp's grass bands (HB-0742, HB-0745, HB-0747, HB-0808; grass_blades.hlsl reads them):
+		// - sorted art (alpha-over, premultiplied, a = coverage): red + green = the sort row; blue / a = what it is -
+		//   0..24 an open object such as a tree (roots grow under it; its edge intrusion scale over 0..24), 64 a body,
+		//   160..255 an object keeping roots off (its intrusion scale over 160..255, clear of the shader's half);
+		// - marks (tint_blend::mark: red and green 0, a -> 0, so blue - a > half): blue 192 a ground-layer object with
+		//   no intrusion (the beds), 200..250 one with intrusion (its scale over 200..250), 255 a dropped item (hard
+		//   edged). A soft mark edge reads lower blue, so it errs toward the item-like cover, never toward intrusion.
+		static constexpr std::uint8_t grass_blocked_blue_base = 160;
+		static constexpr std::uint8_t grass_blocked_blue_span = 95;
+		static constexpr std::uint8_t grass_open_blue_span = 24;
+		static constexpr std::uint8_t grass_roots_open = 0; // art that is no object: roots grow, no intrusion
+		static constexpr std::uint8_t grass_cover_mark = 192;
+		static constexpr std::uint8_t grass_intrusion_mark_base = 200;
+		static constexpr std::uint8_t grass_intrusion_mark_span = 50;
 		// HB-0745: a dropped item marks the stamp with this blue as tint_blend::mark - more blue than coverage, which no
 		// alpha-over art blend can leave - so the grass shader draws no blade over it and the item sits on top of the
 		// grass; the rows under it keep their value and lose coverage, so no light is cut by it
@@ -2518,13 +2529,29 @@ namespace hb::client
 		static constexpr int ground_item_press_key_row_shift = 15;
 		// whether a placed object's art keeps grass roots off the ground under it (the depth stamp's blue)
 		[[nodiscard]] bool object_blocks_grass_roots(const map_object& object) const;
+		// HB-0808: an object's stamp blue: whether it keeps roots off, and its grass edge intrusion scale
+		// (grass_tiles::intrusion_scale; the band map at grass_blocked_blue_base)
+		[[nodiscard]] std::uint8_t grass_object_blue(const map_object& object) const;
+		// and a ground-layer object's mark blue: the cover mark, or its intrusion scale over the intrusion band
+		[[nodiscard]] std::uint8_t grass_ground_mark_blue(std::uint16_t display_id) const;
+		// HB-0808: a standing object's front row of footprint tiles keeps the roots in its bottom intrusion band (the
+		// compute pass culls the rest), so grass can reach in over its lower edge; the stamp's art test cuts them again.
+		// The candidates are gathered while blocking and judged once every block is in
+		void open_footprint_front_rows();
+		struct grass_tile
+		{
+			int x = 0;
+			int y = 0;
+		};
+		std::vector<grass_tile> m_grass_front_tiles; // open_footprint_front_rows' scratch, reused
 		// HB-0803: the ground-layer objects (object_draw_layers), drawn straight after the ground and the grass tint,
 		// under everything that stands, in a fixed tile order; they stay out of the sorted list (no shadow, no walk-behind)
 		void draw_ground_layer_objects(renderer& target, double extra_seconds);
 		// marks their art into the depth stamp first, as a dropped item's is, so no blade draws over them
 		void stamp_ground_layer_objects(renderer& target, double extra_seconds);
 		// the tiles (offsets from the anchor) a ground-layer type's art covers whole, which grow no grass roots: the
-		// stamp hides blades over the art, but a root under a body standing on it would still sprout over the feet
+		// stamp hides blades over the art, but a root under a body standing on it would still sprout over the feet.
+		// HB-0808 leaves these whole: near-edge grass roots in the partly covered tiles, and the mark test reveals it
 		[[nodiscard]] std::span<const hb::shared::game::footprint_offset> ground_cover_tiles(std::uint16_t display_id);
 		struct ground_layer_cover
 		{

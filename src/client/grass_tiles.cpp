@@ -73,10 +73,13 @@ namespace hb::client
 		constexpr std::string_view object_reach_key = "object_reach";
 		// object_displacement: {"default": w, "objects": [{"display_id": n, "weight": w}, ...]} (HB-0745)
 		constexpr std::string_view displacement_key = "object_displacement";
-		constexpr std::string_view displacement_default_key = "default";
-		constexpr std::string_view displacement_objects_key = "objects";
-		constexpr std::string_view displacement_display_id_key = "display_id";
 		constexpr std::string_view displacement_weight_key = "weight";
+		// object_intrusion: {"default": s, "objects": [{"display_id": n, "scale": s}, ...]} (HB-0808), the same shape
+		constexpr std::string_view intrusion_key = "object_intrusion";
+		constexpr std::string_view intrusion_scale_key = "scale";
+		constexpr std::string_view object_values_default_key = "default";
+		constexpr std::string_view object_values_objects_key = "objects";
+		constexpr std::string_view object_values_display_id_key = "display_id";
 		constexpr std::int64_t first_display_id = 1;
 		constexpr std::int64_t last_display_id = std::numeric_limits<std::uint16_t>::max();
 		constexpr std::size_t row_hex_digits = 8;
@@ -153,7 +156,10 @@ namespace hb::client
 		read_view(document);
 		read_high(document[look_key]);
 		read_object_reach(document[look_key]);
-		read_displacement(document);
+		read_object_values(document, displacement_key, displacement_weight_key, displace_weight_min, displace_weight_max,
+		                   m_displace_default, m_displace_weights);
+		read_object_values(document, intrusion_key, intrusion_scale_key, intrusion_scale_min, intrusion_scale_max,
+		                   m_intrusion_default, m_intrusion_scales);
 		m_loaded = true;
 		return true;
 	}
@@ -179,16 +185,17 @@ namespace hb::client
 			std::clamp(number_or(look_block, object_reach_key, m_object_reach), object_reach_min, object_reach_max);
 	}
 
-	void grass_tiles::read_displacement(const nlohmann::json& document)
+	void grass_tiles::read_object_values(const nlohmann::json& document, std::string_view block_key,
+	                                     std::string_view value_key, double low, double high, double& default_value,
+	                                     std::unordered_map<std::uint16_t, double>& values)
 	{
-		const auto block = document.find(displacement_key);
+		const auto block = document.find(block_key);
 		if (block == document.end() || !block->is_object())
 		{
-			return; // no object bends the grass
+			return; // every object takes the built-in default
 		}
-		m_displace_default = std::clamp(number_or(*block, displacement_default_key, m_displace_default),
-		                                displace_weight_min, displace_weight_max);
-		const auto objects = block->find(displacement_objects_key);
+		default_value = std::clamp(number_or(*block, object_values_default_key, default_value), low, high);
+		const auto objects = block->find(object_values_objects_key);
 		if (objects == block->end() || !objects->is_array())
 		{
 			return;
@@ -196,21 +203,21 @@ namespace hb::client
 		std::size_t dropped = 0;
 		for (const nlohmann::json& entry : *objects)
 		{
-			const auto id = entry.is_object() ? entry.find(displacement_display_id_key) : entry.end();
-			const auto weight = entry.is_object() ? entry.find(displacement_weight_key) : entry.end();
+			const auto id = entry.is_object() ? entry.find(object_values_display_id_key) : entry.end();
+			const auto value = entry.is_object() ? entry.find(value_key) : entry.end();
 			if (id == entry.end() || !id->is_number_integer() || id->get<std::int64_t>() < first_display_id
-			    || id->get<std::int64_t>() > last_display_id || weight == entry.end() || !weight->is_number())
+			    || id->get<std::int64_t>() > last_display_id || value == entry.end() || !value->is_number())
 			{
 				++dropped;
 				continue;
 			}
-			m_displace_weights.insert_or_assign(static_cast<std::uint16_t>(id->get<std::int64_t>()),
-			                                    std::clamp(weight->get<double>(), displace_weight_min, displace_weight_max));
+			values.insert_or_assign(static_cast<std::uint16_t>(id->get<std::int64_t>()),
+			                        std::clamp(value->get<double>(), low, high));
 		}
 		if (dropped > 0)
 		{
-			log::warning("grass tiles: {} has {} malformed object_displacement entries - those take the default",
-			             data_entry, dropped);
+			log::warning("grass tiles: {} has {} malformed {} entries - those take the default", data_entry, dropped,
+			             block_key);
 		}
 	}
 

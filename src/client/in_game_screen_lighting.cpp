@@ -1021,10 +1021,10 @@ namespace hb::client
 					m_walk_behind_occluders[static_cast<std::size_t>(item.occluder_index)];
 				if (target.begin_column_depth(object_column_rows(occluder, view_tile_y)))
 				{
-					// the shader writes the rows; the tint carries the coverage and, in blue, the grass-root flag
+					// the shader writes the rows; the tint carries the coverage and, in blue, the grass-root flag and the
+					// grass edge intrusion (HB-0808)
 					color column_tint = untinted_color;
-					column_tint.b = item.object != nullptr && object_blocks_grass_roots(*item.object) ? grass_roots_blocked
-					                                                                                  : grass_roots_open;
+					column_tint.b = item.object != nullptr ? grass_object_blue(*item.object) : grass_roots_open;
 					stamp_caster_silhouette(target, item, extra_seconds, {}, column_tint);
 					target.end_column_depth();
 					continue;
@@ -1053,9 +1053,10 @@ namespace hb::client
 			                    && begin_subject_walk_behind(target, center, view_tile_y, item_index, false);
 			// Back to front, so each pixel holds the visible row; with the gear, unlike the shadow mask.
 			color stamp_tint = depth_tint_for(row, view_tile_y);
-			if (item.object != nullptr && object_blocks_grass_roots(*item.object))
+			if (item.object != nullptr)
 			{
-				stamp_tint.b = grass_roots_blocked; // HB-0742: no grass rooted under this art
+				// HB-0742: whether grass roots under this art; HB-0808: how far grass reaches over its lower edge
+				stamp_tint.b = grass_object_blue(*item.object);
 			}
 			else if (item.entity != nullptr)
 			{

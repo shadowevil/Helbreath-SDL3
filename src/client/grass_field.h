@@ -79,6 +79,10 @@ namespace hb::client
 		// the blades near them. A tile presses at `weight` (0..1, the object's displace weight; the strongest wins).
 		void begin_standing();
 		void block_tile(int tile_x, int tile_y);
+		// HB-0808: whether a tile is blocked this frame (off the map counts as open), and marking a blocked tile as an
+		// object's front row, which keeps the roots in its bottom grass_bake::intrusion_depth_px
+		[[nodiscard]] bool blocks_roots(int tile_x, int tile_y) const;
+		void open_front_row(int tile_x, int tile_y);
 		void press_tile(int tile_x, int tile_y, double weight);
 		void press_at(const grass_bake::presser& entity);
 
