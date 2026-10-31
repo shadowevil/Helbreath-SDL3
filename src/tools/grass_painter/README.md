@@ -75,6 +75,10 @@ world placements, authored footprints), both imported with their cache dirs redi
   - Bald spots: a smooth two-octave world noise on rotated axes (never tile-shaped). `bald_coverage` is the measured
     share of bald ground (the threshold is the field's own quantile), `bald_size` its scale, `bald_edge_softness` the
     edge width, `stray_blades` sparse short blades inside bald ground, densest near its edge.
+  - "Bald spots: grow through connected grass" (`bald_mode: "connected"`, HB-0816; no key = the noise sheet): patches
+    grow from seeds through the pass's mask only, so one stops at a cliff edge, path or footprint tile instead of
+    running across it. Same sliders; design, cost and the client port: `.claude/design/plans/grass_bald_connected.md`.
+    Painter only so far; the client still draws the noise sheet.
   - "Dense overrides bald" (toggle): painted Dense ignores the bald field and forces a mound (a lush patch).
   - Ground layer (globals): `bald_tint` blends bald ground toward dirt, and `mound_shade` darkens the ground by
     `1 - dome`, so mounds read as domes. The ground art under bald spots is grass, so without the tint a bald spot is

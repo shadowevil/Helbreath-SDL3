@@ -1272,6 +1272,7 @@ function buildLook() {
 	$("pass-mask").addEventListener("change", e => { state.look.passes[state.pass].mask = e.target.value; requestRebake(); });
 	$("pass-clumps").addEventListener("change", e => { state.look.passes[state.pass].clumps = e.target.checked; requestRebake(); });
 	$("pass-dense-bald").addEventListener("change", e => { state.look.passes[state.pass].dense_overrides_bald = e.target.checked; requestRebake(); });
+	$("pass-bald-mode").addEventListener("change", e => { state.look.passes[state.pass].bald_mode = e.target.value; requestRebake(); });
 	syncLook();
 }
 function syncLook() {
@@ -1280,6 +1281,7 @@ function syncLook() {
 	pressSeg("pass-seg", String(state.pass));
 	$("pass-on").checked = p.on; $("pass-noise").checked = p.noise !== false; $("pass-mask").value = p.mask || "grass"; $("pass-solo").checked = state.solo;
 	$("pass-clumps").checked = !!p.clumps; $("pass-dense-bald").checked = p.dense_overrides_bald !== false;
+	$("pass-bald-mode").value = p.bald_mode || "noise";   // a look saved before HB-0816 has no key: the noise sheet
 }
 function applyLook(look) {
 	// a saved look over the defaults: globals by key, passes by name (an older single-pass look fills "normal")

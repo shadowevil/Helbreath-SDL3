@@ -132,7 +132,7 @@ namespace hb::server
 
 	[[nodiscard]] herb_pools compute_herb_pools(const herb_terrain& terrain);
 
-	// A group's live-plant cap: min(herb_group_cap_max, pool * density / (100 * 200)), integer arithmetic.
+	// A group's live-plant cap: min(herb_group_cap_max, pool * density / (100 * 50)), integer arithmetic.
 	[[nodiscard]] constexpr int herb_group_cap(int pool_size, int density)
 	{
 		const int cap = pool_size * density / (herb_density_scale * herb_pool_fraction_divisor);

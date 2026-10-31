@@ -229,6 +229,7 @@ const GrassSim = (() => {
 		writeCells(all, maskOf);
 		blurInterior();
 		for (const ci of all) S.dirtyCells.add(ci);
+		connectedEdited(null);
 		S.overlay = null;
 	}
 	// a stroke: only the cells holding these tile ids change; their neighbours rebake too (the edge fade crosses cells)
@@ -247,6 +248,7 @@ const GrassSim = (() => {
 				if (nx >= 0 && ny >= 0 && nx < area.w && ny < area.h) S.dirtyCells.add(ny * area.w + nx);
 			}
 		}
+		connectedEdited(touched);   // connected bald patches follow the mask: their reach rebakes too
 		S.overlay = null;
 		return touched.length;
 	}
@@ -348,21 +350,158 @@ const GrassSim = (() => {
 		}
 		return sorted[Math.min(BALD_SAMPLES - 1, Math.floor(coverage * BALD_SAMPLES))];
 	}
-	// ---- the field cache: mound and bald values never depend on the mask, so a pass's fields are computed once per
-	// look (lazily, one tile cell at a time) and a mask edit only reads them. Same functions, same numbers.
+	// ---- connected bald (HB-0816): patches grow from seeds THROUGH the grass mask, so one stops where the mask breaks
+	// (a cliff edge, a path, a building) and never jumps to another grass region. u(p) = min over seeds of
+	// (geodesic distance seed -> p through passable pixels) - the seed's radius; a pixel is bald where u < its wobble.
+	// That additive form is exact with ONE multi-source Dijkstra, and a pixel's value only needs the mask within
+	// connectedReach(pass) of it: a client chunk computes it from its own mask region plus that halo.
+	const BALD_RADIUS_SHARE = 0.4;                      // a patch's mean radius as a share of bald_size (the noise mode's blob scale)
+	const BALD_RADIUS_LOW = 0.5, BALD_RADIUS_SPAN = 1.0; // per-patch radius 0.5x .. 1.5x the mean
+	const BALD_RADIUS_SQ_MEAN = 1.0833;                 // E[(0.5 + u)^2]: the mean patch area in mean-radius units
+	const BALD_WOBBLE = 0.8;                            // the edge wanders up to +-0.8 mean radii (no octagon or circle reads)
+	const BALD_WOBBLE_SIZE = 0.35;                      // its noise scale as a share of bald_size
+	const BALD_EDGE_MIN_R = 0.04, BALD_EDGE_SOFT_R = 0.35;   // soft-edge half width in mean radii: softness 0 .. 1
+	const BALD_STRAY_R = 0.3;                           // stray blades fade in over this many mean radii inside the edge
+	const BALD_SEED_MIN_PX = 4;                         // the seed grid never gets finer than this
+	const SALT_SEED_X = 71, SALT_SEED_Y = 72, SALT_SEED_KEEP = 73, SALT_SEED_RADIUS = 74, SALT_WOBBLE = 75;
+	const STEP_X = 1, STEP_Y = 1 / CLUMP_FLATTEN, STEP_XY = Math.hypot(STEP_X, STEP_Y);   // the ground's slant, as the mounds
+	const NEIGHBOURS = [[1, 0, STEP_X], [-1, 0, STEP_X], [0, 1, STEP_Y], [0, -1, STEP_Y],
+		[1, 1, STEP_XY], [-1, 1, STEP_XY], [1, -1, STEP_XY], [-1, -1, STEP_XY]];
+	function connectedShape(pass) {
+		const r = Math.max(1, pass.bald_size * BALD_RADIUS_SHARE);
+		const edge = r * (BALD_EDGE_MIN_R + pass.bald_edge_softness * BALD_EDGE_SOFT_R), wobble = r * BALD_WOBBLE;
+		// Poisson coverage: seeds per px so that 1 - exp(-density * mean patch area) = bald_coverage (open grass)
+		const want = -Math.log(1 - Math.min(pass.bald_coverage, 1 - 1e-9)) / (Math.PI * CLUMP_FLATTEN * r * r * BALD_RADIUS_SQ_MEAN);
+		const cell = Math.max(BALD_SEED_MIN_PX, Math.min(r, Math.sqrt(1 / want)));   // one candidate seed per grid cell
+		const keep = Math.min(1, want * cell * cell);
+		// u never needs a label beyond `bound`: past it the pixel is full grass whatever its wobble
+		return { r, edge, wobble, cell, keep, bound: wobble + edge, reach: r * (BALD_RADIUS_LOW + BALD_RADIUS_SPAN) + wobble + edge };
+	}
+	// px of mask a client chunk needs around itself (x; y needs reach * CLUMP_FLATTEN): 0 for the noise mode
+	function connectedReach(pass) { return pass.bald_mode === "connected" && pass.bald_coverage > 0 && pass.bald_coverage < 1 ? Math.ceil(connectedShape(pass).reach) : 0; }
+	// F.connRect: the area px rect to rebuild ({x0, y0, x1, y1}, exclusive), null = the whole area. The Dijkstra runs over
+	// that rect grown by the reach (every seed and path a pixel inside can depend on) and writes only inside it, so a
+	// partial rebuild gives the same values as a whole one - the property a client chunk bake relies on.
+	function buildConnected(F) {
+		const { W, H, area } = S, pass = F.pass, seed = F.salt + 41, onDense = pass.mask === "dense";
+		const R = F.connRect || { x0: 0, y0: 0, x1: W, y1: H };
+		F.connDone = true; F.connRect = null;
+		if (pass.bald_coverage >= 1) { F.grow.fill(0); F.near.fill(0); return; }   // as the noise mode: every pixel bald
+		for (let y = R.y0; y < R.y1; y++) { F.grow.fill(1, y * W + R.x0, y * W + R.x1); F.near.fill(1, y * W + R.x0, y * W + R.x1); }
+		const sh = connectedShape(pass), rx = Math.ceil(sh.reach), ry = Math.ceil(sh.reach * CLUMP_FLATTEN);
+		// the window, in area px; label and the heap work in window px
+		const wx0 = Math.max(0, R.x0 - rx), wy0 = Math.max(0, R.y0 - ry), wx1 = Math.min(W, R.x1 + rx), wy1 = Math.min(H, R.y1 + ry);
+		const ww = wx1 - wx0, wh = wy1 - wy0, n = ww * wh;
+		const open = (i) => {
+			const x = wx0 + i % ww, y = wy0 + ((i / ww) | 0), p = y * W + x;
+			return (onDense ? S.dense[p] : S.mask[p]) && !S.blockedTile[((y / TILE) | 0) * area.w + ((x / TILE) | 0)];
+		};
+		const label = new Float64Array(n).fill(Infinity);
+		// a binary min-heap of (label, pixel); stale entries are skipped when popped
+		let hk = new Float64Array(1024), hv = new Int32Array(1024), hn = 0;
+		const push = (k, v) => {
+			if (hn === hk.length) { const k2 = new Float64Array(hn * 2), v2 = new Int32Array(hn * 2); k2.set(hk); v2.set(hv); hk = k2; hv = v2; }
+			let i = hn++;
+			while (i > 0) { const up = (i - 1) >> 1; if (hk[up] <= k) break; hk[i] = hk[up]; hv[i] = hv[up]; i = up; }
+			hk[i] = k; hv[i] = v;
+		};
+		const pop = () => {
+			const v = hv[0], k = hk[--hn], kv = hv[hn];
+			let i = 0;
+			for (;;) {
+				let c = 2 * i + 1;
+				if (c >= hn) break;
+				if (c + 1 < hn && hk[c + 1] < hk[c]) c++;
+				if (hk[c] >= k) break;
+				hk[i] = hk[c]; hv[i] = hv[c]; i = c;
+			}
+			hk[i] = k; hv[i] = kv;
+			return v;
+		};
+		// seeds: one candidate per world grid cell, kept by its hash; a seed off the mask grows nothing
+		const gx0 = Math.floor((S.x0 + wx0) / sh.cell), gx1 = Math.floor((S.x0 + wx1 - 1) / sh.cell);
+		const gy0 = Math.floor((S.y0 + wy0) / sh.cell), gy1 = Math.floor((S.y0 + wy1 - 1) / sh.cell);
+		for (let gy = gy0; gy <= gy1; gy++) for (let gx = gx0; gx <= gx1; gx++) {
+			if (hash(gx, gy, seed + SALT_SEED_KEEP) >= sh.keep) continue;
+			const lx = Math.floor((gx + hash(gx, gy, seed + SALT_SEED_X)) * sh.cell) - S.x0 - wx0;
+			const ly = Math.floor((gy + hash(gx, gy, seed + SALT_SEED_Y)) * sh.cell) - S.y0 - wy0;
+			if (lx < 0 || ly < 0 || lx >= ww || ly >= wh) continue;
+			const i = ly * ww + lx;
+			if (!open(i)) continue;
+			const u = -sh.r * (BALD_RADIUS_LOW + BALD_RADIUS_SPAN * hash(gx, gy, seed + SALT_SEED_RADIUS));
+			if (u < label[i]) { label[i] = u; push(u, i); }
+		}
+		// one multi-source Dijkstra: label = min over seeds of (distance - radius), never past bound
+		while (hn) {
+			const k = hk[0], i = pop();
+			if (k > label[i]) continue;
+			const x = i % ww, y = (i / ww) | 0;
+			for (const [dx, dy, cost] of NEIGHBOURS) {
+				const nx = x + dx, ny = y + dy;
+				if (nx < 0 || ny < 0 || nx >= ww || ny >= wh) continue;
+				const q = ny * ww + nx, nk = k + cost;
+				if (nk > sh.bound || nk >= label[q] || !open(q)) continue;
+				label[q] = nk; push(nk, q);
+			}
+		}
+		for (let y = R.y0; y < R.y1; y++) for (let x = R.x0; x < R.x1; x++) {
+			const l = label[(y - wy0) * ww + x - wx0];
+			if (l === Infinity) continue;
+			const p = y * W + x;
+			const u = l - sh.wobble * (2 * baldNoise(S.x0 + x, S.y0 + y, pass.bald_size * BALD_WOBBLE_SIZE, seed + SALT_WOBBLE) - 1);
+			const t = Math.min(1, Math.max(0, (u + sh.edge) / (2 * sh.edge)));
+			F.grow[p] = t * t * (3 - 2 * t);
+			F.near[p] = u < 0 ? Math.max(0, 1 + u / (sh.r * BALD_STRAY_R)) : 1;
+		}
+	}
+	function unionRect(a, b) { return { x0: Math.min(a.x0, b.x0), y0: Math.min(a.y0, b.y0), x1: Math.max(a.x1, b.x1), y1: Math.max(a.y1, b.y1) }; }
+	// a mask edit moves the connected patches: each connected field rebuilds the touched cells' bounding box grown by its
+	// reach (the pixels whose value can change), and the tile cells there rebake. touched = null: the whole area.
+	function connectedEdited(touched) {
+		const { area, W, H } = S;
+		let tx0 = area.w, ty0 = area.h, tx1 = -1, ty1 = -1;
+		for (const ci of touched || []) {
+			const tx = ci % area.w, ty = (ci / area.w) | 0;
+			tx0 = Math.min(tx0, tx); ty0 = Math.min(ty0, ty); tx1 = Math.max(tx1, tx); ty1 = Math.max(ty1, ty);
+		}
+		let dirty = null;
+		for (const F of (S.fields || new Map()).values()) {
+			if (!F.conn) continue;
+			const reach = connectedReach(F.pass), ry = Math.ceil(reach * CLUMP_FLATTEN);
+			const rect = touched ? { x0: Math.max(0, tx0 * TILE - reach), y0: Math.max(0, ty0 * TILE - ry),
+				x1: Math.min(W, (tx1 + 1) * TILE + reach), y1: Math.min(H, (ty1 + 1) * TILE + ry) } : null;
+			if (!rect) F.connRect = null;
+			else if (F.connDone) F.connRect = rect;
+			else if (F.connRect) F.connRect = unionRect(F.connRect, rect);   // two edits before a rebuild: one rect
+			// else a whole rebuild is still pending, and it stays whole
+			F.connDone = false;
+			if (rect) dirty = dirty ? unionRect(dirty, rect) : rect;
+		}
+		if (!dirty) return;
+		for (let ty = (dirty.y0 / TILE) | 0; ty * TILE < dirty.y1; ty++) for (let tx = (dirty.x0 / TILE) | 0; tx * TILE < dirty.x1; tx++) {
+			S.dirtyCells.add(ty * area.w + tx);
+			if (S.tintDirty) S.tintDirty.add(ty * area.w + tx);
+		}
+	}
+	// ---- the field cache: mound and noise-bald values never depend on the mask, so a pass's fields are computed once per
+	// look (lazily, one tile cell at a time) and a mask edit only reads them. Same functions, same numbers. Connected bald
+	// does depend on the mask: it is built whole on first use and rebuilt after a mask edit (connectedEdited).
 	const FIELD_CACHE_MAX = 3;   // up to 40 MB each for a 35 x 35 area with clumps and bald on
 	const NO_FIELD = { v: null, lx: null, grow: null, near: null };   // a pass with no mounds and no bald ground
 	function fieldOf(pass) {
 		if (!pass.clumps && !(pass.bald_coverage > 0)) return NO_FIELD;
 		const salt = S.seed + Math.round(pass.seed || 0) * PASS_SALT;
-		const key = [salt, !!pass.clumps, pass.clump_radius, pass.clump_variance, pass.clump_merge, pass.dome_shape,
+		const noiseKey = [salt, !!pass.clumps, pass.clump_radius, pass.clump_variance, pass.clump_merge, pass.dome_shape,
 			pass.bald_coverage, pass.bald_size, pass.bald_edge_softness].join("|");
+		const conn = pass.bald_mode === "connected" && pass.bald_coverage > 0;
+		const key = conn ? noiseKey + "|connected|" + pass.mask : noiseKey;   // the noise key is unchanged
 		S.fields = S.fields || new Map();
 		let F = S.fields.get(key);
 		if (!F) {
 			const n = S.W * S.H, bald = pass.bald_coverage > 0;
 			// Float64: the same doubles the direct calls return, so a cached value never flips a threshold
-			F = { pass, salt, ready: new Uint8Array(S.area.w * S.area.h), v: pass.clumps ? new Float64Array(n) : null,
+			// conn: the bald half depends on the mask, so it is built whole (buildConnected) and dropped on a mask edit
+			F = { pass, salt, conn, connDone: false, ready: new Uint8Array(S.area.w * S.area.h), v: pass.clumps ? new Float64Array(n) : null,
 				lx: pass.clumps ? new Float64Array(n) : null, grow: bald ? new Float64Array(n) : null, near: bald ? new Float64Array(n) : null };
 			if (S.fields.size >= FIELD_CACHE_MAX) S.fields.delete(S.fields.keys().next().value);
 			S.fields.set(key, F);
@@ -381,10 +520,11 @@ const GrassSim = (() => {
 					const dx = wx - m.cx, d = Math.hypot(dx, (wy - m.cy) / CLUMP_FLATTEN) || 1;
 					F.v[p] = m.v; F.lx[p] = (dx / d) * Math.min(1, d / m.r);
 				}
-				if (F.grow) { const b = baldAt(wx, wy, F.pass, F.salt + 41); F.grow[p] = b.grow; F.near[p] = b.near; }
+				if (F.grow && !F.conn) { const b = baldAt(wx, wy, F.pass, F.salt + 41); F.grow[p] = b.grow; F.near[p] = b.near; }
 			}
 			F.ready[ci] = 1;
 		}
+		if (F.conn && !F.connDone) buildConnected(F);
 		return y * W + x;
 	}
 	// 1 = grass, 0 = bald, with a soft edge; near = how close a bald point is to the edge (for the stray blades)
@@ -848,7 +988,8 @@ const GrassSim = (() => {
 	function groundLayer(look) {
 		const used = look.passes.filter(p => p.bald_coverage > 0 || p.clumps);
 		const key = JSON.stringify([look.bald_tint, look.mound_shade, used.map(p => [p.mask, p.seed, p.bald_coverage, p.bald_size,
-			p.bald_edge_softness, p.dense_overrides_bald, p.clumps, p.clump_radius, p.clump_variance, p.clump_merge, p.dome_shape])]);
+			p.bald_edge_softness, p.dense_overrides_bald, p.clumps, p.clump_radius, p.clump_variance, p.clump_merge, p.dome_shape]
+			.concat(p.bald_mode === "connected" ? ["connected"] : []))]);
 		const live = used.length && (look.bald_tint > 0 || look.mound_shade > 0);
 		const fields = used.map(fieldOf);   // resolved once: fieldOf builds a string key
 		if (S.tint && S.tintKey === key && !(S.tintDirty && S.tintDirty.size)) return S.tint;
@@ -1002,5 +1143,14 @@ const GrassSim = (() => {
 	}
 	// measurement only: the ground layer's last build time and how many times it was built
 	function stats() { return { tintMs: S.tintMs || 0, tintBuilds: S.tintBuilds || 0, tintCellBuilds: S.tintCellBuilds || 0 }; }
-	return { setArea, setMasks, updateTiles, bake, frame, outputSize, HIGH_DEFAULTS, setPush, info, ready, world, size, hash, clumpAt, mapSeed, stats, warmFields };
+	// measurement only (HB-0816): one pass's whole bald field and where its patches may grow, plus the build time
+	function baldField(pass) {
+		const F = fieldOf(pass), t0 = performance.now();
+		if (!F.grow) return null;
+		for (let ty = 0; ty < S.area.h; ty++) for (let tx = 0; tx < S.area.w; tx++) fieldAt(F, tx * TILE, ty * TILE);
+		const { W, area } = S, onDense = pass.mask === "dense", open = new Uint8Array(W * S.H);
+		for (let p = 0; p < open.length; p++) open[p] = (onDense ? S.dense[p] : S.mask[p]) && !S.blockedTile[(((p / W) | 0) / TILE | 0) * area.w + ((p % W) / TILE | 0)] ? 1 : 0;
+		return { W, H: S.H, grow: F.grow, open, ms: performance.now() - t0, reach: connectedReach(pass) };
+	}
+	return { setArea, setMasks, updateTiles, bake, frame, outputSize, HIGH_DEFAULTS, setPush, info, ready, world, size, hash, clumpAt, mapSeed, stats, warmFields, baldField };
 })();

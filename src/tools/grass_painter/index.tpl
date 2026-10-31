@@ -137,6 +137,12 @@
 					<label class="check" title="Grow in rounded mounds: blades tallest at a mound's centre, shorter toward its rim (the Clump sliders below)"><input id="pass-clumps" type="checkbox"> clumps (domes)</label>
 					<label class="check" title="Painted Dense beats the bald spots and forces a mound on (a lush patch)"><input id="pass-dense-bald" type="checkbox" checked> Dense overrides bald</label>
 				</div>
+				<div class="row">
+					<label title="How bald spots are placed: a map-wide noise sheet, or patches that grow from a seed through connected grass only and stop where the grass breaks (cliff edges, paths, objects)">Bald spots <select id="pass-bald-mode">
+						<option value="noise">noise sheet</option>
+						<option value="connected">grow through connected grass</option>
+					</select></label>
+				</div>
 				<div id="look-pass"></div>
 				<div class="row"><strong>High blades</strong><span class="muted small">look.high - used by the High quality preview and the client</span></div>
 				<div id="look-high"></div>

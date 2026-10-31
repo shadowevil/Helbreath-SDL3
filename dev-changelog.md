@@ -22,3 +22,8 @@
 
 **Added**
 - HB-0815: world migration 0182 adds Herbalism: profession 5 (primary, skill 400, learn 1000 gold), Marta's trainer offering 4113, 27 herb items 196-222 (item_type 6, sub_type 38 herb, material 12 plant, profession_id NULL, stack 100, value by rank), 31 plant gameobjects 1175-1205 (category 5, no footprints), new tables `herbs` (27: group, rank skill, item, weight) and `gameobject_herbs` (31 variant links), `maps.herb_density` (0-100, after `rock_tier`; 50 on 27 maps, 25 on middledungeon and middlemine) and English names and descriptions. Inserts never overwrite a row they did not create. Proven on an hb_verify copy (re-run a no-op); applied on DEV boot. 27 Forge drafts synced (drift: only the unrelated Dye draft).
+
+### Tools
+
+**Added**
+- HB-0816 grass painter: per-pass `bald_mode` ("noise" default, "connected"). Connected bald patches grow from seeds on grass pixels through connected grass only (stopping at mask gaps and footprint tiles), with a noise wobble on the edge; a mask edit rebuilds only around the edited tiles (60-110 ms; a whole area takes 0.3-1.4 s). Noise mode renders byte-identically (efarm checksums unchanged); patches spanning more than one grass region dropped from 2-6 to 0 in four test settings. `clean_pass` validates the key. The client ignores `bald_mode` until the port (`.claude/design/plans/grass_bald_connected.md`).

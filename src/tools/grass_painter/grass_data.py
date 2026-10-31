@@ -68,6 +68,8 @@ PASS_KEYS = {"density": (0.0, 100.0), "patchiness": (0.0, 1.0), "patch_size": (8
 # booleans: the pass is drawn; its patchiness field is used; it grows in mounds; painted Dense beats bald spots
 PASS_FLAGS = ("on", "noise", "clumps", "dense_overrides_bald")
 PASS_MASKS = ("grass", "dense")          # what a pass grows on: every grass pixel, or only the painted Dense layer
+# how bald spots are placed (HB-0816): the map-wide noise sheet, or patches grown through connected grass. No key = noise
+PASS_BALD_MODES = ("noise", "connected")
 PASS_NAME_RE = re.compile(r"^[a-z0-9_]{1,24}$")
 MAX_PASSES = 4
 # look.high (HB-0745): the High-quality blade shape. key -> (min, max); defaults 2.5 / 0.6 / 0.18 live in sim.js and the client
@@ -563,6 +565,10 @@ def clean_pass(block):
 		elif key == "mask":
 			if value not in PASS_MASKS:
 				raise ValueError("pass mask must be one of {}".format(", ".join(PASS_MASKS)))
+			out[key] = value
+		elif key == "bald_mode":
+			if value not in PASS_BALD_MODES:
+				raise ValueError("pass bald_mode must be one of {}".format(", ".join(PASS_BALD_MODES)))
 			out[key] = value
 		elif key == "name":
 			if not isinstance(value, str) or not PASS_NAME_RE.match(value):
