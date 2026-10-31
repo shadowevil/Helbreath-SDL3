@@ -1,7 +1,7 @@
 {
   "id": "HB-0809",
   "summary": "Grass-patch pieces removed from the maps; every combination baked as a whole object",
-  "status": "in_review",
+  "status": "done",
   "severity": "medium",
   "owner_area": "sql",
   "target_patch": "next",
@@ -12,7 +12,7 @@
   ],
   "author": "user",
   "created": "2026-10-31T15:30:09Z",
-  "updated": "2026-10-31T19:01:19Z",
+  "updated": "2026-10-31T19:54:24Z",
   "links": {
     "commits": [],
     "files": [
