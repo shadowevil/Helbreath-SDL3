@@ -5,6 +5,7 @@
 #include "dialogs.h"
 #include "entity_hitmask.h" // hitmask_alpha_solid_threshold: objects and entities share one solid cut
 #include "sprite.h"
+#include "ui_colors.h" // object_hover_brighten
 
 #include "shared/game/profession.h" // profession_mining_id
 #include "shared/game/tile_flags.h"
@@ -30,6 +31,12 @@ namespace hb::client
 
 	std::uint32_t in_game_screen::object_at(int ui_x, int ui_y, object_pick_filter filter) const
 	{
+		return topmost_object_at(m_map_objects, ui_x, ui_y, filter);
+	}
+
+	std::uint32_t in_game_screen::topmost_object_at(const std::unordered_map<std::uint32_t, map_object>& objects,
+	                                                int ui_x, int ui_y, object_pick_filter filter) const
+	{
 		// the same UI -> world mapping the click-to-move picker uses
 		m_context.target.map_ui_to_world(ui_x, ui_y, ui_x, ui_y);
 		const double world_x = m_camera.to_world_x(static_cast<int>(std::lround(ui_x * m_camera_zoom)));
@@ -37,7 +44,8 @@ namespace hb::client
 		std::uint32_t best = 0;
 		int best_tile_y = 0;
 		int best_tile_x = 0;
-		for (const auto& [object_id, object] : m_map_objects)
+		bool best_ground = false; // HB-0803: a ground-layer object draws under every sorted one, so any of those wins
+		for (const auto& [object_id, object] : objects)
 		{
 			if (filter == object_pick_filter::interactive && object_interaction(object_id) == nullptr)
 			{
@@ -65,13 +73,18 @@ namespace hb::client
 					continue;
 				}
 			}
-			// the topmost hit = the one drawn LAST (greater tile y, then greater tile x)
-			if (best == 0 || object.tile_y > best_tile_y
-			    || (object.tile_y == best_tile_y && object.tile_x > best_tile_x))
+			// the topmost hit = the one drawn LAST (the sorted layer over the ground one, then greater tile y, then
+			// greater tile x)
+			const bool ground = object_draw_layers::is_ground(object.display_id);
+			const bool same_layer = ground == best_ground;
+			if (best == 0 || (best_ground && !ground)
+			    || (same_layer && (object.tile_y > best_tile_y
+			                       || (object.tile_y == best_tile_y && object.tile_x > best_tile_x))))
 			{
 				best = object_id;
 				best_tile_y = object.tile_y;
 				best_tile_x = object.tile_x;
+				best_ground = ground;
 			}
 		}
 		return best;
@@ -79,14 +92,33 @@ namespace hb::client
 
 	std::span<const game::footprint_offset> in_game_screen::type_footprint(std::uint32_t gameobject_id) const
 	{
-#ifdef DEF_CLAUDE_TESTING
-		if (const footprint_override* edited = m_footprint_overrides.find(gameobject_id))
-		{
-			return edited->tiles; // HB-0755: the Object Editor's footprint replaces the cache's on this client
-		}
-#endif
 		return m_context.content.object_footprint_of(gameobject_id);
 	}
+
+	std::span<const game::footprint_offset> in_game_screen::object_footprint(const map_object& object) const
+	{
+#ifdef DEF_CLAUDE_TESTING
+		return display_footprint(object.display_id, object.gameobject_id); // HB-0806: the art's footprint, every object
+#else
+		return type_footprint(object.gameobject_id);
+#endif
+	}
+
+#ifdef DEF_CLAUDE_TESTING
+	std::span<const game::footprint_offset> in_game_screen::display_footprint(std::uint16_t display_id,
+	                                                                          std::uint32_t type) const
+	{
+		if (const footprint_override* edited = m_display_footprints.find(display_id))
+		{
+			return edited->tiles; // the art's own edited footprint comes before the type's
+		}
+		if (type == 0)
+		{
+			return {};
+		}
+		return type_footprint(type);
+	}
+#endif
 
 	void in_game_screen::block_object_tiles([[maybe_unused]] std::uint32_t object_id, map_object& object)
 	{
@@ -95,7 +127,7 @@ namespace hb::client
 			return; // HB-0645: a depleted node fading out blocks nothing (a footprint refresh must not restore it)
 		}
 		// HB-0750: a felled tree keeps its tiles blocked through its fade and as a stump (user: the tile stays blocked)
-		const std::span<const game::footprint_offset> tiles = type_footprint(object.gameobject_id);
+		const std::span<const game::footprint_offset> tiles = object_footprint(object);
 		object.footprint.assign(tiles.begin(), tiles.end());
 		if (object.footprint.empty())
 		{
@@ -136,6 +168,13 @@ namespace hb::client
 		stop_object_loops(); // HB-0715: their sounds leave with them, and so does a cook at one
 		hold_cooking_loop(false);
 		m_map_objects.clear();
+#ifdef DEF_CLAUDE_TESTING
+		m_dev_object_ids.clear(); // HB-0802: the dev placements went too; the watch re-injects the next map's
+		m_dev_injected_map.reset();
+		m_dev_withheld_objects.clear(); // and the server objects it moved or removed (re-applied as they stream in)
+		m_dev_moved_origins.clear();
+		m_dev_moving_object = 0;
+#endif
 		m_placed_object_ids.clear();
 		m_animating_objects.clear(); // HB-0645: their flashes and fades left with them
 	}
@@ -200,6 +239,12 @@ namespace hb::client
 		{
 			return nullptr;
 		}
+#ifdef DEF_CLAUDE_TESTING
+		if (is_dev_object(object_id))
+		{
+			return nullptr; // HB-0802: a dev placement exists on this client alone; the server must never hear its id
+		}
+#endif
 		const auto found = m_map_objects.find(object_id);
 		if (found == m_map_objects.end() || found->second.depleted || found->second.felled)
 		{
@@ -238,6 +283,12 @@ namespace hb::client
 	const hb::shared::net::gameobject_interaction_cache_row* in_game_screen::resource_interaction(
 		std::uint32_t object_id) const
 	{
+#ifdef DEF_CLAUDE_TESTING
+		if (is_dev_object(object_id))
+		{
+			return nullptr; // HB-0802: never struck - the server has no such object
+		}
+#endif
 		const auto found = m_map_objects.find(object_id);
 		if (found == m_map_objects.end() || found->second.depleted || found->second.felled)
 		{
@@ -860,4 +911,159 @@ namespace hb::client
 		});
 	}
 #endif
+
+	void in_game_screen::draw_object_frame(renderer& target, sprite& art, std::size_t frame, int anchor_x, int anchor_y,
+	                                       std::uint8_t alpha, bool brightened)
+	{
+		if (alpha >= opaque_alpha)
+		{
+			art.draw(target, frame, anchor_x, anchor_y);
+		}
+		else
+		{
+			art.draw_tinted(target, frame, anchor_x, anchor_y,
+			                color{untinted_color.r, untinted_color.g, untinted_color.b, alpha});
+		}
+		if (brightened)
+		{
+			// the additive brightening pass over the same frame
+			art.draw_tinted_additive(target, frame, anchor_x, anchor_y, ui_colors::object_hover_brighten);
+		}
+	}
+
+	void in_game_screen::draw_ground_layer_objects(renderer& target, double extra_seconds)
+	{
+		m_ground_layer_objects.clear(); // keeps the capacity: the steady state allocates nothing
+		if (!m_map_ready)
+		{
+			return;
+		}
+		const int origin_x = m_camera.origin_x();
+		const int origin_y = m_camera.origin_y();
+		for (const auto& entry : m_map_objects)
+		{
+			const map_object& object = entry.second;
+			if (!object_draw_layers::is_ground(object.display_id))
+			{
+				continue;
+			}
+			const object_art_extent extent = object_art_extent_of(object.display_id, object.is_stump());
+			const rect art{origin_x + object.tile_x * tile_pixels + extent.left,
+			               origin_y + object.tile_y * tile_pixels + extent.top, extent.width, extent.height};
+			if (reaches_view(art, object_cull_margin_pixels))
+			{
+				m_ground_layer_objects.push_back(&object);
+			}
+		}
+		// one fixed order where two overlap (the map's own iteration order is not one): back rows first
+		std::ranges::sort(m_ground_layer_objects, [](const map_object* left, const map_object* right)
+		{
+			if (left->tile_y != right->tile_y)
+			{
+				return left->tile_y < right->tile_y;
+			}
+			if (left->tile_x != right->tile_x)
+			{
+				return left->tile_x < right->tile_x;
+			}
+			return left->display_id < right->display_id;
+		});
+		const std::uint32_t hovered_id = hovered_object_id();
+		const map_object* hovered = nullptr;
+		if (const auto found = m_map_objects.find(hovered_id); found != m_map_objects.end())
+		{
+			hovered = &found->second;
+		}
+		for (const map_object* object : m_ground_layer_objects)
+		{
+			const object_art_ref ref = object_art_of(object->display_id, object->is_stump());
+			sprite* const tinted = object_tinted_art(*object);
+			sprite& art = tinted != nullptr ? *tinted : *ref.art;
+			const std::size_t frame =
+				tinted != nullptr ? 0 : object_frame_now(*object, ref, m_ambient_life_seconds + extra_seconds);
+			const int anchor_x = origin_x + object->tile_x * tile_pixels - object_anchor_offset
+			                     + object_shake_offset_px(*object);
+			const int anchor_y = origin_y + object->tile_y * tile_pixels - object_anchor_offset;
+			draw_object_frame(target, art, frame, anchor_x, anchor_y, object_alpha(*object),
+			                  object == hovered || object->hit_flash_seconds > 0.0);
+		}
+	}
+
+	void in_game_screen::stamp_ground_layer_objects(renderer& target, double extra_seconds)
+	{
+		// the dropped item's mark (grass_ground_item_mark): blue past coverage, so the rows keep no sprite and no light
+		// is cut, while every blade over the art is dropped; whatever stands on it stamps over the mark afterwards
+		const color mark{0, 0, grass_ground_item_mark, opaque_alpha};
+		for (const map_object* object : m_ground_layer_objects)
+		{
+			const object_art_ref ref = object_art_of(object->display_id, object->is_stump());
+			if (ref.shadows == nullptr)
+			{
+				continue;
+			}
+			const std::size_t frame = object_frame_now(*object, ref, m_ambient_life_seconds + extra_seconds);
+			ref.shadows->draw_silhouette(target, ref.sheet, frame,
+			                             m_camera.origin_x() + object->tile_x * tile_pixels - object_anchor_offset
+			                                 + object_shake_offset_px(*object),
+			                             m_camera.origin_y() + object->tile_y * tile_pixels - object_anchor_offset, mark,
+			                             tint_blend::mark);
+		}
+	}
+
+	std::span<const game::footprint_offset> in_game_screen::ground_cover_tiles(std::uint16_t display_id)
+	{
+		// a pixel the stamp's mark holds: past half coverage (grass_blades.hlsl item_mark_threshold)
+		constexpr std::uint8_t covered_alpha = 128;
+		if (display_id >= m_ground_covers.size())
+		{
+			m_ground_covers.resize(static_cast<std::size_t>(display_id) + 1);
+		}
+		ground_layer_cover& cover = m_ground_covers[display_id];
+		if (cover.measured)
+		{
+			return cover.tiles;
+		}
+		const object_art_ref ref = object_art_of(display_id);
+		const hb::shared::sprite_sheet::sprite_frame frame = ref.art->get_frame(ref.frame);
+		if (ref.shadows == nullptr || !ref.shadows->is_loaded() || frame.width == 0 || frame.height == 0)
+		{
+			return cover.tiles; // the art is not loaded yet: measured again on the next sight
+		}
+		cover.measured = true;
+		cover.tiles.clear();
+		// the art's rect relative to the anchor tile's corner, as draw_ground_layer_objects places it
+		const int art_left = frame.pivot_x - object_anchor_offset;
+		const int art_top = frame.pivot_y - object_anchor_offset;
+		const int first_x = static_cast<int>(std::floor(static_cast<double>(art_left) / tile_pixels));
+		const int first_y = static_cast<int>(std::floor(static_cast<double>(art_top) / tile_pixels));
+		const int last_x = static_cast<int>(std::floor(static_cast<double>(art_left + frame.width - 1) / tile_pixels));
+		const int last_y = static_cast<int>(std::floor(static_cast<double>(art_top + frame.height - 1) / tile_pixels));
+		const auto tile_covered = [&](int tile_dx, int tile_dy)
+		{
+			const int left = tile_dx * tile_pixels - art_left;
+			const int top = tile_dy * tile_pixels - art_top;
+			for (int y = top; y < top + tile_pixels; ++y)
+			{
+				for (int x = left; x < left + tile_pixels; ++x)
+				{
+					if (ref.shadows->alpha_at(ref.sheet, ref.frame, x, y) < covered_alpha)
+					{
+						return false;
+					}
+				}
+			}
+			return true;
+		};
+		for (int tile_dy = first_y; tile_dy <= last_y; ++tile_dy)
+		{
+			for (int tile_dx = first_x; tile_dx <= last_x; ++tile_dx)
+			{
+				if (tile_covered(tile_dx, tile_dy))
+				{
+					cover.tiles.push_back({static_cast<std::int8_t>(tile_dx), static_cast<std::int8_t>(tile_dy)});
+				}
+			}
+		}
+		return cover.tiles;
+	}
 } // namespace hb::client

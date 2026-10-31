@@ -1,4 +1,37 @@
-# Per-player ledger (HB-0794) - design, awaiting the user
+# Per-player statistics (HB-0794) - server built, client view designed
+
+**Renamed 2026-10-30 (user: "rename it ... but then also rename the logistics to statistics"):** the feature was the
+"ledger"; it is now **statistics** everywhere: `src/server/player_statistics.{h,cpp}`, files in
+`<assets>/data/statistics/players/<character_id>.json`, config `statistics.flush_seconds` / `statistics.sessions_kept`,
+tool `src/tools/scripts/statistics_tool.py`. "Ledger" and "logistics" below are the historical names. The MySQL
+`hb_logistics` schema (the chat log) and the client's `client_logistics` (emoji usage) are different things and keep
+their names.
+
+**Client view, user rulings 2026-10-30:**
+- "We want to restrict the statistics to single dialog, don't add to others unless I ask." Statistics appear in one
+  place only. No creature-hover counts, spell-book tooltip counts, logout summary or character-select line unless the
+  user asks for them.
+- "They only need to see the session, the recent is for us": `recent_sessions` is developer data (the data mart and
+  `statistics_tool.py`) and never goes on the wire. The player sees the current session; whether Lifetime stays beside
+  it is awaiting the user (assumed yes, from "see session ledger as well as whole ledger").
+- The proposed place is a fourth **Statistics** tab on the Character Info window, with a This session / Lifetime
+  switch, four summary tiles (time played, experience, gold, tiles walked, each with its per-hour rate), and a section
+  dropdown (Bestiary, Combat, Economy, Professions, Travel) over a list. Mocked up in game style on 2026-10-30.
+- **The client moves Time played itself** (user, 2026-10-30: "Server already sends server time, we just use that and
+  let the client control it's time view movement. Then sync next time the user logs in."): the first snapshot after
+  entering the world gives the base; the client advances it on the server time it already receives; later snapshots
+  do not re-sync it; play time alone never triggers a push. "Sync to client, not client to server": the server's
+  play time is the truth and flows only to the client; the client's movement is display only and is never sent back.
+- **This session is the default selection** (user, 2026-10-30: "Also default tab is session not lifetime").
+- Wire (agreed 2026-10-30, supersedes sect. 3's layout): `statistics_request` 0x023B (u8 subscribe) and
+  `statistics_snapshot` 0x023C (session block then lifetime block; per block u8 stat count {u8 id, u64}, u8 table count
+  {u8 table, u16 rows {u32 key, u64}}; zeros omitted, 200 rows per table at most). Pushed on subscribe, then every live
+  `statistics.push_seconds` (10) only when changed. Id enums move to `src/shared/game/statistics.h`.
+- Sections in the dropdown: General, Bestiary, Combat, Spells, Items, Economy, Professions, Travel.
+- **The list under the dropdown scrolls** (user, 2026-10-30: "Just make sure the bottom section is scrollable"): mouse
+  wheel plus the kit scrollbar, the same as the Character tab's Combat / General boxes; the tiles and dropdown stay
+  fixed above it. A section with more rows than fit (the Bestiary will) never clips or grows the window.
+- Sect. 3's send-only-while-open sync stands, since nothing outside the dialog reads the data.
 
 User asks, 2026-10-30:
 - "a per player logistics on the server side, which can sit inside bin\server\data\logistics\players\ ... Essentially a ledger. Synced periodically".

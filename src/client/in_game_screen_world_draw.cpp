@@ -408,6 +408,10 @@ namespace hb::client
 		for (const auto& entry : m_map_objects)
 		{
 			const map_object& object = entry.second;
+			if (object_draw_layers::is_ground(object.display_id))
+			{
+				continue; // HB-0803: drawn in the ground pass, and casts no shadow
+			}
 			// HB-0340: by the art rect, not the anchor, so a building whose anchor is off-view still draws
 			const object_art_extent extent = object_art_extent_of(object.display_id, object.is_stump());
 			const rect art{origin_x + object.tile_x * tile_pixels + extent.left,
@@ -744,21 +748,7 @@ namespace hb::client
 				{
 					const std::size_t frame_index = tinted != nullptr ? 0 : plain_frame_index;
 					const bool faded = item.bubble_fade && m_bubble_amount > 0.0f && target.begin_bubble_fade();
-					if (alpha >= opaque_alpha)
-					{
-						art.draw(target, frame_index, anchor_x, anchor_y);
-					}
-					else
-					{
-						art.draw_tinted(target, frame_index, anchor_x, anchor_y,
-						                color{untinted_color.r, untinted_color.g, untinted_color.b, alpha});
-					}
-					if (hovered || flashing)
-					{
-						// the additive brightening pass over the same frame while hovered
-						art.draw_tinted_additive(target, frame_index, anchor_x, anchor_y,
-						                         ui_colors::object_hover_brighten);
-					}
+					draw_object_frame(target, art, frame_index, anchor_x, anchor_y, alpha, hovered || flashing);
 					if (faded)
 					{
 						++m_bubble_faded;

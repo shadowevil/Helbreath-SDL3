@@ -206,6 +206,9 @@
     <ClInclude Include="game\holiday.h">
       <Filter>helbreath\game</Filter>
     </ClInclude>
+    <ClInclude Include="game\statistics.h">
+      <Filter>helbreath\game</Filter>
+    </ClInclude>
     <ClInclude Include="game\item.h">
       <Filter>helbreath\game\content</Filter>
     </ClInclude>

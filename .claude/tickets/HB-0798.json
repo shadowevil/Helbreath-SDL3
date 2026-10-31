@@ -1,0 +1,28 @@
+{
+  "id": "HB-0798",
+  "summary": "Ringed Silent Gods logo on the main menu and loading screen",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    7,
+    8,
+    4
+  ],
+  "author": "user",
+  "created": "2026-10-30T21:02:47Z",
+  "updated": "2026-10-31T04:18:07Z",
+  "links": {
+    "commits": [
+      "4ffa1196"
+    ],
+    "files": [
+      ".claude/design/branding/silent_gods.md"
+    ],
+    "tickets": [
+      "HB-0797"
+    ]
+  },
+  "body": "User 2026-10-30: \"Please update the logo\" with `working/branding/silent_gods_logo.png` (now 2167x1272 RGBA, the wordmark over a larger blue-to-red ring with the Elvine eye on top and the Aresden cross below) and `working/branding/silent_gods_logo_no_ring.png` (2167x726, text only). User picked the ringed one for the main menu and the loading screen.\n\nDone when: `sprites/ui/logo/00` in general.hba carries the new ringed art at the same bake width as HB-0797 (1200 wide, Lanczos on premultiplied RGBA), its logical size in `ui_frame_sizes.json` keeps the 300 width at the new aspect, and both screens still show it at the identical rect without overlapping their other UI, at 4:3 and wide windows.\n\n## 2026-10-30 built, awaiting the user's look\n`sprites/ui/logo/00` re-baked from the ringed art: cropped (20,189)-(2149,1083), 1200x504, Lanczos on premultiplied RGBA, 0.25 s; logical 300x126. No code change: `game_logo_rect` gives one rect for both screens (1920x1080 {622,63,675,284}, 1024x768 {272,45,480,202}, computed), and the letter bounds measured identical on menu and loading at both sizes, clear of the buttons, loading bar and version text. Shots: build/screenshots/hb0798_{menu,loading}_{1920,1024}.jpg. The general.hba hash on disk matches stage and bin.\n"
+}

@@ -78,6 +78,8 @@ namespace hb::client
 	// HB-0613/HB-0750: the wind trees' sprite group (screen_context::tree_sprites / tree_shadows): one folder per
 	// tree, "<group>/<display_id>", holding its wind sheet (00) and its stump sheet (01)
 	inline constexpr std::string_view tree_frames_group = "sprites/trees";
+	// the static map object art's sprite group (screen_context::object_sprites / object_shadows): numbered sheets
+	inline constexpr std::string_view object_frames_group = "sprites/objects";
 
 	// Everything a screen needs to live: shared assets plus the manager that owns it
 	// (screens request their successor through the manager).

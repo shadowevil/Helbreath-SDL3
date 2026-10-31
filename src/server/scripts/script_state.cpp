@@ -49,19 +49,9 @@ namespace hb::server::scripts
 
 	} // namespace
 
-	script_state_store::script_state_store() : m_writer([this](std::stop_token stop) { writer_loop(stop); })
-	{
-	}
+	script_state_store::script_state_store() = default;
 
-	script_state_store::~script_state_store()
-	{
-		m_writer.request_stop();
-		m_wake.notify_all();
-		if (m_writer.joinable())
-		{
-			m_writer.join();
-		}
-	}
+	script_state_store::~script_state_store() = default; // the writer lands what is queued, then stops
 
 	std::filesystem::path script_state_store::file_of(const script_entry& entry) const
 	{
@@ -375,19 +365,16 @@ namespace hb::server::scripts
 			m_written[entry->file_stem()] = hash;
 			writes.push_back({.file = file_of(*entry), .content = std::move(content)});
 		}
-		const std::size_t count = writes.size();
-		if (count != 0)
+		for (pending_write& write : writes)
 		{
+			if (write.remove)
 			{
-				const std::scoped_lock lock(m_mutex);
-				for (pending_write& write : writes)
-				{
-					m_queue.push_back(std::move(write));
-				}
+				m_writer.remove(std::move(write.file));
+				continue;
 			}
-			m_wake.notify_all();
+			m_writer.write(std::move(write.file), std::move(write.content));
 		}
-		return count;
+		return writes.size();
 	}
 
 	void script_state_store::save_and_drain()
@@ -398,69 +385,7 @@ namespace hb::server::scripts
 
 	void script_state_store::drain()
 	{
-		std::unique_lock lock(m_mutex);
-		m_idle.wait(lock, [this] { return m_queue.empty() && !m_writing; });
-	}
-
-	void script_state_store::writer_loop(std::stop_token stop)
-	{
-		while (true)
-		{
-			std::vector<pending_write> batch;
-			{
-				std::unique_lock lock(m_mutex);
-				m_wake.wait(lock, stop, [this] { return !m_queue.empty(); });
-				if (m_queue.empty())
-				{
-					return; // stopped, and nothing left to land
-				}
-				batch.swap(m_queue);
-				m_writing = true;
-			}
-			for (const pending_write& write : batch)
-			{
-				write_one(write);
-			}
-			{
-				const std::scoped_lock lock(m_mutex);
-				m_writing = false;
-			}
-			m_idle.notify_all();
-		}
-	}
-
-	void script_state_store::write_one(const pending_write& write)
-	{
-		if (write.remove)
-		{
-			std::error_code removed;
-			std::filesystem::remove(write.file, removed);
-			if (removed)
-			{
-				log::warning("scripts: could not delete the empty state file {} ({})", write.file.string(),
-				             removed.message());
-			}
-			return;
-		}
-		std::filesystem::path temporary = write.file;
-		temporary += temporary_extension;
-		{
-			std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
-			out << write.content;
-			out.flush();
-			if (out.fail())
-			{
-				log::error("scripts: could not write {} - the last good state file stays", temporary.string());
-				return;
-			}
-		}
-		std::error_code code;
-		std::filesystem::rename(temporary, write.file, code);
-		if (code)
-		{
-			log::error("scripts: could not replace {} ({}) - the last good state file stays", write.file.string(),
-			           code.message());
-		}
+		m_writer.drain();
 	}
 
 } // namespace hb::server::scripts

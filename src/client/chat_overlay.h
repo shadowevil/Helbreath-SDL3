@@ -295,6 +295,10 @@ namespace hb::client
 		// The chat dialog is open: the block fades out (and takes no input or hover) and fades back in when it
 		// closes. An open input line is put away, since the dialog has its own. Cheap to call every frame.
 		void set_hidden_by_dialog(bool hidden);
+		// The log size is the character's profile's: restored at world entry (0 = never set, clamped to the grip's
+		// range) and handed to the sink when a resize gesture ends.
+		void restore_log_size(int width, int height);
+		void set_log_size_sink(std::function<void(int, int)> sink) { m_log_size_sink = std::move(sink); }
 		// hidden, fading out, or not yet faded back in: no input and no hover
 		[[nodiscard]] bool yielding() const { return m_hidden_by_dialog || m_presence < chat_ready_presence; }
 
@@ -732,11 +736,9 @@ namespace hb::client
 		[[nodiscard]] bool resize_allowed() const;
 		// the live width ceiling: a fraction of ui_width(), so it scales with the window
 		[[nodiscard]] int max_log_width(int ui_width) const;
-		// the stored size read back from client.json, clamped to what the grip could have made
-		void load_log_size();
 		// Clamps and stores the LOGICAL size, marking the layout dirty when it moved.
 		void apply_log_size(int width, int height, int ui_width);
-		// Writes the size to the game settings and persists them; at the end of a gesture, never per frame.
+		// Hands the size to the log-size sink; at the end of a gesture, never per frame.
 		void persist_log_size();
 		void note_resize(std::string_view reason) const;
 
@@ -930,8 +932,9 @@ namespace hb::client
 		std::string m_chip_word; // the label chip_column was measured for; empty forces a re-measure
 		rect m_field_bounds{}; // what m_field was last seated at - set_bounds resets its horizontal scroll
 
-		// The log's LOGICAL size from the grip, persisted to client.json and applied at boot whatever
+		// The log's LOGICAL size from the grip, kept in the character profile and applied at world entry whatever
 		// chat_resizable says; ui_scale multiplies it at draw time.
+		std::function<void(int, int)> m_log_size_sink;
 		int m_log_width = chat_log_default_width;
 		int m_log_height = chat_log_default_height;
 		resize_drag m_resize; // the grip's drag, in chat space

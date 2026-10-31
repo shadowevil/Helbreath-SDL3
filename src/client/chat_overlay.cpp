@@ -109,7 +109,6 @@ namespace hb::client
 		{
 			return format_command_notice(code, args);
 		};
-		load_log_size();
 	}
 
 	chat_overlay::~chat_overlay()
@@ -858,19 +857,19 @@ namespace hb::client
 		return std::max(chat_log_min_width, ceiling);
 	}
 
-	void chat_overlay::load_log_size()
+	void chat_overlay::restore_log_size(int width, int height)
 	{
 		// Zero is "never set". The ceiling here is the ABSOLUTE one; ensure_layout narrows it per window
 		// without writing back, so a stored 512 survives a spell in a 4:3 window.
-		const game_settings& saved = m_context.game;
-		if (saved.chat_log_width > 0)
+		if (width > 0)
 		{
-			m_log_width = std::clamp(saved.chat_log_width, chat_log_min_width, chat_log_max_width);
+			m_log_width = std::clamp(width, chat_log_min_width, chat_log_max_width);
 		}
-		if (saved.chat_log_height > 0)
+		if (height > 0)
 		{
-			m_log_height = std::clamp(saved.chat_log_height, chat_log_min_height, chat_log_max_height);
+			m_log_height = std::clamp(height, chat_log_min_height, chat_log_max_height);
 		}
+		m_layout_dirty = true;
 	}
 
 	void chat_overlay::apply_log_size(int width, int height, int ui_width)
@@ -890,12 +889,10 @@ namespace hb::client
 
 	void chat_overlay::persist_log_size()
 	{
-		// never from apply_log_size, which runs every frame of a drag and would rewrite client.json throughout
-		m_context.game.chat_log_width = m_log_width;
-		m_context.game.chat_log_height = m_log_height;
-		if (m_context.persist_game_settings)
+		// never from apply_log_size, which runs every frame of a drag and would rewrite the profile throughout
+		if (m_log_size_sink)
 		{
-			m_context.persist_game_settings();
+			m_log_size_sink(m_log_width, m_log_height);
 		}
 	}
 

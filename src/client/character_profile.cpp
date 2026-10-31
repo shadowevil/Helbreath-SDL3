@@ -24,6 +24,17 @@ namespace hb::client::character_profile
 		constexpr std::string_view key_version = "version";
 		constexpr std::string_view key_character_name = "character_name";
 		constexpr std::string_view key_spell_slots = "spell_slots";
+		constexpr std::string_view key_layout = "layout";
+		constexpr std::string_view key_windows = "windows";
+		constexpr std::string_view key_chat_log = "chat_log";
+		constexpr std::string_view key_open = "open";
+		constexpr std::string_view key_x = "x";
+		constexpr std::string_view key_y = "y";
+		constexpr std::string_view key_width = "width";
+		constexpr std::string_view key_height = "height";
+		constexpr std::int64_t max_layout_extent = 16384; // far past any window; a wild value is clamped, not trusted
+		constexpr std::size_t max_layout_windows = 64;    // a hand-edited file cannot grow the map without bound
+		constexpr std::size_t max_window_name_length = 32;
 		constexpr std::string_view bad_suffix = ".bad"; // an unreadable file is moved here, never overwritten
 		constexpr std::string_view fallback_stem = "profile"; // the stem of a name with nothing usable in it
 		constexpr std::string_view hash_separator = "-";
@@ -77,6 +88,71 @@ namespace hb::client::character_profile
 				               : 0;
 			}
 			return slots;
+		}
+
+		int read_extent(const nlohmann::json& object, std::string_view key)
+		{
+			const auto found = object.find(std::string(key));
+			if (found == object.end() || !found->is_number_integer())
+			{
+				return 0;
+			}
+			return static_cast<int>(std::clamp(found->get<std::int64_t>(), std::int64_t{0}, max_layout_extent));
+		}
+
+		// one bad window entry is skipped, the rest stand
+		profile_layout read_layout(const nlohmann::json& document)
+		{
+			profile_layout layout;
+			const auto found = document.find(std::string(key_layout));
+			if (found == document.end() || !found->is_object())
+			{
+				return layout;
+			}
+			const auto windows = found->find(std::string(key_windows));
+			if (windows != found->end() && windows->is_object())
+			{
+				for (const auto& [name, saved] : windows->items())
+				{
+					if (!saved.is_object() || name.empty() || name.size() > max_window_name_length
+					    || layout.windows.size() >= max_layout_windows)
+					{
+						continue;
+					}
+					window_layout window;
+					const auto open = saved.find(std::string(key_open));
+					window.open = open != saved.end() && open->is_boolean() && open->get<bool>();
+					window.x = read_extent(saved, key_x);
+					window.y = read_extent(saved, key_y);
+					window.width = read_extent(saved, key_width);
+					window.height = read_extent(saved, key_height);
+					layout.windows[name] = window;
+				}
+			}
+			const auto chat_log = found->find(std::string(key_chat_log));
+			if (chat_log != found->end() && chat_log->is_object())
+			{
+				layout.chat_log = {read_extent(*chat_log, key_width), read_extent(*chat_log, key_height)};
+			}
+			return layout;
+		}
+
+		nlohmann::json layout_to_json(const profile_layout& layout)
+		{
+			nlohmann::json windows = nlohmann::json::object();
+			for (const auto& [name, window] : layout.windows)
+			{
+				windows[name] = {{std::string(key_open), window.open},
+				                 {std::string(key_x), window.x},
+				                 {std::string(key_y), window.y},
+				                 {std::string(key_width), window.width},
+				                 {std::string(key_height), window.height}};
+			}
+			nlohmann::json out = nlohmann::json::object();
+			out[std::string(key_windows)] = std::move(windows);
+			out[std::string(key_chat_log)] = {{std::string(key_width), layout.chat_log.width},
+			                                  {std::string(key_height), layout.chat_log.height}};
+			return out;
 		}
 	} // namespace
 
@@ -164,7 +240,12 @@ namespace hb::client::character_profile
 		std::ifstream file(m_path);
 		if (!file.is_open())
 		{
-			return; // nothing saved yet
+			std::error_code probe_failure;
+			if (!std::filesystem::exists(m_path, probe_failure) && !probe_failure)
+			{
+				save(); // first entry on this machine: the character's profile exists from the start
+			}
+			return;
 		}
 		try
 		{
@@ -180,6 +261,7 @@ namespace hb::client::character_profile
 				throw std::runtime_error("no valid version");
 			}
 			m_slots = read_slots(document);
+			m_layout = read_layout(document);
 			if (version->get<std::int64_t>() > static_cast<std::int64_t>(current_version))
 			{
 				hb::log::warning("{} is from a newer client (version {}); read only this session", m_path.string(),
@@ -197,6 +279,7 @@ namespace hb::client::character_profile
 			                 move_failure ? m_path.string() + " (could not move: " + move_failure.message() + ")"
 			                              : kept.string());
 			m_slots = spell_slots{};
+			m_layout = profile_layout{};
 			if (move_failure)
 			{
 				m_path.clear(); // a file we could not move aside is never overwritten
@@ -210,6 +293,35 @@ namespace hb::client::character_profile
 		save();
 	}
 
+	void profile_store::set_window(std::string_view name, const window_layout& window)
+	{
+		if (name.empty() || name.size() > max_window_name_length)
+		{
+			return;
+		}
+		const auto found = m_layout.windows.find(std::string(name));
+		if (found != m_layout.windows.end() && found->second == window)
+		{
+			return;
+		}
+		if (found == m_layout.windows.end() && m_layout.windows.size() >= max_layout_windows)
+		{
+			return;
+		}
+		m_layout.windows[std::string(name)] = window;
+		save();
+	}
+
+	void profile_store::set_chat_log(const chat_log_layout& chat_log)
+	{
+		if (m_layout.chat_log == chat_log)
+		{
+			return;
+		}
+		m_layout.chat_log = chat_log;
+		save();
+	}
+
 	void profile_store::save()
 	{
 		if (m_path.empty())
@@ -220,6 +332,7 @@ namespace hb::client::character_profile
 		document[std::string(key_version)] = current_version;
 		document[std::string(key_character_name)] = m_character_name;
 		document[std::string(key_spell_slots)] = m_slots;
+		document[std::string(key_layout)] = layout_to_json(m_layout);
 
 		std::error_code failure;
 		std::filesystem::create_directories(m_path.parent_path(), failure);

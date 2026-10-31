@@ -242,6 +242,8 @@ namespace hb::client
 			hb::log::debug("self-test ok: rich_text");
 		}
 		static_cast<void>(game::path_planner_self_test()); // HB-0765: each check logs its own ok / FAIL line
+		// HB-0796: the cache ledger check, once per process, in its own folder beside the real cache
+		static_cast<void>(content_cache::self_test(m_context.content.directory()));
 #endif
 		// say never enters the log - it goes over the speaker's head instead, anchored to their entity
 		m_chat.m_on_say = [this](const hb::shared::net::chat_message& line) { m_say.speak(line); };
@@ -267,11 +269,40 @@ namespace hb::client
 #ifdef DEF_CLAUDE_TESTING
 		m_agent_flags_sent = 0; // HB-0723: a fresh link starts with no flags; sync_agent_flags re-sends once entered
 #endif
-		// Prime the content cache before the world_enter claim, so item and creature caches land first.
-		m_connection.queue(m_context.content
-		                       .build_request(std::string(hb::shared::net::cache_default_locale),
-		                                      cache_resources::world_enter)
-		                       .serialize());
+		// Ask for the ledger first (HB-0796); the world-entry claim follows it from on_cache_ledger, behind the sync
+		// for anything missing, so the item and creature caches still land before world_enter_response.
+		hb::shared::net::cache_ledger_request ledger_request;
+		ledger_request.locale = std::string(hb::shared::net::cache_default_locale);
+		m_connection.queue(ledger_request.serialize());
+		m_entry_claim_sent = false;
+		m_ledger_requested_at = std::chrono::steady_clock::now();
+		return true;
+	}
+
+	void in_game_screen::on_cache_ledger(const std::optional<hb::shared::net::cache_ledger>& ledger)
+	{
+		if (m_phase != phase::connecting || m_entry_claim_sent)
+		{
+			if (!m_late_ledger_logged)
+			{
+				hb::log::warning("cache ledger ignored: world entry is already past the cache phase");
+				m_late_ledger_logged = true;
+			}
+			return;
+		}
+		// an unreadable ledger skips the sync but still claims entry, so the server's own refusal explains a mismatch
+		if (ledger.has_value())
+		{
+			if (const auto wanted = m_context.content.reconcile(*ledger, content_cache::ledger_phase::world))
+			{
+				m_connection.queue(wanted->serialize());
+			}
+		}
+		else
+		{
+			hb::log::warning("cache ledger unreadable: entering the world without a cache sync");
+		}
+		m_entry_claim_sent = true;
 		// then the world-entry claim
 		hb::shared::net::world_enter_request request;
 		request.character = m_character;
@@ -279,13 +310,13 @@ namespace hb::client
 		request.build = hb::shared::net::make_build_token(hb::shared::net::world_enter_request::id,
 		                                                  m_context.session.build_window_offset);
 		m_connection.queue(request.serialize());
-		return true;
 	}
 
 	in_game_screen::~in_game_screen()
 	{
 		// the hook captures this; windows closing below must never call back into a half-destroyed screen
 		m_dialogs.set_on_modal_opened(nullptr);
+		m_dialogs.set_placement_sink(nullptr); // closing the windows below is not the player closing them: the layout stays
 		// a burning ground field's crackle is a LOOP the mixer holds by handle, and the spell layer is what
 		// stops it - so clear that first, or the fire would play on under the menu
 		m_spells.clear();
@@ -384,6 +415,7 @@ namespace hb::client
 		m_player.set_id(spawn.object_id);
 		m_player.set_direction(spawn.direction);
 		load_spell_slots(spawn.character_id, spawn.name); // HB-0633: this character's saved spell slots (0 = none kept)
+		apply_profile_layout();                           // HB-0787: and where it left its windows
 		m_archetype_id = spawn.archetype_id;  // HB-0629: the path chosen at the path NPC (0 = none yet)
 		m_player.set_tile(static_cast<std::int16_t>(spawn.x), static_cast<std::int16_t>(spawn.y));
 		m_player.start_action(game::entity_action::stand_peace);
@@ -858,8 +890,8 @@ namespace hb::client
 			return;
 		}
 		static_cast<void>(object_tint::load_object_art(m_context.target, m_context.archives, m_context.object_sprites,
-		                                               "sprites/objects"));
-		static_cast<void>(m_context.object_shadows.load(m_context.archives, "sprites/objects"));
+		                                               object_frames_group));
+		static_cast<void>(m_context.object_shadows.load(m_context.archives, object_frames_group));
 		// HB-0613: the tree wind frames ride the same fallback, decoded once for masks and sprites (HB-0173); a
 		// missing group leaves the trees static
 		if (m_context.tree_shadows.is_loaded())
@@ -1717,6 +1749,9 @@ namespace hb::client
 		m_ambient.update(step_seconds, ambient_in, m_context.audio);
 		m_effects.update(step_seconds); // advance + retire any live effect-preview instances
 		m_spells.update(step_seconds);  // advance + retire any in-flight spell projectiles
+		// HB-0794: subscribe to the statistics pushes only while the Statistics tab shows (before the feed below)
+		const auto* statistics_sheet = m_dialogs.find_as<character_sheet_dialog>(dialog_id::character_sheet);
+		reconcile_statistics_subscription(statistics_sheet != nullptr && statistics_sheet->statistics_tab_open());
 		// feed the open Character window the live appearance + equipped items each frame.
 		if (auto* sheet = m_dialogs.find_as<character_sheet_dialog>(dialog_id::character_sheet))
 		{
@@ -1769,6 +1804,14 @@ namespace hb::client
 				{hb::shared::net::cache_resource::professions, hb::shared::net::cache_resource::loc_profession});
 			sheet->set_professions(m_context.content, m_profession_skills,
 			                       professions_roster + m_profession_skills_revision);
+			sheet->set_statistics(m_statistics_received ? &m_statistics : nullptr, m_statistics_revision);
+			// Time played syncs server -> client once per login (display only; nothing goes back to the server)
+			const std::uint64_t statistics_now_ms = server_now_ms();
+			if (m_statistics_received && !m_statistics_clock.set && statistics_now_ms != 0)
+			{
+				m_statistics_clock = statistics_view::anchor_from(m_statistics, statistics_now_ms);
+			}
+			sheet->set_statistics_clock(m_statistics_clock, statistics_now_ms, m_statistics_received_ms, m_map_id);
 		}
 		// feed the open Skills window the roster + the character's masteries; it rebuilds only when either moved
 		if (auto* skills = m_dialogs.find_as<skills_dialog>(dialog_id::skills))
@@ -1900,6 +1943,12 @@ namespace hb::client
 			push_footprint_view(); // the Object Editor's tile count follows the fresh rows
 #endif
 		}
+#ifdef DEF_CLAUDE_TESTING
+		if (!m_legacy_footprints.empty() && m_map_objects.size() != m_legacy_fold_object_count)
+		{
+			fold_legacy_footprints(); // HB-0806: types resolve to their art as the objects stream in
+		}
+#endif
 		m_pickup_cooldown_seconds = std::max(0.0, m_pickup_cooldown_seconds - step_seconds); // pickup anti-spam
 		m_status_feed.update(step_seconds); // the status lines' ages, slides and fades (HB-0480)
 		m_pending_pickup_seconds = std::max(0.0, m_pending_pickup_seconds - step_seconds);
@@ -2551,6 +2600,8 @@ namespace hb::client
 #ifdef DEF_CLAUDE_TESTING
 				lap.split(frame_section::render_grass);
 #endif
+				// HB-0803: the ground-layer objects lie on the ground and its tint, under every mark, splash and sprite
+				draw_ground_layer_objects(target, extra_seconds);
 				// HB-0348: the teleport motes (and the aim patch's smoke) move on here; it draws once the occluder stamp exists
 				if (m_map_ready)
 				{
@@ -2838,6 +2889,8 @@ namespace hb::client
 #endif
 				draw_placement_ghost(target, extra_seconds);
 #ifdef DEF_CLAUDE_TESTING
+				draw_withheld_ghosts(target, extra_seconds);     // HB-0802: removed server objects, editor on
+				draw_dev_placement_ghost(target, extra_seconds); // HB-0802: the armed card, or the object being moved
 				lap.split(frame_section::render_sprites);
 				journal_bubble();
 #endif
@@ -3253,6 +3306,7 @@ namespace hb::client
 				{
 					draw_object_id_labels(target); // per-object display ids, same crisp UI overlay layer
 				}
+				draw_not_authored_labels(target); // HB-0802: every dev placement and override says so, editor on or not
 				lap.split(frame_section::render_overlays);
 #endif
 			}

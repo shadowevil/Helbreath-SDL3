@@ -14,6 +14,7 @@
 #include "dev_directory.h"
 #include "light_emitters.h"
 #include "object_animations.h"
+#include "object_draw_layers.h"
 #include "object_shadows.h"
 #include "object_tint.h"
 #include "loading_screen.h"
@@ -59,6 +60,7 @@ namespace hb::client
 		m_assets.emplace(asset_root / data_directory);
 #ifdef DEF_CLAUDE_TESTING
 		object_shadows::set_local_overlay_path(asset_root / dev_directory / object_shadows_local_file);
+		object_draw_layers::set_local_overlay_path(asset_root / dev_directory / object_draw_layers::local_file);
 #endif
 
 		// the emoji set is DATA the colour atlas bakes from, so it loads before the fonts; a failure costs the
@@ -223,12 +225,12 @@ namespace hb::client
 #endif
 			static_cast<void>(object_animations::load(m_assets->read_data(object_animations_path)));
 			static_cast<void>(object_shadows::load(m_assets->read_data(object_shadows_path)));
+			static_cast<void>(object_draw_layers::load(m_assets->read_data(object_draw_layers_path)));
 			static_cast<void>(map_environment::load(m_assets->read_data(map_environments_path)));
 			static_cast<void>(m_entity_registry.load_from_bytes(m_assets->read_data(entity_registry_path)));
 			static_cast<void>(sound_catalog::load(m_assets->read_data(sounds_path), m_assets->read_data(music_path)));
 			// what PLAYS each sound, kept apart from the catalog so a binding edit never touches the registry
 			static_cast<void>(sound_bindings::load(*m_assets));
-			m_content_cache->load(cache_resources::all);
 		}});
 		m_loading_stages.push_back(loading_stage{"loading.step_maps", [this, &target]()
 		{

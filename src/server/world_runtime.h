@@ -9,6 +9,7 @@
 #include "npc.h"
 #include "pending_entries.h"
 #include "persistence.h"
+#include "player_statistics.h"
 #include "recipe_catalog.h"
 #include "rock_spawner.h"
 #include "server_services.h"
@@ -176,6 +177,8 @@ namespace hb::server
 		// HB-0751: reads <assets>/data/holidays.json (a missing file is logged and means no holidays) and sets the
 		// active holiday for today; app.cpp calls it once at boot, before run().
 		void load_holiday_schedule(const std::filesystem::path& file);
+		// HB-0794: the player statistics' folder; run() then sweeps the files of characters that no longer exist.
+		void open_player_statistics(const std::filesystem::path& directory) { m_statistics.open(directory); }
 		// The holiday the world wears now: every world_enter_response carries it and holiday_changed announces a change.
 		[[nodiscard]] hb::shared::game::holiday active_holiday() const;
 		// For the /holiday command: force a holiday over the schedule, or nullopt to return to it. Re-evaluates at once
@@ -859,6 +862,16 @@ namespace hb::server
 			std::int64_t level_gold_owed = 0;
 			// HB-0790: the earliest m_now_seconds the next traveler_level_cap notice may go to this session (a relog resets it).
 			double next_traveler_cap_notice_seconds = 0.0;
+			// HB-0794: the statistics session this connection's world entry started (0 = none); its logout ends only that.
+			std::uint64_t statistics_session_id = 0;
+			// HB-0794: the owner's Statistics tab is open (statistics_request 1); pushes run only while it is. Ended by
+			// statistics_request 0 and by leaving the world.
+			bool statistics_subscribed = false;
+			// A snapshot is owed whatever moved: a subscribe inside the rate limit, or one waiting for the lifetime read.
+			bool statistics_owed = false;
+			// The view revision the owner last received, and when (monotonic seconds; < 0 = never).
+			std::uint64_t statistics_sent_revision = 0;
+			double statistics_sent_at = -1.0;
 			// Pre-entry watchdog: a FIXED deadline from accept, never refreshed; only enter_request_received
 			// retires it.
 			double accepted_at_seconds = 0.0;
@@ -1205,6 +1218,8 @@ namespace hb::server
 			// HB-0395: the script host its item instances live in, set as it enters the world (on_map_entered) so the
 			// static item points can reach it; null before that, when they build nothing.
 			scripts::script_host* item_scripts = nullptr;
+			// HB-0796: the locale this session's cache is served in (the ledger's served locale); cache pushes follow it
+			std::string cache_locale = std::string(hb::shared::net::cache_default_locale);
 #ifdef DEF_CLAUDE_TESTING
 			// HB-0399 measurement; LAST, so the positional client_session{...} inits keep their meaning
 			traffic_watch traffic;
@@ -1789,6 +1804,9 @@ namespace hb::server
 		// Answers the client's cache hash-validation (loc_item/effect/map/creature). Stateless, so it is served
 		// before OR after world entry.
 		void handle_cache_sync(client_session& session, const hb::shared::net::cache_sync_request& request);
+		// HB-0796: answers with every resource id + hash served for the locale (chat_commands at this session's hash),
+		// and remembers the served locale for the session's cache pushes. Stateless like the sync: before OR after entry.
+		void handle_cache_ledger(client_session& session, const hb::shared::net::cache_ledger_request& request);
 		// HB-0555: one answer as several responses, each under the payload cap; a resource over the cap alone is
 		// logged and left out.
 		[[nodiscard]] static std::vector<hb::shared::net::cache_sync_response> split_cache_sync_response(
@@ -1969,6 +1987,29 @@ namespace hb::server
 		// Reads what every stored character holds (highest stat, stat total, level): the floor a reload may not
 		// lower a cap below. Boot only.
 		void seed_held_maxima(hb::shared::db::database& player);
+		// HB-0794: the boot sweep - the statistics files of characters not in hb_player.characters go. Boot only.
+		void sweep_player_statistics(hb::shared::db::database& player);
+		// HB-0794: a player's melee swing or arrow, landed or not, into its statistics.
+		void statistics_note_strike(const client_session& attacker, bool landed, bool critical);
+		// HB-0794: HP a blow took, into the attacker's dealt and the victim's taken counters. `victim_creature_id` is
+		// the creature's type for a creature victim, 0 for a player.
+		void statistics_note_harm(const health_source& source, const client_session* victim_player, int victim_creature_id,
+		                      int hp_lost, bool self_inflicted);
+		// HB-0794: a debit of `amount` of a currency, counted as gold spent when the currency is gold. Beside each
+		// apply_gold_debit, which is static and cannot reach the statistics.
+		void statistics_note_gold_spent(const client_session& session, int currency_item_id, std::int64_t amount);
+		// HB-0794: a player death by its killing blow's cause.
+		void statistics_note_death(const client_session& victim, const health_source& source, bool self_inflicted);
+		// HB-0794 statistics_request: the Statistics tab opened (a snapshot now, at most one per push interval) or
+		// closed (the pushes stop). Any other value is refused.
+		void handle_statistics_request(client_session& session, const hb::shared::net::statistics_request& request,
+		                               double now);
+		// One statistics_snapshot to the owner, unless `owed` is false and nothing moved since the last; a session
+		// whose lifetime read has not landed stays owed. False when nothing was sent.
+		bool send_statistics_snapshot(client_session& session, double now);
+		// The bundled pass: every push_seconds one snapshot per subscriber whose statistics moved (or is owed); between
+		// passes only the owed ones a lifetime read just reached.
+		void flush_statistics_pushes(double now);
 		// Asks the config watcher on its own timer and swaps in what it returns.
 		void poll_config_reload(double now);
 		// --- the script files and text (HB-0395; world_runtime.cpp) ---
@@ -4466,6 +4507,8 @@ namespace hb::server
 		[[nodiscard]] static bool self_test_cache_update_batch();
 		// HB-0555: a ~75 KB cache_sync answer splits into parts under the cap, every resource kept once.
 		[[nodiscard]] static bool self_test_cache_sync_split();
+		// HB-0796: cache_ledger_request / cache_ledger ids, byte layout, round trip, and every refusal.
+		[[nodiscard]] static bool self_test_cache_ledger_wire();
 #ifdef DEF_CLAUDE_TESTING
 		// HB-0478: the wire, the shared parser's order, the per-role blob, resolve (a gated command answers byte for
 		// byte as a missing one), the link step and the audit statement.
@@ -4501,6 +4544,10 @@ namespace hb::server
 		[[nodiscard]] static bool self_test_debug_teleport_table(hb::shared::db::database& world, map_service& maps);
 		// HB-0751: holiday_changed reaches entered sessions alone and only on a change; every /holiday branch.
 		[[nodiscard]] static bool self_test_holidays(hb::shared::db::database& world, map_service& maps);
+		// HB-0794: the player statistics - taps, session close, replayed close, crash close, the kept-sessions cap, play
+		// time, the boot sweep and the file round trip, on files under .claude/scratch/server; then the 0x023B / 0x023C
+		// wire, the owner's view (file + handed over + unflushed) and the Statistics tab's push rules.
+		[[nodiscard]] static bool self_test_player_statistics(hb::shared::db::database& world, map_service& maps);
 		// HB-0732: the spell_forgotten wire; the bot grant (role, resolve, blob, its re-send) and its target guard;
 		// /setlevel caps and resets, /setstats bounds and budget, /learnspell gates, force and all, /forgetspell.
 		[[nodiscard]] static bool self_test_gm_character_commands(hb::shared::db::database& world, map_service& maps);
@@ -5906,10 +5953,11 @@ namespace hb::server
 		// and pushes what changed (HB-0253). A refused catalog keeps its cache resources back.
 		void apply_cache_sweep(hb::shared::net::cache_service::rebuilt_set rebuilt, content_build content,
 		                       const std::string& reason, const migration_outcome& migrations);
-		// Sends one changed cache resource to every connected client.
-		void push_cache_update(const hb::shared::net::cache_update& update);
-		// A sweep's changed resources: one as cache_update, more as cache_update_batch, split under the payload cap.
-		void push_cache_updates(const std::vector<hb::shared::net::cache_update>& updates);
+		// Sends one changed cache resource to the connected clients served in `locale`.
+		void push_cache_update(const hb::shared::net::cache_update& update, const std::string& locale);
+		// A sweep's changed resources per locale: each session gets its locale's list, one as cache_update, more as
+		// cache_update_batch, split under the payload cap.
+		void push_cache_updates(const hb::shared::net::cache_service::locale_updates& updates);
 		// On the cache reader: applies new hb_world, then hb_gamedata data migrations, logging each verdict.
 		static migration_outcome apply_new_data_migrations(hb::shared::db::connection& connection,
 		                                                   const std::filesystem::path& assets_dir);
@@ -5947,7 +5995,7 @@ namespace hb::server
 		void refresh_object_catalog();
 		// Cache resources 7 and 8 serialized from the catalog the maps apply, so a client is served exactly what the
 		// server enforces; the updates whose hash moved, for the caller to push.
-		[[nodiscard]] std::vector<hb::shared::net::cache_update> supply_object_catalog_cache();
+		[[nodiscard]] hb::shared::net::cache_service::locale_updates supply_object_catalog_cache();
 		// Which open NPC windows a reload made stale; `conversations` is every open interaction, shops included.
 		struct stale_npc_windows
 		{
@@ -5969,6 +6017,7 @@ namespace hb::server
 		scripts::script_settings_files m_script_settings{m_script_strings}; // scripts/<stem>.json, polled
 		scripts::script_state_store m_script_state;          // scripts/metadata/<stem>.state.json, its writer
 		double m_last_script_settings_poll_seconds = 0.0;
+		player_statistics_store m_statistics; // HB-0794: data/statistics/players/<character_id>.json, its writer
 		map_service& m_maps;
 		creature_service& m_creatures; // static creature templates + spawn definitions
 		item_service& m_items;         // static base item definitions (resolves item_id -> display_id at entry)
@@ -6037,6 +6086,7 @@ namespace hb::server
 		player_tuning m_player_tuning;     // the arrival grace
 		chat_tuning m_chat_tuning;         // the chat rate limit
 		script_tuning m_script_tuning;     // the script state write cadence
+		statistics_tuning m_statistics_tuning;     // HB-0794: the player statistics' flush cadence and kept sessions
 		summon_tuning m_summon_tuning;     // how long a summon lasts
 		city_hall_tuning m_city_hall_tuning; // HB-0519: the engagement switch cooldown
 		hb::shared::game::shop_rates m_shop_rates; // shop prices, the per-mille numbers world_rules sends
@@ -6107,6 +6157,7 @@ namespace hb::server
 		// Preload tickets waiting on their barrier; a preload_cancel removes one so its completion reserves nothing.
 		std::unordered_set<std::string> m_deferred_preloads;
 		double m_last_durability_flush_seconds = 0.0; // monotonic time of the last dirty-durability flush
+		double m_last_statistics_push_seconds = 0.0;  // HB-0794: monotonic time of the last bundled statistics pass
 
 		// --- the spell beat schedule in flight ---
 		// Casts whose beats are still arriving (spells.md 4.4a); short-lived, retired by advance_pending_casts.

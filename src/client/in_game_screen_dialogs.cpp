@@ -8,10 +8,12 @@
 #include "shared/game/tile_geometry.h"
 #include "shared/net/protocol.h"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <string>
 #include <string_view>
 #include <utility>
 
@@ -20,6 +22,49 @@
 
 namespace hb::client
 {
+	namespace
+	{
+		// The windows a profile remembers (HB-0787): where they sit, and whether they were open. The minimap's
+		// open state follows its Game setting, so only its corner is kept; the chat dialog's size rides its place.
+		constexpr std::array<dialog_id, 6> profile_windows = {dialog_id::inventory, dialog_id::character_sheet,
+		                                                      dialog_id::spell_book, dialog_id::skills,
+		                                                      dialog_id::chat,       dialog_id::minimap};
+	} // namespace
+
+	void in_game_screen::apply_profile_layout()
+	{
+		m_dialogs.set_placement_sink(nullptr); // restoring is not the player moving anything
+		m_dialogs.forget_placements();         // a previous character's places must not leak into this one
+		const character_profile::profile_layout& saved = m_profile.layout();
+		for (const dialog_id id : profile_windows)
+		{
+			const auto found = saved.windows.find(std::string(dialog_id_name(id)));
+			if (found == saved.windows.end())
+			{
+				continue;
+			}
+			const character_profile::window_layout& window = found->second;
+			m_dialogs.seed_placement(id, window.x, window.y, window.width, window.height);
+			if (window.open && id != dialog_id::minimap && !m_dialogs.is_open(id))
+			{
+				m_dialogs.open(id);
+			}
+		}
+		m_chat.restore_log_size(saved.chat_log.width, saved.chat_log.height);
+		m_chat.set_log_size_sink([this](int width, int height) { m_profile.set_chat_log({width, height}); });
+		m_dialogs.set_placement_sink([this](dialog_id id, const dialog_manager::placement_report& placed)
+		                             { report_window_placement(id, placed); });
+	}
+
+	void in_game_screen::report_window_placement(dialog_id id, const dialog_manager::placement_report& placed)
+	{
+		if (std::find(profile_windows.begin(), profile_windows.end(), id) == profile_windows.end())
+		{
+			return;
+		}
+		m_profile.set_window(dialog_id_name(id), {placed.open, placed.x, placed.y, placed.width, placed.height});
+	}
+
 	void in_game_screen::register_dialogs()
 	{
 		// the registry is the explicit gate: only these ids can ever be opened, and each factory is the single
@@ -35,7 +80,24 @@ namespace hb::client
 		                                yes_no_spec{dialog_id::footprint_clear_confirm, "object_editor.clear_title",
 		                                             "object_editor.clear_yes", "object_editor.clear_no", {}},
 		                                [this](bool confirmed, bool) { on_footprint_clear_confirm(confirmed); }); });
-		m_footprint_overrides.load(m_context.asset_root / dev_directory / object_footprints_local_file);
+		m_legacy_footprints.load(m_context.asset_root / dev_directory / object_footprints_local_file);
+		m_legacy_fold_object_count = 0;
+		m_legacy_warned.clear();
+		m_display_unsaved = false;
+		retire_legacy_footprints(); // an empty (or absent) legacy file has nothing to fold
+		m_display_footprints.load(m_context.asset_root / dev_directory / object_display_footprints_local_file);
+		// HB-0802: the dev placements (injected once the map is ready) and the pivot overrides (applied to the art now)
+		m_dev_placements.load(m_context.asset_root / dev_directory / object_placements_local_file);
+		m_dev_injected_map.reset();
+		m_spawn_overrides.load(m_context.asset_root / dev_directory / object_spawn_overrides_local_file); // as they stream
+		m_pivot_overrides.load(m_context.asset_root / dev_directory / object_pivots_local_file);
+		m_unsaved_pivots.clear();
+		m_saved_pivot_ids.clear();
+		for (const pivot_override& entry : m_pivot_overrides.entries())
+		{
+			m_saved_pivot_ids.insert(entry.display_id);
+		}
+		apply_pivot_overrides();
 		m_dialogs.register_dialog(dialog_id::tile_editor, [this]() { return make_tile_editor_dialog(); });
 		m_dialogs.register_dialog(dialog_id::tile_clear_confirm, [this]()
 		                          { return std::make_unique<yes_no_dialog>(

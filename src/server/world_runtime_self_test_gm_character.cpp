@@ -10,6 +10,7 @@
 #include "chat_commands/cmd_set_stats.h"
 
 #include "shared/game/chat_command_parse.h"
+#include "shared/util/hash.h"
 #include "shared/util/self_test.h"
 
 #include <algorithm>
@@ -463,6 +464,75 @@ namespace hb::server
 		          sim.command_role(bot, id_of(chat_command_id::create_item)) == game::player_role_level,
 		      "bot grant: the flag off re-sends the list and the grant ends");
 		bot.bot = true;
+
+		// --- the cache ledger (HB-0796): chat_commands carries THIS session's hash, the one a sync answers with ---
+		{
+			const std::size_t ledger_mark = bot.conn.queued_bytes().size();
+			sim.handle_cache_ledger(bot, net::cache_ledger_request{.locale = "xxXX"});
+			std::optional<net::cache_ledger> sent_ledger;
+			for (const net::message& queued : self_test_queued_messages(bot, ledger_mark))
+			{
+				if (peek_message_id(queued) == net::message_id::cache_ledger)
+				{
+					sent_ledger = net::cache_ledger::deserialize(queued);
+				}
+			}
+			const std::vector<std::uint8_t> bot_commands = sim.chat_commands_blob(bot);
+			net::cache_sync_request commands_sync;
+			commands_sync.resources.push_back(
+				{.resource = static_cast<std::uint16_t>(net::cache_resource::chat_commands), .client_hash = 0});
+			const std::size_t sync_mark = bot.conn.queued_bytes().size();
+			sim.handle_cache_sync(bot, commands_sync);
+			std::uint64_t sync_hash = 0;
+			for (const net::message& queued : self_test_queued_messages(bot, sync_mark))
+			{
+				const std::optional<net::cache_sync_response> reply = net::cache_sync_response::deserialize(queued);
+				if (reply.has_value() && !reply->resources.empty())
+				{
+					sync_hash = reply->resources.front().server_hash;
+				}
+			}
+			const std::uint64_t commands_hash = hb::shared::util::fnv1a_64(std::span<const std::uint8_t>(bot_commands));
+			check(sent_ledger.has_value() && !sent_ledger->resources.empty() &&
+			          sent_ledger->locale == net::cache_default_locale && bot.cache_locale == net::cache_default_locale &&
+			          sent_ledger->resources.back().resource ==
+			              static_cast<std::uint16_t>(net::cache_resource::chat_commands) &&
+			          sent_ledger->resources.back().hash == commands_hash && sync_hash == commands_hash,
+			      "cache ledger: chat_commands carries the session's own hash, equal to its cache_sync answer");
+		}
+
+		// --- cache pushes follow each session's locale (HB-0796) ---
+		{
+			constexpr std::uint16_t english_resource = static_cast<std::uint16_t>(net::cache_resource::loc_item);
+			constexpr std::uint16_t french_resource = static_cast<std::uint16_t>(net::cache_resource::loc_map);
+			const std::string french_locale = "frFR";
+			net::cache_service::locale_updates lists;
+			lists[std::string(net::cache_default_locale)].push_back({.resource = english_resource, .server_hash = 1, .bytes = {1}});
+			lists[french_locale].push_back({.resource = french_resource, .server_hash = 2, .bytes = {2}});
+			bot.cache_locale = std::string(net::cache_default_locale); // never sent a ledger request
+			player.cache_locale = french_locale;
+			const std::size_t bot_mark = bot.conn.queued_bytes().size();
+			const std::size_t player_mark = player.conn.queued_bytes().size();
+			sim.push_cache_updates(lists);
+			const auto resources_of = [](const std::vector<net::message>& queued)
+			{
+				std::vector<std::uint16_t> found;
+				for (const net::message& message : queued)
+				{
+					const std::optional<net::cache_update> update = net::cache_update::deserialize(message);
+					if (update.has_value())
+					{
+						found.push_back(update->resource);
+					}
+				}
+				return found;
+			};
+			const std::vector<std::uint16_t> bot_got = resources_of(self_test_queued_messages(bot, bot_mark));
+			const std::vector<std::uint16_t> player_got = resources_of(self_test_queued_messages(player, player_mark));
+			check(bot_got == std::vector<std::uint16_t>{english_resource} &&
+			          player_got == std::vector<std::uint16_t>{french_resource},
+			      "cache push: each session gets only its own locale's list, and a session that never asked gets the default's");
+		}
 
 		// --- the commands, run as the parser hands them over ---
 		chat_commands::chat_command_context gm_context{sim, gm_character, 0, game::gm_role_level, gm.name};

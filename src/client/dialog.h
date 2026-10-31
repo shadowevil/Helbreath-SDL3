@@ -552,6 +552,25 @@ namespace hb::client
 
 		void close_by_id(dialog_id id);
 		[[nodiscard]] dialog* find(dialog_id id);
+
+		// Where a window stands, as reported to the placement sink: open or closed, its top-left and (resizable windows
+		// only, else 0) its panel size, logical px.
+		struct placement_report
+		{
+			bool open = false;
+			int x = 0;
+			int y = 0;
+			int width = 0;
+			int height = 0;
+		};
+		using placement_sink = std::function<void(dialog_id, const placement_report&)>;
+		// Told when a window opens, closes, or a move or resize ends (never per frame); popups are not reported. The
+		// owner decides what to keep. A null sink reports nothing.
+		void set_placement_sink(placement_sink sink) { m_placement_sink = std::move(sink); }
+		// Where `id` next opens (clamped on-screen at that open); replaces this session's memory of it.
+		void seed_placement(dialog_id id, int x, int y, int width, int height);
+		// Drops every remembered place, so the next open of each window uses its own default.
+		void forget_placements() { m_last_placement.clear(); }
 		// Typed find: the registry maps an id to exactly one concrete type, so this downcast is safe by
 		// construction. The per-frame "feed the open dialog" sites use it instead of find() + static_cast.
 		template <class T>
@@ -659,11 +678,12 @@ namespace hb::client
 		// Records where a closing window sat, so it reopens there - only once it has been placed; a window closed
 		// before its first draw never ran on_open, and its unplaced (0,0) would pin the next open to the corner.
 		void remember_placement(const dialog& window);
-		// Writes a resizable window's position and size into client.json's game section (a drag or resize ended, or it
-		// closed); a fixed window has nothing to write.
-		void persist_geometry(const dialog& window, screen_context& ctx);
-		// Where this window was last left: this session's record, else (a resizable window) client.json's.
-		[[nodiscard]] saved_placement recall_placement(const dialog& window, const screen_context& ctx) const;
+		// Tells the placement sink where `window` stands now (a drag or resize ended, it opened, or it closed).
+		void report_placement(const dialog& window, bool open) const;
+		// Closes `id`; `announce` false is the quiet close of a re-open, whose new instance reports itself.
+		void retire(dialog_id id, bool announce);
+		// Where this window was last left this session (or was seeded).
+		[[nodiscard]] saved_placement recall_placement(const dialog& window) const;
 		void raise(std::size_t index);
 		void reap();
 		[[nodiscard]] dialog* topmost_capturing();
@@ -709,6 +729,7 @@ namespace hb::client
 		screen_context* m_ctx = nullptr;
 		int m_drag_floor = no_drag_floor;
 		std::unordered_map<dialog_id, saved_placement> m_last_placement;
+		placement_sink m_placement_sink;
 	};
 
 } // namespace hb::client

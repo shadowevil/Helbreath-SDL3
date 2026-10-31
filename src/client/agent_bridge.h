@@ -97,6 +97,7 @@ namespace hb::client
 			reload_lights,
 			light_clock,
 			press_bench,
+			set_tab_width_cap,
 			unknown,
 		};
 		static constexpr auto command_names = std::to_array<std::pair<std::string_view, command>>({
@@ -137,6 +138,7 @@ namespace hb::client
 			{"reload_lights", command::reload_lights},
 			{"light_clock", command::light_clock},
 			{"press_bench", command::press_bench},
+			{"set_tab_width_cap", command::set_tab_width_cap},
 		});
 
 		// Agent key names -> the client key_code vocabulary (events.h); the same tokens client.json's hotkeys use.
@@ -420,6 +422,9 @@ namespace hb::client
 		// set_item_tint {display_id?, mode?: "luminance" | "add", rgb: [r, g, b] | "off"} (HB-0441, HB-0569): forces an item display's tint (every
 		// display when display_id is omitted) until "off", so the recolor can be seen before items carry colours.
 		static void run_set_item_tint(const json& args, json& result, std::string& error);
+		// set_tab_width_cap {width?}: caps the width every dialog's tab strip may use (logical px), so the overflow
+		// arrows can be exercised with today's dialogs; omit width to lift the cap.
+		static void run_set_tab_width_cap(const json& args, json& result, std::string& error);
 		// A held-modifier latch OR-ed over the hardware: false releases it, omitted keeps it.
 		static void run_modifiers(const json& args, game& active_game, json& result, std::string& error);
 

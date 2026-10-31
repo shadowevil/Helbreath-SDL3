@@ -22,60 +22,6 @@
 namespace hb::client
 {
 
-	// The cache resources each loading phase fetches (plans/partial/cache-system.md): char-select from the login
-	// server, world-enter from the world server; one list for both send sites and the startup disk load.
-	namespace cache_resources
-	{
-		inline constexpr std::array<hb::shared::net::cache_resource, 5> char_select = {
-			hb::shared::net::cache_resource::archetype_presets, hb::shared::net::cache_resource::loc_archetype,
-			// loc_map too, for the character cards' map names; world_enter keeps it for a direct-to-world path
-			hb::shared::net::cache_resource::loc_map,
-			// the appearance palette (HB-0442): the cards and character create draw and pick from it
-			hb::shared::net::cache_resource::appearance_colors,
-			// HB-0544: animation timings + the hair roster, before any entity is built
-			hb::shared::net::cache_resource::animation};
-		inline constexpr std::array<hb::shared::net::cache_resource, 28> world_enter = {
-			hb::shared::net::cache_resource::items, hb::shared::net::cache_resource::creatures,
-			hb::shared::net::cache_resource::npc_dialogue, hb::shared::net::cache_resource::spells,
-			hb::shared::net::cache_resource::status_effects, hb::shared::net::cache_resource::object_footprints,
-			hb::shared::net::cache_resource::gameobject_interactions, hb::shared::net::cache_resource::loc_item,
-			hb::shared::net::cache_resource::loc_effect, hb::shared::net::cache_resource::loc_map,
-			hb::shared::net::cache_resource::loc_creature, hb::shared::net::cache_resource::loc_dialogue,
-			hb::shared::net::cache_resource::loc_spell, hb::shared::net::cache_resource::loc_status,
-			hb::shared::net::cache_resource::script_strings, hb::shared::net::cache_resource::appearance_colors,
-			// HB-0478: the caller's own command list and its strings (empty for a player below the role)
-			hb::shared::net::cache_resource::chat_commands, hb::shared::net::cache_resource::loc_chat_command,
-			// HB-0489: the mastery roster and its strings
-			hb::shared::net::cache_resource::masteries, hb::shared::net::cache_resource::loc_mastery,
-			hb::shared::net::cache_resource::animation,
-			// HB-0629: the paths (the path dialog) and their names, which the world serves at entry too
-			hb::shared::net::cache_resource::archetypes, hb::shared::net::cache_resource::loc_archetype,
-			// HB-0645: the profession roster (the Professions tab, the trainer offering) and its names
-			hb::shared::net::cache_resource::professions, hb::shared::net::cache_resource::loc_profession,
-			// HB-0661: the recipes (the cooking station window); names ride loc_item
-			hb::shared::net::cache_resource::recipes,
-			// HB-0666: every localization namespace no other slice claims (gameobject names today)
-			hb::shared::net::cache_resource::loc_other,
-			// HB-0757: the server-owned tile flags per map (the no-damage plane)
-			hb::shared::net::cache_resource::map_tile_flags};
-		inline constexpr std::array<hb::shared::net::cache_resource, 29> all = {
-			hb::shared::net::cache_resource::archetype_presets, hb::shared::net::cache_resource::loc_archetype,
-			hb::shared::net::cache_resource::items, hb::shared::net::cache_resource::creatures,
-			hb::shared::net::cache_resource::npc_dialogue, hb::shared::net::cache_resource::spells,
-			hb::shared::net::cache_resource::status_effects, hb::shared::net::cache_resource::object_footprints,
-			hb::shared::net::cache_resource::gameobject_interactions, hb::shared::net::cache_resource::loc_item,
-			hb::shared::net::cache_resource::loc_effect, hb::shared::net::cache_resource::loc_map,
-			hb::shared::net::cache_resource::loc_creature, hb::shared::net::cache_resource::loc_dialogue,
-			hb::shared::net::cache_resource::loc_spell, hb::shared::net::cache_resource::loc_status,
-			hb::shared::net::cache_resource::script_strings, hb::shared::net::cache_resource::appearance_colors,
-			hb::shared::net::cache_resource::chat_commands, hb::shared::net::cache_resource::loc_chat_command,
-			hb::shared::net::cache_resource::masteries, hb::shared::net::cache_resource::loc_mastery,
-			hb::shared::net::cache_resource::animation, hb::shared::net::cache_resource::archetypes,
-			hb::shared::net::cache_resource::professions, hb::shared::net::cache_resource::loc_profession,
-			hb::shared::net::cache_resource::recipes, hb::shared::net::cache_resource::loc_other,
-			hb::shared::net::cache_resource::map_tile_flags};
-	} // namespace cache_resources
-
 	// The key -> text table merged from the loc_* resources; resolve() falls back to the raw internal name, so
 	// un-localized server content stays visibly raw instead of blank.
 	class content_localization
@@ -109,13 +55,28 @@ namespace hb::client
 		// it keep every blob in memory only - no directory, no disk read, no disk write. Default off.
 		static void set_memory_only(bool memory_only) { s_memory_only = memory_only; }
 		[[nodiscard]] bool memory_only() const { return m_memory_only; }
+		[[nodiscard]] const std::filesystem::path& directory() const { return m_directory; }
+		// a cache file is `<hash:016x>` + this
+		static constexpr std::string_view cache_file_extension = ".bin";
+#ifdef DEF_CLAUDE_TESTING
+		// HB-0796: the ledger check on a scratch folder (created and removed here); logs each check, true when all pass
+		// (once per process; a random folder under `scratch_base`; skipped in memory-only mode)
+		static bool self_test(const std::filesystem::path& scratch_base);
+#endif
 
-		// once at startup: last session's persisted blobs, so a returning client holds content before connecting
-		void load(std::span<const hb::shared::net::cache_resource> resources);
+		// which loading phase a ledger came from (HB-0796): the sweep waits for the world's, after a login ledger
+		enum class ledger_phase : std::uint8_t
+		{
+			login,
+			world,
+		};
 
-		// the handshake offer: each resource with the hash of the bytes held (0 = none cached), for one locale
-		[[nodiscard]] hb::shared::net::cache_sync_request build_request(
-			std::string locale, std::span<const hb::shared::net::cache_resource> resources) const;
+		// Checks a server ledger against what is held: a resource whose held bytes hash to the ledger's hash is kept,
+		// else the file named by that hash is adopted from disk when its bytes hash to its name (a mismatched file is
+		// deleted), else the resource is wanted. Returns the ONE cache_sync_request for everything wanted (hash 0, in
+		// the ledger's served locale), or nullopt when nothing is. A world ledger also runs the sweep.
+		[[nodiscard]] std::optional<hb::shared::net::cache_sync_request> reconcile(
+			const hb::shared::net::cache_ledger& ledger, ledger_phase phase);
 
 		// a handshake answer: stores every changed resource and rebuilds the views that read them; true if any changed
 		bool apply(const hb::shared::net::cache_sync_response& response);
@@ -219,6 +180,8 @@ namespace hb::client
 			std::uint32_t gameobject_id) const;
 		// HB-0655: true when the type never goes see-through behind the player (false when unlisted or not yet cached)
 		[[nodiscard]] bool object_no_see_through(std::uint32_t gameobject_id) const;
+		// HB-0794: a map's raw internal name (the loc_map key) by its hb_world id, or nullptr: unknown, or not delivered
+		[[nodiscard]] const std::string* map_name_of(std::uint32_t map_id) const;
 		// HB-0757: the server-owned flagged tiles of one map, by the map's OWN id; empty when none or not cached
 		[[nodiscard]] std::span<const hb::shared::net::map_tile_flag_cache_row> map_tile_flags_of(
 			std::uint32_t map_id) const;
@@ -232,9 +195,21 @@ namespace hb::client
 		};
 
 		// resource storage
-		// store one resource's bytes (memory + disk) under their fnv1a `hash`; false, storing nothing, when the
-		// bytes held already hash the same
-		bool store(hb::shared::net::cache_resource resource, std::vector<std::uint8_t> bytes, std::uint64_t hash);
+		// store one resource's bytes (memory, and disk when `persist`) under their fnv1a `hash`; false, storing
+		// nothing, when the bytes held already hash the same. The replaced bytes' file goes unless another held
+		// resource shares its hash.
+		bool store(hb::shared::net::cache_resource resource, std::vector<std::uint8_t> bytes, std::uint64_t hash,
+		           bool persist = true);
+		// the file for `hash` goes, unless a held resource still has that hash; no-op in memory-only mode
+		void release_file(std::uint64_t hash);
+		// loads `<hash>.bin` into `resource` when it exists and its bytes hash to its name; a file that does not is
+		// deleted. True when the resource now holds `hash`.
+		bool adopt_from_disk(hb::shared::net::cache_resource resource, std::uint64_t hash);
+		// deletes every `*.bin` that is neither held nor named by a ledger seen this process (the old guid files);
+		// only once a login ledger was also seen, so a direct-to-world session never sweeps. Returns files deleted.
+		std::size_t sweep();
+		// a file stem the cache itself writes: 16 hex digits, or the retired guid shape
+		[[nodiscard]] static bool is_cache_file_stem(std::string_view stem);
 		// stamp these resources with a new generation and rebuild the views read from them, the merged localization
 		// once however many of its slices changed
 		void rebuild_views(std::span<const hb::shared::net::cache_resource> changed);
@@ -250,6 +225,7 @@ namespace hb::client
 		void rebuild_gameobject_interactions();
 		void rebuild_object_footprints();
 		void rebuild_map_tile_flags();
+		void rebuild_map_roster();
 		void rebuild_appearance_colors();
 		void rebuild_animation();
 		void rebuild_npc_dialogue();
@@ -260,17 +236,15 @@ namespace hb::client
 		void rebuild_recipes();
 		// the bytes held for a resource, or nullptr
 		[[nodiscard]] const std::vector<std::uint8_t>* bytes_of(hb::shared::net::cache_resource resource) const;
-		[[nodiscard]] std::filesystem::path path_of(hb::shared::net::cache_resource resource) const;
+		// the file holding bytes that hash to `hash`: `<hash:016x>.bin`
+		[[nodiscard]] std::filesystem::path path_of(std::uint64_t hash) const;
 
 		// resource identity and disk I/O
 		// the per-locale key -> text slices (net::is_localized_cache_resource, protocol.h) merged into one
 		// table; script_strings is per locale too but keyed by id, so it is not one of them
 		[[nodiscard]] static bool is_key_text_slice(hb::shared::net::cache_resource resource);
-		// a human-readable label for a resource, used ONLY in log lines (the on-disk name is opaque, see file_id)
+		// a human-readable label for a resource, used ONLY in log lines (the on-disk name is its content hash)
 		[[nodiscard]] static std::string_view resource_label(hb::shared::net::cache_resource resource);
-		// the opaque on-disk file name: a GUID-shaped value derived from the resource id, so the folder never
-		// advertises which file holds what
-		[[nodiscard]] static std::string file_id(hb::shared::net::cache_resource resource);
 		// read a whole binary file; nullopt when it does not exist / cannot be read
 		[[nodiscard]] static std::optional<std::vector<std::uint8_t>> read_file(const std::filesystem::path& path);
 		// write a whole binary file (overwrite); returns false on any failure (logged by the caller)
@@ -283,17 +257,18 @@ namespace hb::client
 			return a.sort_order < b.sort_order;
 		}
 
-		static constexpr std::string_view cache_file_extension = ".bin";
-		// file_id's seed, and the GUID layout (8-4-4-4-12 hex digits) its two 64-bit hashes are cut into
-		static constexpr std::string_view file_id_seed = "hb.cache.resource.v1.";
-		static constexpr std::string_view file_id_salt = ".salt";
-		static constexpr int guid_first_shift = 32;
-		static constexpr int guid_second_shift = 16;
-		static constexpr int guid_fourth_shift = 48;
-		static constexpr std::uint64_t guid_last_mask = 0xffffffffffffULL;
+		static constexpr std::size_t hash_digits = 16; // a u64 as hex
+		static constexpr std::size_t legacy_guid_length = 36; // 8-4-4-4-12 hex digits and four dashes
+		static constexpr std::array<std::size_t, 4> legacy_guid_dashes{8, 13, 18, 23}; // where those dashes sit
 
 		inline static bool s_memory_only = false;
 		bool m_memory_only = false; // s_memory_only as it stood at construction
+		bool m_login_ledger_seen = false; // the sweep runs only after a login ledger AND a world ledger
+		// every ledger hash seen this process: the sweep keeps these files
+		std::unordered_set<std::uint64_t> m_ledger_hashes;
+		// resources whose served bytes did not hash to the server's claim, by the claimed hash: not re-fetched while
+		// the ledger keeps naming that hash
+		std::map<hb::shared::net::cache_resource, std::uint64_t> m_unmatched;
 		bool m_animation_rejected_logged = false; // a bad animation blob warns once
 		std::filesystem::path m_directory;
 		std::map<hb::shared::net::cache_resource, blob> m_blobs;
@@ -329,6 +304,7 @@ namespace hb::client
 		std::unordered_set<std::uint32_t> m_no_see_through_objects;
 		// tile flags by the map's own hb_world id (HB-0757)
 		std::unordered_map<std::uint32_t, std::vector<hb::shared::net::map_tile_flag_cache_row>> m_map_tile_flags;
+		std::unordered_map<std::uint32_t, std::string> m_map_names; // map_roster: id -> raw internal name (HB-0794)
 		std::uint64_t m_generation = 0; // bumped on each rebuild_views, the stamp generation_of reports
 	};
 

@@ -1,0 +1,24 @@
+{
+  "id": "HB-0806",
+  "summary": "Footprint editor edits by display id for every object",
+  "status": "in_review",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    7,
+    4,
+    8
+  ],
+  "author": "user",
+  "created": "2026-10-31T04:32:48Z",
+  "updated": "2026-10-31T06:09:03Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0802"
+    ]
+  },
+  "body": "User rule (2026-10-30): \"The footprint edits the display id - not the gameobject. The footprints are just authored by the server to keep footprint editing almost non-existent\"\n\nA footprint belongs to the art (display id), not to a gameobject catalog type. The server's per-type `gameobject_footprints` rows are only the authored result of the display-id footprint.\n\nChange from today (HB-0802):\n- The Object Editor's Footprint tab edits by display id for every object, server objects included (today server objects are edited per catalog type in `dev/object_footprints.local.json`; only not-authored placements use `dev/object_display_footprints.local.json`).\n- One display-id dev file; the type-keyed dev file is retired (keep reading it only if needed to migrate existing entries).\n- When the PM authors a display-id footprint, the migration writes that footprint to EVERY gameobjects type with that display id (variants that share art get the same footprint).\n- Existing data: report display ids whose types currently disagree on footprint (0006 notes variants differing in footprint) so the user can pick the one that wins before the first authoring.\n"
+}

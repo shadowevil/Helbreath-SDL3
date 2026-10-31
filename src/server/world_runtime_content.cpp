@@ -109,53 +109,69 @@ namespace hb::server
 			}});
 	}
 
-	void world_runtime::push_cache_update(const hb::shared::net::cache_update& update)
+	void world_runtime::push_cache_update(const hb::shared::net::cache_update& update, const std::string& locale)
 	{
-		// each changed resource goes to every connected client, which re-parses it like a cache_sync refresh
+		// each changed resource goes to every client served in the locale, which re-parses it like a cache_sync refresh
 		const hb::shared::net::message serialized = update.serialize();
+		std::size_t sent = 0;
 		for (client_session& client : m_clients)
 		{
+			if (client.cache_locale != locale)
+			{
+				continue;
+			}
 			client.conn.queue_message(serialized);
+			++sent;
 		}
-		log::info("cache: pushed resource {} (hash {:016x}) to {} client(s)", update.resource, update.server_hash,
-		          m_clients.size());
+		log::info("cache: pushed resource {} (hash {:016x}) to {} client(s) in {}", update.resource, update.server_hash,
+		          sent, locale);
 	}
 
-	void world_runtime::push_cache_updates(const std::vector<hb::shared::net::cache_update>& updates)
+	void world_runtime::push_cache_updates(const hb::shared::net::cache_service::locale_updates& updates)
 	{
 		using hb::shared::net::cache_update_batch;
-		if (updates.size() == 1)
+		for (const auto& [locale, list] : updates)
 		{
-			push_cache_update(updates.front());
-			return;
-		}
-		// One batch per payload's worth: an entry that alone overflows still rides as its own batch.
-		std::vector<cache_update_batch> batches;
-		std::size_t batch_bytes = 0;
-		for (const hb::shared::net::cache_update& update : updates)
-		{
-			const std::size_t entry_bytes = cache_update_batch::entry_fixed_size + update.bytes.size();
-			if (batches.empty() ||
-			    (!batches.back().updates.empty() && batch_bytes + entry_bytes > hb::shared::net::max_payload_size))
+			if (list.size() == 1)
 			{
-				batches.emplace_back();
-				batch_bytes = cache_update_batch::header_size;
+				push_cache_update(list.front(), locale);
+				continue;
 			}
-			batches.back().updates.push_back(update);
-			batch_bytes += entry_bytes;
-		}
-		for (const cache_update_batch& batch : batches)
-		{
-			const hb::shared::net::message serialized = batch.serialize();
-			for (client_session& client : m_clients)
+			// One batch per payload's worth: an entry that alone overflows still rides as its own batch.
+			std::vector<cache_update_batch> batches;
+			std::size_t batch_bytes = 0;
+			for (const hb::shared::net::cache_update& update : list)
 			{
-				client.conn.queue_message(serialized);
+				const std::size_t entry_bytes = cache_update_batch::entry_fixed_size + update.bytes.size();
+				if (batches.empty() ||
+				    (!batches.back().updates.empty() && batch_bytes + entry_bytes > hb::shared::net::max_payload_size))
+				{
+					batches.emplace_back();
+					batch_bytes = cache_update_batch::header_size;
+				}
+				batches.back().updates.push_back(update);
+				batch_bytes += entry_bytes;
 			}
-		}
-		if (!updates.empty())
-		{
-			log::info("cache: pushed {} resource(s) in {} batch(es) to {} client(s)", updates.size(), batches.size(),
-			          m_clients.size());
+			std::size_t sent = 0;
+			for (const cache_update_batch& batch : batches)
+			{
+				const hb::shared::net::message serialized = batch.serialize();
+				sent = 0;
+				for (client_session& client : m_clients)
+				{
+					if (client.cache_locale != locale)
+					{
+						continue;
+					}
+					client.conn.queue_message(serialized);
+					++sent;
+				}
+			}
+			if (!list.empty())
+			{
+				log::info("cache: pushed {} resource(s) in {} batch(es) to {} client(s) in {}", list.size(),
+				          batches.size(), sent, locale);
+			}
 		}
 	}
 
@@ -199,11 +215,10 @@ namespace hb::server
 		                        m_shops, m_spell_shops, m_maps,   m_content_fingerprints};
 		sweep_hooks hooks;
 		hooks.swapped = [this](content_group group) { on_content_reloaded(group); };
-		std::vector<hb::shared::net::cache_update> changed;
-		hooks.push = [&changed](const hb::shared::net::cache_update& update) { changed.push_back(update); };
-		const sweep_result result =
-			content_reload::apply(std::move(content), std::move(rebuilt), serving, m_cache,
-			                      std::string(hb::shared::net::cache_default_locale), hooks);
+		hb::shared::net::cache_service::locale_updates changed;
+		hooks.push = [&changed](const hb::shared::net::cache_service::locale_updates& updates)
+		{ hb::shared::net::cache_service::merge_updates(changed, updates); };
+		const sweep_result result = content_reload::apply(std::move(content), std::move(rebuilt), serving, m_cache, hooks);
 		push_cache_updates(changed);
 		load_archetype_roster(); // HB-0629: the grant follows what the client is now shown
 		if (reason == cache_sweep_trigger_manual)
@@ -369,35 +384,31 @@ namespace hb::server
 			enforce_object_dialog_range(observer);
 		}
 		// 3. THE CLIENTS' CACHE: the footprints and use ranges they plan with are now the ones the server applies.
-		const std::vector<hb::shared::net::cache_update> updates = supply_object_catalog_cache();
+		const hb::shared::net::cache_service::locale_updates updates = supply_object_catalog_cache();
 		push_cache_updates(updates);
+		std::size_t pushed_resources = 0;
+		for (const auto& [locale, list] : updates)
+		{
+			pushed_resources = std::max(pushed_resources, list.size());
+		}
 		log::info("content: object catalog applied - {} map region set(s) rebuilt, {} placement(s) shown again with "
 		          "new art, {} cache resource(s) pushed",
-		          swap.blocking_changed_map_ids.size(), shown_again, updates.size());
+		          swap.blocking_changed_map_ids.size(), shown_again, pushed_resources);
 	}
 
-	std::vector<hb::shared::net::cache_update> world_runtime::supply_object_catalog_cache()
+	hb::shared::net::cache_service::locale_updates world_runtime::supply_object_catalog_cache()
 	{
 		using hb::shared::net::cache_resource;
 		const gameobject_catalog& catalog = m_maps.gameobjects();
-		std::vector<hb::shared::net::cache_update> updates;
-		if (std::optional<hb::shared::net::cache_update> footprints =
-		        m_cache.supply_structure(cache_resource::object_footprints, catalog.footprints_blob()))
-		{
-			updates.push_back(std::move(*footprints));
-		}
+		hb::shared::net::cache_service::locale_updates updates;
+		hb::shared::net::cache_service::merge_updates(
+			updates, m_cache.supply_structure(cache_resource::object_footprints, catalog.footprints_blob()));
 		// HB-0757: the server-owned tile flags, from the planes the maps applied. They load at boot and no content
 		// reload refreshes them: a map_tile_flags migration needs a restart.
-		if (std::optional<hb::shared::net::cache_update> tile_flags =
-		        m_cache.supply_structure(cache_resource::map_tile_flags, m_maps.tile_flags_blob()))
-		{
-			updates.push_back(std::move(*tile_flags));
-		}
-		if (std::optional<hb::shared::net::cache_update> interactions =
-		        m_cache.supply_structure(cache_resource::gameobject_interactions, catalog.interactions_blob()))
-		{
-			updates.push_back(std::move(*interactions));
-		}
+		hb::shared::net::cache_service::merge_updates(
+			updates, m_cache.supply_structure(cache_resource::map_tile_flags, m_maps.tile_flags_blob()));
+		hb::shared::net::cache_service::merge_updates(
+			updates, m_cache.supply_structure(cache_resource::gameobject_interactions, catalog.interactions_blob()));
 		return updates;
 	}
 

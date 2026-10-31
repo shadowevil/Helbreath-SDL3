@@ -140,13 +140,15 @@ namespace hb::server
 		  m_scripts(m_creatures, m_items, m_maps, m_spells, absent_references),
 		  m_combat(config.combat), m_leveling(config.leveling), m_ground(config.ground),
 		  m_creature_tuning(config.creatures), m_player_tuning(config.players), m_chat_tuning(config.chat),
-		  m_script_tuning(config.scripts), m_summon_tuning(config.summons), m_city_hall_tuning(config.city_hall),
+		  m_script_tuning(config.scripts), m_statistics_tuning(config.statistics), m_summon_tuning(config.summons),
+		  m_city_hall_tuning(config.city_hall),
 		  m_shop_rates(config.shop), m_city_tax_percent(config.city_tax_percent),
 		  m_buyback_pool_max(config.buyback_pool_max),
 		  m_bind_address(std::move(bind_address)), m_interserver_port(interserver_port), m_game_port(game_port),
 		  m_max_players(config.max_players),
 		  m_npc_activation_radius_tiles(activation_radius_tiles(config.creatures.activation_view_percent))
 	{
+		m_statistics.set_sessions_kept(config.statistics.sessions_kept); // HB-0794: the boot value, not only a reload's
 		m_starting_map_id = m_maps.id_of(hb::shared::game::starting_map_name).value_or(no_map_id);
 		m_aresden_home_map_id = m_maps.id_of(aresden_home_map).value_or(no_map_id);
 		m_elvine_home_map_id = m_maps.id_of(elvine_home_map).value_or(no_map_id);
@@ -171,7 +173,10 @@ namespace hb::server
 			hb::shared::net::cache_resource::animation,      hb::shared::net::cache_resource::archetypes,
 			hb::shared::net::cache_resource::loc_archetype,  hb::shared::net::cache_resource::professions,
 			hb::shared::net::cache_resource::loc_profession,
-			hb::shared::net::cache_resource::recipes,        hb::shared::net::cache_resource::loc_other};
+			hb::shared::net::cache_resource::recipes,        hb::shared::net::cache_resource::loc_other,
+			hb::shared::net::cache_resource::map_roster}; // HB-0794: map id -> the loc_map key
+		static_assert(cache_owned.size() <= hb::shared::net::max_cache_resources,
+		              "the world's cache cannot own more resources than the enum names");
 		const std::array<std::string, 1> cache_locales = {std::string(hb::shared::net::cache_default_locale)};
 		if (!m_cache.load(world, cache_owned, cache_locales,
 		                  hb::shared::net::cache_build_options{.city_tax_percent = m_city_tax_percent}))
@@ -302,12 +307,12 @@ namespace hb::server
 		{
 			per_locale.emplace_back(locale, m_script_strings.blob(locale));
 		}
-		const std::optional<net::cache_update> update = m_cache.supply_localized(
-			net::cache_resource::script_strings, std::move(per_locale), std::string(net::cache_default_locale));
+		const net::cache_service::locale_updates updates =
+			m_cache.supply_localized(net::cache_resource::script_strings, std::move(per_locale));
 		m_script_strings.mark_published();
-		if (update.has_value() && !m_clients.empty())
+		if (!updates.empty() && !m_clients.empty())
 		{
-			push_cache_update(*update);
+			push_cache_updates(updates);
 		}
 	}
 
@@ -388,6 +393,8 @@ namespace hb::server
 		m_player_tuning = config.players;
 		m_chat_tuning = config.chat;
 		m_script_tuning = config.scripts;
+		m_statistics_tuning = config.statistics;
+		m_statistics.set_sessions_kept(config.statistics.sessions_kept); // a lower cap trims at each file's next close
 		m_summon_tuning = config.summons;
 		m_city_hall_tuning = config.city_hall;
 		m_scripts.set_modifier_chance_percent(config.scripts.modifier_chance_percent);
@@ -703,6 +710,7 @@ namespace hb::server
 			return 1;
 		}
 		seed_held_maxima(player);
+		sweep_player_statistics(player); // queued on the statistics' writer ahead of any world entry's read
 		if (!m_interserver_listener.listen(m_interserver_port, m_bind_address))
 		{
 			log::error("world: inter-server listen failed on {}:{}", m_bind_address, m_interserver_port);
@@ -915,6 +923,7 @@ namespace hb::server
 			flush_mastery_sends(); // HB-0490: one 0x0205 per owner per pass, however many gains it held
 			flush_profession_sends(); // HB-0645: one 0x0222 per owner per pass
 			flush_combat_stats();     // HB-0770: one 0x023A per owner whose profile moved this pass
+			flush_statistics_pushes(now); // HB-0794: one 0x023C per open Statistics tab per push interval, if it moved
 			service_clients(now); // flush queued messages + read/dispatch incoming client packets, every iteration
 			if (now - m_last_world_save_seconds >= world_save_interval_seconds)
 			{
@@ -927,6 +936,8 @@ namespace hb::server
 			// And the script settings files on the same cadence; the state files on theirs (sect. 5a).
 			poll_script_settings(now);
 			m_script_state.step(now, m_script_tuning.state_save_seconds);
+			// HB-0794: the online players' statistics, every flush_seconds; the tick only hands the changes over.
+			m_statistics.step(now, m_statistics_tuning.flush_seconds, statistics_time::now());
 #ifdef DEF_CLAUDE_TESTING
 			// On the live world: a tile-change site that forgot to sync the index shows up here.
 			if (now - m_last_tile_check_seconds >= tile_index_check_interval_seconds)
@@ -959,6 +970,9 @@ namespace hb::server
 		announce_shutdown();
 		// Every script's state, after world_before_shutdown's subscribers ran, landed before the process ends.
 		m_script_state.save_and_drain();
+		// HB-0794: announce_shutdown closed every session; anything left closes here, then every file lands.
+		m_statistics.end_all(statistics_time::now());
+		m_statistics.drain();
 		save_world(save_trigger_shutdown, true); // every live player position and the creature population, on a clean shutdown
 		enqueue_sky_checkpoint(); // and the clock + per-map weather, so the sky resumes
 		// Everything queued lands before the process ends, or is logged as lost when MySQL is gone (user Q3/Q4).

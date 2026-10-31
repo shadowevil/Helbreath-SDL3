@@ -64,6 +64,7 @@ namespace hb::client::ui_widgets
 		minimap,      // the minimap frame, player marker and coordinates tabs
 		loading_bar,  // the loading-screen bar (shown only during the load transition)
 		bigmap,       // the big-map dialog chrome: parchment panel, name banner, close button
+		logo,         // the game logo (HB-0797): one frame, shown on the main menu and the loading screen
 	};
 
 	// the HD bake density: every UI sprite is baked this much denser than its logical footprint and drawn at
@@ -197,6 +198,7 @@ namespace hb::client::ui_widgets
 	    family_sheet{"sprites/ui/minimap", minimap},
 	    family_sheet{"sprites/ui/loading_bar", loading_bar},
 	    family_sheet{"sprites/ui/bigmap", bigmap},
+	    family_sheet{"sprites/ui/logo", logo},
 	};
 
 	// the slots are unique and run contiguously from legacy_sheet_count, in table order
@@ -212,7 +214,7 @@ namespace hb::client::ui_widgets
 		return true;
 	}
 	static_assert(family_slots_contiguous(), "family_sheets slots must be unique and contiguous from legacy_sheet_count");
-	static_assert(bigmap == legacy_sheet_count + family_sheets.size() - 1,
+	static_assert(logo == legacy_sheet_count + family_sheets.size() - 1,
 	              "the index enum and family_sheets must list the same families");
 
 	// content_box sheet (38 frames): base, thin and thick eight-slice borders, the four corner ornaments, the two
@@ -417,6 +419,9 @@ namespace hb::client::ui_widgets
 	{
 		return static_cast<std::size_t>(layer);
 	}
+
+	// logo sheet (1 frame): the game logo, drawn through game_logo.h
+	inline constexpr std::size_t logo_frame = 0;
 
 	// bigmap sheet (7 frames): the wide parchment panel (its feathered open area fades the map drawn UNDER it), the
 	// name banner's three-slice (left cap 1:1 | mid TILED | right cap 1:1), then the top-right close button per

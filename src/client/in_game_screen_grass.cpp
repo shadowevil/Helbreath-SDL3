@@ -191,6 +191,16 @@ namespace hb::client
 			{
 				continue;
 			}
+			// HB-0803: a ground-layer object's art hides the blades over it through the stamp (no tile edge), and only
+			// the tiles it covers whole lose their roots; it presses nothing, lying flat
+			if (object_draw_layers::is_ground(object.display_id))
+			{
+				for (const hb::shared::game::footprint_offset offset : ground_cover_tiles(object.display_id))
+				{
+					m_grass.block_tile(object.tile_x + offset.dx, object.tile_y + offset.dy);
+				}
+				continue;
+			}
 			if (object.footprint.empty())
 			{
 				m_grass.block_tile(object.tile_x, object.tile_y);

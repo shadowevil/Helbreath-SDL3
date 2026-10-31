@@ -1568,6 +1568,20 @@ TOOLS = [
 		},
 	},
 	{
+		"name": "hb_set_tab_width_cap",
+		"description": "Cap the width every dialog's bottom tab strip may use (HB-0794), so the tab overflow arrows "
+		               "can be exercised with today's dialogs. Omit width to lift the cap. Hidden tabs are reported by "
+		               "hb_widgets with visible=false; the arrows as the tab_previous / tab_next buttons while they "
+		               "show. Debug only.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"width": {"type": "integer", "description": "the cap in logical pixels, at least 200 (room for both "
+				                                            "arrows and a tab); omit to lift it"},
+			},
+		},
+	},
+	{
 		"name": "hb_fishing_auto_strike",
 		"description": "Arm a strike of the own fishing bobber (HB-0715) for a deterministic test: on the next pull "
 		               "(a catch, when struck inside the window) or the next nibble (a spook), after delay_ms. One shot: "
@@ -2879,6 +2893,7 @@ BATCH_ALLOWED = {
 	# tile, set the sky), so "list, click, wait" is one call.
 	"hb_entities", "hb_click_entity", "hb_tile_to_screen", "hb_walk_to", "hb_set_time_of_day", "hb_set_audio",
 	"hb_light_clock", "hb_reload_lights", "hb_set_god", "hb_cast_at", "hb_path_bench", "hb_inject", "hb_fishing_auto_strike",
+	"hb_set_tab_width_cap",
 	# hb_press_bench is NOT here: a whole-registry bench outruns the batch's 180 s budget
 }
 
@@ -2901,6 +2916,7 @@ WORLD_TOOL_KEYS = {
 	"hb_light_clock": ("client", "seconds"),
 	"hb_reload_lights": ("client",),
 	"hb_set_god": ("client", "on"),
+	"hb_set_tab_width_cap": ("client", "width"),
 	"hb_fishing_auto_strike": ("client", "on", "delay_ms"),
 	"hb_set_status": ("client", "status", "seconds", "target_id"),
 	"hb_set_item_tint": ("client", "display_id", "rgb", "mode"),
@@ -3810,6 +3826,14 @@ def run_world_tool(name, arguments, target):
 			"ON" if result.get("god") else "off", result.get("flags_wanted", 0),
 			"sent" if result.get("sent") else "NOT sent yet - goes out when the link is up")
 		return {"content": text_content(label(target) + text)}
+
+	if name == "hb_set_tab_width_cap":
+		args = {"width": parse_int(arguments["width"])} if "width" in arguments else {}
+		result, error = require_bridge(target, "set_tab_width_cap", args)
+		if error:
+			return tool_error(error)
+		cap = "lifted" if "width" not in args else "{} px".format(args["width"])
+		return {"content": text_content(label(target) + "tab width cap " + cap + " " + json.dumps(result))}
 
 	if name == "hb_fishing_auto_strike":
 		args = {"on": arguments["on"], "delay_ms": parse_int(arguments.get("delay_ms", 0))}

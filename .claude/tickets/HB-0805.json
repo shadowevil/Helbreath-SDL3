@@ -1,0 +1,26 @@
+{
+  "id": "HB-0805",
+  "summary": "Combine tiled flower object pieces into single baked objects",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    7,
+    4,
+    8
+  ],
+  "author": "user",
+  "created": "2026-10-31T04:04:23Z",
+  "updated": "2026-10-31T04:30:58Z",
+  "links": {
+    "commits": [
+      "75b9eac2"
+    ],
+    "files": [],
+    "tickets": [
+      "HB-0803"
+    ]
+  },
+  "body": "User request (2026-10-30): \"we need to gather up all of the flower objects that fit together into a single png/object instead of tiled objects.\"\n\nFlower beds today are built from several separate object pieces placed tile by tile (seen on afarm / travelerzone: the purple flower patch with visible square edges). Wanted: every set of flower pieces that is meant to fit together becomes one baked image and one gameobject display id.\n\nSteps (to plan):\n1. Find the flower piece display ids and which ones assemble together (from the sheets, and from how the maps place them side by side - the spawn data shows the arrangements).\n2. Bake each assembled set into one frame (baked, never sliced or composed client-side), new display ids, pivot on a sensible anchor; review previews with the user.\n3. Replace the tiled placements on every map with the single object (world data migration: new gameobjects types + spawns replacing the piece spawns), and set footprints / draw layer (likely ground, HB-0803) as the user decides.\n\nTies in with tiles-never-visible: the square edges of the pieces are exactly what should not read on screen.\n\nUser decision (2026-10-30): \"Make the flower beds draw at ground level\" - every combined flower bed display id is flagged ground in `data/object_draw_layers.json` (HB-0803).\n\n## Survey result and decisions (2026-10-30)\n\nSurvey (read-only, `.claude/scratch/client/hb0805/beds.json`, `beds_preview.png`): every bed piece is a 32x32 decal (pivot 0,0) from the 1999 `maptiles1` sprite 9 sheet; each bed is one block of that sheet's 20-column grid. 13 flower beds + 6 leafy stamps; 1,327 complete flower-bed occurrences replace 6,770 piece spawns, 139 incomplete (794 spawns); leafy stamps add 112 beds / 672 spawns + 207 in incomplete ones.\n\nUser decisions:\n1. Leafy stamps: yes, bake them too.\n2. Incomplete occurrences: place the full bed, keep any flower-plant object on top.\n3. Overlapping beds: bake each overlapping group as one compound object (as the purple leaf patch already is).\n4. Pivot for even-sized beds: keep the art exactly where it sits today (not centred on the tile).\nPlus: every bed draws on the ground layer (HB-0803).\n"
+}

@@ -23,12 +23,15 @@ namespace hb::client
 
 		constexpr std::string_view key_version = "version";
 		constexpr std::string_view key_objects = "objects";
-		constexpr std::string_view key_id = "gameobject_id";
+		constexpr std::string_view key_gameobject_id = "gameobject_id";
+		constexpr std::string_view key_display_id = "display_id";
 		constexpr std::string_view key_tiles = "tiles";
 		constexpr std::string_view key_base = "base";
+		constexpr int retired_first_extra = 2; // .folded, then .folded.2, .folded.3 ...
+		constexpr std::string_view retired_file_suffix = ".folded"; // a folded legacy file is renamed, never deleted
 		constexpr int file_version = 1;                // the authored footprint file's own version
 		constexpr std::size_t document_key_count = 2;  // version + objects; anything else is not the editor's file
-		constexpr std::size_t entry_key_count = 3;     // gameobject_id + tiles + base
+		constexpr std::size_t entry_key_count = 3;     // the id + tiles + base
 		constexpr std::size_t offset_pair_size = 2;    // [dx, dy]
 
 		void sort_tiles(std::vector<game::footprint_offset>& tiles)
@@ -44,6 +47,18 @@ namespace hb::client
 				list.push_back(nlohmann::ordered_json::array({static_cast<int>(tile.dx), static_cast<int>(tile.dy)}));
 			}
 			return list;
+		}
+
+		std::string id_key_of(footprint_key key)
+		{
+			return std::string(key == footprint_key::display ? key_display_id : key_gameobject_id);
+		}
+
+		// the largest id the key holds: display ids are u16 on the wire
+		std::uint64_t id_max_of(footprint_key key)
+		{
+			return key == footprint_key::display ? std::numeric_limits<std::uint16_t>::max()
+			                                     : std::numeric_limits<std::uint32_t>::max();
 		}
 
 		std::vector<game::footprint_offset> tiles_from_json(const nlohmann::json& list)
@@ -104,6 +119,7 @@ namespace hb::client
 				throw std::runtime_error("the file is not the editor's shape"); // saving would drop what it holds
 			}
 			const nlohmann::json& objects = document.at(std::string(key_objects));
+			const std::string key_id = id_key_of(m_key);
 			if (!objects.is_array())
 			{
 				throw std::runtime_error("objects is not an array");
@@ -111,27 +127,27 @@ namespace hb::client
 			for (const nlohmann::json& entry : objects)
 			{
 				if (!entry.is_object() || entry.size() != entry_key_count ||
-				    !entry.at(std::string(key_id)).is_number_unsigned())
+				    !entry.at(key_id).is_number_unsigned())
 				{
 					throw std::runtime_error("an entry is not one the editor wrote");
 				}
 				// range-checked whole, so an id past u32 rejects the file instead of truncating
-				const std::uint64_t raw_id = entry.at(std::string(key_id)).get<std::uint64_t>();
-				if (raw_id == 0 || raw_id > std::numeric_limits<std::uint32_t>::max())
+				const std::uint64_t raw_id = entry.at(key_id).get<std::uint64_t>();
+				if (raw_id == 0 || raw_id > id_max_of(m_key))
 				{
-					throw std::runtime_error("a gameobject id is out of range");
+					throw std::runtime_error("an id is out of range");
 				}
 				footprint_override loaded;
-				loaded.gameobject_id = static_cast<std::uint32_t>(raw_id);
+				loaded.id = static_cast<std::uint32_t>(raw_id);
 				loaded.tiles = tiles_from_json(entry.at(std::string(key_tiles)));
 				loaded.base = tiles_from_json(entry.at(std::string(key_base)));
-				if (find(loaded.gameobject_id) != nullptr)
+				if (find(loaded.id) != nullptr)
 				{
-					throw std::runtime_error("a gameobject id repeats");
+					throw std::runtime_error("an id repeats");
 				}
 				m_entries.push_back(std::move(loaded));
 			}
-			std::ranges::sort(m_entries, {}, &footprint_override::gameobject_id);
+			std::ranges::sort(m_entries, {}, &footprint_override::id);
 		}
 		catch (const std::exception& problem)
 		{
@@ -150,10 +166,11 @@ namespace hb::client
 			return false;
 		}
 		nlohmann::ordered_json objects = nlohmann::ordered_json::array();
+		const std::string key_id = id_key_of(m_key);
 		for (const footprint_override& entry : m_entries)
 		{
 			nlohmann::ordered_json row;
-			row[std::string(key_id)] = entry.gameobject_id;
+			row[key_id] = entry.id;
 			row[std::string(key_tiles)] = tiles_to_json(entry.tiles);
 			row[std::string(key_base)] = tiles_to_json(entry.base);
 			objects.push_back(std::move(row));
@@ -165,28 +182,28 @@ namespace hb::client
 		return hb::shared::config::write_authored_json_atomic(m_file, document, error);
 	}
 
-	const footprint_override* object_footprint_overrides::find(std::uint32_t gameobject_id) const
+	const footprint_override* object_footprint_overrides::find(std::uint32_t id) const
 	{
-		const auto found = std::ranges::find(m_entries, gameobject_id, &footprint_override::gameobject_id);
+		const auto found = std::ranges::find(m_entries, id, &footprint_override::id);
 		return found != m_entries.end() ? &*found : nullptr;
 	}
 
-	void object_footprint_overrides::toggle(std::uint32_t gameobject_id, game::footprint_offset tile,
+	void object_footprint_overrides::toggle(std::uint32_t id, game::footprint_offset tile,
 	                                        std::span<const game::footprint_offset> cached)
 	{
 		if (!in_reach(tile.dx, tile.dy))
 		{
 			return;
 		}
-		auto found = std::ranges::find(m_entries, gameobject_id, &footprint_override::gameobject_id);
+		auto found = std::ranges::find(m_entries, id, &footprint_override::id);
 		if (found == m_entries.end())
 		{
 			footprint_override fresh;
-			fresh.gameobject_id = gameobject_id;
+			fresh.id = id;
 			fresh.base.assign(cached.begin(), cached.end());
 			sort_tiles(fresh.base);
 			fresh.tiles = fresh.base;
-			const auto slot = std::ranges::lower_bound(m_entries, gameobject_id, {}, &footprint_override::gameobject_id);
+			const auto slot = std::ranges::lower_bound(m_entries, id, {}, &footprint_override::id);
 			found = m_entries.insert(slot, std::move(fresh));
 		}
 		std::vector<game::footprint_offset>& tiles = found->tiles;
@@ -205,9 +222,49 @@ namespace hb::client
 		}
 	}
 
-	bool object_footprint_overrides::revert(std::uint32_t gameobject_id)
+	bool object_footprint_overrides::retire(std::string& error)
 	{
-		const auto found = std::ranges::find(m_entries, gameobject_id, &footprint_override::gameobject_id);
+		std::error_code file_error;
+		if (m_file.empty() || !std::filesystem::exists(m_file, file_error))
+		{
+			return true;
+		}
+		if (m_load_failed)
+		{
+			error = "the existing file did not parse";
+			return false;
+		}
+		std::filesystem::path retired = m_file;
+		retired += retired_file_suffix;
+		for (int attempt = retired_first_extra; std::filesystem::exists(retired, file_error); ++attempt)
+		{
+			retired = m_file; // never overwrite an earlier .folded: the next free name
+			retired += retired_file_suffix;
+			retired += "." + std::to_string(attempt);
+		}
+		std::filesystem::rename(m_file, retired, file_error);
+		if (file_error)
+		{
+			error = file_error.message();
+			return false;
+		}
+		return true;
+	}
+
+	bool object_footprint_overrides::add(footprint_override entry)
+	{
+		if (find(entry.id) != nullptr)
+		{
+			return false;
+		}
+		const auto slot = std::ranges::lower_bound(m_entries, entry.id, {}, &footprint_override::id);
+		m_entries.insert(slot, std::move(entry));
+		return true;
+	}
+
+	bool object_footprint_overrides::revert(std::uint32_t id)
+	{
+		const auto found = std::ranges::find(m_entries, id, &footprint_override::id);
 		if (found == m_entries.end())
 		{
 			return false;

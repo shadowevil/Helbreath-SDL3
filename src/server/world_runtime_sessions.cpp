@@ -595,6 +595,13 @@ namespace hb::server
 					             static_cast<std::uint16_t>(*id), client->character_id);
 					continue;
 				}
+				if (id == hb::shared::net::message_id::cache_ledger_request)
+				{
+					// stateless like the sync, so served before OR after entry (HB-0796)
+					route_request<hb::shared::net::cache_ledger_request, &world_runtime::handle_cache_ledger>(*client,
+					                                                                                         incoming);
+					continue;
+				}
 				if (id == hb::shared::net::message_id::cache_sync_request)
 				{
 					// stateless, so served before OR after entry: the client primes its cache on the loading screen
@@ -780,6 +787,9 @@ namespace hb::server
 		case message_id::fishing_cancel_request:
 			route_request<fishing_cancel_request, &world_runtime::handle_fishing_cancel>(session, incoming);
 			break;
+		case message_id::statistics_request:
+			route_timed_request<statistics_request, &world_runtime::handle_statistics_request>(session, incoming, now);
+			break;
 		case message_id::profession_unlearn_request:
 			route_request<profession_unlearn_request, &world_runtime::handle_profession_unlearn>(session, incoming);
 			break;
@@ -868,6 +878,19 @@ namespace hb::server
 		default:
 			break; // no in-world meaning (world_enter_request included): ignored, never answered
 		}
+	}
+
+	void world_runtime::handle_cache_ledger(client_session& session, const hb::shared::net::cache_ledger_request& request)
+	{
+		hb::shared::net::cache_ledger ledger = m_cache.ledger(request.locale);
+		session.cache_locale = ledger.locale;
+		// chat_commands (HB-0478) is per session, so it is not in the shared cache: its hash is this session's
+		const std::vector<std::uint8_t> bytes = chat_commands_blob(session);
+		hb::shared::net::cache_ledger::entry commands;
+		commands.resource = static_cast<std::uint16_t>(hb::shared::net::cache_resource::chat_commands);
+		commands.hash = hb::shared::util::fnv1a_64(std::span<const std::uint8_t>(bytes));
+		ledger.resources.push_back(commands);
+		session.conn.queue_message(ledger.serialize());
 	}
 
 	void world_runtime::handle_cache_sync(client_session& session, const hb::shared::net::cache_sync_request& request)

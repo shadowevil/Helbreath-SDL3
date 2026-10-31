@@ -1,0 +1,22 @@
+{
+  "id": "HB-0807",
+  "summary": "Clicking toward a hemmed-in map exit routes onto its teleport",
+  "status": "blocked",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    7,
+    4,
+    8
+  ],
+  "author": "user",
+  "created": "2026-10-31T05:57:33Z",
+  "updated": "2026-10-31T06:07:04Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User (2026-10-31): \"when I want to move to, lets say Aresden Farm from Aresden City - I have to explicitly click on the tiles. For teleportation pads that don't have unwalkable tiles surrounding them, that is fine to be explicit on clicking on them. However the scenario I am talking about is that exception.\"\n\nWanted: a click toward a map exit whose teleport tiles are hemmed in by unwalkable tiles routes the player onto the teleport. Open pads stay click-exact. A read-only client investigation with a tile-grid picture comes first; the user confirms the rule before anything is built.\n"
+}

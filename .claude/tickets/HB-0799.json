@@ -1,0 +1,26 @@
+{
+  "id": "HB-0799",
+  "summary": "Aresien and Eldiniel statues as map objects",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    7,
+    8,
+    4
+  ],
+  "author": "user",
+  "created": "2026-10-30T21:16:08Z",
+  "updated": "2026-10-31T01:32:27Z",
+  "links": {
+    "commits": [
+      "67751696"
+    ],
+    "files": [
+      ".claude/design/branding/silent_gods.md"
+    ],
+    "tickets": []
+  },
+  "body": "User 2026-10-30: \"Can you make this into a game object please\" with `working/statues/gods_statues.png` (1061x535 RGBA, transparent background): two god statues on square plinths, Aresien (left block, Aresden cross on the chest) and Eldiniel (right block), each drawn in 8 facings (2 rows x 4). Beside it in `working/statues/`: `01_46/54/55/59/65/67.png` (original 1999 statue objects, for scale and style) and the hi-res sources `aresien_statue.png` / `eldeniel_statue.png`.\n\nDone when: both statues are placeable map objects in the game's object system (art in the right .hba, one frame per facing, pivots so the plinth sits on its tile, footprint data so they block like the 1999 statues), and one of each is shown in the running client.\n\n## 2026-10-30 built and placed, awaiting the user's look\nArt: tiles.hba sheet sprites/objects/05, 16 frames, display ids 1281-1296. DB: migration 0173 (gameobjects 1063-1078, category 3, blocking (0,0) footprint) and 0174 (16 gameobject_spawns on travelerzone, (120,51)-(135,66)), both reviewed PASS and applied on DEV. In game (character StatueChk on pool02): all drawn, plinths on their tiles, facings rotate s..sw twice, walking into a statue tile is blocked, draw order correct. Shots: build/screenshots/hb0799_half1.jpg, hb0799_half2.jpg, hb0799_sort.jpg.\n"
+}

@@ -14,6 +14,7 @@
 #include "dialogs.h" // spell_book_entry (the rows the screen builds from the cache + spell_learned)
 #include "item_use_state.h"
 #include "object_animations.h" // the map-object animation table (trees, campfire)
+#include "object_draw_layers.h" // which map objects draw in the ground pass (HB-0803)
 #include "object_shadows.h"    // which map objects cast and the knobs shaping each shadow (HB-0540)
 #include "effect_player.h" // spell/combat effect playback + effect_handle (the stoppable wind-up)
 #include "entity_hitmask.h"
@@ -53,6 +54,8 @@
 #include "teleport_smoke.h"  // the smoke over teleport tiles (HB-0348)
 #include "tile_overrides.h" // the debug teleport editor overrides (HB-0753); gated internally
 #include "object_footprint_overrides.h" // the Object Editor's footprint overrides (HB-0755); gated internally
+#include "object_pivot_overrides.h" // the Object Editor's pivot overrides (HB-0802); gated internally
+#include "object_placements.h" // the Object Editor's dev placements (HB-0802); gated internally
 #include "tile_atlas.h"
 #include "tile_sheet_cache.h"
 #include "tile_variant.h"
@@ -111,6 +114,9 @@
 
 namespace hb::client
 {
+#ifdef DEF_CLAUDE_TESTING
+	class object_editor_dialog; // HB-0802: the Object Editor the Place / Pivot glue wires
+#endif
 
 	// A static map object placement: a display_id at a tile; server-owned, streamed via object_appeared.
 	struct map_object
@@ -137,6 +143,9 @@ namespace hb::client
 		bool placed = false;
 		bool placed_yours = false;
 		double placed_remaining_seconds = 0.0;
+#ifdef DEF_CLAUDE_TESTING
+		bool dev_placed = false; // HB-0802: a dev placement; a display-id footprint of its art comes first
+#endif
 	};
 
 	// One row of the object hover-cursor table: an interaction (action + its kind) and the cursor frame it shows.
@@ -1298,6 +1307,9 @@ namespace hb::client
 		void mark_enter_failed(std::string_view reason_id);
 		// Connects to the world and queues the cache prime + the signed world_enter claim (also the clock_skew resend).
 		[[nodiscard]] bool begin_world_entry();
+		// the world's cache ledger arrived: queue the sync for what is missing, then the world-entry claim
+		// (nullopt = the ledger could not be read: the claim goes out without a sync)
+		void on_cache_ledger(const std::optional<hb::shared::net::cache_ledger>& ledger);
 		// The failure notice's reason for a refused entry (world_enter_result); an unknown code gets the generic one.
 		[[nodiscard]] static std::string_view enter_refusal_reason_id(hb::shared::net::world_enter_result result);
 		// Input before entry: the entering popup is the whole screen (its button, and Escape when that shows).
@@ -1977,6 +1989,10 @@ namespace hb::client
 		void cast_spell_slot(int slot);
 		// opens the entered character's profile and adopts its saved slots
 		void load_spell_slots(std::uint32_t character_id, std::string_view character_name);
+		// HB-0787 phase 2: restores the profile's window layout (places, open windows, chat log size) and starts
+		// keeping it
+		void apply_profile_layout();
+		void report_window_placement(dialog_id id, const dialog_manager::placement_report& placed);
 		void save_spell_slot(int slot);
 		void recast_last_spell();
 #ifdef DEF_CLAUDE_TESTING
@@ -2244,12 +2260,20 @@ namespace hb::client
 		// off and gives the sky back on close. It never turns on the H tints.
 		[[nodiscard]] std::unique_ptr<dialog> make_object_editor_dialog();
 		void open_object_editor(std::uint32_t object_id);
+		// opens the window when shut (HB-0802: on the Place tab when asked) and hands it the views; the window or nullptr
+		[[nodiscard]] object_editor_dialog* open_object_editor_window(bool on_place_page);
 		void object_editor_watch();
 		// a world left press while the mode is on; true when the editor took it
 		bool object_editor_click(const event& incoming);
 		void toggle_footprint_tile(int x, int y);
-		// re-blocks every streamed placement of the type from its current footprint (an override changed)
-		void reapply_type_footprint(std::uint32_t gameobject_id);
+		// re-blocks every streamed object of the art (its display-id footprint changed)
+		void reapply_display_footprint(std::uint16_t display_id);
+		// HB-0806: folds the retired type-keyed entries into the display set as their types are seen on the map
+		void fold_legacy_footprints();
+		// renames the retired file to .folded once nothing is pending (an empty file at load included)
+		void retire_legacy_footprints();
+		// saves the display set and tracks whether it is behind the disk (a retire waits while it is)
+		[[nodiscard]] bool save_display_footprints(std::string& error);
 		void push_footprint_view();
 		void revert_footprint_type();
 		void ask_footprint_clear();
@@ -2261,7 +2285,114 @@ namespace hb::client
 		void draw_object_footprint_marks(renderer& target);
 		// one tile's 1 px outline inset by `inset` px (the tile editor's pad marks share it)
 		void draw_tile_outline(renderer& target, int tile_x, int tile_y, const color& ink, int inset);
-		object_footprint_overrides m_footprint_overrides;
+		// HB-0806: the retired type-keyed file, read only to fold into m_display_footprints; never saved
+		object_footprint_overrides m_legacy_footprints;
+		std::size_t m_legacy_fold_object_count = 0; // m_map_objects size at the last fold attempt
+		bool m_display_unsaved = false; // the last display-set save failed: memory is ahead of the file
+		std::unordered_set<std::uint32_t> m_legacy_warned; // conflicting types already warned about
+		std::unordered_map<std::uint16_t, std::uint32_t> m_legacy_fold_source; // display id -> the type folded into it
+		// HB-0806: every object's footprint, by display id; before the type's cache rows
+		object_footprint_overrides m_display_footprints{footprint_key::display};
+
+		// HB-0802, the Object Editor's Place and Pivot tabs (in_game_screen_object_placement.cpp). Dev placements are
+		// map objects only this client has: ids from dev_object_id_base up, never sent to the server (object_interaction
+		// and resource_interaction refuse them), injected for the current map and dropped when the server streams an
+		// object of the same art on the same tile ("authored").
+		static constexpr std::uint32_t dev_object_id_base = 0xFF000000u;
+		[[nodiscard]] static bool is_dev_object(std::uint32_t object_id) { return object_id >= dev_object_id_base; }
+		// every display id the object sheets can draw, in id order (an animation's later cells are not listed)
+		[[nodiscard]] std::vector<std::uint16_t> object_display_catalog();
+		void wire_object_editor_place(object_editor_dialog& editor);
+		void arm_dev_placement(std::uint16_t display_id);
+		// drops the armed card and its highlight; leaving the Place tab keeps it as the Pivot tab's target, Escape and
+		// right-click do not
+		void disarm_dev_placement(bool keep_pivot_target);
+		// sets the armed art on the clicked tile and saves the file
+		void place_dev_object(const event& incoming);
+		// Escape and right-click disarm, a world click places; true = consumed
+		bool handle_dev_place_event(const event& incoming);
+		void remove_last_dev_placement();
+		// the catalog type the client saw with this display id (streamed objects, the interactions cache), if any
+		[[nodiscard]] std::optional<std::uint32_t> known_type_of(std::uint16_t display_id) const;
+		// takes every dev object out of m_map_objects (and off the map's blocking), then puts back this map's
+		void reinject_dev_placements();
+		// once a frame: inject on a new map, and flag placements the server now streams as authored
+		void dev_placements_watch();
+		bool save_dev_placements(); // false = not saved (the status line says why)
+		void push_place_view();
+		void draw_dev_placement_ghost(renderer& target, double extra_seconds);
+		void draw_not_authored_labels(renderer& target);
+		// the Pivot tab's target: the last card armed (until Stop, Escape, right-click or a new pick), else the picked object
+		[[nodiscard]] std::uint16_t pivot_target();
+		// object_appeared: remembers a type with this art, preferring one with a footprint (dev placements block it)
+		void note_seen_object_type(std::uint16_t display_id, std::uint32_t gameobject_id);
+		// the mode went off: unsaved pivot moves go back to what the file holds
+		void discard_unsaved_pivots();
+		void nudge_pivot(int dx, int dy);
+		void save_pivots();
+		void revert_pivot();
+		// HB-0803: the Pivot tab's ground toggle for the pivot target's display id, live and saved to the dev overlay
+		void set_ground_layer(bool ground);
+		void push_pivot_view();
+		// writes one display id's frame pivots into the live art (and its shadow bakes): its edit, or `to_base` its base
+		void apply_pivot_entry(const pivot_override& entry, bool to_base);
+		void apply_pivot_overrides();
+		void object_pivots_moved(); // everything measured from the old pivots re-measures on sight
+		[[nodiscard]] pivot_override pivot_entry_for(std::uint16_t display_id);
+		object_placements m_dev_placements;
+		object_pivot_overrides m_pivot_overrides; // the live set; the file holds the saved one
+		std::unordered_set<std::uint16_t> m_unsaved_pivots;     // display ids whose live pivots differ from the file
+		std::unordered_set<std::uint16_t> m_saved_pivot_ids;    // the display ids the file holds
+		// the "not authored" labels: a placement's, a moved server object's, a removed one's
+		enum class not_authored_kind : std::uint8_t
+		{
+			placed,
+			moved,
+			removed,
+			count,
+		};
+		struct measured_label
+		{
+			float scale = 0.0f; // the world scale the width was measured at
+			float width = 0.0f;
+			std::string source; // the lang text it was measured from (a reloaded lang.json re-measures)
+		};
+		std::array<measured_label, static_cast<std::size_t>(not_authored_kind::count)> m_not_authored_labels{};
+		void draw_not_authored_label(renderer& target, not_authored_kind kind, int tile_x, int tile_y);
+		std::unordered_map<std::uint16_t, std::uint32_t> m_seen_object_types; // display id -> a streamed type
+		std::vector<std::uint32_t> m_dev_object_ids;  // the dev objects in m_map_objects now
+		std::optional<std::uint32_t> m_dev_injected_map; // the map they were injected for; nullopt = not yet
+		std::uint16_t m_dev_armed_display_id = 0;
+		std::uint16_t m_pivot_card_display_id = 0; // the card the Pivot tab edits (0 = the picked object)
+
+		// HB-0802 Move / Remove / Revert on the picked object. A dev placement's own entry moves or goes; a server
+		// object gets a spawn override (object_spawn_overrides), applied as it streams in: a removed one is withheld
+		// from m_map_objects (drawn as a ghost while the editor is on, so it can be picked and reverted), a moved one
+		// stands and blocks at its new tile. The server never hears of either.
+		void apply_spawn_override(std::uint32_t object_id); // object_appeared, once the object is stored and blocking
+		void forget_spawn_override_state(std::uint32_t object_id); // object_vanished
+		// an object other than `self` already carries the override of this art on this tile (one object per override)
+		[[nodiscard]] bool spawn_override_claimed(std::uint16_t display_id, int x, int y, std::uint32_t self) const;
+		// Move / Remove on a server object whose override another object carries: says so, true = refused
+		bool override_refused(std::uint32_t object_id, const map_object& object);
+		// the tile the server streams this object on (a moved one's origin)
+		[[nodiscard]] hb::shared::game::tile_coord streamed_tile_of(std::uint32_t object_id, const map_object& object) const;
+		void set_object_tile(std::uint32_t object_id, map_object& object, int x, int y); // re-blocks it there
+		void withhold_object(std::uint32_t object_id);
+		void restore_withheld_object(std::uint32_t object_id);
+		void begin_dev_move();
+		void finish_dev_move(hb::shared::game::tile_coord tile);
+		void cancel_dev_move();
+		void remove_picked_object();
+		void revert_picked_object();
+		bool save_spawn_overrides(); // false = not saved (the status line says why)
+		void push_pick_view();
+		void say_place_status(std::string text);
+		void draw_withheld_ghosts(renderer& target, double extra_seconds);
+		object_spawn_overrides m_spawn_overrides;
+		std::unordered_map<std::uint32_t, map_object> m_dev_withheld_objects; // removed server objects, at their tile
+		std::unordered_map<std::uint32_t, hb::shared::game::tile_coord> m_dev_moved_origins; // moved: id -> streamed tile
+		std::uint32_t m_dev_moving_object = 0; // Move pressed: its ghost follows the cursor until a click or Escape
 		bool m_object_editor_was_on = false;          // the mode as last seen, to catch it switching off
 		bool m_object_editor_dialog_was_open = false; // the dialog as last seen, to catch it closing
 		bool m_object_editor_sky_touched = false;     // the time slider froze the sky
@@ -2301,6 +2432,9 @@ namespace hb::client
 		std::uint16_t m_world_port = 0;
 		std::string m_ticket;
 		bool m_entry_skew_retried = false;
+		bool m_entry_claim_sent = false; // world_enter_request went out (it follows the cache ledger)
+		bool m_late_ledger_logged = false; // a ledger after the cache phase is ignored, logged once
+		std::chrono::steady_clock::time_point m_ledger_requested_at{}; // the ledger wait's start, for the deadline
 		phase m_phase = phase::connecting;
 
 		// camera zoom (HARD-CODED to default_camera_zoom, not a user setting): the linear zoom factor scales
@@ -2363,6 +2497,21 @@ namespace hb::client
 		static constexpr int ground_item_press_key_row_shift = 15;
 		// whether a placed object's art keeps grass roots off the ground under it (the depth stamp's blue)
 		[[nodiscard]] bool object_blocks_grass_roots(const map_object& object) const;
+		// HB-0803: the ground-layer objects (object_draw_layers), drawn straight after the ground and the grass tint,
+		// under everything that stands, in a fixed tile order; they stay out of the sorted list (no shadow, no walk-behind)
+		void draw_ground_layer_objects(renderer& target, double extra_seconds);
+		// marks their art into the depth stamp first, as a dropped item's is, so no blade draws over them
+		void stamp_ground_layer_objects(renderer& target, double extra_seconds);
+		// the tiles (offsets from the anchor) a ground-layer type's art covers whole, which grow no grass roots: the
+		// stamp hides blades over the art, but a root under a body standing on it would still sprout over the feet
+		[[nodiscard]] std::span<const hb::shared::game::footprint_offset> ground_cover_tiles(std::uint16_t display_id);
+		struct ground_layer_cover
+		{
+			bool measured = false;
+			std::vector<hb::shared::game::footprint_offset> tiles;
+		};
+		std::vector<ground_layer_cover> m_ground_covers;          // by display id, measured on first sight
+		std::vector<const map_object*> m_ground_layer_objects; // this frame's, in draw order (rebuilt every frame)
 		bool m_map_ready = false;
 		// Seasonal tile re-skin: the active holiday's overlay, loaded lazily and reloaded only on a change.
 		hb::shared::game::holiday m_active_holiday = hb::shared::game::holiday::none;
@@ -2419,6 +2568,16 @@ namespace hb::client
 		stat_state m_stats;
 		// HB-0770: the server's own resolve numbers for the Character sheet's Combat view (owner-only push)
 		hb::shared::net::combat_stats m_combat_stats{};
+		// HB-0794: the latest statistics_snapshot (memory only), pushed while the Character window's Statistics tab
+		// is showing; m_statistics_subscribed is what the server was last told, so the tab's state sends only edges
+		hb::shared::net::statistics_snapshot m_statistics;
+		bool m_statistics_received = false;
+		bool m_statistics_subscribed = false;
+		// the play time of the FIRST snapshot this login with the server clock then; later snapshots never move it
+		statistics_view::time_anchor m_statistics_clock;
+		std::uint64_t m_statistics_received_ms = 0; // server_now_ms() when the newest snapshot landed
+		std::uint64_t m_statistics_revision = 0;
+		void reconcile_statistics_subscription(bool tab_showing);
 #ifdef DEF_CLAUDE_TESTING
 		// What the journal last reported, so it emits deltas; entry reads as 0 -> the real value.
 		vitals m_journal_vitals;
@@ -2442,9 +2601,16 @@ namespace hb::client
 		std::unordered_map<std::uint32_t, map_object> m_map_objects;
 		// --- object footprints (HB-0321): a streamed object blocks its type's tiles on m_map, so click-to-move routes
 		// around it. Only objects in the interest area are known; the server's grid stays the authority. ---
-		// The tiles a type blocks: the cache's rows, or (DEF_CLAUDE_TESTING) the Object Editor's override of them.
+		// The tiles a type blocks: the cache's rows.
 		[[nodiscard]] std::span<const hb::shared::game::footprint_offset> type_footprint(
 			std::uint32_t gameobject_id) const;
+		// The tiles one object blocks: its type's, or (DEF_CLAUDE_TESTING, HB-0806) its art's edited footprint.
+		[[nodiscard]] std::span<const hb::shared::game::footprint_offset> object_footprint(const map_object& object) const;
+#ifdef DEF_CLAUDE_TESTING
+		// What an object of this art blocks: the display-id footprint, else the type's (`type`, 0 = none).
+		[[nodiscard]] std::span<const hb::shared::game::footprint_offset> display_footprint(std::uint16_t display_id,
+		                                                                                    std::uint32_t type) const;
+#endif
 		// Sets the type's footprint at the object's anchor and keeps the copy on the object.
 		void block_object_tiles(std::uint32_t object_id, map_object& object);
 		// Clears exactly the copy the object holds (ref-counted, so a tile another object blocks stays blocked).
@@ -2473,6 +2639,9 @@ namespace hb::client
 #endif
 		// HB-0341: walk-behind columns by type, (gameobject_id << 16) | display_id; refresh_object_footprints clears
 		static constexpr int depth_column_key_display_bits = 16; // display ids are u16
+		// HB-0802: a dev placement's columns, apart from a server object of the same type and art (type ids are u32,
+		// so the key's top bit is never theirs)
+		static constexpr std::uint64_t depth_column_key_dev_flag = std::uint64_t{1} << 63;
 		std::unordered_map<std::uint64_t, object_depth_columns> m_object_depth_columns;
 		// this frame's large objects in view, in draw order (collect_walk_behind_occluders)
 		std::vector<walk_behind_occluder> m_walk_behind_occluders;
@@ -2806,6 +2975,10 @@ namespace hb::client
 		[[nodiscard]] bool placement_free_tile(int tile_x, int tile_y) const;
 		void send_place_gameobject_request(hb::shared::game::tile_coord tile);
 		void draw_placement_ghost(renderer& target, double extra_seconds);
+		// one object's art on `tile`, tinted (the faded ghost), anchored and animated as the world draw does; the
+		// placeable's ghost and the Object Editor's (HB-0802) share it
+		void draw_object_ghost(renderer& target, std::uint16_t display_id, hb::shared::game::tile_coord tile,
+		                       const color& tint, double extra_seconds);
 		// The kit's tint colours for the ghost (valid / refused) live in world_colors.
 
 		// --- HB-0715 fishing: the rod arms a cast, a click on water casts, the bobber is struck by click or key ---
@@ -2994,6 +3167,9 @@ namespace hb::client
 		// The topmost streamed object whose drawn art rect holds the UI-logical point (draw order: greater tile y,
 		// then x, wins). 0 when the point hits none.
 		[[nodiscard]] std::uint32_t object_at(int ui_x, int ui_y, object_pick_filter filter) const;
+		// object_at over any set of objects (HB-0802: the Object Editor's removed ones too)
+		[[nodiscard]] std::uint32_t topmost_object_at(const std::unordered_map<std::uint32_t, map_object>& objects,
+		                                              int ui_x, int ui_y, object_pick_filter filter) const;
 		// The click-to-use row of a streamed object instance, or nullptr (not streamed, not interactive, a depleted
 		// node, or a strike node the equipped tool does not fit: HB-0645, the normal cursor then shows).
 		[[nodiscard]] const hb::shared::net::gameobject_interaction_cache_row* object_interaction(
@@ -3053,6 +3229,10 @@ namespace hb::client
 		void track_animating_object(std::uint32_t object_id); // once per node in m_animating_objects
 		// the draw alpha of a node (opaque unless depleted and past its impact)
 		[[nodiscard]] std::uint8_t object_alpha(const map_object& object) const;
+		// One object frame at its anchor: faded by `alpha`, then brightened over the same frame while hovered or struck.
+		// Both object passes draw through it (the sorted one, and the ground layer's).
+		static void draw_object_frame(renderer& target, sprite& art, std::size_t frame, int anchor_x, int anchor_y,
+		                              std::uint8_t alpha, bool brightened);
 		// Ages the hit flashes and the fades; a finished fade leaves the map.
 		void update_object_depletion(double step_seconds);
 		// the node a click is striking (0 = none); cleared by mouse-up after its swing, another click, or its loss

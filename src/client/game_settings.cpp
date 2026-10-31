@@ -161,38 +161,7 @@ namespace hb::client
 			                                                     !settings.shop_skip_sell_confirm);
 			settings.chat_resizable = game.value("chat_resizable", settings.chat_resizable);
 			settings.chat_font_offset = read_chat_font_offset(game, settings.chat_font_offset);
-			// carried raw; the chat overlay owns the bounds and clamps these on load
-			settings.chat_log_width = game.value("chat_log_width", settings.chat_log_width);
-			settings.chat_log_height = game.value("chat_log_height", settings.chat_log_height);
 			settings.friend_online_notice = read_bool(game, key_friend_online_notice, settings.friend_online_notice);
-			if (game.contains("dialog_geometry") && game.at("dialog_geometry").is_object())
-			{
-				for (const auto& [name, saved] : game.at("dialog_geometry").items())
-				{
-					// a malformed entry is skipped on its own, never the whole game section
-					if (!saved.is_object())
-					{
-						continue;
-					}
-					const auto whole = [&saved](const char* key) -> std::optional<int>
-					{
-						const auto found = saved.find(key);
-						if (found == saved.end() || !found->is_number_integer())
-						{
-							return std::nullopt;
-						}
-						return found->get<int>();
-					};
-					const std::optional<int> x = whole("x");
-					const std::optional<int> y = whole("y");
-					const std::optional<int> width = whole("width");
-					const std::optional<int> height = whole("height");
-					if (x && y && width && height)
-					{
-						settings.dialog_geometries[name] = dialog_geometry{*x, *y, *width, *height};
-					}
-				}
-			}
 			settings.safe_attack = game.value("safe_attack", settings.safe_attack);
 			settings.run_toggle = read_bool(game, key_run_toggle, settings.run_toggle);
 			settings.spell_study_auto_advance =
@@ -221,15 +190,7 @@ namespace hb::client
 		game[key_confirm_sell] = !settings.shop_skip_sell_confirm;
 		game["chat_resizable"] = settings.chat_resizable;
 		game[key_chat_font_offset] = settings.chat_font_offset;
-		game["chat_log_width"] = settings.chat_log_width;
-		game["chat_log_height"] = settings.chat_log_height;
 		game[key_friend_online_notice] = settings.friend_online_notice;
-		nlohmann::json geometry = nlohmann::json::object();
-		for (const auto& [name, placed] : settings.dialog_geometries)
-		{
-			geometry[name] = {{"x", placed.x}, {"y", placed.y}, {"width", placed.width}, {"height", placed.height}};
-		}
-		game["dialog_geometry"] = std::move(geometry);
 		game["safe_attack"] = settings.safe_attack;
 		game[key_run_toggle] = settings.run_toggle;
 		game["spell_study_auto_advance"] = settings.spell_study_auto_advance;

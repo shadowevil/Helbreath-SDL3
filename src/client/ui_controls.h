@@ -6,11 +6,15 @@
 #include "ui_colors.h" // the toggle label default
 #include "ui_list_popup.h" // the dropdown's list
 #include "ui_press_state.h" // the toggle's hover + armed press
+#include "ui_stepper.h"     // kit_stepper - the tab strip's overflow arrows
 #include "ui_text_memo.h"   // face_stamp - the tab widths, measured once per bake
+
+#include "shared/util/claude_testing.h"
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -156,7 +160,7 @@ namespace hb::client
 		bool m_thumb_hot = false;     // thumb hovered or being dragged (picks the active art)
 	};
 
-	// A row of bottom tabs (the baked 3-slice tab art), each sized to its label, selecting the page the
+	// A row of bottom tabs (the baked 3-slice tab art), each sized to its label (snug padding), selecting the page the
 	// owning dialog shows.
 	class tab_strip
 	{
@@ -174,14 +178,24 @@ namespace hb::client
 		[[nodiscard]] bool empty() const { return m_labels.empty(); }
 		[[nodiscard]] std::size_t count() const { return m_labels.size(); }
 
-		// Measures + positions the tabs with their top-left at (left, top). Call when the dialog moves.
-		void layout(int left, int top, font& label_font, sprite& tab_sheet);
-		// One tab's laid-out hit rect (empty before layout or out of range) and label, for a caller that
-		// reports the strip rather than draws it (the agent bridge's widget discovery).
+		// Measures + positions the tabs with their top-left at (left, top) inside `available_width`. When every tab
+		// fits, nothing changes; when not, a left and a right arrow take the strip's ends and the tabs between them show
+		// only WHOLE tabs, a window onto the row that the arrows and the wheel slide by one tab. Call when the dialog moves.
+		void layout(int left, int top, int available_width, font& label_font, sprite& tab_sheet);
+		// One tab's laid-out hit rect (empty before layout, out of range, or scrolled out of the viewport) and label,
+		// for a caller that reports the strip rather than draws it (the agent bridge's widget discovery).
 		[[nodiscard]] rect rect_at(std::size_t index) const
 		{
 			return index < m_rects.size() ? m_rects[index] : rect{};
 		}
+		// false = the tab is scrolled out of the viewport (its rect is empty)
+		[[nodiscard]] bool visible_at(std::size_t index) const
+		{
+			return index < m_rects.size() && m_rects[index].width > 0;
+		}
+		// the overflow arrows' hit rects; empty when the strip fits, or at that end of the row (the arrow is hidden)
+		[[nodiscard]] rect previous_arrow_rect() const { return m_arrows.decrement_bounds(); }
+		[[nodiscard]] rect next_arrow_rect() const { return m_arrows.increment_bounds(); }
 		[[nodiscard]] std::string_view label_at(std::size_t index) const
 		{
 			return index < m_labels.size() ? std::string_view(m_labels[index]) : std::string_view{};
@@ -194,14 +208,36 @@ namespace hb::client
 		[[nodiscard]] static int measure_total_width(const std::vector<std::string>& labels,
 		                                             font& label_font, sprite& tab_sheet);
 
-		void render(renderer& target, sprite& tab_sheet, font& label_font) const;
-		// Click selects a tab; hover tracked for art. Returns true when the selection changed.
+		// `steppers` is the kit steppers sheet the overflow arrows draw from
+		void render(renderer& target, sprite& tab_sheet, sprite& steppers, font& label_font) const;
+		// Click selects a tab; hover tracked for art; an arrow click or a wheel notch over the strip slides the
+		// viewport one tab. Returns true when the event was consumed.
 		bool handle_event(const event& incoming);
+		// lets go of an armed arrow press (the window's press was cut short)
+		void cancel_press() { m_arrows.cancel_press(); }
+
+#ifdef DEF_CLAUDE_TESTING
+		// Bridge: caps every strip's available width so overflow can be exercised with today's dialogs; nullopt = off.
+		static void force_width_cap(std::optional<int> width) { s_forced_width_cap = width; }
+		// the narrowest cap the bridge accepts: both arrows with their gaps (~60 px) plus the widest tab (~140 px), so
+		// a tab never overlaps an arrow
+		static constexpr int forced_width_cap_min = 200;
+#endif
 
 	private:
-		static constexpr int tab_label_pad = 12; // padding around each label
+		static constexpr int tab_label_pad = 5; // each side of a label: snug (the baked caps carry the rounded ends)
 		static constexpr int tab_gap = 2;        // gap between tabs
 		static constexpr int tab_badge_gap = 4;  // between a label and its unread badge
+		static constexpr int arrow_gap = 3;      // between an overflow arrow and the tabs
+		static constexpr int arrow_badge_inset = 2; // how far the hidden-tab badge overlaps the arrow's corner
+
+		// the width tab `index` takes laid out, caps and padding included
+		[[nodiscard]] int tab_width(std::size_t index, int cap_w) const { return m_run_widths[index] + tab_label_pad * 2 + cap_w; }
+		// how many tabs from `first` fit in `width` (whole tabs only; at least one while any remain)
+		[[nodiscard]] int fit_count(int first, int width, int cap_w) const;
+		// the unread total of the tabs in [from, to)
+		[[nodiscard]] int hidden_badges(int from, int to) const;
+		void slide(int direction);
 
 		// the label plus its badge, measured as one centred run
 		[[nodiscard]] int run_width(std::size_t index, font& label_font) const;
@@ -220,6 +256,17 @@ namespace hb::client
 		int m_hover = -1;
 		int m_height = 0;
 		int m_total_width = 0;
+		// overflow: the first tab shown, how many show, the strip's whole rect (the wheel's area), and the arrows
+		int m_first = 0;
+		int m_shown = 0;
+		bool m_follow_selected = false; // set_selected asked for the selection to be scrolled into view
+		rect m_strip{};
+		kit_stepper m_arrows{stepper_glyphs::arrows};
+		int m_hidden_before = 0; // unread total of the tabs scrolled out on the left / right
+		int m_hidden_after = 0;
+#ifdef DEF_CLAUDE_TESTING
+		static inline std::optional<int> s_forced_width_cap{};
+#endif
 	};
 
 	// A dropdown: a closed value box that opens an option list below it. The popup draws unclipped, so the
@@ -294,9 +341,19 @@ namespace hb::client
 
 	// A segmented control (HB-0396): one bordered field split into adjacent segments, one per option, the selected
 	// one highlighted. Segments are sized to their labels and share out the bounds. A click picks a segment.
+	// How a segmented control shares its bounds out between the segments.
+	enum class segment_widths
+	{
+		by_label,      // each segment's share follows its label
+		selected_wide, // the selected segment takes the larger share and slides wide when picked; the rest share evenly
+	};
+
 	class segmented_control
 	{
 	public:
+		void set_widths(segment_widths widths) { m_widths = widths; }
+		// eases selected_wide's shares toward the selection; call once per frame
+		void update(double step_seconds);
 		void set_options(std::vector<std::string> options);
 		[[nodiscard]] const std::vector<std::string>& options() const { return m_options; }
 		void set_selected(int index); // clamped into the options
@@ -321,8 +378,15 @@ namespace hb::client
 	private:
 		static constexpr int segment_label_pad = 5; // air each side of a segment's label
 		static constexpr int divider_width = 1;     // the border line between two segments
+		// selected_wide weights: 3 to 2 gives two segments a 60 / 40 split (user, 2026-10-30)
+		static constexpr int selected_share = 3;
+		static constexpr int unselected_share = 2;
 
 		std::vector<std::string> m_options;
+		segment_widths m_widths = segment_widths::by_label;
+		std::vector<float> m_shares; // selected_wide's eased share per segment (empty = snap on the next update)
+
+		[[nodiscard]] double target_share(std::size_t index) const; // selected_wide's resting share
 		std::vector<int> m_label_widths; // measure()'s result, one per option
 		int m_selected = 0;
 		int m_hover = -1;

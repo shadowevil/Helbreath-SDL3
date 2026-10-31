@@ -31,6 +31,30 @@ namespace hb::client
 		draw_outline(target, area, border);
 	}
 
+	int stat_tile_height(font& caption_face, font& value_face, font& sub_face)
+	{
+		return 2 * stat_tile_pad_y + caption_face.get_line_height() + value_face.get_line_height() +
+		       sub_face.get_line_height();
+	}
+
+	void draw_stat_tile(renderer& target, const rect& tile, font& caption_face, std::string_view caption, font& value_face,
+	                    std::string_view value, font& sub_face, std::string_view sub, const stat_tile_style& style)
+	{
+		draw_pane_box(target, tile, style.fill);
+		const int x = tile.x + stat_tile_pad_x;
+		int y = tile.y + stat_tile_pad_y;
+		target.push_clip(tile);
+		caption_face.draw_text_shadowed(target, caption, x, y, style.caption_ink, style.shadow);
+		y += caption_face.get_line_height();
+		value_face.draw_text_shadowed(target, value, x, y, style.value_ink, style.shadow);
+		y += value_face.get_line_height();
+		if (!sub.empty())
+		{
+			sub_face.draw_text_shadowed(target, sub, x, y, style.sub_ink, style.shadow);
+		}
+		target.pop_clip();
+	}
+
 	void draw_footer_rule(renderer& target, const rect& footer)
 	{
 		target.fill_rect(rect{footer.x, footer.y, footer.width, footer_rule_thickness}, ui_colors::footer_rule);
@@ -260,6 +284,21 @@ namespace hb::client
 		m_item_gap = item_gap;
 	}
 
+	void row_list::set_columns(int columns, int column_gap)
+	{
+		m_columns = std::max(1, columns);
+		m_column_gap = std::max(0, column_gap);
+	}
+
+	int row_list::columns_for(int width, int min_item_width, int column_gap)
+	{
+		if (min_item_width <= 0)
+		{
+			return 1;
+		}
+		return std::max(1, (width + column_gap) / (min_item_width + column_gap));
+	}
+
 	void row_list::clear()
 	{
 		m_entries.clear();
@@ -275,6 +314,15 @@ namespace hb::client
 
 	void row_list::add_item(int item_height)
 	{
+		// a grid band with room left takes the item beside the last one, at the band's offset and height
+		if (m_columns > 1 && !m_entries.empty() && !m_entries.back().header && m_entries.back().column + 1 < m_columns)
+		{
+			const entry& left = m_entries.back();
+			m_items.push_back(m_entries.size());
+			m_entries.push_back(entry{false, left.offset, left.height, {}, left.column + 1});
+			m_item_count = static_cast<int>(m_items.size());
+			return;
+		}
 		m_items.push_back(m_entries.size());
 		m_entries.push_back(entry{false, m_content_height, item_height, {}});
 		m_content_height += item_height;
@@ -337,7 +385,31 @@ namespace hb::client
 			return rect{m_viewport.x, m_top_y + row.offset, m_viewport.width, row.height};
 		}
 		// an item's gap sits above it and belongs to no row
-		return rect{m_viewport.x, m_top_y + row.offset + m_item_gap, m_item_width, row.height - m_item_gap};
+		if (m_columns <= 1)
+		{
+			return rect{m_viewport.x, m_top_y + row.offset + m_item_gap, m_item_width, row.height - m_item_gap};
+		}
+		const int cell_w = std::max(0, (m_item_width - m_column_gap * (m_columns - 1)) / m_columns);
+		return rect{m_viewport.x + row.column * (cell_w + m_column_gap), m_top_y + row.offset + m_item_gap, cell_w,
+		            row.height - m_item_gap};
+	}
+
+	row_list::item_range row_list::visible_items() const
+	{
+		// item offsets never decrease in item order, so the visible items are one run found by two searches
+		const auto bottom_of = [this](std::size_t index)
+		{
+			const entry& row = m_entries[index];
+			return m_top_y + row.offset + row.height;
+		};
+		const auto top_of = [this](std::size_t index) { return m_top_y + m_entries[index].offset + m_item_gap; };
+		const int view_top = m_viewport.y;
+		const int view_bottom = m_viewport.y + m_viewport.height;
+		const auto first = std::partition_point(m_items.begin(), m_items.end(),
+		                                        [&](std::size_t index) { return bottom_of(index) < view_top; });
+		const auto end = std::partition_point(first, m_items.end(),
+		                                      [&](std::size_t index) { return top_of(index) <= view_bottom; });
+		return item_range{static_cast<int>(first - m_items.begin()), static_cast<int>(end - m_items.begin())};
 	}
 
 	bool row_list::rect_visible(const rect& area) const
@@ -363,7 +435,8 @@ namespace hb::client
 		{
 			return -1;
 		}
-		for (int i = 0; i < m_item_count; ++i)
+		const item_range shown = visible_items(); // only the rows the viewport shows
+		for (int i = shown.first; i < shown.end; ++i)
 		{
 			const rect area = item_rect(i);
 			// half-open in y, so the shared edge of two adjacent rows belongs to the lower one
@@ -447,7 +520,8 @@ namespace hb::client
 
 	void row_list::draw_washes(renderer& target) const
 	{
-		for (int i = 0; i < m_item_count; ++i)
+		const item_range shown = visible_items(); // only the rows the viewport shows
+		for (int i = shown.first; i < shown.end; ++i)
 		{
 			const rect area = item_rect(i);
 			if (rect_visible(area))
@@ -459,7 +533,8 @@ namespace hb::client
 
 	void row_list::draw_dividers(renderer& target) const
 	{
-		for (int i = 0; i < m_item_count; ++i)
+		const item_range shown = visible_items(); // only the rows the viewport shows
+		for (int i = shown.first; i < shown.end; ++i)
 		{
 			const rect area = item_rect(i);
 			if (rect_visible(area))
@@ -722,7 +797,11 @@ namespace hb::client
 			                      sub_w, sub_progress_thickness},
 			                 palette.sub_progress);
 		}
-		stroke_rounded_rect(target, track, radius, palette.rim);
+		// a bar too thin for a rim and a fill inside it (the 2 px thin size) is all rim: skip the rim, keep the fill
+		if (track.height > 2 * bar_rim_thickness)
+		{
+			stroke_rounded_rect(target, track, radius, palette.rim);
+		}
 		if (!centre_label.empty() && readout_font != nullptr)
 		{
 			readout_font->draw_text_shadowed(target, centre_label,

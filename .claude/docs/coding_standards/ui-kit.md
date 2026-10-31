@@ -128,7 +128,7 @@ gotchas.
 | Linear fade to clear (scrims, edge shades) | `fill_fade`, `fade_toward` | `ui_controls.h` | [scrolling](ui-kit/scrolling.md) |
 | List popup (palette, emoji, completions, the settings dropdown's open list): chrome, selection, scrollbar, rows, divider, no-match notice | `list_popup_rows`, `draw_list_popup_panel` / `_selection` / `_scrollbar` / `_divider`, `layout_list_popup_notice` / `draw_list_popup_notice`, `list_popup_metrics`, `list_popup_anchor` | `ui_list_popup.h` | [list-popups](ui-kit/list-popups.md) |
 | Section headings, row stacks, titled section box, the heading rule | `draw_section_header`, `draw_titled_section`, `section_band_walk`, `draw_section_rule` | `ui_layout.h` | [layout-pieces](ui-kit/layout-pieces.md) |
-| Selectable rows (hover, selection, keys, washes) | `row_list`, `draw_row_wash` | `ui_layout.h` | [layout-pieces](ui-kit/layout-pieces.md) |
+| Selectable rows (hover, selection, keys, washes); a card grid (columns) and the visible range a long list draws | `row_list` (`set_columns`, `columns_for`, `visible_items`), `draw_row_wash` | `ui_layout.h` | [layout-pieces](ui-kit/layout-pieces.md#card-grid-and-the-visible-range-hb-0802) |
 | Two bordered panes with scrolling; the pane gutter and viewport inset | `two_pane` (`column_width`), `compact_pane_gutter`, `pane_viewport_inset` | `ui_layout.h` | [layout-pieces](ui-kit/layout-pieces.md) |
 | Item well (empty, filled, hot, locked; accent rim) | `draw_item_slot` | `ui_layout.h` | [layout-pieces](ui-kit/layout-pieces.md) |
 | Item card in a list (icon, localized name cut with "...", type line; the owner draws the right side), and an item icon fitted into any box | `item_row` (`draw` with row wash / owner second line / name ink, `text_x`, `text_top`, `second_line_top`, `inner_right`, `subtitle`), `draw_item_row_icon` | `ui_item_row.h` | [layout-pieces](ui-kit/layout-pieces.md) |
@@ -141,10 +141,12 @@ gotchas.
 | Cooling-down label (shroud receding right to left) | `draw_cooldown_text` | `ui_layout.h` | [layout-pieces](ui-kit/layout-pieces.md#cooling-down-label-hb-0772) |
 | Item stack count (bag, mail attachments) | `draw_stack_count`; ink `ui_colors::stack_count` | `ui_item_row.h` | [layout-pieces](ui-kit/layout-pieces.md#item-stack-count-hb-0772) |
 | Empty list or pane notice | `draw_empty_notice`, `empty_notice_inset`; ink `ui_colors::empty_notice` | `ui_layout.h` | [layout-pieces](ui-kit/layout-pieces.md#empty-list-notice-hb-0772) |
+| Stat tile (a bordered card: small caption, one big value, optional sub line) | `stat_tile_height`, `draw_stat_tile`, `stat_tile_style` | `ui_layout.h` | [layout-pieces](ui-kit/layout-pieces.md#stat-tile-hb-0794) |
 | Label / value row (a name and its value in a column, plain or shadowed, right- or left-aligned) | `label_value_row` (`draw`), `label_value_style`, `value_align` | `ui_layout.h` | [layout-pieces](ui-kit/layout-pieces.md#label--value-row-hb-0772) |
 | One line of a list row: lead mark, trailing pieces from the right, the name cut between | `list_row_line` (`lead`, `trail`, `trail_if_name_fits`, `trail_from`, `centre_y`, `draw_name`, `name_clip`) | `ui_layout.h` | [layout-pieces](ui-kit/layout-pieces.md#list-row-line-hb-0772) |
 | Price read-out (gold coin + grouped value, Free, unaffordable red; any currency item) | `gold_price` (`draw`, `width`, `draw_currency`, `currency_width`, `amount_width`) | `ui_gold_price.h` | [layout-pieces](ui-kit/layout-pieces.md#gold-price-hb-0772-lifted-from-the-shop) |
 | A world-anchored label: one plain run on a tight rounded plate, at the world text scale (ground-item names, the bobber's hint) | `world_label_style`, `world_label_box`, `world_label_box_at`, `draw_world_label`; the in-game face, style and anchor are `in_game_screen::world_label_font` / `world_label_style_at` / `world_label_anchor` | `world_label.h` | [layout-pieces](ui-kit/layout-pieces.md) |
+| The game logo (one shared placement for the main menu and loading screen; add it to any other front-end screen the same way) | `game_logo_rect`, `draw_game_logo`, `game_logo_top_margin` | `game_logo.h` | [widget-family-sheets](ui-kit/widget-family-sheets.md#game-logo-hb-0797) |
 | Progress bar | `measure_progress_bar`, `measure_labelled_progress_bar`, `labelled_progress_bar_height`, `draw_progress_bar` | `ui_layout.h` | [progress-bar](ui-kit/progress-bar.md) |
 | A list's meter row (one bar measured once, moved onto each row) | `meter_row` (`stale`, `set`, `on_row`) | `ui_layout.h` | [progress-bar](ui-kit/progress-bar.md#meter-row-hb-0772) |
 | Unread badge, chips, presence dot | `draw_unread_badge`, `draw_chip`, `toggle_chip`, `draw_presence_dot` | `ui_badges.h` | [badges-and-chips](ui-kit/badges-and-chips.md) |
@@ -169,7 +171,7 @@ gotchas.
 | A lang template with arguments (`{}` in order, `{N}` by index) | `lang::format`, `lang::fill` | `lang.h` | [rich-text](ui-kit/rich-text.md) |
 | Typewriter reveal timing and its caret (NPC dialogue) | `ui_typewriter` (`draw_caret`) | `ui_typewriter.h` | [rich-text](ui-kit/rich-text.md) |
 | Measure-once memo: a text-derived value (width, fitted cut, laid row) per face bake; one cached measurement's bake stamp | `text_memo<T>`, `face_stamp`, `font::generation()` | `ui_text_memo.h`, `font.h` | [colours-fonts-and-icons](ui-kit/colours-fonts-and-icons.md) |
-| Scaled lengths, pixel rounding, alpha strength | `scaled_length`, `scaled_offset`, `round_px`, `with_alpha` | `ui_math.h` | [colours-fonts-and-icons](ui-kit/colours-fonts-and-icons.md) |
+| Scaled lengths, pixel rounding, alpha strength, a picture fitted into a box | `scaled_length`, `scaled_offset`, `round_px`, `with_alpha`, `fit_inside` | `ui_math.h` | [colours-fonts-and-icons](ui-kit/colours-fonts-and-icons.md) |
 | Status notices | `status_feed::push` | `status_feed.h` (HB-0480) | [status-feed](ui-kit/status-feed.md) |
 | Glyph icons (baked set) | `ui_icons::*` | `ui_icons.h` | [colours-fonts-and-icons](ui-kit/colours-fonts-and-icons.md) |
 | Colours (neutral names + semantic aliases, `at_alpha`) | `ui_colors::*` | `ui_colors.h` | [colours-fonts-and-icons](ui-kit/colours-fonts-and-icons.md) |

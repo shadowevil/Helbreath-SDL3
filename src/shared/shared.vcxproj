@@ -132,6 +132,7 @@
     <ClInclude Include="game\relationship.h" />
     <ClInclude Include="game\spell.h" />
     <ClInclude Include="game\spell_magnitude.h" />
+    <ClInclude Include="game\statistics.h" />
     <ClInclude Include="game\shop.h" />
     <ClInclude Include="game\tile_geometry.h" />
     <ClInclude Include="game\spawn.h" />

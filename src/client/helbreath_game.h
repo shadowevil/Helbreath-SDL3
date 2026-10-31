@@ -118,6 +118,7 @@ namespace hb::client
 		static constexpr std::string_view map_environments_path = "data/map_environments.json";
 		static constexpr std::string_view object_animations_path = "data/object_animations.json";
 		static constexpr std::string_view object_shadows_path = "data/object_shadows.json";
+		static constexpr std::string_view object_draw_layers_path = "data/object_draw_layers.json"; // HB-0803
 #ifdef DEF_CLAUDE_TESTING
 		// the shadow editor's loose override, in the client's dev directory (dev_directory.h); never inside an archive
 		static constexpr std::string_view object_shadows_local_file = "object_shadows.local.json";
@@ -127,7 +128,7 @@ namespace hb::client
 		static constexpr std::string_view music_path = "data/music.json";
 		static constexpr std::string_view ui_screens_group = "sprites/ui_screens";
 		static constexpr std::string_view ui_widgets_group = "sprites/ui_widgets";
-		static constexpr std::string_view objects_group = "sprites/objects";
+		static constexpr std::string_view objects_group = object_frames_group;
 		static constexpr std::size_t first_group_slot = 0;
 		// the item atlas sheets drawn sharp: the inventory icons only (item_catalog::inventory_atlas_sprite)
 		static constexpr std::array<std::size_t, 1> sharp_item_atlases{item_catalog::inventory_atlas_sprite};

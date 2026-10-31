@@ -279,6 +279,7 @@ namespace hb::server
 		                                         hb::shared::util::to_db(now_seconds)));
 		enqueue_player_unit(session.character_id, std::move(unit));
 		apply_gold_debit(session, *debit);
+		statistics_note_gold_spent(session, m_items.gold_item_id(), definition->learn_cost_gold); // HB-0794
 		const auto at = std::ranges::upper_bound(session.professions, definition->id, {},
 		                                         &hb::shared::net::profession_skill_entry::profession_id);
 		session.professions.insert(at, hb::shared::net::profession_skill_entry{

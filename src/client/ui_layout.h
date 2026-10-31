@@ -112,6 +112,12 @@ namespace hb::client
 	public:
 		// Every item is `item_height` tall; `item_gap` is air ABOVE each item that belongs to neither item.
 		void set_item_height(int item_height, int item_gap = 0);
+		// HB-0802: a grid of cards. Items flow left to right, `columns` to a band (1 = a plain list, the default),
+		// `column_gap` px between them; a heading always opens a new band. Set it before adding items.
+		void set_columns(int columns, int column_gap = 0);
+		// the columns a `width`-wide viewport fits for cards at least `min_item_width` wide (never below 1)
+		[[nodiscard]] static int columns_for(int width, int min_item_width, int column_gap);
+		[[nodiscard]] int columns() const { return m_columns; }
 		// Heading rows take their band, gap and indent from these metrics.
 		void set_header_metrics(const section_metrics& metrics) { m_header_metrics = metrics; }
 
@@ -134,6 +140,14 @@ namespace hb::client
 		[[nodiscard]] rect item_rect(int item) const;
 		// False once the item lies wholly outside the viewport (render and the agent report skip it).
 		[[nodiscard]] bool item_visible(int item) const;
+		// HB-0802: the items the viewport shows, [first, end), found by search rather than a walk, so a long list
+		// draws and hit-tests only those (first == end when none shows)
+		struct item_range
+		{
+			int first = 0;
+			int end = 0;
+		};
+		[[nodiscard]] item_range visible_items() const;
 		// The item under a point inside the viewport, or -1.
 		[[nodiscard]] int item_at(int x, int y) const;
 
@@ -175,6 +189,7 @@ namespace hb::client
 			int offset = 0; // from the content top
 			int height = 0;
 			std::string text; // headings only
+			int column = 0;   // items only: its place in a grid band (0 in a plain list)
 		};
 
 		[[nodiscard]] const entry* item_entry(int item) const;
@@ -186,6 +201,8 @@ namespace hb::client
 		section_metrics m_header_metrics{};
 		int m_item_height = 0;
 		int m_item_gap = 0;
+		int m_columns = 1;
+		int m_column_gap = 0;
 		int m_item_count = 0;
 		int m_content_height = 0;
 		rect m_viewport{};
@@ -222,6 +239,24 @@ namespace hb::client
 	// shop's cards, the NPC portrait's frame). The owner draws what sits inside.
 	void draw_pane_box(renderer& target, const rect& area, const color& fill = ui_colors::pane_fill,
 	                   const color& border = ui_colors::pane_border);
+
+	// HB-0794: a stat tile - a bordered card holding a small caption, one big value and an optional sub line, all
+	// left-aligned and shadowed (the Statistics tab's summary tiles). The faces are the owner's.
+	struct stat_tile_style
+	{
+		color fill = ui_colors::pane_fill;
+		color caption_ink = ui_colors::sheet_stat_label;
+		color value_ink = ui_colors::sheet_stat_value;
+		color sub_ink = ui_colors::secondary_ink;
+		color shadow = ui_colors::sheet_status_shadow;
+	};
+	inline constexpr int stat_tile_pad_x = 6;
+	inline constexpr int stat_tile_pad_y = 4;
+	// the height that seats the three lines in these faces, with the pad above and below
+	[[nodiscard]] int stat_tile_height(font& caption_face, font& value_face, font& sub_face);
+	// an empty `sub` leaves its line blank
+	void draw_stat_tile(renderer& target, const rect& tile, font& caption_face, std::string_view caption, font& value_face,
+	                    std::string_view value, font& sub_face, std::string_view sub, const stat_tile_style& style = {});
 
 	// HB-0560: the 1px rule along the top of a window's footer band, `footer` wide
 	void draw_footer_rule(renderer& target, const rect& footer);

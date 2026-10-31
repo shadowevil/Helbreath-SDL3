@@ -9,7 +9,8 @@
 #include "item_hitmask.h"     // pixel-perfect equip-doll hit-testing
 #include "profession_page.h"  // the Professions tab (HB-0645)
 #include "sprite_collection.h"
-#include "tooltip_style.h"    // sections - the Defense breakdown's table
+#include "statistics_view.h" // the Statistics tab (HB-0794)
+#include "tooltip_style.h"   // sections - the Defense breakdown's table
 #include "ui_controls.h" // dropdown
 #include "ui_layout.h"   // two_pane - the two stat columns
 
@@ -138,6 +139,18 @@ namespace hb::client
 		{
 			m_professions.set_unlearn_handler(std::move(handler));
 		}
+		// HB-0794: the Statistics tab's data (nullptr before the first snapshot; the page copies when `revision`
+		// moves), and whether that tab is the one showing: the owner subscribes to the server's pushes only then
+		void set_statistics(const hb::shared::net::statistics_snapshot* latest, std::uint64_t revision)
+		{
+			m_statistics.set_snapshot(latest, revision);
+		}
+		void set_statistics_clock(const statistics_view::time_anchor& anchor, std::uint64_t server_now_ms,
+		                          std::uint64_t snapshot_at_ms, std::uint32_t current_map_id)
+		{
+			m_statistics.set_clock(anchor, server_now_ms, snapshot_at_ms, current_map_id);
+		}
+		[[nodiscard]] bool statistics_tab_open() const { return active_page() == statistics_page; }
 
 	protected:
 		[[nodiscard]] int header_kind() const override { return header_banner; }
@@ -218,10 +231,12 @@ namespace hb::client
 			bool weapon = false;
 		};
 
-		// --- the pages: the Character tab, the Attributes tab (HB-0771), then the Professions tab (HB-0645) ---
+		// --- the pages: the Character tab, the Attributes tab (HB-0771), the Professions tab (HB-0645), then the
+		// Statistics tab (HB-0794) ---
 		static constexpr int character_page = 0;
 		static constexpr int attributes_page = 1;
 		static constexpr int professions_page = 2;
+		static constexpr int statistics_page = 3;
 
 		// --- the panel ---
 		static constexpr int panel_width = 335; // 25% wider than the original 268 so the stat columns breathe
@@ -407,6 +422,7 @@ namespace hb::client
 
 		attribute_page m_attributes_page; // the Attributes tab (HB-0771)
 		profession_page m_professions;    // the Professions tab (HB-0645)
+		statistics_view m_statistics;     // the Statistics tab (HB-0794)
 
 		// double-click detection (no native double-click event): a second left-press close in time + space.
 		double m_double_click_timer = 0.0;

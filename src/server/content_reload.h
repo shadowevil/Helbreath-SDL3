@@ -101,11 +101,11 @@ namespace hb::server
 	};
 
 	// What the tick does around a swap. `swapped` runs right after a group's catalog is replaced (live copies are
-	// refreshed there); `push` sends one changed cache resource, always after every swap of the check.
+	// refreshed there); `push` sends the check's changed resources per locale, always after every swap of the check.
 	struct sweep_hooks
 	{
 		std::function<void(content_group)> swapped;
-		std::function<void(const hb::shared::net::cache_update&)> push;
+		std::function<void(const hb::shared::net::cache_service::locale_updates&)> push;
 	};
 
 	struct sweep_result
@@ -143,7 +143,7 @@ namespace hb::server
 		// them from the catalog the server applies (HB-0334).
 		static sweep_result apply(content_build build, hb::shared::net::cache_service::rebuilt_set rebuilt,
 		                          serving_content& serving, hb::shared::net::cache_service& cache,
-		                          const std::string& push_locale, const sweep_hooks& hooks);
+		                          const sweep_hooks& hooks);
 
 	private:
 		// One table of a group, and the columns the group's loader depends on (empty = every column).

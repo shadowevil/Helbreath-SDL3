@@ -14,6 +14,7 @@
 #include "shared/game/relationship.h"
 #include "shared/game/tile_geometry.h"
 #include "shared/net/protocol.h"
+#include "shared/net/timing.h" // world_enter_deadline_seconds: the ledger wait ends at the server's entry deadline
 #include "shared/util/log.h"
 #include "shared/util/units.h" // milliseconds_per_second: walk_ms to the walk's seconds
 
@@ -270,6 +271,11 @@ namespace hb::client
 		{
 			const auto id = hb::shared::net::peek_message_id(incoming);
 			// Content cache handshake or live push; re-localizes names next frame, in any phase.
+			if (id == hb::shared::net::message_id::cache_ledger)
+			{
+				on_cache_ledger(hb::shared::net::cache_ledger::deserialize(incoming));
+				continue;
+			}
 			if (id == hb::shared::net::message_id::cache_sync_response)
 			{
 				if (const auto response = hb::shared::net::cache_sync_response::deserialize(incoming))
@@ -310,6 +316,23 @@ namespace hb::client
 				if (const auto stats = hb::shared::net::combat_stats::deserialize(incoming))
 				{
 					m_combat_stats = *stats;
+				}
+				continue;
+			}
+			// HB-0794: the Statistics tab's snapshot, kept in memory only (pushed while it is subscribed)
+			if (id == hb::shared::net::message_id::statistics_snapshot)
+			{
+				if (auto snapshot = hb::shared::net::statistics_snapshot::deserialize(incoming))
+				{
+					m_statistics = std::move(*snapshot);
+					m_statistics_received = true;
+					// anchor Time played at the moment of receipt (the first snapshot holding data), never on a later frame
+					m_statistics_received_ms = server_now_ms();
+					if (!m_statistics_clock.set && m_statistics_received_ms != 0)
+					{
+						m_statistics_clock = statistics_view::anchor_from(m_statistics, m_statistics_received_ms);
+					}
+					++m_statistics_revision;
 				}
 				continue;
 			}
@@ -1064,6 +1087,8 @@ namespace hb::client
 						}
 #ifdef DEF_CLAUDE_TESTING
 						frame_timing::get().note(frame_mark::objects_appeared);
+						note_seen_object_type(appeared->display_id, appeared->gameobject_id); // HB-0802: dev footprints
+						apply_spawn_override(appeared->object_id); // HB-0802: moved or removed on this client
 #endif
 					}
 				}
@@ -1091,6 +1116,9 @@ namespace hb::client
 								m_map_objects.erase(found);
 							}
 						}
+#ifdef DEF_CLAUDE_TESTING
+						forget_spawn_override_state(vanished->object_id); // HB-0802: a withheld one leaves too
+#endif
 						if (vanished->object_id == m_strike_object_id)
 						{
 							m_strike_object_id = 0;
@@ -1764,7 +1792,15 @@ namespace hb::client
 		// entity_experience, an accepted allocate) instead of four hand-maintained emission sites
 		journal_stat_deltas();
 #endif
-		if (!alive && m_phase == phase::connecting && !entry_resent)
+		// no ledger within the entry deadline: the claim never went out, so fail the entry rather than wait on it
+		if (alive && m_phase == phase::connecting && !m_entry_claim_sent && !entry_resent &&
+		    std::chrono::duration<double>(std::chrono::steady_clock::now() - m_ledger_requested_at).count() >=
+		        hb::shared::net::world_enter_deadline_seconds)
+		{
+			hb::log::warning("no cache ledger from the world within {} s", hb::shared::net::world_enter_deadline_seconds);
+			mark_enter_failed("world.enter_failed_connect");
+		}
+		else if (!alive && m_phase == phase::connecting && !entry_resent)
 		{
 			hb::log::warning("world connection dropped before entry");
 			mark_enter_failed("world.enter_failed_connect");
@@ -1856,4 +1892,23 @@ namespace hb::client
 			m_context.audio.play(sound_bindings::event("mastery_gain")); // 1999 E23, once per snapshot
 		}
 	}
+
+	// HB-0794: the server pushes statistics only while the Statistics tab is showing, so only the edges are sent. A
+	// fresh subscribe drops the held snapshot, so the tab shows its loading line, never a stale page.
+	void in_game_screen::reconcile_statistics_subscription(bool tab_showing)
+	{
+		if (tab_showing == m_statistics_subscribed || !m_networked)
+		{
+			return;
+		}
+		m_statistics_subscribed = tab_showing;
+		if (tab_showing)
+		{
+			m_statistics_received = false;
+		}
+		hb::shared::net::statistics_request request;
+		request.subscribe = tab_showing ? request.subscribe_value : request.unsubscribe_value;
+		m_connection.queue(request.serialize());
+	}
+
 } // namespace hb::client

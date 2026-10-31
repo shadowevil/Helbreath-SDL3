@@ -393,6 +393,9 @@
     <ClCompile Include="tooltip_style.cpp">
       <Filter>engine\ui</Filter>
     </ClCompile>
+    <ClCompile Include="game_logo.cpp">
+      <Filter>helbreath\screens</Filter>
+    </ClCompile>
     <ClCompile Include="version_stamp.cpp">
       <Filter>helbreath\screens</Filter>
     </ClCompile>
@@ -469,6 +472,9 @@
     <ClCompile Include="object_shadows.cpp">
       <Filter>helbreath\entities\shadows</Filter>
     </ClCompile>
+    <ClCompile Include="object_draw_layers.cpp">
+      <Filter>helbreath\content\objects</Filter>
+    </ClCompile>
     <ClCompile Include="object_tint.cpp">
       <Filter>helbreath\content\objects</Filter>
     </ClCompile>
@@ -498,6 +504,15 @@
     </ClCompile>
     <ClCompile Include="object_footprint_overrides.cpp">
       <Filter>helbreath\dialogs\debug</Filter>
+    </ClCompile>
+    <ClCompile Include="object_pivot_overrides.cpp">
+      <Filter>helbreath\dialogs\debug</Filter>
+    </ClCompile>
+    <ClCompile Include="object_placements.cpp">
+      <Filter>helbreath\dialogs\debug</Filter>
+    </ClCompile>
+    <ClCompile Include="in_game_screen_object_placement.cpp">
+      <Filter>helbreath\screens\in_game</Filter>
     </ClCompile>
     <ClCompile Include="in_game_screen_tile_editor.cpp">
       <Filter>helbreath\screens\in_game</Filter>
@@ -675,6 +690,9 @@
       <Filter>helbreath\dialogs\character</Filter>
     </ClCompile>
     <ClCompile Include="profession_page.cpp">
+      <Filter>helbreath\dialogs\character</Filter>
+    </ClCompile>
+    <ClCompile Include="statistics_view.cpp">
       <Filter>helbreath\dialogs\character</Filter>
     </ClCompile>
     <ClCompile Include="shop_confirm_dialog.cpp">
@@ -937,6 +955,12 @@
     <ClInclude Include="object_footprint_overrides.h">
       <Filter>helbreath\dialogs\debug</Filter>
     </ClInclude>
+    <ClInclude Include="object_pivot_overrides.h">
+      <Filter>helbreath\dialogs\debug</Filter>
+    </ClInclude>
+    <ClInclude Include="object_placements.h">
+      <Filter>helbreath\dialogs\debug</Filter>
+    </ClInclude>
     <ClInclude Include="tile_editor_dialog.h">
       <Filter>helbreath\dialogs\debug</Filter>
     </ClInclude>
@@ -1069,6 +1093,9 @@
     <ClInclude Include="tooltip_style.h">
       <Filter>engine\ui</Filter>
     </ClInclude>
+    <ClInclude Include="game_logo.h">
+      <Filter>helbreath\screens</Filter>
+    </ClInclude>
     <ClInclude Include="version_stamp.h">
       <Filter>helbreath\screens</Filter>
     </ClInclude>
@@ -1154,6 +1181,9 @@
       <Filter>helbreath\dialogs\character</Filter>
     </ClInclude>
     <ClInclude Include="profession_page.h">
+      <Filter>helbreath\dialogs\character</Filter>
+    </ClInclude>
+    <ClInclude Include="statistics_view.h">
       <Filter>helbreath\dialogs\character</Filter>
     </ClInclude>
     <ClInclude Include="shop_confirm_dialog.h">
@@ -1366,6 +1396,9 @@
     </ClInclude>
     <ClInclude Include="object_shadows.h">
       <Filter>helbreath\entities\shadows</Filter>
+    </ClInclude>
+    <ClInclude Include="object_draw_layers.h">
+      <Filter>helbreath\content\objects</Filter>
     </ClInclude>
     <ClInclude Include="ogg_decode.h">
       <Filter>engine\audio\backend</Filter>

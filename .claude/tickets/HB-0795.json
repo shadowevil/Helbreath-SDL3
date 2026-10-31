@@ -1,0 +1,22 @@
+{
+  "id": "HB-0795",
+  "summary": "Remove the training dummy by the crossroads spawn",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "sql",
+  "target_patch": "next",
+  "tags": [
+    3,
+    14,
+    6
+  ],
+  "author": "user",
+  "created": "2026-10-30T06:32:06Z",
+  "updated": "2026-10-30T17:15:57Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User, 2026-10-30: \"There is a training dummy by crossroads spawn. It can be removed though\".\nThe 2026-10-30 bot test could not find the dummy: it has no spawn row in hb_world (creature_spawns, map_random_spawn_members), and the playbook said \"near the town spawn\". The playbook now says crossroads.\nTo do: find where the crossroads dummy comes from (test spawns file stage/server/dev, a GM-spawned leftover, or a script), remove it with a new migration or the right data change, and update `agent_bridge_playbook/8-test-fixtures-and-direct-wire.md` plus the memory note \"training-dummy-at-spawn\" so test briefs use a GM /spawn or a weak creature instead.\n\n## 2026-10-30 done\nThe dummy came from `stage/server/dev/test_spawns.json` (DEV-only test spawns), not hb_world. The list is now empty; creature 101 stays so tests can `/spawn training_dummy`. Playbook and memory updated. Bot test after a server restart: no dummy within 20 tiles of the Traveler Zone spawn. Commit effe9547.\n"
+}

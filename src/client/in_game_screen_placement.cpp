@@ -108,7 +108,13 @@ namespace hb::client
 			return verdict;
 		}
 		// the whole footprint, not only the anchor
-		for (const game::footprint_offset& offset : type_footprint(m_placing_gameobject_id))
+#ifdef DEF_CLAUDE_TESTING
+		const std::span<const game::footprint_offset> footprint =
+			display_footprint(m_placing_display_id, m_placing_gameobject_id); // HB-0806: the art's edited footprint
+#else
+		const std::span<const game::footprint_offset> footprint = type_footprint(m_placing_gameobject_id);
+#endif
+		for (const game::footprint_offset& offset : footprint)
 		{
 			if (!placement_free_tile(verdict.tile.x + offset.dx, verdict.tile.y + offset.dy))
 			{
@@ -167,8 +173,15 @@ namespace hb::client
 			return;
 		}
 		const placement_verdict verdict = placement_check();
-		const game::tile_coord tile = verdict.tile;
-		const object_art_ref ref = object_art_of(m_placing_display_id);
+		draw_object_ghost(target, m_placing_display_id, verdict.tile,
+		                  verdict.valid ? world_colors::placement_ghost_valid : world_colors::placement_ghost_refused,
+		                  extra_seconds);
+	}
+
+	void in_game_screen::draw_object_ghost(renderer& target, std::uint16_t display_id, game::tile_coord tile,
+	                                       const color& tint, double extra_seconds)
+	{
+		const object_art_ref ref = object_art_of(display_id);
 		std::size_t frame = ref.frame;
 		if (ref.animation != nullptr)
 		{
@@ -178,8 +191,6 @@ namespace hb::client
 		}
 		const int anchor_x = m_camera.origin_x() + tile.x * tile_pixels - object_anchor_offset;
 		const int anchor_y = m_camera.origin_y() + tile.y * tile_pixels - object_anchor_offset;
-		ref.art->draw_tinted(target, frame, anchor_x, anchor_y,
-		                     verdict.valid ? world_colors::placement_ghost_valid
-		                                                : world_colors::placement_ghost_refused);
+		ref.art->draw_tinted(target, frame, anchor_x, anchor_y, tint);
 	}
 } // namespace hb::client

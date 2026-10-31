@@ -277,7 +277,9 @@ namespace hb::client
 
 	void dialog::layout_tabs(int tabs_top, font& label_font, sprite& tab_sheet)
 	{
-		m_tabs.layout(m_panel.x + tab_left_inset, tabs_top, label_font, tab_sheet);
+		// the strip may span the panel between its two corner insets
+		const int available = m_panel.width - tab_left_inset * 2;
+		m_tabs.layout(m_panel.x + tab_left_inset, tabs_top, available, label_font, tab_sheet);
 	}
 
 	void dialog::ensure_pages()
@@ -517,7 +519,8 @@ namespace hb::client
 		if (!m_tabs.empty())
 		{
 			layout_tabs(bands.tabs_top, ctx.dialog_font_label, ctx.ui_widgets[ui_widgets::tab]);
-			m_tabs.render(target, ctx.ui_widgets[ui_widgets::tab], ctx.dialog_font_label);
+			m_tabs.render(target, ctx.ui_widgets[ui_widgets::tab], ctx.ui_widgets[ui_widgets::steppers],
+			              ctx.dialog_font_label);
 		}
 
 		// the resize grip rides over the content's corner, held gold while dragged
@@ -649,6 +652,10 @@ namespace hb::client
 
 	bool dialog::route_wheel(const event& incoming, int page, const page_bands& bands, screen_context& ctx)
 	{
+		if (m_tabs.handle_event(incoming)) // a notch over an overflowing tab row slides it
+		{
+			return true;
+		}
 		// the page scroll takes it only when it overflows under the cursor; otherwise the page handler does (a
 		// nested scroll, a band whose wheel means something else like the spell book's circles, a short list)
 		if (bands.scroll->handle_event(incoming))
@@ -798,6 +805,7 @@ namespace hb::client
 	void dialog::cancel_press()
 	{
 		m_close.disarm();
+		m_tabs.cancel_press();
 		// a move or resize cut short ends as a release would: where the panel is now, snapped and saved
 		if (m_dragging)
 		{
@@ -835,10 +843,10 @@ namespace hb::client
 		// Every release reaches the header's, the footer's and the body's controls wherever it lands: only the control
 		// that took the press fires or consumes it, and every other one lets go of a stale press (no control stays armed
 		// across bands). The bands stay opaque: a release over one never falls through to what is behind the window.
-		bool consumed = false;
+		bool consumed = m_tabs.handle_event(incoming); // an overflow arrow's own release
 		if (bands.header_area.height > 0)
 		{
-			consumed = handle_page_header_event(incoming, page, bands.header_area, ctx);
+			consumed = handle_page_header_event(incoming, page, bands.header_area, ctx) || consumed;
 		}
 		if (bands.footer_area.height > 0)
 		{
@@ -1035,6 +1043,16 @@ namespace hb::client
 				add_widget_value(out, prefix + "tab" + std::to_string(i), widget_kind::tab, m_tabs.label_at(i),
 				                 m_tabs.rect_at(i),
 				                 std::string(m_tabs.selected() == static_cast<int>(i) ? "on" : "off"));
+				out.back().visible = m_tabs.visible_at(i); // scrolled out of the strip's viewport = not clickable
+			}
+			// the overflow arrows, reported while they show (a hidden one has no rect)
+			if (m_tabs.previous_arrow_rect().width > 0)
+			{
+				add_widget(out, prefix + "tab_previous", widget_kind::button, {}, m_tabs.previous_arrow_rect());
+			}
+			if (m_tabs.next_arrow_rect().width > 0)
+			{
+				add_widget(out, prefix + "tab_next", widget_kind::button, {}, m_tabs.next_arrow_rect());
 			}
 		}
 
@@ -1196,7 +1214,7 @@ namespace hb::client
 
 	void dialog_manager::install(std::unique_ptr<dialog> window)
 	{
-		close_by_id(window->id());    // re-opening brings a fresh instance to the front (captures the old position)
+		retire(window->id(), false); // re-opening brings a fresh instance to the front (captures the old position)
 		window->m_broker = &m_broker; // wire the source-side drag helpers (begin/end_item_drag)
 #ifdef DEF_CLAUDE_TESTING
 		// every window opens through here (registry and spawned alike), so one event covers both
@@ -1254,7 +1272,7 @@ namespace hb::client
 			window.on_open(ctx); // the dialog sizes + places itself (its default position)
 			// restore where the user last left it, clamped so a position saved at a wider resolution stays
 			// on-screen; a popup always opens on the window centre instead
-			const saved_placement saved = recall_placement(window, ctx);
+			const saved_placement saved = recall_placement(window);
 			if (const std::optional<size_px> floor = window.min_size(); floor.has_value() && saved.width > 0 && saved.height > 0)
 			{
 				// a resizable window restores its size first: the position clamp below counts on it
@@ -1268,6 +1286,7 @@ namespace hb::client
 				const int max_y = std::max(0, dialog_view_height - min_restored_visible);
 				window.set_position(std::clamp(saved.x, 0, max_x), std::clamp(saved.y, 0, max_y));
 			}
+			report_placement(window, true);
 		}
 		window.fit_content(ctx);
 		if (window.is_popup())
@@ -1288,43 +1307,30 @@ namespace hb::client
 		}
 	}
 
-	dialog_manager::saved_placement dialog_manager::recall_placement(const dialog& window,
-	                                                                  const screen_context& ctx) const
+	dialog_manager::saved_placement dialog_manager::recall_placement(const dialog& window) const
 	{
 		if (const auto it = m_last_placement.find(window.id()); it != m_last_placement.end() && it->second.valid)
 		{
 			return it->second;
 		}
-		if (window.resizable())
-		{
-			// a first open this session: client.json holds where a resizable window was left
-			const auto stored = ctx.game.dialog_geometries.find(std::string(dialog_id_name(window.id())));
-			if (stored != ctx.game.dialog_geometries.end())
-			{
-				return {stored->second.x, stored->second.y, stored->second.width, stored->second.height, true};
-			}
-		}
 		return saved_placement{};
 	}
 
-	void dialog_manager::persist_geometry(const dialog& window, screen_context& ctx)
+	void dialog_manager::seed_placement(dialog_id id, int x, int y, int width, int height)
 	{
-		if (!window.resizable() || !window.m_opened)
+		m_last_placement[id] = {x, y, width, height, true};
+	}
+
+	void dialog_manager::report_placement(const dialog& window, bool open) const
+	{
+		if (!m_placement_sink || !window.m_opened || window.is_popup())
 		{
 			return;
 		}
+		const bool sized = window.resizable();
 		const size_px chosen = window.remembered_size();
-		const dialog_geometry now{window.panel().x, window.panel().y, chosen.width, chosen.height};
-		dialog_geometry& stored = ctx.game.dialog_geometries[std::string(dialog_id_name(window.id()))];
-		if (stored == now)
-		{
-			return; // unchanged since the last write: no client.json rewrite
-		}
-		stored = now;
-		if (ctx.persist_game_settings)
-		{
-			ctx.persist_game_settings();
-		}
+		m_placement_sink(window.id(), {open, window.panel().x, window.panel().y, sized ? chosen.width : 0,
+		                               sized ? chosen.height : 0});
 	}
 
 	bool dialog_manager::point_over_any_open_window(screen_context& ctx) const
@@ -1377,13 +1383,18 @@ namespace hb::client
 
 	void dialog_manager::close_by_id(dialog_id id)
 	{
+		retire(id, true);
+	}
+
+	void dialog_manager::retire(dialog_id id, bool announce)
+	{
 		// remember the dragged position so the next open returns the window to the same spot
 		if (const dialog* window = find(id); window != nullptr)
 		{
 			remember_placement(*window);
-			if (m_ctx != nullptr)
+			if (announce)
 			{
-				persist_geometry(*window, *m_ctx);
+				report_placement(*window, false);
 			}
 #ifdef DEF_CLAUDE_TESTING
 			journal_record(journal_channel::ui_window, "window_closed", [&](journal_fields& fields)
@@ -1664,6 +1675,7 @@ namespace hb::client
 			if (window->wants_close())
 			{
 				remember_placement(*window);
+				report_placement(*window, false);
 #ifdef DEF_CLAUDE_TESTING
 				journal_record(journal_channel::ui_window, "window_closed", [&](journal_fields& fields)
 				{
@@ -1941,7 +1953,7 @@ namespace hb::client
 			if (window->m_geometry_dirty && !window->is_capturing())
 			{
 				window->m_geometry_dirty = false;
-				persist_geometry(*window, ctx); // a drag or a resize just ended: write where it settled
+				report_placement(*window, true); // a drag or a resize just ended: report where it settled
 			}
 			window->set_dock_floor(m_drag_floor == no_drag_floor ? dialog_view_height : m_drag_floor);
 			keep_grip_reachable(*window, ctx); // no window may settle with its grip under the action bar
@@ -1949,7 +1961,7 @@ namespace hb::client
 			// LAST, the fallback for a window that cannot fit: its title wins over its foot (above 1.0 UI scale only)
 			if (keep_title_on_screen(*window, ctx))
 			{
-				persist_geometry(*window, ctx); // the corrected place is the one saved, not the clipped one
+				report_placement(*window, true); // the corrected place is the one saved, not the clipped one
 			}
 		}
 		clear_covered_hovers(ctx);

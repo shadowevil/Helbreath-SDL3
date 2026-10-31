@@ -202,16 +202,15 @@ namespace hb::client
 
 	void login_screen::begin_cache_sync()
 	{
-		// offer the hashes we hold; the server answers UNCHANGED or fresh bytes while the overlay stays up
-		if (m_cache_request.begin(m_context.content
-		                              .build_request(std::string(hb::shared::net::cache_default_locale),
-		                                             cache_resources::char_select)
-		                              .serialize()))
+		// ask for the server's ledger (HB-0796); update_cache_sync checks it and fetches only what is missing
+		hb::shared::net::cache_ledger_request ledger_request;
+		ledger_request.locale = std::string(hb::shared::net::cache_default_locale);
+		if (m_cache_request.begin(ledger_request.serialize()))
 		{
 			m_fetching_cache = true;
 			return;
 		}
-		enter_character_select(); // could not open the cache request: proceed with the on-disk copy, if any
+		enter_character_select(); // could not open the cache request: character select without presets
 	}
 
 	void login_screen::enter_character_select()
@@ -259,12 +258,23 @@ namespace hb::client
 
 	void login_screen::update_cache_sync(double step_seconds)
 	{
-		// an answer, a failure or a timeout all enter character select (the on-disk copy covers a miss), so
-		// login never stalls on the cache
+		// the ledger, then (only if something is missing) the sync; an answer, a failure or a timeout all enter
+		// character select, so login never stalls on the cache
 		std::vector<hb::shared::net::message> cache_received;
 		const server_request::status cache_state = m_cache_request.update(step_seconds, cache_received);
 		for (const auto& incoming : cache_received)
 		{
+			if (const auto ledger = hb::shared::net::cache_ledger::deserialize(incoming))
+			{
+				const auto wanted = m_context.content.reconcile(*ledger, content_cache::ledger_phase::login);
+				m_cache_request.finish(); // server_request has no resend: the sync is a second request
+				if (wanted.has_value() && m_cache_request.begin(wanted->serialize()))
+				{
+					return;
+				}
+				enter_character_select();
+				return;
+			}
 			if (const auto response = hb::shared::net::cache_sync_response::deserialize(incoming))
 			{
 				m_context.content.apply(*response);
@@ -274,7 +284,7 @@ namespace hb::client
 		}
 		if (cache_state == server_request::status::failed)
 		{
-			enter_character_select(); // proceed with whatever the cache already holds on disk
+			enter_character_select(); // proceed with whatever the cache already holds
 		}
 	}
 

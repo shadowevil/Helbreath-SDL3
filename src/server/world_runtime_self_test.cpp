@@ -6516,6 +6516,88 @@ namespace hb::server
 		return check.ok();
 	}
 
+	bool world_runtime::self_test_cache_ledger_wire()
+	{
+		hb::shared::util::self_test_checks check;
+
+		namespace net = hb::shared::net;
+		constexpr std::uint16_t first_resource = 3;
+		constexpr std::uint16_t second_resource = 18;
+		constexpr std::uint64_t first_hash = 0x1122334455667788ull;
+		constexpr std::uint64_t second_hash = 0x99aabbccddeeff00ull;
+		constexpr std::size_t message_id_bytes = 2;
+		constexpr std::size_t length_prefix_bytes = 2;
+		constexpr std::uint16_t past_the_last_resource = static_cast<std::uint16_t>(net::cache_resource::id_end);
+
+		check(static_cast<int>(net::message_id::cache_ledger_request) == 0x00CA &&
+		          static_cast<int>(net::message_id::cache_ledger) == 0x00CB,
+		      "cache ledger wire: ids 0x00CA and 0x00CB");
+
+		net::cache_ledger_request request;
+		request.locale = "enUS";
+		const net::message request_wire = request.serialize();
+		check(request_wire.payload.size() == message_id_bytes + length_prefix_bytes + request.locale.size(),
+		      "cache ledger wire: the request is the id, then the locale string (u16 length + bytes)");
+		const std::optional<net::cache_ledger_request> request_back = net::cache_ledger_request::deserialize(request_wire);
+		net::message request_short = request_wire;
+		request_short.payload.pop_back();
+		check(request_back.has_value() && request_back->locale == request.locale &&
+		          !net::cache_ledger_request::deserialize(request_short).has_value(),
+		      "cache ledger wire: the request round trips and a truncated one is refused");
+
+		net::cache_ledger ledger;
+		ledger.locale = "enUS";
+		ledger.resources = {{first_resource, first_hash}, {second_resource, second_hash}};
+		const net::message wire = ledger.serialize();
+		const std::size_t expected_size = message_id_bytes + length_prefix_bytes + ledger.locale.size() +
+		                                  sizeof(std::uint8_t) + 2 * net::cache_ledger::entry_fixed_size;
+		check(wire.payload.size() == expected_size, "cache ledger wire: id, locale string, u8 count, then u16 + u64 per entry");
+		const std::optional<net::cache_ledger> back = net::cache_ledger::deserialize(wire);
+		check(back.has_value() && back->locale == ledger.locale && back->resources.size() == 2 &&
+		          back->resources[0].resource == first_resource && back->resources[0].hash == first_hash &&
+		          back->resources[1].resource == second_resource && back->resources[1].hash == second_hash,
+		      "cache ledger wire: a round trip keeps every entry");
+
+		net::message truncated = wire;
+		truncated.payload.pop_back();
+		check(!net::cache_ledger::deserialize(truncated).has_value(), "cache ledger wire: a truncation is refused");
+
+		net::cache_ledger duplicate = ledger;
+		duplicate.resources[1].resource = first_resource;
+		check(!net::cache_ledger::deserialize(duplicate.serialize()).has_value(),
+		      "cache ledger wire: a repeated resource id is refused");
+		net::cache_ledger zero_id = ledger;
+		zero_id.resources[0].resource = 0;
+		net::cache_ledger beyond = ledger;
+		beyond.resources[0].resource = past_the_last_resource;
+		check(!net::cache_ledger::deserialize(zero_id.serialize()).has_value() &&
+		          !net::cache_ledger::deserialize(beyond.serialize()).has_value(),
+		      "cache ledger wire: an id outside the resources is refused");
+
+		net::cache_ledger over_cap;
+		over_cap.locale = ledger.locale;
+		for (std::size_t i = 0; i <= net::max_cache_resources; ++i)
+		{
+			over_cap.resources.push_back({first_resource, first_hash});
+		}
+		bool thrown = false;
+		try
+		{
+			static_cast<void>(over_cap.serialize());
+		}
+		catch (const std::length_error&)
+		{
+			thrown = true;
+		}
+		// the same bytes with the count forced over the cap are refused on read
+		net::message forged = wire;
+		forged.payload[message_id_bytes + length_prefix_bytes + ledger.locale.size()] =
+			static_cast<std::uint8_t>(net::max_cache_resources + 1);
+		check(thrown && !net::cache_ledger::deserialize(forged).has_value(),
+		      "cache ledger wire: a send over the cap throws and a read over the cap is refused");
+		return check.ok();
+	}
+
 	bool world_runtime::self_test_cache_sync_split()
 	{
 		hb::shared::util::self_test_checks check;
@@ -11729,12 +11811,19 @@ namespace hb::server
 				at_swap();
 			}
 		};
-		hooks.push = [&events, &at_push, &every_push_saw_the_new_rows](const hb::shared::net::cache_update& update)
+		hooks.push = [&events, &at_push, &every_push_saw_the_new_rows](
+						 const hb::shared::net::cache_service::locale_updates& updates)
 		{
-			events.push_back(std::format("push {}", update.resource));
-			if (at_push && !at_push())
+			for (const auto& [locale, list] : updates)
 			{
-				every_push_saw_the_new_rows = false;
+				for (const hb::shared::net::cache_update& update : list)
+				{
+					events.push_back(std::format("push {}", update.resource));
+					if (at_push && !at_push())
+					{
+						every_push_saw_the_new_rows = false;
+					}
+				}
 			}
 		};
 		const auto run_check = [&]()
@@ -11742,7 +11831,7 @@ namespace hb::server
 			events.clear();
 			cache_service::rebuilt_set rebuilt = cache_service::rebuild_all(world, owned, locales);
 			content_build built = content_reload::build(world, fingerprints);
-			return content_reload::apply(std::move(built), std::move(rebuilt), serving, cache, locales.front(), hooks);
+			return content_reload::apply(std::move(built), std::move(rebuilt), serving, cache, hooks);
 		};
 		const auto event_at = [&events](std::string_view name)
 		{ return std::find(events.begin(), events.end(), name) - events.begin(); };

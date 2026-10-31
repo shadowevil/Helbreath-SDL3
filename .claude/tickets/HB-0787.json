@@ -1,7 +1,7 @@
 {
   "id": "HB-0787",
   "summary": "Per-character setup profiles: save and switch multiple setups (spell slots, dialog layout)",
-  "status": "in_progress",
+  "status": "done",
   "severity": "medium",
   "owner_area": "client",
   "target_patch": "next",
@@ -12,7 +12,7 @@
   ],
   "author": "user",
   "created": "2026-10-30T03:29:27Z",
-  "updated": "2026-10-30T06:29:12Z",
+  "updated": "2026-10-30T17:15:51Z",
   "links": {
     "commits": [
       "71622658"
@@ -22,5 +22,5 @@
     ],
     "tickets": []
   },
-  "body": "User 2026-10-29: \"create a per account/character profile which allows saving multiple setups\" (instead of moving spell slots into client.json). Rulings: client files, per character only; one setup holds spell slots, hotkeys, dialog layout and gear sets. Design first (file layout, switching UI, gear-set equip through the normal equip requests), then build. Spell slots move out of logistics.json into the profiles; no migration (user 2026-10-29: \"Loss of layout at this time is not an issue.\").\n\nUser 2026-10-30: hotkeys stay application-wide (not in a setup); gear sets dropped. A setup = spell slots + dialog layout. Design: .claude/design/plans/character_profiles.md (sect. 5a has the rulings).\n\nUser 2026-10-30, phase 1 trimmed: file named by character name (client side); Profiles page deferred (\"Profile is mostly invisible\"); no cycle hotkey. Phase 1 = profile store + file + spell slots out of logistics.json. See character_profiles.md sect. 5a.\n\n## 2026-10-30 phase 1 done\nPer-character profile `data/profiles/<name>.json` with spell slots; logistics.json renamed favorite_emoji.json. Two reviews were fixed. Bot test 2026-10-30: save, relog restore, per-character isolation and corrupt -> .bad all verified. Commit 71622658 plus the follow-up. Phase 2 (dialog layout) is still open on this ticket.\n"
+  "body": "User 2026-10-29: \"create a per account/character profile which allows saving multiple setups\" (instead of moving spell slots into client.json). Rulings: client files, per character only; one setup holds spell slots, hotkeys, dialog layout and gear sets. Design first (file layout, switching UI, gear-set equip through the normal equip requests), then build. Spell slots move out of logistics.json into the profiles; no migration (user 2026-10-29: \"Loss of layout at this time is not an issue.\").\n\nUser 2026-10-30: hotkeys stay application-wide (not in a setup); gear sets dropped. A setup = spell slots + dialog layout. Design: .claude/design/plans/character_profiles.md (sect. 5a has the rulings).\n\nUser 2026-10-30, phase 1 trimmed: file named by character name (client side); Profiles page deferred (\"Profile is mostly invisible\"); no cycle hotkey. Phase 1 = profile store + file + spell slots out of logistics.json. See character_profiles.md sect. 5a.\n\n## 2026-10-30 phase 1 done\nPer-character profile `data/profiles/<name>.json` with spell slots; logistics.json renamed favorite_emoji.json. Two reviews were fixed. Bot test 2026-10-30: save, relog restore, per-character isolation and corrupt -> .bad all verified. Commit 71622658 plus the follow-up. Phase 2 (dialog layout) is still open on this ticket.\n\n## 2026-10-30 phase 2 done\nPer-character window layout in the profile (`layout` key), saved silently, restored at entry. Review PASS (3 nits fixed). Bot test 2026-10-30 (pool02): profile exists after entry; character sheet moved to (9,19) and closed, inventory moved to (369,194) and left open -> after relaunch inventory open at its spot, sheet closed and opens at its spot; profile JSON tab-indented. Old client.json keys (`dialog_geometry`, `chat_log_*`) are inert and drop at the next game-settings save. Commits 9a3a0bca, 9547312a.\n"
 }

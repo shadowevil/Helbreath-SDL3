@@ -23,8 +23,9 @@ namespace hb::client
 		// grass a body has left stays pressed this long before it starts to recover (user, 2026-10-24: "drop it back to
 		// 500ms", after the first 1 s)
 		static constexpr double hold_seconds = 0.5;
-		// and then takes this long to stand back up, eased at both ends (smoothstep) so it flows up and settles
-		static constexpr double spring_back_seconds = 0.8;
+		// and then takes this long to stand back up, eased at both ends (smoothstep) so it flows up and settles (user,
+		// 2026-10-30: "speed up the recoil of the grass blades by 50%", was 0.8 s)
+		static constexpr double spring_back_seconds = 0.53;
 		// a moving body leaves a trail press every this many px of travel, on grass only (HB-0742 audit: half the
 		// presses of 8 px)
 		static constexpr double trail_spacing_px = 16.0;

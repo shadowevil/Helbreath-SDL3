@@ -434,6 +434,9 @@ namespace hb::server
 			check(world_runtime::self_test_build_gate(), "build gate: admission matrix, token wire and result numbers");
 			check(world_runtime::self_test_cache_update_batch(), "cache_update_batch: wire layout and round trip");
 			check(world_runtime::self_test_cache_sync_split(), "cache_sync_response: split under the payload cap");
+			check(world_runtime::self_test_cache_ledger_wire(), "cache ledger: wire layout, round trip and refusals");
+			check(hb::shared::net::cache_service::self_test_ledger_and_pushes(),
+			      "cache ledger: service ledger, hashes, fallback and per-locale push lists");
 			check(world_runtime::self_test_chat_commands(), "chat commands: wire, parser, blob, resolve, link and audit");
 			check(hb::shared::config::self_test_database_config(), "database config: channel and credential rules");
 			check(hb::shared::schema::self_test_failed_begin(database_connection),
@@ -548,6 +551,8 @@ namespace hb::server
 			      "gm character commands: spell_forgotten wire, bot grant and blob, target guard, level, stats, spells");
 			check(world_runtime::self_test_holidays(world, maps),
 			      "holidays: holiday_changed to entered sessions only and only on a change; /holiday tag, none, --auto, both and unknown");
+			check(world_runtime::self_test_player_statistics(world, maps),
+			      "player statistics: taps, session close, replayed close, crash close, the kept cap, play time, the sweep");
 			check(holiday_schedule::self_test(),
 			      "holidays: json parse (good, wrap-around, bad entries), window edges, force, world_enter + holiday_changed wire");
 			check(world_runtime::self_test_path_choice_wire(),
@@ -1031,6 +1036,8 @@ namespace hb::server
 		runtime.set_test_spawns_file(test_spawns); // every content reload re-reads it (HB-0582)
 		// HB-0751: the authored holiday windows; the world re-checks the date every minute and tells its clients.
 		runtime.load_holiday_schedule(assets_dir / holiday_schedule::directory_name / holiday_schedule::file_name);
+		// HB-0794: the per-player statistics, <assets>/data/statistics/players; deploy_assets.py leaves statistics alone.
+		runtime.open_player_statistics(player_statistics_store::directory_under(assets_dir));
 		// The hot reload (HB-0262): the loop asks this every few seconds and swaps a changed config between ticks.
 		config_reloader reloader(config_file, local_config_file, *loaded_config);
 		runtime.set_config_reloader(&reloader);

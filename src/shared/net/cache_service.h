@@ -133,22 +133,32 @@ namespace hb::shared::net
 		                                             std::span<const cache_resource> owned,
 		                                             std::span<const std::string> locales,
 		                                             const cache_build_options& options = {});
-		// One ready-to-send update per resource whose hash moved, carrying push_locale's bytes for a localized
-		// one. The caller sends each to every connected client that handles cache_update.
-		[[nodiscard]] std::vector<cache_update> apply_rebuild_all(rebuilt_set rebuilt, const std::string& push_locale);
+		// The updates a swap produced, per served locale (HB-0796): each list holds every moved structure resource
+		// and that locale's own moved localized ones, one entry per resource. A session is sent its locale's list.
+		using locale_updates = std::map<std::string, std::vector<cache_update>>;
+		// Adds `more` to `into`, locale by locale (each resource is in one source only, so lists stay one-per-resource).
+		static void merge_updates(locale_updates& into, locale_updates&& more);
+		static void merge_updates(locale_updates& into, const locale_updates& more);
+
+		// The ledger a client checks its cache against (HB-0796): every entry held under the empty locale or the served
+		// one. A locale this service did not load is served as cache_default_locale, and the reply says so.
+		[[nodiscard]] cache_ledger ledger(const std::string& locale) const;
+		// The locale a request for `locale` is served under (the default when it was not loaded).
+		[[nodiscard]] std::string served_locale(const std::string& locale) const;
+
+		// The per-locale updates for every resource whose hash moved. The caller sends each session its locale's list.
+		[[nodiscard]] locale_updates apply_rebuild_all(rebuilt_set rebuilt);
 
 		// A STRUCTURE RESOURCE ITS OWNER SERIALIZES FROM STATE IT HOLDS, never read from hb_world here: the world
 		// server's applied object catalog (resources 7 and 8, HB-0334), so a client gets exactly what the server
 		// applies. Stored as given; the update to push when its hash moved. Refused (logged) for a localized resource
 		// or one `owned` reads from the tables, which would be two sources for one resource.
-		[[nodiscard]] std::optional<cache_update> supply_structure(cache_resource resource,
-		                                                           std::vector<std::uint8_t> bytes);
-		// The localized twin (HB-0395, script_strings): one blob per locale, each stored under its locale; the update
-		// carries push_locale's bytes when any locale's hash moved. Refused (logged) for a structure resource or one
-		// `owned` reads from the tables.
-		[[nodiscard]] std::optional<cache_update> supply_localized(
-			cache_resource resource, std::vector<std::pair<std::string, std::vector<std::uint8_t>>> per_locale,
-			const std::string& push_locale);
+		[[nodiscard]] locale_updates supply_structure(cache_resource resource, std::vector<std::uint8_t> bytes);
+		// The localized twin (HB-0395, script_strings): one blob per locale, each stored under its locale; each
+		// locale whose hash moved gets its own update. Refused (logged) for a structure resource or one `owned` reads
+		// from the tables.
+		[[nodiscard]] locale_updates supply_localized(
+			cache_resource resource, std::vector<std::pair<std::string, std::vector<std::uint8_t>>> per_locale);
 
 		// What the loaded entries add up to - DIAGNOSTICS ONLY, so a server that read an unseeded hb_world can say so
 		// (loginserver/app.cpp's cold-start check).
@@ -159,6 +169,10 @@ namespace hb::shared::net
 		// THE loc_other SLICE (HB-0666): feeds rows of claimed and unclaimed namespaces for two locales through the
 		// slicer and checks loc_other holds exactly the unclaimed ones and no key lands in two slices.
 		[[nodiscard]] static bool self_test_loc_other();
+
+		// HB-0796: ledger() == the entries held, each hash == fnv1a of handle()'s bytes at client_hash 0, an unknown
+		// locale falls back and says so, and two locales' push lists carry their own bytes, one entry per resource.
+		[[nodiscard]] static bool self_test_ledger_and_pushes();
 
 		// DOES A SEEDED COLUMN ACTUALLY REACH THE CLIENT? Walks synthetic status_effects rows to the parsed bytes; add
 		// a case for every future column that must travel (a missing read passes every other check).
@@ -176,9 +190,8 @@ namespace hb::shared::net
 		// THE ONLY WAY AN ENTRY IS MADE, so its hash is always the hash of its own bytes
 		[[nodiscard]] static resource_entry make_entry(std::vector<std::uint8_t> bytes);
 
-		// Swaps one rebuilt resource in; the update to push when its hash moved.
-		[[nodiscard]] std::optional<cache_update> apply_rebuild(rebuilt_resource rebuilt,
-		                                                        const std::string& push_locale);
+		// Swaps one rebuilt resource in; its updates are added to `updates` per locale when its hash moved.
+		void apply_rebuild(rebuilt_resource rebuilt, locale_updates& updates);
 
 		entry_map m_entries;
 		std::vector<cache_resource> m_owned;

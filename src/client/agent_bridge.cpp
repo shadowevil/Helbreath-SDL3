@@ -8,6 +8,7 @@
 #include "events.h"
 #include "game.h"
 #include "item_art.h" // set_item_tint
+#include "ui_controls.h" // tab_strip - set_tab_width_cap
 #include "renderer.h"
 
 #include "shared/net/protocol.h" // inject_message builds real server messages
@@ -752,6 +753,9 @@ namespace hb::client
 		case command::set_item_tint:
 			run_set_item_tint(args, result, error);
 			break;
+		case command::set_tab_width_cap:
+			run_set_tab_width_cap(args, result, error);
+			break;
 		case command::journal_drain:
 			run_journal_drain(args, result, error);
 			break;
@@ -1224,6 +1228,23 @@ namespace hb::client
 		result["display_id"] = target;
 		result["mode"] = mode_name;
 		result["tint"] = *rgb;
+	}
+
+	void agent_bridge::run_set_tab_width_cap(const json& args, json& result, std::string& error)
+	{
+		std::optional<int> width;
+		if (!read_optional_int(args, "width", width, error))
+		{
+			return;
+		}
+		if (width.has_value() && *width < tab_strip::forced_width_cap_min)
+		{
+			error = std::format("set_tab_width_cap 'width' must be at least {} px, room for both arrows and a tab "
+			                    "(omit it to lift the cap)", tab_strip::forced_width_cap_min);
+			return;
+		}
+		tab_strip::force_width_cap(width);
+		result["width"] = width.has_value() ? json(*width) : json(nullptr);
 	}
 
 	void agent_bridge::run_preview_status(const json& args, game& active_game, json& result, std::string& error)

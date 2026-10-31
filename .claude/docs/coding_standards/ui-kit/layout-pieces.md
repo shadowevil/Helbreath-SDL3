@@ -50,7 +50,8 @@ columns.
   `set_items(count)`, `layout(viewport, top_y, item_width)`, `item_count`, `content_height`, `item_rect`,
   `item_visible`, `item_at`, `hovered`, `selected` / `set_selected`, `state_of`, `track_hover`, `pressed_item`,
   `handle_key`, `draw_washes`, `draw_dividers`, `draw_headers(target, face, ink, text_inset)`, `header_count`,
-  `header_rect`. `draw_row_wash(target, row, row_state)`.
+  `header_rect`. `draw_row_wash(target, row, row_state)`. HB-0802: `set_columns(columns, column_gap)`,
+  `columns_for(width, min_item_width, column_gap)`, `columns`, `visible_items()` (an `item_range{first, end}`).
 - `two_pane`: `set_style`, `column_width(width, percent, min, max)`, `set_scrollable(side, on)`, `layout(area)`,
   `set_footer_height` / `footer_rect`, `box`, `scroll`, `content_rect`, `set_content_height`, `draw_box`,
   `draw_divider`, `begin` / `end`, `handle_event`, `update`, `cancel_press`; `pane_side::left | right`;
@@ -126,6 +127,40 @@ parameters of the one piece. A second kind of list row look is a parameter of `d
 - Static measures (a bar's layout, widths) are computed when the width changes, not per frame
   ([progress-bar](progress-bar.md) shows the pattern).
 
+## Card grid and the visible range (HB-0802)
+
+A grid of cards is a `row_list` with columns, not a new control (extend, never fork). `set_columns(n, gap)` before
+the items go in: items then flow left to right, `n` to a band, and a heading always opens a new band; `item_rect`
+gives each card its column. Pick `n` from the width with `columns_for(width, min_card_width, gap)` and refill
+(`set_items`) only when it changes; a scrollbar appearing narrows the width, so re-check in the layout pass.
+
+`visible_items()` returns the items the viewport shows as one `[first, end)` run, found by two searches over the
+item offsets. A long list (the Object Editor's ~1300 art cards) draws, hit-tests and reports to the agent bridge
+only that run, so its cost follows the viewport, not the list. `item_at`, `draw_washes` and `draw_dividers` walk
+only that run too.
+
+```cpp
+// object_editor_dialog.cpp, layout_place + render_place
+const int columns = row_list::columns_for(area.width, card_min_width, card_gap);
+if (columns != m_card_columns)
+{
+	m_card_columns = columns;
+	m_cards.set_columns(columns, card_gap);
+	m_cards.set_item_height(m_card_height + card_gap, card_gap);
+	m_cards.set_items(static_cast<int>(m_catalog.size()));
+}
+m_cards.layout(area, top_y);
+// ...
+const row_list::item_range shown = m_cards.visible_items();
+for (int index = shown.first; index < shown.end; ++index)
+{
+	const rect card = m_cards.item_rect(index); // draw_pane_box, the art fitted with fit_inside, the label
+}
+```
+
+Art in a card: `fit_inside(w, h, box, max_enlarge)` (`ui_math.h`) - aspect kept, centred, shrinks to fit and grows
+only by whole factors, so nearest-sampled pixel art stays crisp. `draw_item_row_icon` uses the same fit.
+
 ## Footer band (HB-0772)
 
 `content_box.h`. A window's footer band has ONE air on every side, `footer_band_pad` (4); a band holding one row is
@@ -144,6 +179,15 @@ wrapped to `box` less `empty_notice_inset` (8) either side and centred both ways
 may carry markup) laid out once through the owner's `rich_text::paragraph`. Pass the list's visible box (the pane's
 `content_rect`, the page area), never a top-of-list y. Users: cooking, professions, the shop's Buy / Sell, the mailbox
 inbox, the chat Messages and Social panes. The list popups keep their own no-match notice ([list-popups](list-popups.md)).
+
+## Stat tile (HB-0794)
+
+`draw_stat_tile(target, tile, caption_face, caption, value_face, value, sub_face, sub, style)`: a `draw_pane_box` card with a
+small caption, one big value under it and an optional sub line, left-aligned, shadowed and clipped to the card. The owner
+passes the faces (the Statistics tab: label / bold / label) and lays the tiles out; `stat_tile_height(caption_face, value_face,
+sub_face)` is the height that seats the three lines with `stat_tile_pad_y` above and below. `stat_tile_style` holds the fill and
+the four inks (defaults: pane fill, `sheet_stat_label`, `sheet_stat_value`, `secondary_ink`, `sheet_status_shadow`). An empty
+`sub` leaves its line blank, so a row of tiles stays level.
 
 ## Label / value row (HB-0772)
 

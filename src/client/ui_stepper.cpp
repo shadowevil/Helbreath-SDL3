@@ -126,6 +126,10 @@ namespace hb::client
 	void kit_stepper::render_stud(renderer& target, sprite& steppers, const stud& which,
 	                              ui_widgets::stepper_kind kind) const
 	{
+		if (which.box.width <= 0)
+		{
+			return; // placed empty: a stud its owner hides (the tab strip's arrow at the end of its row)
+		}
 		ui_widgets::widget_state state = ui_widgets::widget_state::normal;
 		if (which.enabled)
 		{

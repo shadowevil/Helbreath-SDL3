@@ -153,6 +153,7 @@
     <ClCompile Include="skills_dialog.cpp" />
     <ClCompile Include="spell_text.cpp" />
     <ClCompile Include="tooltip_style.cpp" />
+    <ClCompile Include="game_logo.cpp" />
     <ClCompile Include="version_stamp.cpp" />
     <ClCompile Include="panel.cpp" />
     <ClCompile Include="fog_field.cpp" />
@@ -166,6 +167,7 @@
     <ClCompile Include="light_emitters.cpp" />
     <ClCompile Include="object_animations.cpp" />
     <ClCompile Include="object_shadows.cpp" />
+    <ClCompile Include="object_draw_layers.cpp" />
     <ClCompile Include="in_game_screen.cpp" />
     <ClCompile Include="in_game_screen_agent.cpp" />
     <ClCompile Include="in_game_screen_audio.cpp" />
@@ -174,6 +176,9 @@
     <ClCompile Include="in_game_screen_object_editor.cpp" />
     <ClCompile Include="object_editor_dialog.cpp" />
     <ClCompile Include="object_footprint_overrides.cpp" />
+    <ClCompile Include="object_pivot_overrides.cpp" />
+    <ClCompile Include="object_placements.cpp" />
+    <ClCompile Include="in_game_screen_object_placement.cpp" />
     <ClCompile Include="in_game_screen_tile_editor.cpp" />
     <ClCompile Include="tile_editor_dialog.cpp" />
     <ClCompile Include="tile_overrides.cpp" />
@@ -232,6 +237,7 @@
     <ClCompile Include="path_choice_dialog.cpp" />
     <ClCompile Include="attribute_page.cpp" />
     <ClCompile Include="profession_page.cpp" />
+    <ClCompile Include="statistics_view.cpp" />
     <ClCompile Include="shop_confirm_dialog.cpp" />
     <ClCompile Include="settings_catalog.cpp" />
     <ClCompile Include="settings_controls.cpp" />
@@ -351,6 +357,8 @@
     <ClInclude Include="quantity_dialog.h" />
     <ClInclude Include="object_editor_dialog.h" />
     <ClInclude Include="object_footprint_overrides.h" />
+    <ClInclude Include="object_pivot_overrides.h" />
+    <ClInclude Include="object_placements.h" />
     <ClInclude Include="tile_editor_dialog.h" />
     <ClInclude Include="tile_overrides.h" />
     <ClInclude Include="dialog_id.h" />
@@ -381,6 +389,7 @@
     <ClInclude Include="map_environment.h" />
     <ClInclude Include="object_animations.h" />
     <ClInclude Include="object_shadows.h" />
+    <ClInclude Include="object_draw_layers.h" />
     <ClInclude Include="weather.h" />
     <ClInclude Include="world_colors.h" />
     <ClInclude Include="effect_player.h" />
@@ -403,6 +412,7 @@
     <ClInclude Include="skills_placeholder.h" />
     <ClInclude Include="spell_text.h" />
     <ClInclude Include="tooltip_style.h" />
+    <ClInclude Include="game_logo.h" />
     <ClInclude Include="version_stamp.h" />
     <ClInclude Include="panel.h" />
     <ClInclude Include="fog_field.h" />
@@ -423,6 +433,7 @@
     <ClInclude Include="path_choice_dialog.h" />
     <ClInclude Include="attribute_page.h" />
     <ClInclude Include="profession_page.h" />
+    <ClInclude Include="statistics_view.h" />
     <ClInclude Include="shop_confirm_dialog.h" />
     <ClInclude Include="settings_screen.h" />
     <ClInclude Include="ui_colors.h" />
