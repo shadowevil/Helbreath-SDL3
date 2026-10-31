@@ -13,8 +13,8 @@ Which tiles are written (the painter's own rule, grass_data.grass_model.tile_inf
 Layout (authored-JSON rule: tab indent, no empty lines, LF): version, look (copied exactly as saved), view,
 object_displacement ({"default": 0, "objects": [{"display_id": n, "weight": w}]}, weight 0..1 scaling push strength
 only; OFF by default: only the weights the user authored in the painter are written, zeros omitted),
-object_intrusion ({"default": 1, "objects": [{"display_id": n, "scale": 0}]}, HB-0808: the flower beds opt out of grass
-growing over object edges), then tiles, one tile per line sorted by id: {"id": n, "rows": [32 hex rows]} or {"id": n, "full": true}, plus optional
+object_intrusion ({"default": 1, "objects": [{"display_id": n, "scale": 0}]}, HB-0808: the flower beds and, HB-0809, the
+baked grass patches opt out of grass growing over object edges), then tiles, one tile per line sorted by id: {"id": n, "rows": [32 hex rows]} or {"id": n, "full": true}, plus optional
 "dense": [32 hex rows]. A "full" tile means every pixel grows grass.
 
 view = the painter's view-option defaults: colour ("stretch" or "root"), decals ("object" sorts and occludes like the
@@ -43,6 +43,10 @@ VIEW_DEFAULTS = {"colour": "stretch", "decals": "object", "decals_block_roots": 
 # except the flower bed objects"), display ids 1537-1588 (HB-0805)
 INTRUSION_DEFAULT = 1
 FLOWER_BED_DISPLAY_IDS = range(1537, 1589)
+# HB-0809: the baked grass patches are grass art already (user, 2026-10-31: opt out like the beds)
+GRASS_PATCH_DISPLAY_IDS = (63, 67, 68, 69, 420, 421, 422, 423, 424, 528, 529, 530, 531, 532, 533, 534, 535, 536, 537,
+	538, 539, 540, 541, 542, 543, 544, 545, 575, 576, 577, 578, 579, 580, 956, 957, 959, 960, 961, 962)
+NO_INTRUSION_DISPLAY_IDS = sorted(set(FLOWER_BED_DISPLAY_IDS) | set(GRASS_PATCH_DISPLAY_IDS))
 
 
 class result_loader(gd.grass_model):
@@ -118,7 +122,7 @@ def main():
 	lines.append(",\n".join('\t\t{{"display_id": {}, "weight": {}}}'.format(d, json.dumps(w)) for d, w in weights.items()))
 	lines.append("\t]},")
 	lines.append('\t"object_intrusion": {{"default": {}, "objects": ['.format(INTRUSION_DEFAULT))
-	lines.append(",\n".join('\t\t{{"display_id": {}, "scale": 0}}'.format(d) for d in FLOWER_BED_DISPLAY_IDS))
+	lines.append(",\n".join('\t\t{{"display_id": {}, "scale": 0}}'.format(d) for d in NO_INTRUSION_DISPLAY_IDS))
 	lines.append("\t]},")
 	lines.append('\t"tiles": [')
 	counts = {"full": 0, "masked": 0, "dense": 0, "painted": 0, "auto": 0}
