@@ -7,4 +7,5 @@
 - The Helbreath: Silent Gods logo now crowns the main menu and the loading screen, in the same place on both.
 
 **Changed**
+- Grass you walk through springs back up faster.
 - Window tabs are snugger, so the character window's four tabs fit inside it. A window with more tabs than fit pages through them with arrows or the mouse wheel, and an unread count on a hidden tab shows on its arrow.
