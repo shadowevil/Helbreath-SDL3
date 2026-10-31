@@ -465,6 +465,8 @@ namespace hb::client
 		// Fresh entry: the streamed sets are owned by the spawn/warp reset.
 		clear_map_objects();
 		m_teleport_tiles.clear();
+		m_teleport_hover = teleport_hover_cache{};
+		m_teleport_smoke.set_hovered_tile(false, 0, 0);
 #ifdef DEF_CLAUDE_TESTING
 		reset_teleport_tiles();
 #endif
@@ -565,6 +567,8 @@ namespace hb::client
 		// flagged for replay, which drains in this same frame's pump before the draw.
 		clear_map_objects();
 		m_teleport_tiles.clear();
+		m_teleport_hover = teleport_hover_cache{};
+		m_teleport_smoke.set_hovered_tile(false, 0, 0);
 		m_teleport_smoke.invalidate();
 		m_remote_entities.clear();
 		m_pets.clear();

@@ -163,16 +163,50 @@ namespace hb::client
 
 	bool in_game_screen::is_hovering_teleport_tile() const
 	{
-		if (m_phase != phase::entered || m_teleport_tiles.empty())
+		return m_phase == phase::entered && !m_teleport_tiles.empty() && m_teleport_hover.valid &&
+		       m_teleport_hover.hovering;
+	}
+
+	void in_game_screen::update_teleport_hover()
+	{
+		bool over_world = m_phase == phase::entered && !m_teleport_tiles.empty();
+		if (over_world)
 		{
-			return false;
+			// over UI, not the world
+			over_world = !m_dialogs.point_over_any_open_window(m_context) &&
+			             !pointer_on_hud(m_context.mouse_x, m_context.mouse_y);
 		}
-		if (m_dialogs.point_over_any_open_window(m_context) || pointer_on_hud(m_context.mouse_x, m_context.mouse_y))
+		if (!over_world)
 		{
-			return false; // over UI, not the world
+			m_teleport_hover = teleport_hover_cache{};
+			m_teleport_smoke.set_hovered_tile(false, 0, 0);
+			return;
 		}
-		const game::tile_coord tile = tile_at_screen(m_context.mouse_x, m_context.mouse_y);
-		return m_teleport_tiles.contains(pack_tile(tile.x, tile.y));
+		const game::tile_coord pointer = tile_at_screen(m_context.mouse_x, m_context.mouse_y);
+		const game::tile_coord player{m_player.tile_x(), m_player.tile_y()};
+		const bool illusion = illusion_inverts_movement();
+		refresh_path_regions(); // a refresh that changes anything drops the cache
+		if (!m_teleport_hover.valid || !(m_teleport_hover.pointer_tile == pointer) ||
+		    !(m_teleport_hover.player_tile == player) || m_teleport_hover.illusion != illusion)
+		{
+			m_teleport_hover.valid = true;
+			m_teleport_hover.pointer_tile = pointer;
+			m_teleport_hover.player_tile = player;
+			m_teleport_hover.illusion = illusion;
+			m_teleport_hover.hovering = m_teleport_tiles.contains(pack_tile(pointer.x, pointer.y));
+			m_teleport_hover.pad_tile = pointer;
+			if (!m_teleport_hover.hovering)
+			{
+				// HB-0807: ground a click would snap onto a pad counts as that pad
+				if (const auto snapped = teleport_snap_aim(player, pointer))
+				{
+					m_teleport_hover.hovering = true;
+					m_teleport_hover.pad_tile = *snapped;
+				}
+			}
+		}
+		m_teleport_smoke.set_hovered_tile(m_teleport_hover.hovering, m_teleport_hover.pad_tile.x,
+		                                  m_teleport_hover.pad_tile.y);
 	}
 
 	bool in_game_screen::is_hovering_ground_item() const

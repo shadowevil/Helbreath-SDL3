@@ -1,0 +1,24 @@
+{
+  "id": "HB-0810",
+  "summary": "Hovering a teleport doubles its orbs and shows the blue cursor",
+  "status": "in_review",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    7,
+    4,
+    17
+  ],
+  "author": "user",
+  "created": "2026-10-31T15:51:52Z",
+  "updated": "2026-10-31T16:01:07Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0807"
+    ]
+  },
+  "body": "User (2026-10-31): \"When we are hovering over a teleport tile, we should double the output of the rising glowing orbs. And we should show the cursor with the blue outline\".\n\nWhile the mouse hovers a teleport tile: the rising glowing orbs on that teleport emit at twice the rate, and the cursor shows the existing blue-outlined cursor art. Also applies when the hovered tile is one a click would snap onto a teleport (HB-0807), since the cursor tells the player what a click does.\n"
+}

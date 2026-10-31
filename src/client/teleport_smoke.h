@@ -123,6 +123,14 @@ namespace hb::client
 			m_dirty = false;
 		}
 
+		// HB-0810: the pointer is on this pad (or ground that snaps to it): the cluster holding it spawns motes at
+		// hover_spawn_multiplier times its rate. Off clears it.
+		void set_hovered_tile(bool hovered, int x, int y)
+		{
+			m_hover_active = hovered;
+			m_hover_key = hovered ? tile_key(x, y) : 0;
+		}
+
 		[[nodiscard]] bool needs_rebuild() const
 		{
 			return m_dirty;
@@ -368,6 +376,7 @@ namespace hb::client
 		static constexpr std::uint32_t key_y_mask = 0xffffu;
 
 		// --- the motes ---
+		static constexpr double hover_spawn_multiplier = 2.0;  // HB-0810: the hovered cluster's spawn rate, doubled
 		static constexpr double mote_spawn_inset = 0.1;        // spawn inside the tile, off its very edge
 		static constexpr double mote_spawn_inset_y = 0.15;     // a little lower than centred: the tile's floor
 		static constexpr double mote_spawn_span = 0.8;         // tile fraction a spawn can land across
@@ -475,6 +484,8 @@ namespace hb::client
 		std::unique_ptr<texture> m_mote_core;      // the bright point, likewise
 		std::unique_ptr<texture> m_mote_bloom;     // the ground bloom, likewise
 		bool m_dirty = true;
+		bool m_hover_active = false;      // HB-0810: m_hover_key is a pad under the pointer
+		std::uint32_t m_hover_key = 0;
 		bool m_translate_single_tile = false;
 		bool m_fields = false;                   // haze and glow fields baked and drawn: a sectioned patch only
 		nlohmann::json m_section;               // the last load's named section, or null

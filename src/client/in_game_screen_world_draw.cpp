@@ -1412,7 +1412,9 @@ namespace hb::client
 				                                 static_cast<int>(key & tile_key_y_mask)});
 			}
 			m_teleport_smoke.rebuild(target, tiles);
+			m_teleport_hover.valid = false; // the pad set changed: settle the hover again
 		}
+		update_teleport_hover();
 		m_teleport_smoke.advance(frame_seconds, m_camera.origin_x(), m_camera.origin_y(), m_camera.view_width(),
 		                         m_camera.view_height());
 		update_destination_aim(target, frame_seconds);

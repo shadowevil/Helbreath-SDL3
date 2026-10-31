@@ -678,7 +678,9 @@ namespace hb::client
 				group.spawn_credit = 0.0;
 				continue;
 			}
-			group.spawn_credit += mote_step * static_cast<double>(group.keys.size()) * m_tuning.mote_density;
+			const bool hovered = m_hover_active && std::ranges::binary_search(group.keys, m_hover_key);
+			const double rate = hovered ? hover_spawn_multiplier : 1.0;
+			group.spawn_credit += mote_step * static_cast<double>(group.keys.size()) * m_tuning.mote_density * rate;
 			while (group.spawn_credit >= 1.0)
 			{
 				group.spawn_credit -= 1.0;

@@ -1286,7 +1286,21 @@ namespace hb::client
 		[[nodiscard]] bool is_hovering_ground_item() const;
 		// True when the pointer is over the world (not a window or the HUD) on a teleport pad or map-transition tile
 		// from m_teleport_tiles, the set the teleport smoke draws (HB-0679).
+		// HB-0810: also true on ground a click would snap onto a pad (teleport_snap_aim); reads the per-frame cache below.
 		[[nodiscard]] bool is_hovering_teleport_tile() const;
+		// HB-0810: settles the hovered pad once per frame (recomputed only when the hovered tile, the player's tile or
+		// the pad set changed) and tells the smoke, which doubles the emission of that pad's cluster.
+		void update_teleport_hover();
+		struct teleport_hover_cache
+		{
+			bool valid = false;    // the fields below answer for the tiles below
+			bool illusion = false; // Illusion mirrors the click, so no snap
+			bool hovering = false; // a pad (or ground that snaps to one) is under the pointer
+			hb::shared::game::tile_coord pointer_tile{};
+			hb::shared::game::tile_coord player_tile{};
+			hb::shared::game::tile_coord pad_tile{}; // the pad hovered, when hovering
+		};
+		teleport_hover_cache m_teleport_hover;
 		enum class phase : std::uint8_t
 		{
 			connecting,
@@ -2099,7 +2113,7 @@ namespace hb::client
 		// HB-0807: the teleport tile a click on unwalkable ground (m_move_goal) walks onto instead of stopping short of
 		// it (path_planner.h, teleport_snap_goal); empty plans the click as given. Reads the refreshed safe regions.
 		[[nodiscard]] std::optional<hb::shared::game::tile_coord> teleport_snap_aim(
-			hb::shared::game::tile_coord start) const;
+			hb::shared::game::tile_coord start, hb::shared::game::tile_coord click) const;
 		// Takes the tiles changed since the last request into the pre-check's regions (chunk-local; no whole flood).
 		void refresh_path_regions();
 #ifdef DEF_CLAUDE_TESTING
