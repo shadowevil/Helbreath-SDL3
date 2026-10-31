@@ -8,9 +8,9 @@
 #include "sprite.h"
 #include "ui_colors.h"
 #include "ui_layout.h" // draw_pane_box
+#include "ui_math.h"   // fit_inside
 
 #include <algorithm>
-#include <cmath>
 #include <string>
 #include <utility>
 
@@ -48,19 +48,14 @@ namespace hb::client
 		const item_art::frame_ref art =
 			item_art::resolve(target, ctx.item_atlases, item_catalog::inventory_atlas_sprite, item.display_id,
 			                  frame, item_art::color_of_item(ctx.content, item.item_id));
-		const int cx = area.x + area.width / 2;
-		const int cy = area.y + area.height / 2;
-		const int fit = std::min(area.width, area.height);
-		const double s = std::min(1.0, static_cast<double>(fit) / static_cast<double>(std::max(iw, ih)));
-		if (s >= 1.0)
+		const rect fitted = fit_inside(iw, ih, area);
+		if (fitted.width == iw && fitted.height == ih)
 		{
-			art.art->draw(target, art.frame, cx - iw / 2 - f.pivot_x, cy - ih / 2 - f.pivot_y);
+			art.art->draw(target, art.frame, fitted.x - f.pivot_x, fitted.y - f.pivot_y);
 		}
 		else
 		{
-			const int dw = std::max(1, static_cast<int>(std::lround(iw * s)));
-			const int dh = std::max(1, static_cast<int>(std::lround(ih * s)));
-			art.art->draw_scaled(target, art.frame, rect{cx - dw / 2, cy - dh / 2, dw, dh});
+			art.art->draw_scaled(target, art.frame, fitted);
 		}
 	}
 

@@ -890,8 +890,8 @@ namespace hb::client
 			return;
 		}
 		static_cast<void>(object_tint::load_object_art(m_context.target, m_context.archives, m_context.object_sprites,
-		                                               "sprites/objects"));
-		static_cast<void>(m_context.object_shadows.load(m_context.archives, "sprites/objects"));
+		                                               object_frames_group));
+		static_cast<void>(m_context.object_shadows.load(m_context.archives, object_frames_group));
 		// HB-0613: the tree wind frames ride the same fallback, decoded once for masks and sprites (HB-0173); a
 		// missing group leaves the trees static
 		if (m_context.tree_shadows.is_loaded())
@@ -2881,6 +2881,7 @@ namespace hb::client
 #endif
 				draw_placement_ghost(target, extra_seconds);
 #ifdef DEF_CLAUDE_TESTING
+				draw_dev_placement_ghost(target, extra_seconds); // HB-0802: the Object Editor's armed card
 				lap.split(frame_section::render_sprites);
 				journal_bubble();
 #endif
@@ -3296,6 +3297,7 @@ namespace hb::client
 				{
 					draw_object_id_labels(target); // per-object display ids, same crisp UI overlay layer
 				}
+				draw_not_authored_labels(target); // HB-0802: every dev placement says so, the editor on or not
 				lap.split(frame_section::render_overlays);
 #endif
 			}

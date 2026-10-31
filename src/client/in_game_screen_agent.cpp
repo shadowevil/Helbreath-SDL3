@@ -699,11 +699,52 @@ namespace hb::client
 					footprint.push_back(nlohmann::json::array({static_cast<int>(tile.dx), static_cast<int>(tile.dy)}));
 				}
 			}
+			// HB-0802: the Place and Pivot tabs - the catalog, how many cards the grid drew, the dev placements
+			nlohmann::json placements = nlohmann::json::array();
+			const std::vector<dev_placement>& dev = m_dev_placements.entries();
+			for (std::size_t index = 0; index < dev.size(); ++index)
+			{
+				const std::uint32_t dev_id = dev_object_id_base + static_cast<std::uint32_t>(index);
+				const bool injected = std::ranges::find(m_dev_object_ids, dev_id) != m_dev_object_ids.end();
+				placements.push_back(
+					{{"map_id", dev[index].map_id},
+					 {"display_id", dev[index].display_id},
+					 {"tile", nlohmann::json::array({dev[index].x, dev[index].y})},
+					 {"gameobject_id_hint", dev[index].gameobject_id_hint.has_value()
+					                            ? nlohmann::json(*dev[index].gameobject_id_hint)
+					                            : nlohmann::json(nullptr)},
+					 {"authored", dev[index].authored},
+					 {"object_id", injected ? nlohmann::json(dev_id) : nlohmann::json(nullptr)},
+					 {"footprint_tiles", injected ? m_map_objects.at(dev_id).footprint.size() : std::size_t{0}}});
+			}
+			const std::uint16_t pivot_display = pivot_target();
+			nlohmann::json pivot_now = nullptr; // the live first frame's pivot of the Pivot tab's target
+			if (pivot_display != 0)
+			{
+				const object_art_ref pivot_art = object_art_of(pivot_display);
+				const hb::shared::sprite_sheet::sprite_frame frame = pivot_art.art->get_frame(pivot_art.frame);
+				pivot_now = nlohmann::json::array({frame.pivot_x, frame.pivot_y});
+			}
 			state["object_editor"] = {
 				{"on", m_context.game.debug_object_editor},
 				{"dialog_open", editor != nullptr},
-				{"page", editor == nullptr ? nlohmann::json(nullptr)
-				                           : nlohmann::json(editor->footprint_page() ? "footprint" : "shadow")},
+				{"page", editor == nullptr ? nlohmann::json(nullptr) : nlohmann::json(editor->page_name())},
+				{"has_target", editor != nullptr && editor->has_target()},
+				{"catalog_size", editor == nullptr ? std::size_t{0} : editor->catalog_size()},
+				{"cards_drawn", editor == nullptr ? std::size_t{0} : editor->cards_drawn()},
+				{"armed_display_id", m_dev_armed_display_id},
+				{"placements", std::move(placements)},
+				{"placements_file", m_dev_placements.file().string()},
+				// the Pivot tab's own target, and where it came from: the last card armed or the picked object
+				{"pivot", {{"display_id", pivot_display},
+				           {"source", pivot_display == 0                 ? "none"
+				                      : m_pivot_card_display_id != 0 ? "card"
+				                                                     : "pick"},
+				           {"live", std::move(pivot_now)},
+				           {"edited", m_pivot_overrides.find(pivot_display) != nullptr},
+				           {"unsaved", m_unsaved_pivots.contains(pivot_display)}}},
+				{"pivot_override_count", m_pivot_overrides.count()},
+				{"pivots_file", m_pivot_overrides.file().string()},
 				{"selected", object_editor_selected()},
 				{"target_display_id", has_pick ? nlohmann::json(picked->second.display_id) : nlohmann::json(nullptr)},
 				{"target_gameobject_id", has_pick ? nlohmann::json(picked->second.gameobject_id) : nlohmann::json(nullptr)},

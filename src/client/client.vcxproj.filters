@@ -502,6 +502,15 @@
     <ClCompile Include="object_footprint_overrides.cpp">
       <Filter>helbreath\dialogs\debug</Filter>
     </ClCompile>
+    <ClCompile Include="object_pivot_overrides.cpp">
+      <Filter>helbreath\dialogs\debug</Filter>
+    </ClCompile>
+    <ClCompile Include="object_placements.cpp">
+      <Filter>helbreath\dialogs\debug</Filter>
+    </ClCompile>
+    <ClCompile Include="in_game_screen_object_placement.cpp">
+      <Filter>helbreath\screens\in_game</Filter>
+    </ClCompile>
     <ClCompile Include="in_game_screen_tile_editor.cpp">
       <Filter>helbreath\screens\in_game</Filter>
     </ClCompile>
@@ -941,6 +950,12 @@
       <Filter>helbreath\dialogs\debug</Filter>
     </ClInclude>
     <ClInclude Include="object_footprint_overrides.h">
+      <Filter>helbreath\dialogs\debug</Filter>
+    </ClInclude>
+    <ClInclude Include="object_pivot_overrides.h">
+      <Filter>helbreath\dialogs\debug</Filter>
+    </ClInclude>
+    <ClInclude Include="object_placements.h">
       <Filter>helbreath\dialogs\debug</Filter>
     </ClInclude>
     <ClInclude Include="tile_editor_dialog.h">

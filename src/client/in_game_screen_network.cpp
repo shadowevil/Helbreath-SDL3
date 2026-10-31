@@ -1087,6 +1087,7 @@ namespace hb::client
 						}
 #ifdef DEF_CLAUDE_TESTING
 						frame_timing::get().note(frame_mark::objects_appeared);
+						note_seen_object_type(appeared->display_id, appeared->gameobject_id); // HB-0802: dev footprints
 #endif
 					}
 				}

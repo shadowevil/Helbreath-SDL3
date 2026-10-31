@@ -136,6 +136,10 @@ namespace hb::client
 		stop_object_loops(); // HB-0715: their sounds leave with them, and so does a cook at one
 		hold_cooking_loop(false);
 		m_map_objects.clear();
+#ifdef DEF_CLAUDE_TESTING
+		m_dev_object_ids.clear(); // HB-0802: the dev placements went too; the watch re-injects the next map's
+		m_dev_injected_map.reset();
+#endif
 		m_placed_object_ids.clear();
 		m_animating_objects.clear(); // HB-0645: their flashes and fades left with them
 	}
@@ -200,6 +204,12 @@ namespace hb::client
 		{
 			return nullptr;
 		}
+#ifdef DEF_CLAUDE_TESTING
+		if (is_dev_object(object_id))
+		{
+			return nullptr; // HB-0802: a dev placement exists on this client alone; the server must never hear its id
+		}
+#endif
 		const auto found = m_map_objects.find(object_id);
 		if (found == m_map_objects.end() || found->second.depleted || found->second.felled)
 		{
@@ -238,6 +248,12 @@ namespace hb::client
 	const hb::shared::net::gameobject_interaction_cache_row* in_game_screen::resource_interaction(
 		std::uint32_t object_id) const
 	{
+#ifdef DEF_CLAUDE_TESTING
+		if (is_dev_object(object_id))
+		{
+			return nullptr; // HB-0802: never struck - the server has no such object
+		}
+#endif
 		const auto found = m_map_objects.find(object_id);
 		if (found == m_map_objects.end() || found->second.depleted || found->second.felled)
 		{

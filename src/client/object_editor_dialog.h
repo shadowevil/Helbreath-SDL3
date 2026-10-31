@@ -7,7 +7,9 @@
 #include "content_box.h" // kit_button
 #include "dialog.h"
 #include "object_shadows.h"
+#include "rich_text.h"   // paragraph - the no-pick notice
 #include "ui_controls.h" // slider, toggle
+#include "ui_layout.h"   // row_list - the Place tab's card grid
 #include "ui_stepper.h"
 
 #include <array>
@@ -24,6 +26,10 @@
 // slider that previews the sun everywhere, and Save / Revert; edits preview live through
 // object_shadows::set_session_edit and Save writes dev/object_shadows.local.json. Footprint: which tiles its catalog
 // type blocks; the owner toggles tiles from world clicks and saves dev/object_footprints.local.json at once.
+// HB-0802 adds two tabs. Pivot: nudges the pivot of the armed card's (else the picked object's) display id; the owner
+// applies it live and Save writes dev/object_pivots.local.json. Place: every object art the client can draw as a
+// card grid; a card arms placement and the owner sets it on the clicked tile (dev/object_placements.local.json).
+// The window opens without a pick (on the Place tab); Shadow and Footprint then ask for one.
 namespace hb::client
 {
 
@@ -32,6 +38,24 @@ namespace hb::client
 	class object_editor_dialog : public closable_dialog
 	{
 	public:
+		// what the Pivot tab reads; the owner pushes it after every change
+		struct pivot_view
+		{
+			std::uint16_t display_id = 0; // 0 = nothing armed or picked
+			int pivot_x = 0;              // the first frame's pivot (every frame moves with it)
+			int pivot_y = 0;
+			std::size_t frames = 0;
+			bool edited = false;  // an override moves it
+			bool unsaved = false; // moved since the last save
+		};
+		// what the Place tab's footer reads
+		struct place_view
+		{
+			std::size_t on_map = 0;       // dev placements on the current map
+			std::size_t not_authored = 0; // of those, the ones the server does not stream
+		};
+		// the owner's draw of one card's art, fitted into `box`
+		using card_art_draw = std::function<void(renderer&, std::uint16_t display_id, const rect& box)>;
 		// what the Footprint tab reads; the owner pushes it after every change
 		struct footprint_view
 		{
@@ -51,10 +75,36 @@ namespace hb::client
 		void set_footprint_actions(std::function<void()> on_revert_type, std::function<void()> on_clear_request);
 		void set_footprint_view(const footprint_view& view);
 		void set_status(std::string text) { m_status = std::move(text); }
+		// the pick went (closed, streamed out): Shadow and Footprint ask for a new one
+		void clear_target();
 
+		// HB-0802 Pivot tab: a nudge (dx, dy px), Save and Revert reach the owner, which pushes the view back
+		void set_pivot_actions(std::function<void(int, int)> on_nudge, std::function<void()> on_save,
+		                       std::function<void()> on_revert);
+		void set_pivot_view(const pivot_view& view);
+		void set_pivot_status(std::string text) { m_pivot_status = std::move(text); }
+		// HB-0802 Place tab: the display ids listed (once), how a card's art is drawn, and what arming and Remove last do
+		void set_catalog(std::vector<std::uint16_t> display_ids);
+		void set_card_art(card_art_draw draw) { m_card_art = std::move(draw); }
+		// on_arm(display id) on a card press (0 = disarmed); on_remove_last drops the newest placement on this map
+		void set_place_actions(std::function<void(std::uint16_t)> on_arm, std::function<void()> on_remove_last);
+		void set_place_view(const place_view& view);
+		// the owner disarmed (Escape, right-click): the card's highlight goes
+		void disarm();
+		void set_place_status(std::string text) { m_place_status = std::move(text); }
+		void show_place_page();
+
+		[[nodiscard]] bool has_target() const { return m_has_target; }
 		[[nodiscard]] std::uint16_t display_id() const { return m_display_id; }
 		[[nodiscard]] std::uint32_t gameobject_id() const { return m_gameobject_id; }
 		[[nodiscard]] bool footprint_page() const { return active_page() == footprint_page_index; }
+		[[nodiscard]] bool pivot_page() const { return active_page() == pivot_page_index; }
+		[[nodiscard]] bool place_page() const { return active_page() == place_page_index; }
+		[[nodiscard]] std::string_view page_name() const;
+		[[nodiscard]] std::uint16_t armed_display_id() const { return m_armed; }
+		[[nodiscard]] std::size_t catalog_size() const { return m_catalog.size(); }
+		// the cards the last frame drew: only those inside the scroll view (the bridge proves the grid is virtual)
+		[[nodiscard]] std::size_t cards_drawn() const { return m_cards_drawn; }
 
 		void on_open(screen_context& ctx) override;
 		void update(double step_seconds) override;
@@ -68,6 +118,10 @@ namespace hb::client
 		void layout_page(int page, const rect& area, int top_y, screen_context& ctx) override;
 		void render_contents(renderer& target, int page, const rect& area, screen_context& ctx) override;
 		bool handle_page_event(const event& incoming, int page, screen_context& ctx) override;
+		[[nodiscard]] int page_footer_height(int page) const override;
+		void render_page_footer(renderer& target, int page, const rect& footer, screen_context& ctx) override;
+		bool handle_page_footer_event(const event& incoming, int page, const rect& footer, screen_context& ctx) override;
+		void clear_hover() override { m_cards.clear_hover(); }
 		void cancel_page_press() override;
 		[[nodiscard]] bool page_is_capturing() const override;
 		void agent_page_widgets(std::vector<agent_widget>& out, screen_context& ctx) override;
@@ -89,7 +143,16 @@ namespace hb::client
 
 		static constexpr int shadow_page_index = 0;
 		static constexpr int footprint_page_index = 1;
+		static constexpr int pivot_page_index = 2;
+		static constexpr int place_page_index = 3;
 		static constexpr std::size_t knob_count = 7;
+		static constexpr int pivot_text_lines = 3; // heading, frames, status
+		static constexpr int pivot_reach = 4096;   // a pivot nudge stops this far from 0 either way
+		// the card grid: a card is at least this wide; its art box over a one-line display id
+		static constexpr int card_min_width = 88;
+		static constexpr int card_art_height = 64;
+		static constexpr int card_gap = 6;
+		static constexpr int card_pad = 4;
 		// 0 reads as "no override" for the two row knobs (auto-detected contact row, no crop)
 		static constexpr int row_knob_high = 4096;
 		static constexpr float time_step = 0.01f; // the sky t moves in whole percent
@@ -97,8 +160,9 @@ namespace hb::client
 		static constexpr int percent_low = 5;
 		static constexpr int footprint_text_lines = 5; // heading, tiles, two hint lines, status
 
-		// panel geometry, measured once in on_open and shared with layout_page
-		static constexpr int content_w = 340;
+		// panel geometry, measured once in on_open and shared with layout_page; every tab shares the width, which the
+		// Place tab's card grid sets (the base sizes the window once, not per tab)
+		static constexpr int content_w = 440;
 		static constexpr int pad = 8;
 		static constexpr int row_h = 24;
 		static constexpr int field_w = 56;
@@ -123,6 +187,18 @@ namespace hb::client
 		void clear_request();
 		void refresh_buttons();
 		void rebuild_footprint_text();
+		void layout_pivot(const rect& area, screen_context& ctx);
+		void layout_place(const rect& area, int top_y);
+		void render_pivot(renderer& target, const rect& area, screen_context& ctx);
+		void render_place(renderer& target, const rect& area, screen_context& ctx);
+		void render_no_target(renderer& target, const rect& area, screen_context& ctx);
+		bool handle_pivot_event(const event& incoming, screen_context& ctx);
+		bool handle_place_event(const event& incoming, screen_context& ctx);
+		void place_footer_buttons(const rect& footer, screen_context& ctx);
+		void pivot_save();
+		void pivot_revert();
+		void remove_last();
+		void stop_placing();
 		[[nodiscard]] static std::string time_text(double time01);
 
 		std::uint16_t m_display_id = 0;
@@ -139,6 +215,43 @@ namespace hb::client
 		std::string m_type_text; // the Footprint tab's heading, built when the target changes
 		std::string m_tiles_text; // its tile count, built when the view changes
 		int m_content_h = 0;
+		bool m_has_target = false; // an object is picked (configure); Shadow and Footprint need one
+		rich_text::paragraph m_no_target_notice; // one laid-out notice per text: a cache holds one text
+		rich_text::paragraph m_pivot_notice;
+		rich_text::paragraph m_place_notice;
+
+		// Pivot tab
+		pivot_view m_pivot{};
+		std::function<void(int, int)> m_on_pivot_nudge;
+		std::function<void()> m_on_pivot_save;
+		std::function<void()> m_on_pivot_revert;
+		std::string m_pivot_heading; // built when the view changes
+		std::string m_pivot_frames;
+		std::string m_pivot_status;
+		kit_stepper m_pivot_x{stepper_glyphs::minus_plus, true};
+		kit_stepper m_pivot_y{stepper_glyphs::minus_plus, true};
+		rect m_pivot_x_field{};
+		rect m_pivot_y_field{};
+		kit_button m_pivot_revert{ui_widgets::button_width::l};
+		kit_button m_pivot_save{ui_widgets::button_width::l, kit_button_role::primary};
+
+		// Place tab
+		std::vector<std::uint16_t> m_catalog;
+		std::vector<std::string> m_card_labels; // each card's display id, built once with the catalog
+		row_list m_cards;
+		card_art_draw m_card_art;
+		std::function<void(std::uint16_t)> m_on_arm;
+		std::function<void()> m_on_remove_last;
+		std::uint16_t m_armed = 0;
+		place_view m_place{};
+		std::string m_place_counts; // built when the view changes
+		std::string m_place_status;
+		std::size_t m_cards_drawn = 0;
+		int m_card_height = 0;     // measured once in on_open: art box, the label line, the pads
+		int m_place_footer_h = 0;  // measured once in on_open: the status line over the counts and buttons
+		int m_card_columns = 0; // the grid's columns as last laid out; a width change refills the rows
+		kit_button m_remove_last{ui_widgets::button_width::l};
+		kit_button m_stop{ui_widgets::button_width::l};
 
 		std::array<knob_row, knob_count> m_knobs;
 		toggle m_casts;

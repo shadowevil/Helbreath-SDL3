@@ -53,6 +53,8 @@
 #include "teleport_smoke.h"  // the smoke over teleport tiles (HB-0348)
 #include "tile_overrides.h" // the debug teleport editor overrides (HB-0753); gated internally
 #include "object_footprint_overrides.h" // the Object Editor's footprint overrides (HB-0755); gated internally
+#include "object_pivot_overrides.h" // the Object Editor's pivot overrides (HB-0802); gated internally
+#include "object_placements.h" // the Object Editor's dev placements (HB-0802); gated internally
 #include "tile_atlas.h"
 #include "tile_sheet_cache.h"
 #include "tile_variant.h"
@@ -111,6 +113,9 @@
 
 namespace hb::client
 {
+#ifdef DEF_CLAUDE_TESTING
+	class object_editor_dialog; // HB-0802: the Object Editor the Place / Pivot glue wires
+#endif
 
 	// A static map object placement: a display_id at a tile; server-owned, streamed via object_appeared.
 	struct map_object
@@ -2251,6 +2256,8 @@ namespace hb::client
 		// off and gives the sky back on close. It never turns on the H tints.
 		[[nodiscard]] std::unique_ptr<dialog> make_object_editor_dialog();
 		void open_object_editor(std::uint32_t object_id);
+		// opens the window when shut (HB-0802: on the Place tab when asked) and hands it the views; the window or nullptr
+		[[nodiscard]] object_editor_dialog* open_object_editor_window(bool on_place_page);
 		void object_editor_watch();
 		// a world left press while the mode is on; true when the editor took it
 		bool object_editor_click(const event& incoming);
@@ -2269,6 +2276,62 @@ namespace hb::client
 		// one tile's 1 px outline inset by `inset` px (the tile editor's pad marks share it)
 		void draw_tile_outline(renderer& target, int tile_x, int tile_y, const color& ink, int inset);
 		object_footprint_overrides m_footprint_overrides;
+
+		// HB-0802, the Object Editor's Place and Pivot tabs (in_game_screen_object_placement.cpp). Dev placements are
+		// map objects only this client has: ids from dev_object_id_base up, never sent to the server (object_interaction
+		// and resource_interaction refuse them), injected for the current map and dropped when the server streams an
+		// object of the same art on the same tile ("authored").
+		static constexpr std::uint32_t dev_object_id_base = 0xFF000000u;
+		[[nodiscard]] static bool is_dev_object(std::uint32_t object_id) { return object_id >= dev_object_id_base; }
+		// every display id the object sheets can draw, in id order (an animation's later cells are not listed)
+		[[nodiscard]] std::vector<std::uint16_t> object_display_catalog();
+		void wire_object_editor_place(object_editor_dialog& editor);
+		void arm_dev_placement(std::uint16_t display_id);
+		// drops the armed card and its highlight; leaving the Place tab keeps it as the Pivot tab's target, Escape and
+		// right-click do not
+		void disarm_dev_placement(bool keep_pivot_target);
+		// sets the armed art on the clicked tile and saves the file
+		void place_dev_object(const event& incoming);
+		// Escape and right-click disarm, a world click places; true = consumed
+		bool handle_dev_place_event(const event& incoming);
+		void remove_last_dev_placement();
+		// the catalog type the client saw with this display id (streamed objects, the interactions cache), if any
+		[[nodiscard]] std::optional<std::uint32_t> known_type_of(std::uint16_t display_id) const;
+		// takes every dev object out of m_map_objects (and off the map's blocking), then puts back this map's
+		void reinject_dev_placements();
+		// once a frame: inject on a new map, and flag placements the server now streams as authored
+		void dev_placements_watch();
+		void save_dev_placements();
+		void push_place_view();
+		void draw_dev_placement_ghost(renderer& target, double extra_seconds);
+		void draw_not_authored_labels(renderer& target);
+		// the Pivot tab's target: the last card armed (until Stop, Escape, right-click or a new pick), else the picked object
+		[[nodiscard]] std::uint16_t pivot_target();
+		// object_appeared: remembers a type with this art, preferring one with a footprint (dev placements block it)
+		void note_seen_object_type(std::uint16_t display_id, std::uint32_t gameobject_id);
+		// the mode went off: unsaved pivot moves go back to what the file holds
+		void discard_unsaved_pivots();
+		void nudge_pivot(int dx, int dy);
+		void save_pivots();
+		void revert_pivot();
+		void push_pivot_view();
+		// writes one display id's frame pivots into the live art (and its shadow bakes): its edit, or `to_base` its base
+		void apply_pivot_entry(const pivot_override& entry, bool to_base);
+		void apply_pivot_overrides();
+		void object_pivots_moved(); // everything measured from the old pivots re-measures on sight
+		[[nodiscard]] pivot_override pivot_entry_for(std::uint16_t display_id);
+		object_placements m_dev_placements;
+		object_pivot_overrides m_pivot_overrides; // the live set; the file holds the saved one
+		std::unordered_set<std::uint16_t> m_unsaved_pivots;     // display ids whose live pivots differ from the file
+		std::unordered_set<std::uint16_t> m_saved_pivot_ids;    // the display ids the file holds
+		float m_not_authored_scale = 0.0f; // the world scale the label width below was measured at
+		float m_not_authored_width = 0.0f;
+		std::string m_not_authored_source; // the lang text it was measured from (a reloaded lang.json re-measures)
+		std::unordered_map<std::uint16_t, std::uint32_t> m_seen_object_types; // display id -> a streamed type
+		std::vector<std::uint32_t> m_dev_object_ids;  // the dev objects in m_map_objects now
+		std::optional<std::uint32_t> m_dev_injected_map; // the map they were injected for; nullopt = not yet
+		std::uint16_t m_dev_armed_display_id = 0;
+		std::uint16_t m_pivot_card_display_id = 0; // the card the Pivot tab edits (0 = the picked object)
 		bool m_object_editor_was_on = false;          // the mode as last seen, to catch it switching off
 		bool m_object_editor_dialog_was_open = false; // the dialog as last seen, to catch it closing
 		bool m_object_editor_sky_touched = false;     // the time slider froze the sky
@@ -2826,6 +2889,10 @@ namespace hb::client
 		[[nodiscard]] bool placement_free_tile(int tile_x, int tile_y) const;
 		void send_place_gameobject_request(hb::shared::game::tile_coord tile);
 		void draw_placement_ghost(renderer& target, double extra_seconds);
+		// one object's art on `tile`, tinted (the faded ghost), anchored and animated as the world draw does; the
+		// placeable's ghost and the Object Editor's (HB-0802) share it
+		void draw_object_ghost(renderer& target, std::uint16_t display_id, hb::shared::game::tile_coord tile,
+		                       const color& tint, double extra_seconds);
 		// The kit's tint colours for the ghost (valid / refused) live in world_colors.
 
 		// --- HB-0715 fishing: the rod arms a cast, a click on water casts, the bobber is struck by click or key ---

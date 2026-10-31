@@ -52,7 +52,9 @@ _Entry of the UI kit index (`../ui-kit.md`, sect. 14). Read before using a colou
 - `font_cache.h`: `pin(font_face, logical_height, font_density)`.
 - `ui_icons.h`: `ui_icons::info`, `lock`, `close`, `check`, `check_box`, `check_box_outline_blank`, `send`, `mail`,
   `group`, `block`, `person_add`, `visibility`, `arrow_down`, `attach_file`, `refresh`; `baked_codepoints()`.
-- `ui_math.h`: `scaled_length`, `scaled_alpha`, `with_alpha`, `with_alpha_value`.
+- `ui_math.h`: `scaled_length`, `scaled_alpha`, `with_alpha`, `with_alpha_value`; `fit_inside(width, height, box,
+  max_enlarge = 1)` (HB-0802: a picture fitted into a box, aspect kept, centred; whole-factor growth only - the item
+  icons and the Object Editor's art cards).
 
 ## Example
 

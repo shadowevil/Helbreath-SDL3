@@ -45,6 +45,27 @@ namespace hb::client
 				static_cast<void>(agent_set_time_of_day(time01));
 			});
 		editor->set_footprint_actions([this]() { revert_footprint_type(); }, [this]() { ask_footprint_clear(); });
+		wire_object_editor_place(*editor); // HB-0802: the Place and Pivot tabs
+		return editor;
+	}
+
+	object_editor_dialog* in_game_screen::open_object_editor_window(bool on_place_page)
+	{
+		const bool was_open = m_dialogs.is_open(dialog_id::object_editor);
+		if (!was_open)
+		{
+			m_dialogs.open(dialog_id::object_editor);
+		}
+		auto* editor = m_dialogs.find_as<object_editor_dialog>(dialog_id::object_editor);
+		if (editor != nullptr && !was_open)
+		{
+			if (on_place_page)
+			{
+				editor->show_place_page(); // no pick yet: the tab that needs none
+			}
+			push_place_view();
+			push_pivot_view();
+		}
 		return editor;
 	}
 
@@ -56,17 +77,15 @@ namespace hb::client
 			return;
 		}
 		m_debug_target_object = object_id; // the debug overlay outlines it
-		if (!m_dialogs.is_open(dialog_id::object_editor))
-		{
-			m_dialogs.open(dialog_id::object_editor);
-		}
-		if (auto* editor = m_dialogs.find_as<object_editor_dialog>(dialog_id::object_editor))
+		if (auto* editor = open_object_editor_window(false))
 		{
 			const std::uint32_t type = found->second.gameobject_id;
 			const auto placements = static_cast<std::size_t>(std::ranges::count_if(
 				m_map_objects, [type](const auto& entry) { return entry.second.gameobject_id == type; }));
 			editor->configure(found->second.display_id, type, placements, m_sky_time01);
 			push_footprint_view();
+			m_pivot_card_display_id = 0; // a new pick replaces the card as the Pivot tab's target
+			push_pivot_view();
 		}
 	}
 
@@ -80,10 +99,15 @@ namespace hb::client
 			const std::uint32_t picked = object_at(incoming.x, incoming.y, object_pick_filter::opaque);
 			if (picked == 0 && shift)
 			{
-				// with the editor on a Shift+click is always the editor's: a miss never walks, dialog open or not
+				// with the editor on a Shift+click is always the editor's: a miss never walks, dialog open or not; with
+				// the window shut it opens it on the Place tab (HB-0802), which needs no pick
 				if (editor != nullptr)
 				{
 					editor->set_status(std::string(lang::get("object_editor.no_object")));
+				}
+				else
+				{
+					static_cast<void>(open_object_editor_window(true));
 				}
 				return true;
 			}
@@ -120,6 +144,12 @@ namespace hb::client
 		{
 			editor->set_status(std::string(lang::get("object_editor.footprint_no_cache")));
 			return; // the cache's footprint is the base an edit starts from; without it the base would be wrong
+		}
+		if (found->second.gameobject_id == 0)
+		{
+			// HB-0802: a dev placement whose art no streamed type shares has no catalog type to edit
+			editor->set_status(std::string(lang::get("object_editor.footprint_no_type")));
+			return;
 		}
 		const int dx = x - found->second.tile_x;
 		const int dy = y - found->second.tile_y;
@@ -282,13 +312,19 @@ namespace hb::client
 		const bool on = m_context.game.debug_object_editor;
 		if (!on && m_object_editor_was_on)
 		{
-			// the mode went off: unsaved shadow edits are discarded and the windows go (footprints save at once)
+			// the mode went off: unsaved shadow and pivot edits are discarded and the windows go (footprints and
+			// placements save at once)
 			if (!object_shadows::session_edited_ids().empty())
 			{
 				static_cast<void>(object_shadows::reload());
 			}
+			discard_unsaved_pivots();
 			m_dialogs.close_by_id(dialog_id::object_editor);
 			m_dialogs.close_by_id(dialog_id::footprint_clear_confirm);
+		}
+		else if (on && !m_object_editor_was_on && m_phase == phase::entered)
+		{
+			static_cast<void>(open_object_editor_window(true)); // HB-0802: the mode opens the window, on Place
 		}
 		m_object_editor_was_on = on;
 
@@ -296,13 +332,26 @@ namespace hb::client
 		if (!open && m_object_editor_dialog_was_open)
 		{
 			m_debug_target_object = 0; // closed: the outline goes with it
+			m_dev_armed_display_id = 0; // and an armed card, and the card the Pivot tab was editing
+			m_pivot_card_display_id = 0;
 		}
 		m_object_editor_dialog_was_open = open;
+		// HB-0802: a card is armed only while the Place tab shows, so a Shadow / Footprint click is never a placement;
+		// it stays the Pivot tab's target
+		if (m_dev_armed_display_id != 0)
+		{
+			const auto* editor = m_dialogs.find_as<object_editor_dialog>(dialog_id::object_editor);
+			if (editor != nullptr && !editor->place_page())
+			{
+				disarm_dev_placement(true);
+			}
+		}
 		if (!open && m_object_editor_sky_touched)
 		{
 			static_cast<void>(agent_set_time_of_day(m_object_editor_prior_sky)); // the sky as it was before the slider
 			m_object_editor_sky_touched = false;
 		}
+		dev_placements_watch(); // HB-0802: placements live whether the window is open or not
 	}
 
 } // namespace hb::client

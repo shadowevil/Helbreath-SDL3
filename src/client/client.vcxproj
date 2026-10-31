@@ -175,6 +175,9 @@
     <ClCompile Include="in_game_screen_object_editor.cpp" />
     <ClCompile Include="object_editor_dialog.cpp" />
     <ClCompile Include="object_footprint_overrides.cpp" />
+    <ClCompile Include="object_pivot_overrides.cpp" />
+    <ClCompile Include="object_placements.cpp" />
+    <ClCompile Include="in_game_screen_object_placement.cpp" />
     <ClCompile Include="in_game_screen_tile_editor.cpp" />
     <ClCompile Include="tile_editor_dialog.cpp" />
     <ClCompile Include="tile_overrides.cpp" />
@@ -353,6 +356,8 @@
     <ClInclude Include="quantity_dialog.h" />
     <ClInclude Include="object_editor_dialog.h" />
     <ClInclude Include="object_footprint_overrides.h" />
+    <ClInclude Include="object_pivot_overrides.h" />
+    <ClInclude Include="object_placements.h" />
     <ClInclude Include="tile_editor_dialog.h" />
     <ClInclude Include="tile_overrides.h" />
     <ClInclude Include="dialog_id.h" />

@@ -128,7 +128,7 @@ gotchas.
 | Linear fade to clear (scrims, edge shades) | `fill_fade`, `fade_toward` | `ui_controls.h` | [scrolling](ui-kit/scrolling.md) |
 | List popup (palette, emoji, completions, the settings dropdown's open list): chrome, selection, scrollbar, rows, divider, no-match notice | `list_popup_rows`, `draw_list_popup_panel` / `_selection` / `_scrollbar` / `_divider`, `layout_list_popup_notice` / `draw_list_popup_notice`, `list_popup_metrics`, `list_popup_anchor` | `ui_list_popup.h` | [list-popups](ui-kit/list-popups.md) |
 | Section headings, row stacks, titled section box, the heading rule | `draw_section_header`, `draw_titled_section`, `section_band_walk`, `draw_section_rule` | `ui_layout.h` | [layout-pieces](ui-kit/layout-pieces.md) |
-| Selectable rows (hover, selection, keys, washes) | `row_list`, `draw_row_wash` | `ui_layout.h` | [layout-pieces](ui-kit/layout-pieces.md) |
+| Selectable rows (hover, selection, keys, washes); a card grid (columns) and the visible range a long list draws | `row_list` (`set_columns`, `columns_for`, `visible_items`), `draw_row_wash` | `ui_layout.h` | [layout-pieces](ui-kit/layout-pieces.md#card-grid-and-the-visible-range-hb-0802) |
 | Two bordered panes with scrolling; the pane gutter and viewport inset | `two_pane` (`column_width`), `compact_pane_gutter`, `pane_viewport_inset` | `ui_layout.h` | [layout-pieces](ui-kit/layout-pieces.md) |
 | Item well (empty, filled, hot, locked; accent rim) | `draw_item_slot` | `ui_layout.h` | [layout-pieces](ui-kit/layout-pieces.md) |
 | Item card in a list (icon, localized name cut with "...", type line; the owner draws the right side), and an item icon fitted into any box | `item_row` (`draw` with row wash / owner second line / name ink, `text_x`, `text_top`, `second_line_top`, `inner_right`, `subtitle`), `draw_item_row_icon` | `ui_item_row.h` | [layout-pieces](ui-kit/layout-pieces.md) |
@@ -171,7 +171,7 @@ gotchas.
 | A lang template with arguments (`{}` in order, `{N}` by index) | `lang::format`, `lang::fill` | `lang.h` | [rich-text](ui-kit/rich-text.md) |
 | Typewriter reveal timing and its caret (NPC dialogue) | `ui_typewriter` (`draw_caret`) | `ui_typewriter.h` | [rich-text](ui-kit/rich-text.md) |
 | Measure-once memo: a text-derived value (width, fitted cut, laid row) per face bake; one cached measurement's bake stamp | `text_memo<T>`, `face_stamp`, `font::generation()` | `ui_text_memo.h`, `font.h` | [colours-fonts-and-icons](ui-kit/colours-fonts-and-icons.md) |
-| Scaled lengths, pixel rounding, alpha strength | `scaled_length`, `scaled_offset`, `round_px`, `with_alpha` | `ui_math.h` | [colours-fonts-and-icons](ui-kit/colours-fonts-and-icons.md) |
+| Scaled lengths, pixel rounding, alpha strength, a picture fitted into a box | `scaled_length`, `scaled_offset`, `round_px`, `with_alpha`, `fit_inside` | `ui_math.h` | [colours-fonts-and-icons](ui-kit/colours-fonts-and-icons.md) |
 | Status notices | `status_feed::push` | `status_feed.h` (HB-0480) | [status-feed](ui-kit/status-feed.md) |
 | Glyph icons (baked set) | `ui_icons::*` | `ui_icons.h` | [colours-fonts-and-icons](ui-kit/colours-fonts-and-icons.md) |
 | Colours (neutral names + semantic aliases, `at_alpha`) | `ui_colors::*` | `ui_colors.h` | [colours-fonts-and-icons](ui-kit/colours-fonts-and-icons.md) |

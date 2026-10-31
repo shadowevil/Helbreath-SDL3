@@ -52,4 +52,23 @@ namespace hb::client
 		return color{base.r, base.g, base.b, alpha};
 	}
 
+	// A `width` x `height` picture fitted inside `box`, aspect kept and centred on the box's centre. It shrinks to fit;
+	// it grows only by whole factors up to `max_enlarge` (1 = never), so pixel art stays crisp. Empty art fits empty.
+	[[nodiscard]] inline rect fit_inside(int width, int height, const rect& box, int max_enlarge = 1)
+	{
+		if (width <= 0 || height <= 0 || box.width <= 0 || box.height <= 0)
+		{
+			return rect{box.x + box.width / 2, box.y + box.height / 2, 0, 0};
+		}
+		const double fit = std::min(static_cast<double>(box.width) / static_cast<double>(width),
+		                            static_cast<double>(box.height) / static_cast<double>(height));
+		const double whole = std::floor(fit);
+		const double scale = fit < 1.0 ? fit : std::clamp(whole, 1.0, static_cast<double>(std::max(1, max_enlarge)));
+		const int drawn_w = std::max(1, round_px(static_cast<double>(width) * scale));
+		const int drawn_h = std::max(1, round_px(static_cast<double>(height) * scale));
+		const int centre_x = box.x + box.width / 2;
+		const int centre_y = box.y + box.height / 2;
+		return rect{centre_x - drawn_w / 2, centre_y - drawn_h / 2, drawn_w, drawn_h};
+	}
+
 } // namespace hb::client

@@ -81,6 +81,17 @@ namespace hb::client
 		                                             "object_editor.clear_yes", "object_editor.clear_no", {}},
 		                                [this](bool confirmed, bool) { on_footprint_clear_confirm(confirmed); }); });
 		m_footprint_overrides.load(m_context.asset_root / dev_directory / object_footprints_local_file);
+		// HB-0802: the dev placements (injected once the map is ready) and the pivot overrides (applied to the art now)
+		m_dev_placements.load(m_context.asset_root / dev_directory / object_placements_local_file);
+		m_dev_injected_map.reset();
+		m_pivot_overrides.load(m_context.asset_root / dev_directory / object_pivots_local_file);
+		m_unsaved_pivots.clear();
+		m_saved_pivot_ids.clear();
+		for (const pivot_override& entry : m_pivot_overrides.entries())
+		{
+			m_saved_pivot_ids.insert(entry.display_id);
+		}
+		apply_pivot_overrides();
 		m_dialogs.register_dialog(dialog_id::tile_editor, [this]() { return make_tile_editor_dialog(); });
 		m_dialogs.register_dialog(dialog_id::tile_clear_confirm, [this]()
 		                          { return std::make_unique<yes_no_dialog>(

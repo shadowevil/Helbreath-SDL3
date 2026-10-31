@@ -1,0 +1,26 @@
+{
+  "id": "HB-0803",
+  "summary": "Ground draw layer for gameobjects, flagged per display id on the client",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    7,
+    4,
+    8
+  ],
+  "author": "user",
+  "created": "2026-10-31T01:43:26Z",
+  "updated": "2026-10-31T01:56:01Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/client/object_shadows.h"
+    ],
+    "tickets": [
+      "HB-0802"
+    ]
+  },
+  "body": "User decision (2026-10-30): \"We will want to be able to mark game objects as tile draw level some how, either with the displayid or on the server. I suggest since it's a drawing thing, the client with the displayid\"\n\nA client-side, per-display-id draw-layer flag: objects whose display id is marked \"ground\" draw in the tile (ground) pass - under every character, object and effect, never depth-sorted - instead of the object pass.\n\n- Lives in client data keyed by display_id, inside a .hba (like `data/object_shadows.json` in tiles.hba); not a server column. Strings and data have one owner: this is drawing, so the client owns it.\n- Ground-layer objects still keep their footprint (blocking is server data, unchanged) and their shadow rules decide separately whether they cast one (likely none).\n- Authoring: a toggle in the Object Editor (HB-0802) saved to a dev/*.local.json override keyed by display id, merged by the PM into the archive file, like shadows and pivots.\n- Check grass layering: effects draw above grass, grass sits on the ground; a ground-layer object should sit under grass blades or over them - decide with the user once it is visible.\n\nFirst users: the three flat pads (display ids 1297-1299, working/pad.png, pad_2.png, big_pad.png).\n\n## Grass (user, 2026-10-30)\n\n\"Gameobjects should push the grass away or stop the shader from drawing there.\" - grass never draws over a ground-layer object: either it bends away from the object (as it does for walkers) or the grass pass masks it out where the object's art covers the ground. Check first what the grass system already does for objects (`grass_field.h`, `grass_bake.*`, `grass_compute.hlsl`); prefer the existing mechanism. Mask by the object's art alpha rather than whole tiles, so no tile edge shows (tiles-never-visible principle).\n"
+}

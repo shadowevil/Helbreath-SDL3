@@ -1031,11 +1031,9 @@ namespace hb::client
 
 	void in_game_screen::agent_pivots_reloaded()
 	{
-		// everything measured from the old pivots; the next frame re-measures on sight
-		m_object_art_extents.clear();
-		m_object_depth_columns.clear();
-		m_walk_behind_occluders.clear();
-		m_draw_items.clear();
+		// the archive's pivots are back; the Object Editor's overrides (HB-0802) go over them again, then everything
+		// measured from the old pivots re-measures on sight
+		apply_pivot_overrides();
 	}
 #endif
 } // namespace hb::client
