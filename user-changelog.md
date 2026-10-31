@@ -2,7 +2,7 @@
 
 **Added**
 - Your character window has a new Statistics tab. It shows your play time, experience, gold and distance walked for this session or your whole life, with per-hour rates, and lets you browse your kills by creature, combat, spells, items, economy, professions and the time spent on each map. The This session / Lifetime switch slides to widen whichever you pick.
-- Flat stone pads can now lie on the ground: you walk over them, and grass stops at their edge.
+- Flat stone pads now lie on the ground at the Crossroads, the Aresden farm and Aresden city: you walk over them, and grass stops at their edge. Statues of the two silent gods, Aresien and Eldiniel, stand around the Crossroads.
 - The Helbreath: Silent Gods logo now crowns the main menu and the loading screen, in the same place on both.
 
 **Changed**
