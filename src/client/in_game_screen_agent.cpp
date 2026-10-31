@@ -801,13 +801,9 @@ namespace hb::client
 				{"target_tile", has_pick ? nlohmann::json::array({picked->second.tile_x, picked->second.tile_y})
 				                         : nlohmann::json(nullptr)},
 				{"footprint", std::move(footprint)},
-				// HB-0802: a not-authored placement's footprint is keyed by its art
-				{"footprint_by_display", picked_footprint_by_display()},
-				{"footprint_edited",
-				 has_pick && (picked_footprint_by_display()
-				                  ? m_display_footprints.find(picked->second.display_id) != nullptr
-				                  : m_footprint_overrides.find(picked->second.gameobject_id) != nullptr)},
-				{"footprint_override_count", m_footprint_overrides.count()},
+				// HB-0806: every object's footprint is keyed by its art; legacy = type-keyed entries not yet folded
+				{"footprint_edited", has_pick && m_display_footprints.find(picked->second.display_id) != nullptr},
+				{"footprint_legacy_pending", m_legacy_footprints.count()},
 				{"display_footprint_count", m_display_footprints.count()},
 				{"unsaved_ids", object_shadows::session_edited_ids()}};
 		}

@@ -16,12 +16,11 @@
 #include <vector>
 
 // HB-0755: the Object Editor's footprint overrides, a DEF_CLAUDE_TESTING authoring tool. An entry replaces the whole
-// footprint of one gameobject catalog type on the client (blocking, tints, path planning, walk-behind) while the
-// server keeps the authored one. The file dev/object_footprints.local.json is what the PM merges into
-// stage/server/db/world/authoring/object_footprints.json and a footprint migration, then clears.
-// HB-0802: the same model, keyed by display id, holds the footprints of not-authored dev placements (art no catalog
-// type carries yet) in dev/object_display_footprints.local.json; the PM carries those into the new gameobjects /
-// gameobject_footprints rows when authoring them.
+// footprint of one art (display id) on the client (blocking, tints, path planning, walk-behind) while the server
+// keeps the authored one. HB-0806: a footprint belongs to the art, so dev/object_display_footprints.local.json is the
+// only file the editor writes; the PM carries it to every gameobjects type with that display id.
+// The type-keyed dev/object_footprints.local.json (HB-0755/0802) is retired: it is read once, folded into the display
+// set and never written.
 namespace hb::client
 {
 
@@ -65,8 +64,13 @@ namespace hb::client
 		// id not yet edited. An edit that lands back on it drops the entry.
 		void toggle(std::uint32_t id, hb::shared::game::footprint_offset tile,
 		            std::span<const hb::shared::game::footprint_offset> cached);
+		// Renames a loaded, parsed file to <name>.folded (never deletes it); false with `error` set when it cannot.
+		// A missing file is a success, a file that did not parse is left alone and refused.
+		[[nodiscard]] bool retire(std::string& error);
 		// Drops the id's entry; false when it had none.
 		bool revert(std::uint32_t id);
+		// Adds a whole entry (the HB-0806 fold of a type-keyed one); false when the id already has one.
+		bool add(footprint_override entry);
 		void clear() { m_entries.clear(); }
 
 		[[nodiscard]] static bool in_reach(int dx, int dy);

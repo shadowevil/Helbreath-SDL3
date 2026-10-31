@@ -120,20 +120,15 @@ namespace hb::client
 	}
 
 	void object_editor_dialog::configure(std::uint16_t display_id, std::uint32_t gameobject_id, std::size_t placements,
-	                                     double time01, bool by_display)
+	                                     double time01)
 	{
 		m_has_target = true;
 		m_display_id = display_id;
 		m_gameobject_id = gameobject_id;
 		m_placements = placements;
-		m_footprint_by_display = by_display;
 		m_heading = lang::format("shadow_editor.target", {std::to_string(m_display_id)});
-		m_type_text = by_display
-		                  ? lang::format("object_editor.footprint_display",
-		                                 {std::to_string(m_display_id), std::to_string(m_placements)})
-		                  : lang::format("object_editor.footprint_type", {std::to_string(m_gameobject_id),
-		                                                                  std::to_string(m_display_id),
-		                                                                  std::to_string(m_placements)});
+		m_type_text = lang::format("object_editor.footprint_display",
+		                           {std::to_string(m_display_id), std::to_string(m_placements)});
 		m_status.clear();
 		m_time.set_value(static_cast<float>(time01));
 		m_time_text = time_text(m_time.value());
@@ -336,7 +331,7 @@ namespace hb::client
 
 	std::string_view object_editor_dialog::footprint_revert_label() const
 	{
-		return lang::get(m_footprint_by_display ? "object_editor.footprint_revert_art" : "object_editor.footprint_revert");
+		return lang::get("object_editor.footprint_revert_art");
 	}
 
 	void object_editor_dialog::rebuild_footprint_text()

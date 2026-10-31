@@ -2266,12 +2266,14 @@ namespace hb::client
 		// a world left press while the mode is on; true when the editor took it
 		bool object_editor_click(const event& incoming);
 		void toggle_footprint_tile(int x, int y);
-		// re-blocks every streamed placement of the type from its current footprint (an override changed)
-		void reapply_type_footprint(std::uint32_t gameobject_id);
-		// re-blocks every dev placement of the art (its display-id footprint changed)
+		// re-blocks every streamed object of the art (its display-id footprint changed)
 		void reapply_display_footprint(std::uint16_t display_id);
-		// the set the picked object's footprint edits go to: a dev placement's by display id, else its type's
-		[[nodiscard]] bool picked_footprint_by_display() const;
+		// HB-0806: folds the retired type-keyed entries into the display set as their types are seen on the map
+		void fold_legacy_footprints();
+		// renames the retired file to .folded once nothing is pending (an empty file at load included)
+		void retire_legacy_footprints();
+		// saves the display set and tracks whether it is behind the disk (a retire waits while it is)
+		[[nodiscard]] bool save_display_footprints(std::string& error);
 		void push_footprint_view();
 		void revert_footprint_type();
 		void ask_footprint_clear();
@@ -2283,8 +2285,13 @@ namespace hb::client
 		void draw_object_footprint_marks(renderer& target);
 		// one tile's 1 px outline inset by `inset` px (the tile editor's pad marks share it)
 		void draw_tile_outline(renderer& target, int tile_x, int tile_y, const color& ink, int inset);
-		object_footprint_overrides m_footprint_overrides;
-		// HB-0802: the not-authored placements' footprints, by display id; before the seen-type fallback
+		// HB-0806: the retired type-keyed file, read only to fold into m_display_footprints; never saved
+		object_footprint_overrides m_legacy_footprints;
+		std::size_t m_legacy_fold_object_count = 0; // m_map_objects size at the last fold attempt
+		bool m_display_unsaved = false; // the last display-set save failed: memory is ahead of the file
+		std::unordered_set<std::uint32_t> m_legacy_warned; // conflicting types already warned about
+		std::unordered_map<std::uint16_t, std::uint32_t> m_legacy_fold_source; // display id -> the type folded into it
+		// HB-0806: every object's footprint, by display id; before the type's cache rows
 		object_footprint_overrides m_display_footprints{footprint_key::display};
 
 		// HB-0802, the Object Editor's Place and Pivot tabs (in_game_screen_object_placement.cpp). Dev placements are
@@ -2594,13 +2601,13 @@ namespace hb::client
 		std::unordered_map<std::uint32_t, map_object> m_map_objects;
 		// --- object footprints (HB-0321): a streamed object blocks its type's tiles on m_map, so click-to-move routes
 		// around it. Only objects in the interest area are known; the server's grid stays the authority. ---
-		// The tiles a type blocks: the cache's rows, or (DEF_CLAUDE_TESTING) the Object Editor's override of them.
+		// The tiles a type blocks: the cache's rows.
 		[[nodiscard]] std::span<const hb::shared::game::footprint_offset> type_footprint(
 			std::uint32_t gameobject_id) const;
-		// The tiles one object blocks: its type's, or (DEF_CLAUDE_TESTING, HB-0802) a dev placement's display-id footprint.
+		// The tiles one object blocks: its type's, or (DEF_CLAUDE_TESTING, HB-0806) its art's edited footprint.
 		[[nodiscard]] std::span<const hb::shared::game::footprint_offset> object_footprint(const map_object& object) const;
 #ifdef DEF_CLAUDE_TESTING
-		// What a dev placement of this art blocks: the display-id footprint, else the seen type's (`type`, 0 = none).
+		// What an object of this art blocks: the display-id footprint, else the type's (`type`, 0 = none).
 		[[nodiscard]] std::span<const hb::shared::game::footprint_offset> display_footprint(std::uint16_t display_id,
 		                                                                                    std::uint32_t type) const;
 #endif

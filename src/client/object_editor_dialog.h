@@ -24,9 +24,9 @@
 // The in-game Object Editor (HB-0755, merging the HB-0680 shadow editor), a DEF_CLAUDE_TESTING authoring tool with two
 // tabs for the picked object. Shadow: its display's shadow knobs as steppers, add / remove shadow, a time-of-day
 // slider that previews the sun everywhere, and Save / Revert; edits preview live through
-// object_shadows::set_session_edit and Save writes dev/object_shadows.local.json. Footprint: which tiles its catalog
-// type blocks; the owner toggles tiles from world clicks and saves dev/object_footprints.local.json at once (a
-// not-authored placement's art instead, into dev/object_display_footprints.local.json).
+// object_shadows::set_session_edit and Save writes dev/object_shadows.local.json. Footprint (HB-0806): which tiles its art
+// (display id) blocks; the owner toggles tiles from world clicks and saves dev/object_display_footprints.local.json
+// at once.
 // HB-0802 adds two tabs. Pivot: nudges the pivot of the armed card's (else the picked object's) display id; the owner
 // applies it live and Save writes dev/object_pivots.local.json; HB-0803's ground-layer toggle on the same tab applies
 // live and writes dev/object_draw_layers.local.json at once. Place: every object art the client can draw as a
@@ -83,10 +83,8 @@ namespace hb::client
 
 		object_editor_dialog();
 
-		// per pick: the object being edited and the sky t the slider starts at; `by_display` = a not-authored placement,
-		// whose footprint is edited for its art (HB-0802), not for a catalog type
-		void configure(std::uint16_t display_id, std::uint32_t gameobject_id, std::size_t placements, double time01,
-		               bool by_display);
+		// per pick: the object being edited and the sky t the slider starts at
+		void configure(std::uint16_t display_id, std::uint32_t gameobject_id, std::size_t placements, double time01);
 		// the slider moved: the owner freezes the sky at this t
 		void set_on_time(std::function<void(double)> on_time) { m_on_time = std::move(on_time); }
 		// Revert type / Clear all were pressed (Clear asks first)
@@ -212,7 +210,7 @@ namespace hb::client
 		void clear_request();
 		void refresh_buttons();
 		void rebuild_footprint_text();
-		[[nodiscard]] std::string_view footprint_revert_label() const; // Revert type, or Revert art for a placement
+		[[nodiscard]] std::string_view footprint_revert_label() const; // Revert art
 		void layout_pivot(const rect& area, screen_context& ctx);
 		void layout_place(const rect& area, int top_y);
 		void render_pivot(renderer& target, const rect& area, screen_context& ctx);
@@ -235,7 +233,6 @@ namespace hb::client
 		std::uint16_t m_display_id = 0;
 		std::uint32_t m_gameobject_id = 0;
 		std::size_t m_placements = 0;
-		bool m_footprint_by_display = false; // the Footprint tab edits the art's footprint, not a type's
 		object_shadows::caster m_entry{};
 		std::function<void(double)> m_on_time;
 		std::function<void()> m_on_revert_type;

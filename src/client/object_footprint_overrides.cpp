@@ -27,6 +27,8 @@ namespace hb::client
 		constexpr std::string_view key_display_id = "display_id";
 		constexpr std::string_view key_tiles = "tiles";
 		constexpr std::string_view key_base = "base";
+		constexpr int retired_first_extra = 2; // .folded, then .folded.2, .folded.3 ...
+		constexpr std::string_view retired_file_suffix = ".folded"; // a folded legacy file is renamed, never deleted
 		constexpr int file_version = 1;                // the authored footprint file's own version
 		constexpr std::size_t document_key_count = 2;  // version + objects; anything else is not the editor's file
 		constexpr std::size_t entry_key_count = 3;     // the id + tiles + base
@@ -218,6 +220,46 @@ namespace hb::client
 		{
 			m_entries.erase(found); // back where the cache has it: no override left
 		}
+	}
+
+	bool object_footprint_overrides::retire(std::string& error)
+	{
+		std::error_code file_error;
+		if (m_file.empty() || !std::filesystem::exists(m_file, file_error))
+		{
+			return true;
+		}
+		if (m_load_failed)
+		{
+			error = "the existing file did not parse";
+			return false;
+		}
+		std::filesystem::path retired = m_file;
+		retired += retired_file_suffix;
+		for (int attempt = retired_first_extra; std::filesystem::exists(retired, file_error); ++attempt)
+		{
+			retired = m_file; // never overwrite an earlier .folded: the next free name
+			retired += retired_file_suffix;
+			retired += "." + std::to_string(attempt);
+		}
+		std::filesystem::rename(m_file, retired, file_error);
+		if (file_error)
+		{
+			error = file_error.message();
+			return false;
+		}
+		return true;
+	}
+
+	bool object_footprint_overrides::add(footprint_override entry)
+	{
+		if (find(entry.id) != nullptr)
+		{
+			return false;
+		}
+		const auto slot = std::ranges::lower_bound(m_entries, entry.id, {}, &footprint_override::id);
+		m_entries.insert(slot, std::move(entry));
+		return true;
 	}
 
 	bool object_footprint_overrides::revert(std::uint32_t id)

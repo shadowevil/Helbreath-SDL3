@@ -92,24 +92,16 @@ namespace hb::client
 
 	std::span<const game::footprint_offset> in_game_screen::type_footprint(std::uint32_t gameobject_id) const
 	{
-#ifdef DEF_CLAUDE_TESTING
-		if (const footprint_override* edited = m_footprint_overrides.find(gameobject_id))
-		{
-			return edited->tiles; // HB-0755: the Object Editor's footprint replaces the cache's on this client
-		}
-#endif
 		return m_context.content.object_footprint_of(gameobject_id);
 	}
 
 	std::span<const game::footprint_offset> in_game_screen::object_footprint(const map_object& object) const
 	{
 #ifdef DEF_CLAUDE_TESTING
-		if (object.dev_placed)
-		{
-			return display_footprint(object.display_id, object.gameobject_id);
-		}
-#endif
+		return display_footprint(object.display_id, object.gameobject_id); // HB-0806: the art's footprint, every object
+#else
 		return type_footprint(object.gameobject_id);
+#endif
 	}
 
 #ifdef DEF_CLAUDE_TESTING
@@ -118,7 +110,7 @@ namespace hb::client
 	{
 		if (const footprint_override* edited = m_display_footprints.find(display_id))
 		{
-			return edited->tiles; // HB-0802: the art's own dev footprint comes before the seen type's
+			return edited->tiles; // the art's own edited footprint comes before the type's
 		}
 		if (type == 0)
 		{

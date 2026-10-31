@@ -9,6 +9,7 @@
 #include "object_editor_dialog.h"
 #include "object_footprint_overrides.h"
 #include "object_shadows.h"
+#include "shared/util/log.h"
 #include "world_colors.h"
 #include "yes_no_dialog.h"
 
@@ -17,6 +18,8 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 // HB-0755: the Object Editor's glue (it absorbed the HB-0680 shadow editor) - picking, footprint toggles on the picked
@@ -87,15 +90,10 @@ namespace hb::client
 		{
 			const std::uint32_t type = found->second.gameobject_id;
 			const std::uint16_t display_id = found->second.display_id;
-			// HB-0802: a not-authored placement's footprint is its art's, so it counts the placements of that art
-			const bool by_display = picked_footprint_by_display();
+			// HB-0806: a footprint is its art's, so it counts every placement of that art
 			const auto placements = static_cast<std::size_t>(std::ranges::count_if(
-				m_map_objects, [type, display_id, by_display](const auto& entry)
-				{
-					return by_display ? entry.second.dev_placed && entry.second.display_id == display_id
-					                  : entry.second.gameobject_id == type;
-				}));
-			editor->configure(display_id, type, placements, m_sky_time01, by_display);
+				m_map_objects, [display_id](const auto& entry) { return entry.second.display_id == display_id; }));
+			editor->configure(display_id, type, placements, m_sky_time01);
 			push_footprint_view();
 			m_pivot_card_display_id = 0; // a new pick replaces the card as the Pivot tab's target
 			push_pivot_view();
@@ -185,73 +183,119 @@ namespace hb::client
 		const game::footprint_offset tile{static_cast<std::int8_t>(dx), static_cast<std::int8_t>(dy)};
 		const std::uint32_t type = found->second.gameobject_id;
 		std::string error;
-		if (picked_footprint_by_display())
-		{
-			// HB-0802: a not-authored placement edits its art's footprint; one not edited starts from its seen type's
-			const std::uint16_t display_id = found->second.display_id;
-			m_display_footprints.toggle(display_id, tile, type != 0 ? type_footprint(type)
-			                                                         : std::span<const game::footprint_offset>{});
-			reapply_display_footprint(display_id);
-			say_footprint_saved(m_display_footprints.save(error), error);
-		}
-		else
-		{
-			m_footprint_overrides.toggle(type, tile, m_context.content.object_footprint_of(type));
-			reapply_type_footprint(type);
-			say_footprint_saved(m_footprint_overrides.save(error), error);
-		}
+		// HB-0806: every object edits its art's footprint; one not edited starts from its type's cache rows
+		const std::uint16_t display_id = found->second.display_id;
+		m_display_footprints.toggle(display_id, tile, type != 0 ? type_footprint(type)
+		                                                         : std::span<const game::footprint_offset>{});
+		reapply_display_footprint(display_id);
+		say_footprint_saved(save_display_footprints(error), error);
 		push_footprint_view();
-	}
-
-	bool in_game_screen::picked_footprint_by_display() const
-	{
-		const auto found = m_map_objects.find(m_debug_target_object);
-		return found != m_map_objects.end() && found->second.dev_placed;
 	}
 
 	void in_game_screen::reapply_display_footprint(std::uint16_t display_id)
 	{
 		for (auto& [object_id, object] : m_map_objects)
 		{
-			if (!object.dev_placed || object.display_id != display_id)
-			{
-				continue;
-			}
-			unblock_object_tiles(object_id, object);
-			block_object_tiles(object_id, object);
-		}
-		// the art's dev columns derive from the footprint (the low bits of the key are the display id)
-		constexpr std::uint64_t display_mask = (std::uint64_t{1} << depth_column_key_display_bits) - 1;
-		std::erase_if(m_object_depth_columns, [display_id, display_mask](const auto& entry)
-		              {
-			              return (entry.first & depth_column_key_dev_flag) != 0 &&
-			                     (entry.first & display_mask) == display_id;
-		              });
-		m_walk_behind_occluders.clear();
-		m_draw_items.clear();
-	}
-
-	void in_game_screen::reapply_type_footprint(std::uint32_t gameobject_id)
-	{
-		for (auto& [object_id, object] : m_map_objects)
-		{
-			if (object.gameobject_id != gameobject_id)
+			if (object.display_id != display_id)
 			{
 				continue;
 			}
 			unblock_object_tiles(object_id, object); // exactly the copy it holds
-			block_object_tiles(object_id, object);   // the type's footprint as it is now
+			block_object_tiles(object_id, object);   // the art's footprint as it is now
 		}
-		// the walk-behind columns derive from the footprint: the type's go, the rest stay (re-derived on next sight)
-		// (a dev placement that falls back to the type included)
-		std::erase_if(m_object_depth_columns, [gameobject_id](const auto& entry)
-		              {
-			              return ((entry.first & ~depth_column_key_dev_flag) >> depth_column_key_display_bits) ==
-			                     gameobject_id;
-		              });
+		// the walk-behind columns derive from the footprint (the low bits of the key are the display id)
+		constexpr std::uint64_t display_mask = (std::uint64_t{1} << depth_column_key_display_bits) - 1;
+		std::erase_if(m_object_depth_columns, [display_id, display_mask](const auto& entry)
+		              { return (entry.first & display_mask) == display_id; });
 		// this frame's occluders and draw items point into the erased columns: dropped too, rebuilt next render
 		m_walk_behind_occluders.clear();
 		m_draw_items.clear();
+	}
+
+	void in_game_screen::fold_legacy_footprints()
+	{
+		m_legacy_fold_object_count = m_map_objects.size();
+		std::unordered_map<std::uint32_t, std::uint16_t> display_of_type; // what the streamed objects show
+		for (const auto& [object_id, object] : m_map_objects)
+		{
+			display_of_type.try_emplace(object.gameobject_id, object.display_id);
+		}
+		std::vector<std::uint32_t> resolved;
+		std::vector<std::uint16_t> folded;
+		for (const footprint_override& entry : m_legacy_footprints.entries())
+		{
+			const auto seen = display_of_type.find(entry.id);
+			if (seen == display_of_type.end())
+			{
+				continue; // not on this map yet: tried again as objects stream in
+			}
+			const std::uint16_t display_id = seen->second;
+			const footprint_override* held = m_display_footprints.find(display_id);
+			if (held != nullptr && held->tiles == entry.tiles)
+			{
+				resolved.push_back(entry.id); // identical: nothing to carry
+			}
+			else if (held == nullptr)
+			{
+				resolved.push_back(entry.id);
+				m_display_footprints.add({display_id, entry.tiles, entry.base});
+				m_legacy_fold_source[display_id] = entry.id;
+				folded.push_back(display_id);
+				hb::log::info("object footprints: folded type {} into display {} ({} tiles)", entry.id, display_id,
+				              entry.tiles.size());
+			}
+			else if (m_legacy_warned.insert(entry.id).second)
+			{
+				// both stay: the display entry in its file, this one pending in the legacy file (not renamed while
+				// any conflict remains)
+				const auto source = m_legacy_fold_source.find(display_id);
+				hb::log::warning(
+					"object footprints: display {} disagrees: type {} has {} tiles, {} has {} tiles; kept the display "
+					"entry, the type's stays pending and {} is not renamed until it is resolved",
+					display_id, entry.id, entry.tiles.size(),
+					source != m_legacy_fold_source.end() ? "folded type " + std::to_string(source->second)
+					                                      : std::string("the display entry"),
+					held->tiles.size(), object_footprints_local_file);
+			}
+		}
+		for (const std::uint32_t type : resolved)
+		{
+			m_legacy_footprints.revert(type); // in memory only; the retired file is never written
+		}
+		std::string error;
+		if (!folded.empty())
+		{
+			if (!save_display_footprints(error))
+			{
+				hb::log::error("object footprints: saving the folded display file failed ({})", error);
+			}
+			for (const std::uint16_t display_id : folded)
+			{
+				reapply_display_footprint(display_id);
+			}
+			push_footprint_view();
+		}
+		retire_legacy_footprints();
+	}
+
+	bool in_game_screen::save_display_footprints(std::string& error)
+	{
+		const bool saved = m_display_footprints.save(error);
+		m_display_unsaved = !saved;
+		return saved;
+	}
+
+	void in_game_screen::retire_legacy_footprints()
+	{
+		if (!m_legacy_footprints.empty() || m_display_unsaved)
+		{
+			return; // a pending entry keeps the file live; entries held only in memory must not lose their source
+		}
+		std::string error;
+		if (!m_legacy_footprints.retire(error))
+		{
+			hb::log::error("object footprints: could not rename {} ({})", object_footprints_local_file, error);
+		}
 	}
 
 	void in_game_screen::say_footprint_saved(bool saved, const std::string& error)
@@ -275,12 +319,10 @@ namespace hb::client
 		object_editor_dialog::footprint_view view;
 		view.cache_held = m_context.content.generation_of({hb::shared::net::cache_resource::object_footprints}) != 0;
 		const auto picked = m_map_objects.find(m_debug_target_object);
-		const bool by_display = picked_footprint_by_display();
 		view.tiles = picked != m_map_objects.end() ? object_footprint(picked->second).size()
 		                                           : type_footprint(editor->gameobject_id()).size();
-		view.edited = by_display ? m_display_footprints.find(editor->display_id()) != nullptr
-		                         : m_footprint_overrides.find(editor->gameobject_id()) != nullptr;
-		view.edited_types = m_footprint_overrides.count() + m_display_footprints.count();
+		view.edited = m_display_footprints.find(editor->display_id()) != nullptr;
+		view.edited_types = m_display_footprints.count();
 		editor->set_footprint_view(view);
 	}
 
@@ -291,24 +333,15 @@ namespace hb::client
 		{
 			return;
 		}
-		// HB-0802: a not-authored placement reverts its art's footprint, a server object its type's
-		const bool by_display = picked_footprint_by_display();
-		object_footprint_overrides& set = by_display ? m_display_footprints : m_footprint_overrides;
-		if (!set.revert(by_display ? editor->display_id() : editor->gameobject_id()))
+		// HB-0806: every object reverts its art's footprint
+		if (!m_display_footprints.revert(editor->display_id()))
 		{
 			return;
 		}
 		const std::uint32_t target = m_debug_target_object; // the pick survives the revert
-		if (by_display)
-		{
-			reapply_display_footprint(editor->display_id());
-		}
-		else
-		{
-			reapply_type_footprint(editor->gameobject_id());
-		}
+		reapply_display_footprint(editor->display_id());
 		std::string error;
-		const bool saved = set.save(error);
+		const bool saved = save_display_footprints(error);
 		if (m_map_objects.contains(target))
 		{
 			open_object_editor(target); // re-picks and refreshes the dialog (configure clears the status line)
@@ -316,8 +349,7 @@ namespace hb::client
 		say_footprint_saved(saved, error);
 		if (saved)
 		{
-			editor->set_status(std::string(
-				lang::get(by_display ? "object_editor.footprint_reverted_art" : "object_editor.footprint_reverted")));
+			editor->set_status(std::string(lang::get("object_editor.footprint_reverted_art")));
 		}
 		push_footprint_view();
 	}
@@ -328,7 +360,7 @@ namespace hb::client
 		if (auto* confirm = m_dialogs.find_as<yes_no_dialog>(dialog_id::footprint_clear_confirm))
 		{
 			confirm->set_message(lang::localized("object_editor.clear_message"),
-			                     {std::to_string(m_footprint_overrides.count() + m_display_footprints.count())});
+			                     {std::to_string(m_display_footprints.count())});
 		}
 	}
 
@@ -338,38 +370,20 @@ namespace hb::client
 		{
 			return;
 		}
-		std::vector<std::uint32_t> types;
-		types.reserve(m_footprint_overrides.count());
-		for (const footprint_override& entry : m_footprint_overrides.entries())
-		{
-			types.push_back(entry.id);
-		}
-		std::vector<std::uint16_t> displays; // HB-0802: the not-authored placements' art goes too
+		std::vector<std::uint16_t> displays;
 		displays.reserve(m_display_footprints.count());
 		for (const footprint_override& entry : m_display_footprints.entries())
 		{
 			displays.push_back(static_cast<std::uint16_t>(entry.id)); // the set holds u16 ids only (load checks it)
 		}
 		const std::uint32_t target = m_debug_target_object; // the pick survives the clear
-		m_footprint_overrides.clear();
 		m_display_footprints.clear();
-		for (const std::uint32_t type : types)
-		{
-			reapply_type_footprint(type);
-		}
 		for (const std::uint16_t display_id : displays)
 		{
 			reapply_display_footprint(display_id);
 		}
 		std::string error;
-		std::string display_error;
-		const bool type_saved = m_footprint_overrides.save(error);
-		const bool display_saved = m_display_footprints.save(display_error); // tried even when the other failed
-		const bool saved = type_saved && display_saved;
-		if (type_saved)
-		{
-			error = display_error;
-		}
+		const bool saved = save_display_footprints(error);
 		if (m_map_objects.contains(target) && m_dialogs.is_open(dialog_id::object_editor))
 		{
 			open_object_editor(target);

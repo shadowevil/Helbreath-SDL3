@@ -108,7 +108,13 @@ namespace hb::client
 			return verdict;
 		}
 		// the whole footprint, not only the anchor
-		for (const game::footprint_offset& offset : type_footprint(m_placing_gameobject_id))
+#ifdef DEF_CLAUDE_TESTING
+		const std::span<const game::footprint_offset> footprint =
+			display_footprint(m_placing_display_id, m_placing_gameobject_id); // HB-0806: the art's edited footprint
+#else
+		const std::span<const game::footprint_offset> footprint = type_footprint(m_placing_gameobject_id);
+#endif
+		for (const game::footprint_offset& offset : footprint)
 		{
 			if (!placement_free_tile(verdict.tile.x + offset.dx, verdict.tile.y + offset.dy))
 			{
