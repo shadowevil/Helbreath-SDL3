@@ -1,7 +1,7 @@
 {
   "id": "HB-0799",
   "summary": "Aresien and Eldiniel statues as map objects",
-  "status": "in_review",
+  "status": "done",
   "severity": "medium",
   "owner_area": "client",
   "target_patch": "next",
@@ -12,9 +12,11 @@
   ],
   "author": "user",
   "created": "2026-10-30T21:16:08Z",
-  "updated": "2026-10-31T00:32:31Z",
+  "updated": "2026-10-31T01:32:27Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "67751696"
+    ],
     "files": [
       ".claude/design/branding/silent_gods.md"
     ],

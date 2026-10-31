@@ -1,7 +1,7 @@
 {
   "id": "HB-0802",
   "summary": "Debug gameobject dialog: author gameobjects live in the client",
-  "status": "open",
+  "status": "in_progress",
   "severity": "medium",
   "owner_area": "client",
   "target_patch": "next",
@@ -12,7 +12,7 @@
   ],
   "author": "user",
   "created": "2026-10-31T00:29:40Z",
-  "updated": "2026-10-31T00:31:52Z",
+  "updated": "2026-10-31T01:31:39Z",
   "links": {
     "commits": [],
     "files": [
