@@ -147,6 +147,8 @@ namespace hb::client::grass_bake
 		bool clumps = false;
 		bool dense_overrides_bald = false;
 		bool bald_connected = false; // "bald_mode": "connected" (HB-0816); absent or "noise" = the noise sheet
+		static constexpr double bald_size_min = 8.0;   // the painter's slider range (app.js "Bald size (px)"): the
+		static constexpr double bald_size_max = 512.0; // connected bake's window grows with it
 		double density = 0.0; // 0..100
 		double tuft_size = 1.0;
 		double spacing = 2.0;

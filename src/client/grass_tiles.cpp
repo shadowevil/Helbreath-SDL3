@@ -314,7 +314,8 @@ namespace hb::client
 			pass.dome_shape = number_or(block, pass_dome_shape_key, pass.dome_shape);
 			pass.dome_lean = number_or(block, pass_dome_lean_key, pass.dome_lean);
 			pass.bald_coverage = number_or(block, pass_bald_coverage_key, pass.bald_coverage);
-			pass.bald_size = number_or(block, pass_bald_size_key, pass.bald_size);
+			pass.bald_size = std::clamp(number_or(block, pass_bald_size_key, pass.bald_size),
+			                            grass_bake::pass_params::bald_size_min, grass_bake::pass_params::bald_size_max);
 			pass.bald_edge_softness = number_or(block, pass_bald_edge_softness_key, pass.bald_edge_softness);
 			pass.stray_blades = number_or(block, pass_stray_blades_key, pass.stray_blades);
 			m_look.passes.push_back(pass);

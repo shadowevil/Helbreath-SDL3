@@ -53,6 +53,8 @@ GRASS_PATCH_DISPLAY_IDS = (63, 67, 68, 69, 420, 421, 422, 423, 424, 528, 529, 53
 	538, 539, 540, 541, 542, 543, 544, 545, 575, 576, 577, 578, 579, 580, 956, 957, 959, 960, 961, 962)
 # HB-0815: herb plants are upright object-layer plants; grass does not grow over their edges (PM ruling 2026-10-31)
 HERB_DISPLAY_IDS = range(1589, 1620)
+# footprint_data.load_world_seed names its source "seed <path>": the auto fallback's mark
+SEED_SOURCE_PREFIX = "seed "
 NO_INTRUSION_DISPLAY_IDS = sorted(set(FLOWER_BED_DISPLAY_IDS) | set(GRASS_PATCH_DISPLAY_IDS) | set(HERB_DISPLAY_IDS))
 # HB-0815: the server's notion of grass (herbalism_contracts.md C.1): tiles whose grass mask covers >= 500 of 1024 pixels
 HERB_GROUND_VERSION = 1
@@ -87,11 +89,22 @@ def intersect_rows(dense, rows):
 	return ["{:08x}".format(int(d, 16) & int(r, 16)) for d, r in zip(dense, rows)]
 
 
+def list_block(opening, items, closing):
+	"""A JSON list's lines: opening + "[", one item per line, then "\\t]" + closing; "[]" on the opening line when empty
+	(authored-JSON rule: never an empty line, never a bare bracket pair over two lines)."""
+	if not items:
+		return [opening + "[]" + closing]
+	return [opening + "[", ",\n".join(items), "\t]" + closing]
+
+
 def map_walls(world_source, hbacli):
 	"""HB-0816: {map name: sorted [(x, y)]}, the painter's footprint tiles (sim.js setArea blockedTile, grass_data.area
 	objects): every placement in gameobject_spawns whose object has art, on its authored footprint (no entry = the
 	anchor tile, [] = a walk-over), clipped to the map. Runtime-spawned resources are not placements, so not walls."""
 	world = gd.fd.load_world(world_source)
+	if world_source == "auto" and world.source.startswith(SEED_SOURCE_PREFIX):
+		print("WARNING: MySQL hb_world is unreachable - the walls come from the seed placements ({}), not the live "
+			"hb_world placements, and may differ from what the painter shows against the live world".format(world.source))
 	sizes = {}
 	for name, path in gd.pd.hbm_file.index_maps(gd.pd.MAPS_DIR).items():
 		tiles, _attrs = gd.pd.load_map(path)
@@ -177,15 +190,12 @@ def main():
 	lines.append('\t"object_displacement": {"default": 0, "objects": [')
 	lines.append(",\n".join('\t\t{{"display_id": {}, "weight": {}}}'.format(d, json.dumps(w)) for d, w in weights.items()))
 	lines.append("\t]},")
-	lines.append('\t"object_intrusion": {{"default": {}, "objects": ['.format(INTRUSION_DEFAULT))
-	lines.append(",\n".join('\t\t{{"display_id": {}, "scale": 0}}'.format(d) for d in NO_INTRUSION_DISPLAY_IDS))
-	lines.append("\t]},")
+	lines += list_block('\t"object_intrusion": {{"default": {}, "objects": '.format(INTRUSION_DEFAULT),
+		['\t\t{{"display_id": {}, "scale": 0}}'.format(d) for d in NO_INTRUSION_DISPLAY_IDS], "},")
 	# HB-0816: per map, the footprint tiles that wall the connected bald patches, flat [x, y, x, y, ...]
 	world_source, walls = map_walls(args.world, args.hbacli)
-	lines.append('\t"walls": [')
-	lines.append(",\n".join('\t\t{{"map": {}, "tiles": {}}}'.format(json.dumps(name), json.dumps([v for c in cells for v in c]))
-		for name, cells in walls.items()))
-	lines.append("\t],")
+	lines += list_block('\t"walls": ', ['\t\t{{"map": {}, "tiles": {}}}'.format(json.dumps(name),
+		json.dumps([v for c in cells for v in c])) for name, cells in walls.items()], ",")
 	lines.append('\t"tiles": [')
 	counts = {"full": 0, "masked": 0, "dense": 0, "painted": 0, "auto": 0}
 	tile_lines = []

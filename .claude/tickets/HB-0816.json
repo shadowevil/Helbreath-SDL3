@@ -1,7 +1,7 @@
 {
   "id": "HB-0816",
   "summary": "Grass bald areas grow per connected grass region (not one noise sheet across ridges/cliffs)",
-  "status": "in_progress",
+  "status": "in_review",
   "severity": "medium",
   "owner_area": "client",
   "target_patch": "next",
@@ -12,10 +12,11 @@
   ],
   "author": "user",
   "created": "2026-10-31T21:30:44Z",
-  "updated": "2026-10-31T22:19:32Z",
+  "updated": "2026-10-31T23:21:03Z",
   "links": {
     "commits": [
-      "de2e3d2d"
+      "de2e3d2d",
+      "32e1997b"
     ],
     "files": [
       "src/tools/grass_painter/sim.js"
