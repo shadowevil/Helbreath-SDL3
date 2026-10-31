@@ -1,7 +1,7 @@
 {
   "id": "HB-0806",
   "summary": "Footprint editor edits by display id for every object",
-  "status": "in_review",
+  "status": "done",
   "severity": "medium",
   "owner_area": "client",
   "target_patch": "next",
@@ -12,9 +12,11 @@
   ],
   "author": "user",
   "created": "2026-10-31T04:32:48Z",
-  "updated": "2026-10-31T06:09:03Z",
+  "updated": "2026-10-31T16:20:59Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "7b9cf48b"
+    ],
     "files": [],
     "tickets": [
       "HB-0802"
