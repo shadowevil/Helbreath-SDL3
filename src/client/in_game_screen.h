@@ -2300,12 +2300,6 @@ namespace hb::client
 		void toggle_footprint_tile(int x, int y);
 		// re-blocks every streamed object of the art (its display-id footprint changed)
 		void reapply_display_footprint(std::uint16_t display_id);
-		// HB-0806: folds the retired type-keyed entries into the display set as their types are seen on the map
-		void fold_legacy_footprints();
-		// renames the retired file to .folded once nothing is pending (an empty file at load included)
-		void retire_legacy_footprints();
-		// saves the display set and tracks whether it is behind the disk (a retire waits while it is)
-		[[nodiscard]] bool save_display_footprints(std::string& error);
 		void push_footprint_view();
 		void revert_footprint_type();
 		void ask_footprint_clear();
@@ -2317,12 +2311,6 @@ namespace hb::client
 		void draw_object_footprint_marks(renderer& target);
 		// one tile's 1 px outline inset by `inset` px (the tile editor's pad marks share it)
 		void draw_tile_outline(renderer& target, int tile_x, int tile_y, const color& ink, int inset);
-		// HB-0806: the retired type-keyed file, read only to fold into m_display_footprints; never saved
-		object_footprint_overrides m_legacy_footprints;
-		std::size_t m_legacy_fold_object_count = 0; // m_map_objects size at the last fold attempt
-		bool m_display_unsaved = false; // the last display-set save failed: memory is ahead of the file
-		std::unordered_set<std::uint32_t> m_legacy_warned; // conflicting types already warned about
-		std::unordered_map<std::uint16_t, std::uint32_t> m_legacy_fold_source; // display id -> the type folded into it
 		// HB-0806: every object's footprint, by display id; before the type's cache rows
 		object_footprint_overrides m_display_footprints{footprint_key::display};
 
