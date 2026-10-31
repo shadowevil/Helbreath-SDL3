@@ -112,6 +112,7 @@ anything in this directory runs (a file may ask to run before the schema pass in
 | `0173_silent_gods_statues.sql` | Sixteen statue props of Aresien and Eldiniel (gameobjects 1063-1078, display ids 1281-1296, category 3, footprint (0,0)) (HB-0799). |
 | `0174_silent_gods_statue_line.sql` | Places the sixteen statues on travelerzone (Crossroads) in one diagonal line (HB-0799). |
 | `0175_silent_gods_statue_spacing_and_footprint.sql` | Respaces the sixteen statues to one diagonal line stepping (-3,+3), (126,37) to (81,82), so the 1.5-tile bases never overlap, and gives each a plus-shaped footprint: (0,0) plus (1,0), (-1,0), (0,1), (0,-1) (HB-0799c, user, 2026-10-30). |
+| `0176_remove_silent_gods_statue_spawns.sql` | Deletes the sixteen statue `gameobject_spawns` (gameobjects 1063-1078) on travelerzone; the catalog rows and footprints stay for re-placing with the dev placement dialog (HB-0799d, user, 2026-10-30). |
 
 **What 0005 changed** (HB-0152): ten teleports and one start point aimed at tiles the server refuses
 (`map_service::resolve_spawn`: out of bounds or blocked), all three inherited from the 1999 map
