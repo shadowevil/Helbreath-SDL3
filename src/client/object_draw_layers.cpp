@@ -146,7 +146,12 @@ namespace hb::client::object_draw_layers
 			const nlohmann::json document = client_config::parse_with_comments(bytes.begin(), bytes.end());
 			id_table ids;
 			std::set<std::string> unknown_keys;
-			for (const nlohmann::json& node : document.at(std::string(key_layers)))
+			const nlohmann::json& layers = document.at(std::string(key_layers));
+			if (!layers.is_array())
+			{
+				throw std::runtime_error("layers must be an array"); // the callers log it and every object sorts
+			}
+			for (const nlohmann::json& node : layers)
 			{
 				parse_element(node, ids, unknown_keys);
 			}
