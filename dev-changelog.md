@@ -32,5 +32,8 @@
 
 ### Tools
 
+**Changed**
+- Ticket system 1.3.0 -> 1.4.0 (tag tickets-v1.4.0): typed links (`--block` / `--blocked-by` / `--relates`), CLI comments, mentions, statuses `user_review` and `verified`; the six changed tool files copied in, `ticket.schema.json` merged (our enums and `HB-` pattern kept), skill and `.claude/docs/tickets.md` ported and reviewed. The viewer now binds 127.0.0.1 (`--all-interfaces` for the LAN). `identify`: 15 of 15 product files match 1.4.0, skill settings-only; `validate` OK on 722 tickets.
+
 **Added**
 - HB-0816 grass painter: per-pass `bald_mode` ("noise" default, "connected"). Connected bald patches grow from seeds on grass pixels through connected grass only (stopping at mask gaps and footprint tiles), with a noise wobble on the edge; a mask edit rebuilds only around the edited tiles (60-110 ms; a whole area takes 0.3-1.4 s). Noise mode renders byte-identically (efarm checksums unchanged); patches spanning more than one grass region dropped from 2-6 to 0 in four test settings. `clean_pass` validates the key. The client ignores `bald_mode` until the port (`.claude/design/plans/grass_bald_connected.md`).
