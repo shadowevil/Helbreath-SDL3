@@ -1,7 +1,7 @@
 {
   "id": "HB-0826",
   "summary": "Grass painter streams grass around the view over the whole map (no area selection)",
-  "status": "in_progress",
+  "status": "done",
   "severity": "medium",
   "owner_area": "project",
   "target_patch": "next",
@@ -11,9 +11,11 @@
   ],
   "author": "user",
   "created": "2026-11-01T15:24:39Z",
-  "updated": "2026-11-01T15:24:39Z",
+  "updated": "2026-11-01T18:02:31Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "b2653587"
+    ],
     "files": [],
     "tickets": [],
     "relates_to": [
