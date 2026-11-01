@@ -1,13 +1,13 @@
 {
 	"version": 1,
 	"look": {
-		"globals": {"bald_tint": 0.6, "base_dark": 0.5, "edge_fade": 0.7, "gust": 0.5, "mound_shade": 0.5, "object_reach": 0.05, "speed": 1.0, "tip_light": 0.45, "variance": 0.5},
+		"globals": {"bald_tint": 0.0, "base_dark": 1.0, "edge_fade": 0.5, "feet_cover": 16.0, "gust": 0.5, "mound_shade": 0.65, "object_reach": 0.1, "speed": 1.0, "tip_light": 1.0, "variance": 0.5},
 		"passes": [
-			{"bald_coverage": 0.0, "bald_edge_softness": 0.0, "bald_mode": "noise", "bald_size": 8.0, "clump_merge": 0.98, "clump_radius": 48.0, "clump_variance": 1.0, "clumps": true, "dense_overrides_bald": false, "density": 81.0, "dome_lean": 1.0, "dome_shape": 0.5, "fan": 0.52, "flicker": 0.0, "height_max": 12.0, "height_min": 2.0, "mask": "grass", "name": "normal", "noise": false, "on": true, "patch_size": 8.0, "patchiness": 1.0, "seed": 118.0, "spacing": 2.0, "stray_blades": 1.0, "sway": 1.3, "tuft_size": 12.0},
+			{"bald_coverage": 0.0, "bald_edge_softness": 0.0, "bald_mode": "noise", "bald_size": 8.0, "clump_merge": 0.98, "clump_radius": 48.0, "clump_variance": 1.0, "clumps": true, "dense_overrides_bald": false, "density": 29.0, "dome_lean": 1.0, "dome_shape": 0.5, "fan": 0.52, "flicker": 0.0, "height_max": 20.0, "height_min": 9.0, "mask": "grass", "name": "normal", "noise": false, "on": true, "patch_size": 8.0, "patchiness": 1.0, "seed": 70.0, "spacing": 2.0, "stray_blades": 1.0, "sway": 1.3, "tuft_size": 12.0},
 			{"bald_coverage": 0.0, "bald_edge_softness": 0.5, "bald_size": 96.0, "clump_merge": 0.3, "clump_radius": 10.0, "clump_variance": 0.4, "clumps": false, "dense_overrides_bald": true, "density": 95.0, "dome_lean": 0.4, "dome_shape": 0.5, "fan": 0.6, "flicker": 0.2, "height_max": 8.0, "height_min": 4.0, "mask": "dense", "name": "dense", "noise": true, "on": true, "patch_size": 64.0, "patchiness": 1.0, "seed": 1.0, "spacing": 4.0, "stray_blades": 0.3, "sway": 2.0, "tuft_size": 9.0}
 		],
-		"high": {"blade_width": 4.0, "midrib": 0.13, "taper": 2.0},
-		"variation": {"blade_spread": 0.0, "height_skew": 0.76, "meadow_fullness": 0.5, "meadow_height": 0.5, "meadow_size": 512.0, "tuft_variance": 0.75}
+		"high": {"blade_width": 4.0, "midrib": 0.25, "taper": 1.5},
+		"variation": {"blade_spread": 1.0, "height_skew": 0.0, "meadow_fullness": 0.5, "meadow_height": 1.0, "meadow_size": 1024.0, "tuft_variance": 0.0}
 	},
 	"object_displacement": {},
 	"accepted": [],
