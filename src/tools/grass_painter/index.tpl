@@ -116,8 +116,10 @@
 		<div id="split-side" class="splitter h" role="separator" aria-orientation="horizontal" tabindex="0" title="Drag to resize the game view and the controls; arrow keys nudge; double-click resets"></div>
 		<div id="props-panel">
 			<div class="block">
-				<div class="panel-head"><h2>Look</h2><button id="btn-save-look" title="Save these values into painted_grass.json (the proposed client defaults)">Save look</button></div>
+				<div class="panel-head"><h2>Look</h2><button id="btn-save-look" title="Save these values into the selected preset of the shared look file (bin/client/dev/grass_look.local.json); with no such file, into painted_grass.json">Save look</button></div>
 				<div class="row"><label title="Load a set of look values; tweak from there, Save look to keep them">Preset <select id="preset"><option value="">(choose)</option></select></label></div>
+				<div class="row" id="preset-new-row"><label title="Name for a new preset in the shared look file">New <input id="preset-name" type="text" maxlength="48" placeholder="preset name"></label> <button id="btn-save-new" title="Add these values as a new preset (it becomes the active one)">Save as new</button></div>
+				<div class="small" id="look-file-note"></div>
 				<div id="look-global"></div>
 				<div class="row pass-row">
 					<div class="seg" id="pass-seg" title="Pick the grass pass to edit; every pass draws together"></div>

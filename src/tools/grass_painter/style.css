@@ -105,6 +105,7 @@ kbd { font-family: ui-monospace, monospace; color: var(--muted); }
 #game { image-rendering: pixelated; display: block; cursor: crosshair; }
 #props-panel { flex: 1; min-height: 0; overflow: auto; padding: 6px 8px; }
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 5px 0; }
+.row[hidden] { display: none; }
 .block { border-bottom: 1px solid var(--line); padding-bottom: 6px; margin-bottom: 6px; }
 #look-global .row, #look-pass .row, #look-high .row { margin: 2px 0; }
 #look-global label, #look-pass label, #look-high label { display: grid; grid-template-columns: 118px 1fr 40px; align-items: center; gap: 6px; width: 100%; }

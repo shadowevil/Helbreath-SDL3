@@ -37,7 +37,7 @@ const GrassCore = (() => {
 	const TUFT_CENTRE_TALL = 0.35;                       // blades at the tuft's centre stand this much taller than its rim
 	const FAN_PX = 3.2, LEAN_JITTER = 0.9, TUFT_LEAN = 0.9;
 	const DECAL_CATEGORY = 4, TREE_CATEGORY = 1;         // footprint_data.py:52 CATEGORY_NAMES
-	const MAX_BLADE_PX = 12, MAX_SWAY_PX = 16;   // how far a blade can reach out of its cell: the clip is grown by this
+	const MAX_BLADE_PX = 32, MIN_BLADE_CAP_PX = 12, MAX_SWAY_PX = 16;   // HB-0827: the tallest blade (client max_blade_px); a pass caps at clamp(height_max, MIN_BLADE_CAP_PX, MAX_BLADE_PX). The clip is grown by these
 	const MAX_TUFT_RADIUS = 5;                   // px: a root may sit this far from its tuft's cell
 	// patchiness: a smooth, periodic value-noise field in WORLD px, seeded per map
 	const NOISE_PERIOD = 256;
@@ -732,7 +732,7 @@ const GrassCore = (() => {
 	}
 	// what the drawing side shares with the bake
 	const K = { TILE, NO_OCCLUDER, DEPTH_TILE_CENTER_ROW, SUN_FILL, MOON_FILL, NIGHT_AMOUNT, GUST_RATE, GUST_SHARPNESS, FLUTTER_RATE,
-		FLUTTER_SHARE, FLICKER_SLOW, FLICKER_FAST, FLICKER_POW, FLICKER_PX, DECAL_CATEGORY, MAX_BLADE_PX, MAX_SWAY_PX, MAX_TUFT_RADIUS,
+		FLUTTER_SHARE, FLICKER_SLOW, FLICKER_FAST, FLICKER_POW, FLICKER_PX, DECAL_CATEGORY, MAX_BLADE_PX, MIN_BLADE_CAP_PX, MAX_SWAY_PX, MAX_TUFT_RADIUS,
 		CHUNK_TILES, CHUNK_PX, DENSE_BIT };
 	return { K, S, setArea, setMasks, bake, bakeChunk, chunkBuffers, chunkMargin, tintRect, tintFrom, tintLive, depthColumns, baldField, fieldOf, fieldAt,
 		passId, passIds, hash, clumpAt, mapSeed, connectedReach };

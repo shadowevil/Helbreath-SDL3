@@ -84,13 +84,20 @@ namespace hb::client
 		static constexpr double object_reach_max = grass_bake::object_reach_max_share;
 		// 0, 0.02 and 0.05 compared in game (2026-10-24) and could not be told apart: the top of the user's "2-5% extra"
 		static constexpr double object_reach_default = 0.05;
+		// HB-0827: how far above a body's feet line grass in front of it may draw (`look.globals.feet_cover`, world px),
+		// so grass reaches over the feet and nothing hides in tall grass
+		static constexpr double feet_cover_min = 0.0;
+		static constexpr double feet_cover_max = 16.0;
+		static constexpr double feet_cover_default = grass_feet_cover_default_px;
 
-		// The look as the painter authors it, parsed: what the bakes take, the High blade's shape and the object reach.
+		// The look as the painter authors it, parsed: what the bakes take, the High blade's shape, the object reach and
+		// the feet cover.
 		struct look_set
 		{
 			grass_bake::look look{};
 			high_shape high{};
 			double object_reach = object_reach_default;
+			double feet_cover = feet_cover_default;
 		};
 		// Parses a look block (`look`: globals, passes, optional high and variation, the painter's shape) into `out`,
 		// each key clamped as the table's own load does; false when it has no globals object or passes array. HB-0823:

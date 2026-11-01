@@ -34,14 +34,15 @@ const GLOBAL_LOOK = [
 	["bald_tint", "Bald ground tint", 0, 1, 0.01],
 	["mound_shade", "Mound shade", 0, 1, 0.01],
 	["object_reach", "Object press reach", 0, 0.1, 0.005],
+	["feet_cover", "Feet cover (px)", 0, 16, 0.5],   // HB-0827: the client draws grass in front of a body over its feet up to this far; this page draws no bodies, so it only round-trips
 ];
 const PASS_LOOK = [
 	["density", "Grass density (%)", 0, 100, 1],
 	["tuft_size", "Tuft size (blades)", 1, 12, 1],
 	["spacing", "Tuft spacing (px)", 2, 16, 1],
 	["fan", "Tuft fan-out", 0, 1, 0.01],
-	["height_min", "Height min (px)", 1, 12, 1],
-	["height_max", "Height max (px)", 1, 12, 1],
+	["height_min", "Height min (px)", 1, 32, 1],
+	["height_max", "Height max (px)", 1, 32, 1],
 	["sway", "Sway (px)", 0, 6, 0.1],
 	["flicker", "Blade flicker", 0, 1, 0.01],
 	["patchiness", "Patchiness", 0, 1, 0.01],
@@ -60,7 +61,7 @@ const PASS_LOOK = [
 // the clump and bald defaults every pass starts from: no mounds, no bald ground (the look before 2026-10-23)
 const MOUND_DEFAULTS = { clumps: false, clump_radius: 10, clump_variance: 0.4, clump_merge: 0.3, dome_shape: 0.5, dome_lean: 0.4,
 	bald_coverage: 0, bald_size: 96, bald_edge_softness: 0.5, stray_blades: 0.3, dense_overrides_bald: true };
-const DEFAULT_GLOBALS = { speed: 1, gust: 0.5, variance: 0.5, base_dark: 0.5, tip_light: 0.45, edge_fade: 0.7, bald_tint: 0.6, mound_shade: 0.5, object_reach: 0.05 };
+const DEFAULT_GLOBALS = { speed: 1, gust: 0.5, variance: 0.5, base_dark: 0.5, tip_light: 0.45, edge_fade: 0.7, bald_tint: 0.6, mound_shade: 0.5, object_reach: 0.05, feet_cover: 7 };   // feet_cover 7 = the client default
 // look.high: the High-quality blade shape (HB-0745). key, label, min, max, step; defaults are GrassSim.HIGH_DEFAULTS
 const HIGH_LOOK = [
 	["blade_width", "Blade width (px)", 1, 6, 0.1],
@@ -120,7 +121,7 @@ function presetLook(key) {
 	Object.assign(look, p[2]); Object.assign(look.passes[0], p[3]); Object.assign(look.passes[1], p[4]);
 	return look;
 }
-const FRAME_ONLY_KEYS = new Set(["speed", "gust", "base_dark", "tip_light", "bald_tint", "mound_shade", "blade_width", "taper", "midrib", "density", "height_min", "height_max", "object_reach"]);   // every other key rebakes the roots
+const FRAME_ONLY_KEYS = new Set(["speed", "gust", "base_dark", "tip_light", "bald_tint", "mound_shade", "blade_width", "taper", "midrib", "density", "height_min", "height_max", "object_reach", "feet_cover"]);   // every other key rebakes the roots
 const GRASS = 1, BARE = 0, DENSE = 2;
 
 const $ = id => document.getElementById(id);
@@ -138,6 +139,8 @@ const state = {
 	look: {}, lookBase: "", frames: {}, simIds: new Set(), simAll: false, simTimer: 0, perf: [], frozenT: 0,
 	scripts: null, style: null, selObject: null, hoverObj: null, preview: null,
 	variation: Object.assign({}, VARIATION_DEFAULTS),
+	// the shared look presets file (HB-0823): present = it holds presets; stamp = what the server last reported of its write time
+	shared: { present: false, error: null, revision: 0, active: 0, presets: [], stamp: null, drift: false }, sharedBusy: false,
 };
 
 // ---- helpers ---------------------------------------------------------------------------------------------
@@ -1358,22 +1361,88 @@ function applyLook(look) {
 	if (look.variation) for (const [key] of VARIATION_LOOK) if (look.variation[key] != null) state.variation[key] = look.variation[key];
 	state.look = L; syncLook();
 }
-PRESETS.forEach(([key, label]) => $("preset").appendChild(el("option", { value: key, text: label })));
-$("preset").addEventListener("change", e => {
-	const key = e.target.value; if (!key) return;
+// The Preset dropdown lists the shared file's presets when it has any (values are indexes); with no file it lists the
+// built-in starting points (values are keys) as before.
+function fillPresets() {
+	const sel = $("preset"), S = state.shared;
+	if (S.present) {
+		sel.replaceChildren(...S.presets.map((p, i) => el("option", { value: String(i), text: p.name })));
+		sel.value = String(S.active);
+	} else {
+		sel.replaceChildren(el("option", { value: "", text: "(choose)" }), ...PRESETS.map(([key, label]) => el("option", { value: key, text: label })));
+	}
+	$("preset-new-row").hidden = S.error != null;
+	$("look-file-note").textContent = S.error ? S.error + " Saving to it is off until it is fixed by hand."
+		: S.present ? (S.drift ? "Shared look file in use; its base differs from painted_grass.json (the archive was re-exported)." : "Shared look file in use.")
+		: "No shared look file: Save look writes painted_grass.json; Save as new makes the file.";
+}
+async function sharedWrite(path, body) {
+	state.sharedBusy = true;
+	try {
+		const res = await api(path, Object.assign({ revision: state.shared.revision }, body));
+		await loadShared();      // the new stamp and revision, so the next poll sees our own write as known
+		return res;
+	} catch (e) {
+		setStatus("shared look file: " + e.message, "error");
+		await loadShared();   // the disk state, with the edits kept unsaved
+		return null;
+	} finally { state.sharedBusy = false; }
+}
+async function loadShared() {
+	state.shared = await api("/api/looks");
+	fillPresets();
+}
+$("preset").addEventListener("change", async e => {
+	const key = e.target.value;
+	if (state.shared.present) {
+		const index = Number(key), p = state.shared.presets[index];
+		if (!p || !await sharedWrite("/api/looks/active", { index })) { fillPresets(); return; }
+		applyLook(p.look); markLookClean(); requestRebake(); setStatus("preset: " + p.name + " (active)");
+		return;
+	}
+	if (!key) return;
 	const keepHigh = Object.assign({}, state.look.high), presetValues = presetLook(key);
 		presetValues.high = keepHigh; presetValues.variation = Object.assign({}, state.variation); presetValues.object_reach = state.look.object_reach;
 		applyLook(presetValues);
 	const night = $("night"); night.checked = !!(PRESETS.find(x => x[0] === key)[5]); night.dispatchEvent(new Event("change"));
 	requestRebake(); setStatus("preset: " + key + " (Save look to keep it)");
 });
+// The shared file changed under the page (the client saved, or someone edited it): a clean page follows it, a page with
+// unsaved slider edits keeps them and offers a Reload (never an intrusive reload or a lost edit).
+async function refreshShared() {
+	const before = state.shared, was = before.present ? JSON.stringify(before.presets[before.active]) : null;
+	await loadShared();
+	const S = state.shared;
+	const now = S.present ? JSON.stringify(S.presets[S.active]) : null;
+	if (S.error) { setStatus("shared look file: " + S.error, "error"); return; }
+	if (now === was || !S.present) { if (was && !S.present) setStatus("shared look file is gone: Save look writes painted_grass.json"); return; }
+	const take = () => { applyLook(S.presets[S.active].look); markLookClean(); requestRebake(); setStatus("preset: " + S.presets[S.active].name + " (reloaded from the file)"); };
+	if (lookSnapshot() === state.lookBase) { take(); return; }
+	const n = $("notice");
+	n.hidden = false;
+	n.replaceChildren("The shared look file changed while you have unsaved look edits. Your edits are kept; Save overwrites the file's preset. ",
+		el("button", { text: "Reload", onclick: () => { take(); n.hidden = true; } }), " ", el("button", { text: "Dismiss", onclick: () => { n.hidden = true; } }));
+}
 // The look as the page last agreed it with the disk: the sliders are "edited" when state.look differs from it.
 const lookSnapshot = () => JSON.stringify([state.look, state.variation]);   // the saved look = state.look + state.variation
 function markLookClean() { state.lookBase = lookSnapshot(); }
 $("btn-save-look").addEventListener("click", async () => {
-	if (!await writeStore("/api/look", { look: Object.assign({}, state.look, { variation: state.variation }) })) return;
+	const saved = Object.assign({}, state.look, { variation: state.variation });
+	if (state.shared.error) { setStatus("shared look file: " + state.shared.error, "error"); return; }
+	if (state.shared.present) {
+		if (!await sharedWrite("/api/looks/save", { index: state.shared.active, look: saved })) return;
+		markLookClean(); setStatus("look saved into preset " + state.shared.presets[state.shared.active].name); return;
+	}
+	if (!await writeStore("/api/look", { look: saved })) return;
 	state.store.look = (await api("/api/store")).look;   // the server's cleaned copy, so a later poll compares like with like
 	markLookClean(); setStatus("look saved");
+});
+$("btn-save-new").addEventListener("click", async () => {
+	const name = $("preset-name").value.trim();
+	if (!name) { setStatus("type a name for the new preset", "error"); return; }
+	if (!await sharedWrite("/api/looks/add", { name, look: Object.assign({}, state.look, { variation: state.variation }) })) return;
+	$("preset-name").value = "";
+	markLookClean(); setStatus("look saved as new preset " + name);
 });
 // ---- object displacement (HB-0745): per display id, how strongly an object pushes grass aside -------------------------
 // Stored beside the look in painted_grass.json as the user's edits only; an id with no edit has weight 0 (displacement is
@@ -1507,6 +1576,7 @@ async function poll() {
 		const h = await api("/api/health");
 		if (state.scripts == null) { state.scripts = h.scripts; state.style = h.style; }
 		if (h.revision !== state.store.revision && !state.writing && !state.saving) { await refreshStore(); await loadList(); setStatus("painted_grass.json changed on disk - picked up"); }
+		if (JSON.stringify(h.looks) !== JSON.stringify(state.shared.stamp) && !state.sharedBusy) { await refreshShared(); }
 		if (h.style !== state.style) { state.style = h.style; $("style").href = "style.css?v=" + h.style; }
 		if (h.scripts !== state.scripts && $("banner").hidden) {
 			$("banner").hidden = false;
@@ -1524,8 +1594,11 @@ async function poll() {
 	Object.assign(state.store, s.store);
 	state.reviewed = new Set(s.reviewed || []);
 	state.list = s.list;
-	applyLook(s.store.look || {});
+	await loadShared();
+	const S = state.shared;
+	applyLook(S.present ? S.presets[S.active].look : s.store.look || {});   // the file's active preset, else painted_grass.json's look
 	markLookClean();
+	if (S.error) setStatus("shared look file: " + S.error, "error");
 	$("map").replaceChildren(...s.maps.map(m => el("option", { value: m, text: m })));
 	let place = null;
 	try { place = JSON.parse(localStorage.getItem(PLACE_KEY)); } catch (e) { /* blocked */ }

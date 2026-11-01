@@ -31,6 +31,9 @@ namespace hb::client
 	inline constexpr std::uint32_t grass_press_tile_weight_shift = 24;
 	inline constexpr int grass_press_tile_coord_limit = 1 << grass_press_tile_y_shift; // tiles past it never press
 	inline constexpr double grass_press_weight_steps = 255.0;
+	// HB-0827: how far above a body's feet line grass in front of it may draw by default, world px (user, 2026-11-01:
+	// "start 6-8 px"); grass_tiles::feet_cover_default, here so grass_pass can default to it below grass_tiles
+	inline constexpr float grass_feet_cover_default_px = 7.0f;
 
 	// One baked blade (grass_bake::blade), 32 bytes.
 	struct grass_gpu_blade
@@ -122,5 +125,7 @@ namespace hb::client
 		// HB-0747: the furthest any press this frame reaches in front of its body's anchor (world px); a pressed blade
 		// yields to a body whose stamp row lies within it behind the root (grass_blades.hlsl open_at)
 		float press_front_px = 0.0f;
+		// HB-0827: how far above a body's feet line grass in front of it draws (grass_tiles::look_set::feet_cover, world px)
+		float feet_cover_px = grass_feet_cover_default_px;
 	};
 }

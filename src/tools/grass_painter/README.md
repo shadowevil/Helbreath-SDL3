@@ -68,13 +68,29 @@ world placements, authored footprints), both imported with their cache dirs redi
   No Workers (a blocked script, an old browser): the chunks bake on the page, one per task. Blades on/off, a Smooth blades dropdown (view option, remembered in localStorage, never saved in the look: Pixel blades / Smooth 2x AA = drawn at 2x as thin sub-pixel strokes then box-downsampled / Smooth 2x hi-res = shown at 2x), Night (the client's moon fill at 0.8), Wind,
   Capture (3x nearest-neighbour PNG to `build/screenshots/grass_view_<time>.png`), and debug overlays: mask, roots,
   depth rows (each occluder pixel tinted by its row, labelled with the client's column rows), footprints.
-- **Look** - a Preset dropdown (sets both passes), then the global keys (Wind speed, Gusts, Colour variance, Base
-  darken, Tip lighten, Edge fade), then the PASS tabs (Normal / High density) with per-pass on, solo, "Grows on"
+- **Look** - a Preset dropdown, then the global keys (Wind speed, Gusts, Colour variance, Base
+  darken, Tip lighten, Edge fade, Feet cover 0-16 px), then the PASS tabs (Normal / High density) with per-pass on, solo, "Grows on"
   (every grass pixel / painted Dense only), "patchiness noise" on/off, and the pass's own sliders: Grass density
-  (0-100 %), Tuft size (1-12), Tuft spacing (2-16 px), Tuft fan-out, Height min / max, Sway, Blade flicker,
+  (0-100 %), Tuft size (1-12), Tuft spacing (2-16 px), Tuft fan-out, Height min / max (1-32 px), Sway, Blade flicker,
   Patchiness, Patch size, Patch seed offset. Also Colour (stretch source pixels up / root pixel colour), decals rule,
   "no roots under decals", "no roots under object art". Save look stores the globals and every pass's block in
   `painted_grass.json` as the proposed client defaults (solo is a view toggle and is not saved).
+  - **Shared look file (HB-0823, HB-0827).** The Preset dropdown lists the presets of `bin/client/dev/grass_look.local.json`,
+    the file the Debug client's grass look menu also reads and writes (format: `.claude/design/plans/grass_look_menu.md`).
+    The file's active preset is selected and applied on load; picking another sets `active` in the file. Save look
+    overwrites the selected preset, Save as new adds a named one (it becomes active). With the file present, Save look
+    writes only that file; `painted_grass.json` keeps its own look for the export until the merge. With no file the
+    dropdown shows the built-in starting points and Save look writes `painted_grass.json` as before; Save as new makes
+    the file. `--look-file <path>` on `serve.py` points the server at another copy.
+  - **Writer rule.** Each write re-reads the file, refuses if its `revision` is not the one the page last read (the page
+    takes the disk state, keeps the edits unsaved and says to save again), changes one thing, adds 1 to `revision` and
+    renames `grass_look.local.json.painter.tmp` over the file (tab indent, LF, no empty lines). A file that does not
+    parse or is not format 1 is never overwritten; saving stays off and the note under the dropdown says why.
+  - **Live refresh.** The page polls the file's write time with `/api/health` (`looks`). A clean page applies the active
+    preset at once; a page with unsaved slider edits keeps them and shows a notice with a Reload button.
+  - **Blade height (HB-0827).** Blades run up to 32 px: each pass's cap is `clamp(Height max, 12, 32)` exactly as the
+    client (`grass_bake.cpp`), and the clip margin uses 32. Feet cover is stored and exported (`globals.feet_cover`, default
+    7) but this page draws no bodies, so it has no visible effect here; the client applies it.
 - **Passes** (user, 2026-10-23: "We can have multiple passes, normal and high density grass"): each pass is a full
   parameter block and bakes its own tufts; all passes share the masks and the occlusion and draw together.
   - Normal (default): density 55, tuft 4, spacing 7, height 2-5, fan 0.4, sway 1.6, flicker 0.3, patchiness 0.3 / 128 px,

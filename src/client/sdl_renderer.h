@@ -284,14 +284,16 @@ namespace hb::client
 		static constexpr std::uint8_t water_fish_clear_level = 0; // the fish layer's clear: black, adds no light
 		static constexpr float water_unused_uniform = 0.0f;       // the fish line's spare lane
 		// the grass blades (HB-0742, HB-0745, grass_blades.hlsl): the ground copy at t0, then the stamp and the blades
-		// (Standard), or the stamp, the light layer and the two blade layers (High); area, depth, layer, place, edge lines
+		// (Standard), or the stamp, the light layer and the two blade layers (High); area, depth, layer, place, edge, body
+		// lines
 		static constexpr std::uint32_t grass_shader_samplers = 3;
 		static constexpr std::uint32_t grass_resolve_samplers = 5;
 		static constexpr std::size_t grass_resolve_bindings = grass_resolve_samplers - 1;
-		static constexpr std::size_t grass_uniform_floats = 20;
+		static constexpr std::size_t grass_uniform_floats = 24;
 		static constexpr float grass_tone_range = 2.5f; // grass_compute.hlsl tone_range (keep in step)
 		static constexpr float grass_lit = 1.0f;        // the resolve's light flag: multiply by the light layer
 		static constexpr float grass_unlit = 0.0f;
+		static constexpr float grass_unused_uniform = 0.0f; // the body line's spare lanes
 		// HB-0808: the edge intrusion's line (grass_blades.hlsl edge), from grass_bake's tunables
 		static constexpr float grass_intrusion_depth = static_cast<float>(grass_bake::intrusion_depth_px);
 		static constexpr float grass_intrusion_noise_rate = static_cast<float>(1.0 / grass_bake::intrusion_noise_cell_px);

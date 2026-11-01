@@ -1165,7 +1165,10 @@ namespace hb::client::grass_bake
 		const std::int64_t grid_x1 = floor_to_int((cell_left + tile_px) / spacing) + 1;
 		const std::int64_t grid_y0 = floor_to_int(cell_top / spacing) - 1;
 		const std::int64_t grid_y1 = floor_to_int((cell_top + tile_px) / spacing) + 1;
-		const auto max_height = static_cast<double>(max_blade_px);
+		// HB-0827: every rolled height (tuft centre, jitter, variation, mound) is rounded, then clamped to Height max held
+		// within 12..max_blade_px: under 12 a blade may still stand past Height max up to 12, so a look authored under the
+		// old cap, the shipped one included, grows exactly as before; from 12 Height max is a hard cap
+		const double max_height = std::clamp(height_max, legacy_blade_cap_px, static_cast<double>(max_blade_px));
 		for (std::int64_t gy = grid_y0; gy <= grid_y1; ++gy)
 		{
 			for (std::int64_t gx = grid_x0; gx <= grid_x1; ++gx)

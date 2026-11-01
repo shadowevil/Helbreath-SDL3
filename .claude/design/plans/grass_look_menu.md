@@ -56,9 +56,19 @@ alone. It is authored JSON: tab indents, LF line endings, no empty lines.
 **A look** has the same shape as `painted_grass.json`'s `look`, and `export_grass.py` copies that shape into
 `data/grass_tiles.json` unchanged. It holds:
 
-- `globals`: speed, gust, variance, base_dark, tip_light, edge_fade, bald_tint, mound_shade, object_reach.
+- `globals`: speed, gust, variance, base_dark, tip_light, edge_fade, bald_tint, mound_shade, object_reach,
+  feet_cover.
+  - `feet_cover` (HB-0827) is in world px, 0-16, default 7. Grass rooted in front of a body draws over it only up
+    to this far above the body's feet line (its depth row: the tile centre it stands on, the same line for every
+    column), plus whatever of the body hangs below that line; a lightly bent blade in front draws over the feet. A
+    look without the key reads as 7.
 - `passes`: every pass, including any switched off, each with its full key set: name, on, mask, noise, clumps,
   bald_mode, dense_overrides_bald, the 20 pass sliders.
+  - Height min and Height max run 1-32 px (HB-0827; the GPU texel holds a 5-bit rise).
+  - Every blade's rolled height (tuft centre lift, jitter, variation, mound dome; these can exceed Height max) is
+    rounded, then clamped to clamp(Height max, 12, 32). With Height max under 12 it is a typical height: blades may
+    stand past it, up to 12, exactly as before HB-0827. From 12 up it is a hard cap: taller rolls, tuft centres
+    included, are clipped to Height max.
 - `high`: blade_width, taper, midrib.
 - `variation`: meadow_size, meadow_height, meadow_fullness, height_skew, tuft_variance, blade_spread.
 
@@ -144,5 +154,5 @@ exists, so a brief that needs the shipped look should check the file is absent f
     holds.
 - `src/client/grass_tiles.{h,cpp}`: `parse_look`, the one parser for the table's look and the menu's.
 - Instant keys in the client (read by the draw each frame): speed, gust, base_dark, tip_light, blade_width, taper,
-  midrib, object_reach. The painter also treats density, height_min, height_max, bald_tint and mound_shade as
+  midrib, object_reach, feet_cover. The painter also treats density, height_min, height_max, bald_tint and mound_shade as
   instant, but the client bakes those, so changing them regrows the grass.

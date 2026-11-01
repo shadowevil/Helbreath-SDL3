@@ -59,10 +59,10 @@ REVIEW_STATES = ("accepted", "rejected")
 # the simulation look the page may save: global keys, then one parameter block per grass pass. key -> (min, max)
 LOOK_KEYS = {"speed": (0.0, 4.0), "gust": (0.0, 1.0), "variance": (0.0, 1.0), "base_dark": (0.0, 1.0),
 	"tip_light": (0.0, 1.0), "edge_fade": (0.0, 1.0), "bald_tint": (0.0, 1.0),
-	"mound_shade": (0.0, 1.0), "object_reach": (0.0, 0.1)}
+	"mound_shade": (0.0, 1.0), "object_reach": (0.0, 0.1), "feet_cover": (0.0, 16.0)}   # feet_cover (HB-0827): world px, client default 7
 PASS_KEYS = {"density": (0.0, 100.0), "patchiness": (0.0, 1.0), "patch_size": (8.0, 512.0), "seed": (0.0, 999.0),
-	"tuft_size": (1.0, 12.0), "spacing": (2.0, 16.0), "fan": (0.0, 1.0), "flicker": (0.0, 1.0), "height_min": (1.0, 12.0),
-	"height_max": (1.0, 12.0), "sway": (0.0, 6.0),
+	"tuft_size": (1.0, 12.0), "spacing": (2.0, 16.0), "fan": (0.0, 1.0), "flicker": (0.0, 1.0), "height_min": (1.0, 32.0),
+	"height_max": (1.0, 32.0), "sway": (0.0, 6.0),   # heights 1-32 px (HB-0827)
 	# clumps (rounded mounds) and bald spots
 	"clump_radius": (2.0, 48.0), "clump_variance": (0.0, 1.0), "clump_merge": (0.0, 1.0), "dome_shape": (0.0, 1.0),
 	"dome_lean": (0.0, 1.0), "bald_coverage": (0.0, 1.0), "bald_size": (8.0, 512.0), "bald_edge_softness": (0.0, 1.0),
@@ -654,3 +654,137 @@ def clean_look(look):
 	elif legacy:
 		out["passes"] = [clean_pass(dict(legacy, name="normal"))]
 	return out
+
+
+# ---- the shared look presets file (HB-0823): bin/client/dev/grass_look.local.json, written by the Debug client and here ----
+# Spec: .claude/design/plans/grass_look_menu.md. Writer rule: re-read, check the revision, change one thing, add 1 to the
+# revision, write <file>.painter.tmp and os.replace it over the file. A file that does not parse is never overwritten.
+SHARED_PATH = os.path.join(REPO, "bin", "client", "dev", "grass_look.local.json")
+SHARED_FORMAT = 1
+SHARED_SCRATCH_SUFFIX = ".painter.tmp"     # the client's is .client.tmp: the two writers never share a scratch file
+SHARED_NAME_RE = re.compile(r"^[ -~]{1,48}$")
+SHARED_CONFLICT = "The file changed outside the painter and was reloaded. Save again to keep your changes."
+LOOK_BLOCKS = ("passes", "high", "variation")
+
+
+class shared_error(Exception):
+	"""The shared file cannot be read as the spec's format; saving stays off until it is fixed by hand."""
+
+
+def to_file_look(flat):
+	"""A cleaned flat look -> the file's shape {globals, high, passes, variation}, keys sorted like the client writes them."""
+	out = {"globals": {k: flat[k] for k in sorted(flat) if k not in LOOK_BLOCKS}}
+	if "high" in flat:
+		out["high"] = {k: flat["high"][k] for k in sorted(flat["high"])}
+	if "passes" in flat:
+		out["passes"] = [{k: p[k] for k in sorted(p)} for p in flat["passes"]]
+	if "variation" in flat:
+		out["variation"] = {k: flat["variation"][k] for k in sorted(flat["variation"])}
+	return out
+
+
+class shared_looks:
+	def __init__(self, path):
+		self.path = path
+		self.lock = threading.RLock()
+
+	def stamp(self):
+		"""[mtime_ns, size] of the file, or None when it is absent: what the page polls to notice a change."""
+		try:
+			info = os.stat(self.path)
+		except OSError:
+			return None
+		return [info.st_mtime_ns, info.st_size]
+
+	def load_raw(self):
+		"""The parsed file, checked against the spec; None when absent; shared_error when unreadable."""
+		try:
+			with open(self.path, encoding="utf-8") as handle:
+				raw = json.load(handle)
+		except FileNotFoundError:
+			return None
+		except (OSError, ValueError) as error:
+			raise shared_error("grass_look.local.json does not parse: {}".format(error))
+		try:
+			if not isinstance(raw, dict) or raw.get("format") != SHARED_FORMAT:
+				raise ValueError("format is not {}".format(SHARED_FORMAT))
+			if not is_count(raw.get("revision")) or not isinstance(raw.get("active"), int) or isinstance(raw.get("active"), bool):
+				raise ValueError("revision or active is not an integer")
+			clean_look(raw.get("base"))
+			if not isinstance(raw.get("presets"), list):
+				raise ValueError("presets is not a list")
+			for preset in raw["presets"]:
+				if not isinstance(preset, dict) or not isinstance(preset.get("name"), str):
+					raise ValueError("a preset has no name")
+				if not isinstance(preset.get("look"), dict) or "globals" not in preset["look"] or "passes" not in preset["look"]:
+					raise ValueError("preset '{}' has no globals and passes".format(preset["name"]))
+				clean_look(preset["look"])
+		except ValueError as error:
+			raise shared_error("grass_look.local.json is not in the shared format: {}".format(error))
+		return raw
+
+	def view(self, store_look):
+		"""What the page needs: presets as flat looks (the page's shape), the active index, the revision, base drift."""
+		with self.lock:
+			stamp = self.stamp()
+			try:
+				raw = self.load_raw()
+			except shared_error as error:
+				return {"present": True, "error": str(error), "stamp": stamp, "revision": None, "active": 0, "presets": [], "drift": False}
+			if raw is None or not raw["presets"]:
+				return {"present": False, "error": None, "stamp": stamp, "revision": 0 if raw is None else raw["revision"],
+					"active": 0, "presets": [], "drift": False}
+			active = raw["active"] if 0 <= raw["active"] < len(raw["presets"]) else 0
+			return {"present": True, "error": None, "stamp": stamp, "revision": raw["revision"], "active": active,
+				"presets": [{"name": p["name"], "look": clean_look(p["look"])} for p in raw["presets"]],
+				"drift": clean_look(raw["base"]) != store_look}
+
+	def change(self, revision, base_look, edit):
+		"""The writer rule: edit(raw) makes exactly one change to the state just read from disk."""
+		with self.lock:
+			raw = self.load_raw()
+			if raw is None:      # missing: a new file (revision starts at 1, base is the archive's look)
+				raw = {"format": SHARED_FORMAT, "revision": 0, "active": 0, "base": to_file_look(base_look), "presets": []}
+			elif raw["revision"] != revision:
+				raise ValueError(SHARED_CONFLICT)
+			edit(raw)
+			raw["revision"] += 1
+			text = json.dumps(raw, indent="\t") + "\n"
+			os.makedirs(os.path.dirname(self.path), exist_ok=True)
+			tmp = self.path + SHARED_SCRATCH_SUFFIX
+			with open(tmp, "w", encoding="utf-8", newline="\n") as handle:
+				handle.write(text)
+			os.replace(tmp, self.path)
+			return raw["revision"]
+
+	def set_active(self, index, revision, base_look):
+		def edit(raw):
+			if not is_count(index) or index >= len(raw["presets"]):
+				raise ValueError("no such preset")
+			raw["active"] = index
+		return self.change(revision, base_look, edit)
+
+	def save_preset(self, index, look, revision, base_look):
+		cleaned = to_file_look(clean_look(look))
+
+		def edit(raw):
+			if not is_count(index) or index >= len(raw["presets"]):
+				raise ValueError("no such preset")
+			raw["presets"][index]["look"] = cleaned
+		return self.change(revision, base_look, edit)
+
+	def add_preset(self, name, look, revision, base_look):
+		cleaned = to_file_look(clean_look(look))
+		if not isinstance(name, str) or not SHARED_NAME_RE.fullmatch(name) or not name.strip():
+			raise ValueError("a preset name is 1-48 printable ASCII characters")
+
+		def edit(raw):
+			if any(p["name"].lower() == name.lower() for p in raw["presets"]):
+				raise ValueError("a preset with that name exists")
+			raw["presets"].append({"name": name, "look": cleaned})
+			raw["active"] = len(raw["presets"]) - 1
+		return self.change(revision, base_look, edit)
+
+
+def is_count(value):
+	return isinstance(value, int) and not isinstance(value, bool) and value >= 0

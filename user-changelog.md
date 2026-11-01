@@ -6,7 +6,8 @@
 
 **Changed**
 - Trees sway in the wind more smoothly, with twice as many frames of motion.
-- Meadows grow full and even, without bare patches, and the grass has a fresh look.
+- Meadows grow full and even, without bare patches, and the grass has a fresh look. Grass can grow taller, and the nearest blades now brush over the feet of characters, creatures and objects standing in it.
+- Grass now grows right up to rocks and other low props you can walk over, instead of stopping on a straight line in front of them.
 - Changing maps or teleporting stutters far less while the grass fills in around you, and the grass fills in about three times faster, nearest first.
 - Clicking a plant, mailbox or station while you are still running up to it no longer leaves your character stuck running in place.
 - The poison clouds around poisonous creatures now hang in place instead of floating up.

@@ -5,6 +5,7 @@
 #include "agent_widget_controls.h"
 #include "grass_bake.h" // variation_params: Reset variation's defaults
 #include "grass_look_presets.h"
+#include "grass_tiles.h" // feet_cover's range
 #include "lang.h"
 #include "renderer.h"
 #include "screen.h" // screen_context
@@ -43,12 +44,14 @@ namespace hb::client
 		constexpr std::array<std::string_view, 2> mask_values{"grass", "dense"};
 		constexpr std::array<std::string_view, 2> bald_mode_values{"noise", "connected"};
 		constexpr double decimal_base = 10.0;
+		// HB-0827: the height sliders reach the tallest blade the bake grows (the painter's PASS_LOOK cap mirrors it)
+		constexpr float tallest_blade = static_cast<float>(grass_bake::max_blade_px);
 
 		// Every painter slider (src/tools/grass_painter/app.js GLOBAL_LOOK, PASS_LOOK, HIGH_LOOK, VARIATION_LOOK) with its
 		// range and step; the fallback is the painter's default (the High shape's and the variation's are the client's,
 		// grass_tiles::high_shape and grass_bake::variation_params). frame_only: what the client's draw reads each frame
 		// (grass_field::draw_blades), which needs no rebake; every other key is baked into the chunks.
-		constexpr std::array<field, 38> fields{{
+		constexpr std::array<field, 39> fields{{
 			{block::globals, "speed", "grass_look.speed", "grass_look.section_wind", 0.0f, 4.0f, 0.05f, 2, 1.0, true},
 			{block::globals, "gust", "grass_look.gust", {}, 0.0f, 1.0f, 0.01f, 2, 0.5, true},
 			{block::globals, "variance", "grass_look.variance", "grass_look.section_colour", 0.0f, 1.0f, 0.01f, 2, 0.5, false},
@@ -59,12 +62,15 @@ namespace hb::client
 			{block::globals, "mound_shade", "grass_look.mound_shade", {}, 0.0f, 1.0f, 0.01f, 2, 0.5, false},
 			{block::globals, "object_reach", "grass_look.object_reach", "grass_look.section_objects", 0.0f, 0.1f, 0.005f, 3,
 			 0.05, true},
+			{block::globals, "feet_cover", "grass_look.feet_cover", "grass_look.section_bodies",
+			 static_cast<float>(grass_tiles::feet_cover_min), static_cast<float>(grass_tiles::feet_cover_max), 1.0f, 0,
+			 grass_tiles::feet_cover_default, true},
 			{block::pass, "density", "grass_look.density", "grass_look.section_tufts", 0.0f, 100.0f, 1.0f, 0, 55.0, false},
 			{block::pass, "tuft_size", "grass_look.tuft_size", {}, 1.0f, 12.0f, 1.0f, 0, 4.0, false},
 			{block::pass, "spacing", "grass_look.spacing", {}, 2.0f, 16.0f, 1.0f, 0, 7.0, false},
 			{block::pass, "fan", "grass_look.fan", {}, 0.0f, 1.0f, 0.01f, 2, 0.4, false},
-			{block::pass, "height_min", "grass_look.height_min", {}, 1.0f, 12.0f, 1.0f, 0, 2.0, false},
-			{block::pass, "height_max", "grass_look.height_max", {}, 1.0f, 12.0f, 1.0f, 0, 5.0, false},
+			{block::pass, "height_min", "grass_look.height_min", {}, 1.0f, tallest_blade, 1.0f, 0, 2.0, false},
+			{block::pass, "height_max", "grass_look.height_max", {}, 1.0f, tallest_blade, 1.0f, 0, 5.0, false},
 			{block::pass, "sway", "grass_look.sway", {}, 0.0f, 6.0f, 0.1f, 1, 1.6, false},
 			{block::pass, "flicker", "grass_look.flicker", {}, 0.0f, 1.0f, 0.01f, 2, 0.3, false},
 			{block::pass, "patchiness", "grass_look.patchiness", "grass_look.section_patches", 0.0f, 1.0f, 0.01f, 2, 0.3,

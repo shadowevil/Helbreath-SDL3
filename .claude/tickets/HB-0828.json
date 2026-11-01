@@ -1,0 +1,26 @@
+{
+  "id": "HB-0828",
+  "summary": "Grass flickers at the bottom screen edge: world layer needs overscan for off-screen blade roots",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    2,
+    4
+  ],
+  "author": "user",
+  "created": "2026-11-01T18:17:06Z",
+  "updated": "2026-11-01T18:17:06Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/client/sdl_renderer.h:322"
+    ],
+    "tickets": [],
+    "relates_to": [
+      "HB-0827"
+    ]
+  },
+  "body": "User report (2026-11-01): with the taller grass (HB-0827), the bottom edge of the screen shows grass loading/unloading as the view moves, like a vsync tear.\n\nCause (derived from code, not reproduced): the world layer, and with it the grass ground copy and the depth stamp, covers only the view plus `world_layer_margin` (2 px, `src/client/sdl_renderer.h:322`). Blades rooted up to `reach_up_px` (37 px) below the bottom edge are drawn, but their root reads `ground_at`, `root_under_art` and the mark tests through the clamped point sampler, so they take colour and the under-art verdict from the target's bottom row - a different world row every frame. Pre-existing; the band was ~12 px before HB-0827 and is now up to 32 px. The sides have the same clamp, within the lean/sway reach only.\n\nFix (user's choice): render the world layer (ground copy + depth stamp) with a bottom overscan of `reach_up_px` (and sides of `reach_side_px` if measured worthwhile), so off-screen roots read real ground and stamp. Touches the world-layer size, the composite and the world draw range (lights and stamps are view-sized). Rejected: culling off-screen-rooted blades (tall blades pop in whole).\n\nDone when: no flicker at the bottom edge while walking through tall grass, Debug and Release frame cost measured before/after.\n"
+}

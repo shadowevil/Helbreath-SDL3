@@ -1037,6 +1037,7 @@ namespace hb::client
 				const double reach = m_source.object_reach * tile_px;
 				pass.object_reach_px = static_cast<float>(reach);
 				pass.object_front_px = static_cast<float>(reach * grass_bake::object_front_share);
+				pass.feet_cover_px = static_cast<float>(m_source.feet_cover);
 			}
 			pass.wind.phases = {clock_phase(s, grass_bake::wind_wave_rate), clock_phase(s, grass_bake::gust_rate),
 			                    clock_phase(s, grass_bake::flutter_rate), clock_phase(s, grass_bake::flicker_slow),

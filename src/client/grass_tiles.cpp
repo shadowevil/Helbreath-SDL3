@@ -86,6 +86,8 @@ namespace hb::client
 		constexpr std::string_view variation_blade_spread_key = "blade_spread";
 		// look.object_reach: an object's press past its footprint, a share of the tile size (HB-0745)
 		constexpr std::string_view object_reach_key = "object_reach";
+		// look.globals.feet_cover: how far above a body's feet line grass in front of it draws, world px (HB-0827)
+		constexpr std::string_view feet_cover_key = "feet_cover";
 		// object_displacement: {"default": w, "objects": [{"display_id": n, "weight": w}, ...]} (HB-0745)
 		constexpr std::string_view displacement_key = "object_displacement";
 		constexpr std::string_view displacement_weight_key = "weight";
@@ -310,6 +312,7 @@ namespace hb::client
 		read_high(look_block, read.high);
 		read_variation(look_block, read.look.variation);
 		read.object_reach = read_object_reach(look_block, globals, read.object_reach);
+		read.feet_cover = std::clamp(number_or(globals, feet_cover_key, read.feet_cover), feet_cover_min, feet_cover_max);
 		out = std::move(read);
 		return true;
 	}

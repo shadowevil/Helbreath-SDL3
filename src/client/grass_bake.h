@@ -62,7 +62,12 @@ namespace hb::client::grass_bake
 	inline constexpr double fan_px = 3.2;
 	inline constexpr double lean_jitter = 0.9;
 	inline constexpr double tuft_lean = 0.9;
-	inline constexpr int max_blade_px = 12;
+	// HB-0827: the tallest blade (user, 2026-11-01: 32 px), the most the GPU blade texel's 5-bit rise holds
+	// (grass_compute.hlsl rise_max, keep in step)
+	inline constexpr int max_blade_px = 32;
+	// the cap before HB-0827: a pass's blades may always reach it (tuft centres stand taller than Height max), so a look
+	// authored under it grows the same blades
+	inline constexpr double legacy_blade_cap_px = 12.0;
 	inline constexpr int max_sway_px = 16;             // how far a blade can reach out of its cell
 	inline constexpr int max_tuft_radius = 5;          // px: a root may sit this far from its tuft's site
 	inline constexpr int noise_period = 256;
@@ -317,9 +322,9 @@ namespace hb::client::grass_bake
 	inline constexpr double min_press_reach_px = 1.0;
 	// an object's push at its footprint: half a tile (user), scaled like a body's
 	inline constexpr double object_press_band_px = press_reach_scale * tile_px / 2.0;
-	// toward the viewer a press reaches one blade height further, so the blades rooted in front bend clear of the feet
-	// they would otherwise grow over (user, 2026-10-24)
-	inline constexpr double press_front_px = max_blade_px;
+	// toward the viewer a press reaches this much further, so the blades rooted in front bend round the feet (user,
+	// 2026-10-24). HB-0827: held at the old blade cap, so taller grass never widens the press
+	inline constexpr double press_front_px = legacy_blade_cap_px;
 	// an object's toward-viewer extra, as a share of its reach: a body's ratio of the two
 	inline constexpr double object_front_share = press_front_px / object_press_band_px;
 	// the most an object's press reaches past its footprint, a share of the tile (grass_tiles look.object_reach's top)

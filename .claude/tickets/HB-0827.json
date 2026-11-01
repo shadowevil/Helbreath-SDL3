@@ -11,7 +11,7 @@
   ],
   "author": "user",
   "created": "2026-11-01T16:49:24Z",
-  "updated": "2026-11-01T16:49:24Z",
+  "updated": "2026-11-01T17:44:27Z",
   "links": {
     "commits": [],
     "files": [],
@@ -21,5 +21,17 @@
       "HB-0826"
     ]
   },
-  "body": "User, 2026-11-01: \"I want to be able to set the grass length a bit higher, and maybe have it interweave with the depth layer so grass shows in front of entities feet and such?\"\n\n1. Taller grass: `height_min` / `height_max` sliders top out at 12 px today (painter app.js PASS_LOOK; the client menu mirrors it). Raise the cap; find what else bounds blade height (client bake, the GPU High claim pass rows, press, depth stamps) and the cost.\n2. Interweave: the standing rule (user, 2026-10-24) is that grass is depth-sorted with objects and entities - grass in front of a body may overlap its feet, pressed blades stay under the presser (HB-0747). Check what the client does today for entities and make the near-side blades draw over the feet.\n"
+  "body": "User, 2026-11-01: \"I want to be able to set the grass length a bit higher, and maybe have it interweave with the depth layer so grass shows in front of entities feet and such?\"\n\n1. Taller grass: `height_min` / `height_max` sliders top out at 12 px today (painter app.js PASS_LOOK; the client menu mirrors it). Raise the cap; find what else bounds blade height (client bake, the GPU High claim pass rows, press, depth stamps) and the cost.\n2. Interweave: the standing rule (user, 2026-10-24) is that grass is depth-sorted with objects and entities - grass in front of a body may overlap its feet, pressed blades stay under the presser (HB-0747). Check what the client does today for entities and make the near-side blades draw over the feet.\n",
+  "comments": [
+    {
+      "author": "pm",
+      "at": "2026-11-01T16:55:30Z",
+      "body": "User decisions, 2026-11-01 (on the investigation):\n- Height cap 32 px (the most a 5-bit rise holds; one bit taken from tone).\n- Lightly bent front blades draw over an entity's feet; only blades actually under the feet stay beneath the body (supersedes HB-0747's \"bend clear of the feet\" for the light-press band).\n- A feet band: grass may cover only the bottom few px of any body (start 6-8 px, tunable), so nothing hides in tall grass.\n- Objects: taller grass reaches higher over an object's lower edge by the same rule (HB-0808 intrusion), no extra cap.\nPhases: P1 taller (shaders + bake + client menu cap), P2 interweave, P3 painter mirror (after HB-0826)."
+    },
+    {
+      "author": "client",
+      "at": "2026-11-01T17:44:27Z",
+      "body": "P1 + P2 are built and deployed (Debug, uncommitted); waiting on review. The status stays in_progress until P3 (painter mirror, after HB-0826) and review are done.\n\n- P1: the cap is 32 px. The blade texel's rise is now 5 bits (G low 4 + B bit 7), with tone in 7 bits. A pass's tallest blade is clamp(Height max, 12, 32), so the shipped look (heights 2-12 / 4-8) bakes exactly as before. The menu's height sliders run 1-32. press_front_px is held at 12.\n- P2: a blade flags pressed only when it is under the feet: body strength >= 0.9 AND the press takes at least half a px off its height. Lightly bent front blades draw over the body. A new feet band (look.globals.feet_cover, 0-16 world px, default 7) hides grass more than that far above a body's lower edge. It is on the HB-0823 menu as \"Bodies / Feet cover (px)\".\n- Tone step proof, measured: HEAD vs NEW Debug, archive look, wind frozen, sky forced to noon, pixels moving in either run masked out. Open grass: Standard max delta 3 and mean 0.15; High max 12 (2 px) and mean 0.10. The only larger differences are a slime that sat in one run and the tree canopy edge.\n- Release testing builds (separate trees, never deployed), standing, 8 s, archive look, measured on RDP:\n  - High: HEAD 413 fps, work p50/p99 1.33/2.25 ms, grass 0.46/0.77 ms. NEW 404 fps, 1.29/2.01, 0.41/0.66.\n  - Standard: HEAD 639 fps, 1.23/2.06, 0.55/0.92. NEW 627 fps, 1.28/2.22, 0.55/0.96.\n  - Tall (17-32 px), High, NEW: 371 fps, work 1.26/2.01, grass 0.37/0.57, present p50 1.32 (High archive 1.10).\n- Corpse case: unverified. Slimes fled or the hit missed in every attempt."
+    }
+  ]
 }

@@ -15,7 +15,7 @@
 //   hidden when  the stamp's row is nearer (greater) than the subject's row
 const GrassSim = (() => {
 	const { TILE, NO_OCCLUDER, DEPTH_TILE_CENTER_ROW, SUN_FILL, MOON_FILL, NIGHT_AMOUNT, GUST_RATE, GUST_SHARPNESS, FLUTTER_RATE,
-		FLUTTER_SHARE, FLICKER_SLOW, FLICKER_FAST, FLICKER_POW, FLICKER_PX, DECAL_CATEGORY, MAX_BLADE_PX, MAX_SWAY_PX, MAX_TUFT_RADIUS,
+		FLUTTER_SHARE, FLICKER_SLOW, FLICKER_FAST, FLICKER_POW, FLICKER_PX, DECAL_CATEGORY, MAX_BLADE_PX, MIN_BLADE_CAP_PX, MAX_SWAY_PX, MAX_TUFT_RADIUS,
 		CHUNK_TILES, CHUNK_PX, DENSE_BIT } = GrassCore.K;
 	// 4 x 4 chunks = 32 x 32 tiles: under the 35 x 35 cap (HB-0826), and with the view's centre kept 11.25 .. 20.75 tiles in
 	// (WINDOW_SLACK), it always holds the game view's 640 x 640 px follow clip plus a blade's reach round it
@@ -418,10 +418,11 @@ const GrassSim = (() => {
 	// Density and heights act in place (no rebake): every candidate blade is baked at full density with its own stable
 	// threshold, and a frame decides which are shown (the live pass density) and how tall (the live height_min / height_max).
 	function passTable(look) {
-		const T = { d: [], lo: [], hi: [] };
+		const T = { d: [], lo: [], hi: [], cap: [] };
 		for (const p of look.passes) {
 			const id = GrassCore.passId(p.name);
 			T.d[id] = p.density / 100; T.lo[id] = Math.min(p.height_min, p.height_max); T.hi[id] = Math.max(p.height_min, p.height_max);
+			T.cap[id] = Math.max(MIN_BLADE_CAP_PX, Math.min(MAX_BLADE_PX, T.hi[id]));   // the client: clamp(height_max, 12, 32)
 		}
 		return T;
 	}
@@ -429,7 +430,7 @@ const GrassSim = (() => {
 	function visibleHeight(R, i, T) {
 		const id = R.pid[i], d = T.d[id];
 		if (d === undefined || !(d > R.vmin[i] && d <= R.vmax[i])) return 0;
-		return Math.max(1, Math.min(MAX_BLADE_PX, Math.round(T.lo[id] * R.ha[i] + T.hi[id] * R.hb[i] + R.hc[i])));
+		return Math.max(1, Math.min(T.cap[id], Math.round(T.lo[id] * R.ha[i] + T.hi[id] * R.hb[i] + R.hc[i])));
 	}
 
 	// ---- blades, drawn the way the client draws them (HB-0745) -------------------------------------------------------
