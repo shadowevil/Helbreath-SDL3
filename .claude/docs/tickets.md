@@ -142,7 +142,8 @@ python src/tools/tickets/tickets.py import .claude/scratch/<role>/<task>/records
   tickets (`links.blocks names X, but X's links.blocked_by lacks Y: run tickets.py set ...`), no ticket both
   blocking and blocked by the same one, a comment dated neither before its ticket nor in the future, `updated` not before `created`.
   It prints `WARNING <id>: mentions <ids> in its body or comments, which is not in the store` (a warning, not a
-  failure) for a mentioned id with no ticket. It exits 1 on any problem - run it
+  failure) for a mentioned id with no ticket, and `WARNING N done ticket(s) have no commit link (<ids>)` for done
+  tickets closed before the writers refused that. It exits 1 on any problem - run it
   after editing tickets, and before a commit that touches `.claude/tickets/`. A tag whose entry in `tags.json` is
   invalid (a bad colour, say) is reported first as the `tags.json` problem, then on each ticket carrying it as
   `<file>: tag id N: its entry in tags.json is invalid (the tags.json problem for tag N says why)` or
@@ -312,9 +313,12 @@ python src/tools/tickets/serve.py --foreground      run in this console, Ctrl+C 
 - **Close at commit, do not park in review** (user, 2026-10-16: "are they not done?" ... "We can close it I
   tested."): committed, evidenced work is set `done` then; anything left for the user's hands goes on the wrap-up's
   hand-test checklist, never as a parked `in_review`.
-- **Close with evidence**: `set <id> --status done --link-commit <hash>`, and add a line to the body saying
-  what verified it (the check and its result). Reviewed work is `done` only after the review passes, usually from
-  `verified`, and `done` always needs the commit link. `wont_do` needs a line saying why.
+- **Close with evidence**: `set <id> --status done --link-commit <hash>`, and add a line to the body saying what
+  verified it (the check and its result). Reviewed work is `done` only after the review passes, usually from
+  `verified`, and `done` always needs the commit link: `set`, `new` and `author.py new`/`draft` refuse status
+  `done` while `links.commits` is empty and the same command adds none (`--link-commit <hash>`, or `links.commits`
+  in `--from-json`). `import` still takes an old done ticket without one, and `validate` only warns about it.
+  `wont_do` needs a line saying why.
 - **Who writes.** The PM (the main session) files and updates tickets and owns severity and `target_patch`
   calls on tickets the user filed, and anything the user must decide (PM default, 2026-09-29 - the user may rule
   otherwise). A dispatched agent files and updates tickets in its own area, or for the work it was given, and
@@ -323,6 +327,8 @@ python src/tools/tickets/serve.py --foreground      run in this console, Ctrl+C 
 - A ticket that becomes a design question moves its reasoning to `.claude/design/` - the decisions ledger
   (`.claude/design/decisions.md`) or a plan under `.claude/design/plans/` - and links it; the ticket keeps the
   ask.
+<!-- project:begin rules -->
+<!-- project:end rules -->
 
 ## 5a. Exchanging issues with another project's board
 
@@ -355,7 +361,8 @@ the schema format, the `tickets` skill, this doc's template, the optional hooks,
 our board**: the tickets, their status, `config.json`, `tags.json`, our `owner_area` / `author` enums, the
 skill's Settings rows and the running viewer. Nobody else edits them.
 
-We run **release 1.4.0**, recorded in the skill's Settings table (typed links, comments, the `user_review` and
+We run **release 1.4.2**, recorded in the skill's Settings table (1.4.2: `done` refused without a commit link,
+`release.py merge-doc`; 1.4.0: typed links, comments, the `user_review` and
 `verified` statuses, a localhost viewer; 1.3.0 brought numbered tags: `tags.json` format 2, tickets hold tag ids,
 `author.py`, the `kind` and `area` tag groups). Earlier releases are in git history and tickets HB-0211 and
 HB-0231.
