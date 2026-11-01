@@ -19,6 +19,8 @@ const CURSOR_COLOUR = { grass: "#3ce66e", bare: "#e0607a", dense: "#2aa8ff", und
 const CLASS_NAME = { grass: "Grass", bare: "Bare", dense: "Dense", undense: "Erase dense" };
 const WRITE_HEADERS = { "Content-Type": "application/json", "X-Grass-Painter": "1" };
 const POLL_MS = 2000, PERF_WINDOW = 60, SIM_UPDATE_MS = 90, SIM_FOLLOW_MAX = 640;
+const PERF_SHOW_MS = 500;   // the perf panel refreshes at most this often while frames are drawn
+const CPU_BLADES =new URLSearchParams(location.search).has("cpu");   // ?cpu: draw the blades on the CPU (the reference), not WebGL2
 // the look: global keys, then one parameter block per grass pass. key, label, min, max, step
 const GLOBAL_LOOK = [
 	["speed", "Wind speed", 0, 4, 0.05],
@@ -829,7 +831,7 @@ editor.addEventListener("pointercancel", stopPointer);
 editor.addEventListener("pointerleave", () => { state.cursor = null; state.hoverObj = null; requestDraw(); });
 editor.addEventListener("wheel", e => {
 	e.preventDefault();
-	const [sx, sy] = screenPoint(e);
+	const sx = editor.width / 2, sy = editor.height / 2;   // zoom about the viewport centre: the centre tile stays put
 	const next = Math.max(MIN_SCALE, Math.min(MAX_SCALE, view.scale * (e.deltaY < 0 ? WHEEL_STEP : 1 / WHEEL_STEP)));
 	view.ox = sx - (sx - view.ox) * next / view.scale; view.oy = sy - (sy - view.oy) * next / view.scale;
 	view.scale = next; clampView(); requestDraw(); flashKey("wheel");
@@ -1146,10 +1148,19 @@ function tick(now) {
 	const t = $("animate").checked ? now / 1000 : state.frozenT;
 	if ($("animate").checked) state.frozenT = t;
 	const v = { blades: $("blades").checked, quality: pre.quality, scale: pre.scale, vis: native && !state.forceFull ? { x: box.scrollLeft, y: box.scrollTop, w: box.clientWidth, h: box.clientHeight } : null, displace: $("disp").checked, night: $("night").checked,
-		overlays: { mask: $("ov-mask").checked, roots: $("ov-roots").checked, depth: $("ov-depth").checked, footprint: $("ov-footprint").checked } };
-	const stats = GrassSim.frame(gctx, t, simLook(), v, clip);
+		gpu: !CPU_BLADES, overlays: { mask: $("ov-mask").checked, roots: $("ov-roots").checked, depth: $("ov-depth").checked, footprint: $("ov-footprint").checked } };
+	const look = simLook();
+	// wind off and nothing a frame draws from changed (no edit, no pan, no slider): the canvas already shows it
+	const key = $("animate").checked ? null : JSON.stringify([t, clip, size, v, look, GrassSim.version()]);
+	if (key !== null && key === tick.key) {
+		if (tick.perfDue) { tick.perfDue = false; tick.shown = now; showPerf(clip, size, pre); }   // the last redraw's figures
+		return;
+	}
+	tick.key = key;
+	const stats = GrassSim.frame(gctx, t, look, v, clip);
 	if (stats) { state.perf.push(stats); if (state.perf.length > PERF_WINDOW) state.perf.shift(); }
-	if (now - (tick.shown || 0) > 500) { tick.shown = now; showPerf(clip, size, pre); }
+	tick.perfDue = now - (tick.shown || 0) <= PERF_SHOW_MS;
+	if (!tick.perfDue) { tick.shown = now; showPerf(clip, size, pre); }
 }
 function showPerf(clip, size, pre) {
 	const b = state.bake; if (!b) return;
@@ -1161,8 +1172,8 @@ function showPerf(clip, size, pre) {
 		"area setup   " + (b.setup || 0).toFixed(0) + " ms (depth stamp + full bake, JS)",
 		"full bake    " + (b.ms || 0).toFixed(1) + " ms (" + (b.cells || 0) + " cells)" + (b.last && b.last !== b ? "; last stroke " + b.last.ms.toFixed(1) + " ms over " + b.last.cells + " cells" : ""),
 		"preview      " + (pre.quality === "high" ? "High at " + size.w + " x " + size.h + " (sx " + pre.scale.sx + ", sy " + pre.scale.sy + "), shown 1:1" : "Standard at " + size.w + " x " + size.h + " (world)"),
-		"blades/frame " + avg.toFixed(2) + " ms avg, " + worst.toFixed(2) + " ms worst (JS, CPU, last " + p.length + ", " + (pre.quality === "high" ? "High" : "Standard") + ")",
-		"in clip      " + last.blades + " blades, " + last.written + " px written, " + last.hidden + " hidden by depth",
+		"blades/frame " + avg.toFixed(2) + " ms avg, " + worst.toFixed(2) + " ms worst (" + (last.gpu ? "WebGL2, CPU submit time" : "JS, CPU") + ", last " + p.length + ", " + (pre.quality === "high" ? "High" : "Standard") + ")",
+		"in clip      " + last.blades + " blades" + (last.gpu ? " sent to the GPU (pixels not counted there)" : ", " + last.written + " px written, " + last.hidden + " hidden by depth"),
 		"measured in this tab; README sect. 5 has the client estimate",
 	].join("\n");
 }

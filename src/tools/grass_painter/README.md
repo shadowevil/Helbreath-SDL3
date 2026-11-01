@@ -235,6 +235,25 @@ are the summed CPU work per frame, not rAF intervals):
 The photo-lawn catch-up stays above 150 ms because masks are per tile id: the edited ids sit in most of the area's
 cells, and that look bakes about 166k blades. Next steps if it matters: bake in a Web Worker, or time-slice the bake.
 
+**Preview frame rate** (HB-0824, 2026-11-01; user: "Right now it's like 10-15fps"). The blades are drawn with WebGL2
+(drawBladesGL): one instanced quad per blade, per tile cell; the wind, the press, the row test and the depth test (the
+occluder rows as an R32F texture) run in the shaders. The bake is untouched and stays on the CPU, bit for bit what the
+client ports: before/after hashes of every blade array, the masks, the edge blur, the depth stamp and the tint layer are
+identical. Standard keeps the hard-pixel rule (0.01 % of pixels differ from the CPU, from float32 wind); High blends
+every blade's coverage in painter order where the CPU keeps the last two, so 2-10 % of its pixels differ (mean 0.15-0.75
+of 255, measured on afarm). `?cpu` on the page URL draws on the CPU, which is still the exact reference. The CPU path itself got faster
+with identical output: heights, patch colours and Standard row colours are cached per cell until the look, mask or tint
+changes; the wind's per-frame products are hoisted; High walks in reverse painter order so the third and later blades
+on a pixel skip their colour. A still page (Wind off, no edit, no pan) skips the redraw. Measured on afarm 38,84 and
+middleland, 640 x 640 clip, ~475k blades in view, in-app browser, RTX 3060 laptop:
+
+| stage | Standard | High (900 x 700 visible) |
+|---|---|---|
+| CPU, before | 187-213 ms | 329-353 ms |
+| CPU, after (same pixels) | 79-93 ms | 185-205 ms |
+| WebGL2, live loop | 60 fps (vsync), 0.5 ms tick | not measured (the pane was hidden) |
+| WebGL2, frame + 1 px readback (GPU work included) | 28.6 ms | 16.7 ms |
+
 Earlier per-pixel roots (density 22 %), kept for comparison:
 
 | measured | value |

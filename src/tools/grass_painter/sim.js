@@ -115,6 +115,7 @@ const GrassSim = (() => {
 	}
 
 	const S = {};   // the current area
+	let VERSION = 0;   // bumped by every change to what a frame draws from: a still page can skip a redraw (HB-0824)
 
 	function pixelsOf(img) {
 		const c = document.createElement("canvas");
@@ -128,6 +129,8 @@ const GrassSim = (() => {
 	// opts.decals: "object" (client rule: they stamp and sort like any object) or "ground" (drawn flat, never occlude).
 	function setArea(area, ground, frames, opts) {
 		const W = area.w * TILE, H = area.h * TILE;
+		if (S.cells) for (const R of S.cells) glFree(R);
+		VERSION++;
 		for (const k of Object.keys(S)) delete S[k];
 		Object.assign(S, { area, W, H, x0: area.x0 * TILE, y0: area.y0 * TILE, seed: mapSeed(area.map) });
 		const gc = document.createElement("canvas");
@@ -188,6 +191,7 @@ const GrassSim = (() => {
 	// maskOf(tileId) -> { mask: Uint8Array(1024), source: 1 painted | 2 suggested } or null
 	function writeCells(cellList, maskOf) {
 		const { area, W } = S;
+		S.colourEpoch = (S.colourEpoch || 0) + 1;   // a blade's patch colour reads the mask: the frame cache rebuilds
 		for (const ci of cellList) {
 			const tx = ci % area.w, ty = (ci / area.w) | 0, entry = maskOf(area.cells[ci]);
 			for (let y = 0; y < TILE; y++) {
@@ -226,6 +230,7 @@ const GrassSim = (() => {
 	}
 	function setMasks(maskOf) {
 		const all = S.area.cells.map((t, i) => i);
+		VERSION++;
 		writeCells(all, maskOf);
 		blurInterior();
 		for (const ci of all) S.dirtyCells.add(ci);
@@ -237,6 +242,7 @@ const GrassSim = (() => {
 		const { area } = S, want = new Set(ids), touched = [];
 		area.cells.forEach((t, i) => { if (want.has(t)) touched.push(i); });
 		if (!touched.length) return 0;
+		VERSION++;
 		writeCells(touched, maskOf);
 		if (S.tintDirty) for (const ci of touched) S.tintDirty.add(ci);
 		// only where the edit can reach; when a common tile id covers much of the area, one whole blur is cheaper
@@ -646,6 +652,7 @@ const GrassSim = (() => {
 	}
 	function bakeCell(ci, look, opts) {
 		const { W, groundPx } = S;
+		glFree(S.cells[ci]);   // the GPU copy of the old blades
 		if (S.blockedTile[ci]) { S.cells[ci] = null; return 0; }
 		const B = [];   // one record per blade, every pass together
 		for (const pass of look.passes || []) bakePass(B, ci, pass, look, opts);
@@ -672,6 +679,7 @@ const GrassSim = (() => {
 	function bake(look, opts, all) {
 		const t0 = performance.now();
 		const list = all ? S.area.cells.map((t, i) => i) : [...S.dirtyCells];
+		VERSION++;
 		for (const ci of list) bakeCell(ci, look, opts);
 		S.dirtyCells.clear();
 		S.colour = opts.colour;
@@ -685,16 +693,23 @@ const GrassSim = (() => {
 	}
 
 	// ---- frame ---------------------------------------------------------------------------------------
-	function windAt(R, i, t, look) {
+	// the frame's share of the wind, worked out once per frame instead of per blade (HB-0824); the same products, so
+	// every blade's sway is bit-identical
+	const WIND = { wave: 0, gust: 0, flutter: 0, slow: 0, fast: 0, gain: 0 };
+	function windFrame(t, look) {
 		const s = t * look.speed;
-		const wave = Math.sin(s * 1.6 - R.wave[i] + R.ph[i] * 0.35);   // shared wave, nudged per tuft
-		const g = Math.max(0, Math.sin(s * GUST_RATE - R.gust[i]));    // the travelling gust band
-		const gust = look.gust * 2.4 * Math.pow(g, GUST_SHARPNESS) * R.gm[i];
-		const flutter = FLUTTER_SHARE * Math.sin(s * FLUTTER_RATE + R.ph[i]);
+		WIND.wave = s * 1.6; WIND.gust = s * GUST_RATE; WIND.flutter = s * FLUTTER_RATE;
+		WIND.slow = s * FLICKER_SLOW; WIND.fast = s * FLICKER_FAST; WIND.gain = look.gust * 2.4;
+	}
+	function windAt(R, i) {
+		const wave = Math.sin(WIND.wave - R.wave[i] + R.ph[i] * 0.35);   // shared wave, nudged per tuft
+		const g = Math.max(0, Math.sin(WIND.gust - R.gust[i]));    // the travelling gust band
+		const gust = g > 0 ? WIND.gain * Math.pow(g, GUST_SHARPNESS) * R.gm[i] : 0;   // outside the band: no pow
+		const flutter = FLUTTER_SHARE * Math.sin(WIND.flutter + R.ph[i]);
 		let flick = 0;
 		if (R.fk[i] >= 0) {   // a flickering blade (its pass's flicker share, chosen at bake)
-			const burst = Math.pow(Math.max(0, Math.sin(s * FLICKER_SLOW + R.fk[i] * 977)), FLICKER_POW);
-			flick = burst * Math.sin(s * FLICKER_FAST + R.fk[i] * 61) * FLICKER_PX;
+			const burst = Math.pow(Math.max(0, Math.sin(WIND.slow + R.fk[i] * 977)), FLICKER_POW);
+			flick = burst * Math.sin(WIND.fast + R.fk[i] * 61) * FLICKER_PX;
 		}
 		return R.sw[i] * (0.55 * wave + gust + flutter) + flick;   // sw: the pass's sway x the tuft's amplitude
 	}
@@ -775,6 +790,7 @@ const GrassSim = (() => {
 		if (!S.area) return { objects: 0 };
 		const { area } = S;
 		S.press = new Array(area.w * area.h).fill(null);
+		S.pressEpoch = (S.pressEpoch || 0) + 1; VERSION++;   // the GPU path's per-blade press follows
 		let used = 0;
 		for (const { obj } of S.objects) {
 			const w = weightOf(obj.d);
@@ -793,8 +809,19 @@ const GrassSim = (() => {
 		}
 		return { objects: used };
 	}
-	const PRESSED = { lean: 0, sway: 0, h: 0 };
+	const PRESSED = { lean: 0, sway: 0, h: 0 }, FORCE = { strength: 0, push: 0 };
 	function pressBlade(list, rx0, ry0, lean, sway, h) {
+		pressForce(list, rx0, ry0, lean);
+		const strength = FORCE.strength, push = FORCE.push;
+		if (strength > 0) {
+			sway *= 1 - strength; lean += push;
+			h = Math.max(1, Math.floor(h * (1 - strength * PRESS_HEIGHT_SHRINK) + 0.5));
+		}
+		PRESSED.lean = lean; PRESSED.sway = sway; PRESSED.h = h;
+		return PRESSED;
+	}
+	// the press on one root: it never moves with the wind (lean is the baked lean), so the GPU path works it out once
+	function pressForce(list, rx0, ry0, lean) {
 		const rx = rx0 + 0.5, ry = ry0 + 0.5, reach = S.pressReach, front = reach * PRESS_FRONT_SHARE;
 		let strength = 0, push = 0;
 		for (const t of list) {
@@ -815,13 +842,8 @@ const GrassSim = (() => {
 			strength = Math.max(strength, t.w * u * u * (3 - 2 * u));
 			push += t.w * side * PRESS_PUSH_PX * (1 - share);
 		}
-		push = Math.max(-PRESS_PUSH_MAX_PX, Math.min(PRESS_PUSH_MAX_PX, push));
-		if (strength > 0) {
-			sway *= 1 - strength; lean += push;
-			h = Math.max(1, Math.floor(h * (1 - strength * PRESS_HEIGHT_SHRINK) + 0.5));
-		}
-		PRESSED.lean = lean; PRESSED.sway = sway; PRESSED.h = h;
-		return PRESSED;
+		FORCE.strength = strength; FORCE.push = Math.max(-PRESS_PUSH_MAX_PX, Math.min(PRESS_PUSH_MAX_PX, push));
+		return FORCE;
 	}
 	function tintData(look, on) { return on && S.tintImage ? S.tintImage.data : null; }
 	// the tile cells a clip can draw blades from
@@ -831,30 +853,84 @@ const GrassSim = (() => {
 			Math.max(0, Math.floor((clip.y - MAX_TUFT_RADIUS) / TILE)), Math.min(area.h - 1, Math.floor((clip.y + clip.h + MAX_BLADE_PX + MAX_TUFT_RADIUS) / TILE))];
 	}
 
+	// Per cell, what every frame would otherwise recompute for every blade (HB-0824): its height at the live density (h0),
+	// its patch colour, and its Standard row colours at that height. None of it moves with the wind; it is rebuilt only
+	// when the heights or tones change (key) or the mask or the ground tint does (S.colourEpoch). Same maths, same order,
+	// so the pixels are identical to computing it per frame.
+	function standardWord(avg, a, shade, dark, light, f) {
+		const k = quantTone(shade * (dark + (light - dark) * f));
+		const cr = Math.round(saturate(avg[a] * k) * BYTE_MAX), cg = Math.round(saturate(avg[a + 1] * k) * BYTE_MAX), cb = Math.round(saturate(avg[a + 2] * k) * BYTE_MAX);
+		return (0xff000000 | (cb << 16) | (cg << 8) | cr) >>> 0;
+	}
+	// the look's share of the cache as one integer: bumped when the live heights, the tones or the tint's presence change
+	const LOOK_KEY = { d: [], lo: [], hi: [], tint: false, dark: NaN, light: NaN, epoch: 0 };
+	function sameList(a, b) {
+		if (a.length !== b.length) return false;
+		for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+		return true;
+	}
+	function frameKey(T, tint, dark, light) {
+		const K = LOOK_KEY;
+		if (!sameList(K.d, T.d) || !sameList(K.lo, T.lo) || !sameList(K.hi, T.hi) || K.tint !== !!tint || K.dark !== dark || K.light !== light) {
+			Object.assign(K, { d: T.d.slice(), lo: T.lo.slice(), hi: T.hi.slice(), tint: !!tint, dark, light, epoch: K.epoch + 1 });
+		}
+		return K.epoch;
+	}
+	// words: also the Standard row colours (only the CPU Standard path reads them)
+	function cellCache(R, T, tint, dark, light, key, words) {
+		const fresh = R.cKey === key && R.cEpoch === S.colourEpoch;
+		if (fresh && (!words || R.cWords)) return;
+		const n = R.n;
+		if (!fresh) {
+			if (!R.h0) { R.h0 = new Uint8Array(n); R.wo = new Int32Array(n + 1); R.avg = new Float64Array(n * 3); }
+			let total = 0;
+			for (let i = 0; i < n; i++) { const h = visibleHeight(R, i, T); R.h0[i] = h; R.wo[i] = total; total += h; }
+			R.wo[n] = total;
+			for (let i = 0; i < n; i++) {
+				if (!R.h0[i]) continue;
+				const avg = patchAverage(R.x[i], R.y[i], tint), a = i * 3;
+				R.avg[a] = avg[0]; R.avg[a + 1] = avg[1]; R.avg[a + 2] = avg[2];
+			}
+			R.cKey = key; R.cEpoch = S.colourEpoch; R.cWords = false;
+		}
+		if (!words) return;
+		const total = R.wo[n];
+		if (!R.words || R.words.length < total) R.words = new Uint32Array(total);
+		for (let i = 0; i < n; i++) {
+			const h = R.h0[i], a = i * 3, shade = R.shade[i], o = R.wo[i];
+			for (let j = 0; j < h; j++) R.words[o + j] = standardWord(R.avg, a, shade, dark, light, (j + 0.5) / h);
+		}
+		R.cWords = true;
+	}
+
 	// Standard: hard pixels at world resolution, the last blade written wins
 	function drawBladesStandard(t, look, clip, tintOn, displace) {
 		const t0 = performance.now();
 		const { W, area, depth } = S, T = passTable(look);
+		windFrame(t, look);
 		ensureBladeImage(clip.w, clip.h);
 		const words = S.bladeWords;
 		words.fill(0);
 		const tint = tintData(look, tintOn);
 		let written = 0, hidden = 0, blades = 0;
-		const dark = 1 - look.base_dark * 0.45, light = 1 + look.tip_light * 0.45;
+		const dark = 1 - look.base_dark * 0.45, light = 1 + look.tip_light * 0.45, key = frameKey(T, tint, dark, light);
 		const [tx0, tx1, ty0, ty1] = cellRange(clip);
 		for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) {
 			const ci = ty * area.w + tx, R = S.cells[ci];
 			if (!R) continue;
-			const list = displace && S.press ? S.press[ci] : null;
+			cellCache(R, T, tint, dark, light, key, true);
+			const list = displace && S.press ? S.press[ci] : null, H0 = R.h0, WO = R.wo, RW = R.words;
 			for (let i = 0; i < R.n; i++) {
-				const rx = R.x[i], ry = R.y[i], row = R.row[i];
-				const h0 = visibleHeight(R, i, T);
+				const h0 = H0[i];
 				if (!h0) continue;   // hidden by the live density
-				let lean = R.lean[i], sway = windAt(R, i, t, look), h = h0;
+				const rx = R.x[i], ry = R.y[i], row = R.row[i];
+				// a press only shortens a blade, so a blade outside the clip at h0 stays outside: skip its wind
+				if (ry - clip.y < 0 || ry - h0 - clip.y >= clip.h) continue;
+				let lean = R.lean[i], sway = windAt(R, i), h = h0;
 				if (list) { const p = pressBlade(list, rx, ry, lean, sway, h); lean = p.lean; sway = p.sway; h = p.h; }
 				if (ry - clip.y < 0 || ry - h - clip.y >= clip.h) continue;
 				blades++;
-				const avg = patchAverage(rx, ry, tint), shade = R.shade[i];
+				const shade = R.shade[i], o = WO[i];
 				for (let j = 0; j < h; j++) {
 					const py = ry - j, cy = py - clip.y;
 					if (cy < 0 || cy >= clip.h) continue;
@@ -862,9 +938,7 @@ const GrassSim = (() => {
 					const cx = rx + 0.5 + lean * f + sway * f * f, hw = 1 - f;
 					const a = Math.ceil(cx - hw - 0.5), b = Math.floor(cx + hw - 0.5);
 					if (a > b) continue;
-					const k = quantTone(shade * (dark + (light - dark) * f));
-					const cr = Math.round(saturate(avg[0] * k) * BYTE_MAX), cg = Math.round(saturate(avg[1] * k) * BYTE_MAX), cb = Math.round(saturate(avg[2] * k) * BYTE_MAX);
-					const word = (0xff000000 | (cb << 16) | (cg << 8) | cr) >>> 0;
+					const word = h === h0 ? RW[o + j] : standardWord(R.avg, i * 3, shade, dark, light, f);   // a pressed blade's rows are recoloured
 					for (let x = a; x <= b; x++) {
 						const cxp = x - clip.x;
 						if (cxp < 0 || cxp >= clip.w) continue;
@@ -882,19 +956,23 @@ const GrassSim = (() => {
 
 	function ensureLayers(n) {
 		if (!S.lay || S.lay.n !== n) {
-			S.lay = { n, fa: new Float32Array(n), fc: new Uint32Array(n), ba: new Float32Array(n), bc: new Uint32Array(n) };
+			S.lay = { n, fa: new Float32Array(n), fc: new Uint32Array(n), ba: new Float32Array(n), bc: new Uint32Array(n), kept: new Uint8Array(n) };
 		}
 	}
 	// High: output resolution, coverage per output pixel, the last two blades kept per pixel (premultiplied, front over
 	// behind). vis = the output rectangle that is actually drawn (the visible part of the scroll box), in output px.
+	// Walked in REVERSE painter order (HB-0824): the first blade to reach a pixel is the front, the second the behind, and
+	// any later one is skipped before its colour is worked out - the same two blades the forward walk would keep, at a
+	// fraction of the cost where blades overlap. The counters still count every pixel the forward walk writes.
 	function drawBladesHigh(t, look, clip, sc, shape, tintOn, displace, vis) {
 		const t0 = performance.now();
 		const { W, area, depth } = S, sx = sc.sx, sy = sc.sy, T = passTable(look);
+		windFrame(t, look);
 		const vw = vis.w, vh = vis.h;
 		ensureBladeImage(vw, vh);
 		ensureLayers(vw * vh);
-		const Ly = S.lay, words = S.bladeWords, tint = tintData(look, tintOn);
-		Ly.fa.fill(0); Ly.ba.fill(0);
+		const Ly = S.lay, words = S.bladeWords, tint = tintData(look, tintOn), kept = Ly.kept;
+		Ly.fa.fill(0); Ly.ba.fill(0); kept.fill(0);
 		let written = 0, hidden = 0, blades = 0;
 		const dark = 1 - look.base_dark * 0.45, light = 1 + look.tip_light * 0.45;
 		const bw = shape.blade_width * 0.5 * sx, taper = shape.taper, rib = shape.midrib;
@@ -902,22 +980,31 @@ const GrassSim = (() => {
 		const sub = { x: clip.x + Math.floor(vis.x / sx), y: clip.y + Math.floor(vis.y / sy), w: Math.ceil(vw / sx) + 2, h: Math.ceil(vh / sy) + 2 };
 		const [tx0, tx1, ty0, ty1] = cellRange(sub);
 		const x0v = vis.x, y0v = vis.y, x1v = vis.x + vw, y1v = vis.y + vh;
-		for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) {
+		const key = frameKey(T, tint, dark, light);
+		// the depth column of each visible output column: Math.floor((x + 0.5) / sx), once per frame instead of per pixel
+		if (!S.colW || S.colW.length < vw) S.colW = new Int32Array(vw);
+		const colW = S.colW;
+		for (let x = x0v; x < x1v; x++) colW[x - x0v] = Math.floor((x + 0.5) / sx);
+		for (let ty = ty1; ty >= ty0; ty--) for (let tx = tx1; tx >= tx0; tx--) {
 			const ci = ty * area.w + tx, R = S.cells[ci];
 			if (!R) continue;
-			const list = displace && S.press ? S.press[ci] : null;
-			for (let i = 0; i < R.n; i++) {
-				const rx = R.x[i], ry = R.y[i], row = R.row[i];
-				const h0 = visibleHeight(R, i, T);
+			cellCache(R, T, tint, dark, light, key, false);
+			const list = displace && S.press ? S.press[ci] : null, H0 = R.h0, AV = R.avg;
+			for (let i = R.n - 1; i >= 0; i--) {
+				const h0 = H0[i];
 				if (!h0) continue;   // hidden by the live density
-				let lean = R.lean[i], sway = windAt(R, i, t, look), h = h0;
+				const rx = R.x[i], ry = R.y[i], row = R.row[i];
+				// a press only shortens a blade, so a blade above or below the visible rows at h0 stays out: skip its wind
+				const bottom0 = (ry + 1 - clip.y) * sy;
+				if (bottom0 < y0v || bottom0 - h0 * sy > y1v) continue;
+				let lean = R.lean[i], sway = windAt(R, i), h = h0;
 				if (list) { const p = pressBlade(list, rx, ry, lean, sway, h); lean = p.lean; sway = p.sway; h = p.h; }
 				const rootX = (rx + 0.5 - clip.x) * sx, bottom = (ry + 1 - clip.y) * sy, height = h * sy;
 				const leanO = lean * sx, swayO = sway * sx;
 				const reachX = Math.abs(leanO) + Math.abs(swayO) + bw;
 				if (bottom < y0v || bottom - height > y1v || rootX + reachX < x0v || rootX - reachX > x1v) continue;
 				blades++;
-				const avg = patchAverage(rx, ry, tint), shade = R.shade[i];
+				const shade = R.shade[i], a3 = i * 3, avg0 = AV[a3], avg1 = AV[a3 + 1], avg2 = AV[a3 + 2];
 				const r0 = Math.max(y0v, Math.floor(bottom - height)), r1 = Math.min(y1v - 1, Math.ceil(bottom) - 1);
 				for (let r = r0; r <= r1; r++) {
 					const rowCover = saturate(Math.min(r + 1, bottom) - Math.max(r, bottom - height));
@@ -926,21 +1013,25 @@ const GrassSim = (() => {
 					const cx = rootX + leanO * f + swayO * f * f;
 					const hw = bw * Math.pow(1 - f, taper);
 					if (hw <= 0) continue;
-					const k = quantTone(shade * (dark + (light - dark) * f));
-					const cr = saturate(avg[0] * k), cg = saturate(avg[1] * k), cb = saturate(avg[2] * k);
+					let cr = -1, cg = 0, cb = 0;   // the row's tone, worked out only if one of its pixels is kept
 					const xa = Math.max(x0v, Math.floor(cx - hw)), xb = Math.min(x1v - 1, Math.ceil(cx + hw) - 1);
 					const wy = clip.y + Math.floor((r + 0.5) / sy), rowBase = wy * W + clip.x, lr = (r - y0v) * vw - x0v;
 					for (let x = xa; x <= xb; x++) {
 						const cov = saturate(Math.min(x + 1, cx + hw) - Math.max(x, cx - hw)) * rowCover;
 						if (cov <= 0) continue;
-						const d = depth[rowBase + Math.floor((x + 0.5) / sx)];
+						const d = depth[rowBase + colW[x - x0v]];
 						if (d !== NO_OCCLUDER && d > row) { hidden++; continue; }   // a nearer object covers this pixel
+						written++;
+						const idx = lr + x, n = kept[idx];
+						if (n >= 2) continue;   // a nearer front and behind are already kept
+						if (cr < 0) {
+							const k = quantTone(shade * (dark + (light - dark) * f));
+							cr = saturate(avg0 * k); cg = saturate(avg1 * k); cb = saturate(avg2 * k);
+						}
 						const across = saturate(Math.abs(x + 0.5 - cx) / hw), m = 1 + rib * (1 - across * across);
 						const c = (Math.round(saturate(cb * m) * BYTE_MAX) << 16) | (Math.round(saturate(cg * m) * BYTE_MAX) << 8) | Math.round(saturate(cr * m) * BYTE_MAX);
-						const idx = lr + x;
-						Ly.ba[idx] = Ly.fa[idx]; Ly.bc[idx] = Ly.fc[idx];   // the last two blades: the previous front goes behind
-						Ly.fa[idx] = cov; Ly.fc[idx] = c;
-						written++;
+						if (n === 0) { Ly.fa[idx] = cov; Ly.fc[idx] = c; } else { Ly.ba[idx] = cov; Ly.bc[idx] = c; }
+						kept[idx] = n + 1;
 					}
 				}
 			}
@@ -994,6 +1085,7 @@ const GrassSim = (() => {
 		const fields = used.map(fieldOf);   // resolved once: fieldOf builds a string key
 		if (S.tint && S.tintKey === key && !(S.tintDirty && S.tintDirty.size)) return S.tint;
 		const { W, H, area } = S, t0 = performance.now();
+		S.colourEpoch = (S.colourEpoch || 0) + 1;   // the tint changes: so do the blade colours read from it
 		if (S.tint && S.tintKey === key && live) {
 			const g = S.tint.getContext("2d"), d = S.tintImage.data;
 			for (const ci of S.tintDirty) {
@@ -1043,8 +1135,11 @@ const GrassSim = (() => {
 		let stats = null;
 		if (view.blades) {
 			const displace = view.displace !== false;
-			if (high) {
-				stats = drawBladesHigh(t, look, clip, sc, Object.assign({}, HIGH_DEFAULTS, look.high || {}), tintOn, displace, vis);
+			const shape = high ? Object.assign({}, HIGH_DEFAULTS, look.high || {}) : null;
+			if (view.gpu !== false) stats = drawBladesGL(t, look, clip, sc, shape, tintOn, displace, high ? vis : { x: 0, y: 0, w: cw, h: ch });
+			if (stats) ctx.drawImage(G.canvas, high ? vis.x : 0, high ? vis.y : 0);
+			else if (high) {   // no WebGL2 (or ?cpu): the CPU draws
+				stats = drawBladesHigh(t, look, clip, sc, shape, tintOn, displace, vis);
 				ctx.drawImage(S.blades, vis.x, vis.y);
 			} else {
 				stats = drawBladesStandard(t, look, clip, tintOn, displace);
@@ -1061,6 +1156,218 @@ const GrassSim = (() => {
 		if (o.mask || o.roots || o.depth || o.footprint) ctx.drawImage(overlay(o), clip.x, clip.y, clip.w, clip.h, 0, 0, cw, ch);
 		ctx.restore();
 		return stats;
+	}
+
+	// ---- GPU blades (HB-0824) ---------------------------------------------------------------------------------------------
+	// WebGL2, one instanced quad per blade: the wind, the press, the row test and the depth test run in the shaders, so a
+	// frame costs the CPU a few draw calls per tile cell. The bake stays on the CPU and is untouched (the client ports it bit
+	// for bit); only the drawing moves. Standard writes the same hard pixels, last blade wins (the GPU keeps draw order).
+	// High blends every blade's coverage in painter order ("over") where the CPU kept only the last two, and the wind is
+	// float32: close, not identical (README sect. 5). ?cpu on the page URL draws on the CPU for comparison.
+	const TAU = Math.PI * 2;
+	const GL_STATIC = 12, GL_DYNAMIC = 6;   // floats per blade: baked (x y row lean | ph sw gm fk | wave gust shade -), look (rgb | h0 strength push)
+	const G = { tried: false, gl: null, canvas: null };
+	const GL_VS = `#version 300 es
+		precision highp float;
+		layout(location = 0) in vec2 corner;
+		layout(location = 1) in vec4 s0;
+		layout(location = 2) in vec4 s1;
+		layout(location = 3) in vec4 s2;
+		layout(location = 4) in vec3 d0;
+		layout(location = 5) in vec3 d1;
+		uniform vec4 uWind;    // wave, gust, flutter, flicker slow (radians, reduced mod 2 pi)
+		uniform vec2 uWind2;   // flicker fast, gust gain
+		uniform vec4 uClip;    // clip x, y (area px); vis x, y (output px)
+		uniform vec4 uOut;     // sx, sy, canvas w, h
+		uniform float uReach;  // world px a blade's row can sit beside its root, beyond lean and sway
+		flat out vec4 vRoot;   // x, y, row, h
+		flat out vec4 vBlade;  // lean, sway, shade, -
+		flat out vec3 vAvg;
+		void main() {
+			float h = d1.x;
+			if (h < 1.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }   // hidden by the live density
+			float wave = sin(uWind.x - s2.x + s1.x * 0.35);
+			float g = max(0.0, sin(uWind.y - s2.y));
+			float gust = g > 0.0 ? uWind2.y * pow(g, ${GUST_SHARPNESS}.0) * s1.z : 0.0;
+			float flutter = ${FLUTTER_SHARE} * sin(uWind.z + s1.x);
+			float flick = 0.0;
+			if (s1.w >= 0.0) flick = pow(max(0.0, sin(uWind.w + s1.w * 977.0)), ${FLICKER_POW}.0) * sin(uWind2.x + s1.w * 61.0) * ${FLICKER_PX};
+			float sway = s1.y * (0.55 * wave + gust + flutter) + flick, lean = s0.w;
+			if (d1.y > 0.0) { sway *= 1.0 - d1.y; lean += d1.z; h = max(1.0, floor(h * (1.0 - d1.y * ${PRESS_HEIGHT_SHRINK}) + 0.5)); }
+			// lean * f + sway * f * f over f in 0..1 stays within these (f * f <= f), plus the blade's half width
+			float left = min(0.0, lean) + min(0.0, sway) - uReach, right = max(0.0, lean) + max(0.0, sway) + uReach;
+			vec2 lo = vec2(s0.x + 0.5 + left, s0.y + 1.0 - h), hi = vec2(s0.x + 0.5 + right, s0.y + 1.0);
+			vec2 p = (mix(lo, hi, corner) - uClip.xy) * uOut.xy - uClip.zw;
+			gl_Position = vec4(p.x / uOut.z * 2.0 - 1.0, 1.0 - p.y / uOut.w * 2.0, 0.0, 1.0);
+			vRoot = vec4(s0.x, s0.y, s0.z, h); vBlade = vec4(lean, sway, s2.z, 0.0); vAvg = d0;
+		}`;
+	const GL_FS = `#version 300 es
+		precision highp float;
+		precision highp sampler2D;
+		uniform sampler2D uDepth;   // the occluder row per area px, -1 = none
+		uniform vec4 uClip;
+		uniform vec4 uOut;
+		uniform vec2 uTone;         // dark, light
+		uniform vec4 uShape;        // high (0 / 1), half blade width in output px, taper, midrib
+		flat in vec4 vRoot;
+		flat in vec4 vBlade;
+		flat in vec3 vAvg;
+		out vec4 colour;
+		float quantTone(float v) { return floor(clamp(v, 0.0, ${TONE_MAX}) / ${TONE_MAX} * 255.0 + 0.5) / 255.0 * ${TONE_MAX}; }
+		vec3 bytes(vec3 c) { return floor(clamp(c, 0.0, 1.0) * 255.0 + 0.5) / 255.0; }
+		bool occluded(ivec2 p) { float d = texelFetch(uDepth, p, 0).r; return d != ${NO_OCCLUDER}.0 && d > vRoot.z; }
+		void main() {
+			vec2 o = vec2(floor(gl_FragCoord.x), floor(uOut.w - gl_FragCoord.y)) + uClip.zw;   // output px from the clip origin
+			float h = vRoot.w, lean = vBlade.x, sway = vBlade.y, shade = vBlade.z;
+			if (uShape.x < 0.5) {
+				// Standard: row j of the blade covers column x iff x + 0.5 lies in [cx - hw, cx + hw]
+				float px = o.x + uClip.x, py = o.y + uClip.y, j = vRoot.y - py;
+				if (j < 0.0 || j >= h) discard;
+				float f = (j + 0.5) / h, cx = vRoot.x + 0.5 + lean * f + sway * f * f, hw = 1.0 - f;
+				if (px < ceil(cx - hw - 0.5) || px > floor(cx + hw - 0.5)) discard;
+				if (occluded(ivec2(px, py))) discard;
+				colour = vec4(bytes(vAvg * quantTone(shade * (uTone.x + (uTone.y - uTone.x) * f))), 1.0);
+				return;
+			}
+			// High: coverage per output px, the midrib brightening the blade's centre line
+			float sx = uOut.x, sy = uOut.y, rootX = (vRoot.x + 0.5 - uClip.x) * sx, bottom = (vRoot.y + 1.0 - uClip.y) * sy, height = h * sy;
+			float rowCover = clamp(min(o.y + 1.0, bottom) - max(o.y, bottom - height), 0.0, 1.0);
+			if (rowCover <= 0.0) discard;
+			float f = clamp((bottom - (o.y + 0.5)) / height, 0.0, 1.0);
+			float cx = rootX + lean * sx * f + sway * sx * f * f, hw = uShape.y * pow(1.0 - f, uShape.z);
+			if (hw <= 0.0) discard;
+			float cov = clamp(min(o.x + 1.0, cx + hw) - max(o.x, cx - hw), 0.0, 1.0) * rowCover;
+			if (cov <= 0.0) discard;
+			if (occluded(ivec2(uClip.x + floor((o.x + 0.5) / sx), uClip.y + floor((o.y + 0.5) / sy)))) discard;
+			float across = clamp(abs(o.x + 0.5 - cx) / hw, 0.0, 1.0);
+			vec3 c = clamp(vAvg * quantTone(shade * (uTone.x + (uTone.y - uTone.x) * f)), 0.0, 1.0);
+			colour = vec4(bytes(c * (1.0 + uShape.w * (1.0 - across * across))) * cov, cov);   // premultiplied
+		}`;
+	// a lost context keeps the canvas: the restore builds the program again and every cell's buffers on next use
+	// (G.gen tells a cell its handles belong to the dead context)
+	function glSetup() {
+		G.tried = true;
+		const canvas = G.canvas || document.createElement("canvas");
+		if (!G.canvas) {
+			canvas.addEventListener("webglcontextlost", e => { e.preventDefault(); G.gl = null; });
+			canvas.addEventListener("webglcontextrestored", () => { G.tried = false; G.gen = (G.gen || 0) + 1; G.depthOf = null; VERSION++; });
+		}
+		const gl = canvas.getContext("webgl2", { alpha: true, premultipliedAlpha: true, antialias: false, depth: false, stencil: false });
+		if (!gl) return null;
+		const shader = (type, src) => {
+			const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+			if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error("grass shader: " + gl.getShaderInfoLog(s));
+			return s;
+		};
+		const prog = gl.createProgram();
+		gl.attachShader(prog, shader(gl.VERTEX_SHADER, GL_VS)); gl.attachShader(prog, shader(gl.FRAGMENT_SHADER, GL_FS));
+		gl.linkProgram(prog);
+		if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error("grass program: " + gl.getProgramInfoLog(prog));
+		const u = {};
+		for (const name of ["uWind", "uWind2", "uClip", "uOut", "uReach", "uDepth", "uTone", "uShape"]) u[name] = gl.getUniformLocation(prog, name);
+		const corners = gl.createBuffer();
+		gl.bindBuffer(gl.ARRAY_BUFFER, corners);
+		gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW);
+		Object.assign(G, { gl, canvas, prog, u, corners, depthTex: gl.createTexture(), depthOf: null, maxTexture: gl.getParameter(gl.MAX_TEXTURE_SIZE), gen: G.gen || 0 });
+		return gl;
+	}
+	function glReady() {
+		if (!G.tried) {
+			try { glSetup(); } catch (e) { console.warn(e.message + " - drawing the grass on the CPU"); G.gl = null; }
+		}
+		return G.gl && !G.gl.isContextLost() ? G.gl : null;
+	}
+	function glFree(R) {
+		if (!R || !R.glVao) return;
+		if (G.gl && R.glGen === G.gen && !G.gl.isContextLost()) { G.gl.deleteVertexArray(R.glVao); G.gl.deleteBuffer(R.glStatic); G.gl.deleteBuffer(R.glDynamic); }
+		R.glVao = null;
+	}
+	// a cell's buffers: the baked attributes once, the look-dependent ones when the heights, colours or press change
+	function glCell(R, ci, T, tint, dark, light, key, list) {
+		const gl = G.gl;
+		cellCache(R, T, tint, dark, light, key, false);
+		if (R.glVao && R.glGen !== G.gen) R.glVao = null;   // made in a context that was lost: its handles are dead
+		if (!R.glVao) {
+			R.glGen = G.gen;
+			const n = R.n, s = new Float32Array(n * GL_STATIC);
+			for (let i = 0; i < n; i++) {
+				const o = i * GL_STATIC;
+				s[o] = R.x[i]; s[o + 1] = R.y[i]; s[o + 2] = R.row[i]; s[o + 3] = R.lean[i];
+				s[o + 4] = R.ph[i]; s[o + 5] = R.sw[i]; s[o + 6] = R.gm[i]; s[o + 7] = R.fk[i];
+				s[o + 8] = R.wave[i]; s[o + 9] = R.gust[i]; s[o + 10] = R.shade[i];
+			}
+			R.glVao = gl.createVertexArray(); gl.bindVertexArray(R.glVao);
+			gl.bindBuffer(gl.ARRAY_BUFFER, G.corners);
+			gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+			R.glStatic = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, R.glStatic); gl.bufferData(gl.ARRAY_BUFFER, s, gl.STATIC_DRAW);
+			for (let k = 0; k < 3; k++) {
+				gl.enableVertexAttribArray(1 + k); gl.vertexAttribPointer(1 + k, 4, gl.FLOAT, false, GL_STATIC * 4, k * 16); gl.vertexAttribDivisor(1 + k, 1);
+			}
+			R.glDynamic = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, R.glDynamic); gl.bufferData(gl.ARRAY_BUFFER, n * GL_DYNAMIC * 4, gl.DYNAMIC_DRAW);
+			for (let k = 0; k < 2; k++) {
+				gl.enableVertexAttribArray(4 + k); gl.vertexAttribPointer(4 + k, 3, gl.FLOAT, false, GL_DYNAMIC * 4, k * 12); gl.vertexAttribDivisor(4 + k, 1);
+			}
+			R.glLook = -1;
+		}
+		const press = list ? S.pressEpoch : -1, reach = list ? S.pressReach : -1;
+		if (R.glLook !== key || R.glColour !== R.cEpoch || R.glPress !== press || R.glReach !== reach) {
+			const n = R.n, d = R.glData || (R.glData = new Float32Array(n * GL_DYNAMIC));
+			for (let i = 0; i < n; i++) {
+				const o = i * GL_DYNAMIC;
+				d[o] = R.avg[i * 3]; d[o + 1] = R.avg[i * 3 + 1]; d[o + 2] = R.avg[i * 3 + 2]; d[o + 3] = R.h0[i];
+				if (list && R.h0[i]) { pressForce(list, R.x[i], R.y[i], R.lean[i]); d[o + 4] = FORCE.strength; d[o + 5] = FORCE.push; } else { d[o + 4] = 0; d[o + 5] = 0; }
+			}
+			gl.bindBuffer(gl.ARRAY_BUFFER, R.glDynamic); gl.bufferSubData(gl.ARRAY_BUFFER, 0, d);
+			R.glLook = key; R.glColour = R.cEpoch; R.glPress = press; R.glReach = reach;
+		}
+		return R.glVao;
+	}
+	// draws the blades of the clip on the GPU canvas (out = output rectangle: w, h at vis x, y); null = no WebGL2
+	function drawBladesGL(t, look, clip, sc, shape, tintOn, displace, out) {
+		const gl = glReady();
+		if (!gl) return null;
+		if (S.W > G.maxTexture || S.H > G.maxTexture) {   // the occluder rows would not fit one texture: the CPU draws
+			if (G.tooBig !== S.depth) { G.tooBig = S.depth; console.warn("grass: area " + S.W + " x " + S.H + " px exceeds MAX_TEXTURE_SIZE " + G.maxTexture + " - drawing the grass on the CPU"); }
+			return null;
+		}
+		const t0 = performance.now(), high = !!shape;
+		const { area } = S, T = passTable(look), tint = tintData(look, tintOn);
+		const dark = 1 - look.base_dark * 0.45, light = 1 + look.tip_light * 0.45, key = frameKey(T, tint, dark, light);
+		if (G.canvas.width !== out.w || G.canvas.height !== out.h) { G.canvas.width = out.w; G.canvas.height = out.h; }
+		gl.viewport(0, 0, out.w, out.h);
+		gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+		gl.useProgram(G.prog);
+		if (G.depthOf !== S.depth) {   // a new area: its occluder rows as a float texture
+			gl.bindTexture(gl.TEXTURE_2D, G.depthTex);
+			gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+			gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+			gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+			gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32F, S.W, S.H, 0, gl.RED, gl.FLOAT, S.depth);
+			G.depthOf = S.depth;
+		}
+		gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, G.depthTex); gl.uniform1i(G.u.uDepth, 0);
+		windFrame(t, look);
+		gl.uniform4f(G.u.uWind, WIND.wave % TAU, WIND.gust % TAU, WIND.flutter % TAU, WIND.slow % TAU);
+		gl.uniform2f(G.u.uWind2, WIND.fast % TAU, WIND.gain);
+		gl.uniform4f(G.u.uClip, clip.x, clip.y, out.x, out.y);
+		gl.uniform4f(G.u.uOut, sc.sx, sc.sy, out.w, out.h);
+		gl.uniform2f(G.u.uTone, dark, light);
+		const halfWidth = high ? shape.blade_width * 0.5 : 1;
+		gl.uniform1f(G.u.uReach, halfWidth + 1);
+		gl.uniform4f(G.u.uShape, high ? 1 : 0, halfWidth * sc.sx, high ? shape.taper : 1, high ? shape.midrib : 0);
+		if (high) { gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); } else gl.disable(gl.BLEND);
+		const sub = high ? { x: clip.x + Math.floor(out.x / sc.sx), y: clip.y + Math.floor(out.y / sc.sy), w: Math.ceil(out.w / sc.sx) + 2, h: Math.ceil(out.h / sc.sy) + 2 } : clip;
+		const [tx0, tx1, ty0, ty1] = cellRange(sub);
+		let blades = 0;
+		for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) {
+			const ci = ty * area.w + tx, R = S.cells[ci];
+			if (!R) continue;
+			gl.bindVertexArray(glCell(R, ci, T, tint, dark, light, key, displace && S.press ? S.press[ci] : null));
+			gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, R.n);
+			blades += R.n;
+		}
+		gl.bindVertexArray(null);
+		return { ms: performance.now() - t0, written: null, hidden: null, blades, w: out.w, h: out.h, gpu: true };
 	}
 
 	function overlay(o) {
@@ -1152,5 +1459,6 @@ const GrassSim = (() => {
 		for (let p = 0; p < open.length; p++) open[p] = (onDense ? S.dense[p] : S.mask[p]) && !S.blockedTile[(((p / W) | 0) / TILE | 0) * area.w + ((p % W) / TILE | 0)] ? 1 : 0;
 		return { W, H: S.H, grow: F.grow, open, ms: performance.now() - t0, reach: connectedReach(pass) };
 	}
-	return { setArea, setMasks, updateTiles, bake, frame, outputSize, HIGH_DEFAULTS, setPush, info, ready, world, size, hash, clumpAt, mapSeed, stats, warmFields, baldField };
+	function version() { return VERSION; }
+	return { version, setArea, setMasks, updateTiles, bake, frame, outputSize, HIGH_DEFAULTS, setPush, info, ready, world, size, hash, clumpAt, mapSeed, stats, warmFields, baldField };
 })();
