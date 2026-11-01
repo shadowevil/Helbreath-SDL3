@@ -11,6 +11,7 @@
 
 **Changed**
 - Tree wind v2 (`tiles.hba`): the 19 wind trees' `sprites/trees/<id>/00` sheets go from 6 to 12 frames (the user's v2 strips, re-rendered once, matched to current displays by pixels including the HB-0809 renumbers 1, 2, 10, 49, 50, 51); each frame table is 12 equal cells with the old pivot; `data/object_animations.json` rows become `frame_count` 12 at 8.0 fps, the same 1.5 s loop. Stumps unchanged; no code change.
+- HB-0818: grass bake input is built on the bake workers; `request_bake` copies only the tile window round the chunk (`grass_tiles::window_for`, `tile_window`). Measured Debug, five GM teleports: worst work frame 85 -> 59 ms, main-thread grass worst 76 -> 38 ms, bake-input copy 4.9 -> 0.16 ms per chunk; Release after: worst 12.7 ms, 0 of 3928 frames over 16.7 ms. A Debug-only `build_runs` stall (25-35 ms while workers bake, 0.4 ms in Release) remains. New `DEF_CLAUDE_TESTING` frame marks for grass bake requests, GPU uploads, receives, `build_runs` and the draw. `grass_timing` updated to the new call.
 - HB-0817: vendored hba-lib 0fb5e8c (was d323be6). A zero-length encrypted entry no longer decrypts under any key (HBA-0060). Adds `archive::verify_key()` and `wrong_key_error` (no game caller). `hba.pdb` / `zstd.pdb` ship beside the libs, so the client and `map_timing` link with 0 LNK4099 (was 68). No format or layout change; `hbacli verify` passes on all 7 deployed archives (7289 entries); `map_timing` Debug and Release unchanged (ratios 0.93-1.01, ranges overlap). `external/hba/refresh.md` updated.
 
 ### Server

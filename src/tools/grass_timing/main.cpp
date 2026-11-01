@@ -152,7 +152,7 @@ namespace hb::tools
 				{
 					const auto t0 = clock_type::now();
 					const client::grass_bake::bake_input input =
-						table.bake_input_for(cx, cy, map.tile_id, map.width, map.height, seed, scaled);
+						table.bake_input_for(cx, cy, table.window_for(cx, cy, map.tile_id, map.width, map.height, scaled), seed, scaled);
 					const client::grass_bake::bake_output output = client::grass_bake::bake(input);
 					const double spent = elapsed_ms(t0, clock_type::now());
 					pass_total += spent;

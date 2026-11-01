@@ -1,0 +1,23 @@
+{
+  "id": "HB-0818",
+  "summary": "FPS drops below 30 for a while after a map change or teleport (grass/water chunk bakes)",
+  "status": "in_review",
+  "severity": "high",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    4,
+    2
+  ],
+  "author": "user",
+  "created": "2026-11-01T01:18:38Z",
+  "updated": "2026-11-01T02:06:36Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0816"
+    ]
+  },
+  "body": ""
+}

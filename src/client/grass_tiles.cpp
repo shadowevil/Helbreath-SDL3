@@ -441,8 +441,48 @@ namespace hb::client
 		return out;
 	}
 
-	void grass_tiles::fill_halo(grass_bake::bake_input& input, std::span<const std::uint16_t> tile_ids, int map_width,
-	                            int map_height, std::span<const std::uint8_t> walls) const
+	grass_tiles::tile_window grass_tiles::window_for(int chunk_x, int chunk_y, std::span<const std::uint16_t> tile_ids,
+	                                                 int map_width, int map_height, const grass_bake::look& scaled,
+	                                                 std::span<const std::uint8_t> walls) const
+	{
+		const grass_bake::bald_halo halo = grass_bake::bald_halo_of(scaled);
+		// the bake's padded region, and a connected pass's halo where it reaches further (bake_input_for, fill_halo)
+		const int reach_x = std::max(grass_bake::region_pad_px, halo.x_px);
+		const int reach_y = std::max(grass_bake::region_pad_px, halo.y_px);
+		const int left = std::max(0, chunk_x * grass_bake::chunk_px - reach_x);
+		const int top = std::max(0, chunk_y * grass_bake::chunk_px - reach_y);
+		const int right = std::min(map_width * tile_px, (chunk_x + 1) * grass_bake::chunk_px + reach_x);
+		const int bottom = std::min(map_height * tile_px, (chunk_y + 1) * grass_bake::chunk_px + reach_y);
+		tile_window window;
+		window.map_width = map_width;
+		window.map_height = map_height;
+		window.left = left / tile_px;
+		window.top = top / tile_px;
+		window.width = std::max(0, std::min(map_width, (right + tile_px - 1) / tile_px) - window.left);
+		window.height = std::max(0, std::min(map_height, (bottom + tile_px - 1) / tile_px) - window.top);
+		// the walls only matter to a connected pass, so without one the window carries none
+		const bool with_walls = halo.x_px > 0 && !walls.empty();
+		const auto tiles = static_cast<std::size_t>(window.width) * window.height;
+		window.ids.reserve(tiles);
+		if (with_walls)
+		{
+			window.walls.reserve(tiles);
+		}
+		for (int y = window.top; y < window.top + window.height; ++y)
+		{
+			const std::size_t row = static_cast<std::size_t>(y) * map_width + window.left;
+			window.ids.insert(window.ids.end(), tile_ids.begin() + static_cast<std::ptrdiff_t>(row),
+			                  tile_ids.begin() + static_cast<std::ptrdiff_t>(row + window.width));
+			if (with_walls)
+			{
+				window.walls.insert(window.walls.end(), walls.begin() + static_cast<std::ptrdiff_t>(row),
+				                    walls.begin() + static_cast<std::ptrdiff_t>(row + window.width));
+			}
+		}
+		return window;
+	}
+
+	void grass_tiles::fill_halo(grass_bake::bake_input& input, const tile_window& tiles) const
 	{
 		const grass_bake::bald_halo halo = grass_bake::bald_halo_of(input.grass_look);
 		if (halo.x_px == 0)
@@ -455,22 +495,22 @@ namespace hb::client
 		const int bottom = std::min(input.map_height_px, (input.chunk_y + 1) * grass_bake::chunk_px + halo.y_px);
 		input.halo_tile_x = left / tile_px;
 		input.halo_tile_y = top / tile_px;
-		input.halo_width = std::max(0, std::min(map_width, (right + tile_px - 1) / tile_px) - input.halo_tile_x);
-		input.halo_height = std::max(0, std::min(map_height, (bottom + tile_px - 1) / tile_px) - input.halo_tile_y);
-		const auto tiles = static_cast<std::size_t>(input.halo_width) * input.halo_height;
-		input.halo_mask_of.assign(tiles, grass_bake::halo_no_mask);
-		input.halo_walls.assign(tiles, 0);
+		input.halo_width = std::max(0, std::min(tiles.map_width, (right + tile_px - 1) / tile_px) - input.halo_tile_x);
+		input.halo_height = std::max(0, std::min(tiles.map_height, (bottom + tile_px - 1) / tile_px) - input.halo_tile_y);
+		const auto halo_tiles = static_cast<std::size_t>(input.halo_width) * input.halo_height;
+		input.halo_mask_of.assign(halo_tiles, grass_bake::halo_no_mask);
+		input.halo_walls.assign(halo_tiles, 0);
 		// each distinct tile's rows copied once
 		std::unordered_map<std::uint16_t, std::uint16_t> copied;
 		for (int ty = 0; ty < input.halo_height; ++ty)
 		{
 			for (int tx = 0; tx < input.halo_width; ++tx)
 			{
-				const std::size_t map_at =
-					static_cast<std::size_t>(input.halo_tile_y + ty) * map_width + (input.halo_tile_x + tx);
+				const int map_x = input.halo_tile_x + tx;
+				const int map_y = input.halo_tile_y + ty;
 				const std::size_t at = static_cast<std::size_t>(ty) * input.halo_width + tx;
-				input.halo_walls[at] = map_at < walls.size() && walls[map_at] != 0 ? 1 : 0;
-				const std::uint16_t tile_id = tile_ids[map_at];
+				input.halo_walls[at] = tiles.walled(map_x, map_y) ? 1 : 0;
+				const std::uint16_t tile_id = tiles.id_at(map_x, map_y);
 				const auto found = m_tiles.find(tile_id);
 				if (found == m_tiles.end())
 				{
@@ -491,16 +531,14 @@ namespace hb::client
 		}
 	}
 
-	grass_bake::bake_input grass_tiles::bake_input_for(int chunk_x, int chunk_y, std::span<const std::uint16_t> tile_ids,
-	                                                   int map_width, int map_height, std::int64_t map_seed,
-	                                                   const grass_bake::look& scaled,
-	                                                   std::span<const std::uint8_t> walls) const
+	grass_bake::bake_input grass_tiles::bake_input_for(int chunk_x, int chunk_y, const tile_window& tiles,
+	                                                   std::int64_t map_seed, const grass_bake::look& scaled) const
 	{
 		grass_bake::bake_input input;
 		input.chunk_x = chunk_x;
 		input.chunk_y = chunk_y;
-		input.map_width_px = map_width * tile_px;
-		input.map_height_px = map_height * tile_px;
+		input.map_width_px = tiles.map_width * tile_px;
+		input.map_height_px = tiles.map_height * tile_px;
 		input.region_x = std::max(0, chunk_x * grass_bake::chunk_px - grass_bake::region_pad_px);
 		input.region_y = std::max(0, chunk_y * grass_bake::chunk_px - grass_bake::region_pad_px);
 		const int right = std::min(input.map_width_px, (chunk_x + 1) * grass_bake::chunk_px + grass_bake::region_pad_px);
@@ -520,7 +558,7 @@ namespace hb::client
 			{
 				const int tile_x = x / tile_px;
 				const int run_end = std::min(right, (tile_x + 1) * tile_px);
-				const auto found = m_tiles.find(tile_ids[static_cast<std::size_t>(tile_y) * map_width + tile_x]);
+				const auto found = m_tiles.find(tiles.id_at(tile_x, tile_y));
 				if (found != m_tiles.end())
 				{
 					const std::uint32_t grass = found->second.grass[row_in_tile];
@@ -536,7 +574,7 @@ namespace hb::client
 				x = run_end;
 			}
 		}
-		fill_halo(input, tile_ids, map_width, map_height, walls);
+		fill_halo(input, tiles);
 		return input;
 	}
 

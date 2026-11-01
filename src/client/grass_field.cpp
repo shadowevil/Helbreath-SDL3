@@ -1,5 +1,6 @@
 #include "grass_field.h"
 
+#include "frame_timing.h" // HB-0818: the frame's grass work, under DEF_CLAUDE_TESTING
 #include "grass_tiles.h"
 
 #include "shared/game/map_file.h"
@@ -42,6 +43,15 @@ namespace hb::client
 		{
 			return static_cast<float>(std::fmod(seconds * rate, two_pi));
 		}
+
+#ifdef DEF_CLAUDE_TESTING
+		// HB-0818: the microseconds since `start`, noted into the frame it lands on so a spike names it
+		void note_us(frame_mark mark, clock::time_point start)
+		{
+			const auto spent = std::chrono::duration_cast<std::chrono::microseconds>(clock::now() - start);
+			frame_timing::get().note(mark, static_cast<std::uint32_t>(spent.count()));
+		}
+#endif
 	}
 
 	void grass_field::clear()
@@ -268,14 +278,23 @@ namespace hb::client
 		{
 			return;
 		}
-		// the job's input is copied out here (the mask around the chunk, about 80 KB, and with a connected bald pass
-		// the tiles and walls round it), so the worker never reads the map the frame owns
-		grass_bake::bake_input input =
-			m_table->bake_input_for(chunk_x, chunk_y, m_tile_id, m_width, m_height, m_map_seed, m_look, m_bald_walls);
+		// HB-0818: only the map tiles round the chunk are copied here (a few hundred bytes), so the worker never reads the
+		// map the frame owns; the per-pixel input (about 80 KB) is built on the worker, off the frame
+#ifdef DEF_CLAUDE_TESTING
+		const clock::time_point input_start = clock::now();
+#endif
+		grass_tiles::tile_window tiles =
+			m_table->window_for(chunk_x, chunk_y, m_tile_id, m_width, m_height, m_look, m_bald_walls);
+#ifdef DEF_CLAUDE_TESTING
+		frame_timing::get().note(frame_mark::grass_bake_inputs);
+		note_us(frame_mark::grass_bake_input_us, input_start);
+#endif
 		m_pending.insert(key);
 		const std::uint64_t generation = m_generation.load();
+		// the table is the session's, read once and never written again, so the worker may read it
 		m_workers.submit(
-			[this, key, generation, job = std::move(input)]()
+			[this, key, generation, chunk_x, chunk_y, table = m_table, seed = m_map_seed, look = m_look,
+			 window = std::move(tiles)]()
 			{
 				// queued before a map change or grass turned off: skip the work, nobody waits for it
 				if (m_generation.load() != generation)
@@ -288,7 +307,8 @@ namespace hb::client
 				done.generation = generation;
 				try
 				{
-					grass_bake::bake_output output = grass_bake::bake(job);
+					grass_bake::bake_output output =
+						grass_bake::bake(table->bake_input_for(chunk_x, chunk_y, window, seed, look));
 					// in the GPU's layout here, off the frame
 					done.blades.reserve(output.blades.size());
 					for (const grass_bake::blade& made : output.blades)
@@ -395,7 +415,13 @@ namespace hb::client
 			target.forget_grass_chunks();
 			m_gpu_stale = false;
 		}
+#ifdef DEF_CLAUDE_TESTING
+		const clock::time_point receive_start = clock::now();
+#endif
 		upload_finished(target);
+#ifdef DEF_CLAUDE_TESTING
+		note_us(frame_mark::grass_receive_us, receive_start);
+#endif
 		int width = 0;
 		int height = 0;
 		target.world_layer_size(width, height);
@@ -459,6 +485,9 @@ namespace hb::client
 			}
 		}
 		// then the view's missing chunks at once, and a few of the ring's
+#ifdef DEF_CLAUDE_TESTING
+		const clock::time_point upload_start = clock::now();
+#endif
 		std::size_t sent = 0;
 		for (const int key : m_visible)
 		{
@@ -482,6 +511,11 @@ namespace hb::client
 			}
 		}
 #ifdef DEF_CLAUDE_TESTING
+		if (sent + ring_sent > 0)
+		{
+			frame_timing::get().note(frame_mark::grass_gpu_uploads, static_cast<std::uint32_t>(sent + ring_sent));
+			note_us(frame_mark::grass_gpu_upload_us, upload_start);
+		}
 		const clock::time_point start = clock::now();
 #endif
 		if (!m_visible.empty())
@@ -490,6 +524,7 @@ namespace hb::client
 		}
 #ifdef DEF_CLAUDE_TESTING
 		m_stats.prepare_ms = ms_since(start);
+		note_us(frame_mark::grass_runs_us, start);
 		m_stats.blades = m_run_blades;
 		m_stats.runs = m_runs.size();
 		m_stats.chunks = m_visible.size();
@@ -646,6 +681,9 @@ namespace hb::client
 
 	void grass_field::draw_blades(renderer& target, int view_tile_y, int depth_bias, grass_quality quality)
 	{
+#ifdef DEF_CLAUDE_TESTING
+		const clock::time_point draw_start = clock::now();
+#endif
 		if (!m_runs.empty())
 		{
 			const grass_bake::look_globals& globals = m_look.globals;
@@ -687,6 +725,9 @@ namespace hb::client
 			// nothing drawn (no depth stamp this frame) is nothing owed: the next frame builds its own
 			static_cast<void>(target.draw_grass(pass));
 		}
+#ifdef DEF_CLAUDE_TESTING
+		note_us(frame_mark::grass_draw_us, draw_start);
+#endif
 		evict_unused();
 	}
 

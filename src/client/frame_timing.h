@@ -74,8 +74,15 @@ namespace hb::client
 		blend_mark,         // ... the mark blend (HB-0745: a dropped item in the depth stamp)
 		press_shapes_built, // HB-0748: grass press fields built (a body's contact shape seen for the first time)
 		press_shape_us,     // ... and the microseconds those builds took
+		grass_bake_inputs,  // HB-0818: grass bake jobs queued (their tile window copied out on the frame)
+		grass_bake_input_us, // ... and the microseconds those copies took
+		grass_gpu_uploads,  // HB-0818: grass chunks staged for the GPU
+		grass_gpu_upload_us, // ... and the microseconds the staging took
+		grass_draw_us,      // HB-0818: the blade pass's CPU side (draw_blades)
+		grass_receive_us,   // HB-0818: finished bakes taken in (upload_finished)
+		grass_runs_us,      // HB-0818: the frame's runs built (build_runs)
 	};
-	inline constexpr std::size_t frame_mark_count = static_cast<std::size_t>(frame_mark::press_shape_us) + 1;
+	inline constexpr std::size_t frame_mark_count = static_cast<std::size_t>(frame_mark::grass_runs_us) + 1;
 
 	[[nodiscard]] std::string_view frame_section_name(frame_section section);
 	[[nodiscard]] std::string_view frame_mark_name(frame_mark mark);

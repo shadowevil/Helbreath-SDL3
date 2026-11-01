@@ -10,6 +10,9 @@
   **New Account page** (or over the wire: `account_create_request` / `character_create_request`) only when the
   PM says the pool is exhausted, and say so in your report. Passwords are hashed, so an existing account's
   cannot be recovered. Never touch `ShadowEvil` if it exists - it is the user's.
+- **Every pool character is a GM** (user, 2026-10-31: "Any bot can have GM - since we are in debug, bots can only
+  exist in debug, so no harm"): `accounts.is_gm_available = 1` and `character_roles.role_level` 50 (Pool07: 100),
+  so the whole GM command set (teleport, `/spawn`, ...) works. A re-provisioned pool account gets the same grant.
 - **Kits are retired** (HB-0732, 2026-10-23): the test-kit and item-granting fixtures are gone, and the pool
   characters are not kitted. After entering the world, equip your character with the **bot chat commands**.
   A client driven by an MCP agent is flagged as a bot (HB-0723, Debug builds only); on a Debug world server a

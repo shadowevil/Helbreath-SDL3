@@ -114,6 +114,20 @@ namespace hb::client
 			return "press_shapes_built";
 		case frame_mark::press_shape_us:
 			return "press_shape_us";
+		case frame_mark::grass_bake_inputs:
+			return "grass_bake_inputs";
+		case frame_mark::grass_bake_input_us:
+			return "grass_bake_input_us";
+		case frame_mark::grass_gpu_uploads:
+			return "grass_gpu_uploads";
+		case frame_mark::grass_gpu_upload_us:
+			return "grass_gpu_upload_us";
+		case frame_mark::grass_draw_us:
+			return "grass_draw_us";
+		case frame_mark::grass_receive_us:
+			return "grass_receive_us";
+		case frame_mark::grass_runs_us:
+			return "grass_runs_us";
 		default:
 			return "unknown";
 		}
