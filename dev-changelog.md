@@ -11,6 +11,7 @@
 
 **Changed**
 - Tree wind v2 (`tiles.hba`): the 19 wind trees' `sprites/trees/<id>/00` sheets go from 6 to 12 frames (the user's v2 strips, re-rendered once, matched to current displays by pixels including the HB-0809 renumbers 1, 2, 10, 49, 50, 51); each frame table is 12 equal cells with the old pivot; `data/object_animations.json` rows become `frame_count` 12 at 8.0 fps, the same 1.5 s loop. Stumps unchanged; no code change.
+- HB-0817: vendored hba-lib 0fb5e8c (was d323be6). A zero-length encrypted entry no longer decrypts under any key (HBA-0060). Adds `archive::verify_key()` and `wrong_key_error` (no game caller). `hba.pdb` / `zstd.pdb` ship beside the libs, so the client and `map_timing` link with 0 LNK4099 (was 68). No format or layout change; `hbacli verify` passes on all 7 deployed archives (7289 entries); `map_timing` Debug and Release unchanged (ratios 0.93-1.01, ranges overlap). `external/hba/refresh.md` updated.
 
 ### Server
 
