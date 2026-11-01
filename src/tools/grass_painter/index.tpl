@@ -37,13 +37,10 @@
 					<button data-v="area" aria-pressed="true" title="A">Area</button>
 					<button data-v="objects" aria-pressed="false" title="Objects mode: hover an object for its footprint, click to select it and set its Displace weight. Nothing is painted in this mode.">Objects</button>
 				</div>
-				<label class="slider">Area <select id="radius">
-					<option value="6">13 x 13</option><option value="12">25 x 25</option><option value="17" selected>35 x 35</option>
-				</select></label>
 				<select id="occurrence" title="Which map spot of this tile to show"></select>
 				<span class="sep"></span>
-				<select id="map" title="Go to a map spot"></select>
-				<input id="go-x" type="number" min="0" value="38" title="tile x"><input id="go-y" type="number" min="0" value="84" title="tile y">
+				<select id="map" title="Go to a map spot: the whole map opens, and the grass is baked round the view as you pan"></select>
+				<input id="go-x" type="number" min="0" value="38" title="tile x (the view's centre)"><input id="go-y" type="number" min="0" value="84" title="tile y (the view's centre)">
 				<button id="btn-go">Go</button>
 			</div>
 			<div class="bar">
@@ -94,6 +91,7 @@
 		<div id="game-panel">
 			<div class="bar game-bar">
 				<strong>Game view</strong>
+				<span id="baking" class="baking" hidden title="Grass chunks round the view still baking; the ones already baked keep drawing"></span>
 				<label class="check strong" title="G: compare with and without blades"><input id="blades" type="checkbox" checked> Blades</label>
 				<label class="check" title="View option, not part of the look (remembered in this browser). Standard = a 2 px tapered blade at world resolution. High = the client High-quality blade, drawn at output resolution with the High blades values below.">Quality preview <select id="quality"><option value="standard">Standard</option><option value="high">High</option></select></label>
 				<label class="check" title="High only: the output resolution the blades are drawn at (world px scaled by sx, sy). Letterboxed keeps sx = sy.">Output <select id="out-scale"><option value="2.4,1.8">1920x1080 wide (2.4 x 1.8)</option><option value="3.2,2.4">2560x1440 wide (3.2 x 2.4)</option><option value="1.8,1.8">1080p letterboxed (1.8 x 1.8)</option><option value="2.4,2.4">1440p letterboxed (2.4 x 2.4)</option><option value="1,1">World (1 x 1)</option><option value="custom">Custom...</option></select></label>
@@ -102,7 +100,7 @@
 				<label class="check"><input id="animate" type="checkbox" checked> Wind</label>
 				<label class="check" title="Grass pushed aside by objects with a Displace weight (off = compare without)"><input id="disp" type="checkbox" checked> Displacement</label>
 				<label class="check" title="Update the game view a few times a second while a stroke is still down (slower painting). Off = it updates when the stroke ends."><input id="live-sim" type="checkbox"> Live while painting</label>
-				<label class="check" title="Show what the editor shows (capped at 640 x 640 px around its centre); off = the whole area"><input id="follow" type="checkbox" checked> Follow</label>
+				<label class="check" title="Show what the editor shows (capped at 640 x 640 px around its centre); off = the whole grass window (32 x 32 tiles)"><input id="follow" type="checkbox" checked> Follow</label>
 				<button id="btn-capture" title="Save the game view at 3x (nearest neighbour) to build/screenshots/grass_view_<time>.png">Capture</button>
 			</div>
 			<div class="bar game-bar small">
@@ -176,6 +174,7 @@
 		</div>
 	</section>
 </main>
+<script src="grass_core.js"></script>
 <script src="sim.js"></script>
 <script src="app.js"></script>
 </body>

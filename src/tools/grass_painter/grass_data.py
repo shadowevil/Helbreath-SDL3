@@ -50,6 +50,8 @@ STORE_VERSION = 1
 REVISION_HEX_CHARS = 16
 EMPTY_REVISION = "empty"
 MAX_REGION_RADIUS = 17
+ATLAS_COLUMNS = 64             # the map atlas: 2048 px wide; Middleland's 5,117 tile ids make it 2048 x 2560
+ATLAS_CACHE_MAPS = 4           # atlases kept in memory (the painter opens one map at a time)
 MAX_OCCURRENCES = 12
 OBJECT_MARGIN_TILES = 6        # tall objects reach into the area from beside and below
 OBJECT_MARGIN_BELOW = 10       # a building anchored well below the area can still stand over it
@@ -143,6 +145,7 @@ class grass_model:
 		self.frames = fd.load_art({row["display_id"] for row in self.world.catalog.values()}, hbacli)
 		log("art: {} object frame(s)".format(len(self.frames)))
 		self.tile_art = pd.tile_art_cache(hbacli)
+		self.atlases = {}
 		# every map's distinct tile ids and how often each is placed there (the per-map list)
 		self.map_uses = {}
 		for name, (tiles, _a) in self.maps.items():
@@ -319,7 +322,8 @@ class grass_model:
 		return None if entry is None else entry["tiles"]
 
 	def area(self, name, x, y, radius):
-		"""A map area; on the UNPLACED pseudo map, x is a tile id that no map places, shown alone."""
+		"""A map area; on the UNPLACED pseudo map, x is a tile id that no map places, shown alone. The page no longer
+		loads areas (HB-0826: map_view); kept as the whole-area reference a chunk bake is checked against."""
 		with self.lock:
 			self.load_results()
 			if name == UNPLACED:
@@ -354,6 +358,50 @@ class grass_model:
 			return {"map": name, "x0": x0, "y0": y0, "w": w, "h": h, "cx": x, "cy": y, "map_size": [width, height],
 				"ground": data_uri(ground), "cells": tiles[y0:y1 + 1, x0:x1 + 1].astype(int).flatten().tolist(),
 				"tiles": {str(k): v for k, v in info.items()}, "objects": objects}
+
+	# ---- the whole map (HB-0826): the page pans anywhere and streams grass around its view ------------------
+	def map_tiles(self, name, tid):
+		"""The map's tile grid; on the UNPLACED pseudo map, a 1 x 1 map of tile id tid."""
+		if name == UNPLACED:
+			return numpy.array([[tid]], numpy.int64)
+		return self.maps[name][0]
+
+	def map_view(self, name, tid=0):
+		"""Every tile cell, every distinct tile's info and every placed object of a map. The ground is the atlas
+		(map_atlas): one 32 px cell per distinct tile id, in `atlas` order, ATLAS_COLUMNS across."""
+		with self.lock:
+			self.load_results()
+			tiles = self.map_tiles(name, tid)
+			height, width = tiles.shape
+			ids = sorted(int(t) for t in numpy.unique(tiles) if t > 0 and self.tile_art.art(int(t)) is not None)
+			objects = []
+			for d, gid, ox, oy, category in ([] if name == UNPLACED else self.by_map.get(name, [])):
+				meta = self.frame_meta(d)
+				if meta is not None:
+					objects.append({"d": d, "gid": gid, "x": ox, "y": oy, "category": category,
+						"footprint": self.footprint_of(gid), "frame": meta})
+			objects.sort(key=lambda o: (o["y"], o["x"]))      # the client's sort: row, then column (world_draw.cpp:568)
+			return {"map": name, "w": width, "h": height, "cells": tiles.astype(int).flatten().tolist(),
+				"tiles": {str(t): self.tile_info(t) for t in ids}, "objects": objects,
+				"atlas": {"columns": ATLAS_COLUMNS, "ids": ids}}
+
+	def map_atlas(self, name, tid=0):
+		"""The PNG of map_view's atlas (built once per map and kept: a large map's is a few MB)."""
+		key = (name, tid)
+		with self.lock:
+			if key not in self.atlases:
+				tiles = self.map_tiles(name, tid)
+				ids = sorted(int(t) for t in numpy.unique(tiles) if t > 0 and self.tile_art.art(int(t)) is not None)
+				rows = max(1, -(-len(ids) // ATLAS_COLUMNS))
+				sheet = numpy.zeros((rows * TILE, ATLAS_COLUMNS * TILE, 4), numpy.uint8)
+				sheet[..., 3] = 255
+				for i, t in enumerate(ids):
+					ax, ay = (i % ATLAS_COLUMNS) * TILE, (i // ATLAS_COLUMNS) * TILE
+					sheet[ay:ay + TILE, ax:ax + TILE] = self.tile_art.art(t)
+				if len(self.atlases) >= ATLAS_CACHE_MAPS:
+					self.atlases.pop(next(iter(self.atlases)))
+				self.atlases[key] = png_bytes(sheet)
+			return self.atlases[key]
 
 	def frame_png(self, display_id):
 		key = fd.frame_key(*fd.sheet_cell(display_id))

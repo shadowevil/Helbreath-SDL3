@@ -54,9 +54,12 @@ STATIC_ROUTES = {
 	"/index.html": ("index.tpl", "text/html; charset=utf-8"),
 	"/app.js": ("app.js", "text/javascript; charset=utf-8"),
 	"/sim.js": ("sim.js", "text/javascript; charset=utf-8"),
+	"/grass_core.js": ("grass_core.js", "text/javascript; charset=utf-8"),
+	"/sim_worker.js": ("sim_worker.js", "text/javascript; charset=utf-8"),
 	"/style.css": ("style.css", "text/css; charset=utf-8"),
 }
-SCRIPT_FILES = ("index.tpl", "app.js", "sim.js")   # a change here needs a reload; style.css is swapped in place
+# a change here needs a reload; style.css is swapped in place
+SCRIPT_FILES = ("index.tpl", "app.js", "sim.js", "grass_core.js", "sim_worker.js")
 FRAME_ROUTE = re.compile(r"^/api/frame/(\d{1,5})\.png$")
 TILE_THUMB_ROUTE = re.compile(r"^/api/tilethumb/(\d{1,5})\.png$")
 TILE_ROUTE = re.compile(r"^/api/tile/(\d{1,5})$")
@@ -164,6 +167,9 @@ class painter_handler(http.server.BaseHTTPRequestHandler):
 		if path == "/api/review":
 			self.send_json(model.review_view())
 			return
+		if path in ("/api/map", "/api/atlas"):
+			self.whole_map(path, urllib.parse.parse_qs(query))
+			return
 		if path == "/api/maplist":
 			rows = model.map_rows(urllib.parse.parse_qs(query).get("map", [""])[0])
 			self.send_json(rows if rows is not None else {"error": "no such map"}, 200 if rows is not None else 404)
@@ -256,6 +262,25 @@ class painter_handler(http.server.BaseHTTPRequestHandler):
 			self.send_json({"error": "no such map"}, 400)
 			return
 		self.send_json(model.area(name, x, y, radius))
+
+	def whole_map(self, path, query):
+		"""/api/map: a map's cells, tile info and objects; /api/atlas: its tile art as one PNG. ?map=<name>, and on the
+		UNPLACED pseudo map &id=<tile id> (that tile alone)."""
+		name = query.get("map", [""])[0]
+		tid = 0
+		if name == gd.UNPLACED:
+			try:
+				tid = tile_id(int(query.get("id", ["0"])[0]))
+			except ValueError:
+				self.send_json({"error": "a tile id is required"}, 400)
+				return
+		elif name not in model.maps:
+			self.send_json({"error": "no such map"}, 404)
+			return
+		if path == "/api/map":
+			self.send_json(model.map_view(name, tid))
+		else:
+			self.send_body(200, model.map_atlas(name, tid), "image/png")
 
 	def capture(self, body):
 		"""A game-view capture from the page, written only as build/screenshots/grass_<name>.png."""

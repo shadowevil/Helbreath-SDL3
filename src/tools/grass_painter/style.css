@@ -25,6 +25,7 @@ h2 { font-size: 13px; margin: 0; }
 .status { margin-left: auto; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 45vw; }
 .status.error { color: var(--error); }
 .banner { background: #3a3220; border: 1px solid var(--warn); padding: 2px 8px; border-radius: 3px; }
+.baking { color: var(--warn); font-size: 11px; white-space: nowrap; }   /* HB-0826: grass chunks still baking round the view */
 main { flex: 1; min-height: 0; display: grid; grid-template-columns: var(--queue) var(--split) minmax(0, 1fr) var(--split) var(--side); }
 main.queue-folded { grid-template-columns: 34px 0 minmax(0, 1fr) var(--split) var(--side); }
 main.queue-folded #split-left { visibility: hidden; }
