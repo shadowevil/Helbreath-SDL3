@@ -9,19 +9,19 @@ This note starts on 2026-09-30. How the libraries vendored before that date were
 
 ## what is vendored
 
-Everything below is hba-lib commit `0fb5e8c8f0cd44f26a5df68ee9ea8d3aa91158a4` (master, 2026-10-31, "Merge hba-17-workbench-asks: wrong-key
-check, zero-length AEAD fix, concurrent-unload fix, header peek", HBA-0019 / 0054 / 0055 / 0056 / 0060), built and
-taken on 2026-10-31 (HB-0817). Headers and libraries were taken together: they must always match.
+Everything below is hba-lib commit `99f227354c639d9f74cff277a4b02b48ffdb0396` (master, 2026-10-31, "Merge hba-19-backlog:
+stricter open, path safety, standing .tmp protection, CLI parity (22 tickets)"), built and taken on 2026-10-31
+(HB-0821). Headers and libraries were taken together: they must always match.
 
 | file | sha256 |
 |---|---|
-| `lib/x64/debug/hba.lib` | `37bc8ed3421839676275782c4ff7f56aac96e07218c869bf60f9383408873ef1` |
-| `lib/x64/debug/zstd.lib` | `3a002fbeb6463e9ec12b18909fef9c9bf3066c6746b5d63efc8d0265648199fa` |
-| `lib/x64/release/hba.lib` | `c8097cc822616327c5156d1a2f348cf97bbecd4267ac22fda86e5d4514a249cc` |
-| `lib/x64/release/zstd.lib` | `f81bb70899970561dc0e055acc0a1f552ec79a97480169fa9e6bd8cacb253140` |
-| `include/hba/archive.h` | `bcd3ab36aa984bb574e229acdb70e7401500cb918b4489a8fd16ab53201fbb30` |
+| `lib/x64/debug/hba.lib` | `2e8c404fc6bdfdeff2dd73d3b4430c80799d04796c92e1e85560571faf633e03` |
+| `lib/x64/debug/zstd.lib` | `348adf8009ef9912a3369025684b9173a3e8529d8cfacaf44b624ba14e662e0e` |
+| `lib/x64/release/hba.lib` | `b00c45123fc885c03eb24c746694364df92db2a69fefe2040ccf853aaf0d91ba` |
+| `lib/x64/release/zstd.lib` | `1f34d79e00309fb7da1336ff01da85d9b0caf04555f2678ca06eae3ad0edbf03` |
+| `include/hba/archive.h` | `09d9027ec7cf8ffe4cb6bea453bf3add27bc2a263f6c5173a34616523b7aeaf8` |
 | `include/hba/byte_io.h` | `1e5c087d74d6a16916881ddefdaca33e097d2d8e9683ec334c8409dd31487693` |
-| `include/hba/codec.h` | `fd1872e899f4709c79dfb451e65fbb161a47de53201e04a3d0d49c6bbd893446` |
+| `include/hba/codec.h` | `d5dbe45dfc384eaf7277ffbc1cf55ee6d0c5b465a9ab90cda8c6db50711ded6a` |
 | `include/hba/format.h` | `a91027c09654b1530fdc3759a35f95cba196188258409d69e7b4b62c77c0866d` |
 | `include/hba/hash.h` | `2d572e2abd9f3d574d89a488aea9a0afbaadf08bb5797a6ad9e663e2f3b54e27` |
 | `include/hba/profile.h` | `555291d75a51dc55223b744bf60faaaf5a65f548ff85cd54ed1e40da2206605a` |
@@ -29,17 +29,50 @@ taken on 2026-10-31 (HB-0817). Headers and libraries were taken together: they m
 The headers come from `projects/hba/include/hba/`, converted CRLF -> LF to match this tree (the header hashes
 are of the LF files; a checkout with `core.autocrlf` shows CRLF in the working tree and a different file hash,
 the committed blob is what these hashes match) and given the time of the copy as their mtime, so every consumer
-recompiles. Only `archive.h` changed; `byte_io.h`, `codec.h`, `format.h`, `hash.h` and `profile.h` are
-byte-identical to the `d323be6` copies. The zstd sources did not change; `zstd.lib` differs only because it was
-rebuilt.
+recompiles. `archive.h` and `codec.h` changed; `byte_io.h`, `format.h`, `hash.h` and `profile.h` are
+byte-identical to the `0fb5e8c` copies. (hba-lib's note named only the `archive` class; `codec.h` also gained
+`zstd_min_level()` / `zstd_max_level()`, `zstd_decode_failed_prefix` and a `zstd_train_dictionary` overload.) The
+zstd sources did not change; `zstd.lib` differs only because it was rebuilt. No project-file change between
+`0fb5e8c` and `99f2273` (`git diff` of `hba.vcxproj` and `external/zstd`, 2026-10-31), so the flags table below
+still holds.
 
-The PDBs now ship with the libraries (HBA-0053): `lib/x64/<config>/hba.pdb` and `zstd.pdb`, copied from the
-export's `build/bin/x64/<config>/` beside the `.lib` files. Sizes (bytes): Debug `hba.pdb` 2338816, `zstd.pdb`
-258048; Release `hba.pdb` 2273280, `zstd.pdb` 249856 (about 5.1 MB together). They are not hashed here: they
-change with every rebuild and exist only so the linker finds the debug info. With them present, LNK4099 is gone
-(see the build section).
+The PDBs ship with the libraries (HBA-0053): `lib/x64/<config>/hba.pdb` and `zstd.pdb`, copied from the
+export's `build/bin/x64/<config>/` beside the `.lib` files. Sizes (bytes): Debug `hba.pdb` 2453504, `zstd.pdb`
+258048; Release `hba.pdb` 2379776, `zstd.pdb` 249856. They are not hashed here: they change with every rebuild
+and exist only so the linker finds the debug info. With them present, LNK4099 is gone (see the build section).
 
-**No layout change.** `archive.h` gains `#include <stdexcept>`, `class wrong_key_error : public
+**Layout change (binary-breaking): rebuild every consumer, a relink is not enough.** `archive::save()` and
+`save_split()` are no longer `const`, and the `archive` class gained members (`m_compression_level`,
+`m_cap_unrecorded`, a per-entry `stored_compress`, `volumes()`, `min_part_size_bytes()`, `set_compression_level()`,
+`set_compress()`, ...). `mount()` and the const reads are unchanged. The consumers that include the headers are
+`client`, `map_timing` and `grass_timing` (grep of `hba.props` in the `.vcxproj` files, 2026-10-31); all three
+were rebuilt with `/t:Rebuild`, Debug and Release, 0 errors. No source
+change was needed: `asset_archives`, `pivot_reload`, `map_timing` and `grass_timing` call only `mount`, `find`,
+`entries`, `size` and `materialize` on const archives, nothing in `src/` calls `save` / `save_split` or any other
+mutating member, and nothing uses `sizeof` / `offsetof` / a cast on `archive` (grep, 2026-10-31).
+
+**Open is stricter (spec sect. 10); a bad archive now fails `mount()` with "corrupt archive: ...".** It rejects
+unsupported encryption or kdf algorithms, undefined header flags, malformed or out-of-range index records,
+invalid entry paths (`..`, `\`, `:`, control characters, device names such as `CON` or `aux.txt`, a trailing dot
+or space), and a zstd frame whose declared size is not `raw_size`. Our archives are fine under the new rules:
+`hbacli verify` (Release build from the export) passed on all seven archives in BOTH `bin/client/data` and
+`stage/client/data`, 7289 entries each (315 + 1371 + 112 + 4718 + 376 + 281 + 116), and the Debug client mounted
+all seven and reached `loading: assets_ready=true` with no archive error. **Any new entry path an authoring tool
+writes must satisfy the path rules**, or the client will refuse the whole archive at boot.
+
+What this refresh brought in, for us: the stricter open and path safety, standing `.tmp` protection and CLI parity
+(HBA-0018 .. 0065, 22 tickets), none of which game code calls; no format change and no measurable speed change
+(see the cost section).
+
+### previous refresh: 0fb5e8c
+
+The `0fb5e8c8f0cd44f26a5df68ee9ea8d3aa91158a4` refresh (master, 2026-10-31, "Merge hba-17-workbench-asks: wrong-key
+check, zero-length AEAD fix, concurrent-unload fix, header peek", HBA-0019 / 0054 / 0055 / 0056 / 0060, HB-0817).
+Its `archive.h` hash was `bcd3ab36aa984bb574e229acdb70e7401500cb918b4489a8fd16ab53201fbb30` and its `codec.h`
+`fd1872e899f4709c79dfb451e65fbb161a47de53201e04a3d0d49c6bbd893446`; `git show` of the previous commit has the
+libraries. Sizes of its PDBs: Debug `hba.pdb` 2338816, Release `hba.pdb` 2273280.
+
+**No layout change.** `archive.h` gained `#include <stdexcept>`, `class wrong_key_error : public
 std::runtime_error` and the const member function `archive::verify_key()`; no data member, no existing
 signature changed, no format change. Our consumers needed a relink and a recompile only; nothing in `src/`
 calls `verify_key()`.
@@ -98,12 +131,19 @@ Build from a CLEAN export of the commit, never from hba-lib's working tree or it
 progress there), and extract with `tar -x -m` so every file gets a fresh mtime and no stale object survives:
 
 ```
-git -C C:\Users\ShadowEvil\source\Helbreath-SDL\hba-lib archive --format=tar 0fb5e8c | tar -x -m -C <scratch>\hba_0fb5e8c
+git -C C:\Users\ShadowEvil\source\Helbreath-SDL\hba-lib archive --format=tar 99f2273 | tar -x -m -C <scratch>\hba_99f2273
 (for each of Debug and Release:)
-MSBuild.exe <scratch>\hba_0fb5e8c\projects\hba\hba.vcxproj /p:Configuration=<Debug|Release> /p:Platform=x64 /p:SolutionDir=<scratch>\hba_0fb5e8c\ /m /v:minimal /nologo /nodeReuse:false
+MSBuild.exe <scratch>\hba_99f2273\projects\hba\hba.vcxproj /p:Configuration=<Debug|Release> /p:Platform=x64 /p:SolutionDir=<scratch>\hba_99f2273\ /m /v:minimal /nologo /nodeReuse:false
 (for the asset check, Release:)
-MSBuild.exe <scratch>\hba_0fb5e8c\projects\hba\cli\hbacli.vcxproj /p:Configuration=Release /p:Platform=x64 /p:SolutionDir=<scratch>\hba_0fb5e8c\ /m /v:minimal /nologo /nodeReuse:false
+MSBuild.exe <scratch>\hba_99f2273\projects\hba\cli\hbacli.vcxproj /p:Configuration=Release /p:Platform=x64 /p:SolutionDir=<scratch>\hba_99f2273\ /m /v:minimal /nologo /nodeReuse:false
+hbacli.exe verify <each .hba in bin\client\data and in stage\client\data>
+(consumers, after the scratch export is deleted; Debug and Release each:)
+MSBuild.exe src\client\client.vcxproj | src\tools\map_timing\map_timing.vcxproj | src\tools\grass_timing\grass_timing.vcxproj /t:Rebuild /p:Configuration=<Debug|Release> /p:Platform=x64 /p:SolutionDir=C:\Users\ShadowEvil\source\Helbreath-SDL\Helbreath\ /m /v:minimal /nologo /nodeReuse:false
 ```
+
+At `99f2273` all three hba builds finished with 0 errors and 0 warnings (the logs hold no `warning` line). The client
+build runs `embed_shaders.py --check` first; that is expected. The `hbacli` (Release) from the export is the verifier;
+its `verify` takes one archive path per call.
 
 `hba.vcxproj` builds `external/zstd/zstd.vcxproj` through its project reference. The toolset is v145 (MSVC
 14.51.36231). All three builds finished without errors (no warning lines in the tails of the minimal logs), and the output is `build\bin\x64\<config>\`
@@ -129,6 +169,13 @@ at `d323be6` (6 for `hba.lib`, 28 for `zstd.lib`), 68 for the client and `map_ti
 the PDBs vendored the count is 0** (measured 2026-10-31: clean rebuild of the client and `map_timing`, Debug and
 Release, after the scratch export was deleted; 0 LNK4099 in all four logs).
 
+Checked before vendoring (2026-10-31, `99f2273`, HB-0821): the Debug `zstd.lib` shows `/DEFAULTLIB:MSVCRTD` (29
+members) with 0 `_RTC_` and 0 JMC symbols (`dumpbin /directives`, `/symbols`); `hash.obj` of the Debug build has 0
+`_RTC_` / 0 JMC symbols; the whole Debug `hba.lib` has 25 `_RTC_` symbols from its other sources, as before. The
+client and `map_timing`, Debug and Release, were rebuilt (`/t:Rebuild`) once with the scratch export present and
+once more after it was deleted: 0 errors, **0 LNK4099** in all four logs of the second pass (and in the first). The
+log shows `asset_archives.cpp`, `pivot_reload.cpp` and `main.cpp` compiling.
+
 Checked before vendoring (2026-10-31, `0fb5e8c`):
 - `dumpbin /directives` on the Debug `zstd.lib` shows `/DEFAULTLIB:MSVCRTD`, and `dumpbin /symbols` finds 0 `_RTC_`
   and 0 JMC symbols in it (HB-0162 kept).
@@ -140,6 +187,39 @@ Checked before vendoring (2026-10-31, `0fb5e8c`):
 - The client (Debug and Release) and `map_timing` (Debug and Release) rebuilt clean: the log shows
   `asset_archives.cpp`, `pivot_reload.cpp` and the client's `main.cpp` (and `map_timing`'s `main.cpp`)
   compiling, 0 errors, 0 LNK4099.
+
+## what 99f2273 costs and saves (HB-0821)
+
+`map_timing`, `--asset-root bin/client --repeat 6`, "before" = the `0fb5e8c` libraries (a `/t:Rebuild` of
+`map_timing` into `build/`, the exe copied to scratch) and "after" = the `99f2273` rebuild, interleaved
+(alternating which arm ran first), 5 runs per arm; each figure is the median of the five warm medians, with the
+range of the five in brackets. Same session, 2026-10-31, no client running, dev servers not touched.
+
+| materialize (warm median, ms) | config | 0fb5e8c | 99f2273 | ratio |
+|---|---|---|---|---|
+| tiles.hba split group `sprites/tiles` (44 entries) | Release | 254.3 (248.0-256.1) | 253.4 (251.0-260.3) | 1.00 |
+| same | Debug | 255.8 (249.2-277.8) | 251.8 (250.4-271.2) | 0.98 |
+| general.hba `--entry sprites/ui_screens` | Release | 99.6 (90.0-117.1) | 98.4 (90.7-99.6) | 0.99 |
+| same | Debug | 93.3 (91.3-103.3) | 100.9 (88.2-103.9) | 1.08 |
+| general.hba `--entry sprites` | Release | 137.1 (131.9-144.5) | 131.5 (130.2-136.2) | 0.96 |
+| same | Debug | 132.3 (131.0-143.4) | 133.2 (131.5-152.8) | 1.01 |
+| tiles.hba `--entry sprites` | Release | 413.9 (407.1-416.4) | 418.6 (408.4-428.1) | 1.01 |
+| same | Debug | 436.8 (418.1-456.4) | 428.6 (419.9-435.5) | 0.98 |
+| minimaps.hba `--entry sprites` | Release | 1775.5 (1761.1-1921.9) | 1771.0 (1721.0-1841.6) | 1.00 |
+| same | Debug | 1950.8 (1898.1-1967.9) | 1946.3 (1900.5-2054.3) | 1.00 |
+
+| mount (warm median, ms) | Release 0fb5e8c | Release 99f2273 | Debug 0fb5e8c | Debug 99f2273 |
+|---|---|---|---|---|
+| general.hba | 0.1 | 0.1 | 1.0 | 1.2 |
+| tiles.hba | 0.7 | 0.8 | 26.0 | 26.3 |
+| minimaps.hba | 0.5 | 0.5 | 3.1 | 3.9 |
+
+No change: every after-range overlaps its before-range (the one 1.08 is Debug `ui_screens`, ranges 91.3-103.3 and
+88.2-103.9). The Debug mount of `minimaps.hba` (3.1 to 3.9 ms) is the largest relative move; the open now validates
+every index record and path, so a small rise is expected, but it is sub-millisecond and the Debug mounts are at the
+tool's noise, so it is not claimed as a cost. Items, entities, sounds and effects
+were not re-measured, and the client boot was not re-measured (the Debug client reached `assets_ready=true` about 4 s
+after launch, a single boot, not a benchmark).
 
 ## what 0fb5e8c costs and saves (HB-0817)
 
@@ -282,5 +362,8 @@ Zstd's x64 assembly decoder never applies under MSVC: `portability_macros.h` for
 - Copy `hba.pdb` and `zstd.pdb` from the export's `build/bin/x64/<config>/` beside the libs (HBA-0053), and
   count the LNK4099 lines only after the scratch export is deleted and the consumers have relinked (a
   `/t:Rebuild` of the client and `map_timing`); expect 0.
+- Run `hbacli verify` on every archive in BOTH `bin/client/data` and `stage/client/data`, then launch the Debug
+  client (`--start-screen login --no-agent-bridge`) and check `client.log` for seven `mounted` lines and
+  `loading: assets_ready=true`; stop it by PID (HB-0821).
 - A rollback that restores older headers must be followed by a REBUILD. A restore keeps the old mtimes, so an
   incremental build links stale objects (HB-0233).
