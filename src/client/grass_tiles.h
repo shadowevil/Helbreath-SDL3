@@ -2,6 +2,8 @@
 
 #include "grass_bake.h"
 
+#include "shared/util/claude_testing.h"
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -82,6 +84,19 @@ namespace hb::client
 		static constexpr double object_reach_max = grass_bake::object_reach_max_share;
 		// 0, 0.02 and 0.05 compared in game (2026-10-24) and could not be told apart: the top of the user's "2-5% extra"
 		static constexpr double object_reach_default = 0.05;
+
+		// The look as the painter authors it, parsed: what the bakes take, the High blade's shape and the object reach.
+		struct look_set
+		{
+			grass_bake::look look{};
+			high_shape high{};
+			double object_reach = object_reach_default;
+		};
+		// Parses a look block (`look`: globals, passes, optional high and variation, the painter's shape) into `out`,
+		// each key clamped as the table's own load does; false when it has no globals object or passes array. HB-0823:
+		// the Debug grass look menu parses its edits here too, so a menu look and an exported one read the same.
+		[[nodiscard]] static bool parse_look(const nlohmann::json& look_block, look_set& out);
+
 		// HB-0808: an object's edge intrusion scale (`object_intrusion`), 0 = none .. 1 = the full depth
 		static constexpr double intrusion_scale_min = 0.0;
 		static constexpr double intrusion_scale_max = 1.0;
@@ -90,10 +105,15 @@ namespace hb::client
 		bool load(const std::vector<std::uint8_t>& json_bytes);
 
 		[[nodiscard]] bool is_loaded() const { return m_loaded; }
-		[[nodiscard]] const grass_bake::look& look() const { return m_look; }
+		[[nodiscard]] const grass_bake::look& look() const { return m_look_set.look; }
+		[[nodiscard]] const look_set& look_values() const { return m_look_set; }
 		[[nodiscard]] const view_options& view() const { return m_view; }
-		[[nodiscard]] const high_shape& high() const { return m_high; }
-		[[nodiscard]] double object_reach() const { return m_object_reach; }
+		[[nodiscard]] const high_shape& high() const { return m_look_set.high; }
+		[[nodiscard]] double object_reach() const { return m_look_set.object_reach; }
+#ifdef DEF_CLAUDE_TESTING
+		// HB-0823: the look block exactly as the archive holds it (the menu's Reset to archive and its drift check)
+		[[nodiscard]] const nlohmann::json& look_source() const { return m_look_source; }
+#endif
 		[[nodiscard]] double displace_weight(std::uint16_t display_id) const
 		{
 			const auto found = m_displace_weights.find(display_id);
@@ -128,14 +148,9 @@ namespace hb::client
 		// the connected bald halo round the chunk into `input` (HB-0816)
 		void fill_halo(grass_bake::bake_input& input, const tile_window& tiles) const;
 
-		[[nodiscard]] bool read_look(const nlohmann::json& document);
 		void read_view(const nlohmann::json& document);
 		[[nodiscard]] bool read_tiles(const nlohmann::json& document);
 		void read_walls(const nlohmann::json& document);
-		void read_high(const nlohmann::json& look_block);
-		// look.variation into m_look (HB-0812); each key clamped to the painter's range, a missing one keeps its default
-		void read_variation(const nlohmann::json& look_block);
-		void read_object_reach(const nlohmann::json& look_block);
 		// a per-display-id block {"default": v, "objects": [{"display_id": n, value_key: v}, ...]}, each value clamped
 		// to [low, high]: object_displacement (weight) and object_intrusion (scale)
 		void read_object_values(const nlohmann::json& document, std::string_view block_key, std::string_view value_key,
@@ -144,10 +159,11 @@ namespace hb::client
 
 		std::unordered_map<std::uint16_t, tile_mask> m_tiles;
 		std::unordered_map<std::string, std::vector<std::int32_t>> m_walls; // map name -> flat x, y pairs
-		grass_bake::look m_look{};
+		look_set m_look_set{};
 		view_options m_view{};
-		high_shape m_high{};
-		double m_object_reach = object_reach_default;
+#ifdef DEF_CLAUDE_TESTING
+		nlohmann::json m_look_source; // the look block as loaded
+#endif
 		std::unordered_map<std::uint16_t, double> m_displace_weights;
 		double m_displace_default = displace_weight_min; // an object not listed bends nothing
 		std::unordered_map<std::uint16_t, double> m_intrusion_scales;

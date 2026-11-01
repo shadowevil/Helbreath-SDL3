@@ -9,6 +9,7 @@
 #include <limits>
 #include <string>
 #include <system_error>
+#include <utility>
 
 namespace hb::client
 {
@@ -142,10 +143,11 @@ namespace hb::client
 	{
 		m_tiles.clear();
 		m_walls.clear();
-		m_look = grass_bake::look{};
+		m_look_set = look_set{};
 		m_view = view_options{};
-		m_high = high_shape{};
-		m_object_reach = object_reach_default;
+#ifdef DEF_CLAUDE_TESTING
+		m_look_source = nlohmann::json{};
+#endif
 		m_displace_weights.clear();
 		m_displace_default = displace_weight_min;
 		m_loaded = false;
@@ -164,15 +166,21 @@ namespace hb::client
 			log::error("grass tiles: {} parse failed: {} - no grass blades", data_entry, error.what());
 			return false;
 		}
-		if (!document.is_object() || !read_look(document) || !read_tiles(document))
+		const auto look_block = document.is_object() ? document.find(look_key) : document.end();
+		if (!document.is_object() || look_block == document.end() || !parse_look(*look_block, m_look_set))
+		{
+			log::error("grass tiles: {} needs \"look\" with \"globals\" and \"passes\" - no grass blades", data_entry);
+			return false;
+		}
+		if (!read_tiles(document))
 		{
 			return false; // logged by the reader
 		}
+#ifdef DEF_CLAUDE_TESTING
+		m_look_source = *look_block;
+#endif
 		read_view(document);
 		read_walls(document);
-		read_high(document[look_key]);
-		read_variation(document[look_key]);
-		read_object_reach(document[look_key]);
 		read_object_values(document, displacement_key, displacement_weight_key, displace_weight_min, displace_weight_max,
 		                   m_displace_default, m_displace_weights);
 		read_object_values(document, intrusion_key, intrusion_scale_key, intrusion_scale_min, intrusion_scale_max,
@@ -181,47 +189,129 @@ namespace hb::client
 		return true;
 	}
 
-	void grass_tiles::read_high(const nlohmann::json& look_block)
+	namespace
 	{
-		const auto high = look_block.find(high_key);
-		if (high == look_block.end() || !high->is_object())
+		// look.high into `high` (HB-0745); a missing block keeps the defaults
+		void read_high(const nlohmann::json& look_block, grass_tiles::high_shape& high)
 		{
-			return; // the defaults
+			using shape = grass_tiles::high_shape;
+			const auto block = look_block.find(high_key);
+			if (block == look_block.end() || !block->is_object())
+			{
+				return; // the defaults
+			}
+			high.blade_width = std::clamp(number_or(*block, high_blade_width_key, high.blade_width), shape::blade_width_min,
+			                              shape::blade_width_max);
+			high.taper = std::clamp(number_or(*block, high_taper_key, high.taper), shape::taper_min, shape::taper_max);
+			high.midrib = std::clamp(number_or(*block, high_midrib_key, high.midrib), shape::midrib_min, shape::midrib_max);
 		}
-		m_high.blade_width = std::clamp(number_or(*high, high_blade_width_key, m_high.blade_width),
-		                                high_shape::blade_width_min, high_shape::blade_width_max);
-		m_high.taper = std::clamp(number_or(*high, high_taper_key, m_high.taper), high_shape::taper_min,
-		                          high_shape::taper_max);
-		m_high.midrib = std::clamp(number_or(*high, high_midrib_key, m_high.midrib), high_shape::midrib_min,
-		                           high_shape::midrib_max);
-	}
 
-	void grass_tiles::read_variation(const nlohmann::json& look_block)
-	{
-		const auto block = look_block.find(variation_key);
-		if (block == look_block.end() || !block->is_object())
+		// look.variation (HB-0812); each key clamped to the painter's range, a missing one keeps its default
+		void read_variation(const nlohmann::json& look_block, grass_bake::variation_params& read)
 		{
-			return; // no variation: today's look
+			const auto block = look_block.find(variation_key);
+			if (block == look_block.end() || !block->is_object())
+			{
+				return; // no variation: today's look
+			}
+			using limits = grass_bake::variation_params;
+			const auto swing = [&block](std::string_view key, double fallback)
+			{
+				return std::clamp(number_or(*block, key, fallback), limits::swing_min, limits::swing_max);
+			};
+			read.meadow_size = std::clamp(number_or(*block, variation_meadow_size_key, read.meadow_size),
+			                              limits::meadow_size_min, limits::meadow_size_max);
+			read.meadow_height = swing(variation_meadow_height_key, read.meadow_height);
+			read.meadow_fullness = swing(variation_meadow_fullness_key, read.meadow_fullness);
+			read.height_skew = swing(variation_height_skew_key, read.height_skew);
+			read.tuft_variance = swing(variation_tuft_variance_key, read.tuft_variance);
+			read.blade_spread = swing(variation_blade_spread_key, read.blade_spread);
 		}
-		using limits = grass_bake::variation_params;
-		const auto swing = [&block](std::string_view key, double fallback)
-		{
-			return std::clamp(number_or(*block, key, fallback), limits::swing_min, limits::swing_max);
-		};
-		grass_bake::variation_params& read = m_look.variation;
-		read.meadow_size = std::clamp(number_or(*block, variation_meadow_size_key, read.meadow_size),
-		                              limits::meadow_size_min, limits::meadow_size_max);
-		read.meadow_height = swing(variation_meadow_height_key, read.meadow_height);
-		read.meadow_fullness = swing(variation_meadow_fullness_key, read.meadow_fullness);
-		read.height_skew = swing(variation_height_skew_key, read.height_skew);
-		read.tuft_variance = swing(variation_tuft_variance_key, read.tuft_variance);
-		read.blade_spread = swing(variation_blade_spread_key, read.blade_spread);
-	}
 
-	void grass_tiles::read_object_reach(const nlohmann::json& look_block)
+		// HB-0823: the painter saves object_reach with the globals; a look block's own key (the older reading) is the
+		// fallback
+		[[nodiscard]] double read_object_reach(const nlohmann::json& look_block, const nlohmann::json& globals,
+		                                       double fallback)
+		{
+			const double outer = number_or(look_block, object_reach_key, fallback);
+			return std::clamp(number_or(globals, object_reach_key, outer), grass_tiles::object_reach_min,
+			                  grass_tiles::object_reach_max);
+		}
+
+		[[nodiscard]] grass_bake::look_globals read_globals(const nlohmann::json& globals)
+		{
+			grass_bake::look_globals read{};
+			read.speed = number_or(globals, global_speed_key, read.speed);
+			// HB-0747: held where the farthest blade tip still fits the GPU's offset (grass_bake.h max_look_gust)
+			read.gust = std::clamp(number_or(globals, global_gust_key, read.gust), 0.0, grass_bake::max_look_gust);
+			read.variance = number_or(globals, global_variance_key, read.variance);
+			read.base_dark = number_or(globals, global_base_dark_key, read.base_dark);
+			read.tip_light = number_or(globals, global_tip_light_key, read.tip_light);
+			read.edge_fade = number_or(globals, global_edge_fade_key, read.edge_fade);
+			read.bald_tint = number_or(globals, global_bald_tint_key, read.bald_tint);
+			read.mound_shade = number_or(globals, global_mound_shade_key, read.mound_shade);
+			return read;
+		}
+
+		[[nodiscard]] grass_bake::pass_params read_pass(const nlohmann::json& block)
+		{
+			grass_bake::pass_params pass{};
+			const auto mask = block.find(pass_mask_key);
+			pass.dense_only = mask != block.end() && mask->is_string() && mask->get<std::string>() == pass_mask_dense;
+			const auto bald_mode = block.find(pass_bald_mode_key);
+			pass.bald_connected = bald_mode != block.end() && bald_mode->is_string()
+			                      && bald_mode->get<std::string>() == pass_bald_mode_connected;
+			pass.noise = flag_or(block, pass_noise_key, pass.noise);
+			pass.clumps = flag_or(block, pass_clumps_key, pass.clumps);
+			pass.dense_overrides_bald = flag_or(block, pass_dense_overrides_bald_key, pass.dense_overrides_bald);
+			pass.density = number_or(block, pass_density_key, pass.density);
+			pass.tuft_size = number_or(block, pass_tuft_size_key, pass.tuft_size);
+			pass.spacing = number_or(block, pass_spacing_key, pass.spacing);
+			pass.fan = number_or(block, pass_fan_key, pass.fan);
+			pass.height_min = number_or(block, pass_height_min_key, pass.height_min);
+			pass.height_max = number_or(block, pass_height_max_key, pass.height_max);
+			pass.sway = std::clamp(number_or(block, pass_sway_key, pass.sway), 0.0, grass_bake::max_pass_sway);
+			pass.flicker = number_or(block, pass_flicker_key, pass.flicker);
+			pass.patchiness = number_or(block, pass_patchiness_key, pass.patchiness);
+			pass.patch_size = number_or(block, pass_patch_size_key, pass.patch_size);
+			pass.seed = number_or(block, pass_seed_key, pass.seed);
+			pass.clump_radius = number_or(block, pass_clump_radius_key, pass.clump_radius);
+			pass.clump_variance = number_or(block, pass_clump_variance_key, pass.clump_variance);
+			pass.clump_merge = number_or(block, pass_clump_merge_key, pass.clump_merge);
+			pass.dome_shape = number_or(block, pass_dome_shape_key, pass.dome_shape);
+			pass.dome_lean = number_or(block, pass_dome_lean_key, pass.dome_lean);
+			pass.bald_coverage = number_or(block, pass_bald_coverage_key, pass.bald_coverage);
+			pass.bald_size = std::clamp(number_or(block, pass_bald_size_key, pass.bald_size),
+			                            grass_bake::pass_params::bald_size_min, grass_bake::pass_params::bald_size_max);
+			pass.bald_edge_softness = number_or(block, pass_bald_edge_softness_key, pass.bald_edge_softness);
+			pass.stray_blades = number_or(block, pass_stray_blades_key, pass.stray_blades);
+			return pass;
+		}
+	} // namespace
+
+	bool grass_tiles::parse_look(const nlohmann::json& look_block, look_set& out)
 	{
-		m_object_reach =
-			std::clamp(number_or(look_block, object_reach_key, m_object_reach), object_reach_min, object_reach_max);
+		if (!look_block.is_object() || !look_block.contains(globals_key) || !look_block[globals_key].is_object()
+		    || !look_block.contains(passes_key) || !look_block[passes_key].is_array())
+		{
+			return false;
+		}
+		look_set read{};
+		const nlohmann::json& globals = look_block[globals_key];
+		read.look.globals = read_globals(globals);
+		for (const nlohmann::json& block : look_block[passes_key])
+		{
+			if (!block.is_object() || !flag_or(block, pass_on_key, true))
+			{
+				continue; // a pass switched off in the painter grows nothing
+			}
+			read.look.passes.push_back(read_pass(block));
+		}
+		read_high(look_block, read.high);
+		read_variation(look_block, read.look.variation);
+		read.object_reach = read_object_reach(look_block, globals, read.object_reach);
+		out = std::move(read);
+		return true;
 	}
 
 	void grass_tiles::read_object_values(const nlohmann::json& document, std::string_view block_key,
@@ -258,69 +348,6 @@ namespace hb::client
 			log::warning("grass tiles: {} has {} malformed {} entries - those take the default", data_entry, dropped,
 			             block_key);
 		}
-	}
-
-	bool grass_tiles::read_look(const nlohmann::json& document)
-	{
-		const auto look_block = document.find(look_key);
-		if (look_block == document.end() || !look_block->is_object() || !look_block->contains(globals_key)
-		    || !(*look_block)[globals_key].is_object() || !look_block->contains(passes_key)
-		    || !(*look_block)[passes_key].is_array())
-		{
-			log::error("grass tiles: {} needs \"look\" with \"globals\" and \"passes\" - no grass blades", data_entry);
-			return false;
-		}
-		const nlohmann::json& globals = (*look_block)[globals_key];
-		grass_bake::look_globals read{};
-		read.speed = number_or(globals, global_speed_key, read.speed);
-		// HB-0747: held where the farthest blade tip still fits the GPU's offset (grass_bake.h max_look_gust)
-		read.gust = std::clamp(number_or(globals, global_gust_key, read.gust), 0.0, grass_bake::max_look_gust);
-		read.variance = number_or(globals, global_variance_key, read.variance);
-		read.base_dark = number_or(globals, global_base_dark_key, read.base_dark);
-		read.tip_light = number_or(globals, global_tip_light_key, read.tip_light);
-		read.edge_fade = number_or(globals, global_edge_fade_key, read.edge_fade);
-		read.bald_tint = number_or(globals, global_bald_tint_key, read.bald_tint);
-		read.mound_shade = number_or(globals, global_mound_shade_key, read.mound_shade);
-		m_look.globals = read;
-		for (const nlohmann::json& block : (*look_block)[passes_key])
-		{
-			if (!block.is_object() || !flag_or(block, pass_on_key, true))
-			{
-				continue; // a pass switched off in the painter grows nothing
-			}
-			grass_bake::pass_params pass{};
-			const auto mask = block.find(pass_mask_key);
-			pass.dense_only = mask != block.end() && mask->is_string() && mask->get<std::string>() == pass_mask_dense;
-			const auto bald_mode = block.find(pass_bald_mode_key);
-			pass.bald_connected = bald_mode != block.end() && bald_mode->is_string()
-			                      && bald_mode->get<std::string>() == pass_bald_mode_connected;
-			pass.noise = flag_or(block, pass_noise_key, pass.noise);
-			pass.clumps = flag_or(block, pass_clumps_key, pass.clumps);
-			pass.dense_overrides_bald = flag_or(block, pass_dense_overrides_bald_key, pass.dense_overrides_bald);
-			pass.density = number_or(block, pass_density_key, pass.density);
-			pass.tuft_size = number_or(block, pass_tuft_size_key, pass.tuft_size);
-			pass.spacing = number_or(block, pass_spacing_key, pass.spacing);
-			pass.fan = number_or(block, pass_fan_key, pass.fan);
-			pass.height_min = number_or(block, pass_height_min_key, pass.height_min);
-			pass.height_max = number_or(block, pass_height_max_key, pass.height_max);
-			pass.sway = std::clamp(number_or(block, pass_sway_key, pass.sway), 0.0, grass_bake::max_pass_sway);
-			pass.flicker = number_or(block, pass_flicker_key, pass.flicker);
-			pass.patchiness = number_or(block, pass_patchiness_key, pass.patchiness);
-			pass.patch_size = number_or(block, pass_patch_size_key, pass.patch_size);
-			pass.seed = number_or(block, pass_seed_key, pass.seed);
-			pass.clump_radius = number_or(block, pass_clump_radius_key, pass.clump_radius);
-			pass.clump_variance = number_or(block, pass_clump_variance_key, pass.clump_variance);
-			pass.clump_merge = number_or(block, pass_clump_merge_key, pass.clump_merge);
-			pass.dome_shape = number_or(block, pass_dome_shape_key, pass.dome_shape);
-			pass.dome_lean = number_or(block, pass_dome_lean_key, pass.dome_lean);
-			pass.bald_coverage = number_or(block, pass_bald_coverage_key, pass.bald_coverage);
-			pass.bald_size = std::clamp(number_or(block, pass_bald_size_key, pass.bald_size),
-			                            grass_bake::pass_params::bald_size_min, grass_bake::pass_params::bald_size_max);
-			pass.bald_edge_softness = number_or(block, pass_bald_edge_softness_key, pass.bald_edge_softness);
-			pass.stray_blades = number_or(block, pass_stray_blades_key, pass.stray_blades);
-			m_look.passes.push_back(pass);
-		}
-		return true;
 	}
 
 	void grass_tiles::read_view(const nlohmann::json& document)

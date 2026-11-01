@@ -92,7 +92,10 @@ namespace hb::client
 		m_chunk_grows.clear();
 		m_chunk_grows_scan.clear();
 		m_table = nullptr;
+		m_map_name.clear();
+		m_source = grass_tiles::look_set{};
 		m_look = grass_bake::look{};
+		m_next_gpu_key = 0;
 		m_tile_flags.clear();
 		m_bald_walls.clear();
 		m_flagged_list.clear();
@@ -103,6 +106,7 @@ namespace hb::client
 #ifdef DEF_CLAUDE_TESTING
 		m_stats = frame_stats{};
 		m_fill = fill_watch{}; // a new map's fill is timed from its own first frame
+		m_stale_chunks = 0;
 #endif
 		m_loaded = false;
 		drop_chunks();
@@ -131,7 +135,18 @@ namespace hb::client
 	{
 		clear();
 		m_loaded = true;
-		if (!table.is_loaded() || table.look().passes.empty())
+		const grass_tiles::look_set* source = &table.look_values();
+#ifdef DEF_CLAUDE_TESTING
+		if (m_override.has_value())
+		{
+			source = &*m_override; // HB-0823: the Debug menu's look holds across maps
+		}
+		m_reset_with_passes = !source->look.passes.empty();
+		m_look_waiting = false; // this reset bakes the latest look already
+		m_bald_walls_read = false;
+		m_stale_chunks = 0;
+#endif
+		if (!table.is_loaded() || source->look.passes.empty())
 		{
 			return; // no table (already logged), or every pass off: no grass
 		}
@@ -168,14 +183,11 @@ namespace hb::client
 		m_chunk_grows_scan = grows;
 		m_chunk_grows = std::move(grows);
 		m_table = &table;
+		m_map_name = std::string(map_name);
 		m_map_seed = grass_bake::map_seed_of(map_name);
-		m_look = table.look();
-#ifdef DEF_CLAUDE_TESTING
-		if (!m_variation_on)
-		{
-			m_look.variation = grass_bake::variation_params{};
-		}
-#endif
+		m_source = *source;
+		m_look = baked_look();
+		m_next_gpu_key = chunks_x * chunks_y; // the fresh GPU keys start past every chunk key
 		m_shown = m_wanted; // a new map shows the settings as they are, no glide
 		m_tile_flags.assign(m_tile_id.size(), 0);
 		m_tile_press_weight.assign(m_tile_id.size(), 0);
@@ -183,6 +195,9 @@ namespace hb::client
 		if (grass_bake::bald_halo_of(m_look).x_px > 0)
 		{
 			m_bald_walls = table.walls_for(map_name, m_width, m_height);
+#ifdef DEF_CLAUDE_TESTING
+			m_bald_walls_read = true;
+#endif
 		}
 	}
 
@@ -200,10 +215,78 @@ namespace hb::client
 		}
 		// each bake copies the look into its job, so the workers never see this change; drop_chunks moves the
 		// generation on, so a bake still running under the old look is dropped at upload
-		m_look.variation = on ? m_table->look().variation : grass_bake::variation_params{};
+		m_look = baked_look();
+		m_look_waiting = false; // the look waiting is the one taken here
 		drop_chunks();
 	}
+
+	bool grass_field::apply_look(const grass_tiles::look_set& chosen, bool rebake)
+	{
+		m_override = chosen;
+		if (!m_loaded)
+		{
+			return false; // the next reset takes it
+		}
+		if (chosen.look.passes.empty() == m_reset_with_passes)
+		{
+			return true; // grass appears or goes: a reset scans the map for it again
+		}
+		if (m_table == nullptr)
+		{
+			return false; // no grass on this map
+		}
+		m_source = chosen;
+		// what the draw reads each frame shows now; the High shape and the reach come from m_source at the draw
+		m_look.globals.speed = chosen.look.globals.speed;
+		m_look.globals.gust = chosen.look.globals.gust;
+		m_look.globals.base_dark = chosen.look.globals.base_dark;
+		m_look.globals.tip_light = chosen.look.globals.tip_light;
+		if (rebake)
+		{
+			m_look_waiting = true;
+		}
+		return false;
+	}
+
+	void grass_field::commit_look()
+	{
+		m_look_waiting = false;
+		m_since_look_commit = 0.0;
+		if (m_table == nullptr)
+		{
+			return;
+		}
+		m_look = baked_look();
+		if (!m_bald_walls_read && grass_bake::bald_halo_of(m_look).x_px > 0)
+		{
+			m_bald_walls = m_table->walls_for(m_map_name, m_width, m_height); // a pass turned connected
+			m_bald_walls_read = true;
+		}
+		// the baked chunks stay and draw until their rebake lands; what was queued for the old look is never baked
+		++m_look_version;
+		m_pending.clear();
+		const std::scoped_lock lock(m_request_mutex);
+		m_requests.clear();
+	}
 #endif
+
+	grass_bake::look grass_field::baked_look() const
+	{
+		grass_bake::look look = m_source.look;
+#ifdef DEF_CLAUDE_TESTING
+		if (!m_variation_on)
+		{
+			look.variation = grass_bake::variation_params{};
+		}
+#endif
+		return look;
+	}
+
+	int grass_field::next_gpu_key(int key)
+	{
+		// the look never edited: the chunk key, as the GPU held it before HB-0823
+		return m_look_version.load() == 0 ? key : m_next_gpu_key++;
+	}
 
 	void grass_field::set_options(const options& chosen)
 	{
@@ -329,7 +412,8 @@ namespace hb::client
 		note_us(frame_mark::grass_bake_input_us, input_start);
 #endif
 		m_pending.insert(key);
-		bake_request request{key, chunk_x, chunk_y, m_generation.load(), std::move(tiles), m_table, m_map_seed, m_look};
+		bake_request request{key, chunk_x, chunk_y, m_generation.load(), m_look_version.load(), std::move(tiles),
+		                     m_table, m_map_seed, m_look};
 #ifdef DEF_CLAUDE_TESTING
 		request.queued = clock::now();
 #endif
@@ -351,7 +435,8 @@ namespace hb::client
 
 	bool grass_field::still_wanted(const bake_request& request) const
 	{
-		return request.generation == m_generation.load() && request.chunk_x >= m_focus.first_x
+		return request.generation == m_generation.load() && request.look_version == m_look_version.load()
+		       && request.chunk_x >= m_focus.first_x
 		       && request.chunk_x <= m_focus.last_x && request.chunk_y >= m_focus.first_y
 		       && request.chunk_y <= m_focus.last_y;
 	}
@@ -389,6 +474,7 @@ namespace hb::client
 					finished_bake done{};
 					done.key = request.key;
 					done.generation = request.generation;
+					done.look_version = request.look_version;
 					done.skipped = true;
 					stale.push_back(std::move(done));
 					take_out(at);
@@ -422,6 +508,7 @@ namespace hb::client
 		finished_bake done{};
 		done.key = taken->key;
 		done.generation = taken->generation;
+		done.look_version = taken->look_version;
 #ifdef DEF_CLAUDE_TESTING
 		done.waited_ms = std::chrono::duration<double, std::milli>(start - taken->queued).count();
 #endif
@@ -465,9 +552,9 @@ namespace hb::client
 		auto next = m_uploads.begin();
 		for (; next != m_uploads.end() && uploads < uploads_per_frame; ++next)
 		{
-			if (next->generation != m_generation.load())
+			if (next->generation != m_generation.load() || next->look_version != m_look_version.load())
 			{
-				continue; // a bake of an earlier map, or from before grass was turned off
+				continue; // a bake of an earlier map, from before grass was turned off, or of an earlier edited look
 			}
 			m_pending.erase(next->key);
 			if (next->skipped)
@@ -498,6 +585,8 @@ namespace hb::client
 			made.blades = std::move(next->blades);
 			made.cell_start = next->cell_start;
 			made.last_used = m_frame;
+			made.look_version = next->look_version;
+			made.gpu_key = next_gpu_key(next->key);
 			if (!next->tint.empty())
 			{
 				++uploads;
@@ -545,6 +634,14 @@ namespace hb::client
 		}
 #endif
 		ease_options(frame_seconds);
+#ifdef DEF_CLAUDE_TESTING
+		// HB-0823: an edited look bakes at most this often while a slider drags (look_rebake_interval_seconds)
+		m_since_look_commit += frame_seconds;
+		if (m_look_waiting && m_since_look_commit >= look_rebake_interval_seconds)
+		{
+			commit_look();
+		}
+#endif
 		++m_frame;
 		m_visible.clear();
 		m_ring.clear();
@@ -603,6 +700,7 @@ namespace hb::client
 		}
 #ifdef DEF_CLAUDE_TESTING
 		std::size_t missing = 0;
+		std::size_t stale = 0; // HB-0823: chunks drawing an earlier edited look
 #endif
 		for (int cy = first_y; cy <= last_y; ++cy)
 		{
@@ -621,6 +719,13 @@ namespace hb::client
 #endif
 					request_bake(cx, cy);
 					continue;
+				}
+				if (found->second.look_version != m_look_version.load())
+				{
+					request_bake(cx, cy); // HB-0823: baked under an earlier edited look; it draws until the rebake lands
+#ifdef DEF_CLAUDE_TESTING
+					++stale;
+#endif
 				}
 				found->second.last_used = m_frame;
 				m_visible.push_back(key);
@@ -643,6 +748,13 @@ namespace hb::client
 					request_bake(cx, cy);
 					continue;
 				}
+				if (found->second.look_version != m_look_version.load())
+				{
+					request_bake(cx, cy);
+#ifdef DEF_CLAUDE_TESTING
+					++stale;
+#endif
+				}
 				found->second.last_used = m_frame;
 				m_ring.push_back(key);
 			}
@@ -653,7 +765,7 @@ namespace hb::client
 		{
 			for (const int key : *keys)
 			{
-				static_cast<void>(target.hold_grass_chunk(key));
+				static_cast<void>(target.hold_grass_chunk(m_chunks.at(key).gpu_key));
 			}
 		}
 		// then the view's missing chunks at once, and a few of the ring's
@@ -663,9 +775,10 @@ namespace hb::client
 		std::size_t sent = 0;
 		for (const int key : m_visible)
 		{
-			if (!target.hold_grass_chunk(key))
+			const cached_chunk& chunk = m_chunks.at(key);
+			if (!target.hold_grass_chunk(chunk.gpu_key))
 			{
-				target.upload_grass_chunk(key, m_chunks.at(key).blades);
+				target.upload_grass_chunk(chunk.gpu_key, chunk.blades);
 				++sent;
 			}
 		}
@@ -676,9 +789,10 @@ namespace hb::client
 			{
 				break;
 			}
-			if (!target.hold_grass_chunk(key))
+			const cached_chunk& chunk = m_chunks.at(key);
+			if (!target.hold_grass_chunk(chunk.gpu_key))
 			{
-				target.upload_grass_chunk(key, m_chunks.at(key).blades);
+				target.upload_grass_chunk(chunk.gpu_key, chunk.blades);
 				++ring_sent;
 			}
 		}
@@ -695,6 +809,7 @@ namespace hb::client
 			}
 		}
 		watch_fill(missing); // after this frame's GPU uploads, so the fill's last one is counted
+		m_stale_chunks = stale;
 		const clock::time_point start = clock::now();
 #endif
 		if (!m_visible.empty())
@@ -835,7 +950,7 @@ namespace hb::client
 				{
 					continue;
 				}
-				grass_run run{key, first, count, static_cast<std::uint32_t>(m_press_list.size()), 0, 0};
+				grass_run run{found->second.gpu_key, first, count, static_cast<std::uint32_t>(m_press_list.size()), 0, 0};
 				// in the order given (the strongest first, grass_presses), so a crowd past the cap drops its faintest
 				const double tile_left = static_cast<double>(tx * tile_px - grass_bake::max_tuft_radius);
 				for (const std::uint32_t index : m_row_entities)
@@ -916,10 +1031,10 @@ namespace hb::client
 			pass.height_scale = static_cast<float>(grass_bake::height_scale(m_shown.height));
 			if (m_table != nullptr)
 			{
-				const grass_tiles::high_shape& high = m_table->high();
+				const grass_tiles::high_shape& high = m_source.high; // HB-0823: the menu's, while it edits
 				pass.high = grass_high_shape{static_cast<float>(high.blade_width), static_cast<float>(high.taper),
 				                             static_cast<float>(high.midrib)};
-				const double reach = m_table->object_reach() * tile_px;
+				const double reach = m_source.object_reach * tile_px;
 				pass.object_reach_px = static_cast<float>(reach);
 				pass.object_front_px = static_cast<float>(reach * grass_bake::object_front_share);
 			}

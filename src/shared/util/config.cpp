@@ -17,10 +17,11 @@
 namespace hb::shared::config
 {
 
-	bool write_text_atomic(const std::filesystem::path& file, std::string_view text, std::string& error)
+	bool write_text_atomic(const std::filesystem::path& file, std::string_view text, std::string& error,
+	                       std::string_view scratch_suffix)
 	{
 		std::filesystem::path scratch_path = file;
-		scratch_path += ".tmp"; // beside the target, so the rename stays on one volume
+		scratch_path += scratch_suffix; // beside the target, so the rename stays on one volume
 		std::error_code ignored;
 		{
 			std::ofstream stream(scratch_path, std::ios::binary | std::ios::trunc);

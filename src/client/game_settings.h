@@ -175,6 +175,8 @@ namespace hb::client
 		int debug_pathfinder = default_debug_pathfinder;
 		// A/B for the grass variation (HB-0812): on is the shipped look, off rebakes the grass without it
 		bool debug_grass_variation = true;
+		// the grass look menu's window is open (HB-0823): the row opens it, closing the window clears it
+		bool debug_grass_look = false;
 #endif
 	};
 

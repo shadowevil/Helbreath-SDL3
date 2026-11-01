@@ -76,24 +76,6 @@ namespace hb::client
 		{
 			entry.*member = scale_of(value);
 		}
-
-		// one press-and-release kit button: true when it took the event, the action run on activation. The owner type
-		// comes from the action alone, so a base-class action (request_close) binds the derived dialog.
-		template <typename owner_type>
-		bool press_button(kit_button& button, const event& incoming, screen_context& ctx,
-		                  std::type_identity_t<owner_type>& owner, void (owner_type::*action)())
-		{
-			bool activated = false;
-			if (!button.handle_event(incoming, ctx.audio, activated))
-			{
-				return false;
-			}
-			if (activated)
-			{
-				(owner.*action)();
-			}
-			return true;
-		}
 	} // namespace
 
 	object_editor_dialog::object_editor_dialog()
@@ -751,11 +733,11 @@ namespace hb::client
 			return false;
 		}
 		place_footer_buttons(footer, ctx);
-		return press_button(m_remove_last, incoming, ctx, *this, &object_editor_dialog::remove_last) ||
-		       press_button(m_stop, incoming, ctx, *this, &object_editor_dialog::stop_placing) ||
-		       press_button(m_pick_move, incoming, ctx, *this, &object_editor_dialog::pick_move) ||
-		       press_button(m_pick_remove, incoming, ctx, *this, &object_editor_dialog::pick_remove) ||
-		       press_button(m_pick_revert, incoming, ctx, *this, &object_editor_dialog::pick_revert);
+		return press_kit_button(m_remove_last, incoming, ctx.audio, *this, &object_editor_dialog::remove_last) ||
+		       press_kit_button(m_stop, incoming, ctx.audio, *this, &object_editor_dialog::stop_placing) ||
+		       press_kit_button(m_pick_move, incoming, ctx.audio, *this, &object_editor_dialog::pick_move) ||
+		       press_kit_button(m_pick_remove, incoming, ctx.audio, *this, &object_editor_dialog::pick_remove) ||
+		       press_kit_button(m_pick_revert, incoming, ctx.audio, *this, &object_editor_dialog::pick_revert);
 	}
 
 	void object_editor_dialog::render_shadow(renderer& target, const rect& area, screen_context& ctx)
@@ -838,8 +820,8 @@ namespace hb::client
 		{
 			return false;
 		}
-		if (press_button(m_pivot_revert, incoming, ctx, *this, &object_editor_dialog::pivot_revert) ||
-		    press_button(m_pivot_save, incoming, ctx, *this, &object_editor_dialog::pivot_save))
+		if (press_kit_button(m_pivot_revert, incoming, ctx.audio, *this, &object_editor_dialog::pivot_revert) ||
+		    press_kit_button(m_pivot_save, incoming, ctx.audio, *this, &object_editor_dialog::pivot_save))
 		{
 			return true;
 		}
@@ -896,18 +878,18 @@ namespace hb::client
 
 	bool object_editor_dialog::handle_footprint_event(const event& incoming, screen_context& ctx)
 	{
-		return press_button(m_revert_type, incoming, ctx, *this, &object_editor_dialog::revert_type) ||
-		       press_button(m_clear, incoming, ctx, *this, &object_editor_dialog::clear_request) ||
-		       press_button(m_footprint_close, incoming, ctx, *this, &object_editor_dialog::request_close);
+		return press_kit_button(m_revert_type, incoming, ctx.audio, *this, &object_editor_dialog::revert_type) ||
+		       press_kit_button(m_clear, incoming, ctx.audio, *this, &object_editor_dialog::clear_request) ||
+		       press_kit_button(m_footprint_close, incoming, ctx.audio, *this, &object_editor_dialog::request_close);
 	}
 
 	bool object_editor_dialog::handle_shadow_event(const event& incoming, screen_context& ctx)
 	{
-		if (press_button(m_add, incoming, ctx, *this, &object_editor_dialog::add_shadow) ||
-		    press_button(m_remove, incoming, ctx, *this, &object_editor_dialog::remove_shadow) ||
-		    press_button(m_revert, incoming, ctx, *this, &object_editor_dialog::revert) ||
-		    press_button(m_save, incoming, ctx, *this, &object_editor_dialog::save) ||
-		    press_button(m_close, incoming, ctx, *this, &object_editor_dialog::request_close))
+		if (press_kit_button(m_add, incoming, ctx.audio, *this, &object_editor_dialog::add_shadow) ||
+		    press_kit_button(m_remove, incoming, ctx.audio, *this, &object_editor_dialog::remove_shadow) ||
+		    press_kit_button(m_revert, incoming, ctx.audio, *this, &object_editor_dialog::revert) ||
+		    press_kit_button(m_save, incoming, ctx.audio, *this, &object_editor_dialog::save) ||
+		    press_kit_button(m_close, incoming, ctx.audio, *this, &object_editor_dialog::request_close))
 		{
 			return true;
 		}

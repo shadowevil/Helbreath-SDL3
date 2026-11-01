@@ -100,6 +100,13 @@ namespace hb::client
 		                                             "teleport_editor.clear_yes", "teleport_editor.clear_no", {}},
 		                                [this](bool confirmed, bool) { on_teleport_clear_confirm(confirmed); }); });
 		m_tile_overrides.load(m_context.asset_root / dev_directory / tile_overrides_local_file);
+		// HB-0823: the grass look menu and its "drop the unsaved changes?" on picking another preset
+		m_dialogs.register_dialog(dialog_id::grass_look, [this]() { return make_grass_look_dialog(); });
+		m_dialogs.register_dialog(dialog_id::grass_look_discard_confirm, [this]()
+		                          { return std::make_unique<yes_no_dialog>(
+		                                yes_no_spec{dialog_id::grass_look_discard_confirm, "grass_look.discard_title",
+		                                             "grass_look.discard_yes", "grass_look.discard_no", {}},
+		                                [this](bool confirmed, bool) { on_grass_look_discard(confirmed); }); });
 #endif
 		m_dialogs.register_dialog(dialog_id::settings, [this]()
 		                          {

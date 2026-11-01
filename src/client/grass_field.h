@@ -17,6 +17,7 @@
 #include <mutex>
 #include <optional>
 #include <span>
+#include <string>
 #include <string_view>
 #include <unordered_map>
 #include <unordered_set>
@@ -99,6 +100,18 @@ namespace hb::client
 		[[nodiscard]] const frame_stats& stats() const { return m_stats; }
 		// HB-0812's Debug A/B: off bakes with the variation zeroed (the look without it) and rebakes every chunk
 		void set_variation(bool on);
+		// HB-0823: the Debug grass look menu's look, kept across maps in place of the table's. The frame-only parts
+		// (wind, tip and base shading, the High blade, the object reach) show at once; with `rebake` the chunks bake
+		// again under it, the old ones drawing until each new one lands, at most one new look per
+		// look_rebake_interval_seconds while a slider drags. True when the field must be reset (cleared) instead: the
+		// look turned every pass off, or the first one back on.
+		[[nodiscard]] bool apply_look(const grass_tiles::look_set& chosen, bool rebake);
+		// chunks queued or baking, any look
+		[[nodiscard]] std::size_t pending_bakes() const { return m_pending.size(); }
+		// the view's and ring's chunks still showing an earlier edited look, their rebake on its way (the menu's
+		// "regrowing" read-out; ordinary streaming never counts)
+		[[nodiscard]] std::size_t stale_chunks() const { return m_stale_chunks; }
+		[[nodiscard]] std::uint64_t look_version() const { return m_look_version.load(); }
 		// HB-0818: the wind clock held at `seconds` (the bridge's light clock pin), with no new presses, so two
 		// captures match pixel for pixel; nullopt runs it again from there
 		void pin_clock(std::optional<double> seconds) { m_clock_pin = seconds; }
@@ -113,7 +126,9 @@ namespace hb::client
 		static constexpr std::size_t chunk_cache_limit = 96;
 		// a settings change glides over this long rather than snapping (user, 2026-10-24: "so it doesn't look jarring")
 		static constexpr double options_ease_seconds = 0.2;
-		static constexpr int uploads_per_frame = 2;    // a 256 KB tint upload each, so a burst never lands in one frame
+		// a 256 KB tint upload each, so a burst never lands in one frame; 4, not 2 (HB-0822: finished bakes waiting for
+		// a slot were 60-65% of a view's fill time, for about +1.2 ms on the worst Release frame, estimated)
+		static constexpr int uploads_per_frame = 4;
 		// the prefetch ring's chunks sent to the GPU per frame (the view's own always go at once)
 		static constexpr std::size_t ring_gpu_uploads_per_frame = 2;
 		// requests waiting or baking: the view and its ring at the widest zoom with room over. A waiting one holds only
@@ -126,18 +141,27 @@ namespace hb::client
 		// a root spills at most a tuft radius out of its tile, so the flags the GPU reads reach one tile past the runs
 		static constexpr int flag_margin_tiles = 1;
 
+		// HB-0823: a slider dragging asks for a new look every frame; the bakes take one this often at most, so a running
+		// bake (about 70 ms in Debug) mostly finishes rather than being thrown away
+		static constexpr double look_rebake_interval_seconds = 0.15;
+
 		struct cached_chunk
 		{
 			std::vector<grass_gpu_blade> blades;
 			std::array<std::uint32_t, grass_bake::chunk_cells + 1> cell_start{};
 			std::unique_ptr<texture> tint;
 			std::uint64_t last_used = 0;
+			std::uint64_t look_version = 0; // the look it was baked under; an older one draws until its rebake lands
+			// the key the GPU holds its blades under: the chunk key until a look is edited, then a fresh one per bake,
+			// since the GPU never replaces a chunk it already holds (a stale key ages out of its pool)
+			int gpu_key = 0;
 		};
 
 		struct finished_bake
 		{
 			int key = 0;
 			std::uint64_t generation = 0;
+			std::uint64_t look_version = 0;
 			bool failed = false;
 			bool skipped = false; // no longer wanted when a worker came to it: never baked, asked again if needed
 			std::vector<grass_gpu_blade> blades;
@@ -157,6 +181,7 @@ namespace hb::client
 			int chunk_x = 0;
 			int chunk_y = 0;
 			std::uint64_t generation = 0;
+			std::uint64_t look_version = 0;
 			grass_tiles::tile_window window;
 			// copied, never read off the field: the frame may reset it while a worker bakes
 			const grass_tiles* table = nullptr; // the session's, read once and never written again
@@ -182,8 +207,8 @@ namespace hb::client
 		void submit_owed_jobs();
 		// a worker's job: takes the nearest wanted request, hands back the stale ones unbaked, and bakes it
 		void bake_next();
-		// whether a request is still worth baking: this generation's (a map change or new look moves it on) and in the
-		// frame's view or ring. Under m_request_mutex.
+		// whether a request is still worth baking: this generation's (a map change or new look moves it on), this look
+		// version's (HB-0823: an edited look) and in the frame's view or ring. Under m_request_mutex.
 		[[nodiscard]] bool still_wanted(const bake_request& request) const;
 		// removes waiting request `at`. Under m_request_mutex.
 		void take_out(std::size_t at);
@@ -192,6 +217,14 @@ namespace hb::client
 		void upload_finished(renderer& target);
 		void evict_unused();
 		void drop_chunks();
+		// the look every bake takes from m_source: the variation zeroed while the Debug A/B has it off
+		[[nodiscard]] grass_bake::look baked_look() const;
+#ifdef DEF_CLAUDE_TESTING
+		// HB-0823: the waiting look becomes the baked one under a new version; queued bakes of the old one go
+		void commit_look();
+#endif
+		// the GPU key a chunk baked now is held under (cached_chunk::gpu_key)
+		[[nodiscard]] int next_gpu_key(int key);
 		// the drawn settings a frame's step closer to the chosen ones
 		void ease_options(double frame_seconds);
 		// this frame's runs, presses and flags over the view (target pixel p shows world pixel p - origin)
@@ -207,6 +240,8 @@ namespace hb::client
 		std::vector<std::uint8_t> m_chunk_grows;  // per chunk: 1 = some tile in it grows grass (0 after a failed bake)
 		std::vector<std::uint8_t> m_chunk_grows_scan; // the map scan's, restored when the chunks drop
 		const grass_tiles* m_table = nullptr;     // the screen's table, which outlives this field's use of it
+		std::string m_map_name;                   // HB-0823: the walls a look turned connected reads
+		grass_tiles::look_set m_source{};         // the look as authored: the table's, or the Debug menu's
 		grass_bake::look m_look{};      // what every bake takes, whatever the settings
 		options m_wanted{};             // the chosen settings
 		options m_shown{};              // what draws, easing to m_wanted
@@ -251,9 +286,17 @@ namespace hb::client
 		frame_stats m_stats{};
 		bool m_variation_on = true; // the Debug toggle, kept across maps
 		std::optional<double> m_clock_pin; // HB-0818: the held wind clock, if any
+		std::optional<grass_tiles::look_set> m_override; // HB-0823: the Debug menu's look, kept across maps
+		bool m_reset_with_passes = false;  // the look the last reset saw grew some pass
+		bool m_look_waiting = false;       // an edited look waits for its turn to bake (look_rebake_interval_seconds)
+		bool m_bald_walls_read = false;    // this map's walls were read (a pass turned connected reads them once)
+		std::size_t m_stale_chunks = 0;    // stale_chunks(), counted by prepare
+		double m_since_look_commit = look_rebake_interval_seconds;
 #endif
+		int m_next_gpu_key = 0; // the next fresh GPU key, past every chunk key (cached_chunk::gpu_key)
 
 		std::atomic<std::uint64_t> m_generation{0};
+		std::atomic<std::uint64_t> m_look_version{0}; // HB-0823: moves on with each edited look the bakes take
 
 		std::mutex m_finished_mutex;
 		std::vector<finished_bake> m_finished; // guarded by m_finished_mutex

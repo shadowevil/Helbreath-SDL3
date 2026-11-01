@@ -24,6 +24,9 @@ glyph in a small well), and `press_state`, the pointer core both share.
 - `kit_button(button_width | button_size, role = kit_button_role::secondary)`; `set_width` (a preset), `set_size` (any size,
   clamped up to `ui_widgets::button_min_size`), `set_role`, `set_enabled`. The five `button_width` presets are named sizes
   (`button_preset_size`) the layouts were built on; a new layout may pass any `button_size`.
+- `press_kit_button(button, incoming, audio, owner, &owner_type::action)` (HB-0823, lifted from the Object Editor): feeds
+  one kit button an event and runs the owner's action on activation; true when the button took the event. Chain them
+  with `||` in a handler. The owner type comes from the action, so a base-class action (`request_close`) binds too.
 - `kit_button::frame_size(button_width)` (static), `frame_size()` and `place(x, y)`: the rect is the button's size (a
   preset's or the one set). `unplace()` takes a hidden button off screen.
 - `kit_button::place_centred_pair(first, second, area, y, gap = pair_gap)` and `pair_width(first, second, gap)`: a

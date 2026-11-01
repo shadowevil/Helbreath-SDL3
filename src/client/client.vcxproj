@@ -173,13 +173,17 @@
     <ClCompile Include="object_draw_layers.cpp" />
     <ClCompile Include="in_game_screen.cpp" />
     <ClCompile Include="in_game_screen_agent.cpp" />
+    <ClCompile Include="agent_widget_controls.cpp" />
     <ClCompile Include="in_game_screen_audio.cpp" />
     <ClCompile Include="in_game_screen_debug_overlays.cpp" />
     <ClCompile Include="in_game_screen_dialogs.cpp" />
     <ClCompile Include="in_game_screen_object_editor.cpp" />
+    <ClCompile Include="in_game_screen_grass_look.cpp" />
     <ClCompile Include="object_editor_dialog.cpp" />
+    <ClCompile Include="grass_look_dialog.cpp" />
     <ClCompile Include="object_footprint_overrides.cpp" />
     <ClCompile Include="object_pivot_overrides.cpp" />
+    <ClCompile Include="grass_look_presets.cpp" />
     <ClCompile Include="object_placements.cpp" />
     <ClCompile Include="in_game_screen_object_placement.cpp" />
     <ClCompile Include="in_game_screen_tile_editor.cpp" />
@@ -331,6 +335,7 @@
     <ClInclude Include="packet_journal.h" />
     <ClInclude Include="process_memory.h" />
     <ClInclude Include="agent_widget.h" />
+    <ClInclude Include="agent_widget_controls.h" />
     <ClInclude Include="ambient_director.h" />
     <ClInclude Include="angles.h" />
     <ClInclude Include="application.h" />
@@ -360,8 +365,10 @@
     <ClInclude Include="yes_no_dialog.h" />
     <ClInclude Include="quantity_dialog.h" />
     <ClInclude Include="object_editor_dialog.h" />
+    <ClInclude Include="grass_look_dialog.h" />
     <ClInclude Include="object_footprint_overrides.h" />
     <ClInclude Include="object_pivot_overrides.h" />
+    <ClInclude Include="grass_look_presets.h" />
     <ClInclude Include="object_placements.h" />
     <ClInclude Include="tile_editor_dialog.h" />
     <ClInclude Include="tile_overrides.h" />

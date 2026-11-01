@@ -3,6 +3,7 @@
 #include "agent_journal.h" // gated internally by DEF_CLAUDE_TESTING
 #include "content_cache.h"
 #include "grass_bake.h" // press_bench (HB-0748)
+#include "grass_look_dialog.h" // gated internally by DEF_CLAUDE_TESTING
 #include "object_editor_dialog.h" // gated internally by DEF_CLAUDE_TESTING
 #include "object_shadows.h"
 #include "sprite.h"
@@ -817,6 +818,32 @@ namespace hb::client
 		                        {"dialog_open", m_dialogs.is_open(dialog_id::tile_editor)},
 		                        {"table_received", m_teleport_table.received},
 		                        {"override_count", m_tile_overrides.count()}};
+		// HB-0823: the grass look menu, its presets file and the look version the bakes are on
+		{
+			const auto* grass_menu = m_dialogs.find_as<grass_look_dialog>(dialog_id::grass_look);
+			nlohmann::json preset_names = nlohmann::json::array();
+			for (const grass_look_presets::preset& entry : m_grass_look.presets())
+			{
+				preset_names.push_back(entry.name);
+			}
+			const std::optional<std::size_t> active_preset = m_grass_look.active();
+			state["grass_look"] = {
+				{"on", m_context.game.debug_grass_look},
+				{"dialog_open", grass_menu != nullptr},
+				{"page", grass_menu == nullptr ? nlohmann::json(nullptr) : nlohmann::json(grass_menu->page_name())},
+				{"status", grass_menu == nullptr ? nlohmann::json(nullptr) : nlohmann::json(grass_menu->status_text())},
+				{"loaded", m_grass_look.is_loaded()},
+				{"file", m_grass_look.file().string()},
+				{"presets", std::move(preset_names)},
+				{"active", active_preset.has_value() ? nlohmann::json(*active_preset) : nlohmann::json(nullptr)},
+				{"revision", m_grass_look.revision()},
+				{"unsaved", m_grass_look.unsaved()},
+				{"drifted", m_grass_look.drifted()},
+				{"unreadable", m_grass_look.unreadable()},
+				{"look_version", m_grass.look_version()},
+				{"pending_bakes", m_grass.pending_bakes()},
+				{"stale_chunks", m_grass.stale_chunks()}};
+		}
 		if (m_phase == phase::entered)
 		{
 			state["self_box"] = nlohmann::json::parse(agent_self_box_json());

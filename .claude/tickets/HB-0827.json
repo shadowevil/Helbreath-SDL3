@@ -1,0 +1,25 @@
+{
+  "id": "HB-0827",
+  "summary": "Taller grass, and grass in front of entities' feet (depth interweave)",
+  "status": "in_progress",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    4,
+    7
+  ],
+  "author": "user",
+  "created": "2026-11-01T16:49:24Z",
+  "updated": "2026-11-01T16:49:24Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [],
+    "relates_to": [
+      "HB-0823",
+      "HB-0826"
+    ]
+  },
+  "body": "User, 2026-11-01: \"I want to be able to set the grass length a bit higher, and maybe have it interweave with the depth layer so grass shows in front of entities feet and such?\"\n\n1. Taller grass: `height_min` / `height_max` sliders top out at 12 px today (painter app.js PASS_LOOK; the client menu mirrors it). Raise the cap; find what else bounds blade height (client bake, the GPU High claim pass rows, press, depth stamps) and the cost.\n2. Interweave: the standing rule (user, 2026-10-24) is that grass is depth-sorted with objects and entities - grass in front of a body may overlap its feet, pressed blades stay under the presser (HB-0747). Check what the client does today for entities and make the near-side blades draw over the feet.\n"
+}

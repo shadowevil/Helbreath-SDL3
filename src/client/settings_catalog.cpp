@@ -664,6 +664,11 @@ namespace hb::client::settings_catalog
 			 [](const settings_bundle& values) { return setting_value::from_bool(values.game.debug_grass_variation); },
 			 [](settings_bundle& values, setting_value chosen) { values.game.debug_grass_variation = chosen.as_bool(); },
 			 session_only},
+			// HB-0823: the grass look menu, every painter slider live in game; the in-game screen opens and closes it
+			{setting_id::debug_grass_look, kind::toggle, "settings.row_debug_grass_look", "settings.hint_debug_grass_look",
+			 {}, [](const settings_bundle& values) { return setting_value::from_bool(values.game.debug_grass_look); },
+			 [](settings_bundle& values, setting_value chosen) { values.game.debug_grass_look = chosen.as_bool(); },
+			 session_only},
 		});
 #endif
 

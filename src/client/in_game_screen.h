@@ -53,6 +53,7 @@
 #include "tap_marker.h"      // the ring on the ground at a walk click (HB-0400)
 #include "teleport_smoke.h"  // the smoke over teleport tiles (HB-0348)
 #include "tile_overrides.h" // the debug teleport editor overrides (HB-0753); gated internally
+#include "grass_look_presets.h" // the debug grass look menu's presets (HB-0823); gated internally
 #include "object_footprint_overrides.h" // the Object Editor's footprint overrides (HB-0755); gated internally
 #include "object_pivot_overrides.h" // the Object Editor's pivot overrides (HB-0802); gated internally
 #include "object_placements.h" // the Object Editor's dev placements (HB-0802); gated internally
@@ -2782,6 +2783,21 @@ namespace hb::client
 		// marks the override state on the H tile tints: an added pad, a removed pad, the picked tile
 		void draw_teleport_override_marks(renderer& target);
 		bool m_teleport_editor_forced_tints = false; // the editor switched the H overlay on, so it switches it off
+
+		// HB-0823, the grass look menu (debug_grass_look): every painter slider over the drawn grass, live; presets in
+		// dev/grass_look.local.json (the grass painter shares the file). Loaded with the grass table, before the first
+		// bake, so a saved active preset draws from the start; the file is checked for outside changes once a second.
+		[[nodiscard]] std::unique_ptr<dialog> make_grass_look_dialog();
+		void ensure_grass_look();
+		void grass_look_watch(double step_seconds);
+		// the edited look into the grass (`rebake` when a baked key moved)
+		void apply_grass_look(bool rebake);
+		void on_grass_look_discard(bool confirmed);
+		grass_look_presets m_grass_look;
+		std::size_t m_grass_look_pending_pick = 0; // the preset the discard prompt is about
+		double m_grass_look_poll_seconds = 0.0;
+		bool m_grass_look_was_open = false;
+		static constexpr double grass_look_poll_interval_seconds = 1.0; // the file's outside-change check
 #endif
 		// The motes rising from them (HB-0348); told whenever the set above changes.
 		teleport_smoke m_teleport_smoke;

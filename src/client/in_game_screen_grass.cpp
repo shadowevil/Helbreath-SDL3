@@ -213,6 +213,7 @@ namespace hb::client
 		{
 			m_grass_presses.clear(); // HB-0818: no body or trail presses in a pinned capture either
 		}
+		ensure_grass_look(); // HB-0823: a saved active preset is the look from the first bake
 #endif
 		if (!m_grass.is_loaded())
 		{

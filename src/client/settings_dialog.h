@@ -157,12 +157,12 @@ namespace hb::client
 		void place_footer_buttons(const rect& footer);
 
 		// --- row layout metrics: compact, so a page carries no slack (HB-0610) ---------------------------
-		static constexpr int row_h = 24;
-		static constexpr int control_h = 20;
-		static constexpr int row_pad = 4;            // top padding before a page's first row
+		static constexpr int row_h = window_row_style.row_h;
+		static constexpr int control_h = window_row_style.control_h;
+		static constexpr int row_pad = window_row_style.row_pad; // top padding before a page's first row
 		static constexpr int label_control_gap = 12; // the least air between a label (and its badge) and its control
 		static constexpr int slider_min_track_w = 64; // the slider rail never narrower than this
-		static constexpr section_metrics dialog_sections{.heading_h = 20, .gap_above = 10, .rule_gap = 3, .indent = 10};
+		static constexpr section_metrics dialog_sections = window_row_style.sections;
 		static constexpr int page_pad_x = 6;         // the page's rows, in from the pane's viewport
 
 		// --- the split: the list is EXACTLY a quarter of the inner content width (user, 2026-10-15) --------
@@ -194,14 +194,6 @@ namespace hb::client
 		static constexpr std::string_view enabled_id_suffix = "_enabled"; // checked = plays
 		[[nodiscard]] static std::string widget_id_from(std::string_view lang_key, std::string_view strip_prefix,
 		                                                std::string_view add_prefix, std::string_view add_suffix);
-		static void report_toggle(std::vector<agent_widget>& out, std::string id, std::string_view label,
-		                          const toggle& control, const rect& viewport);
-		static void report_dropdown(std::vector<agent_widget>& out, std::string id, std::string_view label,
-		                            const dropdown& control, const rect& viewport);
-		static void report_slider(std::vector<agent_widget>& out, std::string id, std::string_view label,
-		                          const slider& control, const rect& viewport);
-		static void report_segmented(std::vector<agent_widget>& out, const std::string& id,
-		                             const segmented_control& control, const rect& viewport);
 		void report_categories(std::vector<agent_widget>& out) const;
 		void report_row(std::vector<agent_widget>& out, const bound_setting& row, const rect& viewport) const;
 		void report_sound_rows(std::vector<agent_widget>& out, const rect& viewport) const;
@@ -227,9 +219,11 @@ namespace hb::client
 		static constexpr double resolution_confirm_timeout_seconds = 15.0;
 
 		// the rows ALSO flipped from outside (the Mini map and Toggle run hotkeys, the drop-confirm modal, the sell "Skip" tick)
-		static constexpr std::array<settings_catalog::setting_id, 4> live_game_ids = {
+		// (debug_grass_look, HB-0823: closing the grass look window clears it; a build without the row skips it)
+		static constexpr std::array<settings_catalog::setting_id, 5> live_game_ids = {
 			settings_catalog::setting_id::show_minimap, settings_catalog::setting_id::run_toggle,
-			settings_catalog::setting_id::dont_warn_drop, settings_catalog::setting_id::dont_warn_sell};
+			settings_catalog::setting_id::dont_warn_drop, settings_catalog::setting_id::dont_warn_sell,
+			settings_catalog::setting_id::debug_grass_look};
 
 		// the rows this window STAGES behind Apply (a disruptive display change lands behind a keep-or-revert
 		// confirm); this surface's policy, not the setting's, so not a catalog flag. All four sit on Graphics, the
@@ -276,10 +270,7 @@ namespace hb::client
 		// the hint under the cursor: resolved in render_rows, timed in update, drawn once the dwell passes
 		hover_dwell m_hover;
 		// the shared row painter: headings, labels, hint markers, controls; label widths measured once per bake
-		settings_row_painter m_rows{settings_row_style{.sections = dialog_sections, .row_h = row_h,
-		                                               .control_h = control_h, .row_pad = row_pad,
-		                                               .heading_ink = section_ink::plain,
-		                                               .shadowed_labels = false}};
+		settings_row_painter m_rows{window_row_style};
 		// the Sound page's generated volume rows: the same painter style, its own label cache
 		settings_row_painter m_sound_rows{m_rows.style()};
 		// HB-0633: the Hotkeys page, in the same row style

@@ -490,6 +490,9 @@
     <ClCompile Include="in_game_screen_agent.cpp">
       <Filter>helbreath\screens\in_game</Filter>
     </ClCompile>
+    <ClCompile Include="agent_widget_controls.cpp">
+      <Filter>application\testing</Filter>
+    </ClCompile>
     <ClCompile Include="in_game_screen_audio.cpp">
       <Filter>helbreath\screens\in_game</Filter>
     </ClCompile>
@@ -502,13 +505,22 @@
     <ClCompile Include="in_game_screen_object_editor.cpp">
       <Filter>helbreath\screens\in_game</Filter>
     </ClCompile>
+    <ClCompile Include="in_game_screen_grass_look.cpp">
+      <Filter>helbreath\screens\in_game</Filter>
+    </ClCompile>
     <ClCompile Include="object_editor_dialog.cpp">
+      <Filter>helbreath\dialogs\debug</Filter>
+    </ClCompile>
+    <ClCompile Include="grass_look_dialog.cpp">
       <Filter>helbreath\dialogs\debug</Filter>
     </ClCompile>
     <ClCompile Include="object_footprint_overrides.cpp">
       <Filter>helbreath\dialogs\debug</Filter>
     </ClCompile>
     <ClCompile Include="object_pivot_overrides.cpp">
+      <Filter>helbreath\dialogs\debug</Filter>
+    </ClCompile>
+    <ClCompile Include="grass_look_presets.cpp">
       <Filter>helbreath\dialogs\debug</Filter>
     </ClCompile>
     <ClCompile Include="object_placements.cpp">
@@ -850,6 +862,9 @@
     <ClInclude Include="agent_widget.h">
       <Filter>application\testing</Filter>
     </ClInclude>
+    <ClInclude Include="agent_widget_controls.h">
+      <Filter>application\testing</Filter>
+    </ClInclude>
     <ClInclude Include="ambient_director.h">
       <Filter>helbreath\world\atmosphere</Filter>
     </ClInclude>
@@ -955,10 +970,16 @@
     <ClInclude Include="object_editor_dialog.h">
       <Filter>helbreath\dialogs\debug</Filter>
     </ClInclude>
+    <ClInclude Include="grass_look_dialog.h">
+      <Filter>helbreath\dialogs\debug</Filter>
+    </ClInclude>
     <ClInclude Include="object_footprint_overrides.h">
       <Filter>helbreath\dialogs\debug</Filter>
     </ClInclude>
     <ClInclude Include="object_pivot_overrides.h">
+      <Filter>helbreath\dialogs\debug</Filter>
+    </ClInclude>
+    <ClInclude Include="grass_look_presets.h">
       <Filter>helbreath\dialogs\debug</Filter>
     </ClInclude>
     <ClInclude Include="object_placements.h">

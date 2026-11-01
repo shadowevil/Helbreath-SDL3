@@ -6,7 +6,7 @@
 
 **Changed**
 - Trees sway in the wind more smoothly, with twice as many frames of motion.
-- Bare patches in the grass now follow the lie of the land: they spread through a meadow and stop at its edge instead of running over ridges and objects.
+- Meadows grow full and even, without bare patches, and the grass has a fresh look.
 - Changing maps or teleporting stutters far less while the grass fills in around you, and the grass fills in about three times faster, nearest first.
 - Clicking a plant, mailbox or station while you are still running up to it no longer leaves your character stuck running in place.
 - The poison clouds around poisonous creatures now hang in place instead of floating up.

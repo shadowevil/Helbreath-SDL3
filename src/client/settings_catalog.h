@@ -127,6 +127,7 @@ namespace hb::client::settings_catalog
 		debug_light_shafts,
 		debug_clouds,
 		debug_grass_variation,
+		debug_grass_look,
 
 		count,
 	};

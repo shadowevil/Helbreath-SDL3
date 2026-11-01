@@ -1713,6 +1713,7 @@ namespace hb::client
 		}
 		object_editor_watch();
 		teleport_editor_watch();
+		grass_look_watch(step_seconds); // HB-0823
 #endif
 		m_ambient_life_seconds += step_seconds;  // the tree wind / firefly clock
 		note_tree_sway_setting();

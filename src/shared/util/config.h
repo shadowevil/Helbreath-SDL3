@@ -28,16 +28,22 @@ namespace hb::shared::config
 		return document.dump(json_indent_width, json_indent_char);
 	}
 
-	// Writes `text` to a scratch file beside `file`, then renames it over `file`, so a failed write never leaves a
-	// half file; the scratch is removed on failure. False with `error` set.
-	[[nodiscard]] bool write_text_atomic(const std::filesystem::path& file, std::string_view text, std::string& error);
+	// the scratch file's suffix: `<file>.tmp`, unless a writer that shares the file with another names its own
+	inline constexpr std::string_view default_scratch_suffix = ".tmp";
+
+	// Writes `text` to a scratch file beside `file` (`file` + `scratch_suffix`), then renames it over `file`, so a failed
+	// write never leaves a half file; the scratch is removed on failure. False with `error` set. HB-0823: two programs
+	// writing one file pass suffixes of their own, so their scratch files never collide.
+	[[nodiscard]] bool write_text_atomic(const std::filesystem::path& file, std::string_view text, std::string& error,
+	                                     std::string_view scratch_suffix = default_scratch_suffix);
 
 	// A document in the authored style, plus the final newline, written through write_text_atomic.
 	template <typename json_type>
 	[[nodiscard]] bool write_authored_json_atomic(const std::filesystem::path& file, const json_type& document,
-	                                              std::string& error)
+	                                              std::string& error,
+	                                              std::string_view scratch_suffix = default_scratch_suffix)
 	{
-		return write_text_atomic(file, dump_authored_json(document) + '\n', error);
+		return write_text_atomic(file, dump_authored_json(document) + '\n', error, scratch_suffix);
 	}
 
 	// Loads <app>.json from the working directory (// comments allowed). A missing file writes and returns the

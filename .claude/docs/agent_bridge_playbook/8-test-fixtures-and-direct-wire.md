@@ -103,6 +103,10 @@ Client-side command names map to the tools (`probe_point` = `hb_probe`, `set_tex
 
 *Moved here from sect. 7 (HB-0703): the map, account-password and practice-dummy gotchas.*
 
+- **Grass look (HB-0823):** a Debug client applies the active preset in `bin/client/dev/grass_look.local.json` from its
+  first frame, in place of the archive's look; grass captures and grass timings follow that file whenever it exists, so
+  a brief that needs the shipped look checks the file is absent first, or says which preset is active.
+
 - **Getting back to town:** cast the Recall spell (grant it with the bot spell command if missing), or create a
   Recall Scroll with the bot item command and use it, instead of walking (user, 2026-10-24: "Much faster"). End a
   field test in town before logging out.
