@@ -357,6 +357,12 @@ namespace hb::client
 		nlohmann::json probe;
 		probe["logical"] = {logical_x, logical_y};
 		probe["player_tile"] = {static_cast<int>(m_player.tile_x()), static_cast<int>(m_player.tile_y())};
+		// HB-0820: the own body's motion, so a pose stuck in a step reads without a screenshot
+		probe["player_motion"] = {{"action", m_player.action()}, // hb::shared::game::entity_action (4 = run)
+		                          {"moving", m_player.is_moving()},
+		                          {"slide_done", m_player.move_progress() >= 1.0},
+		                          {"move_goal", m_has_move_goal},
+		                          {"path_left", m_path.size() - std::min(m_path_index, m_path.size())}};
 		if (!m_minimap.is_empty())
 		{
 			// The corner minimap's last drawn view, unrounded: it moves every frame of a step, not once per tile.
@@ -1429,6 +1435,40 @@ namespace hb::client
 				rows.emplace_back(std::pair{distance, instance_id}, std::move(row));
 			}
 		}
+		// HB-0820: the usable map objects (a plant, a station), so a test can find one without a pixel hunt; the point
+		// is the centre of the art rect the picker tests, not a proven click
+		nlohmann::json usable_objects = nlohmann::json::array();
+		for (const auto& [object_id, object] : m_map_objects)
+		{
+			const hb::shared::net::gameobject_interaction_cache_row* use = object_interaction(object_id);
+			const int distance = game::chebyshev_distance(player_x, player_y, object.tile_x, object.tile_y);
+			if (use == nullptr || !in_radius(distance))
+			{
+				continue;
+			}
+			const object_art_ref art_ref = object_art_of(object.display_id, object.is_stump());
+			const hb::shared::sprite_sheet::sprite_frame frame = art_ref.art->get_frame(art_ref.frame);
+			const double art_mid_x =
+				object.tile_x * tile_pixels - object_anchor_offset + frame.pivot_x + frame.width / 2.0;
+			const double art_mid_y =
+				object.tile_y * tile_pixels - object_anchor_offset + frame.pivot_y + frame.height / 2.0;
+			const int view_x = m_camera.to_screen_x(art_mid_x);
+			const int view_y = m_camera.to_screen_y(art_mid_y);
+			const bool on_screen = agent_view_on_screen(view_x, view_y);
+			if (request.on_screen_only && !on_screen)
+			{
+				continue;
+			}
+			usable_objects.push_back({{"object_id", object_id},
+			                          {"gameobject_id", object.gameobject_id},
+			                          {"tile", {object.tile_x, object.tile_y}},
+			                          {"distance", distance},
+			                          {"use_range", use->use_range},
+			                          {"action", use->action},
+			                          {"action_kind", use->action_kind},
+			                          {"on_screen", on_screen},
+			                          {"point", point_json(agent_point_from_view(view_x, view_y))}});
+		}
 		std::ranges::sort(rows, {}, [](const auto& row) { return row.first; });
 		const std::size_t total = rows.size();
 		const std::size_t kept = std::min(total, request.max_count.value_or(total));
@@ -1443,6 +1483,7 @@ namespace hb::client
 		reply["count"] = kept;
 		reply["truncated"] = kept < total;
 		reply["entities"] = std::move(entities);
+		reply["usable_objects"] = std::move(usable_objects);
 		return reply.dump();
 	}
 

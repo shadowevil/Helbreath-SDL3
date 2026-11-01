@@ -992,7 +992,8 @@ TOOLS = [
 		               "line without the verbose blocks (bubble, teleport_smoke, minimap_view, walk_behind, "
 		               "ground_fields) and without the client's frame-time report; full:true returns every "
 		               "block, frame_times:true the frame-time report. A point a window, modal, bar or map "
-		               "takes from the world adds a COVERED line (the probe's front / covered_by).",
+		               "takes from the world adds a COVERED line (the probe's front / covered_by). player_motion: the "
+		               "own body's action id (4 = run), moving, slide_done, move_goal, path_left (HB-0820).",
 		"inputSchema": {
 			"type": "object",
 			"properties": {
@@ -1441,7 +1442,9 @@ TOOLS = [
 		               "one that is not names blocked_by (off_screen, no_art, missed, self, entity:<id>, a "
 		               "window owner or a front kind). Items are never clickable by entity: stand on the tile "
 		               "(hb_walk_to) and click yourself. One compact line per entity (raw:true for the JSON); "
-		               "max defaults to 25. Pair with hb_click_entity.",
+		               "max defaults to 25. Pair with hb_click_entity. raw:true also carries usable_objects: the usable "
+		               "map objects (plants, stations) in radius - object_id, gameobject_id, tile, distance, use_range, "
+		               "action, action_kind, on_screen and the art-centre click point (not a proven click) (HB-0820).",
 		"inputSchema": {
 			"type": "object",
 			"properties": {

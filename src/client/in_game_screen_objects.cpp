@@ -393,7 +393,20 @@ namespace hb::client
 		const int reach =
 			game::chebyshev_distance(m_player.tile_x(), m_player.tile_y(), object.tile_x, object.tile_y);
 		game::tile_coord goal{};
-		if (reach <= use_range || !nearest_use_tile(object, use_range, goal))
+		const bool no_use_tile = reach > use_range && !nearest_use_tile(object, use_range, goal);
+		if ((reach <= use_range || no_use_tile) && m_player.is_moving())
+		{
+			// HB-0820: mid-step (the tile is already predicted). Clearing the goal here stranded the run pose, as only
+			// advance_along_path's arrival stands a step that has a goal; so the step lands and stands on this tile,
+			// then update_pending_object_use sends the request from a standing body.
+			m_path.clear();
+			m_path_index = 0;
+			m_move_goal = game::tile_coord{m_player.tile_x(), m_player.tile_y()};
+			m_has_move_goal = true;
+			set_pending_object_use(object_id, pending_use_step_landing);
+			return;
+		}
+		if (reach <= use_range || no_use_tile)
 		{
 			// in range now - or no tile in range to walk to, so the server's refusal says why
 			set_pending_object_use(0, pending_use_used_in_range);

@@ -3338,6 +3338,7 @@ namespace hb::client
 		static constexpr std::string_view pending_use_walk_in = "walk_in";             // out of range: walking in
 		static constexpr std::string_view pending_use_consumed = "consumed";           // arrived: the request is sent
 		static constexpr std::string_view pending_use_used_in_range = "used_in_range"; // a use that needed no walk
+		static constexpr std::string_view pending_use_step_landing = "step_landing";   // in range mid-step: wait to stand
 		static constexpr std::string_view pending_use_out_of_reach = "out_of_reach";   // the walk ended short
 		static constexpr std::string_view pending_use_object_gone = "object_gone";     // streamed out or unusable
 		static constexpr std::string_view pending_use_object_vanished = "object_vanished";
