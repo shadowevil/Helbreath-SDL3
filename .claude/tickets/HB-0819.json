@@ -1,0 +1,25 @@
+{
+  "id": "HB-0819",
+  "summary": "Embedded water shader is stale against water_surface.hlsl; the build never runs embed_shaders --check",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    4,
+    16,
+    2
+  ],
+  "author": "pm",
+  "created": "2026-11-01T03:43:09Z",
+  "updated": "2026-11-01T03:49:46Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/tools/scripts/embed_shaders.py",
+      "src/client/water_shader.h"
+    ],
+    "tickets": []
+  },
+  "body": ""
+}

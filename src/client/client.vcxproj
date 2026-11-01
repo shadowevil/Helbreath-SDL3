@@ -590,6 +590,23 @@
     <Error Condition="'$(LangKeysExit)'!='0' and '$(LangKeysExit)'!='1' and '$(LangKeysExit)'!='2'" Text="check_lang_keys failed to run (exit $(LangKeysExit)); is python on PATH?" />
     <Touch Condition="'$(LangKeysExit)'=='0'" Files="$(IntDir)lang_keys.stamp" AlwaysCreate="true" />
   </Target>
+  <!-- Embedded shaders (HB-0819): every src/client/*shader*.h carries its .hlsl text and compiled blobs. Exit 1 =
+       a header is stale (an .hlsl changed without the header being regenerated) and fails the build; exit 3 = the
+       HLSL text is current but dxc was absent or not the pinned version, so the blobs were not verified (a warning);
+       any other code is an error. Skipped when no .hlsl, header or the script changed since the last pass. -->
+  <ItemGroup>
+    <HbShaderSource Include="$(MSBuildProjectDirectory)\shaders\*.hlsl" />
+    <HbShaderHeader Include="$(MSBuildProjectDirectory)\*shader*.h" />
+  </ItemGroup>
+  <Target Name="CheckEmbeddedShaders" BeforeTargets="ClCompile" Inputs="@(HbShaderSource);@(HbShaderHeader);$(SolutionDir)src\tools\scripts\embed_shaders.py" Outputs="$(IntDir)embedded_shaders.stamp">
+    <Exec Command="python &quot;$(SolutionDir)src\tools\scripts\embed_shaders.py&quot; --check" IgnoreExitCode="true">
+      <Output TaskParameter="ExitCode" PropertyName="EmbedShadersExit" />
+    </Exec>
+    <Error Condition="'$(EmbedShadersExit)'=='1'" Text="An embedded shader header is stale (named above): run  python src\tools\scripts\embed_shaders.py  to regenerate it, then rebuild." />
+    <Warning Condition="'$(EmbedShadersExit)'=='3'" Text="dxc is missing or not the pinned version: shader blobs were not verified (install the Vulkan SDK 1.4.357.0 and Windows SDK 10.0.26100.0)." />
+    <Error Condition="'$(EmbedShadersExit)'!='0' and '$(EmbedShadersExit)'!='1' and '$(EmbedShadersExit)'!='3'" Text="embed_shaders.py --check could not run (exit $(EmbedShadersExit), output above); is python on PATH?" />
+    <Touch Condition="'$(EmbedShadersExit)'=='0' or '$(EmbedShadersExit)'=='3'" Files="$(IntDir)embedded_shaders.stamp" AlwaysCreate="true" />
+  </Target>
   <!-- Deploy the client run folder (bin/client) after every build via the shared, idempotent
        per-side deploy: client-private assets (the data/*.hba archive set) plus the client's OWN
        copy of the shared .map files - and NOTHING else (no server db, no *.mapobj.json/
