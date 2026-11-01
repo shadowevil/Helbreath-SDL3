@@ -20,7 +20,7 @@ namespace hb::tools
 	{
 	public:
 		// [--asset-root <path>] [--table <grass_tiles.json>] [--map <name>] [--at <x>,<y>] [--view <w>x<h>] [--repeat N]
-		// [--workers N] [--bald-size <px>] [--bald-coverage <0..1>] [--dump <file>]
+		// [--workers N] [--bald-size <px>] [--bald-coverage <0..1>] [--dump <file>] [--hold-ms N]
 		static int run(const std::vector<std::string>& arguments);
 
 		// an exception escaped run(): reported as a crash
@@ -79,6 +79,7 @@ namespace hb::tools
 			double bald_size = look_as_authored;     // every pass's bald size, and connected mode switched on
 			double bald_coverage = look_as_authored; // every pass's bald coverage
 			std::filesystem::path dump_file;         // one fingerprint line per chunk of the first pass; empty = none
+			int hold_ms = 0; // the workers kept alive this long after the last pass, so their held memory can be read
 		};
 
 		// one chunk's bake fingerprint: its blades field by field (never the padding), cell starts and tint

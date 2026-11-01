@@ -25,6 +25,7 @@
 #include <memory>
 #include <string>
 #include <system_error>
+#include <thread>
 #include <vector>
 
 namespace hb::tools
@@ -258,6 +259,12 @@ namespace hb::tools
 			}
 		}
 
+		if (opts.hold_ms > 0)
+		{
+			// the workers (and what each keeps between bakes) stay alive, for a memory reading from outside
+			hb::log::info("holding the workers {} ms", opts.hold_ms);
+			std::this_thread::sleep_for(std::chrono::milliseconds(opts.hold_ms));
+		}
 		hb::log::info("");
 		hb::log::info("{} build, {}:", build_configuration(),
 		              pool == nullptr ? std::string("one chunk at a time") : std::format("{} worker(s)", opts.workers));
@@ -388,6 +395,10 @@ namespace hb::tools
 			else if (arg == "--dump" && has_value)
 			{
 				out.dump_file = arguments[++index];
+			}
+			else if (arg == "--hold-ms" && has_value)
+			{
+				good = parse_count(arguments[++index], out.hold_ms);
 			}
 			else
 			{

@@ -273,6 +273,12 @@ namespace hb::client::grass_bake
 		constexpr double mound_skip_margin = 1.0 + 1e-9;
 		// the bald thresholds a thread keeps: a look has a pass or two per map, so a handful of maps' worth
 		constexpr std::size_t threshold_cache_entries = 16;
+		// HB-0822: a connected bake's window buffers a worker keeps for its next bake. The shipped look (bald size 200)
+		// holds about 3.5 MB and bald size 512 about 11 MB (derived from the window: label 8 B + open 1 B a pixel), so
+		// this keeps every bake up to about bald size 300 warm and frees the rest
+		constexpr std::size_t bytes_per_mib = std::size_t{1024} * 1024;
+		constexpr std::size_t connected_keep_mib = 6;
+		constexpr std::size_t connected_keep_bytes = connected_keep_mib * bytes_per_mib;
 	}
 
 	double hash(std::int64_t x, std::int64_t y, std::int64_t salt)
@@ -1098,6 +1104,15 @@ namespace hb::client::grass_bake
 				target.grow[at] = smoothstep01(t);
 				target.near[at] = u < 0.0 ? std::max(0.0, 1.0 + u / (shape.radius * bald_stray_r)) : 1.0;
 			}
+		}
+		// HB-0822: a big bald size grows this window to several times the shipped look's; that bake hands it back,
+		// so the worker does not keep its peak for the session (only the buffers' size changes, never a value)
+		const std::size_t held = label.capacity() * sizeof(double) + open.capacity() + heap.capacity() * sizeof(label_entry);
+		if (held > connected_keep_bytes)
+		{
+			std::vector<double>().swap(label);
+			std::vector<std::uint8_t>().swap(open);
+			std::vector<label_entry>().swap(heap);
 		}
 	}
 

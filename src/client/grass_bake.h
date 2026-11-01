@@ -494,7 +494,8 @@ namespace hb::client::grass_bake
 			double cost = 0.0;
 		};
 		// build_connected's buffers, one set per worker thread and kept between bakes, so a bake allocates only when
-		// its window outgrows the largest that worker has seen
+		// its window outgrows the largest that worker has seen; a window past connected_keep_bytes is freed after its
+		// bake (HB-0822), so a big bald size never pins its peak on every worker
 		struct connected_scratch
 		{
 			std::vector<double> label;
