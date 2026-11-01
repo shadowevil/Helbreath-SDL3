@@ -1,0 +1,29 @@
+{
+  "id": "HB-0822",
+  "summary": "Grass takes 0.5-1 s to fully fill in after login, map change or teleport",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    4,
+    7
+  ],
+  "author": "user",
+  "created": "2026-11-01T14:44:31Z",
+  "updated": "2026-11-01T16:03:29Z",
+  "links": {
+    "commits": [
+      "5a74d00d"
+    ],
+    "files": [],
+    "tickets": [],
+    "relates_to": [
+      "HB-0818"
+    ],
+    "blocks": [
+      "HB-0825"
+    ]
+  },
+  "body": "User, 2026-11-01: \"Any chance we can explore the grass taking 0.5-1s to fully load in?\"\n\nAfter login, a map change or a far teleport, the grass around the player takes about 0.5-1 s to fill in completely (user observation; earlier on the laptop: \"It would load in slowly. Not to mention that it loaded in slowly the first time I logged in\").\n\nKnown from HB-0818 (measured then):\n- Debug bake ~69 ms median per chunk with the user's connected look (size 512: 268 ms).\n- Proposed, not built: skip stale queued bakes after a teleport; order visible chunks nearest-first.\n- The LOD idea (Standard first, then High) does not help on its own, since the bake is quality-independent.\n\nPhase 1 is an investigation: measure where the fill-in time goes (Debug and Release), then propose.\n"
+}

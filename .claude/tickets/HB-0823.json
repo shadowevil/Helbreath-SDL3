@@ -1,0 +1,31 @@
+{
+  "id": "HB-0823",
+  "summary": "Debug-tab grass look menu: every painter slider, live in game, saved to a dev local json",
+  "status": "in_progress",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    4,
+    7
+  ],
+  "author": "user",
+  "created": "2026-11-01T14:48:34Z",
+  "updated": "2026-11-01T14:55:22Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [],
+    "relates_to": [
+      "HB-0822"
+    ]
+  },
+  "body": "User, 2026-11-01: \"lets build in a debug menu specifically to replace the grass painter slider settings - I want to be able to adjust in real time\".\n\nUser choices (2026-11-01):\n- Debug builds only (DEF_CLAUDE_TESTING), like the other debug tools.\n- Opened from the Debug tab in Settings (\"debug menu in settings\").\n- Saving: \"Following all other debug tools. We write to a json file in dev.\" - a loose `dev/<name>.local.json` beside the client archives (pattern: `object_pivots.local.json`, HB-0802), which the PM merges into the source (the painter's look, then `general.hba`), then clears. The client never writes an archive.\n- Scope: every painter slider - the global look, the per-pass set with the pass picker and bald mode, High quality and variation (38 sliders in `src/tools/grass_painter/app.js` GLOBAL_LOOK / PASS_LOOK / HIGH_LOOK / VARIATION_LOOK).\n\nThe painter keeps mask painting and placements; only the slider settings move in game.\n",
+  "comments": [
+    {
+      "author": "pm",
+      "at": "2026-11-01T14:55:22Z",
+      "body": "User decisions, 2026-11-01 (on the plan):\n- Build both: the in-game Debug-tab menu, and the painter reads and writes the SAME local file.\n- Presets: \"Sliders only with a preset save dropdown. So we would have a single json file both look at. Within that json, there would be a list of saved settings and a single currently active or set value pointing at an index of the saved presets.\"\n- Closing the menu keeps unsaved edits live for the session; only saved edits survive a restart.\n- Sequencing: HB-0822 (grass_field queue) lands first; the painter side follows HB-0824 (painter fps), one writer per area."
+    }
+  ]
+}
