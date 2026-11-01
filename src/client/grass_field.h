@@ -2,6 +2,7 @@
 
 #include "grass_bake.h"
 #include "grass_gpu.h"
+#include "grass_tiles.h"
 #include "renderer.h"
 #include "worker_pool.h"
 
@@ -9,6 +10,7 @@
 
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -27,8 +29,6 @@ namespace hb::shared::game
 
 namespace hb::client
 {
-	class grass_tiles;
-
 	// The grass blades (HB-0742, HB-0745): blade roots baked per 8x8-tile chunk on a worker from the baked grass
 	// table and held on the GPU, swayed, pressed and laid out there each frame (grass_compute.hlsl), and drawn after
 	// the sprites by the grass shader, which colours each blade from the ground and hides it behind nearer art through
@@ -116,8 +116,10 @@ namespace hb::client
 		static constexpr int uploads_per_frame = 2;    // a 256 KB tint upload each, so a burst never lands in one frame
 		// the prefetch ring's chunks sent to the GPU per frame (the view's own always go at once)
 		static constexpr std::size_t ring_gpu_uploads_per_frame = 2;
-		static constexpr std::size_t bakes_in_flight = 12;
-		static constexpr std::size_t bake_workers = 2;
+		// requests waiting or baking: the view and its ring at the widest zoom with room over. A waiting one holds only
+		// its tile window, and the workers take the nearest still wanted first (HB-0822), so a big queue never delays
+		// the view
+		static constexpr std::size_t bakes_in_flight = 64;
 		static constexpr int reach_side_px = grass_bake::reach_side_px;
 		static constexpr int reach_up_px = grass_bake::reach_up_px;
 		static constexpr int reach_down_px = grass_bake::reach_down_px;
@@ -137,13 +139,55 @@ namespace hb::client
 			int key = 0;
 			std::uint64_t generation = 0;
 			bool failed = false;
+			bool skipped = false; // no longer wanted when a worker came to it: never baked, asked again if needed
 			std::vector<grass_gpu_blade> blades;
 			std::array<std::uint32_t, grass_bake::chunk_cells + 1> cell_start{};
 			std::vector<std::uint8_t> tint;
 			double milliseconds = 0.0;
+#ifdef DEF_CLAUDE_TESTING
+			double waited_ms = 0.0; // HB-0822: queued to taken
+			std::chrono::steady_clock::time_point posted{}; // HB-0822: handed back, for the upload lag
+#endif
+		};
+
+		// HB-0822: one chunk asked for and not yet taken by a worker
+		struct bake_request
+		{
+			int key = 0;
+			int chunk_x = 0;
+			int chunk_y = 0;
+			std::uint64_t generation = 0;
+			grass_tiles::tile_window window;
+			// copied, never read off the field: the frame may reset it while a worker bakes
+			const grass_tiles* table = nullptr; // the session's, read once and never written again
+			std::int64_t map_seed = 0;
+			grass_bake::look look{};
+#ifdef DEF_CLAUDE_TESTING
+			std::chrono::steady_clock::time_point queued{};
+#endif
+		};
+		// what the frame wants baked, as the workers read it: the chunks of the view and its ring, nearest its centre
+		// first (chunk units)
+		struct bake_focus
+		{
+			int first_x = 0;
+			int first_y = 0;
+			int last_x = -1;
+			int last_y = -1;
+			double centre_x = 0.0;
+			double centre_y = 0.0;
 		};
 
 		void request_bake(int chunk_x, int chunk_y);
+		void submit_owed_jobs();
+		// a worker's job: takes the nearest wanted request, hands back the stale ones unbaked, and bakes it
+		void bake_next();
+		// whether a request is still worth baking: this generation's (a map change or new look moves it on) and in the
+		// frame's view or ring. Under m_request_mutex.
+		[[nodiscard]] bool still_wanted(const bake_request& request) const;
+		// removes waiting request `at`. Under m_request_mutex.
+		void take_out(std::size_t at);
+		void post_finished(finished_bake&& done);
 		void flag_tile(int tile_x, int tile_y, std::uint8_t flag);
 		void upload_finished(renderer& target);
 		void evict_unused();
@@ -180,6 +224,7 @@ namespace hb::client
 
 		std::unordered_map<int, cached_chunk> m_chunks;
 		std::unordered_set<int> m_pending;
+		std::size_t m_jobs_owed = 0; // requests this frame queued, their worker jobs not yet submitted
 		std::vector<finished_bake> m_uploads;
 		std::vector<int> m_visible; // this frame's baked chunks under the view
 		std::vector<int> m_ring;    // and the baked ones in the prefetch ring round it
@@ -212,7 +257,29 @@ namespace hb::client
 
 		std::mutex m_finished_mutex;
 		std::vector<finished_bake> m_finished; // guarded by m_finished_mutex
-		worker_pool m_workers{bake_workers};   // last: joined before anything a running bake writes to goes away
+		std::mutex m_request_mutex;
+		std::vector<bake_request> m_requests;  // guarded by m_request_mutex
+		bake_focus m_focus{};                  // guarded by m_request_mutex
+#ifdef DEF_CLAUDE_TESTING
+		// HB-0822: one view fill (a map entered, a teleport) from the first frame missing chunks to the last arriving
+		struct fill_watch
+		{
+			bool active = false;
+			std::chrono::steady_clock::time_point start{};
+			std::size_t missing_at_start = 0;
+			std::vector<double> waited_ms;
+			std::vector<double> baked_ms;
+			std::vector<double> upload_lag_ms; // handed back to uploaded: what uploads_per_frame holds a bake back
+			double receive_most_us = 0.0;      // the dearest frame's upload_finished
+			std::size_t backlog_most = 0;      // the most bakes waiting for an upload slot after a frame
+			double gpu_upload_most_us = 0.0;   // the dearest frame's blade uploads to the GPU
+		};
+		void watch_fill(std::size_t missing);
+		fill_watch m_fill{};
+#endif
+		// HB-0822: half the hardware threads (2..8), as the other decode pools; the game thread keeps a core
+		std::size_t m_worker_count = worker_pool::default_worker_count();
+		worker_pool m_workers{m_worker_count}; // last: joined before anything a running bake writes to goes away
 	};
 
 }

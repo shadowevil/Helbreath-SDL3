@@ -4,6 +4,7 @@
 #include <cmath>
 #include <limits>
 #include <numbers>
+#include <span>
 #include <stdexcept>
 
 namespace hb::client::grass_bake
@@ -147,11 +148,13 @@ namespace hb::client::grass_bake
 			return ((value % noise_period) + noise_period) % noise_period;
 		}
 
-		// sim.js boxBlur: separable, edge clamped; Float32 rows and a Float64 column sum, so the numbers match
-		[[nodiscard]] std::vector<float> box_blur(const std::vector<float>& source, int width, int height, int radius)
+		// sim.js boxBlur: separable, edge clamped; Float32 rows and a Float64 column sum, so the numbers match. Into
+		// `out`, through the caller's `across` and `column` (kept between bakes, HB-0822); `out` is never `source`.
+		void box_blur(const std::vector<float>& source, int width, int height, int radius, std::vector<float>& across,
+		              std::vector<double>& column, std::vector<float>& out)
 		{
-			std::vector<float> across(source.size(), 0.0f);
-			std::vector<float> out(source.size(), 0.0f);
+			across.assign(source.size(), 0.0f);
+			out.assign(source.size(), 0.0f);
 			const double taps = static_cast<double>(2 * radius + 1);
 			for (int y = 0; y < height; ++y)
 			{
@@ -169,7 +172,7 @@ namespace hb::client::grass_bake
 					sum += static_cast<double>(source[row + ahead]) - static_cast<double>(source[row + behind]);
 				}
 			}
-			std::vector<double> column(static_cast<std::size_t>(width), 0.0);
+			column.assign(static_cast<std::size_t>(width), 0.0);
 			for (int y = -radius; y <= radius; ++y)
 			{
 				const std::size_t row = static_cast<std::size_t>(std::clamp(y, 0, height - 1)) * width;
@@ -189,8 +192,87 @@ namespace hb::client::grass_bake
 					column[x] += static_cast<double>(across[ahead + x]) - static_cast<double>(across[behind + x]);
 				}
 			}
-			return out;
 		}
+
+		// build_connected's 4-ary min-heap on the label (HB-0822: half the depth of a binary heap, its children in one
+		// cache line). Any exact min-first order gives the same labels, so this never moves a patch. Its first `count`
+		// entries are the heap: written by index, never push_back / pop_back, which in Debug lock one mutex every
+		// thread shares (the checked iterators) and serialized the workers (HB-0822, measured 4 workers: 5x a bake).
+		constexpr std::size_t heap_arity = 4;
+		constexpr std::size_t growth_factor = 2;
+		// an empty heap grows to hold at least one entry
+		constexpr std::size_t heap_min_entries = 1;
+		// a cell's blade list starts this big (the shipped look makes about 1.7k a cell) and doubles past it
+		constexpr std::size_t blade_list_start = 4096;
+
+		template <typename Entry>
+		void heap_push(std::vector<Entry>& heap, std::size_t& count, const Entry& entry)
+		{
+			if (count == heap.size())
+			{
+				heap.resize(std::max(heap_min_entries, heap.size() * growth_factor));
+			}
+			std::size_t at = count++;
+			while (at > 0)
+			{
+				const std::size_t parent = (at - 1) / heap_arity;
+				if (heap[parent].label <= entry.label)
+				{
+					break;
+				}
+				heap[at] = heap[parent];
+				at = parent;
+			}
+			heap[at] = entry;
+		}
+
+		template <typename Entry>
+		[[nodiscard]] Entry heap_pop(std::vector<Entry>& heap, std::size_t& count)
+		{
+			const Entry top = heap[0];
+			const Entry last = heap[--count];
+			if (count == 0)
+			{
+				return top;
+			}
+			std::size_t at = 0;
+			while (true)
+			{
+				const std::size_t first_child = at * heap_arity + 1;
+				if (first_child >= count)
+				{
+					break;
+				}
+				const std::size_t last_child = std::min(first_child + heap_arity, count);
+				std::size_t least = first_child;
+				for (std::size_t child = first_child + 1; child < last_child; ++child)
+				{
+					if (heap[child].label < heap[least].label)
+					{
+						least = child;
+					}
+				}
+				if (heap[least].label >= last.label)
+				{
+					break;
+				}
+				heap[at] = heap[least];
+				at = least;
+			}
+			heap[at] = last;
+			return top;
+		}
+
+		// run's back-to-front order as one sort key: y, then x, then the order made (the stable sort's tie-break)
+		constexpr int order_index_bits = 21;
+		constexpr int order_x_shift = order_index_bits;
+		constexpr int order_y_shift = 2 * order_index_bits;
+		constexpr std::uint64_t order_index_mask = (std::uint64_t{1} << order_index_bits) - 1;
+		// a mound's skip test runs on squared distances: this much over the radius still takes the exact test, so a
+		// rounding in the square never skips a mound the exact test would keep
+		constexpr double mound_skip_margin = 1.0 + 1e-9;
+		// the bald thresholds a thread keeps: a look has a pass or two per map, so a handful of maps' worth
+		constexpr std::size_t threshold_cache_entries = 16;
 	}
 
 	double hash(std::int64_t x, std::int64_t y, std::int64_t salt)
@@ -614,8 +696,14 @@ namespace hb::client::grass_bake
 	}
 
 	chunk_baker::chunk_baker(const bake_input& input)
-		: m_input(input)
+		: m_input(input), m_scratch(thread_scratch()), m_interior(m_scratch.interior), m_fields(m_scratch.fields)
 	{
+	}
+
+	chunk_baker::bake_scratch& chunk_baker::thread_scratch()
+	{
+		thread_local bake_scratch scratch;
+		return scratch;
 	}
 
 	int chunk_baker::region_index(int world_x, int world_y) const
@@ -635,14 +723,17 @@ namespace hb::client::grass_bake
 
 	void chunk_baker::blur_interior()
 	{
-		std::vector<float> grass(m_input.mask.size(), 0.0f);
+		std::vector<float>& grass = m_scratch.blur_source;
+		grass.assign(m_input.mask.size(), 0.0f);
 		for (std::size_t i = 0; i < grass.size(); ++i)
 		{
 			grass[i] = m_input.mask[i] != pixel_bare ? 1.0f : 0.0f;
 		}
 		for (int pass = 0; pass < blur_passes; ++pass)
 		{
-			grass = box_blur(grass, m_input.region_width, m_input.region_height, edge_blur_radius);
+			box_blur(grass, m_input.region_width, m_input.region_height, edge_blur_radius, m_scratch.blur_across,
+			         m_scratch.blur_column, m_scratch.blur_out);
+			grass.swap(m_scratch.blur_out);
 		}
 		m_interior.assign(grass.begin(), grass.end());
 	}
@@ -694,30 +785,73 @@ namespace hb::client::grass_bake
 		return shape < half ? flat + (cosine - flat) * (shape / half) : cosine + (cone - cosine) * ((shape - half) / half);
 	}
 
-	chunk_baker::mound chunk_baker::mound_at(double world_x, double world_y, const pass_params& pass, std::int64_t seed)
+	chunk_baker::mound_site chunk_baker::mound_site_of(std::int64_t cell_x, std::int64_t cell_y, const mound_grid& grid,
+	                                                   const pass_params& pass, std::int64_t seed)
 	{
-		const double r0 = std::max(clump_radius_min, pass.clump_radius);
-		const double cell = r0 * (clump_cell_far - (clump_cell_far - clump_cell_near) * pass.clump_merge);
-		const double radius_max = r0 * (1.0 + pass.clump_variance * clump_radius_spread / 2.0);
-		const auto reach = static_cast<std::int64_t>(std::ceil(radius_max / cell));
-		const std::int64_t grid_x = floor_to_int(world_x / cell);
-		const std::int64_t grid_y = floor_to_int(world_y / (cell * clump_flatten));
-		mound best{0.0, world_x, world_y, r0};
-		for (std::int64_t dy = -reach; dy <= reach; ++dy)
+		mound_site site;
+		site.x = (static_cast<double>(cell_x) + hash(cell_x, cell_y, seed + salt_mound_x)) * grid.cell;
+		site.y = (static_cast<double>(cell_y) + hash(cell_x, cell_y, seed + salt_mound_y)) * grid.cell * clump_flatten;
+		site.radius = grid.r0
+		              * (1.0 + pass.clump_variance * (hash(cell_x, cell_y, seed + salt_mound_radius) - half) * clump_radius_spread);
+		return site;
+	}
+
+	void chunk_baker::build_mound_grid(field& target) const
+	{
+		const pass_params& pass = *target.pass;
+		mound_grid& grid = target.grid;
+		grid.r0 = std::max(clump_radius_min, pass.clump_radius);
+		grid.cell = grid.r0 * (clump_cell_far - (clump_cell_far - clump_cell_near) * pass.clump_merge);
+		const double radius_max = grid.r0 * (1.0 + pass.clump_variance * clump_radius_spread / 2.0);
+		grid.reach = static_cast<std::int64_t>(std::ceil(radius_max / grid.cell));
+		// the cells mound_at reads for any region pixel: each pixel's own, its reach round it
+		const auto right = static_cast<double>(m_input.region_x + m_input.region_width - 1);
+		const auto bottom = static_cast<double>(m_input.region_y + m_input.region_height - 1);
+		grid.first_x = floor_to_int(static_cast<double>(m_input.region_x) / grid.cell) - grid.reach;
+		grid.first_y = floor_to_int(static_cast<double>(m_input.region_y) / (grid.cell * clump_flatten)) - grid.reach;
+		grid.columns = floor_to_int(right / grid.cell) + grid.reach - grid.first_x + 1;
+		grid.rows = floor_to_int(bottom / (grid.cell * clump_flatten)) + grid.reach - grid.first_y + 1;
+		grid.sites.resize(static_cast<std::size_t>(grid.columns * grid.rows));
+		for (std::int64_t row = 0; row < grid.rows; ++row)
 		{
-			for (std::int64_t dx = -reach; dx <= reach; ++dx)
+			for (std::int64_t column = 0; column < grid.columns; ++column)
 			{
-				const std::int64_t cx = grid_x + dx;
-				const std::int64_t cy = grid_y + dy;
-				const double px = (static_cast<double>(cx) + hash(cx, cy, seed + salt_mound_x)) * cell;
-				const double py = (static_cast<double>(cy) + hash(cx, cy, seed + salt_mound_y)) * cell * clump_flatten;
-				const double r =
-					r0 * (1.0 + pass.clump_variance * (hash(cx, cy, seed + salt_mound_radius) - half) * clump_radius_spread);
-				const double distance = std::hypot(world_x - px, (world_y - py) / clump_flatten);
-				const double value = dome_profile(distance / r, pass.dome_shape);
+				grid.sites[static_cast<std::size_t>(row * grid.columns + column)] =
+					mound_site_of(grid.first_x + column, grid.first_y + row, grid, pass, target.salt);
+			}
+		}
+	}
+
+	chunk_baker::mound chunk_baker::mound_at(double world_x, double world_y, const field& target)
+	{
+		// the nearest-dome search over the candidate cells round the pixel, in sim.js's order (the first highest wins)
+		const pass_params& pass = *target.pass;
+		const mound_grid& grid = target.grid;
+		const std::int64_t grid_x = floor_to_int(world_x / grid.cell);
+		const std::int64_t grid_y = floor_to_int(world_y / (grid.cell * clump_flatten));
+		mound best{0.0, world_x, world_y, grid.r0};
+		for (std::int64_t dy = -grid.reach; dy <= grid.reach; ++dy)
+		{
+			for (std::int64_t dx = -grid.reach; dx <= grid.reach; ++dx)
+			{
+				const std::int64_t column = grid_x + dx - grid.first_x;
+				const std::int64_t row = grid_y + dy - grid.first_y;
+				const mound_site site = column >= 0 && row >= 0 && column < grid.columns && row < grid.rows
+				                            ? grid.sites[static_cast<std::size_t>(row * grid.columns + column)]
+				                            : mound_site_of(grid_x + dx, grid_y + dy, grid, pass, target.salt);
+				const double across = world_x - site.x;
+				const double down = (world_y - site.y) / clump_flatten;
+				// past its radius a dome is 0, never above the best: skipped before the hypot and the profile
+				if (site.radius > 0.0
+				    && across * across + down * down > site.radius * site.radius * mound_skip_margin)
+				{
+					continue;
+				}
+				const double distance = std::hypot(across, down);
+				const double value = dome_profile(distance / site.radius, pass.dome_shape);
 				if (value > best.value)
 				{
-					best = mound{value, px, py, r};
+					best = mound{value, site.x, site.y, site.radius};
 				}
 			}
 		}
@@ -776,7 +910,7 @@ namespace hb::client::grass_bake
 		const auto wy = static_cast<double>(world_y);
 		if (target.mounds)
 		{
-			const mound found = mound_at(wx, wy, *target.pass, target.salt);
+			const mound found = mound_at(wx, wy, target);
 			const double dx = wx - found.centre_x;
 			double distance = std::hypot(dx, (wy - found.centre_y) / clump_flatten);
 			if (distance == 0.0)
@@ -871,13 +1005,14 @@ namespace hb::client::grass_bake
 		std::vector<double>& label = scratch.label;
 		label.assign(open.size(), std::numeric_limits<double>::infinity());
 		std::vector<label_entry>& heap = scratch.heap;
-		heap.clear();
-		heap.reserve(heap_reserve_entries);
-		const auto later = [](const label_entry& a, const label_entry& b) { return a.label > b.label; };
-		const auto push = [&heap, &later](double value, std::int32_t at)
+		if (heap.size() < heap_reserve_entries)
 		{
-			heap.push_back(label_entry{value, at});
-			std::ranges::push_heap(heap, later);
+			heap.resize(heap_reserve_entries);
+		}
+		std::size_t heap_count = 0;
+		const auto push = [&heap, &heap_count](double value, std::int32_t at)
+		{
+			heap_push(heap, heap_count, label_entry{value, at});
 		};
 		// seeds: one candidate per world grid cell, kept by its hash; a seed off the open pixels grows nothing
 		const std::int64_t grid_x0 = floor_to_int(window_left / shape.cell);
@@ -920,11 +1055,9 @@ namespace hb::client::grass_bake
 		const std::array<neighbour_step, 8> steps{{{1, 0, bald_step_x}, {-1, 0, bald_step_x}, {0, 1, step_y},
 		                                           {0, -1, step_y}, {1, 1, step_xy}, {-1, 1, step_xy},
 		                                           {1, -1, step_xy}, {-1, -1, step_xy}}};
-		while (!heap.empty())
+		while (heap_count > 0)
 		{
-			std::ranges::pop_heap(heap, later);
-			const label_entry entry = heap.back();
-			heap.pop_back();
+			const label_entry entry = heap_pop(heap, heap_count);
 			if (entry.label > label[static_cast<std::size_t>(entry.at)])
 			{
 				continue; // stale
@@ -983,7 +1116,16 @@ namespace hb::client::grass_bake
 		return !dense_only || pixel == pixel_dense;
 	}
 
-	void chunk_baker::bake_pass(std::vector<blade>& out, int cell_x, int cell_y, field& fields)
+	void chunk_baker::blade_list::add(const blade& made)
+	{
+		if (count == store.size())
+		{
+			store.resize(std::max(blade_list_start, store.size() * growth_factor));
+		}
+		store[count++] = made;
+	}
+
+	void chunk_baker::bake_pass(blade_list& out, int cell_x, int cell_y, field& fields)
 	{
 		const pass_params& pass = *fields.pass;
 		const double edge_fade = m_input.grass_look.globals.edge_fade;
@@ -1081,7 +1223,7 @@ namespace hb::client::grass_bake
 							made.thin = static_cast<float>(hash(gx, gy, salt + thin_salt));
 							made.keep = stray_keep;
 							made.flicker = key < flick ? static_cast<float>(key) : -1.0f;
-							out.push_back(made);
+							out.add(made);
 						}
 					}
 					continue;
@@ -1171,7 +1313,7 @@ namespace hb::client::grass_bake
 					made.thin = static_cast<float>(hash(gx, gy, salt + thin_salt));
 					made.keep = tuft_keep;
 					made.flicker = key < flick ? static_cast<float>(key) : -1.0f;
-					out.push_back(made);
+					out.add(made);
 				}
 			}
 		}
@@ -1251,18 +1393,44 @@ namespace hb::client::grass_bake
 		}
 	}
 
+	float chunk_baker::bald_threshold_cached(double coverage, double size, std::int64_t seed)
+	{
+		for (const threshold_entry& held : m_scratch.thresholds)
+		{
+			if (held.coverage == coverage && held.size == size && held.seed == seed)
+			{
+				return held.value;
+			}
+		}
+		const float value = bald_threshold(coverage, size, seed);
+		if (m_scratch.thresholds.size() >= threshold_cache_entries)
+		{
+			m_scratch.thresholds.clear(); // a look edited many times over: start again rather than grow
+		}
+		m_scratch.thresholds.push_back(threshold_entry{coverage, size, seed, value});
+		return value;
+	}
+
 	void chunk_baker::make_fields()
 	{
 		const std::size_t region_pixels = m_input.mask.size();
-		m_fields.reserve(m_input.grass_look.passes.size());
-		for (const pass_params& pass : m_input.grass_look.passes)
+		// the thread's fields from its last bake, each refilled in place so its buffers keep their capacity
+		m_fields.resize(m_input.grass_look.passes.size());
+		for (std::size_t index = 0; index < m_fields.size(); ++index)
 		{
-			field made;
+			const pass_params& pass = m_input.grass_look.passes[index];
+			field& made = m_fields[index];
 			made.pass = &pass;
 			made.salt = m_input.map_seed + static_cast<std::int64_t>(js_round(pass.seed)) * pass_salt;
 			made.mounds = pass.clumps;
 			made.bald = pass.bald_coverage > 0.0;
 			made.connected = made.bald && pass.bald_connected;
+			made.bald_threshold = 0.0f;
+			made.ready.clear();
+			made.dome.clear();
+			made.lean.clear();
+			made.grow.clear();
+			made.near.clear();
 			if (made.mounds || made.bald)
 			{
 				made.ready.assign(region_pixels, 0);
@@ -1271,6 +1439,7 @@ namespace hb::client::grass_bake
 			{
 				made.dome.assign(region_pixels, 0.0);
 				made.lean.assign(region_pixels, 0.0);
+				build_mound_grid(made);
 			}
 			if (made.bald)
 			{
@@ -1278,10 +1447,10 @@ namespace hb::client::grass_bake
 				made.near.assign(region_pixels, 0.0);
 				if (pass.bald_coverage < 1.0 && !made.connected)
 				{
-					made.bald_threshold = bald_threshold(pass.bald_coverage, pass.bald_size, made.salt + salt_bald_field);
+					made.bald_threshold =
+						bald_threshold_cached(pass.bald_coverage, pass.bald_size, made.salt + salt_bald_field);
 				}
 			}
-			m_fields.push_back(std::move(made));
 		}
 		for (field& made : m_fields)
 		{
@@ -1295,16 +1464,19 @@ namespace hb::client::grass_bake
 	bake_output chunk_baker::run()
 	{
 		bake_output out;
+		// the most this thread has made, so the output never regrows through its copies (HB-0822)
+		out.blades.reserve(m_scratch.blades_most);
 		blur_interior();
 		make_fields();
-		std::vector<blade> cell_blades;
+		blade_list& cell_blades = m_scratch.cell_blades;
+		std::vector<std::uint64_t>& order = m_scratch.order;
 		for (int cy = 0; cy < chunk_tiles; ++cy)
 		{
 			for (int cx = 0; cx < chunk_tiles; ++cx)
 			{
 				const int cell = cy * chunk_tiles + cx;
 				out.cell_start[static_cast<std::size_t>(cell)] = static_cast<std::uint32_t>(out.blades.size());
-				cell_blades.clear();
+				cell_blades.count = 0;
 				const int cell_x = m_input.chunk_x * chunk_tiles + cx;
 				const int cell_y = m_input.chunk_y * chunk_tiles + cy;
 				if (cell_x * tile_px >= m_input.map_width_px || cell_y * tile_px >= m_input.map_height_px)
@@ -1315,11 +1487,35 @@ namespace hb::client::grass_bake
 				{
 					bake_pass(cell_blades, cell_x, cell_y, pass_field);
 				}
-				// back to front inside the cell: a nearer blade overwrites a farther one (a stable sort, as sim.js's)
-				std::ranges::stable_sort(cell_blades, [](const blade& a, const blade& b)
-				                         { return a.y != b.y ? a.y < b.y : a.x < b.x; });
-				for (blade& made : cell_blades)
+				// back to front inside the cell: a nearer blade overwrites a farther one (a stable sort, as sim.js's). One
+				// key per blade, y then x then the order made, so a plain sort of the keys is that stable order exactly
+				// and moves no blades.
+				const std::span<const blade> made_here(cell_blades.store.data(), cell_blades.count);
+				if (made_here.empty())
 				{
+					continue;
+				}
+				const auto [low_x, high_x] = std::ranges::minmax(made_here, {}, [](const blade& made) { return made.x; });
+				const auto [low_y, high_y] = std::ranges::minmax(made_here, {}, [](const blade& made) { return made.y; });
+				if (made_here.size() > order_index_mask || static_cast<std::uint64_t>(high_x.x - low_x.x) > order_index_mask
+				    || static_cast<std::uint64_t>(high_y.y - low_y.y) > order_index_mask)
+				{
+					throw std::runtime_error("grass bake: a cell's blades outgrow their sort key");
+				}
+				order.resize(made_here.size());
+				for (std::size_t index = 0; index < made_here.size(); ++index)
+				{
+					const blade& made = made_here[index];
+					order[index] = (static_cast<std::uint64_t>(made.y - low_y.y) << order_y_shift)
+					               | (static_cast<std::uint64_t>(made.x - low_x.x) << order_x_shift) | index;
+				}
+				std::ranges::sort(order);
+				// sized once per cell, then written by index (no per-blade push_back, as blade_list)
+				const std::size_t first = out.blades.size();
+				out.blades.resize(first + order.size());
+				for (std::size_t index = 0; index < order.size(); ++index)
+				{
+					blade made = made_here[static_cast<std::size_t>(order[index] & order_index_mask)];
 					made.shade = static_cast<float>(1.0 + (hash(made.x, made.y, salt_shade) - half)
 					                                          * m_input.grass_look.globals.variance * variance_gain);
 					made.wave = static_cast<float>(made.x * wind_wave_x + made.y * wind_wave_y);
@@ -1330,11 +1526,12 @@ namespace hb::client::grass_bake
 						(grass_at(made.x, made.y) ? patch_root : 0) | (grass_at(made.x + 1, made.y) ? patch_right : 0)
 						| (grass_at(made.x, made.y - 1) ? patch_above : 0)
 						| (grass_at(made.x + 1, made.y - 1) ? patch_above_right : 0));
-					out.blades.push_back(made);
+					out.blades[first + index] = made;
 				}
 			}
 		}
 		out.cell_start[chunk_cells] = static_cast<std::uint32_t>(out.blades.size());
+		m_scratch.blades_most = std::max(m_scratch.blades_most, out.blades.size());
 		bake_ground_tint(out);
 		return out;
 	}

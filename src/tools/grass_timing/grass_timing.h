@@ -20,6 +20,7 @@ namespace hb::tools
 	{
 	public:
 		// [--asset-root <path>] [--table <grass_tiles.json>] [--map <name>] [--at <x>,<y>] [--view <w>x<h>] [--repeat N]
+		// [--workers N] [--bald-size <px>] [--bald-coverage <0..1>] [--dump <file>]
 		static int run(const std::vector<std::string>& arguments);
 
 		// an exception escaped run(): reported as a crash
@@ -44,6 +45,13 @@ namespace hb::tools
 		static constexpr std::size_t median_divisor = 2;
 		static constexpr double p95_share = 0.95;
 		static constexpr int no_position = -1;
+		// --workers 0: every chunk on the calling thread, one after another (the per-chunk figure)
+		static constexpr int serial_workers = 0;
+		// --bald-size / --bald-coverage not given: the table's own look
+		static constexpr double look_as_authored = -1.0;
+		// FNV-1a 64, the dump's per-chunk fingerprint (HB-0822's bit-exact before/after compare)
+		static constexpr std::uint64_t fnv_offset = 14695981039346656037ULL;
+		static constexpr std::uint64_t fnv_prime = 1099511628211ULL;
 
 		struct sample_set
 		{
@@ -67,7 +75,16 @@ namespace hb::tools
 			int view_width = default_view_width;
 			int view_height = default_view_height;
 			int repeats = default_repeats;
+			int workers = serial_workers; // N >= 1: the view's chunks on an N-thread pool, timed to the last one done
+			double bald_size = look_as_authored;     // every pass's bald size, and connected mode switched on
+			double bald_coverage = look_as_authored; // every pass's bald coverage
+			std::filesystem::path dump_file;         // one fingerprint line per chunk of the first pass; empty = none
 		};
+
+		// one chunk's bake fingerprint: its blades field by field (never the padding), cell starts and tint
+		[[nodiscard]] static std::uint64_t fingerprint(const client::grass_bake::bake_output& output);
+		static void fnv_bytes(std::uint64_t& state, const void* data, std::size_t size);
+		[[nodiscard]] static bool parse_share(const std::string& text, double& out); // a number >= 0
 
 		[[nodiscard]] static bool parse_options(const std::vector<std::string>& arguments, options& out);
 		[[nodiscard]] static bool parse_count(const std::string& text, int& out); // a whole number >= 1

@@ -427,6 +427,25 @@ namespace hb::client::grass_bake
 		[[nodiscard]] bake_output run();
 
 	private:
+		// HB-0822: one mound candidate of the pass's jittered grid, hashed once per bake rather than per pixel
+		struct mound_site
+		{
+			double x = 0.0;
+			double y = 0.0;
+			double radius = 0.0;
+		};
+		// the pass's mound grid over the region and the candidates round it (mound_at's search)
+		struct mound_grid
+		{
+			double r0 = 0.0;
+			double cell = 0.0;
+			std::int64_t reach = 0;      // candidate cells each side of a pixel's own
+			std::int64_t first_x = 0;    // the table's first grid cell
+			std::int64_t first_y = 0;
+			std::int64_t columns = 0;
+			std::int64_t rows = 0;
+			std::vector<mound_site> sites; // columns x rows, row-major
+		};
 		struct field
 		{
 			const pass_params* pass = nullptr;
@@ -435,6 +454,7 @@ namespace hb::client::grass_bake
 			bool bald = false;
 			bool connected = false; // bald from build_connected over the chunk, never per pixel
 			float bald_threshold = 0.0f;
+			mound_grid grid;
 			std::vector<std::uint8_t> ready;
 			std::vector<double> dome;  // mound value at the pixel
 			std::vector<double> lean;  // outward lean share at the pixel
@@ -447,6 +467,14 @@ namespace hb::client::grass_bake
 			double centre_x = 0.0;
 			double centre_y = 0.0;
 			double radius = 0.0;
+		};
+		// a noise-mode pass's bald threshold, the same for every chunk of a look and map (bald_threshold)
+		struct threshold_entry
+		{
+			double coverage = 0.0;
+			double size = 0.0;
+			std::int64_t seed = 0;
+			float value = 0.0f;
 		};
 		struct bald_value
 		{
@@ -473,6 +501,30 @@ namespace hb::client::grass_bake
 			std::vector<std::uint8_t> open;
 			std::vector<label_entry> heap;
 		};
+		// HB-0822: one cell's blades as made, its first `count` entries in use. Written by index: a push_back in Debug
+		// locks the checked iterators' one mutex, which every bake thread shares.
+		struct blade_list
+		{
+			std::vector<blade> store;
+			std::size_t count = 0;
+			void add(const blade& made);
+		};
+		// HB-0822: the rest of a bake's buffers, also one set per worker thread and kept between bakes, so a warm bake
+		// allocates nothing but its output
+		struct bake_scratch
+		{
+			std::vector<field> fields;       // one per pass
+			std::vector<double> interior;    // the blurred mask over the region
+			std::vector<float> blur_source;  // blur_interior's passes
+			std::vector<float> blur_across;
+			std::vector<float> blur_out;
+			std::vector<double> blur_column;
+			blade_list cell_blades;          // one cell's blades before their order
+			std::vector<std::uint64_t> order; // their sort keys (back to front, then made order)
+			std::vector<threshold_entry> thresholds;
+			std::size_t blades_most = 0;     // the most blades one bake has made on this thread: the output's reservation
+		};
+		[[nodiscard]] static bake_scratch& thread_scratch();
 
 		[[nodiscard]] std::uint8_t mask_at(int world_x, int world_y) const; // pixel_bare outside the region
 		[[nodiscard]] int region_index(int world_x, int world_y) const;
@@ -488,7 +540,7 @@ namespace hb::client::grass_bake
 		void open_pixels(bool dense_only, int left, int top, int width, int height,
 		                 std::vector<std::uint8_t>& open) const;
 		[[nodiscard]] bool root_allowed(int world_x, int world_y, bool dense_only) const;
-		void bake_pass(std::vector<blade>& out, int cell_x, int cell_y, field& fields);
+		void bake_pass(blade_list& out, int cell_x, int cell_y, field& fields);
 		void bake_ground_tint(bake_output& out);
 
 		[[nodiscard]] static double value_noise(double x, double y, std::int64_t seed);
@@ -496,15 +548,22 @@ namespace hb::client::grass_bake
 		// sim.js meadowAt: -1 short / sparse .. +1 tall / full, a slow field a few tiles across
 		[[nodiscard]] static double meadow_at(double world_x, double world_y, double size, std::int64_t seed);
 		[[nodiscard]] static double dome_profile(double t, double shape);
-		[[nodiscard]] static mound mound_at(double world_x, double world_y, const pass_params& pass, std::int64_t seed);
+		// the pass's mound candidates round the region into `grid`, each hashed once
+		void build_mound_grid(field& target) const;
+		[[nodiscard]] static mound_site mound_site_of(std::int64_t cell_x, std::int64_t cell_y, const mound_grid& grid,
+		                                              const pass_params& pass, std::int64_t seed);
+		[[nodiscard]] static mound mound_at(double world_x, double world_y, const field& target);
 		[[nodiscard]] static double bald_noise(double world_x, double world_y, double size, std::int64_t seed);
 		[[nodiscard]] static float bald_threshold(double coverage, double size, std::int64_t seed);
+		// bald_threshold, kept per thread: it depends only on the look and map, never the chunk
+		[[nodiscard]] float bald_threshold_cached(double coverage, double size, std::int64_t seed);
 		[[nodiscard]] static bald_value bald_at(double world_x, double world_y, const pass_params& pass,
 		                                        std::int64_t seed, float threshold);
 
 		const bake_input& m_input;
-		std::vector<double> m_interior; // the blurred mask over the region
-		std::vector<field> m_fields;    // one per pass
+		bake_scratch& m_scratch;          // this thread's (a bake runs on one thread start to finish)
+		std::vector<double>& m_interior;  // the blurred mask over the region
+		std::vector<field>& m_fields;     // one per pass
 	};
 
 }

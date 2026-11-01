@@ -4,6 +4,7 @@
 
 #include "client/grass_bake.h"
 #include "client/grass_tiles.h"
+#include "client/worker_pool.h"
 
 #include "shared/game/map_file.h"
 #include "shared/util/log.h"
@@ -12,12 +13,16 @@
 #include <hba/archive.h>
 
 #include <algorithm>
+#include <atomic>
 #include <charconv>
 #include <cmath>
 #include <exception>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <iterator>
+#include <latch>
+#include <memory>
 #include <string>
 #include <system_error>
 #include <vector>
@@ -136,42 +141,129 @@ namespace hb::tools
 		const int first_cy = tiles_top / chunk_tiles;
 		const int last_cy = tiles_bottom / chunk_tiles;
 		const std::int64_t seed = client::grass_bake::map_seed_of(opts.map_name);
-		const client::grass_bake::look& scaled = table.look(); // bakes always take the authored look (HB-0745)
+		client::grass_bake::look scaled = table.look(); // bakes always take the authored look (HB-0745)
+		for (client::grass_bake::pass_params& pass : scaled.passes)
+		{
+			if (opts.bald_size != look_as_authored)
+			{
+				pass.bald_size = opts.bald_size;
+				pass.bald_connected = true;
+			}
+			if (opts.bald_coverage != look_as_authored)
+			{
+				pass.bald_coverage = opts.bald_coverage;
+			}
+			hb::log::info("  pass: clumps {}, bald coverage {:.2f} size {:.0f} {}", pass.clumps, pass.bald_coverage,
+			              pass.bald_size, pass.bald_connected ? "connected" : "noise");
+		}
+		// the footprint walls the client's connected bake reads (grass_field::reset)
+		std::vector<std::uint8_t> walls;
+		if (client::grass_bake::bald_halo_of(scaled).x_px > 0)
+		{
+			walls = table.walls_for(opts.map_name, map.width, map.height);
+		}
+		struct chunk_job
+		{
+			int cx = 0;
+			int cy = 0;
+			double ms = 0.0;
+			std::size_t blades = 0;
+			std::uint64_t print = 0;
+		};
+		std::vector<chunk_job> jobs;
+		for (int cy = first_cy; cy <= last_cy; ++cy)
+		{
+			for (int cx = first_cx; cx <= last_cx; ++cx)
+			{
+				jobs.push_back(chunk_job{cx, cy});
+			}
+		}
+		const auto bake_one = [&](chunk_job& job)
+		{
+			const auto t0 = clock_type::now();
+			const client::grass_bake::bake_input input = table.bake_input_for(
+				job.cx, job.cy, table.window_for(job.cx, job.cy, map.tile_id, map.width, map.height, scaled, walls), seed,
+				scaled);
+			const client::grass_bake::bake_output output = client::grass_bake::bake(input);
+			job.ms = elapsed_ms(t0, clock_type::now());
+			job.blades = output.blades.size();
+			if (!opts.dump_file.empty())
+			{
+				job.print = fingerprint(output); // only when asked: it costs a share of a bake, inside the timed view fill
+			}
+		};
 		sample_set chunk_ms;
 		sample_set view_bake_ms;
 		std::size_t blades_baked = 0;
-		std::size_t chunks_baked = 0;
+		std::unique_ptr<client::worker_pool> pool;
+		if (opts.workers != serial_workers)
+		{
+			pool = std::make_unique<client::worker_pool>(static_cast<std::size_t>(opts.workers));
+		}
 		for (int pass = 0; pass < opts.repeats; ++pass)
 		{
-			double pass_total = 0.0;
-			blades_baked = 0;
-			chunks_baked = 0;
-			for (int cy = first_cy; cy <= last_cy; ++cy)
+			const auto view_start = clock_type::now();
+			if (pool == nullptr)
 			{
-				for (int cx = first_cx; cx <= last_cx; ++cx)
+				for (chunk_job& job : jobs)
 				{
-					const auto t0 = clock_type::now();
-					const client::grass_bake::bake_input input =
-						table.bake_input_for(cx, cy, table.window_for(cx, cy, map.tile_id, map.width, map.height, scaled), seed, scaled);
-					const client::grass_bake::bake_output output = client::grass_bake::bake(input);
-					const double spent = elapsed_ms(t0, clock_type::now());
-					pass_total += spent;
-					if (pass > 0)
-					{
-						chunk_ms.add(spent);
-					}
-					blades_baked += output.blades.size();
-					++chunks_baked;
+					bake_one(job);
 				}
 			}
-			view_bake_ms.add(pass_total);
+			else
+			{
+				// as the client's workers take them: every chunk queued at once, the view done when the last one is
+				std::latch done(static_cast<std::ptrdiff_t>(jobs.size()));
+				std::atomic<int> failed{0};
+				for (chunk_job& job : jobs)
+				{
+					pool->submit([&bake_one, &job, &done, &failed]()
+					             {
+						             // counted down whatever happens, so a failed bake never hangs the wait
+						             try
+						             {
+							             bake_one(job);
+						             }
+						             catch (const std::exception& error)
+						             {
+							             hb::log::error("chunk {},{} failed to bake: {}", job.cx, job.cy, error.what());
+							             ++failed;
+						             }
+						             done.count_down();
+					             });
+				}
+				done.wait();
+				if (failed.load() > 0)
+				{
+					return exit_crashed;
+				}
+			}
+			view_bake_ms.add(elapsed_ms(view_start, clock_type::now()));
+			blades_baked = 0;
+			for (const chunk_job& job : jobs)
+			{
+				blades_baked += job.blades;
+				if (pass > 0)
+				{
+					chunk_ms.add(job.ms);
+				}
+			}
+			if (pass == 0 && !opts.dump_file.empty())
+			{
+				std::ofstream dump(opts.dump_file, std::ios::binary | std::ios::trunc);
+				for (const chunk_job& job : jobs)
+				{
+					dump << job.cx << ' ' << job.cy << ' ' << job.blades << ' ' << std::hex << job.print << std::dec << '\n';
+				}
+			}
 		}
 
 		hb::log::info("");
-		hb::log::info("{} build:", build_configuration());
-		hb::log::info("  bake: {} chunk(s) under the view, {} blades", chunks_baked, blades_baked);
+		hb::log::info("{} build, {}:", build_configuration(),
+		              pool == nullptr ? std::string("one chunk at a time") : std::format("{} worker(s)", opts.workers));
+		hb::log::info("  bake: {} chunk(s) under the view, {} blades", jobs.size(), blades_baked);
 		report("bake, one chunk", chunk_ms);
-		report("bake, the whole view", view_bake_ms);
+		report(pool == nullptr ? "bake, the whole view" : "view filled (wall)", view_bake_ms);
 		// HB-0745: the per-frame sway, press and layout moved to the GPU (grass_compute.hlsl); its cost is measured in
 		// the client (the bridge's grass read-out and the frame timing), not here
 		hb::log::info("  (the per-frame blades run on the GPU since HB-0745: measured in the client, not here)");
@@ -200,6 +292,54 @@ namespace hb::tools
 		}
 		out = value;
 		return true;
+	}
+
+	bool grass_timing::parse_share(const std::string& text, double& out)
+	{
+		double value = 0.0;
+		const auto parsed = std::from_chars(text.data(), text.data() + text.size(), value);
+		if (parsed.ec != std::errc{} || value < 0.0)
+		{
+			return false;
+		}
+		out = value;
+		return true;
+	}
+
+	void grass_timing::fnv_bytes(std::uint64_t& state, const void* data, std::size_t size)
+	{
+		const auto* bytes = static_cast<const std::uint8_t*>(data);
+		for (std::size_t i = 0; i < size; ++i)
+		{
+			state = (state ^ bytes[i]) * fnv_prime;
+		}
+	}
+
+	std::uint64_t grass_timing::fingerprint(const client::grass_bake::bake_output& output)
+	{
+		std::uint64_t state = fnv_offset;
+		const auto add = [&state](const auto& value) { fnv_bytes(state, &value, sizeof(value)); };
+		for (const client::grass_bake::blade& made : output.blades)
+		{
+			add(made.x);
+			add(made.y);
+			add(made.height);
+			add(made.lean);
+			add(made.phase);
+			add(made.sway);
+			add(made.gust_gain);
+			add(made.flicker);
+			add(made.shade);
+			add(made.wave);
+			add(made.gust);
+			add(made.thin);
+			add(made.keep);
+			add(made.patch);
+		}
+		fnv_bytes(state, output.cell_start.data(), output.cell_start.size() * sizeof(output.cell_start[0]));
+		add(output.tint.size());
+		fnv_bytes(state, output.tint.data(), output.tint.size());
+		return state;
 	}
 
 	bool grass_timing::parse_options(const std::vector<std::string>& arguments, options& out)
@@ -232,6 +372,22 @@ namespace hb::tools
 			else if (arg == "--repeat" && has_value)
 			{
 				good = parse_count(arguments[++index], out.repeats);
+			}
+			else if (arg == "--workers" && has_value)
+			{
+				good = parse_count(arguments[++index], out.workers);
+			}
+			else if (arg == "--bald-size" && has_value)
+			{
+				good = parse_share(arguments[++index], out.bald_size);
+			}
+			else if (arg == "--bald-coverage" && has_value)
+			{
+				good = parse_share(arguments[++index], out.bald_coverage);
+			}
+			else if (arg == "--dump" && has_value)
+			{
+				out.dump_file = arguments[++index];
 			}
 			else
 			{
