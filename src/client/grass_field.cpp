@@ -265,6 +265,12 @@ namespace hb::client
 
 	void grass_field::press_at(const grass_bake::presser& entity)
 	{
+#ifdef DEF_CLAUDE_TESTING
+		if (m_clock_pin.has_value())
+		{
+			return; // HB-0818: a pinned clock holds the presses too, so wandering bodies never change a capture
+		}
+#endif
 		if (entity.shape != nullptr && entity.strength > 0.0)
 		{
 			m_pressers.push_back(entity);
@@ -397,6 +403,12 @@ namespace hb::client
 	bool grass_field::prepare(renderer& target, int origin_x, int origin_y, double frame_seconds)
 	{
 		m_seconds += frame_seconds;
+#ifdef DEF_CLAUDE_TESTING
+		if (m_clock_pin.has_value())
+		{
+			m_seconds = *m_clock_pin;
+		}
+#endif
 		ease_options(frame_seconds);
 		++m_frame;
 		m_visible.clear();

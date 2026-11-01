@@ -90,6 +90,7 @@ namespace hb::client
 		static constexpr std::uint32_t threads_per_group = 64;   // grass_compute.hlsl `threads`
 		static constexpr std::uint32_t max_groups = 65535;        // one dispatch dimension
 		static constexpr std::uint32_t one_row = 1;               // a dispatch one group high (the per-blade passes)
+		static constexpr std::uint32_t high_claim_lanes = 8;      // grass_compute.hlsl claim_lanes (HB-0818)
 		static constexpr std::uint32_t initial_pool_blades = 1U << 19;
 		static constexpr std::uint32_t pool_growth = 2;
 		static constexpr std::uint32_t min_buffer_bytes = 256;    // SDL refuses an empty buffer
@@ -119,7 +120,7 @@ namespace hb::client
 			std::array<std::uint32_t, 3> unused{};
 		};
 		static_assert(sizeof(gpu_run) == 32, "grass_compute.hlsl gpu_run is 32 bytes");
-		static constexpr std::uint32_t prepared_bytes = 32; // grass_compute.hlsl prepared_blade
+		static constexpr std::uint32_t prepared_bytes = 16; // grass_compute.hlsl prepared_blade, packed (HB-0818)
 
 		struct resident_chunk
 		{

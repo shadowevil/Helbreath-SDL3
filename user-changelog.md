@@ -8,3 +8,4 @@
 - Trees sway in the wind more smoothly, with twice as many frames of motion.
 - Bare patches in the grass now follow the lie of the land: they spread through a meadow and stop at its edge instead of running over ridges and objects.
 - Changing maps or teleporting stutters far less while the grass fills in around you.
+- High-quality grass draws faster, especially on built-in graphics, and looks exactly the same.

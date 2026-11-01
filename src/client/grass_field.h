@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <unordered_map>
@@ -98,6 +99,9 @@ namespace hb::client
 		[[nodiscard]] const frame_stats& stats() const { return m_stats; }
 		// HB-0812's Debug A/B: off bakes with the variation zeroed (the look without it) and rebakes every chunk
 		void set_variation(bool on);
+		// HB-0818: the wind clock held at `seconds` (the bridge's light clock pin), with no new presses, so two
+		// captures match pixel for pixel; nullopt runs it again from there
+		void pin_clock(std::optional<double> seconds) { m_clock_pin = seconds; }
 #endif
 
 	private:
@@ -201,6 +205,7 @@ namespace hb::client
 #ifdef DEF_CLAUDE_TESTING
 		frame_stats m_stats{};
 		bool m_variation_on = true; // the Debug toggle, kept across maps
+		std::optional<double> m_clock_pin; // HB-0818: the held wind clock, if any
 #endif
 
 		std::atomic<std::uint64_t> m_generation{0};

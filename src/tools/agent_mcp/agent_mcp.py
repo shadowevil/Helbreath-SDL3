@@ -1531,7 +1531,9 @@ TOOLS = [
 	{
 		"name": "hb_light_clock",
 		"description": "Pin the client's lighting clock for a deterministic light capture (HB-0720): lamp flicker, "
-		               "sway and the light-frame time (a campfire's frame) all read this one clock. seconds = a number "
+		               "sway and the light-frame time (a campfire's frame) all read this one clock; while pinned the grass "
+		               "wind is held too and grass presses (body and trail) freeze, so two pinned captures match pixel for "
+		               "pixel (HB-0818). seconds = a number "
 		               "pins it there; null (or 'off') unpins it. Replies pinned (bool) and seconds. "
 		               "Client-side only, debug builds only; needs the entered world. The reply also carries ambient_seconds.",
 		"inputSchema": {

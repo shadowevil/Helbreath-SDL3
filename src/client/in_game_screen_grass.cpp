@@ -208,6 +208,11 @@ namespace hb::client
 		m_grass.set_options({m_context.graphics.grass_density, m_context.graphics.grass_height});
 #ifdef DEF_CLAUDE_TESTING
 		m_grass.set_variation(m_context.game.debug_grass_variation);
+		m_grass.pin_clock(light_clock_pin()); // HB-0818: hb_light_clock holds the wind too, for pixel-exact captures
+		if (light_clock_pin().has_value())
+		{
+			m_grass_presses.clear(); // HB-0818: no body or trail presses in a pinned capture either
+		}
 #endif
 		if (!m_grass.is_loaded())
 		{

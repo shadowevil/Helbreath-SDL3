@@ -592,7 +592,17 @@ namespace hb::client
 			const std::uint32_t row_groups = groups_for(static_cast<std::uint32_t>(where.width), threads_per_group);
 			const auto rows = static_cast<std::uint32_t>(where.height);
 			dispatch(commands, m_prepare, run_count, one_row, uniforms, true);
-			dispatch(commands, high ? m_claim_high : m_claim_standard, blade_groups, one_row, uniforms, false);
+			if (high)
+			{
+				// HB-0818: high_claim_lanes threads to a blade, in rows of max_groups groups past one dimension's reach
+				const std::uint32_t lane_groups = groups_for(keys * high_claim_lanes, threads_per_group);
+				dispatch(commands, m_claim_high, std::min(lane_groups, max_groups), groups_for(lane_groups, max_groups),
+				         uniforms, false);
+			}
+			else
+			{
+				dispatch(commands, m_claim_standard, blade_groups, one_row, uniforms, false);
+			}
 			dispatch(commands, high ? m_write_high : m_write_standard, row_groups, rows, uniforms, false);
 		}
 		if (!SDL_SubmitGPUCommandBuffer(commands))
