@@ -150,6 +150,9 @@
     <ClCompile Include="herb_spawner.cpp" />
     <ClCompile Include="world_runtime_herbs.cpp" />
     <ClCompile Include="world_runtime_self_test_herbs.cpp" />
+    <ClCompile Include="world_runtime_self_test_alchemy_wire.cpp" />
+    <ClCompile Include="world_runtime_alchemy.cpp" />
+    <ClCompile Include="world_runtime_self_test_alchemy.cpp" />
     <ClCompile Include="world_runtime_self_test_professions.cpp" />
     <ClCompile Include="world_runtime_trees.cpp" />
     <ClCompile Include="world_runtime_self_test_trees.cpp" />

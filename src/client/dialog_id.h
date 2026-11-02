@@ -43,6 +43,7 @@ namespace hb::client
 		footprint_clear_confirm, // the Object Editor's "clear every footprint override?" Yes/No (HB-0755)
 		grass_look,      // the debug grass look menu (HB-0823): DEF_CLAUDE_TESTING authoring tool
 		grass_look_discard_confirm, // its "drop the unsaved changes?" Yes/No on picking another preset (HB-0823)
+		alchemy,         // the alchemy cauldron (HB-0834): opened by the server's alchemy_open on a bowl use
 	};
 
 	// A short stable name for logs / diagnostics only - NOT user-facing text (that lives in lang.json).
@@ -116,6 +117,8 @@ namespace hb::client
 			return "grass_look";
 		case dialog_id::grass_look_discard_confirm:
 			return "grass_look_discard_confirm";
+		case dialog_id::alchemy:
+			return "alchemy";
 		default:
 			return "unknown";
 		}

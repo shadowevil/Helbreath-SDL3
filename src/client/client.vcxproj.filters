@@ -595,6 +595,9 @@
     <ClCompile Include="in_game_screen_cooking.cpp">
       <Filter>helbreath\screens\in_game</Filter>
     </ClCompile>
+    <ClCompile Include="in_game_screen_alchemy.cpp">
+      <Filter>helbreath\screens\in_game</Filter>
+    </ClCompile>
     <ClCompile Include="in_game_screen_placement.cpp">
       <Filter>helbreath\screens\in_game</Filter>
     </ClCompile>
@@ -699,6 +702,9 @@
       <Filter>helbreath\dialogs\shop</Filter>
     </ClCompile>
     <ClCompile Include="cooking_dialog.cpp">
+      <Filter>helbreath\dialogs\character</Filter>
+    </ClCompile>
+    <ClCompile Include="alchemy_dialog.cpp">
       <Filter>helbreath\dialogs\character</Filter>
     </ClCompile>
     <ClCompile Include="path_choice_dialog.cpp">
@@ -1196,6 +1202,9 @@
       <Filter>helbreath\dialogs\shop</Filter>
     </ClInclude>
     <ClInclude Include="cooking_dialog.h">
+      <Filter>helbreath\dialogs\character</Filter>
+    </ClInclude>
+    <ClInclude Include="alchemy_dialog.h">
       <Filter>helbreath\dialogs\character</Filter>
     </ClInclude>
     <ClInclude Include="item_use_state.h">

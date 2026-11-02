@@ -306,7 +306,9 @@ namespace hb::shared::net
 				                                      .pet_tier = named_int(effect_columns::pet_tier),
 				                                      .gameobject_id = named_int(effect_columns::gameobject_id),
 				                                      .color_id = named_int(effect_columns::color_id),
-				                                      .lifetime_seconds = named_int(effect_columns::lifetime_seconds)};
+				                                      .lifetime_seconds = named_int(effect_columns::lifetime_seconds),
+				                                      .status_effect_id = named_int(effect_columns::status_effect_id),
+				                                      .recipe_id = named_int(effect_columns::recipe_id)};
 				const auto [wire_min, wire_max] = game::effect_wire_values(
 					row.kind, named, named_int(effect_columns::value_min), named_int(effect_columns::value_max));
 				row.value_min = wire_min;
@@ -1319,13 +1321,17 @@ namespace hb::shared::net
 			return rows;
 		}
 
-		// The recipes (HB-0661) with their input and output lines, sorted by id. skill_gain_percent stays server-only.
+		// The PUBLIC recipes (HB-0661) with their input and output lines, sorted by id. skill_gain_percent stays
+		// server-only; a private recipe (learn_mode 2-4, HB-0834) reaches only its owner, in known_recipes.
 		[[nodiscard]] std::vector<recipe_cache_row> load_recipes(cache_catalog_reader& world)
 		{
 			constexpr std::int64_t qty_max = std::numeric_limits<std::uint16_t>::max();
+			constexpr std::int64_t public_learn_mode =
+				static_cast<std::int64_t>(hb::shared::game::recipe_learn_mode::with_profession);
 			std::vector<recipe_cache_row> rows;
 			const hb::shared::db::row_set recipes =
-				world.select("recipes", {"id", "profession_id", "required_skill", "station_type", "cook_ms"}, {});
+				world.select("recipes", {"id", "profession_id", "required_skill", "station_type", "cook_ms"},
+			                 {{"learn_mode", public_learn_mode}});
 			std::unordered_map<std::int64_t, std::size_t> row_of;
 			for (const hb::shared::db::row_set::row_view record : recipes)
 			{

@@ -436,9 +436,10 @@ namespace hb::client
 		m_connection.queue(request.serialize());
 		m_last_use_guid = guid; // an on_cooldown reply names this item (HB-0480)
 		m_last_use_seconds = item_use_report_window_seconds;
-		// Consuming plays the character's gulp, for every consumable.
+		// Consuming plays the character's gulp, for every consumable but a recipe note, which is read (HB-0834)
 		if (const panel_item* item = find_owned_item_by_guid(guid);
-		    item != nullptr && item->item_type == static_cast<int>(game::item_type::consumable))
+		    item != nullptr && item->item_type == static_cast<int>(game::item_type::consumable)
+		    && effect_of_kind(*item, game::item_effect::learn_recipe) == nullptr)
 		{
 			play_sound_at(m_player, sound_bindings::character(sound_bindings::character_sound::consume,
 			                                                  m_player.look().sex));

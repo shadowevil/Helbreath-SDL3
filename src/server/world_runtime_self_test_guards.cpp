@@ -1443,9 +1443,10 @@ namespace hb::server
 		owner.current_sp = pool_near_full;
 		restore.kind = static_cast<int>(game::item_effect::restore_mana);
 		owner_mark = owner.conn.queued_bytes().size();
-		static_cast<void>(sim.apply_item_effect(owner, restore, now));
+		write_unit restore_unit = atomic_unit(unit_item_use);
+		static_cast<void>(sim.apply_item_effect(owner, restore, now, restore_unit));
 		restore.kind = static_cast<int>(game::item_effect::restore_stamina);
-		static_cast<void>(sim.apply_item_effect(owner, restore, now));
+		static_cast<void>(sim.apply_item_effect(owner, restore, now, restore_unit));
 		bool vitals_sent = false;
 		for (const net::message& sent : self_test_queued_messages(owner, owner_mark))
 		{

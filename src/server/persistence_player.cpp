@@ -110,6 +110,15 @@ namespace hb::server
 		                {{"character_id", character_id}, {"profession_id", profession_id}}};
 	}
 
+	write_op recipe_row_insert(std::int64_t character_id, std::int64_t recipe_id, std::int64_t learned_at)
+	{
+		return write_op{write_kind::insert,
+		                hb::shared::db::schema_kind::player,
+		                std::string(character_recipes_table),
+		                {{"character_id", character_id}, {"recipe_id", recipe_id}, {"learned_at", learned_at}},
+		                {{"character_id", character_id}, {"recipe_id", recipe_id}}};
+	}
+
 	write_op placed_object_row_insert(std::int64_t id, std::int64_t owner_character_id, std::int64_t gameobject_id,
 	                                  std::int64_t map_id, int x, int y, std::int64_t source_item_id,
 	                                  std::int64_t expires_at)

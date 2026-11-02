@@ -65,8 +65,12 @@ columns.
   `second_line_top(card, name_font_height)`); `name_ink` dims a name; `text_x(card)`, `text_top(card)` and
   `inner_right(card)` place what the owner draws beside it (a price, a count, controls); `subtitle(item)`;
   constants `card_pad`, `card_text_top`, `icon_dim`, `icon_text_gap`, `subtitle_gap`. Hold one `item_row` per
-  window: it memoises the fitted names per face bake. `draw_item_row_icon(target, ctx, area, item, wearer_sex)`
-  fits the icon down-only, aspect kept, centred.
+  window: it memoises the fitted names per face bake. `draw_item_row_icon(target, ctx, area, item, wearer_sex,
+  options = {})` fits the icon down-only, aspect kept, centred. HB-0834: `icon_options{fill, opacity}` on the same
+  call - `fill` fits to the area's shorter side up as well as down, `opacity` fades it; either one resamples through
+  the item atlas's own filter (the shared core carries the `// scale-ok`); `item_icon_longer_side` is the frame's
+  own longer side, for a size rule such as the alchemy slots' "75%, never under a 32 px floor". Users: the alchemy
+  cauldron's slots, its brew spiral and the brewed potion.
 - `draw_pane_box(target, area, fill = ui_colors::pane_fill, border = ui_colors::pane_border)`; a look is a pair of
   `ui_colors` entries (`card_*`, `pane_fill_faint`, `npc_portrait_*`), never a local `color`.
 - `draw_footer_rule(target, footer)` in `ui_colors::footer_rule`, `footer_rule_thickness` (1) tall; a band laid
@@ -272,9 +276,10 @@ with a cooldown (a skill) uses the same. The countdown over an icon is `fill_pie
 
 ## Item stack count (HB-0772)
 
-`ui_item_row.h`: `draw_stack_count(target, face, count, scaled_width, right, top, scale = 1)` - an item stack's
-grouped count in `ui_colors::stack_count`, kit-shadowed, its right edge at `right`; `scaled_width` is the owner's
-measured width times `scale`. Users: the bag's stack badge, the mailbox attachment slots.
+`ui_item_row.h`: `draw_stack_count(target, face, count, scaled_width, right, top, scale = 1, ink = stack_count)` - an item
+stack's grouped count in `ui_colors::stack_count` (or `ink`), kit-shadowed, its right edge at `right`; `scaled_width`
+is the owner's measured width times `scale`. Users: the bag's stack badge, the mailbox attachment slots, the alchemy
+slots (red `ink` when the bag is short).
 
 ## Pane insets (HB-0772)
 

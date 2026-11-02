@@ -242,6 +242,9 @@
     <ClInclude Include="game\herbalism.h">
       <Filter>helbreath\game\professions</Filter>
     </ClInclude>
+    <ClInclude Include="game\map_difficulty.h">
+      <Filter>helbreath\game\maps</Filter>
+    </ClInclude>
     <ClInclude Include="game\pathfinding.h">
       <Filter>helbreath\game\pathfinding</Filter>
     </ClInclude>

@@ -208,6 +208,7 @@ namespace hb::server
 		std::vector<stored_spell> spells;
 		std::vector<stored_mastery> masteries;
 		std::vector<stored_profession> professions; // HB-0645
+		std::vector<std::int64_t> known_recipe_ids; // HB-0834: hb_player character_recipes, the private book
 		std::vector<buyback_pool_row> buyback;
 		// HB-0478: the stored role and the account's gate, both as stored; the enter validates the level against
 		// hb_world roles and derives the effective role. A missing character_roles row is level 0.

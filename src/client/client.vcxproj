@@ -206,6 +206,7 @@
     <ClCompile Include="in_game_screen_social.cpp" />
     <ClCompile Include="in_game_screen_shop.cpp" />
     <ClCompile Include="in_game_screen_cooking.cpp" />
+    <ClCompile Include="in_game_screen_alchemy.cpp" />
     <ClCompile Include="in_game_screen_placement.cpp" />
     <ClCompile Include="in_game_screen_paths.cpp" />
     <ClCompile Include="in_game_screen_professions.cpp" />
@@ -241,6 +242,7 @@
     <ClCompile Include="settings_dialog.cpp" />
     <ClCompile Include="shop_dialog.cpp" />
     <ClCompile Include="cooking_dialog.cpp" />
+    <ClCompile Include="alchemy_dialog.cpp" />
     <ClCompile Include="path_choice_dialog.cpp" />
     <ClCompile Include="attribute_page.cpp" />
     <ClCompile Include="profession_page.cpp" />
@@ -440,6 +442,7 @@
     <ClInclude Include="settings_hotkeys_page.h" />
     <ClInclude Include="shop_dialog.h" />
     <ClInclude Include="cooking_dialog.h" />
+    <ClInclude Include="alchemy_dialog.h" />
     <ClInclude Include="item_use_state.h" />
     <ClInclude Include="path_choice_dialog.h" />
     <ClInclude Include="attribute_page.h" />

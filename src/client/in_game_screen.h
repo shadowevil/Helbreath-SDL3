@@ -27,6 +27,7 @@
 #include "perf_panel.h" // the Debug performance panel (gated internally by DEF_CLAUDE_TESTING)
 #include "character_profile.h" // the saved spell slots (HB-0633, HB-0787)
 #include "keybindings.h" // input_action, key_combo (HB-0633 hotkeys)
+#include "alchemy_dialog.h" // alchemy_view (the open cauldron's state, HB-0834)
 #include "cooking_dialog.h" // cooking_station_view (the open station's window state)
 #include "inventory_panel.h" // panel_item (the shared item-surface unit) + the static item tooltip
 #include "light_controller.h" // the frame's emitter list - what every light declares itself to
@@ -3172,6 +3173,28 @@ namespace hb::client
 		// Closes whichever object window is open (the mailbox or a station) and frees the movement lock.
 		void close_object_window_dialogs();
 		void tick_placed_objects(double step_seconds);
+
+		// --- HB-0834 alchemy: the private recipe book, the cauldron window and the brew in hand ---
+		static constexpr double alchemy_probe_debounce_seconds = 0.15; // slot changes settle before the server is asked
+		alchemy_view m_alchemy;
+		std::vector<hb::shared::net::known_recipe_entry> m_alchemy_book; // the latest known_recipes, as sent
+		std::uint64_t m_alchemy_bowl_guid = 0;                          // the bowl the open window brews in (0 = none)
+		std::uint8_t m_alchemy_probe_seq = 0;                           // the latest probe sent; older answers drop
+		std::vector<std::uint32_t> m_alchemy_probe_types;               // the probe waiting out its debounce
+		double m_alchemy_probe_wait = -1.0;                             // < 0 = nothing waiting
+		bool m_alchemy_brew_pending = false;                            // a brew_request sent, its started not yet seen
+		std::uint64_t m_alchemy_cache_generation = 0;                   // the content the book's names and icons were built from
+		void handle_alchemy_open(const hb::shared::net::message& incoming);
+		void handle_known_recipes(const hb::shared::net::message& incoming);
+		void handle_brew_probe_result(const hb::shared::net::message& incoming);
+		void handle_brew_progress(const hb::shared::net::message& incoming);
+		void rebuild_alchemy_book(); // the window's rows from m_alchemy_book, through the content cache
+		void sync_known_recipe_ids(); // the tooltip's "Known" set: the book while Alchemy is learned
+		void refresh_alchemy_view(double step_seconds);
+		void queue_brew_probe(std::span<const std::uint32_t> item_ids);
+		void send_brew_request(int count, std::span<const hb::shared::net::brew_slot> slots);
+		void close_alchemy_window(); // the window went: a brew in hand is cancelled
+		[[nodiscard]] std::unique_ptr<dialog> make_alchemy_dialog();
 		std::vector<std::uint32_t> m_placed_object_ids; // the placed objects' ids: the only ones the clock ticks
 		// Ask the server for a stance; the pose moves only on its entity_status_changed; refusals are silent.
 		void request_stance_change(bool combat);

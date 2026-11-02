@@ -38,6 +38,7 @@ namespace hb::client
 		m_profession_skills_known = true;
 		m_profession_skills = std::move(skills.professions);
 		++m_profession_skills_revision;
+		sync_known_recipe_ids(); // HB-0834: the book hides while Alchemy is unlearned
 #ifdef DEF_CLAUDE_TESTING
 		journal_record(journal_channel::state_player, "profession_skills", [&](journal_fields& fields)
 		{

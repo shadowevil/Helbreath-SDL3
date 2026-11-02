@@ -174,6 +174,23 @@ namespace hb::shared::schema::models
 			}
 
 			{
+				// HB-0834: the private alchemy recipes a character knows (recipes with learn_mode 2, 3 or 4). Unlearning the
+				// profession KEEPS the rows, so nothing here cascades from character_professions.
+				table_builder t("character_recipes");
+				// Identity and keys.
+				t.integer("character_id").key();
+				// world recipes(id). CASCADE: a recipe removed from the world leaves every character.
+				t.integer("recipe_id").key();
+				// Bookkeeping: Unix seconds.
+				t.integer("learned_at");
+				t.references("character_id", "characters", "id", schemata::ReferentialAction::cascade);
+				t.references_in("recipe_id", "world", "recipes", "id", schemata::ReferentialAction::cascade);
+				// recipe_id is second in the primary key, so its foreign key needs an index of its own.
+				t.index("idx_character_recipes_recipe_id", {"recipe_id"});
+				model.add_table(t.take());
+			}
+
+			{
 				// HB-0660: a game object a character placed (a campfire from a cooking kit). One per owner per source
 				// item: placing again replaces the row. Boot reloads the rows and drops the expired.
 				table_builder t("placed_gameobjects");

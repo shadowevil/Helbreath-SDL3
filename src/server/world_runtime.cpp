@@ -816,6 +816,8 @@ namespace hb::server
 				step_cooking(now);        // HB-0661: crafts whose 2 s wait is over complete
 				step_fishing(now);        // HB-0715: chance ticks, dips, pulls and missed windows
 				step_herb_gathering(now); // HB-0815: picks whose 2 s wait is over complete
+				step_brewing(now);        // HB-0834: brews whose wait is over complete
+				step_brew_probes(now);    // HB-0834: probes that waited out their 250 ms answer
 				regen_players(now);             // slow base HP regen (entity_hp pushes flush in service_clients)
 				// The one status sweep: due ticks, expiries, broadcasts; free while nothing is afflicted.
 				tick_status_effects(now);

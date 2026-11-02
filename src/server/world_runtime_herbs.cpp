@@ -58,7 +58,8 @@ namespace hb::server
 	void world_runtime::load_herb_settings(hb::shared::db::database& world)
 	{
 		m_herb_settings.clear();
-		const hb::shared::db::row_set rows = world.select_rows("maps", {"id", "herb_density", "rock_density"}, {});
+		const hb::shared::db::row_set rows = world.select_rows(
+			"maps", {"id", "herb_density", "rock_density", "difficulty_tier", "herb_regrow_players"}, {});
 		if (world.last_failure().kind != hb::shared::db::failure_kind::none)
 		{
 			log::warning("herbs: maps.herb_density could not be read (world migration {} required) - no herbs",
@@ -68,19 +69,44 @@ namespace hb::server
 		const hb::shared::db::column_index id_at = rows.column("id");
 		const hb::shared::db::column_index density_at = rows.column("herb_density");
 		const hb::shared::db::column_index rock_at = rows.column("rock_density");
+		const hb::shared::db::column_index tier_at = rows.column("difficulty_tier");
+		const hb::shared::db::column_index regrow_at = rows.column("herb_regrow_players");
 		for (const hb::shared::db::row_set::row_view row : rows)
 		{
 			herb_map_settings settings;
 			settings.map_id = row.int64(id_at);
 			settings.density = static_cast<int>(row.int64(density_at));
 			settings.underground = row.int64(rock_at) > 0; // C.2: the dungeon rock spawner's maps are the dungeons
+			settings.difficulty_tier = static_cast<int>(row.int64(tier_at));
+			settings.regrow_players = static_cast<int>(row.int64(regrow_at));
 			if (settings.density <= 0 || !m_maps.is_active(settings.map_id))
+			{
+				continue;
+			}
+			if (!herb_map_rated(settings))
 			{
 				continue;
 			}
 			m_herb_settings.push_back(settings);
 		}
 		log::info("herbs: {} map(s) grow herbs", m_herb_settings.size());
+	}
+
+	bool world_runtime::herb_map_rated(const herb_map_settings& settings)
+	{
+		if (settings.difficulty_tier >= 1)
+		{
+			return true;
+		}
+		log::warning("herbs: map {} has herb_density {} but difficulty_tier 0 (unrated) - it grows no herbs", settings.map_id,
+		             settings.density);
+		return false;
+	}
+
+	int world_runtime::players_on_map(std::int64_t map_id) const
+	{
+		return static_cast<int>(std::ranges::count_if(
+			m_clients, [map_id](const client_session& session) { return session.entered && session.map_id == map_id; }));
 	}
 
 	std::vector<herb_kind> world_runtime::herb_kinds() const
@@ -103,7 +129,8 @@ namespace hb::server
 			kinds.push_back(herb_kind{.herb_id = herb_id,
 			                          .group = herb.group,
 			                          .spawn_weight = herb.spawn_weight,
-			                          .gameobject_ids = herb.gameobject_ids});
+			                          .gameobject_ids = herb.gameobject_ids,
+			                          .min_map_tier = herb.min_map_tier});
 		}
 		return kinds;
 	}
@@ -187,7 +214,10 @@ namespace hb::server
 				std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - bake_started).count();
 			bake_ms_total += bake_ms;
 			const herb_pool_counts counts = pools.counts;
-			herb_spawner spawner(settings.map_id, map->width, map->height, std::move(pools), settings.density, kinds);
+			// C.8: only the herbs this map's tier grows
+			herb_spawner spawner(settings.map_id, map->width, map->height, std::move(pools), settings.density,
+			                     herbs_for_tier(kinds, settings.difficulty_tier));
+			spawner.set_regrow_players(settings.regrow_players);
 			const herb_spawner_report state = spawner.report();
 			using hb::shared::game::herb_group;
 			constexpr std::size_t flower = herb_group_index(herb_group::flower);
@@ -211,7 +241,9 @@ namespace hb::server
 		for (herb_spawner& spawner : m_herb_spawners)
 		{
 			const std::int64_t map_id = spawner.map_id();
-			if (spawner.tick(now, m_herb_roll, herb_placer(map_id)) > 0)
+			// C.9: only a scaled map needs the head count
+			const int players = spawner.regrow_players() > 0 ? players_on_map(map_id) : 0;
+			if (spawner.tick(now, m_herb_roll, herb_placer(map_id), players) > 0)
 			{
 				restream_objects_on(map_id); // once per map, however many came up
 			}
@@ -388,6 +420,7 @@ namespace hb::server
 
 	void world_runtime::interrupt_gathering(client_session& session)
 	{
+		interrupt_brewing(session); // HB-0834 C.4: every site that ends a herb pick ends a brew too
 		end_herb_gather(session, hb::shared::net::herb_gather_phase::cancelled,
 		                hb::shared::net::herb_gather_end_reason::interrupted);
 	}
@@ -431,12 +464,12 @@ namespace hb::server
 			}
 			if (now >= session.herb_gather->finishes_at_seconds)
 			{
-				complete_herb_gather(session, now);
+				complete_herb_gather(session);
 			}
 		}
 	}
 
-	void world_runtime::complete_herb_gather(client_session& session, double now)
+	void world_runtime::complete_herb_gather(client_session& session)
 	{
 		namespace game = hb::shared::game;
 		namespace net = hb::shared::net;
@@ -455,7 +488,7 @@ namespace hb::server
 		}
 		if (plant == nullptr)
 		{
-			static_cast<void>(spawner->used(job.object_id, now, m_herb_roll)); // its slot respawns, the cap holds
+			static_cast<void>(spawner->used(job.object_id, m_herb_roll)); // its slot respawns, the cap holds
 			cancel(herb_gather_end_reason::gone);
 			return;
 		}
@@ -518,7 +551,7 @@ namespace hb::server
 		{
 			restream_objects_on(session.map_id);
 		}
-		static_cast<void>(spawner->used(job.object_id, now, m_herb_roll));
+		static_cast<void>(spawner->used(job.object_id, m_herb_roll));
 		// A ruin teaches as much as a success (user, 2026-10-31): the mining curve, by the gap.
 		static_cast<void>(raise_profession(session, game::profession_herbalism_id,
 		                                   game::profession_gain_hundredths(skill, required_skill)));

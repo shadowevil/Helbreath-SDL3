@@ -324,14 +324,14 @@ namespace hb::server
 			// Used: the slot waits 900-1800 s, then a new spot in the SAME area, never the tile just used.
 			const int used_tile = live.front();
 			const int used_area = spawner.area_of(used_tile);
-			check(first.has_value() && spawner.used(*first, epoch, roll) && !spawner.owns(*first) &&
-			          !spawner.used(*first, epoch, roll),
+			check(first.has_value() && spawner.used(*first, roll) && !spawner.owns(*first) && !spawner.used(*first, roll),
 			      "herb respawn: a used plant leaves the spawner once");
 			const std::vector<double> due = spawner.self_test_due_times();
-			const bool due_in_window = due.size() == 1 && due.front() >= epoch + game::herb_respawn_seconds_min &&
-			                           due.front() <= epoch + game::herb_respawn_seconds_max;
-			const int early = due_in_window ? spawner.tick(due.front() - 1.0, roll, placer_for(fake)) : -1;
-			const int on_time = due_in_window ? spawner.tick(due.front(), roll, placer_for(fake)) : -1;
+			const double last_tick = epoch + 1.0; // the clock of the spawner's latest tick
+			const bool due_in_window = due.size() == 1 && due.front() >= game::herb_respawn_seconds_min &&
+			                           due.front() <= game::herb_respawn_seconds_max;
+			const int early = due_in_window ? spawner.tick(last_tick + due.front() - 1.0, roll, placer_for(fake)) : -1;
+			const int on_time = due_in_window ? spawner.tick(last_tick + due.front(), roll, placer_for(fake)) : -1;
 			const std::vector<int> after = spawner.self_test_live_tiles(herb_group::flower);
 			std::vector<int> fresh;
 			std::ranges::set_difference(after, live, std::back_inserter(fresh));
@@ -349,8 +349,9 @@ namespace hb::server
 					fake.refused.insert(tile);
 				}
 			}
-			static_cast<void>(moved.has_value() && spawner.used(*moved, epoch, roll));
-			double clock = spawner.self_test_due_times().empty() ? epoch : spawner.self_test_due_times().back();
+			static_cast<void>(moved.has_value() && spawner.used(*moved, roll));
+			double clock = last_tick + (due_in_window ? due.front() : 0.0); // the spawner's latest tick
+			clock += spawner.self_test_due_times().empty() ? 0.0 : spawner.self_test_due_times().back();
 			int failed_tries = 0;
 			for (int attempt = 0; attempt < herb_area_retries; ++attempt)
 			{
@@ -400,6 +401,114 @@ namespace hb::server
 			                  herb_top_up_per_tick, per_top_up.size()));
 		}
 
+		// 5c. HB-0834 C.8: THE TIER FILTER, and C.9: THE REGROWTH RATE.
+		{
+			const auto tiered = [](std::int64_t herb_id, int tier, std::int64_t variant)
+			{
+				return herb_kind{.herb_id = herb_id,
+				                 .group = herb_group::flower,
+				                 .spawn_weight = 1,
+				                 .gameobject_ids = {variant},
+				                 .min_map_tier = tier};
+			};
+			const auto ids_of = [](const std::vector<herb_kind>& kinds)
+			{
+				std::vector<std::int64_t> ids;
+				for (const herb_kind& kind : kinds)
+				{
+					ids.push_back(kind.herb_id);
+				}
+				return ids;
+			};
+			constexpr std::int64_t easy_id = 21;
+			constexpr std::int64_t medium_id = 22;
+			constexpr std::int64_t hard_id = 23;
+			const std::vector<herb_kind> catalog{tiered(easy_id, 1, 211), tiered(medium_id, 2, 221), tiered(hard_id, 3, 231)};
+			const std::vector<std::int64_t> tier_easy{easy_id};
+			const std::vector<std::int64_t> tier_medium{easy_id, medium_id};
+			const std::vector<std::int64_t> tier_hard{easy_id, medium_id, hard_id};
+			constexpr int tier_unrated = 0;
+			constexpr int tier_easy_value = 1;
+			constexpr int tier_medium_value = 2;
+			constexpr int tier_very_hard_value = 4;
+			check(ids_of(herbs_for_tier(catalog, tier_easy_value)) == tier_easy &&
+			          ids_of(herbs_for_tier(catalog, tier_medium_value)) == tier_medium &&
+			          ids_of(herbs_for_tier(catalog, tier_very_hard_value)) == tier_hard &&
+			          herbs_for_tier(catalog, tier_unrated).empty(),
+			      "herb tier: a map grows the herbs whose min_map_tier is at or under its tier; an unrated map grows none");
+			{
+				hb::shared::util::rng roll(spawner_seed);
+				herb_test_world fake;
+				fake.width = side;
+				herb_spawner hard_only(pure_map_id, side, side, whole_map_pool(side, side, herb_group::flower), full_density,
+				                       herbs_for_tier({tiered(hard_id, 3, 231)}, tier_easy_value));
+				check(hard_only.tick(epoch, roll, placer_for(fake)) == 0 &&
+				          hard_only.report().cap[herb_group_index(herb_group::flower)] == 0,
+				      "herb tier: a group whose herbs are all filtered out places nothing");
+			}
+			constexpr std::int64_t rated_map = 990'817;
+			constexpr int sample_density = 50;
+			check(!herb_map_rated(herb_map_settings{.map_id = rated_map, .density = sample_density, .difficulty_tier = tier_unrated}) &&
+			          herb_map_rated(herb_map_settings{.map_id = rated_map, .density = sample_density, .difficulty_tier = tier_easy_value}),
+			      "herb tier: a herb map at difficulty_tier 0 is refused with a warning, a rated one is kept");
+
+			constexpr int scale_players = 6;
+			constexpr int half_players = 3;
+			constexpr int surplus_players = 9;
+			check(herb_regrow_rate(0, 0) == 1.0 && herb_regrow_rate(5, 0) == 1.0 && herb_regrow_rate(0, scale_players) == 0.0 &&
+			          herb_regrow_rate(half_players, scale_players) == 0.5 &&
+			          herb_regrow_rate(scale_players, scale_players) == 1.0 &&
+			          herb_regrow_rate(surplus_players, scale_players) == 1.0,
+			      "herb regrow rate: N 0 is the clock; N 6 is 0 at 0 players, half at 3, full at 6 and beyond");
+
+			hb::shared::util::rng roll(spawner_seed);
+			herb_test_world fake;
+			fake.width = side;
+			herb_spawner spawner(pure_map_id, side, side, whole_map_pool(side, side, herb_group::flower), full_density,
+			                     {flower_kind});
+			spawner.set_regrow_players(scale_players);
+			double clock = epoch;
+			static_cast<void>(spawner.tick(clock, roll, placer_for(fake)));
+			const auto wait_for = [&](int players, double seconds)
+			{
+				clock += seconds;
+				return spawner.tick(clock, roll, placer_for(fake), players);
+			};
+			const auto use_one = [&]()
+			{
+				const std::vector<int> live = spawner.self_test_live_tiles(herb_group::flower);
+				const std::optional<std::uint32_t> plant = spawner.self_test_plant_at(live.front() % side, live.front() / side);
+				return plant.has_value() && spawner.used(*plant, roll);
+			};
+			const auto waiting_seconds = [&spawner]()
+			{
+				const std::vector<double> waits = spawner.self_test_due_times();
+				return waits.size() == 1 ? waits.front() : -1.0;
+			};
+			constexpr double idle_factor = 2.0;
+			const bool first_used = use_one();
+			const double wait_one = waiting_seconds();
+			const int idle = wait_for(0, idle_factor * wait_one);
+			const bool unmoved = spawner.report().pending_respawns == 1 && waiting_seconds() == wait_one;
+			const int half_first = wait_for(half_players, wait_one);
+			const bool halfway = spawner.report().pending_respawns == 1;
+			const int half_second = wait_for(half_players, wait_one);
+			check(first_used && wait_one > 0.0 && idle == 0 && unmoved && half_first == 0 && halfway && half_second == 1 &&
+			          spawner.report().pending_respawns == 0,
+			      "herb regrow: with N 6, 0 players stand still and 3 players take twice as long as the clock");
+			const bool second_used = use_one();
+			const double wait_two = waiting_seconds();
+			const int full_speed = wait_for(surplus_players, wait_two);
+			check(second_used && wait_two > 0.0 && full_speed == 1,
+			      "herb regrow: with N 6, 9 players regrow at the full 15-30 min clock");
+			spawner.set_regrow_players(0);
+			const bool third_used = use_one();
+			const double wait_three = waiting_seconds();
+			const int on_clock = wait_for(0, wait_three);
+			check(third_used && wait_three > 0.0 && on_clock == 1,
+			      "herb regrow: with N 0 the clock rules whatever the head count");
+		}
+
 		// 6. BERRY CLUSTERS: 2-4 bushes of one herb, within 3 of the seed, 2 apart; a respawn rejoins a short cluster.
 		{
 			hb::shared::util::rng roll(spawner_seed);
@@ -432,9 +541,9 @@ namespace hb::server
 			const int bush = pair != clusters.end() ? pair->front() : 0;
 			const std::optional<std::uint32_t> bush_id = spawner.self_test_plant_at(bush % side, bush / side);
 			const std::vector<int> before = spawner.self_test_live_tiles(herb_group::berry);
-			static_cast<void>(bush_id.has_value() && spawner.used(*bush_id, epoch, roll));
+			static_cast<void>(bush_id.has_value() && spawner.used(*bush_id, roll));
 			const std::vector<double> due = spawner.self_test_due_times();
-			const int returned = due.empty() ? 0 : spawner.tick(due.front(), roll, placer_for(fake));
+			const int returned = due.empty() ? 0 : spawner.tick(epoch + due.front(), roll, placer_for(fake));
 			const std::vector<int> after = spawner.self_test_live_tiles(herb_group::berry);
 			std::vector<int> fresh;
 			std::ranges::set_difference(after, before, std::back_inserter(fresh));
@@ -846,6 +955,66 @@ namespace hb::server
 		          viewer.pending_herb_motions.empty(),
 		      "herbs: 300 pending motions go as two bundles (255 + 45), and the pending list empties");
 		sim.handle_herb_gather_cancel(player, net::herb_gather_cancel_request{});
+
+		// 17. HB-0834 C.9 IN THE WORLD: P counts every entered session - dead and invisible ones included.
+		if (const std::optional<std::uint32_t> standing = plant_now(); standing.has_value())
+		{
+			static_cast<void>(maps.remove_runtime_object(*standing));
+		}
+		sim.m_herb_spawners.clear();
+		herb_pools scaled_pools;
+		scaled_pools.by_group[herb_group_index(herb_group::flower)] = {east.y * width + east.x, west.y * width + west.x};
+		sim.m_herb_spawners.emplace_back(map_id, width, height, std::move(scaled_pools), full_density,
+		                                 std::vector<herb_kind>{rig_kind});
+		herb_spawner& scaled = sim.m_herb_spawners.front();
+		scaled.self_test_set_cap(herb_group::flower, 1);
+		constexpr int scale_players = 6;
+		scaled.set_regrow_players(scale_players);
+		clock += game::herb_respawn_seconds_max;
+		sim.tick_herb_spawners(clock); // the boot fill
+		const auto scaled_plant = [&scaled, east, west]() -> std::optional<std::uint32_t>
+		{
+			const std::optional<std::uint32_t> at_east = scaled.self_test_plant_at(east.x, east.y);
+			return at_east.has_value() ? at_east : scaled.self_test_plant_at(west.x, west.y);
+		};
+		const std::optional<std::uint32_t> to_use = scaled_plant();
+		if (to_use.has_value())
+		{
+			static_cast<void>(maps.remove_runtime_object(*to_use));
+			static_cast<void>(scaled.used(*to_use, sim.m_herb_roll));
+		}
+		const std::vector<double> scaled_waits = scaled.self_test_due_times();
+		const double scaled_wait = scaled_waits.size() == 1 ? scaled_waits.front() : -1.0;
+		const status_effect_definition* invisible = rig.spells.status_of_name("invisible");
+		constexpr int no_magnitude = 0;
+		constexpr int no_period_ms = 0;
+		constexpr int ward_ms = 60'000;
+		const bool hidden = invisible != nullptr && sim.apply_status(sim.carrier_of(viewer), viewer.statuses, *invisible,
+		                                                              no_magnitude, ward_ms, no_period_ms, status_source{}, clock);
+		player.dead = true; // dead and invisible both still count
+		const int counted = sim.players_on_map(map_id);
+		player.dead = false;
+		player.entered = false;
+		viewer.entered = false;
+		const int empty_count = sim.players_on_map(map_id);
+		constexpr double empty_map_waits = 2.0;        // a span well past the wait: still nothing on an empty map
+		constexpr int present_players = 2;             // the player and the viewer
+		constexpr int slowdown = scale_players / present_players; // 6 / 2: a third of the speed
+		constexpr double seconds_short = 1.0;          // the tick that stops just before the slot is due
+		const double slow_span = slowdown * scaled_wait;
+		sim.tick_herb_spawners(clock + empty_map_waits * scaled_wait); // an empty map regrows nothing
+		const bool stood_still = scaled.report().pending_respawns == 1 && scaled_plant() == std::nullopt;
+		clock += empty_map_waits * scaled_wait;
+		player.entered = true;
+		viewer.entered = true;
+		sim.tick_herb_spawners(clock + slow_span - seconds_short);
+		const bool still_waiting = scaled.report().pending_respawns == 1;
+		clock += slow_span;
+		sim.tick_herb_spawners(clock);
+		check(to_use.has_value() && scaled_wait > 0.0 && hidden && counted == 2 && empty_count == 0 && stood_still &&
+		          still_waiting && scaled_plant().has_value() && scaled.report().pending_respawns == 0,
+		      "herbs: an empty map (N 6) regrows nothing, and two players (one dead, one invisible) regrow at a third of "
+		      "the clock");
 
 		// The live catalog back as it was.
 		sim.m_herb_spawners.clear();

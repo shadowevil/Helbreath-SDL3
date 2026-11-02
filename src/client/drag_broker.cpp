@@ -37,9 +37,9 @@ namespace hb::client
 
 	drag_broker::drop_result drag_broker::deliver(const drag_payload& payload, screen_context& ctx)
 	{
-		if (m_manager.deliver_drop(payload, ctx))
+		if (const drop_result taken = m_manager.deliver_drop(payload, ctx); taken != drop_result::rejected)
 		{
-			return drop_result::accepted;
+			return taken;
 		}
 		if (m_world_drop && m_world_drop(payload))
 		{

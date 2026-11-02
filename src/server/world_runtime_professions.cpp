@@ -277,6 +277,8 @@ namespace hb::server
 		queue_gold_debit(*debit, now_seconds, unit);
 		unit.ops.push_back(profession_row_insert(session.character_id, definition->id, game::profession_skill_start, 0,
 		                                         hb::shared::util::to_db(now_seconds)));
+		// HB-0834 C.6: the starters land with the learn; a relearn finds them still known (G: unlearn keeps the book).
+		static_cast<void>(record_missing_starters(session, definition->id, unit));
 		enqueue_player_unit(session.character_id, std::move(unit));
 		apply_gold_debit(session, *debit);
 		statistics_note_gold_spent(session, m_items.gold_item_id(), definition->learn_cost_gold); // HB-0794
@@ -291,6 +293,10 @@ namespace hb::server
 		}
 		answer(profession_outcome::done);
 		send_profession_skills(session);
+		if (profession_has_private_recipes(definition->id))
+		{
+			send_known_recipes(session, definition->id, hb::shared::net::recipe_learned_how::starter, 0);
+		}
 		log::info("professions: character {} learned '{}' for {} gold", session.character_id, definition->internal_name,
 		          definition->learn_cost_gold);
 	}
@@ -309,9 +315,14 @@ namespace hb::server
 			session.conn.queue_message(reply.serialize());
 			return;
 		}
+		if (request.profession_id == hb::shared::game::profession_alchemy_id)
+		{
+			interrupt_brewing(session); // HB-0834: the brew in hand ends now, ahead of the result
+		}
 		const int forgotten_skill = held->skill;
 		session.professions.erase(held);
 		session.professions_unsaved.erase(request.profession_id); // the row goes: no progress update after it
+		// HB-0834 (G, F.10 overridden): character_recipes stays, so the book is unchanged and nothing is sent for it.
 		write_unit unit = atomic_unit(unit_profession_unlearn);
 		unit.ops.push_back(profession_row_remove(session.character_id, request.profession_id));
 		enqueue_player_unit(session.character_id, std::move(unit));

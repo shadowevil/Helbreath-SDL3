@@ -1,6 +1,10 @@
-## Herbalism
+## Herbalism and alchemy
 
 **Added**
+- Alchemy: learn it from Marta and buy an alchemy bowl from her. Using the bowl opens a cauldron with six star points: drop herbs and creature parts on them and press Brew. Your recipe book lists what you know and how much of each ingredient you hold; unknown recipes show only the skill they need. Three starter potions come with the profession.
+- Discover new recipes by experimenting: when a mix of ingredients could become something, the cauldron tells you "Something stirs in the brew". Brewing can fail, using the ingredients up, but success grows likelier as your skill rises; your first success adds the recipe to your book. Rare recipe notes teach the hardest brews outright.
+- New potions: greater health, mana and stamina; small and big rejuvenation, which restore a share of your health and mana at once; defense, greater defense, magic protection and absolute magic protection wards; berserk; invisibility; and unfreeze.
+- Herbs now follow how dangerous a land is: gentle lands grow the common flowers and mushrooms, while the rarer roots, berries and herbs grow only where the creatures are tougher. On Bloody Isle, picked herbs only grow back while players are on the island.
 - Herbalism: learn it from Marta, then pick wild flowers, herbal roots, berries and mushrooms by hand. Click a plant (it brightens under the pointer) and your character kneels to pick it for two seconds while a soft rustle plays. Skill decides whether you gather the herb or ruin it, and you learn either way. Rarer herbs need more skill.
 - 27 herbs grow across the wilds: meadow flowers in open grass, roots at the foot of trees and rocks, berry bushes along forest edges and mushrooms in the shade; the glowing Glowcap grows only underground. A picked plant regrows somewhere nearby within half an hour.
 - 38 creature parts return from the original game: snake skins and teeth, ant legs, cyclops eyes and hearts, helbound claws, orc and ogre teeth, scorpion stings, skeleton bones, slime jelly, troll claws and more. Merchants buy them.
@@ -16,3 +20,5 @@
 - The poison clouds around poisonous creatures now hang in place instead of floating up.
 - The game's data files are about 36 MB smaller, mostly from minimap art that was stored twice.
 - High-quality grass draws faster, especially on built-in graphics, and looks exactly the same.
+- Bloodpoppy, redcurrants and blueberries now need more Herbalism skill to pick, and nightshade more still; they sell for more.
+- Old colour copies of flasks, orbs, bottles, tunics and bodices now share one recoloured picture each, keeping their original shading.

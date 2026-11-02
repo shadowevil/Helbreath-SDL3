@@ -10,6 +10,7 @@
 #include "inventory_dialog.h"
 #include "mailbox_dialog.h"
 #include "minimap_dialog.h"
+#include "alchemy_dialog.h"
 #include "cooking_dialog.h"
 #include "path_choice_dialog.h"
 #include "quantity_dialog.h"

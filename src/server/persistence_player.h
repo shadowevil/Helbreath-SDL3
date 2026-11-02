@@ -19,6 +19,7 @@ namespace hb::server
 	inline constexpr std::string_view character_spells_table = "character_spells";
 	inline constexpr std::string_view character_masteries_table = "character_masteries";
 	inline constexpr std::string_view character_professions_table = "character_professions"; // HB-0645
+	inline constexpr std::string_view character_recipes_table = "character_recipes";         // HB-0834
 	inline constexpr std::string_view placed_gameobjects_table = "placed_gameobjects"; // HB-0660
 	inline constexpr std::string_view placed_gameobjects_key = "id"; // server-assigned, MAX + 1 at boot
 	inline constexpr std::string_view characters_table = "characters";
@@ -81,6 +82,10 @@ namespace hb::server
 	                                             std::int64_t progress);
 	// An unlearn: the row goes, and its skill with it.
 	[[nodiscard]] write_op profession_row_remove(std::int64_t character_id, std::int64_t profession_id);
+
+	// --- hb_player.character_recipes, keyed by (character_id, recipe_id) (HB-0834): one private recipe known ---
+	// A recipe learned (starter, discovery or note; learned_at whole Unix seconds); the key is the replay check.
+	[[nodiscard]] write_op recipe_row_insert(std::int64_t character_id, std::int64_t recipe_id, std::int64_t learned_at);
 
 	// --- hb_player.placed_gameobjects, keyed by id (HB-0660); one row per (owner, source item) ---
 	[[nodiscard]] write_op placed_object_row_insert(std::int64_t id, std::int64_t owner_character_id,

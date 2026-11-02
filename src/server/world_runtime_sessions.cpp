@@ -384,6 +384,7 @@ namespace hb::server
 		}
 		load_character_masteries(session, preloaded.masteries);
 		load_character_professions(session, preloaded.professions); // HB-0645
+		load_character_recipes(session, preloaded.known_recipe_ids); // HB-0834
 		// HB-0767: a stored sentence is picked up where it stopped (place_entry put the player on the jail map).
 		if (preloaded.jail.has_value())
 		{
@@ -778,6 +779,15 @@ namespace hb::server
 		case message_id::cook_cancel_request:
 			route_request<cook_cancel_request, &world_runtime::handle_cook_cancel>(session, incoming);
 			break;
+		case message_id::brew_probe_request: // HB-0834
+			route_timed_request<brew_probe_request, &world_runtime::handle_brew_probe>(session, incoming, now);
+			break;
+		case message_id::brew_request:
+			route_timed_request<brew_request, &world_runtime::handle_brew_request>(session, incoming, now);
+			break;
+		case message_id::brew_cancel_request:
+			route_request<brew_cancel_request, &world_runtime::handle_brew_cancel>(session, incoming);
+			break;
 		case message_id::fishing_cast_request:
 			route_timed_request<fishing_cast_request, &world_runtime::handle_fishing_cast>(session, incoming, now);
 			break;
@@ -1016,6 +1026,7 @@ namespace hb::server
 		send_spell_grants(session);
 		send_character_masteries(session); // HB-0489: complete, to the owner alone
 		send_profession_skills(session);   // HB-0645: complete, to the owner alone
+		send_recipe_books_on_entry(session); // HB-0834: starters topped up, then the private books
 		send_combat_stats(session, true);  // HB-0770: the sheet's combat numbers, to the owner alone
 		// The sky as it stands, phase durations included (see decisions/enter-game-handoff.md).
 		const sky_service::phase_durations phases = m_sky.wire_phase_durations();

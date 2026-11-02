@@ -68,6 +68,7 @@ namespace hb::server
 		int yield_qty = 1;
 		int required_skill = 1; // the least Herbalism skill (the rank's step)
 		int spawn_weight = 1;
+		int min_map_tier = 1; // HB-0834 C.8: the easiest map tier it grows on (game::map_difficulty_tier)
 		std::vector<std::int64_t> gameobject_ids; // its variants, ascending
 	};
 

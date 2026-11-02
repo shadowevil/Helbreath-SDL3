@@ -142,6 +142,8 @@ namespace hb::client
 		m_dialogs.register_dialog(dialog_id::mailbox, [this]() { return make_mailbox_dialog(); });
 		// a crafting station's window (HB-0661): opened by the same object_dialog_open, kind cooking_station
 		m_dialogs.register_dialog(dialog_id::cooking_station, [this]() { return make_cooking_dialog(); });
+		// the alchemy cauldron (HB-0834): opened by the server's alchemy_open on a bowl use
+		m_dialogs.register_dialog(dialog_id::alchemy, [this]() { return make_alchemy_dialog(); });
 		// the path NPC's choice window (HB-0629): opened locally by its offering, from the archetypes cache
 		m_dialogs.register_dialog(dialog_id::path_choice, [this]() { return make_path_choice_dialog(); });
 		// data/spells.json (effects.hba) -> casting, parsed once per session; a failure empties the catalogue and

@@ -939,6 +939,20 @@ namespace hb::server
 			send_action_notice(session, notice_code::magic_forbidden);
 			return false;
 		}
+		constexpr bool item_safe_attack = true; // the user is the only target
+		constexpr bool item_force_held = false;
+		// HB-0834 C.7: one ward at a time, as a cast (8c); a ward potion under a live rival ward is refused, not spent.
+		{
+			std::string blocked_by;
+			if (exclusive_ward_blocked(session, *spell, session.entity.tile_x(), session.entity.tile_y(),
+			                           item_safe_attack, item_force_held, now, blocked_by))
+			{
+				log::debug("item cast: player {} cannot cast '{}' from an item - {}", session.entity.id(),
+				           spell->spell_name, blocked_by);
+				send_action_notice(session, notice_code::already_protected);
+				return false;
+			}
+		}
 		// The item replaces any arm in hand, then resolves at once on the user: the item is the whole cost.
 		cancel_cast(session, std::nullopt, now);
 		session.cast_id = m_next_cast_id++;
@@ -947,8 +961,8 @@ namespace hb::server
 		session.cast_target_id = session.entity.id();
 		session.cast_tile_x = session.entity.tile_x();
 		session.cast_tile_y = session.entity.tile_y();
-		session.cast_safe_attack = true;
-		session.cast_force_held = false;
+		session.cast_safe_attack = item_safe_attack;
+		session.cast_force_held = item_force_held;
 		resolve_spell_cast(session, *spell, now);
 		advance_pending_casts(now); // its t = 0 beats land now, as a released cast's would on this poll
 		log::info("item cast: player {} ('{}') cast '{}' from an item", session.entity.id(), session.name,

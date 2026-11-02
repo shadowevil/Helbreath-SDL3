@@ -117,14 +117,25 @@ namespace hb::shared::game
 	enum class station_type : std::uint8_t
 	{
 		cooking = 1,
+		alchemy = 2, // HB-0834: brewed in an alchemy bowl, an ITEM; no gameobject carries it
 	};
 
 	inline constexpr std::int64_t station_type_first = static_cast<std::int64_t>(station_type::cooking);
-	inline constexpr std::int64_t station_type_last = static_cast<std::int64_t>(station_type::cooking);
+	inline constexpr std::int64_t station_type_last = static_cast<std::int64_t>(station_type::alchemy);
 
+	// A gameobject_stations row (a placed station) takes cooking only; the alchemy bowl is an item (HB-0834).
+	inline constexpr std::int64_t gameobject_station_type_last = static_cast<std::int64_t>(station_type::cooking);
+
+	// A recipe's station_type: every station type, the bowl included.
 	[[nodiscard]] constexpr bool is_valid_station_type(std::int64_t stored)
 	{
 		return stored >= station_type_first && stored <= station_type_last;
+	}
+
+	// A gameobject_stations.station_type: a type a placed object can be.
+	[[nodiscard]] constexpr bool is_valid_gameobject_station_type(std::int64_t stored)
+	{
+		return stored >= station_type_first && stored <= gameobject_station_type_last;
 	}
 
 	// The window a station type opens (the dialog row is not stored: a station's dialog follows its type).
@@ -133,6 +144,7 @@ namespace hb::shared::game
 		switch (type)
 		{
 		case station_type::cooking:
+		case station_type::alchemy: // unreachable: a gameobject station is validated to cooking
 			break;
 		}
 		return gameobject_dialog_kind::cooking_station;

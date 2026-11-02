@@ -382,6 +382,12 @@ namespace hb::client
 				}
 				continue;
 			}
+			// HB-0834: the private recipe book follows profession_skills in the entry burst, and every learn after it
+			if (id == hb::shared::net::message_id::known_recipes)
+			{
+				handle_known_recipes(incoming);
+				continue;
+			}
 			// GM /forgetspell revokes a book entry (HB-0732); owner-only, any phase
 			if (id == hb::shared::net::message_id::spell_forgotten)
 			{
@@ -1142,6 +1148,18 @@ namespace hb::client
 				else if (id == hb::shared::net::message_id::cook_progress)
 				{
 					handle_cook_progress(incoming);
+				}
+				else if (id == hb::shared::net::message_id::alchemy_open)
+				{
+					handle_alchemy_open(incoming); // HB-0834: the bowl's use passed
+				}
+				else if (id == hb::shared::net::message_id::brew_probe_result)
+				{
+					handle_brew_probe_result(incoming);
+				}
+				else if (id == hb::shared::net::message_id::brew_progress)
+				{
+					handle_brew_progress(incoming);
 				}
 				else if (id == hb::shared::net::message_id::fishing_state)
 				{

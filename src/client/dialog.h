@@ -316,6 +316,8 @@ namespace hb::client
 		// source via cancel_drag(). Use this, not end_item_drag, when closing a window mid-drag.
 		void cancel_item_drag();
 		[[nodiscard]] bool item_drag_active() const; // the broker has a live drag (any source)
+		// the live drag's item, or nullptr; a drop target lights what the held item could land on (HB-0834)
+		[[nodiscard]] const drag_payload* item_drag_payload() const;
 		// Whether the cursor sits over this window's panel, through the UI scale - a drop target lights its cue
 		// with this, since the broker does not notify a target while an item merely hovers.
 		[[nodiscard]] bool cursor_over_panel(screen_context& ctx) const;
@@ -604,8 +606,9 @@ namespace hb::client
 		// reaches it here to wire the world-drop seam.
 		[[nodiscard]] drag_broker& broker() { return m_broker; }
 		// Deliver a dropped payload to the front-most opted-in drop target under the cursor (read from ctx),
-		// mapping the cursor into that window's space. Returns true if a target consumed it. Used by the broker.
-		bool deliver_drop(const drag_payload& payload, screen_context& ctx);
+		// mapping the cursor into that window's space. Returns accepted (consumed), referenced (the item stays put, as
+		// the alchemy cauldron takes it) or rejected (nothing took it). Used by the broker.
+		drag_broker::drop_result deliver_drop(const drag_payload& payload, screen_context& ctx);
 
 		// Whether the cursor sits over ANY open window, so the world-drop seam never mistakes a drag released
 		// over a window (e.g. a refused same-bag move) for a drop onto the world behind it.

@@ -18,8 +18,9 @@ namespace hb::client
 	public:
 		enum class drop_result : std::uint8_t
 		{
-			accepted, // a drop target (or the world seam) consumed it; the source must NOT persist or snap back
-			rejected, // nothing took it; the source snaps back (bag) or simply leaves the item put (equip slot)
+			accepted,   // a drop target (or the world seam) consumed it; the source must NOT persist or snap back
+			rejected,   // nothing took it; the source snaps back (bag) or simply leaves the item put (equip slot)
+			referenced, // a target took a reference and the item stays where it was (HB-0834): the source snaps back
 		};
 
 		explicit drag_broker(dialog_manager& owner) : m_manager(owner) {}

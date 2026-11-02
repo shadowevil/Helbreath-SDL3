@@ -664,6 +664,12 @@ namespace hb::server
 			check(world_runtime::self_test_herbs(world, maps),
 			      "herbs: the pools per group, the cap, the fill and spacing, berry clusters, claims, the respawn in "
 			      "area, the wire, every gate and cancel, the roll, the yield, the gain and the viewers' bundle");
+			check(world_runtime::self_test_alchemy_wire(),
+			      "alchemy wire: ids 0x0240..0x0246, notices 76..79, the constants and kinds 23..26, the seven "
+			      "messages' sizes, round trips and refusals");
+			check(world_runtime::self_test_alchemy(world, maps),
+			      "alchemy: the roll curve, the loader rules, the match, the book, the probe and its rate gate, the note, "
+			      "the brew gates, interrupts, a batch's consumption and gain, and a discovery");
 			check(world_runtime::self_test_placed_objects(world, maps),
 			      "placed objects: placement refusals, the object and its lifetime on the wire, one per owner with the 5 s "
 			      "tail, Despawn, and expiry on the tick");

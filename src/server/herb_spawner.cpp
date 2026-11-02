@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <exception>
+#include <iterator>
 #include <limits>
 #include <string>
 #include <utility>
@@ -358,9 +359,27 @@ namespace hb::server
 		return hb::shared::game::chebyshev_distance(tile_a % m_width, tile_a / m_width, tile_b % m_width, tile_b / m_width);
 	}
 
-	int herb_spawner::tick(double now, hb::shared::util::rng& roll, const herb_place_fn& place)
+	std::vector<herb_kind> herbs_for_tier(const std::vector<herb_kind>& kinds, int map_tier)
+	{
+		std::vector<herb_kind> grown;
+		std::ranges::copy_if(kinds, std::back_inserter(grown),
+		                     [map_tier](const herb_kind& kind) { return kind.min_map_tier <= map_tier; });
+		return grown;
+	}
+
+	int herb_spawner::tick(double now, hb::shared::util::rng& roll, const herb_place_fn& place, int players)
 	{
 		int placed = 0;
+		// The waiting slots count down by the clock's elapsed time at the map's regrowth rate (C.9); one subtraction
+		// for all keeps the list sorted.
+		const double elapsed = m_clocked ? std::max(0.0, now - m_last_tick_seconds) : 0.0;
+		m_clocked = true;
+		m_last_tick_seconds = now;
+		const double regrown = elapsed * herb_regrow_rate(players, m_regrow_players);
+		for (pending_slot& slot : m_pending)
+		{
+			slot.remaining_seconds -= regrown;
+		}
 		if (!m_filled)
 		{
 			// The boot fill: every group to its cap at once (no cap exceeds herb_group_cap_max).
@@ -376,7 +395,7 @@ namespace hb::server
 		}
 		// The due slots leave the list first: a failed one comes back with its retry time, past this tick's.
 		std::vector<pending_slot> due;
-		while (!m_pending.empty() && m_pending.front().due_seconds <= now)
+		while (!m_pending.empty() && m_pending.front().remaining_seconds <= herb_due_epsilon_seconds)
 		{
 			due.push_back(m_pending.front());
 			m_pending.erase(m_pending.begin());
@@ -389,8 +408,8 @@ namespace hb::server
 				continue;
 			}
 			++slot.tries;
-			slot.due_seconds = now + herb_retry_seconds;
-			const auto at = std::ranges::upper_bound(m_pending, slot.due_seconds, {}, &pending_slot::due_seconds);
+			slot.remaining_seconds = herb_retry_seconds;
+			const auto at = std::ranges::upper_bound(m_pending, slot.remaining_seconds, {}, &pending_slot::remaining_seconds);
 			m_pending.insert(at, slot);
 		}
 		return placed;
@@ -620,7 +639,7 @@ namespace hb::server
 		return true;
 	}
 
-	bool herb_spawner::used(std::uint32_t object_id, double now, hb::shared::util::rng& roll)
+	bool herb_spawner::used(std::uint32_t object_id, hb::shared::util::rng& roll)
 	{
 		const auto found = m_tile_by_object.find(object_id);
 		if (found == m_tile_by_object.end())
@@ -638,12 +657,12 @@ namespace hb::server
 		                        .group_index = plant->second.group_index,
 		                        .area = area_of(tile),
 		                        .last_tile = tile,
-		                        .due_seconds = now + static_cast<double>(roll.range(hb::shared::game::herb_respawn_seconds_min,
+		                        .remaining_seconds = static_cast<double>(roll.range(hb::shared::game::herb_respawn_seconds_min,
 		                                                                            hb::shared::game::herb_respawn_seconds_max)),
 		                        .tries = 0};
 		--m_live_count[plant->second.group_index];
 		m_live.erase(plant);
-		const auto at = std::ranges::upper_bound(m_pending, slot.due_seconds, {}, &pending_slot::due_seconds);
+		const auto at = std::ranges::upper_bound(m_pending, slot.remaining_seconds, {}, &pending_slot::remaining_seconds);
 		m_pending.insert(at, slot);
 		return true;
 	}
@@ -823,7 +842,7 @@ namespace hb::server
 		std::vector<double> due;
 		for (const pending_slot& slot : m_pending)
 		{
-			due.push_back(slot.due_seconds);
+			due.push_back(slot.remaining_seconds);
 		}
 		return due;
 	}

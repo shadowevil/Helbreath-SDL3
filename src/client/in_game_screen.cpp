@@ -1209,6 +1209,19 @@ namespace hb::client
 		case hb::shared::net::notice_code::herb_in_use:
 			id = "world.notice.herb_in_use";
 			break;
+		// HB-0834 alchemy (76-79): a refused brew or note, and a brew that was interrupted
+		case hb::shared::net::notice_code::brew_no_reaction:
+			id = "world.notice.brew_no_reaction";
+			break;
+		case hb::shared::net::notice_code::brew_beyond_skill:
+			id = "world.notice.brew_beyond_skill";
+			break;
+		case hb::shared::net::notice_code::recipe_already_known:
+			id = "world.notice.recipe_already_known";
+			break;
+		case hb::shared::net::notice_code::brew_interrupted:
+			id = "world.notice.brew_interrupted";
+			break;
 		case hb::shared::net::notice_code::none:
 		default:
 			return; // nothing to show
@@ -2217,6 +2230,7 @@ namespace hb::client
 		update_object_depletion(step_seconds);
 		tick_placed_objects(step_seconds); // HB-0660: the placed objects' clocks
 		refresh_cooking_view(step_seconds); // HB-0661: the open station's bag counts, craft and despawn clock
+		refresh_alchemy_view(step_seconds); // HB-0834: the open cauldron's bag counts, brew clock and probe debounce
 		update_jail_timer(step_seconds);    // HB-0767: the own jail countdown
 		update_fishing(step_seconds);       // HB-0715: the rod's disarm checks, the bobbers and their clocks
 		update_herb_gathering(step_seconds); // HB-0815: the held "you stop gathering" line

@@ -613,7 +613,8 @@ namespace hb::client
 			return false;
 		}
 		// the broker resolves the drop; our own can_accept_drop refuses a same-bag move, so "rejected" is a local
-		// reposition and "accepted" means another window (or the world) took it
+		// reposition, "accepted" means another window (or the world) took it, and "referenced" means a window took
+		// a reference (the cauldron) and the item snaps back to where it was
 		const drag_broker::drop_result result = end_item_drag(ctx);
 		const bool on_panel = m_panel.contains(incoming.x, incoming.y);
 		for (panel_item& item : m_items)
@@ -626,7 +627,7 @@ namespace hb::client
 			{
 				break; // it left the bag; the authoritative snapshot repositions it
 			}
-			if (on_panel && (m_item_moved || m_item_raised))
+			if (on_panel && (m_item_moved || m_item_raised) && result != drag_broker::drop_result::referenced)
 			{
 				clamp_to_panel(item, item.pos_x, item.pos_y); // a drop near the edge lands inside the margin
 				if (m_on_move)

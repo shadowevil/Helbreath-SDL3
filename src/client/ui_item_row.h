@@ -20,14 +20,24 @@ namespace hb::client
 
 	// Draws the item's pack sprite fitted inside `area` (down-only, aspect-kept, centred, unclipped), so an item
 	// reads at one size on every surface that lists items (shop, shop confirm, mail, the path dialog).
+	// HB-0834 option: `fill` fits the icon to the area's shorter side up as well as down, `opacity` (0..1) fades it. A
+	// size off the frame's own resamples through the item atlas's filter (the sharp item upscaler, HB-0396).
+	struct icon_options
+	{
+		bool fill = false;
+		float opacity = 1.0f;
+	};
 	void draw_item_row_icon(renderer& target, screen_context& ctx, const rect& area, const panel_item& item,
-	                        int wearer_sex);
+	                        int wearer_sex, const icon_options& options = {});
+	// the frame's own longer side (0 = no art)
+	[[nodiscard]] int item_icon_longer_side(screen_context& ctx, const panel_item& item, int wearer_sex);
 
 	// HB-0772: an item stack's count (the bag, mail attachments): the grouped number in the stack ink with the kit drop
 	// shadow, its right edge at `right` and its top at `top`, post-scaled by `scale` (1 = the face as baked);
-	// `scaled_width` is the run's measured width times `scale`, measured once by the owner.
+	// `scaled_width` is the run's measured width times `scale`, measured once by the owner. `ink` overrides the stack
+	// ink (alchemy's red "short of" count).
 	void draw_stack_count(renderer& target, font& face, std::string_view count, float scaled_width, float right,
-	                      float top, float scale = 1.0f);
+	                      float top, float scale = 1.0f, const color& ink = ui_colors::stack_count);
 
 	// HB-0629: the kit's item row, lifted from the shop's ware card. One card: the pane box (hover border), the item
 	// icon on the left, the localized name on the top line and the "type - sub-type" line under it. The owner draws

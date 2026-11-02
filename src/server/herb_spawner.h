@@ -6,6 +6,7 @@
 #include "shared/util/claude_testing.h"
 #include "shared/util/rng.h"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -84,6 +85,10 @@ namespace hb::server
 	// A group the boot fill left short tops up at most this many plants per group per herb_retry_seconds, so a crowded
 	// or refusing pool costs a bounded number of probes and the map still converges on its cap.
 	inline constexpr int herb_top_up_per_tick = 8;
+	// A waiting slot is due within this of zero, so a float-rounded subtraction never strands it (HB-0834 C.9).
+	inline constexpr double herb_due_epsilon_seconds = 1e-6;
+	// The regrowth speed with no player scaling (maps.herb_regrow_players = 0): the clock.
+	inline constexpr double herb_regrow_rate_full = 1.0;
 
 	inline constexpr std::size_t herb_group_count = static_cast<std::size_t>(hb::shared::game::herb_group_last);
 
@@ -152,7 +157,22 @@ namespace hb::server
 		hb::shared::game::herb_group group = hb::shared::game::herb_group::flower;
 		int spawn_weight = 1;
 		std::vector<std::int64_t> gameobject_ids;
+		int min_map_tier = 1; // HB-0834 C.8: the easiest map tier it grows on
 	};
+
+	// HB-0834 C.8: the herbs a map of this difficulty tier grows (min_map_tier <= tier); tier 0 (unrated) grows none.
+	[[nodiscard]] std::vector<herb_kind> herbs_for_tier(const std::vector<herb_kind>& kinds, int map_tier);
+
+	// HB-0834 C.9: regrowth speed. regrow_players 0 = the clock; N > 0 = min(players, N) / N, so an empty map stands still.
+	[[nodiscard]] constexpr double herb_regrow_rate(int players, int regrow_players)
+	{
+		if (regrow_players <= 0)
+		{
+			return herb_regrow_rate_full;
+		}
+		const int counted = std::clamp(players, 0, regrow_players);
+		return static_cast<double>(counted) / static_cast<double>(regrow_players);
+	}
 
 	// The world's placement: a plant of `gameobject_id` at (x, y), every world check passed; its instance id, or nullopt.
 	using herb_place_fn = std::function<std::optional<std::uint32_t>(int x, int y, std::int64_t gameobject_id)>;
@@ -176,13 +196,18 @@ namespace hb::server
 
 		// The first call fills every group to its cap; a group left short (its probes refused) tops up every
 		// herb_retry_seconds, herb_top_up_per_tick plants at a time; every call fires the due respawns. Returns plants
-		// placed.
-		int tick(double now, hb::shared::util::rng& roll, const herb_place_fn& place);
+		// placed. `players` is the entered sessions on the map: with a regrow_players N the waiting slots count down at
+		// herb_regrow_rate(players, N) of the clock (HB-0834 C.9); the fill and top-up stay on the clock.
+		int tick(double now, hb::shared::util::rng& roll, const herb_place_fn& place, int players = 0);
+
+		// maps.herb_regrow_players for this map (0 = clock regrowth).
+		void set_regrow_players(int regrow_players) { m_regrow_players = regrow_players; }
+		[[nodiscard]] int regrow_players() const { return m_regrow_players; }
 
 		// A plant of this spawner was used up, or left the world some other way (its node already removed by the
-		// caller): its slot waits 15-30 min for a new spot in the same area. False when the id is not one of this
-		// spawner's live plants.
-		bool used(std::uint32_t object_id, double now, hb::shared::util::rng& roll);
+		// caller): its slot waits 15-30 min (of regrowth time) for a new spot in the same area. False when the id is not
+		// one of this spawner's live plants.
+		bool used(std::uint32_t object_id, hb::shared::util::rng& roll);
 
 		// The herb a live plant grows, or nullopt when it is not one of this spawner's.
 		[[nodiscard]] std::optional<std::int64_t> herb_of(std::uint32_t object_id) const;
@@ -207,7 +232,7 @@ namespace hb::server
 		[[nodiscard]] std::optional<std::uint32_t> self_test_plant_at(int x, int y) const;
 		// Each live berry cluster's member tiles, by cluster id.
 		[[nodiscard]] std::vector<std::vector<int>> self_test_berry_clusters() const;
-		// The due times of the waiting slots, ascending.
+		// The seconds of regrowth the waiting slots still need, ascending.
 		[[nodiscard]] std::vector<double> self_test_due_times() const;
 		// A group's cap in place of the density's, for a rig whose pool is a handful of tiles.
 		void self_test_set_cap(hb::shared::game::herb_group group, int cap) { m_caps[herb_group_index(group)] = cap; }
@@ -228,7 +253,7 @@ namespace hb::server
 			std::size_t group_index = 0;
 			int area = 0;
 			int last_tile = -1; // never re-placed on the tile just used
-			double due_seconds = 0.0;
+			double remaining_seconds = 0.0; // regrowth time still to run; due at <= 0
 			int tries = 0;
 		};
 
@@ -279,7 +304,10 @@ namespace hb::server
 		std::unordered_map<int, live_plant> m_live;               // by tile
 		std::array<int, herb_group_count> m_live_count{};         // live plants per group
 		std::int64_t m_next_cluster_id = 1;
-		std::vector<pending_slot> m_pending;                      // kept sorted by due_seconds
+		std::vector<pending_slot> m_pending;                      // kept sorted by remaining_seconds
+		int m_regrow_players = 0;
+		bool m_clocked = false;           // a tick has run, so m_last_tick_seconds is real
+		double m_last_tick_seconds = 0.0; // the world clock at the last tick
 	};
 
 } // namespace hb::server

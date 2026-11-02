@@ -125,6 +125,8 @@ namespace hb::server
 			eff.color_id = static_cast<int>(item_effects_columns.integer(row, "color_id"));
 			eff.gameobject_id = static_cast<int>(item_effects_columns.integer(row, "gameobject_id"));
 			eff.lifetime_seconds = static_cast<int>(item_effects_columns.integer(row, "lifetime_seconds"));
+			eff.status_effect_id = static_cast<int>(item_effects_columns.integer(row, "status_effect_id")); // HB-0834
+			eff.recipe_id = static_cast<int>(item_effects_columns.integer(row, "recipe_id"));               // HB-0834
 			eff.cooldown_ms = static_cast<int>(item_effects_columns.integer(row, "cooldown_ms"));
 			// A BIGINT checked >= 0; clamped into int so the mana math never overflows.
 			eff.mana_cost = static_cast<int>(std::clamp<std::int64_t>(item_effects_columns.integer(row, "mana_cost"), 0,

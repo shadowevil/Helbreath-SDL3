@@ -513,6 +513,15 @@
     <ClCompile Include="world_runtime_self_test_herbs.cpp">
       <Filter>helbreath\self_test</Filter>
     </ClCompile>
+    <ClCompile Include="world_runtime_self_test_alchemy_wire.cpp">
+      <Filter>helbreath\self_test</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_self_test_alchemy.cpp">
+      <Filter>helbreath\self_test</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_alchemy.cpp">
+      <Filter>helbreath\crafting</Filter>
+    </ClCompile>
     <ClCompile Include="world_runtime_trees.cpp">
       <Filter>helbreath\professions</Filter>
     </ClCompile>

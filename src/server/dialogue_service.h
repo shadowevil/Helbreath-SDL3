@@ -3,6 +3,7 @@
 #include "service_util.h"
 
 #include "shared/db/database.h"
+#include "shared/util/claude_testing.h"
 
 #include <string>
 #include <string_view>
@@ -71,6 +72,14 @@ namespace hb::server
 
 		// What the last load dropped or repaired, and whether a read failed (HB-0253: a live reload is judged by it).
 		[[nodiscard]] const load_report& report() const { return m_report; }
+
+#ifdef DEF_CLAUDE_TESTING
+		// A synthetic menu button for the self-tests (HB-0834: a trainer of a profession the database may lack).
+		void self_test_define_offering(const npc_offering& offering)
+		{
+			m_offerings[offering.creature_id].push_back(offering);
+		}
+#endif
 
 	private:
 		std::unordered_map<int, std::vector<npc_offering>> m_offerings; // by creature_id, sorted by sort_order

@@ -948,6 +948,11 @@ namespace hb::client
 		return m_broker != nullptr && m_broker->active();
 	}
 
+	const drag_payload* dialog::item_drag_payload() const
+	{
+		return item_drag_active() ? &m_broker->payload() : nullptr;
+	}
+
 	void dialog::cursor_local_point(screen_context& ctx, int& local_x, int& local_y) const
 	{
 		screen_point_local(ctx, ctx.mouse_x, ctx.mouse_y, local_x, local_y);
@@ -1351,8 +1356,9 @@ namespace hb::client
 	}
 
 	// (see .claude/design/decisions/dialog-base-and-routing.md)
-	bool dialog_manager::deliver_drop(const drag_payload& payload, screen_context& ctx)
+	drag_broker::drop_result dialog_manager::deliver_drop(const drag_payload& payload, screen_context& ctx)
 	{
+		using drop_result = drag_broker::drop_result;
 		// the FRONT-MOST window under the cursor owns the drop: it takes it if it can, else the drop is rejected
 		// here and never leaks to a window it covers (a refused same-bag move must not equip via the sheet behind)
 		const bool modal = has_modal();
@@ -1374,11 +1380,15 @@ namespace hb::client
 			item_drop_target* target = window->as_drop_target();
 			if (target != nullptr && target->can_accept_drop(payload, hx, hy))
 			{
-				return target->accept_drop(payload, hx, hy, ctx);
+				if (!target->accept_drop(payload, hx, hy, ctx))
+				{
+					return drop_result::rejected;
+				}
+				return target->keeps_source_item() ? drop_result::referenced : drop_result::accepted;
 			}
-			return false; // hit a window that will not take it: reject here, do not fall through behind it
+			return drop_result::rejected; // hit a window that will not take it: reject here, do not fall through behind it
 		}
-		return false;
+		return drop_result::rejected;
 	}
 
 	void dialog_manager::close_by_id(dialog_id id)
