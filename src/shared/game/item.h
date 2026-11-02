@@ -119,6 +119,7 @@ namespace hb::shared::game
 		rock = 10,   // non-metal mined matter (coal)
 		gemstone = 11, // cut or raw gemstone (crystal, ruby, ...)
 		plant = 12,    // a picked herb: flower, root, berry or mushroom (HB-0815)
+		body_part = 13, // animal body part: bone, tooth, claw, organ, hair, jelly (HB-0831)
 		// chain, plate, ... added as items need them
 	};
 
@@ -180,6 +181,7 @@ namespace hb::shared::game
 		log = 36,             // resource, a log cut from a tree by Wood Gathering (HB-0750)
 		plank = 37,           // resource, wooden planks made from logs (HB-0750)
 		herb = 38,            // resource, a wild plant picked by Herbalism (HB-0815)
+		creature_part = 39,   // resource, a part taken from a creature, sold to merchants (HB-0831)
 		// sword, axe, plate, ... added as items need them
 	};
 

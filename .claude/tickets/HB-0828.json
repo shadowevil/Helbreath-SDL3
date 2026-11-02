@@ -1,7 +1,7 @@
 {
   "id": "HB-0828",
   "summary": "Grass flickers at the bottom screen edge: world layer needs overscan for off-screen blade roots",
-  "status": "in_progress",
+  "status": "done",
   "severity": "medium",
   "owner_area": "client",
   "target_patch": "next",
@@ -11,9 +11,11 @@
   ],
   "author": "user",
   "created": "2026-11-01T18:17:06Z",
-  "updated": "2026-11-02T04:20:40Z",
+  "updated": "2026-11-02T04:40:59Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "d02cfd8a"
+    ],
     "files": [
       "src/client/sdl_renderer.h:322"
     ],
