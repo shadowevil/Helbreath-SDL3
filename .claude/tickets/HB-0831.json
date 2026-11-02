@@ -1,7 +1,7 @@
 {
   "id": "HB-0831",
   "summary": "Author the 38 creature parts from 1999 (items 188-225): items, names, prices, art",
-  "status": "in_progress",
+  "status": "done",
   "severity": "medium",
   "owner_area": "sql",
   "target_patch": "next",
@@ -11,9 +11,11 @@
   ],
   "author": "user",
   "created": "2026-11-02T05:11:40Z",
-  "updated": "2026-11-02T05:12:03Z",
+  "updated": "2026-11-02T05:33:33Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "23d091a2"
+    ],
     "files": [],
     "tickets": [],
     "relates_to": [

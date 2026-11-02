@@ -1,0 +1,21 @@
+{
+  "id": "HB-0832",
+  "summary": "Client data bloat: redundant and unread entries in the .hba archives",
+  "status": "in_progress",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    3,
+    4
+  ],
+  "author": "user",
+  "created": "2026-11-02T13:31:41Z",
+  "updated": "2026-11-02T13:31:41Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User, 2026-11-02: \"Check for other redundancies. Unnecessary information in the client data files is just bloat.\"\n\nStarted from items.hba `data/frames/`: 2,358 manifests, 2,352 of them per-model layout files that restate the\nfixed 24-action model convention, read by nothing in the client. Proposed fix: drop them and give each items.json\ndisplay a `name`.\n\nScope: audit every client .hba data entry (and loose client data files) for entries nothing reads, data that\nrestates a client convention, and data duplicated across files. Report first; remove only what the user approves.\n"
+}

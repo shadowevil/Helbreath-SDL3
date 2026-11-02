@@ -14,4 +14,5 @@
 - Changing maps or teleporting stutters far less while the grass fills in around you, and the grass fills in about three times faster, nearest first.
 - Clicking a plant, mailbox or station while you are still running up to it no longer leaves your character stuck running in place.
 - The poison clouds around poisonous creatures now hang in place instead of floating up.
+- The game's data files are about 36 MB smaller, mostly from minimap art that was stored twice.
 - High-quality grass draws faster, especially on built-in graphics, and looks exactly the same.

@@ -789,9 +789,12 @@ namespace hb::client
 			// Tile sheets decode lazily, only inside this scope; a decode escaping it is reported as a fault.
 			const tile_sheet_load_scope load_scope;
 
+			// the .map file this map's tiles load from (its layout map when it borrows one)
+			const std::string& map_file_name = m_map_layout_name.empty() ? m_map_name : m_map_layout_name;
+
 			// HB-0752: file data uses the layout; HB-0758: found by the name in the file header
 			const std::optional<std::filesystem::path> found_path =
-				m_context.world.map_path(m_map_layout_name.empty() ? m_map_name : m_map_layout_name);
+				m_context.world.map_path(map_file_name);
 			if (!found_path.has_value())
 			{
 				// logged by map_path; leave the map unready exactly as a failed load does
@@ -864,7 +867,8 @@ namespace hb::client
 			// the wall lamps and map spots of this map, once (it needs the map's light environment, set just above)
 			scan_tile_lights();
 			// point the minimap at this map's pre-baked LOD pyramid group (missing -> empty, no-op draw)
-			m_minimap.load(m_context.target, m_context.world.minimaps, "sprites/minimaps/" + m_map_name, m_map);
+			// the minimap belongs to the map FILE, never to a display or instance name
+			m_minimap.load(m_context.target, m_context.world.minimaps, "sprites/minimaps/" + map_file_name, m_map);
 			// The map's theme by internal-name prefix (the original's rule); an already-playing track does not restart.
 			m_context.audio.play_music(sound_bindings::music_for_map(m_map_name));
 		}
