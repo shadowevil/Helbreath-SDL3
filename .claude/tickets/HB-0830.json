@@ -1,7 +1,7 @@
 {
   "id": "HB-0830",
   "summary": "Grass painter blocks the anchor tile of objects with no authored footprint (game treats them as walk-over)",
-  "status": "in_progress",
+  "status": "done",
   "severity": "low",
   "owner_area": "project",
   "target_patch": "next",
@@ -11,9 +11,11 @@
   ],
   "author": "pm",
   "created": "2026-11-02T04:20:40Z",
-  "updated": "2026-11-02T04:20:40Z",
+  "updated": "2026-11-02T04:22:25Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "5e960eea"
+    ],
     "files": [],
     "tickets": [],
     "relates_to": [

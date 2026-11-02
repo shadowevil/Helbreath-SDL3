@@ -673,8 +673,10 @@ namespace hb::client
 		}
 #endif
 		int width = 0;
-		int height = 0;
-		target.world_layer_size(width, height);
+		int layer_height = 0;
+		target.world_layer_size(width, layer_height);
+		// HB-0828: the roots are the shown view's; the layer's bottom overscan is only where they read their ground
+		const int height = layer_height - renderer::world_overscan_bottom_px;
 		if (width <= 0 || height <= 0)
 		{
 			return false;

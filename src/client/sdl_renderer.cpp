@@ -850,7 +850,8 @@ namespace hb::client
 		m_world_view_w = view_width;
 		m_world_view_h = view_height;
 		const int want_w = view_width + world_layer_margin;
-		const int want_h = view_height + world_layer_margin;
+		// HB-0828: and the unshown band below it, which every world-sized layer mirrors
+		const int want_h = view_height + world_layer_margin + world_overscan_bottom_px;
 		if (m_world_target == nullptr || m_world_target_w != want_w || m_world_target_h != want_h)
 		{
 			if (m_world_target != nullptr)
@@ -898,8 +899,11 @@ namespace hb::client
 			return; // target creation failed earlier; the world drew straight to the window
 		}
 		// one blit scales the integer-grid target to the window and applies the sub-pixel scroll shift
-		const SDL_FRect dest{-offset_x, -offset_y,
-		                     static_cast<float>(m_world_target_w), static_cast<float>(m_world_target_h)};
+		// HB-0828: the shown part only, the view and its margin; the bottom overscan stays off screen
+		const float shown_w = static_cast<float>(m_world_target_w);
+		const float shown_h = static_cast<float>(m_world_target_h - world_overscan_bottom_px);
+		const SDL_FRect shown{0.0f, 0.0f, shown_w, shown_h};
+		const SDL_FRect dest{-offset_x, -offset_y, shown_w, shown_h};
 		// present the world at its own view size in the WORLD aspect, then restore the UI presentation
 		const auto world_mode = static_cast<SDL_RendererLogicalPresentation>(m_world_presentation_mode);
 		const auto ui_mode = static_cast<SDL_RendererLogicalPresentation>(m_presentation_mode);
@@ -910,7 +914,7 @@ namespace hb::client
 		const bool shaded = m_world_aa_shaded && !m_custom_state_bound && m_world_aa_state != nullptr &&
 		                    SDL_SetGPURenderState(m_renderer, m_world_aa_state);
 		COUNT_DRAW(m_world_target); // counted on the world side: the composite is the world pass's last draw
-		SDL_RenderTexture(m_renderer, m_world_target, nullptr, &dest);
+		SDL_RenderTexture(m_renderer, m_world_target, &shown, &dest);
 		if (shaded)
 		{
 			SDL_SetGPURenderState(m_renderer, nullptr);
@@ -924,7 +928,7 @@ namespace hb::client
 			{
 				draw_grass_high(world_rect, offset_x, offset_y);
 			}
-			composite_late_layer(dest);
+			composite_late_layer(shown, dest);
 		}
 		m_grass_high_pending = false;
 		SDL_FlushRenderer(m_renderer);
@@ -2535,13 +2539,13 @@ namespace hb::client
 #endif
 	}
 
-	void sdl_renderer::composite_late_layer(const SDL_FRect& dest)
+	void sdl_renderer::composite_late_layer(const SDL_FRect& shown, const SDL_FRect& dest)
 	{
 		// premultiplied over the world and its blades, through the world's own anti-aliasing when it is shaded
 		const bool shaded = m_world_aa_shaded && m_late_aa_state != nullptr && !m_custom_state_bound
 		                    && SDL_SetGPURenderState(m_renderer, m_late_aa_state);
 		COUNT_DRAW(m_late_target);
-		SDL_RenderTexture(m_renderer, m_late_target, nullptr, &dest);
+		SDL_RenderTexture(m_renderer, m_late_target, &shown, &dest);
 		if (shaded)
 		{
 			SDL_SetGPURenderState(m_renderer, nullptr);

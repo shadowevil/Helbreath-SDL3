@@ -1727,7 +1727,7 @@ namespace hb::client
 		// By value: the table grows on first sight of an id, which would move a returned reference. A stump has its
 		// own extent (its own art).
 		[[nodiscard]] object_art_extent object_art_extent_of(std::uint16_t display_id, bool stump = false);
-		// Whether a view-pixel rect, grown by `margin` on every side, touches the world view.
+		// Whether a view-pixel rect, grown by `margin` on every side, touches the world view (with its bottom overscan).
 		[[nodiscard]] bool reaches_view(const rect& area, int margin) const;
 		[[nodiscard]] static bool rects_overlap(const rect& a, const rect& b);
 

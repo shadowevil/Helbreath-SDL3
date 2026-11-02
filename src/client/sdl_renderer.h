@@ -618,7 +618,7 @@ namespace hb::client
 		[[nodiscard]] bool begin_late_layer();
 		// High at end_world_layer: lays the blades out at the output resolution and draws the resolve over the world
 		void draw_grass_high(const SDL_FRect& world_rect, float offset_x, float offset_y);
-		void composite_late_layer(const SDL_FRect& dest);
+		void composite_late_layer(const SDL_FRect& shown, const SDL_FRect& dest);
 #ifdef DEF_CLAUDE_TESTING
 		void note_grass_stats(const sdl_grass& compute, const sdl_grass::layout& where,
 		                      std::chrono::steady_clock::time_point start);
