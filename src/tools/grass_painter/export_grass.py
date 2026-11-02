@@ -99,8 +99,8 @@ def list_block(opening, items, closing):
 
 def map_walls(world_source, hbacli):
 	"""HB-0816: {map name: sorted [(x, y)]}, the painter's footprint tiles (sim.js setArea blockedTile, grass_data.area
-	objects): every placement in gameobject_spawns whose object has art, on its authored footprint (no entry = the
-	anchor tile, [] = a walk-over), clipped to the map. Runtime-spawned resources are not placements, so not walls."""
+	objects): every placement in gameobject_spawns whose object has art, on its authored footprint (no entry or [] =
+	a walk-over, blocks nothing), clipped to the map. Runtime-spawned resources are not placements, so not walls."""
 	world = gd.fd.load_world(world_source)
 	if world_source == "auto" and world.source.startswith(SEED_SOURCE_PREFIX):
 		print("WARNING: MySQL hb_world is unreachable - the walls come from the seed placements ({}), not the live "
@@ -117,7 +117,7 @@ def map_walls(world_source, hbacli):
 		if row is None or gd.fd.frame_key(*gd.fd.sheet_cell(row["display_id"])) not in frames:
 			continue   # the painter places no object it has no art for
 		entry = footprints.entries.get(gid)
-		offsets = [(0, 0)] if entry is None else [(int(dx), int(dy)) for dx, dy in entry["tiles"]]
+		offsets = [] if entry is None else [(int(dx), int(dy)) for dx, dy in entry["tiles"]]   # no entry = walk-over (HB-0830)
 		for map_id, x, y in spawns:
 			name = world.maps.get(map_id)
 			if name not in sizes:

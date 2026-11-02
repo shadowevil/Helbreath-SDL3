@@ -139,8 +139,8 @@ const GrassCore = (() => {
 			const obj = area.objects[i];
 			const cols = depthColumns(obj);
 			S.objects.push({ obj, cols });
-			// the footprint: no roots on a tile the object stands on (no authored entry = its anchor tile)
-			const fp = obj.footprint == null ? [[0, 0]] : obj.footprint;
+			// the footprint: no roots on its tiles; no entry or [] = walk-over, blocks nothing (HB-0830)
+			const fp = obj.footprint || [];
 			for (const [dx, dy] of fp) {
 				const tx = obj.x + dx - area.x0, ty = obj.y + dy - area.y0;
 				if (tx >= 0 && ty >= 0 && tx < area.w && ty < area.h) S.blockedTile[ty * area.w + tx] = 1;

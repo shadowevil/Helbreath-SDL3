@@ -58,7 +58,7 @@ const GrassSim = (() => {
 			let x0 = (o.x * TILE) + o.frame.pivot_x, y0 = (o.y * TILE) + o.frame.pivot_y, x1 = x0 + o.frame.w, y1 = y0 + o.frame.h;
 			for (const [dx, dy] of fp) {
 				const tx = o.x + dx, ty = o.y + dy;
-				if (tx >= 0 && ty >= 0 && tx < M.w && ty < M.h) M.blocked[ty * M.w + tx] = 1;
+				if (o.footprint != null && tx >= 0 && ty >= 0 && tx < M.w && ty < M.h) M.blocked[ty * M.w + tx] = 1;   // no entry = walk-over, blocks nothing (HB-0830)
 				x0 = Math.min(x0, tx * TILE); y0 = Math.min(y0, ty * TILE); x1 = Math.max(x1, (tx + 1) * TILE); y1 = Math.max(y1, (ty + 1) * TILE);
 			}
 			o.rect = { x0, y0, x1, y1 };
