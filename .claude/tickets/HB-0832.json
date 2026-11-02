@@ -1,7 +1,7 @@
 {
   "id": "HB-0832",
   "summary": "Client data bloat: redundant and unread entries in the .hba archives",
-  "status": "in_progress",
+  "status": "done",
   "severity": "low",
   "owner_area": "client",
   "target_patch": "next",
@@ -11,9 +11,11 @@
   ],
   "author": "user",
   "created": "2026-11-02T13:31:41Z",
-  "updated": "2026-11-02T13:31:41Z",
+  "updated": "2026-11-02T14:23:54Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "5b672723"
+    ],
     "files": [],
     "tickets": []
   },
