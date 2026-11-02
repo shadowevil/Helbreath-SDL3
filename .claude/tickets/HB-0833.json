@@ -11,9 +11,11 @@
   ],
   "author": "user",
   "created": "2026-11-02T15:17:25Z",
-  "updated": "2026-11-02T15:17:25Z",
+  "updated": "2026-11-02T15:20:57Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "9054507b"
+    ],
     "files": [],
     "tickets": [
       "HB-0831"

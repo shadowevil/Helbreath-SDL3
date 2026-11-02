@@ -1,0 +1,27 @@
+{
+  "id": "HB-0834",
+  "summary": "Alchemy: the cauldron, recipes, discovery, potions and herb tiers",
+  "status": "in_progress",
+  "severity": "medium",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [
+    7,
+    4,
+    13,
+    14
+  ],
+  "author": "user",
+  "created": "2026-11-02T17:23:59Z",
+  "updated": "2026-11-02T17:23:59Z",
+  "links": {
+    "commits": [],
+    "files": [
+      ".claude/design/plans/alchemy.md"
+    ],
+    "tickets": [
+      "HB-0815"
+    ]
+  },
+  "body": "User, 2026-11-02: \"Sounds good, lets begin. Create a phased plan and send agents on it until it's complete\".\n\nAlchemy, herbalism's crafting pair. Plan (all user decisions): `.claude/design/plans/alchemy.md`, phases in sect. 7:\nP1 contracts, P2a data (sql), P2b art (client-assets), P3 server, P4 client, P5 test. Contracts will live in\n`.claude/design/plans/alchemy_contracts.md`.\n"
+}
