@@ -1,13 +1,14 @@
 # Item affixes (prefix / suffix) - plan, no code written
 
-Status: DESIGN 2026-11-03, no code or migrations. Ticket: to be filed (sect. 12). User request 2026-11-03: "the
-original game had a specific prefix and suffix system - lets analyze that into a ticket and see if we can work on
-modernizing it and making it configurable with data points". User direction folded in the same day: affix STORES on
-the item type, `/createitem --store [id]` / `--affix <id>` (mutually exclusive), one name key and one description
-key per affix, the name key's kind decides front or back.
+Status: DESIGN 2026-11-03, no code or migrations; every user question answered the same day (sect. 3). Ticket: to
+be filed (sect. 14). User request 2026-11-03: "the original game had a specific prefix and suffix system - lets
+analyze that into a ticket and see if we can work on modernizing it and making it configurable with data points".
+User direction folded in the same day: affix STORES on the item type, `/createitem --store [id]` / `--affix <id>`
+(mutually exclusive), one name key and one description key per affix, the affix's kind decides front or back.
 
-Contents: 1 what 1999 did - 2 what we have - 3 the model - 4 rolling - 5 per-instance storage - 6 effects -
-7 names - 8 tooltip - 9 /createitem - 10 tooling, wire, cache, wiki - 11 open questions - 12 ticket
+Contents: 1 what 1999 did - 2 what we have - 3 decisions - 4 the model - 5 rolling - 6 per-instance storage -
+7 effects - 8 names - 9 tint - 10 tooltip - 11 /createitem - 12 price, tooling, wire, cache, wiki - 13 remaining
+questions - 14 ticket
 
 Source caveat: `working/reference/original/` is the community v2.x-era tree (comments cite v1.42, v2.03, v2.04,
 v2.16 and a "Centuu" fix), not the literal 1999 build. Citations are FUNCTION names with dated line hints
@@ -55,7 +56,8 @@ Value v is 1-13. "Weapon" = `DEF_ITEMEFFECTTYPE_ATTACK`, "staff" = `ATTACK_MANAS
 **"Critical" was two different affixes with one name**: #1 (weapon: more damage on a critical) and #12 (armor:
 being hit may refill a critical strike). Neither raised the critical-strike MAXIMUM. **"Light" was weight only**
 (16-52% off the item's weight); our items carry no weight column, so the 1999 meaning has nothing to act on.
-**"Agile" was 1999's attack-speed affix** (one speed step faster), which matters for Light (sect. 11 Q2).
+**"Agile" was 1999's attack-speed affix** (one speed step faster). Our design retires Light and keeps Agile as
+attack speed (sect. 3 D3).
 
 ### 1.3 Secondary types (12, no name, a tooltip line only)
 
@@ -119,26 +121,48 @@ multiplied by type and value (`ReqSellItemHandler`).
   trees); creatures still drop nothing (HB-0132). Magic failure is unbuilt (HB-0261), so 1999 "Special" has nothing
   to raise.
 
-## 3. The model (hb_world, all integer ids)
+## 3. Decisions (user, 2026-11-03)
 
-### 3.1 `affixes` - the catalog
+| # | topic | ruling | status |
+|---|---|---|---|
+| D1 | Poisoning | renamed **Poisonous** ("Yes") | settled |
+| D2 | the name Critical | **Critical keeps its name** and is the user's design (+N critical-strike capacity, weapon). 1999's weapon Critical (+damage on a critical hit) is **not carried over** unless the user asks later | settled |
+| D3 | Light / Agile | **Light retires**; **Agile is the attack-speed affix** (+N% attack speed, weapon only). "Swinging doesn't cost Stamina", so no stamina option exists | settled |
+| D4 | store rolls | "An Item should only have one roll of an affix store. Which means single roll is either none or something": **one roll per item**, at drop or creation, yielding no affix or exactly one. Entry chances are authored as fractions (1.0 = 100%, 0.5 = 50%, 0.0 = 0%), stored `DECIMAL(5,4)`, summing to at most 1.0; the remainder is "no affix". `/createitem --store` makes that same roll; `--affix` skips it; neither = no roll | settled |
+| D5 | slots | **an item carries ONE affix** (one prefix OR one suffix, never both, never two) | settled |
+| D7 | item classes | "At this time, weapons should have an affix and armor should have one (shield included)": weapons, armor and shields only | settled |
+| D8 | stacking | "It should not be possible to have two critical or two attack speed items equipped because both affixes are weapon based": **weapon-only affixes are limited by the weapon slot** (one weapon worn), so they never stack. Armor and shield affixes may coexist across pieces; caps where needed are a follow-up (sect. 7.3) | settled |
+| D9 | tooltip | **shows the possible range** | settled |
+| D10 | rebalancing | **existing items follow later rebalancing**: store the tier and roll position, never baked numbers | settled |
+| D11 | price | **affixes raise sell and repair prices**: each affix has a flat value or a value multiplier | settled |
+| D12 | effectiveness | "Yes, an affix can increase the effectiveness of an item": an affix may scale the base item's own stats (damage, defense, durability), so per-copy max durability (Strong) is valid | settled |
+| D13 | tint | **affixes tint the item, as the original did** | settled; mechanism sect. 9 |
 
-One row = one affix = exactly ONE effect (one kind, one trigger, its named references, up to four rolled values),
-one name key, one description key. A 1999 two-effect affix (Ancient: damage + durability) becomes two affixes or
-keeps one effect; keeping one effect per affix keeps the name, the template and the roll one-to-one.
+## 4. The model (hb_world, all integer ids)
+
+### 4.1 `affixes` - the catalog
+
+One row = one affix = exactly ONE effect (one kind, one trigger, its named references, up to four values), one name
+key, one description key, one optional tint, one price rule. A 1999 two-effect affix (Ancient: damage + durability)
+keeps one effect; with one affix per item (D5) that keeps name, template, roll and tint one-to-one.
 
 | column | meaning |
 |---|---|
 | `id` | key, >= 1 |
 | `internal_name` | lowercase snake_case, unique; the localization entity (`affix.<internal_name>.name` / `.description`) |
-| `affix_kind` | 1 prefix, 2 suffix (new enum `game::affix_kind`) |
-| `effect_kind` | a `game::item_effect` (existing or new, sect. 6) |
+| `affix_kind` | 1 prefix, 2 suffix (new enum `game::affix_kind`): where the name goes |
+| `effect_kind` | a `game::item_effect` (existing or new, sect. 7) |
 | `trigger_type` | a `game::effect_trigger` |
 | `spell_id`, `status_effect_id` | named references, NULL when unused (as `item_effects`) |
-| `name_order` | sort key inside its kind for name composition (sect. 7); ties break by id |
-| `exclusive_group` | 0 = none; two affixes of one non-zero group never sit on one item (Sharp vs Ancient) |
+| `item_classes` | bit set of the classes it may sit on: 1 weapon, 2 armor, 4 shield (D7); CHECK `BETWEEN 1 AND 7` |
+| `color_id` | the copy's tint, an `appearance_colors` id of usage `item`; 0 = no tint of its own (D13, sect. 9) |
+| `price_flat` | added to the item's value (D11); >= 0, default 0 |
+| `price_multiplier_pct` | multiplies the item's value (D11); >= 100, default 100 = x1 |
 
-### 3.2 `affix_tiers` - the value bands
+`exclusive_group` and `name_order` from the first draft are gone: with one affix per item nothing can clash and
+nothing needs ordering.
+
+### 4.2 `affix_tiers` - the value bands
 
 At least one tier per affix. A tier is a weight and four `[low, high]` bands; `low = high` is a fixed value; an
 unused value is 0/0. Tiers reproduce the 1999 13-step curve where wanted, or one tier gives a flat uniform band.
@@ -149,277 +173,320 @@ unused value is 0/0. Tiers reproduce the 1999 13-step curve where wanted, or one
 | `weight` | >= 1, relative pick chance among this affix's tiers |
 | `value1_low` .. `value4_high` | the bands; CHECK `low <= high` per value |
 
-What each value means is the effect kind's contract (sect. 6), stated once in `item.h` beside the kind.
+What each value means is the effect kind's contract (sect. 7), stated once in `item.h` beside the kind.
 
-### 3.3 `affix_stores` and `affix_store_entries`
+### 4.3 `affix_stores` and `affix_store_entries`
 
 User: "Items would get a affix_store_id which is a list of affixes, and chances for it to roll on drop".
 
-`affix_stores`: `id`, `internal_name`, `max_prefixes` (0-2), `max_suffixes` (0-2) - the slot caps a roll from this
-store obeys.
+- `affix_stores`: `id`, `internal_name`. (No slot caps: one affix, D5.)
+- `affix_store_entries`: `store_id`, `affix_id` (key pair), `roll_chance` as a fraction (user: 1.0 = 100%, 0.5 =
+  50%, 0.0 = 0%).
+  - **Type `DECIMAL(5,4)`, not FLOAT**: exact to 1/10000 (0.0001 = 0.01%, the 1999 resolution), no binary rounding
+    drift, so the stored number is the authored number and the roll compares against it exactly (sect. 5).
+  - Row CHECK `roll_chance BETWEEN 0 AND 1` (0 is allowed: an entry parked at 0% stays authored but never rolls).
+  - A store's entries sum to at most 1.0 (D4); the remainder (1.0 - sum) is the chance of no affix. The sum spans
+    rows, so no CHECK can hold it: a validator does, in three places - the server refuses boot on a store over 1.0
+    (a `m_report.fault`, as `unresolved_effects`), the Forge refuses to save one, and `forge_schema_check.py`
+    reports one. Exact decimals make the "at most 1.0" test exact too (0.3 + 0.3 + 0.4 is 1.0, not 1.0000000001).
+  - **Building it (checked 2026-11-03)**: Schemata already has the type (`ColumnType::decimal` with
+    `Column::precision` / `scale`, `external/schemata/include/schemata/core/types.h`), but our own wrapper
+    `src/schema/models/models.h table_builder` exposes only `integer`, `real` and `text`, and no table uses a
+    DECIMAL yet. The sql change adds a `table_builder::decimal(name, precision, scale)` beside `real`; that is our
+    code, not a Schemata gap. `real` is not substituted.
+  - Reading it: Schemata's row reader hands a DECIMAL back as a double or its text (`query/rows.h`, `read_column`).
+    Four decimal places round-trip a double exactly (`max_exact_decimal_digits` 15), so the server and the Forge
+    convert once at load to an integer of ten-thousandths (0.2500 -> 2500, rounded to nearest) and roll an integer
+    in 1..10000 against the running integer sum. No float compare is ever made.
+- `items.affix_store_id`: nullable reference; NULL = this item never rolls an affix. The store is the allow list for
+  rolls; `/createitem --affix` may place any affix whose `item_classes` admits the item (sect. 10).
 
-`affix_store_entries`: `store_id`, `affix_id` (key pair), `roll_chance` in basis points 1-10000 (1999 rolled out of
-10000). The store is the ALLOW LIST: an affix can land on an item only through a store that lists it (or by GM
-`--affix`, sect. 9).
+Boot validation (server faults, as `unresolved_effects`):
+- an item with a store that is not a weapon, armor piece or shield (D7; this also excludes every stackable item);
+- a store entry whose affix's `item_classes` does not admit an item that references the store;
+- an affix whose trigger cannot fire on its classes (an `on_attack` affix admitting armor);
+- an affix `color_id` that is not an `appearance_colors` usage-item row (as the server already refuses a bad
+  `items.color_id`).
 
-`items.affix_store_id`: nullable reference to `affix_stores`; NULL = this item never rolls affixes. Only items with
-`max_stack = 1` may name a store (a table CHECK cannot see another column of another table, so the server refuses
-boot on a stackable item with a store, and the Forge blocks it).
+## 5. Rolling
 
-Boot validation (server faults, like `unresolved_effects`): an affix whose trigger cannot fire on the items that
-reference its stores (an `on_attack` affix in a store used by armor), a store entry naming a retired affix, two
-entries of one store in one `exclusive_group` with caps that allow both is fine (the roll skips the second).
+`roll_affix(store, rng)`, pure, self-tested, in the server item service:
 
-## 4. Rolling
+1. ONE roll per item (D4): draw r in 1..10000 and walk the entries (by affix id, a fixed order) summing each
+   `roll_chance` in ten-thousandths (0.2500 -> 2500, converted exactly at load); the entry whose running sum first
+   reaches r is the affix. r past the store's total = no affix, a normal outcome. Each entry's chance is exactly its
+   authored fraction, and there is never a second success to resolve.
+2. The affix: pick a tier by weight, then a roll POSITION per value (sect. 6), never a baked number.
+3. The item is never rolled again: the roll happens once, when the copy is dropped or created.
 
-`roll_affixes(store, rng)`, in `shared/game` or the server item service, pure and self-tested:
-
-1. Shuffle the store's entries (so entry order never biases the caps).
-2. For each entry: skip it when its kind's slot cap is full or its `exclusive_group` is already taken; otherwise roll
-   `roll_chance` / 10000; on success pick a tier by weight, then each value uniformly in its band; if a value pair is
-   a min/max (poison damage), order it so min <= max.
-3. Result: 0..(max_prefixes + max_suffixes) rolled affixes. Zero is a normal outcome.
-
-Global hard cap: **2 prefixes + 2 suffixes** (`affix_slots_max = 4`), the wire and storage size.
-
-Hooks, all calling the same function on the item's `affix_store_id`:
+The same function serves every hook:
 
 | hook | when | status |
 |---|---|---|
-| `/createitem --store` | GM grant | first consumer (sect. 9) |
-| creature drop | the future drop system (HB-0132) | waits for it; the drop system decides IF an item is "magic", the store decides WHAT |
-| `drop_tables` grant | a gathering yield (HB-0659) | free once the hook exists; a log has no store, so nothing changes until data asks |
-| craft / recipe output | profession recipes (HB-0834 and kin) | optional per recipe: `recipes.rolls_affixes` flag, later |
-| upgrade / reroll | none planned | 1999 never re-rolled; out of scope |
+| `/createitem --store [id]` | GM grant | first consumer (sect. 10); no `--store` = no roll |
+| creature drop | the future drop system (HB-0132) | waits for it; the drop system decides IF the store rolls |
+| `drop_tables` grant | a gathering yield (HB-0659) | free once the hook exists; only weapons/armor/shields qualify (D7) |
+| craft / recipe output | profession recipes | optional per recipe (`recipes.rolls_affix` flag), later |
+| reroll / upgrade | none planned | 1999 never re-rolled |
 
-## 5. Per-instance storage
+## 6. Per-instance storage: tier and roll position (D10)
 
-An affixed copy carries its rolled affixes for life; values are never re-rolled. Storage follows the instance
-wherever it lives, so each carrier table gets a child table of the same shape (the three carriers live in two
-databases and the guid does not survive a ground drop):
+A copy stores WHICH affix, WHICH tier and WHERE in each band it rolled; the numbers are computed from the current
+tier bands every time they are needed. A later rebalance moves every existing copy (D10).
 
-| table (db) | key | columns |
-|---|---|---|
-| `player_item_affixes` (hb_player) | `guid`, `slot` | `affix_id`, `tier`, `value1`..`value4`; FK guid CASCADE |
-| `ground_item_affixes` (hb_gamedata) | `ground_instance_id`, `slot` | same; FK CASCADE |
-| `buyback_item_affixes` (hb_gamedata) | the buyback row, `slot` | same, so a bought-back item is the item sold |
+- Roll position: an integer 0-10000 per value (basis points of the band). The value is
+  `low + round(position x (high - low) / 10000)` against the CURRENT tier row; a fixed band (`low = high`) ignores it.
+- A tier deleted later: the copy reads the affix's highest remaining tier (boot logs each copy so moved). An affix
+  is never deleted while owned (NO ACTION reference); it is retired by taking it out of every store.
+- `/createitem` explicit values (sect. 10) are converted once to the lowest tier whose bands hold them plus the
+  matching positions, so they too follow a rebalance.
 
-`slot` 1-4. `affix_id` references `hb_world affixes` cross-schema with NO ACTION (as `items`): an owned affix
-cannot be deleted; retire it by removing it from every store. Mail attachments are `player_items` rows (location 3),
-so they need nothing extra; trade moves `player_items` rows.
+One affix per item (D5) makes inline columns the simple choice: no join, no slot key. On each carrier:
 
-In C++ one value type, `game::item_affix_roll { affix_id, tier, std::array<int, 4> values }`, and
-`item_affixes = std::array<item_affix_roll, affix_slots_max>` + count, copied by every transfer path (drop, pickup,
-sell, buyback, mail, trade, split refused because affixed items never stack). `give_item` must never top up onto an
-affixed row, and must create a separate row per copy when `amount > 1`.
+| table (db) | new columns |
+|---|---|
+| `player_items` (hb_player) | `affix_id` NULL, `affix_tier` NULL, `affix_position1`..`4` NULL |
+| `ground_items` (hb_gamedata) | the same |
+| `buyback_history` (hb_gamedata) | the same, so a bought-back item is the item sold |
 
-Alternative weighed and not proposed: inline columns on each carrier (`affix_id1..4` + 16 value columns, x3 tables):
-no joins, but 20 columns per carrier and three copies of the slot CHECKs.
+Table CHECK: all six NULL together or all set. `affix_id` references `hb_world affixes` cross-schema, NO ACTION (as
+`item_id`). Mail attachments are `player_items` rows and trade moves rows, so both need nothing extra.
 
-## 6. Effects: how an affix acts
+In C++: `game::item_affix_roll { affix_id, tier, std::array<int, 4> positions }`, optional on every instance struct,
+copied by every transfer path (drop, pickup, sell, buyback, mail, trade). Affixed items never stack (D7 classes do
+not stack); `give_item` makes one row per copy when `amount > 1`.
 
-The server resolves an instance's effects as `type effects (items.effect_id1..4) + affix effects`. One resolved
+## 7. Effects: how an affix acts
+
+The server resolves an instance's effects as `type effects (items.effect_id1..4) + the affix effect`. One resolved
 shape, `resolved_effect { kind, trigger, named, values[4] }`, built from an `item_effects` row (values = value_min,
-value_max, 0, 0) or from an affix roll (values = the rolled four). Every reader moves to it: the combat profile loop
-(today `effect->value_min`), `caster_gear` (mana save), the `on_attack` path, the critical cap, the swing time. The
-client mirrors it for the tooltip and its own predictions (mana cost).
+value_max, 0, 0) or from the affix (values = tier bands at the stored positions). Every reader moves to it: the
+combat profile loop (today `effect->value_min`), `caster_gear` (mana save), the `on_attack` path, the critical cap,
+the swing time, the max durability. The client mirrors it for the tooltip and its own predictions.
 
-### 6.1 Per affix: 1999 behaviour -> our proposal
+Scaling the base item (D12): kinds that act on the ITEM's own stats - `weapon_damage_bonus` / a new
+`weapon_damage_percent` on its damage, the existing `defense_percent_bonus` (18) on its defense, a new
+`durability_percent` on its max durability - apply to that copy only. Per-copy max durability already rides
+`inventory_item.max_durability`.
 
-Names are placeholders for the user to settle (Q1). "new" = a new `item_effect` kind, appended at 27+ (the CHECK
-widens with a `retire_check`, item.h `item_effect_last`).
+### 7.1 Per affix: 1999 behaviour -> our proposal
 
-| 1999 | 1999 behaviour | ours: name, kind | trigger | values | notes |
-|---|---|---|---|---|---|
-| P7 Sharp | dice range +1 | Sharp (prefix), new `weapon_damage_bonus` | on_equip | v1 = flat damage added to min and max | user: "increased damage by N"; weapons only |
-| P9 Ancient | dice range +2, durability | Ancient (prefix), `weapon_damage_bonus` | on_equip | v1 (higher band than Sharp) | same `exclusive_group` as Sharp; durability part dropped or a second affix |
-| P6 Light | weight -16..52% | Light (prefix), new `attack_speed_percent` | on_equip | v1 = % shorter swing | user: "author for attack speed increase by N%"; sect. 6.3 |
-| P2 Poisoning | poison level v*5, 1d(level)/12 s until resisted | Poisonous (prefix), new `poison_on_hit` | on_attack | v1 chance %, v2 seconds, v3 tick dmg min, v4 tick dmg max | user: "chance to poison the target for N seconds ... a damage range"; sect. 6.4 |
-| P1 Critical (weapon) | +v damage on a critical | (rename, Q1) existing `critical_damage_bonus` (20) | on_equip | v1 = % critical damage | HB-0770 made crit damage a %; flat is 1999-like if wanted |
-| P12 Critical (armor) | hit -> v% chance +1 strike | Critical (prefix), new `critical_strike_capacity` | on_equip | v1 = +N max strikes | the user's design; sect. 6.2 |
-| P10 Special (staff) | +v*3% cast success | of Mana Save (suffix), existing `mana_save` (4) | on_cast | v1 = % less mana | magic failure is unbuilt (HB-0261); mana save is the user's named example |
-| P11 Mana Converting | v% damage taken -> MP | Mana Converting (prefix or "of Conversion"), new `damage_to_mana` | new trigger `on_struck`, or on_equip read at damage | v1 = % | cap as a world config (1999: 13) |
-| P8 Strong | +v*7% max durability | Strong (prefix), new `durability_percent` | on_equip | v1 = % | per-instance max durability already rides `inventory_item.max_durability` |
-| P5 Agile | speed step -1 | Agile, see Q2 | - | - | collides with Light-as-speed |
-| P3 Righteous | + dmg vs negative-rep players | Righteous, new `damage_vs_criminals` | on_equip | v1 = flat | needs the criminal / PK rule to be final; later |
-| S2 Hitting Prob. | +v*7 hit | suffix "of Accuracy", `hit_ratio_bonus` (15) | on_equip | v1 | no new code beyond sect. 6 |
-| S3 Defense Ratio | +v*7 | suffix "of Evasion", `dodge_bonus` (16) | on_equip | v1 | HB-0770: dodge took 1999's defense-ratio seat |
-| S8 Physical Abs. | +v*3% | suffix "of Absorption", `physical_absorb` (19) | on_equip | v1 | under the shared absorb cap |
-| S1 / S7 / S9 resistances, S4-S6 regen, S10 combo, S11 exp, S12 gold | as 1.3 | later suffixes, each a new kind when its system exists | - | - | magic resist/absorb wait for the magic pass; gold waits for HB-0132 |
+Names are placeholders except Poisonous (D1). "new" = a new `item_effect` kind, appended at 27+ (the CHECK widens
+with a `retire_check`, item.h `item_effect_last`). Classes per D7.
 
-### 6.2 Critical: max + N without an exploit
+| 1999 | 1999 behaviour | ours: name, kind | classes | trigger | values | notes |
+|---|---|---|---|---|---|---|
+| P7 Sharp | dice range +1 | Sharp (prefix), new `weapon_damage_bonus` | weapon | on_equip | v1 = flat damage added to min and max | user: "increased damage by N" |
+| P9 Ancient | dice range +2, durability | Ancient (prefix), `weapon_damage_bonus` or new `weapon_damage_percent` | weapon | on_equip | v1 (higher band than Sharp) | one affix per item, so Sharp and Ancient can never meet |
+| P6 Light | weight -16..52% | **retired** (D3) | - | - | - | our items carry no weight; attack speed went to Agile |
+| P2 Poisoning | poison level v*5, 1d(level)/12 s until resisted | **Poisonous** (prefix, D1), new `poison_on_hit` | weapon | on_attack | v1 chance %, v2 seconds, v3 tick dmg min, v4 tick dmg max | sect. 7.4 |
+| P1 Critical (weapon) | +v damage on a critical | **not carried over** (D2) | - | - | - | the name Critical went to strike capacity; existing `critical_damage_bonus` (20) could carry it if ever wanted |
+| P12 Critical (armor) | hit -> v% chance +1 strike | Critical (prefix), new `critical_strike_capacity` | weapon only (D8) | on_equip | v1 = +N max strikes | the user's design; sect. 7.2 |
+| P10 Special (staff) | +v*3% cast success | of Mana Save (suffix), existing `mana_save` (4) | weapon (staves) | on_cast | v1 = % less mana | magic failure is unbuilt (HB-0261) |
+| P11 Mana Converting | v% damage taken -> MP | Mana Converting (prefix), new `damage_to_mana` | armor, shield | new trigger `on_struck`, or on_equip read at damage | v1 = % | cap as a world config (1999: 13) |
+| P8 Strong | +v*7% max durability | Strong (prefix), new `durability_percent` | weapon, armor, shield | on_equip | v1 = % | D12 makes per-copy max durability valid |
+| P5 Agile | speed step -1 | **Agile** (prefix, D3), new `attack_speed_percent` | weapon only (D8) | on_equip | v1 = +N% attack speed | sect. 7.3 |
+| P3 Righteous | + dmg vs negative-rep players | Righteous, new `damage_vs_criminals` | weapon | on_equip | v1 = flat | needs the criminal / PK rule final; later |
+| S2 Hitting Prob. | +v*7 hit | suffix "of Accuracy", `hit_ratio_bonus` (15) | weapon, armor | on_equip | v1 | no new code beyond sect. 7 |
+| S3 Defense Ratio | +v*7 | suffix "of Evasion", `dodge_bonus` (16) | armor | on_equip | v1 | dodge is ignored on a shield (HB-0770) |
+| S8 Physical Abs. | +v*3% | suffix "of Absorption", `physical_absorb` (19) | armor, shield | on_equip | v1 | under the shared absorb cap |
+| S1 / S7 / S9 resistances, S4-S6 regen, S10 combo, S11 exp, S12 gold | as 1.3 | later suffixes, each a new kind when its system exists | - | - | - | magic resist/absorb wait for the magic pass; gold waits for HB-0132 |
+
+### 7.2 Critical: max + N without an exploit
 
 User: "increase available critical strikes by N. Drops back to maximum without it equipped, when it equips it
 regens up to your max + N. To make sure it's not exploitable."
 
-- `critical_strike_cap(session)` = `level / 10` (or the override) + the sum of worn `critical_strike_capacity` v1.
-  It takes the session, not the level, and reads the resolved worn effects.
+- `critical_strike_cap(session)` = `level / 10` (or the override) + the worn weapon's `critical_strike_capacity` v1.
+  Critical is weapon-only and one weapon is worn (D8), so there is never a second N to add. The cap takes the
+  session, not the level, and reads the resolved worn effects.
 - **Equip grants nothing.** The pool keeps its count; `regen_critical_strikes` already adds one per 60 s up to the
   cap, so the extra N refill at the normal rate. Equip must NOT reset `next_critical_strike_seconds` (that would hand
   an instant +1 on every swap).
 - **Unequip clamps at once.** `regen_critical_strikes` clamps every tick today; the equip-change path also calls the
   clamp and `send_player_vitals`, so no swing can spend above the new cap in the gap.
-- Swap-farming: wearing A (+2), filling, swapping to B (+2) keeps the count (same cap), never adds. Two items stack
-  their N (or not: Q5).
+- Swap-farming: wielding A (+2), filling, swapping to B (+2) keeps the count (same cap), never adds; swapping to a
+  plain weapon clamps.
+- A rebalance (D10) that lowers N clamps on the next tick like an unequip.
 - Login: the persisted `critical_strikes` is clamped only AFTER the worn profile is built, or a relog loses the
-  extra strikes (a loss, not an exploit, but a bug).
+  extra strikes.
 - `critical_strikes_unlimited` mode: the pool equals the cap, as today. HB-0774's mastery gate is unchanged.
 - Self-tests: equip -> count unchanged; regen to max + N; unequip -> clamp; swap A->B -> no gain; relog -> kept.
 
-### 6.3 Light: attack speed
+### 7.3 Agile: attack speed (D3), and what may stack (D8)
 
-`attack_speed_percent` v1 shortens the swing: `player_swing_seconds` x (1 - sum / 100), the sum capped by a new
-world config `combat.attack_speed_bonus_cap_pct` (proposed 25). It applies before the STR slow (HB-0775) and the
-status stretch, and feeds `player_swing_floor_seconds` and the impact delay the same way. Wire: the client animates
-a player swing from its own constant today; the effective swing ms must be streamed (to the wearer for input timing,
-to observers for animation), as creatures already stream `attack_delay_ms`.
+Light retires (D3); Agile carries attack speed, as 1999's Agile did. `attack_speed_percent` v1 shortens the swing:
+`player_swing_seconds` x (1 - v1 / 100), with the tier bands as the only limit (one weapon, one Agile, D8); a world
+config floor on the swing (`combat.attack_swing_floor_ms`) keeps a rebalanced band from reaching zero. It applies
+before the STR slow (HB-0775) and the status stretch and feeds `player_swing_floor_seconds` and the impact delay.
+The effective swing ms must be streamed (to the wearer for input timing, to observers for animation), as creatures
+stream `attack_delay_ms`.
 
-### 6.4 Poisonous: chance, duration, damage range
+**Stacking.** Weapon-only affixes (Agile, Critical, Sharp, Ancient, Poisonous, Righteous, Mana Save) are
+limited by the weapon slot: one weapon is worn, so at most one of them is active. Armor and shield affixes may
+coexist across pieces (a helm, a chest and a shield each with one). Follow-up, caps to settle when each is built:
+`physical_absorb` already sits under the shared absorb cap; `damage_to_mana` needs a sum cap (1999: 13%);
+`dodge_bonus` and `hit_ratio_bonus` add points and the hit chance is already clamped 15-99%, so no cap is proposed;
+`durability_percent` acts on its own piece only, so it cannot stack.
+
+### 7.4 Poisonous: chance, duration, damage range
 
 `poison_on_hit` names a status (`status_effect_id`, the poison row). On each landed melee hit: roll v1 %; if the
-target does not resist, apply the status for v2 seconds with tick damage `[v3, v4]`. That needs one status change:
-`active_status` gains `magnitude_min` (default: the row's `status_tick_roll_min`, so every existing poison is
+target does not resist, apply the status for v2 seconds with tick damage `[v3, v4]`. One status change:
+`active_status` gains `magnitude_min` (default the row's `status_tick_roll_min`, so every existing poison is
 unchanged), and the tick rolls `[magnitude_min, magnitude]`. Reapply follows the status row's `reapply_policy`
-(1999: never re-poison a poisoned target). The tooltip shows all four rolled values (sect. 8).
+(1999: never re-poison a poisoned target). v3 > v4 after a rebalance is refused at boot (the tier CHECK holds each
+band, a load-time fault holds v3's band below v4's).
 
-## 7. Names
+## 8. Names
 
 User: "Each affix would require a prefix or suffix localization string which gets appended the end or inserted at the
 front."
 
 - Text: `affix.<internal_name>.name` in `hb_world localization`, a new namespace `ns_affix` in
   `shared/game/localization.h`, delivered in a new `loc_affix` cache slice. Server content, never `lang.json`.
-- A prefix's text is the word ("Sharp"); a suffix's text carries its own connective ("of Mana Save"), so each locale
-  decides its own grammar per affix.
-- Composition on the client: prefixes sorted by `name_order` then id, joined by a space; the item name; suffixes
-  sorted the same way. The joining pattern is CLIENT UI text in `lang.json`: `item.name.affixed` =
-  `{prefixes} {name} {suffixes}` (a locale may reorder), so "Sharp Poisonous Long Sword of Mana Save of Accuracy".
-  Two suffixes read awkwardly in English; Q4 asks for a cap of one, or a connective key `item.name.suffix_join`
-  (" and ") turning the second into "and Accuracy" with its own `.name_joined` text.
-- Order is by data, never by roll order: two copies with the same affixes read the same.
-- The upgrade "+N" (if it comes back) stays after the whole name. A missing affix string shows the RAW internal name,
-  as items do.
+- One affix (D5), so one of two shapes. A prefix's text is the word ("Poisonous"); a suffix's text carries its own
+  connective ("of Mana Save").
+- The joining patterns are CLIENT UI text in `lang.json`, so a locale may reorder: `item.name.with_prefix` =
+  `{affix} {name}`, `item.name.with_suffix` = `{name} {affix}`. Results: "Poisonous Long Sword", "Wand of Mana Save".
+- The upgrade "+N" (if it comes back) stays after the whole name. A missing affix string shows the RAW internal
+  name, as items do.
 
-## 8. Tooltip
+## 9. Tint (D13)
+
+The original tinted a rare item by its primary affix (`NpcDeadItemGenerator` set `m_cItemColor` per type). Ours:
+
+- **Authored on the affix row**: `affixes.color_id`, an `appearance_colors` id of usage `item`, 0 = none. It is a
+  palette row like every other item tint, so it follows that row's own `blend_mode`: the 1999 signed Add/Subtract
+  offsets (blend_mode 0) or the luminance tint (blend_mode 1) (HB-0569). No new blend rule.
+- **Precedence, one colour wins** (the client draws one `item_color` per piece, `item_art.cpp color_of_piece`; colours
+  never blend): **dye** (`player_items.color_id`, a player's choice) > **affix** (`affixes.color_id`) > **type**
+  (`items.color_id`) > untinted art. A dyed affixed sword shows the dye; washing the dye out (color_id 0) shows the
+  affix tint again, never the type's.
+- **Resolved on the server**: the wire already carries "this copy's colour" (`inventory_item.color_id`, the worn
+  appearance colour, ground items); the server sends the effective id by the precedence above, so the art path is
+  unchanged and other players see the tint too. The client still knows the affix (sect. 11 wire block) for name and
+  tooltip.
+- **Art**: a tint only reads on art that takes one (the tint masks; "masked art replaces colour variants", user rule
+  2026-11-02). An affix tint on an item without masked art is drawn as the art path draws any tint today; the Forge
+  flags affix stores on items whose art has no mask. `is_dyable` is unchanged: it gates the player's dye only.
+- Wiki: `affixes.color_id` 0 = none; the precedence order.
+
+## 10. Tooltip (D9)
 
 User: each affix "carries a localization key for its description or effect string", a template taking the rolled
 values, "Poisons the target for {} seconds, dealing {}-{} damage".
 
 - Key: `affix.<internal_name>.description`, in `loc_affix` beside the name.
 - **Placeholders are named, not `{}`**: `{value1}`..`{value4}`, plus the kind's named references already in use
-  (`{spell}`, `{status}`). Positional `{}` cannot be reordered by a translator, which the project rule forbids
-  (`spell_text.h`). The example becomes "Poisons the target for {value2} seconds, dealing {value3}-{value4} damage
-  ({value1}% chance)".
+  (`{spell}`, `{status}`). Positional `{}` cannot be reordered by a translator (project rule, `spell_text.h`). The
+  example becomes "Poisons the target for {value2} seconds, dealing {value3}-{value4} damage ({value1}% chance)".
+- **The possible range is shown** (D9): each injected value reads `rolled (low-high)`, the low and high of the
+  affix's whole range across all tiers, through a `lang.json` key `item.tooltip.value.range` =
+  `{value} ({low}-{high})` (a fixed band shows the value alone). Players see the range, never the tier.
 - Substitution reuses `item_text.cpp effect_markup`: escape the server text, inject each value bold in the
-  `item.tooltip.value.effect` style (penalty style for a negative kind), then wrap in `item.tooltip.effect` with the
-  trigger label - one line per affix.
-- Placement: in the effects section AFTER the type's own effect lines, in name order (prefixes, then suffixes), with
-  the affix lines in a distinct named colour (`text_colors.json` "affix", a kit colour, not a literal). The item NAME
-  takes an "affixed" colour too (1999 drew rare names in a highlight). The section uses the existing sectioned
-  tooltip (ui-kit), no new widget.
-- Ranges: a copy shows its ROLLED values. The authored bands (all tiers' low-high) are for the Forge and, optionally,
-  a GM-only "(range a-b)" suffix (Q6); players never see tiers.
-- No raw keys: every new `lang.json` key (`item.name.affixed`, the colour name, notices of sect. 9) lands with the
-  change that uses it; `check_lang_keys.py` gates it.
+  `item.tooltip.value.effect` style, then wrap in `item.tooltip.effect` with the trigger label: one affix line.
+- Placement: in the effects section AFTER the type's own effect lines, in a distinct named colour (`text_colors.json`
+  "affix", a kit colour, not a literal); the item NAME takes an "affixed" colour. The existing sectioned tooltip, no
+  new widget.
+- The client needs the tier bands for the range and to compute values from positions: they ride the `affixes` cache
+  slice (sect. 12).
+- No raw keys: every new `lang.json` key lands with the change that uses it; `check_lang_keys.py` gates it.
 
-## 9. `/createitem`
-
-User: "expand the createitem command to allow us to author affixes onto items manually, by passing the store";
-`--store <id>` and `--affix <id>`, mutually exclusive; bare `--store` uses the item's own store.
+## 11. `/createitem` (D4, D5)
 
 ```
 /createitem <item> [amount] [--player <name>] [--force]
-            [--store [<store>]]                  roll from a store (bare = the item's affix_store_id)
-            [--affix <affix>[:<v1>,<v2>,...]] ...  place specific affixes, repeatable
-            [--tier <n>]                         with --affix: force that tier instead of a weighted pick
+            [--store [<store>]]           roll from a store (bare = the item's affix_store_id)
+            [--affix <affix>[:<v1>,...]]  place one specific affix
+            [--tier <n>]                  with --affix: force that tier instead of a weighted pick
 ```
 
+- **No `--store` = no roll** (D4): `/createitem dagger` makes a plain dagger even when daggers have a store.
+  `--store` makes the same single roll a drop makes (sect. 5); `--affix` skips the roll and places the affix.
 - `--store` and `--affix` together: refused, `chatcmd.item_create.fail.store_and_affix` "Use --store or --affix,
   not both."
 - Bare `--store` on an item with no store: `chatcmd.item_create.fail.no_store` "{0} has no affix store. Name one:
   --store <id>."
+- `--store` that rolls "no affix": the item is created plain and the ok notice says so (`ok_no_affix`), since none
+  is a normal outcome of the roll (D4).
+- `--affix` once only (D5). Given twice: the parser's existing "named twice" refusal (`too_many_arguments`).
 - Unknown ids: `fail.store` "{0} is not an affix store", `fail.affix` "{0} is not an affix".
-- An affixed item that stacks (`max_stack != 1`): `fail.stackable` "{0} stacks, so it cannot carry affixes."
+- Wrong class: `fail.item_class` "{0} is not a weapon, armor or shield, so it cannot carry an affix" (D7), and
+  `fail.affix_item` "{0} cannot go on {1}" when the affix's `item_classes` excludes it. `--affix` does not require
+  the affix to be in the item's store (a GM authors freely).
 - `amount > 1` with either flag: each copy rolls (or is placed) separately, each its own row.
-- `--affix` repeats up to `affix_slots_max` (4); beyond it, or past 2 of one kind, or the same affix twice, or two of
-  one `exclusive_group`: `fail.affix_slots` "{0} cannot go on: {1}" with the reason key. `--affix` does NOT require
-  the affix to be in the item's store (a GM authors freely) but still refuses a trigger the item can never fire
-  (an on_attack affix on a helm), with `fail.affix_item`.
-- Values for `--affix`: by default a tier by weight, then values in its bands. `--tier <n>` forces the tier (refused
-  past the affix's last tier). Explicit values `sharp:5` or `poisonous:30,8,2,6` set them outright; each must sit
-  inside the union of that affix's tier bands (`fail.affix_value` "{0}: {1} is outside {2}-{3}"), the tier stored is
-  the lowest tier whose bands hold them.
-- The ok notice names the composed affixes ("Created Sharp Dagger of Mana Save for Bob").
+- Values for `--affix`: by default a tier by weight, then a position per value. `--tier <n>` forces the tier
+  (refused past the last tier). Explicit values `sharp:5` or `poisonous:30,8,2,6` must sit inside the affix's whole
+  range (`fail.affix_value` "{0}: {1} is outside {2}-{3}"); they are stored as tier + positions (sect. 6).
+- The ok notice names the composed item ("Created Poisonous Dagger for Bob").
 
-**Parser changes** (`shared/game/chat_command_parse.cpp`, HB-0734 rules). Checked 2026-11-03, the parser has
-neither:
+**Parser changes** (`shared/game/chat_command_parse.cpp`, HB-0734 rules). Checked 2026-11-03: neither exists.
 
-1. **Optional-value flag.** Today `--<name>` of a value parameter must be followed by its value ("a --<name> with no
-   value word is bad_value"). Add a parameter attribute `value_optional`: the next word becomes the value only when
-   it is not a flag and fits the value_kind; otherwise the flag is present with no value (`parsed_argument.present =
-   true`, empty text, a new `has_value = false`). Ambiguity: `/createitem dagger --store 3` reads 3 as the STORE;
-   an amount goes before the flag or as `--amount 3`. The palette hint must say so.
-2. **Repeatable flag.** Today a parameter named twice is `too_many_arguments`. Add `max_repeats` (default 1); a
-   repeatable parameter's arguments arrive as a list (`parsed_argument.repeats`, or a span the command reads by
-   parameter index). Only flagged use may repeat; a positional never does.
-3. **A value kind for `--affix`**: `affix_spec` (id or internal name, optional `:` and comma-separated integers),
-   validated for shape by the parser, for meaning by the command. Plain `item_ref` refuses the colon.
+1. **Optional-value flag.** Today a `--<name>` of a value parameter with no value word is `bad_value`. Add a
+   parameter attribute `value_optional`: the next word becomes the value only when it is not a flag and fits the
+   value_kind; otherwise the flag is present with no value (`parsed_argument.present = true`, a new
+   `has_value = false`). Ambiguity: `/createitem dagger --store 3` reads 3 as the STORE; an amount goes before the
+   flag or as `--amount 3`. The palette hint says so.
+2. **A value kind for `--affix`**: `affix_spec` (id or internal name, optional `:` and comma-separated integers),
+   shape checked by the parser, meaning by the command. Plain `item_ref` refuses the colon.
 
-All three are `hb_world chat_command_parameters` columns (a migration) and cross the client cache blob (the per-param
-`is_optional` byte grows a flags byte or two new bytes: a blob format change, so the client parser moves in the same
-change). Mutual exclusion stays the command's check, not the parser's.
+(Repeatable flags are no longer needed: one affix, D5.) Both are `hb_world chat_command_parameters` columns (a
+migration) and cross the client cache blob (the per-param `is_optional` byte grows a flags byte: a blob format
+change, so the client parser moves in the same change). Mutual exclusion stays the command's check.
 
-## 10. Tooling, wire, cache, wiki
+## 12. Price, tooling, wire, cache, wiki
 
-- **Forge**: an Affix page (catalog + tiers, live preview of the composed name and filled description at a tier's
-  low/high), a Store page (entries with roll chance, slot caps, an "expected affixes per roll" readout), and an
-  `affix_store_id` picker on the item page (hidden for stackable items). Forge state stays in the Forge's files;
-  game truth is the DB (tools-know-the-game).
-- **`forge_schema_check.py`** gains: `affix_kind`, the affix-capable `item_effect` subset and its per-kind value
-  contract (value1-4 meanings), the store and affix id lists, the `affixes` named-column map, and a localization
-  check that every affix has `.name` and `.description`. `forge_drift.py` covers the four new tables.
-- **Wire**: `net::inventory_item` APPENDS a fixed affix block: `u8 affix_count` + 4 x (`u16 affix_id`, `u8 tier`,
-  4 x `i16 value`) = 1 + 4 x 11 = 45 bytes per row (measured from the proposed layout, not built). Fixed size keeps
-  `inventory_item_wire_size` constant; `max_inventory_items` per frame must be rechecked against the frame limit.
-  The same block rides the ground-item spawn, shop buyback rows, trade offers and mail attachment rows - every place
-  an instance is shown. Alternative: a separate `item_affixes_update` keyed by guid, as `item_durability_update`.
-- **Cache**: a new `affixes` catalog slice (`id`, `internal_name`, `affix_kind`, `effect_kind`, `trigger`,
-  `name_order`, optional tier bands for GM range display) and the `loc_affix` text slice; both into
-  `cache_ledger.md`. Stores stay server-only (the client never rolls).
-- **Wiki** (fire and forget, `hba-documentation`): `affixes.affix_kind` 1 prefix / 2 suffix; the new `item_effect`
-  kinds 27+ with each value1-4 meaning; `affix_store_entries.roll_chance` in basis points; `affix_tiers.weight`;
-  `exclusive_group` 0 = none; `items.affix_store_id` NULL = never rolls; the new chat parameter columns.
-- **Migrations**: append-only, `-- release:` header; world (catalog, stores, items column, chat parameters), player
-  (`player_item_affixes`), gamedata (ground + buyback). The sql agent owns them; server <-> sql agree the schema
-  contract first, client <-> server the wire block.
+- **Price (D11)**: a copy's value = `items.value` x `price_multiplier_pct` / 100 + `price_flat`, computed wherever
+  `items.value` is read for that copy: the shop's sell payout (then `shops.buy_rate`, HB-0521) and the repair price
+  (priced from value). An affix should author one of the two (both is allowed and applies multiplier then flat).
+  Buyback charges what was paid, unchanged.
+- **Forge**: an Affix page (catalog, tiers, class bits, tint swatch, price; live preview of the name and the filled
+  description at a tier's low/high), a Store page (each entry's chance typed as a fraction or a percent, shown as
+  both - "0.2500 (25%)" - with the running total and the remaining "no affix" chance, refusing a value outside 0-1,
+  more than four decimals, or a total over 1.0), and an `affix_store_id` picker on the item page (only for weapons,
+  armor, shields). Forge state stays in the Forge's files; game truth is the DB.
+- **`forge_schema_check.py`** gains: `affix_kind`, the `item_classes` bits, the affix-capable `item_effect` subset and
+  its per-kind value contract, store and affix id lists, the `affixes` named-column map, `affixes.color_id` against
+  usage-item colours, every store's chance sum at most 1.0, and a localization check that every affix has `.name` and `.description`. `forge_drift.py`
+  covers the new tables and columns.
+- **Wire**: `net::inventory_item` APPENDS a fixed affix block: `u16 affix_id` (0 = none), `u8 tier`, 4 x `i16 value`
+  (already resolved by the server) = 11 bytes per row (derived from this layout, not built). The copy's colour rides
+  the existing `color_id` (sect. 9). The same block rides ground-item spawns, buyback rows, trade offers and mail
+  attachments. After a content reload that rebalances (D10) the server resends affected inventories, as it does for
+  any item change.
+- **Cache**: a new `affixes` slice (`id`, `internal_name`, `affix_kind`, `effect_kind`, `trigger`, `item_classes`,
+  and every tier's bands for the range display) and the `loc_affix` text slice, both into `cache_ledger.md`. Stores
+  and prices stay server-only (the client never rolls; the shop already sends the payout).
+- **Wiki** (fire and forget, `hba-documentation`): `affixes.affix_kind` 1 prefix / 2 suffix; `item_classes` bits 1
+  weapon / 2 armor / 4 shield; the new `item_effect` kinds 27+ with each value1-4 meaning; `affix_store_entries`
+  `roll_chance` a `DECIMAL(5,4)` fraction 0-1 (1.0 = 100%), a store's sum at most 1.0, the rest = no affix;
+  `affix_tiers.weight`; the roll position 0-10000; `color_id` 0 = none and the tint precedence; `price_flat` /
+  `price_multiplier_pct` (100 = x1); `items.affix_store_id` NULL = never rolls; the new chat parameter columns.
+- **Migrations**: append-only, `-- release:` header; world (catalog, tiers, stores, `items.affix_store_id`, chat
+  parameters), player (`player_items` affix columns), gamedata (ground + buyback columns). The sql agent owns them;
+  server <-> sql agree the schema contract first, client <-> server the wire block.
 
-Work split (team rules): sql = sect. 3, 5 tables and the chat-parameter columns; server = roll, resolver, effects,
-crit cap, swing, poison, `/createitem`, boot faults; client = composition, tooltip, cache slices, parser blob,
-swing animation; PM = Forge and its checks, wiki, docs.
+Work split (team rules): sql = sect. 4, 6 tables and the chat-parameter columns; server = roll, resolver, effects,
+crit cap, poison, price, tint precedence, `/createitem`, boot faults; client = name, tooltip with ranges, cache
+slices, parser blob, (if attack speed) swing animation; PM = Forge and its checks, wiki, docs.
 
-## 11. Open questions for the user
+## 13. Remaining questions
 
-1. **Names.** 1999 used "Critical" twice and "Poisoning" (you wrote "Poisonous"). Keep Critical for max + N, and
-   what does the old weapon "Critical" (crit damage) become, if anything?
-2. **Agile vs Light.** 1999's Agile WAS the attack-speed affix; Light was weight. With Light as attack speed, does
-   Agile retire, or become dodge (`dodge_bonus`) or movement?
-3. **Store chances**: each entry an independent chance (proposed, matches "chances for it to roll"), or a weighted
-   pick of N affixes (1999: one primary always, then 40% for a second)?
-4. **Slots**: 2 prefixes + 2 suffixes, or 1 + 1 (1999 had one named affix)? Two suffixes need a connective.
-5. **Stacking**: do two worn `critical_strike_capacity` items add up? Same question for attack speed (proposed: sum
-   under one cap).
-6. **Ranges in the tooltip**: rolled value only (proposed), or "(5-9)" too, for everyone or GM only?
-7. **Rebalancing**: when a tier's band changes later, do existing copies keep their numbers (proposed, simple), or
-   store a 0-1 fraction of the band so they follow?
-8. **Economy**: does an affix raise the sell price (1999 multiplied it by type and value) and the repair price?
-9. **Tint**: 1999 tinted a rare weapon by its primary affix. Keep that (an affix `color_id`), or never touch colour
-   (dyes own it now)?
-10. **Durability affix**: Strong raises max durability per copy; acceptable that two copies of one item show
-    different max durability?
+None open: every question was answered 2026-11-03 (sect. 3).
 
-## 12. Ticket
+- To revisit if wanted: 1999's weapon Critical (+damage on a critical hit) was not carried over (D2); the existing
+  `critical_damage_bonus` kind (20) could carry it under a new name.
+- Dependency, not a question: our `table_builder` needs a `decimal()` column method (Schemata already has the type;
+  sect. 4.3) before the store-entries table can be declared.
+- Follow-up, not a question: sum caps for armor/shield affixes that can coexist across pieces (sect. 7.3), settled
+  as each kind is built.
 
-**HB-xxxx: Item affixes - data-driven prefixes/suffixes rolled per instance from an item's affix store, with
-`/createitem --store [id]` / `--affix <id>`** (design: `.claude/design/plans/item_affixes.md`; needs per-instance
-affix storage on player/ground/buyback items, new effect kinds 27+ for damage, attack speed, poison-on-hit and
-critical capacity, a `loc_affix` cache slice, and two chat-parser features: optional-value and repeatable flags).
+## 14. Ticket
+
+**HB-xxxx: Item affixes - one data-driven prefix or suffix per weapon, armor piece or shield, rolled from the item's
+affix store, with `/createitem --store [id]` / `--affix <id>`** (design: `.claude/design/plans/item_affixes.md`;
+needs affix tier + roll-position columns on player/ground/buyback items, effect kinds 27+ (damage, poison on hit,
+critical capacity, Agile attack speed, durability), a single store roll against `DECIMAL(5,4)` fraction chances
+(a `table_builder::decimal` addition), affix tint and price, a `loc_affix` cache slice with tier ranges, and an
+optional-value chat flag).
