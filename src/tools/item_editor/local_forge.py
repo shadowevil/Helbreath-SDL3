@@ -561,6 +561,20 @@ def seed_recipes(store):
 	return len(recipes)
 
 
+def warn_on_schema_drift():
+	"""Print any Forge lookup-table drift (forge_schema_check.py) at startup; a warning only, it never blocks."""
+	try:
+		import forge_schema_check
+		findings, unverified, _ = forge_schema_check.run_checks()
+		for line in findings:
+			print("WARNING forge lookup drift: " + line)
+		for line in unverified:
+			print("WARNING forge lookup check unverified: " + line)
+		sys.stdout.flush()
+	except Exception as error:  # the check is advisory
+		print("forge lookup check could not run: %s" % error)
+
+
 def main():
 	parser = argparse.ArgumentParser(description="Run an exported Forge page locally.")
 	parser.add_argument("--forge", choices=["all", "item", "shop"], default="all", help="all = the tabbed Helbreath Forge (default)")
@@ -607,6 +621,7 @@ def main():
 		if args.seed_only:
 			return 0
 
+	threading.Thread(target=warn_on_schema_drift, daemon=True).start()
 	server = ThreadingHTTPServer((LOOPBACK, port), make_handler(store, routes, port, icons))
 	server.daemon_threads = True
 	threading.Thread(target=icons.current, daemon=True).start()  # warm the icon cache

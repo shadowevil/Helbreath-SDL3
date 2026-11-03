@@ -15,6 +15,7 @@ recipe_inputs and recipe_outputs ("not in game" is expected until migration 0118
 
 Reports items missing on either side, every differing column, name and effect, and the open proposals.
 Exit 1 when anything differs, 0 when the two agree. Reads only; it never writes either side.
+Every run also runs forge_schema_check.py (the Forge pages' lookup tables against the enums and the DB).
 """
 
 import glob
@@ -38,13 +39,15 @@ COLUMNS = ("display_id", "color_id", "equip_position", "material_type", "item_ty
 	"required_level", "required_str", "required_vit", "required_dex", "required_int", "required_mag",
 	"required_spi", "required_agi")  # HB-0775
 EFFECT_SLOTS = ("effect_id1", "effect_id2", "effect_id3", "effect_id4")
-NAMED_EFFECT_COLUMNS = ("spell_id", "pet_id", "pet_tier", "gameobject_id", "color_id", "lifetime_seconds")
+NAMED_EFFECT_COLUMNS = ("spell_id", "pet_id", "pet_tier", "gameobject_id", "color_id", "lifetime_seconds",
+	"status_effect_id", "recipe_id")
 EFFECT_FIELDS = (("kind", "kind"), ("trigger", "trigger_type")) + tuple((name, name) for name in NAMED_EFFECT_COLUMNS) + (
 	("value_min", "value_min"), ("value_max", "value_max"), ("cooldown_ms", "cooldown_ms"), ("mana_cost", "mana_cost"))
 # HB-0665: the kinds that use named columns; the old overloaded value_min / value_max held them in this order.
 LEGACY_NAMED_BY_KIND = {6: ("pet_id", "pet_tier"), 10: ("spell_id",), 11: ("color_id",), 12: ("spell_id",),
-	13: ("spell_id",), 14: ("gameobject_id", "lifetime_seconds")}
+	13: ("spell_id",), 14: ("gameobject_id", "lifetime_seconds"), 24: ("status_effect_id",), 25: ("recipe_id",)}
 EXIT_DRIFT = 1
+EXIT_USAGE = 2  # a usage error, or a check that could not run
 
 
 def load_forge(folder):
@@ -198,14 +201,31 @@ def main_recipes(folder):
 	return EXIT_DRIFT if findings else 0
 
 
+def schema_check():
+	"""The Forge lookup-table check (forge_schema_check.py); its exit code. A crash in it is reported and read as
+	'unverified' so it can never hide the data-drift status of the run."""
+	try:
+		import forge_schema_check
+		return forge_schema_check.main()
+	except Exception as error:
+		print("forge_schema_check could not run: {}".format(str(error).splitlines()[0] if str(error) else type(error).__name__).encode("ascii", "backslashreplace").decode("ascii"))
+		return EXIT_USAGE
+
+
 def main():
-	if len(sys.argv) == 3 and sys.argv[1] == RECIPES_FLAG and os.path.isdir(sys.argv[2]):
-		return main_recipes(sys.argv[2])
-	if len(sys.argv) != 2 or not os.path.isdir(sys.argv[1]):
+	recipes_mode = len(sys.argv) == 3 and sys.argv[1] == RECIPES_FLAG and os.path.isdir(sys.argv[2])
+	if not recipes_mode and (len(sys.argv) != 2 or not os.path.isdir(sys.argv[1])):
 		print("usage: forge_drift.py <folder of Forge item .json files>")
 		print("       forge_drift.py --recipes <folder of Forge recipe .json files>")
-		return 2
-	drafts = load_forge(sys.argv[1])
+		print("(each run also checks the Forge lookup tables: forge_schema_check.py)")
+		return EXIT_USAGE
+	status = main_recipes(sys.argv[2]) if recipes_mode else main_items(sys.argv[1])
+	schema = schema_check()
+	return status if status else schema
+
+
+def main_items(folder):
+	drafts = load_forge(folder)
 	items, names, effects = load_game(player_db.db_connection())
 	findings = compare(drafts, items, names, effects)
 	for line in findings:
