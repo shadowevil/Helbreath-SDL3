@@ -119,6 +119,10 @@ namespace hb::client
 		// each point's units are spread over the bag stacks of its type, in bag order
 		// a matched recipe brews its count, so it holds quantity x count (an uneven mix brews once)
 		m_holds.clear();
+		if (m_view.bowl_guid != 0)
+		{
+			m_holds.push_back(bag_hold{m_view.bowl_guid, bag_hold::whole_stack}); // the bowl fades and does nothing while open
+		}
 		const int brews = exact_match() != nullptr ? m_count.value() : count_min;
 		for (const slot_content& slot : m_slots)
 		{
@@ -423,6 +427,12 @@ namespace hb::client
 			brews = std::min(brews, held_of(static_cast<std::uint32_t>(input.item.item_id)) / std::max<int>(need_min, input.need));
 		}
 		return std::max(count_min, brews);
+	}
+
+	bool alchemy_dialog::can_complete(const alchemy_recipe_row& recipe) const
+	{
+		return std::ranges::all_of(recipe.inputs, [this](const alchemy_ingredient& input)
+		                           { return held_of(static_cast<std::uint32_t>(input.item.item_id)) >= input.need; });
 	}
 
 	void alchemy_dialog::place_controls()
@@ -810,9 +820,14 @@ namespace hb::client
 				continue;
 			}
 			const alchemy_recipe_row& recipe = m_view.known[index];
-			draw_item_row_icon(target, ctx, icon, recipe.output, ctx.wearer_sex);
+			// a recipe the bag cannot complete greys: dimmed icon, disabled ink (user, 2026-11-02)
+			const bool complete = can_complete(recipe);
+			draw_item_row_icon(target, ctx, icon, recipe.output, ctx.wearer_sex,
+			                   icon_options{false, complete ? 1.0f : unavailable_icon_opacity});
 			line.draw_name(target, label, recipe.name,
-			               m_view.skill >= recipe.required_skill ? ui_colors::panel_body : ui_colors::panel_hint);
+			               !complete                                      ? ui_colors::checkbox_ink_disabled
+			               : m_view.skill >= recipe.required_skill ? ui_colors::panel_body
+			                                                       : ui_colors::panel_hint);
 		}
 		m_list_scroll.end(target, ctx.ui_widgets[ui_widgets::scrollbar]);
 		draw_needs(target, ctx);
@@ -932,7 +947,12 @@ namespace hb::client
 			{
 				if (static_cast<std::size_t>(picked) < m_view.known.size())
 				{
-					fill_from_recipe(m_view.known[static_cast<std::size_t>(picked)].recipe_id);
+					const alchemy_recipe_row& recipe = m_view.known[static_cast<std::size_t>(picked)];
+					fill_from_recipe(recipe.recipe_id);
+					if (!m_view.brewing && !can_complete(recipe) && m_actions.recipe_unmet)
+					{
+						m_actions.recipe_unmet();
+					}
 				}
 				return true;
 			}

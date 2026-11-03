@@ -53,6 +53,7 @@ namespace hb::client
 		std::vector<std::uint32_t> reagent_item_ids; // ascending: what the star points take
 		std::uint64_t book_revision = 0;             // bumped by every known_recipes
 		int skill = 0;
+		std::uint64_t bowl_guid = 0; // the bowl the window brews in: held whole while the window is open (0 = none)
 		std::unordered_map<std::uint32_t, int> held; // item_id -> units in the bag, for the slots and the book
 		struct bag_stack
 		{
@@ -79,6 +80,7 @@ namespace hb::client
 		std::function<void(std::span<const std::uint32_t> item_ids)> probe; // the slot types changed
 		std::function<void(int count, std::span<const hb::shared::net::brew_slot> slots)> brew;
 		std::function<void()> close;                                // the window is dismissed
+		std::function<void()> recipe_unmet;                         // a book row the bag cannot complete was picked
 		std::function<panel_item(std::uint32_t item_id)> make_item; // a catalog item for a slot's icon
 	};
 
@@ -162,6 +164,7 @@ namespace hb::client
 		static constexpr int need_icon = 14;
 		static constexpr int need_rows = static_cast<int>(slot_count);
 		static constexpr int count_min = 1;
+		static constexpr float unavailable_icon_opacity = 0.5f; // a greyed book row's icon
 		static constexpr int need_min = 1; // a recipe line never needs fewer than one unit (guards the divide)
 		static constexpr int count_max = hb::shared::net::cook_count_max;
 		static constexpr int no_row = -1;
@@ -227,6 +230,8 @@ namespace hb::client
 		void place_controls();
 		[[nodiscard]] int controls_width() const; // the count group with its Max, Brew and Clear
 		[[nodiscard]] int brewable(const alchemy_recipe_row& recipe) const;
+		// the bag's free units cover every input once (the units on the points count: they are held for this window)
+		[[nodiscard]] bool can_complete(const alchemy_recipe_row& recipe) const;
 
 		void draw_cauldron(renderer& target, screen_context& ctx);
 		[[nodiscard]] double star_glow_strength() const; // 0 = not drawn

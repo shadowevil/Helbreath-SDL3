@@ -39,6 +39,7 @@ namespace hb::client
 			return;
 		}
 		m_alchemy_bowl_guid = open->bowl_guid;
+		m_alchemy.bowl_guid = open->bowl_guid;
 		m_alchemy.probe = net::brew_probe_answer::nothing;
 		m_alchemy.probe_recipe_id = 0;
 		m_alchemy_probe_wait = -1.0;
@@ -144,6 +145,7 @@ namespace hb::client
 		actions.probe = [this](std::span<const std::uint32_t> item_ids) { queue_brew_probe(item_ids); };
 		actions.brew = [this](int count, std::span<const net::brew_slot> slots) { send_brew_request(count, slots); };
 		actions.close = [this]() { close_alchemy_window(); };
+		actions.recipe_unmet = [this]() { m_status_feed.push(status_kind::warning, "feed.recipe_requirements_unmet"); };
 		actions.make_item = [this](std::uint32_t item_id) { return make_catalog_item(item_id, 1); };
 		return std::make_unique<alchemy_dialog>(std::string(lang::get("alchemy.title")), m_context.dialog_font_regular,
 		                                        m_alchemy, std::move(actions));
@@ -157,6 +159,7 @@ namespace hb::client
 		}
 		m_alchemy_brew_pending = false;
 		m_alchemy_bowl_guid = 0;
+		m_alchemy.bowl_guid = 0;
 		m_alchemy_probe_wait = -1.0;
 		++m_alchemy_probe_seq; // a late answer must not land in the next window
 	}
