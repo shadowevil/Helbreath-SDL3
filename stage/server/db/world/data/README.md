@@ -123,6 +123,9 @@ anything in this directory runs (a file may ask to run before the schema pass in
 | `0184_alchemy.sql` | Alchemy (HB-0834): profession 6, Marta's offering 4114, items 267-286, item effects 79-98, recipes 18-36 (`learn_mode` 2 starter / 3 discover / 4 note), the bowl in Marta's shop (row 373), `appearance_colors` 37, the herb re-rank, `maps.difficulty_tier` / `herb_regrow_players`, `herbs.min_map_tier`, English names. Guarded inserts; a re-run changes 0 rows. |
 | `0185_alchemy_effect_text.sql` | Tooltip strings `effect.<kind>.description` for item effect kinds 23-26 (HB-0834). |
 | `0186_alchemy_bowl_cost.sql` | The bowl's shop cost row (373, 100 gold), missing from 0184 so the listing was dropped at load (HB-0834). |
+| `0187_herb_cities.sql` | `maps.herb_density` 50 on aresdencity and elvinecity (the farms' value, 0182), so herbs grow in the cities. Guarded; a re-run changes 0 rows. |
+| `0188_warehouse_mailboxes.sql` | A mailbox (type 607, display 1031) beside each of the six warehouses (user, 2026-11-02): the user's two dev Object Editor placements on elvinecity (95,176) (205,129), and the same offset - door strip anchor + (7,2) - on aresdencity (225,134) (109,185), afarm (42,90), efarm (74,197). Keyed by map, type, x, y; guarded, a re-run inserts nothing. |
+| `0189_mailbox_use_range.sql` | `gameobject_use_rules.use_range` 3 -> 6 for the mailbox types 607 and 608 (user, 2026-11-02), the NPC talk reach (`npc_interaction_range_tiles`). Guarded; a re-run changes 0 rows. |
 
 **What 0005 changed** (HB-0152): ten teleports and one start point aimed at tiles the server refuses
 (`map_service::resolve_spawn`: out of bounds or blocked), all three inherited from the 1999 map
