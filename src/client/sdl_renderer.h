@@ -195,6 +195,7 @@ namespace hb::client
 		void agent_set_cursor(int logical_x, int logical_y) override;
 		void logical_to_output(int logical_x, int logical_y, int& output_x, int& output_y) const override;
 		void map_world_to_ui(int world_x, int world_y, int& ui_x, int& ui_y) const override;
+		[[nodiscard]] int agent_frames_in_flight() const override;
 #endif
 
 		[[nodiscard]] std::string_view get_backend_name() const override;
@@ -241,6 +242,8 @@ namespace hb::client
 		static constexpr char gpu_debug_enabled_value = '1';
 		static constexpr std::string_view sdl_hint_enabled = "1";
 		static constexpr int vsync_every_refresh = 1; // SDL_SetRenderVSync: present on every vblank
+		static constexpr std::uint32_t default_frames_in_flight = 2; // SDL_GPU's value when a device is made
+		static constexpr std::uint32_t low_lag_frames_in_flight = 1; // the lowest SDL_SetGPUAllowedFramesInFlight takes
 
 		// shader setup
 		static constexpr std::string_view shader_entry_point = "main";
@@ -710,6 +713,8 @@ namespace hb::client
 		float m_agent_real_mouse_x = 0.0f;
 		float m_agent_real_mouse_y = 0.0f;
 #endif
+		std::uint32_t m_frames_in_flight = default_frames_in_flight; // last applied (HB-0838)
+		bool m_warned_no_frame_cap = false; // the no-GPU-device warning is said once
 		int m_world_scale_mode = 0;        // an SDL_ScaleMode
 		int m_presentation_mode = 0;       // the UI's SDL_RendererLogicalPresentation (always aspect-correct)
 		int m_world_presentation_mode = 0; // the world's: STRETCH under the stretch aspect, else the UI's

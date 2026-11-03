@@ -127,6 +127,33 @@ namespace hb::client
 	{
 	}
 
+	bool application::pump_input(std::vector<event>& events)
+	{
+		bool keep_running = true;
+		events.clear();
+		m_window.poll_events(events);
+		// publish the current modifier state each frame (polled, not event-driven) for held inputs
+		m_game.set_input_modifiers(m_window.current_modifiers());
+		for (event& incoming : events)
+		{
+			// translate mouse positions from window pixels into the 640x480 logical space the game
+			// works in, so hit-testing stays correct under the display scaling
+			if (is_mouse_event(incoming))
+			{
+				m_renderer.window_to_logical(incoming.x, incoming.y, incoming.x, incoming.y);
+			}
+			if (incoming.type == event_type::quit)
+			{
+				keep_running = false;
+			}
+			else
+			{
+				m_game.handle_event(incoming);
+			}
+		}
+		return keep_running;
+	}
+
 	int application::run()
 	{
 		log::info("Helbreath Client {} - {}x{}, renderer: {}",
@@ -200,34 +227,14 @@ namespace hb::client
 			                                journal.enabled(journal_channel::perf_frame));
 			frame_lap lap;
 #endif
-			events.clear();
-			m_window.poll_events(events);
-			// publish the current modifier state each frame (polled, not event-driven) for held inputs
-			m_game.set_input_modifiers(m_window.current_modifiers());
-			for (event& incoming : events)
-			{
-				// translate mouse positions from window pixels into the 640x480 logical space the game
-				// works in, so hit-testing stays correct under the display scaling
-				if (is_mouse_event(incoming))
-				{
-					m_renderer.window_to_logical(incoming.x, incoming.y, incoming.x, incoming.y);
-				}
-				if (incoming.type == event_type::quit)
-				{
-					running = false;
-				}
-				else
-				{
-					m_game.handle_event(incoming);
-				}
-			}
+			running = pump_input(events);
 
 			// re-apply presentation and re-bake fonts on a size or fullscreen change, never while minimized
 			// (see decisions/display-scaling.md)
 			int output_w = 0, output_h = 0;
 			m_renderer.get_output_size(output_w, output_h);
 			const bool fullscreen_now = m_window.is_fullscreen();
-			const bool has_drawable_area = output_w > 0 && output_h > 0 && !m_window.is_minimized();
+			bool has_drawable_area = output_w > 0 && output_h > 0 && !m_window.is_minimized();
 			if (has_drawable_area
 			    && (output_w != last_output_w || output_h != last_output_h || fullscreen_now != last_fullscreen))
 			{
@@ -273,6 +280,16 @@ namespace hb::client
 			lap.split(frame_section::network);
 #endif
 
+			// HB-0838: a second input pass right before the draw, so drags and the cursor use the newest mouse
+			if (running && m_config.graphics.reduce_input_lag)
+			{
+				running = pump_input(events);
+				// a minimize in this pass skips the draw now; a size change re-applies next frame
+				has_drawable_area = has_drawable_area && !m_window.is_minimized();
+#ifdef DEF_CLAUDE_TESTING
+				frame_timing::get().note(frame_mark::late_input_events, static_cast<std::uint32_t>(events.size()));
+#endif
+			}
 			// skip rendering (and presenting) without a real drawable area, or the game would size its
 			// targets off a 0x0 output
 			if (has_drawable_area)

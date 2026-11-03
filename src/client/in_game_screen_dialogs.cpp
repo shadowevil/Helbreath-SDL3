@@ -269,7 +269,8 @@ namespace hb::client
 		                       { send_equip(guid, static_cast<std::uint8_t>(hb::shared::game::equip_position::none)); });
 		// double-clicking a consumable uses it (drink a potion -> heal); the server runs the effect + consumes it.
 		inv->set_use_handler([this](std::uint64_t guid) { send_use_item(guid); });
-		// with a shop open, a double-click sells exactly like dropping the item on the shop (same confirm/picker/refusals)
+		// with a shop open, a double-click sells (or fills the repair slot) exactly like dropping the item on the shop
+		// (same confirm/picker/refusals)
 		inv->set_double_click_handler([this](const drag_payload& payload)
 		                              {
 			                              auto* shop = m_dialogs.find_as<shop_dialog>(dialog_id::shop);
@@ -277,7 +278,7 @@ namespace hb::client
 			                              {
 				                              return false;
 			                              }
-			                              return shop->can_accept_drop(payload, 0, 0) && shop->accept_drop(payload, 0, 0, m_context);
+			                              return shop->accept_bag_double_click(payload, m_context);
 		                              });
 		// the bag is a drop target too: dropping a WORN item (dragged off the Character doll) here unequips it.
 		inv->set_unequip_handler([this](std::uint64_t guid) { send_unequip(guid); });

@@ -21,8 +21,9 @@
 - The game's data files are about 36 MB smaller, mostly from minimap art that was stored twice.
 - High-quality grass draws faster, especially on built-in graphics, and looks exactly the same.
 - Items placed in the alchemy cauldron, attached to a letter or left for repair fade in your bag and can't be touched until they are used or taken back, so they can't be dropped, sold or drunk by mistake. Dropping a stack on the cauldron asks how many to put in; only those are set aside, and the rest of the stack stays usable. The cauldron only fills ingredients you actually carry, Brew waits until you have everything, and the bubbling starts only once the brew really begins. Unknown recipes, and recipes you can't finish with what you carry, show greyed in the recipe book and say "Recipe requirements not met." when picked, and the bowl you're brewing with fades in your bag while the cauldron is open.
-- New Hardware cursor option (Settings, Interface): the mouse pointer stays smooth even when the game's frame rate drops. Off by default.
+- New Hardware cursor option (Settings, Interface): the mouse pointer stays smooth even when the game's frame rate drops. Off by default. Beside it, the new Reduce input lag option makes dragged items, windows and the pointer follow the mouse more closely; best used together with Hardware cursor.
 - Sold stacks in a shop's buy-back list show how many they hold.
+- On a shop's Repair tab, double-click an item in your bag to place it for repair; an item that needs no repair says so instead.
 - A missing ingredient count in alchemy and cooking now shows in red, like other unmet requirements.
 - GM item and creature commands accept long names (such as absolute_magic_protection_potion) instead of calling them invalid.
 - A successful cook, catch or brew now plays the skill-up chime alone; your character's cheer is kept for levelling up.

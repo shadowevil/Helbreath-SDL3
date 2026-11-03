@@ -58,6 +58,7 @@ namespace hb::client
 		                       });
 		shop->set_held_refusal_handler([this](std::uint64_t guid) { static_cast<void>(refuse_held_item(guid, true)); });
 		shop->set_sell_refused_handler([this]() { show_local_notice("world.notice.not_sellable", status_kind::warning); });
+		shop->set_repair_not_needed_handler([this]() { show_local_notice("feed.repair_not_needed", status_kind::warning); });
 		shop->set_buyback_handler([this](int sold_index)
 		                          {
 			                          if (sold_index >= 0 && sold_index < static_cast<int>(m_shop_sold.size()))

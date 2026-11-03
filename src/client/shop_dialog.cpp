@@ -1009,6 +1009,31 @@ namespace hb::client
 		return true;
 	}
 
+	bool shop_dialog::accept_bag_double_click(const drag_payload& payload, screen_context& ctx)
+	{
+		// on the Repair tab a double-click is always the shop's: it never falls through to use or equip
+		const bool repair_page = active_page() == page_repair;
+		if (!can_accept_drop(payload, 0, 0))
+		{
+			return repair_page;
+		}
+		if (repair_page && m_resolve_repair_item)
+		{
+			panel_item item;
+			int cur = 0;
+			int max = 0;
+			if (m_resolve_repair_item(payload.guid, item, cur, max) && (max <= 0 || cur >= max))
+			{
+				if (m_on_repair_not_needed)
+				{
+					m_on_repair_not_needed();
+				}
+				return true;
+			}
+		}
+		return accept_drop(payload, 0, 0, ctx);
+	}
+
 	void shop_dialog::open_sell_confirm(const panel_item& item, int sale_value, std::uint64_t guid)
 	{
 		shop_confirm_spec spec;

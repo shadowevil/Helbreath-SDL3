@@ -605,6 +605,9 @@ namespace hb::client
 			state["mouse_y"] = m_screen_context->mouse_y;
 			state["audio"] = agent_audio_json(m_screen_context->sound);
 			state["memory"] = agent_memory_json(*m_screen_context);
+			// flat, so a wait_for can read them (HB-0838)
+			state["reduce_input_lag"] = m_screen_context->graphics.reduce_input_lag;
+			state["frames_in_flight"] = m_screen_context->target.agent_frames_in_flight();
 		}
 		// the modifier latch as FLAT keys, since a wait_for condition reads only top-level keys
 		state["latch_shift"] = m_agent_modifier_latch.shift;

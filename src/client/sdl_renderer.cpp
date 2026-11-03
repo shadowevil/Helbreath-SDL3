@@ -342,6 +342,26 @@ namespace hb::client
 			{
 				log::warning("swapchain present mode set failed: {}", SDL_GetError());
 			}
+			// HB-0838: fewer frames queued ahead = less input lag; only on a change, since the call stalls the GPU
+			const std::uint32_t wanted_frames =
+				settings.reduce_input_lag ? low_lag_frames_in_flight : default_frames_in_flight;
+			if (wanted_frames != m_frames_in_flight)
+			{
+				if (SDL_SetGPUAllowedFramesInFlight(vsync_device, wanted_frames))
+				{
+					m_frames_in_flight = wanted_frames;
+				}
+				else
+				{
+					log::warning("frames-in-flight set to {} failed: {}", wanted_frames, SDL_GetError());
+				}
+			}
+		}
+		else if (settings.reduce_input_lag && !m_warned_no_frame_cap)
+		{
+			log::warning("reduce input lag: backend '{}' has no GPU device, so only the late input poll applies",
+			             SDL_GetRendererName(m_renderer));
+			m_warned_no_frame_cap = true;
 		}
 
 		// The filter changes only how the world is sampled, never the geometry: the UI is always
@@ -3898,6 +3918,11 @@ namespace hb::client
 		const int wide = m_ui_width > 0 ? m_ui_width : m_logical_width;
 		ui_x = static_cast<int>(std::lround(static_cast<double>(world_x) * wide / m_logical_width));
 		ui_y = world_y;
+	}
+
+	int sdl_renderer::agent_frames_in_flight() const
+	{
+		return gpu_device() != nullptr ? static_cast<int>(m_frames_in_flight) : 0;
 	}
 
 	namespace

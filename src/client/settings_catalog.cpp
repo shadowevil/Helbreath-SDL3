@@ -378,7 +378,7 @@ namespace hb::client::settings_catalog
 			 save_sound},
 		}};
 
-		constexpr std::array<entry, 15> interface_entries{{
+		constexpr std::array<entry, 16> interface_entries{{
 			{setting_id::ui_scale, kind::dropdown, "settings.row_ui_scale", "settings.hint_ui_scale",
 			 section_scaling,
 			 [](const settings_bundle& values) {
@@ -408,6 +408,13 @@ namespace hb::client::settings_catalog
 			 [](const settings_bundle& values) { return setting_value::from_bool(values.graphics.hardware_cursor); },
 			 [](settings_bundle& values, setting_value chosen) { values.graphics.hardware_cursor = chosen.as_bool(); },
 			 save_graphics},
+
+			// the GPU frame cap is set by the renderer re-apply; the main loop reads the extra input poll live
+			{setting_id::reduce_input_lag, kind::toggle, "settings.row_reduce_input_lag", "settings.hint_reduce_input_lag",
+			 section_scaling,
+			 [](const settings_bundle& values) { return setting_value::from_bool(values.graphics.reduce_input_lag); },
+			 [](settings_bundle& values, setting_value chosen) { values.graphics.reduce_input_lag = chosen.as_bool(); },
+			 live_graphics},
 
 			{setting_id::ui_antialiasing, kind::segmented, "settings.row_ui_antialiasing",
 			 "settings.hint_ui_antialiasing", section_scaling,

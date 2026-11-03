@@ -99,6 +99,8 @@ namespace hb::client
 		void set_sell_refused_handler(std::function<void()> handler) { m_on_sell_refused = std::move(handler); }
 		// An item another window holds units of cannot take the repair slot (HB-0834); the owner says so
 		void set_held_refusal_handler(std::function<void(std::uint64_t guid)> handler) { m_on_held_refused = std::move(handler); }
+		// A bag double-click on an item with nothing to repair (full or no durability); the owner says so
+		void set_repair_not_needed_handler(std::function<void()> handler) { m_on_repair_not_needed = std::move(handler); }
 		void set_buyback_handler(std::function<void(int sold_index)> handler) { m_on_buyback = std::move(handler); }
 		void set_buy_handler(std::function<void(int stock_index, int quantity)> handler) { m_on_buy = std::move(handler); }
 		void set_skip_change_handler(std::function<void(bool skip)> handler) { m_on_skip_change = std::move(handler); }
@@ -130,6 +132,9 @@ namespace hb::client
 		// item_drop_target: only the Sell tab accepts a bag item (-> sell it).
 		[[nodiscard]] bool can_accept_drop(const drag_payload& payload, int local_x, int local_y) const override;
 		bool accept_drop(const drag_payload& payload, int local_x, int local_y, screen_context& ctx) override;
+		// A bag double-click: the same as dropping the item here, except the Repair tab refuses an item with nothing
+		// to repair. False when this tab takes no bag item (the click keeps its use/equip meaning).
+		bool accept_bag_double_click(const drag_payload& payload, screen_context& ctx);
 
 	protected:
 		[[nodiscard]] std::vector<std::string> tab_labels() const override;
@@ -287,6 +292,7 @@ namespace hb::client
 		std::vector<int> m_stock_qty; // per-ware buy quantity (parallel to m_stock), default 1
 		std::function<void(std::uint64_t)> m_on_sell;
 		std::function<void()> m_on_sell_refused;
+		std::function<void()> m_on_repair_not_needed;
 		std::function<void(std::uint64_t)> m_on_held_refused;
 		std::function<void(int)> m_on_buyback;
 		std::function<void(int, int)> m_on_buy;

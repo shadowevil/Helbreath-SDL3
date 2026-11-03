@@ -625,6 +625,8 @@ namespace hb::client
 		// UI-logical point, and map_ui_to_world undone (world-logical back to UI-logical).
 		virtual void logical_to_output(int logical_x, int logical_y, int& output_x, int& output_y) const = 0;
 		virtual void map_world_to_ui(int world_x, int world_y, int& ui_x, int& ui_y) const = 0;
+		// HB-0838: the GPU frames-in-flight cap last applied; 0 = no GPU device, so no cap
+		[[nodiscard]] virtual int agent_frames_in_flight() const = 0;
 #endif
 
 		[[nodiscard]] virtual std::string_view get_backend_name() const = 0;

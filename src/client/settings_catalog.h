@@ -73,6 +73,7 @@ namespace hb::client::settings_catalog
 		action_bar_scale,
 		cursor_scale,
 		hardware_cursor,
+		reduce_input_lag,
 		ui_antialiasing,
 		show_minimap,
 		show_stat_values,

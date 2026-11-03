@@ -200,6 +200,8 @@ namespace hb::client
 		float cursor_scale = default_cursor_scale;
 		// the OS draws the cursor at the monitor's refresh rate, whatever the frame rate (HB-0835); off = the game draws it
 		bool hardware_cursor = false;
+		// HB-0838: one frame queued ahead on the GPU, and input polled again just before the frame is drawn
+		bool reduce_input_lag = false;
 	};
 
 	// Writes the defaults when the file is missing. Never throws: a parse failure logs and returns defaults.

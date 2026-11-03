@@ -1,0 +1,21 @@
+{
+  "id": "HB-0838",
+  "summary": "Hardware cursor drag latency: dragged items ride the hardware cursor, dialog drags use the software cursor, optional Reduce input lag toggle",
+  "status": "in_progress",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    7,
+    4
+  ],
+  "author": "user",
+  "created": "2026-11-03T05:00:44Z",
+  "updated": "2026-11-03T05:00:44Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": ""
+}
