@@ -45,6 +45,10 @@ namespace hb::client
 		// own sell-confirm (when not skipped) has already run by the time this terminal handler fires.
 		shop->set_sell_handler([this](std::uint64_t guid)
 		                       {
+			                       if (refuse_held_item(guid))
+			                       {
+				                       return; // another window holds it (HB-0834)
+			                       }
 			                       if (item_bag_quantity(guid) > 1)
 			                       {
 				                       open_sell_quantity(guid);

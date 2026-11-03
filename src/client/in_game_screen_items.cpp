@@ -214,7 +214,7 @@ namespace hb::client
 
 	void in_game_screen::perform_drop(std::uint64_t guid, int quantity)
 	{
-		if (!m_networked)
+		if (!m_networked || refuse_held_item(guid))
 		{
 			return;
 		}
@@ -328,9 +328,9 @@ namespace hb::client
 
 	void in_game_screen::send_equip(std::uint64_t guid, std::uint8_t target_slot)
 	{
-		if (m_player_dead || !m_networked)
+		if (m_player_dead || !m_networked || refuse_held_item(guid))
 		{
-			return; // no equipping while dead
+			return; // no equipping while dead, nor one a window holds
 		}
 		// Gender gate: block a wrong-sex equip before it leaves the bag; the server enforces it too.
 		for (const panel_item& item : m_owned_items)
@@ -394,11 +394,21 @@ namespace hb::client
 		m_context.audio.play(sound_bindings::event("item_place")); // ours only, as above
 	}
 
+	bool in_game_screen::refuse_held_item(std::uint64_t guid)
+	{
+		if (!m_dialogs.broker().reservations().reserved(guid))
+		{
+			return false;
+		}
+		show_local_notice("feed.item_held", status_kind::warning);
+		return true;
+	}
+
 	void in_game_screen::send_use_item(std::uint64_t guid)
 	{
-		if (m_player_dead || !m_networked)
+		if (m_player_dead || !m_networked || refuse_held_item(guid))
 		{
-			return; // no using items while dead
+			return; // no using items while dead, nor one a window holds
 		}
 		// broken gate: a 0-durability item cannot be used until repaired (consumables are indestructible
 		// today, so this future-proofs a wearable-with-use); the server enforces the same rule.
@@ -552,6 +562,10 @@ namespace hb::client
 	void in_game_screen::pick_dye_target(std::uint64_t target_guid)
 	{
 		// a local refusal keeps the pick armed for another try; the server checks the same again
+		if (refuse_held_item(target_guid))
+		{
+			return;
+		}
 		if (target_guid == m_dye_tool_guid)
 		{
 			show_notice(hb::shared::net::notice_code::dye_target_missing);

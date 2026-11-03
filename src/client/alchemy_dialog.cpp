@@ -6,8 +6,7 @@
 #include "renderer.h"
 #include "rich_text.h"
 #include "screen.h" // screen_context
-#include "sound_bindings.h"
-#include "sound_manager.h" // the Brew press's mixing sound
+#include "sound_manager.h" // the buttons' click sounds
 #include "sprite.h"
 #include "ui_colors.h"
 #include "ui_item_row.h" // draw_item_row_icon, draw_stack_count
@@ -54,6 +53,7 @@ namespace hb::client
 			return;
 		}
 		m_close_requested = true;
+		release_bag_items();
 		if (m_actions.close)
 		{
 			m_actions.close(); // a brew in hand is cancelled by the owner
@@ -78,6 +78,43 @@ namespace hb::client
 			m_rise_age = 0.0;
 			m_brewed_since_change = true;
 		}
+		follow_bag();
+	}
+
+	void alchemy_dialog::follow_bag()
+	{
+		if (m_close_requested)
+		{
+			return; // dismissed: what it held is already let go
+		}
+		// a brew in hand keeps its points: the server re-checks the bag at each completion
+		if (!m_view.brewing)
+		{
+			bool emptied = false;
+			for (slot_content& slot : m_slots)
+			{
+				if (slot.item_id != 0 && held_of(slot.item_id) <= 0)
+				{
+					slot = slot_content{};
+					emptied = true;
+				}
+			}
+			if (emptied)
+			{
+				const std::uint32_t book_fill = m_book_fill; // the bag emptied a point, not the player
+				slots_changed();
+				m_book_fill = book_fill;
+			}
+		}
+		m_held_guids.clear();
+		for (const alchemy_view::bag_stack& stack : m_view.reagent_stacks)
+		{
+			if (slot_of_item(stack.item_id) != no_slot)
+			{
+				m_held_guids.push_back(stack.guid);
+			}
+		}
+		hold_bag_items(m_held_guids);
 	}
 
 	// --- slots ---
@@ -216,6 +253,7 @@ namespace hb::client
 	void alchemy_dialog::slots_changed()
 	{
 		m_brewed_since_change = false;
+		m_book_fill = 0; // the player's own change: the points are their mix now
 		if (!m_actions.probe)
 		{
 			return;
@@ -249,16 +287,42 @@ namespace hb::client
 		m_slots.fill(slot_content{});
 		for (std::size_t i = 0; i < recipe->inputs.size() && i < slot_count; ++i)
 		{
+			// only what the bag holds goes on a point (user, 2026-11-02); the book's held / needed shows the rest
+			if (held_of(static_cast<std::uint32_t>(recipe->inputs[i].item.item_id)) <= 0)
+			{
+				continue;
+			}
 			m_slots[i].item_id = static_cast<std::uint32_t>(recipe->inputs[i].item.item_id);
 			m_slots[i].qty = recipe->inputs[i].need;
 			m_slots[i].item = recipe->inputs[i].item;
 		}
 		slots_changed();
+		m_book_fill = recipe->recipe_id; // Brew waits until the bag holds all of it
 	}
 
-	void alchemy_dialog::press_brew(screen_context& ctx)
+	bool alchemy_dialog::can_brew() const
 	{
-		if (m_view.brewing || slots_empty() || !m_actions.brew)
+		if (m_view.brewing || slots_empty())
+		{
+			return false;
+		}
+		// an unknown or uneven mix brews once; a matched recipe brews the count
+		const int brews = exact_match() != nullptr ? m_count.value() : count_min;
+		const bool slots_held = std::ranges::all_of(m_slots, [&](const slot_content& slot)
+		                                            { return slot.item_id == 0 || held_of(slot.item_id) >= slot.qty * brews; });
+		// a recipe picked from the book needs every input held, the ones its points could not take included
+		const auto filled = std::ranges::find_if(m_view.known, [this](const alchemy_recipe_row& row)
+		                                         { return row.recipe_id == m_book_fill; });
+		const bool recipe_held =
+			m_book_fill == 0 || filled == m_view.known.end()
+			|| std::ranges::all_of(filled->inputs, [&](const alchemy_ingredient& input)
+			                       { return held_of(static_cast<std::uint32_t>(input.item.item_id)) >= input.need * brews; });
+		return slots_held && recipe_held;
+	}
+
+	void alchemy_dialog::press_brew()
+	{
+		if (!can_brew() || !m_actions.brew)
 		{
 			return;
 		}
@@ -271,7 +335,7 @@ namespace hb::client
 			}
 		}
 		m_count.commit();
-		ctx.audio.play(sound_bindings::event("craft_potion")); // 1999 E41, "Mixing a potion..."
+		// the mixing sound waits for the server's brew_progress started, so a refused brew stays silent
 		m_actions.brew(exact_match() != nullptr ? m_count.value() : count_min, slots);
 	}
 
@@ -463,10 +527,17 @@ namespace hb::client
 		{
 			m_count.set_value(count_min); // an unknown or uneven mix brews once
 		}
+		// + and Max stop at what the bag can brew (user, 2026-11-02); a running brew keeps its count
+		if (const int high = exact ? brewable(*matched) : count_min; high != m_count_high && !m_view.brewing)
+		{
+			m_count_high = high;
+			m_count.set_range(count_min, high);
+			m_count.commit(); // a typed count past the new top comes down to it
+		}
 		m_count.set_locked(m_view.brewing || !exact);
 		m_count.set_max_enabled(max_available());
-		m_count.set_max_target(exact ? brewable(*matched) : count_min); // Max fills what the bag can brew
-		m_brew.set_enabled(!m_view.brewing && !slots_empty());
+		m_count.set_max_target(m_count_high); // Max fills what the bag can brew
+		m_brew.set_enabled(can_brew());
 		m_clear.set_enabled(!m_view.brewing && !slots_empty());
 		m_count.render(target, ctx.ui_widgets[ui_widgets::steppers]);
 		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
@@ -761,7 +832,7 @@ namespace hb::client
 		{
 			if (activated)
 			{
-				press_brew(ctx);
+				press_brew();
 			}
 			return true;
 		}

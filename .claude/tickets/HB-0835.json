@@ -1,0 +1,24 @@
+{
+  "id": "HB-0835",
+  "summary": "Hardware cursor toggle in Graphics settings (off by default)",
+  "status": "in_progress",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    4,
+    7
+  ],
+  "author": "pm",
+  "created": "2026-11-03T01:14:33Z",
+  "updated": "2026-11-03T01:14:33Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/client/helbreath_game.cpp:473",
+      "src/client/window.cpp:40"
+    ],
+    "tickets": []
+  },
+  "body": "User request 2026-11-02: a Graphics setting \"Hardware cursor\" (OFF by default). When on, the game cursor art is turned into OS cursors (SDL_CreateColorCursor per frame at the current cursor scale, hotspot from the frame pivot, nearest-neighbour/high-sharpness scaling, cached, swapped with SDL_SetCursor) so the OS draws the cursor at monitor refresh, independent of game fps. When off, today's software cursor (helbreath_game.cpp:473, OS cursor hidden in window.cpp:40). Dragged item icons stay game-drawn. Testing builds keep the software cursor in bridge screenshots.\n"
+}

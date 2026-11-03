@@ -1858,6 +1858,11 @@ namespace hb::client
 		}
 		// feed the open inventory window the live bag items + wearer sex each frame (it is a dialog now; its
 		// double-click timer counts down in its own update via the manager).
+		// a held item that left the bag (consumed, dropped, sold) is let go (HB-0834)
+		if (bag_reservations& held = m_dialogs.broker().reservations(); !held.empty())
+		{
+			held.release_absent([this](std::uint64_t guid) { return find_owned_item_by_guid(guid) != nullptr; });
+		}
 		if (auto* inv = m_dialogs.find_as<inventory_dialog>(dialog_id::inventory))
 		{
 			inv->set_items(m_owned_items);

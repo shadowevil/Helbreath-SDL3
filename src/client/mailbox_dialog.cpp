@@ -1620,13 +1620,16 @@ namespace hb::client
 			set_tab_badge(page_inbox, m_badge_shown);
 		}
 
-		// the bag moved: an attachment that left it leaves the letter
+		// the bag moved: an attachment that left it, or that another window took while this one was closed, leaves
+		// the letter (a hold is exclusive, HB-0834)
 		const std::size_t before = m_book.draft().item_guids.size();
 		m_book.prune_draft();
+		std::erase_if(m_book.draft().item_guids, [this](std::uint64_t guid) { return bag_item_held_elsewhere(guid); });
 		if (m_book.draft().item_guids.size() != before || m_write_slots.size() != before)
 		{
 			sync_write_slots();
 		}
+		hold_bag_items(m_book.draft().item_guids); // an attachment stays in the bag, faded, until sent (HB-0834)
 		store_draft();
 
 		// a fresh answer to show (and a send or a take chain to move on)

@@ -187,9 +187,23 @@ namespace hb::client
 			m_alchemy_cache_generation = book_sources;
 			rebuild_alchemy_book();
 		}
+		// the cauldron sees only the reagent stacks no other window holds (a letter's attachment, the repair slot):
+		// they neither fill a point nor count toward a brew, and the window holds (the bag fades) the rest it names
+		const bag_reservations& holds = m_dialogs.broker().reservations();
 		for (const std::uint32_t item_id : m_alchemy.reagent_item_ids)
 		{
-			m_alchemy.held[item_id] = bag_quantity_of(item_id);
+			m_alchemy.held[item_id] = 0;
+		}
+		m_alchemy.reagent_stacks.clear();
+		for (const panel_item& item : m_owned_items)
+		{
+			const auto item_id = static_cast<std::uint32_t>(item.item_id);
+			const bool held_elsewhere = holds.reserved(item.guid) && !holds.held_by(item.guid, dialog_id::alchemy);
+			if (!held_elsewhere && std::ranges::binary_search(m_alchemy.reagent_item_ids, item_id))
+			{
+				m_alchemy.held[item_id] += item.quantity;
+				m_alchemy.reagent_stacks.push_back(alchemy_view::bag_stack{item.guid, item_id});
+			}
 		}
 		const net::profession_skill_entry* skill = profession_entry(alchemy_profession);
 		m_alchemy.skill = skill != nullptr ? skill->skill : 0;
@@ -275,6 +289,8 @@ namespace hb::client
 		switch (progress->state)
 		{
 		case net::brew_state::started:
+			// the gates passed, so this brew's inputs will be spent: only now does the pot bubble (user, 2026-11-02)
+			m_context.audio.play(sound_bindings::event("craft_potion")); // 1999 E41, "Mixing a potion..."
 			m_alchemy.brewing = true;
 			m_alchemy.brews_left = progress->remaining;
 			m_alchemy.brew_seconds = progress->brew_ms / milliseconds_per_second;

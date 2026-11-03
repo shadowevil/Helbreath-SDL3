@@ -113,6 +113,7 @@ namespace hb::client
 			settings.action_bar_scale = graphics.value("action_bar_scale", settings.action_bar_scale);
 			settings.ui_scale = graphics.value("ui_scale", settings.ui_scale);
 			settings.cursor_scale = graphics.value("cursor_scale", settings.cursor_scale);
+			settings.hardware_cursor = graphics.value("hardware_cursor", settings.hardware_cursor);
 		}
 		catch (const std::exception& error)
 		{
@@ -163,6 +164,7 @@ namespace hb::client
 		graphics["action_bar_scale"] = settings.action_bar_scale;
 		graphics["ui_scale"] = settings.ui_scale;
 		graphics["cursor_scale"] = settings.cursor_scale;
+		graphics["hardware_cursor"] = settings.hardware_cursor;
 
 		// read-modify-write inside save_section, so the "game" section (and any other) survives
 		return client_config::save_section(config_path, "graphics", std::move(graphics));

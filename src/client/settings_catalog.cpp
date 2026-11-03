@@ -378,7 +378,7 @@ namespace hb::client::settings_catalog
 			 save_sound},
 		}};
 
-		constexpr std::array<entry, 14> interface_entries{{
+		constexpr std::array<entry, 15> interface_entries{{
 			{setting_id::ui_scale, kind::dropdown, "settings.row_ui_scale", "settings.hint_ui_scale",
 			 section_scaling,
 			 [](const settings_bundle& values) {
@@ -400,6 +400,13 @@ namespace hb::client::settings_catalog
 			 section_scaling,
 			 [](const settings_bundle& values) { return setting_value::from_number(values.graphics.cursor_scale); },
 			 [](settings_bundle& values, setting_value chosen) { values.graphics.cursor_scale = chosen.as_number(); },
+			 save_graphics},
+
+			// read live each frame by the game's cursor draw, so there is nothing to re-apply - just save it
+			{setting_id::hardware_cursor, kind::toggle, "settings.row_hardware_cursor", "settings.hint_hardware_cursor",
+			 section_scaling,
+			 [](const settings_bundle& values) { return setting_value::from_bool(values.graphics.hardware_cursor); },
+			 [](settings_bundle& values, setting_value chosen) { values.graphics.hardware_cursor = chosen.as_bool(); },
 			 save_graphics},
 
 			{setting_id::ui_antialiasing, kind::segmented, "settings.row_ui_antialiasing",

@@ -79,6 +79,8 @@ namespace hb::client
 		{
 			clear_repair_slot();
 		}
+		// the slotted item stays in the bag, faded, while it waits on the anvil (HB-0834)
+		hold_bag_items(std::span<const std::uint64_t>(&m_repair_item.guid, 1)); // an empty slot's 0 holds nothing
 	}
 
 	void shop_dialog::ensure_controls(screen_context& ctx)

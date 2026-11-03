@@ -686,6 +686,9 @@
     <ClCompile Include="splash_screen.cpp">
       <Filter>helbreath\screens</Filter>
     </ClCompile>
+    <ClCompile Include="hardware_cursor.cpp">
+      <Filter>engine\sprites</Filter>
+    </ClCompile>
     <ClCompile Include="sprite.cpp">
       <Filter>engine\sprites</Filter>
     </ClCompile>
@@ -1501,6 +1504,9 @@
     </ClInclude>
     <ClInclude Include="splash_screen.h">
       <Filter>helbreath\screens</Filter>
+    </ClInclude>
+    <ClInclude Include="hardware_cursor.h">
+      <Filter>engine\sprites</Filter>
     </ClInclude>
     <ClInclude Include="sprite.h">
       <Filter>engine\sprites</Filter>

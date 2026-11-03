@@ -188,16 +188,21 @@ namespace hb::client
 			item_art::resolve(target, ctx.item_atlases, item_catalog::inventory_atlas_sprite, item.display_id,
 			                  frame, item_art::color_of_piece(ctx.content, item.item_id, item.color_id));
 		sprite& inventory_icons = *art.art;
-		if (item.max_durability > 0 && item.current_durability == 0)
+		// held by a window (HB-0834): half see-through, as the 1999 bag drew a disabled item (PutTransSprite2)
+		const bool reserved = bag_item_reserved(item.guid);
+		const bool broken = item.max_durability > 0 && item.current_durability == 0;
+		if (broken || reserved)
 		{
 			// broken: the icon reads red until a blacksmith repairs it (equip/use are blocked meanwhile)
-			inventory_icons.draw_tinted(target, art.frame, x, y, ui_colors::item_broken_tint);
+			const color ink = broken ? ui_colors::item_broken_tint : untinted_color;
+			inventory_icons.draw_tinted(target, art.frame, x, y,
+			                            reserved ? ui_colors::at_alpha(ink, ui_colors::item_reserved_alpha) : ink);
 		}
 		else
 		{
 			inventory_icons.draw(target, art.frame, x, y);
 		}
-		if (highlighted)
+		if (highlighted && !reserved)
 		{
 			inventory_icons.draw_tinted_additive(target, art.frame, x, y,
 			                                ui_colors::item_hover_highlight);
@@ -445,7 +450,15 @@ namespace hb::client
 		if (double_click)
 		{
 			m_double_click_timer = 0.0;
-			if (!offer_double_click(hit))
+			// a held item is neither used, equipped nor sold until its window lets it go; the owner says so (HB-0834)
+			if (bag_item_reserved(hit))
+			{
+				if (m_on_held_refused)
+				{
+					m_on_held_refused(hit);
+				}
+			}
+			else if (!offer_double_click(hit))
 			{
 				use_or_equip(hit, ctx);
 			}
@@ -615,8 +628,10 @@ namespace hb::client
 		// the broker resolves the drop; our own can_accept_drop refuses a same-bag move, so "rejected" is a local
 		// reposition, "accepted" means another window (or the world) took it, and "referenced" means a window took
 		// a reference (the cauldron) and the item snaps back to where it was
+		// a held item may still be dragged onto its holder (another reagent unit), but never moves in the bag (HB-0834)
+		const bool held = bag_item_reserved(m_drag_guid);
 		const drag_broker::drop_result result = end_item_drag(ctx);
-		const bool on_panel = m_panel.contains(incoming.x, incoming.y);
+		const bool on_panel = m_panel.contains(incoming.x, incoming.y) && !held;
 		for (panel_item& item : m_items)
 		{
 			if (item.guid != m_drag_guid)
@@ -687,6 +702,10 @@ namespace hb::client
 			widget.slot = static_cast<int>(i);
 			widget.item_id = item.item_id;
 			widget.quantity = item.quantity;
+			if (bag_item_reserved(item.guid))
+			{
+				widget.value = std::string(reserved_widget_value); // held by a window: faded, refused to every other use
+			}
 		}
 	}
 #endif

@@ -36,6 +36,8 @@ namespace hb::client
 		void set_use_handler(std::function<void(std::uint64_t)> handler) { m_on_use = std::move(handler); }
 		// a double-click is offered to the owner first (as the drag payload); returning true consumes it (a shop sale)
 		void set_double_click_handler(std::function<bool(const drag_payload&)> handler) { m_on_double_click = std::move(handler); }
+		// a double-click on an item a window holds (HB-0834) goes here instead: the owner says why nothing happens
+		void set_held_refusal_handler(std::function<void(std::uint64_t)> handler) { m_on_held_refused = std::move(handler); }
 		// the front-most item under a SCREEN point, or 0 (an armed dye picks its target with it; HB-0597)
 		[[nodiscard]] std::uint64_t item_at_screen(int screen_x, int screen_y, screen_context& ctx)
 		{
@@ -93,6 +95,10 @@ namespace hb::client
 		// clamp every resting item; a stored position that moved is sent once through the move handler to persist
 		void clamp_resting_items();
 
+#ifdef DEF_CLAUDE_TESTING
+		static constexpr std::string_view reserved_widget_value = "reserved"; // a held item's slot row (HB-0834)
+#endif
+
 		// placeholder for an item whose display_id the catalog cannot resolve: a small magenta square in its place.
 		static constexpr int missing_icon_size = 8;
 
@@ -126,6 +132,7 @@ namespace hb::client
 		std::function<void(std::uint64_t)> m_on_unequip; // fired when a worn item is dropped here from the doll
 		std::function<void(std::uint64_t)> m_on_use;     // fired when a consumable is double-clicked (use it)
 		std::function<bool(const drag_payload&)> m_on_double_click; // owner override, tried before use/equip
+		std::function<void(std::uint64_t)> m_on_held_refused;       // a held item was double-clicked
 
 		item_hitmask m_item_masks;      // pixel-perfect inventory-icon hit masks, lazily loaded
 		std::uint64_t m_hover_guid = 0; // item under the cursor (highlight), refreshed on each move

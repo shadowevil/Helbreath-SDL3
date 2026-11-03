@@ -125,6 +125,19 @@ namespace hb::client
 		// Zero-sized frame when out of range.
 		[[nodiscard]] hb::shared::sprite_sheet::sprite_frame get_frame(std::size_t frame_index) const;
 
+		// The whole frame resampled to width x height as straight RGBA rows (the same bake a sharp draw uses), for a
+		// consumer outside the renderer such as the OS cursor; empty when sharp mode is off or the size is empty.
+		[[nodiscard]] std::vector<std::uint8_t> resampled_rgba(std::size_t frame_index, int width, int height);
+		// why resampled_rgba can come back empty: sharp mode off, or the atlas pixels no longer kept
+		[[nodiscard]] bool is_sharp() const
+		{
+			return m_resampler != nullptr;
+		}
+		[[nodiscard]] bool has_atlas_pixels() const
+		{
+			return !m_atlas_pixels.empty();
+		}
+
 #ifdef DEF_CLAUDE_TESTING
 		// Live pivot reload (pivot_reload.h): copies only pivot_x / pivot_y from `source` in place. Returns
 		// false, changing nothing, when the frame counts differ.

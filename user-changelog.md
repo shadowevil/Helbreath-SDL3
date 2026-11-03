@@ -20,6 +20,8 @@
 - The poison clouds around poisonous creatures now hang in place instead of floating up.
 - The game's data files are about 36 MB smaller, mostly from minimap art that was stored twice.
 - High-quality grass draws faster, especially on built-in graphics, and looks exactly the same.
+- Items placed in the alchemy cauldron, attached to a letter or left for repair fade in your bag and stay put until they are used or taken back, so they can't be dropped, sold or drunk by mistake. The cauldron only fills ingredients you actually carry, Brew waits until you have everything, and the bubbling starts only once the brew really begins.
+- New Hardware cursor option (Settings, Interface): the mouse pointer stays smooth even when the game's frame rate drops. Off by default.
 - Drinking a potion only makes the gulp sound when it is actually used: a potion refused (a ward already up, still on cooldown) stays silent.
 - Bloodpoppy, redcurrants and blueberries now need more Herbalism skill to pick, and nightshade more still; they sell for more.
 - Old colour copies of flasks, orbs, bottles, tunics and bodices now share one recoloured picture each, keeping their original shading.

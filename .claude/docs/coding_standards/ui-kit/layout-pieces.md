@@ -284,6 +284,33 @@ stack's grouped count in `ui_colors::stack_count` (or `ink`), kit-shadowed, its 
 is the owner's measured width times `scale`. Users: the bag's stack badge, the mailbox attachment slots, the alchemy
 slots (red `ink` when the bag is short).
 
+## Held bag items (HB-0834)
+
+A window that keeps a bag item while the item stays in the bag (a reagent on a star point, a letter's attachment, the
+repair slot) HOLDS it, so the player cannot drop, use, sell, equip, mail or dye it while the window counts on it.
+
+- **API** (`dialog.h`, protected): `hold_bag_items(std::span<const std::uint64_t> guids)` replaces this window's set
+  (0 guids and items another window holds are skipped: a hold is exclusive, first come), `release_bag_items()`,
+  `bag_item_reserved(guid)` (held by any window), `bag_item_held_elsewhere(guid)` (held by another window: leave it
+  out of what this window offers or counts - the cauldron neither fills nor counts a stack a letter holds). The registry is
+  `bag_reservations` (`drag_broker.h`, owned by the broker: `dialog_manager::broker().reservations()`), with
+  `hold`, `release`, `reserved`, `held_by`, `release_absent(in_bag)`, `release_closed(open)`.
+- **Release**: the holder releases it, or the manager releases it when the holder's window closes (each update), or
+  the in-game screen releases it when the item leaves the bag. Re-declare the set every update from the window's own
+  state (cheap; what it names is what it holds), so a slot cleared or an attachment removed lets go at once.
+- **The look**: the bag draws a held item at `ui_colors::item_reserved_alpha` (128, half see-through), the 1999
+  client's `PutTransSprite2` for a disabled item (`(src + dst) / 2`); a broken held item keeps its red at that alpha;
+  no hover highlight. The tooltip still shows.
+- **What is refused**: the bag's double-click (use / equip / shop sale; it goes to `set_held_refusal_handler`, which
+  the screen wires to the `feed.item_held` line); a drag delivers ONLY to the holder (another
+  unit onto the cauldron), never to another window or the world, and never repositions in the bag; the screen's
+  `refuse_held_item(guid)` gate (feed line `feed.item_held`) on use (hotkeys too), equip, drop, sale and the dye pick;
+  the quick potion keys pass a held stack over for the next.
+- **Holders today**: alchemy (the stacks of every type on its points), the mailbox (the draft's attachments), the shop
+  (the repair slot's item). Not holders: the sell confirm and the quantity pickers (modal, so the bag cannot be touched
+  meanwhile), cooking (it names recipes, never a bag item).
+- **Bridge**: a held item's bag `slot` widget reports `value: "reserved"`.
+
 ## Pane insets (HB-0772)
 
 `pane_viewport_inset` (2) is a scrolling pane's viewport in from its border - `two_pane_style::viewport_inset`'s

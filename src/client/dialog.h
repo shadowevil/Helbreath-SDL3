@@ -16,6 +16,7 @@
 #include <limits>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -323,6 +324,12 @@ namespace hb::client
 		[[nodiscard]] bool item_drag_active() const; // the broker has a live drag (any source)
 		// the live drag's item, or nullptr; a drop target lights what the held item could land on (HB-0834)
 		[[nodiscard]] const drag_payload* item_drag_payload() const;
+		// HB-0834: the bag items this window holds (bag_reservations): faded in the bag and refused to every other use.
+		// Replaces this window's set; closing the window releases it.
+		void hold_bag_items(std::span<const std::uint64_t> guids);
+		void release_bag_items();
+		[[nodiscard]] bool bag_item_reserved(std::uint64_t guid) const; // held by any window
+		[[nodiscard]] bool bag_item_held_elsewhere(std::uint64_t guid) const; // held by a window other than this one
 		// Whether the cursor sits over this window's panel, through the UI scale - a drop target lights its cue
 		// with this, since the broker does not notify a target while an item merely hovers.
 		[[nodiscard]] bool cursor_over_panel(screen_context& ctx) const;

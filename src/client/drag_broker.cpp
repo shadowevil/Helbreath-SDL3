@@ -14,6 +14,34 @@
 
 namespace hb::client
 {
+	void bag_reservations::hold(dialog_id owner, std::span<const std::uint64_t> guids)
+	{
+		release(owner);
+		for (const std::uint64_t guid : guids)
+		{
+			// a hold is exclusive: the first window to hold an item keeps it until it lets go
+			if (guid != 0 && !reserved(guid))
+			{
+				m_holds.push_back(hold_entry{owner, guid});
+			}
+		}
+	}
+
+	void bag_reservations::release(dialog_id owner)
+	{
+		std::erase_if(m_holds, [owner](const hold_entry& entry) { return entry.owner == owner; });
+	}
+
+	bool bag_reservations::reserved(std::uint64_t guid) const
+	{
+		return guid != 0 && std::ranges::any_of(m_holds, [guid](const hold_entry& entry) { return entry.guid == guid; });
+	}
+
+	bool bag_reservations::held_by(std::uint64_t guid, dialog_id owner) const
+	{
+		return std::ranges::any_of(m_holds, [&](const hold_entry& entry) { return entry.guid == guid && entry.owner == owner; });
+	}
+
 	void drag_broker::begin_drag(const drag_payload& payload, int grab_offset_x, int grab_offset_y)
 	{
 		m_payload = payload;
@@ -41,7 +69,8 @@ namespace hb::client
 		{
 			return taken;
 		}
-		if (m_world_drop && m_world_drop(payload))
+		const bool held = payload.source_kind == drag_source_kind::bag_slot && m_reservations.reserved(payload.guid);
+		if (!held && m_world_drop && m_world_drop(payload))
 		{
 			return drop_result::accepted;
 		}

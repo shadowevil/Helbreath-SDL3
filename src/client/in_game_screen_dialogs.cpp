@@ -260,6 +260,7 @@ namespace hb::client
 			                              }
 			                              return shop->can_accept_drop(payload, 0, 0) && shop->accept_drop(payload, 0, 0, m_context);
 		                              });
+		inv->set_held_refusal_handler([this](std::uint64_t guid) { static_cast<void>(refuse_held_item(guid)); });
 		// the bag is a drop target too: dropping a WORN item (dragged off the Character doll) here unequips it.
 		inv->set_unequip_handler([this](std::uint64_t guid) { send_unequip(guid); });
 		return inv;

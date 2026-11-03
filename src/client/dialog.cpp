@@ -976,6 +976,32 @@ namespace hb::client
 		return item_drag_active() ? &m_broker->payload() : nullptr;
 	}
 
+	void dialog::hold_bag_items(std::span<const std::uint64_t> guids)
+	{
+		if (m_broker != nullptr)
+		{
+			m_broker->reservations().hold(m_id, guids);
+		}
+	}
+
+	void dialog::release_bag_items()
+	{
+		if (m_broker != nullptr)
+		{
+			m_broker->reservations().release(m_id);
+		}
+	}
+
+	bool dialog::bag_item_reserved(std::uint64_t guid) const
+	{
+		return m_broker != nullptr && m_broker->reservations().reserved(guid);
+	}
+
+	bool dialog::bag_item_held_elsewhere(std::uint64_t guid) const
+	{
+		return bag_item_reserved(guid) && !m_broker->reservations().held_by(guid, m_id);
+	}
+
 	void dialog::cursor_local_point(screen_context& ctx, int& local_x, int& local_y) const
 	{
 		screen_point_local(ctx, ctx.mouse_x, ctx.mouse_y, local_x, local_y);
@@ -1399,7 +1425,12 @@ namespace hb::client
 			{
 				continue; // the cursor is not over this window; try the one behind it
 			}
-			// the cursor is over THIS window - it owns the drop
+			// the cursor is over THIS window - it owns the drop; a held bag item goes to its holder only (HB-0834)
+			if (payload.source_kind == drag_source_kind::bag_slot && m_broker.reservations().reserved(payload.guid)
+			    && !m_broker.reservations().held_by(payload.guid, window->id()))
+			{
+				return drop_result::rejected;
+			}
 			item_drop_target* target = window->as_drop_target();
 			if (target != nullptr && target->can_accept_drop(payload, hx, hy))
 			{
@@ -1998,6 +2029,11 @@ namespace hb::client
 			}
 		}
 		clear_covered_hovers(ctx);
+		// a closed window lets go of the bag items it held (HB-0834)
+		if (!m_broker.reservations().empty())
+		{
+			m_broker.reservations().release_closed([this](dialog_id owner) { return find(owner) != nullptr; });
+		}
 		// open any child dialogs a dialog requested this frame (e.g. a confirm-revert modal). Collect first so
 		// opening does not invalidate the iteration.
 		std::vector<std::unique_ptr<dialog>> spawned;

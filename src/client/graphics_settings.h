@@ -198,6 +198,8 @@ namespace hb::client
 		float ui_scale = default_ui_scale;
 		// user scale of the mouse cursor sprite, applied at render time (the same draw-scale exception).
 		float cursor_scale = default_cursor_scale;
+		// the OS draws the cursor at the monitor's refresh rate, whatever the frame rate (HB-0835); off = the game draws it
+		bool hardware_cursor = false;
 	};
 
 	// Writes the defaults when the file is missing. Never throws: a parse failure logs and returns defaults.

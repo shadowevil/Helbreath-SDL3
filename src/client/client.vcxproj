@@ -236,6 +236,7 @@
     <ClCompile Include="puff_trail.cpp" />
     <ClCompile Include="status_overlays.cpp" />
     <ClCompile Include="splash_screen.cpp" />
+    <ClCompile Include="hardware_cursor.cpp" />
     <ClCompile Include="sprite.cpp" />
     <ClCompile Include="resurrect_offer_dialog.cpp" />
     <ClCompile Include="revive_dialog.cpp" />
@@ -538,6 +539,7 @@
     <ClInclude Include="sound_manager.h" />
     <ClInclude Include="sound_settings.h" />
     <ClInclude Include="splash_screen.h" />
+    <ClInclude Include="hardware_cursor.h" />
     <ClInclude Include="sprite.h" />
     <ClInclude Include="sprite_collection.h" />
     <ClInclude Include="pixel_art_upscaler.h" />

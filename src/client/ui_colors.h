@@ -96,6 +96,10 @@ namespace hb::client::ui_colors
 	// See .claude/design/plans/completed/shop-dialog.md, phase 2a.
 	inline constexpr color item_broken_tint{255, 96, 84, 255};
 
+	// ORIGINAL (HB-0834): a bag item a window holds draws at half alpha. The 1999 bag drew a disabled item
+	// (m_bIsItemDisabled) with PutTransSprite2, whose G_lTransRB2 / G_lTransG2 tables are (src + dst) / 2.
+	inline constexpr std::uint8_t item_reserved_alpha = 128;
+
 	// REMAKE (HB-0408): the HP bar while a poison or burn runs. Poison swaps in the green fill frame; a burn lays that
 	// green frame ADDITIVELY over the red fill (the alpha scales the add) so red + green reads orange. The labels are
 	// additive glows in a lighter shade of each state.

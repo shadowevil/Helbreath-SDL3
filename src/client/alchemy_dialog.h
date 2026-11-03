@@ -54,6 +54,12 @@ namespace hb::client
 		std::uint64_t book_revision = 0;             // bumped by every known_recipes
 		int skill = 0;
 		std::unordered_map<std::uint32_t, int> held; // item_id -> units in the bag, for the slots and the book
+		struct bag_stack
+		{
+			std::uint64_t guid = 0;
+			std::uint32_t item_id = 0;
+		};
+		std::vector<bag_stack> reagent_stacks; // the bag's reagent stacks: the window holds those its slots name
 		bool brewing = false;
 		double brew_elapsed_seconds = 0.0;
 		double brew_seconds = 0.0;
@@ -203,13 +209,15 @@ namespace hb::client
 		[[nodiscard]] bool is_reagent(std::uint32_t item_id) const;
 		[[nodiscard]] const alchemy_recipe_row* exact_match() const; // the known recipe the slots equal, types and counts
 		[[nodiscard]] bool max_available() const; // the Max button is live: a recipe matches and no brew runs
+		[[nodiscard]] bool can_brew() const; // the bag holds every slot's units for the chosen count, no brew runs
 		[[nodiscard]] const alchemy_recipe_row* selected_recipe() const;
 		[[nodiscard]] int slot_icon_side(screen_context& ctx, const slot_content& slot) const;
 
 		void add_unit(std::uint32_t item_id, int target_slot);
 		void slots_changed();
 		void clear_slots();
-		void press_brew(screen_context& ctx);
+		void follow_bag(); // a point whose item left the bag empties; the window holds the stacks its points name
+		void press_brew();
 		void rebuild_book(screen_context& ctx);
 		void refresh_need_lines(screen_context& ctx);
 		void place_rows();
@@ -280,6 +288,9 @@ namespace hb::client
 		bool m_brewed_since_change = false;
 
 		count_stepper m_count;
+		int m_count_high = count_max; // the stepper's top: what the bag can brew of the matched recipe
+		std::vector<std::uint64_t> m_held_guids; // the bag stacks the window holds, rebuilt each update
+		std::uint32_t m_book_fill = 0; // the recipe the book last filled the points with; 0 once the player changes them
 		kit_button m_brew{ui_widgets::button_width::m, kit_button_role::primary};
 		kit_button m_clear{ui_widgets::button_width::m};
 		bool m_close_requested = false;

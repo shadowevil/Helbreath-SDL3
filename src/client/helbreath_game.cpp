@@ -451,6 +451,8 @@ namespace hb::client
 	void helbreath_game::close_network()
 	{
 		m_screen_manager.close_network();
+		// SDL_Quit frees the window's cursors, so ours go while SDL is still up
+		m_hardware_cursor.release();
 	}
 
 	void helbreath_game::render(renderer& target, double interpolation_alpha)
@@ -471,6 +473,18 @@ namespace hb::client
 
 		// the game cursor above interactive screens (the OS cursor is hidden; passive screens opt out)
 		const bool draw_cursor = m_screen_manager.cursor_visible() && m_screen_context.has_value();
+		const bool hardware_enabled = m_screen_context.has_value() && m_screen_context->graphics.hardware_cursor;
+		const bool want_hardware = draw_cursor && hardware_enabled && !m_hardware_cursor.failed();
+		if (!hardware_enabled)
+		{
+			// switched off: the OS cursor is hidden and the built cursors are freed (a failure is forgotten)
+			m_hardware_cursor.release();
+		}
+		else if (!draw_cursor)
+		{
+			// a passive screen only hides it; the built cursors stay for the return
+			m_hardware_cursor.hide();
+		}
 		if (draw_cursor)
 		{
 			// the active screen picks the frame; the HD-baked art draws at the user's cursor_scale (a sanctioned
@@ -490,18 +504,30 @@ namespace hb::client
 			if (target.cursor_overlay_rect(cursor_piece.logical_width(), cursor_piece.logical_height(),
 			                               cursor_scale, cursor_box))
 			{
+				// the software box's corner sits at the pointer; a centred frame shifts it back by its hotspot
+				int hotspot_x = 0;
+				int hotspot_y = 0;
 				if (center_cursor)
 				{
-					cursor_box.x -= cursor_hotspot(cursor_piece.pivot_x, cursor_piece.width, cursor_box.width);
-					cursor_box.y -= cursor_hotspot(cursor_piece.pivot_y, cursor_piece.height, cursor_box.height);
+					hotspot_x = cursor_hotspot(cursor_piece.pivot_x, cursor_piece.width, cursor_box.width);
+					hotspot_y = cursor_hotspot(cursor_piece.pivot_y, cursor_piece.height, cursor_box.height);
+					cursor_box.x -= hotspot_x;
+					cursor_box.y -= hotspot_y;
 				}
-				target.begin_overlay();
-				cursor_sprite.draw_scaled(target, cursor_frame, cursor_box);
-				target.end_overlay();
+				// the OS draws it at the monitor's rate (HB-0835); a failed build falls through to the software draw
+				if (!want_hardware || !m_hardware_cursor.show(cursor_sprite, cursor_frame, cursor_box.width,
+				                                              cursor_box.height, hotspot_x, hotspot_y))
+				{
+					target.begin_overlay();
+					cursor_sprite.draw_scaled(target, cursor_frame, cursor_box);
+					target.end_overlay();
+				}
 			}
 			else
 			{
-				// the output cannot be queried: fall back to the clamped logical position
+				// the output cannot be queried: fall back to the clamped logical position, and hide an OS cursor shown
+				// on an earlier frame so the two never show at once
+				m_hardware_cursor.hide();
 				const int cursor_w = static_cast<int>(cursor_piece.logical_width() * cursor_scale + round_to_nearest);
 				const int cursor_h = static_cast<int>(cursor_piece.logical_height() * cursor_scale + round_to_nearest);
 				const int cx = center_cursor
