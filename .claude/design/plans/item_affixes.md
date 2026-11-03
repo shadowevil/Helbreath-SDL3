@@ -219,7 +219,9 @@ Boot validation (server faults, as `unresolved_effects`):
    - Every entry failing = no affix, a normal outcome. At most one affix, always (D5).
    - Effective chance of entry k = its chance x the product of (1 - chance) over every rarer entry; no affix = the
      product of (1 - chance) over all entries. Example: Ancient 0.01, Sharp 0.10, Poisonous 0.30 gives 1.00%,
-     9.90% and 26.73%, none 62.37%. An entry at 1.0 ends the walk: nothing after it can roll, and none is 0%.
+     9.90% and 26.73%, none 62.37%. An entry at 1.0 rolls last (ascending order) and always succeeds, so the item can never come out without an
+     affix: none is 0%. That is a valid way to author a guaranteed affix (user, 2026-11-03: "if the last affix is 1.0,
+     that means it can never be normal"). Only a second 1.0 entry is unreachable (ties go by id).
 2. The affix: pick a tier by weight, then a roll POSITION per value (sect. 6), never a baked number.
 3. The item is never rolled again: the roll happens once, when the copy is dropped or created.
 
@@ -449,7 +451,7 @@ change, so the client parser moves in the same change). Mutual exclusion stays t
   description at a tier's low/high), a Store page (entries listed in roll order, rarest first; each chance typed as a
   fraction or a percent and shown as both - "0.2500 (25%)" - with its EFFECTIVE chance beside it (authored x the
   product of (1 - chance) of every rarer entry, sect. 5) and the overall "no affix" chance; it refuses a value
-  outside 0-1 or with more than four decimals, and warns when an entry at 1.0 leaves later entries unreachable), and an `affix_store_id` picker on the item page (only for weapons,
+  outside 0-1 or with more than four decimals, and notes a 1.0 entry as "always rolls an affix", and warns only when two entries at 1.0 leave the later one unreachable), and an `affix_store_id` picker on the item page (only for weapons,
   armor, shields). Forge state stays in the Forge's files; game truth is the DB.
 - **`forge_schema_check.py`** gains: `affix_kind`, the `item_classes` bits, the affix-capable `item_effect` subset and
   its per-kind value contract, store and affix id lists, the `affixes` named-column map, `affixes.color_id` against
