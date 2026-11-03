@@ -114,6 +114,7 @@ namespace hb::client::ui_colors
 	// an item-set bonus row: lit while the set is complete on the wearer, dim until then
 	inline constexpr color set_bonus_active = dialog_good;
 	inline constexpr color set_bonus_inactive = checkbox_ink_disabled;
+	inline constexpr color recipe_row_unavailable = checkbox_ink_disabled; // a recipe that cannot be brewed now
 
 	// REMAKE: the chat channels (.claude/design/plans/completed/chat_system.md). Faction is one red for both
 	// sides (told apart by tag text), with a saturation lift for your own lines.

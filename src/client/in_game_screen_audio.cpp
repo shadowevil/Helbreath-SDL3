@@ -49,8 +49,8 @@ namespace hb::client
 			m_context.audio.play(sound_bindings::event("failure"));
 			return;
 		}
+		// the mastery-up sting alone: the cheer is kept for levelling up (user, 2026-11-02)
 		m_context.audio.play(sound_bindings::event("success"));
-		play_sound_at(m_player, sound_bindings::character(sound_bindings::character_sound::cheer, m_player.look().sex));
 	}
 
 	void in_game_screen::update_object_loops()

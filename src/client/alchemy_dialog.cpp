@@ -808,15 +808,17 @@ namespace hb::client
 			const int skill_x = line.trail(m_skill_widths[index], row_icon_gap);
 			const bool unknown = index >= known;
 			label.draw_text_shadowed(target, m_skill_texts[index], skill_x, line.centre_y(label.get_line_height()),
-			                         unknown ? ui_colors::panel_hint : ui_colors::panel_body, ui_colors::text_shadow);
+			                         unknown ? ui_colors::recipe_row_unavailable : ui_colors::panel_body,
+			                         ui_colors::text_shadow);
 			if (unknown)
 			{
+				// an unknown recipe greys like an unbrewable one (user, 2026-11-02)
 				draw_item_slot(target, icon, item_slot_state::empty);
 				const std::string_view mark = lang::get("alchemy.unknown_mark");
 				bold.draw_text_shadowed(target, mark, icon.x + (icon.width - m_mark_width) / 2,
-				                        icon.y + (icon.height - bold.get_line_height()) / 2, ui_colors::panel_hint,
-				                        ui_colors::text_shadow);
-				line.draw_name(target, label, lang::get("alchemy.unknown_recipe"), ui_colors::panel_hint);
+				                        icon.y + (icon.height - bold.get_line_height()) / 2,
+				                        ui_colors::recipe_row_unavailable, ui_colors::text_shadow);
+				line.draw_name(target, label, lang::get("alchemy.unknown_recipe"), ui_colors::recipe_row_unavailable);
 				continue;
 			}
 			const alchemy_recipe_row& recipe = m_view.known[index];
@@ -825,7 +827,7 @@ namespace hb::client
 			draw_item_row_icon(target, ctx, icon, recipe.output, ctx.wearer_sex,
 			                   icon_options{false, complete ? 1.0f : unavailable_icon_opacity});
 			line.draw_name(target, label, recipe.name,
-			               !complete                                      ? ui_colors::checkbox_ink_disabled
+			               !complete                                      ? ui_colors::recipe_row_unavailable
 			               : m_view.skill >= recipe.required_skill ? ui_colors::panel_body
 			                                                       : ui_colors::panel_hint);
 		}

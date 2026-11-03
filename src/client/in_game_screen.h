@@ -2063,7 +2063,7 @@ namespace hb::client
 		void play_swing_sound(const hb::shared::net::attack_event& event, const hb::shared::game::entity* attacker,
 		                      const remote_entity* attacker_remote);
 		// HB-0715: a menu-type profession action's result (a cook, a catch; not a mining or woodcutting swing),
-		// 1999's rule: success = E23 + the cheer by sex, failure = E24
+		// success = E23 (the mastery-up sting; the cheer is level-up only), failure = E24
 		void play_profession_result(bool succeeded);
 		// HB-0715: the object_sounds.json loops: started at each bound object in hearing range, stopped past it,
 		// on depletion and when the object leaves
