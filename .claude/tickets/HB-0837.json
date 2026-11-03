@@ -1,7 +1,7 @@
 {
   "id": "HB-0837",
   "summary": "Shop repair: double-click a bag item to place it in the repair slot; refuse with a feed message when it needs no repair",
-  "status": "in_progress",
+  "status": "done",
   "severity": "low",
   "owner_area": "client",
   "target_patch": "next",
@@ -11,9 +11,11 @@
   ],
   "author": "user",
   "created": "2026-11-03T04:50:19Z",
-  "updated": "2026-11-03T04:50:19Z",
+  "updated": "2026-11-03T05:19:32Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "1ca2b64b"
+    ],
     "files": [],
     "tickets": []
   },
