@@ -3468,20 +3468,20 @@ namespace hb::client
 				// HP / MP value text: the true value, additive and right-aligned at the bar's far right.
 				if (m_context.game.show_stat_values)
 				{
-					const auto draw_bar_value = [&](int local_y, int current, int maximum)
+					const auto draw_bar_value = [&](int local_y, int current, int maximum, lang::fraction_text& fraction)
 					{
 						if (maximum <= 0)
 						{
 							return;
 						}
-						const std::string text = format_stat_value(current, maximum, m_context.game.stat_format);
+						const std::string text = format_stat_value(current, maximum, m_context.game.stat_format, fraction);
 						const rect anchor{hud_x + hud_hp_x, hud_y + local_y, hud_bar_h_w - bar_number_right_margin,
 						                  hud_bar_h_h};
 						draw_hud_number(target, t, anchor, hud_number_align::right, text, font_face::general_bold,
 						                bar_number_px, ui_colors::hud_bar_number, true);
 					};
-					draw_bar_value(hud_hp_y, m_vitals.hp, m_vitals.max_hp);
-					draw_bar_value(hud_mp_y, m_vitals.mp, m_vitals.max_mp);
+					draw_bar_value(hud_hp_y, m_vitals.hp, m_vitals.max_hp, m_hp_fraction);
+					draw_bar_value(hud_mp_y, m_vitals.mp, m_vitals.max_mp, m_mp_fraction);
 				}
 
 				// stamina / hunger vertical fills, clipped bottom-to-top
@@ -3593,7 +3593,7 @@ namespace hb::client
 				if (m_context.game.show_exp_value)
 				{
 					const std::string text = format_exp_value(m_vitals.experience, m_vitals.experience_next,
-					                                          m_context.game.exp_format);
+					                                          m_context.game.exp_format, m_exp_fraction);
 					const int gh = static_cast<int>(hud.get_frame(exp_fill_frame).logical_height());
 					const rect anchor{exp_left, layer_y, hud_exp_w, gh}; // centre on the bar's midline
 					draw_hud_number(target, t, anchor, hud_number_align::centred, text, font_face::general_bold,

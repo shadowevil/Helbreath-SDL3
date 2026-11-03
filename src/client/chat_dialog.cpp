@@ -579,7 +579,7 @@ namespace hb::client
 			                                           line.channel == line_channel::whisper);
 			// the stamp leads the first row only: a continuation row can never pass for a fresh line
 			draw_chat_stamp(target, face_set.body, m_row_pitch, line.time, area.x + log_pad_x, line_top,
-			                ui_colors::bubble_time, ui_colors::text_shadow);
+			                ui_colors::secondary_ink, ui_colors::text_shadow);
 			for (std::size_t row = 0; row < line.cached->laid.rows.size(); ++row)
 			{
 				draw_chat_row(target, line.cached->laid, row, rich, face_set.body, m_row_pitch,

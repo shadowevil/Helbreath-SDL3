@@ -154,7 +154,6 @@ namespace hb::client
 		static constexpr int line_gap = 4;
 		static constexpr int control_gap = 6;
 		static constexpr int field_w = 30;
-		static constexpr int field_h = 20;
 		static constexpr int band_pad = 3;
 		static constexpr int row_h = 22;
 		static constexpr int row_pad_x = 4;
@@ -286,8 +285,7 @@ namespace hb::client
 		face_stamp m_line_stamp;
 		face_stamp m_slot_stamp;
 		progress_bar_layout m_bar{};
-		int m_bar_brews = unbuilt;
-		std::string m_bar_label;
+		craft_progress m_progress;
 
 		// the brew's animation
 		double m_clock = 0.0;

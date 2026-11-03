@@ -4,6 +4,7 @@
 #include "ui_slots.h" // ui_widgets::interaction_indicator_frame_count - the indicator cycle length
 #include "camera.h"
 #include "chat_overlay.h"
+#include "lang.h" // lang::fraction_text - the HUD bars' read-outs
 #include "social_book.h" // the friends and ignore lists the chat dialog's Social tab reads (HB-0563)
 #include "mail_book.h"   // the inbox, the letter being read and the one being written (HB-0605)
 #include "mail_icons.h"  // the mail sender icons (HB-0605)
@@ -803,10 +804,11 @@ namespace hb::client
 
 		// The HP/MP bar value text: the current value formatted per the player's chosen stat_value_format. Drawn
 		// additively, right-aligned at the bar's far right (stationary - it shows the true value, not the eased fill).
-		static std::string format_stat_value(int current, int maximum, stat_value_format mode);
+		static std::string format_stat_value(int current, int maximum, stat_value_format mode, lang::fraction_text& fraction);
 
 		// The exp-bar text per exp_value_format; at the level cap (next == 0) every format reads "Max".
-		static std::string format_exp_value(std::uint64_t current, std::uint64_t next, exp_value_format mode);
+		static std::string format_exp_value(std::uint64_t current, std::uint64_t next, exp_value_format mode,
+		                                    lang::fraction_text& fraction);
 
 		static constexpr int tile_pixels = hb::shared::game::tile_pixels; // shorthand
 		// Base ground render radius in tiles at zoom 1; reaches past every view corner (user: radial, 14 tiles).
@@ -2586,6 +2588,10 @@ namespace hb::client
 			int level = 1;
 		};
 		vitals m_vitals;
+		// the HUD bars' "a / b" read-outs, rebuilt only when a number moves
+		lang::fraction_text m_hp_fraction;
+		lang::fraction_text m_mp_fraction;
+		lang::fraction_text m_exp_fraction;
 		// The seven attributes and point pool (world entry, stats_updated) plus the limits world_rules streams.
 		// Placeholders for the server's stat and combat config until world_rules streams the real values.
 		static constexpr int placeholder_stat_cap = 200;

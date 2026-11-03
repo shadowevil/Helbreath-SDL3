@@ -500,6 +500,11 @@ namespace hb::client
 		ui_colors::mastery_bar_fill_bottom, ui_colors::mastery_bar_highlight, ui_colors::mastery_bar_sub_progress,
 		ui_colors::mastery_bar_readout};
 
+	// the craft bar's colours: the mastery bar's, under a role name that fits a progress that is not mastery
+	inline constexpr progress_bar_palette craft_bar_palette = mastery_bar_palette;
+	// draw_progress_bar's sub_fraction for "no sub line"
+	inline constexpr double no_sub_progress = -1.0;
+
 	[[nodiscard]] int progress_bar_height(progress_bar_size size);
 
 	// Where a bar lands in a row, measured once (the readout's widest text sets its column).
@@ -527,7 +532,22 @@ namespace hb::client
 	// `readout_font` and the palette's readout colour.
 	void draw_progress_bar(renderer& target, const progress_bar_layout& bar, double fraction,
 	                       const progress_bar_palette& palette, font* readout_font = nullptr,
-	                       double sub_fraction = -1.0, std::string_view centre_label = {});
+	                       double sub_fraction = no_sub_progress, std::string_view centre_label = {});
+
+	// A timed craft's bar (cooking, brewing): elapsed / total across the track, with an "n left" label rebuilt only when
+	// the count changes. The caller measures the bar (measure_labelled_progress_bar or measure_progress_bar).
+	class craft_progress
+	{
+	public:
+		// `left_key` is the lang template taking the crafts left; `running` false draws the bar empty and unlabelled
+		void draw(renderer& target, const progress_bar_layout& bar, font& label_font, bool running, int crafts_left,
+		          double elapsed_seconds, double total_seconds, std::string_view left_key);
+
+	private:
+		static constexpr int idle_key = -1; // the count key while no craft runs
+		int m_key = idle_key;
+		std::string m_label;
+	};
 
 	// HB-0772: a list's meter row - one bar, measured once against the shared row width with the row at (0, 0), then
 	// moved onto each row at draw (track and readout alike).

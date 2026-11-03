@@ -156,4 +156,9 @@ namespace hb::client::lang
 		return fill(get(id), std::span<const std::string_view>(arguments.begin(), arguments.size()));
 	}
 
+	std::string fraction(std::int64_t numerator, std::int64_t denominator)
+	{
+		return format("world.fraction", {std::to_string(numerator), std::to_string(denominator)});
+	}
+
 } // namespace hb::client::lang

@@ -3,6 +3,7 @@
 #include "content_box.h" // kit_button
 #include "dialog.h"
 #include "ui_count_stepper.h"
+#include "ui_text_memo.h" // face_stamp
 
 #include <cstddef>
 #include <functional>
@@ -48,7 +49,6 @@ namespace hb::client
 
 		// panel geometry, shared by on_open (fitting) and layout_page (placing) so the two never drift apart
 		static constexpr int field_w = 60;
-		static constexpr int field_h = 20;
 		// vertical rhythm - the rows stack top to bottom with these gaps; the sum is the content height
 		static constexpr int pad_y = 6;
 		static constexpr int gap_prompt_field = 6;
@@ -64,6 +64,9 @@ namespace hb::client
 		rich_text::paragraph m_body;
 		std::string m_confirm_label;
 		int m_max = 1;
+		std::string m_range_text; // "1 - <max>", built in configure
+		int m_range_width = 0;
+		face_stamp m_range_stamp; // the width was measured in this face bake
 		int m_content_h = placeholder_content_h; // computed in on_open to fit the rows; drives page_content_height + the panel size
 
 		count_stepper m_count; // the numeric field between its -/+ studs

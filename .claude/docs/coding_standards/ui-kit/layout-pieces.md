@@ -62,7 +62,9 @@ columns.
   (`ui_colors::item_slot_round_hot_*`), so the art under it shows through: the alchemy star points while a reagent
   is dragged.
 - `item_row` (`ui_item_row.h`): `draw(target, ctx, card, item, wearer_sex, hovered, name_right, wash, show_subtitle,
-  name_ink)` draws the card, the icon, the name cut with "..." at `name_right` and the subtitle. A selectable list
+  name_ink, show_stack_count)` draws the card, the icon, the name cut with "..." at `name_right` and the subtitle.
+  `show_stack_count = true` also draws `item.quantity` (above 1) on the icon's foot with `draw_stack_count`, its text
+  and width memoised per quantity (HB-0836; the shop). A selectable list
   passes `row_list::state_of(i)` as `wash` (hovered / selected take the hover border and the row wash);
   `show_subtitle = false` leaves the second line to the owner (the cooking card's inputs line, at
   `second_line_top(card, name_font_height)`); `name_ink` dims a name; `text_x(card)`, `text_top(card)` and
@@ -282,7 +284,7 @@ with a cooldown (a skill) uses the same. The countdown over an icon is `fill_pie
 `ui_item_row.h`: `draw_stack_count(target, face, count, scaled_width, right, top, scale = 1, ink = stack_count)` - an item
 stack's grouped count in `ui_colors::stack_count` (or `ink`), kit-shadowed, its right edge at `right`; `scaled_width`
 is the owner's measured width times `scale`. Users: the bag's stack badge, the mailbox attachment slots, the alchemy
-slots (red `ink` when the bag is short).
+slots (red `ink` when the bag is short), and the shop's cards through `item_row::draw(..., show_stack_count)`.
 
 ## Held bag items (HB-0834)
 

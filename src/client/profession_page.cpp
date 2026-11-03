@@ -209,7 +209,7 @@ namespace hb::client
 		ctx.dialog_font_regular.draw_text(target, text.name, row.x + row_pad_x, row.y + (row.height - m_name_line) / 2,
 		                                  ui_colors::panel_body);
 		// the labelled mastery bar beside the name, moved onto this row, the skill centred inside (progress-bar.md)
-		draw_progress_bar(target, m_row_meter.on_row(row), text.fraction, mastery_bar_palette, &ctx.dialog_font_label, -1.0,
+		draw_progress_bar(target, m_row_meter.on_row(row), text.fraction, mastery_bar_palette, &ctx.dialog_font_label, no_sub_progress,
 		                  text.skill_line);
 	}
 

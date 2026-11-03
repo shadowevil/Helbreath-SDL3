@@ -548,7 +548,8 @@ namespace hb::client
 		const int name_right = (price_w > 0 || (costs != nullptr && !costs->empty()))
 		                           ? chips_left + cost_chip_gap - name_price_gap
 		                           : item_row::inner_right(card);
-		m_item_row.draw(target, ctx, card, item, m_wearer_sex, card_hovered, name_right);
+		m_item_row.draw(target, ctx, card, item, m_wearer_sex, card_hovered, name_right, row_state::normal, true,
+		                ui_colors::shop_name, true);
 
 		gold_price::draw(target, ctx, price_x, item_row::text_top(card), display_price, affordable);
 		if (costs != nullptr)
@@ -763,10 +764,15 @@ namespace hb::client
 				area.width, y, ui_colors::shop_name);
 			y += ctx.dialog_font_bold.get_line_height() + repair_line_gap;
 			// durability, red when broken (0)
-			const std::string dur = std::to_string(m_repair_cur) + " / " + std::to_string(m_repair_max);
-			small_font.draw_text_centered(target, dur, area.x, area.width, y,
-			                              m_repair_cur == 0 ? ui_colors::requirement_unmet
-			                                                : ui_colors::shop_durability_ok);
+			const std::string& durability = m_repair_durability.get(m_repair_cur, m_repair_max);
+			if (durability != m_repair_durability_seen || !m_repair_durability_stamp.current(small_font))
+			{
+				m_repair_durability_seen = durability;
+				m_repair_durability_width = small_font.measure_text(durability);
+				m_repair_durability_stamp.take(small_font);
+			}
+			small_font.draw_text(target, durability, area.x + (area.width - m_repair_durability_width) / 2, y,
+			                     m_repair_cur == 0 ? ui_colors::requirement_unmet : ui_colors::shop_durability_ok);
 			y += small_font.get_line_height() + repair_line_gap;
 			// the repair cost, red when the player can't afford it
 			const int cost = repair_cost();

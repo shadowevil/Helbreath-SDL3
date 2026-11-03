@@ -172,7 +172,9 @@ count).
   not re-clamp the typed value), `set_value(v)` (clamps), `value()` (empty reads as `low`), `commit()` (Enter), `set_locked`
   (studs inert, field still editable: a craft in hand).
 - Lay out: `place(field_rect)` (the studs flank it at `stud_size` / `stud_gap`); `count_stepper::group_width(field_w)`
-  is the whole group's width for centring or sizing.
+  is the whole group's width for centring or sizing. `place_centred(area, y, field_w)` seats the group (Max included)
+  centred across `area`; `place_group(group_x, y, field_w)` seats it from a left edge. Both use the one
+  `count_stepper::field_height` (HB-0836); a window never repeats the stud arithmetic.
 - Events: `handle_event(event, modifiers, audio)` routes the studs (release-inside step) and the field's pointer (press focuses, move
   extends a drag-select); `handle_key(event)` forwards a key / typed character; `update(dt)` blinks the caret.
 - Focus: `focus()`, `release_focus()`, `focused()`; a window that lets go of a press elsewhere also overrides
@@ -184,8 +186,7 @@ count).
 
 ```cpp
 // cooking_dialog: one member, the Max button beside it
-m_count.place(rect{group_x + count_stepper::stud_size + count_stepper::stud_gap, row_y, field_w, field_h});
-m_max.place(group_x + count_stepper::group_width(field_w) + max_gap, row_y);
+m_count.place_centred(footer, row_y, field_w); // studs and Max included
 const int amount = m_count.value();
 ```
 

@@ -87,7 +87,7 @@ namespace hb::client
 
 	void item_row::draw(renderer& target, screen_context& ctx, const rect& card, const panel_item& item,
 	                    int wearer_sex, bool hovered, int name_right, row_state wash,
-	                    bool show_subtitle, const color& name_ink) const
+	                    bool show_subtitle, const color& name_ink, bool show_stack_count) const
 	{
 		const bool lit = hovered || wash != row_state::normal;
 		draw_pane_box(target, card, ui_colors::card_fill, lit ? ui_colors::card_border_hover : ui_colors::card_border);
@@ -101,6 +101,20 @@ namespace hb::client
 
 		font& name_font = ctx.dialog_font_bold;
 		font& small_font = ctx.dialog_font_label;
+		if (show_stack_count && item.quantity > 1)
+		{
+			// right-aligned to the icon box's foot, like the bag's and the mail slots' counts
+			const count_label& count = m_counts.get(small_font, item.quantity, {},
+			                                        [&]
+			                                        {
+				                                        std::string text = item_text::grouped_number(item.quantity);
+				                                        const int width = small_font.measure_text(text);
+				                                        return count_label{std::move(text), width};
+			                                        });
+			draw_stack_count(target, small_font, count.text, static_cast<float>(count.width),
+			                 static_cast<float>(icon_area.x + icon_dim),
+			                 static_cast<float>(icon_area.y + icon_dim - small_font.get_line_height()));
+		}
 		const int left = text_x(card);
 		// the name, localized like the tooltip and cut so it never runs under what the owner draws on the right
 		const std::string& name =

@@ -39,7 +39,7 @@ namespace hb::client
 		const hb::shared::sprite_sheet::sprite_frame pot = ctx.ui_widgets[ui_widgets::alchemy_cauldron].get_frame(0);
 		const int controls_w = controls_width();
 		m_left_w = std::max(static_cast<int>(pot.logical_width()), controls_w);
-		const int controls_h = std::max(field_h, m_brew.frame_size().height);
+		const int controls_h = std::max(count_stepper::field_height, m_brew.frame_size().height);
 		m_content_w = m_left_w + column_gap + book_width;
 		m_content_h = pot.logical_height() + line_gap + ctx.dialog_font_label.get_line_height() + line_gap + controls_h;
 		set_content_size(m_content_w, m_content_h, ctx);
@@ -437,10 +437,9 @@ namespace hb::client
 
 	void alchemy_dialog::place_controls()
 	{
-		const int controls_h = std::max(field_h, m_brew.frame_size().height);
+		const int controls_h = std::max(count_stepper::field_height, m_brew.frame_size().height);
 		const int x = m_area.x + (m_left_w - controls_width()) / 2;
-		m_count.place(rect{x + count_stepper::stud_size + count_stepper::stud_gap,
-		                   m_controls_y + (controls_h - field_h) / 2, field_w, field_h});
+		m_count.place_group(x, m_controls_y + (controls_h - count_stepper::field_height) / 2, field_w);
 		const int brew_x = x + count_stepper::group_width_with_max(field_w) + control_gap;
 		m_brew.place(brew_x, m_controls_y + (controls_h - m_brew.frame_size().height) / 2);
 		m_clear.place(brew_x + m_brew.frame_size().width + control_gap,
@@ -684,7 +683,7 @@ namespace hb::client
 				const bool short_of = held_of(slot.item_id) < slot.qty;
 				draw_stack_count(target, label, slot.count_text, static_cast<float>(slot.count_width),
 				                 static_cast<float>(well.x + well.width), static_cast<float>(count_top), 1.0f,
-				                 short_of ? ui_colors::status_feed_warning : ui_colors::stack_count);
+				                 short_of ? ui_colors::requirement_unmet : ui_colors::stack_count);
 			}
 		}
 		// the brewed potion rises from the centre and fades
@@ -705,14 +704,8 @@ namespace hb::client
 		font& label = ctx.dialog_font_label;
 		if (m_view.brewing)
 		{
-			if (m_view.brews_left != m_bar_brews)
-			{
-				m_bar_brews = m_view.brews_left;
-				m_bar_label = lang::format("alchemy.progress", {std::to_string(m_view.brews_left)});
-			}
-			const double fraction =
-				m_view.brew_seconds > 0.0 ? std::clamp(m_view.brew_elapsed_seconds / m_view.brew_seconds, 0.0, 1.0) : 0.0;
-			draw_progress_bar(target, m_bar, fraction, mastery_bar_palette, &label, -1.0, m_bar_label);
+			m_progress.draw(target, m_bar, label, true, m_view.brews_left, m_view.brew_elapsed_seconds, m_view.brew_seconds,
+			                "alchemy.progress");
 			return;
 		}
 		const drag_payload* held = item_drag_payload();
@@ -857,7 +850,7 @@ namespace hb::client
 			const int icon_x = line.lead(need_icon, row_icon_gap);
 			draw_item_row_icon(target, ctx, rect{icon_x, line.centre_y(need_icon), need_icon, need_icon},
 			                   recipe->inputs[i].item, ctx.wearer_sex);
-			const color& ink = need.short_of ? ui_colors::status_feed_warning : ui_colors::panel_body;
+			const color& ink = need.short_of ? ui_colors::requirement_unmet : ui_colors::panel_body;
 			label.draw_text_shadowed(target, need.count, line.trail(need.count_width, row_icon_gap),
 			                         line.centre_y(label.get_line_height()), ink, ui_colors::text_shadow);
 			line.draw_name(target, label, need.name, ui_colors::panel_body);

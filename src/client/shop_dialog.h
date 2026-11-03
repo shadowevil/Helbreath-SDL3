@@ -5,6 +5,7 @@
 #include "drag_payload.h"     // drag_payload + drag_source_kind (the Sell tab's drop gate)
 #include "inventory_panel.h"  // panel_item (the shared item-surface unit) + render_item_tooltip
 #include "item_drop_target.h" // the Sell tab opts INTO receiving a dropped bag item (-> sell)
+#include "lang.h"             // lang::fraction_text - the repair durability
 #include "ui_count_stepper.h" // draw_count_readout - a Buy ware's quantity box
 #include "ui_gold_price.h"    // gold_price - every card's price read-out
 #include "ui_item_row.h"      // item_row - the card each ware and sold row draws on
@@ -301,6 +302,10 @@ namespace hb::client
 		panel_item m_repair_item;
 		int m_repair_cur = 0;
 		int m_repair_max = 0;
+		lang::fraction_text m_repair_durability; // "cur / max", rebuilt only when either moves
+		int m_repair_durability_width = 0;
+		std::string m_repair_durability_seen;   // the text the width was measured for
+		face_stamp m_repair_durability_stamp;   // ... in this face bake
 		bool m_repair_hover = false; // the cursor is over the filled repair slot (drives the tooltip)
 		rect m_repair_box{};         // the center drop box, computed in layout_page (render + event share it)
 		std::function<bool(std::uint64_t, panel_item&, int&, int&)> m_resolve_repair_item;

@@ -69,12 +69,13 @@ namespace hb::client
 		return rect{slot.x + (slot.width - w) / 2, slot.y + (slot.height - h) / 2, w, h};
 	}
 
-	std::string in_game_screen::format_stat_value(int current, int maximum, stat_value_format mode)
+	std::string in_game_screen::format_stat_value(int current, int maximum, stat_value_format mode,
+	                                              lang::fraction_text& fraction)
 	{
 		switch (mode)
 		{
 		case stat_value_format::current_max:
-			return std::format("{} / {}", current, maximum);
+			return fraction.get(current, maximum);
 		case stat_value_format::percentage:
 			return std::format("{}%", maximum > 0
 			                                 ? static_cast<int>(std::lround(percent_scale * current / maximum))
@@ -85,7 +86,8 @@ namespace hb::client
 		}
 	}
 
-	std::string in_game_screen::format_exp_value(std::uint64_t current, std::uint64_t next, exp_value_format mode)
+	std::string in_game_screen::format_exp_value(std::uint64_t current, std::uint64_t next, exp_value_format mode,
+	                                             lang::fraction_text& fraction)
 	{
 		if (next == 0)
 		{
@@ -96,7 +98,7 @@ namespace hb::client
 		case exp_value_format::next_level:
 			return std::format("{}", next);
 		case exp_value_format::current_next:
-			return std::format("{} / {}", current, next);
+			return fraction.get(static_cast<std::int64_t>(current), static_cast<std::int64_t>(next));
 		case exp_value_format::percentage:
 		default:
 			return std::format("{}%", static_cast<int>(std::lround(percent_scale * static_cast<double>(current) /

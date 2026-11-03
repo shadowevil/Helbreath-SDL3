@@ -29,6 +29,8 @@ namespace hb::client
 		m_prompt = std::move(prompt);
 		m_confirm_label = std::move(confirm_label);
 		m_max = std::max(1, max);
+		m_range_text = lang::format("world.quantity_range", {std::to_string(m_max)});
+		m_range_stamp.reset();
 		m_count.set_range(1, m_max);
 		m_count.enable_max(); // Max refills the whole stack after a step down
 		// default to the whole stack (a single Drop click drops it all; step down to split), or to `start` (holds begin at 1)
@@ -45,7 +47,7 @@ namespace hb::client
 		// fit the panel to the content: the button row is the widest fixed element, and the rows stack tightly
 		const int prompt_h = ctx.dialog_font_regular.get_line_height();
 		const int hint_h = ctx.dialog_font_label.get_line_height();
-		m_content_h = pad_y + prompt_h + gap_prompt_field + field_h + gap_field_hint + hint_h + gap_hint_buttons +
+		m_content_h = pad_y + prompt_h + gap_prompt_field + count_stepper::field_height + gap_field_hint + hint_h + gap_hint_buttons +
 		              m_confirm.frame_size().height + pad_y;
 		set_content_size(std::max(kit_button::pair_width(m_confirm, m_cancel), count_stepper::group_width_with_max(field_w)),
 		                 m_content_h, ctx);
@@ -70,9 +72,8 @@ namespace hb::client
 		y += ctx.dialog_font_regular.get_line_height() + gap_prompt_field; // past the prompt line
 
 		// the numeric field, centred, flanked by the -/+ steppers
-		const int group_x = area.x + (area.width - count_stepper::group_width_with_max(field_w)) / 2;
-		m_count.place(rect{group_x + count_stepper::stud_size + count_stepper::stud_gap, y, field_w, field_h});
-		y += field_h + gap_field_hint;
+		m_count.place_centred(area, y, field_w);
+		y += count_stepper::field_height + gap_field_hint;
 		y += ctx.dialog_font_label.get_line_height() + gap_hint_buttons; // past the range hint
 
 		// the confirm / Cancel buttons, centred as a pair
@@ -90,9 +91,14 @@ namespace hb::client
 		m_count.render_max(target, ctx.ui_widgets[ui_widgets::buttons], ctx.dialog_button_faces());
 
 		// the range hint, centred just under the field: "1 - <max>"
-		const std::string range = lang::format("world.quantity_range", {std::to_string(m_max)});
-		ctx.dialog_font_label.draw_text_centered(target, range, area.x, area.width,
-		                                         m_count.field_bounds().y + field_h + gap_field_hint, ui_colors::panel_hint);
+		if (!m_range_stamp.current(ctx.dialog_font_label))
+		{
+			m_range_width = ctx.dialog_font_label.measure_text(m_range_text);
+			m_range_stamp.take(ctx.dialog_font_label);
+		}
+		ctx.dialog_font_label.draw_text(target, m_range_text, area.x + (area.width - m_range_width) / 2,
+		                                m_count.field_bounds().y + count_stepper::field_height + gap_field_hint,
+		                                ui_colors::panel_hint);
 
 		// the confirm / Cancel buttons: confirm is the action asked for (bold)
 		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];

@@ -54,9 +54,11 @@ namespace hb::client
 		// The card, icon, name (cut with "..." at `name_right`) and subtitle (cut at the card's inner right).
 		// `wash` is a list's row state (row_list::state_of): hovered / selected also take the hover border and the
 		// row wash. `show_subtitle` = false leaves the second line to the owner (an inputs line), at second_line_top.
+		// `show_stack_count` draws `item.quantity` (when above 1) on the icon's foot as draw_stack_count does; the
+		// text and its width are memoised per (face bake, quantity).
 		void draw(renderer& target, screen_context& ctx, const rect& card, const panel_item& item, int wearer_sex,
 		          bool hovered, int name_right, row_state wash = row_state::normal, bool show_subtitle = true,
-		          const color& name_ink = ui_colors::shop_name) const;
+		          const color& name_ink = ui_colors::shop_name, bool show_stack_count = false) const;
 
 		// where the text column starts, the top line's y, and the card's inner right edge
 		[[nodiscard]] static int text_x(const rect& card) { return card.x + card_pad + icon_dim + icon_text_gap; }
@@ -72,6 +74,11 @@ namespace hb::client
 		[[nodiscard]] static std::string subtitle(const panel_item& item);
 
 	private:
+		struct count_label
+		{
+			std::string text;
+			int width = 0;
+		};
 		// `text` cut with a trailing "..." to fit max_width, memoised per (face bake, width, text)
 		[[nodiscard]] const std::string& fitted(font& face, std::string_view text, int max_width) const;
 		[[nodiscard]] static std::string truncate_ellipsis(font& face, std::string_view text, int max_width);
@@ -80,6 +87,8 @@ namespace hb::client
 		static constexpr std::string_view subtitle_separator = " - ";
 		static constexpr std::size_t fitted_cache_cap = 512; // past this many the memo starts over
 		mutable text_memo<std::string> m_fitted{fitted_cache_cap};
+		static constexpr std::size_t count_cache_cap = 64; // a list holds few distinct stack sizes
+		mutable text_memo<count_label> m_counts{count_cache_cap}; // the stack count per quantity
 		// subtitle() per (item_type, item_sub_type), built once rather than every frame
 		[[nodiscard]] const std::string& cached_subtitle(const panel_item& item) const;
 		static constexpr int subtitle_key_shift = 16;

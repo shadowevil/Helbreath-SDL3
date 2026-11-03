@@ -2,6 +2,7 @@
 
 #include "content_box.h" // fill_rounded_rect, stroke_rounded_rect
 #include "font.h"
+#include "lang.h" // craft_progress's "n left"
 #include "panel.h" // draw_outline
 #include "screen.h" // screen_context - the empty notice's face
 #include "ui_colors.h"
@@ -832,6 +833,19 @@ namespace hb::client
 			readout_font->draw_text(target, text, bar.readout_right - readout_font->measure_text(text), bar.readout_y,
 			                        palette.readout);
 		}
+	}
+
+	void craft_progress::draw(renderer& target, const progress_bar_layout& bar, font& label_font, bool running,
+	                          int crafts_left, double elapsed_seconds, double total_seconds, std::string_view left_key)
+	{
+		const int key = running ? crafts_left : idle_key;
+		if (key != m_key)
+		{
+			m_key = key;
+			m_label = running ? lang::format(left_key, {std::to_string(crafts_left)}) : std::string();
+		}
+		const double fraction = running && total_seconds > 0.0 ? std::clamp(elapsed_seconds / total_seconds, 0.0, 1.0) : 0.0;
+		draw_progress_bar(target, bar, fraction, craft_bar_palette, &label_font, no_sub_progress, m_label);
 	}
 
 } // namespace hb::client
