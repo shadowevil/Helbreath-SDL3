@@ -1,0 +1,22 @@
+{
+  "id": "HB-0839",
+  "summary": "Dyes move from shops to alchemy (skill 50) as recipes or discoveries; the colour-clearing dye stays in shops",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "sql",
+  "target_patch": "next",
+  "tags": [
+    7,
+    14,
+    4
+  ],
+  "author": "user",
+  "created": "2026-11-03T06:10:16Z",
+  "updated": "2026-11-03T06:10:16Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User request (2026-11-03): \"move the dye's out of the shops, except the one that clears color from an item, into the alchemy at level 50, but make them either recipes or something you have to discover.\"\n\n- Remove every dye listing from the shops except the dye that clears colour (dye_item with color_id 0, \"normal\").\n- Each coloured dye becomes an alchemy brew needing skill 50: either a learnable recipe (recipe note) or a discovery-only brew (found by experimenting). The design choice per dye is still open; decide before building.\n- Needs ingredient choices per colour (herbs / creature parts), a sql migration (shop_items, recipes, recipe_inputs/outputs), Forge resync (forge_drift + forge_schema_check), and the wiki for any new values.\n"
+}
