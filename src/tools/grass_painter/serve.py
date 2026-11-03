@@ -4,11 +4,11 @@ before anything goes into the client (HB-0741).
     python -u src/tools/grass_painter/serve.py [--foreground]   serve on 127.0.0.1 (prints the URL)
     python src/tools/grass_painter/serve.py --stop [--port N]   stop the painter on that port (its pid file)
 
-Options: --port N (default 18560), --hbacli <path> (default ../hba-lib/.../hbacli.exe, or HB_HBACLI),
+Options: --port N (default 18560), --look-file <path> (shared look presets file, default bin/client/dev/grass_look.local.json), --hbacli <path> (default ../hba-lib/.../hbacli.exe, or HB_HBACLI),
 --world auto|mysql|seed (where object placements come from; default auto = hb_world SELECT, else the seed).
 
 Bound to 127.0.0.1 only. Writes (POST routes, which need the X-Grass-Painter header): painted_grass.json beside this
-script, grass_reviewed.json (tiles marked reviewed), and game-view captures as build/screenshots/grass_<name>.png.
+script, the shared look file bin/client/dev/grass_look.local.json (HB-0823), grass_reviewed.json (tiles marked reviewed), and game-view captures as build/screenshots/grass_<name>.png.
 Nothing here writes a .hba, the client or bin/. The classifier's results are written by classify_tiles.py, not here.
 """
 
@@ -54,9 +54,12 @@ STATIC_ROUTES = {
 	"/index.html": ("index.tpl", "text/html; charset=utf-8"),
 	"/app.js": ("app.js", "text/javascript; charset=utf-8"),
 	"/sim.js": ("sim.js", "text/javascript; charset=utf-8"),
+	"/grass_core.js": ("grass_core.js", "text/javascript; charset=utf-8"),
+	"/sim_worker.js": ("sim_worker.js", "text/javascript; charset=utf-8"),
 	"/style.css": ("style.css", "text/css; charset=utf-8"),
 }
-SCRIPT_FILES = ("index.tpl", "app.js", "sim.js")   # a change here needs a reload; style.css is swapped in place
+# a change here needs a reload; style.css is swapped in place
+SCRIPT_FILES = ("index.tpl", "app.js", "sim.js", "grass_core.js", "sim_worker.js")
 FRAME_ROUTE = re.compile(r"^/api/frame/(\d{1,5})\.png$")
 TILE_THUMB_ROUTE = re.compile(r"^/api/tilethumb/(\d{1,5})\.png$")
 TILE_ROUTE = re.compile(r"^/api/tile/(\d{1,5})$")
@@ -64,6 +67,7 @@ CONTENT_SECURITY_POLICY = ("default-src 'self'; script-src 'self'; style-src 'se
 	"connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
 
 model = None
+shared = None     # the shared look presets file (grass_data.shared_looks), HB-0823
 
 
 def stamp_of(names):
@@ -144,7 +148,7 @@ class painter_handler(http.server.BaseHTTPRequestHandler):
 		path, _sep, query = self.path.partition("?")
 		if path == "/api/health":
 			self.send_json({"service": SERVICE_MARKER, "pid": os.getpid(), "scripts": stamp_of(SCRIPT_FILES),
-				"style": stamp_of(("style.css",)), "revision": model.revision()})
+				"style": stamp_of(("style.css",)), "revision": model.revision(), "looks": shared.stamp()})
 			return
 		if path in STATIC_ROUTES:
 			name, content_type = STATIC_ROUTES[path]
@@ -155,6 +159,9 @@ class painter_handler(http.server.BaseHTTPRequestHandler):
 			self.send_json({"maps": sorted(model.maps), "store": model.store_view(), "world": model.world.source,
 				"list": model.list_view(), "reviewed": sorted(model.reviewed)})
 			return
+		if path == "/api/looks":
+			self.send_json(shared.view(model.store["look"]))
+			return
 		if path == "/api/store":
 			self.send_json(model.store_view())
 			return
@@ -163,6 +170,9 @@ class painter_handler(http.server.BaseHTTPRequestHandler):
 			return
 		if path == "/api/review":
 			self.send_json(model.review_view())
+			return
+		if path in ("/api/map", "/api/atlas"):
+			self.whole_map(path, urllib.parse.parse_qs(query))
 			return
 		if path == "/api/maplist":
 			rows = model.map_rows(urllib.parse.parse_qs(query).get("map", [""])[0])
@@ -231,14 +241,27 @@ class painter_handler(http.server.BaseHTTPRequestHandler):
 				self.capture(body)
 			elif path == "/api/look":
 				self.send_json({"ok": True, "revision": model.set_look(body.get("look"), body.get("revision"))})
+			elif path.startswith("/api/looks/"):
+				self.send_json({"ok": True, "revision": self.shared_write(path, body)})
 			elif path == "/api/displacement":
 				self.send_json({"ok": True, "revision": model.set_displacement(body.get("weights"), revision)})
 			else:
 				self.send_json({"error": "not found"}, 404)
-		except ValueError as error:
+		except (ValueError, gd.shared_error) as error:
 			self.send_json({"error": str(error)}, 400)
 		except OSError as error:
 			self.send_json({"error": "write failed: {}".format(error)}, 500)
+
+	def shared_write(self, path, body):
+		"""/api/looks/active {index}, /api/looks/save {index, look}, /api/looks/add {name, look}; all carry the file revision."""
+		revision, base = body.get("revision"), model.store["look"]
+		if path == "/api/looks/active":
+			return shared.set_active(body.get("index"), revision, base)
+		if path == "/api/looks/save":
+			return shared.save_preset(body.get("index"), body.get("look"), revision, base)
+		if path == "/api/looks/add":
+			return shared.add_preset(body.get("name"), body.get("look"), revision, base)
+		raise ValueError("not found")
 
 	def area(self, body):
 		name, x, y, radius = body.get("map"), body.get("x"), body.get("y"), body.get("radius", 17)
@@ -256,6 +279,25 @@ class painter_handler(http.server.BaseHTTPRequestHandler):
 			self.send_json({"error": "no such map"}, 400)
 			return
 		self.send_json(model.area(name, x, y, radius))
+
+	def whole_map(self, path, query):
+		"""/api/map: a map's cells, tile info and objects; /api/atlas: its tile art as one PNG. ?map=<name>, and on the
+		UNPLACED pseudo map &id=<tile id> (that tile alone)."""
+		name = query.get("map", [""])[0]
+		tid = 0
+		if name == gd.UNPLACED:
+			try:
+				tid = tile_id(int(query.get("id", ["0"])[0]))
+			except ValueError:
+				self.send_json({"error": "a tile id is required"}, 400)
+				return
+		elif name not in model.maps:
+			self.send_json({"error": "no such map"}, 404)
+			return
+		if path == "/api/map":
+			self.send_json(model.map_view(name, tid))
+		else:
+			self.send_body(200, model.map_atlas(name, tid), "image/png")
 
 	def capture(self, body):
 		"""A game-view capture from the page, written only as build/screenshots/grass_<name>.png."""
@@ -301,11 +343,12 @@ def stop(port):
 
 
 def main():
-	global model
+	global model, shared
 	parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 	parser.add_argument("--port", type=int, default=DEFAULT_PORT)
 	parser.add_argument("--hbacli", default=os.environ.get(gd.pd.HBACLI_ENV, gd.pd.HBACLI_DEFAULT))
 	parser.add_argument("--world", default="auto", choices=("auto", "mysql", "seed"))
+	parser.add_argument("--look-file", default=gd.SHARED_PATH, help="the shared look presets file (default bin/client/dev/grass_look.local.json)")
 	parser.add_argument("--stop", action="store_true")
 	parser.add_argument("--foreground", action="store_true", help="accepted for symmetry; the server always runs in the foreground")
 	args = parser.parse_args()
@@ -314,6 +357,7 @@ def main():
 		stop(args.port)
 		return
 	model = gd.grass_model(args.hbacli, args.world)
+	shared = gd.shared_looks(args.look_file)
 	server = http.server.ThreadingHTTPServer((LOCAL_BIND, args.port), painter_handler)
 	with open(pid_path(args.port), "w", encoding="ascii") as handle:
 		handle.write(str(os.getpid()))

@@ -35,6 +35,16 @@ namespace hb::client
 		m_stepper.place_max();
 	}
 
+	void count_stepper::place_group(int group_x, int y, int field_width)
+	{
+		place(rect{group_x + stud_size + stud_gap, y, field_width, field_height});
+	}
+
+	void count_stepper::place_centred(const rect& area, int y, int field_width)
+	{
+		place_group(area.x + (area.width - group_width_with_max(field_width)) / 2, y, field_width);
+	}
+
 	void count_stepper::sync_studs()
 	{
 		m_stepper.set_enabled(can_decrement(), can_increment());

@@ -87,7 +87,8 @@ namespace hb::shared::net
 	{
 		static constexpr auto names =
 			std::to_array<std::string_view>({"id", "kind", "trigger_type", "value_min", "value_max", "spell_id", "pet_id",
-			                                 "pet_tier", "gameobject_id", "color_id", "lifetime_seconds"});
+			                                 "pet_tier", "gameobject_id", "color_id", "lifetime_seconds", "status_effect_id",
+			                                 "recipe_id"});
 		static constexpr hb::shared::db::column_index id = position_of(names, "id");
 		static constexpr hb::shared::db::column_index kind = position_of(names, "kind");
 		static constexpr hb::shared::db::column_index trigger_type = position_of(names, "trigger_type");
@@ -99,6 +100,8 @@ namespace hb::shared::net
 		static constexpr hb::shared::db::column_index gameobject_id = position_of(names, "gameobject_id");
 		static constexpr hb::shared::db::column_index color_id = position_of(names, "color_id");
 		static constexpr hb::shared::db::column_index lifetime_seconds = position_of(names, "lifetime_seconds");
+		static constexpr hb::shared::db::column_index status_effect_id = position_of(names, "status_effect_id"); // HB-0834
+		static constexpr hb::shared::db::column_index recipe_id = position_of(names, "recipe_id");               // HB-0834
 	};
 
 	struct item_columns

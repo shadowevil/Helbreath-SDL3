@@ -22,6 +22,9 @@ namespace hb::client
 		// Perform the drop; return true if consumed (the source then neither persists nor snaps back). Fires the
 		// appropriate owner callback (reposition / unequip / equip).
 		virtual bool accept_drop(const drag_payload& payload, int local_x, int local_y, screen_context& ctx) = 0;
+		// HB-0834: true when a taken drop only names the item (the alchemy slots) and the item stays in its source,
+		// which then snaps it back home instead of waiting for a snapshot to move it.
+		[[nodiscard]] virtual bool keeps_source_item() const { return false; }
 	};
 
 } // namespace hb::client

@@ -342,6 +342,26 @@ namespace hb::client
 			{
 				log::warning("swapchain present mode set failed: {}", SDL_GetError());
 			}
+			// HB-0838: fewer frames queued ahead = less input lag; only on a change, since the call stalls the GPU
+			const std::uint32_t wanted_frames =
+				settings.reduce_input_lag ? low_lag_frames_in_flight : default_frames_in_flight;
+			if (wanted_frames != m_frames_in_flight)
+			{
+				if (SDL_SetGPUAllowedFramesInFlight(vsync_device, wanted_frames))
+				{
+					m_frames_in_flight = wanted_frames;
+				}
+				else
+				{
+					log::warning("frames-in-flight set to {} failed: {}", wanted_frames, SDL_GetError());
+				}
+			}
+		}
+		else if (settings.reduce_input_lag && !m_warned_no_frame_cap)
+		{
+			log::warning("reduce input lag: backend '{}' has no GPU device, so only the late input poll applies",
+			             SDL_GetRendererName(m_renderer));
+			m_warned_no_frame_cap = true;
 		}
 
 		// The filter changes only how the world is sampled, never the geometry: the UI is always
@@ -850,7 +870,8 @@ namespace hb::client
 		m_world_view_w = view_width;
 		m_world_view_h = view_height;
 		const int want_w = view_width + world_layer_margin;
-		const int want_h = view_height + world_layer_margin;
+		// HB-0828: and the unshown band below it, which every world-sized layer mirrors
+		const int want_h = view_height + world_layer_margin + world_overscan_bottom_px;
 		if (m_world_target == nullptr || m_world_target_w != want_w || m_world_target_h != want_h)
 		{
 			if (m_world_target != nullptr)
@@ -898,8 +919,11 @@ namespace hb::client
 			return; // target creation failed earlier; the world drew straight to the window
 		}
 		// one blit scales the integer-grid target to the window and applies the sub-pixel scroll shift
-		const SDL_FRect dest{-offset_x, -offset_y,
-		                     static_cast<float>(m_world_target_w), static_cast<float>(m_world_target_h)};
+		// HB-0828: the shown part only, the view and its margin; the bottom overscan stays off screen
+		const float shown_w = static_cast<float>(m_world_target_w);
+		const float shown_h = static_cast<float>(m_world_target_h - world_overscan_bottom_px);
+		const SDL_FRect shown{0.0f, 0.0f, shown_w, shown_h};
+		const SDL_FRect dest{-offset_x, -offset_y, shown_w, shown_h};
 		// present the world at its own view size in the WORLD aspect, then restore the UI presentation
 		const auto world_mode = static_cast<SDL_RendererLogicalPresentation>(m_world_presentation_mode);
 		const auto ui_mode = static_cast<SDL_RendererLogicalPresentation>(m_presentation_mode);
@@ -910,7 +934,7 @@ namespace hb::client
 		const bool shaded = m_world_aa_shaded && !m_custom_state_bound && m_world_aa_state != nullptr &&
 		                    SDL_SetGPURenderState(m_renderer, m_world_aa_state);
 		COUNT_DRAW(m_world_target); // counted on the world side: the composite is the world pass's last draw
-		SDL_RenderTexture(m_renderer, m_world_target, nullptr, &dest);
+		SDL_RenderTexture(m_renderer, m_world_target, &shown, &dest);
 		if (shaded)
 		{
 			SDL_SetGPURenderState(m_renderer, nullptr);
@@ -924,7 +948,7 @@ namespace hb::client
 			{
 				draw_grass_high(world_rect, offset_x, offset_y);
 			}
-			composite_late_layer(dest);
+			composite_late_layer(shown, dest);
 		}
 		m_grass_high_pending = false;
 		SDL_FlushRenderer(m_renderer);
@@ -2396,7 +2420,8 @@ namespace hb::client
 			pass.view_tile_y, pass.depth_bias, channel_max_f, grass_tone_range,
 			0.0f, 0.0f, 0.0f, 0.0f,
 			0.0f, 0.0f, 0.0f, grass_press_window_rows(pass.press_front_px),
-			static_cast<float>(pass.origin_x), grass_intrusion_depth, grass_intrusion_noise_rate, grass_intrusion_share};
+			static_cast<float>(pass.origin_x), grass_intrusion_depth, grass_intrusion_noise_rate, grass_intrusion_share,
+			pass.feet_cover_px, grass_unused_uniform, grass_unused_uniform, grass_unused_uniform};
 		if (!bind_render_state(state, params, "grass blades"))
 		{
 			m_grass_failed = true;
@@ -2507,7 +2532,8 @@ namespace hb::client
 			1.0f / scale_x, where.shift_x, where.shift_y, lit ? grass_lit : grass_unlit,
 			left, top, 1.0f / scale_y, grass_press_window_rows(m_grass_high_pass.press_front_px),
 			static_cast<float>(m_grass_high_pass.origin_x), grass_intrusion_depth, grass_intrusion_noise_rate,
-			grass_intrusion_share};
+			grass_intrusion_share, m_grass_high_pass.feet_cover_px, grass_unused_uniform, grass_unused_uniform,
+			grass_unused_uniform};
 		// in output px: the resolve reads its layers per output pixel
 		SDL_FlushRenderer(m_renderer);
 		SDL_SetRenderLogicalPresentation(m_renderer, m_world_view_w, m_world_view_h, SDL_LOGICAL_PRESENTATION_DISABLED);
@@ -2533,13 +2559,13 @@ namespace hb::client
 #endif
 	}
 
-	void sdl_renderer::composite_late_layer(const SDL_FRect& dest)
+	void sdl_renderer::composite_late_layer(const SDL_FRect& shown, const SDL_FRect& dest)
 	{
 		// premultiplied over the world and its blades, through the world's own anti-aliasing when it is shaded
 		const bool shaded = m_world_aa_shaded && m_late_aa_state != nullptr && !m_custom_state_bound
 		                    && SDL_SetGPURenderState(m_renderer, m_late_aa_state);
 		COUNT_DRAW(m_late_target);
-		SDL_RenderTexture(m_renderer, m_late_target, nullptr, &dest);
+		SDL_RenderTexture(m_renderer, m_late_target, &shown, &dest);
 		if (shaded)
 		{
 			SDL_SetGPURenderState(m_renderer, nullptr);
@@ -3892,6 +3918,11 @@ namespace hb::client
 		const int wide = m_ui_width > 0 ? m_ui_width : m_logical_width;
 		ui_x = static_cast<int>(std::lround(static_cast<double>(world_x) * wide / m_logical_width));
 		ui_y = world_y;
+	}
+
+	int sdl_renderer::agent_frames_in_flight() const
+	{
+		return gpu_device() != nullptr ? static_cast<int>(m_frames_in_flight) : 0;
 	}
 
 	namespace

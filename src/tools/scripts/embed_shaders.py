@@ -13,7 +13,9 @@ Only the text between a pair of markers is ever rewritten. The commands are the 
 and output paths filled in. A source with several entry points (a compute file) gets one blob per entry point.
 
     python src/tools/scripts/embed_shaders.py            regenerate every header in place
-    python src/tools/scripts/embed_shaders.py --check    exit 1 if a header is stale (writes nothing)
+    python src/tools/scripts/embed_shaders.py --check    exit 1 if a header is stale (writes nothing); the client
+                                                         build runs it. No usable dxc: HLSL text only, exit 3
+    python src/tools/scripts/embed_shaders.py --text-only   skip the blobs (no dxc needed)
     python src/tools/scripts/embed_shaders.py --header grass_compute_shaders.h   only that header
     python src/tools/scripts/embed_shaders.py --dxc-vulkan PATH --dxc-winsdk PATH   override dxc discovery
 
@@ -49,6 +51,9 @@ DXIL_TAIL = ["-Fo", "{out}", "{in}"]
 SPIRV_HEAD = ["-T", "{profile}", "-E", "{entry}"]
 SPIRV_TAIL = ["-spirv", "-fspv-flatten-resource-arrays", "-fspv-preserve-bindings", "-fspv-preserve-interface",
               "-Fo", "{out}", "{in}"]
+
+# exit codes: 0 up to date / rewritten, 1 stale (--check), 2 could not run, 3 text regions current but blobs unverified
+UNVERIFIED_BLOBS = 3
 
 PIXEL = "ps_6_0"
 COMPUTE = "cs_6_0"
@@ -178,7 +183,8 @@ def compile_blob(dxc, entry, hlsl_path, workdir):
 	except OSError as err:
 		raise RuntimeError("dxc could not run for %s: %s" % (entry["name"], err))
 	if result.returncode != 0 or not os.path.isfile(out):
-		raise RuntimeError("dxc failed for %s: %s" % (entry["name"], (result.stderr or result.stdout).strip()))
+		detail = "\n".join("    " + line.rstrip() for line in (result.stderr + result.stdout).splitlines() if line.strip())
+		raise RuntimeError("dxc failed for %s (exit %d):\n%s" % (entry["name"], result.returncode, detail))
 	with open(out, "rb") as handle:
 		return handle.read()
 
@@ -205,12 +211,14 @@ def region_re(name):
 	return re.compile(r"(// <generated:begin %s>\r\n)(.*?)(\r\n\t// <generated:end %s>)" % (re.escape(name), re.escape(name)), re.S)
 
 
-def build_regions(config, dxc, workdir):
+def build_regions(config, dxc, workdir, text_only=False):
 	regions = {}
 	for stem in config["hlsl"]:
 		path = os.path.join(HLSL_DIR, stem + ".hlsl")
 		with open(path, "rb") as handle:
 			regions[stem + "_hlsl"] = format_hlsl(stem, handle.read().decode("ascii"))
+	if text_only:
+		return regions
 	for entry in config["blobs"]:
 		hlsl_path = os.path.join(HLSL_DIR, entry["source"] + ".hlsl")
 		data = compile_blob(dxc[entry["dxc"]], entry, hlsl_path, workdir)
@@ -252,6 +260,7 @@ def refresh_header(config, regions, check):
 def main():
 	parser = argparse.ArgumentParser(description="Regenerate the shader blobs embedded in the client's shader headers")
 	parser.add_argument("--check", action="store_true", help="exit 1 if a header is stale; write nothing")
+	parser.add_argument("--text-only", action="store_true", help="compare/regenerate only the HLSL text regions (no dxc)")
 	parser.add_argument("--header", action="append", help="only this header (file name); repeatable")
 	parser.add_argument("--dxc-vulkan", help="path to the Vulkan SDK dxc.exe")
 	parser.add_argument("--dxc-winsdk", help="path to the Windows SDK dxc.exe")
@@ -267,26 +276,35 @@ def main():
 			return 2
 		configs = [config for config in HEADERS if config["header"] in opts.header]
 
+	# --check (the build gate) falls back to comparing the HLSL text regions when dxc is absent or not the pinned
+	# version: those need no compile. Blobs then go unverified and the run ends with UNVERIFIED_BLOBS if nothing is stale.
+	text_only = opts.text_only
 	dxc = {"vulkan": find_dxc("vulkan", opts.dxc_vulkan), "winsdk": find_dxc("winsdk", opts.dxc_winsdk)}
-	missing = [k for k, v in dxc.items() if v is None]
-	if missing:
-		say("embed_shaders: dxc not found for: %s (install the Vulkan SDK / Windows SDK, or pass --dxc-*); nothing done"
-			% ", ".join(missing))
-		return 2
-	for kind, path in dxc.items():
-		say("dxc %s: %s" % (kind, path))
-		have = dxc_version_tag(kind, path)
-		if have != EXPECTED_VERSION[kind] and not opts.allow_dxc_mismatch:
-			say("embed_shaders: dxc %s version mismatch: found %s, expected %s (pass --allow-dxc-mismatch to override)"
-				% (kind, have, EXPECTED_VERSION[kind]))
-			return 2
+	if not text_only:
+		problems = []
+		for kind, path in dxc.items():
+			if path is None:
+				problems.append("dxc not found for %s (install the Vulkan SDK / Windows SDK, or pass --dxc-*)" % kind)
+				continue
+			say("dxc %s: %s" % (kind, path))
+			have = dxc_version_tag(kind, path)
+			if have != EXPECTED_VERSION[kind] and not opts.allow_dxc_mismatch:
+				problems.append("dxc %s version mismatch: found %s, expected %s (pass --allow-dxc-mismatch to override)"
+				                % (kind, have, EXPECTED_VERSION[kind]))
+		if problems:
+			for problem in problems:
+				say("embed_shaders: " + problem)
+			if not opts.check:
+				return 2
+			say("embed_shaders: --check compares the HLSL text only; the compiled blobs are NOT verified")
+			text_only = True
 
 	worst = 0
 	os.makedirs(WORK_ROOT, exist_ok=True)
 	for config in configs:
 		try:
 			with tempfile.TemporaryDirectory(dir=WORK_ROOT) as workdir:
-				regions = build_regions(config, dxc, workdir)
+				regions = build_regions(config, dxc, workdir, text_only)
 		except RuntimeError as err:
 			say("embed_shaders: " + str(err).encode("ascii", "replace").decode("ascii"))
 			return 2
@@ -294,6 +312,8 @@ def main():
 		if result == 2:
 			return 2
 		worst = max(worst, result)
+	if text_only and worst == 0:
+		return UNVERIFIED_BLOBS
 	return worst
 
 

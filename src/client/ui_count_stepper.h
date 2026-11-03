@@ -23,6 +23,8 @@ namespace hb::client
 		// the stud footprint and its gap to the field (the studs are drawn from the baked kit stepper frames)
 		static constexpr int stud_size = 16;
 		static constexpr int stud_gap = 8;
+		// the field's height, one for every count field
+		static constexpr int field_height = 20;
 
 		explicit count_stepper(font& field_font);
 		count_stepper(const count_stepper&) = delete;
@@ -64,6 +66,10 @@ namespace hb::client
 
 		// seats the field; the studs flank it
 		void place(const rect& field);
+		// Seats the whole group with its left stud at `group_x` (the field is field_height tall, `field_width` wide).
+		void place_group(int group_x, int y, int field_width);
+		// Seats the group, with the Max button, centred across `area` at row `y`.
+		void place_centred(const rect& area, int y, int field_width);
 		[[nodiscard]] const rect& field_bounds() const { return m_field.bounds(); }
 		[[nodiscard]] const rect& decrement_bounds() const { return m_stepper.decrement_bounds(); }
 		[[nodiscard]] const rect& increment_bounds() const { return m_stepper.increment_bounds(); }

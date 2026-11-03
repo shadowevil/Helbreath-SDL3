@@ -826,6 +826,22 @@ namespace hb::client
 		return {};
 	}
 
+	std::vector<std::uint8_t> sprite::resampled_rgba(std::size_t frame_index, int width, int height)
+	{
+		if (m_resampler == nullptr || m_atlas_pixels.empty() || width <= 0 || height <= 0 || frame_index >= m_frames.size())
+		{
+			return {};
+		}
+		const auto& frame = m_frames[frame_index];
+		if (frame.width == 0 || frame.height == 0)
+		{
+			return {};
+		}
+		const resample_source source{m_atlas_pixels.data(), m_atlas_width, frame.x, frame.y, frame.width, frame.height};
+		return m_resampler->resample(source, width, height, alpha_model::straight, edge_mode::clamp, edge_mode::clamp,
+		                             m_enlarge, std::format("{}#{}", m_name, frame_index));
+	}
+
 #ifdef DEF_CLAUDE_TESTING
 	bool sprite::set_pivots(const std::vector<hb::shared::sprite_sheet::sprite_frame>& source)
 	{

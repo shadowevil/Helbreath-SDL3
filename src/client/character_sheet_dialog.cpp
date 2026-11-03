@@ -129,7 +129,6 @@ namespace hb::client
 	std::vector<character_sheet_dialog::stat_category> character_sheet_dialog::all_categories(
 		const sheet_stats& s, std::span<const panel_item> items)
 	{
-		const auto over = [](std::uint64_t a, std::uint64_t b) { return std::format("{} / {}", a, b); };
 		// the attributes by their FULL names (the character-creation labels), each with its current value
 		std::vector<stat_row> attribute_rows;
 		for (std::size_t i = 0; i < std::size(attribute_lang_ids); ++i)
@@ -155,11 +154,11 @@ namespace hb::client
 			{lang::get("charsheet.general"),
 			 {{lang::get("charsheet.level"), std::format("{}", s.level)},
 			  {lang::get("charsheet.exp"),
-			   s.exp_next > 0 ? over(s.exp, s.exp_next) : std::format("{}", s.exp)}}},
+			   s.exp_next > 0 ? lang::fraction(static_cast<std::int64_t>(s.exp), static_cast<std::int64_t>(s.exp_next)) : std::format("{}", s.exp)}}},
 			{lang::get("charsheet.vitals"),
-			 {{lang::get("charsheet.hp"), over(static_cast<std::uint64_t>(s.hp), static_cast<std::uint64_t>(s.max_hp))},
-			  {lang::get("charsheet.mp"), over(static_cast<std::uint64_t>(s.mp), static_cast<std::uint64_t>(s.max_mp))},
-			  {lang::get("charsheet.sp"), over(static_cast<std::uint64_t>(s.sp), static_cast<std::uint64_t>(s.max_sp))}}},
+			 {{lang::get("charsheet.hp"), lang::fraction(s.hp, s.max_hp)},
+			  {lang::get("charsheet.mp"), lang::fraction(s.mp, s.max_mp)},
+			  {lang::get("charsheet.sp"), lang::fraction(s.sp, s.max_sp)}}},
 		};
 	}
 

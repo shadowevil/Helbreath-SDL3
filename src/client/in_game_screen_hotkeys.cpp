@@ -261,7 +261,9 @@ namespace hb::client
 		// the server's own use-item path: the first bag item whose use effect matches, as a click on it would
 		for (const panel_item& item : m_owned_items)
 		{
-			if (item.item_type != static_cast<int>(game::item_type::consumable))
+			// a stack with every unit held is passed over for the next one (HB-0834)
+			if (item.item_type != static_cast<int>(game::item_type::consumable)
+			    || m_dialogs.broker().reservations().disabled(item.guid, item.quantity))
 			{
 				continue;
 			}

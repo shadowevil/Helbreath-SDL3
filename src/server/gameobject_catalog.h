@@ -6,12 +6,15 @@
 #include "shared/db/database.h"
 #include "shared/game/entity.h"
 #include "shared/game/gameobject.h"
+#include "shared/game/herbalism.h"
 #include "shared/game/object_footprint.h"
 #include "shared/util/claude_testing.h"
 
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <unordered_map>
 #include <vector>
@@ -54,6 +57,21 @@ namespace hb::server
 		std::vector<resource_yield> yields;
 	};
 
+	// HB-0815: one hb_world herbs row with its world variants (gameobject_herbs): what picking it yields and needs,
+	// and how often the spawner draws it within its group.
+	struct herb_definition
+	{
+		std::int64_t id = 0;
+		std::string internal_name;
+		hb::shared::game::herb_group group = hb::shared::game::herb_group::flower;
+		std::int64_t item_id = 0; // hb_world items(id), granted yield_qty at a time
+		int yield_qty = 1;
+		int required_skill = 1; // the least Herbalism skill (the rank's step)
+		int spawn_weight = 1;
+		int min_map_tier = 1; // HB-0834 C.8: the easiest map tier it grows on (game::map_difficulty_tier)
+		std::vector<std::int64_t> gameobject_ids; // its variants, ascending
+	};
+
 	// One hb_world gameobjects row (the object-type catalog): the client art id the server streams and what kind
 	// of object it is. Keyed by the catalog's own id, never the display id: variants share art, so several rows
 	// may carry one display_id. A type is click-to-use when it has use rules AND an action (today: a dialog).
@@ -71,6 +89,8 @@ namespace hb::server
 		std::optional<gameobject_resource_rule> resource;
 		// hb_world gameobject_footprints (HB-0321): the tiles a placement blocks, sorted by (dy, dx); empty = none.
 		std::vector<hb::shared::game::footprint_offset> footprint;
+		// HB-0815: set on a resource-category type with a gameobject_herbs row: a plant picked by hand, never struck.
+		std::optional<std::int64_t> herb_id;
 		// hb_world gameobjects.no_see_through (HB-0655): the player's see-through fade never applies behind it.
 		bool no_see_through = false;
 
@@ -120,6 +140,12 @@ namespace hb::server
 		{
 			return m_definitions.size();
 		}
+		// HB-0815: the herbs by id (each with its variants), and one herb; nullptr when the id is not a herb.
+		[[nodiscard]] const std::map<std::int64_t, herb_definition>& herbs() const
+		{
+			return m_herbs;
+		}
+		[[nodiscard]] const herb_definition* herb_of(std::int64_t herb_id) const;
 		// Types that are click-to-use (use rules + an action), and types that block at least one tile.
 		[[nodiscard]] std::size_t interactive_count() const;
 		[[nodiscard]] std::size_t footprint_type_count() const;
@@ -139,6 +165,8 @@ namespace hb::server
 		// A synthetic type for the self-tests, which build a catalog without hb_world.
 		void self_test_define(std::int64_t gameobject_id, gameobject_definition definition);
 		void self_test_define_drop_table(std::int64_t drop_table_id, drop_table table);
+		// A synthetic herb; each of its gameobject_ids must already be defined (their herb_id is set here).
+		void self_test_define_herb(herb_definition herb);
 #endif
 
 	private:
@@ -155,6 +183,9 @@ namespace hb::server
 		void load_resource_rules(hb::shared::db::database& world);
 		// HB-0661: a station row on a type that is not station-category or has no use rules is a fault (left out).
 		void load_stations(hb::shared::db::database& world);
+		// HB-0815: herbs, then gameobject_herbs; a herb outside its table's CHECKs, or a variant whose type is not
+		// resource-category, is a fault (left out). A herb with no variant is kept (it never spawns).
+		void load_herbs(hb::shared::db::database& world);
 		// Each footprint sorted by (dy, dx). False on an offset outside the wire's i8; an empty table is a warning.
 		[[nodiscard]] bool load_footprints(hb::shared::db::database& world);
 
@@ -163,6 +194,7 @@ namespace hb::server
 
 		std::unordered_map<std::int64_t, gameobject_definition> m_definitions; // every gameobjects row
 		drop_table_catalog m_drop_tables;
+		std::map<std::int64_t, herb_definition> m_herbs; // HB-0815, by herbs.id
 		load_report m_report;
 	};
 

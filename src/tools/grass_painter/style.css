@@ -25,6 +25,7 @@ h2 { font-size: 13px; margin: 0; }
 .status { margin-left: auto; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 45vw; }
 .status.error { color: var(--error); }
 .banner { background: #3a3220; border: 1px solid var(--warn); padding: 2px 8px; border-radius: 3px; }
+.baking { color: var(--warn); font-size: 11px; white-space: nowrap; }   /* HB-0826: grass chunks still baking round the view */
 main { flex: 1; min-height: 0; display: grid; grid-template-columns: var(--queue) var(--split) minmax(0, 1fr) var(--split) var(--side); }
 main.queue-folded { grid-template-columns: 34px 0 minmax(0, 1fr) var(--split) var(--side); }
 main.queue-folded #split-left { visibility: hidden; }
@@ -104,6 +105,7 @@ kbd { font-family: ui-monospace, monospace; color: var(--muted); }
 #game { image-rendering: pixelated; display: block; cursor: crosshair; }
 #props-panel { flex: 1; min-height: 0; overflow: auto; padding: 6px 8px; }
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 5px 0; }
+.row[hidden] { display: none; }
 .block { border-bottom: 1px solid var(--line); padding-bottom: 6px; margin-bottom: 6px; }
 #look-global .row, #look-pass .row, #look-high .row { margin: 2px 0; }
 #look-global label, #look-pass label, #look-high label { display: grid; grid-template-columns: 118px 1fr 40px; align-items: center; gap: 6px; width: 100%; }

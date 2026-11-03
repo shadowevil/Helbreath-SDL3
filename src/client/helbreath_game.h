@@ -9,6 +9,7 @@
 #include "font.h"
 #include "font_cache.h"
 #include "game.h"
+#include "hardware_cursor.h"
 #include "item_catalog.h"
 #include "light_reload.h"
 #include "pivot_reload.h"
@@ -186,6 +187,8 @@ namespace hb::client
 		backdrop_flames m_backdrop_flames;
 		sprite_collection m_ui_screens;
 		sprite_collection m_ui_widgets;
+		// the OS-drawn cursor (HB-0835); its SDL cursors are freed in close_network, before the window goes
+		hardware_cursor m_hardware_cursor;
 		sprite_collection m_item_atlases; // the item icon sheets: ground / inventory / equip (+ their tint masks)
 		// the map-independent static-object art and its shadows, preloaded once so a map change never re-decodes it
 		sprite_collection m_object_sprites{"objects"};

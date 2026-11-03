@@ -159,6 +159,7 @@ namespace hb::client
 			// only reuse a stale tooltip until the next change
 			std::uint64_t worn_items_hash = 0;
 			int mastery_pct = 0;
+			bool recipe_known = false; // HB-0834: a recipe note whose recipe is already in the book
 			std::uint64_t content_generation = 0; // the item, effect, set and mastery caches and their strings
 
 			[[nodiscard]] bool operator==(const tooltip_key&) const = default;
@@ -192,6 +193,8 @@ namespace hb::client
 		// HB-0775: the "Requires" line and one label / value row per level or stat requirement, red while unmet
 		static void add_stat_requirement_rows(std::vector<row_spec>& lines, screen_context& ctx, const panel_item& item);
 		static void add_effect_rows(std::vector<row_spec>& rows, screen_context& ctx, const panel_item& item);
+		// HB-0834: true when the item is a recipe note whose recipe the local player already knows
+		[[nodiscard]] static bool teaches_known_recipe(screen_context& ctx, const panel_item& item);
 		static void add_cast_gate_rows(std::vector<row_spec>& rows, screen_context& ctx,
 		                               const hb::shared::net::item_effect_cache_row& effect);
 		static void add_set_rows(std::vector<row_spec>& rows, screen_context& ctx, const panel_item& item);

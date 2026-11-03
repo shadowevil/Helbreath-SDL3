@@ -50,6 +50,8 @@ STORE_VERSION = 1
 REVISION_HEX_CHARS = 16
 EMPTY_REVISION = "empty"
 MAX_REGION_RADIUS = 17
+ATLAS_COLUMNS = 64             # the map atlas: 2048 px wide; Middleland's 5,117 tile ids make it 2048 x 2560
+ATLAS_CACHE_MAPS = 4           # atlases kept in memory (the painter opens one map at a time)
 MAX_OCCURRENCES = 12
 OBJECT_MARGIN_TILES = 6        # tall objects reach into the area from beside and below
 OBJECT_MARGIN_BELOW = 10       # a building anchored well below the area can still stand over it
@@ -57,10 +59,10 @@ REVIEW_STATES = ("accepted", "rejected")
 # the simulation look the page may save: global keys, then one parameter block per grass pass. key -> (min, max)
 LOOK_KEYS = {"speed": (0.0, 4.0), "gust": (0.0, 1.0), "variance": (0.0, 1.0), "base_dark": (0.0, 1.0),
 	"tip_light": (0.0, 1.0), "edge_fade": (0.0, 1.0), "bald_tint": (0.0, 1.0),
-	"mound_shade": (0.0, 1.0), "object_reach": (0.0, 0.1)}
+	"mound_shade": (0.0, 1.0), "object_reach": (0.0, 0.1), "feet_cover": (0.0, 16.0)}   # feet_cover (HB-0827): world px, client default 7
 PASS_KEYS = {"density": (0.0, 100.0), "patchiness": (0.0, 1.0), "patch_size": (8.0, 512.0), "seed": (0.0, 999.0),
-	"tuft_size": (1.0, 12.0), "spacing": (2.0, 16.0), "fan": (0.0, 1.0), "flicker": (0.0, 1.0), "height_min": (1.0, 12.0),
-	"height_max": (1.0, 12.0), "sway": (0.0, 6.0),
+	"tuft_size": (1.0, 12.0), "spacing": (2.0, 16.0), "fan": (0.0, 1.0), "flicker": (0.0, 1.0), "height_min": (1.0, 32.0),
+	"height_max": (1.0, 32.0), "sway": (0.0, 6.0),   # heights 1-32 px (HB-0827)
 	# clumps (rounded mounds) and bald spots
 	"clump_radius": (2.0, 48.0), "clump_variance": (0.0, 1.0), "clump_merge": (0.0, 1.0), "dome_shape": (0.0, 1.0),
 	"dome_lean": (0.0, 1.0), "bald_coverage": (0.0, 1.0), "bald_size": (8.0, 512.0), "bald_edge_softness": (0.0, 1.0),
@@ -68,6 +70,8 @@ PASS_KEYS = {"density": (0.0, 100.0), "patchiness": (0.0, 1.0), "patch_size": (8
 # booleans: the pass is drawn; its patchiness field is used; it grows in mounds; painted Dense beats bald spots
 PASS_FLAGS = ("on", "noise", "clumps", "dense_overrides_bald")
 PASS_MASKS = ("grass", "dense")          # what a pass grows on: every grass pixel, or only the painted Dense layer
+# how bald spots are placed (HB-0816): the map-wide noise sheet, or patches grown through connected grass. No key = noise
+PASS_BALD_MODES = ("noise", "connected")
 PASS_NAME_RE = re.compile(r"^[a-z0-9_]{1,24}$")
 MAX_PASSES = 4
 # look.high (HB-0745): the High-quality blade shape. key -> (min, max); defaults 2.5 / 0.6 / 0.18 live in sim.js and the client
@@ -141,6 +145,7 @@ class grass_model:
 		self.frames = fd.load_art({row["display_id"] for row in self.world.catalog.values()}, hbacli)
 		log("art: {} object frame(s)".format(len(self.frames)))
 		self.tile_art = pd.tile_art_cache(hbacli)
+		self.atlases = {}
 		# every map's distinct tile ids and how often each is placed there (the per-map list)
 		self.map_uses = {}
 		for name, (tiles, _a) in self.maps.items():
@@ -317,7 +322,8 @@ class grass_model:
 		return None if entry is None else entry["tiles"]
 
 	def area(self, name, x, y, radius):
-		"""A map area; on the UNPLACED pseudo map, x is a tile id that no map places, shown alone."""
+		"""A map area; on the UNPLACED pseudo map, x is a tile id that no map places, shown alone. The page no longer
+		loads areas (HB-0826: map_view); kept as the whole-area reference a chunk bake is checked against."""
 		with self.lock:
 			self.load_results()
 			if name == UNPLACED:
@@ -352,6 +358,50 @@ class grass_model:
 			return {"map": name, "x0": x0, "y0": y0, "w": w, "h": h, "cx": x, "cy": y, "map_size": [width, height],
 				"ground": data_uri(ground), "cells": tiles[y0:y1 + 1, x0:x1 + 1].astype(int).flatten().tolist(),
 				"tiles": {str(k): v for k, v in info.items()}, "objects": objects}
+
+	# ---- the whole map (HB-0826): the page pans anywhere and streams grass around its view ------------------
+	def map_tiles(self, name, tid):
+		"""The map's tile grid; on the UNPLACED pseudo map, a 1 x 1 map of tile id tid."""
+		if name == UNPLACED:
+			return numpy.array([[tid]], numpy.int64)
+		return self.maps[name][0]
+
+	def map_view(self, name, tid=0):
+		"""Every tile cell, every distinct tile's info and every placed object of a map. The ground is the atlas
+		(map_atlas): one 32 px cell per distinct tile id, in `atlas` order, ATLAS_COLUMNS across."""
+		with self.lock:
+			self.load_results()
+			tiles = self.map_tiles(name, tid)
+			height, width = tiles.shape
+			ids = sorted(int(t) for t in numpy.unique(tiles) if t > 0 and self.tile_art.art(int(t)) is not None)
+			objects = []
+			for d, gid, ox, oy, category in ([] if name == UNPLACED else self.by_map.get(name, [])):
+				meta = self.frame_meta(d)
+				if meta is not None:
+					objects.append({"d": d, "gid": gid, "x": ox, "y": oy, "category": category,
+						"footprint": self.footprint_of(gid), "frame": meta})
+			objects.sort(key=lambda o: (o["y"], o["x"]))      # the client's sort: row, then column (world_draw.cpp:568)
+			return {"map": name, "w": width, "h": height, "cells": tiles.astype(int).flatten().tolist(),
+				"tiles": {str(t): self.tile_info(t) for t in ids}, "objects": objects,
+				"atlas": {"columns": ATLAS_COLUMNS, "ids": ids}}
+
+	def map_atlas(self, name, tid=0):
+		"""The PNG of map_view's atlas (built once per map and kept: a large map's is a few MB)."""
+		key = (name, tid)
+		with self.lock:
+			if key not in self.atlases:
+				tiles = self.map_tiles(name, tid)
+				ids = sorted(int(t) for t in numpy.unique(tiles) if t > 0 and self.tile_art.art(int(t)) is not None)
+				rows = max(1, -(-len(ids) // ATLAS_COLUMNS))
+				sheet = numpy.zeros((rows * TILE, ATLAS_COLUMNS * TILE, 4), numpy.uint8)
+				sheet[..., 3] = 255
+				for i, t in enumerate(ids):
+					ax, ay = (i % ATLAS_COLUMNS) * TILE, (i // ATLAS_COLUMNS) * TILE
+					sheet[ay:ay + TILE, ax:ax + TILE] = self.tile_art.art(t)
+				if len(self.atlases) >= ATLAS_CACHE_MAPS:
+					self.atlases.pop(next(iter(self.atlases)))
+				self.atlases[key] = png_bytes(sheet)
+			return self.atlases[key]
 
 	def frame_png(self, display_id):
 		key = fd.frame_key(*fd.sheet_cell(display_id))
@@ -564,6 +614,10 @@ def clean_pass(block):
 			if value not in PASS_MASKS:
 				raise ValueError("pass mask must be one of {}".format(", ".join(PASS_MASKS)))
 			out[key] = value
+		elif key == "bald_mode":
+			if value not in PASS_BALD_MODES:
+				raise ValueError("pass bald_mode must be one of {}".format(", ".join(PASS_BALD_MODES)))
+			out[key] = value
 		elif key == "name":
 			if not isinstance(value, str) or not PASS_NAME_RE.match(value):
 				raise ValueError("pass name must be 1-24 of a-z, 0-9, _")
@@ -600,3 +654,137 @@ def clean_look(look):
 	elif legacy:
 		out["passes"] = [clean_pass(dict(legacy, name="normal"))]
 	return out
+
+
+# ---- the shared look presets file (HB-0823): bin/client/dev/grass_look.local.json, written by the Debug client and here ----
+# Spec: .claude/design/plans/grass_look_menu.md. Writer rule: re-read, check the revision, change one thing, add 1 to the
+# revision, write <file>.painter.tmp and os.replace it over the file. A file that does not parse is never overwritten.
+SHARED_PATH = os.path.join(REPO, "bin", "client", "dev", "grass_look.local.json")
+SHARED_FORMAT = 1
+SHARED_SCRATCH_SUFFIX = ".painter.tmp"     # the client's is .client.tmp: the two writers never share a scratch file
+SHARED_NAME_RE = re.compile(r"^[ -~]{1,48}$")
+SHARED_CONFLICT = "The file changed outside the painter and was reloaded. Save again to keep your changes."
+LOOK_BLOCKS = ("passes", "high", "variation")
+
+
+class shared_error(Exception):
+	"""The shared file cannot be read as the spec's format; saving stays off until it is fixed by hand."""
+
+
+def to_file_look(flat):
+	"""A cleaned flat look -> the file's shape {globals, high, passes, variation}, keys sorted like the client writes them."""
+	out = {"globals": {k: flat[k] for k in sorted(flat) if k not in LOOK_BLOCKS}}
+	if "high" in flat:
+		out["high"] = {k: flat["high"][k] for k in sorted(flat["high"])}
+	if "passes" in flat:
+		out["passes"] = [{k: p[k] for k in sorted(p)} for p in flat["passes"]]
+	if "variation" in flat:
+		out["variation"] = {k: flat["variation"][k] for k in sorted(flat["variation"])}
+	return out
+
+
+class shared_looks:
+	def __init__(self, path):
+		self.path = path
+		self.lock = threading.RLock()
+
+	def stamp(self):
+		"""[mtime_ns, size] of the file, or None when it is absent: what the page polls to notice a change."""
+		try:
+			info = os.stat(self.path)
+		except OSError:
+			return None
+		return [info.st_mtime_ns, info.st_size]
+
+	def load_raw(self):
+		"""The parsed file, checked against the spec; None when absent; shared_error when unreadable."""
+		try:
+			with open(self.path, encoding="utf-8") as handle:
+				raw = json.load(handle)
+		except FileNotFoundError:
+			return None
+		except (OSError, ValueError) as error:
+			raise shared_error("grass_look.local.json does not parse: {}".format(error))
+		try:
+			if not isinstance(raw, dict) or raw.get("format") != SHARED_FORMAT:
+				raise ValueError("format is not {}".format(SHARED_FORMAT))
+			if not is_count(raw.get("revision")) or not isinstance(raw.get("active"), int) or isinstance(raw.get("active"), bool):
+				raise ValueError("revision or active is not an integer")
+			clean_look(raw.get("base"))
+			if not isinstance(raw.get("presets"), list):
+				raise ValueError("presets is not a list")
+			for preset in raw["presets"]:
+				if not isinstance(preset, dict) or not isinstance(preset.get("name"), str):
+					raise ValueError("a preset has no name")
+				if not isinstance(preset.get("look"), dict) or "globals" not in preset["look"] or "passes" not in preset["look"]:
+					raise ValueError("preset '{}' has no globals and passes".format(preset["name"]))
+				clean_look(preset["look"])
+		except ValueError as error:
+			raise shared_error("grass_look.local.json is not in the shared format: {}".format(error))
+		return raw
+
+	def view(self, store_look):
+		"""What the page needs: presets as flat looks (the page's shape), the active index, the revision, base drift."""
+		with self.lock:
+			stamp = self.stamp()
+			try:
+				raw = self.load_raw()
+			except shared_error as error:
+				return {"present": True, "error": str(error), "stamp": stamp, "revision": None, "active": 0, "presets": [], "drift": False}
+			if raw is None or not raw["presets"]:
+				return {"present": False, "error": None, "stamp": stamp, "revision": 0 if raw is None else raw["revision"],
+					"active": 0, "presets": [], "drift": False}
+			active = raw["active"] if 0 <= raw["active"] < len(raw["presets"]) else 0
+			return {"present": True, "error": None, "stamp": stamp, "revision": raw["revision"], "active": active,
+				"presets": [{"name": p["name"], "look": clean_look(p["look"])} for p in raw["presets"]],
+				"drift": clean_look(raw["base"]) != store_look}
+
+	def change(self, revision, base_look, edit):
+		"""The writer rule: edit(raw) makes exactly one change to the state just read from disk."""
+		with self.lock:
+			raw = self.load_raw()
+			if raw is None:      # missing: a new file (revision starts at 1, base is the archive's look)
+				raw = {"format": SHARED_FORMAT, "revision": 0, "active": 0, "base": to_file_look(base_look), "presets": []}
+			elif raw["revision"] != revision:
+				raise ValueError(SHARED_CONFLICT)
+			edit(raw)
+			raw["revision"] += 1
+			text = json.dumps(raw, indent="\t") + "\n"
+			os.makedirs(os.path.dirname(self.path), exist_ok=True)
+			tmp = self.path + SHARED_SCRATCH_SUFFIX
+			with open(tmp, "w", encoding="utf-8", newline="\n") as handle:
+				handle.write(text)
+			os.replace(tmp, self.path)
+			return raw["revision"]
+
+	def set_active(self, index, revision, base_look):
+		def edit(raw):
+			if not is_count(index) or index >= len(raw["presets"]):
+				raise ValueError("no such preset")
+			raw["active"] = index
+		return self.change(revision, base_look, edit)
+
+	def save_preset(self, index, look, revision, base_look):
+		cleaned = to_file_look(clean_look(look))
+
+		def edit(raw):
+			if not is_count(index) or index >= len(raw["presets"]):
+				raise ValueError("no such preset")
+			raw["presets"][index]["look"] = cleaned
+		return self.change(revision, base_look, edit)
+
+	def add_preset(self, name, look, revision, base_look):
+		cleaned = to_file_look(clean_look(look))
+		if not isinstance(name, str) or not SHARED_NAME_RE.fullmatch(name) or not name.strip():
+			raise ValueError("a preset name is 1-48 printable ASCII characters")
+
+		def edit(raw):
+			if any(p["name"].lower() == name.lower() for p in raw["presets"]):
+				raise ValueError("a preset with that name exists")
+			raw["presets"].append({"name": name, "look": cleaned})
+			raw["active"] = len(raw["presets"]) - 1
+		return self.change(revision, base_look, edit)
+
+
+def is_count(value):
+	return isinstance(value, int) and not isinstance(value, bool) and value >= 0

@@ -23,17 +23,17 @@ namespace hb::client
 	}
 
 	void draw_stack_count(renderer& target, font& face, std::string_view count, float scaled_width, float right,
-	                      float top, float scale)
+	                      float top, float scale, const color& ink)
 	{
-		face.draw_text_scaled_shadowed(target, count, right - scaled_width, top, scale, ui_colors::stack_count,
+		face.draw_text_scaled_shadowed(target, count, right - scaled_width, top, scale, ink,
 		                               ui_colors::text_shadow);
 	}
 
 	void draw_item_row_icon(renderer& target, screen_context& ctx, const rect& area, const panel_item& item,
-	                        int wearer_sex)
+	                        int wearer_sex, const icon_options& options)
 	{
 		const int frame = item_catalog::frame_for(item.display_id, wearer_sex, false);
-		if (frame < 0)
+		if (frame < 0 || options.opacity <= 0.0f)
 		{
 			return;
 		}
@@ -48,6 +48,20 @@ namespace hb::client
 		const item_art::frame_ref art =
 			item_art::resolve(target, ctx.item_atlases, item_catalog::inventory_atlas_sprite, item.display_id,
 			                  frame, item_art::color_of_item(ctx.content, item.item_id));
+		if (options.fill || options.opacity < 1.0f)
+		{
+			// HB-0834: aspect-kept to the area's shorter side (up or down), centred, faded
+			const int side = std::min(area.width, area.height);
+			const int longest = std::max(iw, ih);
+			const int width = std::max(1, iw * side / longest);
+			const int height = std::max(1, ih * side / longest);
+			// scale-ok: the user-approved slot floor (alchemy.md sect. 2); the item atlas's own sharp enlarge / reduce
+			art.art->draw_tinted_scaled(
+				target, art.frame,
+				rect{area.x + (area.width - width) / 2, area.y + (area.height - height) / 2, width, height},
+				with_alpha(untinted_color, options.opacity));
+			return;
+		}
 		const rect fitted = fit_inside(iw, ih, area);
 		if (fitted.width == iw && fitted.height == ih)
 		{
@@ -59,9 +73,21 @@ namespace hb::client
 		}
 	}
 
+	int item_icon_longer_side(screen_context& ctx, const panel_item& item, int wearer_sex)
+	{
+		const int frame = item_catalog::frame_for(item.display_id, wearer_sex, false);
+		if (frame < 0)
+		{
+			return 0;
+		}
+		const hb::shared::sprite_sheet::sprite_frame f =
+			ctx.item_atlases[item_catalog::inventory_atlas_sprite].get_frame(static_cast<std::size_t>(frame));
+		return static_cast<int>(std::max(f.logical_width(), f.logical_height()));
+	}
+
 	void item_row::draw(renderer& target, screen_context& ctx, const rect& card, const panel_item& item,
 	                    int wearer_sex, bool hovered, int name_right, row_state wash,
-	                    bool show_subtitle, const color& name_ink) const
+	                    bool show_subtitle, const color& name_ink, bool show_stack_count) const
 	{
 		const bool lit = hovered || wash != row_state::normal;
 		draw_pane_box(target, card, ui_colors::card_fill, lit ? ui_colors::card_border_hover : ui_colors::card_border);
@@ -75,6 +101,20 @@ namespace hb::client
 
 		font& name_font = ctx.dialog_font_bold;
 		font& small_font = ctx.dialog_font_label;
+		if (show_stack_count && item.quantity > 1)
+		{
+			// right-aligned to the icon box's foot, like the bag's and the mail slots' counts
+			const count_label& count = m_counts.get(small_font, item.quantity, {},
+			                                        [&]
+			                                        {
+				                                        std::string text = item_text::grouped_number(item.quantity);
+				                                        const int width = small_font.measure_text(text);
+				                                        return count_label{std::move(text), width};
+			                                        });
+			draw_stack_count(target, small_font, count.text, static_cast<float>(count.width),
+			                 static_cast<float>(icon_area.x + icon_dim),
+			                 static_cast<float>(icon_area.y + icon_dim - small_font.get_line_height()));
+		}
 		const int left = text_x(card);
 		// the name, localized like the tooltip and cut so it never runs under what the owner draws on the right
 		const std::string& name =

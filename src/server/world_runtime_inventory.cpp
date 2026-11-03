@@ -157,6 +157,7 @@ namespace hb::server
 		{
 			return; // a dead player cannot change equipment - only revive
 		}
+		interrupt_gathering(session); // equipping anything ends a herb pick (HB-0815)
 		namespace game = hb::shared::game;
 		// the item's equip_position (14 for any ring); the slot it ends up in is resolve_equip_target's
 		const auto equip_slot_of = [&](const hb::shared::net::inventory_item& item) -> std::uint8_t
@@ -319,6 +320,7 @@ namespace hb::server
 		{
 			return; // a dead player cannot change equipment - only revive
 		}
+		interrupt_gathering(session); // and so does unequipping (HB-0815)
 		const auto found = find_inventory_item(session, request.guid);
 		if (found == session.inventory.end() || found->location != location_equipped)
 		{
@@ -464,6 +466,10 @@ namespace hb::server
 		const item_definition* def = m_items.definition_of(static_cast<int>(found->item_id));
 		const effect_definition* effect =
 			def != nullptr ? m_items.effect_fired_on(*def, hb::shared::game::effect_trigger::on_item_use) : nullptr;
+		if (effect != nullptr && open_alchemy_bowl(session, *found, *effect))
+		{
+			return; // HB-0834 C.1: the bowl opens the dialog; never spent, no cooldown
+		}
 		const bool places_object =
 			effect != nullptr &&
 			static_cast<hb::shared::game::item_effect>(effect->kind) == hb::shared::game::item_effect::places_gameobject;
@@ -514,8 +520,12 @@ namespace hb::server
 				                                     .cooldown_ms = cooldown_ms};
 			}));
 
-		// run the effect, arm the cooldown, then consume one usage of the unit and re-send the inventory
-		if (apply_effect && !apply_item_effect(session, *effect, now))
+		// run the effect, arm the cooldown, then consume one usage of the unit and re-send the inventory. One unit
+		// carries the effect's own rows (a recipe note's, HB-0834 C.5) and the spend, so they land together.
+		const bool reads_note =
+			static_cast<hb::shared::game::item_effect>(effect->kind) == hb::shared::game::item_effect::learn_recipe;
+		write_unit unit = atomic_unit(reads_note ? unit_recipe_note : unit_item_use);
+		if (apply_effect && !apply_item_effect(session, *effect, now, unit))
 		{
 			return; // refused with its own notice (HB-0524): no cooldown, nothing spent
 		}
@@ -527,8 +537,9 @@ namespace hb::server
 		}
 		if (use_up)
 		{
-			consume_item_usage(session, *found, *def, std::chrono::floor<std::chrono::seconds>(now_ms));
+			append_item_usage(session, *found, *def, std::chrono::floor<std::chrono::seconds>(now_ms), unit);
 		}
+		enqueue_player_unit(session.character_id, std::move(unit)); // an empty unit queues nothing
 		send_inventory_snapshot(session);
 	}
 
@@ -647,11 +658,22 @@ namespace hb::server
 		}
 	}
 
-	bool world_runtime::apply_item_effect(client_session& session, const effect_definition& effect, double now)
+	bool world_runtime::apply_item_effect(client_session& session, const effect_definition& effect, double now,
+	                                      write_unit& unit)
 	{
 		namespace game = hb::shared::game;
 		switch (static_cast<game::item_effect>(effect.kind))
 		{
+		case game::item_effect::learn_recipe:
+			return read_recipe_note(session, effect, unit);
+		case game::item_effect::rejuvenate:
+			apply_rejuvenate_item_effect(session, effect, now);
+			break;
+		case game::item_effect::remove_status:
+			apply_remove_status_item_effect(session, effect);
+			break;
+		case game::item_effect::opens_alchemy:
+			break; // the bowl: open_alchemy_bowl, ahead of the generic path (C.1)
 		case game::item_effect::cast_on_self:
 			return cast_from_item(session, effect.spell_id, now);
 		case game::item_effect::heal:
@@ -718,6 +740,31 @@ namespace hb::server
 	{
 		// Through the script bridge's removal: the one path that funnels end_statuses and re-broadcasts the list.
 		static_cast<void>(m_script_bridge.clear_status_effect(session.entity.id(), cure_poison_status_name));
+	}
+
+	void world_runtime::apply_remove_status_item_effect(client_session& session, const effect_definition& effect)
+	{
+		// The cure-poison path for any status; a drink with the status absent still spends the potion.
+		const status_effect_definition* status = m_spells.status_of(effect.status_effect_id);
+		if (status == nullptr)
+		{
+			log::warning("item effect {}: removes status {}, which the catalog lacks - nothing removed", effect.id,
+			             effect.status_effect_id);
+			return;
+		}
+		static_cast<void>(m_script_bridge.clear_status_effect(session.entity.id(), status->internal_name));
+	}
+
+	void world_runtime::apply_rejuvenate_item_effect(client_session& session, const effect_definition& effect,
+	                                                 double now)
+	{
+		// One fixed percent (value_min = value_max, B.4) of both pools at once; a drink at full still spends it.
+		const int percent = effect.value_min;
+		const int hp = std::max(0, session.max_hp * percent / rejuvenate_percent_divisor);
+		const int mp = std::max(0, session.max_mp * percent / rejuvenate_percent_divisor);
+		apply_health_delta(session, hp, health_source{}, nullptr, now);
+		session.current_mp = std::min(session.max_mp, session.current_mp + mp);
+		send_player_vitals(session);
 	}
 
 	void world_runtime::apply_heal_item_effect(client_session& session, const effect_definition& effect, double now)
@@ -806,19 +853,11 @@ namespace hb::server
 		session.conn.queue_message(vitals.serialize());
 	}
 
-	void world_runtime::consume_item_usage(client_session& session, hb::shared::net::inventory_item& item,
-	                                       const item_definition& def, unix_time::unix_seconds now)
-	{
-		// Count this use against max_usage (<= 0 spends the unit each use) from the session, no read on the tick
-		// (db_off_tick 3c); the count does not survive drop/pickup yet, harmless while consumables are max_usage 1.
-		write_unit unit = atomic_unit(unit_item_use);
-		append_item_usage(session, item, def, now, unit);
-		enqueue_player_unit(session.character_id, std::move(unit));
-	}
-
 	void world_runtime::append_item_usage(client_session& session, hb::shared::net::inventory_item& item,
 	                                      const item_definition& def, unix_time::unix_seconds now, write_unit& unit)
 	{
+		// Count this use against max_usage (<= 0 spends the unit each use) from the session, no read on the tick
+		// (db_off_tick 3c); the count does not survive drop/pickup yet, harmless while consumables are max_usage 1.
 		const std::uint64_t guid = item.guid; // copied first: the erase below invalidates `item`
 		const int usage_count = session.item_usage_counts[guid] + 1;
 		const bool unit_spent = def.max_usage <= 0 || usage_count >= def.max_usage;

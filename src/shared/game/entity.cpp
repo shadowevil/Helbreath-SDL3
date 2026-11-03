@@ -112,6 +112,27 @@ namespace hb::shared::game
 		return seconds;
 	}
 
+	void entity::release_frame_hold()
+	{
+		if (m_hold_extra == 0)
+		{
+			return;
+		}
+		// the hold ends at m_hold_frame + 1 + extra (animation_step): shrink it so it ends after the current period
+		const std::size_t raw_step = static_cast<std::size_t>(animation_phase());
+		const std::size_t dwelt = raw_step > m_hold_frame ? raw_step - m_hold_frame : 0;
+		m_hold_extra = static_cast<std::uint8_t>(std::min<std::size_t>(dwelt, m_hold_extra));
+	}
+
+	double entity::action_seconds_left() const
+	{
+		if (m_action_finished)
+		{
+			return 0.0;
+		}
+		return std::max(0.0, action_duration(m_action) - m_action_elapsed);
+	}
+
 	double entity::animation_phase() const
 	{
 		const action_timing& timing = action_timing_at(m_action);

@@ -233,6 +233,17 @@ namespace hb::server
 				                                               profession.integer("progress")});
 			}
 
+			const auto recipes = source.select(schema_kind::player, std::string(character_recipes_table), {"recipe_id"},
+			                                   by_character); // HB-0834
+			if (!recipes.has_value())
+			{
+				return stored_character_status::read_failed;
+			}
+			for (const row_set::row_view stored : *recipes)
+			{
+				loaded.known_recipe_ids.push_back(strict_row(*recipes, stored).integer("recipe_id"));
+			}
+
 			const auto buyback = source.select(
 				schema_kind::gamedata, std::string(buyback_history_table),
 				{"id", "shop_id", "item_id", "quantity", "sale_value", "current_durability", "sold_at", "is_soulbound", "color_id"},

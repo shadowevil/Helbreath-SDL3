@@ -118,6 +118,8 @@ namespace hb::shared::game
 		paper = 9,   // scrolls (HB-0524)
 		rock = 10,   // non-metal mined matter (coal)
 		gemstone = 11, // cut or raw gemstone (crystal, ruby, ...)
+		plant = 12,    // a picked herb: flower, root, berry or mushroom (HB-0815)
+		body_part = 13, // animal body part: bone, tooth, claw, organ, hair, jelly (HB-0831)
 		// chain, plate, ... added as items need them
 	};
 
@@ -178,6 +180,9 @@ namespace hb::shared::game
 		ore = 35,             // resource, a mined ore or coal; the metal, if any, is the material
 		log = 36,             // resource, a log cut from a tree by Wood Gathering (HB-0750)
 		plank = 37,           // resource, wooden planks made from logs (HB-0750)
+		herb = 38,            // resource, a wild plant picked by Herbalism (HB-0815)
+		creature_part = 39,   // resource, a part taken from a creature, sold to merchants (HB-0831)
+		recipe_note = 40,     // consumable read from the bag; its effect teaches a recipe (HB-0834)
 		// sword, axe, plate, ... added as items need them
 	};
 
@@ -323,9 +328,14 @@ namespace hb::shared::game
 		critical_damage_bonus = 20,      // + percent on a player critical's damage
 		block_chance_bonus = 21,         // + block chance points; counts on a shield only
 		block_chance_percent_bonus = 22, // + percent on the mastery-scaled base block chance; on a shield only
+		// HB-0834 alchemy, all on_item_use:
+		rejuvenate = 23,    // restore HP and MP by one fixed PERCENT (value_min = value_max) of each max
+		remove_status = 24, // removes the status status_effect_id (a named column)
+		learn_recipe = 25,  // teaches recipe_id (a named column) from a recipe note; the note is consumed
+		opens_alchemy = 26, // opens the alchemy dialog; the bowl is not consumed
 	};
 	// The last kind: the schema's item_effects.kind CHECK reads its upper bound from here.
-	inline constexpr item_effect item_effect_last = item_effect::block_chance_percent_bonus;
+	inline constexpr item_effect item_effect_last = item_effect::opens_alchemy;
 
 	// The named item_effects columns of one row (HB-0665); NULL reads as 0. The kind decides which are used.
 	struct effect_named_values
@@ -336,6 +346,8 @@ namespace hb::shared::game
 		int gameobject_id = 0;     // kind 14
 		int color_id = 0;          // kind 11 (0 = normal)
 		int lifetime_seconds = 0;  // kind 14
+		int status_effect_id = 0;  // kind 24
+		int recipe_id = 0;         // kind 25
 	};
 
 	// The wire's value pair for a row: the named columns folded back into the {value_min, value_max} the cache has
@@ -355,6 +367,10 @@ namespace hb::shared::game
 			return {named.color_id, named.color_id};
 		case item_effect::places_gameobject:
 			return {named.gameobject_id, named.lifetime_seconds};
+		case item_effect::remove_status:
+			return {named.status_effect_id, named.status_effect_id};
+		case item_effect::learn_recipe:
+			return {named.recipe_id, named.recipe_id};
 		default:
 			return {value_min, value_max};
 		}
@@ -372,7 +388,8 @@ namespace hb::shared::game
 		item_effect::cast_on_attack, item_effect::grants_spell_while_equipped, item_effect::places_gameobject,
 		item_effect::hit_ratio_bonus, item_effect::dodge_bonus, item_effect::defense_bonus,
 		item_effect::defense_percent_bonus, item_effect::physical_absorb, item_effect::critical_damage_bonus,
-		item_effect::block_chance_bonus, item_effect::block_chance_percent_bonus};
+		item_effect::block_chance_bonus, item_effect::block_chance_percent_bonus, item_effect::rejuvenate,
+		item_effect::remove_status, item_effect::learn_recipe, item_effect::opens_alchemy};
 
 	// The kind's localization key segment: 'effect.<key>.description'. Empty for none or an unknown code.
 	[[nodiscard]] constexpr std::string_view item_effect_key(item_effect kind)
@@ -423,6 +440,14 @@ namespace hb::shared::game
 			return "block_chance_bonus";
 		case item_effect::block_chance_percent_bonus:
 			return "block_chance_percent_bonus";
+		case item_effect::rejuvenate:
+			return "rejuvenate";
+		case item_effect::remove_status:
+			return "remove_status";
+		case item_effect::learn_recipe:
+			return "learn_recipe";
+		case item_effect::opens_alchemy:
+			return "opens_alchemy";
 		case item_effect::none:
 			break;
 		}

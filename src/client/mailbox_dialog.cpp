@@ -95,6 +95,7 @@ namespace hb::client
 		constexpr std::string_view id_drop_cue = "mail.write.drop_cue";
 		constexpr std::string_view id_soulbound = "mail.write.soulbound";
 		constexpr std::string_view id_already = "mail.write.already_attached";
+		constexpr std::string_view id_held = "feed.item_held"; // units of the stack are held by another window
 		constexpr std::string_view id_full = "mail.write.full";
 		constexpr std::string_view id_gold_attached = "mail.write.gold_attached";
 
@@ -669,7 +670,7 @@ namespace hb::client
 		target.push_clip(rect{m_list_footer.x, m_list_footer.y, std::max(0, m_refresh.bounds().x - m_list_footer.x),
 		                      m_list_footer.height});
 		small.draw_text(target, m_list_count, m_list_footer.x + row_pad_x,
-		                m_list_footer.y + (m_list_footer.height - small.get_line_height()) / 2, ui_colors::bubble_time);
+		                m_list_footer.y + (m_list_footer.height - small.get_line_height()) / 2, ui_colors::secondary_ink);
 		target.pop_clip();
 		m_refresh.render(target, icon_button_dialog_font(ctx.fonts));
 
@@ -708,7 +709,7 @@ namespace hb::client
 			if (row.when_width > 0)
 			{
 				small.draw_text(target, row.when, sender_line.trail(row.when_width, small_gap),
-				                sender_line.centre_y(small.get_line_height()), ui_colors::bubble_time);
+				                sender_line.centre_y(small.get_line_height()), ui_colors::secondary_ink);
 			}
 			sender_line.draw_name(target, row.unread ? bold : regular, row.sender, ink);
 			// the subject under it, with the attachment mark at its right end
@@ -723,7 +724,7 @@ namespace hb::client
 			rich_text::draw(target, row.subject,
 			                rich_text::faces{row.unread ? bold : regular, nullptr, nullptr, &emoji}, text_x,
 			                std::max(1, row.subject.wrap_width), static_cast<float>(line2), rich_text::align::left,
-			                row.unread ? ui_colors::panel_body : ui_colors::bubble_time, ui_colors::no_shadow, 1.0);
+			                row.unread ? ui_colors::panel_body : ui_colors::secondary_ink, ui_colors::no_shadow, 1.0);
 			target.pop_clip();
 		}
 	}
@@ -749,7 +750,7 @@ namespace hb::client
 		             detail_header_icon(m_letter_box, header_style));
 		const std::array<header_line, letter_header_lines> header{{
 			{bold, m_letter_sender, ui_colors::gold_title},
-			{small, m_letter_sent, ui_colors::bubble_time},
+			{small, m_letter_sent, ui_colors::secondary_ink},
 		}};
 		int y = m_letter_box.y + draw_detail_header(target, m_letter_box, header, header_style) + small_gap;
 		rich_text::draw(target, m_letter_subject, rich_text::faces{bold, nullptr, nullptr, &emoji_face(ctx)},
@@ -758,7 +759,7 @@ namespace hb::client
 		y += m_letter_subject.height;
 		if (!m_letter_expiry.empty())
 		{
-			small.draw_text(target, m_letter_expiry, m_letter_box.x, y + small_gap, ui_colors::bubble_time);
+			small.draw_text(target, m_letter_expiry, m_letter_box.x, y + small_gap, ui_colors::secondary_ink);
 		}
 		draw_section_rule(target, m_letter_box.x, m_body_view.y - pad / 2 - section_rule_thickness, m_letter_box.width);
 
@@ -905,14 +906,14 @@ namespace hb::client
 		const rect& gold_field = m_gold->bounds();
 		label.draw_text(target, m_have_text, gold_field.x + gold_field.width - m_have_width,
 		                gold_field.y + gold_field.height + small_gap,
-		                typed_gold() + postage() > held ? ui_colors::requirement_unmet : ui_colors::bubble_time);
+		                typed_gold() + postage() > held ? ui_colors::requirement_unmet : ui_colors::secondary_ink);
 
 		// the postage and the total on the buttons' row
 		int x = m_postage_line.x;
 		const int y = m_postage_line.y;
 		if (sends_as_gm())
 		{
-			label.draw_text(target, lang::get(id_gm_free), x, y, ui_colors::bubble_time);
+			label.draw_text(target, lang::get(id_gm_free), x, y, ui_colors::secondary_ink);
 		}
 		else
 		{
@@ -1039,11 +1040,11 @@ namespace hb::client
 		}
 		m_to->set_value(listed->sender_name);
 		// "Re: <subject>", once: a reply to a reply keeps one prefix; cut to the subject's caps
-		const std::string_view prefix = reply_prefix;
+		const std::string_view prefix = lang::get("mail.write.reply_prefix");
+		const std::string_view stem = prefix.substr(0, prefix.find_last_not_of(' ') + 1); // matched without its space
 		std::string subject = listed->subject;
-		const bool prefixed = subject.size() >= prefix.size() - 1 &&
-		                      hb::shared::ascii::iequals(std::string_view(subject).substr(0, prefix.size() - 1),
-		                                                prefix.substr(0, prefix.size() - 1));
+		const bool prefixed = !stem.empty() && subject.size() >= stem.size() &&
+		                      hb::shared::ascii::iequals(std::string_view(subject).substr(0, stem.size()), stem);
 		if (!prefixed)
 		{
 			subject = std::string(prefix) + subject;
@@ -1568,6 +1569,12 @@ namespace hb::client
 			return true;
 		}
 		std::vector<std::uint64_t>& guids = m_book.draft().item_guids;
+		if (bag_item_held_elsewhere(payload.guid))
+		{
+			// a letter carries a whole stack and cannot spend units another window holds (HB-0834)
+			show_note(std::string(lang::get(id_held)), true);
+			return true;
+		}
 		if (std::ranges::find(guids, payload.guid) != guids.end())
 		{
 			show_note(std::string(lang::get(id_already)), true);
@@ -1620,13 +1627,22 @@ namespace hb::client
 			set_tab_badge(page_inbox, m_badge_shown);
 		}
 
-		// the bag moved: an attachment that left it leaves the letter
+		// the bag moved: an attachment that left it, or that another window took while this one was closed, leaves
+		// the letter (a hold is exclusive, HB-0834)
 		const std::size_t before = m_book.draft().item_guids.size();
 		m_book.prune_draft();
+		std::erase_if(m_book.draft().item_guids, [this](std::uint64_t guid) { return bag_item_held_elsewhere(guid); });
 		if (m_book.draft().item_guids.size() != before || m_write_slots.size() != before)
 		{
 			sync_write_slots();
 		}
+		// an attachment is the whole stack (the letter names a guid, no count) and stays in the bag, faded, until sent (HB-0834)
+		std::vector<bag_hold> attached;
+		for (const std::uint64_t guid : m_book.draft().item_guids)
+		{
+			attached.push_back(bag_hold{guid, bag_hold::whole_stack});
+		}
+		hold_bag_items(attached);
 		store_draft();
 
 		// a fresh answer to show (and a send or a take chain to move on)

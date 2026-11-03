@@ -305,8 +305,9 @@ namespace hb::server
 			             fishing::catch_table_id, session.name);
 			return;
 		}
-		// A recast replaces the line in the water.
+		// A recast replaces the line in the water, and a cast ends a herb pick, as a pick start reels a line in (HB-0815).
 		interrupt_fishing(session);
+		interrupt_gathering(session);
 
 		const net::profession_skill_entry* learned = learned_profession(session, game::profession_fishing_id);
 		const profession_definition* profession = profession_of(game::profession_fishing_id);

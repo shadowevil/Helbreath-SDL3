@@ -50,6 +50,7 @@ namespace hb::client
 		case msg::object_appeared:
 		case msg::placed_object_lifetimes: // names objects the buffered appear introduces
 		case msg::fishing_bobbers:         // HB-0715: names fishers the buffered appear introduces
+		case msg::herb_gather_motions:     // HB-0815: names gatherers the buffered appear introduces
 		case msg::object_vanished:
 		case msg::ground_item_appeared:
 		case msg::ground_item_vanished:
@@ -379,6 +380,12 @@ namespace hb::client
 				{
 					apply_profession_skills(std::move(*skills));
 				}
+				continue;
+			}
+			// HB-0834: the private recipe book follows profession_skills in the entry burst, and every learn after it
+			if (id == hb::shared::net::message_id::known_recipes)
+			{
+				handle_known_recipes(incoming);
 				continue;
 			}
 			// GM /forgetspell revokes a book entry (HB-0732); owner-only, any phase
@@ -1142,6 +1149,18 @@ namespace hb::client
 				{
 					handle_cook_progress(incoming);
 				}
+				else if (id == hb::shared::net::message_id::alchemy_open)
+				{
+					handle_alchemy_open(incoming); // HB-0834: the bowl's use passed
+				}
+				else if (id == hb::shared::net::message_id::brew_probe_result)
+				{
+					handle_brew_probe_result(incoming);
+				}
+				else if (id == hb::shared::net::message_id::brew_progress)
+				{
+					handle_brew_progress(incoming);
+				}
 				else if (id == hb::shared::net::message_id::fishing_state)
 				{
 					handle_fishing_state(incoming); // HB-0715: our own line
@@ -1153,6 +1172,14 @@ namespace hb::client
 				else if (id == hb::shared::net::message_id::fishing_bobbers)
 				{
 					handle_fishing_bobbers(incoming); // HB-0715: other players' bobbers
+				}
+				else if (id == hb::shared::net::message_id::herb_gather_state)
+				{
+					handle_herb_gather_state(incoming); // HB-0815: our own pick
+				}
+				else if (id == hb::shared::net::message_id::herb_gather_motions)
+				{
+					handle_herb_gather_motions(incoming); // HB-0815: other players' held pick-up pose
 				}
 				else if (id == hb::shared::net::message_id::object_dialog_open)
 				{
@@ -1265,6 +1292,10 @@ namespace hb::client
 						{
 							m_fishing_cast_pending = 0.0;
 							m_fishing_cancel_quiet = 0.0;
+						}
+						if (is_brew_refusal(code, notice->subject_item_id))
+						{
+							m_alchemy_brew_pending = false; // refused before it started: closing has nothing to cancel
 						}
 						show_notice(code, notice->subject_item_id, notice->required_value);
 #ifdef DEF_CLAUDE_TESTING
@@ -1432,6 +1463,7 @@ namespace hb::client
 							}
 						}
 						apply_shop_sell_offers();
+						play_confirmed_use_gulps(bag_before);
 						report_bag_gains(bag_before);
 						report_drop();
 						if (m_dye_tool_guid != 0 && find_owned_item_by_guid(m_dye_tool_guid) == nullptr)

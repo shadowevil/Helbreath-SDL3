@@ -1,0 +1,25 @@
+{
+  "id": "HB-0815",
+  "summary": "Herbalism profession: 27 herbs (gather nodes, inventory + ground items), proximity progress bar, placement pattern - plan first",
+  "status": "in_review",
+  "severity": "medium",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [
+    7,
+    4,
+    13,
+    14
+  ],
+  "author": "user",
+  "created": "2026-10-31T20:11:41Z",
+  "updated": "2026-10-31T22:05:39Z",
+  "links": {
+    "commits": [],
+    "files": [
+      ".claude/design/plans/herbalism_contracts.md"
+    ],
+    "tickets": []
+  },
+  "body": ""
+}

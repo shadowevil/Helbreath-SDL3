@@ -243,7 +243,7 @@ namespace hb::client
 			const std::string name = fish != nullptr ? item_text::display_name(m_context.content, fish->item_name)
 			                                         : std::to_string(state->item_id);
 			m_status_feed.push(status_kind::loot, "feed.fishing_caught", {name});
-			// 1999's DEF_NOTIFY_FISHSUCCESS: the shared result (E23 + the cheer) and fishing's own sting (E17)
+			// 1999's DEF_NOTIFY_FISHSUCCESS: the shared result (E23) and fishing's own sting (E17)
 			play_profession_result(true);
 			m_context.audio.play(sound_bindings::event("fishing_success"));
 			break;

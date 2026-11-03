@@ -392,6 +392,7 @@ namespace hb::client
 		m_bobbers.clear();   // HB-0715: and the line; cleared first, so disarming sends no cancel down a dead link
 		end_fishing(false);
 		m_fishing_interrupt_hold = 0.0; // a held notice dies with the link too
+		reset_herb_gather();            // HB-0815: and a pick in hand
 		stop_object_loops();            // update() stops here, so the held loops would play on
 		hold_cooking_loop(false);
 		m_phase = phase::disconnected;
@@ -483,9 +484,11 @@ namespace hb::client
 		m_bobbers.clear();         // ...and the bobbers on its water (HB-0715)
 		m_fishing_seq = 0;         // a fresh session counts its fishing events from the start
 		m_fishing_has_last = false;
+		reset_herb_gather();       // HB-0815: a fresh session has no pick in hand
 		m_predicted_shots.clear(); // and our draws awaiting their answers
 		// The inventory is character-wide: cleared on entry, never on a warp.
 		m_owned_items.clear();
+		m_pending_use_gulps.clear(); // a use sent before the entry has no bag left to prove it
 		m_ground_items.clear();
 		// No queued intent crosses a map boundary; set explicitly here as on a warp.
 		m_pending_interact_id = 0;
@@ -562,6 +565,7 @@ namespace hb::client
 		cancel_placing_object(true);   // HB-0660: and an armed placement
 		end_fishing(false);            // HB-0715: and an armed rod; the server ends the line
 		m_bobbers.clear();             // every bobber lay on the map just left
+		reset_herb_gather();           // HB-0815: and the plant being picked; the server ends the pick
 		close_object_window_dialogs(); // HB-0661: and an open station (the movement lock goes with it)
 		// Snap to the destination behind full black, then drop the old map's AOI; the buffered new AOI is
 		// flagged for replay, which drains in this same frame's pump before the draw.
@@ -786,9 +790,12 @@ namespace hb::client
 			// Tile sheets decode lazily, only inside this scope; a decode escaping it is reported as a fault.
 			const tile_sheet_load_scope load_scope;
 
+			// the .map file this map's tiles load from (its layout map when it borrows one)
+			const std::string& map_file_name = m_map_layout_name.empty() ? m_map_name : m_map_layout_name;
+
 			// HB-0752: file data uses the layout; HB-0758: found by the name in the file header
 			const std::optional<std::filesystem::path> found_path =
-				m_context.world.map_path(m_map_layout_name.empty() ? m_map_name : m_map_layout_name);
+				m_context.world.map_path(map_file_name);
 			if (!found_path.has_value())
 			{
 				// logged by map_path; leave the map unready exactly as a failed load does
@@ -861,7 +868,8 @@ namespace hb::client
 			// the wall lamps and map spots of this map, once (it needs the map's light environment, set just above)
 			scan_tile_lights();
 			// point the minimap at this map's pre-baked LOD pyramid group (missing -> empty, no-op draw)
-			m_minimap.load(m_context.target, m_context.world.minimaps, "sprites/minimaps/" + m_map_name, m_map);
+			// the minimap belongs to the map FILE, never to a display or instance name
+			m_minimap.load(m_context.target, m_context.world.minimaps, "sprites/minimaps/" + map_file_name, m_map);
 			// The map's theme by internal-name prefix (the original's rule); an already-playing track does not restart.
 			m_context.audio.play_music(sound_bindings::music_for_map(m_map_name));
 		}
@@ -1191,6 +1199,29 @@ namespace hb::client
 		// HB-0767: a pad or a teleport spell refused while the jail lock runs
 		case hb::shared::net::notice_code::map_locked:
 			id = "world.notice.map_locked";
+			break;
+		// HB-0815 herbalism (73 / 74 / 75): a refused pick
+		case hb::shared::net::notice_code::herb_weapon_equipped:
+			id = "world.notice.herb_weapon_equipped";
+			break;
+		case hb::shared::net::notice_code::herb_bag_full:
+			id = "world.notice.herb_bag_full";
+			break;
+		case hb::shared::net::notice_code::herb_in_use:
+			id = "world.notice.herb_in_use";
+			break;
+		// HB-0834 alchemy (76-79): a refused brew or note, and a brew that was interrupted
+		case hb::shared::net::notice_code::brew_no_reaction:
+			id = "world.notice.brew_no_reaction";
+			break;
+		case hb::shared::net::notice_code::brew_beyond_skill:
+			id = "world.notice.brew_beyond_skill";
+			break;
+		case hb::shared::net::notice_code::recipe_already_known:
+			id = "world.notice.recipe_already_known";
+			break;
+		case hb::shared::net::notice_code::brew_interrupted:
+			id = "world.notice.brew_interrupted";
 			break;
 		case hb::shared::net::notice_code::none:
 		default:
@@ -1700,6 +1731,7 @@ namespace hb::client
 		}
 		object_editor_watch();
 		teleport_editor_watch();
+		grass_look_watch(step_seconds); // HB-0823
 #endif
 		m_ambient_life_seconds += step_seconds;  // the tree wind / firefly clock
 		note_tree_sway_setting();
@@ -1826,6 +1858,11 @@ namespace hb::client
 		}
 		// feed the open inventory window the live bag items + wearer sex each frame (it is a dialog now; its
 		// double-click timer counts down in its own update via the manager).
+		// a held item that left the bag (consumed, dropped, sold) is let go (HB-0834)
+		if (bag_reservations& held = m_dialogs.broker().reservations(); !held.empty())
+		{
+			held.release_absent([this](std::uint64_t guid) { return find_owned_item_by_guid(guid) != nullptr; });
+		}
 		if (auto* inv = m_dialogs.find_as<inventory_dialog>(dialog_id::inventory))
 		{
 			inv->set_items(m_owned_items);
@@ -1965,6 +2002,11 @@ namespace hb::client
 			m_pending_drop_sound_guid = 0; // no snapshot proved it in time: the drop was refused or lost
 		}
 		m_last_use_seconds = std::max(0.0, m_last_use_seconds - step_seconds);
+		for (pending_use_gulp& use : m_pending_use_gulps)
+		{
+			use.seconds -= step_seconds;
+		}
+		std::erase_if(m_pending_use_gulps, [](const pending_use_gulp& use) { return use.seconds <= 0.0; });
 		// A held button's action follows the cursor; right takes priority when both are down.
 		if (m_right_held)
 		{
@@ -2199,8 +2241,10 @@ namespace hb::client
 		update_object_depletion(step_seconds);
 		tick_placed_objects(step_seconds); // HB-0660: the placed objects' clocks
 		refresh_cooking_view(step_seconds); // HB-0661: the open station's bag counts, craft and despawn clock
+		refresh_alchemy_view(step_seconds); // HB-0834: the open cauldron's bag counts, brew clock and probe debounce
 		update_jail_timer(step_seconds);    // HB-0767: the own jail countdown
 		update_fishing(step_seconds);       // HB-0715: the rod's disarm checks, the bobbers and their clocks
+		update_herb_gathering(step_seconds); // HB-0815: the held "you stop gathering" line
 		update_object_loops();              // HB-0715: the object_sounds.json loops in hearing range
 
 
@@ -3424,20 +3468,20 @@ namespace hb::client
 				// HP / MP value text: the true value, additive and right-aligned at the bar's far right.
 				if (m_context.game.show_stat_values)
 				{
-					const auto draw_bar_value = [&](int local_y, int current, int maximum)
+					const auto draw_bar_value = [&](int local_y, int current, int maximum, lang::fraction_text& fraction)
 					{
 						if (maximum <= 0)
 						{
 							return;
 						}
-						const std::string text = format_stat_value(current, maximum, m_context.game.stat_format);
+						const std::string text = format_stat_value(current, maximum, m_context.game.stat_format, fraction);
 						const rect anchor{hud_x + hud_hp_x, hud_y + local_y, hud_bar_h_w - bar_number_right_margin,
 						                  hud_bar_h_h};
 						draw_hud_number(target, t, anchor, hud_number_align::right, text, font_face::general_bold,
 						                bar_number_px, ui_colors::hud_bar_number, true);
 					};
-					draw_bar_value(hud_hp_y, m_vitals.hp, m_vitals.max_hp);
-					draw_bar_value(hud_mp_y, m_vitals.mp, m_vitals.max_mp);
+					draw_bar_value(hud_hp_y, m_vitals.hp, m_vitals.max_hp, m_hp_fraction);
+					draw_bar_value(hud_mp_y, m_vitals.mp, m_vitals.max_mp, m_mp_fraction);
 				}
 
 				// stamina / hunger vertical fills, clipped bottom-to-top
@@ -3549,7 +3593,7 @@ namespace hb::client
 				if (m_context.game.show_exp_value)
 				{
 					const std::string text = format_exp_value(m_vitals.experience, m_vitals.experience_next,
-					                                          m_context.game.exp_format);
+					                                          m_context.game.exp_format, m_exp_fraction);
 					const int gh = static_cast<int>(hud.get_frame(exp_fill_frame).logical_height());
 					const rect anchor{exp_left, layer_y, hud_exp_w, gh}; // centre on the bar's midline
 					draw_hud_number(target, t, anchor, hud_number_align::centred, text, font_face::general_bold,

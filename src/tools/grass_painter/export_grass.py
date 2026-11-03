@@ -4,6 +4,9 @@
 
 Default output: build/grass_painter/grass_tiles.json (nothing is put into a .hba here).
 
+HB-0815: also writes stage/server/data/herb_ground.json (the durable server source; --herb-out overrides): the same
+tile selection, limited to tiles whose grass mask covers >= 500 of 1024 pixels. deploy_assets.py --side server ships it.
+
 Which tiles are written (the painter's own rule, grass_data.grass_model.tile_info / app.js grows()):
 - a painted mask (painted_grass.json) always wins, with its optional Dense layer;
 - otherwise the classifier's mask, only when confidence >= 75 % (grass_classify.QUALIFY) and a mask exists, after
@@ -14,7 +17,9 @@ Layout (authored-JSON rule: tab indent, no empty lines, LF): version, look (copi
 object_displacement ({"default": 0, "objects": [{"display_id": n, "weight": w}]}, weight 0..1 scaling push strength
 only; OFF by default: only the weights the user authored in the painter are written, zeros omitted),
 object_intrusion ({"default": 1, "objects": [{"display_id": n, "scale": 0}]}, HB-0808: the flower beds and, HB-0809, the
-baked grass patches opt out of grass growing over object edges), then tiles, one tile per line sorted by id: {"id": n, "rows": [32 hex rows]} or {"id": n, "full": true}, plus optional
+baked grass patches and, HB-0815, the herb plants (display ids 1589-1619) opt out of grass growing over object edges),
+walls (HB-0816: one line per map, {"map": name, "tiles": [x, y, x, y, ...]}, the painter's footprint tiles, which wall
+a connected bald pass's patches; see map_walls), then tiles, one tile per line sorted by id: {"id": n, "rows": [32 hex rows]} or {"id": n, "full": true}, plus optional
 "dense": [32 hex rows]. A "full" tile means every pixel grows grass.
 
 view = the painter's view-option defaults: colour ("stretch" or "root"), decals ("object" sorts and occludes like the
@@ -46,7 +51,18 @@ FLOWER_BED_DISPLAY_IDS = range(1537, 1589)
 # HB-0809: the baked grass patches are grass art already (user, 2026-10-31: opt out like the beds)
 GRASS_PATCH_DISPLAY_IDS = (63, 67, 68, 69, 420, 421, 422, 423, 424, 528, 529, 530, 531, 532, 533, 534, 535, 536, 537,
 	538, 539, 540, 541, 542, 543, 544, 545, 575, 576, 577, 578, 579, 580, 956, 957, 959, 960, 961, 962)
-NO_INTRUSION_DISPLAY_IDS = sorted(set(FLOWER_BED_DISPLAY_IDS) | set(GRASS_PATCH_DISPLAY_IDS))
+# HB-0815: herb plants are upright object-layer plants; grass does not grow over their edges (PM ruling 2026-10-31)
+HERB_DISPLAY_IDS = range(1589, 1620)
+# footprint_data.load_world_seed names its source "seed <path>": the auto fallback's mark
+SEED_SOURCE_PREFIX = "seed "
+NO_INTRUSION_DISPLAY_IDS = sorted(set(FLOWER_BED_DISPLAY_IDS) | set(GRASS_PATCH_DISPLAY_IDS) | set(HERB_DISPLAY_IDS))
+# HB-0815: the server's notion of grass (herbalism_contracts.md C.1): tiles whose grass mask covers >= 500 of 1024 pixels
+HERB_GROUND_VERSION = 1
+HERB_GROUND_MIN_SHARE_PERMILLE = 500
+TILE_PIXELS = 1024
+HERB_GROUND_MIN_PIXELS = TILE_PIXELS * HERB_GROUND_MIN_SHARE_PERMILLE // 1000
+# the durable source (deploy_assets.py mirrors stage/server/data to <server assets>/data)
+DEFAULT_HERB_OUT = os.path.abspath(os.path.join(TOOL_DIR, "..", "..", "..", "stage", "server", "data", "herb_ground.json"))
 
 
 class result_loader(gd.grass_model):
@@ -64,14 +80,64 @@ def has_pixels(rows):
 	return any(r != EMPTY_ROW for r in rows)
 
 
+def mask_pixels(rows):
+	return sum(bin(int(r, 16)).count("1") for r in rows)
+
+
 def intersect_rows(dense, rows):
 	# Dense only counts where grass is set (app.js layeredMask)
 	return ["{:08x}".format(int(d, 16) & int(r, 16)) for d, r in zip(dense, rows)]
 
 
+def list_block(opening, items, closing):
+	"""A JSON list's lines: opening + "[", one item per line, then "\\t]" + closing; "[]" on the opening line when empty
+	(authored-JSON rule: never an empty line, never a bare bracket pair over two lines)."""
+	if not items:
+		return [opening + "[]" + closing]
+	return [opening + "[", ",\n".join(items), "\t]" + closing]
+
+
+def map_walls(world_source, hbacli):
+	"""HB-0816: {map name: sorted [(x, y)]}, the painter's footprint tiles (sim.js setArea blockedTile, grass_data.area
+	objects): every placement in gameobject_spawns whose object has art, on its authored footprint (no entry or [] =
+	a walk-over, blocks nothing), clipped to the map. Runtime-spawned resources are not placements, so not walls."""
+	world = gd.fd.load_world(world_source)
+	if world_source == "auto" and world.source.startswith(SEED_SOURCE_PREFIX):
+		print("WARNING: MySQL hb_world is unreachable - the walls come from the seed placements ({}), not the live "
+			"hb_world placements, and may differ from what the painter shows against the live world".format(world.source))
+	sizes = {}
+	for name, path in gd.pd.hbm_file.index_maps(gd.pd.MAPS_DIR).items():
+		tiles, _attrs = gd.pd.load_map(path)
+		sizes[name] = (tiles.shape[1], tiles.shape[0])
+	frames = gd.fd.load_art({row["display_id"] for row in world.catalog.values()}, hbacli)
+	footprints = gd.fd.authored_store(gd.fd.AUTHORED_PATH)   # read only
+	walls = {}
+	for gid, spawns in world.spawns.items():
+		row = world.catalog.get(gid)
+		if row is None or gd.fd.frame_key(*gd.fd.sheet_cell(row["display_id"])) not in frames:
+			continue   # the painter places no object it has no art for
+		entry = footprints.entries.get(gid)
+		offsets = [] if entry is None else [(int(dx), int(dy)) for dx, dy in entry["tiles"]]   # no entry = walk-over (HB-0830)
+		for map_id, x, y in spawns:
+			name = world.maps.get(map_id)
+			if name not in sizes:
+				continue
+			width, height = sizes[name]
+			for dx, dy in offsets:
+				tx, ty = x + dx, y + dy
+				if 0 <= tx < width and 0 <= ty < height:
+					walls.setdefault(name, set()).add((tx, ty))
+	return world.source, {name: sorted(cells, key=lambda c: (c[1], c[0])) for name, cells in sorted(walls.items())}
+
+
 def main():
 	parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 	parser.add_argument("--out", default=DEFAULT_OUT)
+	parser.add_argument("--herb-out", default=DEFAULT_HERB_OUT, help="herb_ground.json (default: stage/server/data)")
+	parser.add_argument("--world", default="auto", choices=("auto", "mysql", "seed"),
+		help="where the placements come from, as the painter's --world (default auto: MySQL, else the seed)")
+	parser.add_argument("--hbacli", default=os.environ.get(gd.pd.HBACLI_ENV, gd.pd.HBACLI_DEFAULT),
+		help="only needed when the object art cache is stale")
 	args = parser.parse_args()
 	started = time.perf_counter()
 	build_root = os.path.dirname(os.path.abspath(gd.CACHE_DIR))
@@ -124,9 +190,12 @@ def main():
 	lines.append('\t"object_displacement": {"default": 0, "objects": [')
 	lines.append(",\n".join('\t\t{{"display_id": {}, "weight": {}}}'.format(d, json.dumps(w)) for d, w in weights.items()))
 	lines.append("\t]},")
-	lines.append('\t"object_intrusion": {{"default": {}, "objects": ['.format(INTRUSION_DEFAULT))
-	lines.append(",\n".join('\t\t{{"display_id": {}, "scale": 0}}'.format(d) for d in NO_INTRUSION_DISPLAY_IDS))
-	lines.append("\t]},")
+	lines += list_block('\t"object_intrusion": {{"default": {}, "objects": '.format(INTRUSION_DEFAULT),
+		['\t\t{{"display_id": {}, "scale": 0}}'.format(d) for d in NO_INTRUSION_DISPLAY_IDS], "},")
+	# HB-0816: per map, the footprint tiles that wall the connected bald patches, flat [x, y, x, y, ...]
+	world_source, walls = map_walls(args.world, args.hbacli)
+	lines += list_block('\t"walls": ', ['\t\t{{"map": {}, "tiles": {}}}'.format(json.dumps(name),
+		json.dumps([v for c in cells for v in c])) for name, cells in walls.items()], ",")
 	lines.append('\t"tiles": [')
 	counts = {"full": 0, "masked": 0, "dense": 0, "painted": 0, "auto": 0}
 	tile_lines = []
@@ -153,9 +222,22 @@ def main():
 	with open(args.out, "w", encoding="utf-8", newline="\n") as handle:
 		handle.write(text)
 	size = len(text.encode("utf-8"))
+
+	herb_tiles = sorted(tid for tid, rows in chosen.items() if mask_pixels(rows) >= HERB_GROUND_MIN_PIXELS)
+	herb_lines = ["{", '\t"version": {},'.format(HERB_GROUND_VERSION),
+		'\t"min_share_permille": {},'.format(HERB_GROUND_MIN_SHARE_PERMILLE), '\t"tiles": {}'.format(json.dumps(herb_tiles)), "}"]
+	herb_text = "\n".join(herb_lines) + "\n"
+	json.loads(herb_text)
+	os.makedirs(os.path.dirname(os.path.abspath(args.herb_out)), exist_ok=True)
+	with open(args.herb_out, "w", encoding="utf-8", newline="\n") as handle:
+		handle.write(herb_text)
+	print("herb ground: {} tiles (>= {} of {} px) -> {}".format(
+		len(herb_tiles), HERB_GROUND_MIN_PIXELS, TILE_PIXELS, args.herb_out))
 	print("grass export: {} tiles (full {}, masked {}, with dense {}; painted {}, auto {})".format(
 		len(chosen), counts["full"], counts["masked"], counts["dense"], counts["painted"], counts["auto"]))
 	print("object displacement: {} user edits, {} weighted objects written".format(len(user_weights), len(weights)))
+	print("walls: {} footprint tiles over {} maps (placements: {})".format(
+		sum(len(c) for c in walls.values()), len(walls), world_source))
 	print("output: {} bytes -> {}".format(size, args.out))
 	print("run time: {:.2f} s".format(time.perf_counter() - started))
 

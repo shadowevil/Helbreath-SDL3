@@ -14,6 +14,44 @@
 
 namespace hb::client
 {
+	void bag_reservations::hold(dialog_id owner, std::span<const bag_hold> holds)
+	{
+		release(owner);
+		for (const bag_hold& wanted : holds)
+		{
+			if (wanted.guid != 0 && wanted.units > 0)
+			{
+				m_holds.push_back(hold_entry{owner, wanted.guid, wanted.units});
+			}
+		}
+	}
+
+	void bag_reservations::release(dialog_id owner)
+	{
+		std::erase_if(m_holds, [owner](const hold_entry& entry) { return entry.owner == owner; });
+	}
+
+	int bag_reservations::held_units(std::uint64_t guid) const
+	{
+		return units_held(guid, [](dialog_id) { return true; });
+	}
+
+	int bag_reservations::held_units_by(std::uint64_t guid, dialog_id owner) const
+	{
+		return units_held(guid, [owner](dialog_id holder) { return holder == owner; });
+	}
+
+	int bag_reservations::free_units(std::uint64_t guid, int stack) const
+	{
+		return std::max(0, stack - held_units(guid));
+	}
+
+	int bag_reservations::free_units_for(std::uint64_t guid, int stack, dialog_id owner) const
+	{
+		const int others = units_held(guid, [owner](dialog_id holder) { return holder != owner; });
+		return std::max(0, stack - others);
+	}
+
 	void drag_broker::begin_drag(const drag_payload& payload, int grab_offset_x, int grab_offset_y)
 	{
 		m_payload = payload;
@@ -37,15 +75,31 @@ namespace hb::client
 
 	drag_broker::drop_result drag_broker::deliver(const drag_payload& payload, screen_context& ctx)
 	{
-		if (m_manager.deliver_drop(payload, ctx))
+		if (const drop_result taken = m_manager.deliver_drop(payload, ctx); taken != drop_result::rejected)
 		{
-			return drop_result::accepted;
+			return taken;
 		}
 		if (m_world_drop && m_world_drop(payload))
 		{
 			return drop_result::accepted;
 		}
 		return drop_result::rejected;
+	}
+
+	void drag_broker::ask_amount(dialog_id owner, int max, std::function<void(dialog&, int)> on_amount) const
+	{
+		if (!m_amount_picker)
+		{
+			return;
+		}
+		m_amount_picker(max,
+		                [this, owner, on_amount = std::move(on_amount)](int amount)
+		                {
+			                if (dialog* asker = m_manager.find(owner); asker != nullptr)
+			                {
+				                on_amount(*asker, amount);
+			                }
+		                });
 	}
 
 	void drag_broker::cancel()

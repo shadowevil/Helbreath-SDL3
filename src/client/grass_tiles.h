@@ -2,10 +2,13 @@
 
 #include "grass_bake.h"
 
+#include "shared/util/claude_testing.h"
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <string>
 #include <string_view>
 #include <unordered_map>
 #include <vector>
@@ -24,7 +27,29 @@ namespace hb::client
 		static constexpr std::string_view data_entry = "data/grass_tiles.json";
 		static constexpr int tile_px = grass_bake::tile_px;
 		// one bit per pixel, bit (31 - x) of row y: the painter's 32 x 8-hex row format
-		using bit_rows = std::array<std::uint32_t, static_cast<std::size_t>(tile_px)>;
+		using bit_rows = grass_bake::bit_rows;
+
+		// HB-0818: the map tiles one chunk's bake reads (its padded region and its bald halo, clamped to the map), copied
+		// out on the frame in a few hundred bytes so the per-pixel input is built on the bake worker, off the frame.
+		struct tile_window
+		{
+			int left = 0; // map tiles
+			int top = 0;
+			int width = 0;
+			int height = 0;
+			int map_width = 0;
+			int map_height = 0;
+			std::vector<std::uint16_t> ids; // row-major over the window
+			std::vector<std::uint8_t> walls; // the same, 1 = a footprint walls the bald patches; empty = none
+			[[nodiscard]] std::uint16_t id_at(int map_x, int map_y) const
+			{
+				return ids[static_cast<std::size_t>(map_y - top) * width + (map_x - left)];
+			}
+			[[nodiscard]] bool walled(int map_x, int map_y) const
+			{
+				return !walls.empty() && walls[static_cast<std::size_t>(map_y - top) * width + (map_x - left)] != 0;
+			}
+		};
 
 		// How the blades draw, as the painter's view options (`view`).
 		struct view_options
@@ -59,6 +84,26 @@ namespace hb::client
 		static constexpr double object_reach_max = grass_bake::object_reach_max_share;
 		// 0, 0.02 and 0.05 compared in game (2026-10-24) and could not be told apart: the top of the user's "2-5% extra"
 		static constexpr double object_reach_default = 0.05;
+		// HB-0827: how far above a body's feet line grass in front of it may draw (`look.globals.feet_cover`, world px),
+		// so grass reaches over the feet and nothing hides in tall grass
+		static constexpr double feet_cover_min = 0.0;
+		static constexpr double feet_cover_max = 16.0;
+		static constexpr double feet_cover_default = grass_feet_cover_default_px;
+
+		// The look as the painter authors it, parsed: what the bakes take, the High blade's shape, the object reach and
+		// the feet cover.
+		struct look_set
+		{
+			grass_bake::look look{};
+			high_shape high{};
+			double object_reach = object_reach_default;
+			double feet_cover = feet_cover_default;
+		};
+		// Parses a look block (`look`: globals, passes, optional high and variation, the painter's shape) into `out`,
+		// each key clamped as the table's own load does; false when it has no globals object or passes array. HB-0823:
+		// the Debug grass look menu parses its edits here too, so a menu look and an exported one read the same.
+		[[nodiscard]] static bool parse_look(const nlohmann::json& look_block, look_set& out);
+
 		// HB-0808: an object's edge intrusion scale (`object_intrusion`), 0 = none .. 1 = the full depth
 		static constexpr double intrusion_scale_min = 0.0;
 		static constexpr double intrusion_scale_max = 1.0;
@@ -67,10 +112,15 @@ namespace hb::client
 		bool load(const std::vector<std::uint8_t>& json_bytes);
 
 		[[nodiscard]] bool is_loaded() const { return m_loaded; }
-		[[nodiscard]] const grass_bake::look& look() const { return m_look; }
+		[[nodiscard]] const grass_bake::look& look() const { return m_look_set.look; }
+		[[nodiscard]] const look_set& look_values() const { return m_look_set; }
 		[[nodiscard]] const view_options& view() const { return m_view; }
-		[[nodiscard]] const high_shape& high() const { return m_high; }
-		[[nodiscard]] double object_reach() const { return m_object_reach; }
+		[[nodiscard]] const high_shape& high() const { return m_look_set.high; }
+		[[nodiscard]] double object_reach() const { return m_look_set.object_reach; }
+#ifdef DEF_CLAUDE_TESTING
+		// HB-0823: the look block exactly as the archive holds it (the menu's Reset to archive and its drift check)
+		[[nodiscard]] const nlohmann::json& look_source() const { return m_look_source; }
+#endif
 		[[nodiscard]] double displace_weight(std::uint16_t display_id) const
 		{
 			const auto found = m_displace_weights.find(display_id);
@@ -83,29 +133,31 @@ namespace hb::client
 			const auto found = m_intrusion_scales.find(display_id);
 			return found != m_intrusion_scales.end() ? found->second : m_intrusion_default;
 		}
+		// HB-0816: the map's footprint walls for connected bald patches (`walls`, the painter's static placements), one
+		// byte per tile of a width x height map, 1 = walled; all 0 when the table lists none for it
+		[[nodiscard]] std::vector<std::uint8_t> walls_for(std::string_view map_name, int width, int height) const;
 		[[nodiscard]] std::size_t tile_count() const { return m_tiles.size(); }
 		[[nodiscard]] bool grows(std::uint16_t tile_id) const { return m_tiles.contains(tile_id); }
-		// One chunk's bake input from a map's tile ids (width x height tiles, row-major): the pixel classes
-		// (grass_bake::pixel_*) around the chunk, clamped to the map, and the look to bake. The client's grass_field and
-		// the grass_timing bench both build their bakes here.
-		[[nodiscard]] grass_bake::bake_input bake_input_for(int chunk_x, int chunk_y, std::span<const std::uint16_t> tile_ids,
-		                                                    int map_width, int map_height, std::int64_t map_seed,
-		                                                    const grass_bake::look& scaled) const;
+		// The map tiles one chunk's bake reads, from a map's tile ids (width x height tiles, row-major). `walls` (per map
+		// tile, 1 = a footprint; empty = none) is read only by a connected bald pass (HB-0816).
+		[[nodiscard]] tile_window window_for(int chunk_x, int chunk_y, std::span<const std::uint16_t> tile_ids,
+		                                     int map_width, int map_height, const grass_bake::look& scaled,
+		                                     std::span<const std::uint8_t> walls = {}) const;
+		// One chunk's bake input from its tile window: the pixel classes (grass_bake::pixel_*) around the chunk, clamped to
+		// the map, the look to bake and, with a connected bald pass, the tile masks round the chunk. The client's
+		// grass_field (on its bake worker) and the grass_timing bench both build their bakes here.
+		[[nodiscard]] grass_bake::bake_input bake_input_for(int chunk_x, int chunk_y, const tile_window& tiles,
+		                                                    std::int64_t map_seed, const grass_bake::look& scaled) const;
 
 	private:
-		struct tile_mask
-		{
-			bit_rows grass{};
-			bit_rows dense{}; // counted only where the grass bit is set
-		};
+		using tile_mask = grass_bake::tile_rows;
 
-		[[nodiscard]] bool read_look(const nlohmann::json& document);
+		// the connected bald halo round the chunk into `input` (HB-0816)
+		void fill_halo(grass_bake::bake_input& input, const tile_window& tiles) const;
+
 		void read_view(const nlohmann::json& document);
 		[[nodiscard]] bool read_tiles(const nlohmann::json& document);
-		void read_high(const nlohmann::json& look_block);
-		// look.variation into m_look (HB-0812); each key clamped to the painter's range, a missing one keeps its default
-		void read_variation(const nlohmann::json& look_block);
-		void read_object_reach(const nlohmann::json& look_block);
+		void read_walls(const nlohmann::json& document);
 		// a per-display-id block {"default": v, "objects": [{"display_id": n, value_key: v}, ...]}, each value clamped
 		// to [low, high]: object_displacement (weight) and object_intrusion (scale)
 		void read_object_values(const nlohmann::json& document, std::string_view block_key, std::string_view value_key,
@@ -113,10 +165,12 @@ namespace hb::client
 		                        std::unordered_map<std::uint16_t, double>& values);
 
 		std::unordered_map<std::uint16_t, tile_mask> m_tiles;
-		grass_bake::look m_look{};
+		std::unordered_map<std::string, std::vector<std::int32_t>> m_walls; // map name -> flat x, y pairs
+		look_set m_look_set{};
 		view_options m_view{};
-		high_shape m_high{};
-		double m_object_reach = object_reach_default;
+#ifdef DEF_CLAUDE_TESTING
+		nlohmann::json m_look_source; // the look block as loaded
+#endif
 		std::unordered_map<std::uint16_t, double> m_displace_weights;
 		double m_displace_default = displace_weight_min; // an object not listed bends nothing
 		std::unordered_map<std::uint16_t, double> m_intrusion_scales;

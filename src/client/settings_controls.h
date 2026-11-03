@@ -201,6 +201,16 @@ namespace hb::client
 		bool shadowed_labels = false;            // the front-end page shadows its labels over the busy backdrop
 	};
 
+	// The in-game Settings window's rows: compact, so a page carries no slack (HB-0610). HB-0823: one style for every
+	// window that draws settings rows (the Debug grass look menu), never a copy of the numbers.
+	inline constexpr settings_row_style window_row_style{
+		.sections = section_metrics{.heading_h = 20, .gap_above = 10, .rule_gap = 3, .indent = 10},
+		.row_h = 24,
+		.control_h = 20,
+		.row_pad = 4, // top padding before a page's first row
+		.heading_ink = section_ink::plain,
+		.shadowed_labels = false};
+
 	// The faces a row draws in; per frame, since a window's checkbox face follows its scale.
 	struct settings_row_fonts
 	{

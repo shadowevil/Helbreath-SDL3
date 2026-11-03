@@ -2,6 +2,7 @@
 
 #include "schema/models/models.h"
 #include "shared/db/cell_readers.h"
+#include "shared/game/map_difficulty.h"
 #include "shared/game/profession.h"
 #include "shared/net/cache_catalog_columns.h"
 #include "shared/net/protocol.h"
@@ -17,6 +18,7 @@ namespace hb::server
 	bool gameobject_catalog::load(hb::shared::db::database& world)
 	{
 		m_definitions.clear();
+		m_herbs.clear();
 		m_report = load_report{};
 		m_drop_tables.load(world, m_report);
 
@@ -26,6 +28,7 @@ namespace hb::server
 		load_dialogs(world);
 		load_resource_rules(world);
 		load_stations(world);
+		load_herbs(world);
 		std::size_t inert = 0;
 		for (const auto& [gameobject_id, definition] : m_definitions)
 		{
@@ -239,7 +242,7 @@ namespace hb::server
 			const auto found = m_definitions.find(gameobject_id);
 			// the key into gameobject_use_rules and the CHECK make these unreachable
 			if (found == m_definitions.end() || found->second.category != game::gameobject_category::station ||
-			    !found->second.use_rule.has_value() || !game::is_valid_station_type(type))
+			    !found->second.use_rule.has_value() || !game::is_valid_gameobject_station_type(type))
 			{
 				m_report.severe("map service: gameobject_stations row for id {} (station type {}) names no station-category "
 				                "type with use rules, or an unknown station type (left out)",
@@ -248,6 +251,86 @@ namespace hb::server
 			}
 			found->second.station = static_cast<game::station_type>(type);
 		}
+	}
+
+	void gameobject_catalog::load_herbs(hb::shared::db::database& world)
+	{
+		namespace game = hb::shared::game;
+		const hb::shared::db::row_set herb_rows = m_report.read(
+			world, "herbs",
+			{"id", "internal_name", "herb_group", "item_id", "yield_qty", "required_skill", "spawn_weight", "min_map_tier"}, {});
+		const hb::shared::db::column_index id_at = herb_rows.column("id");
+		const hb::shared::db::column_index name_at = herb_rows.column("internal_name");
+		const hb::shared::db::column_index group_at = herb_rows.column("herb_group");
+		const hb::shared::db::column_index item_at = herb_rows.column("item_id");
+		const hb::shared::db::column_index qty_at = herb_rows.column("yield_qty");
+		const hb::shared::db::column_index skill_at = herb_rows.column("required_skill");
+		const hb::shared::db::column_index weight_at = herb_rows.column("spawn_weight");
+		const hb::shared::db::column_index tier_at = herb_rows.column("min_map_tier");
+		for (const hb::shared::db::row_set::row_view row : herb_rows)
+		{
+			const std::int64_t herb_id = row.int64(id_at);
+			const std::int64_t group = row.int64(group_at);
+			const std::int64_t item_id = row.int64(item_at);
+			const std::int64_t qty = row.int64(qty_at);
+			const std::int64_t skill = row.int64(skill_at);
+			const std::int64_t weight = row.int64(weight_at);
+			const std::int64_t min_tier = row.int64(tier_at);
+			// the CHECKs make every refusal unreachable; herb_gather_state carries the item id as a u32 and qty as a u16
+			if (herb_id < 1 || !game::is_valid_herb_group(group) || item_id < 1 ||
+			    item_id > std::numeric_limits<std::uint32_t>::max() || qty < 1 || qty > game::herb_yield_qty_max ||
+			    skill < game::profession_required_skill_min || skill > game::profession_required_skill_max ||
+			    weight < 1 || weight > std::numeric_limits<int>::max() || min_tier < 1 ||
+			    min_tier > game::map_difficulty_tier_max)
+			{
+				m_report.severe("map service: herbs row {} (group {}, item {}, qty {}, skill {}, weight {}, tier {}) is "
+				                "outside the table's ranges (left out)",
+				                herb_id, group, item_id, qty, skill, weight, min_tier);
+				continue;
+			}
+			herb_definition herb;
+			herb.id = herb_id;
+			herb.internal_name = row.text(name_at);
+			herb.group = static_cast<game::herb_group>(group);
+			herb.item_id = item_id;
+			herb.yield_qty = static_cast<int>(qty);
+			herb.required_skill = static_cast<int>(skill);
+			herb.spawn_weight = static_cast<int>(weight);
+			herb.min_map_tier = static_cast<int>(min_tier);
+			m_herbs.insert_or_assign(herb_id, std::move(herb));
+		}
+		const hb::shared::db::row_set variant_rows = m_report.read(world, "gameobject_herbs", {"gameobject_id", "herb_id"}, {});
+		const hb::shared::db::column_index gameobject_at = variant_rows.column("gameobject_id");
+		const hb::shared::db::column_index herb_at = variant_rows.column("herb_id");
+		for (const hb::shared::db::row_set::row_view row : variant_rows)
+		{
+			const std::int64_t gameobject_id = row.int64(gameobject_at);
+			const std::int64_t herb_id = row.int64(herb_at);
+			const auto type = m_definitions.find(gameobject_id);
+			const auto herb = m_herbs.find(herb_id);
+			// the keys make the misses unreachable; a herb is a resource-category plant with no strike rule
+			if (type == m_definitions.end() || herb == m_herbs.end() ||
+			    type->second.category != game::gameobject_category::resource || type->second.resource.has_value())
+			{
+				m_report.severe("map service: gameobject_herbs row for id {} (herb {}) names no resource-category type "
+				                "without a strike rule, or a herb the catalog lacks (left out)",
+				                gameobject_id, herb_id);
+				continue;
+			}
+			type->second.herb_id = herb_id;
+			herb->second.gameobject_ids.push_back(gameobject_id);
+		}
+		for (auto& [herb_id, herb] : m_herbs)
+		{
+			std::ranges::sort(herb.gameobject_ids);
+		}
+		log::debug("map service: {} herb(s) loaded", m_herbs.size());
+	}
+
+	const herb_definition* gameobject_catalog::herb_of(std::int64_t herb_id) const
+	{
+		const auto found = m_herbs.find(herb_id);
+		return found != m_herbs.end() ? &found->second : nullptr;
 	}
 
 	bool gameobject_catalog::load_footprints(hb::shared::db::database& world)
@@ -397,6 +480,26 @@ namespace hb::server
 			row.color_id = definition.color_id;
 			rows.push_back(row);
 		}
+		// HB-0815: the herbs, picked by hand: no tool, the herb's skill; the client gates the row on Herbalism learned.
+		for (const auto& [gameobject_id, definition] : m_definitions)
+		{
+			const herb_definition* herb = definition.herb_id.has_value() ? herb_of(*definition.herb_id) : nullptr;
+			if (herb == nullptr)
+			{
+				continue;
+			}
+			hb::shared::net::gameobject_interaction_cache_row row;
+			row.gameobject_id = static_cast<std::uint32_t>(gameobject_id);
+			row.use_range = static_cast<std::uint8_t>(hb::shared::game::herb_gather_range_tiles);
+			row.action = static_cast<std::uint8_t>(hb::shared::game::gameobject_action::gather);
+			row.action_kind = static_cast<std::uint8_t>(hb::shared::game::profession_herbalism_id);
+			row.required_item_type = 0;
+			row.required_item_sub_type = 0;
+			row.required_skill = static_cast<std::uint16_t>(herb->required_skill);
+			row.display_id = definition.display_id;
+			row.color_id = definition.color_id;
+			rows.push_back(row);
+		}
 		std::ranges::sort(rows, {}, &hb::shared::net::gameobject_interaction_cache_row::gameobject_id);
 		return hb::shared::net::serialize_gameobject_interactions_blob(rows);
 	}
@@ -410,6 +513,19 @@ namespace hb::server
 	void gameobject_catalog::self_test_define_drop_table(std::int64_t drop_table_id, drop_table table)
 	{
 		m_drop_tables.self_test_define(drop_table_id, std::move(table));
+	}
+
+	void gameobject_catalog::self_test_define_herb(herb_definition herb)
+	{
+		for (const std::int64_t gameobject_id : herb.gameobject_ids)
+		{
+			if (const auto type = m_definitions.find(gameobject_id); type != m_definitions.end())
+			{
+				type->second.herb_id = herb.id;
+			}
+		}
+		const std::int64_t herb_id = herb.id;
+		m_herbs.insert_or_assign(herb_id, std::move(herb));
 	}
 #endif
 

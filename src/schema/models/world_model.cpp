@@ -2,7 +2,9 @@
 #include "shared/game/appearance.h"
 #include "shared/game/entity.h"
 #include "shared/game/gameobject.h"
+#include "shared/game/herbalism.h"
 #include "shared/game/item.h"
+#include "shared/game/map_difficulty.h"
 #include "shared/game/profession.h"
 
 #include <format>
@@ -307,9 +309,9 @@ namespace hb::shared::schema::models
 				table_builder t("gameobject_stations");
 				// Identity.
 				t.integer("gameobject_id").key();
-				// What it crafts.
+				// What it crafts. Cooking only: the alchemy bowl is an item, never a gameobject (HB-0834).
 				t.integer("station_type").check(std::format("station_type BETWEEN {} AND {}", game::station_type_first,
-				                                            game::station_type_last));
+				                                            game::gameobject_station_type_last));
 				t.references("gameobject_id", "gameobject_use_rules", "gameobject_id",
 				             schemata::ReferentialAction::cascade);
 				model.add_table(t.take());
@@ -332,6 +334,11 @@ namespace hb::shared::schema::models
 				                       game::profession_required_skill_max));
 				t.integer("station_type").check(std::format("station_type BETWEEN {} AND {}", game::station_type_first,
 				                                            game::station_type_last));
+				// HB-0834: how a player comes to know the recipe (game::recipe_learn_mode).
+				t.integer("learn_mode")
+					.defaults(std::to_string(static_cast<int>(game::recipe_learn_mode::with_profession)))
+					.check(std::format("learn_mode BETWEEN {} AND {}", game::recipe_learn_mode_first,
+				                       game::recipe_learn_mode_last));
 				// Timing and standing: the wait per craft, and the share of a strike's skill gain a craft earns.
 				t.integer("cook_ms")
 					.defaults(std::to_string(game::recipe_cook_ms_default))
@@ -462,6 +469,9 @@ namespace hb::shared::schema::models
 				// retiring the old range so the database drops it.
 				t.integer("kind").check(std::format("kind BETWEEN {} AND {}", static_cast<int>(game::item_effect::heal),
 				                                    static_cast<int>(game::item_effect_last)));
+				// The range before rejuvenate, remove_status, learn_recipe and opens_alchemy (HB-0834).
+				t.retire_check(std::format("kind BETWEEN {} AND {}", static_cast<int>(game::item_effect::heal),
+				                           static_cast<int>(game::item_effect::block_chance_percent_bonus)));
 				// The range before the eight combat-stat kinds (HB-0770).
 				t.retire_check(std::format("kind BETWEEN {} AND {}", static_cast<int>(game::item_effect::heal),
 				                           static_cast<int>(game::item_effect::places_gameobject)));
@@ -521,6 +531,13 @@ namespace hb::shared::schema::models
 				t.integer("lifetime_seconds")
 					.null()
 					.check(std::format("lifetime_seconds BETWEEN 1 AND {}", game::placed_gameobject_lifetime_max_s));
+				// remove_status: the status removed (HB-0834). learn_recipe: the recipe taught.
+				t.integer("status_effect_id").null().check("status_effect_id >= 1");
+				t.references("status_effect_id", "status_effects", "id", schemata::ReferentialAction::no_action);
+				t.index("idx_item_effects_status_effect_id", {"status_effect_id"});
+				t.integer("recipe_id").null().check("recipe_id >= 1");
+				t.references("recipe_id", "recipes", "id", schemata::ReferentialAction::no_action);
+				t.index("idx_item_effects_recipe_id", {"recipe_id"});
 				// A real range for the kinds that have one; the kinds above keep it 0.
 				t.integer("value_min").defaults("0");
 				t.integer("value_max").defaults("0");
@@ -537,7 +554,8 @@ namespace hb::shared::schema::models
 				// One range rule that names the new columns, so Schemata holds it back until 0119 has moved the live rows: a row with
 				// a named parameter keeps no range (0, 0); every other row has a real one (max >= min).
 				t.table_check("ck_item_effects_value_range_by_parameter",
-				              "(spell_id IS NULL AND pet_id IS NULL AND color_id IS NULL AND gameobject_id IS NULL AND value_max >= value_min)"
+				              "(spell_id IS NULL AND pet_id IS NULL AND color_id IS NULL AND gameobject_id IS NULL"
+				              " AND status_effect_id IS NULL AND recipe_id IS NULL AND value_max >= value_min)"
 				              " OR (value_min = 0 AND value_max = 0)");
 				// cast_on_self, cast_on_attack, grants_spell_while_equipped
 				t.table_check("ck_item_effects_spell_kinds",
@@ -553,11 +571,22 @@ namespace hb::shared::schema::models
 				t.table_check("ck_item_effects_place_kind",
 				              std::format("((gameobject_id IS NOT NULL) = (kind = {0})) AND ((lifetime_seconds IS NOT NULL) = (kind = {0}))",
 				                          static_cast<int>(game::item_effect::places_gameobject)));
-				// The combat-stat kinds carry one fixed value of at least 1 (HB-0770).
+				t.table_check("ck_item_effects_status_kind",
+				              std::format("(status_effect_id IS NOT NULL) = (kind = {})",
+				                          static_cast<int>(game::item_effect::remove_status)));
+				t.table_check("ck_item_effects_recipe_kind",
+				              std::format("(recipe_id IS NOT NULL) = (kind = {})",
+				                          static_cast<int>(game::item_effect::learn_recipe)));
+				// The combat-stat kinds carry one fixed value of at least 1 (HB-0770). They end at the block percent bonus: the
+				// kinds appended after it (HB-0834) are not combat stats.
 				t.table_check("ck_item_effects_fixed_stat_bonus",
 				              std::format("kind NOT BETWEEN {} AND {} OR (value_min = value_max AND value_min >= 1)",
 				                          static_cast<int>(game::item_effect::hit_ratio_bonus),
-				                          static_cast<int>(game::item_effect_last)));
+				                          static_cast<int>(game::item_effect::block_chance_percent_bonus)));
+				// rejuvenate restores one fixed percent of max HP and MP (HB-0834).
+				t.table_check("ck_item_effects_rejuvenate_percent",
+				              std::format("kind <> {} OR (value_min = value_max AND value_min BETWEEN 1 AND 100)",
+				                          static_cast<int>(game::item_effect::rejuvenate)));
 				model.add_table(t.take());
 			}
 
@@ -815,10 +844,22 @@ namespace hb::shared::schema::models
 				t.integer("damage_allowed").defaults("1").flag();
 				// HB-0781: the highest character level allowed in (the barracks); 0 = no cap.
 				t.integer("max_level").defaults("0").check(std::format("max_level BETWEEN 0 AND {}", character_level_max));
+				// HB-0834: the map's difficulty (game::map_difficulty_tier); 0 = unrated. Computed by a script from threat and
+				// density, then hand-edited (alchemy.md sect. 6).
+				t.integer("difficulty_tier")
+					.defaults("0")
+					.check(std::format("difficulty_tier BETWEEN 0 AND {}", game::map_difficulty_tier_max));
 				// HB-0676: the dungeon rock spawner. density 0 = no rocks; tier 0 = none, else the top of the cumulative
 				// tier roll (rock_tier_weights).
 				t.integer("rock_density").defaults("0").check(std::format("rock_density BETWEEN 0 AND {}", rock_density_max));
 				t.integer("rock_tier").defaults("0").check(std::format("rock_tier BETWEEN 0 AND {}", rock_tier_max));
+				// HB-0815: the herb spawner. density 0 = no herbs; the cap is herbalism_contracts.md C.5.
+				t.integer("herb_density").defaults("0").check(std::format("herb_density BETWEEN 0 AND {}", herb_density_max));
+				// HB-0834: 0 = herbs regrow on the clock; N = regrowth runs at min(players, N) / N of the clock, and stops on an
+				// empty map (alchemy_contracts.md C.9).
+				t.integer("herb_regrow_players")
+					.defaults("0")
+					.check(std::format("herb_regrow_players BETWEEN 0 AND {}", herb_regrow_players_max));
 				model.add_table(t.take());
 			}
 
@@ -841,6 +882,44 @@ namespace hb::shared::schema::models
 				t.integer("weight").defaults("1").check("weight >= 1");
 				t.references("gameobject_id", "gameobjects", "id", schemata::ReferentialAction::no_action);
 				t.index("idx_rock_tier_gameobjects_gameobject_id", {"gameobject_id"});
+				model.add_table(t.take());
+			}
+
+			{
+				// HB-0815: one row per herb (Herbalism, profession 5). Authored ids. The rank is not stored: required_skill
+				// holds the skill step (1, 50, 100, 175, 250, 325).
+				table_builder t("herbs");
+				// Identity.
+				t.integer("id").key().check("id > 0");
+				t.text("internal_name").unique().max_length(authored_name_max_length).check("internal_name = lower(internal_name)");
+				// What it is: the placement group (herb_group in shared/game/herbalism.h), the item it yields and how many.
+				t.integer("herb_group").check(std::format("herb_group BETWEEN {} AND {}", game::herb_group_first, game::herb_group_last));
+				t.integer("item_id");
+				t.integer("yield_qty").defaults("1").check(std::format("yield_qty BETWEEN 1 AND {}", game::herb_yield_qty_max));
+				// The gate.
+				t.integer("required_skill")
+					.check(std::format("required_skill BETWEEN {} AND {}", game::profession_required_skill_min,
+				                       game::profession_required_skill_max));
+				// Population: the herb's weight in its group's pick.
+				t.integer("spawn_weight").defaults("1").check("spawn_weight >= 1");
+				// HB-0834: the easiest map tier this herb grows on (C.8).
+				t.integer("min_map_tier")
+					.defaults("1")
+					.check(std::format("min_map_tier BETWEEN 1 AND {}", game::map_difficulty_tier_max));
+				t.references("item_id", "items", "id", schemata::ReferentialAction::no_action);
+				t.index("idx_herbs_item_id", {"item_id"});
+				model.add_table(t.take());
+			}
+
+			{
+				// HB-0815: one row per world variant of a herb. The gameobject is category 5 (the loader refuses another);
+				// display_id is per gameobject, so each variant is its own gameobject.
+				table_builder t("gameobject_herbs");
+				t.integer("gameobject_id").key();
+				t.integer("herb_id");
+				t.references("gameobject_id", "gameobjects", "id", schemata::ReferentialAction::cascade);
+				t.references("herb_id", "herbs", "id", schemata::ReferentialAction::no_action);
+				t.index("idx_gameobject_herbs_herb_id", {"herb_id"});
 				model.add_table(t.take());
 			}
 

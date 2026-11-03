@@ -799,6 +799,23 @@ namespace hb::server
 		check(ended_as(states_since(player, mark), net::fishing_line_state::cancelled, net::fishing_end_reason::none) &&
 		          !player.fishing.has_value(),
 		      "fishing: the player's cancel reels in as cancelled/none");
+		// HB-0815: a cast ends a herb pick in hand, as a pick start reels a line in.
+		constexpr std::uint32_t picked_plant_id = 990'818; // no plant needs to exist: only the pick's end is read
+		player.herb_gather = client_session::herb_gather_job{
+			.object_id = picked_plant_id, .map_id = player.map_id, .finishes_at_seconds = clock, .direction = 0};
+		mark = mark_of(player);
+		cast();
+		bool pick_interrupted = false;
+		for (const net::message& sent : self_test_queued_messages(player, mark))
+		{
+			const std::optional<net::herb_gather_state> pick = net::herb_gather_state::deserialize(sent);
+			pick_interrupted = pick_interrupted ||
+			                   (pick.has_value() && pick->state == net::herb_gather_phase::cancelled &&
+			                    pick->reason == net::herb_gather_end_reason::interrupted && pick->object_id == picked_plant_id);
+		}
+		check(pick_interrupted && !player.herb_gather.has_value() && player.fishing.has_value(),
+		      "fishing: a cast ends a herb pick in hand as cancelled/interrupted");
+		sim.handle_fishing_cancel(player, net::fishing_cancel_request{});
 		cast();
 		sim.apply_health_delta(player, -1, health_source{}, nullptr, clock, damage_delivery::status_tick);
 		check(player.fishing.has_value(), "fishing: a damage-over-time tick does not reel the line in");

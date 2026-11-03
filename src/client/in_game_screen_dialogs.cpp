@@ -1,6 +1,7 @@
 #include "in_game_screen.h"
 
 #include "dialogs.h"
+#include "lang.h"
 #include "sound_manager.h" // the positional-audio listener rides the camera center
 #include "world_assets.h"
 
@@ -100,6 +101,13 @@ namespace hb::client
 		                                             "teleport_editor.clear_yes", "teleport_editor.clear_no", {}},
 		                                [this](bool confirmed, bool) { on_teleport_clear_confirm(confirmed); }); });
 		m_tile_overrides.load(m_context.asset_root / dev_directory / tile_overrides_local_file);
+		// HB-0823: the grass look menu and its "drop the unsaved changes?" on picking another preset
+		m_dialogs.register_dialog(dialog_id::grass_look, [this]() { return make_grass_look_dialog(); });
+		m_dialogs.register_dialog(dialog_id::grass_look_discard_confirm, [this]()
+		                          { return std::make_unique<yes_no_dialog>(
+		                                yes_no_spec{dialog_id::grass_look_discard_confirm, "grass_look.discard_title",
+		                                             "grass_look.discard_yes", "grass_look.discard_no", {}},
+		                                [this](bool confirmed, bool) { on_grass_look_discard(confirmed); }); });
 #endif
 		m_dialogs.register_dialog(dialog_id::settings, [this]()
 		                          {
@@ -135,6 +143,8 @@ namespace hb::client
 		m_dialogs.register_dialog(dialog_id::mailbox, [this]() { return make_mailbox_dialog(); });
 		// a crafting station's window (HB-0661): opened by the same object_dialog_open, kind cooking_station
 		m_dialogs.register_dialog(dialog_id::cooking_station, [this]() { return make_cooking_dialog(); });
+		// the alchemy cauldron (HB-0834): opened by the server's alchemy_open on a bowl use
+		m_dialogs.register_dialog(dialog_id::alchemy, [this]() { return make_alchemy_dialog(); });
 		// the path NPC's choice window (HB-0629): opened locally by its offering, from the archetypes cache
 		m_dialogs.register_dialog(dialog_id::path_choice, [this]() { return make_path_choice_dialog(); });
 		// data/spells.json (effects.hba) -> casting, parsed once per session; a failure empties the catalogue and
@@ -207,6 +217,24 @@ namespace hb::client
 		// result callback via set_on_result, so there is no need for a second registration or dialog_id.
 		m_dialogs.register_dialog(dialog_id::quantity, [this]()
 		                          { return std::make_unique<quantity_dialog>(m_context.dialog_font_regular); });
+		// a stack dropped on a holding window asks how many it takes (HB-0834): the same picker, starting at 1
+		m_dialogs.broker().set_amount_picker(
+			[this](int max, std::function<void(int)> on_amount)
+			{
+				m_dialogs.open(dialog_id::quantity);
+				if (auto* picker = m_dialogs.find_as<quantity_dialog>(dialog_id::quantity))
+				{
+					picker->set_on_result([on_amount = std::move(on_amount)](bool confirmed, int quantity)
+					                      {
+						                      if (confirmed && quantity > 0)
+						                      {
+							                      on_amount(quantity);
+						                      }
+					                      });
+					picker->configure(std::string(lang::get("world.quantity_hold_prompt")), max,
+					                  std::string(lang::get("overlay.ok")), 1);
+				}
+			});
 		// the world is the fallback drop target: a drop on no dialog lands on the player's tile (a future seam).
 		m_dialogs.broker().set_world_drop_handler(
 			[this](const drag_payload& payload) { return drop_item_on_player_tile(payload); });
@@ -241,7 +269,8 @@ namespace hb::client
 		                       { send_equip(guid, static_cast<std::uint8_t>(hb::shared::game::equip_position::none)); });
 		// double-clicking a consumable uses it (drink a potion -> heal); the server runs the effect + consumes it.
 		inv->set_use_handler([this](std::uint64_t guid) { send_use_item(guid); });
-		// with a shop open, a double-click sells exactly like dropping the item on the shop (same confirm/picker/refusals)
+		// with a shop open, a double-click sells (or fills the repair slot) exactly like dropping the item on the shop
+		// (same confirm/picker/refusals)
 		inv->set_double_click_handler([this](const drag_payload& payload)
 		                              {
 			                              auto* shop = m_dialogs.find_as<shop_dialog>(dialog_id::shop);
@@ -249,7 +278,7 @@ namespace hb::client
 			                              {
 				                              return false;
 			                              }
-			                              return shop->can_accept_drop(payload, 0, 0) && shop->accept_drop(payload, 0, 0, m_context);
+			                              return shop->accept_bag_double_click(payload, m_context);
 		                              });
 		// the bag is a drop target too: dropping a WORN item (dragged off the Character doll) here unequips it.
 		inv->set_unequip_handler([this](std::uint64_t guid) { send_unequip(guid); });

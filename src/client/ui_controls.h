@@ -420,6 +420,9 @@ namespace hb::client
 		[[nodiscard]] const std::vector<std::string>& step_readouts() const { return m_step_readouts; }
 		// A formatter replacing the percentage (step read-outs, when set, win).
 		void set_readout_format(readout_format format);
+		// The plain value with `places` decimals ("0.05", "232") replacing the percentage; a formatter or step read-outs
+		// win over it. Negative turns it off.
+		void set_readout_decimals(int places);
 		// a disabled slider ignores input and greys its read-out (the sky look dims whole)
 		void set_enabled(bool on);
 		[[nodiscard]] bool enabled() const { return m_enabled; }
@@ -439,6 +442,8 @@ namespace hb::client
 
 		void set_bounds(const rect& box) { m_box = box; } // the track plus the right-hand value readout
 		[[nodiscard]] const rect& bounds() const { return m_box; }
+		// a thumb drag (or a press on the track) is held: an owner that defers work until the release reads it
+		[[nodiscard]] bool dragging() const { return m_dragging; }
 
 		void render(renderer& target, sprite& scrollbar_sheet, font& label_font) const;
 		// A click on the track jumps to that step; dragging the thumb tracks the mouse and snaps. Returns
@@ -487,6 +492,8 @@ namespace hb::client
 		static constexpr double sky_disabled_dim = 0.45;      // everything's alpha on a disabled sky
 
 		[[nodiscard]] int step_index() const; // the current value's step, 0..step_count()-1
+		// a step's read-out from the formatter or the decimals (empty with neither)
+		[[nodiscard]] std::string formatted(float value) const;
 
 		float m_min = 0.0f;
 		float m_max = 1.0f;
@@ -501,6 +508,7 @@ namespace hb::client
 		int m_key_step = 0;
 		std::vector<std::string> m_step_readouts; // empty = the formatter, else the percentage
 		readout_format m_format = nullptr;
+		int m_readout_decimals = -1;              // >= 0: the plain value at this many decimals (HB-0823)
 		int m_readout_width = 0;                  // 0 = default_readout_w
 		// the read-out, rebuilt when the step it was built for changes (-1 = stale)
 		mutable std::string m_readout;

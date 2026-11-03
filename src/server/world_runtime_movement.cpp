@@ -151,6 +151,7 @@ namespace hb::server
 		sync_tile(session);
 		cancel_pending_swing(session.entity.id()); // an accepted step cancels a swing short of its impact (HB-0637)
 		interrupt_fishing(session);                // and reels in a line (HB-0715)
+		interrupt_gathering(session);              // and stops a herb pick (HB-0815)
 		// Only an accepted step charges the budget, so a lost tile race may retry at once (1999's
 		// m_bIsMoveBlocked). Do not move this above the validation.
 		spend_move_budget(session, now, move_floor);
@@ -352,6 +353,7 @@ namespace hb::server
 		cancel_cast(session, hb::shared::net::notice_code::cast_interrupted, m_now_seconds);
 		cancel_pending_swing(session.entity.id()); // a warped swing lands nowhere (HB-0637)
 		interrupt_fishing(session);                // a line cast on the map left (HB-0715; GM teleports land here too)
+		interrupt_gathering(session);              // and a herb pick (HB-0815)
 
 		// The map points fire on a map change only: a same-map warp leaves nothing.
 		if (changes_map)

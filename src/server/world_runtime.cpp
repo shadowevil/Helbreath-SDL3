@@ -208,6 +208,7 @@ namespace hb::server
 		load_recipe_catalog(world);     // HB-0661: after the roster, which judges each recipe's skill
 		load_resource_areas(world);     // HB-0645: the areas fill on the first tick
 		load_rock_settings(world);      // HB-0676: the rock maps; their pools are baked in run()
+		load_herb_settings(world);      // HB-0815: the herb maps; their pools are baked in run()
 		std::string mastery_fault;
 		if (!item_masteries_resolve(mastery_fault))
 		{
@@ -737,9 +738,12 @@ namespace hb::server
 		m_attack_roll.seed((attack_high_word << std::numeric_limits<std::uint32_t>::digits) | entropy());
 		const std::uint64_t rock_high_word = entropy();
 		m_rock_roll.seed((rock_high_word << std::numeric_limits<std::uint32_t>::digits) | entropy());
+		const std::uint64_t herb_high_word = entropy();
+		m_herb_roll.seed((herb_high_word << std::numeric_limits<std::uint32_t>::digits) | entropy());
 
 		// HB-0676: the rock pools baked and the rock state restored before any creature stands on a stored rock's tile.
 		build_rock_spawners(gamedata);
+		build_herb_spawners(); // HB-0815: the herb pools baked; the first tick fills them
 
 		// Build the creature population from hb_world spawns, resuming persisted instances (the NPC gap noted
 		// by the user on 2026-06-14 is closed).
@@ -807,9 +811,13 @@ namespace hb::server
 				tick_resource_areas(now); // HB-0645: depleted nodes return after their area's delay
 				tick_felled_trees(now);   // HB-0750: felled trees return at their own spot
 				tick_rock_spawners(hb::shared::util::now_unix_seconds()); // HB-0676: wall clock, as the rows store it
+				tick_herb_spawners(now);  // HB-0815: the boot fill, then used plants returning in their area
 				tick_placed_objects(now); // HB-0660: placed objects past their time go, on a 1 s cadence
 				step_cooking(now);        // HB-0661: crafts whose 2 s wait is over complete
 				step_fishing(now);        // HB-0715: chance ticks, dips, pulls and missed windows
+				step_herb_gathering(now); // HB-0815: picks whose 2 s wait is over complete
+				step_brewing(now);        // HB-0834: brews whose wait is over complete
+				step_brew_probes(now);    // HB-0834: probes that waited out their 250 ms answer
 				regen_players(now);             // slow base HP regen (entity_hp pushes flush in service_clients)
 				// The one status sweep: due ticks, expiries, broadcasts; free while nothing is afflicted.
 				tick_status_effects(now);
@@ -832,6 +840,7 @@ namespace hb::server
 				flush_script_text();
 				update_friend_presence(); // HB-0563: one friend_presence per viewer per tick, only what changed
 				flush_fishing_bobbers();  // HB-0715: one fishing_bobbers per viewer per tick, only what changed
+				flush_herb_gather_motions(); // HB-0815: one herb_gather_motions per viewer per tick
 #ifdef DEF_CLAUDE_TESTING
 				sample_traffic(now);
 #endif

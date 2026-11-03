@@ -1,0 +1,26 @@
+{
+  "id": "HB-0829",
+  "summary": "Hard straight grass line above the rock outcrops (tile edge shows)",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    2,
+    4
+  ],
+  "author": "user",
+  "created": "2026-11-01T20:58:45Z",
+  "updated": "2026-11-01T21:11:17Z",
+  "links": {
+    "commits": [
+      "a80f01e6"
+    ],
+    "files": [],
+    "tickets": [],
+    "relates_to": [
+      "HB-0827"
+    ]
+  },
+  "body": "User report (2026-11-01, Middleland map 67 near tile 130,87, Debug client, preset \"11-1-2026-10:48a\": heights 9-20, feet_cover 16). CORRECTED after the user clarified: the problem is a HARD STRAIGHT HORIZONTAL LINE in the grass just above the rock outcrops - the tall grass stops along a dead-straight edge, with a flat band of short grass below it before the rock art. A tile edge reads on screen (user principle: tiles never visible). The grass painter shows the same rocks without it.\n\nThe outcrops are mosaics of objects with display ids 551-569, 571, 572, 940-946 (map data: hb_world gameobject_spawns). Analysis (working/analysis/rock_clusters/): pieces 557-565, 940, 941 are fully transparent filler on blocked tiles; visible pieces 551-556, 566-569, 571, 572, 942-946.\n\nSuspects (unverified): the blocked filler/footprint row above the visible art has no roots, and/or blades rooted behind the rock are hidden by a tile-shaped depth area (stamp, anchor row, footprint) instead of the art's real outline.\n\nRelevant code: src/client/in_game_screen_grass.cpp:227-270 (ground-layer objects HB-0803, footprints, HB-0808 front-row intrusion), ground_cover_tiles in in_game_screen_objects.cpp:1039, shaders/grass_blades.hlsl depth stamp.\n\nDone when: no straight tile-edge line in the grass around these rocks (or any object of the same class), client and painter agree, full-window shot as evidence.\n"
+}

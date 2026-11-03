@@ -435,7 +435,7 @@ namespace hb::client
 				if (count_x != list_row_line::not_placed)
 				{
 					small_face.draw_text(target, count, count_x, line.centre_y(small_face.get_line_height()),
-					                     ui_colors::bubble_time);
+					                     ui_colors::secondary_ink);
 				}
 			}
 			line.draw_name(target, name_face, lang::get(id_sections[static_cast<std::size_t>(m_section_order[index])]),
@@ -491,11 +491,11 @@ namespace hb::client
 			// the level, then the map in its own column, so a list of friends reads down both columns
 			target.push_clip(line.name_clip());
 			const int detail_y = row.name_area.y + row.name_area.height + detail_gap;
-			small_face.draw_text(target, row.level, line.name_x(), detail_y, ui_colors::bubble_time);
+			small_face.draw_text(target, row.level, line.name_x(), detail_y, ui_colors::secondary_ink);
 			if (!row.map.empty())
 			{
 				small_face.draw_text(target, row.map, line.name_x() + m_level_column + column_gap, detail_y,
-				                     ui_colors::bubble_time);
+				                     ui_colors::secondary_ink);
 			}
 			target.pop_clip();
 		}

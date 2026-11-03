@@ -378,7 +378,7 @@ namespace hb::client::settings_catalog
 			 save_sound},
 		}};
 
-		constexpr std::array<entry, 14> interface_entries{{
+		constexpr std::array<entry, 16> interface_entries{{
 			{setting_id::ui_scale, kind::dropdown, "settings.row_ui_scale", "settings.hint_ui_scale",
 			 section_scaling,
 			 [](const settings_bundle& values) {
@@ -401,6 +401,20 @@ namespace hb::client::settings_catalog
 			 [](const settings_bundle& values) { return setting_value::from_number(values.graphics.cursor_scale); },
 			 [](settings_bundle& values, setting_value chosen) { values.graphics.cursor_scale = chosen.as_number(); },
 			 save_graphics},
+
+			// read live each frame by the game's cursor draw, so there is nothing to re-apply - just save it
+			{setting_id::hardware_cursor, kind::toggle, "settings.row_hardware_cursor", "settings.hint_hardware_cursor",
+			 section_scaling,
+			 [](const settings_bundle& values) { return setting_value::from_bool(values.graphics.hardware_cursor); },
+			 [](settings_bundle& values, setting_value chosen) { values.graphics.hardware_cursor = chosen.as_bool(); },
+			 save_graphics},
+
+			// the GPU frame cap is set by the renderer re-apply; the main loop reads the extra input poll live
+			{setting_id::reduce_input_lag, kind::toggle, "settings.row_reduce_input_lag", "settings.hint_reduce_input_lag",
+			 section_scaling,
+			 [](const settings_bundle& values) { return setting_value::from_bool(values.graphics.reduce_input_lag); },
+			 [](settings_bundle& values, setting_value chosen) { values.graphics.reduce_input_lag = chosen.as_bool(); },
+			 live_graphics},
 
 			{setting_id::ui_antialiasing, kind::segmented, "settings.row_ui_antialiasing",
 			 "settings.hint_ui_antialiasing", section_scaling,
@@ -663,6 +677,11 @@ namespace hb::client::settings_catalog
 			 "settings.hint_debug_grass_variation", {},
 			 [](const settings_bundle& values) { return setting_value::from_bool(values.game.debug_grass_variation); },
 			 [](settings_bundle& values, setting_value chosen) { values.game.debug_grass_variation = chosen.as_bool(); },
+			 session_only},
+			// HB-0823: the grass look menu, every painter slider live in game; the in-game screen opens and closes it
+			{setting_id::debug_grass_look, kind::toggle, "settings.row_debug_grass_look", "settings.hint_debug_grass_look",
+			 {}, [](const settings_bundle& values) { return setting_value::from_bool(values.game.debug_grass_look); },
+			 [](settings_bundle& values, setting_value chosen) { values.game.debug_grass_look = chosen.as_bool(); },
 			 session_only},
 		});
 #endif

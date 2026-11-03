@@ -62,7 +62,12 @@ namespace hb::client::grass_bake
 	inline constexpr double fan_px = 3.2;
 	inline constexpr double lean_jitter = 0.9;
 	inline constexpr double tuft_lean = 0.9;
-	inline constexpr int max_blade_px = 12;
+	// HB-0827: the tallest blade (user, 2026-11-01: 32 px), the most the GPU blade texel's 5-bit rise holds
+	// (grass_compute.hlsl rise_max, keep in step)
+	inline constexpr int max_blade_px = 32;
+	// the cap before HB-0827: a pass's blades may always reach it (tuft centres stand taller than Height max), so a look
+	// authored under it grows the same blades
+	inline constexpr double legacy_blade_cap_px = 12.0;
 	inline constexpr int max_sway_px = 16;             // how far a blade can reach out of its cell
 	inline constexpr int max_tuft_radius = 5;          // px: a root may sit this far from its tuft's site
 	inline constexpr int noise_period = 256;
@@ -103,6 +108,28 @@ namespace hb::client::grass_bake
 	inline constexpr double lone_share = 0.4;           // tuft_variance 1: 40 % of tufts are one blade
 	inline constexpr double big_gain = 1.5;             // the rest up to 2.5x blades and spread
 	inline constexpr double spread_gain = 0.7;          // blade_spread 1: a blade stands 0.3x .. 1.7x its tuft
+	// connected bald (HB-0816, sim.js buildConnected): patches grow from seeds THROUGH the pass's mask, so one stops
+	// where the mask breaks or a footprint walls it
+	inline constexpr double bald_radius_share = 0.4;      // a patch's mean radius as a share of bald_size
+	inline constexpr double bald_radius_low = 0.5;        // per-patch radius 0.5x .. 1.5x the mean
+	inline constexpr double bald_radius_span = 1.0;
+	inline constexpr double bald_radius_sq_mean = 1.0833; // E[(0.5 + u)^2]: the mean patch area in mean-radius units
+	inline constexpr double bald_wobble = 0.8;            // the edge wanders up to +-0.8 mean radii
+	inline constexpr double bald_wobble_size = 0.35;      // its noise scale as a share of bald_size
+	inline constexpr double bald_edge_min_r = 0.04;       // soft-edge half width in mean radii: softness 0 .. 1
+	inline constexpr double bald_edge_soft_r = 0.35;
+	inline constexpr double bald_stray_r = 0.3;           // strays fade in over this many mean radii inside the edge
+	inline constexpr double bald_seed_min_px = 4.0;       // the seed grid never gets finer than this
+	inline constexpr double bald_radius_min_px = 1.0;
+	inline constexpr double bald_coverage_ceiling = 1.0 - 1e-9; // keeps the Poisson log finite
+
+	// One tile's grass pixels, bit (31 - x) of row y: the painter's 32 x 8-hex row format.
+	using bit_rows = std::array<std::uint32_t, static_cast<std::size_t>(tile_px)>;
+	struct tile_rows
+	{
+		bit_rows grass{};
+		bit_rows dense{}; // counted only where the grass bit is set
+	};
 
 	// The look's global keys (painted_grass.json "look.globals").
 	struct look_globals
@@ -124,6 +151,9 @@ namespace hb::client::grass_bake
 		bool noise = true;
 		bool clumps = false;
 		bool dense_overrides_bald = false;
+		bool bald_connected = false; // "bald_mode": "connected" (HB-0816); absent or "noise" = the noise sheet
+		static constexpr double bald_size_min = 8.0;   // the painter's slider range (app.js "Bald size (px)"): the
+		static constexpr double bald_size_max = 512.0; // connected bake's window grows with it
 		double density = 0.0; // 0..100
 		double tuft_size = 1.0;
 		double spacing = 2.0;
@@ -216,7 +246,41 @@ namespace hb::client::grass_bake
 		std::vector<std::uint8_t> mask;
 		std::int64_t map_seed = 0;
 		look grass_look{}; // the authored look: the player's density and height apply per frame, never to a bake
+		// HB-0816: the map tiles a connected bald pass reads round the chunk (bald_halo_of, clamped to the map): each
+		// tile's mask (an index into halo_masks, or halo_no_mask) and whether a footprint walls it. Empty with no
+		// connected pass. Tiles, not pixels, so the main thread copies a few KB.
+		int halo_tile_x = 0;
+		int halo_tile_y = 0;
+		int halo_width = 0; // tiles
+		int halo_height = 0;
+		std::vector<std::uint16_t> halo_mask_of;
+		std::vector<tile_rows> halo_masks; // dense already limited to grass
+		std::vector<std::uint8_t> halo_walls;
 	};
+	inline constexpr std::uint16_t halo_no_mask = 0xFFFF;
+
+	// A connected pass's patch shape (sim.js connectedShape), world px.
+	struct connected_shape
+	{
+		double radius = 0.0; // the mean patch radius
+		double edge = 0.0;   // the soft edge's half width
+		double wobble = 0.0;
+		double cell = 0.0;   // one candidate seed per world grid cell this wide
+		double keep = 0.0;   // the share of candidates kept
+		double bound = 0.0;  // a label past this is full grass whatever its wobble
+		double reach = 0.0;  // how far (x px) a pixel's value can depend on the mask
+	};
+	[[nodiscard]] connected_shape connected_shape_of(const pass_params& pass);
+	// How far round a chunk a pass's connected patches read the mask (x px; y px at clump_flatten): 0 for noise mode,
+	// and at coverage 0 or 1 (no patches to grow), as sim.js connectedReach.
+	struct bald_halo
+	{
+		int x_px = 0;
+		int y_px = 0;
+	};
+	[[nodiscard]] bald_halo connected_reach_of(const pass_params& pass);
+	// the most any of the look's passes needs; 0 with no connected pass
+	[[nodiscard]] bald_halo bald_halo_of(const look& subject);
 
 	struct bake_output
 	{
@@ -258,9 +322,9 @@ namespace hb::client::grass_bake
 	inline constexpr double min_press_reach_px = 1.0;
 	// an object's push at its footprint: half a tile (user), scaled like a body's
 	inline constexpr double object_press_band_px = press_reach_scale * tile_px / 2.0;
-	// toward the viewer a press reaches one blade height further, so the blades rooted in front bend clear of the feet
-	// they would otherwise grow over (user, 2026-10-24)
-	inline constexpr double press_front_px = max_blade_px;
+	// toward the viewer a press reaches this much further, so the blades rooted in front bend round the feet (user,
+	// 2026-10-24). HB-0827: held at the old blade cap, so taller grass never widens the press
+	inline constexpr double press_front_px = legacy_blade_cap_px;
 	// an object's toward-viewer extra, as a share of its reach: a body's ratio of the two
 	inline constexpr double object_front_share = press_front_px / object_press_band_px;
 	// the most an object's press reaches past its footprint, a share of the tile (grass_tiles look.object_reach's top)
@@ -368,13 +432,34 @@ namespace hb::client::grass_bake
 		[[nodiscard]] bake_output run();
 
 	private:
+		// HB-0822: one mound candidate of the pass's jittered grid, hashed once per bake rather than per pixel
+		struct mound_site
+		{
+			double x = 0.0;
+			double y = 0.0;
+			double radius = 0.0;
+		};
+		// the pass's mound grid over the region and the candidates round it (mound_at's search)
+		struct mound_grid
+		{
+			double r0 = 0.0;
+			double cell = 0.0;
+			std::int64_t reach = 0;      // candidate cells each side of a pixel's own
+			std::int64_t first_x = 0;    // the table's first grid cell
+			std::int64_t first_y = 0;
+			std::int64_t columns = 0;
+			std::int64_t rows = 0;
+			std::vector<mound_site> sites; // columns x rows, row-major
+		};
 		struct field
 		{
 			const pass_params* pass = nullptr;
 			std::int64_t salt = 0;
 			bool mounds = false;
 			bool bald = false;
+			bool connected = false; // bald from build_connected over the chunk, never per pixel
 			float bald_threshold = 0.0f;
+			mound_grid grid;
 			std::vector<std::uint8_t> ready;
 			std::vector<double> dome;  // mound value at the pixel
 			std::vector<double> lean;  // outward lean share at the pixel
@@ -388,19 +473,80 @@ namespace hb::client::grass_bake
 			double centre_y = 0.0;
 			double radius = 0.0;
 		};
+		// a noise-mode pass's bald threshold, the same for every chunk of a look and map (bald_threshold)
+		struct threshold_entry
+		{
+			double coverage = 0.0;
+			double size = 0.0;
+			std::int64_t seed = 0;
+			float value = 0.0f;
+		};
 		struct bald_value
 		{
 			double grow = 1.0;
 			double near = 0.0;
 		};
+		// build_connected's heap entry (stale ones are skipped when popped) and one of its eight neighbour steps
+		struct label_entry
+		{
+			double label = 0.0;
+			std::int32_t at = 0;
+		};
+		struct neighbour_step
+		{
+			int dx = 0;
+			int dy = 0;
+			double cost = 0.0;
+		};
+		// build_connected's buffers, one set per worker thread and kept between bakes, so a bake allocates only when
+		// its window outgrows the largest that worker has seen; a window past connected_keep_bytes is freed after its
+		// bake (HB-0822), so a big bald size never pins its peak on every worker
+		struct connected_scratch
+		{
+			std::vector<double> label;
+			std::vector<std::uint8_t> open;
+			std::vector<label_entry> heap;
+		};
+		// HB-0822: one cell's blades as made, its first `count` entries in use. Written by index: a push_back in Debug
+		// locks the checked iterators' one mutex, which every bake thread shares.
+		struct blade_list
+		{
+			std::vector<blade> store;
+			std::size_t count = 0;
+			void add(const blade& made);
+		};
+		// HB-0822: the rest of a bake's buffers, also one set per worker thread and kept between bakes, so a warm bake
+		// allocates nothing but its output
+		struct bake_scratch
+		{
+			std::vector<field> fields;       // one per pass
+			std::vector<double> interior;    // the blurred mask over the region
+			std::vector<float> blur_source;  // blur_interior's passes
+			std::vector<float> blur_across;
+			std::vector<float> blur_out;
+			std::vector<double> blur_column;
+			blade_list cell_blades;          // one cell's blades before their order
+			std::vector<std::uint64_t> order; // their sort keys (back to front, then made order)
+			std::vector<threshold_entry> thresholds;
+			std::size_t blades_most = 0;     // the most blades one bake has made on this thread: the output's reservation
+		};
+		[[nodiscard]] static bake_scratch& thread_scratch();
 
 		[[nodiscard]] std::uint8_t mask_at(int world_x, int world_y) const; // pixel_bare outside the region
 		[[nodiscard]] int region_index(int world_x, int world_y) const;
 		void blur_interior();
+		// one field per pass, the connected bald ones built over the chunk
+		void make_fields();
 		// a field index for a region pixel, its values filled first
 		void fill_field(field& target, int world_x, int world_y);
+		// sim.js buildConnected over the chunk: one multi-source Dijkstra through the pass's open pixels, bounded by
+		// its reach round the chunk
+		void build_connected(field& target);
+		// the window's open pixels for a pass into `open`: its mask class and no footprint tile (from the halo)
+		void open_pixels(bool dense_only, int left, int top, int width, int height,
+		                 std::vector<std::uint8_t>& open) const;
 		[[nodiscard]] bool root_allowed(int world_x, int world_y, bool dense_only) const;
-		void bake_pass(std::vector<blade>& out, int cell_x, int cell_y, field& fields);
+		void bake_pass(blade_list& out, int cell_x, int cell_y, field& fields);
 		void bake_ground_tint(bake_output& out);
 
 		[[nodiscard]] static double value_noise(double x, double y, std::int64_t seed);
@@ -408,15 +554,22 @@ namespace hb::client::grass_bake
 		// sim.js meadowAt: -1 short / sparse .. +1 tall / full, a slow field a few tiles across
 		[[nodiscard]] static double meadow_at(double world_x, double world_y, double size, std::int64_t seed);
 		[[nodiscard]] static double dome_profile(double t, double shape);
-		[[nodiscard]] static mound mound_at(double world_x, double world_y, const pass_params& pass, std::int64_t seed);
+		// the pass's mound candidates round the region into `grid`, each hashed once
+		void build_mound_grid(field& target) const;
+		[[nodiscard]] static mound_site mound_site_of(std::int64_t cell_x, std::int64_t cell_y, const mound_grid& grid,
+		                                              const pass_params& pass, std::int64_t seed);
+		[[nodiscard]] static mound mound_at(double world_x, double world_y, const field& target);
 		[[nodiscard]] static double bald_noise(double world_x, double world_y, double size, std::int64_t seed);
 		[[nodiscard]] static float bald_threshold(double coverage, double size, std::int64_t seed);
+		// bald_threshold, kept per thread: it depends only on the look and map, never the chunk
+		[[nodiscard]] float bald_threshold_cached(double coverage, double size, std::int64_t seed);
 		[[nodiscard]] static bald_value bald_at(double world_x, double world_y, const pass_params& pass,
 		                                        std::int64_t seed, float threshold);
 
 		const bake_input& m_input;
-		std::vector<double> m_interior; // the blurred mask over the region
-		std::vector<field> m_fields;    // one per pass
+		bake_scratch& m_scratch;          // this thread's (a bake runs on one thread start to finish)
+		std::vector<double>& m_interior;  // the blurred mask over the region
+		std::vector<field>& m_fields;     // one per pass
 	};
 
 }

@@ -51,6 +51,8 @@ struct prepared_blade
 	float4 a; // root centre x, root bottom edge y (target px), height (0 = culled), lean
 	float4 b; // sway, shade, patch bits | pressed << 4, root row (target px)
 };
+// HB-0818: held in the buffer as 16 bytes (half the bandwidth), every value exact: the root's target px as two int16
+// (x | y << 16), height | bits << 8 | the shade's 16-bit source << 16, then lean and sway as they are. All zero = culled.
 
 StructuredBuffer<gpu_blade> blades : register(t0, space0);
 StructuredBuffer<gpu_run> runs : register(t1, space0);
@@ -63,7 +65,7 @@ StructuredBuffer<uint> tile_flags : register(t5, space0);    // per tile of the 
 [[vk::image_format("r32ui")]] RWTexture2D<uint> owner_back : register(u1, space1);
 [[vk::image_format("rgba8")]] RWTexture2D<unorm float4> out_front : register(u2, space1);
 [[vk::image_format("rgba8")]] RWTexture2D<unorm float4> out_back : register(u3, space1);
-RWStructuredBuffer<prepared_blade> prepared : register(u4, space1);
+RWStructuredBuffer<uint4> prepared : register(u4, space1);
 
 cbuffer grass_frame : register(b0, space2)
 {
@@ -108,27 +110,34 @@ static const float flicker_px = 1.6;
 static const float object_press_band_px = 24.0; // an object's push at its footprint
 static const float pressed_height_keep = 0.4;
 static const float max_press_px = 16.0;
-static const float max_blade_px = 12.0; // grass_bake.h max_blade_px
-// HB-0747: a blade a body presses this hard yields to bodies (grass_blades.hlsl): from here the pressed height, rounded to
-// the nearest px, is a px under the tallest blade's, so every blade that visibly shortens stays under its presser
-static const float body_pressed_strength = half_px / (max_blade_px * (1.0 - pressed_height_keep));
+// HB-0747, HB-0827: a blade yields to the body pressing it (grass_blades.hlsl) only where it is under the feet - pressed
+// this hard, near full on the contact shape (user decision 2026-11-01) - and the press visibly shortens it (a px off its
+// rounded height); the lightly bent blades in front draw over the feet
+static const float body_under_strength = 0.9;
 static const uint pressed_patch_bit = 16u; // above the 4 patch bits in prepared_blade.b.z
 // the look (grass_bake.h base_dark_gain / tip_light_gain)
 static const float base_dark_gain = 0.45;
 static const float tip_light_gain = 0.45;
 // Standard: the blade's base width in target px, tapering to a point
 static const float standard_base_px = 2.0;
-// the encoding the fragment shaders read: x offset + bias | pressed << 7, rise | patch << 4, tone over 0..tone_range,
-// coverage. A blade's tip stays inside the 7-bit offset: lean, press and sway are bounded on the CPU (grass_bake.h
-// max_baked_lean_px, max_pass_sway, max_look_gust and the static_assert on blade_offset_bias_px)
+// the encoding the fragment shaders read: x offset + bias | pressed << 7, rise low 4 | patch << 4, tone (7 bits over
+// 0..tone_range) | rise bit 4 << 7, coverage. A blade's tip stays inside the 7-bit offset: lean, press and sway are
+// bounded on the CPU (grass_bake.h max_baked_lean_px, max_pass_sway, max_look_gust and the static_assert on
+// blade_offset_bias_px)
 static const float offset_bias = 64.0;
 static const float offset_max = 127.0;
 static const float pressed_flag = 128.0;
 static const uint patch_mask = 15u;
 static const float tone_range = 2.5;
 static const float channel_max = 255.0;
-static const float rise_max = 15.0;
+// HB-0827: the rise in 5 bits (grass_bake.h max_blade_px, 32 rows: 0..31), its low 4 under the patch in green and its
+// top bit over a 7-bit tone in blue (a step of tone_range / 127: on grass's dark ground about a level of 255)
+static const float rise_max = 31.0;
+static const uint rise_low_mask = 15u;
+static const uint rise_high_shift = 4u;
 static const float patch_scale = 16.0;
+static const float tone_steps = 127.0;
+static const float rise_high_flag = 128.0;
 // a pressing tile in press_list: x | y << 12 | weight (0..255) << 24 (grass_gpu.h grass_press_tile_*)
 static const uint press_tile_y_shift = 12u;
 static const uint press_tile_weight_shift = 24u;
@@ -138,6 +147,18 @@ static const float press_weight_steps = 255.0;
 float unit_of(uint packed)
 {
 	return float(packed & low_16) / unit_steps * unit_range;
+}
+
+// a prepared blade back out of its 16 bytes, the same floats prepare worked out
+prepared_blade load_prepared(uint index)
+{
+	const uint4 v = prepared[index];
+	const float gx = float(int(v.x << position_shift) >> position_shift);
+	const float gy = float(int(v.x) >> position_shift);
+	prepared_blade p = (prepared_blade)0;
+	p.a = float4(gx + half_px, gy + 1.0, float(v.y & low_8), asfloat(v.z));
+	p.b = float4(asfloat(v.w), unit_of(v.y >> shade_shift), float((v.y >> patch_shift) & low_8), gy);
+	return p;
 }
 
 float wind_at(gpu_blade s, float gust_share)
@@ -218,12 +239,11 @@ void prepare(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID)
 		const gpu_blade s = blades[run.first + i];
 		const int x = int(s.position & low_16);
 		const int y = int(s.position >> position_shift);
-		prepared_blade o = (prepared_blade)0;
 		const float thin = float(s.thin_keep & low_16) / unit_steps;
 		const float keep = float(s.thin_keep >> keep_shift) / unit_steps;
 		if (thin >= misc.x || keep >= look.x || root_blocked(x, y))
 		{
-			prepared[run.key_base + i] = o;
+			prepared[run.key_base + i] = uint4(0u, 0u, 0u, 0u);
 			continue;
 		}
 		float strength = 0.0;
@@ -257,12 +277,12 @@ void prepare(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID)
 			push += cell.y * body.strength;
 		}
 		strength = max(strength, body_strength);
-		const uint pressed = body_strength >= body_pressed_strength ? pressed_patch_bit : 0u;
 		push = clamp(push, -max_press_px, max_press_px);
 		float sway = wind_at(s, unit_of(s.gain_shade));
 		float lean = s.lean;
 		// baked at the full height: the Average height setting scales it here, so a change never rebakes
-		float height = max(1.0, floor(float(s.shape & low_8) * look.y + half_px));
+		const float full_height = max(1.0, floor(float(s.shape & low_8) * look.y + half_px));
+		float height = full_height;
 		if (strength > 0.0)
 		{
 			// a pressed blade is held: the wind moves only what the press leaves free
@@ -270,11 +290,15 @@ void prepare(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID)
 			lean += push;
 			height = max(1.0, floor(height * (1.0 - strength * (1.0 - pressed_height_keep)) + half_px));
 		}
-		const float gx = float(x) + view.x;
-		const float gy = float(y) + view.y;
-		o.a = float4(gx + half_px, gy + 1.0, height, lean);
-		o.b = float4(sway, unit_of(s.gain_shade >> shade_shift), float(((s.shape >> patch_shift) & low_8) | pressed), gy);
-		prepared[run.key_base + i] = o;
+		const bool under_feet = body_strength >= body_under_strength && height < full_height;
+		const uint pressed = under_feet ? pressed_patch_bit : 0u;
+		// the root in target px: whole numbers (view.xy is the integer origin), so int16 holds them exactly
+		const uint gx = uint(x + int(view.x));
+		const uint gy = uint(y + int(view.y));
+		const uint bits = ((s.shape >> patch_shift) & low_8) | pressed;
+		prepared[run.key_base + i] = uint4((gx & low_16) | (gy << position_shift),
+		                                   uint(height) | (bits << patch_shift) | ((s.gain_shade >> shade_shift) << shade_shift),
+		                                   asuint(lean), asuint(sway));
 	}
 }
 
@@ -284,8 +308,11 @@ float4 encoded(float dx, float rise, float bits, float tone, float coverage)
 	const uint packed = uint(bits);
 	const float patch = float(packed & patch_mask);
 	const float pressed = (packed & pressed_patch_bit) != 0u ? pressed_flag : 0.0;
+	const uint rows = uint(min(rise, rise_max));
+	const float rise_high = (rows >> rise_high_shift) != 0u ? rise_high_flag : 0.0;
 	return float4((clamp(dx + offset_bias, 0.0, offset_max) + pressed) / channel_max,
-	              (min(rise, rise_max) + patch * patch_scale) / channel_max, saturate(tone / tone_range), coverage);
+	              (float(rows & rise_low_mask) + patch * patch_scale) / channel_max,
+	              (round(saturate(tone / tone_range) * tone_steps) + rise_high) / channel_max, coverage);
 }
 
 float tone_at(prepared_blade p, float f)
@@ -328,7 +355,7 @@ void claim_standard(uint3 id : SV_DispatchThreadID)
 		return;
 	}
 	const uint index = claim_index(id.x);
-	const prepared_blade p = prepared[index];
+	const prepared_blade p = load_prepared(index);
 	const int rows = int(p.a.z);
 	const uint key = index + 1u;
 	for (int j = 0; j < rows; ++j)
@@ -374,7 +401,7 @@ void write_standard(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID)
 	{
 		return;
 	}
-	const prepared_blade p = prepared[key - 1u];
+	const prepared_blade p = load_prepared(key - 1u);
 	// the blade row that covers this pixel row (standard_row's ty = root row - j)
 	const int j = int(p.b.w) - px.y;
 	const int root_x = int(p.a.x - half_px);
@@ -425,76 +452,100 @@ void high_rows(high_blade h, out int first, out int last)
 	last = min(int(ceil(h.bottom)) - 1, int(counts.y) - 1);
 }
 
-[numthreads(threads, 1, 1)]
-void claim_high(uint3 id : SV_DispatchThreadID)
+// HB-0818: claim_lanes threads share a blade, each taking every claim_lanes-th row, so a wave walks a few blades in
+// step rather than 64 of differing heights; past one dimension's max_groups the dispatch goes two-dimensional
+static const uint claim_lanes = 8u;    // sdl_grass.h high_claim_lanes
+static const uint max_groups = 65535u; // sdl_grass.h max_groups
+
+// the target row layer row `row` reads its root against (its px centre)
+float high_target_row(int row)
 {
-	if (id.x >= uint(counts.z))
+	return floor((float(row) + half_px) / layer.w + layer.z);
+}
+
+void claim_high_row(high_blade h, uint key, int row)
+{
+	float f = 0.0;
+	float cx = 0.0;
+	float hw = 0.0;
+	high_row(h, row, f, cx, hw);
+	const int x0 = max(int(floor(cx - hw)), 0);
+	const int x1 = min(int(floor(cx + hw)), int(counts.x) - 1);
+	for (int x = x0; x <= x1; ++x)
+	{
+		if (high_coverage(h, x, row, cx, hw) <= 0.0)
+		{
+			continue;
+		}
+		const uint2 at = uint2(x, row);
+		const uint back = owner_back[at];
+		if (back > key)
+		{
+			continue; // two blades in front of it already (the front owner is never under the back one)
+		}
+		uint previous = owner_front[at];
+		if (previous < key)
+		{
+			InterlockedMax(owner_front[at], key, previous);
+		}
+		// the exchange's loser goes to the back owner; the back read above stands in for a second one, since an
+		// owner only grows and a stale value only costs an atomic that changes nothing
+		const uint loser = min(previous, key);
+		if (previous != 0u && back < loser)
+		{
+			InterlockedMax(owner_back[at], loser);
+		}
+	}
+}
+
+[numthreads(threads, 1, 1)]
+void claim_high(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID)
+{
+	const uint flat = (group.y * max_groups + group.x) * threads + thread.x;
+	const uint slot = flat / claim_lanes;
+	if (slot >= uint(counts.z))
 	{
 		return;
 	}
-	const uint index = claim_index(id.x);
-	const prepared_blade p = prepared[index];
+	const uint index = claim_index(slot);
+	const prepared_blade p = load_prepared(index);
 	if (p.a.z <= 0.0)
 	{
 		return;
 	}
 	const high_blade h = high_of(p);
-	const uint key = index + 1u;
 	int first = 0;
 	int last = -1;
 	high_rows(h, first, last);
-	for (int row = first; row <= last; ++row)
+	for (int row = first + int(flat % claim_lanes); row <= last; row += int(claim_lanes))
 	{
-		float f = 0.0;
-		float cx = 0.0;
-		float hw = 0.0;
-		high_row(h, row, f, cx, hw);
-		const int x0 = max(int(floor(cx - hw)), 0);
-		const int x1 = min(int(floor(cx + hw)), int(counts.x) - 1);
-		for (int x = x0; x <= x1; ++x)
+		// HB-0827: a 32 px blade's top layer row can straddle into the target row above its tip (rise 32, past the
+		// 5-bit rise_max); that sliver of the point is never claimed, so every claimed row encodes its root exactly
+		if (p.b.w - high_target_row(row) > rise_max)
 		{
-			if (high_coverage(h, x, row, cx, hw) <= 0.0)
-			{
-				continue;
-			}
-			const uint2 at = uint2(x, row);
-			if (owner_back[at] > key)
-			{
-				continue; // two blades in front of it already (the front owner is never under the back one)
-			}
-			uint previous = owner_front[at];
-			if (previous < key)
-			{
-				InterlockedMax(owner_front[at], key, previous);
-			}
-			// the exchange's loser goes to the back owner
-			const uint loser = min(previous, key);
-			if (previous != 0u && owner_back[at] < loser)
-			{
-				InterlockedMax(owner_back[at], loser);
-			}
+			continue;
 		}
+		claim_high_row(h, index + 1u, row);
 	}
 }
 
 // the encoding of the blade drawn with `key` at layer pixel (x, row), one the claim found it covering
 float4 high_value(uint key, int x, int row)
 {
-	const prepared_blade p = prepared[key - 1u];
+	const prepared_blade p = load_prepared(key - 1u);
 	const high_blade h = high_of(p);
 	float f = 0.0;
 	float cx = 0.0;
 	float hw = 0.0;
 	high_row(h, row, f, cx, hw);
 	const float root_x = p.a.x - half_px;
-	const float root_y = p.b.w;
 	// the pixel's target row and column, for the root's offset from it
-	const float target_y = floor((float(row) + half_px) / layer.w + layer.z);
+	const float rise = max(p.b.w - high_target_row(row), 0.0);
 	const float cover = high_coverage(h, x, row, cx, hw);
 	const float across = hw > 0.0 ? saturate(abs(float(x) + half_px - cx) / hw) : 1.0;
 	const float rib = 1.0 + shape.z * (1.0 - across * across);
 	const float target_x = floor((float(x) + half_px) / layer.x + layer.y);
-	return encoded(root_x - target_x, max(root_y - target_y, 0.0), p.b.z, tone_at(p, f) * rib, cover);
+	return encoded(root_x - target_x, rise, p.b.z, tone_at(p, f) * rib, cover);
 }
 
 [numthreads(threads, 1, 1)]

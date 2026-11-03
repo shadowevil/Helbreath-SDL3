@@ -215,12 +215,34 @@ namespace hb::client
 				                        ui_colors::tooltip_effect});
 			}
 			const auto kind = static_cast<hb::shared::game::item_effect>(effect->kind);
+			if (kind == hb::shared::game::item_effect::learn_recipe && teaches_known_recipe(ctx, item))
+			{
+				rows.push_back(row_spec{row_kind::line, lang::localized("item.tooltip.recipe_known"), {},
+				                        ui_colors::tooltip_dim});
+			}
 			if (kind == hb::shared::game::item_effect::cast_on_attack ||
 			    kind == hb::shared::game::item_effect::grants_spell_while_equipped)
 			{
 				add_cast_gate_rows(rows, ctx, *effect);
 			}
 		}
+	}
+
+	bool inventory_panel::teaches_known_recipe(screen_context& ctx, const panel_item& item)
+	{
+		// the learn_recipe effect carries its recipe id in value_min (effect_wire_values)
+		for (const std::uint16_t effect_id : item.effect_ids)
+		{
+			const hb::shared::net::item_effect_cache_row* effect =
+				effect_id != hb::shared::game::no_item_effect ? ctx.content.item_effect_of(effect_id) : nullptr;
+			if (effect != nullptr
+			    && static_cast<hb::shared::game::item_effect>(effect->kind) == hb::shared::game::item_effect::learn_recipe
+			    && std::ranges::binary_search(ctx.known_recipe_ids, static_cast<std::uint32_t>(std::max(0, effect->value_min))))
+			{
+				return true;
+			}
+		}
+		return false;
 	}
 
 	void inventory_panel::add_cast_gate_rows(std::vector<row_spec>& rows, screen_context& ctx,
@@ -320,6 +342,7 @@ namespace hb::client
 		const std::size_t slot = static_cast<std::size_t>(std::max(0, item.mastery_id));
 		key.mastery_pct = item.mastery_id >= 0 && slot < ctx.wearer_mastery_pct.size() ? ctx.wearer_mastery_pct[slot]
 		                                                                                 : no_mastery_pct;
+		key.recipe_known = teaches_known_recipe(ctx, item);
 		key.content_generation = ctx.content.generation_of({resource::items, resource::loc_item, resource::loc_effect,
 		                                                    resource::masteries, resource::loc_mastery,
 		                                                    resource::professions, resource::loc_profession,

@@ -10,6 +10,7 @@
 #include "pending_entries.h"
 #include "persistence.h"
 #include "player_statistics.h"
+#include "herb_spawner.h"
 #include "recipe_catalog.h"
 #include "rock_spawner.h"
 #include "server_services.h"
@@ -177,6 +178,9 @@ namespace hb::server
 		// HB-0751: reads <assets>/data/holidays.json (a missing file is logged and means no holidays) and sets the
 		// active holiday for today; app.cpp calls it once at boot, before run().
 		void load_holiday_schedule(const std::filesystem::path& file);
+		// HB-0815: <assets>/data/herb_ground.json, the tile ids the herb spawner counts as grass. A missing or bad file
+		// is logged once and the grass groups get no tiles. Read before run() bakes the herb pools.
+		void load_herb_ground(const std::filesystem::path& file);
 		// HB-0794: the player statistics' folder; run() then sweeps the files of characters that no longer exist.
 		void open_player_statistics(const std::filesystem::path& directory) { m_statistics.open(directory); }
 		// The holiday the world wears now: every world_enter_response carries it and holiday_changed announces a change.
@@ -420,7 +424,11 @@ namespace hb::server
 		static constexpr std::string_view unit_place_object = "place object";               // HB-0660: row replace
 		static constexpr std::string_view unit_placed_object_remove = "placed object remove"; // HB-0660: expiry, Despawn
 		static constexpr std::string_view unit_cook = "cook";                               // HB-0661: inputs and output
+		static constexpr std::string_view unit_brew = "brew"; // HB-0834: inputs, output and a discovery's recipe row
+		static constexpr std::string_view unit_recipe_note = "recipe note";       // HB-0834: recipe row + note spent
+		static constexpr std::string_view unit_recipe_starters = "recipe starters"; // HB-0834: world-entry top-up
 		static constexpr std::string_view unit_fishing_catch = "fishing catch";             // HB-0715: the fish granted
+		static constexpr std::string_view unit_herb_gather = "herb gather";                 // HB-0815: the herb granted
 		static constexpr std::string_view unit_starter_items = "starter items";   // HB-0629: the creation set
 		static constexpr std::string_view unit_engagement_switch = "engagement switch";
 		static constexpr std::string_view unit_inventory_move = "inventory move";
@@ -1033,6 +1041,21 @@ namespace hb::server
 				double finishes_at_seconds = 0.0;
 			};
 			std::optional<cook_job> cook;
+			// HB-0834: the brew in hand at the alchemy bowl: the bowl it names, the recipe, the brews left (the running
+			// one included) and when the running one completes (monotonic seconds). Inputs go only at completion.
+			struct brew_job
+			{
+				std::uint64_t bowl_guid = 0;
+				std::int64_t recipe_id = 0;
+				int remaining = 0;
+				double finishes_at_seconds = 0.0;
+			};
+			std::optional<brew_job> brew;
+			// HB-0834: the private recipes this character knows (hb_player character_recipes), sorted ascending.
+			std::vector<std::int64_t> known_recipe_ids;
+			// HB-0834: the probe rate gate - when the last answer went (monotonic seconds) and the latest early probe.
+			std::optional<double> brew_probe_answered_seconds;
+			std::optional<hb::shared::net::brew_probe_request> brew_probe_waiting;
 			// The line in the water (HB-0715): rolled at the cast, stepped on the tick, ended by a strike, a miss or an
 			// interrupt. Never persisted; a logout drops it and grants nothing.
 			struct fishing_job
@@ -1061,6 +1084,18 @@ namespace hb::server
 			std::optional<double> last_fishing_cast_seconds;
 			// Other players' bobber changes for this viewer, sent as one fishing_bobbers at the tick's end.
 			std::vector<hb::shared::net::fishing_bobber_entry> pending_bobbers;
+			// HB-0815: the plant being picked: its instance id and map, when the 2 s wait ends (monotonic seconds) and
+			// the facing toward it. Never persisted; a logout drops it and grants nothing.
+			struct herb_gather_job
+			{
+				std::uint32_t object_id = 0;
+				std::int64_t map_id = 0;
+				double finishes_at_seconds = 0.0;
+				std::uint8_t direction = 0;
+			};
+			std::optional<herb_gather_job> herb_gather;
+			// Other players' pick-up motions for this viewer, sent as one herb_gather_motions at the tick's end.
+			std::vector<hb::shared::net::herb_gather_motion_entry> pending_herb_motions;
 			// When each placed object may next be used by this player (monotonic seconds), for types with a
 			// cooldown only; in memory, so a relog clears it. An entry is dropped once read past its time.
 			std::unordered_map<std::uint32_t, double> object_ready_at_seconds;
@@ -2100,11 +2135,19 @@ namespace hb::server
 		                             const hb::shared::net::use_item_on_item_request& request, double now);
 		// Runs one item's use-effect; healing goes through apply_health_delta as a positive delta, so healing and
 		// damage share one entry point.
-		// False when the effect refused (its notice sent): the use is then not spent (HB-0524).
-		[[nodiscard]] bool apply_item_effect(client_session& session, const effect_definition& effect, double now);
+		// False when the effect refused (its notice sent): the use is then not spent (HB-0524). An effect with rows
+		// of its own (a recipe note) appends them to `unit`, the unit that also spends the item.
+		[[nodiscard]] bool apply_item_effect(client_session& session, const effect_definition& effect, double now,
+		                                     write_unit& unit);
 		// HB-0524: an item casts spell_id on its user through the normal resolution - no mana, no wind-up, no learn
-		// gate; the silence and zone gates still refuse it with their notices. True when it resolved.
+		// gate; the silence, zone and one-ward (HB-0834 C.7) gates still refuse it with their notices. True when it
+		// resolved.
 		[[nodiscard]] bool cast_from_item(client_session& session, int spell_id, double now);
+		// rejuvenate (HB-0834 C.7): value_min percent of max HP (the one health path) and of max MP, at once.
+		void apply_rejuvenate_item_effect(client_session& session, const effect_definition& effect, double now);
+		static constexpr int rejuvenate_percent_divisor = 100; // percent-of-max -> HP / MP points
+		// remove_status (HB-0834 C.7): ends status_effect_id on the user, if present (the cure-poison path).
+		void apply_remove_status_item_effect(client_session& session, const effect_definition& effect);
 		void apply_heal_item_effect(client_session& session, const effect_definition& effect, double now);
 		void apply_satiate_item_effect(client_session& session, const effect_definition& effect);
 		// restore_mana / restore_stamina (HB-0450): `pool` is the session's current MP or SP, `maximum` its max.
@@ -2137,11 +2180,8 @@ namespace hb::server
 		// The minute clock: clamps to the cap, grants one when due, and pushes a vitals_update when the count or its
 		// cap differs from what the client last got.
 		void regen_critical_strikes(client_session& session, double now);
-		// Spend one activation of an owned item: bump its usage count (held in the session) and, once it reaches
-		// max_usage, destroy one unit (a stack loses one; the last unit's row + entry go). Queued write-behind.
-		void consume_item_usage(client_session& session, hb::shared::net::inventory_item& item,
-		                        const item_definition& def, hb::shared::util::unix_seconds now);
-		// consume_item_usage's ops appended to the caller's unit instead of a unit of their own (HB-0597).
+		// Spend one activation of an owned item into the caller's unit: bump its usage count (held in the session)
+		// and, once it reaches max_usage, destroy one unit (a stack loses one; the last unit's row + entry go).
 		void append_item_usage(client_session& session, hb::shared::net::inventory_item& item,
 		                       const item_definition& def, hb::shared::util::unix_seconds now, write_unit& unit);
 		// Re-send the character's full owned-item snapshot (after an equip/unequip changes locations).
@@ -3572,6 +3612,74 @@ namespace hb::server
 		[[nodiscard]] static const row_shape& rock_respawn_row_shape();
 		[[nodiscard]] rock_spawner* rock_spawner_of(std::int64_t map_id);
 
+		// --- the herb spawner and gathering (HB-0815; world_runtime_herbs.cpp, the algorithm in herb_spawner.cpp) ---
+		// One map's herb settings from hb_world: maps.herb_density, and whether its rock_density makes it underground.
+		struct herb_map_settings
+		{
+			std::int64_t map_id = 0;
+			int density = 0;
+			bool underground = false;
+			int difficulty_tier = 0;       // HB-0834: maps.difficulty_tier, gates which herbs grow (C.8)
+			int regrow_players = 0;        // HB-0834: maps.herb_regrow_players, 0 = clock regrowth (C.9)
+		};
+		// The world migration that adds maps.difficulty_tier / herb_regrow_players and herbs.min_map_tier (after
+		// 0182_herbalism's herb tables); named when they cannot be read.
+		static constexpr std::string_view required_herb_migration = "0184_alchemy";
+		// Whether a map with herb_density > 0 may grow herbs: an unrated map (tier 0) warns once and grows none (B.6).
+		[[nodiscard]] static bool herb_map_rated(const herb_map_settings& settings);
+		// The sessions entered on a map (alive or dead, invisible, GM): C.9's P.
+		[[nodiscard]] int players_on_map(std::int64_t map_id) const;
+		// Constructor: reads every map with herb_density > 0. Cheap: the pools are baked in build_herb_spawners.
+		void load_herb_settings(hb::shared::db::database& world);
+		// run(), before the creatures spawn: bakes each herb map's pools (cost logged); the first tick fills them.
+		void build_herb_spawners();
+		// The terrain a map's pools are built from: its placements, entries, fixed spawn points and the grass file.
+		[[nodiscard]] herb_terrain herb_terrain_of(std::int64_t map_id, bool underground) const;
+		// The herbs the spawner may grow: each catalog herb with a variant and an item the world defines.
+		[[nodiscard]] std::vector<herb_kind> herb_kinds() const;
+		// Every spawner's fill and due respawns; a map that gained plants is restreamed once.
+		void tick_herb_spawners(double now);
+		// The world's half of a plant placement: the map's herb placement, with no body standing on the tile.
+		[[nodiscard]] std::optional<std::uint32_t> place_herb_plant(std::int64_t map_id, int x, int y,
+		                                                            std::int64_t gameobject_id);
+		[[nodiscard]] herb_place_fn herb_placer(std::int64_t map_id);
+		[[nodiscard]] herb_spawner* herb_spawner_of(std::int64_t map_id);
+		// A gather start (object_interact_request on a herb plant): the A.4 gates in order, then the claim, the facing,
+		// herb_gather_state started and the viewers' hold.
+		void handle_herb_gather_start(client_session& session, const map_object_instance& plant, double now);
+		// herb_gather_cancel_request: the gather in hand ends cancelled / none; dropped when none runs.
+		void handle_herb_gather_cancel(client_session& session, const hb::shared::net::herb_gather_cancel_request& request);
+		// Moved, attacked, cast, hit, died, warped, equipped, or clicked something else: cancelled / interrupted.
+		void interrupt_gathering(client_session& session);
+		// Ends the gather: herb_gather_state to the owner, a finish motion to its viewers, the claim released.
+		void end_herb_gather(client_session& session, hb::shared::net::herb_gather_phase phase,
+		                     hb::shared::net::herb_gather_end_reason reason, std::uint32_t item_id = 0,
+		                     std::uint16_t qty = 0);
+		// Completes every gather whose 2 s wait is over.
+		void step_herb_gathering(double now);
+		// One completion: the gates again, the roll, the yield, the skill, the plant used up and its respawn queued.
+		void complete_herb_gather(client_session& session);
+		// The plant's herb when `object_id` is a live plant of a spawner on the session's map, else nullptr.
+		[[nodiscard]] const herb_definition* live_herb_of(const client_session& session, std::uint32_t object_id);
+		// Whether another live session holds this plant's claim (a stale holder is cleared).
+		[[nodiscard]] bool herb_claimed_by_other(herb_spawner& spawner, std::uint32_t object_id,
+		                                         const client_session& session);
+		// A4 gate 6: an equipped weapon (item_type 1) or tool (item_type 8); a shield is allowed.
+		[[nodiscard]] bool herb_hands_busy(const client_session& session) const;
+		// A4 gate 7: the bag takes `qty` of the item now (the shared bag-slot rule).
+		[[nodiscard]] bool herb_yield_fits(const client_session& session, const item_definition& def, int qty) const;
+		// Queues this player's motion for every viewer that knows the player (never the gatherer).
+		void note_herb_motion(const client_session& gatherer, hb::shared::net::herb_motion_phase phase);
+		// A holding gatherer just appeared to `observer`: its hold joins the observer's next bundle.
+		void note_herb_motion_on_appear(client_session& observer, std::uint32_t subject_id);
+		// One herb_gather_motions per viewer with pending entries (split at the u8 cap).
+		void flush_herb_gather_motions();
+		herb_ground m_herb_ground;                        // HB-0815: boot only
+		std::vector<herb_map_settings> m_herb_settings;   // HB-0815: boot only
+		std::vector<herb_spawner> m_herb_spawners;        // HB-0815: one per map with herbs, built in run()
+		// The herb spawner's and the success roll's own rolls (HB-0815), apart so they never move m_roll's sequence.
+		hb::shared::util::rng m_herb_roll;
+
 		// --- placed objects (HB-0660; world_runtime_placed_objects.cpp) ---
 		// A player-placed station: its owner, the placeable item it came from, and when it goes. Rows live in hb_player
 		// placed_gameobjects; the 5 s tail after a replace or Despawn is memory only (row_id 0 then).
@@ -3650,6 +3758,76 @@ namespace hb::server
 		// The first reason a craft of `recipe` cannot start or finish for this session, or nullopt.
 		[[nodiscard]] std::optional<hb::shared::net::notice_code> cook_refusal(const client_session& session,
 		                                                                      const recipe_definition& recipe) const;
+		// One craft's inputs x1 leave the bag (the caller counted them), appended to `unit`. Cooking and brewing share it.
+		void take_recipe_inputs(client_session& session, const recipe_definition& recipe,
+		                        hb::shared::util::unix_seconds stamp, write_unit& unit);
+		// One craft's outputs go into the bag (the caller checked the fit), appended to `unit`; counted as crafted.
+		void grant_recipe_outputs(client_session& session, const recipe_definition& recipe,
+		                          hb::shared::util::unix_seconds stamp, write_unit& unit);
+
+		// --- alchemy (HB-0834; world_runtime_alchemy.cpp; alchemy_contracts.md A, C) ---
+		// The boot cross-checks: a learn_recipe effect naming no private recipe refuses the boot (std::runtime_error);
+		// logs the alchemy catalog line.
+		void check_alchemy_catalog();
+		// Restores the preloaded private book: ids the catalog lacks, or of a public recipe, are dropped (kept stored).
+		void load_character_recipes(client_session& session, const std::vector<std::int64_t>& recipe_ids);
+		[[nodiscard]] static bool knows_recipe(const client_session& session, std::int64_t recipe_id);
+		// Known, or findable by experiment (discover / starter): what a brew and a probe may name.
+		[[nodiscard]] static bool recipe_findable(const client_session& session, const recipe_definition& recipe);
+		// Whether a profession has any private recipe (and so a book to send).
+		[[nodiscard]] bool profession_has_private_recipes(std::int64_t profession_id) const;
+		// Records `recipe_id` in the session and appends its character_recipes insert to `unit`.
+		void record_recipe(client_session& session, std::int64_t recipe_id, std::int64_t learned_at, write_unit& unit);
+		// Records every starter recipe of the profession the session lacks into `unit`. Returns how many.
+		std::size_t record_missing_starters(client_session& session, std::int64_t profession_id, write_unit& unit);
+		// World entry, after profession_skills: missing starters recorded, then known_recipes(sync) per learned
+		// profession with private recipes.
+		void send_recipe_books_on_entry(client_session& session);
+		// The owner's complete private book of one profession (C.6 lists).
+		[[nodiscard]] hb::shared::net::known_recipes build_known_recipes(const client_session& session,
+		                                                               std::int64_t profession_id,
+		                                                               hb::shared::net::recipe_learned_how how,
+		                                                               std::int64_t learned_recipe_id) const;
+		void send_known_recipes(client_session& session, std::int64_t profession_id,
+		                        hb::shared::net::recipe_learned_how how, std::int64_t learned_recipe_id);
+		// A bag use of an opens_alchemy item (C.1), ahead of the generic path; false for every other kind.
+		bool open_alchemy_bowl(client_session& session, const hb::shared::net::inventory_item& item,
+		                       const effect_definition& effect);
+		// learn_recipe (C.5), from apply_item_effect: the recipe row joins `unit`, which spends the note. False when
+		// refused (its notice sent): nothing recorded, nothing spent.
+		[[nodiscard]] bool read_recipe_note(client_session& session, const effect_definition& effect, write_unit& unit);
+		// Gate 1 (A.4): the bowl in the bag, firing opens_alchemy, not broken; nullptr otherwise.
+		[[nodiscard]] const hb::shared::net::inventory_item* alchemy_bowl_of(client_session& session,
+		                                                                    std::uint64_t guid) const;
+		// The notice of a brew refusal; the profession refusal names Alchemy (subject = the profession id).
+		void send_brew_notice(client_session& session, hb::shared::net::notice_code code);
+		// Gates 2, 4, 5 and 6 (A.4) for one brew of `recipe`, or nullopt.
+		[[nodiscard]] std::optional<hb::shared::net::notice_code> brew_refusal(client_session& session,
+		                                                                      const recipe_definition& recipe);
+		// The probe's answer (C.3), types only, over what the bag holds. recipe_id is set for known.
+		[[nodiscard]] hb::shared::net::brew_probe_result answer_brew_probe(
+			client_session& session, const hb::shared::net::brew_probe_request& request) const;
+		// brew_probe_request: gates 1-2, then answered now or when the 250 ms interval ends (latest wins).
+		void handle_brew_probe(client_session& session, const hb::shared::net::brew_probe_request& request, double now);
+		// Answers the probes waiting out their interval.
+		void step_brew_probes(double now);
+		// brew_request: the A.4 gates, then the first brew starts (brew_progress started).
+		void handle_brew_request(client_session& session, const hb::shared::net::brew_request& request, double now);
+		// brew_cancel_request: the brew in hand stops (cancelled / none), nothing consumed.
+		void handle_brew_cancel(client_session& session, const hb::shared::net::brew_cancel_request& request);
+		// Every interrupt_gathering site (C.4): the brew stops, cancelled / interrupted with notice 79.
+		void interrupt_brewing(client_session& session);
+		// Ends the brew in hand (if any): its notice (when given), then brew_progress cancelled with `reason`.
+		void stop_brewing(client_session& session, hb::shared::net::brew_end_reason reason,
+		                  std::optional<hb::shared::net::notice_code> notice);
+		// Completes every brew whose wait is over.
+		void step_brewing(double now);
+		// One brew completing: gates again, roll, consume, grant, record a discovery, gain, then the next or the end.
+		void complete_brew(client_session& session, const recipe_definition& recipe, double now);
+		// The brew_progress of the job in hand; recipe_id is 0 while the recipe is unknown to the player.
+		[[nodiscard]] static hb::shared::net::brew_progress brew_progress_of(const client_session& session,
+		                                                                    const recipe_definition& recipe,
+		                                                                    hb::shared::net::brew_state state);
 
 		// --- fishing (HB-0715; world_runtime_fishing.cpp, rules in fishing_rules.h) ---
 		// fishing_cast_request: the gates (a refusal answers a notice alone), then a recast ends the old line and the
@@ -4852,6 +5030,16 @@ namespace hb::server
 		// (footprint, regions, streaming), the 30-minute return in place held by a body, the catalog swap, and the
 		// region rebuild's cost on the largest loaded map.
 		[[nodiscard]] static bool self_test_trees(hb::shared::db::database& world, map_service& maps);
+		// HB-0815: the herb pools on a synthetic map (each group's rule, the exclusions, disjoint groups), the cap, the
+		// boot fill and spacing, berry clusters, claims, the respawn in area and its fallback, the three messages' wire,
+		// and in a world rig every gate, each cancel, the success curve, the yield, the gain and the viewers' bundle.
+		[[nodiscard]] static bool self_test_herbs(hb::shared::db::database& world, map_service& maps);
+		// HB-0834: the alchemy constants and the seven messages' wire (ids, sizes, round trips, refusals); needs no world.
+		[[nodiscard]] static bool self_test_alchemy_wire();
+		// HB-0834: the roll curve, the B.2 loader rules, the match, and in a world rig the book (starters, unlearn,
+		// relearn), the probe and its rate gate, the note, the brew gates, interrupts, a batch's consumption and gain,
+		// and a discovery.
+		[[nodiscard]] static bool self_test_alchemy(hb::shared::db::database& world, map_service& maps);
 		// The rock tests' stand-in world: takes every tile it is offered (unless refused) and remembers what went where.
 		struct self_test_rock_world
 		{
@@ -6304,6 +6492,7 @@ namespace hb::server
 		hb::shared::util::rng m_rock_roll;
 #ifdef DEF_CLAUDE_TESTING
 		std::optional<int> m_forced_attack_roll; // the self-tests' cast roll (0..99) in place of m_attack_roll's
+		std::optional<bool> m_forced_herb_success; // HB-0815: the self-tests' gather outcome in place of the roll
 #endif
 
 		// --- network listeners + live entity populations ---

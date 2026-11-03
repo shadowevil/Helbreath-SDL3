@@ -131,6 +131,29 @@ namespace hb::client
 		compute_layout(ctx, content_area, tabs_top); // the bands follow the panel to its new place
 	}
 
+	rect dialog::drawn_bounds(const screen_context& ctx) const
+	{
+		return local_to_screen(window_scale(ctx), frame_extent());
+	}
+
+	void dialog::place_clear_of(const rect& other, const screen_context& ctx)
+	{
+		const rect mine = drawn_bounds(ctx);
+		const bool overlaps = mine.x < other.x + other.width && other.x < mine.x + mine.width && mine.y < other.y + other.height
+		                      && other.y < mine.y + mine.height;
+		if (!overlaps)
+		{
+			return;
+		}
+		// the side with more room takes the window; when neither holds it whole, the window keeps to the screen edge
+		const int view_w = ctx.target.ui_width();
+		const int room_left = other.x;
+		const int room_right = view_w - (other.x + other.width);
+		const int left = room_left >= room_right ? std::max(0, other.x - mine.width)
+		                                         : std::min(other.x + other.width, std::max(0, view_w - mine.width));
+		m_panel.x += left - mine.x; // the scale pivots on the panel, so a shift moves the drawn box by the same
+	}
+
 	void dialog::begin_resize(const event& press_raw, screen_context& ctx)
 	{
 		const rect drawn = local_to_screen(window_scale(ctx), m_panel);
@@ -948,6 +971,62 @@ namespace hb::client
 		return m_broker != nullptr && m_broker->active();
 	}
 
+	const drag_payload* dialog::item_drag_payload() const
+	{
+		return item_drag_active() ? &m_broker->payload() : nullptr;
+	}
+
+	void dialog::hold_bag_items(std::span<const bag_hold> holds)
+	{
+		if (m_broker != nullptr)
+		{
+			m_broker->reservations().hold(m_id, holds);
+		}
+	}
+
+	void dialog::release_bag_items()
+	{
+		if (m_broker != nullptr)
+		{
+			m_broker->reservations().release(m_id);
+		}
+	}
+
+	bool dialog::bag_item_disabled(std::uint64_t guid, int stack) const
+	{
+		return m_broker != nullptr && m_broker->reservations().disabled(guid, stack);
+	}
+
+	int dialog::bag_item_free_units(std::uint64_t guid, int stack) const
+	{
+		return m_broker != nullptr ? m_broker->reservations().free_units(guid, stack) : stack;
+	}
+
+	int dialog::bag_item_free_units_for_me(std::uint64_t guid, int stack) const
+	{
+		return m_broker != nullptr ? m_broker->reservations().free_units_for(guid, stack, m_id) : stack;
+	}
+
+	bool dialog::bag_item_held_elsewhere(std::uint64_t guid) const
+	{
+		return m_broker != nullptr
+		       && m_broker->reservations().held_units(guid) > m_broker->reservations().held_units_by(guid, m_id);
+	}
+
+	void dialog::pick_hold_units(int free_units, std::function<void(dialog&, int)> on_units)
+	{
+		if (free_units <= 0)
+		{
+			return;
+		}
+		if (free_units == 1 || m_broker == nullptr)
+		{
+			on_units(*this, 1); // a single unit holds at once, inside this call
+			return;
+		}
+		m_broker->ask_amount(m_id, free_units, std::move(on_units));
+	}
+
 	void dialog::cursor_local_point(screen_context& ctx, int& local_x, int& local_y) const
 	{
 		screen_point_local(ctx, ctx.mouse_x, ctx.mouse_y, local_x, local_y);
@@ -1351,8 +1430,9 @@ namespace hb::client
 	}
 
 	// (see .claude/design/decisions/dialog-base-and-routing.md)
-	bool dialog_manager::deliver_drop(const drag_payload& payload, screen_context& ctx)
+	drag_broker::drop_result dialog_manager::deliver_drop(const drag_payload& payload, screen_context& ctx)
 	{
+		using drop_result = drag_broker::drop_result;
 		// the FRONT-MOST window under the cursor owns the drop: it takes it if it can, else the drop is rejected
 		// here and never leaks to a window it covers (a refused same-bag move must not equip via the sheet behind)
 		const bool modal = has_modal();
@@ -1370,15 +1450,19 @@ namespace hb::client
 			{
 				continue; // the cursor is not over this window; try the one behind it
 			}
-			// the cursor is over THIS window - it owns the drop
+			// the cursor is over THIS window - it owns the drop (a drag never starts on a fully held stack, HB-0834)
 			item_drop_target* target = window->as_drop_target();
 			if (target != nullptr && target->can_accept_drop(payload, hx, hy))
 			{
-				return target->accept_drop(payload, hx, hy, ctx);
+				if (!target->accept_drop(payload, hx, hy, ctx))
+				{
+					return drop_result::rejected;
+				}
+				return target->keeps_source_item() ? drop_result::referenced : drop_result::accepted;
 			}
-			return false; // hit a window that will not take it: reject here, do not fall through behind it
+			return drop_result::rejected; // hit a window that will not take it: reject here, do not fall through behind it
 		}
-		return false;
+		return drop_result::rejected;
 	}
 
 	void dialog_manager::close_by_id(dialog_id id)
@@ -1965,6 +2049,11 @@ namespace hb::client
 			}
 		}
 		clear_covered_hovers(ctx);
+		// a closed window lets go of the bag items it held (HB-0834)
+		if (!m_broker.reservations().empty())
+		{
+			m_broker.reservations().release_closed([this](dialog_id owner) { return find(owner) != nullptr; });
+		}
 		// open any child dialogs a dialog requested this frame (e.g. a confirm-revert modal). Collect first so
 		// opening does not invalidate the iteration.
 		std::vector<std::unique_ptr<dialog>> spawned;

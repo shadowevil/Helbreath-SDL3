@@ -46,6 +46,9 @@
     <Filter Include="helbreath\professions\rocks">
       <UniqueIdentifier>{4a564f42-018e-46ae-9e95-02b1b6a04ea8}</UniqueIdentifier>
     </Filter>
+    <Filter Include="helbreath\professions\herbs">
+      <UniqueIdentifier>{8d2f61c4-5e3a-4b97-a0c8-2f7e15b9d463}</UniqueIdentifier>
+    </Filter>
     <Filter Include="helbreath\professions\fishing">
       <UniqueIdentifier>{3f6e2a71-8c54-4d19-b0e7-9a4c1d2e7f15}</UniqueIdentifier>
     </Filter>
@@ -501,6 +504,24 @@
     <ClCompile Include="world_runtime_self_test_rocks.cpp">
       <Filter>helbreath\self_test</Filter>
     </ClCompile>
+    <ClCompile Include="herb_spawner.cpp">
+      <Filter>helbreath\professions\herbs</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_herbs.cpp">
+      <Filter>helbreath\professions\herbs</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_self_test_herbs.cpp">
+      <Filter>helbreath\self_test</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_self_test_alchemy_wire.cpp">
+      <Filter>helbreath\self_test</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_self_test_alchemy.cpp">
+      <Filter>helbreath\self_test</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_alchemy.cpp">
+      <Filter>helbreath\crafting</Filter>
+    </ClCompile>
     <ClCompile Include="world_runtime_trees.cpp">
       <Filter>helbreath\professions</Filter>
     </ClCompile>
@@ -691,6 +712,9 @@
     </ClInclude>
     <ClInclude Include="rock_spawner.h">
       <Filter>helbreath\professions\rocks</Filter>
+    </ClInclude>
+    <ClInclude Include="herb_spawner.h">
+      <Filter>helbreath\professions\herbs</Filter>
     </ClInclude>
     <ClInclude Include="chat_commands\cmd_reply.h">
       <Filter>helbreath\chat\commands\cmd</Filter>

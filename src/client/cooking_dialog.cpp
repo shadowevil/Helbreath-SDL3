@@ -55,7 +55,7 @@ namespace hb::client
 		const int list_h = content_pad + count * (card_height + card_gap) + content_pad;
 		const int bar_h = labelled_progress_bar_height(ctx.dialog_font_label);
 		m_footer_h = footer_band_pad + ctx.dialog_font_label.get_line_height() + footer_row_gap + bar_h + footer_row_gap
-		             + field_h + footer_row_gap + bar_h + footer_row_gap + button_h + footer_band_pad;
+		             + count_stepper::field_height + footer_row_gap + bar_h + footer_row_gap + button_h + footer_band_pad;
 		m_content_h = std::max(list_h, ctx.dialog_font_regular.get_line_height() + 2 * content_pad);
 		set_content_size(m_content_w, std::min(m_content_h, max_content_height) + m_footer_h, ctx);
 		center_in_window(ctx);
@@ -142,7 +142,7 @@ namespace hb::client
 					text.inputs_markup += input_separator;
 				}
 				text.inputs_markup += rich_text::ink_open(have >= recipe.inputs[k].need ? ui_colors::panel_body
-				                                                                         : ui_colors::status_feed_warning);
+				                                                                         : ui_colors::requirement_unmet);
 				text.inputs_markup += "{" + std::to_string(k) + "}";
 				text.inputs_markup += rich_text::ink_close;
 				text.input_texts.push_back(lang::format(
@@ -235,7 +235,7 @@ namespace hb::client
 			card_text& text = m_card_text[i];
 			if (!skilled)
 			{
-				label.draw_text(target, text.requires_text, line_x, line_y, ui_colors::status_feed_warning);
+				label.draw_text(target, text.requires_text, line_x, line_y, ui_colors::requirement_unmet);
 				continue;
 			}
 			// "name held/needed" per input, red when the bag is short: one laid-out line of ink runs
@@ -321,10 +321,9 @@ namespace hb::client
 		m_chance_bar = measure_labelled_progress_bar(rect{footer.x + footer_band_pad, chance_y, footer.width - 2 * footer_band_pad, bar_h},
 		                                             ctx.dialog_font_label);
 		const int count_row_y = chance_y + bar_h + footer_row_gap;
-		const int group_x = footer.x + (footer.width - count_stepper::group_width_with_max(field_w)) / 2;
-		m_count.place(rect{group_x + count_stepper::stud_size + count_stepper::stud_gap, count_row_y, field_w, field_h});
+		m_count.place_centred(footer, count_row_y, field_w);
 
-		const int bar_y = count_row_y + field_h + footer_row_gap;
+		const int bar_y = count_row_y + count_stepper::field_height + footer_row_gap;
 		m_bar = measure_labelled_progress_bar(rect{footer.x + footer_band_pad, bar_y, footer.width - 2 * footer_band_pad, bar_h},
 		                                      ctx.dialog_font_label);
 
@@ -341,17 +340,8 @@ namespace hb::client
 		m_count.render_max(target, buttons, ctx.dialog_button_faces());
 		draw_recipe_odds(target, ctx);
 
-		const double fraction = m_view.cooking && m_view.craft_seconds > 0.0
-		                            ? std::clamp(m_view.craft_elapsed_seconds / m_view.craft_seconds, 0.0, 1.0)
-		                            : 0.0;
-		const int bar_crafts = m_view.cooking ? m_view.crafts_left : not_cooking;
-		if (bar_crafts != m_bar_crafts)
-		{
-			m_bar_crafts = bar_crafts;
-			m_bar_label = m_view.cooking ? lang::format("cooking.progress", {std::to_string(m_view.crafts_left)})
-			                             : std::string();
-		}
-		draw_progress_bar(target, m_bar, fraction, mastery_bar_palette, &ctx.dialog_font_label, -1.0, m_bar_label);
+		m_progress.draw(target, m_bar, ctx.dialog_font_label, m_view.cooking, m_view.crafts_left,
+		                m_view.craft_elapsed_seconds, m_view.craft_seconds, "cooking.progress");
 
 		m_cook.render(target, buttons, ctx.dialog_button_faces(), lang::get("cooking.cook"));
 		m_cancel.render(target, buttons, ctx.dialog_button_faces(), lang::get("cooking.cancel"));
@@ -429,7 +419,7 @@ namespace hb::client
 			m_chance_label = lang::format("cooking.success_chance", {std::to_string(percent)});
 		}
 		draw_progress_bar(target, m_chance_bar, static_cast<double>(percent) / hb::shared::game::profession_harvest_chance_full,
-		                  mastery_bar_palette, &label, -1.0, m_chance_label);
+		                  mastery_bar_palette, &label, no_sub_progress, m_chance_label);
 	}
 
 	void cooking_dialog::clear_hover()

@@ -47,5 +47,30 @@ namespace hb::client::lang
 	[[nodiscard]] std::string fill(std::string_view pattern, std::span<const std::string_view> arguments);
 	// fill() on the lang.json text for `id`
 	[[nodiscard]] std::string format(std::string_view id, std::initializer_list<std::string_view> arguments);
+	// "a / b" from the one shared template (durability, experience, the vitals): the kit's fraction form
+	[[nodiscard]] std::string fraction(std::int64_t numerator, std::int64_t denominator);
+
+	// A fraction drawn every frame: rebuilt only when either number changes.
+	class fraction_text
+	{
+	public:
+		[[nodiscard]] const std::string& get(std::int64_t numerator, std::int64_t denominator)
+		{
+			if (!m_built || numerator != m_numerator || denominator != m_denominator)
+			{
+				m_built = true;
+				m_numerator = numerator;
+				m_denominator = denominator;
+				m_text = fraction(numerator, denominator);
+			}
+			return m_text;
+		}
+
+	private:
+		bool m_built = false;
+		std::int64_t m_numerator = 0;
+		std::int64_t m_denominator = 0;
+		std::string m_text;
+	};
 
 } // namespace hb::client::lang

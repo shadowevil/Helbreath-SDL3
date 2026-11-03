@@ -258,6 +258,12 @@ namespace hb::client
 		{
 			return nullptr;
 		}
+		// HB-0815: a herb is plain scenery until its profession is learned: no hover, no cursor, no click (A.6)
+		if (row != nullptr && row->action == static_cast<std::uint8_t>(game::gameobject_action::gather)
+		    && !profession_learned(row->action_kind))
+		{
+			return nullptr;
+		}
 		return row;
 	}
 
@@ -370,6 +376,12 @@ namespace hb::client
 			// a refusal notice (Cooking not learned) names the profession the station trains
 			m_last_strike_profession_id = m_context.content.station_profession(row->action_kind);
 		}
+		else if (row->action == static_cast<std::uint8_t>(game::gameobject_action::gather))
+		{
+			// HB-0815: a too-low or not-learned refusal names Herbalism and the herb's skill
+			m_last_strike_profession_id = row->action_kind;
+			m_last_strike_required_skill = row->required_skill;
+		}
 		// Using an object replaces every other intent; the held flags go too, as the window may eat the mouse-up.
 		m_pending_attack_id = 0;
 		m_attack_target_id = 0;
@@ -381,7 +393,20 @@ namespace hb::client
 		const int reach =
 			game::chebyshev_distance(m_player.tile_x(), m_player.tile_y(), object.tile_x, object.tile_y);
 		game::tile_coord goal{};
-		if (reach <= use_range || !nearest_use_tile(object, use_range, goal))
+		const bool no_use_tile = reach > use_range && !nearest_use_tile(object, use_range, goal);
+		if ((reach <= use_range || no_use_tile) && m_player.is_moving())
+		{
+			// HB-0820: mid-step (the tile is already predicted). Clearing the goal here stranded the run pose, as only
+			// advance_along_path's arrival stands a step that has a goal; so the step lands and stands on this tile,
+			// then update_pending_object_use sends the request from a standing body.
+			m_path.clear();
+			m_path_index = 0;
+			m_move_goal = game::tile_coord{m_player.tile_x(), m_player.tile_y()};
+			m_has_move_goal = true;
+			set_pending_object_use(object_id, pending_use_step_landing);
+			return;
+		}
+		if (reach <= use_range || no_use_tile)
 		{
 			// in range now - or no tile in range to walk to, so the server's refusal says why
 			set_pending_object_use(0, pending_use_used_in_range);

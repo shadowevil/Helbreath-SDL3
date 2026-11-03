@@ -4,6 +4,7 @@
 #include "ui_slots.h" // ui_widgets::interaction_indicator_frame_count - the indicator cycle length
 #include "camera.h"
 #include "chat_overlay.h"
+#include "lang.h" // lang::fraction_text - the HUD bars' read-outs
 #include "social_book.h" // the friends and ignore lists the chat dialog's Social tab reads (HB-0563)
 #include "mail_book.h"   // the inbox, the letter being read and the one being written (HB-0605)
 #include "mail_icons.h"  // the mail sender icons (HB-0605)
@@ -27,6 +28,7 @@
 #include "perf_panel.h" // the Debug performance panel (gated internally by DEF_CLAUDE_TESTING)
 #include "character_profile.h" // the saved spell slots (HB-0633, HB-0787)
 #include "keybindings.h" // input_action, key_combo (HB-0633 hotkeys)
+#include "alchemy_dialog.h" // alchemy_view (the open cauldron's state, HB-0834)
 #include "cooking_dialog.h" // cooking_station_view (the open station's window state)
 #include "inventory_panel.h" // panel_item (the shared item-surface unit) + the static item tooltip
 #include "light_controller.h" // the frame's emitter list - what every light declares itself to
@@ -53,6 +55,7 @@
 #include "tap_marker.h"      // the ring on the ground at a walk click (HB-0400)
 #include "teleport_smoke.h"  // the smoke over teleport tiles (HB-0348)
 #include "tile_overrides.h" // the debug teleport editor overrides (HB-0753); gated internally
+#include "grass_look_presets.h" // the debug grass look menu's presets (HB-0823); gated internally
 #include "object_footprint_overrides.h" // the Object Editor's footprint overrides (HB-0755); gated internally
 #include "object_pivot_overrides.h" // the Object Editor's pivot overrides (HB-0802); gated internally
 #include "object_placements.h" // the Object Editor's dev placements (HB-0802); gated internally
@@ -264,6 +267,9 @@ namespace hb::client
 		std::vector<hb::shared::net::active_status_entry> statuses;
 		// HB-0775: a player's current swing's slow percent, from its attack_event (0 = a full swing)
 		int swing_slow_pct = 0;
+		// HB-0815: a player holding the pick-up frame for a herb pick (herb_gather_motions hold, until its finish)
+		bool herb_holding = false;
+		voice_handle herb_voice = invalid_voice_handle; // its pick's rustle, cut when the pick ends
 		// The two status fades, one per layer (treatment and veil, spells.md 4.76), living and dying with this record.
 		status_overlay_fade status_fade;
 		status_overlay_fade status_veil_fade;
@@ -490,6 +496,7 @@ namespace hb::client
 		static constexpr std::size_t max_pending_purchases = 8;
 		// an on_cooldown refusal this soon after an item use names that item
 		static constexpr double item_use_report_window_seconds = 2.0;
+		static constexpr double use_gulp_wait_seconds = 2.0; // how long a sent use waits for its snapshot before it is dropped
 		// Alt-revealed ground-item name labels: how far above the tile centre the label sits (inks: ui_colors::ground_label_*).
 		static constexpr int ground_label_gap_pixels = 24;
 		// HB-0497, Diablo 2 style: each world label (world_label.h) sits on a dark translucent plate (no border, the
@@ -797,10 +804,11 @@ namespace hb::client
 
 		// The HP/MP bar value text: the current value formatted per the player's chosen stat_value_format. Drawn
 		// additively, right-aligned at the bar's far right (stationary - it shows the true value, not the eased fill).
-		static std::string format_stat_value(int current, int maximum, stat_value_format mode);
+		static std::string format_stat_value(int current, int maximum, stat_value_format mode, lang::fraction_text& fraction);
 
 		// The exp-bar text per exp_value_format; at the level cap (next == 0) every format reads "Max".
-		static std::string format_exp_value(std::uint64_t current, std::uint64_t next, exp_value_format mode);
+		static std::string format_exp_value(std::uint64_t current, std::uint64_t next, exp_value_format mode,
+		                                    lang::fraction_text& fraction);
 
 		static constexpr int tile_pixels = hb::shared::game::tile_pixels; // shorthand
 		// Base ground render radius in tiles at zoom 1; reaches past every view corner (user: radial, 14 tiles).
@@ -1723,7 +1731,7 @@ namespace hb::client
 		// By value: the table grows on first sight of an id, which would move a returned reference. A stump has its
 		// own extent (its own art).
 		[[nodiscard]] object_art_extent object_art_extent_of(std::uint16_t display_id, bool stump = false);
-		// Whether a view-pixel rect, grown by `margin` on every side, touches the world view.
+		// Whether a view-pixel rect, grown by `margin` on every side, touches the world view (with its bottom overscan).
 		[[nodiscard]] bool reaches_view(const rect& area, int margin) const;
 		[[nodiscard]] static bool rects_overlap(const rect& a, const rect& b);
 
@@ -1842,6 +1850,8 @@ namespace hb::client
 		// The quantity a bag/equipped item holds (0 if not found) - drives the "is this a stack?" branch that opens
 		// the amount picker instead of the plain confirm.
 		[[nodiscard]] int item_bag_quantity(std::uint64_t guid) const;
+		// the same minus the units windows hold (HB-0834): drop, sell and the pickers act on these
+		[[nodiscard]] int item_free_quantity(std::uint64_t guid);
 		// Queue the drop and update the bag optimistically; the server's inventory_update corrects a rejection.
 		void perform_drop(std::uint64_t guid, int quantity);
 		// The drop-confirm modal's result: apply "don't ask again" (turns the warn setting off + persists) and, if
@@ -2055,7 +2065,7 @@ namespace hb::client
 		void play_swing_sound(const hb::shared::net::attack_event& event, const hb::shared::game::entity* attacker,
 		                      const remote_entity* attacker_remote);
 		// HB-0715: a menu-type profession action's result (a cook, a catch; not a mining or woodcutting swing),
-		// 1999's rule: success = E23 + the cheer by sex, failure = E24
+		// success = E23 (the mastery-up sting; the cheer is level-up only), failure = E24
 		void play_profession_result(bool succeeded);
 		// HB-0715: the object_sounds.json loops: started at each bound object in hearing range, stopped past it,
 		// on depletion and when the object leaves
@@ -2578,6 +2588,10 @@ namespace hb::client
 			int level = 1;
 		};
 		vitals m_vitals;
+		// the HUD bars' "a / b" read-outs, rebuilt only when a number moves
+		lang::fraction_text m_hp_fraction;
+		lang::fraction_text m_mp_fraction;
+		lang::fraction_text m_exp_fraction;
 		// The seven attributes and point pool (world entry, stats_updated) plus the limits world_rules streams.
 		// Placeholders for the server's stat and combat config until world_rules streams the real values.
 		static constexpr int placeholder_stat_cap = 200;
@@ -2779,6 +2793,21 @@ namespace hb::client
 		// marks the override state on the H tile tints: an added pad, a removed pad, the picked tile
 		void draw_teleport_override_marks(renderer& target);
 		bool m_teleport_editor_forced_tints = false; // the editor switched the H overlay on, so it switches it off
+
+		// HB-0823, the grass look menu (debug_grass_look): every painter slider over the drawn grass, live; presets in
+		// dev/grass_look.local.json (the grass painter shares the file). Loaded with the grass table, before the first
+		// bake, so a saved active preset draws from the start; the file is checked for outside changes once a second.
+		[[nodiscard]] std::unique_ptr<dialog> make_grass_look_dialog();
+		void ensure_grass_look();
+		void grass_look_watch(double step_seconds);
+		// the edited look into the grass (`rebake` when a baked key moved)
+		void apply_grass_look(bool rebake);
+		void on_grass_look_discard(bool confirmed);
+		grass_look_presets m_grass_look;
+		std::size_t m_grass_look_pending_pick = 0; // the preset the discard prompt is about
+		double m_grass_look_poll_seconds = 0.0;
+		bool m_grass_look_was_open = false;
+		static constexpr double grass_look_poll_interval_seconds = 1.0; // the file's outside-change check
 #endif
 		// The motes rising from them (HB-0348); told whenever the set above changes.
 		teleport_smoke m_teleport_smoke;
@@ -2871,6 +2900,13 @@ namespace hb::client
 		double m_pending_drop_seconds = 0.0;          // left in its report window
 		std::uint64_t m_last_use_guid = 0;            // the bag item last sent for use (0 = none)
 		double m_last_use_seconds = 0.0;              // left in its cooldown-report window
+		// A sent use that drinks: its gulp waits for a snapshot holding less of that item (or none); it expires unanswered
+		struct pending_use_gulp
+		{
+			std::uint64_t guid = 0;
+			double seconds = 0.0;
+		};
+		std::vector<pending_use_gulp> m_pending_use_gulps;
 		bool m_hunger_low_armed = true;               // re-armed when hunger rises back above the threshold
 		bool m_hunger_starving_armed = true;
 		double m_grab_anim_timer = 0.0;  // grab-hand cursor animation clock (wraps every two frame intervals)
@@ -2972,6 +3008,11 @@ namespace hb::client
 		// Use an owned consumable (double-clicked): the server runs its effect, consumes a unit, and re-sends the
 		// inventory (and streams any HP change). No-op when not networked.
 		void send_use_item(std::uint64_t guid);
+		// HB-0834: true (with the feed line) when windows hold EVERY unit of this bag item, so no use, equip or dye reaches it
+		// any_unit: refuse at the first held unit (equip, dye) instead of only when none is free
+		[[nodiscard]] bool refuse_held_item(std::uint64_t guid, bool any_unit = false);
+		// The snapshot after uses: one gulp per pending use whose item lost quantity or left the bag (HB-0834)
+		void play_confirmed_use_gulps(const std::vector<panel_item>& bag_before);
 		// HB-0597 dyes: using a dye arms a pick; a left-click on a bag or paper-doll item sends
 		// use_item_on_item_request, Escape or right-click cancels. The server re-checks everything.
 		[[nodiscard]] const hb::shared::net::item_effect_cache_row* effect_of_kind(const panel_item& item,
@@ -3077,6 +3118,36 @@ namespace hb::client
 		// the overlay: the own bobber's hint ("Esc to cancel", "Click to catch")
 		void draw_fishing_label(renderer& target);
 
+		// --- HB-0815 herbalism (herbalism_contracts.md A): a click on a plant walks in and asks with
+		// object_interact_request; the server times the pick and says how it ended (herb_gather_state) ---
+		// A.7: the pick-up motion holds its second frame while the pick runs, then plays out
+		static constexpr std::uint8_t herb_hold_frame = 1;
+		// the hold in frame periods: the u8 ceiling, open-ended in effect (25 s at 100 ms against a 2 s pick); the end
+		// state releases it
+		static constexpr std::uint8_t herb_hold_periods = 0xff;
+		// an interrupted pick's line waits this long, so a death that follows inside it drops the line (fishing's rule)
+		static constexpr double herb_interrupt_hold_seconds = 0.25;
+		std::uint32_t m_herb_gather_object_id = 0; // the plant the server says we are picking (0 = none)
+		bool m_herb_holding = false;               // our body holds the pick-up frame for that pick
+		double m_herb_interrupt_hold = 0.0;        // seconds left on a held "you stop gathering" (0 = none held)
+		voice_handle m_herb_voice = invalid_voice_handle; // our pick's rustle (event herb_gather), cut when it ends
+		// the pick's rustle at a world point, for the gatherer; the previous one is cut first
+		void play_herb_gather_sound(voice_handle& voice, double world_x, double world_y, std::uint32_t gatherer_id);
+		void stop_herb_gather_sound(voice_handle& voice);
+		void handle_herb_gather_state(const hb::shared::net::message& incoming);
+		void handle_herb_gather_motions(const hb::shared::net::message& incoming);
+		// A.5: a world click the server does not see as an action (ground, self, the plant in hand) stops the pick
+		// before the click does anything else; every other trigger the server detects itself
+		void cancel_herb_gather_for_click();
+		// the held pick-up pose on any body, and its release (false when the body had already left the pose)
+		static void hold_herb_pose(hb::shared::game::entity& body);
+		[[nodiscard]] static bool release_herb_pose(hb::shared::game::entity& body);
+		// our body leaves the held pose and settles to stand once the rest of the pick-up has played
+		void release_own_herb_pose();
+		// a warp, a lost link or a new entry: the pick and its pose end without a server answer
+		void reset_herb_gather();
+		void update_herb_gathering(double step_seconds);
+
 		// HB-0767: the jail countdown over the own head. The server tells the jailed player alone (jail_status); the
 		// client counts down from the last value and hides at 0 or when the map changes.
 		static constexpr float jail_timer_gap_px = 6.0f; // world px between the head and the plate
@@ -3105,6 +3176,7 @@ namespace hb::client
 		[[nodiscard]] bool agent_fishing_auto_strike(const agent_world_request& request, std::string& reply_json,
 		                                             std::string& error);
 		void journal_fishing_state(const hb::shared::net::fishing_state& state);
+		void journal_herb_gather_state(const hb::shared::net::herb_gather_state& state); // HB-0815
 #endif
 
 		// --- HB-0661 cooking stations: the window, the craft in hand and the placed-object clocks ---
@@ -3122,6 +3194,29 @@ namespace hb::client
 		// Closes whichever object window is open (the mailbox or a station) and frees the movement lock.
 		void close_object_window_dialogs();
 		void tick_placed_objects(double step_seconds);
+
+		// --- HB-0834 alchemy: the private recipe book, the cauldron window and the brew in hand ---
+		static constexpr double alchemy_probe_debounce_seconds = 0.15; // slot changes settle before the server is asked
+		alchemy_view m_alchemy;
+		std::vector<hb::shared::net::known_recipe_entry> m_alchemy_book; // the latest known_recipes, as sent
+		std::uint64_t m_alchemy_bowl_guid = 0;                          // the bowl the open window brews in (0 = none)
+		std::uint8_t m_alchemy_probe_seq = 0;                           // the latest probe sent; older answers drop
+		std::vector<std::uint32_t> m_alchemy_probe_types;               // the probe waiting out its debounce
+		double m_alchemy_probe_wait = -1.0;                             // < 0 = nothing waiting
+		bool m_alchemy_brew_pending = false;                            // a brew_request sent, its started not yet seen
+		std::uint64_t m_alchemy_cache_generation = 0;                   // the content the book's names and icons were built from
+		void handle_alchemy_open(const hb::shared::net::message& incoming);
+		void handle_known_recipes(const hb::shared::net::message& incoming);
+		void handle_brew_probe_result(const hb::shared::net::message& incoming);
+		void handle_brew_progress(const hb::shared::net::message& incoming);
+		[[nodiscard]] static bool is_brew_refusal(hb::shared::net::notice_code code, std::uint32_t subject_item_id); // a brew_request refused
+		void rebuild_alchemy_book(); // the window's rows from m_alchemy_book, through the content cache
+		void sync_known_recipe_ids(); // the tooltip's "Known" set: the book while Alchemy is learned
+		void refresh_alchemy_view(double step_seconds);
+		void queue_brew_probe(std::span<const std::uint32_t> item_ids);
+		void send_brew_request(int count, std::span<const hb::shared::net::brew_slot> slots);
+		void close_alchemy_window(); // the window went: a brew in hand is cancelled
+		[[nodiscard]] std::unique_ptr<dialog> make_alchemy_dialog();
 		std::vector<std::uint32_t> m_placed_object_ids; // the placed objects' ids: the only ones the clock ticks
 		// Ask the server for a stance; the pose moves only on its entity_status_changed; refusals are silent.
 		void request_stance_change(bool combat);
@@ -3304,6 +3399,7 @@ namespace hb::client
 		static constexpr std::string_view pending_use_walk_in = "walk_in";             // out of range: walking in
 		static constexpr std::string_view pending_use_consumed = "consumed";           // arrived: the request is sent
 		static constexpr std::string_view pending_use_used_in_range = "used_in_range"; // a use that needed no walk
+		static constexpr std::string_view pending_use_step_landing = "step_landing";   // in range mid-step: wait to stand
 		static constexpr std::string_view pending_use_out_of_reach = "out_of_reach";   // the walk ended short
 		static constexpr std::string_view pending_use_object_gone = "object_gone";     // streamed out or unusable
 		static constexpr std::string_view pending_use_object_vanished = "object_vanished";

@@ -99,6 +99,8 @@ namespace hb::server
 		int color_id = 0;          // dye_item (0 = normal)
 		int gameobject_id = 0;     // places_gameobject
 		int lifetime_seconds = 0;  // places_gameobject
+		int status_effect_id = 0;  // remove_status (HB-0834)
+		int recipe_id = 0;         // learn_recipe (HB-0834)
 		// Minimum ms between two activations of this KIND by one player (0 = none): every item of the kind shares it.
 		int cooldown_ms = 0;
 		// Mana a cast_on_attack bolt costs its wielder (HB-0630; 0 = free), before worn mana save. Non-negative.
@@ -142,13 +144,13 @@ namespace hb::server
 		                                         item.item_sub_type);
 	}
 
-	// HB-0770: one of the combat stat kinds (hit_ratio_bonus .. item_effect_last), read only on_equip. A kind
-	// appended after them must move this bound, or the on_equip boot check covers it too.
+	// HB-0770: one of the combat stat kinds (hit_ratio_bonus .. block_chance_percent_bonus), read only on_equip. A
+	// NEW combat-stat kind moves this bound; a non-combat kind appended after them (alchemy, 23-26) does not.
 	[[nodiscard]] inline bool is_combat_stat_effect(int kind)
 	{
 		namespace game = hb::shared::game;
 		return kind >= static_cast<int>(game::item_effect::hit_ratio_bonus) &&
-		       kind <= static_cast<int>(game::item_effect_last);
+		       kind <= static_cast<int>(game::item_effect::block_chance_percent_bonus);
 	}
 
 	// HB-0770: a combat effect where it never counts - a dodge bonus on a shield, a block bonus off one.

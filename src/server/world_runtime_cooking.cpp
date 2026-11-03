@@ -38,6 +38,7 @@ namespace hb::server
 		{
 			log::warning("recipes: {} recipe(s) left out for naming a profession, skill or item the world lacks", dropped);
 		}
+		check_alchemy_catalog(); // HB-0834
 	}
 
 	std::int64_t world_runtime::station_profession_of(hb::shared::game::station_type station)
@@ -46,6 +47,8 @@ namespace hb::server
 		{
 		case hb::shared::game::station_type::cooking:
 			return hb::shared::game::profession_cooking_id;
+		case hb::shared::game::station_type::alchemy:
+			return hb::shared::game::profession_alchemy_id;
 		}
 		return 0;
 	}
@@ -124,6 +127,44 @@ namespace hb::server
 			return notice_code::cook_bag_full;
 		}
 		return std::nullopt;
+	}
+
+	void world_runtime::take_recipe_inputs(client_session& session, const recipe_definition& recipe,
+	                                       hb::shared::util::unix_seconds stamp, write_unit& unit)
+	{
+		for (const recipe_item& input : recipe.inputs)
+		{
+			int left = input.qty;
+			while (left > 0)
+			{
+				const auto stack = std::ranges::find_if(
+					session.inventory,
+					[&input](const hb::shared::net::inventory_item& item)
+					{ return item.location == location_inventory && static_cast<std::int64_t>(item.item_id) == input.item_id; });
+				if (stack == session.inventory.end())
+				{
+					break; // the caller counted the units: unreachable
+				}
+				const int taken = std::min(left, static_cast<int>(stack->quantity));
+				keep_or_remove_owned_stack(session, stack, static_cast<int>(stack->quantity) - taken, stamp, unit);
+				left -= taken;
+			}
+		}
+	}
+
+	void world_runtime::grant_recipe_outputs(client_session& session, const recipe_definition& recipe,
+	                                         hb::shared::util::unix_seconds stamp, write_unit& unit)
+	{
+		for (const recipe_item& output : recipe.outputs)
+		{
+			const item_definition* def = m_items.definition_of(static_cast<int>(output.item_id));
+			if (def != nullptr)
+			{
+				const int made = grant_item(session, *def, output.qty, def->max_durability, m_item_guids, stamp, unit);
+				m_statistics.add(session.character_id, statistic_table::crafted, output.item_id,
+				                 static_cast<std::uint64_t>(std::max(0, made))); // HB-0794
+			}
+		}
 	}
 
 	void world_runtime::handle_cook_request(client_session& session, const hb::shared::net::cook_request& request,
@@ -259,37 +300,10 @@ namespace hb::server
 		// The inputs go and the output lands as one unit; a failed craft loses the inputs and grants nothing.
 		write_unit unit = atomic_unit(unit_cook);
 		const hb::shared::util::unix_seconds stamp = hb::shared::util::now_unix_seconds();
-		for (const recipe_item& input : recipe.inputs)
-		{
-			int left = input.qty;
-			while (left > 0)
-			{
-				const auto stack = std::ranges::find_if(
-					session.inventory,
-					[&input](const net::inventory_item& item)
-					{ return item.location == location_inventory && static_cast<std::int64_t>(item.item_id) == input.item_id; });
-				if (stack == session.inventory.end())
-				{
-					break; // cook_refusal counted the units: unreachable
-				}
-				const int taken = std::min(left, static_cast<int>(stack->quantity));
-				keep_or_remove_owned_stack(session, stack, static_cast<int>(stack->quantity) - taken, stamp, unit);
-				left -= taken;
-			}
-		}
+		take_recipe_inputs(session, recipe, stamp, unit);
 		if (succeeded)
 		{
-			for (const recipe_item& output : recipe.outputs)
-			{
-				const item_definition* def = m_items.definition_of(static_cast<int>(output.item_id));
-				if (def != nullptr)
-				{
-					const int made =
-						grant_item(session, *def, output.qty, def->max_durability, m_item_guids, stamp, unit);
-					m_statistics.add(session.character_id, statistic_table::crafted, output.item_id,
-					             static_cast<std::uint64_t>(std::max(0, made))); // HB-0794
-				}
-			}
+			grant_recipe_outputs(session, recipe, stamp, unit);
 		}
 		m_statistics.add(session.character_id, succeeded ? statistic::crafts_succeeded : statistic::crafts_failed);
 		enqueue_player_unit(session.character_id, std::move(unit));

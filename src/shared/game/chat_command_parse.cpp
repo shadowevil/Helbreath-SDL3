@@ -18,8 +18,9 @@ namespace hb::shared::game
 		constexpr char first_printable = 0x20;
 		constexpr char last_printable = 0x7E;
 		constexpr char negative_sign = '-';
-		// an internal content name: lowercase [a-z0-9_], the map_name_size cap less its terminator
-		constexpr std::size_t max_internal_name_size = hb::shared::net::map_name_size - 1;
+		// an internal content name: lowercase [a-z0-9_], up to the schema's internal_name column width
+		// (authored_name_max_length in src/schema/models/models.h); a longer map name simply finds no map
+		constexpr std::size_t max_internal_name_size = 64;
 
 		[[nodiscard]] bool is_space(char value)
 		{

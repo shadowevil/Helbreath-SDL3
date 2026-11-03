@@ -4,6 +4,8 @@
 // The editor is a port of the water painter's (src/tools/water_painter/app.js): the same modes, tools, keys, mouse
 // buttons, strokes, undo and free panning, with two classes (grass, bare) instead of four. Masks are stored per TILE
 // ID, so a stroke on one placement changes every placement of that tile, live.
+// HB-0826: a map opens WHOLE (its tiles, objects and masks; the editor pans anywhere) and the blades are baked only for a
+// window round the view, streamed in chunks as it moves (sim.js). There is no area to pick: the view is the selection.
 
 const TILE = 32, TILE_PX = TILE * TILE;
 const MIN_SCALE = 0.25, MAX_SCALE = 64, WHEEL_STEP = 1.2, PIXEL_GRID_SCALE = 10, TILE_GRID_SCALE = 3, MAX_BRUSH = 32;
@@ -19,6 +21,8 @@ const CURSOR_COLOUR = { grass: "#3ce66e", bare: "#e0607a", dense: "#2aa8ff", und
 const CLASS_NAME = { grass: "Grass", bare: "Bare", dense: "Dense", undense: "Erase dense" };
 const WRITE_HEADERS = { "Content-Type": "application/json", "X-Grass-Painter": "1" };
 const POLL_MS = 2000, PERF_WINDOW = 60, SIM_UPDATE_MS = 90, SIM_FOLLOW_MAX = 640;
+const PERF_SHOW_MS = 500;   // the perf panel refreshes at most this often while frames are drawn
+const CPU_BLADES =new URLSearchParams(location.search).has("cpu");   // ?cpu: draw the blades on the CPU (the reference), not WebGL2
 // the look: global keys, then one parameter block per grass pass. key, label, min, max, step
 const GLOBAL_LOOK = [
 	["speed", "Wind speed", 0, 4, 0.05],
@@ -30,14 +34,15 @@ const GLOBAL_LOOK = [
 	["bald_tint", "Bald ground tint", 0, 1, 0.01],
 	["mound_shade", "Mound shade", 0, 1, 0.01],
 	["object_reach", "Object press reach", 0, 0.1, 0.005],
+	["feet_cover", "Feet cover (px)", 0, 16, 0.5],   // HB-0827: the client draws grass in front of a body over its feet up to this far; this page draws no bodies, so it only round-trips
 ];
 const PASS_LOOK = [
 	["density", "Grass density (%)", 0, 100, 1],
 	["tuft_size", "Tuft size (blades)", 1, 12, 1],
 	["spacing", "Tuft spacing (px)", 2, 16, 1],
 	["fan", "Tuft fan-out", 0, 1, 0.01],
-	["height_min", "Height min (px)", 1, 12, 1],
-	["height_max", "Height max (px)", 1, 12, 1],
+	["height_min", "Height min (px)", 1, 32, 1],
+	["height_max", "Height max (px)", 1, 32, 1],
 	["sway", "Sway (px)", 0, 6, 0.1],
 	["flicker", "Blade flicker", 0, 1, 0.01],
 	["patchiness", "Patchiness", 0, 1, 0.01],
@@ -56,7 +61,7 @@ const PASS_LOOK = [
 // the clump and bald defaults every pass starts from: no mounds, no bald ground (the look before 2026-10-23)
 const MOUND_DEFAULTS = { clumps: false, clump_radius: 10, clump_variance: 0.4, clump_merge: 0.3, dome_shape: 0.5, dome_lean: 0.4,
 	bald_coverage: 0, bald_size: 96, bald_edge_softness: 0.5, stray_blades: 0.3, dense_overrides_bald: true };
-const DEFAULT_GLOBALS = { speed: 1, gust: 0.5, variance: 0.5, base_dark: 0.5, tip_light: 0.45, edge_fade: 0.7, bald_tint: 0.6, mound_shade: 0.5, object_reach: 0.05 };
+const DEFAULT_GLOBALS = { speed: 1, gust: 0.5, variance: 0.5, base_dark: 0.5, tip_light: 0.45, edge_fade: 0.7, bald_tint: 0.6, mound_shade: 0.5, object_reach: 0.05, feet_cover: 7 };   // feet_cover 7 = the client default
 // look.high: the High-quality blade shape (HB-0745). key, label, min, max, step; defaults are GrassSim.HIGH_DEFAULTS
 const HIGH_LOOK = [
 	["blade_width", "Blade width (px)", 1, 6, 0.1],
@@ -116,24 +121,26 @@ function presetLook(key) {
 	Object.assign(look, p[2]); Object.assign(look.passes[0], p[3]); Object.assign(look.passes[1], p[4]);
 	return look;
 }
-const FRAME_ONLY_KEYS = new Set(["speed", "gust", "base_dark", "tip_light", "bald_tint", "mound_shade", "blade_width", "taper", "midrib", "density", "height_min", "height_max", "object_reach"]);   // every other key rebakes the roots
+const FRAME_ONLY_KEYS = new Set(["speed", "gust", "base_dark", "tip_light", "bald_tint", "mound_shade", "blade_width", "taper", "midrib", "density", "height_min", "height_max", "object_reach", "feet_cover"]);   // every other key rebakes the roots
 const GRASS = 1, BARE = 0, DENSE = 2;
 
 const $ = id => document.getElementById(id);
 const state = {
 	mode: "area", tool: "brush", shape: "square", size: 3, tolerance: 18, overlay: 0.45, hideOverlay: false,
-	queuedOnly: false, cls: "grass", radius: 17,
+	queuedOnly: false, cls: "grass",
 	list: { maps: [], review: { count: 0, counts: {} }, qualify: 0.75 }, open: new Set(), rows: new Map(), shown: new Map(),
 	listed: [], listedSet: new Set(), selected: null, detail: null,
-	anchor: null, region: null, ground: null, groundPx: null, cellsById: new Map(),
+	region: null, cellsById: new Map(),   // region: the open map ({ map, x0: 0, y0: 0, w, h, cells, objects, map_size })
 	masks: new Map(), saved: new Map(), info: new Map(), dirty: new Set(),
 	store: { tiles: {}, dense: {}, review: {}, queue: [], look: {}, revision: null }, reviewed: new Set(), pass: 0, solo: false, liveIds: new Set(), liveTimer: 0,
 	undo: [], redo: [], stroke: null, strokeIds: new Set(), painting: null, last: null, lastPaint: null, pan: null,
-	spaceDown: false, cursor: null, loadedRadius: 17, saving: false, writing: false, drawQueued: false, regionSeq: 0,
-	selectSeq: 0, recentring: false, loadPending: false, strokeStart: null, strokeAxis: null, snapRef: null,
-	look: {}, lookBase: "", frames: {}, simIds: new Set(), simAll: false, simTimer: 0, bake: null, perf: [], frozenT: 0,
+	spaceDown: false, cursor: null, saving: false, writing: false, drawQueued: false, mapSeq: 0,
+	selectSeq: 0, strokeStart: null, strokeAxis: null, snapRef: null,
+	look: {}, lookBase: "", frames: {}, simIds: new Set(), simAll: false, simTimer: 0, perf: [], frozenT: 0,
 	scripts: null, style: null, selObject: null, hoverObj: null, preview: null,
 	variation: Object.assign({}, VARIATION_DEFAULTS),
+	// the shared look presets file (HB-0823): present = it holds presets; stamp = what the server last reported of its write time
+	shared: { present: false, error: null, revision: 0, active: 0, presets: [], stamp: null, drift: false }, sharedBusy: false,
 };
 
 // ---- helpers ---------------------------------------------------------------------------------------------
@@ -311,10 +318,73 @@ async function selectTile(id, jump) {
 	const sel = $("occurrence"); sel.textContent = "";
 	detail.occurrences.forEach((o, i) => sel.appendChild(el("option", { value: i, text: o.map + " (" + o.x + ", " + o.y + ")" })));
 	showTile();
-	const inView = state.cellsById.has(id);
-	if (jump && !inView && detail.occurrences.length) await loadRegion(detail.occurrences[0], true);
+	if (jump && !placedInView(id) && detail.occurrences.length) await goTo(detail.occurrences[0]);
 	else { markAll(); if (state.mode === "tile") focusSelected(); }
 	renderQueue();
+}
+// the editor's visible tiles, clamped to the map: [tx0, ty0, tx1, ty1] (exclusive)
+function viewTiles() {
+	const r = state.region, s = view.scale;
+	return [Math.max(0, Math.floor(-view.ox / s / TILE)), Math.max(0, Math.floor(-view.oy / s / TILE)),
+		Math.min(r.w, Math.ceil((editor.width - view.ox) / s / TILE)), Math.min(r.h, Math.ceil((editor.height - view.oy) / s / TILE))];
+}
+function placedInView(id) {
+	if (!state.region) return false;
+	const [x0, y0, x1, y1] = viewTiles();
+	return (state.cellsById.get(id) || []).some(([tx, ty]) => tx >= x0 && ty >= y0 && tx < x1 && ty < y1);
+}
+// a map spot ({ map, x, y }; on the unplaced pseudo map x is the tile id): the open map pans there, another map opens
+async function goTo(o) {
+	const r = state.region;
+	const same = r && r.map === o.map && (o.map !== UNPLACED_MAP || r.unplacedId === o.x);
+	if (!same) { await loadMap(o); return; }
+	if (state.mode === "tile") focusSelected(); else fitAround(o.x, o.y);
+}
+const UNPLACED_MAP = "(unplaced)";   // grass_data.UNPLACED: a tile no map places, shown alone
+async function loadMap(place) {
+	const seq = ++state.mapSeq, unplaced = place.map === UNPLACED_MAP;
+	const query = "?map=" + encodeURIComponent(place.map) + (unplaced ? "&id=" + place.x : "");
+	setStatus("loading " + place.map + "...");
+	const t0 = performance.now();
+	let r, atlas;
+	try {
+		[r, atlas] = await Promise.all([api("/api/map" + query), loadImage("/api/atlas" + query)]);
+		if (seq !== state.mapSeq) return;
+		if (!atlas) throw new Error("the tile atlas failed to load");
+		const ids = [...new Set(r.objects.map(o => o.d))].filter(d => !(d in state.frames));
+		const imgs = await Promise.all(ids.map(d => loadImage("/api/frame/" + d + ".png")));
+		ids.forEach((d, i) => { state.frames[d] = imgs[i]; });
+	} catch (e) {
+		if (seq === state.mapSeq) setStatus("map: " + (e.message || "failed to load"), "error");
+		return;
+	}
+	if (seq !== state.mapSeq) return;
+	for (const [key, t] of Object.entries(r.tiles)) {
+		const id = Number(key);
+		state.info.set(id, t);
+		if (!state.dirty.has(id)) resetTile(id);
+	}
+	if (state.painting) { endStroke(); state.painting = null; }
+	state.lastPaint = null;
+	state.region = { map: r.map, x0: 0, y0: 0, w: r.w, h: r.h, cells: r.cells, objects: r.objects, map_size: [r.w, r.h], unplacedId: unplaced ? place.x : null };
+	state.cellsById = new Map();
+	r.cells.forEach((id, i) => {
+		if (!id) return;
+		if (!state.cellsById.has(id)) state.cellsById.set(id, []);
+		state.cellsById.get(id).push([i % r.w, (i / r.w) | 0]);
+	});
+	layers.clear();
+	$("map").value = r.map;
+	const t1 = performance.now();
+	GrassSim.setMap(r, atlas, state.frames, simMaskOf);
+	GrassSim.setBake(simLook(), simOpts(), bakeKey());
+	state.mapLoad = { fetch: t1 - t0, setup: performance.now() - t1, tiles: r.w * r.h, objects: r.objects.length };
+	state.perf = [];
+	markAll();
+	if (state.mode === "tile" && state.cellsById.has(state.selected)) focusSelected();
+	else fitAround(unplaced ? 0 : place.x, unplaced ? 0 : place.y);
+	refreshPush(); renderDisplace();
+	setStatus(r.map + " (" + r.w + " x " + r.h + " tiles): " + r.objects.length + " objects" + (state.dirty.size ? "  |  " + state.dirty.size + " unsaved" : ""));
 }
 function showTile() {
 	const id = state.selected, d = state.detail; if (!id || !d) return;
@@ -325,72 +395,18 @@ function showTile() {
 	$("tile-note").textContent = (painted(id) ? "painted" : grows(id) ? "grows its auto-mask" : "grows nothing") + ", " +
 		(d.placements ? d.placements + " placements" : "unplaced") + " - " + (t.note || "");
 }
-async function loadRegion(anchor, refit, keepView) {
-	const seq = ++state.regionSeq;
-	state.loadPending = true;
-	setStatus("loading " + anchor.map + " (" + anchor.x + ", " + anchor.y + ")...");
-	let r, ground;
-	try {
-		r = await api("/api/area", { map: anchor.map, x: anchor.x, y: anchor.y, radius: state.radius });
-		if (seq !== state.regionSeq) return;
-		ground = await loadImage(r.ground);
-		const ids = [...new Set(r.objects.map(o => o.d))].filter(d => !(d in state.frames));
-		const imgs = await Promise.all(ids.map(d => loadImage("/api/frame/" + d + ".png")));
-		ids.forEach((d, i) => { state.frames[d] = imgs[i]; });
-	} catch (e) {
-		if (seq === state.regionSeq) { state.loadPending = false; setStatus("area: " + (e.message || "image failed to load"), "error"); }
-		return;
-	}
-	if (seq !== state.regionSeq) return;
-	for (const [key, t] of Object.entries(r.tiles)) {
-		const id = Number(key);
-		state.info.set(id, t);
-		if (!state.dirty.has(id)) resetTile(id);
-	}
-	state.anchor = anchor; state.loadedRadius = state.radius;
-	state.loadPending = false;
-	if (state.painting) { endStroke(); state.lastPaint = state.last; state.painting = null; }
-	const before = state.region;
-	if (state.lastPaint && before && before.map === r.map) state.lastPaint = [state.lastPaint[0] + (before.x0 - r.x0) * TILE, state.lastPaint[1] + (before.y0 - r.y0) * TILE];
-	else state.lastPaint = null;
-	state.region = r; state.ground = ground;
-	if (keepView && before && before.map === r.map) {
-		// the same map spot stays under the same screen pixel: shift by how far the area's origin moved
-		view.ox += (r.x0 - before.x0) * TILE * view.scale; view.oy += (r.y0 - before.y0) * TILE * view.scale;
-		if (state.pan) { state.pan.ox += (r.x0 - before.x0) * TILE * view.scale; state.pan.oy += (r.y0 - before.y0) * TILE * view.scale; }
-		clampView();
-	}
-	const read = document.createElement("canvas"); read.width = ground.width; read.height = ground.height;
-	const rc = read.getContext("2d", { willReadFrequently: true }); rc.drawImage(ground, 0, 0);
-	state.groundPx = rc.getImageData(0, 0, ground.width, ground.height).data;
-	state.cellsById = new Map();
-	r.cells.forEach((id, i) => {
-		if (!id) return;
-		if (!state.cellsById.has(id)) state.cellsById.set(id, []);
-		state.cellsById.get(id).push([i % r.w, (i / r.w) | 0]);
-	});
-	$("map").value = r.map; $("go-x").value = r.cx; $("go-y").value = r.cy;
-	markAll();
-	if (refit) { if (state.mode === "tile") focusSelected(); else fit(); }
-	// the simulation: the same area, the same masks
-	const t0 = performance.now();
-	GrassSim.setArea(r, ground, state.frames, { decals: $("decals").value });
-	GrassSim.setMasks(simMaskOf);
-	state.bake = GrassSim.bake(simLook(), simOpts(), true);
-	GrassSim.warmFields(state.look);   // every pass, on or off: a later stroke or toggle only reads them
-	state.bake.setup = performance.now() - t0;
-	state.perf = [];
-	try { localStorage.setItem("grass_painter.place", JSON.stringify({ map: r.map, x: r.cx, y: r.cy })); } catch (e) { /* blocked */ }
-	setTimeout(maybeRecentre, 0);
-	refreshPush(); renderDisplace();
-	setStatus(r.map + " (" + r.cx + ", " + r.cy + "): " + r.objects.length + " objects" + (state.dirty.size ? "  |  " + state.dirty.size + " unsaved" : ""));
-}
 
 // ---- the editor view: the ground, the mask layer and the hud, drawn on one 2D canvas ----------------------
+// The ground (or ground + objects) and the mask layer are drawn per chunk (GrassSim.CHUNK_PX square), each made when it
+// first shows and kept for a while, so a map of any size pans without one canvas the size of the map.
 const editor = $("editor"), ectx = editor.getContext("2d");
 const view = { scale: 2, ox: 0, oy: 0 };
-const layer = document.createElement("canvas"), lctx = layer.getContext("2d");
-let layerImage = null;
+const CHUNK_PX = GrassSim.CHUNK_PX, CHUNK_TILES = GrassSim.CHUNK_TILES;
+const LAYER_CACHE_MAX = 192;           // mask layer chunks kept (256 KB each)
+const LAYER_BUILD_MS = 8;              // a frame builds new chunk canvases for at most this long; the rest come next frame
+const layers = new Map();              // chunk key -> { canvas, g, image, gen }
+let layerGen = 0;                      // markAll: every kept layer repaints when next drawn
+const chunkKey = (cx, cy) => cy * 65536 + cx;
 function editable(id) {
 	if (!id) return false;
 	if (state.mode === "tile" && id !== state.selected) return false;
@@ -403,24 +419,52 @@ function cellOf(px, py) {
 	const id = r.cells[ty * r.w + tx];
 	return id ? { tx, ty, id } : null;
 }
-// a pixel's class: GRASS, BARE, DENSE, or -1 outside the area
+// a pixel's class: GRASS, BARE, DENSE, or -1 outside the map
 function classAt(px, py) {
 	const c = cellOf(px, py); if (!c) return -1;
 	const m = state.masks.get(c.id); if (!m) return BARE;
 	return m[(py - c.ty * TILE) * TILE + (px - c.tx * TILE)];
 }
 const pendingIds = new Set();
-let fullRebuild = true;
 function markId(id) { pendingIds.add(id); requestDraw(); }
-function markAll() { fullRebuild = true; requestDraw(); }
-function paintCell(tx, ty, id) {
-	const r = state.region, W = r.w * TILE, d = layerImage.data, m = state.masks.get(id);
+function markAll() { layerGen++; pendingIds.clear(); pendingRects.clear(); pendingColour.clear(); requestDraw(); }
+// the kept layer of a chunk, or null when it is not kept or is due a whole repaint (it gets one when next drawn)
+function freshLayer(cx, cy) { const L = layers.get(chunkKey(cx, cy)); return L && L.gen === layerGen ? L : null; }
+function layerOf(cx, cy) {
+	const k = chunkKey(cx, cy);
+	let L = layers.get(k);
+	if (!L || L.gen !== layerGen) {
+		if (!L) {
+			const canvas = document.createElement("canvas");
+			canvas.width = canvas.height = CHUNK_PX;
+			const g = canvas.getContext("2d");
+			L = { canvas, g, image: g.createImageData(CHUNK_PX, CHUNK_PX), gen: -1, dirty: null };
+		}
+		const r = state.region;
+		for (let ty = cy * CHUNK_TILES; ty < Math.min(r.h, (cy + 1) * CHUNK_TILES); ty++) {
+			for (let tx = cx * CHUNK_TILES; tx < Math.min(r.w, (cx + 1) * CHUNK_TILES); tx++) paintCell(tx, ty, r.cells[ty * r.w + tx], L);
+		}
+		L.g.putImageData(L.image, 0, 0); L.gen = layerGen; L.dirty = null;
+	}
+	layers.delete(k); layers.set(k, L);   // most recently used last
+	while (layers.size > LAYER_CACHE_MAX) layers.delete(layers.keys().next().value);
+	return L;
+}
+// a kept layer's pixels changed in this chunk-local rect: uploaded once at the end of the flush
+function touch(L, x0, y0, x1, y1) {
+	const d = L.dirty;
+	if (d) { d[0] = Math.min(d[0], x0); d[1] = Math.min(d[1], y0); d[2] = Math.max(d[2], x1); d[3] = Math.max(d[3], y1); }
+	else L.dirty = [x0, y0, x1, y1];
+}
+function paintCell(tx, ty, id, L) {
+	const d = L.image.data, m = state.masks.get(id);
+	const ox = tx * TILE - ((tx / CHUNK_TILES) | 0) * CHUNK_PX, oy = ty * TILE - ((ty / CHUNK_TILES) | 0) * CHUNK_PX;
 	const rgb = painted(id) || state.dirty.has(id) ? PAINTED_RGB : SUGGESTED_RGB;
 	const dim = !editable(id), fillA = Math.round(255 * state.overlay);
 	// a neighbour's class: read from this cell's own mask inside it, classAt only across the cell's border
 	const nb = (x, y, px, py) => x >= 0 && y >= 0 && x < TILE && y < TILE ? (m ? m[y * TILE + x] : BARE) : classAt(px, py);
 	for (let y = 0; y < TILE; y++) for (let x = 0; x < TILE; x++) {
-		const px = tx * TILE + x, py = ty * TILE + y, q = (py * W + px) * 4, on = m ? m[y * TILE + x] : 0;
+		const px = tx * TILE + x, py = ty * TILE + y, q = ((oy + y) * CHUNK_PX + ox + x) * 4, on = m ? m[y * TILE + x] : 0;
 		let a = 0;
 		if (on && !state.hideOverlay) {
 			// the edge line: a neighbour of a lower class (grass beside bare; Dense beside plain grass or bare).
@@ -444,12 +488,15 @@ function paintCell(tx, ty, id) {
 			d[q + 3] = Math.max(a, DIM_ALPHA);
 		} else if (!a) d[q + 3] = 0;
 	}
+	touch(L, ox, oy, ox + TILE, oy + TILE);
 }
-// one layer pixel, exactly as paintCell writes it (used for the small rectangles a stroke changes)
+// one layer pixel, exactly as paintCell writes it (used for the small rectangles a stroke changes); kept layers only
 function paintPixel(px, py) {
-	const r = state.region, W = r.w * TILE, d = layerImage.data;
+	const r = state.region, cx = (px / CHUNK_PX) | 0, cy = (py / CHUNK_PX) | 0, L = freshLayer(cx, cy);
+	if (!L) return;
+	const d = L.image.data, lx = px - cx * CHUNK_PX, ly = py - cy * CHUNK_PX;
 	const tx = (px / TILE) | 0, ty = (py / TILE) | 0, id = r.cells[ty * r.w + tx], m = id ? state.masks.get(id) : null;
-	const q = (py * W + px) * 4, on = m ? m[(py - ty * TILE) * TILE + (px - tx * TILE)] : 0;
+	const q = (ly * CHUNK_PX + lx) * 4, on = m ? m[(py - ty * TILE) * TILE + (px - tx * TILE)] : 0;
 	const dim = !editable(id);
 	let a = 0;
 	if (on && !state.hideOverlay) {
@@ -464,71 +511,46 @@ function paintPixel(px, py) {
 		d[q] = Math.round(d[q] * (1 - k) * (a / 255)); d[q + 1] = Math.round(d[q + 1] * (1 - k) * (a / 255)); d[q + 2] = Math.round(d[q + 2] * (1 - k) * (a / 255));
 		d[q + 3] = Math.max(a, DIM_ALPHA);
 	} else if (!a) d[q + 3] = 0;
+	touch(L, lx, ly, lx + 1, ly + 1);
 }
-// a stroke's changed rectangle inside a tile id (tile-local px), repainted in every placement of that id
+// the placements of a tile id whose chunk layer is kept (the others are painted whole when they show)
+function keptCells(id) { return (state.cellsById.get(id) || []).filter(([tx, ty]) => freshLayer((tx / CHUNK_TILES) | 0, (ty / CHUNK_TILES) | 0)); }
+// a stroke's changed rectangle inside a tile id (tile-local px), repainted in every kept placement of that id
 const pendingRects = new Map();
 const pendingColour = new Set();   // tile ids whose overlay colour flipped (suggested -> unsaved): their own cells only
-function flushColour() {
-	const r = state.region, cells = [];
-	for (const id of pendingColour) if (!pendingIds.has(id)) for (const [tx, ty] of state.cellsById.get(id) || []) { paintCell(tx, ty, id); cells.push([tx, ty]); }
-	pendingColour.clear();
-	if (cells.length > RECT_PUT_MAX) lctx.putImageData(layerImage, 0, 0);
-	else for (const [tx, ty] of cells) lctx.putImageData(layerImage, 0, 0, tx * TILE, ty * TILE, TILE, TILE);
-}
-const RECT_PUT_MAX = 400;   // past this many small uploads, one whole-layer upload is cheaper
 function markRect(id, x0, y0, x1, y1) {
 	const r = pendingRects.get(id);
 	if (r) { r[0] = Math.min(r[0], x0); r[1] = Math.min(r[1], y0); r[2] = Math.max(r[2], x1); r[3] = Math.max(r[3], y1); }
 	else pendingRects.set(id, [x0, y0, x1, y1]);
 	requestDraw();
 }
-function flushRects() {
-	const r = state.region, W = r.w * TILE, H = r.h * TILE, puts = [];
+function flushLayer() {
+	const r = state.region; if (!r) return;
+	const W = r.w * TILE, H = r.h * TILE;
 	for (const [id, [x0, y0, x1, y1]] of pendingRects) {
 		if (pendingIds.has(id)) continue;   // repainted whole anyway
-		for (const [tx, ty] of state.cellsById.get(id) || []) {
+		for (const [tx, ty] of keptCells(id)) {
 			// the rectangle grown by 1 px: a changed pixel can flip the edge line of its four neighbours
 			const ax0 = Math.max(0, tx * TILE + x0 - 1), ay0 = Math.max(0, ty * TILE + y0 - 1);
 			const ax1 = Math.min(W - 1, tx * TILE + x1 + 1), ay1 = Math.min(H - 1, ty * TILE + y1 + 1);
 			for (let py = ay0; py <= ay1; py++) for (let px = ax0; px <= ax1; px++) paintPixel(px, py);
-			puts.push([ax0, ay0, ax1 - ax0 + 1, ay1 - ay0 + 1]);
 		}
 	}
 	pendingRects.clear();
-	if (puts.length > RECT_PUT_MAX) lctx.putImageData(layerImage, 0, 0);
-	else for (const [x, y, w, h] of puts) lctx.putImageData(layerImage, 0, 0, x, y, w, h);
-}
-function flushLayer() {
-	const r = state.region; if (!r) return;
-	const W = r.w * TILE, H = r.h * TILE;
-	if (layer.width !== W || layer.height !== H || !layerImage) { layer.width = W; layer.height = H; layerImage = lctx.createImageData(W, H); fullRebuild = true; }
-	if (fullRebuild) {
-		r.cells.forEach((id, i) => paintCell(i % r.w, (i / r.w) | 0, id));
-		lctx.putImageData(layerImage, 0, 0);
-		pendingRects.clear(); pendingColour.clear();
-	} else {
-		if (pendingRects.size) flushRects();
-		if (pendingColour.size) flushColour();
-	}
-	if (fullRebuild) { /* done above */ } else if (pendingIds.size) {
-		// the cells of each changed tile id, plus their neighbours (the edge line crosses into them)
-		const touched = new Set();
-		for (const id of pendingIds) for (const [tx, ty] of state.cellsById.get(id) || []) {
-			for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
-				const nx = tx + dx, ny = ty + dy;
-				if (nx >= 0 && ny >= 0 && nx < r.w && ny < r.h) touched.add(ny * r.w + nx);
-			}
+	const cell = (tx, ty) => { const L = freshLayer((tx / CHUNK_TILES) | 0, (ty / CHUNK_TILES) | 0); if (L) paintCell(tx, ty, r.cells[ty * r.w + tx], L); };
+	for (const id of pendingColour) if (!pendingIds.has(id)) for (const [tx, ty] of keptCells(id)) cell(tx, ty);
+	pendingColour.clear();
+	// the cells of each changed tile id, plus their neighbours (the edge line crosses into them)
+	const done = new Set();
+	for (const id of pendingIds) for (const [tx, ty] of keptCells(id)) {
+		for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+			const nx = tx + dx, ny = ty + dy, k = ny * r.w + nx;
+			if (nx < 0 || ny < 0 || nx >= r.w || ny >= r.h || done.has(k)) continue;
+			done.add(k); cell(nx, ny);
 		}
-		// one upload per frame: the touched cells' bounding box (a common tile id spans the area: then the whole layer)
-		let bx0 = r.w, by0 = r.h, bx1 = -1, by1 = -1;
-		for (const ci of touched) {
-			const tx = ci % r.w, ty = (ci / r.w) | 0;
-			paintCell(tx, ty, r.cells[ci]);
-			bx0 = Math.min(bx0, tx); by0 = Math.min(by0, ty); bx1 = Math.max(bx1, tx); by1 = Math.max(by1, ty);
-		}
-		if (bx1 >= 0) lctx.putImageData(layerImage, 0, 0, bx0 * TILE, by0 * TILE, (bx1 - bx0 + 1) * TILE, (by1 - by0 + 1) * TILE);
 	}
-	fullRebuild = false; pendingIds.clear();
+	pendingIds.clear();
+	for (const L of layers.values()) if (L.dirty) { const [x0, y0, x1, y1] = L.dirty; L.g.putImageData(L.image, 0, 0, x0, y0, x1 - x0, y1 - y0); L.dirty = null; }
 }
 function requestDraw() { if (!state.drawQueued) { state.drawQueued = true; requestAnimationFrame(drawEditor); } }
 function resizeEditor() {
@@ -537,9 +559,9 @@ function resizeEditor() {
 }
 new ResizeObserver(resizeEditor).observe($("editor-box"));
 function clampView() {
-	// the view stops at the loaded area's edge (an area smaller than the view is centred), so no black shows
-	if (!state.ground) return;
-	const W = state.ground.width * view.scale, H = state.ground.height * view.scale;
+	// the view stops at the map's edge (a map smaller than the view is centred), so no black shows
+	const r = state.region; if (!r) return;
+	const W = r.w * TILE * view.scale, H = r.h * TILE * view.scale;
 	view.ox = W <= editor.width ? (editor.width - W) / 2 : Math.min(0, Math.max(editor.width - W, view.ox));
 	view.oy = H <= editor.height ? (editor.height - H) / 2 : Math.min(0, Math.max(editor.height - H, view.oy));
 }
@@ -551,10 +573,14 @@ function fitRect(x, y, w, h, margin) {
 	view.oy = (room - h * view.scale) / 2 - y * view.scale;
 	clampView(); requestDraw();
 }
-function fit() { if (state.region) fitRect(0, 0, state.ground.width, state.ground.height, 4); }
+// Fit: the grass window's worth of tiles round a tile (the old area's view), or round the view's centre
+const FIT_TILES = 32;
+function fitAround(tx, ty) { fitRect((tx + 0.5 - FIT_TILES / 2) * TILE, (ty + 0.5 - FIT_TILES / 2) * TILE, FIT_TILES * TILE, FIT_TILES * TILE, 4); }
+function viewCentre() { return [(editor.width / 2 - view.ox) / view.scale, (editor.height / 2 - view.oy) / view.scale]; }
+function fit() { if (!state.region) return; const [x, y] = viewCentre(); fitAround(Math.floor(x / TILE), Math.floor(y / TILE)); }
 function selectedCell() {
-	const cells = state.cellsById.get(state.selected); if (!cells || !state.region) return null;
-	const cx = state.region.cx - state.region.x0, cy = state.region.cy - state.region.y0;
+	const cells = state.cellsById.get(state.selected); if (!cells || !cells.length || !state.region) return null;
+	const [x, y] = viewCentre(), cx = x / TILE, cy = y / TILE;
 	return cells.reduce((best, c) => Math.hypot(c[0] - cx, c[1] - cy) < Math.hypot(best[0] - cx, best[1] - cy) ? c : best);
 }
 function focusSelected() { const c = selectedCell(); if (c) fitRect(c[0] * TILE, c[1] * TILE, TILE, TILE, 6); else fit(); }
@@ -564,18 +590,26 @@ function drawEditor() {
 	g.setTransform(1, 0, 0, 1, 0, 0);
 	g.fillStyle = "#08090b"; g.fillRect(0, 0, editor.width, editor.height);
 	const r = state.region;
-	if (!r || !state.ground) return;
+	if (!r || !GrassSim.ready()) return;
 	flushLayer();
 	const s = view.scale;
 	g.imageSmoothingEnabled = false;
-	g.setTransform(s, 0, 0, s, view.ox, view.oy);
-	const objects = $("objects").checked && GrassSim.world();
-	g.drawImage(objects || state.ground, 0, 0);
-	g.drawImage(layer, 0, 0);
-	g.setTransform(1, 0, 0, 1, 0, 0);
+	const objects = $("objects").checked, [tx0, ty0, tx1, ty1] = viewTiles(), t0 = performance.now();
+	// each chunk's edges rounded to screen px, shared with its neighbour's: no hairline seam at a fractional zoom
+	const at = (v, o) => Math.round(o + v * CHUNK_PX * s);
+	let behind = false;
+	for (let cy = Math.floor(ty0 / CHUNK_TILES); cy * CHUNK_TILES < ty1; cy++) for (let cx = Math.floor(tx0 / CHUNK_TILES); cx * CHUNK_TILES < tx1; cx++) {
+		// a chunk not drawn before costs a canvas build: past the frame's budget it waits for the next frame
+		const built = GrassSim.chunkCanvas(cx, cy, objects, true) && freshLayer(cx, cy);
+		if (!built && performance.now() - t0 > LAYER_BUILD_MS) { behind = true; continue; }
+		const x0 = at(cx, view.ox), y0 = at(cy, view.oy), w = at(cx + 1, view.ox) - x0, h = at(cy + 1, view.oy) - y0;
+		g.drawImage(GrassSim.chunkCanvas(cx, cy, objects), x0, y0, w, h);
+		g.drawImage(layerOf(cx, cy).canvas, x0, y0, w, h);
+	}
+	if (behind) requestDraw();
 	// grids: tiles from a modest zoom, pixels from PIXEL_GRID_SCALE
 	const vx0 = Math.max(0, Math.floor(-view.ox / s)), vy0 = Math.max(0, Math.floor(-view.oy / s));
-	const vx1 = Math.min(state.ground.width, Math.ceil((editor.width - view.ox) / s)), vy1 = Math.min(state.ground.height, Math.ceil((editor.height - view.oy) / s));
+	const vx1 = Math.min(r.w * TILE, Math.ceil((editor.width - view.ox) / s)), vy1 = Math.min(r.h * TILE, Math.ceil((editor.height - view.oy) / s));
 	g.beginPath();
 	if (s >= PIXEL_GRID_SCALE) {
 		g.strokeStyle = "rgba(255,255,255,0.07)";
@@ -589,14 +623,15 @@ function drawEditor() {
 		for (let y = Math.ceil(vy0 / TILE) * TILE; y <= vy1; y += TILE) { g.moveTo(view.ox + vx0 * s, Math.round(view.oy + y * s) + 0.5); g.lineTo(view.ox + vx1 * s, Math.round(view.oy + y * s) + 0.5); }
 		g.stroke();
 	}
-	// the hud: unsaved and selected tile boxes, and the brush
+	// the hud: unsaved and selected tile boxes (those in view), and the brush
+	const inView = ([tx, ty]) => tx >= tx0 && ty >= ty0 && tx < tx1 && ty < ty1;
 	const box = (tx, ty, colour, width, dash) => {
 		g.strokeStyle = colour; g.lineWidth = width; g.setLineDash(dash || []);
 		g.strokeRect(Math.round(view.ox + tx * TILE * s) + 0.5, Math.round(view.oy + ty * TILE * s) + 0.5, TILE * s - 1, TILE * s - 1);
 		g.setLineDash([]);
 	};
-	for (const id of state.dirty) for (const [tx, ty] of state.cellsById.get(id) || []) box(tx, ty, "#d7a94b", 1, [3, 3]);
-	for (const [tx, ty] of state.cellsById.get(state.selected) || []) box(tx, ty, "#ffd36b", 2);
+	for (const id of state.dirty) for (const c of state.cellsById.get(id) || []) if (inView(c)) box(c[0], c[1], "#d7a94b", 1, [3, 3]);
+	for (const c of state.cellsById.get(state.selected) || []) if (inView(c)) box(c[0], c[1], "#ffd36b", 2);
 	if (state.mode === "objects") drawObjectHud(g, s);
 	if (state.cursor && state.mode !== "objects") {
 		const [x, y] = state.cursor;
@@ -646,12 +681,15 @@ function straighten(q, shift) {
 }
 // snap: the brush takes only the pixels on its side of the art's edge, judged against the grass around it
 const SNAP_WINDOW_PX = 12, SNAP_MIN_SAMPLES = 8, RGB_CHANNELS = 3;
+// the ground's colour comes from the map's tile atlas: GrassSim.groundIndex is a px's byte index in it (-1 = no art)
+const mapW = () => state.region.w * TILE, mapH = () => state.region.h * TILE;
 function grassColour(x, y) {
-	const g = state.groundPx, W = state.ground.width, H = state.ground.height, ch = [[], [], []];
+	const g = GrassSim.atlasPx(), W = mapW(), H = mapH(), ch = [[], [], []];
 	for (let py = Math.max(0, y - SNAP_WINDOW_PX); py <= Math.min(H - 1, y + SNAP_WINDOW_PX); py++) {
 		for (let px = Math.max(0, x - SNAP_WINDOW_PX); px <= Math.min(W - 1, x + SNAP_WINDOW_PX); px++) {
 			if (classAt(px, py) < GRASS) continue;
-			const j = (py * W + px) * 4;
+			const j = GrassSim.groundIndex(px, py);
+			if (j < 0) continue;
 			ch[0].push(g[j]); ch[1].push(g[j + 1]); ch[2].push(g[j + 2]);
 		}
 	}
@@ -659,8 +697,9 @@ function grassColour(x, y) {
 	return ch.map(c => { c.sort((a, b) => a - b); return c[c.length >> 1]; });
 }
 function snapTakes(px, py, ref, cls) {
-	if (!ref || px < 0 || py < 0 || px >= state.ground.width || py >= state.ground.height) return true;
-	const g = state.groundPx, j = (py * state.ground.width + px) * 4;
+	const j = ref ? GrassSim.groundIndex(px, py) : -1;
+	if (j < 0) return true;
+	const g = GrassSim.atlasPx();
 	const looks = Math.abs(g[j] - ref[0]) + Math.abs(g[j + 1] - ref[1]) + Math.abs(g[j + 2] - ref[2]) <= state.tolerance * RGB_CHANNELS;
 	return looks === (cls === "grass" || cls === "dense");
 }
@@ -682,24 +721,32 @@ function brushLine(from, to, value) {
 	const steps = Math.max(Math.abs(to[0] - from[0]), Math.abs(to[1] - from[1]), 1);
 	for (let i = 0; i <= steps; i++) brush(Math.round(from[0] + (to[0] - from[0]) * i / steps), Math.round(from[1] + (to[1] - from[1]) * i / steps), value);
 }
+// the wand's reach: the old area's 35 x 35 tiles round the click at most (a zoomed-out view is millions of pixels)
+const WAND_MAX_TILES = 35;
 function wand(x, y, cls, global) {
 	// flood the contiguous pixels whose colour is within tolerance of the clicked one, over editable tiles;
-	// global (Shift) takes every matching pixel in the area instead
-	const g = state.groundPx, W = state.ground.width, H = state.ground.height, seed = y * W + x;
-	const sr = g[seed * 4], sg = g[seed * 4 + 1], sb = g[seed * 4 + 2], tol = state.tolerance * 3;
-	const near = j => Math.abs(g[j * 4] - sr) + Math.abs(g[j * 4 + 1] - sg) + Math.abs(g[j * 4 + 2] - sb) <= tol;
-	if (global) { for (let j = 0; j < W * H; j++) if (near(j)) setPixel(j % W, (j / W) | 0, cls); return; }
-	const seen = new Uint8Array(W * H), stack = [seed];
+	// global (Shift) takes every matching pixel in view instead. Both stay inside the view and WAND_MAX_TILES round the
+	// click (HB-0826: the view is the selection; a whole map is far too many pixels for one click)
+	const g = GrassSim.atlasPx(), vt = viewTiles(), half = (WAND_MAX_TILES - 1) / 2, ctx = Math.floor(x / TILE), cty = Math.floor(y / TILE);
+	const tx0 = Math.max(vt[0], ctx - half), ty0 = Math.max(vt[1], cty - half), tx1 = Math.min(vt[2], ctx + half + 1), ty1 = Math.min(vt[3], cty + half + 1);
+	if (tx0 > vt[0] || ty0 > vt[1] || tx1 < vt[2] || ty1 < vt[3]) setStatus("wand: limited to " + WAND_MAX_TILES + " x " + WAND_MAX_TILES + " tiles round the click");
+	const X0 = tx0 * TILE, Y0 = ty0 * TILE, W = (tx1 - tx0) * TILE, H = (ty1 - ty0) * TILE;
+	const s0 = GrassSim.groundIndex(x, y);
+	if (s0 < 0 || x < X0 || y < Y0 || x >= X0 + W || y >= Y0 + H) return;
+	const sr = g[s0], sg = g[s0 + 1], sb = g[s0 + 2], tol = state.tolerance * 3;
+	const near = j => { const q = GrassSim.groundIndex(X0 + j % W, Y0 + ((j / W) | 0)); return q >= 0 && Math.abs(g[q] - sr) + Math.abs(g[q + 1] - sg) + Math.abs(g[q + 2] - sb) <= tol; };
+	if (global) { for (let j = 0; j < W * H; j++) if (near(j)) setPixel(X0 + j % W, Y0 + ((j / W) | 0), cls); return; }
+	const seed = (y - Y0) * W + x - X0, seen = new Uint8Array(W * H), stack = [seed];
 	seen[seed] = 1;
 	while (stack.length) {
 		const i = stack.pop(), cx = i % W, cy = (i / W) | 0;
-		setPixel(cx, cy, cls);
+		setPixel(X0 + cx, Y0 + cy, cls);
 		for (const [nx, ny] of [[cx + 1, cy], [cx - 1, cy], [cx, cy + 1], [cx, cy - 1]]) {
 			if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
 			const j = ny * W + nx;
 			if (seen[j]) continue;
 			seen[j] = 1;
-			const c = cellOf(nx, ny);
+			const c = cellOf(X0 + nx, Y0 + ny);
 			if (c && editable(c.id) && near(j)) stack.push(j);
 		}
 	}
@@ -766,8 +813,8 @@ editor.addEventListener("pointerdown", e => {
 	const [x, y] = pixelAt(e), c = cellOf(x, y);
 	if (e.altKey) { flashKey("alt"); if (c && c.id) selectTile(c.id, false); return; }
 	if (e.ctrlKey) {
-		flashKey("ctrl", "Recentre");
-		if (state.mode !== "tile" && c) loadRegion({ map: state.region.map, x: state.region.x0 + c.tx, y: state.region.y0 + c.ty }, true);
+		flashKey("ctrl", "Centre");
+		if (state.mode !== "tile") centreOn(x, y);
 		return;
 	}
 	if (state.mode === "objects") { if (e.button === 0) pickObject(x, y); else selectObject(null); return; }   // Objects mode never paints
@@ -785,7 +832,7 @@ editor.addEventListener("pointerdown", e => {
 editor.addEventListener("pointermove", e => {
 	if (state.pan) {
 		view.ox = state.pan.ox + (e.clientX - state.pan.sx); view.oy = state.pan.oy + (e.clientY - state.pan.sy);
-		clampView(); maybeRecentre();
+		clampView();
 		state.pan = { sx: e.clientX, sy: e.clientY, ox: view.ox, oy: view.oy };
 		requestDraw(); return;
 	}
@@ -804,36 +851,24 @@ editor.addEventListener("pointermove", e => {
 	if (state.mode === "objects") $("cursor-out").textContent = state.hoverObj ? "object " + state.hoverObj.d + " (" + (OBJECT_CATEGORY_NAME[state.hoverObj.category] || "?") + ") at " + state.hoverObj.x + ", " + state.hoverObj.y + " - click to select" : "";
 	requestDraw();
 });
-// free panning: when the view's centre drifts this far from the loaded area's centre, the area follows it
-const RECENTRE_FRACTION = 0.35, RECENTRE_DELAY_MS = 250;
-function maybeRecentre() {
-	const r = state.region; if (!r || state.recentring || state.loadPending || state.painting) return;
-	const tx = Math.floor((editor.width / 2 - view.ox) / view.scale / TILE), ty = Math.floor((editor.height / 2 - view.oy) / view.scale / TILE);
-	const cx = r.cx - r.x0, cy = r.cy - r.y0;
-	const reach = Math.max(1, Math.round(state.loadedRadius * RECENTRE_FRACTION));
-	if (Math.abs(tx - cx) <= reach && Math.abs(ty - cy) <= reach) return;
-	const [mw, mh] = r.map_size;
-	const x = Math.max(0, Math.min(mw - 1, r.x0 + tx)), y = Math.max(0, Math.min(mh - 1, r.y0 + ty));
-	if (x === state.anchor.x && y === state.anchor.y) return;
-	state.recentring = true;
-	loadRegion({ map: r.map, x, y }, false, true).finally(() => { state.recentring = false; maybeRecentre(); });
+// Ctrl+click: the view centres on that map px, at the same zoom
+function centreOn(px, py) {
+	view.ox = editor.width / 2 - (px + 0.5) * view.scale; view.oy = editor.height / 2 - (py + 0.5) * view.scale;
+	clampView(); requestDraw();
 }
-let recentreTimer = 0;
 const stopPointer = () => {
 	if (state.painting) { endStroke(); state.lastPaint = state.last; }
 	state.painting = null; state.pan = null; editor.classList.remove("panning");
-	maybeRecentre();
 };
 editor.addEventListener("pointerup", stopPointer);
 editor.addEventListener("pointercancel", stopPointer);
 editor.addEventListener("pointerleave", () => { state.cursor = null; state.hoverObj = null; requestDraw(); });
 editor.addEventListener("wheel", e => {
 	e.preventDefault();
-	const [sx, sy] = screenPoint(e);
+	const sx = editor.width / 2, sy = editor.height / 2;   // zoom about the viewport centre: the centre tile stays put
 	const next = Math.max(MIN_SCALE, Math.min(MAX_SCALE, view.scale * (e.deltaY < 0 ? WHEEL_STEP : 1 / WHEEL_STEP)));
 	view.ox = sx - (sx - view.ox) * next / view.scale; view.oy = sy - (sy - view.oy) * next / view.scale;
 	view.scale = next; clampView(); requestDraw(); flashKey("wheel");
-	clearTimeout(recentreTimer); recentreTimer = setTimeout(maybeRecentre, RECENTRE_DELAY_MS);
 }, { passive: false });
 
 // ---- whole-tile actions on the selected tile -------------------------------------------------------------
@@ -983,10 +1018,9 @@ $("size").addEventListener("input", e => setSize(Number(e.target.value)));
 $("tolerance").addEventListener("input", e => { state.tolerance = Number(e.target.value); $("tolerance-out").textContent = e.target.value; });
 $("overlay").addEventListener("input", e => { state.overlay = Number(e.target.value) / 100; $("overlay-out").textContent = e.target.value + "%"; markAll(); });
 $("queued-only").addEventListener("change", e => { state.queuedOnly = e.target.checked; markAll(); });
-$("radius").addEventListener("change", e => { state.radius = Number(e.target.value); if (state.anchor) loadRegion(state.anchor, false, true); });
-$("occurrence").addEventListener("change", () => { const o = state.detail && state.detail.occurrences[Number($("occurrence").value)]; if (o) loadRegion(o, true); });
+$("occurrence").addEventListener("change", () => { const o = state.detail && state.detail.occurrences[Number($("occurrence").value)]; if (o) goTo(o); });
 $("btn-fit").addEventListener("click", () => state.mode === "tile" ? focusSelected() : fit());
-$("btn-go").addEventListener("click", () => loadRegion({ map: $("map").value, x: Number($("go-x").value), y: Number($("go-y").value) }, true));
+$("btn-go").addEventListener("click", () => goTo({ map: $("map").value, x: Number($("go-x").value), y: Number($("go-y").value) }));
 $("list-filter").addEventListener("input", () => renderQueue());
 $("add-form").addEventListener("submit", async e => {
 	e.preventDefault();
@@ -1006,11 +1040,11 @@ const HOTKEYS = [
 	{ ids: ["3"], keys: "3", label: "Paint Dense (on grass)" }, { ids: ["`"], keys: "`", label: "Next layer" },
 	{ ids: ["lmb", "rmb"], keys: "L / R click", label: "Layer / its partner (Dense: erase Dense)" },
 	{ ids: ["b", "w", "s"], keys: "B / W / S", label: "Brush / wand / snap brush" }, { ids: ["q", "e"], keys: "Q / E", label: "Square / circle" },
-	{ ids: ["[", "]"], keys: "[ / ]", label: "Brush size" }, { ids: ["shift"], keys: "Shift+wand", label: "Every match in area" },
+	{ ids: ["[", "]"], keys: "[ / ]", label: "Brush size" }, { ids: ["shift"], keys: "Shift+wand", label: "Every match in view (35 x 35 tiles at most)" },
 	{ ids: ["shift-line"], keys: "Shift+click", label: "Line from the last stroke" },
 	{ ids: ["shift-drag"], keys: "Shift+drag", label: "Straight stroke" },
-	{ ids: [" ", "mmb"], keys: "Space / mid drag", label: "Pan (the area follows)" }, { ids: ["wheel"], keys: "Wheel", label: "Zoom" },
-	{ ids: ["alt"], keys: "Alt+click", label: "Select tile" }, { ids: ["ctrl"], keys: "Ctrl+click", label: "Recentre area" },
+	{ ids: [" ", "mmb"], keys: "Space / mid drag", label: "Pan (the grass follows)" }, { ids: ["wheel"], keys: "Wheel", label: "Zoom" },
+	{ ids: ["alt"], keys: "Alt+click", label: "Select tile" }, { ids: ["ctrl"], keys: "Ctrl+click", label: "Centre the view here" },
 	{ ids: ["h"], keys: "H (hold)", label: "Hide layers" }, { ids: ["g"], keys: "G", label: "Blades on / off (game view)" },
 	{ ids: ["o"], keys: "O", label: "Objects over the ground" },
 	{ ids: ["y"], keys: "Y", label: "Mark the tile reviewed (toggle)" },
@@ -1099,26 +1133,27 @@ function simMaskOf(id) {
 	const m = state.masks.get(id); if (!m) return null;
 	return { mask: m, source: painted(id) || state.dirty.has(id) ? 1 : 2 };
 }
-function simOpts() { return { colour: $("colour").value, decalsBlockRoots: $("decal-roots").checked, rootsUnderArt: !$("art-roots").checked }; }
+// the bake's options (the Colour choice is read by nothing in the bake, so it never rebakes)
+function simOpts() { return { decals: $("decals").value, decalsBlockRoots: $("decal-roots").checked, rootsUnderArt: !$("art-roots").checked }; }
+// what the chunks are baked from, less the keys only a frame reads: an unchanged key never rebakes
+function bakeKey() { return JSON.stringify([simLook(), simOpts()], (k, v) => FRAME_ONLY_KEYS.has(k) ? undefined : v); }
+// a stroke's tile ids: the chunks that read them rebake (debounced while it is down; a finished stroke goes at once)
 function requestSim(ids, now) {
 	for (const id of ids) state.simIds.add(id);
-	if (now) { clearTimeout(state.simTimer); state.simTimer = setTimeout(runSim, 0); return; }   // a finished stroke: no debounce
+	if (now) { clearTimeout(state.simTimer); state.simTimer = setTimeout(runSim, 0); return; }
 	if (!state.simTimer) state.simTimer = setTimeout(runSim, SIM_UPDATE_MS);
 }
 function requestRebake() { state.simAll = true; if (!state.simTimer) state.simTimer = setTimeout(runSim, SIM_UPDATE_MS); }
 function runSim() {
 	state.simTimer = 0;
 	if (!GrassSim.ready()) return;
-	if (state.simIds.size) { GrassSim.updateTiles([...state.simIds], simMaskOf); state.simIds.clear(); }
-	const b = GrassSim.bake(simLook(), simOpts(), state.simAll);
-	b.setup = state.bake ? state.bake.setup : 0;
-	if (state.simAll || !state.bake) state.bake = b; else Object.assign(state.bake, { roots: b.roots, bytes: b.bytes, last: b });
-	if (state.simAll) { state.bake.last = b; GrassSim.warmFields(state.look); }
+	if (state.simAll) { GrassSim.setBake(simLook(), simOpts(), bakeKey()); requestDraw(); }   // the decals rule redraws the editor's objects
+	if (state.simIds.size) { GrassSim.masksChanged([...state.simIds]); state.simIds.clear(); }
 	state.simAll = false;
 }
 function simClip() {
-	const sz = GrassSim.size();
-	if (!$("follow").checked) return { x: 0, y: 0, w: sz.W, h: sz.H };
+	const sz = GrassSim.size(), win = GrassSim.windowRect();
+	if (!$("follow").checked && win) return { x: win.x0, y: win.y0, w: win.x1 - win.x0, h: win.y1 - win.y0 };   // the whole grass window
 	// what the editor shows, capped around its centre
 	let x0 = Math.max(0, Math.floor(-view.ox / view.scale)), y0 = Math.max(0, Math.floor(-view.oy / view.scale));
 	let x1 = Math.min(sz.W, Math.ceil((editor.width - view.ox) / view.scale)), y1 = Math.min(sz.H, Math.ceil((editor.height - view.oy) / view.scale));
@@ -1128,9 +1163,29 @@ function simClip() {
 }
 const game = $("game"), gctx = game.getContext("2d");
 let gameClip = null;
+const PLACE_KEY = "grass_painter.place";
 function tick(now) {
 	requestAnimationFrame(tick);
 	if (!GrassSim.ready()) return;
+	// the grass window follows the editor's centre; the spot is remembered for the next visit
+	const [vx, vy] = viewCentre(), r = state.region;
+	GrassSim.setView(Math.max(0, Math.min(mapW() - 1, vx)), Math.max(0, Math.min(mapH() - 1, vy)));
+	const px = r.unplacedId != null ? r.unplacedId : Math.floor(vx / TILE), py = r.unplacedId != null ? 0 : Math.floor(vy / TILE);
+	if (!tick.place || tick.place.map !== r.map || tick.place.x !== px || tick.place.y !== py) {
+		const place = tick.place = { map: r.map, x: px, y: py };
+		$("go-x").value = place.x; $("go-y").value = place.y;
+		try { localStorage.setItem(PLACE_KEY, JSON.stringify(place)); } catch (e) { /* blocked */ }
+	}
+	const w = GrassSim.windowRect();
+	if (w && renderDisplace.at !== w.x0 + "," + w.y0) renderDisplace();
+	// "baking N", and the chunks that failed every try ("N chunk(s) failed"); the text changes only when a count does
+	const n = GrassSim.baking(), nf = GrassSim.failed(), baking = $("baking");
+	if (baking.hidden !== !(n || nf)) baking.hidden = !(n || nf);
+	if (tick.baking !== n || tick.failed !== nf) {
+		baking.textContent = [n ? "baking " + n : "", nf ? nf + (nf === 1 ? " chunk" : " chunks") + " failed" : ""].filter(Boolean).join(", ");
+		baking.title = nf ? "these chunks' bake failed every try (see the console); a look change, a stroke or a new map retries them" : "";
+	}
+	tick.baking = n; tick.failed = nf;
 	const clip = simClip();
 	gameClip = clip;
 	const pre = { quality: $("quality").value, scale: outScale(), high: state.look.high };
@@ -1146,23 +1201,33 @@ function tick(now) {
 	const t = $("animate").checked ? now / 1000 : state.frozenT;
 	if ($("animate").checked) state.frozenT = t;
 	const v = { blades: $("blades").checked, quality: pre.quality, scale: pre.scale, vis: native && !state.forceFull ? { x: box.scrollLeft, y: box.scrollTop, w: box.clientWidth, h: box.clientHeight } : null, displace: $("disp").checked, night: $("night").checked,
-		overlays: { mask: $("ov-mask").checked, roots: $("ov-roots").checked, depth: $("ov-depth").checked, footprint: $("ov-footprint").checked } };
-	const stats = GrassSim.frame(gctx, t, simLook(), v, clip);
+		gpu: !CPU_BLADES, overlays: { mask: $("ov-mask").checked, roots: $("ov-roots").checked, depth: $("ov-depth").checked, footprint: $("ov-footprint").checked } };
+	const look = simLook();
+	// wind off and nothing a frame draws from changed (no edit, no pan, no slider): the canvas already shows it
+	const key = $("animate").checked ? null : JSON.stringify([t, clip, size, v, look, GrassSim.version()]);
+	if (key !== null && key === tick.key) {
+		if (tick.perfDue) { tick.perfDue = false; tick.shown = now; showPerf(clip, size, pre); }   // the last redraw's figures
+		return;
+	}
+	tick.key = key;
+	const stats = GrassSim.frame(gctx, t, look, v, clip);
 	if (stats) { state.perf.push(stats); if (state.perf.length > PERF_WINDOW) state.perf.shift(); }
-	if (now - (tick.shown || 0) > 500) { tick.shown = now; showPerf(clip, size, pre); }
+	tick.perfDue = now - (tick.shown || 0) <= PERF_SHOW_MS;
+	if (!tick.perfDue) { tick.shown = now; showPerf(clip, size, pre); }
 }
 function showPerf(clip, size, pre) {
-	const b = state.bake; if (!b) return;
+	const st = GrassSim.stats(), ml = state.mapLoad || {}, win = GrassSim.windowRect(); if (!win) return;
 	const p = state.perf, avg = p.length ? p.reduce((a, s) => a + s.ms, 0) / p.length : 0, worst = p.length ? Math.max(...p.map(s => s.ms)) : 0;
-	const last = p[p.length - 1] || { blades: 0, written: 0, hidden: 0 }, sz = GrassSim.size(), tiles = (sz.W / TILE) * (sz.H / TILE);
+	const last = p[p.length - 1] || { blades: 0, written: 0, hidden: 0 }, fill = st.lastFill;
 	$("perf").textContent = [
-		"area         " + sz.W + " x " + sz.H + " px (" + tiles + " tiles); shown " + clip.w + " x " + clip.h,
-		"roots        " + b.roots + " (" + (b.roots / tiles).toFixed(0) + " per tile), ~" + (b.bytes / 1024).toFixed(0) + " KB at 52 B each",
-		"area setup   " + (b.setup || 0).toFixed(0) + " ms (depth stamp + full bake, JS)",
-		"full bake    " + (b.ms || 0).toFixed(1) + " ms (" + (b.cells || 0) + " cells)" + (b.last && b.last !== b ? "; last stroke " + b.last.ms.toFixed(1) + " ms over " + b.last.cells + " cells" : ""),
+		"map          " + (ml.tiles || 0) + " tiles, " + (ml.objects || 0) + " objects: fetch " + (ml.fetch || 0).toFixed(0) + " ms, setup " + (ml.setup || 0).toFixed(0) + " ms",
+		"grass window " + ((win.x1 - win.x0) / TILE) + " x " + ((win.y1 - win.y0) / TILE) + " tiles at " + (win.x0 / TILE) + ", " + (win.y0 / TILE) + "; shown " + clip.w + " x " + clip.h + " px",
+		"chunks       " + st.held + " held, " + st.baking + " baking on " + (st.workers ? st.workers + " workers" : "the page") + " (margin " + st.margin + " tiles)",
+		"blades       " + st.blades + " held, ~" + (st.bytes / 1048576).toFixed(1) + " MB of chunk data; " + st.canvases + " chunk canvases",
+		"chunk bake   " + st.meanBake.toFixed(0) + " ms mean (worker time)" + (fill ? "; last fill " + fill.ms.toFixed(0) + " ms for " + fill.chunks + " chunks" : ""),
 		"preview      " + (pre.quality === "high" ? "High at " + size.w + " x " + size.h + " (sx " + pre.scale.sx + ", sy " + pre.scale.sy + "), shown 1:1" : "Standard at " + size.w + " x " + size.h + " (world)"),
-		"blades/frame " + avg.toFixed(2) + " ms avg, " + worst.toFixed(2) + " ms worst (JS, CPU, last " + p.length + ", " + (pre.quality === "high" ? "High" : "Standard") + ")",
-		"in clip      " + last.blades + " blades, " + last.written + " px written, " + last.hidden + " hidden by depth",
+		"blades/frame " + avg.toFixed(2) + " ms avg, " + worst.toFixed(2) + " ms worst (" + (last.gpu ? "WebGL2, CPU submit time" : "JS, CPU") + ", last " + p.length + ", " + (pre.quality === "high" ? "High" : "Standard") + ")",
+		"in clip      " + last.blades + " blades" + (last.gpu ? " sent to the GPU (pixels not counted there)" : ", " + last.written + " px written, " + last.hidden + " hidden by depth"),
 		"measured in this tab; README sect. 5 has the client estimate",
 	].join("\n");
 }
@@ -1180,7 +1245,7 @@ game.addEventListener("click", e => {
 	const i = GrassSim.info(gameClip.x + Math.floor((e.clientX - r.left) * gameClip.w / r.width), gameClip.y + Math.floor((e.clientY - r.top) * gameClip.h / r.height));
 	if (i && i.tileId) selectTile(i.tileId, false);
 });
-for (const id of ["colour", "decal-roots", "art-roots"]) $(id).addEventListener("change", requestRebake);
+for (const id of ["decal-roots", "art-roots"]) $(id).addEventListener("change", requestRebake);
 $("objects").addEventListener("change", requestDraw);
 const CAPTURE_SCALE = 3;   // Standard captures at 3x nearest; High is already at output resolution and is saved 1:1
 // view options "quality preview" and "output scale": remembered per viewer, never part of the saved look
@@ -1233,7 +1298,7 @@ $("btn-capture").addEventListener("click", () => {
 	captureGame("view_" + d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + "_" + pad(d.getHours()) + pad(d.getMinutes()) + pad(d.getSeconds()))
 		.catch(e => setStatus("capture failed: " + e.message, "error"));
 });
-$("decals").addEventListener("change", () => { if (state.anchor) loadRegion(state.anchor, false, true); });
+$("decals").addEventListener("change", () => { requestRebake(); requestDraw(); });
 // ---- the look: global sliders, and one slider set bound to the selected pass ----------------------------------
 // what the sim draws: the globals and the passes that are on (solo: only the selected pass)
 function simLook() {
@@ -1272,6 +1337,7 @@ function buildLook() {
 	$("pass-mask").addEventListener("change", e => { state.look.passes[state.pass].mask = e.target.value; requestRebake(); });
 	$("pass-clumps").addEventListener("change", e => { state.look.passes[state.pass].clumps = e.target.checked; requestRebake(); });
 	$("pass-dense-bald").addEventListener("change", e => { state.look.passes[state.pass].dense_overrides_bald = e.target.checked; requestRebake(); });
+	$("pass-bald-mode").addEventListener("change", e => { state.look.passes[state.pass].bald_mode = e.target.value; requestRebake(); });
 	syncLook();
 }
 function syncLook() {
@@ -1280,6 +1346,7 @@ function syncLook() {
 	pressSeg("pass-seg", String(state.pass));
 	$("pass-on").checked = p.on; $("pass-noise").checked = p.noise !== false; $("pass-mask").value = p.mask || "grass"; $("pass-solo").checked = state.solo;
 	$("pass-clumps").checked = !!p.clumps; $("pass-dense-bald").checked = p.dense_overrides_bald !== false;
+	$("pass-bald-mode").value = p.bald_mode || "noise";   // a look saved before HB-0816 has no key: the noise sheet
 }
 function applyLook(look) {
 	// a saved look over the defaults: globals by key, passes by name (an older single-pass look fills "normal")
@@ -1294,22 +1361,88 @@ function applyLook(look) {
 	if (look.variation) for (const [key] of VARIATION_LOOK) if (look.variation[key] != null) state.variation[key] = look.variation[key];
 	state.look = L; syncLook();
 }
-PRESETS.forEach(([key, label]) => $("preset").appendChild(el("option", { value: key, text: label })));
-$("preset").addEventListener("change", e => {
-	const key = e.target.value; if (!key) return;
+// The Preset dropdown lists the shared file's presets when it has any (values are indexes); with no file it lists the
+// built-in starting points (values are keys) as before.
+function fillPresets() {
+	const sel = $("preset"), S = state.shared;
+	if (S.present) {
+		sel.replaceChildren(...S.presets.map((p, i) => el("option", { value: String(i), text: p.name })));
+		sel.value = String(S.active);
+	} else {
+		sel.replaceChildren(el("option", { value: "", text: "(choose)" }), ...PRESETS.map(([key, label]) => el("option", { value: key, text: label })));
+	}
+	$("preset-new-row").hidden = S.error != null;
+	$("look-file-note").textContent = S.error ? S.error + " Saving to it is off until it is fixed by hand."
+		: S.present ? (S.drift ? "Shared look file in use; its base differs from painted_grass.json (the archive was re-exported)." : "Shared look file in use.")
+		: "No shared look file: Save look writes painted_grass.json; Save as new makes the file.";
+}
+async function sharedWrite(path, body) {
+	state.sharedBusy = true;
+	try {
+		const res = await api(path, Object.assign({ revision: state.shared.revision }, body));
+		await loadShared();      // the new stamp and revision, so the next poll sees our own write as known
+		return res;
+	} catch (e) {
+		setStatus("shared look file: " + e.message, "error");
+		await loadShared();   // the disk state, with the edits kept unsaved
+		return null;
+	} finally { state.sharedBusy = false; }
+}
+async function loadShared() {
+	state.shared = await api("/api/looks");
+	fillPresets();
+}
+$("preset").addEventListener("change", async e => {
+	const key = e.target.value;
+	if (state.shared.present) {
+		const index = Number(key), p = state.shared.presets[index];
+		if (!p || !await sharedWrite("/api/looks/active", { index })) { fillPresets(); return; }
+		applyLook(p.look); markLookClean(); requestRebake(); setStatus("preset: " + p.name + " (active)");
+		return;
+	}
+	if (!key) return;
 	const keepHigh = Object.assign({}, state.look.high), presetValues = presetLook(key);
 		presetValues.high = keepHigh; presetValues.variation = Object.assign({}, state.variation); presetValues.object_reach = state.look.object_reach;
 		applyLook(presetValues);
 	const night = $("night"); night.checked = !!(PRESETS.find(x => x[0] === key)[5]); night.dispatchEvent(new Event("change"));
 	requestRebake(); setStatus("preset: " + key + " (Save look to keep it)");
 });
+// The shared file changed under the page (the client saved, or someone edited it): a clean page follows it, a page with
+// unsaved slider edits keeps them and offers a Reload (never an intrusive reload or a lost edit).
+async function refreshShared() {
+	const before = state.shared, was = before.present ? JSON.stringify(before.presets[before.active]) : null;
+	await loadShared();
+	const S = state.shared;
+	const now = S.present ? JSON.stringify(S.presets[S.active]) : null;
+	if (S.error) { setStatus("shared look file: " + S.error, "error"); return; }
+	if (now === was || !S.present) { if (was && !S.present) setStatus("shared look file is gone: Save look writes painted_grass.json"); return; }
+	const take = () => { applyLook(S.presets[S.active].look); markLookClean(); requestRebake(); setStatus("preset: " + S.presets[S.active].name + " (reloaded from the file)"); };
+	if (lookSnapshot() === state.lookBase) { take(); return; }
+	const n = $("notice");
+	n.hidden = false;
+	n.replaceChildren("The shared look file changed while you have unsaved look edits. Your edits are kept; Save overwrites the file's preset. ",
+		el("button", { text: "Reload", onclick: () => { take(); n.hidden = true; } }), " ", el("button", { text: "Dismiss", onclick: () => { n.hidden = true; } }));
+}
 // The look as the page last agreed it with the disk: the sliders are "edited" when state.look differs from it.
 const lookSnapshot = () => JSON.stringify([state.look, state.variation]);   // the saved look = state.look + state.variation
 function markLookClean() { state.lookBase = lookSnapshot(); }
 $("btn-save-look").addEventListener("click", async () => {
-	if (!await writeStore("/api/look", { look: Object.assign({}, state.look, { variation: state.variation }) })) return;
+	const saved = Object.assign({}, state.look, { variation: state.variation });
+	if (state.shared.error) { setStatus("shared look file: " + state.shared.error, "error"); return; }
+	if (state.shared.present) {
+		if (!await sharedWrite("/api/looks/save", { index: state.shared.active, look: saved })) return;
+		markLookClean(); setStatus("look saved into preset " + state.shared.presets[state.shared.active].name); return;
+	}
+	if (!await writeStore("/api/look", { look: saved })) return;
 	state.store.look = (await api("/api/store")).look;   // the server's cleaned copy, so a later poll compares like with like
 	markLookClean(); setStatus("look saved");
+});
+$("btn-save-new").addEventListener("click", async () => {
+	const name = $("preset-name").value.trim();
+	if (!name) { setStatus("type a name for the new preset", "error"); return; }
+	if (!await sharedWrite("/api/looks/add", { name, look: Object.assign({}, state.look, { variation: state.variation }) })) return;
+	$("preset-name").value = "";
+	markLookClean(); setStatus("look saved as new preset " + name);
 });
 // ---- object displacement (HB-0745): per display id, how strongly an object pushes grass aside -------------------------
 // Stored beside the look in painted_grass.json as the user's edits only; an id with no edit has weight 0 (displacement is
@@ -1350,13 +1483,17 @@ function displaceRow(d, category, idPrefix, extra) {
 		el("span", { class: "displace-name", text: name }),
 		el("label", { title: "Displace weight: 0 = grass ignores it, 1 = pushes grass aside fully" }, "Displace weight ", input, out), reset);
 }
+// the objects the list offers: those in the grass window (the old area's), re-listed when the window moves
+function windowObjects() { const w = GrassSim.windowRect(); return w ? GrassSim.objectsIn(w) : []; }
 function renderDisplace() {
 	const box = $("displace-list"); if (!box) return;
+	const w = GrassSim.windowRect();
+	renderDisplace.at = w ? w.x0 + "," + w.y0 : "";
 	const seen = new Map();
-	for (const o of (state.region ? state.region.objects : [])) if (!seen.has(o.d)) seen.set(o.d, o.category);
+	for (const o of windowObjects()) if (!seen.has(o.d)) seen.set(o.d, o.category);
 	const ids = [...seen.keys()].sort((a, b) => (seen.get(a) === 2 ? 0 : 1) - (seen.get(b) === 2 ? 0 : 1) || a - b);
 	box.replaceChildren();
-	if (!ids.length) box.append(el("p", { class: "muted small", text: "No objects in view." }));
+	if (!ids.length) box.append(el("p", { class: "muted small", text: "No objects round the view." }));
 	for (const d of ids) {
 		const row = displaceRow(d, seen.get(d), "displace-");
 		row.addEventListener("click", e => { if (!e.target.closest("input,button")) selectObject(d); });
@@ -1366,13 +1503,13 @@ function renderDisplace() {
 }
 // ---- Objects mode: pick an object on the map, set its weight (HB-0745) ---------------------------------------
 const reachPx = () => (state.look.object_reach == null ? 0.05 : state.look.object_reach) * TILE;   // the press band (look.object_reach)
-function footprintTiles(o) { const r = state.region; return (o.footprint == null ? [[0, 0]] : o.footprint).map(([dx, dy]) => [o.x + dx - r.x0, o.y + dy - r.y0]); }
+function footprintTiles(o) { return (o.footprint == null ? [[0, 0]] : o.footprint).map(([dx, dy]) => [o.x + dx, o.y + dy]); }
 function objectAt(px, py) {
 	// the object whose art covers the pixel, else the one whose footprint holds its tile
-	const r = state.region; if (!r) return null;
-	const i = GrassSim.info(px, py); if (!i) return null;
-	if (i.object) return i.object;
-	for (const o of r.objects) if (footprintTiles(o).some(([tx, ty]) => tx === Math.floor(px / TILE) && ty === Math.floor(py / TILE))) return o;
+	if (!state.region) return null;
+	const o = GrassSim.coverAt(px, py); if (o) return o;
+	const tx = Math.floor(px / TILE), ty = Math.floor(py / TILE);
+	for (const c of GrassSim.objectsIn({ x0: px, y0: py, x1: px + 1, y1: py + 1 })) if (footprintTiles(c).some(([x, y]) => x === tx && y === ty)) return c;
 	return null;
 }
 function selectObject(d, fromMap) {
@@ -1386,12 +1523,13 @@ function renderObjPanel(seen) {
 	box.replaceChildren();
 	const d = state.selObject;
 	if (d == null) { box.append(el("p", { class: "muted small", text: "Objects mode: hover an object to see its footprint, click to select it and set its Displace weight." })); return; }
-	const placements = (state.region ? state.region.objects : []).filter(o => o.d === d);
+	const placements = windowObjects().filter(o => o.d === d);
 	const category = placements.length ? placements[0].category : (seen && seen.get(d));
-	box.append(displaceRow(d, category, "objsel-", placements.length + " placement" + (placements.length === 1 ? "" : "s") + " in view"));
+	box.append(displaceRow(d, category, "objsel-", placements.length + " placement" + (placements.length === 1 ? "" : "s") + " round the view"));
 }
 function drawObjectHud(g, s) {
-	const r = state.region;
+	const [tx0, ty0, tx1, ty1] = viewTiles();
+	const shown = GrassSim.objectsIn({ x0: tx0 * TILE, y0: ty0 * TILE, x1: tx1 * TILE, y1: ty1 * TILE });
 	const tileRect = (tx, ty, grow) => [view.ox + tx * TILE * s - grow * s, view.oy + ty * TILE * s - grow * s, TILE * s + 2 * grow * s, TILE * s + 2 * grow * s];
 	const paint = (o, fill, stroke, width) => {
 		for (const [tx, ty] of footprintTiles(o)) {
@@ -1402,9 +1540,9 @@ function drawObjectHud(g, s) {
 	};
 	if (state.selObject != null) {
 		g.setLineDash([4, 4]); g.strokeStyle = "rgba(70,200,255,0.6)"; g.lineWidth = 1;
-		for (const o of r.objects) if (o.d === state.selObject) for (const [tx, ty] of footprintTiles(o)) { const q = tileRect(tx, ty, reachPx()); g.strokeRect(q[0] + 0.5, q[1] + 0.5, q[2] - 1, q[3] - 1); }
+		for (const o of shown) if (o.d === state.selObject) for (const [tx, ty] of footprintTiles(o)) { const q = tileRect(tx, ty, reachPx()); g.strokeRect(q[0] + 0.5, q[1] + 0.5, q[2] - 1, q[3] - 1); }
 		g.setLineDash([]);
-		for (const o of r.objects) if (o.d === state.selObject) paint(o, "rgba(70,200,255,0.28)", "#46c8ff", 2);
+		for (const o of shown) if (o.d === state.selObject) paint(o, "rgba(70,200,255,0.28)", "#46c8ff", 2);
 	}
 	if (state.hoverObj) paint(state.hoverObj, "rgba(255,200,60,0.25)", "#ffc83c", 1.5);
 }
@@ -1438,6 +1576,7 @@ async function poll() {
 		const h = await api("/api/health");
 		if (state.scripts == null) { state.scripts = h.scripts; state.style = h.style; }
 		if (h.revision !== state.store.revision && !state.writing && !state.saving) { await refreshStore(); await loadList(); setStatus("painted_grass.json changed on disk - picked up"); }
+		if (JSON.stringify(h.looks) !== JSON.stringify(state.shared.stamp) && !state.sharedBusy) { await refreshShared(); }
 		if (h.style !== state.style) { state.style = h.style; $("style").href = "style.css?v=" + h.style; }
 		if (h.scripts !== state.scripts && $("banner").hidden) {
 			$("banner").hidden = false;
@@ -1455,15 +1594,18 @@ async function poll() {
 	Object.assign(state.store, s.store);
 	state.reviewed = new Set(s.reviewed || []);
 	state.list = s.list;
-	applyLook(s.store.look || {});
+	await loadShared();
+	const S = state.shared;
+	applyLook(S.present ? S.presets[S.active].look : s.store.look || {});   // the file's active preset, else painted_grass.json's look
 	markLookClean();
+	if (S.error) setStatus("shared look file: " + S.error, "error");
 	$("map").replaceChildren(...s.maps.map(m => el("option", { value: m, text: m })));
 	let place = null;
-	try { place = JSON.parse(localStorage.getItem("grass_painter.place")); } catch (e) { /* blocked */ }
-	if (!place || !s.maps.includes(place.map)) place = { map: s.maps.includes("afarm") ? "afarm" : s.maps[0], x: 38, y: 84 };
+	try { place = JSON.parse(localStorage.getItem(PLACE_KEY)); } catch (e) { /* blocked */ }
+	if (!place || !(s.maps.includes(place.map) || place.map === UNPLACED_MAP)) place = { map: s.maps.includes("afarm") ? "afarm" : s.maps[0], x: 38, y: 84 };
 	renderQueue(); refreshCounts();
 	setStatus("world: " + s.world);
-	await loadRegion(place, true);
+	await loadMap(place);
 	requestAnimationFrame(tick);
 	setInterval(poll, POLL_MS);
 	poll();

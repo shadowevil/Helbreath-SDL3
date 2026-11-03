@@ -1,0 +1,28 @@
+{
+  "id": "HB-0825",
+  "summary": "Bald grass patches get a sparse sprinkle of small tufts instead of bare ground",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    4,
+    7
+  ],
+  "author": "user",
+  "created": "2026-11-01T14:58:26Z",
+  "updated": "2026-11-01T14:58:26Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [],
+    "blocked_by": [
+      "HB-0822",
+      "HB-0824"
+    ],
+    "relates_to": [
+      "HB-0816"
+    ]
+  },
+  "body": "User, 2026-11-01: \"I also think we should avoid empty patches of grass. Where the empty patches would be today, we should sprinkle with smaller pieces, and spaced out, of grass instead of leaving them empty.\"\n\nToday a bald patch is bare ground except `stray_blades` (one or two short blades, only near the patch edge: sim.js ~line 591, `bald.near`). Wanted: the whole bald interior sprinkled with smaller, spaced-out tufts, so no patch reads empty.\n\nFlow (as HB-0816): prototype in the grass painter (sim.js) with its own slider(s), the user approves the look, then port to the client bit for bit (grass_bake). Sequenced after HB-0824 (painter) and HB-0822 (client bake), which are in the same files now.\n"
+}

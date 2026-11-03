@@ -62,6 +62,14 @@ bar look (segments, vertical) is a new mode of this piece, with its own draw pat
 - The layout is measured once; never call `measure_progress_bar` per row per frame.
 - A readout uses a font; pass the dialog-density label face (`ctx.dialog_font_label`).
 
+## Craft progress (HB-0836)
+
+A timed craft's bar (cooking, brewing) is `craft_progress` (`ui_layout.h`): `draw(target, bar, label_font, running,
+crafts_left, elapsed_seconds, total_seconds, left_key)` clamps elapsed / total, rebuilds the "n left" label from the
+lang template `left_key` only when the count changes, and draws it in `craft_bar_palette` (the mastery colours under a
+neutral name) with no sub line (`no_sub_progress`). The owner measures the bar once, as above. Users: the cooking and
+alchemy windows. `running` false draws the bar empty and unlabelled.
+
 ## Meter row (HB-0772)
 
 A list whose every row holds the same bar (a name over or beside a mastery bar) measures it once: `meter_row` holds

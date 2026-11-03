@@ -426,6 +426,9 @@
     <ClCompile Include="in_game_screen_fishing.cpp">
       <Filter>helbreath\screens\in_game</Filter>
     </ClCompile>
+    <ClCompile Include="in_game_screen_herbs.cpp">
+      <Filter>helbreath\screens\in_game</Filter>
+    </ClCompile>
     <ClCompile Include="in_game_screen_grass.cpp">
       <Filter>helbreath\screens\in_game</Filter>
     </ClCompile>
@@ -487,6 +490,9 @@
     <ClCompile Include="in_game_screen_agent.cpp">
       <Filter>helbreath\screens\in_game</Filter>
     </ClCompile>
+    <ClCompile Include="agent_widget_controls.cpp">
+      <Filter>application\testing</Filter>
+    </ClCompile>
     <ClCompile Include="in_game_screen_audio.cpp">
       <Filter>helbreath\screens\in_game</Filter>
     </ClCompile>
@@ -499,13 +505,22 @@
     <ClCompile Include="in_game_screen_object_editor.cpp">
       <Filter>helbreath\screens\in_game</Filter>
     </ClCompile>
+    <ClCompile Include="in_game_screen_grass_look.cpp">
+      <Filter>helbreath\screens\in_game</Filter>
+    </ClCompile>
     <ClCompile Include="object_editor_dialog.cpp">
+      <Filter>helbreath\dialogs\debug</Filter>
+    </ClCompile>
+    <ClCompile Include="grass_look_dialog.cpp">
       <Filter>helbreath\dialogs\debug</Filter>
     </ClCompile>
     <ClCompile Include="object_footprint_overrides.cpp">
       <Filter>helbreath\dialogs\debug</Filter>
     </ClCompile>
     <ClCompile Include="object_pivot_overrides.cpp">
+      <Filter>helbreath\dialogs\debug</Filter>
+    </ClCompile>
+    <ClCompile Include="grass_look_presets.cpp">
       <Filter>helbreath\dialogs\debug</Filter>
     </ClCompile>
     <ClCompile Include="object_placements.cpp">
@@ -578,6 +593,9 @@
       <Filter>helbreath\screens\in_game</Filter>
     </ClCompile>
     <ClCompile Include="in_game_screen_cooking.cpp">
+      <Filter>helbreath\screens\in_game</Filter>
+    </ClCompile>
+    <ClCompile Include="in_game_screen_alchemy.cpp">
       <Filter>helbreath\screens\in_game</Filter>
     </ClCompile>
     <ClCompile Include="in_game_screen_placement.cpp">
@@ -668,6 +686,9 @@
     <ClCompile Include="splash_screen.cpp">
       <Filter>helbreath\screens</Filter>
     </ClCompile>
+    <ClCompile Include="hardware_cursor.cpp">
+      <Filter>engine\sprites</Filter>
+    </ClCompile>
     <ClCompile Include="sprite.cpp">
       <Filter>engine\sprites</Filter>
     </ClCompile>
@@ -684,6 +705,9 @@
       <Filter>helbreath\dialogs\shop</Filter>
     </ClCompile>
     <ClCompile Include="cooking_dialog.cpp">
+      <Filter>helbreath\dialogs\character</Filter>
+    </ClCompile>
+    <ClCompile Include="alchemy_dialog.cpp">
       <Filter>helbreath\dialogs\character</Filter>
     </ClCompile>
     <ClCompile Include="path_choice_dialog.cpp">
@@ -847,6 +871,9 @@
     <ClInclude Include="agent_widget.h">
       <Filter>application\testing</Filter>
     </ClInclude>
+    <ClInclude Include="agent_widget_controls.h">
+      <Filter>application\testing</Filter>
+    </ClInclude>
     <ClInclude Include="ambient_director.h">
       <Filter>helbreath\world\atmosphere</Filter>
     </ClInclude>
@@ -952,10 +979,16 @@
     <ClInclude Include="object_editor_dialog.h">
       <Filter>helbreath\dialogs\debug</Filter>
     </ClInclude>
+    <ClInclude Include="grass_look_dialog.h">
+      <Filter>helbreath\dialogs\debug</Filter>
+    </ClInclude>
     <ClInclude Include="object_footprint_overrides.h">
       <Filter>helbreath\dialogs\debug</Filter>
     </ClInclude>
     <ClInclude Include="object_pivot_overrides.h">
+      <Filter>helbreath\dialogs\debug</Filter>
+    </ClInclude>
+    <ClInclude Include="grass_look_presets.h">
       <Filter>helbreath\dialogs\debug</Filter>
     </ClInclude>
     <ClInclude Include="object_placements.h">
@@ -1172,6 +1205,9 @@
       <Filter>helbreath\dialogs\shop</Filter>
     </ClInclude>
     <ClInclude Include="cooking_dialog.h">
+      <Filter>helbreath\dialogs\character</Filter>
+    </ClInclude>
+    <ClInclude Include="alchemy_dialog.h">
       <Filter>helbreath\dialogs\character</Filter>
     </ClInclude>
     <ClInclude Include="item_use_state.h">
@@ -1468,6 +1504,9 @@
     </ClInclude>
     <ClInclude Include="splash_screen.h">
       <Filter>helbreath\screens</Filter>
+    </ClInclude>
+    <ClInclude Include="hardware_cursor.h">
+      <Filter>engine\sprites</Filter>
     </ClInclude>
     <ClInclude Include="sprite.h">
       <Filter>engine\sprites</Filter>

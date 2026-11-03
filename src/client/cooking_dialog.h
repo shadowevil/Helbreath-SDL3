@@ -108,13 +108,11 @@ namespace hb::client
 		static constexpr int footer_row_gap = 6;
 		static constexpr int button_gap = 6;
 		static constexpr int field_w = 56;
-		static constexpr int field_h = 20;
 		static constexpr std::string_view input_separator = "   "; // between two inputs on a card's line
 		static constexpr double full_opacity = 1.0;                 // the inputs line never fades
 		static constexpr int count_min = 1;
 		static constexpr int count_max = hb::shared::net::cook_count_max; // the wire's cap
 		static constexpr int no_recipe = -1;
-		static constexpr int not_cooking = -1;   // the bar's craft-count key while no batch runs
 		static constexpr int no_countdown = -1;  // the despawn button's key outside the tail
 		static constexpr int despawn_unbuilt = -2; // no label built yet
 		static constexpr int unbuilt = -1;
@@ -157,8 +155,7 @@ namespace hb::client
 		// footer text and geometry, rebuilt on change
 		rect m_placed_footer{};
 		bool m_footer_placed = false;
-		int m_bar_crafts = -1;
-		std::string m_bar_label;
+		craft_progress m_progress;
 		int m_despawn_seconds = despawn_unbuilt;
 		std::string m_despawn_label;
 		int m_chance_percent = unbuilt;

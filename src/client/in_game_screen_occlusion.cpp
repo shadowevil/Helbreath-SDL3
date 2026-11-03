@@ -91,8 +91,10 @@ namespace hb::client
 		{
 			return false;
 		}
+		// HB-0828: down through the world layer's bottom overscan, so the art there stamps the roots it covers
+		const int layer_bottom = m_camera.view_height() + renderer::world_overscan_bottom_px;
 		return area.x + area.width + margin > 0 && area.x - margin < m_camera.view_width()
-		       && area.y + area.height + margin > 0 && area.y - margin < m_camera.view_height();
+		       && area.y + area.height + margin > 0 && area.y - margin < layer_bottom;
 	}
 
 	bool in_game_screen::rects_overlap(const rect& a, const rect& b)

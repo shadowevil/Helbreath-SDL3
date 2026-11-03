@@ -1,564 +1,411 @@
 "use strict";
-// The blade-of-grass simulation (HB-0741). The stages split the way a client pass would:
-//   setArea   - once per area: the ground, the objects drawn in the client's order, and the OCCLUDER ROW buffer
-//               (each pixel holds the depth row of the front-most object drawn there; -1 = bare ground).
-//   setMasks / updateTiles - the per-pixel grass mask from the per-tile-id masks (a stroke updates only its tile ids).
-//   bake      - per TILE CELL: the blade roots (sampled from the mask, never on a footprint tile); a stroke rebakes only
-//               the cells it touched, as a client chunk bake would.
-//   frame     - every frame: sway each blade in the clip, write its pixels with a depth test, composite over the world.
+// The blade-of-grass simulation's page half (HB-0741, HB-0826). The bake lives in grass_core.js; this file holds:
+//   the map     - every tile cell, every object (bucketed per chunk) and the per-tile-id masks of the WHOLE map: the editor
+//                 pans anywhere, and its ground / world art is drawn per chunk from the tile atlas on demand.
+//   the window  - WINDOW_CHUNKS x WINDOW_CHUNKS client chunks (8 x 8 tiles each) round the view: the only grass baked and
+//                 held. As the view moves, chunks entering it bake on Web Workers (nearest the view's centre first) and
+//                 chunks leaving it are freed. A chunk keeps drawing its last bake until the new one lands, so a look
+//                 change or a stroke never blanks grass that is already there.
+//   frame       - every frame: sway each blade in the clip, write its pixels with a depth test, composite over the world.
 //
 // The depth rule mirrors the client (read only; cited in README.md):
 //   draw order   band, tile_y, tile_x                          in_game_screen_world_draw.cpp:568-579
 //   object row   tile_y + 0.5 (depth_tile_center_row)          in_game_screen_lighting.cpp:1021-1022, in_game_screen.h:999
-//   large object per tile column: tile_y + front_dy[col] + 0.5 in_game_screen_occlusion.cpp:102-173, 212-224
-//                front_dy = the front-most footprint tile in that column, else the nearest column's (tie: nearer front)
 //   subject row  world_y / 32 (a light's own row)              in_game_screen_lighting.cpp:112-116
 //   hidden when  the stamp's row is nearer (greater) than the subject's row
 const GrassSim = (() => {
-	const TILE = 32;
-	const DEPTH_TILE_CENTER_ROW = 0.5;      // in_game_screen.h:999
-	const COLUMN_DEPTH_MAX_COLUMNS = 64;    // renderer.h:107
-	const STAMP_ALPHA_MIN = 1;              // any covered pixel stamps (the silhouette)
-	const NO_OCCLUDER = -1;
-	const EDGE_BLUR_RADIUS = 3;             // px: how far in from the mask edge a blade reaches full height and density
-	const SUN_FILL = [255, 244, 202], MOON_FILL = [56, 68, 100];   // light_painter/preview.js:19 (the client's fills)
-	const NIGHT_AMOUNT = 0.8;
-	const STRETCH_SOURCE_SHARE = 0.4;       // "stretch source": the blade is the 40% of pixels above the root, stretched up
-	const WIND_WAVE_X = 0.045, WIND_WAVE_Y = 0.02;    // per world px: neighbours share the wave's phase
-	// a gust is a narrow band travelling along the wind: ~480 px apart, ~70 px/s at speed 1
-	const GUST_RATE = 0.9, GUST_X = 0.012, GUST_Y = 0.005, GUST_SHARPNESS = 5;
-	const FLUTTER_RATE = 2.7, FLUTTER_SHARE = 0.18;
-	// flicker: a few blades twitch fast for a moment now and then
-	const FLICKER_SHARE = 0.3, FLICKER_SLOW = 0.8, FLICKER_FAST = 15, FLICKER_POW = 14, FLICKER_PX = 1.6;
-	const TUFT_AMP_LOW = 0.6, TUFT_AMP_HIGH = 1.4;      // per-tuft sway amplitude
-	const TUFT_FLATTEN = 0.55;                           // a tuft's root spread is squashed in y (the ground is seen at a slant)
-	const TUFT_CENTRE_TALL = 0.35;                       // blades at the tuft's centre stand this much taller than its rim
-	const FAN_PX = 3.2, LEAN_JITTER = 0.9, TUFT_LEAN = 0.9;
-	const DECAL_CATEGORY = 4, TREE_CATEGORY = 1;         // footprint_data.py:52 CATEGORY_NAMES
-	const MAX_BLADE_PX = 12, MAX_SWAY_PX = 16;   // how far a blade can reach out of its cell: the clip is grown by this
-	const MAX_TUFT_RADIUS = 5;                   // px: a root may sit this far from its tuft's cell
-	// patchiness: a smooth, periodic value-noise field in WORLD px, seeded per map
-	const NOISE_PERIOD = 256;
-	const CLUMP_LOW = 0.32, CLUMP_HIGH = 0.68, CLUMP_GAIN = 1.8;   // the noise band that turns sparse -> dense
-	const TUFT_HEIGHT_LOW = 0.65, TUFT_HEIGHT_HIGH = 1.2;           // tufts stand a little taller than the sparse ground
-	// variation (HB-0812, mirrored by the client's grass_bake.cpp): look.variation, every swing 0 = the unvaried look
-	const NO_VARIATION = { meadow_size: 256, meadow_height: 0, meadow_fullness: 0, height_skew: 0, tuft_variance: 0, blade_spread: 0 };
-	const MEADOW_SALT = 7001;             // one meadow field shared by every pass (a tall area is tall for all of them)
-	const MEADOW_CONTRAST = 1.6;          // the raw noise sits mostly within +-0.6 of its mean: stretched toward +-1
-	const MEADOW_HEIGHT_GAIN = 0.6;       // meadow_height 1: an area stands 0.4x .. 1.6x
-	const MEADOW_COUNT_GAIN = 0.6;        // meadow_fullness 1: tufts hold 0.4x .. 1.6x blades, and the sparse end loses its sites
-	const SKEW_SHORTEN = 0.65, SKEW_POW = 4;   // height_skew 1: most tufts drop toward 0.35x; only the top of u^4 stays tall
-	const LONE_SHARE = 0.4, BIG_GAIN = 1.5;    // tuft_variance 1: 40 % of tufts are one blade, the rest up to 2.5x blades and spread
-	const SPREAD_GAIN = 0.7;              // blade_spread 1: a blade stands 0.3x .. 1.7x its tuft's height
+	const { TILE, NO_OCCLUDER, DEPTH_TILE_CENTER_ROW, SUN_FILL, MOON_FILL, NIGHT_AMOUNT, GUST_RATE, GUST_SHARPNESS, FLUTTER_RATE,
+		FLUTTER_SHARE, FLICKER_SLOW, FLICKER_FAST, FLICKER_POW, FLICKER_PX, DECAL_CATEGORY, MAX_BLADE_PX, MIN_BLADE_CAP_PX, MAX_SWAY_PX, MAX_TUFT_RADIUS,
+		CHUNK_TILES, CHUNK_PX, DENSE_BIT } = GrassCore.K;
+	// 4 x 4 chunks = 32 x 32 tiles: under the 35 x 35 cap (HB-0826), and with the view's centre kept 11.25 .. 20.75 tiles in
+	// (WINDOW_SLACK), it always holds the game view's 640 x 640 px follow clip plus a blade's reach round it
+	const WINDOW_CHUNKS = 4, WINDOW_PX = WINDOW_CHUNKS * CHUNK_PX, WINDOW_MASK = WINDOW_PX - 1, WINDOW_SHIFT = Math.log2(WINDOW_PX);
+	const WINDOW_SLACK_TILES = 0.75;   // the window moves only when the centre leaves the middle chunk span by this much
+	// a moving view leads the window: LEAD_SECONDS of the pan ahead, at most LEAD_MAX_TILES; below VELOCITY_MIN_TILES / s
+	// the window stays put while the centre is still inside its span (no flicker from a slow drag)
+	const LEAD_SECONDS = 0.8, LEAD_MAX_TILES = 6, VELOCITY_MIN_TILES = 2, VELOCITY_SMOOTH_S = 0.25;
+	const MAX_WORKERS = 6, WORKER_SPARE_CORES = 2;   // leave the page's own thread and one more core free
+	const MAX_CACHED_CANVASES = 192;   // ground / world chunk canvases kept for the editor (256 KB each)
 
-	// ---- deterministic hash: a root never moves when the page reloads or another tile is repainted ----
-	function hash(x, y, salt) {
-		let h = (x * 374761393 + y * 668265263 + salt * 2147483647) | 0;
-		h = Math.imul(h ^ (h >>> 13), 1274126177);
-		h ^= h >>> 16;
-		return (h >>> 0) / 4294967296;
-	}
-	function mapSeed(name) {   // FNV-1a of the map name: the same map always gets the same clumps
-		let h = 2166136261;
-		for (let i = 0; i < name.length; i++) h = Math.imul(h ^ name.charCodeAt(i), 16777619);
-		return (h >>> 0) % 1000003;
-	}
-	function lattice(ix, iy, seed) {
-		const wrap = (v) => ((v % NOISE_PERIOD) + NOISE_PERIOD) % NOISE_PERIOD;   // periodic: the field tiles
-		return hash(wrap(ix), wrap(iy), seed);
-	}
-	function valueNoise(x, y, seed) {
-		const ix = Math.floor(x), iy = Math.floor(y), fx = x - ix, fy = y - iy;
-		const sx = fx * fx * (3 - 2 * fx), sy = fy * fy * (3 - 2 * fy);
-		const a = lattice(ix, iy, seed), b = lattice(ix + 1, iy, seed), c = lattice(ix, iy + 1, seed), d = lattice(ix + 1, iy + 1, seed);
-		const top = a + (b - a) * sx, bottom = c + (d - c) * sx;
-		return top + (bottom - top) * sy;
-	}
-	function clumpAt(wx, wy, size, seed) {   // 0 sparse .. 1 dense: two octaves, the second at half the size
-		const n = 0.7 * valueNoise(wx / size, wy / size, seed) + 0.3 * valueNoise(wx * 2 / size, wy * 2 / size, seed + 17);
-		const t = Math.min(1, Math.max(0, (n - CLUMP_LOW) / (CLUMP_HIGH - CLUMP_LOW)));
-		return t * t * (3 - 2 * t);
-	}
-	function meadowAt(wx, wy, size, seed) {   // -1 short / sparse .. +1 tall / full: a slow field a few tiles across
-		const n = 0.7 * valueNoise(wx / size, wy / size, seed) + 0.3 * valueNoise(wx * 2 / size, wy * 2 / size, seed + 3);
-		return Math.min(1, Math.max(-1, (n - 0.5) * 2 * MEADOW_CONTRAST));
-	}
+	const M = { ready: false };   // the map
+	const chunks = new Map();      // chunk key -> the chunk (held: in the window)
+	let VERSION = 0;   // bumped by every change to what a frame draws from: a still page can skip a redraw (HB-0824)
+	let seq = 0;       // bake request counter: a chunk drawing an older bake than it wants is re-queued
+	const keyOf = (cx, cy) => cy * 65536 + cx;
 
-	// ---- the client's per-column rows for one object (depth_columns_of) ------------------------------
-	function depthColumns(obj) {
-		const f = obj.frame;
-		const firstDx = Math.floor(f.pivot_x / TILE);
-		const count = Math.floor((f.pivot_x + f.w - 1) / TILE) - firstDx + 1;
-		const fp = obj.footprint || [];
-		const out = { firstDx, frontDy: null, large: false };
-		if (count > 1 && fp.length && count <= COLUMN_DEPTH_MAX_COLUMNS) {
-			const front = new Array(count);
-			for (let c = 0; c < count; c++) {
-				const dx = firstDx + c;
-				let best = Infinity, dy = 0;
-				for (const [tx, ty] of fp) {
-					const d = Math.abs(tx - dx);
-					if (d < best || (d === best && ty > dy)) { best = d; dy = ty; }
-				}
-				front[c] = dy;
-			}
-			out.frontDy = front;
-			out.large = front.some((dy) => dy !== 0);
-		}
-		return out;
-	}
-	function rowAt(obj, cols, worldX) {
-		if (!cols.large) return obj.y + DEPTH_TILE_CENTER_ROW;
-		const first = (obj.x + cols.firstDx) * TILE;
-		const c = Math.min(cols.frontDy.length - 1, Math.max(0, Math.floor((worldX - first) / TILE)));   // clamped, as occluder_column_row
-		return obj.y + cols.frontDy[c] + DEPTH_TILE_CENTER_ROW;
-	}
-
-	const S = {};   // the current area
-
-	function pixelsOf(img) {
+	// ---- the map -----------------------------------------------------------------------------------------------------
+	// data: the /api/map answer. atlas: its loaded atlas <img>. frames: display id -> loaded <img> (null = no art).
+	// maskOf(tile id) -> { mask: Uint8Array(1024) 0 / 1 / 2, source: 1 painted | 2 suggested } or null, read when a job is built.
+	const INT16_MAX = 32767;   // a blade's x, y are map px in an Int16Array: up to 1023 tiles a side
+	function setMap(data, atlas, frames, maskOf) {
+		if (data.w * TILE > INT16_MAX || data.h * TILE > INT16_MAX) throw new Error("map " + data.map + " is wider than 1023 tiles: blade px overflow Int16");
+		dropAll();
 		const c = document.createElement("canvas");
-		c.width = img.naturalWidth; c.height = img.naturalHeight;
+		c.width = atlas.naturalWidth; c.height = atlas.naturalHeight;
 		const g = c.getContext("2d", { willReadFrequently: true });
-		g.drawImage(img, 0, 0);
-		return g.getImageData(0, 0, c.width, c.height).data;
-	}
-
-	// area: the /api/area answer. ground: its loaded <img>. frames: display id -> loaded <img>.
-	// opts.decals: "object" (client rule: they stamp and sort like any object) or "ground" (drawn flat, never occlude).
-	function setArea(area, ground, frames, opts) {
-		const W = area.w * TILE, H = area.h * TILE;
-		for (const k of Object.keys(S)) delete S[k];
-		Object.assign(S, { area, W, H, x0: area.x0 * TILE, y0: area.y0 * TILE, seed: mapSeed(area.map) });
-		const gc = document.createElement("canvas");
-		gc.width = W; gc.height = H;
-		const g = gc.getContext("2d", { willReadFrequently: true });
-		g.drawImage(ground, 0, 0);
-		S.groundPx = g.getImageData(0, 0, W, H).data;
-		S.depth = new Float32Array(W * H).fill(NO_OCCLUDER);
-		S.cover = new Int16Array(W * H).fill(-1);
-		S.decalCover = new Uint8Array(W * H);
-		S.blockedTile = new Uint8Array(area.w * area.h);
-		S.objects = [];
-		const world = document.createElement("canvas");
-		world.width = W; world.height = H;
-		const wc = world.getContext("2d");
-		wc.drawImage(ground, 0, 0);
-		const flatDecals = opts.decals === "ground";
-		const order = area.objects.map((o, i) => i);
-		if (flatDecals) order.sort((a, b) => (area.objects[b].category === DECAL_CATEGORY) - (area.objects[a].category === DECAL_CATEGORY) || a - b);
-		for (const i of order) {
-			const obj = area.objects[i], img = frames[obj.d];
-			const cols = depthColumns(obj);
-			S.objects.push({ obj, cols });
-			// the footprint: no roots on a tile the object stands on (no authored entry = its anchor tile)
-			const fp = obj.footprint == null ? [[0, 0]] : obj.footprint;
+		g.drawImage(atlas, 0, 0);
+		const slot = new Map(data.atlas.ids.map((id, i) => [id, i]));
+		Object.assign(M, { ready: true, map: data.map, w: data.w, h: data.h, W: data.w * TILE, H: data.h * TILE, cells: data.cells,
+			objects: data.objects, frames, maskOf, atlas, atlasPx: g.getImageData(0, 0, c.width, c.height).data, atlasW: c.width,
+			columns: data.atlas.columns, slot, chunksX: Math.ceil(data.w / CHUNK_TILES), chunksY: Math.ceil(data.h / CHUNK_TILES),
+			alpha: new Map(), canvases: new Map(), win: null, press: null, overlay: null });
+		data.objects.forEach((o, i) => { o.i = i; o.cols = GrassCore.depthColumns(o); });
+		// per chunk: the objects whose art or footprint touches it, in draw order
+		M.buckets = new Map();
+		M.blocked = new Uint8Array(M.w * M.h);
+		for (const o of data.objects) {
+			const fp = o.footprint == null ? [[0, 0]] : o.footprint;
+			let x0 = (o.x * TILE) + o.frame.pivot_x, y0 = (o.y * TILE) + o.frame.pivot_y, x1 = x0 + o.frame.w, y1 = y0 + o.frame.h;
 			for (const [dx, dy] of fp) {
-				const tx = obj.x + dx - area.x0, ty = obj.y + dy - area.y0;
-				if (tx >= 0 && ty >= 0 && tx < area.w && ty < area.h) S.blockedTile[ty * area.w + tx] = 1;
+				const tx = o.x + dx, ty = o.y + dy;
+				if (o.footprint != null && tx >= 0 && ty >= 0 && tx < M.w && ty < M.h) M.blocked[ty * M.w + tx] = 1;   // no entry = walk-over, blocks nothing (HB-0830)
+				x0 = Math.min(x0, tx * TILE); y0 = Math.min(y0, ty * TILE); x1 = Math.max(x1, (tx + 1) * TILE); y1 = Math.max(y1, (ty + 1) * TILE);
 			}
-			if (!img) continue;
-			const left = (obj.x - area.x0) * TILE + obj.frame.pivot_x, top = (obj.y - area.y0) * TILE + obj.frame.pivot_y;
-			wc.drawImage(img, left, top);
-			const px = pixelsOf(img), fw = obj.frame.w, fh = obj.frame.h;
-			const isDecal = obj.category === DECAL_CATEGORY;
-			for (let y = 0; y < fh; y++) {
-				const ay = top + y;
-				if (ay < 0 || ay >= H) continue;
-				for (let x = 0; x < fw; x++) {
-					const ax = left + x;
-					if (ax < 0 || ax >= W || px[(y * fw + x) * 4 + 3] < STAMP_ALPHA_MIN) continue;
-					const p = ay * W + ax;
-					if (isDecal) S.decalCover[p] = 1;
-					if (isDecal && flatDecals) continue;
-					S.depth[p] = rowAt(obj, cols, S.x0 + ax);   // back to front: the pixel keeps the visible row
-					S.cover[p] = S.objects.length - 1;
-				}
+			o.rect = { x0, y0, x1, y1 };
+			const cx0 = Math.max(0, Math.floor(x0 / CHUNK_PX)), cx1 = Math.min(M.chunksX - 1, Math.floor((x1 - 1) / CHUNK_PX));
+			const cy0 = Math.max(0, Math.floor(y0 / CHUNK_PX)), cy1 = Math.min(M.chunksY - 1, Math.floor((y1 - 1) / CHUNK_PX));
+			for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0; cx <= cx1; cx++) {
+				const k = keyOf(cx, cy);
+				if (M.buckets.has(k)) M.buckets.get(k).push(o); else M.buckets.set(k, [o]);
 			}
 		}
-		S.world = world;
-		S.mask = new Uint8Array(W * H);
-		S.dense = new Uint8Array(W * H);   // the painted Dense layer (only where the pixel is also grass)
-		S.interior = new Float32Array(W * H);
-		S.cells = new Array(area.w * area.h).fill(null);
-		S.dirtyCells = new Set();
-		S.overlay = null;
+		M.depth = new Float32Array(WINDOW_PX * WINDOW_PX).fill(NO_OCCLUDER);   // the window's occluder rows, toroidal
+		G.depthDirty = "all";
+		VERSION++;
 	}
-
-	// maskOf(tileId) -> { mask: Uint8Array(1024), source: 1 painted | 2 suggested } or null
-	function writeCells(cellList, maskOf) {
-		const { area, W } = S;
-		for (const ci of cellList) {
-			const tx = ci % area.w, ty = (ci / area.w) | 0, entry = maskOf(area.cells[ci]);
+	// the objects whose art or footprint touches the map px rect, in draw order
+	function objectsIn(r) {
+		if (!M.ready) return [];
+		const seen = new Set(), out = [];
+		const cx0 = Math.max(0, Math.floor(r.x0 / CHUNK_PX)), cx1 = Math.min(M.chunksX - 1, Math.floor((r.x1 - 1) / CHUNK_PX));
+		const cy0 = Math.max(0, Math.floor(r.y0 / CHUNK_PX)), cy1 = Math.min(M.chunksY - 1, Math.floor((r.y1 - 1) / CHUNK_PX));
+		for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0; cx <= cx1; cx++) {
+			for (const o of M.buckets.get(keyOf(cx, cy)) || []) {
+				if (seen.has(o.i) || o.rect.x1 <= r.x0 || o.rect.x0 >= r.x1 || o.rect.y1 <= r.y0 || o.rect.y0 >= r.y1) continue;
+				seen.add(o.i); out.push(o);
+			}
+		}
+		return out.sort((a, b) => a.i - b.i);
+	}
+	// the draw order of a list already in map order: flat decals first (they never occlude), else as placed
+	function drawOrder(list) {
+		if (M.decals !== "ground") return list;
+		return list.filter(o => o.category === DECAL_CATEGORY).concat(list.filter(o => o.category !== DECAL_CATEGORY));
+	}
+	// the atlas byte index of map px (x, y)'s ground, -1 = no art there
+	function groundIndex(x, y) {
+		if (!M.ready || x < 0 || y < 0 || x >= M.W || y >= M.H) return -1;
+		const s = M.slot.get(M.cells[((y / TILE) | 0) * M.w + ((x / TILE) | 0)]);
+		if (s === undefined) return -1;
+		return (((((s / M.columns) | 0) * TILE) + (y % TILE)) * M.atlasW + (s % M.columns) * TILE + (x % TILE)) * 4;
+	}
+	const BLACK_OPAQUE = [0, 0, 0, 255];   // a tile with no art: the area ground's fill
+	// RGBA of a map tile rect (tiles), as the area ground would hold it
+	function groundOf(tx0, ty0, w, h) {
+		const W = w * TILE, out = new Uint8ClampedArray(W * h * TILE * 4);
+		for (let ty = 0; ty < h; ty++) for (let tx = 0; tx < w; tx++) {
+			const s = M.slot.get(M.cells[(ty0 + ty) * M.w + tx0 + tx]);
 			for (let y = 0; y < TILE; y++) {
-				const row = (ty * TILE + y) * W + tx * TILE;
-				for (let x = 0; x < TILE; x++) {
-					const v = entry ? entry.mask[y * TILE + x] : 0;   // 0 bare, 1 grass, 2 grass + Dense
-					S.mask[row + x] = v ? entry.source : 0;
-					S.dense[row + x] = v === 2 ? 1 : 0;
-				}
+				const o = ((ty * TILE + y) * W + tx * TILE) * 4;
+				if (s === undefined) { for (let x = 0; x < TILE; x++) out.set(BLACK_OPAQUE, o + x * 4); continue; }
+				const a = ((((s / M.columns) | 0) * TILE + y) * M.atlasW + (s % M.columns) * TILE) * 4;
+				out.set(M.atlasPx.subarray(a, a + TILE * 4), o);
 			}
-		}
-	}
-	function blurInterior() {
-		const { W, H, mask } = S;
-		let a = new Float32Array(W * H);
-		for (let i = 0; i < mask.length; i++) a[i] = mask[i] ? 1 : 0;
-		for (let pass = 0; pass < 2; pass++) a = boxBlur(a, W, H, EDGE_BLUR_RADIUS);
-		S.interior = a;
-	}
-	// the edge blur for one edited cell: two box passes of EDGE_BLUR_RADIUS reach REACH px, so the cell plus REACH
-	// changes, and its exact value needs REACH more px around it. Clamped at the area's edge exactly like boxBlur,
-	// so the result is identical to a whole-area blurInterior.
-	const BLUR_PASSES = 2, BLUR_REACH = BLUR_PASSES * EDGE_BLUR_RADIUS;
-	function blurWindow(ci) {
-		const { W, H, area, mask } = S;
-		const tx = ci % area.w, ty = (ci / area.w) | 0;
-		const ox0 = Math.max(0, tx * TILE - BLUR_REACH), oy0 = Math.max(0, ty * TILE - BLUR_REACH);
-		const ox1 = Math.min(W, (tx + 1) * TILE + BLUR_REACH), oy1 = Math.min(H, (ty + 1) * TILE + BLUR_REACH);
-		const wx0 = Math.max(0, ox0 - BLUR_REACH), wy0 = Math.max(0, oy0 - BLUR_REACH);
-		const wx1 = Math.min(W, ox1 + BLUR_REACH), wy1 = Math.min(H, oy1 + BLUR_REACH);
-		const w = wx1 - wx0, h = wy1 - wy0;
-		let a = new Float32Array(w * h);
-		for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) a[y * w + x] = mask[(wy0 + y) * W + wx0 + x] ? 1 : 0;
-		for (let pass = 0; pass < BLUR_PASSES; pass++) a = boxBlur(a, w, h, EDGE_BLUR_RADIUS);
-		for (let y = oy0; y < oy1; y++) for (let x = ox0; x < ox1; x++) S.interior[y * W + x] = a[(y - wy0) * w + x - wx0];
-	}
-	function setMasks(maskOf) {
-		const all = S.area.cells.map((t, i) => i);
-		writeCells(all, maskOf);
-		blurInterior();
-		for (const ci of all) S.dirtyCells.add(ci);
-		S.overlay = null;
-	}
-	// a stroke: only the cells holding these tile ids change; their neighbours rebake too (the edge fade crosses cells)
-	function updateTiles(ids, maskOf) {
-		const { area } = S, want = new Set(ids), touched = [];
-		area.cells.forEach((t, i) => { if (want.has(t)) touched.push(i); });
-		if (!touched.length) return 0;
-		writeCells(touched, maskOf);
-		if (S.tintDirty) for (const ci of touched) S.tintDirty.add(ci);
-		// only where the edit can reach; when a common tile id covers much of the area, one whole blur is cheaper
-		if (touched.length > area.w * area.h / 4) blurInterior(); else for (const ci of touched) blurWindow(ci);
-		for (const ci of touched) {
-			const tx = ci % area.w, ty = (ci / area.w) | 0;
-			for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
-				const nx = tx + dx, ny = ty + dy;
-				if (nx >= 0 && ny >= 0 && nx < area.w && ny < area.h) S.dirtyCells.add(ny * area.w + nx);
-			}
-		}
-		S.overlay = null;
-		return touched.length;
-	}
-
-	// a separable box blur with edge clamping. The vertical pass walks rows with one running sum per column (cache
-	// friendly); each column's sum sees the same values in the same order as a column walk, so the result is the same.
-	function boxBlur(src, W, H, r) {
-		const tmp = new Float32Array(W * H), out = new Float32Array(W * H), n = 2 * r + 1;
-		for (let y = 0; y < H; y++) {
-			const row = y * W;
-			let acc = 0;
-			for (let x = -r; x <= r; x++) acc += src[row + (x < 0 ? 0 : x > W - 1 ? W - 1 : x)];
-			for (let x = 0; x < W; x++) {
-				tmp[row + x] = acc / n;
-				const a = x + r + 1, b = x - r;
-				acc += src[row + (a > W - 1 ? W - 1 : a)] - src[row + (b < 0 ? 0 : b)];
-			}
-		}
-		const acc = new Float64Array(W);
-		for (let y = -r; y <= r; y++) { const row = (y < 0 ? 0 : y > H - 1 ? H - 1 : y) * W; for (let x = 0; x < W; x++) acc[x] += tmp[row + x]; }
-		for (let y = 0; y < H; y++) {
-			const row = y * W, a = y + r + 1, b = y - r, ra = (a > H - 1 ? H - 1 : a) * W, rb = (b < 0 ? 0 : b) * W;
-			for (let x = 0; x < W; x++) { out[row + x] = acc[x] / n; acc[x] += tmp[ra + x] - tmp[rb + x]; }
 		}
 		return out;
 	}
-
-	// ---- bake: the roots, per tile cell ----------------------------------------------------------------
-	// Grass grows in TUFTS. Tuft sites sit on a jittered world-space grid pass.spacing px apart; a site belongs to the
-	// tile cell holding its centre. pass.density (the 0-100 "Grass density" setting) keeps a site where the site's
-	// fixed hash is below the threshold, so lowering it removes whole tufts and never reshuffles the ones that stay.
-	// The patchiness field drives placement (dense patches keep more sites) and tuft size (dense patches grow fuller
-	// tufts); the gaps between tufts show bare ground.
-	// Passes (user, 2026-10-23): look.passes is a list of parameter blocks (normal, high density, ...). Each pass bakes
-	// its own tufts with its own density, tufts, heights, sway, flicker and patchiness field (its seed offset), and may
-	// grow only on the painted Dense layer. All passes land in the same per-cell blade list, so they draw together in
-	// one depth-tested pass: the cost follows the total blade count, not the number of passes.
-	function rootAllowed(x, y, opts, dense) {
-		const { W, H, area } = S;
-		if (x < 0 || y < 0 || x >= W || y >= H) return false;
-		const p = y * W + x;
-		if (dense && !S.dense[p]) return false;
-		if (!S.mask[p] || S.blockedTile[((y / TILE) | 0) * area.w + ((x / TILE) | 0)]) return false;
-		if (opts.decalsBlockRoots && S.decalCover[p]) return false;
-		// ground hidden under an object's art (steps, porches) grows nothing: a blade rooted there would stand in front of
-		// the art it is under. Tree canopies are exempt (user, 2026-10-23): the depth test already hides what is behind.
-		const c = S.cover[p];
-		if (opts.rootsUnderArt === false && c >= 0 && S.objects[c].obj.category !== TREE_CATEGORY) return false;
-		return true;
+	// a chunk's ground (objects false) or ground plus objects in the client's order, for the editor and the game view.
+	// peek: only a canvas already made, else null
+	function chunkCanvas(cx, cy, objects, peek) {
+		const k = keyOf(cx, cy) * 4 + (objects ? (M.decals === "ground" ? 2 : 1) : 0);
+		let c = M.canvases.get(k);
+		if (peek) return c || null;
+		if (c) { M.canvases.delete(k); M.canvases.set(k, c); return c; }   // most recently used last
+		c = document.createElement("canvas");
+		c.width = c.height = CHUNK_PX;
+		const g = c.getContext("2d");
+		const tx0 = cx * CHUNK_TILES, ty0 = cy * CHUNK_TILES;
+		for (let ty = ty0; ty < Math.min(M.h, ty0 + CHUNK_TILES); ty++) for (let tx = tx0; tx < Math.min(M.w, tx0 + CHUNK_TILES); tx++) {
+			const s = M.slot.get(M.cells[ty * M.w + tx]), dx = (tx - tx0) * TILE, dy = (ty - ty0) * TILE;
+			if (s === undefined) { g.fillStyle = "#000"; g.fillRect(dx, dy, TILE, TILE); continue; }
+			g.drawImage(M.atlas, (s % M.columns) * TILE, ((s / M.columns) | 0) * TILE, TILE, TILE, dx, dy, TILE, TILE);
+		}
+		if (objects) {
+			for (const o of drawOrder(M.buckets.get(keyOf(cx, cy)) || [])) {
+				const img = M.frames[o.d];
+				if (img) g.drawImage(img, o.x * TILE + o.frame.pivot_x - cx * CHUNK_PX, o.y * TILE + o.frame.pivot_y - cy * CHUNK_PX);
+			}
+		}
+		M.canvases.set(k, c);
+		while (M.canvases.size > MAX_CACHED_CANVASES) M.canvases.delete(M.canvases.keys().next().value);
+		return c;
 	}
-	const PASS_SALT = 100;   // each pass's seed shifts every hash salt, so two passes never share tuft sites
-
-	// ---- clumps: rounded mounds of grass (user, 2026-10-23: "clump together with a more circular dome shape") ----
-	const CLUMP_FLATTEN = 0.75;        // a mound's footprint is squashed in y, like the tufts (the ground's slant)
-	const CLUMP_RADIUS_SPREAD = 1.6;   // clump_variance 1 gives radii from 0.2x to 1.8x the mean
-	const CLUMP_CELL_FAR = 2.4, CLUMP_CELL_NEAR = 1.0;   // centre spacing in radii: merge 0 = apart, 1 = overlapping
-	const DOME_LEAN_PX = 3;            // dome_lean 1: a rim blade leans this far outward
-	const DENSE_FORCED_DOME = 0.9;     // "Dense overrides bald": painted Dense is at least this far up a dome
-	// dome(t): t = 0 at the centre .. 1 at the rim. shape 0 = flat-topped, 0.5 = smooth cosine, 1 = a pointed cone
-	function domeProfile(t, shape) {
-		if (t >= 1) return 0;
-		const cosine = 0.5 * (1 + Math.cos(Math.PI * t)), flat = 1 - Math.pow(t, 6), cone = 1 - t;
-		return shape < 0.5 ? flat + (cosine - flat) * (shape / 0.5) : cosine + (cone - cosine) * ((shape - 0.5) / 0.5);
+	// a frame's alpha (for the hit test), read once
+	function alphaOf(d) {
+		if (M.alpha.has(d)) return M.alpha.get(d);
+		const img = M.frames[d];
+		let a = null;
+		if (img) {
+			const c = document.createElement("canvas");
+			c.width = img.naturalWidth; c.height = img.naturalHeight;
+			const g = c.getContext("2d", { willReadFrequently: true });
+			g.drawImage(img, 0, 0);
+			a = g.getImageData(0, 0, c.width, c.height).data;
+		}
+		M.alpha.set(d, a);
+		return a;
 	}
-	// the highest dome over this world point (overlapping mounds merge), and that mound's centre and radius
-	function clumpAtPoint(wx, wy, pass, seed) {
-		const r0 = Math.max(2, pass.clump_radius), cell = r0 * (CLUMP_CELL_FAR - (CLUMP_CELL_FAR - CLUMP_CELL_NEAR) * pass.clump_merge);
-		const rMax = r0 * (1 + pass.clump_variance * CLUMP_RADIUS_SPREAD / 2), reach = Math.ceil(rMax / cell);
-		const gx = Math.floor(wx / cell), gy = Math.floor(wy / (cell * CLUMP_FLATTEN));
-		let best = { v: 0, cx: wx, cy: wy, r: r0 };
-		for (let dy = -reach; dy <= reach; dy++) for (let dx = -reach; dx <= reach; dx++) {
-			const cx = gx + dx, cy = gy + dy;
-			const px = (cx + hash(cx, cy, seed + 31)) * cell, py = (cy + hash(cx, cy, seed + 32)) * cell * CLUMP_FLATTEN;
-			const r = r0 * (1 + pass.clump_variance * (hash(cx, cy, seed + 33) - 0.5) * CLUMP_RADIUS_SPREAD);
-			const d = Math.hypot(wx - px, (wy - py) / CLUMP_FLATTEN);
-			const v = domeProfile(d / r, pass.dome_shape);
-			if (v > best.v) best = { v, cx: px, cy: py, r };
+	// the front-most object whose art covers map px (x, y) - the stamp's own rule (flat decals never cover)
+	function coverAt(x, y) {
+		if (!M.ready || x < 0 || y < 0 || x >= M.W || y >= M.H) return null;
+		const list = drawOrder(M.buckets.get(keyOf((x / CHUNK_PX) | 0, (y / CHUNK_PX) | 0)) || []);
+		for (let k = list.length - 1; k >= 0; k--) {
+			const o = list[k];
+			if (M.decals === "ground" && o.category === DECAL_CATEGORY) continue;
+			const lx = x - o.x * TILE - o.frame.pivot_x, ly = y - o.y * TILE - o.frame.pivot_y;
+			if (lx < 0 || ly < 0 || lx >= o.frame.w || ly >= o.frame.h) continue;
+			const a = alphaOf(o.d);
+			if (a && a[(ly * o.frame.w + lx) * 4 + 3] >= 1) return o;
+		}
+		return null;
+	}
+
+	// ---- the bake: what the chunks are baked with, and the workers ------------------------------------------------------
+	const B = { look: null, opts: null, key: "", margin: 1, workers: [], fallback: false, queue: null, fill: null, lastFill: null, bakes: 0, bakeMs: 0 };
+	// look / opts: what the bake reads; key: its identity (the page leaves out what only a frame reads). A new key re-queues
+	// every held chunk; the old bakes keep drawing until the new ones land.
+	function setBake(look, opts, key) {
+		const flatChanged = M.decals !== opts.decals;
+		M.decals = opts.decals;
+		if (flatChanged) { M.canvases.clear(); M.overlay = null; VERSION++; }
+		B.look = look; B.opts = opts;
+		if (key === B.key) return;
+		B.key = key; B.margin = GrassCore.chunkMargin(look);
+		for (const C of chunks.values()) rewant(C);
+		pump();
+	}
+	// a mask edit: every held chunk whose bake read one of these tile ids re-queues
+	function masksChanged(ids) {
+		const want = new Set(ids);
+		if (!want.size) return;
+		for (const C of chunks.values()) {
+			for (const id of want) if (C.ids.has(id)) { rewant(C); break; }
+		}
+		pump();
+	}
+	// A bake that throws is retried CHUNK_TRIES times, BACKOFF_MS doubling between, then the chunk is marked failed for that
+	// request (shown on the page) and skipped; a new request (look, stroke, map) clears it.
+	const CHUNK_TRIES = 3, BACKOFF_MS = 250;
+	function rewant(C) { C.want = ++seq; C.fails = 0; C.retryAt = 0; }
+	const isFailed = (C) => C.failedAt === C.want;
+	const isPending = (C) => C.have < C.want && !isFailed(C);
+	function bakeFailed(C, error) {
+		C.fails = (C.fails || 0) + 1;
+		console.warn("grass chunk " + C.cx + "," + C.cy + " bake failed (try " + C.fails + " of " + CHUNK_TRIES + "): " + error);
+		if (C.fails >= CHUNK_TRIES) { C.failedAt = C.want; VERSION++; return; }
+		const wait = BACKOFF_MS * Math.pow(2, C.fails - 1);
+		C.retryAt = performance.now() + wait;
+		setTimeout(pump, wait);
+	}
+	function startWorkers() {
+		if (B.workers.length || B.fallback) return;
+		const n = Math.max(1, Math.min(MAX_WORKERS, (navigator.hardwareConcurrency || 4) - WORKER_SPARE_CORES));
+		try {
+			for (let i = 0; i < n; i++) {
+				const w = new Worker("sim_worker.js");
+				const slot = { w, job: null, dead: false };
+				w.onmessage = e => finished(slot, e.data);
+				w.onerror = e => { e.preventDefault(); console.warn("grass worker failed: " + e.message); slot.dead = true; requeue(slot); };
+				B.workers.push(slot);
+			}
+		} catch (e) { console.warn("no Web Workers (" + e.message + ") - baking on the page"); B.fallback = true; }
+	}
+	function requeue(slot) {
+		const job = slot.job; slot.job = null;
+		if (job) { const C = chunks.get(job.key); if (C && C.flight === job.ver) C.flight = -1; }
+		if (B.workers.every(s => s.dead)) { B.workers = []; B.fallback = true; }
+		pump();
+	}
+	// the job for chunk C: its core grown by the look's margin, clamped to the map
+	function buildJob(C) {
+		const m = B.margin, tx0 = Math.max(0, C.cx * CHUNK_TILES - m), ty0 = Math.max(0, C.cy * CHUNK_TILES - m);
+		const tx1 = Math.min(M.w, (C.cx + 1) * CHUNK_TILES + m), ty1 = Math.min(M.h, (C.cy + 1) * CHUNK_TILES + m);
+		const w = tx1 - tx0, h = ty1 - ty0, cells = new Array(w * h);
+		for (let ty = 0; ty < h; ty++) for (let tx = 0; tx < w; tx++) cells[ty * w + tx] = M.cells[(ty0 + ty) * M.w + tx0 + tx];
+		const ids = new Set(cells), masks = [];
+		for (const id of ids) { const e = id ? M.maskOf(id) : null; if (e) masks.push([id, e.mask.slice(), e.source]); }
+		const objects = objectsIn({ x0: tx0 * TILE, y0: ty0 * TILE, x1: tx1 * TILE, y1: ty1 * TILE }).map(o =>
+			({ d: o.d, x: o.x, y: o.y, category: o.category, footprint: o.footprint, frame: o.frame }));
+		C.ids = ids;
+		return { key: C.key, ver: C.want, gen: M.gen, area: { map: M.map, x0: tx0, y0: ty0, w, h, cells, objects }, ground: groundOf(tx0, ty0, w, h),
+			masks, look: B.look, opts: B.opts, passIds: GrassCore.passIds(B.look),
+			core: { tx: C.cx * CHUNK_TILES - tx0, ty: C.cy * CHUNK_TILES - ty0, w: Math.min(CHUNK_TILES, M.w - C.cx * CHUNK_TILES), h: Math.min(CHUNK_TILES, M.h - C.cy * CHUNK_TILES) } };
+	}
+	// the next chunk to bake: the one wanting a newer bake nearest the view's centre
+	function nextChunk() {
+		let best = null, bestD = Infinity;
+		const now = performance.now();
+		for (const C of chunks.values()) {
+			if (!isPending(C) || C.flight >= 0 || C.retryAt > now) continue;
+			const d = Math.hypot((C.cx + 0.5) * CHUNK_PX - M.cx, (C.cy + 0.5) * CHUNK_PX - M.cy);
+			if (d < bestD) { bestD = d; best = C; }
 		}
 		return best;
 	}
-	// ---- bald spots: a smooth world-space field; bald_coverage is the share of ground below its threshold ------
-	const BALD_SAMPLES = 2048, BALD_EDGE_MIN = 0.01, BALD_EDGE_SOFT = 0.12, STRAY_BAND = 0.15, STRAY_SHARE = 0.35;
-	// two octaves on rotated axes (about 37 and -53 degrees), so no edge lines up with the tile grid
-	const ROT_C = 0.8, ROT_S = 0.6;
-	function baldNoise(wx, wy, size, seed) {
-		const ax = (wx * ROT_C - wy * ROT_S) / size, ay = (wx * ROT_S + wy * ROT_C) / size;
-		const bx = (wx * ROT_S + wy * ROT_C) * 2.3 / size, by = (-wx * ROT_C + wy * ROT_S) * 2.3 / size;
-		return 0.65 * valueNoise(ax, ay, seed) + 0.35 * valueNoise(bx, by, seed + 5);
-	}
-	function baldThreshold(coverage, size, seed) {
-		// the noise's own quantile, measured once per field, so 0.3 really leaves about 30 % of the ground bald
-		const key = size + "|" + seed;
-		S.baldQ = S.baldQ || new Map();
-		let sorted = S.baldQ.get(key);
-		if (!sorted) {
-			sorted = new Float32Array(BALD_SAMPLES);
-			for (let i = 0; i < BALD_SAMPLES; i++) sorted[i] = baldNoise(hash(i, 1, seed) * NOISE_PERIOD * size, hash(i, 2, seed) * NOISE_PERIOD * size, size, seed);
-			sorted.sort(); S.baldQ.set(key, sorted);
+	function pump() {
+		if (!M.ready || !B.look) return;
+		startWorkers();
+		const pending = baking();
+		if (pending && !B.fill) B.fill = { t0: performance.now(), chunks: pending, ms: 0 };
+		if (B.fallback) {
+			if (B.queue) return;
+			const C = nextChunk(); if (!C) return;
+			C.flight = C.want;
+			const ticket = { key: C.key, ver: C.want, gen: M.gen };
+			B.queue = setTimeout(() => {   // one chunk per task on the page: the page stays responsive between them
+				B.queue = null;
+				// the map or the chunk may have changed since: then this ticket is stale and only pumps the next
+				const D = ticket.gen === M.gen ? chunks.get(ticket.key) : null;
+				if (!D || D.flight !== ticket.ver) { pump(); return; }
+				let msg = null;
+				try {
+					const job = buildJob(D), frames = {};
+					for (const o of job.area.objects) if (!(o.d in frames)) frames[o.d] = alphaOf(o.d);
+					msg = { out: GrassCore.bakeChunk(job, frames) };
+				} catch (e) { msg = { error: e && e.message || String(e) }; }
+				finally { finished(null, Object.assign(msg || { error: "no result" }, { job: ticket })); }
+			}, 0);
+			return;
 		}
-		return sorted[Math.min(BALD_SAMPLES - 1, Math.floor(coverage * BALD_SAMPLES))];
-	}
-	// ---- the field cache: mound and bald values never depend on the mask, so a pass's fields are computed once per
-	// look (lazily, one tile cell at a time) and a mask edit only reads them. Same functions, same numbers.
-	const FIELD_CACHE_MAX = 3;   // up to 40 MB each for a 35 x 35 area with clumps and bald on
-	const NO_FIELD = { v: null, lx: null, grow: null, near: null };   // a pass with no mounds and no bald ground
-	function fieldOf(pass) {
-		if (!pass.clumps && !(pass.bald_coverage > 0)) return NO_FIELD;
-		const salt = S.seed + Math.round(pass.seed || 0) * PASS_SALT;
-		const key = [salt, !!pass.clumps, pass.clump_radius, pass.clump_variance, pass.clump_merge, pass.dome_shape,
-			pass.bald_coverage, pass.bald_size, pass.bald_edge_softness].join("|");
-		S.fields = S.fields || new Map();
-		let F = S.fields.get(key);
-		if (!F) {
-			const n = S.W * S.H, bald = pass.bald_coverage > 0;
-			// Float64: the same doubles the direct calls return, so a cached value never flips a threshold
-			F = { pass, salt, ready: new Uint8Array(S.area.w * S.area.h), v: pass.clumps ? new Float64Array(n) : null,
-				lx: pass.clumps ? new Float64Array(n) : null, grow: bald ? new Float64Array(n) : null, near: bald ? new Float64Array(n) : null };
-			if (S.fields.size >= FIELD_CACHE_MAX) S.fields.delete(S.fields.keys().next().value);
-			S.fields.set(key, F);
-		}
-		return F;
-	}
-	// the field index of area pixel (x, y), filling its tile cell first if needed
-	function fieldAt(F, x, y) {
-		const { W, area } = S, ci = ((y / TILE) | 0) * area.w + ((x / TILE) | 0);
-		if (!F.ready[ci]) {
-			const tx = ci % area.w, ty = (ci / area.w) | 0;
-			for (let yy = ty * TILE; yy < (ty + 1) * TILE; yy++) for (let xx = tx * TILE; xx < (tx + 1) * TILE; xx++) {
-				const p = yy * W + xx, wx = S.x0 + xx, wy = S.y0 + yy;
-				if (F.v) {
-					const m = clumpAtPoint(wx, wy, F.pass, F.salt);
-					const dx = wx - m.cx, d = Math.hypot(dx, (wy - m.cy) / CLUMP_FLATTEN) || 1;
-					F.v[p] = m.v; F.lx[p] = (dx / d) * Math.min(1, d / m.r);
-				}
-				if (F.grow) { const b = baldAt(wx, wy, F.pass, F.salt + 41); F.grow[p] = b.grow; F.near[p] = b.near; }
-			}
-			F.ready[ci] = 1;
-		}
-		return y * W + x;
-	}
-	// 1 = grass, 0 = bald, with a soft edge; near = how close a bald point is to the edge (for the stray blades)
-	function baldAt(wx, wy, pass, seed) {
-		if (!(pass.bald_coverage > 0)) return { grow: 1, near: 0 };
-		const q = pass.bald_coverage >= 1 ? Infinity : baldThreshold(pass.bald_coverage, pass.bald_size, seed);
-		const n = baldNoise(wx, wy, pass.bald_size, seed), w = BALD_EDGE_MIN + pass.bald_edge_softness * BALD_EDGE_SOFT;
-		const t = Math.min(1, Math.max(0, (n - (q - w)) / (2 * w)));
-		return { grow: t * t * (3 - 2 * t), near: n < q ? Math.max(0, 1 - (q - n) / STRAY_BAND) : 1 };
-	}
-	// Density and heights act in place (no rebake): every candidate blade is baked at full density with its own stable
-	// threshold, and a frame decides which are shown (the live pass density) and how tall (the live height_min / height_max).
-	const NEVER = 2;   // a threshold above any density (1)
-	const PASS_IDS = new Map();
-	function passId(name) { if (!PASS_IDS.has(name)) PASS_IDS.set(name, PASS_IDS.size); return PASS_IDS.get(name); }
-	function passTable(look) {
-		const T = { d: [], lo: [], hi: [] };
-		for (const p of look.passes) {
-			const id = passId(p.name);
-			T.d[id] = p.density / 100; T.lo[id] = Math.min(p.height_min, p.height_max); T.hi[id] = Math.max(p.height_min, p.height_max);
-		}
-		return T;
-	}
-	// 0 = the blade is hidden at the live density, else its height in rows
-	function visibleHeight(R, i, T) {
-		const id = R.pid[i], d = T.d[id];
-		if (d === undefined || !(d > R.vmin[i] && d <= R.vmax[i])) return 0;
-		return Math.max(1, Math.min(MAX_BLADE_PX, Math.round(T.lo[id] * R.ha[i] + T.hi[id] * R.hb[i] + R.hc[i])));
-	}
-	function bakePass(B, ci, pass, look, opts) {
-		const { W, area, interior } = S;
-		const tx = ci % area.w, ty = (ci / area.w) | 0;
-		const lift = (v, e) => 1 - e + e * v;
-		const salt = Math.round(pass.seed || 0) * PASS_SALT, onDense = pass.mask === "dense";
-		const pid = passId(pass.name), strength = pass.noise === false ? 0 : pass.patchiness, size = pass.patch_size;
-		const sp = Math.max(2, pass.spacing), tuftMax = Math.max(1, Math.round(pass.tuft_size));
-		const flick = pass.flicker * FLICKER_SHARE, F = fieldOf(pass);
-		const V = Object.assign({}, NO_VARIATION, look.variation), meadowOn = V.meadow_height > 0 || V.meadow_fullness > 0;
-		const cx0 = tx * TILE, cy0 = ty * TILE;
-		const gx0 = Math.floor((S.x0 + cx0) / sp) - 1, gx1 = Math.floor((S.x0 + cx0 + TILE) / sp) + 1;
-		const gy0 = Math.floor((S.y0 + cy0) / sp) - 1, gy1 = Math.floor((S.y0 + cy0 + TILE) / sp) + 1;
-		for (let gy = gy0; gy <= gy1; gy++) for (let gx = gx0; gx <= gx1; gx++) {
-			const wcx = Math.floor(gx * sp + hash(gx, gy, salt + 11) * sp), wcy = Math.floor(gy * sp + hash(gx, gy, salt + 12) * sp);
-			const lx = wcx - S.x0, ly = wcy - S.y0;
-			if (lx < cx0 || lx >= cx0 + TILE || ly < cy0 || ly >= cy0 + TILE) continue;   // another cell's tuft
-			const p = ly * W + lx;
-			if (!S.mask[p] || (onDense && !S.dense[p])) continue;
-			const edge = Math.min(1, interior[p] * 1.6);
-			const clump = strength > 0 ? clumpAt(wcx, wcy, size, S.seed + salt) : 1;
-			// bald spots cut the ground; painted Dense can override them and force a mound on (a lush patch)
-			const forced = pass.dense_overrides_bald && S.dense[p] === 1;
-			const fp = F.v || F.grow ? fieldAt(F, lx, ly) : p;
-			const bald = forced || !F.grow ? { grow: 1, near: 0 } : { grow: F.grow[fp], near: F.near[fp] };
-			const mound = F.v ? { v: F.v[fp] } : null;
-			if (mound && forced) mound.v = Math.max(mound.v, DENSE_FORCED_DOME);
-			const meadow = meadowOn ? meadowAt(wcx, wcy, Math.max(1, V.meadow_size), S.seed + MEADOW_SALT) : 0;
-			const K = (1 - strength + strength * clump * CLUMP_GAIN) * lift(edge, look.edge_fade) * bald.grow * (mound ? (mound.v > 0 ? 1 : 0) : 1)
-				* Math.max(0, 1 + V.meadow_fullness * meadow);   // variation: a sparse meadow area keeps fewer sites
-			// the site's own threshold: a tuft shows at density d iff d > dt (the test hash < d * K); a stray shows iff d <= dt
-			const dt = K > 0 ? hash(gx, gy, salt + 13) / K : NEVER;
-			{
-				// a stray: one or two short blades on bald ground, densest near its edge
-				if (bald.grow < 1 && hash(gx, gy, salt + 51) < pass.stray_blades * STRAY_SHARE * bald.near) {
-					const n = 1 + (hash(gx, gy, salt + 52) < 0.4 ? 1 : 0);
-					for (let k = 0; k < n; k++) {
-						const x = lx + k, y = ly;
-						if (!rootAllowed(x, y, opts, onDense)) continue;
-						const fk = hash(x + S.x0, y + S.y0, salt + 27);
-						B.push({ x, y, pid, vmin: -1, vmax: dt, ha: 1, hb: 0, hc: 2 * hash(gx + k, gy, salt + 53),
-							lean: (hash(x + S.x0, y + S.y0, salt + 24) - 0.5) * LEAN_JITTER * 2, ph: hash(gx, gy, salt + 16) * Math.PI * 2,
-							sw: pass.sway * 0.8, gm: 1, fk: fk < flick ? fk : -1 });
-					}
-				}
-				}
-			if (dt >= 1) continue;   // not kept even at full density
-			// a fuller tuft in a dense patch, a thin one at the edge
-			const fullness = (1 - strength + strength * (0.45 + 0.75 * clump)) * lift(edge, look.edge_fade);
-			// variation: lone blades beside big clumps (tuft_variance) and fuller tufts in a full meadow area; all 1 when off
-			const lone = hash(gx, gy, salt + 61) < V.tuft_variance * LONE_SHARE;
-			const big = 1 + V.tuft_variance * BIG_GAIN * Math.pow(hash(gx, gy, salt + 62), 2);
-			const grow = Math.max(0, 1 + V.meadow_fullness * MEADOW_COUNT_GAIN * meadow);
-			const countMax = Math.max(1, Math.round(tuftMax * (1 + V.tuft_variance * BIG_GAIN)));
-			const count = lone ? 1 : Math.max(1, Math.min(countMax, Math.round(tuftMax * fullness * (0.6 + 0.6 * hash(gx, gy, salt + 14)) * grow * big)));
-			const radius = Math.min(MAX_TUFT_RADIUS, Math.min(sp * 0.4 * big, 0.8 + Math.sqrt(count) * 0.75));
-			// variation: a skewed tuft height (most short, a few tall) and the meadow's tall / short areas
-			const tuftHeight = (1 - V.height_skew * SKEW_SHORTEN * (1 - Math.pow(hash(gx, gy, salt + 63), SKEW_POW)))
-				* Math.max(0, 1 + V.meadow_height * MEADOW_HEIGHT_GAIN * meadow);
-			const Q = (1 - strength + strength * (TUFT_HEIGHT_LOW + (TUFT_HEIGHT_HIGH - TUFT_HEIGHT_LOW) * clump)) * lift(Math.min(1, edge * 0.9 + 0.1), look.edge_fade);
-			const u15 = hash(gx, gy, salt + 15);
-			const tuft = { ph: hash(gx, gy, salt + 16) * Math.PI * 2, amp: TUFT_AMP_LOW + (TUFT_AMP_HIGH - TUFT_AMP_LOW) * hash(gx, gy, salt + 17),
-				lean: (hash(gx, gy, salt + 18) - 0.5) * TUFT_LEAN, gust: 0.6 + 0.8 * hash(gx, gy, salt + 19) };
-			for (let k = 0; k < count; k++) {
-				const a = hash(gx * 31 + k, gy, salt + 21) * Math.PI * 2, r = radius * Math.sqrt(hash(gx, gy * 31 + k, salt + 22));
-				const ox = Math.cos(a) * r, oy = Math.sin(a) * r * TUFT_FLATTEN;
-				const x = lx + Math.round(ox), y = ly + Math.round(oy);
-				if (!rootAllowed(x, y, opts, onDense)) continue;
-				const rim = radius > 0 ? r / radius : 0, jitter = 0.7 + 0.45 * hash(x + S.x0, y + S.y0, salt + 23);
-				let ha = 0, hb = 0, domeLean = 0;   // blade height = round(height_min * ha + height_max * hb + hc), per frame
-				if (mound) {
-					// the mound's dome at this blade's own root: tallest at the centre, short at the rim
-					const bp = fieldAt(F, x, y);
-					const v = forced ? Math.max(F.v[bp], DENSE_FORCED_DOME) : F.v[bp];
-					if (v <= 0) continue;
-					hb = v * (0.85 + 0.25 * hash(x + S.x0, y + S.y0, salt + 23));
-					domeLean = F.lx[bp] * pass.dome_lean * DOME_LEAN_PX;   // outward from the centre
-				} else {
-					const m = Q * (1 + TUFT_CENTRE_TALL * (1 - rim)) * jitter;
-					ha = m * (1 - u15); hb = m * u15;
-				}
-				const bladeHeight = tuftHeight * (1 + V.blade_spread * SPREAD_GAIN * (hash(gx * 31 + k, gy * 31 + k, salt + 64) * 2 - 1));
-				ha *= bladeHeight; hb *= bladeHeight;   // exactly 1 with every variation swing at 0
-				const fan = radius > 0 ? (ox / radius) * pass.fan * FAN_PX : 0;   // blades splay outward from the tuft's centre
-				const fk = hash(x + S.x0, y + S.y0, salt + 27);
-				B.push({ x, y, pid, vmin: dt, vmax: NEVER, ha, hb, hc: 0, lean: tuft.lean + fan + domeLean + (hash(x + S.x0, y + S.y0, salt + 24) - 0.5) * LEAN_JITTER,
-					ph: tuft.ph + (hash(k, gx, salt + 25) - 0.5) * 0.6, sw: pass.sway * tuft.amp * (0.85 + 0.3 * hash(k, gy, salt + 26)),
-					gm: tuft.gust, fk: fk < flick ? fk : -1 });
-			}
+		for (const slot of B.workers) {
+			if (slot.job || slot.dead) continue;
+			const C = nextChunk(); if (!C) break;
+			C.flight = C.want;
+			const job = buildJob(C);
+			slot.job = { key: job.key, ver: job.ver, gen: job.gen };
+			slot.w.postMessage(Object.assign(job, { id: job.ver }), [job.ground.buffer]);
 		}
 	}
-	function bakeCell(ci, look, opts) {
-		const { W, groundPx } = S;
-		if (S.blockedTile[ci]) { S.cells[ci] = null; return 0; }
-		const B = [];   // one record per blade, every pass together
-		for (const pass of look.passes || []) bakePass(B, ci, pass, look, opts);
-		const n = B.length;
-		if (!n) { S.cells[ci] = null; return 0; }
-		B.sort((a, b) => a.y - b.y || a.x - b.x);   // back to front inside the cell: a nearer blade overwrites a farther one
-		const R = { n, x: new Int16Array(n), y: new Int16Array(n), pid: new Uint8Array(n), vmin: new Float32Array(n), vmax: new Float32Array(n), ha: new Float32Array(n), hb: new Float32Array(n), hc: new Float32Array(n), lean: new Float32Array(n),
-			ph: new Float32Array(n), sw: new Float32Array(n), gm: new Float32Array(n), fk: new Float32Array(n),
-			row: new Float32Array(n), shade: new Float32Array(n), wave: new Float32Array(n), gust: new Float32Array(n),
-			base: new Uint32Array(n) };
-		for (let i = 0; i < n; i++) {
-			const b = B[i], x = b.x, y = b.y, wx = S.x0 + x, wy = S.y0 + y, q = (y * W + x) * 4;
-			R.x[i] = x; R.y[i] = y; R.pid[i] = b.pid; R.vmin[i] = b.vmin; R.vmax[i] = b.vmax; R.ha[i] = b.ha; R.hb[i] = b.hb; R.hc[i] = b.hc; R.lean[i] = b.lean; R.ph[i] = b.ph; R.sw[i] = b.sw; R.gm[i] = b.gm; R.fk[i] = b.fk;
-			R.row[i] = (wy + 0.5) / TILE;      // the blade's own row: its root's world y, as a light's world_y / 32
-			R.shade[i] = 1 + (hash(wx, wy, 5) - 0.5) * look.variance * 0.6;
-			R.wave[i] = wx * WIND_WAVE_X + wy * WIND_WAVE_Y;
-			R.gust[i] = wx * GUST_X + wy * GUST_Y;
-			R.base[i] = groundPx[q] | (groundPx[q + 1] << 8) | (groundPx[q + 2] << 16);   // the root's OWN pixel: dry grass grows dry
-		}
-		S.cells[ci] = R;
-		return n;
+	function finished(slot, msg) {
+		const job = slot ? slot.job : msg.job;
+		if (slot) slot.job = null;
+		const C = job && job.gen === M.gen ? chunks.get(job.key) : null;
+		if (C && C.flight === job.ver) C.flight = -1;
+		if (msg.error) { if (C && job.ver === C.want) bakeFailed(C, msg.error); }
+		else if (C && job.ver > C.have) install(C, job.ver, msg.out);
+		if (!baking() && B.fill) { B.fill.ms = performance.now() - B.fill.t0; B.lastFill = B.fill; B.fill = null; }
+		pump();
 	}
-	// all = true rebakes every cell (a look change); otherwise only the cells a stroke made dirty
-	function bake(look, opts, all) {
-		const t0 = performance.now();
-		const list = all ? S.area.cells.map((t, i) => i) : [...S.dirtyCells];
-		for (const ci of list) bakeCell(ci, look, opts);
-		S.dirtyCells.clear();
-		S.colour = opts.colour;
-		S.overlay = null;
-		// the ground layer follows the mask too: a full bake rebuilds it; a stroke marks only the cells whose mask changed
-		// (updateTiles), since a ground pixel depends only on its own mask value
-		if (all) S.tint = null;
-		let roots = 0;
-		for (const R of S.cells) if (R) roots += R.n;
-		return { roots, cells: list.length, ms: performance.now() - t0, bytes: roots * 52 };
+	// a baked chunk replaces its old bake (which drew until now)
+	function install(C, ver, out) {
+		freeCells(C);
+		const cells = new Array(CHUNK_TILES * CHUNK_TILES).fill(null), s = out.start;
+		for (let c = 0; c < cells.length; c++) {
+			const n = s[c + 1] - s[c];
+			if (!n) continue;
+			const R = { n, C };
+			for (const [k, a] of Object.entries(out.blades)) R[k] = a.subarray(s[c], s[c + 1]);
+			cells[c] = R;
+		}
+		Object.assign(C, { have: ver, cells, colour: out.colour, blades: out.blades_n, ms: out.ms, tintCanvas: null, tintKey: null, fails: 0 });
+		B.bakes++; B.bakeMs += out.ms;
+		// the window's occluder rows: the chunk's slot (cx, cy mod WINDOW_CHUNKS)
+		const sx = (C.cx * CHUNK_PX) & WINDOW_MASK, sy = (C.cy * CHUNK_PX) & WINDOW_MASK;
+		for (let y = 0; y < CHUNK_PX; y++) M.depth.set(out.depth.subarray(y * CHUNK_PX, (y + 1) * CHUNK_PX), (sy + y) * WINDOW_PX + sx);
+		markDepth(C);
+		M.overlay = null; M.composed = null;
+		VERSION++;
+	}
+	function freeCells(C) { if (C.cells) for (const R of C.cells) glFree(R); C.cells = null; }
+	function markDepth(C) { if (G.depthDirty !== "all") (G.depthDirty = G.depthDirty || new Set()).add(C); }
+	function dropAll() {
+		for (const C of chunks.values()) freeCells(C);
+		chunks.clear();
+		if (B.queue) { clearTimeout(B.queue); B.queue = null; }   // a page bake queued for the old map never runs
+		B.fill = null; M.ready = false;
+		M.gen = (M.gen || 0) + 1;   // results still on their way belong to the old map: finished drops them
+		VERSION++;
+	}
+
+	// ---- the window: which chunks are held ---------------------------------------------------------------------------
+	// (x, y): the view's centre in map px. The window moves a chunk at a time; chunks leaving it are freed and the slots of
+	// chunks entering it read as no occluder until their bake lands.
+	function setView(x, y) {
+		if (!M.ready) return;
+		// the pan's velocity (tiles / s, smoothed): the window leans the way the view moves, so the chunks ahead bake first
+		const now = performance.now(), V = M.vel || (M.vel = { x: 0, y: 0, t: now, px: x, py: y });
+		const dt = Math.max(1, now - V.t) / 1000, k = Math.min(1, dt / VELOCITY_SMOOTH_S);
+		V.x += ((x - V.px) / TILE / dt - V.x) * k; V.y += ((y - V.py) / TILE / dt - V.y) * k;
+		V.t = now; V.px = x; V.py = y;
+		M.cx = x; M.cy = y;
+		const lo = WINDOW_CHUNKS * CHUNK_TILES / 2 - CHUNK_TILES / 2 - WINDOW_SLACK_TILES, hi = WINDOW_CHUNKS * CHUNK_TILES / 2 + CHUNK_TILES / 2 + WINDOW_SLACK_TILES;
+		const pick = (c, v, n, cur) => {
+			if (n <= WINDOW_CHUNKS) return 0;
+			const t = c / TILE, max = n - WINDOW_CHUNKS, mid = WINDOW_CHUNKS * CHUNK_TILES / 2;
+			const ok = (w) => w === Math.max(0, Math.min(max, w)) && ((t - w * CHUNK_TILES >= lo || w === 0) && (t - w * CHUNK_TILES <= hi || w === max));
+			if (cur != null && ok(cur) && Math.abs(v) < VELOCITY_MIN_TILES) return cur;
+			// the view's centre stays lo .. hi tiles in (the follow clip and a blade's reach always inside); the lead picks
+			// among the origins that keep it there
+			const lead = Math.max(-LEAD_MAX_TILES, Math.min(LEAD_MAX_TILES, v * LEAD_SECONDS));
+			const want = Math.round((t + lead - mid) / CHUNK_TILES);
+			for (const w of [want, want - Math.sign(lead || 1), want + Math.sign(lead || 1), cur]) if (w != null && ok(w)) return w;
+			return Math.max(0, Math.min(max, Math.round((t - mid) / CHUNK_TILES)));
+		};
+		const wx = pick(x, V.x, M.chunksX, M.win && M.win.cx), wy = pick(y, V.y, M.chunksY, M.win && M.win.cy);
+		if (M.win && M.win.cx === wx && M.win.cy === wy) { pump(); return; }
+		M.win = { cx: wx, cy: wy, x0: wx * CHUNK_PX, y0: wy * CHUNK_PX, x1: Math.min(M.W, (wx + WINDOW_CHUNKS) * CHUNK_PX), y1: Math.min(M.H, (wy + WINDOW_CHUNKS) * CHUNK_PX) };
+		const keep = new Set();
+		for (let cy = wy; cy < Math.min(M.chunksY, wy + WINDOW_CHUNKS); cy++) for (let cx = wx; cx < Math.min(M.chunksX, wx + WINDOW_CHUNKS); cx++) {
+			const k = keyOf(cx, cy);
+			keep.add(k);
+			if (chunks.has(k)) continue;
+			const C = { key: k, cx, cy, want: ++seq, have: -1, flight: -1, fails: 0, retryAt: 0, failedAt: -1, cells: null, colour: null, ids: new Set(), blades: 0 };
+			chunks.set(k, C);
+			const sx = (cx * CHUNK_PX) & WINDOW_MASK, sy = (cy * CHUNK_PX) & WINDOW_MASK;
+			for (let yy = 0; yy < CHUNK_PX; yy++) M.depth.fill(NO_OCCLUDER, (sy + yy) * WINDOW_PX + sx, (sy + yy) * WINDOW_PX + sx + CHUNK_PX);
+			markDepth(C);
+		}
+		for (const [k, C] of chunks) if (!keep.has(k)) { freeCells(C); chunks.delete(k); if (G.depthDirty instanceof Set) G.depthDirty.delete(C); }
+		M.overlay = null; M.composed = null;
+		VERSION++;
+		pump();
+	}
+	// the held blades of tile (tx, ty), null = none
+	function cellAt(tx, ty) {
+		const C = chunks.get(keyOf((tx / CHUNK_TILES) | 0, (ty / CHUNK_TILES) | 0));
+		return C && C.cells ? C.cells[(ty % CHUNK_TILES) * CHUNK_TILES + (tx % CHUNK_TILES)] : null;
+	}
+	// a map px column / row's slot in the toroidal window, -1 outside it: a blade swaying past the window's edge reads no
+	// occluder there, never the opposite side's rows
+	const winCol = (x) => (M.win && x - M.win.x0 >>> 0 < WINDOW_PX ? x & WINDOW_MASK : -1);
+	const winRow = (y) => (M.win && y - M.win.y0 >>> 0 < WINDOW_PX ? (y & WINDOW_MASK) << WINDOW_SHIFT : -1);
+	function depthAt(x, y) {
+		const c = winCol(x), r = winRow(y);
+		return c < 0 || r < 0 ? NO_OCCLUDER : M.depth[r | c];
 	}
 
 	// ---- frame ---------------------------------------------------------------------------------------
-	function windAt(R, i, t, look) {
+	// the frame's share of the wind, worked out once per frame instead of per blade (HB-0824); the same products, so
+	// every blade's sway is bit-identical
+	const WIND = { wave: 0, gust: 0, flutter: 0, slow: 0, fast: 0, gain: 0 };
+	function windFrame(t, look) {
 		const s = t * look.speed;
-		const wave = Math.sin(s * 1.6 - R.wave[i] + R.ph[i] * 0.35);   // shared wave, nudged per tuft
-		const g = Math.max(0, Math.sin(s * GUST_RATE - R.gust[i]));    // the travelling gust band
-		const gust = look.gust * 2.4 * Math.pow(g, GUST_SHARPNESS) * R.gm[i];
-		const flutter = FLUTTER_SHARE * Math.sin(s * FLUTTER_RATE + R.ph[i]);
+		WIND.wave = s * 1.6; WIND.gust = s * GUST_RATE; WIND.flutter = s * FLUTTER_RATE;
+		WIND.slow = s * FLICKER_SLOW; WIND.fast = s * FLICKER_FAST; WIND.gain = look.gust * 2.4;
+	}
+	function windAt(R, i) {
+		const wave = Math.sin(WIND.wave - R.wave[i] + R.ph[i] * 0.35);   // shared wave, nudged per tuft
+		const g = Math.max(0, Math.sin(WIND.gust - R.gust[i]));    // the travelling gust band
+		const gust = g > 0 ? WIND.gain * Math.pow(g, GUST_SHARPNESS) * R.gm[i] : 0;   // outside the band: no pow
+		const flutter = FLUTTER_SHARE * Math.sin(WIND.flutter + R.ph[i]);
 		let flick = 0;
 		if (R.fk[i] >= 0) {   // a flickering blade (its pass's flicker share, chosen at bake)
-			const burst = Math.pow(Math.max(0, Math.sin(s * FLICKER_SLOW + R.fk[i] * 977)), FLICKER_POW);
-			flick = burst * Math.sin(s * FLICKER_FAST + R.fk[i] * 61) * FLICKER_PX;
+			const burst = Math.pow(Math.max(0, Math.sin(WIND.slow + R.fk[i] * 977)), FLICKER_POW);
+			flick = burst * Math.sin(WIND.fast + R.fk[i] * 61) * FLICKER_PX;
 		}
 		return R.sw[i] * (0.55 * wave + gust + flutter) + flick;   // sw: the pass's sway x the tuft's amplitude
 	}
-
+	const S = {};   // the frame's reused buffers
 	function ensureBladeImage(w, h) {
 		if (!S.blades || S.blades.width !== w || S.blades.height !== h) {
 			S.blades = document.createElement("canvas");
@@ -567,6 +414,23 @@ const GrassSim = (() => {
 			S.bladeImage = S.bladeCtx.createImageData(w, h);
 			S.bladeWords = new Uint32Array(S.bladeImage.data.buffer);
 		}
+	}
+	// Density and heights act in place (no rebake): every candidate blade is baked at full density with its own stable
+	// threshold, and a frame decides which are shown (the live pass density) and how tall (the live height_min / height_max).
+	function passTable(look) {
+		const T = { d: [], lo: [], hi: [], cap: [] };
+		for (const p of look.passes) {
+			const id = GrassCore.passId(p.name);
+			T.d[id] = p.density / 100; T.lo[id] = Math.min(p.height_min, p.height_max); T.hi[id] = Math.max(p.height_min, p.height_max);
+			T.cap[id] = Math.max(MIN_BLADE_CAP_PX, Math.min(MAX_BLADE_PX, T.hi[id]));   // the client: clamp(height_max, 12, 32)
+		}
+		return T;
+	}
+	// 0 = the blade is hidden at the live density, else its height in rows
+	function visibleHeight(R, i, T) {
+		const id = R.pid[i], d = T.d[id];
+		if (d === undefined || !(d > R.vmin[i] && d <= R.vmax[i])) return 0;
+		return Math.max(1, Math.min(T.cap[id], Math.round(T.lo[id] * R.ha[i] + T.hi[id] * R.hb[i] + R.hc[i])));
 	}
 
 	// ---- blades, drawn the way the client draws them (HB-0745) -------------------------------------------------------
@@ -583,13 +447,12 @@ const GrassSim = (() => {
 	//     hw = blade_width * 0.5 * sx * pow(1 - f, taper), coverage = overlap(x) * overlap(row), tone *= 1 + midrib * (1 - across^2).
 	// Blades behind a nearer object's art are dropped per pixel (the depth test).
 	const HIGH_DEFAULTS = { blade_width: 2.5, taper: 0.6, midrib: 0.18 };   // look.high when the block is missing
-	const STANDARD_SHAPE = { blade_width: 2, taper: 1, midrib: 0 };
 	const TONE_MAX = 2.5, BYTE_MAX = 255, PATCH_OFFSETS = [[0, 0], [1, 0], [0, -1], [1, -1]];
 	function saturate(v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
 	function quantTone(v) { return Math.round(Math.min(TONE_MAX, Math.max(0, v)) / TONE_MAX * BYTE_MAX) / BYTE_MAX * TONE_MAX; }
-	// the ground colour of a world px (0..1 per channel) after the grass tint: ground * (1 - a) + tint * a
-	function groundRgb(p, tint, out) {
-		const q = p * 4, gd = S.groundPx;
+	// the ground colour of a chunk colour-rect px o (0..1 per channel) after the grass tint: ground * (1 - a) + tint * a
+	function groundRgb(col, o, tint, out) {
+		const q = o * 4, gd = col.ground;
 		let r = gd[q], g = gd[q + 1], b = gd[q + 2];
 		if (tint) {
 			const a = tint[q + 3] / BYTE_MAX;
@@ -598,18 +461,18 @@ const GrassSim = (() => {
 		out[0] = r / BYTE_MAX; out[1] = g / BYTE_MAX; out[2] = b / BYTE_MAX;
 	}
 	const PATCH_AVG = [0, 0, 0], PATCH_PX = [0, 0, 0];
-	function patchAverage(rx, ry, tint) {
-		const { W, H, mask } = S;
+	// (rx, ry): map px. col: the blade's chunk colour rect (it holds the root's patch; clamped at the map's edge as an area's)
+	function patchAverage(col, rx, ry, tint) {
 		let n = 0, r = 0, g = 0, b = 0;
 		for (const [dx, dy] of PATCH_OFFSETS) {
-			const x = rx + dx, y = ry + dy;
-			if (x < 0 || y < 0 || x >= W || y >= H) continue;
-			const p = y * W + x;
-			if (!mask[p]) continue;
-			groundRgb(p, tint, PATCH_PX);
+			const x = rx + dx - col.x0, y = ry + dy - col.y0;
+			if (x < 0 || y < 0 || x >= col.w || y >= col.h) continue;
+			const o = y * col.w + x;
+			if (!(col.mask[o] & 3)) continue;
+			groundRgb(col, o, tint, PATCH_PX);
 			r += PATCH_PX[0]; g += PATCH_PX[1]; b += PATCH_PX[2]; n++;
 		}
-		if (!n) { groundRgb(ry * W + rx, tint, PATCH_PX); PATCH_AVG[0] = PATCH_PX[0]; PATCH_AVG[1] = PATCH_PX[1]; PATCH_AVG[2] = PATCH_PX[2]; return PATCH_AVG; }
+		if (!n) { groundRgb(col, (ry - col.y0) * col.w + rx - col.x0, tint, PATCH_PX); PATCH_AVG[0] = PATCH_PX[0]; PATCH_AVG[1] = PATCH_PX[1]; PATCH_AVG[2] = PATCH_PX[2]; return PATCH_AVG; }
 		PATCH_AVG[0] = r / n; PATCH_AVG[1] = g / n; PATCH_AVG[2] = b / n;
 		return PATCH_AVG;
 	}
@@ -629,32 +492,44 @@ const GrassSim = (() => {
 	// lean += push, h = max(1, floor(h * (1 - strength * 0.6) + 0.5)).
 	const PRESS_PUSH_PX = 24, PRESS_PUSH_MAX_PX = 16, PRESS_HEIGHT_SHRINK = 0.6, PRESS_FRONT_SHARE = 0.5;
 	const DEFAULT_OBJECT_REACH = 0.05, OBJECT_REACH_MAX = 0.1, PRESS_CELL_MARGIN_PX = Math.ceil(OBJECT_REACH_MAX * TILE * (1 + PRESS_FRONT_SHARE));   // the widest reach a slider allows
-	// weightOf(display id) -> 0..1; called again whenever a weight changes (no rebake). Builds, per tile cell, the pressing
+	// weightOf(display id) -> 0..1; called again whenever a weight changes (no rebake). Builds, per map tile, the pressing
 	// tiles whose widest reach touches it (the live reach is read per blade).
 	function setPush(weightOf) {
-		if (!S.area) return { objects: 0 };
-		const { area } = S;
-		S.press = new Array(area.w * area.h).fill(null);
+		if (!M.ready) return { objects: 0 };
+		M.press = new Map();
+		M.pressEpoch = (M.pressEpoch || 0) + 1; VERSION++;   // the GPU path's per-blade press follows
 		let used = 0;
-		for (const { obj } of S.objects) {
+		for (const obj of M.objects) {
 			const w = weightOf(obj.d);
 			if (!(w > 0)) continue;
 			used++;
 			for (const [dx, dy] of obj.footprint == null ? [[0, 0]] : obj.footprint) {
-				const left = (obj.x + dx - area.x0) * TILE, top = (obj.y + dy - area.y0) * TILE;
-				const cx0 = Math.max(0, Math.floor((left - PRESS_CELL_MARGIN_PX) / TILE)), cx1 = Math.min(area.w - 1, Math.floor((left + TILE + PRESS_CELL_MARGIN_PX) / TILE));
-				const cy0 = Math.max(0, Math.floor((top - PRESS_CELL_MARGIN_PX) / TILE)), cy1 = Math.min(area.h - 1, Math.floor((top + TILE + PRESS_CELL_MARGIN_PX) / TILE));
+				const left = (obj.x + dx) * TILE, top = (obj.y + dy) * TILE;
+				const cx0 = Math.max(0, Math.floor((left - PRESS_CELL_MARGIN_PX) / TILE)), cx1 = Math.min(M.w - 1, Math.floor((left + TILE + PRESS_CELL_MARGIN_PX) / TILE));
+				const cy0 = Math.max(0, Math.floor((top - PRESS_CELL_MARGIN_PX) / TILE)), cy1 = Math.min(M.h - 1, Math.floor((top + TILE + PRESS_CELL_MARGIN_PX) / TILE));
 				const tile = { left, top, w };
 				for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0; cx <= cx1; cx++) {
-					const ci = cy * area.w + cx;
-					if (S.press[ci]) S.press[ci].push(tile); else S.press[ci] = [tile];
+					const ci = cy * M.w + cx;
+					if (M.press.has(ci)) M.press.get(ci).push(tile); else M.press.set(ci, [tile]);
 				}
 			}
 		}
 		return { objects: used };
 	}
-	const PRESSED = { lean: 0, sway: 0, h: 0 };
+	const pressOf = (tx, ty) => (M.press && M.press.get(ty * M.w + tx)) || null;
+	const PRESSED = { lean: 0, sway: 0, h: 0 }, FORCE = { strength: 0, push: 0 };
 	function pressBlade(list, rx0, ry0, lean, sway, h) {
+		pressForce(list, rx0, ry0, lean);
+		const strength = FORCE.strength, push = FORCE.push;
+		if (strength > 0) {
+			sway *= 1 - strength; lean += push;
+			h = Math.max(1, Math.floor(h * (1 - strength * PRESS_HEIGHT_SHRINK) + 0.5));
+		}
+		PRESSED.lean = lean; PRESSED.sway = sway; PRESSED.h = h;
+		return PRESSED;
+	}
+	// the press on one root: it never moves with the wind (lean is the baked lean), so the GPU path works it out once
+	function pressForce(list, rx0, ry0, lean) {
 		const rx = rx0 + 0.5, ry = ry0 + 0.5, reach = S.pressReach, front = reach * PRESS_FRONT_SHARE;
 		let strength = 0, push = 0;
 		for (const t of list) {
@@ -675,46 +550,94 @@ const GrassSim = (() => {
 			strength = Math.max(strength, t.w * u * u * (3 - 2 * u));
 			push += t.w * side * PRESS_PUSH_PX * (1 - share);
 		}
-		push = Math.max(-PRESS_PUSH_MAX_PX, Math.min(PRESS_PUSH_MAX_PX, push));
-		if (strength > 0) {
-			sway *= 1 - strength; lean += push;
-			h = Math.max(1, Math.floor(h * (1 - strength * PRESS_HEIGHT_SHRINK) + 0.5));
-		}
-		PRESSED.lean = lean; PRESSED.sway = sway; PRESSED.h = h;
-		return PRESSED;
+		FORCE.strength = strength; FORCE.push = Math.max(-PRESS_PUSH_MAX_PX, Math.min(PRESS_PUSH_MAX_PX, push));
+		return FORCE;
 	}
-	function tintData(look, on) { return on && S.tintImage ? S.tintImage.data : null; }
-	// the tile cells a clip can draw blades from
+	// the tiles a clip can draw blades from
 	function cellRange(clip) {
-		const { area } = S, reach = MAX_SWAY_PX + MAX_TUFT_RADIUS + PRESS_PUSH_MAX_PX;
-		return [Math.max(0, Math.floor((clip.x - reach) / TILE)), Math.min(area.w - 1, Math.floor((clip.x + clip.w + reach) / TILE)),
-			Math.max(0, Math.floor((clip.y - MAX_TUFT_RADIUS) / TILE)), Math.min(area.h - 1, Math.floor((clip.y + clip.h + MAX_BLADE_PX + MAX_TUFT_RADIUS) / TILE))];
+		const reach = MAX_SWAY_PX + MAX_TUFT_RADIUS + PRESS_PUSH_MAX_PX;
+		return [Math.max(0, Math.floor((clip.x - reach) / TILE)), Math.min(M.w - 1, Math.floor((clip.x + clip.w + reach) / TILE)),
+			Math.max(0, Math.floor((clip.y - MAX_TUFT_RADIUS) / TILE)), Math.min(M.h - 1, Math.floor((clip.y + clip.h + MAX_BLADE_PX + MAX_TUFT_RADIUS) / TILE))];
+	}
+
+	// Per cell, what every frame would otherwise recompute for every blade (HB-0824): its height at the live density (h0),
+	// its patch colour, and its Standard row colours at that height. None of it moves with the wind; it is rebuilt only
+	// when the heights or tones change (key) - a mask or tint change comes as a new bake, with new cells. Same maths, same
+	// order, so the pixels are identical to computing it per frame.
+	function standardWord(avg, a, shade, dark, light, f) {
+		const k = quantTone(shade * (dark + (light - dark) * f));
+		const cr = Math.round(saturate(avg[a] * k) * BYTE_MAX), cg = Math.round(saturate(avg[a + 1] * k) * BYTE_MAX), cb = Math.round(saturate(avg[a + 2] * k) * BYTE_MAX);
+		return (0xff000000 | (cb << 16) | (cg << 8) | cr) >>> 0;
+	}
+	// the look's share of the cache as one integer: bumped when the live heights, the tones or the tint's presence change
+	const LOOK_KEY = { d: [], lo: [], hi: [], tint: "", dark: NaN, light: NaN, epoch: 0 };
+	function sameList(a, b) {
+		if (a.length !== b.length) return false;
+		for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+		return true;
+	}
+	function frameKey(T, tintOn, dark, light) {
+		const K = LOOK_KEY, tint = tintOn ? tintKey() : "";   // the live tint sliders recolour the patches too
+		if (!sameList(K.d, T.d) || !sameList(K.lo, T.lo) || !sameList(K.hi, T.hi) || K.tint !== tint || K.dark !== dark || K.light !== light) {
+			Object.assign(K, { d: T.d.slice(), lo: T.lo.slice(), hi: T.hi.slice(), tint, dark, light, epoch: K.epoch + 1 });
+		}
+		return K.epoch;
+	}
+	// words: also the Standard row colours (only the CPU Standard path reads them)
+	function cellCache(R, T, tintOn, dark, light, key, words) {
+		const fresh = R.cKey === key;
+		if (fresh && (!words || R.cWords)) return;
+		const n = R.n;
+		if (!fresh) {
+			if (!R.h0) { R.h0 = new Uint8Array(n); R.wo = new Int32Array(n + 1); R.avg = new Float64Array(n * 3); }
+			let total = 0;
+			for (let i = 0; i < n; i++) { const h = visibleHeight(R, i, T); R.h0[i] = h; R.wo[i] = total; total += h; }
+			R.wo[n] = total;
+			const col = R.C.colour, tint = tintOn ? tintOf(R.C) : null;
+			for (let i = 0; i < n; i++) {
+				if (!R.h0[i]) continue;
+				const avg = patchAverage(col, R.x[i], R.y[i], tint), a = i * 3;
+				R.avg[a] = avg[0]; R.avg[a + 1] = avg[1]; R.avg[a + 2] = avg[2];
+			}
+			R.cKey = key; R.cWords = false;
+		}
+		if (!words) return;
+		const total = R.wo[n];
+		if (!R.words || R.words.length < total) R.words = new Uint32Array(total);
+		for (let i = 0; i < n; i++) {
+			const h = R.h0[i], a = i * 3, shade = R.shade[i], o = R.wo[i];
+			for (let j = 0; j < h; j++) R.words[o + j] = standardWord(R.avg, a, shade, dark, light, (j + 0.5) / h);
+		}
+		R.cWords = true;
 	}
 
 	// Standard: hard pixels at world resolution, the last blade written wins
 	function drawBladesStandard(t, look, clip, tintOn, displace) {
 		const t0 = performance.now();
-		const { W, area, depth } = S, T = passTable(look);
+		const T = passTable(look);
+		windFrame(t, look);
 		ensureBladeImage(clip.w, clip.h);
 		const words = S.bladeWords;
 		words.fill(0);
-		const tint = tintData(look, tintOn);
 		let written = 0, hidden = 0, blades = 0;
-		const dark = 1 - look.base_dark * 0.45, light = 1 + look.tip_light * 0.45;
+		const dark = 1 - look.base_dark * 0.45, light = 1 + look.tip_light * 0.45, key = frameKey(T, tintOn, dark, light);
 		const [tx0, tx1, ty0, ty1] = cellRange(clip);
 		for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) {
-			const ci = ty * area.w + tx, R = S.cells[ci];
+			const R = cellAt(tx, ty);
 			if (!R) continue;
-			const list = displace && S.press ? S.press[ci] : null;
+			cellCache(R, T, tintOn, dark, light, key, true);
+			const list = displace ? pressOf(tx, ty) : null, H0 = R.h0, WO = R.wo, RW = R.words;
 			for (let i = 0; i < R.n; i++) {
-				const rx = R.x[i], ry = R.y[i], row = R.row[i];
-				const h0 = visibleHeight(R, i, T);
+				const h0 = H0[i];
 				if (!h0) continue;   // hidden by the live density
-				let lean = R.lean[i], sway = windAt(R, i, t, look), h = h0;
+				const rx = R.x[i], ry = R.y[i], row = R.row[i];
+				// a press only shortens a blade, so a blade outside the clip at h0 stays outside: skip its wind
+				if (ry - clip.y < 0 || ry - h0 - clip.y >= clip.h) continue;
+				let lean = R.lean[i], sway = windAt(R, i), h = h0;
 				if (list) { const p = pressBlade(list, rx, ry, lean, sway, h); lean = p.lean; sway = p.sway; h = p.h; }
 				if (ry - clip.y < 0 || ry - h - clip.y >= clip.h) continue;
 				blades++;
-				const avg = patchAverage(rx, ry, tint), shade = R.shade[i];
+				const shade = R.shade[i], o = WO[i];
 				for (let j = 0; j < h; j++) {
 					const py = ry - j, cy = py - clip.y;
 					if (cy < 0 || cy >= clip.h) continue;
@@ -722,13 +645,11 @@ const GrassSim = (() => {
 					const cx = rx + 0.5 + lean * f + sway * f * f, hw = 1 - f;
 					const a = Math.ceil(cx - hw - 0.5), b = Math.floor(cx + hw - 0.5);
 					if (a > b) continue;
-					const k = quantTone(shade * (dark + (light - dark) * f));
-					const cr = Math.round(saturate(avg[0] * k) * BYTE_MAX), cg = Math.round(saturate(avg[1] * k) * BYTE_MAX), cb = Math.round(saturate(avg[2] * k) * BYTE_MAX);
-					const word = (0xff000000 | (cb << 16) | (cg << 8) | cr) >>> 0;
+					const word = h === h0 ? RW[o + j] : standardWord(R.avg, i * 3, shade, dark, light, f);   // a pressed blade's rows are recoloured
 					for (let x = a; x <= b; x++) {
 						const cxp = x - clip.x;
 						if (cxp < 0 || cxp >= clip.w) continue;
-						const d = depth[py * W + x];
+						const d = depthAt(x, py);
 						if (d !== NO_OCCLUDER && d > row) { hidden++; continue; }   // a nearer object covers this pixel
 						words[cy * clip.w + cxp] = word;
 						written++;
@@ -742,19 +663,23 @@ const GrassSim = (() => {
 
 	function ensureLayers(n) {
 		if (!S.lay || S.lay.n !== n) {
-			S.lay = { n, fa: new Float32Array(n), fc: new Uint32Array(n), ba: new Float32Array(n), bc: new Uint32Array(n) };
+			S.lay = { n, fa: new Float32Array(n), fc: new Uint32Array(n), ba: new Float32Array(n), bc: new Uint32Array(n), kept: new Uint8Array(n) };
 		}
 	}
 	// High: output resolution, coverage per output pixel, the last two blades kept per pixel (premultiplied, front over
 	// behind). vis = the output rectangle that is actually drawn (the visible part of the scroll box), in output px.
+	// Walked in REVERSE painter order (HB-0824): the first blade to reach a pixel is the front, the second the behind, and
+	// any later one is skipped before its colour is worked out - the same two blades the forward walk would keep, at a
+	// fraction of the cost where blades overlap. The counters still count every pixel the forward walk writes.
 	function drawBladesHigh(t, look, clip, sc, shape, tintOn, displace, vis) {
 		const t0 = performance.now();
-		const { W, area, depth } = S, sx = sc.sx, sy = sc.sy, T = passTable(look);
+		const sx = sc.sx, sy = sc.sy, T = passTable(look);
+		windFrame(t, look);
 		const vw = vis.w, vh = vis.h;
 		ensureBladeImage(vw, vh);
 		ensureLayers(vw * vh);
-		const Ly = S.lay, words = S.bladeWords, tint = tintData(look, tintOn);
-		Ly.fa.fill(0); Ly.ba.fill(0);
+		const Ly = S.lay, words = S.bladeWords, kept = Ly.kept;
+		Ly.fa.fill(0); Ly.ba.fill(0); kept.fill(0);
 		let written = 0, hidden = 0, blades = 0;
 		const dark = 1 - look.base_dark * 0.45, light = 1 + look.tip_light * 0.45;
 		const bw = shape.blade_width * 0.5 * sx, taper = shape.taper, rib = shape.midrib;
@@ -762,22 +687,31 @@ const GrassSim = (() => {
 		const sub = { x: clip.x + Math.floor(vis.x / sx), y: clip.y + Math.floor(vis.y / sy), w: Math.ceil(vw / sx) + 2, h: Math.ceil(vh / sy) + 2 };
 		const [tx0, tx1, ty0, ty1] = cellRange(sub);
 		const x0v = vis.x, y0v = vis.y, x1v = vis.x + vw, y1v = vis.y + vh;
-		for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) {
-			const ci = ty * area.w + tx, R = S.cells[ci];
+		const key = frameKey(T, tintOn, dark, light);
+		// the depth column of each visible output column: its window column, once per frame instead of per pixel
+		if (!S.colW || S.colW.length < vw) S.colW = new Int32Array(vw);
+		const colW = S.colW, depth = M.depth;
+		for (let x = x0v; x < x1v; x++) colW[x - x0v] = winCol(clip.x + Math.floor((x + 0.5) / sx));
+		for (let ty = ty1; ty >= ty0; ty--) for (let tx = tx1; tx >= tx0; tx--) {
+			const R = cellAt(tx, ty);
 			if (!R) continue;
-			const list = displace && S.press ? S.press[ci] : null;
-			for (let i = 0; i < R.n; i++) {
-				const rx = R.x[i], ry = R.y[i], row = R.row[i];
-				const h0 = visibleHeight(R, i, T);
+			cellCache(R, T, tintOn, dark, light, key, false);
+			const list = displace ? pressOf(tx, ty) : null, H0 = R.h0, AV = R.avg;
+			for (let i = R.n - 1; i >= 0; i--) {
+				const h0 = H0[i];
 				if (!h0) continue;   // hidden by the live density
-				let lean = R.lean[i], sway = windAt(R, i, t, look), h = h0;
+				const rx = R.x[i], ry = R.y[i], row = R.row[i];
+				// a press only shortens a blade, so a blade above or below the visible rows at h0 stays out: skip its wind
+				const bottom0 = (ry + 1 - clip.y) * sy;
+				if (bottom0 < y0v || bottom0 - h0 * sy > y1v) continue;
+				let lean = R.lean[i], sway = windAt(R, i), h = h0;
 				if (list) { const p = pressBlade(list, rx, ry, lean, sway, h); lean = p.lean; sway = p.sway; h = p.h; }
 				const rootX = (rx + 0.5 - clip.x) * sx, bottom = (ry + 1 - clip.y) * sy, height = h * sy;
 				const leanO = lean * sx, swayO = sway * sx;
 				const reachX = Math.abs(leanO) + Math.abs(swayO) + bw;
 				if (bottom < y0v || bottom - height > y1v || rootX + reachX < x0v || rootX - reachX > x1v) continue;
 				blades++;
-				const avg = patchAverage(rx, ry, tint), shade = R.shade[i];
+				const shade = R.shade[i], a3 = i * 3, avg0 = AV[a3], avg1 = AV[a3 + 1], avg2 = AV[a3 + 2];
 				const r0 = Math.max(y0v, Math.floor(bottom - height)), r1 = Math.min(y1v - 1, Math.ceil(bottom) - 1);
 				for (let r = r0; r <= r1; r++) {
 					const rowCover = saturate(Math.min(r + 1, bottom) - Math.max(r, bottom - height));
@@ -786,21 +720,25 @@ const GrassSim = (() => {
 					const cx = rootX + leanO * f + swayO * f * f;
 					const hw = bw * Math.pow(1 - f, taper);
 					if (hw <= 0) continue;
-					const k = quantTone(shade * (dark + (light - dark) * f));
-					const cr = saturate(avg[0] * k), cg = saturate(avg[1] * k), cb = saturate(avg[2] * k);
+					let cr = -1, cg = 0, cb = 0;   // the row's tone, worked out only if one of its pixels is kept
 					const xa = Math.max(x0v, Math.floor(cx - hw)), xb = Math.min(x1v - 1, Math.ceil(cx + hw) - 1);
-					const wy = clip.y + Math.floor((r + 0.5) / sy), rowBase = wy * W + clip.x, lr = (r - y0v) * vw - x0v;
+					const wy = clip.y + Math.floor((r + 0.5) / sy), rowBase = winRow(wy), lr = (r - y0v) * vw - x0v;
 					for (let x = xa; x <= xb; x++) {
 						const cov = saturate(Math.min(x + 1, cx + hw) - Math.max(x, cx - hw)) * rowCover;
 						if (cov <= 0) continue;
-						const d = depth[rowBase + Math.floor((x + 0.5) / sx)];
+						const cw = colW[x - x0v], d = rowBase < 0 || cw < 0 ? NO_OCCLUDER : depth[rowBase | cw];
 						if (d !== NO_OCCLUDER && d > row) { hidden++; continue; }   // a nearer object covers this pixel
+						written++;
+						const idx = lr + x, n = kept[idx];
+						if (n >= 2) continue;   // a nearer front and behind are already kept
+						if (cr < 0) {
+							const k = quantTone(shade * (dark + (light - dark) * f));
+							cr = saturate(avg0 * k); cg = saturate(avg1 * k); cb = saturate(avg2 * k);
+						}
 						const across = saturate(Math.abs(x + 0.5 - cx) / hw), m = 1 + rib * (1 - across * across);
 						const c = (Math.round(saturate(cb * m) * BYTE_MAX) << 16) | (Math.round(saturate(cg * m) * BYTE_MAX) << 8) | Math.round(saturate(cr * m) * BYTE_MAX);
-						const idx = lr + x;
-						Ly.ba[idx] = Ly.fa[idx]; Ly.bc[idx] = Ly.fc[idx];   // the last two blades: the previous front goes behind
-						Ly.fa[idx] = cov; Ly.fc[idx] = c;
-						written++;
+						if (n === 0) { Ly.fa[idx] = cov; Ly.fc[idx] = c; } else { Ly.ba[idx] = cov; Ly.bc[idx] = c; }
+						kept[idx] = n + 1;
 					}
 				}
 			}
@@ -818,67 +756,53 @@ const GrassSim = (() => {
 		return { ms: performance.now() - t0, written, hidden, blades, w: vw, h: vh };
 	}
 
-	// bald ground reads as bare dirt only if the ground itself changes (the art under it is grass): a tint layer over
-	// the ground, as a client ground-tint pass would draw it. Built once per look, over the whole area.
-	// Mound shade darkens the ground by (1 - dome): gaps and rims go dark, mound tops stay lit, so a mound reads as a
-	// dome even though its blades take the ground's own colour.
-	const DIRT_RGB = [92, 72, 46], BALD_TINT_ALPHA = 0.8, MOUND_SHADE_ALPHA = 0.55;
-	// one ground pixel of the layer (dirt and shade composited: shade is black, so it only scales the dirt's share)
-	function groundPixel(p, used, look, d, fields) {
-		const W = S.W, q = p * 4;
-		d[q] = d[q + 1] = d[q + 2] = d[q + 3] = 0;
-		if (!S.mask[p] || S.cover[p] >= 0) return;   // ground only: never over an object's art
-		let grow = 1, dome = -1;
-		for (let k = 0; k < used.length; k++) {
-			const pass = used[k];
-			if (pass.mask === "dense" && !S.dense[p]) continue;
-			const forced = pass.dense_overrides_bald && S.dense[p], F = fields[k], fp = fieldAt(F, p % W, (p / W) | 0);
-			if (F.grow && !forced) grow = Math.min(grow, F.grow[fp]);
-			if (F.v) dome = Math.max(dome, forced ? DENSE_FORCED_DOME : F.v[fp]);
-		}
-		const dirt = look.bald_tint * BALD_TINT_ALPHA * (1 - grow);
-		const shade = dome < 0 ? 0 : look.mound_shade * MOUND_SHADE_ALPHA * (1 - dome) * grow;
-		const a = dirt + shade * (1 - dirt);
-		if (a <= 0) return;
-		const k = dirt / a;
-		d[q] = Math.round(DIRT_RGB[0] * k); d[q + 1] = Math.round(DIRT_RGB[1] * k); d[q + 2] = Math.round(DIRT_RGB[2] * k);
-		d[q + 3] = Math.round(255 * a);
-	}
-	// A look change rebuilds the whole layer; a mask edit (S.tintDirty, set by bake) recomputes only those tile cells.
-	function groundLayer(look) {
-		const used = look.passes.filter(p => p.bald_coverage > 0 || p.clumps);
-		const key = JSON.stringify([look.bald_tint, look.mound_shade, used.map(p => [p.mask, p.seed, p.bald_coverage, p.bald_size,
-			p.bald_edge_softness, p.dense_overrides_bald, p.clumps, p.clump_radius, p.clump_variance, p.clump_merge, p.dome_shape])]);
-		const live = used.length && (look.bald_tint > 0 || look.mound_shade > 0);
-		const fields = used.map(fieldOf);   // resolved once: fieldOf builds a string key
-		if (S.tint && S.tintKey === key && !(S.tintDirty && S.tintDirty.size)) return S.tint;
-		const { W, H, area } = S, t0 = performance.now();
-		if (S.tint && S.tintKey === key && live) {
-			const g = S.tint.getContext("2d"), d = S.tintImage.data;
-			for (const ci of S.tintDirty) {
-				const tx = ci % area.w, ty = (ci / area.w) | 0;
-				for (let y = ty * TILE; y < (ty + 1) * TILE; y++) for (let x = tx * TILE; x < (tx + 1) * TILE; x++) groundPixel(y * W + x, used, look, d, fields);
-				g.putImageData(S.tintImage, 0, 0, tx * TILE, ty * TILE, TILE, TILE);
-			}
-			S.tintDirty.clear(); S.tintMs = performance.now() - t0; S.tintCellBuilds = (S.tintCellBuilds || 0) + 1;
-			return S.tint;
-		}
-		const c = document.createElement("canvas"); c.width = W; c.height = H;
-		const g = c.getContext("2d"), im = g.createImageData(W, H);
-		if (live) {
-			for (let p = 0; p < W * H; p++) groundPixel(p, used, look, im.data, fields);
-			g.putImageData(im, 0, 0);
-		}
-		S.tint = c; S.tintImage = im; S.tintKey = key; S.tintDirty = new Set();
-		S.tintMs = performance.now() - t0; S.tintBuilds = (S.tintBuilds || 0) + 1;
-		return c;
-	}
-
 	function fill(night) {
 		return [0, 1, 2].map((i) => Math.round(SUN_FILL[i] * (1 - night) + MOON_FILL[i] * night));
 	}
+	// the look the frame draws with: the tint follows its live bald_tint and mound_shade (the bake carries only the inputs)
+	let TINT_LOOK = null;
+	const tintKey = () => TINT_LOOK.bald_tint + "|" + TINT_LOOK.mound_shade;
+	// a chunk's tint layer (RGBA over its colour rect) at the live sliders, null when it draws nothing; made once per change
+	function tintOf(C) {
+		const tin = C.colour && C.colour.tintIn;
+		if (!tin || !TINT_LOOK || !GrassCore.tintLive(TINT_LOOK)) return null;
+		const key = tintKey();
+		if (C.tintKey !== key) { C.tintPx = GrassCore.tintFrom(tin, TINT_LOOK, C.tintPx); C.tintKey = key; C.tintCanvas = null; }
+		return C.tintPx;
+	}
+	// a chunk's ground tint layer (its core), as a canvas: the tint over the colour rect, less the margin
+	function tintCanvas(C) {
+		const px = tintOf(C);
+		if (!px) return null;
+		if (C.tintCanvas) return C.tintCanvas;
+		const col = C.colour, ox = C.cx * CHUNK_PX - col.x0, oy = C.cy * CHUNK_PX - col.y0;
+		const c = document.createElement("canvas");
+		c.width = col.w; c.height = col.h;
+		c.getContext("2d").putImageData(new ImageData(px, col.w, col.h), 0, 0, ox, oy, CHUNK_PX, CHUNK_PX);
+		C.tintCanvas = c; C.tintOx = ox; C.tintOy = oy;
+		return c;
+	}
+	// the world (ground + objects) and the ground tint under the clip, composed at 1x once per clip and chunk change (a frame
+	// then scales one image, so no chunk seam shows at a fractional output scale)
+	function composed(clip, tintOn) {
+		const key = [clip.x, clip.y, clip.w, clip.h, tintOn && tintKey(), M.decals, VERSION].join();
+		if (M.composed && M.composed.key === key) return M.composed;
+		const make = (old) => { const c = old && old.width === clip.w && old.height === clip.h ? old : document.createElement("canvas"); c.width = clip.w; c.height = clip.h; return c; };
+		const world = make(M.composed && M.composed.world), tint = make(M.composed && M.composed.tint);
+		const gw = world.getContext("2d"), gt = tint.getContext("2d");
+		gw.clearRect(0, 0, clip.w, clip.h); gt.clearRect(0, 0, clip.w, clip.h);
+		let anyTint = false;
+		for (let cy = Math.floor(clip.y / CHUNK_PX); cy * CHUNK_PX < clip.y + clip.h; cy++) for (let cx = Math.floor(clip.x / CHUNK_PX); cx * CHUNK_PX < clip.x + clip.w; cx++) {
+			if (cx < 0 || cy < 0 || cx >= M.chunksX || cy >= M.chunksY) continue;
+			gw.drawImage(chunkCanvas(cx, cy, true), cx * CHUNK_PX - clip.x, cy * CHUNK_PX - clip.y);
+			const C = tintOn ? chunks.get(keyOf(cx, cy)) : null, tc = C ? tintCanvas(C) : null;
+			if (tc) { gt.drawImage(tc, C.tintOx, C.tintOy, CHUNK_PX, CHUNK_PX, cx * CHUNK_PX - clip.x, cy * CHUNK_PX - clip.y, CHUNK_PX, CHUNK_PX); anyTint = true; }
+		}
+		M.composed = { key, world, tint, anyTint };
+		return M.composed;
+	}
 
-	// ctx: a canvas sized clip.w x clip.h (region px). view: { blades, night, overlays: {roots, depth, footprint, mask} }
+	// ctx: a canvas sized clip.w x clip.h (map px). view: { blades, night, overlays: {roots, depth, footprint, mask} }
 	function frame(ctx, t, look, view, clip) {
 		const high = view.quality === "high", sc = high ? view.scale : { sx: 1, sy: 1 };
 		const size = outputSize(clip, view), cw = size.w, ch = size.h;   // the canvas is at output resolution
@@ -894,16 +818,21 @@ const GrassSim = (() => {
 		ctx.clearRect(0, 0, cw, ch);
 		ctx.save();
 		ctx.beginPath(); ctx.rect(vis.x, vis.y, vis.w, vis.h); ctx.clip();
-		ctx.drawImage(S.world, clip.x, clip.y, clip.w, clip.h, 0, 0, cw, ch);
 		// the world image is flattened, so the tint skips object-covered pixels; a client pass would tint the ground
 		// layer before the objects are drawn
-		const tintOn = (look.bald_tint > 0 || look.mound_shade > 0) && look.passes.some(p => p.bald_coverage > 0 || p.clumps);
-		if (tintOn) ctx.drawImage(groundLayer(look), clip.x, clip.y, clip.w, clip.h, 0, 0, cw, ch);
+		TINT_LOOK = look;
+		const tintOn = GrassCore.tintLive(look);
+		const comp = composed(clip, tintOn);
+		ctx.drawImage(comp.world, 0, 0, clip.w, clip.h, 0, 0, cw, ch);
+		if (comp.anyTint) ctx.drawImage(comp.tint, 0, 0, clip.w, clip.h, 0, 0, cw, ch);
 		let stats = null;
 		if (view.blades) {
 			const displace = view.displace !== false;
-			if (high) {
-				stats = drawBladesHigh(t, look, clip, sc, Object.assign({}, HIGH_DEFAULTS, look.high || {}), tintOn, displace, vis);
+			const shape = high ? Object.assign({}, HIGH_DEFAULTS, look.high || {}) : null;
+			if (view.gpu !== false) stats = drawBladesGL(t, look, clip, sc, shape, tintOn, displace, high ? vis : { x: 0, y: 0, w: cw, h: ch });
+			if (stats) ctx.drawImage(G.canvas, high ? vis.x : 0, high ? vis.y : 0);
+			else if (high) {   // no WebGL2 (or ?cpu): the CPU draws
+				stats = drawBladesHigh(t, look, clip, sc, shape, tintOn, displace, vis);
 				ctx.drawImage(S.blades, vis.x, vis.y);
 			} else {
 				stats = drawBladesStandard(t, look, clip, tintOn, displace);
@@ -917,90 +846,340 @@ const GrassSim = (() => {
 			ctx.globalCompositeOperation = "source-over";
 		}
 		const o = view.overlays;
-		if (o.mask || o.roots || o.depth || o.footprint) ctx.drawImage(overlay(o), clip.x, clip.y, clip.w, clip.h, 0, 0, cw, ch);
+		if ((o.mask || o.roots || o.depth || o.footprint) && M.win) ctx.drawImage(overlay(o), clip.x - M.win.x0, clip.y - M.win.y0, clip.w, clip.h, 0, 0, cw, ch);
 		ctx.restore();
 		return stats;
 	}
 
+	// ---- GPU blades (HB-0824) ---------------------------------------------------------------------------------------------
+	// WebGL2, one instanced quad per blade: the wind, the press, the row test and the depth test run in the shaders, so a
+	// frame costs the CPU a few draw calls per tile cell. The bake stays on the CPU and is untouched (the client ports it bit
+	// for bit); only the drawing moves. Standard writes the same hard pixels, last blade wins (the GPU keeps draw order).
+	// High blends every blade's coverage in painter order ("over") where the CPU kept only the last two, and the wind is
+	// float32: close, not identical (README sect. 5). ?cpu on the page URL draws on the CPU for comparison.
+	// The occluder rows are the window's toroidal texture (map px & WINDOW_MASK), each chunk in its own slot.
+	const TAU = Math.PI * 2;
+	const GL_STATIC = 12, GL_DYNAMIC = 6;   // floats per blade: baked (x y row lean | ph sw gm fk | wave gust shade -), look (rgb | h0 strength push)
+	const G = { tried: false, gl: null, canvas: null, depthDirty: "all" };
+	const GL_VS = `#version 300 es
+		precision highp float;
+		layout(location = 0) in vec2 corner;
+		layout(location = 1) in vec4 s0;
+		layout(location = 2) in vec4 s1;
+		layout(location = 3) in vec4 s2;
+		layout(location = 4) in vec3 d0;
+		layout(location = 5) in vec3 d1;
+		uniform vec4 uWind;    // wave, gust, flutter, flicker slow (radians, reduced mod 2 pi)
+		uniform vec2 uWind2;   // flicker fast, gust gain
+		uniform vec4 uClip;    // clip x, y (map px); vis x, y (output px)
+		uniform vec4 uOut;     // sx, sy, canvas w, h
+		uniform float uReach;  // world px a blade's row can sit beside its root, beyond lean and sway
+		flat out vec4 vRoot;   // x, y, row, h
+		flat out vec4 vBlade;  // lean, sway, shade, -
+		flat out vec3 vAvg;
+		void main() {
+			float h = d1.x;
+			if (h < 1.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }   // hidden by the live density
+			float wave = sin(uWind.x - s2.x + s1.x * 0.35);
+			float g = max(0.0, sin(uWind.y - s2.y));
+			float gust = g > 0.0 ? uWind2.y * pow(g, ${GUST_SHARPNESS}.0) * s1.z : 0.0;
+			float flutter = ${FLUTTER_SHARE} * sin(uWind.z + s1.x);
+			float flick = 0.0;
+			if (s1.w >= 0.0) flick = pow(max(0.0, sin(uWind.w + s1.w * 977.0)), ${FLICKER_POW}.0) * sin(uWind2.x + s1.w * 61.0) * ${FLICKER_PX};
+			float sway = s1.y * (0.55 * wave + gust + flutter) + flick, lean = s0.w;
+			if (d1.y > 0.0) { sway *= 1.0 - d1.y; lean += d1.z; h = max(1.0, floor(h * (1.0 - d1.y * ${PRESS_HEIGHT_SHRINK}) + 0.5)); }
+			// lean * f + sway * f * f over f in 0..1 stays within these (f * f <= f), plus the blade's half width
+			float left = min(0.0, lean) + min(0.0, sway) - uReach, right = max(0.0, lean) + max(0.0, sway) + uReach;
+			vec2 lo = vec2(s0.x + 0.5 + left, s0.y + 1.0 - h), hi = vec2(s0.x + 0.5 + right, s0.y + 1.0);
+			vec2 p = (mix(lo, hi, corner) - uClip.xy) * uOut.xy - uClip.zw;
+			gl_Position = vec4(p.x / uOut.z * 2.0 - 1.0, 1.0 - p.y / uOut.w * 2.0, 0.0, 1.0);
+			vRoot = vec4(s0.x, s0.y, s0.z, h); vBlade = vec4(lean, sway, s2.z, 0.0); vAvg = d0;
+		}`;
+	const GL_FS = `#version 300 es
+		precision highp float;
+		precision highp int;
+		precision highp sampler2D;
+		uniform sampler2D uDepth;   // the window's occluder rows (map px & ${WINDOW_MASK}), -1 = none
+		uniform ivec2 uWin;         // the window's origin (map px): outside it there is no occluder, never a wrapped row
+		uniform vec4 uClip;
+		uniform vec4 uOut;
+		uniform vec2 uTone;         // dark, light
+		uniform vec4 uShape;        // high (0 / 1), half blade width in output px, taper, midrib
+		flat in vec4 vRoot;
+		flat in vec4 vBlade;
+		flat in vec3 vAvg;
+		out vec4 colour;
+		float quantTone(float v) { return floor(clamp(v, 0.0, ${TONE_MAX}) / ${TONE_MAX} * 255.0 + 0.5) / 255.0 * ${TONE_MAX}; }
+		vec3 bytes(vec3 c) { return floor(clamp(c, 0.0, 1.0) * 255.0 + 0.5) / 255.0; }
+		bool occluded(ivec2 p) {
+			ivec2 w = p - uWin;
+			if (any(lessThan(w, ivec2(0))) || any(greaterThanEqual(w, ivec2(${WINDOW_PX})))) return false;
+			float d = texelFetch(uDepth, p & ${WINDOW_MASK}, 0).r;
+			return d != ${NO_OCCLUDER}.0 && d > vRoot.z;
+		}
+		void main() {
+			vec2 o = vec2(floor(gl_FragCoord.x), floor(uOut.w - gl_FragCoord.y)) + uClip.zw;   // output px from the clip origin
+			float h = vRoot.w, lean = vBlade.x, sway = vBlade.y, shade = vBlade.z;
+			if (uShape.x < 0.5) {
+				// Standard: row j of the blade covers column x iff x + 0.5 lies in [cx - hw, cx + hw]
+				float px = o.x + uClip.x, py = o.y + uClip.y, j = vRoot.y - py;
+				if (j < 0.0 || j >= h) discard;
+				float f = (j + 0.5) / h, cx = vRoot.x + 0.5 + lean * f + sway * f * f, hw = 1.0 - f;
+				if (px < ceil(cx - hw - 0.5) || px > floor(cx + hw - 0.5)) discard;
+				if (occluded(ivec2(px, py))) discard;
+				colour = vec4(bytes(vAvg * quantTone(shade * (uTone.x + (uTone.y - uTone.x) * f))), 1.0);
+				return;
+			}
+			// High: coverage per output px, the midrib brightening the blade's centre line
+			float sx = uOut.x, sy = uOut.y, rootX = (vRoot.x + 0.5 - uClip.x) * sx, bottom = (vRoot.y + 1.0 - uClip.y) * sy, height = h * sy;
+			float rowCover = clamp(min(o.y + 1.0, bottom) - max(o.y, bottom - height), 0.0, 1.0);
+			if (rowCover <= 0.0) discard;
+			float f = clamp((bottom - (o.y + 0.5)) / height, 0.0, 1.0);
+			float cx = rootX + lean * sx * f + sway * sx * f * f, hw = uShape.y * pow(1.0 - f, uShape.z);
+			if (hw <= 0.0) discard;
+			float cov = clamp(min(o.x + 1.0, cx + hw) - max(o.x, cx - hw), 0.0, 1.0) * rowCover;
+			if (cov <= 0.0) discard;
+			if (occluded(ivec2(uClip.x + floor((o.x + 0.5) / sx), uClip.y + floor((o.y + 0.5) / sy)))) discard;
+			float across = clamp(abs(o.x + 0.5 - cx) / hw, 0.0, 1.0);
+			vec3 c = clamp(vAvg * quantTone(shade * (uTone.x + (uTone.y - uTone.x) * f)), 0.0, 1.0);
+			colour = vec4(bytes(c * (1.0 + uShape.w * (1.0 - across * across))) * cov, cov);   // premultiplied
+		}`;
+	// a lost context keeps the canvas: the restore builds the program again and every cell's buffers on next use
+	// (G.gen tells a cell its handles belong to the dead context)
+	function glSetup() {
+		G.tried = true;
+		const canvas = G.canvas || document.createElement("canvas");
+		if (!G.canvas) {
+			canvas.addEventListener("webglcontextlost", e => { e.preventDefault(); G.gl = null; });
+			canvas.addEventListener("webglcontextrestored", () => { G.tried = false; G.gen = (G.gen || 0) + 1; G.depthDirty = "all"; VERSION++; });
+		}
+		const gl = canvas.getContext("webgl2", { alpha: true, premultipliedAlpha: true, antialias: false, depth: false, stencil: false });
+		if (!gl) return null;
+		const shader = (type, src) => {
+			const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+			if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error("grass shader: " + gl.getShaderInfoLog(s));
+			return s;
+		};
+		const prog = gl.createProgram();
+		gl.attachShader(prog, shader(gl.VERTEX_SHADER, GL_VS)); gl.attachShader(prog, shader(gl.FRAGMENT_SHADER, GL_FS));
+		gl.linkProgram(prog);
+		if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error("grass program: " + gl.getProgramInfoLog(prog));
+		const u = {};
+		for (const name of ["uWind", "uWind2", "uClip", "uOut", "uReach", "uDepth", "uWin", "uTone", "uShape"]) u[name] = gl.getUniformLocation(prog, name);
+		const corners = gl.createBuffer();
+		gl.bindBuffer(gl.ARRAY_BUFFER, corners);
+		gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW);
+		const depthTex = gl.createTexture();
+		gl.bindTexture(gl.TEXTURE_2D, depthTex);
+		gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+		gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+		gl.texStorage2D(gl.TEXTURE_2D, 1, gl.R32F, WINDOW_PX, WINDOW_PX);
+		Object.assign(G, { gl, canvas, prog, u, corners, depthTex, depthDirty: "all", gen: G.gen || 0 });
+		return gl;
+	}
+	function glReady() {
+		if (!G.tried) {
+			try { glSetup(); } catch (e) { console.warn(e.message + " - drawing the grass on the CPU"); G.gl = null; }
+		}
+		return G.gl && !G.gl.isContextLost() ? G.gl : null;
+	}
+	function glFree(R) {
+		if (!R || !R.glVao) return;
+		if (G.gl && R.glGen === G.gen && !G.gl.isContextLost()) { G.gl.deleteVertexArray(R.glVao); G.gl.deleteBuffer(R.glStatic); G.gl.deleteBuffer(R.glDynamic); }
+		R.glVao = null;
+	}
+	// the window texture follows M.depth: the dirty chunk slots, or all of it after a new map or a lost context
+	function glDepth(gl) {
+		if (!G.depthDirty) return;
+		gl.bindTexture(gl.TEXTURE_2D, G.depthTex);
+		gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+		if (G.depthDirty === "all") {
+			gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0);
+			gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, WINDOW_PX, WINDOW_PX, gl.RED, gl.FLOAT, M.depth);
+		} else {
+			gl.pixelStorei(gl.UNPACK_ROW_LENGTH, WINDOW_PX);
+			for (const C of G.depthDirty) {
+				const sx = (C.cx * CHUNK_PX) & WINDOW_MASK, sy = (C.cy * CHUNK_PX) & WINDOW_MASK;
+				gl.texSubImage2D(gl.TEXTURE_2D, 0, sx, sy, CHUNK_PX, CHUNK_PX, gl.RED, gl.FLOAT, M.depth, sy * WINDOW_PX + sx);
+			}
+			gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0);
+		}
+		G.depthDirty = null;
+	}
+	// a cell's buffers: the baked attributes once, the look-dependent ones when the heights, colours or press change
+	function glCell(R, T, tintOn, dark, light, key, list) {
+		const gl = G.gl;
+		cellCache(R, T, tintOn, dark, light, key, false);
+		if (R.glVao && R.glGen !== G.gen) R.glVao = null;   // made in a context that was lost: its handles are dead
+		if (!R.glVao) {
+			R.glGen = G.gen;
+			const n = R.n, s = new Float32Array(n * GL_STATIC);
+			for (let i = 0; i < n; i++) {
+				const o = i * GL_STATIC;
+				s[o] = R.x[i]; s[o + 1] = R.y[i]; s[o + 2] = R.row[i]; s[o + 3] = R.lean[i];
+				s[o + 4] = R.ph[i]; s[o + 5] = R.sw[i]; s[o + 6] = R.gm[i]; s[o + 7] = R.fk[i];
+				s[o + 8] = R.wave[i]; s[o + 9] = R.gust[i]; s[o + 10] = R.shade[i];
+			}
+			R.glVao = gl.createVertexArray(); gl.bindVertexArray(R.glVao);
+			gl.bindBuffer(gl.ARRAY_BUFFER, G.corners);
+			gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+			R.glStatic = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, R.glStatic); gl.bufferData(gl.ARRAY_BUFFER, s, gl.STATIC_DRAW);
+			for (let k = 0; k < 3; k++) {
+				gl.enableVertexAttribArray(1 + k); gl.vertexAttribPointer(1 + k, 4, gl.FLOAT, false, GL_STATIC * 4, k * 16); gl.vertexAttribDivisor(1 + k, 1);
+			}
+			R.glDynamic = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, R.glDynamic); gl.bufferData(gl.ARRAY_BUFFER, n * GL_DYNAMIC * 4, gl.DYNAMIC_DRAW);
+			for (let k = 0; k < 2; k++) {
+				gl.enableVertexAttribArray(4 + k); gl.vertexAttribPointer(4 + k, 3, gl.FLOAT, false, GL_DYNAMIC * 4, k * 12); gl.vertexAttribDivisor(4 + k, 1);
+			}
+			R.glLook = -1;
+		}
+		const press = list ? M.pressEpoch : -1, reach = list ? S.pressReach : -1;
+		if (R.glLook !== key || R.glPress !== press || R.glReach !== reach) {
+			const n = R.n, d = R.glData || (R.glData = new Float32Array(n * GL_DYNAMIC));
+			for (let i = 0; i < n; i++) {
+				const o = i * GL_DYNAMIC;
+				d[o] = R.avg[i * 3]; d[o + 1] = R.avg[i * 3 + 1]; d[o + 2] = R.avg[i * 3 + 2]; d[o + 3] = R.h0[i];
+				if (list && R.h0[i]) { pressForce(list, R.x[i], R.y[i], R.lean[i]); d[o + 4] = FORCE.strength; d[o + 5] = FORCE.push; } else { d[o + 4] = 0; d[o + 5] = 0; }
+			}
+			gl.bindBuffer(gl.ARRAY_BUFFER, R.glDynamic); gl.bufferSubData(gl.ARRAY_BUFFER, 0, d);
+			R.glLook = key; R.glPress = press; R.glReach = reach;
+		}
+		return R.glVao;
+	}
+	// draws the blades of the clip on the GPU canvas (out = output rectangle: w, h at vis x, y); null = no WebGL2
+	function drawBladesGL(t, look, clip, sc, shape, tintOn, displace, out) {
+		const gl = glReady();
+		if (!gl) return null;
+		const t0 = performance.now(), high = !!shape;
+		const T = passTable(look);
+		const dark = 1 - look.base_dark * 0.45, light = 1 + look.tip_light * 0.45, key = frameKey(T, tintOn, dark, light);
+		if (G.canvas.width !== out.w || G.canvas.height !== out.h) { G.canvas.width = out.w; G.canvas.height = out.h; }
+		gl.viewport(0, 0, out.w, out.h);
+		gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+		gl.useProgram(G.prog);
+		gl.activeTexture(gl.TEXTURE0);
+		glDepth(gl);
+		gl.bindTexture(gl.TEXTURE_2D, G.depthTex); gl.uniform1i(G.u.uDepth, 0);
+		windFrame(t, look);
+		gl.uniform4f(G.u.uWind, WIND.wave % TAU, WIND.gust % TAU, WIND.flutter % TAU, WIND.slow % TAU);
+		gl.uniform2f(G.u.uWind2, WIND.fast % TAU, WIND.gain);
+		gl.uniform4f(G.u.uClip, clip.x, clip.y, out.x, out.y);
+		gl.uniform4f(G.u.uOut, sc.sx, sc.sy, out.w, out.h);
+		gl.uniform2f(G.u.uTone, dark, light);
+		gl.uniform2i(G.u.uWin, M.win ? M.win.x0 : 0, M.win ? M.win.y0 : 0);
+		const halfWidth = high ? shape.blade_width * 0.5 : 1;
+		gl.uniform1f(G.u.uReach, halfWidth + 1);
+		gl.uniform4f(G.u.uShape, high ? 1 : 0, halfWidth * sc.sx, high ? shape.taper : 1, high ? shape.midrib : 0);
+		if (high) { gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); } else gl.disable(gl.BLEND);
+		const sub = high ? { x: clip.x + Math.floor(out.x / sc.sx), y: clip.y + Math.floor(out.y / sc.sy), w: Math.ceil(out.w / sc.sx) + 2, h: Math.ceil(out.h / sc.sy) + 2 } : clip;
+		const [tx0, tx1, ty0, ty1] = cellRange(sub);
+		let blades = 0;
+		for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) {
+			const R = cellAt(tx, ty);
+			if (!R) continue;
+			gl.bindVertexArray(glCell(R, T, tintOn, dark, light, key, displace ? pressOf(tx, ty) : null));
+			gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, R.n);
+			blades += R.n;
+		}
+		gl.bindVertexArray(null);
+		return { ms: performance.now() - t0, written: null, hidden: null, blades, w: out.w, h: out.h, gpu: true };
+	}
+
+	// the debug overlays over the window (window px), rebuilt when a chunk lands or the window moves
 	function overlay(o) {
-		const key = [o.mask, o.roots, o.depth, o.footprint].join("");
-		if (S.overlay && S.overlayKey === key) return S.overlay;
-		const { W, H, area } = S;
-		const c = document.createElement("canvas");
-		c.width = W; c.height = H;
-		const g = c.getContext("2d"), im = g.createImageData(W, H), d = im.data;
+		const key = [o.mask, o.roots, o.depth, o.footprint, VERSION].join("");
+		if (M.overlay && M.overlayKey === key) return M.overlay;
+		const { x0, y0 } = M.win, W = WINDOW_PX;
+		const c = M.overlay && M.overlay.width === W ? M.overlay : document.createElement("canvas");
+		c.width = W; c.height = W;
+		const g = c.getContext("2d"), im = g.createImageData(W, W), d = im.data;
 		const put = (p, r, gg, b, a) => { const q = p * 4; d[q] = r; d[q + 1] = gg; d[q + 2] = b; d[q + 3] = a; };
 		const HUES = [[255, 80, 80], [255, 170, 60], [240, 240, 70], [90, 230, 90], [70, 200, 255], [110, 120, 255], [200, 90, 255], [255, 90, 200]];
-		for (let p = 0; p < W * H; p++) {
-			if (o.depth && S.depth[p] !== NO_OCCLUDER) {
-				const hue = HUES[Math.floor(S.depth[p]) & 7];   // 8 alternating hues: each depth row reads as its own stripe
-				put(p, hue[0], hue[1], hue[2], 110);
-			} else if (o.mask && S.mask[p]) {
-				if (S.dense[p]) put(p, 40, 170, 255, 110);   // Dense: its own colour
-				else if (S.mask[p] === 1) put(p, 40, 230, 120, 90); else put(p, 255, 230, 40, 70);
+		for (const C of chunks.values()) {
+			if (!C.colour) continue;
+			const col = C.colour, ox = C.cx * CHUNK_PX, oy = C.cy * CHUNK_PX;
+			for (let y = oy; y < Math.min(M.H, oy + CHUNK_PX); y++) for (let x = ox; x < Math.min(M.W, ox + CHUNK_PX); x++) {
+				const p = (y - y0) * W + x - x0, dv = depthAt(x, y), m = col.mask[(y - col.y0) * col.w + x - col.x0];
+				if (o.depth && dv !== NO_OCCLUDER) {
+					const hue = HUES[Math.floor(dv) & 7];   // 8 alternating hues: each depth row reads as its own stripe
+					put(p, hue[0], hue[1], hue[2], 110);
+				} else if (o.mask && (m & 3)) {
+					if (m & DENSE_BIT) put(p, 40, 170, 255, 110);   // Dense: its own colour
+					else if ((m & 3) === 1) put(p, 40, 230, 120, 90); else put(p, 255, 230, 40, 70);
+				}
+			}
+			// a root sits up to a tuft's radius outside its chunk: one past the window's edge is left out, never wrapped a row
+			if (o.roots && C.cells) for (const R of C.cells) if (R) for (let i = 0; i < R.n; i++) {
+				const lx = R.x[i] - x0, ly = R.y[i] - y0;
+				if (lx >= 0 && ly >= 0 && lx < W && ly < W) put(ly * W + lx, 255, 30, 30, 255);
 			}
 		}
 		if (o.footprint) {
-			for (let ty = 0; ty < area.h; ty++) for (let tx = 0; tx < area.w; tx++) {
-				if (!S.blockedTile[ty * area.w + tx]) continue;
+			for (let ty = y0 / TILE; ty < M.win.y1 / TILE; ty++) for (let tx = x0 / TILE; tx < M.win.x1 / TILE; tx++) {
+				if (!M.blocked[ty * M.w + tx]) continue;
 				for (let y = 0; y < TILE; y++) for (let x = 0; x < TILE; x++) {
-					if (((x + y) & 7) === 0) put((ty * TILE + y) * W + tx * TILE + x, 255, 0, 255, 200);
+					if (((x + y) & 7) === 0) put((ty * TILE + y - y0) * W + tx * TILE + x - x0, 255, 0, 255, 200);
 				}
 			}
 		}
-		if (o.roots) for (const R of S.cells) if (R) for (let i = 0; i < R.n; i++) put(R.y[i] * W + R.x[i], 255, 30, 30, 255);
 		g.putImageData(im, 0, 0);
 		if (o.depth) {
 			// label each object's column rows at its front tiles: the client's numbers
 			g.font = "10px monospace"; g.textBaseline = "top";
-			for (const { obj, cols } of S.objects) {
+			for (const obj of objectsIn(M.win)) {
+				const cols = obj.cols;
 				const rows = cols.large ? cols.frontDy.map((dy, k) => [obj.x + cols.firstDx + k, obj.y + dy]) : [[obj.x, obj.y]];
 				for (const [tx, ty] of rows) {
-					const sx = (tx - area.x0) * TILE, sy = (ty - area.y0) * TILE;
-					if (sx < 0 || sy < 0 || sx >= W || sy >= H) continue;
+					const sx = tx * TILE - x0, sy = ty * TILE - y0;
+					if (sx < 0 || sy < 0 || sx >= W || sy >= W) continue;
 					g.fillStyle = "rgba(0,0,0,0.65)"; g.fillRect(sx + 1, sy + 11, 30, 11);
 					g.fillStyle = "#fff"; g.fillText((ty + DEPTH_TILE_CENTER_ROW).toFixed(1), sx + 3, sy + 12);
 				}
 			}
 		}
-		S.overlay = c; S.overlayKey = key;
+		M.overlay = c; M.overlayKey = key;
 		return c;
 	}
 
+	// map px (px, py): its tile, its row, the occluder row there (inside the window), the object covering it, its footprint
 	function info(px, py) {
-		if (!S.area || px < 0 || py < 0 || px >= S.W || py >= S.H) return null;
-		const p = py * S.W + px, cover = S.cover[p];
-		const tx = (px / TILE) | 0, ty = (py / TILE) | 0;
-		return { tileX: S.area.x0 + tx, tileY: S.area.y0 + ty, tileId: S.area.cells[ty * S.area.w + tx],
-			row: (S.y0 + py + 0.5) / TILE, occluderRow: S.depth[p] === NO_OCCLUDER ? null : S.depth[p],
-			object: cover >= 0 ? S.objects[cover].obj : null, blocked: !!S.blockedTile[ty * S.area.w + tx] };
+		if (!M.ready || px < 0 || py < 0 || px >= M.W || py >= M.H) return null;
+		const tx = (px / TILE) | 0, ty = (py / TILE) | 0, w = M.win;
+		const held = w && px >= w.x0 && py >= w.y0 && px < w.x1 && py < w.y1 && chunks.has(keyOf((px / CHUNK_PX) | 0, (py / CHUNK_PX) | 0));
+		const d = held ? depthAt(px, py) : NO_OCCLUDER;
+		return { tileX: tx, tileY: ty, tileId: M.cells[ty * M.w + tx], row: (py + 0.5) / TILE, occluderRow: d === NO_OCCLUDER ? null : d,
+			object: coverAt(px, py), blocked: !!M.blocked[ty * M.w + tx] };
 	}
-	function ready() { return !!S.area; }
-	function world() { return S.world || null; }
-	function size() { return S.area ? { W: S.W, H: S.H } : null; }
-
-	// Fill every pass's fields for every grass cell in the background, a few ms at a time, after a look change: the
-	// first stroke that paints Dense (switching a pass on in new cells) then only reads them.
-	const WARM_SLICE_MS = 6;
-	function warmFields(look, sync) {   // sync: all at once (measurement)
-		const token = (S.warmToken = (S.warmToken || 0) + 1);
-		const fields = look.passes.map(fieldOf).filter(F => F !== NO_FIELD), { area } = S;
-		if (!fields.length) return;
-		let ci = 0;
-		const step = () => {
-			if (S.warmToken !== token || !S.area) return;   // a newer look or area took over
-			const t0 = performance.now();
-			for (; ci < area.w * area.h && (sync || performance.now() - t0 < WARM_SLICE_MS); ci++) {
-				const tx = ci % area.w, ty = (ci / area.w) | 0;
-				let grass = false;
-				for (let y = ty * TILE; y < (ty + 1) * TILE && !grass; y++) for (let x = tx * TILE; x < (tx + 1) * TILE; x++) if (S.mask[y * S.W + x]) { grass = true; break; }
-				if (grass) for (const F of fields) fieldAt(F, tx * TILE, ty * TILE);
-			}
-			if (ci < area.w * area.h) setTimeout(step, 0);
-		};
-		if (sync) step(); else setTimeout(step, 0);
+	function ready() { return M.ready; }
+	function size() { return M.ready ? { W: M.W, H: M.H } : null; }
+	function windowRect() { return M.ready && M.win ? M.win : null; }
+	// measurement: chunks held and baking, blades held, the last fill of the window, the mean chunk bake
+	function stats() {
+		let held = 0, baking = 0, blades = 0, bytes = 0;
+		for (const C of chunks.values()) {
+			held++;
+			if (isPending(C)) baking++;
+			blades += C.blades || 0;
+			if (C.colour) bytes += C.colour.mask.byteLength + C.colour.ground.byteLength + (C.colour.tintIn ? 2 * C.colour.tintIn.grow.byteLength : 0) + (C.tintPx ? C.tintPx.byteLength : 0);
+		}
+		return { held, baking, blades, bytes: bytes + blades * Object.keys(BLADE_BYTES).reduce((a, k) => a + BLADE_BYTES[k], 0) + M.depth.byteLength,
+			workers: B.fallback ? 0 : B.workers.length, margin: B.margin, lastFill: B.lastFill, fill: B.fill, meanBake: B.bakes ? B.bakeMs / B.bakes : 0,
+			canvases: M.canvases ? M.canvases.size : 0 };
 	}
-	// measurement only: the ground layer's last build time and how many times it was built
-	function stats() { return { tintMs: S.tintMs || 0, tintBuilds: S.tintBuilds || 0, tintCellBuilds: S.tintCellBuilds || 0 }; }
-	return { setArea, setMasks, updateTiles, bake, frame, outputSize, HIGH_DEFAULTS, setPush, info, ready, world, size, hash, clumpAt, mapSeed, stats, warmFields };
+	// the chunks still baking (every frame: no allocation)
+	function baking() { let n = 0; for (const C of chunks.values()) if (isPending(C)) n++; return n; }
+	// the chunks whose bake failed CHUNK_TRIES times for their current request (every frame: no allocation)
+	function failed() { let n = 0; for (const C of chunks.values()) if (isFailed(C)) n++; return n; }
+	const BLADE_BYTES ={ x: 2, y: 2, pid: 1, vmin: 4, vmax: 4, ha: 4, hb: 4, hc: 4, lean: 4, ph: 4, sw: 4, gm: 4, fk: 4, row: 4, shade: 4, wave: 4, gust: 4, base: 4 };
+	// measurement only (the HB-0826 bit-exact check): a held chunk's bake - its cells, colour rect and occluder rows
+	function chunk(cx, cy) {
+		const C = chunks.get(keyOf(cx, cy));
+		if (!C || !C.cells) return null;
+		const sx = (cx * CHUNK_PX) & WINDOW_MASK, sy = (cy * CHUNK_PX) & WINDOW_MASK, depth = new Float32Array(CHUNK_PX * CHUNK_PX);
+		for (let y = 0; y < CHUNK_PX; y++) depth.set(M.depth.subarray((sy + y) * WINDOW_PX + sx, (sy + y) * WINDOW_PX + sx + CHUNK_PX), y * CHUNK_PX);
+		return { cells: C.cells, colour: C.colour, depth, have: C.have, want: C.want };
+	}
+	function version() { return VERSION; }
+	return { chunk, version, setMap, setBake, masksChanged, setView, frame, outputSize, HIGH_DEFAULTS, setPush, info, ready, size,
+		windowRect, stats, baking, failed, chunkCanvas, groundIndex, objectsIn, coverAt, atlasPx: () => M.atlasPx, CHUNK_PX, CHUNK_TILES };
 })();

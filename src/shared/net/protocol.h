@@ -277,6 +277,18 @@ namespace hb::shared::net
 		// HB-0794 (layouts at the structs). Ids MEASURED free on 2026-10-30.
 		statistics_request = 0x023B,  // client: my Statistics tab opened (subscribe 1) or closed (0)
 		statistics_snapshot = 0x023C, // server -> the OWNER ONLY: the session's and the lifetime statistics
+		// HB-0815 herbalism (layouts at the structs). Ids MEASURED free on 2026-10-31.
+		herb_gather_cancel_request = 0x023D, // client: stop my gather (a new world click)
+		herb_gather_state = 0x023E,          // server -> the OWNER ONLY: started / gathered / ruined / cancelled
+		herb_gather_motions = 0x023F,        // server -> viewers: other players' held pick-up motion, bundled
+		// HB-0834 alchemy (layouts at the structs). Ids MEASURED free on 2026-11-02.
+		alchemy_open = 0x0240,         // server -> the OWNER ONLY: the bowl use passed its gates; open the dialog
+		known_recipes = 0x0241,        // server -> the OWNER ONLY: the complete private recipe book of one profession
+		brew_probe_request = 0x0242,   // client: which recipe, if any, do these ingredient types make?
+		brew_probe_result = 0x0243,    // server -> the CALLER ONLY: known / maybe / nothing
+		brew_request = 0x0244,         // client: brew these slot contents `count` times
+		brew_cancel_request = 0x0245,  // client: stop the brew in hand
+		brew_progress = 0x0246,        // server -> the CALLER ONLY: started / brewed / ruined / finished / cancelled
 #ifdef DEF_CLAUDE_TESTING
 		// Debug-only id. Every id is explicit, so Release keeps every other id unchanged. Compiled on both sides in
 		// Debug builds only.
@@ -3619,6 +3631,18 @@ namespace hb::shared::net
 		// HB-0790: a traveler's experience stopped at traveler_level_cap; required_value = the first level it cannot
 		// reach (cap + 1), subject_item_id 0.
 		traveler_level_cap = 72,
+		// HB-0815: a herb gather start was refused: a weapon or tool is equipped (73), the bag has no room for the
+		// herb's yield (74), or another player is already picking that plant (75). subject_item_id 0, required_value 0.
+		herb_weapon_equipped = 73,
+		herb_bag_full = 74,
+		herb_in_use = 75,
+		// HB-0834 alchemy: a brew was refused because the slots match no recipe the player could find (76) or the matched
+		// recipe needs more skill (77, names no recipe); a recipe note was refused, its recipe already known (78); the
+		// brew in hand was interrupted (79). subject_item_id 0, required_value 0.
+		brew_no_reaction = 76,
+		brew_beyond_skill = 77,
+		recipe_already_known = 78,
+		brew_interrupted = 79,
 	};
 
 	// Server -> client: a brief reason an action was rejected (drop onto a full tile, pickup with a full bag,
@@ -4430,6 +4454,265 @@ namespace hb::shared::net
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<fishing_bobbers> deserialize(const message& received);
+	};
+
+	// --- HB-0815 herbalism: a gather starts with object_interact_request on a herb plant ---
+
+	// Client -> server: stop the gather in hand. No payload; trailing bytes refused. Answered herb_gather_state
+	// cancelled / reason none; dropped silently when no gather runs.
+	struct herb_gather_cancel_request
+	{
+		static constexpr message_id id = message_id::herb_gather_cancel_request;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<herb_gather_cancel_request> deserialize(const message& received);
+	};
+
+	// herb_gather_state.state. Wire enum: stable values.
+	enum class herb_gather_phase : std::uint8_t
+	{
+		started = 0,   // the 2 s pick began on object_id; gather_ms says how long
+		gathered = 1,  // item_id x qty went into the bag (the inventory_update follows); the plant is used up
+		ruined = 2,    // the roll failed: nothing granted (item_id names the herb); the plant is used up
+		cancelled = 3, // reason says why; the plant is untouched
+	};
+
+	// herb_gather_state.reason. Wire enum: stable values.
+	enum class herb_gather_end_reason : std::uint8_t
+	{
+		none = 0,        // every non-cancel phase, and a cancel the player asked for (herb_gather_cancel_request)
+		interrupted = 1, // moved, attacked, cast, was hit, died, warped, clicked another object / NPC / ground item, equipped
+		bag_full = 2,    // the bag filled during the pick; no roll was made
+		gone = 3,        // the plant left the world during the pick (a GM despawn, a map unload)
+	};
+
+	// Server -> the OWNER ONLY, immediate. Layout: u8 state, u8 reason, u32 object_id, u32 item_id (gathered and ruined,
+	// else 0), u16 qty (gathered, else 0), u16 gather_ms (started, else 0) = 14 bytes. Trailing bytes refused; the enums
+	// pass unchecked.
+	struct herb_gather_state
+	{
+		static constexpr message_id id = message_id::herb_gather_state;
+
+		herb_gather_phase state = herb_gather_phase::started;
+		herb_gather_end_reason reason = herb_gather_end_reason::none;
+		std::uint32_t object_id = 0;
+		std::uint32_t item_id = 0;
+		std::uint16_t qty = 0;
+		std::uint16_t gather_ms = 0;
+
+		[[nodiscard]] bool operator==(const herb_gather_state&) const = default;
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<herb_gather_state> deserialize(const message& received);
+	};
+
+	// herb_gather_motion_entry.phase. Wire enum: stable values.
+	enum class herb_motion_phase : std::uint8_t
+	{
+		hold = 0,   // play entity_action::pickup to frame index 1 (its second frame) and hold it there
+		finish = 1, // play the rest of the pickup (frames 2..3), then the stand pose
+	};
+
+	// The most entries one herb_gather_motions message carries (a u8 count).
+	inline constexpr std::size_t max_herb_gather_motions = 0xff;
+
+	struct herb_gather_motion_entry
+	{
+		std::uint32_t entity_id = 0; // the gathering player
+		herb_motion_phase phase = herb_motion_phase::hold;
+		std::uint8_t direction = 0;  // 0-7, facing the plant (hold; repeated on finish)
+
+		[[nodiscard]] bool operator==(const herb_gather_motion_entry&) const = default;
+	};
+
+	// Server -> a viewer: bundled once per viewer per tick, split past max_herb_gather_motions. Layout: u8 count, count x
+	// {u32 entity_id, u8 phase, u8 direction} = 1 + 6 per entry. Never sent to the gatherer (herb_gather_state drives
+	// it). A hold also goes to a viewer that sees a holding gatherer appear. An unknown entity_id is ignored.
+	// Trailing bytes refused.
+	struct herb_gather_motions
+	{
+		static constexpr message_id id = message_id::herb_gather_motions;
+
+		std::vector<herb_gather_motion_entry> entries;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<herb_gather_motions> deserialize(const message& received);
+	};
+
+	// --- HB-0834 alchemy: the bowl is an item; every message is owner-only and none goes to viewers ---
+
+	// The most ingredient types one brew holds: the cauldron's six star points.
+	inline constexpr std::size_t brew_slot_count_max = 6;
+	// One slot's most units per brew; the schema's recipe_item_qty_max (a recipe line's cap) takes its value from this.
+	inline constexpr std::uint16_t brew_slot_qty_max = 999;
+
+	// Server -> the OWNER ONLY, immediate: the bowl use passed; open the alchemy dialog on this bowl. Layout: u64
+	// bowl_guid. Trailing bytes refused. The client sends bowl_guid back on every probe and brew.
+	struct alchemy_open
+	{
+		static constexpr message_id id = message_id::alchemy_open;
+
+		std::uint64_t bowl_guid = 0; // hb_player player_items.guid of the bowl in the bag
+
+		[[nodiscard]] bool operator==(const alchemy_open&) const = default;
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<alchemy_open> deserialize(const message& received);
+	};
+
+	// known_recipes.learned_how. Wire enum: stable values.
+	enum class recipe_learned_how : std::uint8_t
+	{
+		sync = 0,       // a plain snapshot: world entry, an unlearn, a GM change. No feed line
+		starter = 1,    // the starter set was granted (the profession was just learned). No feed line
+		discovered = 2, // learned_recipe_id was found by brewing it
+		note = 3,       // learned_recipe_id was read from a recipe note
+	};
+
+	struct known_recipe_entry
+	{
+		std::uint32_t recipe_id = 0;
+		std::uint16_t required_skill = 0;
+		std::uint16_t brew_ms = 0;                 // recipes.cook_ms
+		std::vector<recipe_item_cache_row> inputs; // 1..brew_slot_count_max, sorted by item_id
+		recipe_item_cache_row output;              // exactly one
+
+		[[nodiscard]] bool operator==(const known_recipe_entry&) const = default;
+	};
+
+	// Server -> the OWNER ONLY. The COMPLETE private book of one profession (Alchemy, 6, today); a newer snapshot
+	// replaces the older whole. Layout:
+	//   u16 profession_id, u8 learned_how, u32 learned_recipe_id (0 for sync / starter),
+	//   u8 known_count, known_count x {u32 recipe_id, u16 required_skill, u16 brew_ms, u8 input_count,
+	//                                  input_count x {u32 item_id, u16 qty}, u32 output_item_id, u16 output_qty},
+	//   u8 unknown_count, unknown_count x {u16 required_skill}  (ascending; nothing else about the recipe),
+	//   u16 reagent_count, reagent_count x {u32 item_id}         (ascending; every item any recipe of it uses).
+	// Trailing bytes refused; an input_count of 0 or above brew_slot_count_max refuses the message.
+	struct known_recipes
+	{
+		static constexpr message_id id = message_id::known_recipes;
+
+		std::uint16_t profession_id = 0;
+		recipe_learned_how learned_how = recipe_learned_how::sync;
+		std::uint32_t learned_recipe_id = 0;
+		std::vector<known_recipe_entry> known;
+		std::vector<std::uint16_t> unknown_required_skills;
+		std::vector<std::uint32_t> reagent_item_ids;
+
+		[[nodiscard]] bool operator==(const known_recipes&) const = default;
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<known_recipes> deserialize(const message& received);
+	};
+
+	// Client -> server: ask what the slots' ingredient TYPES make (counts are never sent). Layout: u8 seq, u64
+	// bowl_guid, u8 count (0..brew_slot_count_max), count x u32 item_id (distinct). Trailing bytes, a count above the
+	// cap and a repeated item_id are refused. Answered by brew_probe_result with the same seq.
+	struct brew_probe_request
+	{
+		static constexpr message_id id = message_id::brew_probe_request;
+
+		std::uint8_t seq = 0;
+		std::uint64_t bowl_guid = 0;
+		std::vector<std::uint32_t> item_ids;
+
+		[[nodiscard]] bool operator==(const brew_probe_request&) const = default;
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<brew_probe_request> deserialize(const message& received);
+	};
+
+	// brew_probe_result.answer. Wire enum: stable values.
+	enum class brew_probe_answer : std::uint8_t
+	{
+		nothing = 0, // no recipe the player could find has exactly these types
+		maybe = 1,   // an UNKNOWN discoverable recipe has exactly these types: "Something stirs in the brew"
+		known = 2,   // a KNOWN recipe has exactly these types; recipe_id names it
+	};
+
+	// Server -> the CALLER ONLY. Layout: u8 seq (echoed), u8 answer, u32 recipe_id (known only, else 0) = 6 bytes.
+	// Trailing bytes refused; the enum passes unchecked.
+	struct brew_probe_result
+	{
+		static constexpr message_id id = message_id::brew_probe_result;
+
+		std::uint8_t seq = 0;
+		brew_probe_answer answer = brew_probe_answer::nothing;
+		std::uint32_t recipe_id = 0;
+
+		[[nodiscard]] bool operator==(const brew_probe_result&) const = default;
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<brew_probe_result> deserialize(const message& received);
+	};
+
+	struct brew_slot
+	{
+		std::uint32_t item_id = 0;
+		std::uint16_t qty = 0; // 1..brew_slot_qty_max per brew
+
+		[[nodiscard]] bool operator==(const brew_slot&) const = default;
+	};
+
+	// Client -> server: brew the slot contents `count` times. Layout: u64 bowl_guid, u16 count (1..cook_count_max), u8
+	// slot_count (1..brew_slot_count_max), slot_count x {u32 item_id, u16 qty}. Deserialize refuses trailing bytes, a
+	// count or slot_count out of range, a qty of 0 or above brew_slot_qty_max, and a repeated item_id. The slot order
+	// is not meaningful.
+	struct brew_request
+	{
+		static constexpr message_id id = message_id::brew_request;
+
+		std::uint64_t bowl_guid = 0;
+		std::uint16_t count = 1;
+		std::vector<brew_slot> slots;
+
+		[[nodiscard]] bool operator==(const brew_request&) const = default;
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<brew_request> deserialize(const message& received);
+	};
+
+	// Client -> server: stop the brew in hand. No payload; trailing bytes refused. Answered brew_progress cancelled /
+	// reason none; dropped silently when no brew runs.
+	struct brew_cancel_request
+	{
+		static constexpr message_id id = message_id::brew_cancel_request;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<brew_cancel_request> deserialize(const message& received);
+	};
+
+	// brew_progress.state. Wire enum: stable values.
+	enum class brew_state : std::uint8_t
+	{
+		started = 0,   // a brew began; the bar runs brew_ms. remaining counts it
+		brewed = 1,    // one brew succeeded: output_item_id x output_qty went into the bag (inventory_update follows)
+		ruined = 2,    // one brew failed: its ingredients are gone, nothing granted
+		finished = 3,  // the batch is done
+		cancelled = 4, // the batch ended early; reason says why; the brew in hand consumed nothing
+	};
+
+	// brew_progress.reason. Wire enum: stable values.
+	enum class brew_end_reason : std::uint8_t
+	{
+		none = 0,        // every non-cancel state, and a cancel the player asked for (brew_cancel_request)
+		interrupted = 1, // moved, attacked, cast, was hit, died, warped, equipped, started another action
+		refused = 2,     // a gate failed before the next brew (the action_notice sent with it says which)
+	};
+
+	// Server -> the CALLER ONLY, immediate. Layout: u8 state, u8 reason, u32 recipe_id, u32 output_item_id, u16
+	// output_qty, u16 remaining, u16 brew_ms = 16 bytes. recipe_id is 0 while the recipe is UNKNOWN to the player (a
+	// discovery attempt) and real from `brewed` on. output_item_id / output_qty are set on `brewed` only. Trailing
+	// bytes refused; the enums pass unchecked.
+	struct brew_progress
+	{
+		static constexpr message_id id = message_id::brew_progress;
+
+		brew_state state = brew_state::started;
+		brew_end_reason reason = brew_end_reason::none;
+		std::uint32_t recipe_id = 0;
+		std::uint32_t output_item_id = 0;
+		std::uint16_t output_qty = 0;
+		std::uint16_t remaining = 0;
+		std::uint16_t brew_ms = 0;
+
+		[[nodiscard]] bool operator==(const brew_progress&) const = default;
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<brew_progress> deserialize(const message& received);
 	};
 
 	// The server warped the player to another map: load it, reset world state and snap to (x, y). Coords are

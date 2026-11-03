@@ -208,6 +208,12 @@ namespace hb::client
 		m_grass.set_options({m_context.graphics.grass_density, m_context.graphics.grass_height});
 #ifdef DEF_CLAUDE_TESTING
 		m_grass.set_variation(m_context.game.debug_grass_variation);
+		m_grass.pin_clock(light_clock_pin()); // HB-0818: hb_light_clock holds the wind too, for pixel-exact captures
+		if (light_clock_pin().has_value())
+		{
+			m_grass_presses.clear(); // HB-0818: no body or trail presses in a pinned capture either
+		}
+		ensure_grass_look(); // HB-0823: a saved active preset is the look from the first bake
 #endif
 		if (!m_grass.is_loaded())
 		{
@@ -218,7 +224,7 @@ namespace hb::client
 		// view's area grows with the zoom squared)
 		const float zoom_out = default_camera_zoom / m_camera_zoom;
 		m_grass.set_keep_share(std::min(1.0f, zoom_out * zoom_out));
-		// sim.js: no roots on a tile an object blocks (its footprint; none authored = its anchor tile). With displacement
+		// sim.js: no roots on a tile an object blocks (its footprint; a walk-over type blocks none). With displacement
 		// on, the blades round a footprint bend by the object's displace weight (user, 2026-10-24: "a per-object decision
 		// for displacement with a displace weight"; grass_tiles.json object_displacement, buildings 1, the rest 0)
 		const bool displacement = m_context.graphics.grass_displacement;
@@ -243,15 +249,8 @@ namespace hb::client
 			// candidates; open art (trees) already roots under itself, so its footprint stays blocked whole
 			const bool lets_grass_in = m_context.world.grass_table.intrusion_scale(object.display_id) > 0.0
 			                           && object_blocks_grass_roots(object);
-			if (object.footprint.empty())
-			{
-				m_grass.block_tile(object.tile_x, object.tile_y);
-				if (lets_grass_in)
-				{
-					m_grass_front_tiles.push_back({object.tile_x, object.tile_y});
-				}
-				continue;
-			}
+			// HB-0829: an empty footprint is a walk-over type (the server blocks nothing), so it blocks no roots either; the
+			// stamp keeps roots off its art per pixel. Blocking its anchor tile cut the grass on a straight tile line
 			const double weight = displacement ? m_context.world.grass_table.displace_weight(object.display_id) : 0.0;
 			for (const hb::shared::game::footprint_offset offset : object.footprint)
 			{

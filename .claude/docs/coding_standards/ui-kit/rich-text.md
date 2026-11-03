@@ -51,6 +51,9 @@ text and never errors.
   template with `std::vformat`: it throws on a malformed translation, where `lang::fill` leaves the placeholder
   visible (HB-0772). A template carries no format spec (`{:02}`, `{:.0f}`, `{:+}` are not placeholders to
   `lang::fill`): the code formats the number (`std::format("{:02}", seconds)`) and passes the text.
+- "a / b" (durability, experience, HP / MP / SP): `lang::fraction(a, b)` (signed, template `world.fraction`). Drawn every
+  frame: hold a `lang::fraction_text` and call `get(a, b)`, which rebuilds only when a number moves (the HUD bars, the
+  shop's repair durability). Never write a `"{} / {}"` of your own (HB-0836).
 
 ## API
 

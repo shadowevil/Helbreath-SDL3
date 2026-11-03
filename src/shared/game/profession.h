@@ -16,6 +16,23 @@ namespace hb::shared::game
 	inline constexpr std::int64_t profession_cooking_id = 2;
 	inline constexpr std::int64_t profession_fishing_id = 3; // HB-0715
 	inline constexpr std::int64_t profession_wood_gathering_id = 4; // HB-0750
+	inline constexpr std::int64_t profession_herbalism_id = 5;      // HB-0815
+	inline constexpr std::int64_t profession_alchemy_id = 6;        // HB-0834
+
+	// hb_world recipes.learn_mode (HB-0834): how a player comes to know a recipe. Stored, so never renumbered.
+	enum class recipe_learn_mode : std::uint8_t
+	{
+		with_profession = 1, // known to everyone with the profession; PUBLIC (the recipes cache); never recorded
+		starter = 2,         // granted into character_recipes when the profession is learned; PRIVATE
+		discover = 3,        // found by brewing it or read from a note; PRIVATE
+		note = 4,            // read from a note only; an experiment never finds it; PRIVATE
+	};
+
+	inline constexpr std::int64_t recipe_learn_mode_first = static_cast<std::int64_t>(recipe_learn_mode::with_profession);
+	inline constexpr std::int64_t recipe_learn_mode_last = static_cast<std::int64_t>(recipe_learn_mode::note);
+
+	// The least time between two brew_probe_result answers to one player; the latest request wins.
+	inline constexpr int brew_probe_interval_ms = 250;
 
 	// hb_world professions.kind (HB-0661): primary professions are taught by a path trainer, secondary ones are cheap
 	// extras (fishing, cooking). Stored, so never renumbered.
@@ -67,6 +84,13 @@ namespace hb::shared::game
 	inline constexpr int profession_harvest_chance_full = 100;
 	inline constexpr int profession_harvest_chance_full_gap = 50;
 
+	// The alchemy brew roll (HB-0834, user 2026-11-02 "Easier at the start"): 50% at required_skill, rising linearly
+	// to 95% at required_skill + 100 and capped there; 0 below required_skill. Rolled 1..brew_chance_roll_max.
+	inline constexpr int brew_chance_at_requirement = 50;
+	inline constexpr int brew_chance_cap = 95;
+	inline constexpr int brew_chance_rise_gap = 100;
+	inline constexpr int brew_chance_roll_max = 100;
+
 	// The bounds of a resource rule's required_skill.
 	inline constexpr int profession_required_skill_min = 1;
 	inline constexpr int profession_required_skill_max = profession_skill_max;
@@ -109,6 +133,18 @@ namespace hb::shared::game
 		const int clamped = std::min(gap, span);
 		return profession_harvest_chance_at_min +
 		       (profession_harvest_chance_full - profession_harvest_chance_at_min) * clamped / span;
+	}
+
+	// The percent chance one brew succeeds (HB-0834); 0 below required_skill.
+	[[nodiscard]] constexpr int brew_success_chance_percent(int skill, int required_skill)
+	{
+		const int gap = skill - required_skill;
+		if (gap < 0)
+		{
+			return 0;
+		}
+		const int clamped = std::min(gap, brew_chance_rise_gap);
+		return brew_chance_at_requirement + (brew_chance_cap - brew_chance_at_requirement) * clamped / brew_chance_rise_gap;
 	}
 
 	// A rock's bonus-drop (gem) chance in permille, linear from its value at required_skill to its value at the skill
@@ -161,6 +197,33 @@ namespace hb::shared::game
 	                  wood_strikes_per_log(400, 0) == 5 && wood_strikes_per_log(400, wood_log_draw_scale - 1) == 10 &&
 	                  wood_strikes_per_log(200, 0) == 8 && wood_strikes_per_log(200, wood_log_draw_scale - 1) == 15,
 	              "HB-0750: 10-20 strikes a log at skill 1, 5-10 at 400, linear between");
+
+	// HERBALISM (HB-0815, user 2026-10-31): a wild plant picked by hand in a 2 s server-timed wait. The success chance
+	// is linear in the player's skill (not the gap): 20% at skill 1, 80% at 400. A ruin uses the plant up too.
+	inline constexpr int herb_success_permille_at_start = 200;
+	inline constexpr int herb_success_permille_at_max = 800;
+	// The per-mille roll's top: a chance of c succeeds when range(1, this) <= c.
+	inline constexpr int herb_success_permille_scale = 1000;
+	// The pick's wait, also sent to the client as herb_gather_state.gather_ms.
+	inline constexpr int herb_gather_ms = 2000;
+	// Chebyshev tiles from the player to the plant; plants never block, so standing on it (0) is allowed.
+	inline constexpr int herb_gather_range_tiles = 1;
+	// A used plant's slot returns uniformly within [min, max] seconds ("within 30 minutes").
+	inline constexpr int herb_respawn_seconds_min = 900;
+	inline constexpr int herb_respawn_seconds_max = 1800;
+
+	// The per-mille success chance at `skill`: 200 + 600 * (skill - 1) / 399, clamped to the skill range.
+	[[nodiscard]] constexpr int herb_success_permille(int skill)
+	{
+		constexpr int span = profession_skill_max - profession_skill_start;
+		const int gap = std::clamp(skill, profession_skill_start, profession_skill_max) - profession_skill_start;
+		return herb_success_permille_at_start + (herb_success_permille_at_max - herb_success_permille_at_start) * gap / span;
+	}
+
+	static_assert(herb_success_permille(1) == 200 && herb_success_permille(400) == 800 &&
+	                  herb_success_permille(0) == 200 && herb_success_permille(500) == 800 &&
+	                  herb_success_permille(200) == 499,
+	              "HB-0815: 20% at skill 1, 80% at 400, linear in the skill");
 
 	static_assert(profession_gain_hundredths(1, 1) == 100 && profession_gain_hundredths(26, 1) == 55 &&
 	                  profession_gain_hundredths(51, 1) == 10 && profession_gain_hundredths(300, 1) == 10 &&

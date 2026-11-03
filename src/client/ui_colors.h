@@ -96,6 +96,10 @@ namespace hb::client::ui_colors
 	// See .claude/design/plans/completed/shop-dialog.md, phase 2a.
 	inline constexpr color item_broken_tint{255, 96, 84, 255};
 
+	// ORIGINAL (HB-0834): a bag item a window holds draws at half alpha. The 1999 bag drew a disabled item
+	// (m_bIsItemDisabled) with PutTransSprite2, whose G_lTransRB2 / G_lTransG2 tables are (src + dst) / 2.
+	inline constexpr std::uint8_t item_reserved_alpha = 128;
+
 	// REMAKE (HB-0408): the HP bar while a poison or burn runs. Poison swaps in the green fill frame; a burn lays that
 	// green frame ADDITIVELY over the red fill (the alpha scales the add) so red + green reads orange. The labels are
 	// additive glows in a lighter shade of each state.
@@ -110,6 +114,7 @@ namespace hb::client::ui_colors
 	// an item-set bonus row: lit while the set is complete on the wearer, dim until then
 	inline constexpr color set_bonus_active = dialog_good;
 	inline constexpr color set_bonus_inactive = checkbox_ink_disabled;
+	inline constexpr color recipe_row_unavailable = checkbox_ink_disabled; // a recipe that cannot be brewed now
 
 	// REMAKE: the chat channels (.claude/design/plans/completed/chat_system.md). Faction is one red for both
 	// sides (told apart by tag text), with a saturation lift for your own lines.
@@ -415,6 +420,11 @@ namespace hb::client::ui_colors
 	inline constexpr color item_slot_border_accent{150, 120, 84, 255};
 	inline constexpr color item_slot_border_hot = gold_title;
 	inline constexpr color item_slot_locked_fill = pane_fill;
+	// a ROUND hot well (item_slot_shape::round): a see-through warm disc, its glow and a soft gold rim (the mockup's
+	// glowing star points: the art shows through)
+	inline constexpr color item_slot_round_hot_fill{255, 226, 170, 56};
+	inline constexpr color item_slot_round_hot_glow{255, 220, 150, 150};
+	inline constexpr color item_slot_round_hot_rim{246, 214, 150, 170};
 	// the veil over a drop target while a dragged item is over it (draw_drop_cue: the shop's Sell list, the inbox)
 	inline constexpr color drop_veil{6, 6, 8, 165};
 	// the minimap mail envelope's breathing glow (HB-0793)

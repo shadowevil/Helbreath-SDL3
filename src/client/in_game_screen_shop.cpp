@@ -45,14 +45,20 @@ namespace hb::client
 		// own sell-confirm (when not skipped) has already run by the time this terminal handler fires.
 		shop->set_sell_handler([this](std::uint64_t guid)
 		                       {
-			                       if (item_bag_quantity(guid) > 1)
+			                       if (refuse_held_item(guid))
+			                       {
+				                       return; // another window holds it (HB-0834)
+			                       }
+			                       if (item_free_quantity(guid) > 1)
 			                       {
 				                       open_sell_quantity(guid);
 				                       return;
 			                       }
 			                       send_shop_sell_request(guid, 1);
 		                       });
+		shop->set_held_refusal_handler([this](std::uint64_t guid) { static_cast<void>(refuse_held_item(guid, true)); });
 		shop->set_sell_refused_handler([this]() { show_local_notice("world.notice.not_sellable", status_kind::warning); });
+		shop->set_repair_not_needed_handler([this]() { show_local_notice("feed.repair_not_needed", status_kind::warning); });
 		shop->set_buyback_handler([this](int sold_index)
 		                          {
 			                          if (sold_index >= 0 && sold_index < static_cast<int>(m_shop_sold.size()))
@@ -63,8 +69,9 @@ namespace hb::client
 		                          });
 		shop->set_repair_handler([this](std::uint64_t guid) { send_shop_repair_request(guid, false); });
 		shop->set_repair_all_handler([this]() { send_shop_repair_request(0, true); });
-		// the sell confirm shows the real dropped item + the open shop's exact offer for the whole stack (the server
-		// credits unit_offer x quantity); no offer row reads as a refusal
+		// the sell confirm shows the real dropped item + the open shop's exact offer for the units a sale sends (the
+		// whole stack less the units windows hold, HB-0834; the server credits unit_offer x quantity); no offer row
+		// reads as a refusal
 		shop->set_sell_item_resolver(
 			[this](std::uint64_t guid, panel_item& out, int& sale)
 			{
@@ -76,7 +83,8 @@ namespace hb::client
 				out = *owned;
 				const int unit_offer = owned->shop_offer.value_or(0);
 				out.sellable = unit_offer > 0;
-				sale = unit_offer * std::max(1, owned->quantity);
+				out.quantity = std::max(1, item_free_quantity(guid)); // the price below matches what is sold
+				sale = unit_offer * out.quantity;
 				return true;
 			});
 		// the repair slot reads the live instance wear; sell_price rides on the panel_item so the dialog's
@@ -251,7 +259,7 @@ namespace hb::client
 		if (auto* picker = m_dialogs.find_as<quantity_dialog>(dialog_id::quantity))
 		{
 			picker->set_on_result([this](bool confirmed, int quantity) { on_sell_quantity(confirmed, quantity); });
-			picker->configure(std::string(lang::get("shop.sell_quantity_prompt")), item_bag_quantity(guid),
+			picker->configure(std::string(lang::get("shop.sell_quantity_prompt")), item_free_quantity(guid),
 			                  std::string(lang::get("shop.sell_quantity_confirm")));
 		}
 	}
@@ -304,7 +312,13 @@ namespace hb::client
 		hb::shared::net::shop_sell_request request;
 		request.npc_guid = m_shop_npc_guid;
 		request.guid = guid;
-		request.quantity = static_cast<std::uint32_t>(std::max(0, quantity)); // 0 = the whole stack
+		const int free_units = item_free_quantity(guid);
+		if (free_units <= 0)
+		{
+			return; // every unit is held by a window (HB-0834): nothing to sell
+		}
+		// 0 = the whole stack on the wire, so it becomes the free units; a count never reaches held units
+		request.quantity = static_cast<std::uint32_t>(quantity <= 0 ? free_units : std::min(quantity, free_units));
 		m_connection.queue(request.serialize());
 	}
 

@@ -1,0 +1,26 @@
+{
+  "id": "HB-0831",
+  "summary": "Author the 38 creature parts from 1999 (items 188-225): items, names, prices, art",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "sql",
+  "target_patch": "next",
+  "tags": [
+    7,
+    14
+  ],
+  "author": "user",
+  "created": "2026-11-02T05:11:40Z",
+  "updated": "2026-11-02T05:33:33Z",
+  "links": {
+    "commits": [
+      "23d091a2"
+    ],
+    "files": [],
+    "tickets": [],
+    "relates_to": [
+      "HB-0132"
+    ]
+  },
+  "body": "User request (2026-11-01): \"author the creature parts from the 1999 version\".\n\nSource: working/reference/original/Files/GameConfigs/Item.cfg items 188-225 (38 items): SnakeMeat, SnakeSkin, SnakeTeeth, SnakeTongue, AntLeg, AntFeeler, CyclopsEye, CyclopsHandEdge, CyclopsHeart, CyclopsMeat, CyclopsLeather, HelboundHeart, HelboundLeather, HelboundTail, HelboundTeeth, HelboundClaw, HelboundTongue, LumpofClay, OrcMeat, OrcLeather, OrcTeeth, OgreHair, OgreHeart, OgreMeat, OgreLeather, OgreTeeth, OgreClaw, ScorpionPincers, ScorpionMeat, ScorpionSting, ScorpionSkin, SkeletonBones, SlimeJelly, StoneGolemPiece, TrollHeart, TrollMeat, TrollLeather, TrollClaw. 1999 art: item sprite pak 6, frames 17-54.\n\nUser decisions:\n- Meats (snake, cyclops, orc, ogre, scorpion, troll) are cooking ingredients like the existing raw_meat (item 135), not edible raw. Cooking recipes for them are a follow-up.\n- Scope: items only - DB rows, English names and descriptions, 1999 prices, bag and ground art. Drop tables wait for the drop system (HB-0132).\n- Non-meat parts are sell-only for now (shops buy them at the 1999 value); uses (alchemy, crafting, quests) decided later.\n\nPlan: client-assets authors the art and allocates display ids in items.hba / items.json; then sql writes a world migration adding the 38 items with those display ids; Forge drift check after.\n\nUser (2026-11-01): add cooked variants of the six meats (\"Cooking variants can use a item placeholder sprite ... Until I have the cooked variants\"). The six cooked meats point at the placeholder item display until the user supplies their art; then swap the display. Raw -> cooked recipes follow the existing raw_meat -> cooked_meat recipe.\n"
+}

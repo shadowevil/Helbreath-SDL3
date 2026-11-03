@@ -1,5 +1,6 @@
 #include "shared/net/protocol.h"
 
+#include "shared/util/log.h"
 #include "shared/util/password.h"
 #include "shared/util/units.h"
 #include "shared/util/unix_time.h"
@@ -2874,6 +2875,348 @@ namespace hb::shared::net
 				entry.state = static_cast<fishing_bobber_state>(reader.read_u8());
 				value.entries.push_back(entry);
 			}
+			return true;
+		});
+	}
+
+	message herb_gather_cancel_request::serialize() const
+	{
+		payload_writer writer(id);
+		return writer.take();
+	}
+
+	std::optional<herb_gather_cancel_request> herb_gather_cancel_request::deserialize(const message& received)
+	{
+		return read_exact_message<herb_gather_cancel_request>(received, [](payload_reader&, auto&) { return true; });
+	}
+
+	message herb_gather_state::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_u8(static_cast<std::uint8_t>(state));
+		writer.write_u8(static_cast<std::uint8_t>(reason));
+		writer.write_u32(object_id);
+		writer.write_u32(item_id);
+		writer.write_u16(qty);
+		writer.write_u16(gather_ms);
+		return writer.take();
+	}
+
+	std::optional<herb_gather_state> herb_gather_state::deserialize(const message& received)
+	{
+		return read_exact_message<herb_gather_state>(received, [](payload_reader& reader, auto& value)
+		{
+			value.state = static_cast<herb_gather_phase>(reader.read_u8());
+			value.reason = static_cast<herb_gather_end_reason>(reader.read_u8());
+			value.object_id = reader.read_u32();
+			value.item_id = reader.read_u32();
+			value.qty = reader.read_u16();
+			value.gather_ms = reader.read_u16();
+			return true;
+		});
+	}
+
+	message herb_gather_motions::serialize() const
+	{
+		payload_writer writer(id);
+		const std::size_t count = std::min(entries.size(), max_herb_gather_motions);
+		writer.write_u8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i)
+		{
+			writer.write_u32(entries[i].entity_id);
+			writer.write_u8(static_cast<std::uint8_t>(entries[i].phase));
+			writer.write_u8(entries[i].direction);
+		}
+		return writer.take();
+	}
+
+	std::optional<herb_gather_motions> herb_gather_motions::deserialize(const message& received)
+	{
+		return read_exact_message<herb_gather_motions>(received, [](payload_reader& reader, auto& value)
+		{
+			const std::size_t count = reader.read_u8();
+			for (std::size_t i = 0; i < count && reader.is_valid(); ++i)
+			{
+				herb_gather_motion_entry entry;
+				entry.entity_id = reader.read_u32();
+				entry.phase = static_cast<herb_motion_phase>(reader.read_u8());
+				entry.direction = reader.read_u8();
+				value.entries.push_back(entry);
+			}
+			return true;
+		});
+	}
+
+	message alchemy_open::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_u64(bowl_guid);
+		return writer.take();
+	}
+
+	std::optional<alchemy_open> alchemy_open::deserialize(const message& received)
+	{
+		return read_exact_message<alchemy_open>(received, [](payload_reader& reader, auto& value)
+		{
+			value.bowl_guid = reader.read_u64();
+			return true;
+		});
+	}
+
+	namespace
+	{
+		constexpr std::size_t known_recipes_count_max = 0xff;    // known_count and unknown_count are u8
+		constexpr std::size_t known_recipes_reagent_max = 0xffff; // reagent_count is a u16
+
+		// True when the same item_id appears twice in the (at most brew_slot_count_max) list.
+		template <typename list_type, typename id_of>
+		[[nodiscard]] bool has_repeated_item(const list_type& list, id_of&& id_of_entry)
+		{
+			for (std::size_t i = 0; i < list.size(); ++i)
+			{
+				for (std::size_t j = i + 1; j < list.size(); ++j)
+				{
+					if (id_of_entry(list[i]) == id_of_entry(list[j]))
+					{
+						return true;
+					}
+				}
+			}
+			return false;
+		}
+	} // namespace
+
+	message known_recipes::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_u16(profession_id);
+		writer.write_u8(static_cast<std::uint8_t>(learned_how));
+		writer.write_u32(learned_recipe_id);
+		// An entry with no inputs would make the receiver refuse the whole book, so it is skipped; so is any entry past
+		// the u8 count. Both are loud: the book is then incomplete.
+		std::vector<const known_recipe_entry*> sendable;
+		for (const known_recipe_entry& entry : known)
+		{
+			if (entry.inputs.empty())
+			{
+				log::error("known_recipes: recipe {} has no inputs and is left out of the snapshot", entry.recipe_id);
+			}
+			else if (sendable.size() >= known_recipes_count_max)
+			{
+				log::error("known_recipes: more than {} known recipes; recipe {} is left out of the snapshot",
+				           known_recipes_count_max, entry.recipe_id);
+			}
+			else
+			{
+				sendable.push_back(&entry);
+			}
+		}
+		writer.write_u8(static_cast<std::uint8_t>(sendable.size()));
+		for (const known_recipe_entry* sent : sendable)
+		{
+			const known_recipe_entry& entry = *sent;
+			const std::size_t input_count = std::min(entry.inputs.size(), brew_slot_count_max);
+			writer.write_u32(entry.recipe_id);
+			writer.write_u16(entry.required_skill);
+			writer.write_u16(entry.brew_ms);
+			writer.write_u8(static_cast<std::uint8_t>(input_count));
+			for (std::size_t input = 0; input < input_count; ++input)
+			{
+				writer.write_u32(entry.inputs[input].item_id);
+				writer.write_u16(entry.inputs[input].qty);
+			}
+			writer.write_u32(entry.output.item_id);
+			writer.write_u16(entry.output.qty);
+		}
+		const std::size_t unknown_count = std::min(unknown_required_skills.size(), known_recipes_count_max);
+		writer.write_u8(static_cast<std::uint8_t>(unknown_count));
+		for (std::size_t i = 0; i < unknown_count; ++i)
+		{
+			writer.write_u16(unknown_required_skills[i]);
+		}
+		const std::size_t reagent_count = std::min(reagent_item_ids.size(), known_recipes_reagent_max);
+		writer.write_u16(static_cast<std::uint16_t>(reagent_count));
+		for (std::size_t i = 0; i < reagent_count; ++i)
+		{
+			writer.write_u32(reagent_item_ids[i]);
+		}
+		return writer.take();
+	}
+
+	std::optional<known_recipes> known_recipes::deserialize(const message& received)
+	{
+		return read_exact_message<known_recipes>(received, [](payload_reader& reader, auto& value)
+		{
+			value.profession_id = reader.read_u16();
+			value.learned_how = static_cast<recipe_learned_how>(reader.read_u8());
+			value.learned_recipe_id = reader.read_u32();
+			const std::size_t known_count = reader.read_u8();
+			for (std::size_t i = 0; i < known_count && reader.is_valid(); ++i)
+			{
+				known_recipe_entry entry;
+				entry.recipe_id = reader.read_u32();
+				entry.required_skill = reader.read_u16();
+				entry.brew_ms = reader.read_u16();
+				const std::size_t input_count = reader.read_u8();
+				if (input_count == 0 || input_count > brew_slot_count_max)
+				{
+					return false;
+				}
+				for (std::size_t input = 0; input < input_count && reader.is_valid(); ++input)
+				{
+					recipe_item_cache_row line;
+					line.item_id = reader.read_u32();
+					line.qty = reader.read_u16();
+					entry.inputs.push_back(line);
+				}
+				entry.output.item_id = reader.read_u32();
+				entry.output.qty = reader.read_u16();
+				value.known.push_back(std::move(entry));
+			}
+			const std::size_t unknown_count = reader.read_u8();
+			for (std::size_t i = 0; i < unknown_count && reader.is_valid(); ++i)
+			{
+				value.unknown_required_skills.push_back(reader.read_u16());
+			}
+			const std::size_t reagent_count = reader.read_u16();
+			for (std::size_t i = 0; i < reagent_count && reader.is_valid(); ++i)
+			{
+				value.reagent_item_ids.push_back(reader.read_u32());
+			}
+			return true;
+		});
+	}
+
+	message brew_probe_request::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_u8(seq);
+		writer.write_u64(bowl_guid);
+		const std::size_t count = std::min(item_ids.size(), brew_slot_count_max);
+		writer.write_u8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i)
+		{
+			writer.write_u32(item_ids[i]);
+		}
+		return writer.take();
+	}
+
+	std::optional<brew_probe_request> brew_probe_request::deserialize(const message& received)
+	{
+		return read_exact_message<brew_probe_request>(received, [](payload_reader& reader, auto& value)
+		{
+			value.seq = reader.read_u8();
+			value.bowl_guid = reader.read_u64();
+			const std::size_t count = reader.read_u8();
+			if (count > brew_slot_count_max)
+			{
+				return false;
+			}
+			for (std::size_t i = 0; i < count && reader.is_valid(); ++i)
+			{
+				value.item_ids.push_back(reader.read_u32());
+			}
+			return !has_repeated_item(value.item_ids, [](std::uint32_t item_id) { return item_id; });
+		});
+	}
+
+	message brew_probe_result::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_u8(seq);
+		writer.write_u8(static_cast<std::uint8_t>(answer));
+		writer.write_u32(recipe_id);
+		return writer.take();
+	}
+
+	std::optional<brew_probe_result> brew_probe_result::deserialize(const message& received)
+	{
+		return read_exact_message<brew_probe_result>(received, [](payload_reader& reader, auto& value)
+		{
+			value.seq = reader.read_u8();
+			value.answer = static_cast<brew_probe_answer>(reader.read_u8());
+			value.recipe_id = reader.read_u32();
+			return true;
+		});
+	}
+
+	message brew_request::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_u64(bowl_guid);
+		writer.write_u16(count);
+		const std::size_t slot_count = std::min(slots.size(), brew_slot_count_max);
+		writer.write_u8(static_cast<std::uint8_t>(slot_count));
+		for (std::size_t i = 0; i < slot_count; ++i)
+		{
+			writer.write_u32(slots[i].item_id);
+			writer.write_u16(slots[i].qty);
+		}
+		return writer.take();
+	}
+
+	std::optional<brew_request> brew_request::deserialize(const message& received)
+	{
+		return read_exact_message<brew_request>(received, [](payload_reader& reader, auto& value)
+		{
+			value.bowl_guid = reader.read_u64();
+			const std::uint16_t batch_count = reader.read_u16();
+			value.count = batch_count;
+			const std::size_t slot_count = reader.read_u8();
+			if (batch_count < 1 || batch_count > cook_count_max || slot_count < 1 || slot_count > brew_slot_count_max)
+			{
+				return false;
+			}
+			for (std::size_t i = 0; i < slot_count && reader.is_valid(); ++i)
+			{
+				brew_slot slot;
+				slot.item_id = reader.read_u32();
+				slot.qty = reader.read_u16();
+				if (slot.qty < 1 || slot.qty > brew_slot_qty_max)
+				{
+					return false;
+				}
+				value.slots.push_back(slot);
+			}
+			return !has_repeated_item(value.slots, [](const brew_slot& slot) { return slot.item_id; });
+		});
+	}
+
+	message brew_cancel_request::serialize() const
+	{
+		payload_writer writer(id);
+		return writer.take();
+	}
+
+	std::optional<brew_cancel_request> brew_cancel_request::deserialize(const message& received)
+	{
+		return read_exact_message<brew_cancel_request>(received, [](payload_reader&, auto&) { return true; });
+	}
+
+	message brew_progress::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_u8(static_cast<std::uint8_t>(state));
+		writer.write_u8(static_cast<std::uint8_t>(reason));
+		writer.write_u32(recipe_id);
+		writer.write_u32(output_item_id);
+		writer.write_u16(output_qty);
+		writer.write_u16(remaining);
+		writer.write_u16(brew_ms);
+		return writer.take();
+	}
+
+	std::optional<brew_progress> brew_progress::deserialize(const message& received)
+	{
+		return read_exact_message<brew_progress>(received, [](payload_reader& reader, auto& value)
+		{
+			value.state = static_cast<brew_state>(reader.read_u8());
+			value.reason = static_cast<brew_end_reason>(reader.read_u8());
+			value.recipe_id = reader.read_u32();
+			value.output_item_id = reader.read_u32();
+			value.output_qty = reader.read_u16();
+			value.remaining = reader.read_u16();
+			value.brew_ms = reader.read_u16();
 			return true;
 		});
 	}

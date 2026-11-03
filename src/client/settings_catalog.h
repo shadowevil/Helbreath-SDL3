@@ -72,6 +72,8 @@ namespace hb::client::settings_catalog
 		ui_scale,
 		action_bar_scale,
 		cursor_scale,
+		hardware_cursor,
+		reduce_input_lag,
 		ui_antialiasing,
 		show_minimap,
 		show_stat_values,
@@ -127,6 +129,7 @@ namespace hb::client::settings_catalog
 		debug_light_shafts,
 		debug_clouds,
 		debug_grass_variation,
+		debug_grass_look,
 
 		count,
 	};

@@ -10,6 +10,9 @@
   **New Account page** (or over the wire: `account_create_request` / `character_create_request`) only when the
   PM says the pool is exhausted, and say so in your report. Passwords are hashed, so an existing account's
   cannot be recovered. Never touch `ShadowEvil` if it exists - it is the user's.
+- **Every pool character is a GM** (user, 2026-10-31: "Any bot can have GM - since we are in debug, bots can only
+  exist in debug, so no harm"): `accounts.is_gm_available = 1` and `character_roles.role_level` 50 (Pool07: 100),
+  so the whole GM command set (teleport, `/spawn`, ...) works. A re-provisioned pool account gets the same grant.
 - **Kits are retired** (HB-0732, 2026-10-23): the test-kit and item-granting fixtures are gone, and the pool
   characters are not kitted. After entering the world, equip your character with the **bot chat commands**.
   A client driven by an MCP agent is flagged as a bot (HB-0723, Debug builds only); on a Debug world server a
@@ -99,6 +102,10 @@ Client-side command names map to the tools (`probe_point` = `hb_probe`, `set_tex
 ## Gotchas
 
 *Moved here from sect. 7 (HB-0703): the map, account-password and practice-dummy gotchas.*
+
+- **Grass look (HB-0823):** a Debug client applies the active preset in `bin/client/dev/grass_look.local.json` from its
+  first frame, in place of the archive's look; grass captures and grass timings follow that file whenever it exists, so
+  a brief that needs the shipped look checks the file is absent first, or says which preset is active.
 
 - **Getting back to town:** cast the Recall spell (grant it with the bot spell command if missing), or create a
   Recall Scroll with the bot item command and use it, instead of walking (user, 2026-10-24: "Much faster"). End a

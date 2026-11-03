@@ -195,6 +195,7 @@ namespace hb::client
 		void agent_set_cursor(int logical_x, int logical_y) override;
 		void logical_to_output(int logical_x, int logical_y, int& output_x, int& output_y) const override;
 		void map_world_to_ui(int world_x, int world_y, int& ui_x, int& ui_y) const override;
+		[[nodiscard]] int agent_frames_in_flight() const override;
 #endif
 
 		[[nodiscard]] std::string_view get_backend_name() const override;
@@ -241,6 +242,8 @@ namespace hb::client
 		static constexpr char gpu_debug_enabled_value = '1';
 		static constexpr std::string_view sdl_hint_enabled = "1";
 		static constexpr int vsync_every_refresh = 1; // SDL_SetRenderVSync: present on every vblank
+		static constexpr std::uint32_t default_frames_in_flight = 2; // SDL_GPU's value when a device is made
+		static constexpr std::uint32_t low_lag_frames_in_flight = 1; // the lowest SDL_SetGPUAllowedFramesInFlight takes
 
 		// shader setup
 		static constexpr std::string_view shader_entry_point = "main";
@@ -284,14 +287,16 @@ namespace hb::client
 		static constexpr std::uint8_t water_fish_clear_level = 0; // the fish layer's clear: black, adds no light
 		static constexpr float water_unused_uniform = 0.0f;       // the fish line's spare lane
 		// the grass blades (HB-0742, HB-0745, grass_blades.hlsl): the ground copy at t0, then the stamp and the blades
-		// (Standard), or the stamp, the light layer and the two blade layers (High); area, depth, layer, place, edge lines
+		// (Standard), or the stamp, the light layer and the two blade layers (High); area, depth, layer, place, edge, body
+		// lines
 		static constexpr std::uint32_t grass_shader_samplers = 3;
 		static constexpr std::uint32_t grass_resolve_samplers = 5;
 		static constexpr std::size_t grass_resolve_bindings = grass_resolve_samplers - 1;
-		static constexpr std::size_t grass_uniform_floats = 20;
+		static constexpr std::size_t grass_uniform_floats = 24;
 		static constexpr float grass_tone_range = 2.5f; // grass_compute.hlsl tone_range (keep in step)
 		static constexpr float grass_lit = 1.0f;        // the resolve's light flag: multiply by the light layer
 		static constexpr float grass_unlit = 0.0f;
+		static constexpr float grass_unused_uniform = 0.0f; // the body line's spare lanes
 		// HB-0808: the edge intrusion's line (grass_blades.hlsl edge), from grass_bake's tunables
 		static constexpr float grass_intrusion_depth = static_cast<float>(grass_bake::intrusion_depth_px);
 		static constexpr float grass_intrusion_noise_rate = static_cast<float>(1.0 / grass_bake::intrusion_noise_cell_px);
@@ -616,7 +621,7 @@ namespace hb::client
 		[[nodiscard]] bool begin_late_layer();
 		// High at end_world_layer: lays the blades out at the output resolution and draws the resolve over the world
 		void draw_grass_high(const SDL_FRect& world_rect, float offset_x, float offset_y);
-		void composite_late_layer(const SDL_FRect& dest);
+		void composite_late_layer(const SDL_FRect& shown, const SDL_FRect& dest);
 #ifdef DEF_CLAUDE_TESTING
 		void note_grass_stats(const sdl_grass& compute, const sdl_grass::layout& where,
 		                      std::chrono::steady_clock::time_point start);
@@ -708,6 +713,8 @@ namespace hb::client
 		float m_agent_real_mouse_x = 0.0f;
 		float m_agent_real_mouse_y = 0.0f;
 #endif
+		std::uint32_t m_frames_in_flight = default_frames_in_flight; // last applied (HB-0838)
+		bool m_warned_no_frame_cap = false; // the no-GPU-device warning is said once
 		int m_world_scale_mode = 0;        // an SDL_ScaleMode
 		int m_presentation_mode = 0;       // the UI's SDL_RendererLogicalPresentation (always aspect-correct)
 		int m_world_presentation_mode = 0; // the world's: STRETCH under the stretch aspect, else the UI's

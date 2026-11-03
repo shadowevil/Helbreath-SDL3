@@ -5,6 +5,7 @@
 #include "drag_payload.h"     // drag_payload + drag_source_kind (the Sell tab's drop gate)
 #include "inventory_panel.h"  // panel_item (the shared item-surface unit) + render_item_tooltip
 #include "item_drop_target.h" // the Sell tab opts INTO receiving a dropped bag item (-> sell)
+#include "lang.h"             // lang::fraction_text - the repair durability
 #include "ui_count_stepper.h" // draw_count_readout - a Buy ware's quantity box
 #include "ui_gold_price.h"    // gold_price - every card's price read-out
 #include "ui_item_row.h"      // item_row - the card each ware and sold row draws on
@@ -96,6 +97,10 @@ namespace hb::client
 		void set_sell_handler(std::function<void(std::uint64_t guid)> handler) { m_on_sell = std::move(handler); }
 		// A drop the merchant would never pay for (sale value 0): refused before any confirm or packet (HB-0525)
 		void set_sell_refused_handler(std::function<void()> handler) { m_on_sell_refused = std::move(handler); }
+		// An item another window holds units of cannot take the repair slot (HB-0834); the owner says so
+		void set_held_refusal_handler(std::function<void(std::uint64_t guid)> handler) { m_on_held_refused = std::move(handler); }
+		// A bag double-click on an item with nothing to repair (full or no durability); the owner says so
+		void set_repair_not_needed_handler(std::function<void()> handler) { m_on_repair_not_needed = std::move(handler); }
 		void set_buyback_handler(std::function<void(int sold_index)> handler) { m_on_buyback = std::move(handler); }
 		void set_buy_handler(std::function<void(int stock_index, int quantity)> handler) { m_on_buy = std::move(handler); }
 		void set_skip_change_handler(std::function<void(bool skip)> handler) { m_on_skip_change = std::move(handler); }
@@ -127,6 +132,9 @@ namespace hb::client
 		// item_drop_target: only the Sell tab accepts a bag item (-> sell it).
 		[[nodiscard]] bool can_accept_drop(const drag_payload& payload, int local_x, int local_y) const override;
 		bool accept_drop(const drag_payload& payload, int local_x, int local_y, screen_context& ctx) override;
+		// A bag double-click: the same as dropping the item here, except the Repair tab refuses an item with nothing
+		// to repair. False when this tab takes no bag item (the click keeps its use/equip meaning).
+		bool accept_bag_double_click(const drag_payload& payload, screen_context& ctx);
 
 	protected:
 		[[nodiscard]] std::vector<std::string> tab_labels() const override;
@@ -284,6 +292,8 @@ namespace hb::client
 		std::vector<int> m_stock_qty; // per-ware buy quantity (parallel to m_stock), default 1
 		std::function<void(std::uint64_t)> m_on_sell;
 		std::function<void()> m_on_sell_refused;
+		std::function<void()> m_on_repair_not_needed;
+		std::function<void(std::uint64_t)> m_on_held_refused;
 		std::function<void(int)> m_on_buyback;
 		std::function<void(int, int)> m_on_buy;
 		std::function<void(bool)> m_on_skip_change;
@@ -298,6 +308,10 @@ namespace hb::client
 		panel_item m_repair_item;
 		int m_repair_cur = 0;
 		int m_repair_max = 0;
+		lang::fraction_text m_repair_durability; // "cur / max", rebuilt only when either moves
+		int m_repair_durability_width = 0;
+		std::string m_repair_durability_seen;   // the text the width was measured for
+		face_stamp m_repair_durability_stamp;   // ... in this face bake
 		bool m_repair_hover = false; // the cursor is over the filled repair slot (drives the tooltip)
 		rect m_repair_box{};         // the center drop box, computed in layout_page (render + event share it)
 		std::function<bool(std::uint64_t, panel_item&, int&, int&)> m_resolve_repair_item;

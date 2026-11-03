@@ -353,6 +353,25 @@ namespace hb::client
 		m_readout_step = -1;
 	}
 
+	void slider::set_readout_decimals(int places)
+	{
+		m_readout_decimals = places;
+		m_readout_step = -1;
+	}
+
+	std::string slider::formatted(float value) const
+	{
+		if (m_format != nullptr)
+		{
+			return m_format(value);
+		}
+		if (m_readout_decimals >= 0)
+		{
+			return std::format("{:.{}f}", value, m_readout_decimals);
+		}
+		return {};
+	}
+
 	void slider::set_enabled(bool on)
 	{
 		m_enabled = on;
@@ -372,12 +391,12 @@ namespace hb::client
 				widest = std::max(widest, label_font.measure_text(readout));
 			}
 		}
-		else if (m_format != nullptr)
+		else if (m_format != nullptr || m_readout_decimals >= 0)
 		{
 			const int steps = step_count();
 			for (int index = 0; index < steps; ++index)
 			{
-				widest = std::max(widest, label_font.measure_text(m_format(m_min + static_cast<float>(index) * m_step)));
+				widest = std::max(widest, label_font.measure_text(formatted(m_min + static_cast<float>(index) * m_step)));
 			}
 		}
 		m_readout_width = widest;
@@ -449,9 +468,9 @@ namespace hb::client
 		{
 			m_readout = m_step_readouts[at];
 		}
-		else if (m_format != nullptr)
+		else if (m_format != nullptr || m_readout_decimals >= 0)
 		{
-			m_readout = m_format(m_value);
+			m_readout = formatted(m_value);
 		}
 		else
 		{

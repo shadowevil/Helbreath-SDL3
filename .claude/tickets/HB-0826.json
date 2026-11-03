@@ -1,0 +1,26 @@
+{
+  "id": "HB-0826",
+  "summary": "Grass painter streams grass around the view over the whole map (no area selection)",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [
+    16,
+    7
+  ],
+  "author": "user",
+  "created": "2026-11-01T15:24:39Z",
+  "updated": "2026-11-01T18:02:31Z",
+  "links": {
+    "commits": [
+      "b2653587"
+    ],
+    "files": [],
+    "tickets": [],
+    "relates_to": [
+      "HB-0824"
+    ]
+  },
+  "body": "User, 2026-11-01: \"What we can do is exactly what the client already does. We load the entire map, we only render what our viewport can see. Unload what it cannot. And to keep it simple, only load 35x35 and cull when selecting smaller - or remove the entire selection all together\". Earlier: \"if I want to move around the map, I want it to feel seamless\".\n\nThe painter loads the whole map's tiles, objects and masks; grass is baked only for a window of at most 35x35 tiles around the view, streamed in chunks on the client's chunk grid as the view moves, freed when it leaves. The area-selection step goes (fallback: a selection capped at 35x35). A whole-map bake was measured out (HB-0824: Middleland would exceed the browser canvas limit and need ~11-24 GB, derived).\n"
+}

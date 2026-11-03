@@ -1,6 +1,7 @@
 #pragma once
 
-#include "grass_gpu.h" // grass_pass and its records
+#include "grass_bake.h" // reach_up_px, the world layer's bottom overscan
+#include "grass_gpu.h"  // grass_pass and its records
 #include "shared/util/claude_testing.h"
 
 #include <array>
@@ -238,6 +239,10 @@ namespace hb::client
 	class renderer
 	{
 	public:
+		// HB-0828: the world layer runs this far below the view, unshown, so a blade rooted under the bottom edge reads
+		// its own ground and stamp there rather than the clamped bottom row (a different world row every frame)
+		static constexpr int world_overscan_bottom_px = grass_bake::reach_up_px;
+
 		virtual ~renderer() = default;
 
 		virtual void clear(const color& clear_color) = 0;
@@ -511,7 +516,8 @@ namespace hb::client
 		// --- the grass blades (HB-0742) ---
 		// Whether the grass shader can run here (it needs the depth stamp's shader too); false = no grass at all.
 		[[nodiscard]] virtual bool grass_available() const = 0;
-		// The world layer's size in target px (the view plus its margin), as begin_world_layer made it; 0 before.
+		// The world layer's size in target px (the view plus its margin and world_overscan_bottom_px), as
+		// begin_world_layer made it; 0 before.
 		virtual void world_layer_size(int& width, int& height) const = 0;
 		// Inside the world layer: copies what is drawn so far (the ground) for the blades' colour. False = no copy.
 		[[nodiscard]] virtual bool capture_grass_ground() = 0;
@@ -619,6 +625,8 @@ namespace hb::client
 		// UI-logical point, and map_ui_to_world undone (world-logical back to UI-logical).
 		virtual void logical_to_output(int logical_x, int logical_y, int& output_x, int& output_y) const = 0;
 		virtual void map_world_to_ui(int world_x, int world_y, int& ui_x, int& ui_y) const = 0;
+		// HB-0838: the GPU frames-in-flight cap last applied; 0 = no GPU device, so no cap
+		[[nodiscard]] virtual int agent_frames_in_flight() const = 0;
 #endif
 
 		[[nodiscard]] virtual std::string_view get_backend_name() const = 0;

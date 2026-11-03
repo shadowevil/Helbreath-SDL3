@@ -14,6 +14,7 @@
 #include <filesystem>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace hb::client
 {
@@ -57,6 +58,10 @@ namespace hb::client
 	private:
 		// asset/config resolution
 		[[nodiscard]] static std::filesystem::path resolve_asset_root(const std::filesystem::path& override_path);
+
+		// One input pass: polls the window and hands every event to the game in logical coordinates. False when a
+		// quit arrived; the rest of the pass is still handled.
+		[[nodiscard]] bool pump_input(std::vector<event>& events);
 
 		// main-loop tuning
 		static constexpr int max_updates_per_frame = 5; // cap catch-up steps after a stall; drop the rest of the lag

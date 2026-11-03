@@ -79,6 +79,10 @@ namespace hb::client
 		{
 			clear_repair_slot();
 		}
+		// the slotted item stays in the bag, faded, while it waits on the anvil (HB-0834)
+		// the repair slot takes one worn-down item, never a count (an empty slot's 0 holds nothing)
+		const bag_hold repairing{m_repair_item.guid, bag_hold::whole_stack};
+		hold_bag_items(std::span<const bag_hold>(&repairing, 1));
 	}
 
 	void shop_dialog::ensure_controls(screen_context& ctx)
@@ -544,7 +548,8 @@ namespace hb::client
 		const int name_right = (price_w > 0 || (costs != nullptr && !costs->empty()))
 		                           ? chips_left + cost_chip_gap - name_price_gap
 		                           : item_row::inner_right(card);
-		m_item_row.draw(target, ctx, card, item, m_wearer_sex, card_hovered, name_right);
+		m_item_row.draw(target, ctx, card, item, m_wearer_sex, card_hovered, name_right, row_state::normal, true,
+		                ui_colors::shop_name, true);
 
 		gold_price::draw(target, ctx, price_x, item_row::text_top(card), display_price, affordable);
 		if (costs != nullptr)
@@ -759,10 +764,15 @@ namespace hb::client
 				area.width, y, ui_colors::shop_name);
 			y += ctx.dialog_font_bold.get_line_height() + repair_line_gap;
 			// durability, red when broken (0)
-			const std::string dur = std::to_string(m_repair_cur) + " / " + std::to_string(m_repair_max);
-			small_font.draw_text_centered(target, dur, area.x, area.width, y,
-			                              m_repair_cur == 0 ? ui_colors::requirement_unmet
-			                                                : ui_colors::shop_durability_ok);
+			const std::string& durability = m_repair_durability.get(m_repair_cur, m_repair_max);
+			if (durability != m_repair_durability_seen || !m_repair_durability_stamp.current(small_font))
+			{
+				m_repair_durability_seen = durability;
+				m_repair_durability_width = small_font.measure_text(durability);
+				m_repair_durability_stamp.take(small_font);
+			}
+			small_font.draw_text(target, durability, area.x + (area.width - m_repair_durability_width) / 2, y,
+			                     m_repair_cur == 0 ? ui_colors::requirement_unmet : ui_colors::shop_durability_ok);
 			y += small_font.get_line_height() + repair_line_gap;
 			// the repair cost, red when the player can't afford it
 			const int cost = repair_cost();
@@ -951,6 +961,14 @@ namespace hb::client
 	{
 		if (active_page() == page_repair)
 		{
+			if (bag_item_held_elsewhere(payload.guid))
+			{
+				if (m_on_held_refused)
+				{
+					m_on_held_refused(payload.guid);
+				}
+				return true; // another window holds a unit of it: the slot takes nothing
+			}
 			panel_item item;
 			item.guid = payload.guid;
 			item.display_id = payload.display_id;
@@ -989,6 +1007,31 @@ namespace hb::client
 		}
 		open_sell_confirm(item, sale_value, payload.guid);
 		return true;
+	}
+
+	bool shop_dialog::accept_bag_double_click(const drag_payload& payload, screen_context& ctx)
+	{
+		// on the Repair tab a double-click is always the shop's: it never falls through to use or equip
+		const bool repair_page = active_page() == page_repair;
+		if (!can_accept_drop(payload, 0, 0))
+		{
+			return repair_page;
+		}
+		if (repair_page && m_resolve_repair_item)
+		{
+			panel_item item;
+			int cur = 0;
+			int max = 0;
+			if (m_resolve_repair_item(payload.guid, item, cur, max) && (max <= 0 || cur >= max))
+			{
+				if (m_on_repair_not_needed)
+				{
+					m_on_repair_not_needed();
+				}
+				return true;
+			}
+		}
+		return accept_drop(payload, 0, 0, ctx);
 	}
 
 	void shop_dialog::open_sell_confirm(const panel_item& item, int sale_value, std::uint64_t guid)

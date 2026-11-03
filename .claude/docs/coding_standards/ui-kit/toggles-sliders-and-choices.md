@@ -34,6 +34,12 @@ positions it and feeds it events. A settings row gets the right one by declaring
   - `set_key_step(int steps)`: Left/Right move this many steps while the pointer is over the track. 0, the default,
     turns keys off.
   - `measured()`: true once `fit_readout` has run.
+  - `set_readout_decimals(int places)` (HB-0823): the plain value at `places` decimals ("0.05", "232") instead of the
+    percentage, for a slider over a raw range; a formatter or step read-outs win over it, and `fit_readout` measures it.
+  - `dragging()`: a thumb drag is held, so an owner can report `page_is_capturing` or defer work to the release.
+- Bridge reports (`agent_widget_controls.h`, `DEF_CLAUDE_TESTING`, HB-0823, lifted from `settings_dialog`):
+  `report_toggle`, `report_dropdown`, `report_slider`, `report_segmented` add a control's widget with its value as
+  read, clipped to the viewport. Report a kit value control through these, never by hand.
   - In Settings, `kind::sky_time` builds a sky-look slider over `0..1439/1440` by `1/1440` (minute snaps). A row whose
     control is a kit button is declared with `kind::action` and `entry::action_label`.
 - `segmented_control`: `set_options`, `set_selected`, `measure(label_font)` once, `natural_width`, `set_bounds`,
@@ -88,13 +94,17 @@ list, and both Settings surfaces build, lay out and draw it (`settings_controls.
 
 ## The settings row painter (`settings_controls.h`)
 
+(The Debug grass look menu, `grass_look_dialog` (HB-0823), draws its rows through the same painter, with its own
+`settings_row_view` per row.)
+
 Both Settings surfaces (the in-game window `settings_dialog` and the front-end page `settings_screen`) draw their rows
 through ONE `settings_row_painter` (HB-0619): the heading walk, each row's label, hint marker and control, the
 controls' layout, the hint's hover area and the scroll height. A surface keeps only its own extras (the front-end
 Preview buttons, the in-game Sound volume rows and System read-outs page) and its metrics.
 
 - `settings_row_style{sections, row_h, control_h, row_pad, heading_ink, shadowed_labels}`: the surface's fixed
-  metrics and ink, passed to the painter's constructor.
+  metrics and ink, passed to the painter's constructor. `window_row_style` (HB-0823) is the in-game Settings window's
+  one style; any other window drawing settings rows passes it, never a copy of its numbers.
 - `settings_row_fonts{label, icon, segment, box}`: the faces, built per frame (a window's checkbox face follows its
   scale).
 - `settings_row_view{label, section, hint, tog, drop, sld, seg, mute, info}`: one row in the painter's shape; each

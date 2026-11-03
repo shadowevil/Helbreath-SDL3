@@ -173,13 +173,17 @@
     <ClCompile Include="object_draw_layers.cpp" />
     <ClCompile Include="in_game_screen.cpp" />
     <ClCompile Include="in_game_screen_agent.cpp" />
+    <ClCompile Include="agent_widget_controls.cpp" />
     <ClCompile Include="in_game_screen_audio.cpp" />
     <ClCompile Include="in_game_screen_debug_overlays.cpp" />
     <ClCompile Include="in_game_screen_dialogs.cpp" />
     <ClCompile Include="in_game_screen_object_editor.cpp" />
+    <ClCompile Include="in_game_screen_grass_look.cpp" />
     <ClCompile Include="object_editor_dialog.cpp" />
+    <ClCompile Include="grass_look_dialog.cpp" />
     <ClCompile Include="object_footprint_overrides.cpp" />
     <ClCompile Include="object_pivot_overrides.cpp" />
+    <ClCompile Include="grass_look_presets.cpp" />
     <ClCompile Include="object_placements.cpp" />
     <ClCompile Include="in_game_screen_object_placement.cpp" />
     <ClCompile Include="in_game_screen_tile_editor.cpp" />
@@ -202,6 +206,7 @@
     <ClCompile Include="in_game_screen_social.cpp" />
     <ClCompile Include="in_game_screen_shop.cpp" />
     <ClCompile Include="in_game_screen_cooking.cpp" />
+    <ClCompile Include="in_game_screen_alchemy.cpp" />
     <ClCompile Include="in_game_screen_placement.cpp" />
     <ClCompile Include="in_game_screen_paths.cpp" />
     <ClCompile Include="in_game_screen_professions.cpp" />
@@ -231,12 +236,14 @@
     <ClCompile Include="puff_trail.cpp" />
     <ClCompile Include="status_overlays.cpp" />
     <ClCompile Include="splash_screen.cpp" />
+    <ClCompile Include="hardware_cursor.cpp" />
     <ClCompile Include="sprite.cpp" />
     <ClCompile Include="resurrect_offer_dialog.cpp" />
     <ClCompile Include="revive_dialog.cpp" />
     <ClCompile Include="settings_dialog.cpp" />
     <ClCompile Include="shop_dialog.cpp" />
     <ClCompile Include="cooking_dialog.cpp" />
+    <ClCompile Include="alchemy_dialog.cpp" />
     <ClCompile Include="path_choice_dialog.cpp" />
     <ClCompile Include="attribute_page.cpp" />
     <ClCompile Include="profession_page.cpp" />
@@ -284,6 +291,7 @@
     <ClCompile Include="ground_ring.cpp" />
     <ClCompile Include="world_label.cpp" />
     <ClCompile Include="in_game_screen_fishing.cpp" />
+    <ClCompile Include="in_game_screen_herbs.cpp" />
     <ClCompile Include="in_game_screen_grass.cpp" />
     <!-- The grass bake: optimized even in Debug, as stb_vorbis.c above. Set for the per-frame fill (HB-0742 audit:
          4.6 to 1.5-1.8 ms), which moved to the GPU (HB-0745); the chunk bake on its workers keeps it. /O2
@@ -330,6 +338,7 @@
     <ClInclude Include="packet_journal.h" />
     <ClInclude Include="process_memory.h" />
     <ClInclude Include="agent_widget.h" />
+    <ClInclude Include="agent_widget_controls.h" />
     <ClInclude Include="ambient_director.h" />
     <ClInclude Include="angles.h" />
     <ClInclude Include="application.h" />
@@ -359,8 +368,10 @@
     <ClInclude Include="yes_no_dialog.h" />
     <ClInclude Include="quantity_dialog.h" />
     <ClInclude Include="object_editor_dialog.h" />
+    <ClInclude Include="grass_look_dialog.h" />
     <ClInclude Include="object_footprint_overrides.h" />
     <ClInclude Include="object_pivot_overrides.h" />
+    <ClInclude Include="grass_look_presets.h" />
     <ClInclude Include="object_placements.h" />
     <ClInclude Include="tile_editor_dialog.h" />
     <ClInclude Include="tile_overrides.h" />
@@ -432,6 +443,7 @@
     <ClInclude Include="settings_hotkeys_page.h" />
     <ClInclude Include="shop_dialog.h" />
     <ClInclude Include="cooking_dialog.h" />
+    <ClInclude Include="alchemy_dialog.h" />
     <ClInclude Include="item_use_state.h" />
     <ClInclude Include="path_choice_dialog.h" />
     <ClInclude Include="attribute_page.h" />
@@ -527,6 +539,7 @@
     <ClInclude Include="sound_manager.h" />
     <ClInclude Include="sound_settings.h" />
     <ClInclude Include="splash_screen.h" />
+    <ClInclude Include="hardware_cursor.h" />
     <ClInclude Include="sprite.h" />
     <ClInclude Include="sprite_collection.h" />
     <ClInclude Include="pixel_art_upscaler.h" />
@@ -588,6 +601,23 @@
     <Warning Condition="'$(LangKeysExit)'=='2' and '$(Configuration)'!='Release'" Text="check_lang_keys could not run; lang keys were not checked." />
     <Error Condition="'$(LangKeysExit)'!='0' and '$(LangKeysExit)'!='1' and '$(LangKeysExit)'!='2'" Text="check_lang_keys failed to run (exit $(LangKeysExit)); is python on PATH?" />
     <Touch Condition="'$(LangKeysExit)'=='0'" Files="$(IntDir)lang_keys.stamp" AlwaysCreate="true" />
+  </Target>
+  <!-- Embedded shaders (HB-0819): every src/client/*shader*.h carries its .hlsl text and compiled blobs. Exit 1 =
+       a header is stale (an .hlsl changed without the header being regenerated) and fails the build; exit 3 = the
+       HLSL text is current but dxc was absent or not the pinned version, so the blobs were not verified (a warning);
+       any other code is an error. Skipped when no .hlsl, header or the script changed since the last pass. -->
+  <ItemGroup>
+    <HbShaderSource Include="$(MSBuildProjectDirectory)\shaders\*.hlsl" />
+    <HbShaderHeader Include="$(MSBuildProjectDirectory)\*shader*.h" />
+  </ItemGroup>
+  <Target Name="CheckEmbeddedShaders" BeforeTargets="ClCompile" Inputs="@(HbShaderSource);@(HbShaderHeader);$(SolutionDir)src\tools\scripts\embed_shaders.py" Outputs="$(IntDir)embedded_shaders.stamp">
+    <Exec Command="python &quot;$(SolutionDir)src\tools\scripts\embed_shaders.py&quot; --check" IgnoreExitCode="true">
+      <Output TaskParameter="ExitCode" PropertyName="EmbedShadersExit" />
+    </Exec>
+    <Error Condition="'$(EmbedShadersExit)'=='1'" Text="An embedded shader header is stale (named above): run  python src\tools\scripts\embed_shaders.py  to regenerate it, then rebuild." />
+    <Warning Condition="'$(EmbedShadersExit)'=='3'" Text="dxc is missing or not the pinned version: shader blobs were not verified (install the Vulkan SDK 1.4.357.0 and Windows SDK 10.0.26100.0)." />
+    <Error Condition="'$(EmbedShadersExit)'!='0' and '$(EmbedShadersExit)'!='1' and '$(EmbedShadersExit)'!='3'" Text="embed_shaders.py --check could not run (exit $(EmbedShadersExit), output above); is python on PATH?" />
+    <Touch Condition="'$(EmbedShadersExit)'=='0' or '$(EmbedShadersExit)'=='3'" Files="$(IntDir)embedded_shaders.stamp" AlwaysCreate="true" />
   </Target>
   <!-- Deploy the client run folder (bin/client) after every build via the shared, idempotent
        per-side deploy: client-private assets (the data/*.hba archive set) plus the client's OWN

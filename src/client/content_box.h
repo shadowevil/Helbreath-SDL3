@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <span>
 #include <string_view>
+#include <type_traits>
 
 namespace hb::client
 {
@@ -267,6 +268,25 @@ namespace hb::client
 		rect m_bounds{};
 		press_state m_press;
 	};
+
+	// HB-0823 (lifted from the Object Editor): one kit button's event, its owner's action run on activation; true when
+	// the button took the event. The owner type comes from the action alone, so a base-class action (request_close)
+	// binds the derived window.
+	template <typename owner_type>
+	bool press_kit_button(kit_button& button, const event& incoming, sound_manager& audio,
+	                      std::type_identity_t<owner_type>& owner, void (owner_type::*action)())
+	{
+		bool activated = false;
+		if (!button.handle_event(incoming, audio, activated))
+		{
+			return false;
+		}
+		if (activated)
+		{
+			(owner.*action)();
+		}
+		return true;
+	}
 
 	// a horizontal 3-slice from pre-baked frames: caps at native size, the middle tiled (never stretched);
 	// dest.height should match the cap height

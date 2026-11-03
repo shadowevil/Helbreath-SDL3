@@ -197,6 +197,8 @@ namespace hb::client
 		std::vector<int> wearer_mastery_pct;
 		// the item ids the local player wears, so a set piece's tooltip counts the worn pieces (HB-0465)
 		std::vector<int> worn_item_ids;
+		// HB-0834: the recipe ids in the local player's private book, ascending; a recipe note's tooltip reads "Known"
+		std::vector<std::uint32_t> known_recipe_ids;
 		bool shift_down = false;
 		bool ctrl_down = false;
 		bool alt_down = false; // held Alt: the critical-attack modifier (Alt + click a target)

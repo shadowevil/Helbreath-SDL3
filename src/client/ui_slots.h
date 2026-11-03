@@ -47,9 +47,11 @@ namespace hb::client::ui_widgets
 		cursor = 0,    // the mouse cursor (its own texture, RGBA with soft alpha edges, drawn over every screen)
 		inventory = 1, // the in-game inventory panel background (the wooden chest, its own texture)
 		interaction_indicator = 2, // the speech bubble bobbing over an NPC with something for the player (HB-0636)
+		alchemy_cauldron = 3,      // the alchemy dialog's cauldron: 0 the pot, 1 its star glow
+		                           // (additive, same size and origin; an archive without it draws the pot alone)
 
 		// the sprites/ui_widgets group fills the slots below this one; the loader checks it produced exactly this many
-		legacy_sheet_count = interaction_indicator + 1,
+		legacy_sheet_count = alchemy_cauldron + 1,
 
 		// widget FAMILY sheets (HB-0546): one sprites/ui/<family>/00 each, loaded into these slots by family_sheets,
 		// contiguous from legacy_sheet_count in this order (static_assert below)

@@ -77,11 +77,16 @@ namespace hb::shared::schema::models
 	// rock_tier is the map's top rock tier (0 = none), and the tier weights roll every tier from 1 up to it.
 	inline constexpr int rock_density_max = 100;
 	inline constexpr int rock_tier_max = 5;
+	// world (HB-0815): a map's herb spawner density, a percentage of the full herb cap (0 = no herbs).
+	inline constexpr int herb_density_max = 100;
+	// world (HB-0834): a map's herb regrowth player count. 0 = herbs regrow on the clock; N = regrowth runs at min(players, N) / N
+	// of the clock (alchemy_contracts.md C.9).
+	inline constexpr int herb_regrow_players_max = 50;
 	// world: a tier weight is stated in permille, so 1000 is certain (as drop_chance_permille_max).
 	inline constexpr int rock_weight_permille_max = 1000;
 
 	// world: a recipe's inputs and outputs are counts of one item each; the cap is a cook count's wire bound (HB-0661).
-	inline constexpr std::int64_t recipe_item_qty_max = 999;
+	inline constexpr std::int64_t recipe_item_qty_max = net::brew_slot_qty_max; // one source: the wire's slot cap (HB-0834)
 
 	// The design rules every model is held to at ensure and in the self-test, beyond what validate() always checks:
 	// no nullable unique-key column (standard 2), and every foreign key's columns lead a declared index, in order

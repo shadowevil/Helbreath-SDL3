@@ -1,10 +1,12 @@
 // GRASS BLADES (HB-0742, HB-0745): the blades the compute passes laid out this frame (grass_compute.hlsl), coloured and
-// depth-tested. Each texel names its blade's root (x offset + bias | pressed << 7 in red; rise | patch << 4 in green, the
-// patch bits saying which of the root's 2x2 ground px are grass), its tone (blue, over 0..tone_range) and its coverage
-// (alpha). The colour is the average of the root's grass px in the ground copy; a blade is dropped where nearer art holds
-// the depth stamp, or whole where its root lies under standing art (the stamp's blue). HB-0747: a blade a body presses
-// also yields to every body pixel (a living body's or a corpse's) whose row is within a press's front reach of its root,
-// so pressed grass stays under the body pressing it while untouched grass in front still overlaps the feet. HB-0808:
+// depth-tested. Each texel names its blade's root (x offset + bias | pressed << 7 in red; rise low 4 | patch << 4 in
+// green, the patch bits saying which of the root's 2x2 ground px are grass; HB-0827: the rise's bit 4 is blue's top
+// bit), its tone (blue's low 7 bits, over 0..tone_range) and its coverage (alpha). The colour is the average of the
+// root's grass px in the ground copy; a blade is dropped where nearer art holds the depth stamp, or whole where its root
+// lies under standing art (the stamp's blue). HB-0747: a blade under a body's feet also yields to every body pixel (a
+// living body's or a corpse's) whose row is within a press's front reach of its root, so it stays under the body
+// pressing it. HB-0827: any other blade in front of a body draws over it only up to the feet cover above its feet
+// line (its stamp row). HB-0808:
 // grass in front of an object's lower edge, or rooted up to a noisy reach inside it, draws over the object; behind, under.
 // Plain (Standard): drawn over the world layer after the sprites, one blade texel per target px; t0 is the ground
 // copy, t1 the depth stamp, t2 the blades. Built with -D HIGH_QUALITY (High): drawn over the composited world in
@@ -36,6 +38,9 @@ cbuffer grass_params : register(b1, space3)
 	float4 place; // High: the layer's top-left in output px (x, y), target px per output px down; both: the press window
 	// HB-0808: target px of world x 0, the edge intrusion's depth (world px), 1 / its noise cell (world px), tuft share
 	float4 edge;
+	// HB-0827: x the feet cover, how far above a body's feet line (its stamp row) grass in front of it may draw (target
+	// px); y, z, w unused
+	float4 body;
 };
 
 struct pixel_input
@@ -51,6 +56,11 @@ static const uint offset_mask = 127u;
 static const uint pressed_flag = 128u; // grass_compute.hlsl pressed_flag
 static const uint rise_mask = 15u;
 static const uint patch_shift = 4u;
+// HB-0827: blue holds the tone in its low 7 bits and the rise's bit 4 on top (grass_compute.hlsl encoded)
+static const uint tone_mask = 127u;
+static const float tone_steps = 127.0;
+static const uint rise_high_shift = 7u;
+static const uint rise_high_place = 4u;
 static const float standing_art = 0.5;
 // a dropped item's mark (in_game_screen.h grass_ground_item_mark): its hard-edged pixels leave blue 1 and coverage 0,
 // whatever lay under them; no alpha-over art leaves blue past its coverage, and art drawn over the mark at half
@@ -93,7 +103,7 @@ struct blade_texel
 	uint patch;
 	float tone;
 	float coverage;
-	bool pressed;   // a body presses it (grass_compute.hlsl body_pressed_strength)
+	bool pressed;   // under a body's feet (grass_compute.hlsl body_under_strength)
 };
 
 blade_texel decode(float4 texel, float2 pixel)
@@ -101,10 +111,12 @@ blade_texel decode(float4 texel, float2 pixel)
 	blade_texel b = (blade_texel)0;
 	const uint red = (uint)round(texel.r * channel_max);
 	const uint green = (uint)round(texel.g * channel_max);
-	b.root = pixel + float2((float)(red & offset_mask) - offset_bias, (float)(green & rise_mask));
+	const uint blue = (uint)round(texel.b * channel_max);
+	const uint rise = (green & rise_mask) | ((blue >> rise_high_shift) << rise_high_place);
+	b.root = pixel + float2((float)(red & offset_mask) - offset_bias, (float)rise);
 	b.pressed = (red & pressed_flag) != 0u;
 	b.patch = green >> patch_shift;
-	b.tone = texel.b * depth.w;
+	b.tone = (float)(blue & tone_mask) / tone_steps * depth.w;
 	b.coverage = texel.a;
 	return b;
 }
@@ -119,9 +131,15 @@ bool item_mark(float4 stamp)
 	return stamp.b - stamp.a > item_mark_threshold;
 }
 
+// the stamp row of target row `y` (its px centre), unclamped
+float row_at(float y)
+{
+	return (y - area.z + 0.5) / area.w - depth.x + depth.y;
+}
+
 float blade_row_of(float2 root)
 {
-	return clamp((root.y - area.z + 0.5) / area.w - depth.x + depth.y, 0.0, depth.z);
+	return clamp(row_at(root.y), 0.0, depth.z);
 }
 
 float art_row_of(float4 stamp)
@@ -133,6 +151,14 @@ bool body_art(float4 stamp)
 {
 	const float blue = stamp.b / stamp.a;
 	return blue >= body_mark_floor && blue <= standing_art;
+}
+
+// HB-0827: whether `pixel`, on a body stamped at `art_row`, lies within body.x px above that body's feet line (its
+// stamp row, one line for every column, so gaps between legs or under a cape never reach higher). Grass in front of a
+// body draws over its bottom few px only, so nothing hides in tall grass (user decision 2026-11-01, HB-0827)
+bool in_feet_cover(float2 pixel, float art_row)
+{
+	return row_at(pixel.y) >= art_row - body.x / area.w;
 }
 
 // HB-0808: 0..1, how far an object's edge lets grass in, from its stamp's blue band: a mark's (none for a dropped
@@ -241,7 +267,17 @@ float open_at(float2 pixel, float2 root, float blade_row, float reach, bool pres
 		                       && bare_ground(float2(pixel.x, root.y + shift));
 		return near_edge ? 1.0 : 0.0;
 	}
-	return pressed && art_row > blade_row - place.w && body_art(front) ? 0.0 : 1.0;
+	if (!body_art(front))
+	{
+		return 1.0;
+	}
+	// a body behind the root: the one pressing it keeps the blades under its feet beneath it (HB-0747); in front of any
+	// other body only the feet cover shows (HB-0827)
+	if (pressed && art_row > blade_row - place.w)
+	{
+		return 0.0;
+	}
+	return in_feet_cover(pixel, art_row) ? 1.0 : 0.0;
 }
 
 // the root's 2x2 ground patch (the root px, its right neighbour, the two above): the grass ones, else the root alone

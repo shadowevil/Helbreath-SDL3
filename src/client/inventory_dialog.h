@@ -84,6 +84,7 @@ namespace hb::client
 		static bool has_use_effect(const panel_item& item, screen_context& ctx); // an on_item_use effect slot (HB-0666)
 		[[nodiscard]] drag_payload make_payload(const panel_item& item) const; // the drag payload for a bag item
 		bool offer_double_click(std::uint64_t guid); // true when the owner's override consumed the double-click
+		[[nodiscard]] bool item_disabled(std::uint64_t guid) const; // every unit held by a window (HB-0834)
 		void begin_grab(std::uint64_t guid, int local_x, int local_y); // raise the item and hand it to the broker
 		void refresh_hover(const event& incoming, screen_context& ctx);
 		// the item's art rect relative to its position (opaque content bounds, or the placeholder square)
@@ -92,6 +93,10 @@ namespace hb::client
 		void clamp_to_panel(const panel_item& item, int& pos_x, int& pos_y) const;
 		// clamp every resting item; a stored position that moved is sent once through the move handler to persist
 		void clamp_resting_items();
+
+#ifdef DEF_CLAUDE_TESTING
+		static constexpr std::string_view reserved_widget_value = "reserved"; // a held item's slot row (HB-0834)
+#endif
 
 		// placeholder for an item whose display_id the catalog cannot resolve: a small magenta square in its place.
 		static constexpr int missing_icon_size = 8;
@@ -126,7 +131,6 @@ namespace hb::client
 		std::function<void(std::uint64_t)> m_on_unequip; // fired when a worn item is dropped here from the doll
 		std::function<void(std::uint64_t)> m_on_use;     // fired when a consumable is double-clicked (use it)
 		std::function<bool(const drag_payload&)> m_on_double_click; // owner override, tried before use/equip
-
 		item_hitmask m_item_masks;      // pixel-perfect inventory-icon hit masks, lazily loaded
 		std::uint64_t m_hover_guid = 0; // item under the cursor (highlight), refreshed on each move
 		std::uint64_t m_drag_guid = 0;  // item being dragged (0 = none); its tooltip shows while held

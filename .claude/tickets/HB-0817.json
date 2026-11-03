@@ -1,0 +1,26 @@
+{
+  "id": "HB-0817",
+  "summary": "Vendor hba-lib 0fb5e8c (zero-length AEAD security fix, verify_key)",
+  "status": "done",
+  "severity": "high",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [
+    4,
+    16,
+    2
+  ],
+  "author": "pm",
+  "created": "2026-10-31T23:52:56Z",
+  "updated": "2026-11-01T00:20:05Z",
+  "links": {
+    "commits": [
+      "a12992fc"
+    ],
+    "files": [
+      "external/hba/refresh.md"
+    ],
+    "tickets": []
+  },
+  "body": ""
+}

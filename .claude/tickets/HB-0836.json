@@ -1,0 +1,23 @@
+{
+  "id": "HB-0836",
+  "summary": "UI-kit audit fixes M1-M6: count-field placement, craft progress bar, short-of ink, muted ink, Re: prefix, per-frame strings",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    3,
+    4
+  ],
+  "author": "pm",
+  "created": "2026-11-03T04:13:51Z",
+  "updated": "2026-11-03T04:49:58Z",
+  "links": {
+    "commits": [
+      "002f1f4b"
+    ],
+    "files": [],
+    "tickets": []
+  },
+  "body": ""
+}

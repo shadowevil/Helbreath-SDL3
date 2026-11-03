@@ -111,7 +111,6 @@ namespace hb::client
 		static constexpr std::int64_t seconds_per_minute = 60;
 		static constexpr std::int64_t seconds_per_hour = 60 * seconds_per_minute;
 		static constexpr std::int64_t seconds_per_day = 24 * seconds_per_hour;
-		static constexpr std::string_view reply_prefix = "Re: ";
 
 		// What a hover hint is about, so its text is formatted once per control rather than per frame.
 		enum class hover_kind : std::uint8_t

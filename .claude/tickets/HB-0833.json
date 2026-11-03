@@ -1,0 +1,25 @@
+{
+  "id": "HB-0833",
+  "summary": "Cooked meat art replaces the placeholder on displays 451-456",
+  "status": "in_progress",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    7,
+    4
+  ],
+  "author": "user",
+  "created": "2026-11-02T15:17:25Z",
+  "updated": "2026-11-02T15:20:57Z",
+  "links": {
+    "commits": [
+      "9054507b"
+    ],
+    "files": [],
+    "tickets": [
+      "HB-0831"
+    ]
+  },
+  "body": "User, 2026-11-02: \"Alright cooked meat is authored.\" Art: `working/recreation/food_items/cooked_meat.png` (268x32 RGBA, one row of six inventory icons: snake, cyclops, orc, ogre, scorpion, troll, matching the raw meats' order).\n\nReplace the HB-0831 placeholder (frame 465) on cooked meat displays 451-456 with this art: inventory frames from the sheet, ground frames derived at the raw meats' ground/inventory ratio. The placeholder frame stays as the general item placeholder.\n"
+}
