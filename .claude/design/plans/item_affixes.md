@@ -128,7 +128,7 @@ multiplied by type and value (`ReqSellItemHandler`).
 | D1 | Poisoning | renamed **Poisonous** ("Yes") | settled |
 | D2 | the name Critical | **Critical keeps its name** and is the user's design (+N critical-strike capacity, weapon). 1999's weapon Critical (+damage on a critical hit) is **not carried over** unless the user asks later | settled |
 | D3 | Light / Agile | **Light retires**; **Agile is the attack-speed affix** (+N% attack speed, weapon only). "Swinging doesn't cost Stamina", so no stamina option exists | settled |
-| D4 | store rolls | "An Item should only have one roll of an affix store. Which means single roll is either none or something": **one roll per item**, at drop or creation, yielding no affix or exactly one. Entry chances are authored as fractions (1.0 = 100%, 0.5 = 50%, 0.0 = 0%), stored `DECIMAL(5,4)`, summing to at most 1.0; the remainder is "no affix". `/createitem --store` makes that same roll; `--affix` skips it; neither = no roll | settled |
+| D4 | store rolls | "An Item should only have one roll of an affix store. Which means single roll is either none or something": **one roll per item**, at drop or creation, yielding no affix or exactly one. Entry chances are authored as fractions (1.0 = 100%, 0.5 = 50%, 0.0 = 0%), stored `DECIMAL(5,4)`. **Rarest first, first success wins** (user, later 2026-11-03): entries roll independently in ascending chance (ties by affix id); the first success is the affix and the rest do not roll; all failing = no affix. No sum limit. `/createitem --store` makes that same roll; `--affix` skips it; neither = no roll | settled |
 | D5 | slots | **an item carries ONE affix** (one prefix OR one suffix, never both, never two) | settled |
 | D7 | item classes | "At this time, weapons should have an affix and armor should have one (shield included)": weapons, armor and shields only | settled |
 | D8 | stacking | "It should not be possible to have two critical or two attack speed items equipped because both affixes are weapon based": **weapon-only affixes are limited by the weapon slot** (one weapon worn), so they never stack. Armor and shield affixes may coexist across pieces; caps where needed are a follow-up (sect. 7.3) | settled |
@@ -185,10 +185,8 @@ User: "Items would get a affix_store_id which is a list of affixes, and chances 
   - **Type `DECIMAL(5,4)`, not FLOAT**: exact to 1/10000 (0.0001 = 0.01%, the 1999 resolution), no binary rounding
     drift, so the stored number is the authored number and the roll compares against it exactly (sect. 5).
   - Row CHECK `roll_chance BETWEEN 0 AND 1` (0 is allowed: an entry parked at 0% stays authored but never rolls).
-  - A store's entries sum to at most 1.0 (D4); the remainder (1.0 - sum) is the chance of no affix. The sum spans
-    rows, so no CHECK can hold it: a validator does, in three places - the server refuses boot on a store over 1.0
-    (a `m_report.fault`, as `unresolved_effects`), the Forge refuses to save one, and `forge_schema_check.py`
-    reports one. Exact decimals make the "at most 1.0" test exact too (0.3 + 0.3 + 0.4 is 1.0, not 1.0000000001).
+  - **No sum limit** (D4): entries roll one after another (sect. 5), so chances need not add up to anything; three
+    entries of 0.5 are valid. Only the per-entry CHECK applies.
   - **Building it (checked 2026-11-03)**: Schemata already has the type (`ColumnType::decimal` with
     `Column::precision` / `scale`, `external/schemata/include/schemata/core/types.h`), but our own wrapper
     `src/schema/models/models.h table_builder` exposes only `integer`, `real` and `text`, and no table uses a
@@ -196,8 +194,8 @@ User: "Items would get a affix_store_id which is a list of affixes, and chances 
     code, not a Schemata gap. `real` is not substituted.
   - Reading it: Schemata's row reader hands a DECIMAL back as a double or its text (`query/rows.h`, `read_column`).
     Four decimal places round-trip a double exactly (`max_exact_decimal_digits` 15), so the server and the Forge
-    convert once at load to an integer of ten-thousandths (0.2500 -> 2500, rounded to nearest) and roll an integer
-    in 1..10000 against the running integer sum. No float compare is ever made.
+    convert once at load to an integer of ten-thousandths (0.2500 -> 2500, rounded to nearest); each entry's roll is
+    an integer in 1..10000 compared with that integer. No float compare is ever made.
 - `items.affix_store_id`: nullable reference; NULL = this item never rolls an affix. The store is the allow list for
   rolls; `/createitem --affix` may place any affix whose `item_classes` admits the item (sect. 10).
 
@@ -212,10 +210,16 @@ Boot validation (server faults, as `unresolved_effects`):
 
 `roll_affix(store, rng)`, pure, self-tested, in the server item service:
 
-1. ONE roll per item (D4): draw r in 1..10000 and walk the entries (by affix id, a fixed order) summing each
-   `roll_chance` in ten-thousandths (0.2500 -> 2500, converted exactly at load); the entry whose running sum first
-   reaches r is the affix. r past the store's total = no affix, a normal outcome. Each entry's chance is exactly its
-   authored fraction, and there is never a second success to resolve.
+1. ONE roll pass per item (D4), **rarest first, first success wins**:
+   - Order the entries by `roll_chance` ascending, ties by affix id (a fixed order, so the same store always rolls
+     the same way).
+   - Walk them: each entry draws its own r in 1..10000 and succeeds when r <= its chance in ten-thousandths
+     (0.2500 -> 2500, converted exactly at load). The first success is the item's affix; the entries after it do
+     not roll.
+   - Every entry failing = no affix, a normal outcome. At most one affix, always (D5).
+   - Effective chance of entry k = its chance x the product of (1 - chance) over every rarer entry; no affix = the
+     product of (1 - chance) over all entries. Example: Ancient 0.01, Sharp 0.10, Poisonous 0.30 gives 1.00%,
+     9.90% and 26.73%, none 62.37%. An entry at 1.0 ends the walk: nothing after it can roll, and none is 0%.
 2. The affix: pick a tier by weight, then a roll POSITION per value (sect. 6), never a baked number.
 3. The item is never rolled again: the roll happens once, when the copy is dropped or created.
 
@@ -442,13 +446,14 @@ change, so the client parser moves in the same change). Mutual exclusion stays t
   (priced from value). An affix should author one of the two (both is allowed and applies multiplier then flat).
   Buyback charges what was paid, unchanged.
 - **Forge**: an Affix page (catalog, tiers, class bits, tint swatch, price; live preview of the name and the filled
-  description at a tier's low/high), a Store page (each entry's chance typed as a fraction or a percent, shown as
-  both - "0.2500 (25%)" - with the running total and the remaining "no affix" chance, refusing a value outside 0-1,
-  more than four decimals, or a total over 1.0), and an `affix_store_id` picker on the item page (only for weapons,
+  description at a tier's low/high), a Store page (entries listed in roll order, rarest first; each chance typed as a
+  fraction or a percent and shown as both - "0.2500 (25%)" - with its EFFECTIVE chance beside it (authored x the
+  product of (1 - chance) of every rarer entry, sect. 5) and the overall "no affix" chance; it refuses a value
+  outside 0-1 or with more than four decimals, and warns when an entry at 1.0 leaves later entries unreachable), and an `affix_store_id` picker on the item page (only for weapons,
   armor, shields). Forge state stays in the Forge's files; game truth is the DB.
 - **`forge_schema_check.py`** gains: `affix_kind`, the `item_classes` bits, the affix-capable `item_effect` subset and
   its per-kind value contract, store and affix id lists, the `affixes` named-column map, `affixes.color_id` against
-  usage-item colours, every store's chance sum at most 1.0, and a localization check that every affix has `.name` and `.description`. `forge_drift.py`
+  usage-item colours, and a localization check that every affix has `.name` and `.description`. `forge_drift.py`
   covers the new tables and columns.
 - **Wire**: `net::inventory_item` APPENDS a fixed affix block: `u16 affix_id` (0 = none), `u8 tier`, 4 x `i16 value`
   (already resolved by the server) = 11 bytes per row (derived from this layout, not built). The copy's colour rides
@@ -460,7 +465,8 @@ change, so the client parser moves in the same change). Mutual exclusion stays t
   and prices stay server-only (the client never rolls; the shop already sends the payout).
 - **Wiki** (fire and forget, `hba-documentation`): `affixes.affix_kind` 1 prefix / 2 suffix; `item_classes` bits 1
   weapon / 2 armor / 4 shield; the new `item_effect` kinds 27+ with each value1-4 meaning; `affix_store_entries`
-  `roll_chance` a `DECIMAL(5,4)` fraction 0-1 (1.0 = 100%), a store's sum at most 1.0, the rest = no affix;
+  `roll_chance` a `DECIMAL(5,4)` fraction 0-1 (1.0 = 100%), rolled rarest first (ties by affix id), first success
+  wins, no sum limit;
   `affix_tiers.weight`; the roll position 0-10000; `color_id` 0 = none and the tint precedence; `price_flat` /
   `price_multiplier_pct` (100 = x1); `items.affix_store_id` NULL = never rolls; the new chat parameter columns.
 - **Migrations**: append-only, `-- release:` header; world (catalog, tiers, stores, `items.affix_store_id`, chat
@@ -487,6 +493,6 @@ None open: every question was answered 2026-11-03 (sect. 3).
 **HB-xxxx: Item affixes - one data-driven prefix or suffix per weapon, armor piece or shield, rolled from the item's
 affix store, with `/createitem --store [id]` / `--affix <id>`** (design: `.claude/design/plans/item_affixes.md`;
 needs affix tier + roll-position columns on player/ground/buyback items, effect kinds 27+ (damage, poison on hit,
-critical capacity, Agile attack speed, durability), a single store roll against `DECIMAL(5,4)` fraction chances
+critical capacity, Agile attack speed, durability), a rarest-first, first-success store roll on `DECIMAL(5,4)` fraction chances
 (a `table_builder::decimal` addition), affix tint and price, a `loc_affix` cache slice with tier ranges, and an
 optional-value chat flag).

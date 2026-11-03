@@ -1,0 +1,22 @@
+{
+  "id": "HB-0841",
+  "summary": "Existing drop tables (fishing, resources) move to the rarest-first chance roll rule",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    3,
+    13,
+    14
+  ],
+  "author": "pm",
+  "created": "2026-11-03T12:17:35Z",
+  "updated": "2026-11-03T12:17:35Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User rule 2026-11-03 (CLAUDE.md, \"Chance rolls go rarest first\"): every pick-one chance roll tries candidates in ascending chance order (ties by id), each independently against its own 0.0-1.0 chance; first success wins; all fail = nothing; no sum-to-1 constraint.\n\nThe existing drop tables do not follow it: `src/server/drop_tables.cpp` loads `drop_table_entries.weight` (integer) and picks by weighted total (`total_weight`), with `drop_tables.rolls` repeats and `always_drops`. Used by fishing (`world_runtime_fishing.cpp:136`) and resource gathering (`world_runtime_resources.cpp:517`).\n\nTo do: convert entries to a DECIMAL(5,4) chance, roll rarest first, decide what `rolls` and `always_drops` mean under the rule, migrate existing weights to chances that keep today's odds as close as possible (report the before/after per table), and update the Forge and wiki. Check other pick-one rolls (creature spawns, herb picks, discovery) for the same rule.\n"
+}
