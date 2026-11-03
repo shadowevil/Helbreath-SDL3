@@ -322,15 +322,18 @@ namespace hb::server
 				return;
 			}
 			const int quantity = static_cast<int>(attached->item.quantity);
+			// HB-0840: an affixed row never joins a stack; it moves into the bag as its own row
 			const hb::shared::net::inventory_item* held_stack =
-				stack_cap(*def) > 1 ? bag_stack_of(session, def->id) : nullptr;
+				stack_cap(*def) > 1 && !attached->affix.has_value() ? bag_stack_of(session, def->id) : nullptr;
 			if (held_stack != nullptr && static_cast<int>(held_stack->quantity) >= stack_cap(*def))
 			{
 				refuse(net::mail_reason::stack_full); // one bag stack per item id (HB-0376), and it is full
 				return;
 			}
 			// A stacking attachment tops up the held stack as far as it holds; the rest stays in the letter.
-			const int accepted = item_may_obtain(session, *def) ? bag_intake_of(session, *def, quantity).accepted : 0;
+			const int accepted = item_may_obtain(session, *def)
+			                         ? bag_intake_of(session, *def, quantity, attached->affix.has_value()).accepted
+			                         : 0;
 			if (accepted <= 0 || (held_stack == nullptr && accepted < quantity))
 			{
 				refuse(net::mail_reason::bag_full); // a new row is all or nothing: a letter never splits one into the bag
@@ -384,7 +387,15 @@ namespace hb::server
 				{
 					session.item_usage_counts[guid] = attached->usage_count;
 				}
+				if (attached->affix.has_value())
+				{
+					session.item_affixes[guid] = *attached->affix; // HB-0840: the affix travels with the row
+				}
 				enlist_inventory_item(session, item, item_origin::mailed);
+				if (attached->affix.has_value())
+				{
+					static_cast<void>(resolve_item_affix(session, session.inventory.back()));
+				}
 			}
 			const bool remainder_stays = attached->item.quantity < static_cast<std::uint32_t>(quantity);
 			if (!remainder_stays)
@@ -1093,6 +1104,7 @@ namespace hb::server
 			attached.item = *found;
 			const auto used = sender.item_usage_counts.find(guid);
 			attached.usage_count = used != sender.item_usage_counts.end() ? used->second : 0;
+			attached.affix = item_affix_of(sender, guid); // HB-0840: the row's columns stay; memory keeps the roll
 			undo.items.push_back(attached); // the bag row as it left
 			attached.item.location = static_cast<std::uint8_t>(game::item_location::mail);
 			attached.item.worn_slot = 0;
@@ -1247,6 +1259,10 @@ namespace hb::server
 				if (attached.usage_count != 0)
 				{
 					sender->item_usage_counts[item.guid] = attached.usage_count;
+				}
+				if (attached.affix.has_value())
+				{
+					sender->item_affixes[item.guid] = *attached.affix; // HB-0840
 				}
 				enlist_inventory_item(*sender, item, item_origin::mailed);
 			}
@@ -1840,6 +1856,17 @@ namespace hb::server
 			attached.item.is_soulbound = stored.item.is_soulbound ? 1 : 0;
 			attached.item.color_id = static_cast<std::uint16_t>(stored.item.color_id);
 			attached.usage_count = static_cast<int>(stored.item.usage_count);
+			if (live_affix(stored.item.affix).has_value() && def != nullptr)
+			{
+				// HB-0840: the attachment's affix, read against the current catalog; a Strong copy's own maximum
+				attached.affix = stored.item.affix;
+				const item_affix_copy copy = affix_copy_of(*def, *stored.item.affix);
+				attached.item.affix = copy.block;
+				attached.item.unit_value = copy.block.affix_id != 0 ? copy.unit_value : 0;
+				attached.item.max_durability = static_cast<std::uint16_t>(copy.max_durability);
+				attached.item.current_durability = static_cast<std::uint16_t>(std::clamp<std::int64_t>(
+					stored.item.current_durability.value_or(copy.max_durability), 0, copy.max_durability));
+			}
 			letter->attachments.push_back(std::move(attached));
 		}
 		return letters;

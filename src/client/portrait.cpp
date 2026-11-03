@@ -107,7 +107,8 @@ namespace hb::client
 				const hb::shared::sprite_sheet::sprite_frame ef = equip.get_frame(static_cast<std::size_t>(frame));
 				const item_art::frame_ref art =
 					item_art::resolve(target, ctx.item_atlases, item_catalog::equip_atlas_sprite, item.display_id,
-					                  frame, item_art::color_of_piece(ctx.content, item.item_id, item.color_id));
+					                  frame,
+					                  item_art::color_of_copy(ctx.content, item.item_id, item.color_id, item.affix_id));
 				art.art->draw_scaled(
 					target, art.frame,
 					place_px(ef.pivot_x + off_x, ef.pivot_y + off_y, ef.logical_width(), ef.logical_height()));

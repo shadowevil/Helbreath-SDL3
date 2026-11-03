@@ -52,6 +52,31 @@ namespace hb::client
 		return color{base.r, base.g, base.b, alpha};
 	}
 
+	// HB-0840: `base` shifted toward white by `factor` (0 = unchanged, 1 = white, clamped) in HSV: hue kept,
+	// saturation x (1 - factor), value raised by factor of its headroom. Alpha is kept. A tinted item's name
+	// (item_text::name_ink, by ui_colors::item_name_pale_factor).
+	[[nodiscard]] inline color pale_toward_white(const color& base, float factor)
+	{
+		constexpr float channel_full = 255.0f;
+		const float share = std::clamp(factor, 0.0f, 1.0f);
+		const float r = static_cast<float>(base.r) / channel_full;
+		const float g = static_cast<float>(base.g) / channel_full;
+		const float b = static_cast<float>(base.b) / channel_full;
+		const float high = std::max({r, g, b});
+		const float low = std::min({r, g, b});
+		const float saturation = high > 0.0f ? (high - low) / high : 0.0f;
+		const float paled_saturation = saturation * (1.0f - share);
+		const float paled_value = high + (1.0f - high) * share;
+		// each channel's place between the lowest and highest channel is the hue; it is rebuilt at the new s and v
+		const auto channel = [high, low, paled_value, paled_saturation](float value)
+		{
+			const float place = high > low ? (value - low) / (high - low) : 1.0f;
+			const float shifted = paled_value * (1.0f - paled_saturation * (1.0f - place));
+			return static_cast<std::uint8_t>(std::lround(shifted * channel_full));
+		};
+		return color{channel(r), channel(g), channel(b), base.a};
+	}
+
 	// A `width` x `height` picture fitted inside `box`, aspect kept and centred on the box's centre. It shrinks to fit;
 	// it grows only by whole factors up to `max_enlarge` (1 = never), so pixel art stays crisp. Empty art fits empty.
 	[[nodiscard]] inline rect fit_inside(int width, int height, const rect& box, int max_enlarge = 1)

@@ -6,6 +6,7 @@
 #include "ui_message_popup.h" // message_popup_body - the kit popup layout
 
 #include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -32,11 +33,14 @@ namespace hb::client
 	public:
 		yes_no_dialog(yes_no_spec spec, std::function<void(bool confirmed, bool dont_ask_again)> on_result);
 
-		// a lang.json template and its arguments (an item name: server content, inserted as data, never parsed)
-		void set_message(std::string message, std::vector<std::string> arguments = {})
+		// a lang.json template and its arguments (an item name: server content, inserted as data, never parsed), with
+		// an optional ink per argument (HB-0840: the name in its tint; empty = the body's ink)
+		void set_message(std::string message, std::vector<std::string> arguments = {},
+		                 std::vector<std::optional<color>> argument_inks = {})
 		{
 			m_message = std::move(message);
 			m_arguments = std::move(arguments);
+			m_argument_inks = std::move(argument_inks);
 			m_fitted = false; // fit_content re-measures the wrapped body before the next draw
 		}
 		void on_open(screen_context& ctx) override;
@@ -72,6 +76,7 @@ namespace hb::client
 		yes_no_spec m_spec;
 		std::string m_message;
 		std::vector<std::string> m_arguments;
+		std::vector<std::optional<color>> m_argument_inks;
 		message_popup_body m_body;
 		std::function<void(bool, bool)> m_on_result;
 		int m_content_h = placeholder_content_h; // fitted in fit_content (message + optional checkbox + buttons); drives page_content_height + size

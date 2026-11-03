@@ -1,8 +1,12 @@
 #include "rich_text_parse.h"
 
+#include "shared/util/self_test.h"
+
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <optional>
+#include <string>
 #include <utility>
 
 namespace hb::shared::game::rich_text
@@ -49,6 +53,8 @@ namespace hb::shared::game::rich_text
 			std::string text; // literal text, or the tag's raw spelling (shown if it turns out unmatched)
 			std::vector<source_range> sources; // one per byte of text
 			markup_colour ink{};
+			// an argument's own ink (HB-0840): its literal takes it over the colour stack, and is never merged into
+			std::optional<markup_colour> argument_ink;
 			int codepoint = 0;
 			// a style marker: may it open (text follows it) or close (text precedes it)?
 			bool can_open = false;
@@ -205,7 +211,7 @@ namespace hb::shared::game::rich_text
 		// Appends `text`, every byte of it sourced from raw [begin, end).
 		void add_literal(std::vector<token>& tokens, std::string_view text, std::size_t begin, std::size_t end)
 		{
-			if (tokens.empty() || tokens.back().kind != token_kind::literal)
+			if (tokens.empty() || tokens.back().kind != token_kind::literal || tokens.back().argument_ink.has_value())
 			{
 				tokens.push_back(token{});
 			}
@@ -215,6 +221,23 @@ namespace hb::shared::game::rich_text
 				tokens.back().sources.push_back(
 					source_range{static_cast<std::uint32_t>(begin), static_cast<std::uint32_t>(end)});
 			}
+		}
+
+		// An argument's text, sourced from its placeholder [begin, end): its own token when it has an ink.
+		void add_argument(std::vector<token>& tokens, std::string_view text, std::size_t begin, std::size_t end,
+		                  const std::optional<markup_colour>& ink)
+		{
+			if (ink.has_value())
+			{
+				token inked;
+				inked.argument_ink = ink;
+				tokens.push_back(std::move(inked));
+				tokens.back().text = text;
+				tokens.back().sources.assign(
+					text.size(), source_range{static_cast<std::uint32_t>(begin), static_cast<std::uint32_t>(end)});
+				return;
+			}
+			add_literal(tokens, text, begin, end);
 		}
 
 		// An escape at `at` (rest starts with the backslash): appends what it stands for, returns the bytes used.
@@ -260,6 +283,7 @@ namespace hb::shared::game::rich_text
 
 		// Pass 1: split the text into literal text and candidate tags. Arguments land as literal text here.
 		[[nodiscard]] std::vector<token> lex(std::string_view text, std::span<const std::string> arguments,
+		                                     std::span<const std::optional<markup_colour>> argument_inks,
 		                                     allowed_syntax allowed, const resolver& names)
 		{
 			std::vector<token> tokens;
@@ -284,7 +308,10 @@ namespace hb::shared::game::rich_text
 				else if (rest.front() == placeholder_open &&
 				         match_placeholder(text, at, next_auto, arguments.size(), index, length))
 				{
-					add_literal(tokens, arguments[index], at, at + length); // DATA: never lexed, never a tag
+					// DATA: never lexed, never a tag
+					const std::optional<markup_colour> ink =
+						index < argument_inks.size() ? argument_inks[index] : std::nullopt;
+					add_argument(tokens, arguments[index], at, at + length, ink);
 					at += length;
 				}
 				else if (allowed.bold && rest.starts_with(bold_marker))
@@ -426,7 +453,14 @@ namespace hb::shared::game::rich_text
 	std::vector<span> parse(std::string_view text, std::span<const std::string> arguments, allowed_syntax allowed,
 	                        const resolver& names)
 	{
-		std::vector<token> tokens = lex(text, arguments, allowed, names);
+		return parse(text, arguments, {}, allowed, names);
+	}
+
+	std::vector<span> parse(std::string_view text, std::span<const std::string> arguments,
+	                        std::span<const std::optional<markup_colour>> argument_inks, allowed_syntax allowed,
+	                        const resolver& names)
+	{
+		std::vector<token> tokens = lex(text, arguments, argument_inks, allowed, names);
 		match(tokens);
 		std::vector<span> spans;
 		weight face = weight::regular;
@@ -464,15 +498,19 @@ namespace hb::shared::game::rich_text
 				break;
 			case token_kind::literal:
 			default:
+			{
+				const std::optional<markup_colour> literal_ink =
+					piece.argument_ink.has_value() ? piece.argument_ink : ink;
 				if (spans.empty() || spans.back().emoji_codepoint != 0 || spans.back().face != face ||
 				    spans.back().italic != italic || spans.back().underline != underline ||
-				    spans.back().strike != strike || !same_colour(spans.back().ink, ink))
+				    spans.back().strike != strike || !same_colour(spans.back().ink, literal_ink))
 				{
-					spans.push_back(span{std::string{}, face, italic, underline, strike, ink, 0, {}});
+					spans.push_back(span{std::string{}, face, italic, underline, strike, literal_ink, 0, {}});
 				}
 				spans.back().text += piece.text;
 				spans.back().sources.insert(spans.back().sources.end(), piece.sources.begin(), piece.sources.end());
 				break;
+			}
 			}
 		}
 		return spans;
@@ -514,5 +552,70 @@ namespace hb::shared::game::rich_text
 		}
 		return text;
 	}
+
+#ifdef DEF_CLAUDE_TESTING
+	bool self_test_argument_inks()
+	{
+		hb::shared::util::self_test_checks check;
+		constexpr markup_colour pale{200, 200, 255};
+		constexpr markup_colour green{0, 255, 0};
+		const std::optional<markup_colour> plain_ink = std::nullopt;
+		const resolver names{};
+		// the spans as (text, ink) pairs, so a case states exactly what it expects
+		using piece = std::pair<std::string, std::optional<markup_colour>>;
+		const auto pieces = [](const std::vector<span>& spans)
+		{
+			std::vector<piece> out;
+			for (const span& part : spans)
+			{
+				out.emplace_back(part.text, part.ink);
+			}
+			return out;
+		};
+		const auto same = [](const std::vector<piece>& got, const std::vector<piece>& wanted)
+		{
+			return got.size() == wanted.size() &&
+			       std::equal(got.begin(), got.end(), wanted.begin(), [](const piece& a, const piece& b)
+			                  { return a.first == b.first && same_colour(a.second, b.second); });
+		};
+
+		const std::array<std::string, 1> one{"Sword"};
+		const std::array<std::optional<markup_colour>, 1> one_pale{pale};
+		check(same(pieces(parse("Take {} now", one, one_pale, all_syntax, names)),
+		           {{"Take ", plain_ink}, {"Sword", pale}, {" now", plain_ink}}),
+		      "rich text inks: an inked {} is its own span in its ink, the text around it in the caller's");
+		check(same(pieces(parse("Take {} now", one, {}, all_syntax, names)), {{"Take Sword now", plain_ink}}),
+		      "rich text inks: no ink span reads as the plain parse");
+
+		const std::array<std::string, 2> two{"A", "B"};
+		const std::array<std::optional<markup_colour>, 2> first_pale{pale, std::nullopt};
+		check(same(pieces(parse("{1} and {0}", two, first_pale, all_syntax, names)),
+		           {{"B and ", plain_ink}, {"A", pale}}),
+		      "rich text inks: {N} takes argument N's ink; an empty entry leaves its argument uninked");
+
+		const std::array<std::string, 3> three{"a", "b", "c"};
+		check(same(pieces(parse("{} {} {}", three, one_pale, all_syntax, names)),
+		           {{"a", pale}, {" b c", plain_ink}}),
+		      "rich text inks: an ink span shorter than the arguments inks only the ones it covers");
+
+		check(same(pieces(parse("{{{}}}", one, one_pale, all_syntax, names)),
+		           {{"{", plain_ink}, {"Sword", pale}, {"}", plain_ink}}),
+		      "rich text inks: escaped braces stay literal beside an inked argument");
+
+		check(same(pieces(parse("[#00ff00]x{}y[/]", one, one_pale, all_syntax, names)),
+		           {{"x", green}, {"Sword", pale}, {"y", green}}) &&
+		          same(pieces(parse("[#00ff00]x{}y[/]", one, {}, all_syntax, names)), {{"xSwordy", green}}),
+		      "rich text inks: an argument's ink wins over the colour tag around it; without one it takes the tag's");
+
+		// next_auto: {} after {N} still counts from its own position, exactly as the plain parse reads it
+		const std::array<std::optional<markup_colour>, 3> all_empty{};
+		const std::string_view mixed = "{} {1} {} {}";
+		check(plain_text(parse(mixed, three, all_empty, all_syntax, names)) ==
+		              plain_text(parse(mixed, three, all_syntax, names)) &&
+		          plain_text(parse(mixed, three, all_syntax, names)) == "a b b c",
+		      "rich text inks: the argument order (next_auto) matches the plain parse");
+		return check.ok();
+	}
+#endif
 
 } // namespace hb::shared::game::rich_text

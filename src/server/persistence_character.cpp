@@ -1,5 +1,6 @@
 #include "persistence_character.h"
 
+#include "item_affix.h"
 #include "persistence_player.h"
 #include "persistence_social.h"
 
@@ -13,6 +14,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace hb::server
@@ -75,6 +77,7 @@ namespace hb::server
 			parsed.usage_count = stored.integer("usage_count");
 			parsed.is_soulbound = stored.integer("is_soulbound") != 0;
 			parsed.color_id = stored.integer("color_id");
+			parsed.affix = read_affix_columns([&stored](std::string_view column) { return stored.nullable_integer(column); });
 			return parsed;
 		}
 
@@ -93,6 +96,7 @@ namespace hb::server
 			parsed.sold_at = stored.integer("sold_at");
 			parsed.is_soulbound = stored.integer("is_soulbound") != 0;
 			parsed.color_id = static_cast<std::uint16_t>(stored.integer("color_id")); // HB-0603
+			parsed.affix = read_affix_columns([&stored](std::string_view column) { return stored.nullable_integer(column); });
 			return parsed;
 		}
 
@@ -181,8 +185,9 @@ namespace hb::server
 			}
 
 			const auto items = source.select(schema_kind::player, std::string(player_items_table),
-			                                 {"guid", "item_id", "quantity", "location", "worn_slot", "pos_x", "pos_y", "pos_z",
-			                                  "current_durability", "usage_count", "is_soulbound", "color_id"},
+			                                 with_affix_columns({"guid", "item_id", "quantity", "location", "worn_slot",
+			                                                     "pos_x", "pos_y", "pos_z", "current_durability",
+			                                                     "usage_count", "is_soulbound", "color_id"}),
 			                                 by_character);
 			if (!items.has_value())
 			{
@@ -246,7 +251,8 @@ namespace hb::server
 
 			const auto buyback = source.select(
 				schema_kind::gamedata, std::string(buyback_history_table),
-				{"id", "shop_id", "item_id", "quantity", "sale_value", "current_durability", "sold_at", "is_soulbound", "color_id"},
+				with_affix_columns({"id", "shop_id", "item_id", "quantity", "sale_value", "current_durability", "sold_at",
+				                    "is_soulbound", "color_id"}),
 				{{"account_id", account_id}, {"character_id", character_id}});
 			if (!buyback.has_value())
 			{
@@ -287,6 +293,23 @@ namespace hb::server
 				return stored_character_status::read_failed;
 			}
 			return stored_character_status::loaded;
+		}
+
+		// An update's exclusion (HB-0840 F.10) as the database applies it: the column set and outside the list (a NULL
+		// in the list never matches); no exclusion reaches every row.
+		[[nodiscard]] bool outside_exclusion(const hb::shared::db::row& row,
+		                                     const std::optional<hb::shared::db::not_one_of>& excluded)
+		{
+			if (!excluded.has_value())
+			{
+				return true;
+			}
+			const auto cell = row.find(excluded->column);
+			if (cell == row.end() || std::holds_alternative<std::nullptr_t>(cell->second))
+			{
+				return false;
+			}
+			return std::ranges::find(excluded->values, cell->second) == excluded->values.end();
 		}
 	} // namespace
 
@@ -395,7 +418,7 @@ namespace hb::server
 			bool found = false;
 			for (hb::shared::db::row& existing : rows)
 			{
-				if (!matches(existing, op.condition))
+				if (!matches(existing, op.condition) || !outside_exclusion(existing, op.excluded))
 				{
 					continue;
 				}
@@ -422,7 +445,8 @@ namespace hb::server
 			return 0;
 		}
 		return static_cast<std::size_t>(std::ranges::count_if(
-			held->second, [&op](const hb::shared::db::row& existing) { return matches(existing, op.condition); }));
+			held->second, [&op](const hb::shared::db::row& existing)
+			{ return matches(existing, op.condition) && outside_exclusion(existing, op.excluded); }));
 	}
 
 	const std::vector<hb::shared::db::row>* memory_row_store::held(hb::shared::db::schema_kind schema,

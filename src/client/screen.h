@@ -187,6 +187,8 @@ namespace hb::client
 		// dims the full-swing figure
 		std::optional<hb::shared::game::requirement_stats> wearer_requirement_stats;
 		int wearer_full_swing_slowest_pct = 0;
+		// HB-0840: the world's poison tick (world_rules), which a poison tooltip line names; 0 = not sent
+		int weapon_poison_tick_ms = 0;
 		// world_rules waives the INT gate, so no INT line reds
 		bool wearer_int_gate_waived = false;
 		// the drawn cursor art's size in logical px (frame size times cursor_scale), measured each frame by the

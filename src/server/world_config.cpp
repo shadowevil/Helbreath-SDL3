@@ -52,6 +52,7 @@ namespace hb::server
 		constexpr double ranged_range_high = static_cast<double>(hb::shared::game::attack_reach_tiles);
 		constexpr double ranged_exponent_high = 10.0; // past it the curve is a cliff at max range
 		constexpr double swing_low_ms = 100.0;
+		constexpr double poison_tick_low_ms = 1000.0; // HB-0840 G.5: a weapon poison ticks at most once a second
 		constexpr double swing_high_ms = 5000.0;
 		constexpr double creature_rest_low_seconds = 0.1; // below it a creature swings every other tick
 		constexpr double activation_percent_low = 100.0;  // below the view range creatures would pop in
@@ -311,6 +312,14 @@ namespace hb::server
 			                           "tiles"));
 			keys.push_back(integer_key("combat.attack_swing_ms", seeded.attack_swing_ms, swing_low_ms, swing_high_ms,
 			                           reload_class::live, "One melee swing, and the least time between two swings.",
+			                           "ms"));
+			keys.push_back(integer_key("combat.attack_swing_floor_ms", seeded.attack_swing_floor_ms, swing_low_ms,
+			                           swing_high_ms, reload_class::live,
+			                           "The shortest swing or bow shot an attack-speed affix can reach.", "ms"));
+			keys.push_back(integer_key("combat.weapon_poison_tick_ms", seeded.weapon_poison_tick_ms, poison_tick_low_ms,
+			                           one_hour_ms, reload_class::live,
+			                           "How often a weapon's poison deals its damage, and the poisoned target gets a "
+			                           "chance to shake it off.",
 			                           "ms"));
 			keys.push_back(integer_key("combat.full_swing.slowest_pct", seeded.full_swing_slowest_pct, 0.0,
 			                           percent_whole, reload_class::live,

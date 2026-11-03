@@ -1,17 +1,24 @@
 #include "schema/schema.h"
 
+#include "shared/db/cell_readers.h"
+#include "shared/game/affix.h"
+#include "shared/game/item.h"
 #include "shared/util/log.h"
 #include "shared/util/self_test.h"
 
 #include <schemata/driver/driver.h>
 #include <schemata/model/model.h>
 
+#include <algorithm>
+#include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <format>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <variant>
 #include <vector>
 
 #ifdef DEF_CLAUDE_TESTING
@@ -296,6 +303,146 @@ namespace hb::shared::schema
 			check(world.count(maps, {{"internal_name", std::string(facade_probe_map)}}) == 1,
 			      "facade: a join across schemas leaves the view's own schema targeting intact");
 		}
+		// The DECIMAL read (HB-0840): affix_store_entries.roll_chance, DECIMAL(5,4), written and read through the facade.
+		constexpr std::string_view decimal_probe_affix = "hb_selftest_affix_";
+		constexpr std::string_view decimal_probe_store = "hb_selftest_store";
+		// The smallest step, a quarter and the whole: each must come back as the double nearest its four digits.
+		constexpr std::array<double, 3> decimal_probe_chances{0.0001, 0.25, 1.0};
+		constexpr std::array<std::int64_t, 3> decimal_probe_scaled{1, 2500, 10000};
+		// Past the CHECK (roll_chance BETWEEN 0 AND 1).
+		constexpr double decimal_probe_over = 1.0001;
+		// The probe effects' fixed value: a 1% mana save, any value a kind-4 row accepts.
+		constexpr std::int64_t decimal_probe_effect_value = 1;
+
+		void check_decimal_read(database& world, self_test_checks& check)
+		{
+			namespace game = hb::shared::game;
+			const std::int64_t store_id = std::max<std::int64_t>(world.max_of("affix_stores", "id"), 0) + 1;
+			world.insert("affix_stores", {{"id", store_id}, {"internal_name", std::string(decimal_probe_store)}});
+			const std::int64_t attribute_id = std::max<std::int64_t>(world.max_of("affix_attributes", "id"), 0) + 1;
+			world.insert("affix_attributes", {{"id", attribute_id},
+			                                  {"internal_name", std::string(decimal_probe_affix)},
+			                                  {"affix_kind", std::int64_t{game::affix_kind_first}},
+			                                  {"item_classes", static_cast<std::int64_t>(game::affix_item_class::weapon)}});
+			const std::int64_t first_affix = std::max<std::int64_t>(world.max_of("affixes", "id"), 0) + 1;
+			const std::int64_t first_effect = std::max<std::int64_t>(world.max_of("item_effects", "id"), 0) + 1;
+			for (std::size_t n = 0; n <= decimal_probe_chances.size(); ++n)
+			{
+				// Each affix points at its own effect row (contract F.9).
+				const std::int64_t effect_id = first_effect + static_cast<std::int64_t>(n);
+				world.insert("item_effects", {{"id", effect_id},
+				                              {"effect_name", std::format("{}{}", decimal_probe_affix, n)},
+				                              {"kind", static_cast<std::int64_t>(game::item_effect::mana_save)},
+				                              {"trigger_type", static_cast<std::int64_t>(game::effect_trigger::on_cast)},
+				                              {"value_min", decimal_probe_effect_value},
+				                              {"value_max", decimal_probe_effect_value}});
+				world.insert("affixes", {{"id", first_affix + static_cast<std::int64_t>(n)},
+				                         {"internal_name", std::format("{}{}", decimal_probe_affix, n)},
+				                         {"attribute_id", attribute_id},
+				                         {"version", static_cast<std::int64_t>(n) + 1},
+				                         {"effect_id1", effect_id}});
+			}
+			bool written = true;
+			for (std::size_t n = 0; n < decimal_probe_chances.size(); ++n)
+			{
+				written = written && world.insert("affix_store_entries", {{"store_id", store_id},
+				                                                          {"affix_id", first_affix + static_cast<std::int64_t>(n)},
+				                                                          {"roll_chance", decimal_probe_chances[n]}}) != database::failed_call;
+			}
+			const std::int64_t over_affix = first_affix + static_cast<std::int64_t>(decimal_probe_chances.size());
+			const std::int64_t over = world.insert("affix_store_entries", {{"store_id", store_id},
+			                                                               {"affix_id", over_affix},
+			                                                               {"roll_chance", decimal_probe_over}});
+			check(written && over == database::failed_call &&
+			          world.last_failure().kind == hb::shared::db::failure_kind::refused,
+			      "facade: a DECIMAL(5,4) roll_chance is written, and one past its CHECK is refused");
+
+			// Each row is paired with its chance by affix_id, never by its place in the read.
+			const row_set rows = world.select_rows("affix_store_entries", {"affix_id", "roll_chance"}, {{"store_id", store_id}});
+			bool exact = rows.size() == decimal_probe_chances.size();
+			for (std::size_t row = 0; exact && row < rows.size(); ++row)
+			{
+				const hb::shared::db::column_index chance = rows.column("roll_chance");
+				const std::int64_t probe = rows[row].int64(rows.column("affix_id")) - first_affix;
+				exact = probe >= 0 && probe < static_cast<std::int64_t>(decimal_probe_chances.size());
+				if (exact)
+				{
+					const std::size_t n = static_cast<std::size_t>(probe);
+					const double read = hb::shared::db::cell_real(rows[row], chance);
+					exact = std::holds_alternative<double>(rows[row].cell(chance)) && read == decimal_probe_chances[n] &&
+					        std::llround(read * game::affix_roll_chance_scale) == decimal_probe_scaled[n];
+				}
+			}
+			check(exact, "facade: a DECIMAL(5,4) reads back through cell_real as the exact double, scaled to its integer");
+		}
+
+		// The exclusion update (HB-0840 F.10): item_effects.color_id is set only on dye rows, so three probe effects give
+		// two set values and one NULL. They carry a marker cooldown the update is held to; setting the marker again still
+		// counts each row reached (CLIENT_FOUND_ROWS), so the answer says which rows the exclusion reached.
+		constexpr std::string_view exclude_probe_effect = "hb_selftest_exclude_";
+		constexpr std::int64_t exclude_probe_marker = 987654321; // far above any authored cooldown
+		constexpr std::int64_t exclude_probe_kept = 1;
+		constexpr std::int64_t exclude_probe_other = 2;
+		constexpr std::size_t exclude_probe_count = 3;
+
+		void check_exclusion_update(database& world, self_test_checks& check)
+		{
+			namespace game = hb::shared::game;
+			const std::string table = "item_effects";
+			const std::int64_t first = std::max<std::int64_t>(world.max_of(table, "id"), 0) + 1;
+			using hb::shared::db::value;
+			const std::array<value, exclude_probe_count> colors{value{exclude_probe_kept}, value{exclude_probe_other},
+			                                                    value{nullptr}};
+			for (std::size_t n = 0; n < exclude_probe_count; ++n)
+			{
+				const bool dyed = !std::holds_alternative<std::nullptr_t>(colors[n]);
+				world.insert(table, {{"id", first + static_cast<std::int64_t>(n)},
+				                     {"effect_name", std::format("{}{}", exclude_probe_effect, n)},
+				                     {"kind", static_cast<std::int64_t>(dyed ? game::item_effect::dye_item : game::item_effect::heal)},
+				                     {"trigger_type", static_cast<std::int64_t>(game::effect_trigger::on_item_use)},
+				                     {"color_id", colors[n]},
+				                     {"cooldown_ms", exclude_probe_marker}});
+			}
+			const hb::shared::db::fields same{{"cooldown_ms", exclude_probe_marker}};
+			const hb::shared::db::where marked{{"cooldown_ms", exclude_probe_marker}};
+			using hb::shared::db::not_one_of;
+			check(world.update(table, same, marked, not_one_of{"color_id", {}}) == 2 &&
+			          world.update(table, same, marked, not_one_of{"color_id", {exclude_probe_kept}}) == 1 &&
+			          world.update(table, same, marked, not_one_of{"color_id", {exclude_probe_kept, exclude_probe_other}}) == 0 &&
+			          world.update(table, same, marked, not_one_of{"color_id", {exclude_probe_kept, nullptr}}) == 1,
+			      "facade: an exclusion update reaches every set row for an empty list, the rows outside a list, never a NULL");
+			check(world.update(table, {{"cooldown_ms", exclude_probe_marker + 1}}, marked,
+			                   not_one_of{"color_id", {exclude_probe_kept}}) == 1 &&
+			          world.count(table, {{"effect_name", std::format("{}1", exclude_probe_effect)},
+			                              {"cooldown_ms", exclude_probe_marker + 1}}) == 1 &&
+			          world.count(table, marked) == 2,
+			      "facade: an exclusion update writes the rows outside the list and leaves the listed and NULL rows as they were");
+		}
+
+		// The exclusion check's probe effects still stored.
+		std::int64_t exclusion_probes_left(database& world)
+		{
+			std::int64_t left = 0;
+			for (std::size_t n = 0; n < exclude_probe_count; ++n)
+			{
+				left += world.count("item_effects", {{"effect_name", std::format("{}{}", exclude_probe_effect, n)}});
+			}
+			return left;
+		}
+
+		// The DECIMAL check's probe rows still stored: its store, and its affixes and effects (one per chance, plus the
+		// refused one's affix).
+		std::int64_t decimal_probes_left(database& world)
+		{
+			std::int64_t left = world.count("affix_stores", {{"internal_name", std::string(decimal_probe_store)}}) +
+			                    world.count("affix_attributes", {{"internal_name", std::string(decimal_probe_affix)}});
+			for (std::size_t n = 0; n <= decimal_probe_chances.size(); ++n)
+			{
+				const std::string name = std::format("{}{}", decimal_probe_affix, n);
+				left += world.count("affixes", {{"internal_name", name}}) + world.count("item_effects", {{"effect_name", name}});
+			}
+			return left;
+		}
 	} // namespace
 
 	bool self_test_facade(hb::shared::db::connection& shared)
@@ -310,9 +457,12 @@ namespace hb::shared::schema
 			check_refused_multi_row(world, check);
 			check_join_calls(world, check);
 			check_cross_schema_join(shared, world, check);
+			check_decimal_read(world, check);
+			check_exclusion_update(world, check);
 		}
 		check(world.count(std::string(facade_text_table), probe_rows()) == 0 &&
-		          world.count(std::string(facade_key_table), {{"internal_name", std::string(facade_probe_map)}}) == 0,
+		          world.count(std::string(facade_key_table), {{"internal_name", std::string(facade_probe_map)}}) == 0 &&
+		          decimal_probes_left(world) == 0 && exclusion_probes_left(world) == 0,
 		      "facade: nothing the self-test wrote outlives its guard");
 		return check.ok();
 	}

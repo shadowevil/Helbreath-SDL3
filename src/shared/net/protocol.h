@@ -348,9 +348,22 @@ namespace hb::shared::net
 	inline constexpr std::size_t chat_text_size = 192;
 	// The hard byte limit on a chat line's raw text, markers included: twice the visible cap.
 	inline constexpr std::size_t chat_wire_text_size = 384;
-	// inventory_update (HB-0282): u16 id + u16 slot_limit + u16 slots_used + u16 count, then 31 bytes per row
+	// HB-0840: one copy's affix on the wire (item_affixes_contracts.md F.4): u16 affix_id, 0 = none. Affixes are
+	// fixed: the affixes cache row names its effect, whose item effects row holds the values; stores and chances
+	// never travel.
+	struct item_affix_block
+	{
+		std::uint16_t affix_id = 0;
+
+		[[nodiscard]] bool operator==(const item_affix_block&) const = default;
+	};
+	inline constexpr std::size_t item_affix_block_wire_size = sizeof(std::uint16_t);
+	// inventory_update (HB-0282): u16 id + u16 slot_limit + u16 slots_used + u16 count, then 37 bytes per row: the 31
+	// before HB-0840, then the affix block and the i32 unit_value
 	inline constexpr std::size_t inventory_update_header_size = 8;
-	inline constexpr std::size_t inventory_item_wire_size = 31;
+	inline constexpr std::size_t inventory_item_pre_affix_wire_size = 31;
+	inline constexpr std::size_t inventory_item_wire_size =
+		inventory_item_pre_affix_wire_size + item_affix_block_wire_size + sizeof(std::int32_t);
 	// The hard bound: the rows one frame carries. A larger snapshot is refused, never clamped.
 	inline constexpr std::size_t max_inventory_items =
 		(max_payload_size - inventory_update_header_size) / inventory_item_wire_size;
@@ -1127,6 +1140,10 @@ namespace hb::shared::net
 		// slower a melee swing is at its equip minimum, whole percent (combat.full_swing.slowest_pct)
 		std::int32_t agi_damage_bonus_per_mille = 0;
 		std::uint8_t full_swing_slowest_pct = 0;
+		// APPENDED (HB-0840): the shortest full swing or shot Agile's haste reaches (combat.attack_swing_floor_ms)
+		std::uint16_t attack_swing_floor_ms = 0;
+		// APPENDED (HB-0840 G.5): a weapon poison's tick interval (combat.weapon_poison_tick_ms); 0 = an older server
+		std::uint32_t weapon_poison_tick_ms = 0;
 
 		[[nodiscard]] bool operator==(const world_rules&) const = default;
 		[[nodiscard]] message serialize() const;
@@ -1425,6 +1442,7 @@ namespace hb::shared::net
 		std::uint32_t item_id = 0;
 		std::uint32_t quantity = 1;
 		std::int32_t sale_value = 0;
+		item_affix_block affix{}; // APPENDED (HB-0840): the sold copy's affix, so a buy-back row names and tips it
 	};
 
 	// Client -> server: open the shop behind this NPC's Shop offering; separate from npc_offering_request so the
@@ -1734,19 +1752,22 @@ namespace hb::shared::net
 	// chat_value_entry.flags bits
 	inline constexpr std::uint8_t chat_value_flag_worn = 0x01; // at least one row of it is worn
 
-	// One distinct item the player holds: its definition id, the quantity summed over its rows, and flags.
+	// One distinct item the player holds: its definition id, the quantity summed over its rows, and flags. HB-0840:
+	// rows group by (item_id, affix_id), so an affixed copy lists apart from a plain one.
 	struct chat_value_entry
 	{
 		std::uint32_t item_id = 0;
 		std::uint32_t quantity = 0;
 		std::uint8_t flags = 0;
+		std::uint16_t affix_id = 0; // APPENDED (HB-0840): 0 = no affix
 
 		[[nodiscard]] bool operator==(const chat_value_entry&) const = default;
 	};
 
-	// chat_value_options: u16 id + u16 query_id + u8 status + u16 count, then 9 bytes per entry
+	// chat_value_options: u16 id + u16 query_id + u8 status + u16 count, then 11 bytes per entry (HB-0840: + u16
+	// affix_id)
 	inline constexpr std::size_t chat_value_options_header_size = 7;
-	inline constexpr std::size_t chat_value_entry_wire_size = 9;
+	inline constexpr std::size_t chat_value_entry_wire_size = 11;
 	// One entry per distinct item held, so the inventory's own bound caps the list.
 	inline constexpr std::size_t max_chat_value_entries = max_inventory_items;
 	static_assert(chat_value_options_header_size + max_chat_value_entries * chat_value_entry_wire_size <=
@@ -2159,6 +2180,12 @@ namespace hb::shared::net
 		// structure (HB-0794): every hb_world map, id -> raw internal name (serialize_map_roster_blob) - world-enter
 		// phase. The name keys loc_map ('map.<name>.name'), so a client can name a map it only knows by id.
 		map_roster = 30,
+		// structure (HB-0840): the affix attributes (name, kind, classes, tint), then the affixes (id, name, attribute,
+		// version, effect ids) (serialize_affixes_blob) - world-enter phase. Stores, chances and prices stay
+		// server-only.
+		affixes = 31,
+		// strings (HB-0840): 'affix.*' names only (F.9: the tooltip line is the effect's) - world-enter phase.
+		loc_affix = 32,
 		// NOT a resource: one past the highest id, so max_cache_resources follows the enum. A new resource goes
 		// ABOVE this line with the next id; this stays last and unnumbered.
 		id_end,
@@ -2189,6 +2216,7 @@ namespace hb::shared::net
 		case cache_resource::loc_mastery:
 		case cache_resource::loc_profession:
 		case cache_resource::loc_other:
+		case cache_resource::loc_affix:
 			return true;
 		default:
 			return false;
@@ -2204,6 +2232,10 @@ namespace hb::shared::net
 		std::uint8_t trigger = 0;  // game::effect_trigger (item_effects.trigger_type)
 		std::int32_t value_min = 0; // the {value_min} / {value_max} band; a fixed value has min = max
 		std::int32_t value_max = 0;
+		// APPENDED (HB-0840 F.9), for the {chance} / {seconds} / {status} placeholders: 20 bytes a row (was 12)
+		std::uint16_t proc_chance = 10000;  // per landed hit, in ten-thousandths (item_effects.proc_chance 1.0 = 10000)
+		std::int32_t lifetime_seconds = 0;  // item_effects.lifetime_seconds; 0 = NULL
+		std::uint16_t status_effect_id = 0; // item_effects.status_effect_id; 0 = NULL
 	};
 
 	// One item DEFINITION as the items cache carries it: everything to render an item from its item_id, with the
@@ -2262,6 +2294,9 @@ namespace hb::shared::net
 		std::uint8_t required_vit = 0;
 		std::uint8_t required_int = 0;
 		std::uint8_t required_mag = 0;
+		// APPENDED (HB-0840 G.6), last on the row: items.damage_dice, the weapon's 1999 dice count; a
+		// weapon_damage_dice_sides effect raises the max by value x damage_dice (game::affixed_damage_range)
+		std::uint8_t damage_dice = hb::shared::game::single_damage_die;
 	};
 
 	// One ITEM SET as the items cache carries it (HB-0465): its pieces and the bonus a full set grants. The name
@@ -2599,6 +2634,48 @@ namespace hb::shared::net
 	[[nodiscard]] std::vector<std::uint8_t> serialize_masteries_blob(const std::vector<mastery_cache_row>& rows);
 	// Empty on a corrupt blob.
 	[[nodiscard]] std::vector<mastery_cache_row> parse_masteries_blob(std::span<const std::uint8_t> bytes);
+
+	// One affix ATTRIBUTE as the affixes cache carries it (HB-0840 #2, hb_world affix_attributes): what every version
+	// shares. Its name is localization 'affix.<internal_name>.name'.
+	struct affix_attribute_cache_row
+	{
+		std::uint16_t id = 0;          // hb_world affix_attributes(id)
+		std::string internal_name;     // sharp: the name key
+		std::uint8_t affix_kind = 0;   // game::affix_kind: 1 prefix, 2 suffix
+		std::uint8_t item_classes = 0; // game::affix_item_class bits
+		std::uint16_t color_id = 0;    // the tint (appearance_colors usage item); 0 = none
+
+		[[nodiscard]] bool operator==(const affix_attribute_cache_row&) const = default;
+	};
+
+	// One item AFFIX as the affixes cache carries it (HB-0840, item_affixes_contracts.md W.6, F.9, G.8, #2): one
+	// version of an attribute. What it does is its own item_effects rows (up to four), which the items resource
+	// carries, so each tooltip line is that effect's own.
+	struct affix_cache_row
+	{
+		std::uint16_t id = 0;          // hb_world affixes(id) - what an item_affix_block names
+		std::string internal_name;     // the version (sharp_v3): what /createitem --affix matches
+		std::uint16_t attribute_id = 0; // affix_attribute_cache_row::id: the name, kind, classes and tint
+		std::uint8_t version = 0;       // 1..255: the "Sharp (v3)" label
+		// item_effect_cache_row ids in slot order (G.8, affixes.effect_id1..4): the affix's dedicated effects; 0 = empty
+		std::array<std::uint16_t, hb::shared::game::item_effect_slot_count> effect_ids{};
+
+		[[nodiscard]] bool operator==(const affix_cache_row&) const = default;
+	};
+
+	// The affixes resource: both tables, each sorted by id.
+	struct affix_catalog_cache
+	{
+		std::vector<affix_attribute_cache_row> attributes;
+		std::vector<affix_cache_row> affixes;
+
+		[[nodiscard]] bool operator==(const affix_catalog_cache&) const = default;
+	};
+	// u16 attribute_count, then per attribute: u16 id, string internal_name, u8 affix_kind, u8 item_classes,
+	// u16 color_id; then u16 affix_count, then per affix: u16 id, string internal_name, u16 attribute_id, u8 version,
+	// four u16 effect ids (G.8, 0 = empty). A malformed blob parses as no rows of either.
+	[[nodiscard]] std::vector<std::uint8_t> serialize_affixes_blob(const affix_catalog_cache& catalog);
+	[[nodiscard]] affix_catalog_cache parse_affixes_blob(std::span<const std::uint8_t> bytes);
 
 	// One profession as the professions cache carries it (hb_world professions, HB-0645). Name:
 	// 'profession.<internal_name>.name' in loc_profession.
@@ -3187,6 +3264,9 @@ namespace hb::shared::net
 		// APPENDED (HB-0775): how much slower than a full swing this melee swing winds up, whole percent (0 = full;
 		// game::swing_slow_pct). Observers stretch the frames before the impact frame by it; a shot is always 0.
 		std::uint8_t swing_slow_pct = 0;
+		// APPENDED (HB-0840): Agile's haste this swing or shot applied, whole percent (0 = none); observers shorten the
+		// motion by it (game::hasted_swing_ms) before any slow stretches it
+		std::uint8_t swing_haste_pct = 0;
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<attack_event> deserialize(const message& received);
@@ -3474,8 +3554,9 @@ namespace hb::shared::net
 		std::uint32_t owner_id = 0;            // owning OBJECT id while the owner is online (0 = nobody / free / offline)
 		std::uint64_t owner_protect_until = 0; // UTC epoch ms; before it, only owner_id may pick up (fade + gate)
 		std::uint32_t quantity = 1;            // stack quantity of this single instance (u32 so gold reaches millions)
-		std::uint16_t color_id = 0;            // the dropped copy's dye; 0 = the type's own colour
+		std::uint16_t color_id = 0;            // the copy's tint override (dye, else affix, HB-0840); 0 = the type's own
 		std::uint8_t fresh = fresh_known;      // fresh_landed = it just landed (drop sound + dust); fresh_known = silent
+		std::uint16_t affix_id = 0;            // APPENDED (HB-0840): the copy's affix for its label; 0 = none
 
 		// `fresh` values: landed in view this moment (mining, loot, player drop, catch) vs every other send
 		// (stream-in, area entry, resume, re-send of a split stack).
@@ -3680,6 +3761,11 @@ namespace hb::shared::net
 		// APPENDED (HB-0597): player_items.color_id, this copy's dye (appearance_colors usage item); 0 = the item
 		// type's own colour (items.color_id)
 		std::uint16_t color_id = 0;
+		// APPENDED (HB-0840): this copy's affix (0 = none); its values are those of the effect its affixes row names
+		item_affix_block affix{};
+		// APPENDED (HB-0840): this copy's after-tax unit value (the cache's sell_price with the affix's price rule);
+		// meaningful only with an affix, 0 otherwise (the client keeps the cache's sell_price)
+		std::int32_t unit_value = 0;
 	};
 
 	// Server -> client: the full snapshot of a character's owned items, sent at entry and on every change; the

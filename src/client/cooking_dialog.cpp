@@ -229,7 +229,8 @@ namespace hb::client
 			// the kit card: icon, name and the hover / selected wash; the inputs line takes the subtitle's place
 			m_item_row.draw(target, ctx, card, recipe.output, 0, false, item_row::inner_right(card),
 			                m_rows.state_of(index), false,
-			                recipe_available(recipe) ? ui_colors::shop_name : ui_colors::panel_hint);
+			                recipe_available(recipe) ? std::optional<color>{}
+			                                         : std::optional<color>{ui_colors::panel_hint});
 			const int line_x = item_row::text_x(card);
 			const int line_y = item_row::second_line_top(card, bold.get_line_height());
 			card_text& text = m_card_text[i];

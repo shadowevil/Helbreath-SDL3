@@ -133,15 +133,10 @@ namespace hb::client
 		gear.reserve(m_equipped_items.size());
 		for (const panel_item& worn : m_equipped_items)
 		{
-			gear.emplace_back(worn.item_id, is_broken(worn));
+			gear.emplace_back(worn.item_id, worn.is_broken()); // a broken piece still fills its hand, saves no mana
 		}
 		std::ranges::sort(gear);
 		return gear;
-	}
-
-	bool in_game_screen::is_broken(const panel_item& item)
-	{
-		return item.max_durability > 0 && item.current_durability == 0;
 	}
 
 	int in_game_screen::worn_mana_save_pct() const
@@ -150,9 +145,13 @@ namespace hb::client
 		int save = game::mana_save_pct_none;
 		for (const panel_item& worn : m_equipped_items)
 		{
-			if (!is_broken(worn))
+			if (!worn.is_broken())
 			{
 				save = game::add_mana_save_pct(save, item_text::mana_save_pct(m_context.content, worn.effect_ids));
+				// HB-0840: a Mana Save affix's own on_cast row folds in beside the type's slots
+				save = game::add_mana_save_pct(
+					save, std::max(0, item_text::affix_value_of(m_context.content, worn.affix_id,
+					                                            game::item_effect::mana_save)));
 			}
 		}
 		return save;

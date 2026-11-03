@@ -20,6 +20,7 @@
 #include "shared/db/connection.h"
 #include "shared/db/database.h"
 #include "shared/db/schemas.h"
+#include "shared/game/rich_text_parse.h"
 #include "shared/game/spawn.h"
 #include "shared/net/cache_service.h"
 #include "shared/net/ports.h"
@@ -418,6 +419,8 @@ namespace hb::server
 			// The catch-all localization slice (HB-0666): exactly the unclaimed namespaces, no key in two slices.
 			check(hb::shared::net::cache_service::self_test_loc_other(),
 			      "loc_other serves exactly the namespaces no other localization slice claims");
+			// HB-0840: the shared parser's per-argument ink (the client colours an item name inside a template)
+			check(hb::shared::game::rich_text::self_test_argument_inks(), "rich text per-argument inks");
 			// The one cache projection that is a derivation, not a copy - which outcome a description quotes, and
 			// (spells.md 4.74) which set a ground-field spell's outcome lives on.
 			check(hb::shared::net::cache_service::self_test_spell_tooltip_projection(),
@@ -429,6 +432,10 @@ namespace hb::server
 			check(item_service::self_test_effect_slots(), "item effect slots: the trigger picks the slot");
 			check(item_service::self_test_gold_item(), "gold item: found by data, never by a fixed id");
 			check(item_service::self_test_item_sets(), "item sets: a full set grants its bonus, shared pieces count twice");
+			// HB-0840: the rarest-first roll (1.0 pool last, mid ties by value multiplier), values and load faults.
+			check(self_test_affix_roll(), "item affixes: the rarest-first store roll and its 1.0 pool");
+			check(self_test_affix_columns(), "item affixes: the affix_id column a copy is stored by");
+			check(item_service::self_test_affix_faults(), "item affixes: the load's kind, trigger, class and band faults");
 			check(world_runtime::self_test_character_presence(), "character presence query: wire, id block and verdict");
 			check(world_runtime::self_test_interserver_hello(), "inter-server hb_schema hello: wire, ids and both verdicts");
 			check(world_runtime::self_test_build_gate(), "build gate: admission matrix, token wire and result numbers");
@@ -533,6 +540,8 @@ namespace hb::server
 			      "spawn command: by id and name, plain and modified, never persisted, each refusal named");
 			check(world_runtime::self_test_item_commands(world, maps),
 			      "item commands: chat_value wire, /createitem limit and force, /removeitem over-ask, query gate, audit");
+			check(world_runtime::self_test_affix_paths(world, maps),
+			      "affix paths: Agile, Poisonous, copy prices, drop / pickup and sell / buy-back rolls, the wire");
 			check(world_runtime::self_test_dyes(world, maps),
 			      "dyes: use_item_on_item wire, bag and worn dye persisted and broadcast, refusals free, Clear, relog");
 			check(world_runtime::self_test_combat_stats(world, maps),
@@ -954,6 +963,12 @@ namespace hb::server
 				return 1;
 			}
 			log::info("self-test passed: social list join against the player schema");
+			if (!self_test_affix_cleanup(database_connection))
+			{
+				log::error("self-test failed: dead affix ids cleared from the carriers");
+				return 1;
+			}
+			log::info("self-test passed: dead affix ids cleared from the carriers");
 		}
 #endif
 

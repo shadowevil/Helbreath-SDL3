@@ -82,8 +82,7 @@ namespace hb::server
 			m_own_failure = {hb::shared::db::failure_kind::invalid, 0, "overwrite with no shape"};
 			return false;
 		}
-		const std::int64_t matched = op.kind == write_kind::update ? view.update(op.table, op.values, op.condition)
-		                                                           : view.remove(op.table, op.condition);
+		const std::int64_t matched = execute_conditioned(view, op);
 		if (matched < 0)
 		{
 			return false;

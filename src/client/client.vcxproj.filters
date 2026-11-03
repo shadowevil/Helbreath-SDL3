@@ -351,6 +351,9 @@
     <ClCompile Include="item_text.cpp">
       <Filter>helbreath\content\items</Filter>
     </ClCompile>
+    <ClCompile Include="item_text_affix_self_test.cpp">
+      <Filter>helbreath\content\items</Filter>
+    </ClCompile>
     <ClCompile Include="lang.cpp">
       <Filter>engine\assets</Filter>
     </ClCompile>

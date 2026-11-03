@@ -15,6 +15,7 @@
 #include "tooltip_style.h"
 #include "ui_colors.h"
 
+#include "shared/game/affix.h" // affixed_damage_range (HB-0840)
 #include "shared/game/animation_table.h"
 #include "shared/game/entity_action.h" // attack_impact_fraction
 #include "shared/game/item.h"
@@ -103,8 +104,12 @@ namespace hb::client
 			// the first worn weapon with a real range replaces the bare-hand range, as on the server
 			if (!weapon_worn && item.item_type == static_cast<int>(game::item_type::weapon) && item.damage_max > 0)
 			{
-				base_min = item.damage_min;
-				base_max = item.damage_max;
+				// HB-0840 E.9 / G.6: the affix's flat damage on both ends and its dice sides on the max once per die,
+				// as the server rolls it
+				const game::affix_damage_range range = game::affixed_damage_range(
+					item.damage_min, item.damage_max, s.weapon_damage_bonus, s.weapon_dice_sides, item.damage_dice);
+				base_min = range.min;
+				base_max = range.max;
 				weapon_worn = true;
 			}
 		}
@@ -413,6 +418,7 @@ namespace hb::client
 		payload.display_id = worn->display_id;
 		payload.item_id = worn->item_id;
 		payload.color_id = worn->color_id;
+		payload.affix_id = worn->affix_id;
 		payload.inventory_frame = inventory_frame;
 		payload.equip_position = worn->equip_position;
 		payload.source_kind = drag_source_kind::equip_slot;
@@ -498,7 +504,7 @@ namespace hb::client
 				continue;
 			}
 			overlays.push_back({frame, draw_x, draw_y, equip_layer_order(item.worn_slot), item.guid, item.display_id,
-			                    item_art::color_of_piece(ctx.content, item.item_id, item.color_id)});
+			                    item_art::color_of_copy(ctx.content, item.item_id, item.color_id, item.affix_id)});
 		}
 		std::stable_sort(overlays.begin(), overlays.end(),
 		                 [](const doll_overlay& a, const doll_overlay& b) { return a.order < b.order; });
@@ -625,7 +631,7 @@ namespace hb::client
 		}
 		const item_art::frame_ref art =
 			item_art::resolve(target, ctx.item_atlases, item_catalog::inventory_atlas_sprite, worn->display_id, frame,
-			                  item_art::color_of_piece(ctx.content, worn->item_id, worn->color_id));
+			                  item_art::color_of_copy(ctx.content, worn->item_id, worn->color_id, worn->affix_id));
 		sprite& icons = *art.art;
 		const hb::shared::sprite_sheet::sprite_frame f = icons.get_frame(art.frame);
 		const int cx = cell.x + cell.width / 2;
@@ -1206,7 +1212,7 @@ namespace hb::client
 			const slot_rect& cell = m_slot_rects[i];
 			const panel_item* worn = equipped_in(cell.equip_position);
 			add_widget_value(out, "slot" + std::to_string(i), widget_kind::slot,
-			                 worn != nullptr ? item_text::display_name(ctx.content, worn->name)
+			                 worn != nullptr ? item_text::instance_name(ctx.content, worn->name, worn->affix_id)
 			                                 : std::string{},
 			                 cell.area,
 			                 std::string(lang::get(slot_lang_id(cell.equip_position))),

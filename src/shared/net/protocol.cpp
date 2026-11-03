@@ -403,6 +403,17 @@ namespace hb::shared::net
 			return characters;
 		}
 
+		// HB-0840: a copy's affix block (item_affix_block)
+		void write_affix_block(payload_writer& writer, const item_affix_block& affix)
+		{
+			writer.write_u16(affix.affix_id);
+		}
+
+		void read_affix_block(payload_reader& reader, item_affix_block& affix)
+		{
+			affix.affix_id = reader.read_u16();
+		}
+
 		// one owned item's per-instance state (the definition rides the items cache; see inventory_item)
 		void write_inventory_item(payload_writer& writer, const inventory_item& item)
 		{
@@ -418,6 +429,8 @@ namespace hb::shared::net
 			writer.write_u16(item.max_durability);
 			writer.write_u8(item.is_soulbound); // appended (HB-0502)
 			writer.write_u16(item.color_id); // appended (HB-0597)
+			write_affix_block(writer, item.affix); // appended (HB-0840)
+			writer.write_i32(item.unit_value);
 		}
 
 		void read_inventory_item(payload_reader& reader, inventory_item& item)
@@ -434,6 +447,8 @@ namespace hb::shared::net
 			item.max_durability = reader.read_u16();
 			item.is_soulbound = reader.read_u8();
 			item.color_id = reader.read_u16();
+			read_affix_block(reader, item.affix);
+			item.unit_value = reader.read_i32();
 		}
 
 		// the buy-back pool list (shop_open and shop_state carry the identical shape)
@@ -447,6 +462,7 @@ namespace hb::shared::net
 				writer.write_u32(sold[i].item_id);
 				writer.write_u32(sold[i].quantity);
 				writer.write_i32(sold[i].sale_value);
+				write_affix_block(writer, sold[i].affix); // appended (HB-0840)
 			}
 		}
 
@@ -462,6 +478,7 @@ namespace hb::shared::net
 				row.item_id = reader.read_u32();
 				row.quantity = reader.read_u32();
 				row.sale_value = reader.read_i32();
+				read_affix_block(reader, row.affix);
 				sold.push_back(row);
 			}
 			return sold;
@@ -1097,6 +1114,8 @@ namespace hb::shared::net
 		writer.write_u8(spell_int_requirement_ignored);
 		writer.write_i32(agi_damage_bonus_per_mille); // appended (HB-0775)
 		writer.write_u8(full_swing_slowest_pct);
+		writer.write_u16(attack_swing_floor_ms); // appended (HB-0840)
+		writer.write_u32(weapon_poison_tick_ms); // appended (HB-0840 G.5)
 		return writer.take();
 	}
 
@@ -1120,6 +1139,16 @@ namespace hb::shared::net
 			{
 				rules.agi_damage_bonus_per_mille = reader.read_i32();
 				rules.full_swing_slowest_pct = reader.read_u8();
+			}
+			// HB-0840: appended; absent on an older server (stays 0: no haste floor)
+			if (reader.remaining() >= sizeof(std::uint16_t))
+			{
+				rules.attack_swing_floor_ms = reader.read_u16();
+			}
+			// HB-0840 G.5: appended; absent on an older server (stays 0: the tooltip names no interval)
+			if (reader.remaining() >= sizeof(std::uint32_t))
+			{
+				rules.weapon_poison_tick_ms = reader.read_u32();
 			}
 		});
 	}
@@ -3398,6 +3427,7 @@ namespace hb::shared::net
 			writer.write_u32(entries[at].item_id);
 			writer.write_u32(entries[at].quantity);
 			writer.write_u8(entries[at].flags);
+			writer.write_u16(entries[at].affix_id); // appended (HB-0840)
 		}
 		return writer.take();
 	}
@@ -3423,6 +3453,7 @@ namespace hb::shared::net
 				entry.item_id = reader.read_u32();
 				entry.quantity = reader.read_u32();
 				entry.flags = reader.read_u8();
+				entry.affix_id = reader.read_u16();
 				value.entries.push_back(entry);
 			}
 			well_formed = reader.remaining() == 0;
@@ -4255,6 +4286,9 @@ namespace hb::shared::net
 			writer.write_u8(row.trigger);
 			writer.write_i32(row.value_min);
 			writer.write_i32(row.value_max);
+			writer.write_u16(row.proc_chance); // appended (HB-0840 F.9)
+			writer.write_i32(row.lifetime_seconds);
+			writer.write_u16(row.status_effect_id);
 		}
 		const std::size_t count = std::min(catalog.items.size(), max_cache_rows);
 		writer.write_u16(static_cast<std::uint16_t>(count));
@@ -4298,6 +4332,7 @@ namespace hb::shared::net
 			writer.write_u8(row.required_vit); // appended (HB-0775 round 2)
 			writer.write_u8(row.required_int);
 			writer.write_u8(row.required_mag);
+			writer.write_u8(row.damage_dice); // appended (HB-0840 G.6)
 		}
 		const std::size_t set_count = std::min(catalog.sets.size(), max_cache_rows);
 		writer.write_u16(static_cast<std::uint16_t>(set_count));
@@ -4334,6 +4369,9 @@ namespace hb::shared::net
 			row.trigger = reader.read_u8();
 			row.value_min = reader.read_i32();
 			row.value_max = reader.read_i32();
+			row.proc_chance = reader.read_u16(); // appended (HB-0840 F.9)
+			row.lifetime_seconds = reader.read_i32();
+			row.status_effect_id = reader.read_u16();
 			catalog.effects.push_back(row);
 		}
 		const std::size_t count = std::min<std::size_t>(reader.read_u16(), max_cache_rows);
@@ -4378,6 +4416,7 @@ namespace hb::shared::net
 			row.required_vit = reader.read_u8(); // HB-0775 round 2
 			row.required_int = reader.read_u8();
 			row.required_mag = reader.read_u8();
+			row.damage_dice = reader.read_u8(); // HB-0840 G.6
 			catalog.items.push_back(std::move(row));
 		}
 		const std::size_t set_count = std::min<std::size_t>(reader.read_u16(), max_cache_rows);
@@ -5040,6 +5079,76 @@ namespace hb::shared::net
 			return {}; // corrupt blob -> no roster until the next fetch
 		}
 		return rows;
+	}
+
+	std::vector<std::uint8_t> serialize_affixes_blob(const affix_catalog_cache& catalog)
+	{
+		payload_writer writer; // framing-free
+		const std::size_t attribute_count = std::min(catalog.attributes.size(), max_cache_rows);
+		writer.write_u16(static_cast<std::uint16_t>(attribute_count));
+		for (std::size_t i = 0; i < attribute_count; ++i)
+		{
+			const affix_attribute_cache_row& row = catalog.attributes[i];
+			writer.write_u16(row.id);
+			writer.write_string(row.internal_name);
+			writer.write_u8(row.affix_kind);
+			writer.write_u8(row.item_classes);
+			writer.write_u16(row.color_id);
+		}
+		const std::size_t affix_count = std::min(catalog.affixes.size(), max_cache_rows);
+		writer.write_u16(static_cast<std::uint16_t>(affix_count));
+		for (std::size_t i = 0; i < affix_count; ++i)
+		{
+			const affix_cache_row& row = catalog.affixes[i];
+			writer.write_u16(row.id);
+			writer.write_string(row.internal_name);
+			writer.write_u16(row.attribute_id);
+			writer.write_u8(row.version);
+			for (const std::uint16_t effect_id : row.effect_ids)
+			{
+				writer.write_u16(effect_id);
+			}
+		}
+		return writer.take_bytes();
+	}
+
+	affix_catalog_cache parse_affixes_blob(std::span<const std::uint8_t> bytes)
+	{
+		affix_catalog_cache catalog;
+		payload_reader reader(bytes);
+		const std::size_t attribute_count = std::min<std::size_t>(reader.read_u16(), max_cache_rows);
+		catalog.attributes.reserve(attribute_count);
+		for (std::size_t i = 0; i < attribute_count && reader.is_valid(); ++i)
+		{
+			affix_attribute_cache_row row;
+			row.id = reader.read_u16();
+			row.internal_name = reader.read_string();
+			row.affix_kind = reader.read_u8();
+			row.item_classes = reader.read_u8();
+			row.color_id = reader.read_u16();
+			catalog.attributes.push_back(std::move(row));
+		}
+		const std::size_t affix_count =
+			reader.is_valid() ? std::min<std::size_t>(reader.read_u16(), max_cache_rows) : 0;
+		catalog.affixes.reserve(affix_count);
+		for (std::size_t i = 0; i < affix_count && reader.is_valid(); ++i)
+		{
+			affix_cache_row row;
+			row.id = reader.read_u16();
+			row.internal_name = reader.read_string();
+			row.attribute_id = reader.read_u16();
+			row.version = reader.read_u8();
+			for (std::uint16_t& effect_id : row.effect_ids)
+			{
+				effect_id = reader.read_u16();
+			}
+			catalog.affixes.push_back(std::move(row));
+		}
+		if (!reader.is_valid() || reader.remaining() != 0)
+		{
+			return {}; // corrupt: no affixes until the next fetch
+		}
+		return catalog;
 	}
 
 	std::vector<std::uint8_t> serialize_professions_blob(const std::vector<profession_cache_row>& rows)
@@ -5918,6 +6027,7 @@ namespace hb::shared::net
 		writer.write_u8(no_ammo ? 1 : 0);
 		writer.write_u8(set_bonus); // appended (HB-0465)
 		writer.write_u8(swing_slow_pct); // appended (HB-0775)
+		writer.write_u8(swing_haste_pct); // appended (HB-0840)
 		return writer.take();
 	}
 
@@ -5939,6 +6049,11 @@ namespace hb::shared::net
 			if (reader.remaining() >= sizeof(std::uint8_t))
 			{
 				value.swing_slow_pct = reader.read_u8();
+			}
+			// HB-0840: appended; absent on an older server (stays 0, no haste)
+			if (reader.remaining() >= sizeof(std::uint8_t))
+			{
+				value.swing_haste_pct = reader.read_u8();
 			}
 		});
 	}
@@ -6140,6 +6255,7 @@ namespace hb::shared::net
 		writer.write_u32(quantity);
 		writer.write_u16(color_id);
 		writer.write_u8(fresh);
+		writer.write_u16(affix_id); // appended (HB-0840)
 		return writer.take();
 	}
 
@@ -6157,6 +6273,11 @@ namespace hb::shared::net
 			value.quantity = reader.read_u32();
 			value.color_id = reader.read_u16();
 			value.fresh = reader.read_u8();
+			// HB-0840: appended; absent on an older server (stays 0, no affix)
+			if (reader.remaining() >= sizeof(std::uint16_t))
+			{
+				value.affix_id = reader.read_u16();
+			}
 		});
 	}
 

@@ -20,6 +20,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 #include <vector>
 
 namespace hb::server
@@ -89,6 +90,8 @@ namespace hb::server
 		std::optional<shop_service> shops;
 		std::optional<spell_shop_service> spell_shops;
 		std::optional<gameobject_catalog> gameobjects;
+		// HB-0840 F.8: every affixes.id, read first on every check whatever the items verdict; set when trusted.
+		std::optional<std::unordered_set<int>> affix_rows;
 		// Every fingerprint read answered. An untrusted build is never used: a failed read hashes as "no rows".
 		bool trusted = false;
 	};
@@ -105,6 +108,9 @@ namespace hb::server
 	struct sweep_hooks
 	{
 		std::function<void(content_group)> swapped;
+		// HB-0840: the runtime's own checks on a fresh catalog before it swaps in (the boot's); a non-empty answer
+		// refuses the group as a load fault does.
+		std::function<std::string(content_group, const content_build&)> vetted;
 		std::function<void(const hb::shared::net::cache_service::locale_updates&)> push;
 	};
 
@@ -144,6 +150,11 @@ namespace hb::server
 		static sweep_result apply(content_build build, hb::shared::net::cache_service::rebuilt_set rebuilt,
 		                          serving_content& serving, hb::shared::net::cache_service& cache,
 		                          const sweep_hooks& hooks);
+		// Why this group's fresh catalog may not serve, or empty: a failed load, a fault the serving one does not
+		// carry, (spell shops) a refused spell catalog, or (game objects) what the placed objects refuse. Public so a
+		// vetted hook can ask whether another group of the same check will serve (HB-0840).
+		[[nodiscard]] static std::string refusal_of(content_group group, const content_build& build,
+		                                            const serving_content& serving, const sweep_result& so_far = {});
 
 	private:
 		// One table of a group, and the columns the group's loader depends on (empty = every column).
@@ -157,10 +168,6 @@ namespace hb::server
 		// Loads `group`'s fresh catalog into `build`; a failure is left in the group's state.
 		static void load_group(hb::shared::db::database& world, content_group group, content_build& build,
 		                       const test_spawns_file& test_spawns);
-		// Why this group's fresh catalog may not serve, or empty: a failed load, a fault the serving one does not
-		// carry, (spell shops) a refused spell catalog, or (game objects) what the placed objects refuse.
-		[[nodiscard]] static std::string refusal_of(content_group group, const content_build& build,
-		                                            const serving_content& serving, const sweep_result& so_far);
 		static void swap_in(content_group group, content_build& build, serving_content& serving);
 	};
 

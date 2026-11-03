@@ -2,6 +2,7 @@
 
 #include "named_columns.h"
 
+#include "shared/game/affix.h"
 #include "shared/game/item.h"
 #include "shared/game/localization.h"
 #include "shared/util/log.h"
@@ -27,6 +28,12 @@ namespace hb::server
 		m_definitions.clear();
 		m_effects.clear();
 		m_sets.clear();
+		m_affixes.clear();
+		m_affix_attributes.clear();
+		m_affix_rows.clear();
+		m_affix_row_attributes.clear();
+		m_affix_ids_read = false; // until load_affixes' read answers
+		m_affix_stores.clear();
 		m_report = load_report{};
 
 		// item + effect DEFINITIONS keyed by their own ids. Items are indexed by internal NAME after the read, since the
@@ -54,6 +61,8 @@ namespace hb::server
 			def.bind_type = static_cast<int>(items_columns.integer(row, "bind_type"));
 			def.damage_min = static_cast<int>(items_columns.integer(row, "damage_min"));
 			def.damage_max = static_cast<int>(items_columns.integer(row, "damage_max"));
+			def.damage_dice = std::max(game::single_damage_die,
+			                           static_cast<int>(items_columns.integer(row, "damage_dice"))); // G.6
 			def.defense = static_cast<int>(items_columns.integer(row, "defense"));
 			def.mastery_id = static_cast<int>(items_columns.integer(row, "mastery_id"));
 			def.profession_id = static_cast<int>(items_columns.integer(row, "profession_id")); // NULL -> 0
@@ -86,12 +95,15 @@ namespace hb::server
 			def.block_chance = std::clamp(def.block_chance, 0, game::percent_whole);
 			for (std::size_t slot = 0; slot < def.effect_ids.size(); ++slot)
 			{
-				def.effect_ids[slot] = static_cast<int>(items_columns.integer(row, effect_slot_columns[slot]));
+				def.effect_ids[slot] =
+					static_cast<int>(items_columns.integer(row, game::item_effect_slot_columns[slot]));
 			}
 			def.max_usage = static_cast<int>(items_columns.integer(row, "max_usage"));
 			def.value = static_cast<int>(items_columns.integer(row, "value"));
 			def.is_sellable = items_columns.integer(row, "is_sellable") != 0;
-			def.max_durability = std::max(0, static_cast<int>(items_columns.integer(row, "max_durability")));
+			def.base_max_durability = std::max(0, static_cast<int>(items_columns.integer(row, "max_durability")));
+			def.max_durability = def.base_max_durability; // raised once the effects are read (copy_max_durability)
+			def.affix_store_id = static_cast<int>(items_columns.integer(row, "affix_store_id")); // HB-0840; NULL -> 0
 			m_definitions.emplace(def.id, std::move(def));
 		}
 		hb::shared::game::gold_item_finder gold_finder;
@@ -119,6 +131,8 @@ namespace hb::server
 			eff.trigger = static_cast<int>(item_effects_columns.integer(row, "trigger_type"));
 			eff.value_min = static_cast<int>(item_effects_columns.integer(row, "value_min"));
 			eff.value_max = static_cast<int>(item_effects_columns.integer(row, "value_max"));
+			// HB-0840 F.9: DECIMAL(5,4) read as a double, converted ONCE to ten-thousandths (S.2)
+			eff.proc_chance = game::affix_roll_chance_ticks(item_effects_columns.real(row, "proc_chance"));
 			eff.spell_id = static_cast<int>(item_effects_columns.integer(row, "spell_id"));
 			eff.pet_id = static_cast<int>(item_effects_columns.integer(row, "pet_id"));
 			eff.pet_tier = static_cast<int>(item_effects_columns.integer(row, "pet_tier"));
@@ -247,6 +261,11 @@ namespace hb::server
 			             "item_effects row - the slot does nothing",
 			             m_definitions.at(fault.item_id).item_name, fault.item_id, fault.effect_id);
 		}
+		// HB-0840: a plain copy's maximum carries its type's own durability_percent slots
+		for (auto& [item_id, definition] : m_definitions)
+		{
+			definition.max_durability = copy_max_durability(definition, game::no_affix);
+		}
 		// HB-0770: a dodge bonus on a shield, or a block bonus off one, never applies (the profile skips it).
 		for (const auto& [item_id, definition] : m_definitions)
 		{
@@ -263,9 +282,12 @@ namespace hb::server
 			}
 		}
 
+		load_affixes(world); // HB-0840
+
 		log::info("items: loaded {} definition(s), {} localized string(s); {} effect(s), {} effect string(s), {} "
-		          "unresolved effect reference(s); {} set(s)",
-		          m_definitions.size(), item_strings, m_effects.size(), effect_strings, unresolved.size(), m_sets.size());
+		          "unresolved effect reference(s); {} set(s); {} affix(es) in {} store(s)",
+		          m_definitions.size(), item_strings, m_effects.size(), effect_strings, unresolved.size(), m_sets.size(),
+		          m_affixes.size(), m_affix_stores.size());
 		return true;
 	}
 
@@ -541,6 +563,16 @@ namespace hb::server
 		{
 			m_gold_item_id = id;
 		}
+		// Raised as a load raises it (define its effects first). A loaded definition passed back keeps its base, never
+		// raised twice; a max_durability the test set itself is the authored one.
+		const bool already_raised =
+			definition.base_max_durability != 0 &&
+			definition.max_durability == copy_max_durability(definition, hb::shared::game::no_affix);
+		if (!already_raised)
+		{
+			definition.base_max_durability = definition.max_durability;
+		}
+		definition.max_durability = copy_max_durability(definition, hb::shared::game::no_affix);
 		m_definitions.insert_or_assign(id, std::move(definition));
 	}
 

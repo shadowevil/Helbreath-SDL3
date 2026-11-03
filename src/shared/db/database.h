@@ -61,6 +61,15 @@ namespace hb::shared::db
 		std::vector<value> values;
 	};
 
+	// One column set and matching NONE of a list, AND-combined with a write's where: not_one_of{"affix_id", {1, 2}}
+	// reaches rows whose affix_id is neither NULL nor 1 nor 2 (HB-0840). An empty list reaches every row with the column
+	// set; a NULL in the list is ignored (it never equals a stored value, and SQL's NOT IN would then match nothing).
+	struct not_one_of
+	{
+		std::string column;
+		std::vector<value> values;
+	};
+
 	// A bounded delete's batch (R47): at most `limit` rows (0 is refused), taken in `order` ascending, first column
 	// first. Empty `order` is the primary key; otherwise it must end on the primary key, so which rows go is decided -
 	// remove() refuses any other order (-1, logged).
@@ -422,6 +431,9 @@ namespace hb::shared::db
 		database(const database&) = delete;
 		database& operator=(const database&) = delete;
 
+		// What every counting call (insert, update, remove, count, max_of, ...) answers when it failed.
+		static constexpr std::int64_t failed_call = -1;
+
 		// The generated id of an insert that leaves an AUTO_INCREMENT key out (characters.id, player_items.guid); after
 		// any other insert it is unspecified - test only for -1, which is failure.
 		std::int64_t insert(const std::string& table, const fields& values);
@@ -429,6 +441,12 @@ namespace hb::shared::db
 		// Rows MATCHED (the connection sets CLIENT_FOUND_ROWS, so a row already holding the new values
 		// still counts), or -1 on failure.
 		std::int64_t update(const std::string& table, const fields& values, const where& condition);
+
+		// The same update, held to the rows whose `excluded.column` is set and outside the list: `condition` AND column
+		// IS NOT NULL AND column NOT IN (values). An empty list reaches every row with the column set (HB-0840: null
+		// the affix ids no live affix holds).
+		std::int64_t update(const std::string& table, const fields& values, const where& condition,
+		                    const not_one_of& excluded);
 
 		// Rows deleted, or -1 on failure.
 		std::int64_t remove(const std::string& table, const where& condition);
@@ -531,9 +549,6 @@ namespace hb::shared::db
 		};
 
 	private:
-		// What every counting call answers when it failed.
-		static constexpr std::int64_t failed_call = -1;
-
 		// Every call's frame: the owning-thread check, the live connection, then `call(live)`; `failed` after logging
 		// "<action> <subject> failed" and recording why. Defined in database.cpp, its only user.
 		template <class result, class work>

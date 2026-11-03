@@ -13,6 +13,12 @@
 #include <string>
 #include <vector>
 
+namespace hb::shared::net
+{
+	struct item_affix_block;
+	struct item_cache_row;
+}
+
 namespace hb::client
 {
 
@@ -41,6 +47,8 @@ namespace hb::client
 		// melee damage range for a weapon (0/0 for non-weapons); the tooltip shows "Damage: min-max"
 		int damage_min = 0;
 		int damage_max = 0;
+		// HB-0840 G.6: the weapon's 1999 dice count; an affix's dice sides raise the max once per die
+		int damage_dice = hb::shared::game::single_damage_die;
 		int defense = 0; // defense for an armor/clothing item (0 otherwise); the tooltip shows "Defense: N"
 		int block_chance = 0; // a shield's block % at full Shield skill (0 otherwise); the tooltip shows "Block chance: N%"
 		int sex_restriction = 0; // sex_requirement enum (0 = any); gates equip + shows a "<sex> only" tooltip line
@@ -49,6 +57,11 @@ namespace hb::client
 		int item_id = 0;
 		// HB-0475 / HB-0597: this copy's tint off the wire (a worn piece, or a dyed bag item); 0 = item_id's row
 		std::uint16_t color_id = 0;
+		// HB-0840: this copy's affix (affixes cache id; 0 = none). Its name, tint and tooltip line resolve from the
+		// cache at draw time (item_text::instance_name, item_art::color_of_copy), so a late cache corrects itself.
+		int affix_id = 0;
+		// HB-0840: the server's after-tax value of ONE of this copy (an affixed copy only; 0 = use sell_price)
+		int unit_value = 0;
 		// per-instance durability (plans/completed/shop-dialog.md 2a): 0/0 = indestructible, 0 of a positive max = broken
 		int current_durability = 0;
 		int max_durability = 0;
@@ -73,7 +86,28 @@ namespace hb::client
 		hb::shared::game::item_requirements requirements{};
 		std::string name;       // tooltip title (raw internal item name)
 		std::string description; // tooltip body (raw interim placeholder)
+
+		// HB-0840: the value a repair quote prices this copy at: the copy's own unit_value when the server sent one
+		// (an affixed copy), else the type's sell_price. Never a tax computed here.
+		// 0 of a positive max is broken (0/0 is indestructible); a broken piece gives nothing (the server's rule too)
+		[[nodiscard]] bool is_broken() const
+		{
+			return max_durability > 0 && current_durability == 0;
+		}
+		[[nodiscard]] int repair_value() const
+		{
+			return affix_id != 0 && unit_value > 0 ? unit_value : sell_price;
+		}
+		// HB-0840: takes the copy's affix off its wire row (bag, worn, storage, mail, buy-back); every builder of a
+		// panel_item from a wire row calls it, so none forgets a field
+		void apply_affix_block(const hb::shared::net::item_affix_block& affix, std::int32_t copy_unit_value);
 	};
+
+	// HB-0840: `kind` summed over the worn copies in `worn`, each copy's type slots and affix
+	// (item_text::copy_effect_value), a broken piece skipped (the server's combat profile reads no broken gear); 0
+	// with none. Agile's haste, the flat damage bonus and the dice sides read it.
+	[[nodiscard]] int worn_effect_total(const content_cache& content, std::span<const panel_item> worn,
+	                                    hb::shared::game::item_effect kind);
 
 	// The one item tooltip every window (inventory, Character sheet, shop) draws; the inventory window itself is
 	// inventory_dialog now.
@@ -134,6 +168,8 @@ namespace hb::client
 		{
 			std::uint64_t guid = 0;
 			int item_id = 0;
+			int affix_id = 0;          // HB-0840: the composed name, its line and the damage row
+			std::uint16_t color_id = 0; // the dye: the name's ink follows it
 			int current_durability = 0;
 			int quantity = 0;
 			bool is_soulbound = false; // an on-equip item's first equip rewrites its binding line
@@ -154,6 +190,7 @@ namespace hb::client
 			int full_spirit = 0;
 			int full_agility = 0;
 			int wearer_full_swing_slowest_pct = 0;
+			int weapon_poison_tick_ms = 0; // HB-0840: a poison line names the tick
 			bool wearer_int_gate_waived = false;
 			// the worn set (set bonuses) folded to one value so building the key never allocates; a collision would
 			// only reuse a stale tooltip until the next change
@@ -193,6 +230,10 @@ namespace hb::client
 		// HB-0775: the "Requires" line and one label / value row per level or stat requirement, red while unmet
 		static void add_stat_requirement_rows(std::vector<row_spec>& lines, screen_context& ctx, const panel_item& item);
 		static void add_effect_rows(std::vector<row_spec>& rows, screen_context& ctx, const panel_item& item);
+		// HB-0840: the copy's affix lines (one per affix effect, G.8), after the type's effects, read in the same
+		// `context` as them; `opens_section` = no effect line came before them
+		static void add_affix_rows(std::vector<row_spec>& rows, screen_context& ctx, const panel_item& item,
+		                           const item_text::effect_context& context, bool opens_section);
 		// HB-0834: true when the item is a recipe note whose recipe the local player already knows
 		[[nodiscard]] static bool teaches_known_recipe(screen_context& ctx, const panel_item& item);
 		static void add_cast_gate_rows(std::vector<row_spec>& rows, screen_context& ctx,

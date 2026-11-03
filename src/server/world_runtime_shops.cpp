@@ -201,11 +201,6 @@ namespace hb::server
 		                              {static_cast<std::int64_t>(*town), held.gold, held.tax_remainder}));
 	}
 
-	int world_runtime::taxed_sell_price(const item_definition& def) const
-	{
-		return hb::shared::game::after_city_tax(def.value, m_city_tax_percent);
-	}
-
 	bool world_runtime::shop_serves(const client_session& session, const shop_definition& shop)
 	{
 		return session.gm_mode ||
@@ -230,8 +225,10 @@ namespace hb::server
 		// gear is what the catalog gives a durability; its wear reads against the instance's own maximum
 		const int max_durability = def.max_durability > 0 ? std::max<int>(1, item.max_durability) : 0;
 		const bool traveler = session.entity.get_faction() == game::faction::traveler;
-		return game::shop_sale_unit_offer(def.value, shop.buy_rate_per_mille, static_cast<int>(item.current_durability),
-		                                  max_durability, traveler, m_city_tax_percent);
+		// HB-0840 (D11): an affixed copy sells for its own value (the affix's price rule), shown and paid alike
+		return game::shop_sale_unit_offer(copy_value(def, item.affix.affix_id), shop.buy_rate_per_mille,
+		                                  static_cast<int>(item.current_durability), max_durability, traveler,
+		                                  m_city_tax_percent);
 	}
 
 	void world_runtime::send_shop_sell_offers(client_session& session)
@@ -457,6 +454,12 @@ namespace hb::server
 			wire.item_id = static_cast<std::uint32_t>(row.item_id);
 			wire.quantity = static_cast<std::uint32_t>(std::max(1, row.quantity));
 			wire.sale_value = row.sale_value;
+			// HB-0840: the sold copy's affix, read against the current catalog, so the row names and tips it
+			const item_definition* def = m_items.definition_of(row.item_id);
+			if (row.affix.has_value() && def != nullptr)
+			{
+				wire.affix = affix_copy_of(*def, *row.affix).block;
+			}
 			sold.push_back(wire);
 		}
 		return sold;
@@ -734,6 +737,8 @@ namespace hb::server
 		const int durability = static_cast<int>(found->current_durability);
 		const bool sold_bound = found->is_soulbound != 0; // HB-0502: the buy-back copy keeps it
 		const std::uint16_t sold_colour = found->color_id; // HB-0603: and its dye
+		// HB-0840; F.8: never a deleted affix's id
+		const std::optional<hb::shared::game::item_affix_roll> sold_affix = live_affix(item_affix_of(session, found->guid));
 		int quantity = static_cast<int>(request.quantity);
 		if (quantity <= 0 || quantity > stack)
 		{
@@ -774,16 +779,19 @@ namespace hb::server
 			row.sold_at = unix_time::to_db(now);
 			row.is_soulbound = sold_bound;
 			row.color_id = sold_colour;
-			unit.ops.push_back(buyback_row_insert(row.id, {{"account_id", session.account_id},
-			                                               {"character_id", session.character_id},
-			                                               {"shop_id", static_cast<std::int64_t>(shop->id)},
-			                                               {"item_id", static_cast<std::int64_t>(item_id)},
-			                                               {"quantity", static_cast<std::int64_t>(quantity)},
-			                                               {"sale_value", credit},
-			                                               {"current_durability", static_cast<std::int64_t>(durability)},
-			                                               {"sold_at", row.sold_at},
-			                                               {"is_soulbound", std::int64_t{sold_bound ? 1 : 0}},
-			                                               {"color_id", static_cast<std::int64_t>(sold_colour)}}));
+			row.affix = sold_affix;
+			hb::shared::db::fields buyback_values = {{"account_id", session.account_id},
+			                                         {"character_id", session.character_id},
+			                                         {"shop_id", static_cast<std::int64_t>(shop->id)},
+			                                         {"item_id", static_cast<std::int64_t>(item_id)},
+			                                         {"quantity", static_cast<std::int64_t>(quantity)},
+			                                         {"sale_value", credit},
+			                                         {"current_durability", static_cast<std::int64_t>(durability)},
+			                                         {"sold_at", row.sold_at},
+			                                         {"is_soulbound", std::int64_t{sold_bound ? 1 : 0}},
+			                                         {"color_id", static_cast<std::int64_t>(sold_colour)}};
+			add_affix_fields(buyback_values, sold_affix); // HB-0840: a bought-back copy is the copy sold
+			unit.ops.push_back(buyback_row_insert(row.id, std::move(buyback_values)));
 			session.buyback_pool.push_back(row);
 		}
 		const std::int64_t credited = grant_gold(session, credit, gold_source::sale, unit);
@@ -857,7 +865,7 @@ namespace hb::server
 		}
 		// A buy-back is a purchase (user, 2026-10-06): it takes what the one bag stack has room for (HB-0376) and
 		// the rest stays in the pool row.
-		const int taken = bag_intake_of(session, *def, quantity).accepted;
+		const int taken = bag_intake_of(session, *def, quantity, pooled->affix.has_value()).accepted;
 		if (taken <= 0)
 		{
 			send_action_notice(session, hb::shared::net::notice_code::inventory_full);
@@ -871,8 +879,12 @@ namespace hb::server
 			send_action_notice(session, hb::shared::net::notice_code::cannot_afford);
 			return;
 		}
-		const int restore_durability = durability.has_value() ? std::clamp(*durability, 0, def->max_durability)
-		                                                      : def->max_durability;
+		// HB-0840: the sold copy's affix comes back with it, bounded by its own maximum
+		const std::optional<item_affix_copy> returned_affix =
+			pooled->affix.has_value() ? std::optional<item_affix_copy>(affix_copy_of(*def, *pooled->affix))
+			                          : std::nullopt;
+		const int copy_max = returned_affix.has_value() ? returned_affix->max_durability : def->max_durability;
+		const int restore_durability = durability.has_value() ? std::clamp(*durability, 0, copy_max) : copy_max;
 		// The charge, the goods and the row's removal (or its smaller remainder) are one atomic unit (db_off_tick
 		// 3d): the row can never be bought back twice, and a refusal leaves the gold, the bag and the pool as they
 		// were in the database.
@@ -885,7 +897,7 @@ namespace hb::server
 		             static_cast<std::uint64_t>(std::max<std::int64_t>(0, price))); // HB-0794
 		const int granted = grant_item(session, *def, taken, restore_durability, m_item_guids,
 		                               unix_time::now_unix_seconds(), unit, item_origin::bought_back,
-		                               pooled->is_soulbound, pooled->color_id);
+		                               pooled->is_soulbound, pooled->color_id, returned_affix);
 		if (taken < quantity)
 		{
 			pooled->quantity = quantity - taken;
@@ -939,7 +951,8 @@ namespace hb::server
 				return 0;
 			}
 			return game::shop_repair_cost(static_cast<int>(item.current_durability),
-			                              static_cast<int>(item.max_durability), taxed_sell_price(*def), m_shop_rates);
+			                              static_cast<int>(item.max_durability),
+			                              taxed_copy_value(*def, item.affix.affix_id), m_shop_rates); // HB-0840 (D11)
 		};
 
 		if (request.repair_all != 0)

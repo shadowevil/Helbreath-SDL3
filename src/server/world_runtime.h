@@ -317,6 +317,8 @@ namespace hb::server
 		// An item definition by id (digits) or internal name. A name resolves only when exactly one id carries it;
 		// more than one sets `ambiguous` and returns nullptr.
 		[[nodiscard]] const item_definition* item_by_ref(std::string_view text, bool& ambiguous) const;
+		// HB-0840: the item catalog (affixes and stores) for /createitem's checks.
+		[[nodiscard]] const item_service& items() const { return m_items; }
 		// item_by_ref narrowed to what the character holds (bag, worn or currency): a name several ids share resolves
 		// to the one held; several held sets `ambiguous`. nullptr when nothing matches or the character is absent.
 		[[nodiscard]] const item_definition* held_item_by_ref(std::int64_t character_id, std::string_view text,
@@ -326,11 +328,17 @@ namespace hb::server
 		{
 			std::int64_t guid = 0;
 			std::int64_t quantity = 0;
+			std::uint16_t affix_id = 0; // HB-0840: the row's affix (give_affixed_item); 0 = none
 		};
 		// give_item reporting the rows it touched: each minted row, and a held stack topped up (its guid and the
 		// units it took). `overfill` lets new rows past the bag's slot limit up to its ceiling (slots_under_ceiling).
 		int give_item(std::int64_t character_id, int item_id, int quantity, bool overfill,
 		              std::vector<item_row_change>& rows);
+		// HB-0840 /createitem --store / --affix: `quantity` copies of a non-stacking item, one row each, each rolled or
+		// placed on its own as `grant` says; the bag limit and `overfill` as give_item. One atomic unit, then a
+		// snapshot. Returns the copies granted; each row reports its affix.
+		int give_affixed_item(std::int64_t character_id, int item_id, int quantity, bool overfill,
+		                      const affix_grant& grant, std::vector<item_row_change>& rows);
 		// Takes up to `quantity` of an item from the character: a currency through spend_currency, clamped to what is
 		// held; anything else from bag and worn rows, lowest guid first. One atomic unit, then a snapshot. Returns the
 		// count removed; `rows` gets each touched row and the units taken from it.
@@ -456,6 +464,7 @@ namespace hb::server
 		static constexpr std::string_view unit_shop_buyback = "shop buy-back";
 		static constexpr std::string_view unit_shop_repair = "shop repair";
 		static constexpr std::string_view unit_spell_learn = "spell learn";
+		static constexpr std::string_view unit_affix_cleanup = "affix cleanup"; // HB-0840 F.10
 		// --- GM character commands (HB-0732) ---
 		static constexpr std::string_view unit_gm_level = "gm level";
 		static constexpr std::string_view unit_gm_stats = "gm stats";
@@ -847,12 +856,29 @@ namespace hb::server
 
 		// HB-0770: a player's side of the physical resolve, minus the per-blow attack-type bonus and the swung
 		// weapon's mastery (both added at the blow, combat_resolve.h).
+		// HB-0840: a worn weapon's poison_on_hit effect, as the hit path reads it (item_affixes_contracts.md E.8, F.9).
+		struct worn_poison
+		{
+			int status_effect_id = 0;
+			int chance = 0; // per landed hit, in ten-thousandths (proc_chance)
+			int seconds = 0;
+			int tick_min = 0;
+			int tick_max = 0;
+		};
+
 		struct session_combat_profile
 		{
 			int hit_ratio_base = 0;      // base_hit_ratio + the DEX bonus + hit_ratio_bonus effects
 			int critical_flat = 0;       // max(flat_min, level / flat_level_divisor)
 			int critical_damage_pct = 0; // critical_damage_bonus effects
 			defender_profile defender;
+			// HB-0840, from worn (unbroken) items, affixes and type effects alike: + flat weapon damage, Agile's haste
+			// percent, + max critical strikes, and the weapon's poison on hit
+			int weapon_damage_bonus = 0;
+			int weapon_dice_sides = 0; // G.6: weapon_damage_dice_sides, + sides on each of the weapon's damage_dice
+			int haste_pct = 0;
+			int critical_capacity = 0;
+			std::optional<worn_poison> poison;
 		};
 
 		struct client_session
@@ -993,6 +1019,9 @@ namespace hb::server
 			// player_items.usage_count by guid, loaded at entry and counted here, so a use never reads the row
 			// (db_off_tick 3c). A guid absent from the map has used 0.
 			std::unordered_map<std::uint64_t, int> item_usage_counts;
+			// HB-0840: each affixed row's affix id by guid (F.2: the affix alone); the row's wire affix block names it
+			// while it is loaded and admits the item (resolve_item_affix). A guid absent from the map has no affix.
+			std::unordered_map<std::uint64_t, hb::shared::game::item_affix_roll> item_affixes;
 			// Guids whose durability wore since it was last queued: the dirty-item snapshot flushed on
 			// durability_flush_interval_seconds, by save_player and at logout. A break is queued at once.
 			std::unordered_set<std::uint64_t> worn_item_guids;
@@ -1209,6 +1238,8 @@ namespace hb::server
 			// persisted. grants_stale asks settle_spell_grants to rebuild it; set by equip and the unequip funnel.
 			std::vector<int> granted_spells;
 			bool grants_stale = false;
+			// HB-0840 E.6: a worn piece came off, so settle_critical_strikes clamps the pool to the new cap.
+			bool critical_strikes_stale = false;
 			// A cast in flight, in two steps (spells.md 4.32): arm starts the wind-up, release aims and fires. The
 			// arm never expires (4.35); every way out is cancel_cast, the involuntary ones with cast_interrupted.
 			bool cast_armed = false;    // a spell is selected and winding up / waiting for its aim
@@ -1552,6 +1583,8 @@ namespace hb::server
 			std::optional<int> current_durability;
 			std::optional<std::int64_t> owner_character_id;                   // characters(id); nullopt = free
 			std::uint16_t color_id = 0; // HB-0603: the dropped copy's dye (ground_items.color_id); 0 = the type's own
+			// HB-0840: the dropped copy's affix (ground_items.affix_id), restored on pickup; nullopt = none
+			std::optional<hb::shared::game::item_affix_roll> affix;
 			hb::shared::util::unix_seconds dropped_at{};                       // floored
 			hb::shared::util::unix_seconds despawn_at{};                       // dropped + lifetime, ceiled
 			std::optional<hb::shared::util::unix_seconds> owner_protect_until; // dropped + owner window, ceiled;
@@ -2164,6 +2197,74 @@ namespace hb::server
 		// Every item definition's color_id (HB-0450) is 0 or an appearance_colors id of usage item; false names the
 		// first that is not; likewise every dye_item effect's colour (HB-0597). The boot refuses to serve on false.
 		[[nodiscard]] bool item_tints_resolve(std::string& fault) const;
+		// HB-0840: every loaded affix's tint is a palette item row and every poison affix names a loaded status.
+		[[nodiscard]] bool affixes_resolve(std::string& fault) const;
+		// The same check over any catalog (a /reload's fresh items): the first fault, empty when none.
+		[[nodiscard]] static std::string affix_refs_fault(
+			const item_service& items, const spell_service& spells,
+			const std::vector<hb::shared::net::appearance_color_cache_row>& palette);
+		// #6: a fresh catalog whose affix id now names another attribute (sharp_v1's id reused for an Evasion
+		// row) would turn every carried copy into a different affix, so the /reload refuses it; the first such id,
+		// empty when none. It compares every row each side READ, faulted ones too: a faulted affix's copies keep
+		// their id (null_dead_affix_ids clears only rows that are gone), so fixing it may not repoint it. Only an id
+		// the serving side never read is new.
+		[[nodiscard]] static std::string affix_attribute_moved_fault(const item_service& fresh,
+		                                                             const item_service& serving);
+		// A /reload's vetting of a fresh items or spells catalog (sweep_hooks::vetted): items against the spells that
+		// will serve after the sweep (the fresh ones only when they pass their own checks), spells against the items
+		// serving by then (items swap first). Empty = no fault, or another group.
+		[[nodiscard]] static std::string affix_reload_fault(
+			content_group group, const content_build& fresh, const serving_content& serving,
+			const std::vector<hb::shared::net::appearance_color_cache_row>& palette);
+		// The appearance_colors rows the cache serves now.
+		[[nodiscard]] std::vector<hb::shared::net::appearance_color_cache_row> serving_palette() const;
+
+		// --- HB-0840 item affixes (world_runtime_affixes.cpp; item_affixes_contracts.md E) ---
+		// A copy's affix as a mint writes it: the roll, the wire block, the after-tax unit value and its max durability.
+		struct item_affix_copy
+		{
+			hb::shared::game::item_affix_roll roll;
+			hb::shared::net::item_affix_block block;
+			int unit_value = 0;
+			int max_durability = 0;
+		};
+		[[nodiscard]] item_affix_copy affix_copy_of(const item_definition& def,
+		                                            const hb::shared::game::item_affix_roll& roll) const;
+		// The copy's affix when it is loaded and still admits the item's class; nullptr reads the copy plain (no
+		// effect, tint or price), its stored roll kept.
+		[[nodiscard]] const affix_definition* admitted_affix_of(const item_definition& def, int affix_id) const;
+		// The row's wire affix block, unit value and max durability from the session's stored roll; true on a change.
+		bool resolve_item_affix(client_session& session, hb::shared::net::inventory_item& item);
+		// The row's stored roll; nullopt for a plain copy.
+		[[nodiscard]] static std::optional<hb::shared::game::item_affix_roll> item_affix_of(const client_session& session,
+		                                                                                    std::uint64_t guid);
+		// D11: a copy's value, items.value under its affix's price rule (the type's value for a plain copy).
+		[[nodiscard]] int copy_value(const item_definition& def, int affix_id) const;
+		// The copy's after-tax unit value: the sale and repair basis.
+		[[nodiscard]] int taxed_copy_value(const item_definition& def, int affix_id) const;
+		// Plan sect. 9: the colour a copy shows; with_type false answers 0 instead of the type's own (ground items).
+		[[nodiscard]] int copy_tint(const item_definition& def, int dye, int affix_id, bool with_type) const;
+		// F.8: the stored affix while hb_world still holds its row, else nullopt (the base item). Every carrier write and
+		// load reads through it, so no write names a deleted affix.
+		[[nodiscard]] std::optional<hb::shared::game::item_affix_roll> live_affix(
+			const std::optional<hb::shared::game::item_affix_roll>& roll) const;
+		// F.8: every in-memory copy whose affix row is gone becomes the base item: bags, worn, storage, mail letters,
+		// ground items and buy-back rows; returns how many. The resend and the Critical clamp follow
+		// (refresh_inventories).
+		std::size_t drop_removed_affixes();
+		// F.8, first on every content sweep whatever the items verdict: the ids the reader saw prune the catalog's,
+		// then drop_removed_affixes, and a resend is owed when a copy reverted. A pruned id queues the F.10 cleanup.
+		void apply_affix_rows(const content_build& content);
+		// F.10, at boot and on a sweep that pruned an id: one queued update per carrier clears every affix_id the
+		// catalog's rows do not hold (dead_affix_cleanup_ops), behind every write queued before it.
+		void null_dead_affix_ids();
+		// D4, F.2: one store roll for this item (the rarest-first walk over the entries its class admits); the affix
+		// only, nullopt = no affix.
+		[[nodiscard]] std::optional<hb::shared::game::item_affix_roll> roll_affix_from(
+			const affix_store_definition& store, const item_definition& def);
+		// A fresh copy's durability: full at its own maximum (a Strong copy holds more than the type's).
+		[[nodiscard]] int fresh_durability(const item_definition& def,
+		                                   const std::optional<hb::shared::game::item_affix_roll>& roll) const;
 		// Every item definition's mastery_id (HB-0489) names a row of the loaded mastery roster; false names the first
 		// that does not. The boot refuses to serve on false.
 		[[nodiscard]] bool item_masteries_resolve(std::string& fault) const;
@@ -2177,9 +2278,18 @@ namespace hb::server
 		void send_player_vitals(client_session& session);
 		// The most critical strikes a level allows (HB-0424): floor(level / levels_per_critical_strike).
 		[[nodiscard]] int critical_strike_cap(int level) const;
+		// HB-0840 E.6: the level's cap + the worn Critical affix's +N (clamped to the wire's u8). Every pool reader
+		// uses this one; equip grants nothing, the regen fills to it.
+		[[nodiscard]] int critical_strike_cap(client_session& session);
+		// Clamps the pool to the cap at once (an unequip, a break) and pushes vitals when the pool or cap moved;
+		// never touches the regen clock, so a swap hands no strike.
+		void clamp_critical_strikes(client_session& session);
 		// The minute clock: clamps to the cap, grants one when due, and pushes a vitals_update when the count or its
 		// cap differs from what the client last got.
 		void regen_critical_strikes(client_session& session, double now);
+		// HB-0840 E.6: clamps every entered critical_strikes_stale session to its cap (a Critical affix came off). On
+		// the 2 ms poll, so the pool drops as the piece comes off.
+		void settle_critical_strikes();
 		// Spend one activation of an owned item into the caller's unit: bump its usage count (held in the session)
 		// and, once it reaches max_usage, destroy one unit (a stack loses one; the last unit's row + entry go).
 		void append_item_usage(client_session& session, hb::shared::net::inventory_item& item,
@@ -2280,10 +2390,12 @@ namespace hb::server
 		// The one way an item reaches the ground (a drop or a conjured item): z-stacked and streamed, its insert
 		// appended to `unit`. Returns the instance id, or 0 at per_tile_max; a nullopt owner/durability is NULL.
 		// `color_id` is the copy's dye (HB-0603), restored on pickup; 0 = the type's own colour.
+		// HB-0840: `affix` is the copy's stored roll, written to the ground row and restored on pickup.
 		std::uint32_t spawn_ground_item(std::int64_t map_id, int x, int y, const item_definition& def,
 		                                int quantity, std::optional<int> durability,
 		                                std::optional<std::int64_t> owner_character_id, write_unit& unit,
-		                                std::uint16_t color_id = 0);
+		                                std::uint16_t color_id = 0,
+		                                const std::optional<hb::shared::game::item_affix_roll>& affix = std::nullopt);
 		// Tell every observer that already knows this item that it vanished, and forget it from their sets.
 		void broadcast_ground_item_vanished(std::uint32_t instance_id);
 
@@ -2424,9 +2536,10 @@ namespace hb::server
 			int slots_wanted = 0; // new slots the item would take: 0 beside its stack, else 1 (or one per unit)
 		};
 		// The one rule every way into the bag asks (pickup, both spell grants, shop buy, buy-back). A stacking item
-		// is ONE bag stack per item id (HB-0376): it takes the held stack's room and never a second stack.
+		// is ONE bag stack per item id (HB-0376): it takes the held stack's room and never a second stack. An
+		// `affixed` grant (HB-0840) is at most 1 unit, in a new row.
 		[[nodiscard]] bag_intake bag_intake_of(const client_session& session, const item_definition& def,
-		                                       int quantity) const;
+		                                       int quantity, bool affixed = false) const;
 		// The bag stack of this item id (the first, should legacy data hold two), or nullptr.
 		[[nodiscard]] static const hb::shared::net::inventory_item* bag_stack_of(const client_session& session,
 		                                                                        int item_id);
@@ -2900,6 +3013,8 @@ namespace hb::server
 		[[nodiscard]] const session_combat_profile& combat_profile_of(client_session& session);
 		// Builds the profile from the worn, unbroken gear, the stats, the masteries and the statuses.
 		[[nodiscard]] session_combat_profile build_combat_profile(const client_session& session) const;
+		// HB-0840: a Poisonous affix's four values as the hit path reads them.
+		[[nodiscard]] static worn_poison worn_poison_of(const effect_definition& effect);
 		// A player striking with `mastery_id`: its mastery on the cached base, plus the dash or critical bonus.
 		[[nodiscard]] attacker_profile player_attacker_profile(client_session& session, std::uint8_t attack_type,
 		                                                       int mastery_id, bool bow);
@@ -2978,8 +3093,11 @@ namespace hb::server
 		[[nodiscard]] static int ranged_raw_damage(int bow_roll, int arrow_roll, double falloff);
 		// A shot's raw damage at the click: bow roll x falloff + arrow roll, scaled by the full AGI (HB-0775), then
 		// Berserk on {arrow, physical}. A critical's bonus is the resolve's, at the impact.
+		// HB-0840: damage_bonus (the worn weapon_damage_bonus) widens the bow's own roll at both ends; dice_sides
+		// (G.6) raises its max by dice_sides x the bow's damage_dice.
 		[[nodiscard]] int roll_shot_damage(const item_definition& bow, const item_definition* arrow, int dx, int dy,
-		                                   int full_agility, double output_scale);
+		                                   int full_agility, double output_scale, int damage_bonus = 0,
+		                                   int dice_sides = 0);
 		// Fires one arrow: rolls it, spends one unit of `ammo` (invalid afterwards), wears the bow and schedules the
 		// impact arrow_impact_delay_ms from now.
 		void loose_arrow(client_session& session, const item_definition& bow, hb::shared::net::inventory_item* ammo,
@@ -3000,16 +3118,37 @@ namespace hb::server
 		// A player's swing at impact: attacker, weapon, target, reach, zone and permission asked again, then the blow
 		// (or the bolt), wear and mastery. Anything failed is a miss that trains nothing.
 		void land_player_swing(client_session& session, const pending_swing& swing, double now);
+		// HB-0840 E.8, G.5: a landed melee blow by a Poisonous weapon rolls its proc chance and poisons the
+		// target (one of the two is set) for the effect's lifetime_seconds (NULL = no expiry), each
+		// combat.weapon_poison_tick_ms tick rolling [value_min, value_max]. An already-poisoned target takes none;
+		// the target's resistance may resist it and sets the shake chance. `poison` is the swinging weapon's, read
+		// before its wear (a break never takes the blow's poison away).
+		// G.5 (1999): a target's poison resistance, 0..100: a player's Poison Resistance mastery (no item grants any
+		// yet), a creature's 0. The landing resist roll and the per-tick shake chance both read it.
+		[[nodiscard]] int poison_resistance_of(const client_session* player) const;
+		// G.5: the chance a poisoned carrier shakes it off after a tick: max(10, resistance - 10) percent.
+		[[nodiscard]] static int poison_shake_pct(int resistance);
+		static constexpr int poison_shake_floor_pct = 10;
+		static constexpr int poison_shake_offset_pct = 10;
+		void apply_weapon_poison(const client_session& session, const std::optional<worn_poison>& poison,
+		                         client_session* target_player, npc* target_npc, double now);
 		// A creature's swing at impact: the attacker and the target alive, on its map and in reach, then the blow.
 		void land_creature_swing(npc& subject, const pending_swing& swing, double now);
 		// The seconds from a player's swing request to its impact: the wind-up (game::wind_up_timing at `slow_pct`),
 		// stretched by a slowing status, never past the swing floor.
 		[[nodiscard]] double player_impact_delay_seconds(double speed_scale, double swing_floor_seconds,
-		                                                 int slow_pct) const;
+		                                                 int slow_pct, int haste_pct = no_swing_haste_pct) const;
 		// HB-0775: one swing's length in seconds, S x (1 + k) (game::wind_up_timing), before any slowing status.
-		[[nodiscard]] double player_swing_seconds(int slow_pct) const;
+		// HB-0840: S is first shortened by Agile's haste_pct (game::hasted_swing_ms, never below the floor).
+		[[nodiscard]] double player_swing_seconds(int slow_pct, int haste_pct = no_swing_haste_pct) const;
 		// The least time between two swings: the swing less attack_swing_grace_seconds, stretched by a slowing status.
-		[[nodiscard]] double player_swing_floor_seconds(double speed_scale, int slow_pct) const;
+		[[nodiscard]] double player_swing_floor_seconds(double speed_scale, int slow_pct,
+		                                                int haste_pct = no_swing_haste_pct) const;
+		// HB-0840: the worn Agile haste the attacker swings or shoots with; none on a resource strike.
+		[[nodiscard]] int swing_haste_pct_of(client_session& session);
+		// HB-0840: a full swing in ms after Agile's haste (the length an arrow's flight is timed from).
+		[[nodiscard]] int hasted_swing_ms(int haste_pct) const;
+		static constexpr int no_swing_haste_pct = 0; // no Agile affix
 		// HB-0775: how much slower the worn melee weapon swings at the full STR (game::swing_slow_pct); none
 		// bare-handed or with a bow.
 		[[nodiscard]] int swing_slow_pct_of(const client_session& session) const;
@@ -3042,8 +3181,8 @@ namespace hb::server
 		                                          int target_x, int target_y) const;
 		// A melee swing's raw damage: the worn melee weapon's roll (else the hand's) scaled by STR, the dash
 		// bonus, then Berserk. The critical bonus and every cut are the resolve's.
-		[[nodiscard]] int roll_swing_damage(const client_session& session, std::uint8_t attack_type,
-		                                    double output_scale);
+		// HB-0840: a worn weapon_damage_bonus adds to the weapon's min and max (game::affixed_damage_range).
+		[[nodiscard]] int roll_swing_damage(client_session& session, std::uint8_t attack_type, double output_scale);
 		// The source of a blow struck by a player / by a creature. Named makers rather than raw aggregate
 		// init so no call site can fill the session pointer and leave the id disagreeing with it.
 		[[nodiscard]] static health_source struck_by(client_session& attacker);
@@ -4069,7 +4208,8 @@ namespace hb::server
 		// after the end point (the fraction above, capped at the swing floor). Seconds; a slow swing (HB-0775) moves
 		// both points by its longer wind-up.
 		[[nodiscard]] double on_attack_bolt_delay_seconds(const spell_definition& spell, int reach_tiles,
-		                                                  double swing_floor_seconds, int slow_pct) const;
+		                                                  double swing_floor_seconds, int slow_pct,
+		                                                  int haste_pct = no_swing_haste_pct) const;
 		// The on-attack cast's chance: the spell's casting chance once one exists; every cast succeeds today.
 		static constexpr int on_attack_cast_chance_percent = 100;
 		// The user's rule (2026-10-18): a battle staff's critical reaches this far and adds no damage. It overrides the
@@ -4700,6 +4840,9 @@ namespace hb::server
 		// HB-0593: the chat_value packets, /createitem (bag limit, force), /removeitem (over-ask), the dropdown query's
 		// gate and the audit direction.
 		[[nodiscard]] static bool self_test_item_commands(hb::shared::db::database& world, map_service& maps);
+		// HB-0840: Agile's haste and floor, Poisonous (chance, tick band, G.5's no-reapply, shake and no expiry), copy
+		// prices, drop / pickup and sell / buy-back keeping the roll, and every new wire field.
+		[[nodiscard]] static bool self_test_affix_paths(hb::shared::db::database& world, map_service& maps);
 		// HB-0597: dyes - the use_item_on_item_request wire, a dyed bag and worn item (unit + broadcast), the refusals
 		// spending nothing, a plain use ignored, Clear back to 0 and the colour read back by the character load.
 		[[nodiscard]] static bool self_test_dyes(hb::shared::db::database& world, map_service& maps);
@@ -5309,9 +5452,12 @@ namespace hb::server
 		                  const std::function<bool(std::vector<active_status>&)>& remove);
 		// Applies a status per exclusive_group/reapply_policy to `carrier`'s list - the one apply point; false = list
 		// unchanged (a refused reapply is silent).
+		// HB-0840: magnitude_min is the tick's low end (a Poisonous weapon's value_min); it follows the magnitude a
+		// reapply keeps.
 		bool apply_status(status_carrier carrier, std::vector<active_status>& statuses,
 		                  const status_effect_definition& status, int magnitude, int duration_ms, int tick_ms,
-		                  const status_source& source, double now);
+		                  const status_source& source, double now,
+		                  int magnitude_min = hb::shared::game::status_tick_roll_min);
 		// Where a cast's status came from, and a field tick's (spells.md 4.74): a field's status names the field's
 		// caster, with the field, placing cast and spell beside it. Pure; both resolvers build from these alone.
 		[[nodiscard]] static status_source cast_status_source(const pending_cast& pending);
@@ -5615,8 +5761,6 @@ namespace hb::server
 		void deposit_town_gold(std::optional<hb::shared::game::faction> town, std::int64_t gold, write_unit& unit);
 		// The stored treasury rows into memory (load_town_treasuries' half, shared with the reload self-test).
 		void resume_town_treasuries(const hb::shared::db::row_set& rows);
-		// One unit's sell value after the city tax: what a shop pays, what repair prices from, what the cache shows.
-		[[nodiscard]] int taxed_sell_price(const item_definition& def) const;
 		// HB-0527: a faction shop opens for its own faction only, and for any character in GM mode.
 		[[nodiscard]] static bool shop_serves(const client_session& session, const shop_definition& shop);
 		// The one faction gate for every shop request (open, buy, sell, buy-back, repair): a refusal answers with the
@@ -5709,15 +5853,17 @@ namespace hb::server
 		// Each minted row arrives with `origin`; a top-up mints none. `soulbound` (HB-0502) binds what it grants: a
 		// minted row arrives bound, a topped-up stack becomes bound; a bind is never cleared here. `color_id` (HB-0603)
 		// dyes each minted row (a returning dyed copy); a top-up keeps the held stack's colour.
+		// HB-0840: `affix` mints an affixed copy (one row, never stacking); affix_copy_of builds it.
 		static int grant_item(client_session& session, const item_definition& def, int quantity, int durability,
 		                      row_id_sequence& guids, hb::shared::util::unix_seconds now, write_unit& unit,
 		                      item_origin origin = item_origin::granted, bool soulbound = false,
-		                      std::uint16_t color_id = 0);
+		                      std::uint16_t color_id = 0, const std::optional<item_affix_copy>& affix = std::nullopt);
 		// Mints up to `rows` new rows of `quantity` units (each at most the stack cap), never joining a held stack and
 		// never past the snapshot's row bound. Returns the units minted. grant_item's mint, and a multi-stack grant's.
 		static int mint_item_rows(client_session& session, const item_definition& def, int quantity, int rows,
 		                          int durability, row_id_sequence& guids, hb::shared::util::unix_seconds now,
-		                          write_unit& unit, item_origin origin, bool soulbound, std::uint16_t color_id = 0);
+		                          write_unit& unit, item_origin origin, bool soulbound, std::uint16_t color_id = 0,
+		                          const std::optional<item_affix_copy>& affix = std::nullopt);
 
 		// --- durability (.claude/design/plans/completed/shop-dialog.md, phase 2a) ---
 		// Wears one point off the equipped weapon after a landed hit; at 0 it auto-unequips.
@@ -6436,6 +6582,9 @@ namespace hb::server
 		double m_last_holiday_check_seconds = 0.0; // monotonic time of the last holiday re-evaluation (HB-0751)
 		holiday_schedule m_holidays;                // the authored windows, the GM override and the active holiday
 		bool m_cache_sweep_in_flight = false;    // a sweep job is queued on the cache reader
+		// HB-0840 W.9a: an items reload owes the inventories a resend, made AFTER the sweep's cache push so a new affix
+		// id never reaches a client before its cache row does.
+		bool m_inventory_refresh_owed = false;
 		// The hb_world fingerprint each serving catalog was loaded at; the check reloads a group whose rows moved.
 		content_fingerprints m_content_fingerprints{};
 		// Template ids already logged as gone while creatures of theirs live on: one line each, not one a check.

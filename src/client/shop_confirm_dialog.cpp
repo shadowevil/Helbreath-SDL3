@@ -104,8 +104,10 @@ namespace hb::client
 		else if (!m_spec.item.name.empty())
 		{
 			label.draw_text_centered(target,
-			                         item_text::display_name(ctx.content, m_spec.item.name),
-			                         area.x, area.width, name_y, ui_colors::shop_confirm_name);
+			                         item_text::instance_name(ctx.content, m_spec.item.name, m_spec.item.affix_id),
+			                         area.x, area.width, name_y,
+			                         item_text::copy_name_ink(ctx.content, m_spec.item.item_id, m_spec.item.color_id,
+			                                                  m_spec.item.affix_id, ui_colors::shop_confirm_name));
 		}
 
 		// the price wrapped in a box (the gold coin + the amount), centred below the name

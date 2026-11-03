@@ -39,6 +39,14 @@ namespace hb::client
 		{
 			name = std::string(hb::shared::game::chat_flag_prefix) + hb::shared::game::chat_parameter_flag_name(param);
 		}
+		else if (param.flag_only && param.value_kind != hb::shared::game::chat_value_kind::boolean)
+		{
+			// HB-0840: reachable only as its flag, so it reads as the flag and then its value, which a value_optional
+			// flag may leave out: "--store [store]", "--affix <affix>"
+			const std::string value = param.value_optional ? "[" + name + "]" : "<" + name + ">";
+			name = std::string(hb::shared::game::chat_flag_prefix) + hb::shared::game::chat_parameter_flag_name(param) +
+			       " " + value;
+		}
 		std::string label = param.is_optional ? "[" : "<";
 		label += name;
 		label += param.is_optional ? "]" : ">";
@@ -67,6 +75,7 @@ namespace hb::client
 		m_resolved = false;
 		m_values = false;
 		m_optional_fresh = false;
+		m_value_kind = hb::shared::game::chat_value_kind::text_word;
 		m_list.clear();
 		m_empty_query.clear();
 		m_empty_laid = rich_text::block{};
@@ -188,6 +197,7 @@ namespace hb::client
 		if (const auto query = chat_command_input::value_query(typed, entry); query.has_value())
 		{
 			m_optional_fresh = query->empty() && entry.parameters[current].is_optional;
+			m_value_kind = entry.parameters[current].value_kind;
 			const std::vector<std::string> earlier = chat_command_input::finished_arguments(typed, entry);
 			values = chat_command_input::value_candidates(entry.parameters[current], from.values, *query, entry.id,
 			                                              earlier);
@@ -374,6 +384,19 @@ namespace hb::client
 		return !listed.header && (!m_resolved || listed.is_value);
 	}
 
+	bool command_palette::typed_value_resolves(std::string_view word) const
+	{
+		std::vector<std::string> values;
+		for (const row& listed : m_rows)
+		{
+			if (listed.is_value)
+			{
+				values.push_back(listed.invoker);
+			}
+		}
+		return chat_command_input::value_already_typed(word, m_value_kind, values);
+	}
+
 	bool command_palette::handle_key(key_code key, std::string_view typed, std::optional<std::string>& picked)
 	{
 		picked.reset();
@@ -401,13 +424,9 @@ namespace hb::client
 				return false; // HB-0593: no word typed for an optional parameter: Enter sends, Tab still inserts
 			}
 			const row& pick = m_rows[static_cast<std::size_t>(selected)];
-			if (pick.is_value && key == key_code::enter)
+			if (pick.is_value && key == key_code::enter && typed_value_resolves(last_word(typed)))
 			{
-				const std::string_view word = last_word(typed);
-				if (word.size() == pick.invoker.size() && word_prefixes_value(word, pick.invoker))
-				{
-					return false; // the value is already typed in full: Enter sends
-				}
+				return false; // the value is already typed in full: Enter sends it as typed
 			}
 			picked = picked_line(selected, typed);
 			return true;

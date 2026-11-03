@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cstddef>
 #include <functional>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -60,7 +61,13 @@ namespace hb::server
 		// An update or remove that must match a row, or the database refuses it (and an atomic unit with it): a
 		// guarded write meeting no row is stale (HB-0605). Not asked of a replay, which may meet its own landed work.
 		bool must_match = false;
+		// An update only (HB-0840 F.10): the condition AND this column set AND outside its list.
+		std::optional<hb::shared::db::not_one_of> excluded;
 	};
+
+	// An update or remove by its condition (an update's exclusion included) on `view`: rows matched, or -1. An
+	// exclusion update that matched rows logs the count.
+	[[nodiscard]] std::int64_t execute_conditioned(hb::shared::db::database& view, const write_op& op);
 
 	// One row of `shape` as a statement; std::invalid_argument when the value count is not the shape's width or
 	// the kind is neither insert nor overwrite.

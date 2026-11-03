@@ -47,7 +47,9 @@ _Entry of the UI kit index (`../ui-kit.md`, sect. 14). Read before using a colou
 
 ## API
 
-- `ui_colors.h`: `namespace hb::client::ui_colors` constants, all `constexpr color`.
+- `ui_colors.h`: `namespace hb::client::ui_colors` constants, all `constexpr color`; HB-0840's one factor for item
+  names, `item_name_pale_factor`, which `ui_math.h` `pale_toward_white(color, factor)` takes (an HSV shift to
+  white, hue kept, saturation x (1 - factor), value raised toward full).
 - `screen.h`: `screen_context` fields `font_*`, `dialog_font_*`; `general_button_faces()`, `dialog_button_faces()`.
 - `font_cache.h`: `pin(font_face, logical_height, font_density)`.
 - `ui_icons.h`: `ui_icons::info`, `lock`, `close`, `check`, `check_box`, `check_box_outline_blank`, `send`, `mail`,
@@ -95,3 +97,26 @@ font's address can reuse a stale width. One value: keep a `face_stamp` beside it
 starts over at its cap). Never store a reference from `font_cache::at()`; fetch it at draw.
 `rich_text::ink_open(color)` + `rich_text::ink_close` colour a template slot in an exact kit colour from code (the
 return pill wraps its count in `gold_title` that way, whatever the lang entry carries).
+
+## Item copy names and their ink (HB-0840)
+
+User, 2026-11-03: the item NAME "should reflect a lighter version of the item coloring that would be applied if any",
+by a "Saturation shift to white", "Everywhere it shows". Every surface that names an item COPY (not a type) takes both
+helpers; never compose a name or pale a tint by hand.
+
+- `item_text::instance_name(content, internal_name, affix_id)`: the type's display name joined with the affix's
+  `loc_affix` name (`item_text::affix_name`: `affix.<attribute>.name`, one per affix attribute for every version,
+  G.10 / decision #2; the attribute's raw internal name until delivered) through lang.json `item.name.with_prefix` / `item.name.with_suffix`; affix 0
+  or an uncached one gives the bare name. Plain text. The templates are positional, `{0}` the item and `{1}` the
+  affix (`lang::format`). Memoised per (affix, item) until loc_item / affixes / loc_affix change, so a per-frame
+  call is a lookup.
+- `item_text::copy_name_ink(content, item_id, dye_id, affix_id, plain)`: the copy's resolved tint
+  (`item_art::color_of_copy`: dye > affix > type, the affix only on a weapon, melee or ranged: shared
+  `affix_tints`) as a pale ink, `plain` when untinted. `name_ink(item_color, plain)`
+  takes a tint already resolved (a ground or worn piece: `color_of_piece`); `tint_name_ink(item_color)` returns it
+  empty when untinted, for a name set inside a line of another ink (an argument ink: `status_feed::push_inked`,
+  `yes_no_dialog::set_message`). The inks are memoised per palette entry until the palette changes.
+- `appearance::swatch_of(palette_tint)`: the flat colour a palette tint reads as (an add row's offsets over mid grey);
+  the dye swatch and the name ink both use it.
+- Users: the item tooltip title, `item_row` (shop wares, buy-back), the shop repair slot and confirm, the ground
+  labels, the pickup and "not ready" feed lines, the drop prompt.

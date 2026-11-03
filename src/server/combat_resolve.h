@@ -70,6 +70,9 @@ namespace hb::server
 		location_values defense_percent{}; // defense_percent_bonus counting at each location
 		location_values flat_bonus{};      // defense_bonus counting at each location
 		int absorb_pct = 0;                // item + status, capped
+		// HB-0840 G.7: physical_absorb_location (Absorption) at each location, added to absorb_pct where the blow
+		// lands, each capped at game::location_absorb_cap
+		location_values absorb_location{};
 		int creature_defense = 0;          // a creature's flat cut (its column)
 		bool has_locations = false;        // false = a creature: no location roll
 	};

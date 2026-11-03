@@ -66,6 +66,90 @@ namespace hb::server
 			return def;
 		}
 
+		// HB-0840 F.5: /createitem with its two affix flags, as 0191 defines them
+		game::chat_command_def create_item_affix_def()
+		{
+			game::chat_command_def def = create_item_def();
+			game::chat_command_parameter_def store{4, game::chat_value_kind::unsigned_integer, true, game::gm_role_level,
+			                                       "chatcmd.item_create.param.store", ""};
+			store.value_optional = true;
+			store.flag_only = true;
+			game::chat_command_parameter_def affix{5, game::chat_value_kind::affix_ref, true, game::gm_role_level,
+			                                       "chatcmd.item_create.param.affix", ""};
+			affix.flag_only = true;
+			def.parameters.push_back(store);
+			def.parameters.push_back(affix);
+			return def;
+		}
+
+		// E.14 parser changes: a value_optional flag alone or with a fitting value, flag_only never bound by a plain
+		// word, --affix as an affix_ref (F.5; parsed as item_ref) and the W.11 flags byte.
+		void check_affix_parser(hb::shared::util::self_test_checks& check)
+		{
+			constexpr std::size_t store_at = 4;
+			constexpr std::size_t affix_at = 5;
+			constexpr std::size_t player_at = 2;
+			constexpr std::size_t force_at = 3;
+			constexpr std::size_t amount_at = 1;
+			const game::chat_command_def def = create_item_affix_def();
+			std::vector<game::parsed_argument> args;
+			const auto parse = [&def, &args](std::vector<std::string> words)
+			{
+				args.clear();
+				return game::validate_chat_command(words, def, game::gm_role_level, args).code;
+			};
+			const auto stands_alone = [&args]()
+			{ return game::has_argument(args, store_at) && !args[store_at].has_value; };
+			check(parse({"dagger", "--store"}) == net::chat_command_notice::ok && stands_alone(),
+			      "affix parser: --store alone is present with no value");
+			check(parse({"dagger", "--store", "3"}) == net::chat_command_notice::ok && game::has_argument(args, store_at) &&
+			          args[store_at].has_value && args[store_at].number == 3 && !game::has_argument(args, amount_at),
+			      "affix parser: --store 3 reads 3 as the store, never the amount");
+			check(parse({"dagger", "--store", "--player", "Bob"}) == net::chat_command_notice::ok && stands_alone() &&
+			          game::has_argument(args, player_at) && args[player_at].text == "Bob",
+			      "affix parser: --store --player Bob gives a bare store and the player Bob");
+			// plain words fill item, amount, player in order: a non-integer never binds to --store
+			const std::vector<std::string> store_word = {"dagger", "--store", "Bob"};
+			std::vector<game::parsed_argument> unused_args;
+			const game::chat_command_parse_result word_after =
+				game::validate_chat_command(store_word, def, game::gm_role_level, unused_args);
+			check(word_after.code == net::chat_command_notice::bad_value &&
+			          word_after.notice_arguments ==
+			              std::vector<std::string>{"chatcmd.item_create.param.amount", "Bob"},
+			      "affix parser: --store Bob leaves Bob a plain word, so it is a bad amount");
+			check(parse({"dagger", "--store", "--force"}) == net::chat_command_notice::ok && stands_alone() &&
+			          game::has_argument(args, force_at) && args[force_at].number == 1,
+			      "affix parser: --store before another flag stands alone");
+			check(parse({"dagger", "2", "--store"}) == net::chat_command_notice::ok && stands_alone() &&
+			          args[amount_at].number == 2,
+			      "affix parser: --store as the last word stands alone");
+			check(parse({"dagger", "--affix", "sharp"}) == net::chat_command_notice::ok &&
+			          game::has_argument(args, affix_at) && args[affix_at].text == "sharp" &&
+			          parse({"dagger", "--affix", "7"}) == net::chat_command_notice::ok,
+			      "affix parser: --affix takes an affix name or id");
+			check(parse({"dagger", "--affix", "poisonous:30"}) == net::chat_command_notice::bad_value &&
+			          parse({"dagger", "--affix", "Sharp"}) == net::chat_command_notice::bad_value,
+			      "affix parser: an affix with values or an uppercase name is refused (F.5: affixes are fixed)");
+			check(parse({"dagger", "--affix"}) == net::chat_command_notice::bad_value,
+			      "affix parser: --affix without its value is refused (only --store may stand alone)");
+			check(parse({"dagger", "1", "Bob", "4"}) == net::chat_command_notice::too_many_arguments,
+			      "affix parser: a fourth plain word never binds to a flag_only parameter");
+			constexpr std::uint8_t affix_ref_wire = 11; // the value the hb_world rows and the client carry
+			check(game::last_chat_value_kind == static_cast<std::uint8_t>(game::chat_value_kind::affix_ref) &&
+			          static_cast<std::uint8_t>(game::chat_value_kind::affix_ref) == affix_ref_wire,
+			      "affix parser: affix_ref is value kind 11, the last kind");
+			const std::vector<std::uint8_t> blob = game::serialize_chat_commands_blob(std::span(&def, 1), game::gm_role_level);
+			const std::optional<std::vector<game::chat_command_def>> back = game::parse_chat_commands_blob(blob);
+			const bool flags_back =
+				back.has_value() && back->size() == 1 && back->front().parameters.size() == def.parameters.size() &&
+				back->front().parameters[store_at].value_optional && back->front().parameters[store_at].flag_only &&
+				back->front().parameters[store_at].is_optional && back->front().parameters[affix_at].flag_only &&
+				!back->front().parameters[affix_at].value_optional &&
+				back->front().parameters[affix_at].value_kind == game::chat_value_kind::affix_ref &&
+				!back->front().parameters[force_at].flag_only && !back->front().parameters[0].is_optional;
+			check(flags_back, "affix parser: the blob's flags byte carries optional, value_optional and flag_only");
+		}
+
 		bool all_direction(const chat_command_result& result, chat_command_item_direction direction)
 		{
 			return std::ranges::all_of(result.created_items, [direction](const auto& item)
@@ -146,6 +230,7 @@ namespace hb::server
 	{
 		hb::shared::util::self_test_checks check;
 		check_value_wire(check);
+		check_affix_parser(check);
 
 		constexpr int field_half = 4;
 		constexpr std::uint32_t gm_object = 0x7F000121;
@@ -186,7 +271,7 @@ namespace hb::server
 			return check.ok();
 		}
 		world_runtime& sim = *rig.sim;
-		constexpr std::size_t sessions = 3;
+		constexpr std::size_t sessions = 5; // the HB-0840 affix target and Critical wearer are the fourth and fifth
 		sim.m_clients.reserve(sessions);
 		client_session& gm =
 			sim.self_test_enter_player(gm_object, gm_character, field->identity, field->centre.x, field->centre.y);
@@ -420,6 +505,345 @@ namespace hb::server
 		const int forced_stacks = give(forced_ask, true);
 		check(forced_stacks == forced_ask && grant_rows.size() == 3 && sim.bag_slots_used(stacker) == bag_limit + 2,
 		      "item grants: force at the limit tops up the held part stack, then adds new stacks under the ceiling");
+
+		// HB-0840 F.5: /createitem --store / --affix over hand-built rows, ids past anything seeded
+		item_service& items = rig.items;
+		const int stacking_item_id = stacking->id;
+		constexpr int blade_id = 908400;
+		constexpr int storeless_id = 908401;
+		constexpr int sharp_id = 60840;
+		constexpr int plate_id = 60841;
+		constexpr int certain_store_id = 60840;
+		constexpr int armor_store_id = 60841;
+		constexpr int certain = game::affix_roll_chance_scale; // 1.0: always rolls
+		constexpr int blade_durability = 100;
+		constexpr std::uint32_t affixer_object = 0x7F000124;
+		constexpr std::int64_t affixer_character = 9124;
+		constexpr int sharp_bonus = 2;
+		constexpr int sharp_effect_id = 908440;
+		constexpr int plate_effect_id = 908441;
+		constexpr int poisonous_effect_id = 908445;
+		constexpr int agile_effect_id = 908446;
+		constexpr int ancient_effect_id = 908447;
+		constexpr int poison_tick = 1;
+
+		// F.9: each test affix acts through its own effect row (ids past anything seeded)
+		const auto own_effect = [&items](int effect_id, game::item_effect kind, int value)
+		{
+			effect_definition effect;
+			effect.id = effect_id;
+			effect.kind = static_cast<int>(kind);
+			effect.trigger = static_cast<int>(game::affix_trigger_of(kind));
+			effect.value_min = value;
+			effect.value_max = value;
+			items.self_test_define_effect(effect);
+			return effect_id;
+		};
+		affix_definition sharp;
+		sharp.id = sharp_id;
+		sharp.internal_name = "hb0840_sharp";
+		sharp.affix_kind = static_cast<int>(game::affix_kind::prefix);
+		sharp.item_classes = static_cast<int>(game::affix_item_class::weapon);
+		sharp.effect_ids[0] = own_effect(sharp_effect_id, game::item_effect::weapon_damage_bonus, sharp_bonus);
+		affix_definition plate = sharp;
+		plate.id = plate_id;
+		plate.internal_name = "hb0840_plate";
+		plate.item_classes = static_cast<int>(game::affix_item_class::armor);
+		plate.effect_ids[0] = own_effect(plate_effect_id, game::item_effect::defense_bonus, sharp_bonus);
+		items.self_test_define_affix(sharp);
+		items.self_test_define_affix(plate);
+		items.self_test_define_affix_store({.id = certain_store_id, .internal_name = "hb0840_certain",
+		                                    .entries = {{.affix_id = sharp_id, .chance = certain}}});
+		items.self_test_define_affix_store({.id = armor_store_id, .internal_name = "hb0840_armor",
+		                                    .entries = {{.affix_id = plate_id, .chance = certain}}});
+		item_definition blade;
+		blade.id = blade_id;
+		blade.item_name = "hb0840_blade";
+		blade.item_type = static_cast<int>(game::item_type::weapon);
+		blade.max_stack = 1;
+		blade.max_durability = blade_durability;
+		blade.affix_store_id = certain_store_id;
+		item_definition storeless = blade;
+		storeless.id = storeless_id;
+		storeless.item_name = "hb0840_storeless";
+		storeless.affix_store_id = 0;
+		items.self_test_define(blade);
+		items.self_test_define(storeless);
+
+		client_session& affixer = sim.self_test_enter_player(affixer_object, affixer_character, field->identity,
+		                                                     field->centre.x, field->centre.y + 1);
+		affixer.name = "Affixer";
+		sim.m_ground.inventory_item_max = bag_limit;
+		const game::chat_command_def affix_def = create_item_affix_def();
+		const std::string blade_ref = std::to_string(blade_id);
+		const auto refused = [&run, &create, &affix_def](std::vector<std::string> words, std::string_view key)
+		{
+			const chat_command_result result = run(create, affix_def, std::move(words));
+			return result.code == net::chat_command_notice::command_failed && !result.args.empty() &&
+			       result.args[0] == key;
+		};
+		const auto refused_with = [&run, &create, &affix_def](std::vector<std::string> words,
+		                                                std::vector<std::string> expected)
+		{
+			const chat_command_result result = run(create, affix_def, std::move(words));
+			return result.code == net::chat_command_notice::command_failed && result.args == expected;
+		};
+		check(refused({blade_ref, "--store", "--affix", "hb0840_sharp"}, "chatcmd.item_create.fail.store_and_affix"),
+		      "createitem affix: --store with --affix is refused");
+		check(refused_with({std::to_string(stacking_item_id), "--store"},
+		                   {"chatcmd.item_create.fail.item_class", items.definition_of(stacking_item_id)->item_name}) &&
+		          refused_with({std::to_string(storeless_id), "--store"},
+		                       {"chatcmd.item_create.fail.no_store", "hb0840_storeless"}),
+		      "createitem affix: a stacking item, and a bare --store on an item with no store, are refused by name");
+		check(refused_with({blade_ref, "--store", "60999"}, {"chatcmd.item_create.fail.store", "60999"}) &&
+		          refused_with({blade_ref, "--store", std::to_string(armor_store_id)},
+		                       {"chatcmd.item_create.fail.store_item", "hb0840_armor", "hb0840_blade"}),
+		      "createitem affix: an unknown store, and a store with nothing the item admits, are refused");
+		check(refused_with({blade_ref, "--affix", "no_such_affix"},
+		                   {"chatcmd.item_create.fail.affix", "no_such_affix"}) &&
+		          refused_with({blade_ref, "--affix", "hb0840_plate"},
+		                       {"chatcmd.item_create.fail.affix_item", "hb0840_plate", "hb0840_blade"}),
+		      "createitem affix: an unknown affix, and one the item's class excludes, are refused");
+		check(affixer.inventory.empty(), "createitem affix: no refusal granted anything");
+
+		const auto sharp_rows = [&affixer]()
+		{
+			return std::ranges::count_if(affixer.inventory, [](const net::inventory_item& owned)
+			                             { return owned.affix.affix_id == sharp_id; });
+		};
+		const chat_command_result stored = run(create, affix_def, {blade_ref, "2", "affixer", "--store"});
+		const bool audited =
+			stored.created_items.size() == 2 &&
+			std::ranges::all_of(stored.created_items, [](const auto& item) { return item.affix_id == sharp_id; });
+		// the notice names the player as typed (resolve_command_target)
+		const std::vector<std::string> store_notice = {"chatcmd.item_create.ok_store", "2", "hb0840_blade", "2",
+		                                               "affixer"};
+		check(stored.code == net::chat_command_notice::ok && stored.args == store_notice && sharp_rows() == 2 &&
+		          affixer.item_affixes.size() == 2 && audited,
+		      "createitem affix: --store rolls each copy into its own row and reports how many rolled");
+		const chat_command_result placed =
+			run(create, affix_def, {blade_ref, "1", "affixer", "--affix", std::to_string(sharp_id)});
+		const std::vector<std::string> affix_notice = {"chatcmd.item_create.ok_affix", "1", "hb0840_blade",
+		                                               "hb0840_sharp", "affixer"};
+		check(placed.code == net::chat_command_notice::ok && placed.args == affix_notice && sharp_rows() == 3,
+		      "createitem affix: --affix <id> places that affix, named in the notice");
+		const chat_command_result plain = run(create, affix_def, {blade_ref, "1", "affixer"});
+		check(plain.code == net::chat_command_notice::ok && plain.args.size() == 4 &&
+		          plain.args[0] == "chatcmd.item_create.ok" && sharp_rows() == 3 && affixer.item_affixes.size() == 3 &&
+		          affixer.inventory.size() == static_cast<std::size_t>(bag_limit),
+		      "createitem affix: no flag grants a plain copy (D4: no roll)");
+		// E.2 (user, 2026-11-03): a bow is ranged; Poisonous is melee only, the damage and speed affixes take a bow too
+		constexpr int bow_id = 908403;
+		constexpr int bow_ammo = 1; // any ammo sub-type: the weapon fires something
+		constexpr int bow_poison_id = 60845;
+		constexpr int bow_agile_id = 60846;
+		constexpr int bow_ancient_id = 60847;
+		constexpr int agile_haste = 10;
+		const int both_weapons = static_cast<int>(game::affix_item_class::weapon) |
+		                         static_cast<int>(game::affix_item_class::ranged);
+		item_definition bow = blade;
+		bow.id = bow_id;
+		bow.item_name = "hb0840_bow";
+		bow.ammo_sub_type = bow_ammo;
+		bow.affix_store_id = 0;
+		items.self_test_define(bow);
+		affix_definition poisonous = sharp;
+		poisonous.id = bow_poison_id;
+		poisonous.internal_name = "hb0840_poisonous";
+		poisonous.item_classes = game::affix_kind_classes(game::item_effect::poison_on_hit);
+		poisonous.effect_ids[0] = own_effect(poisonous_effect_id, game::item_effect::poison_on_hit, poison_tick);
+		affix_definition agile = sharp;
+		agile.id = bow_agile_id;
+		agile.internal_name = "hb0840_agile";
+		agile.item_classes = both_weapons;
+		agile.effect_ids[0] = own_effect(agile_effect_id, game::item_effect::attack_speed_percent, agile_haste);
+		affix_definition ancient = sharp;
+		ancient.id = bow_ancient_id;
+		ancient.internal_name = "hb0840_ancient";
+		ancient.item_classes = both_weapons;
+		ancient.effect_ids[0] = own_effect(ancient_effect_id, game::item_effect::weapon_damage_bonus, sharp_bonus);
+		items.self_test_define_affix(poisonous);
+		items.self_test_define_affix(agile);
+		items.self_test_define_affix(ancient);
+		const auto bow_request = [&affix_def, &items, &bow](std::string affix_name)
+		{
+			std::vector<game::parsed_argument> parsed;
+			const std::vector<std::string> words = {"hb0840_bow", "--affix", std::move(affix_name)};
+			if (game::validate_chat_command(words, affix_def, game::gm_role_level, parsed).code !=
+			    net::chat_command_notice::ok)
+			{
+				return std::vector<std::string>{"parse"};
+			}
+			affix_grant plan;
+			return chat_commands::cmd_create_item::check_affix_request(items, bow, parsed, plan);
+		};
+		check(item_service::affix_class_of(bow) == game::affix_item_class::ranged &&
+		          item_service::affix_class_of(blade) == game::affix_item_class::weapon,
+		      "createitem affix: a bow is the ranged class, a blade the melee one");
+		check(bow_request("hb0840_poisonous") ==
+		              std::vector<std::string>{"chatcmd.item_create.fail.affix_item", "hb0840_poisonous", "hb0840_bow"} &&
+		          bow_request("hb0840_agile").empty() && bow_request("hb0840_ancient").empty(),
+		      "createitem affix: --affix poisonous on a bow is refused; Agile and Ancient on a bow are accepted");
+		const affix_store_definition poison_store{.id = 0, .internal_name = "hb0840_poison_only",
+		                                          .entries = {{.affix_id = bow_poison_id, .chance = certain}}};
+		const std::optional<game::item_affix_roll> bow_roll = sim.roll_affix_from(poison_store, bow);
+		const std::optional<game::item_affix_roll> blade_roll = sim.roll_affix_from(poison_store, blade);
+		check(!bow_roll.has_value() && blade_roll.has_value() &&
+		          *blade_roll == game::item_affix_roll{.affix_id = bow_poison_id},
+		      "createitem affix: a store roll never gives Poisonous to a bow, and always to a blade at 1.0; the copy "
+		      "holds the affix and nothing else (F.2)");
+
+		const write_unit affix_audit = chat_command_audit_unit(
+			affixer, net::chat_command_request{}, chat_commands::chat_command_reason::ok, stored, audit_log_id + 2);
+		const bool audit_affix =
+			affix_audit.ops.size() == 3 &&
+			std::all_of(affix_audit.ops.begin() + 1, affix_audit.ops.end(), [](const write_op& op)
+		{
+			const auto found = op.values.find("affix_id");
+			return found != op.values.end() && std::holds_alternative<std::int64_t>(found->second) &&
+			       std::get<std::int64_t>(found->second) == sharp_id;
+		});
+		check(audit_affix, "createitem affix: the audit rows carry each copy's affix_id");
+
+		// HB-0840 E.6 Critical max+N: equipping grants no strike and leaves the clock, the regen fills to cap+N, a
+		// swap between two Critical weapons keeps the count, and taking one off clamps to the level cap.
+		const item_definition* weapon = nullptr;
+		for (const auto& [id, def] : items.definitions())
+		{
+			const bool wieldable = def.item_type == static_cast<int>(game::item_type::weapon) && def.max_stack == 1 &&
+			                       def.equip_position != static_cast<int>(game::equip_position::none);
+			if (wieldable && (weapon == nullptr || def.id < weapon->id))
+			{
+				weapon = &def;
+			}
+		}
+		check(weapon != nullptr, "critical affix: the catalog holds a wieldable weapon");
+		if (weapon == nullptr)
+		{
+			return check.ok();
+		}
+		constexpr int keen_id = 60842;
+		constexpr int keen_bonus = 2;
+		constexpr int keen_blade_id = 908402;
+		constexpr std::uint32_t wearer_object = 0x7F000125;
+		constexpr std::int64_t wearer_character = 9125;
+		constexpr int wearer_level = 35; // a level cap of 3 (one strike per 10 levels)
+		constexpr int level_cap = 3;
+		constexpr double clock_at = 5000.0;
+		affix_definition keen = sharp;
+		keen.id = keen_id;
+		keen.internal_name = "hb0840_keen";
+		constexpr int keen_effect_id = 908442;
+		keen.effect_ids[0] = own_effect(keen_effect_id, game::item_effect::critical_strike_capacity, keen_bonus);
+		items.self_test_define_affix(keen);
+		item_definition keen_blade = *weapon;
+		keen_blade.id = keen_blade_id;
+		keen_blade.item_name = "hb0840_keen_blade";
+		keen_blade.required_level = 0;
+		keen_blade.required_str = 0;
+		keen_blade.required_dex = 0;
+		keen_blade.required_spi = 0;
+		keen_blade.required_agi = 0;
+		keen_blade.required_vit = 0;
+		keen_blade.required_int = 0;
+		keen_blade.required_mag = 0;
+		keen_blade.faction_restriction = 0;
+		keen_blade.sex_restriction = 0;
+		keen_blade.unique_equipped_limit = 0;
+		keen_blade.affix_store_id = 0;
+		keen_blade.max_durability = blade_durability;
+		items.self_test_define(keen_blade);
+
+		client_session& wearer = sim.self_test_enter_player(wearer_object, wearer_character, field->identity,
+		                                                    field->centre.x - 1, field->centre.y + 1);
+		wearer.stats.level = wearer_level;
+		std::vector<item_row_change> keen_rows;
+		const int keen_granted =
+			sim.give_affixed_item(wearer_character, keen_blade_id, 2, false, affix_grant{.affix = &keen}, keen_rows);
+		check(keen_granted == 2 && keen_rows.size() == 2 && keen_rows[0].affix_id == keen_id &&
+		          keen_rows[1].affix_id == keen_id,
+		      "critical affix: two Critical copies are granted");
+		if (keen_rows.size() != 2)
+		{
+			return check.ok();
+		}
+		const auto first_guid = static_cast<std::uint64_t>(keen_rows[0].guid);
+		const auto second_guid = static_cast<std::uint64_t>(keen_rows[1].guid);
+		wearer.critical_strikes = level_cap;
+		wearer.next_critical_strike_seconds = clock_at;
+		sim.handle_equip(wearer, net::equip_request{.guid = first_guid});
+		const bool equipped_quiet = sim.critical_strike_cap(wearer) == level_cap + keen_bonus &&
+		                            wearer.critical_strikes == level_cap &&
+		                            wearer.next_critical_strike_seconds == clock_at;
+		for (int tick = 0; tick < keen_bonus + 1; ++tick)
+		{
+			wearer.next_critical_strike_seconds = clock_at;
+			sim.regen_critical_strikes(wearer, clock_at);
+		}
+		const bool filled = wearer.critical_strikes == level_cap + keen_bonus;
+		check(equipped_quiet && filled,
+		      "critical affix: equipping grants nothing and leaves the clock; the regen fills to the cap + N");
+		sim.handle_equip(wearer, net::equip_request{.guid = second_guid}); // displaces the first
+		sim.settle_critical_strikes();
+		const auto worn = [&wearer](std::uint64_t guid)
+		{
+			const auto found = find_inventory_item(wearer, guid);
+			return found != wearer.inventory.end() && found->location == location_equipped;
+		};
+		check(worn(second_guid) && !worn(first_guid) && wearer.critical_strikes == level_cap + keen_bonus,
+		      "critical affix: a swap between two Critical weapons keeps the count");
+		// F.3 / F.7: an items reload that edits the affix's effect row reaches the worn copy, the profile and the pool
+		constexpr int rebalanced_bonus = 1;
+		static_cast<void>(own_effect(keen_effect_id, game::item_effect::critical_strike_capacity, rebalanced_bonus));
+		sim.refresh_inventories();
+		const auto worn_row = find_inventory_item(wearer, second_guid);
+		check(worn_row != wearer.inventory.end() && worn_row->affix.affix_id == keen_id &&
+		          sim.critical_strike_cap(wearer) == level_cap + rebalanced_bonus &&
+		          wearer.critical_strikes == level_cap + rebalanced_bonus,
+		      "critical affix: a reload lowering the effect's value reaches the worn copy and clamps the pool to the new "
+		      "cap");
+		sim.handle_unequip(wearer, net::unequip_request{.guid = second_guid});
+		const bool clamped_on_poll = wearer.critical_strikes_stale;
+		sim.settle_critical_strikes();
+		check(clamped_on_poll && !worn(second_guid) && wearer.critical_strikes == level_cap &&
+		          sim.critical_strike_cap(wearer) == level_cap && !wearer.critical_strikes_stale,
+		      "critical affix: taking it off clamps to the level cap on the same poll");
+
+		// F.8: the affix's row is deleted and a reload drops it: the worn copy becomes the base item, the pool clamps,
+		// and a later drop inserts its ground row with a NULL affix_id
+		sim.handle_equip(wearer, net::equip_request{.guid = first_guid});
+		for (int tick = 0; tick < rebalanced_bonus + 1; ++tick)
+		{
+			wearer.next_critical_strike_seconds = clock_at;
+			sim.regen_critical_strikes(wearer, clock_at);
+		}
+		const bool refilled = worn(first_guid) && wearer.critical_strikes == level_cap + rebalanced_bonus;
+		items.forget_affix(keen_id);
+		sim.drop_removed_affixes();
+		sim.refresh_inventories();
+		const auto base_row = find_inventory_item(wearer, first_guid);
+		check(refilled && base_row != wearer.inventory.end() && base_row->affix.affix_id == 0 &&
+		          base_row->unit_value == 0 && !wearer.item_affixes.contains(first_guid) &&
+		          !wearer.item_affixes.contains(second_guid) && sim.critical_strike_cap(wearer) == level_cap &&
+		          wearer.critical_strikes == level_cap,
+		      "affix removal: a reload dropping a worn affix reverts the copy to the base item and clamps Critical");
+		sim.handle_unequip(wearer, net::unequip_request{.guid = first_guid});
+		sim.handle_drop(wearer, net::drop_item_request{.guid = first_guid, .quantity = 1});
+		const hb::shared::db::value keen_item{static_cast<std::int64_t>(keen_blade_id)};
+		bool null_affix_insert = false;
+		for (const write_unit& unit : rig.writer.self_test_outgoing_units())
+		{
+			for (const write_op& op : unit.ops)
+			{
+				const auto affix = op.values.find("affix_id");
+				const auto item = op.values.find("item_id");
+				null_affix_insert |= unit.label == unit_drop && op.kind == write_kind::insert &&
+				                     item != op.values.end() && item->second == keen_item &&
+				                     affix != op.values.end() &&
+				                     std::holds_alternative<std::nullptr_t>(affix->second);
+			}
+		}
+		check(null_affix_insert, "affix removal: a reverted copy dropped afterwards inserts a NULL affix_id");
 		return check.ok();
 	}
 

@@ -170,13 +170,14 @@ gotchas.
 | "Back to newest" pill (rich-text label, `set_text(template, arguments)`) | `return_pill` | `ui_return_pill.h` | [chat-pieces](ui-kit/chat-pieces.md) |
 | Resize grip | `draw_resize_grip`, `resize_drag` | `ui_resize_grip.h` | [resize-grip](ui-kit/resize-grip.md) |
 | Yes / No popup | `yes_no_dialog` | `yes_no_dialog.h` | [popups](ui-kit/popups.md) |
-| A popup's message and button-row layout (every notice, confirm and waiting popup) | `message_popup_body` (`fit`, `content_height`, `button_row_y`, `draw`) | `ui_message_popup.h` | [popups](ui-kit/popups.md) |
-| Formatted text, wrap, measure | `rich_text::make` / `layout` / `draw` / `paragraph` (`laid`), `draw_centred_in`, `unwrapped_width` | `rich_text.h` | [rich-text](ui-kit/rich-text.md) |
+| A popup's message and button-row layout (every notice, confirm and waiting popup; arguments may carry inks) | `message_popup_body` (`fit`, `content_height`, `button_row_y`, `draw`) | `ui_message_popup.h` | [popups](ui-kit/popups.md) |
+| Formatted text, wrap, measure; template arguments in their own inks | `rich_text::make` / `layout` / `draw` / `paragraph` (`laid`), `draw_centred_in`, `unwrapped_width`, `parse(text, args, argument_inks)`, `template_text::argument_inks` | `rich_text.h` | [rich-text](ui-kit/rich-text.md) |
 | A lang template with arguments (`{}` in order, `{N}` by index); the shared "a / b" form (key `world.fraction`), cached for per-frame use | `lang::format`, `lang::fill`, `lang::fraction`, `lang::fraction_text` | `lang.h` | [rich-text](ui-kit/rich-text.md) |
 | Typewriter reveal timing and its caret (NPC dialogue) | `ui_typewriter` (`draw_caret`) | `ui_typewriter.h` | [rich-text](ui-kit/rich-text.md) |
 | Measure-once memo: a text-derived value (width, fitted cut, laid row) per face bake; one cached measurement's bake stamp | `text_memo<T>`, `face_stamp`, `font::generation()` | `ui_text_memo.h`, `font.h` | [colours-fonts-and-icons](ui-kit/colours-fonts-and-icons.md) |
 | Scaled lengths, pixel rounding, alpha strength, a picture fitted into a box | `scaled_length`, `scaled_offset`, `round_px`, `with_alpha`, `fit_inside` | `ui_math.h` | [colours-fonts-and-icons](ui-kit/colours-fonts-and-icons.md) |
-| Status notices | `status_feed::push` | `status_feed.h` (HB-0480) | [status-feed](ui-kit/status-feed.md) |
+| Status notices (one argument in its own ink: `push_inked`) | `status_feed::push`, `push_inked` | `status_feed.h` (HB-0480) | [status-feed](ui-kit/status-feed.md) |
+| An item COPY's name (type + affix) and its ink (a pale version of the copy's tint, dye > affix > type; every surface naming a copy) | `item_text::instance_name`, `copy_name_ink`, `name_ink`, `tint_name_ink`; `item_art::color_of_copy`; `pale_toward_white` (`ui_math.h`), `ui_colors::item_name_pale_factor`; `appearance::swatch_of` | `item_text.h`, `item_art.h`, `ui_math.h`, `ui_colors.h`, `appearance_colors.h` | [colours-fonts-and-icons](ui-kit/colours-fonts-and-icons.md#item-copy-names-and-their-ink-hb-0840) |
 | Glyph icons (baked set) | `ui_icons::*` | `ui_icons.h` | [colours-fonts-and-icons](ui-kit/colours-fonts-and-icons.md) |
 | Colours (neutral names + semantic aliases, `at_alpha`) | `ui_colors::*` | `ui_colors.h` | [colours-fonts-and-icons](ui-kit/colours-fonts-and-icons.md) |
 | The kit text shadow (three taps, one logical px): logical, scaled and 1:1 output-pixel runs | `font::draw_text_shadowed`, `draw_text_scaled_shadowed`, `draw_text_pixels_shadowed` | `font.h` | [colours-fonts-and-icons](ui-kit/colours-fonts-and-icons.md) |

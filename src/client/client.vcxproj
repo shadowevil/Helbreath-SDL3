@@ -136,6 +136,7 @@
     <ClCompile Include="item_hitmask.cpp" />
     <ClCompile Include="emoji_store.cpp" />
     <ClCompile Include="item_text.cpp" />
+    <ClCompile Include="item_text_affix_self_test.cpp" />
     <ClCompile Include="lang.cpp" />
     <ClCompile Include="map_environment.cpp" />
     <ClCompile Include="weather.cpp" />

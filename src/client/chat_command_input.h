@@ -36,10 +36,10 @@ namespace hb::client
 		std::string value;
 		bool placeholder = false; // HB-0593: a status line ("loading", "not online"): shown, never filtered or picked
 	};
-	// The source of the cache-backed candidates (item_ref, creature_ref) and the server-backed ones (held_item_ref,
-	// which reads the player named in `earlier_args` and asks the server under `command_id`); other kinds return
-	// nothing. A parameter's own `choices` need no provider. `earlier_args` are the finished arguments before the
-	// caret's, so their count is the caret's parameter position.
+	// The source of the cache-backed candidates (item_ref, creature_ref, affix_ref) and the server-backed ones
+	// (held_item_ref, which reads the player named in `earlier_args` and asks the server under `command_id`); other
+	// kinds return nothing. A parameter's own `choices` need no provider. `earlier_args` are the finished arguments
+	// before the caret's, so their count is the caret's parameter position.
 	using chat_value_provider = std::function<std::vector<chat_value_candidate>(
 		hb::shared::game::chat_value_kind kind, std::uint16_t command_id, std::span<const std::string> earlier_args)>;
 
@@ -84,6 +84,13 @@ namespace hb::client
 		[[nodiscard]] static std::vector<chat_value_candidate> value_candidates(
 			const hb::shared::game::chat_command_parameter_def& param, const chat_value_provider* provider,
 			std::string_view query, std::uint16_t command_id = 0, std::span<const std::string> earlier_args = {});
+		// HB-0840: whether a kind reads a typed number as an id (the ref kinds), so a typed number is already a value
+		[[nodiscard]] static bool reads_numeric_id(hb::shared::game::chat_value_kind kind);
+		// HB-0840: whether `word` is already a finished value for a parameter of `kind`, so Enter sends it as typed:
+		// one of `values` exactly (case counts: the server's refs are case-sensitive), or a number the kind reads as
+		// an id
+		[[nodiscard]] static bool value_already_typed(std::string_view word, hb::shared::game::chat_value_kind kind,
+		                                              std::span<const std::string> values);
 
 #ifdef DEF_CLAUDE_TESTING
 		static bool self_test();

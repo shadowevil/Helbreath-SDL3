@@ -66,6 +66,7 @@ namespace hb::server::chat_commands
 		std::int64_t quantity = 0;
 		std::int64_t color_id = 0;
 		chat_command_item_direction direction = chat_command_item_direction::created;
+		std::int64_t affix_id = 0; // HB-0840: the copy's affix (chat_command_log_items.affix_id); 0 = none
 	};
 
 	// What a command answers: the wire code and its raw arguments (at most chat_command_result::max_arguments),

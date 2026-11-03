@@ -592,9 +592,40 @@ namespace hb::server
 		return std::max(0, level) / levels_per_critical_strike;
 	}
 
+	int world_runtime::critical_strike_cap(client_session& session)
+	{
+		constexpr int wire_cap = std::numeric_limits<std::uint8_t>::max(); // vitals_update carries a u8
+		const int capacity = std::max(0, combat_profile_of(session).critical_capacity);
+		return std::clamp(critical_strike_cap(session.stats.level) + capacity, 0, wire_cap);
+	}
+
+	void world_runtime::clamp_critical_strikes(client_session& session)
+	{
+		const int cap = critical_strike_cap(session);
+		session.critical_strikes = m_combat.critical_strikes_unlimited ? cap : std::clamp(session.critical_strikes, 0, cap);
+		if (session.entered &&
+		    (session.critical_strikes != session.sent_critical_strikes || cap != session.sent_max_critical_strikes))
+		{
+			send_player_vitals(session);
+		}
+	}
+
+	void world_runtime::settle_critical_strikes()
+	{
+		for (client_session& session : m_clients)
+		{
+			if (!session.critical_strikes_stale || !session.entered)
+			{
+				continue; // an entry clamps once its bag is loaded
+			}
+			session.critical_strikes_stale = false;
+			clamp_critical_strikes(session);
+		}
+	}
+
 	void world_runtime::regen_critical_strikes(client_session& session, double now)
 	{
-		const int cap = critical_strike_cap(session.stats.level);
+		const int cap = critical_strike_cap(session);
 		session.critical_strikes = std::clamp(session.critical_strikes, 0, cap);
 		if (m_combat.critical_strikes_unlimited)
 		{

@@ -1,0 +1,24 @@
+{
+  "id": "HB-0848",
+  "summary": "Item Forge affix page: attributes, versions, store editor by final chance",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [
+    7,
+    16
+  ],
+  "author": "pm",
+  "created": "2026-11-03T22:21:15Z",
+  "updated": "2026-11-03T22:21:15Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [],
+    "relates_to": [
+      "HB-0840"
+    ]
+  },
+  "body": "Affix stores are hard to author by hand. Each `affix_store_entries.roll_chance` is a conditional chance: the chance given that every rarer entry failed, under the rarest-first roll (user rule, 2026-11-03). Changing one entry therefore silently shifts what every more common entry actually rolls. At DECIMAL(5,4), 5 of the 1999-derived entries in world 0197 sit at 0.0000 and can never roll. The user will author their own chances later (\"We will author our own chances later\").\n\nDesign review recommendation #3 (2026-11-03), an Item Forge affix page:\n- affixes grouped by attribute (`affix_attributes`, HB-0840), with bulk edit across all versions of one attribute;\n- a store editor where the author types each entry's intended FINAL chance and the tool writes the conditional roll_chance (c_i = p_i / (1 - sum of rarer p)), so the runtime is unchanged;\n- each entry's final chance shown beside it, plus the store's \"no affix\" chance;\n- one action that adds a whole attribute at the 1999 value curve.\n\nThe Forge is local (`src/tools/item_editor/local_forge.py`, port 18520). `forge_drift.py` should learn the affix tables too.\n\n**Done when:** a store can be authored entirely from final chances in the Forge, the page shows the no-affix chance, and `forge_drift.py` reports no drift against DEV.\n\nSource: HB-0840 design review, 2026-11-03.\n"
+}

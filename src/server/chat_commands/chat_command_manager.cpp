@@ -36,6 +36,8 @@ namespace hb::server::chat_commands
 			static constexpr hb::shared::db::column_index role_level = 4;
 			static constexpr hb::shared::db::column_index name_key = 5;
 			static constexpr hb::shared::db::column_index description_key = 6;
+			static constexpr hb::shared::db::column_index is_value_optional = 7; // HB-0840
+			static constexpr hb::shared::db::column_index is_flag_only = 8;
 		};
 
 		[[nodiscard]] std::string text_or_empty(const hb::shared::db::row_set::row_view& row,
@@ -65,7 +67,11 @@ namespace hb::server::chat_commands
 				const bool known_kind =
 					kind >= hb::shared::game::first_chat_value_kind && kind <= hb::shared::game::last_chat_value_kind;
 				const bool rest_misplaced = parameter.value_kind == chat_value_kind::text_rest && !last;
-				if (parameter.position != at || !known_kind || rest_misplaced ||
+				// HB-0840: only a flagged value parameter may be flag_only or stand without its value
+				const bool flag_misused =
+					((parameter.flag_only || parameter.value_optional) && parameter.value_kind == chat_value_kind::text_rest) ||
+					(parameter.value_optional && parameter.value_kind == chat_value_kind::boolean);
+				if (parameter.position != at || !known_kind || rest_misplaced || flag_misused ||
 				    (seen_optional && !parameter.is_optional))
 				{
 					return false;
@@ -93,7 +99,8 @@ namespace hb::server::chat_commands
 			}
 			const hb::shared::db::row_set parameters = world.select_rows(
 				"chat_command_parameters",
-				{"command_id", "position", "value_kind", "is_optional", "role_level", "name_key", "description_key"}, {});
+				{"command_id", "position", "value_kind", "is_optional", "role_level", "name_key", "description_key",
+				 "is_value_optional", "is_flag_only"}, {});
 			if (read_failed(world))
 			{
 				return std::nullopt;
@@ -128,6 +135,8 @@ namespace hb::server::chat_commands
 				parameter.position = static_cast<std::uint8_t>(row.int64(parameter_columns::position));
 				parameter.value_kind = static_cast<chat_value_kind>(row.int64(parameter_columns::value_kind));
 				parameter.is_optional = row.int64(parameter_columns::is_optional) != 0;
+				parameter.value_optional = row.int64(parameter_columns::is_value_optional) != 0;
+				parameter.flag_only = row.int64(parameter_columns::is_flag_only) != 0;
 				parameter.role_level = static_cast<std::uint16_t>(row.int64(parameter_columns::role_level));
 				parameter.name_key = text_or_empty(row, parameter_columns::name_key);
 				parameter.description_key = text_or_empty(row, parameter_columns::description_key);

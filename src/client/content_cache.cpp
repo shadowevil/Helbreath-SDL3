@@ -2,6 +2,7 @@
 
 #include "appearance_colors.h"
 
+#include "shared/game/affix.h" // no_affix, affix_id_max: affix_of's range
 #include "shared/game/animation_table.h"
 #include "shared/game/item.h"
 #include "shared/util/hash.h"
@@ -136,6 +137,10 @@ namespace hb::client
 			return "recipes";
 		case net::cache_resource::loc_other:
 			return "loc_other";
+		case net::cache_resource::affixes:
+			return "affixes";
+		case net::cache_resource::loc_affix:
+			return "loc_affix";
 		default:
 			return "unknown";
 		}
@@ -451,6 +456,9 @@ namespace hb::client
 			break;
 		case net::cache_resource::map_roster:
 			rebuild_map_roster();
+			break;
+		case net::cache_resource::affixes:
+			rebuild_affixes();
 			break;
 		case net::cache_resource::appearance_colors:
 			rebuild_appearance_colors();
@@ -827,6 +835,46 @@ namespace hb::client
 		return found != m_map_names.end() ? &found->second : nullptr;
 	}
 
+	void content_cache::rebuild_affixes()
+	{
+		m_affixes.clear();
+		m_affix_attributes.clear();
+		const std::vector<std::uint8_t>* bytes = bytes_of(net::cache_resource::affixes);
+		if (bytes == nullptr)
+		{
+			return;
+		}
+		// a corrupt blob parses as no rows: affixed copies then show their base names until the next fetch
+		net::affix_catalog_cache catalog = net::parse_affixes_blob(*bytes);
+		for (net::affix_attribute_cache_row& row : catalog.attributes)
+		{
+			const std::uint16_t id = row.id;
+			m_affix_attributes.insert_or_assign(id, std::move(row));
+		}
+		for (net::affix_cache_row& row : catalog.affixes)
+		{
+			const std::uint16_t id = row.id;
+			m_affixes.insert_or_assign(id, std::move(row));
+		}
+	}
+
+	const hb::shared::net::affix_attribute_cache_row* content_cache::affix_attribute_of(
+		const hb::shared::net::affix_cache_row& affix) const
+	{
+		const auto found = m_affix_attributes.find(affix.attribute_id);
+		return found != m_affix_attributes.end() ? &found->second : nullptr;
+	}
+
+	const hb::shared::net::affix_cache_row* content_cache::affix_of(int affix_id) const
+	{
+		if (affix_id <= hb::shared::game::no_affix || affix_id > hb::shared::game::affix_id_max)
+		{
+			return nullptr;
+		}
+		const auto found = m_affixes.find(static_cast<std::uint16_t>(affix_id));
+		return found != m_affixes.end() ? &found->second : nullptr;
+	}
+
 	void content_cache::rebuild_npc_dialogue()
 	{
 		// the NPC dialogue views; offerings and choices re-sort from id order to their authored sort_order
@@ -1072,6 +1120,16 @@ namespace hb::client
 			return update;
 		}
 	} // namespace
+
+	std::unique_ptr<content_cache> content_cache::in_memory_for_test()
+	{
+		// the flag is read once, at construction, so restoring it at once leaves every other cache as it was
+		const bool was_memory_only = s_memory_only;
+		s_memory_only = true;
+		std::unique_ptr<content_cache> cache = std::make_unique<content_cache>(std::filesystem::path{});
+		s_memory_only = was_memory_only;
+		return cache;
+	}
 
 	bool content_cache::self_test(const std::filesystem::path& scratch_base)
 	{

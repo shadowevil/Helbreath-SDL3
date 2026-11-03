@@ -11,7 +11,7 @@
 #include "dialogs.h"
 #include "entity_renderer.h"
 #include "fireflies.h"
-#include "item_art.h" // color_of_piece - the worn summary's tints (HB-0475)
+#include "item_art.h" // color_of_copy - the worn summary's tints (HB-0475), a fed item name's ink (HB-0840)
 #include "frame_timing.h" // gated internally by DEF_CLAUDE_TESTING
 #include "font_cache.h" // the glyph-atlas size cache: post-scaled text takes its atlas from here
 #include "game_settings.h"
@@ -29,6 +29,7 @@
 #include "ui_math.h"    // with_alpha_value (the Character button pulse)
 #include "world_assets.h"
 
+#include "shared/game/affix.h" // no_affix: a ground copy's colour arrives resolved
 #include "shared/game/creature.h"
 #include "shared/game/day_cycle.h" // the day-night clock contract the server paces its pushes against
 #include "shared/game/dialogue.h"
@@ -55,6 +56,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -225,6 +227,10 @@ namespace hb::client
 			{
 				return held_item_candidates(command_id, earlier_args);
 			}
+			if (kind == chat_value_kind::affix_ref)
+			{
+				return affix_ref_candidates(); // HB-0840
+			}
 			return kind == chat_value_kind::item_ref ? item_ref_candidates() : creature_ref_candidates();
 		};
 		m_chat.m_on_command_closed = [this]() { m_held_items_cache.clear(); };
@@ -244,6 +250,7 @@ namespace hb::client
 		static_cast<void>(game::path_planner_self_test()); // HB-0765: each check logs its own ok / FAIL line
 		// HB-0796: the cache ledger check, once per process, in its own folder beside the real cache
 		static_cast<void>(content_cache::self_test(m_context.content.directory()));
+		static_cast<void>(item_text::affix_self_test()); // HB-0840: each check logs its own ok / FAIL line
 #endif
 		// say never enters the log - it goes over the speaker's head instead, anchored to their entity
 		m_chat.m_on_say = [this](const hb::shared::net::chat_message& line) { m_say.speak(line); };
@@ -519,10 +526,16 @@ namespace hb::client
 		// time the player's swing animation + pacing to the server's authoritative swing speed, so the
 		// animation lasts exactly one swing and the client never swings faster than a hit can land
 		m_attack_swing_seconds = static_cast<double>(rules.attack_swing_ms) / units::milliseconds_per_second;
+		// HB-0840: Agile's floor; the own swing re-predicts its haste at every swing, from the plain one until then
+		m_attack_swing_floor_ms = static_cast<int>(rules.attack_swing_floor_ms);
+		m_weapon_poison_tick_ms = static_cast<int>(rules.weapon_poison_tick_ms); // the poison tooltip's interval
+		m_own_swing_seconds = m_attack_swing_seconds;
 		m_player.set_attack_swing_seconds(m_attack_swing_seconds);
-		// the swing is world-wide, so every other player on screen re-times with it (HB-0315)
+		// the swing is world-wide, so every other player on screen re-times with it (HB-0315); each re-hastes at its
+		// next attack_event
 		for (auto& entry : m_remote_entities)
 		{
+			entry.second.swing_seconds = 0.0;
 			if (!entry.second.is_creature)
 			{
 				static_cast<game::player*>(entry.second.sim.get())->set_attack_swing_seconds(m_attack_swing_seconds);
@@ -554,7 +567,9 @@ namespace hb::client
 				.add("ranged_max_range_tiles", rules.ranged_max_range_tiles)
 				.add("spell_int_requirement_ignored", rules.spell_int_requirement_ignored)
 				.add("agi_damage_bonus_per_mille", rules.agi_damage_bonus_per_mille)
-				.add("full_swing_slowest_pct", rules.full_swing_slowest_pct);
+				.add("full_swing_slowest_pct", rules.full_swing_slowest_pct)
+				.add("attack_swing_floor_ms", rules.attack_swing_floor_ms) // HB-0840
+				.add("weapon_poison_tick_ms", rules.weapon_poison_tick_ms);
 		});
 #endif
 	}
@@ -1012,8 +1027,10 @@ namespace hb::client
 			if (const panel_item* used = m_last_use_seconds > 0.0 ? find_owned_item_by_guid(m_last_use_guid) : nullptr;
 			    used != nullptr)
 			{
-				const std::string name = item_text::display_name(m_context.content, used->name);
-				m_status_feed.push(status_kind::warning, "feed.item_not_ready", {name});
+				const std::string name = item_text::instance_name(m_context.content, used->name, used->affix_id);
+				m_status_feed.push_inked(status_kind::warning, "feed.item_not_ready", {name}, feed_name_argument,
+				                         item_text::tint_name_ink(item_art::color_of_copy(
+					                         m_context.content, used->item_id, used->color_id, used->affix_id)));
 				m_last_use_seconds = 0.0;
 				return;
 			}
@@ -1317,8 +1334,14 @@ namespace hb::client
 			const std::int64_t gained = unclaimed(m_pending_pickup_item_id);
 			if (gained > 0)
 			{
-				const std::string name = item_text::display_name(m_context.content, m_pending_pickup_name);
-				m_status_feed.push(status_kind::loot, "feed.pickup", {name, std::to_string(gained)});
+				const std::string name =
+					item_text::instance_name(m_context.content, m_pending_pickup_name, m_pending_pickup_affix_id);
+				// HB-0840: the name in its pale tint; the ground's colour is already the copy's override (affix 0 here)
+				m_status_feed.push_inked(status_kind::loot, "feed.pickup", {name, std::to_string(gained)},
+				                         feed_name_argument,
+				                         item_text::tint_name_ink(item_art::color_of_copy(
+					                         m_context.content, static_cast<int>(m_pending_pickup_item_id),
+					                         m_pending_pickup_color_id, hb::shared::game::no_affix)));
 				m_pending_pickup_item_id = 0;
 				m_pending_pickup_seconds = 0.0;
 				obtained = true;
@@ -1442,7 +1465,7 @@ namespace hb::client
 				{
 					summary.worn.push_back(hb::shared::net::worn_item{
 						static_cast<std::uint16_t>(piece.display_id), static_cast<std::uint8_t>(piece.worn_slot),
-						item_art::color_of_piece(m_context.content, piece.item_id, piece.color_id).id});
+						item_art::color_of_copy(m_context.content, piece.item_id, piece.color_id, piece.affix_id).id});
 				}
 			}
 			return;
@@ -1690,6 +1713,7 @@ namespace hb::client
 		// HB-0775: and an item's Requires rows judge the full stats, the full-swing figure the slowest percent
 		m_context.wearer_requirement_stats = own_full_stats();
 		m_context.wearer_full_swing_slowest_pct = m_full_swing_slowest_pct;
+		m_context.weapon_poison_tick_ms = m_weapon_poison_tick_ms;
 		// The audio listener rides the camera centre; hearing range follows the view's larger half-extent.
 		const double view_half_extent_tiles =
 			std::max(m_camera.view_width(), m_camera.view_height()) / 2.0 / tile_pixels;
@@ -1818,7 +1842,14 @@ namespace hb::client
 			sheet_stats.hand_damage_min = m_stats.hand_damage_min;
 			sheet_stats.hand_damage_max = m_stats.hand_damage_max;
 			sheet_stats.str_damage_bonus_per_mille = m_stats.str_damage_bonus_per_mille;
-			sheet_stats.attack_swing_ms = m_stats.attack_swing_ms;
+			// HB-0840: Agile's haste shortens the full swing first, as the own swing is predicted
+			sheet_stats.attack_swing_ms =
+				game::hasted_swing_ms(m_stats.attack_swing_ms, own_swing_haste_pct(), m_attack_swing_floor_ms);
+			// the server's profile: every worn, unbroken copy's flat damage (only weapons admit it)
+			sheet_stats.weapon_damage_bonus =
+				worn_effect_total(m_context.content, m_equipped_items, game::item_effect::weapon_damage_bonus);
+			sheet_stats.weapon_dice_sides =
+				worn_effect_total(m_context.content, m_equipped_items, game::item_effect::weapon_damage_dice_sides);
 			sheet_stats.swing_slow_pct = own_swing_slow_pct(); // recomputed each frame: weapon or STR changes show at once
 			// HB-0770: the resolve numbers come from the server's combat_stats push
 			sheet_stats.hit_ratio = m_combat_stats.hit_ratio;
@@ -1915,7 +1946,8 @@ namespace hb::client
 		}
 		// the spawned player is a live entity: advance its animation clock so it idles like
 		// any other entity. (Movement/input and the camera arrive with the full game loop.)
-		advance_player(m_player, m_own_swing_slow_pct, step_seconds); // HB-0775: a slow swing's longer wind-up
+		// HB-0775: a slow swing's longer wind-up, over its hasted full swing (HB-0840)
+		advance_player(m_player, m_own_swing_slow_pct, m_own_swing_seconds, step_seconds);
 		// The swing busy window: the swing plus a recovery hold, then the stance's stand pose.
 		m_player_flinch_seconds = std::max(0.0, m_player_flinch_seconds - step_seconds); // stagger timer (move lock)
 		m_cast_lock_seconds = std::max(0.0, m_cast_lock_seconds - step_seconds); // spell cast hold (stationary lock)
@@ -2123,7 +2155,8 @@ namespace hb::client
 			}
 			else
 			{
-				advance_player(*remote.second.sim, remote.second.swing_slow_pct, step_seconds); // HB-0775
+				advance_player(*remote.second.sim, remote.second.swing_slow_pct, swing_seconds_of(remote.second),
+				               step_seconds); // HB-0775, over the hasted swing (HB-0840)
 			}
 			// a slain creature's corpse fades out once the server retired it (entity_vanished started the fade)
 			if (remote.second.fade_elapsed >= 0.0)
@@ -3841,6 +3874,54 @@ namespace hb::client
 		return out;
 	}
 
+	std::vector<chat_value_candidate> in_game_screen::affix_ref_candidates() const
+	{
+		// G.10 / decision #2: every version of an attribute shares its name, so each label adds the version
+		// ("Sharp (v3)"); the attribute's own name is listed too (the server takes it as its lowest version)
+		const content_cache& content = m_context.content;
+		constexpr int attribute_entry = 0; // sorts before v1 within its name
+		struct listed_affix
+		{
+			std::string name;
+			int version = 0;
+			chat_value_candidate candidate;
+		};
+		std::vector<listed_affix> listed;
+		std::unordered_map<std::uint16_t, listed_affix> attributes; // one bare-name entry per attribute
+		for (const auto& [id, row] : content.affixes())
+		{
+			if (row.internal_name.empty())
+			{
+				continue;
+			}
+			std::string name = item_text::affix_name(content, row);
+			const hb::shared::net::affix_attribute_cache_row* attribute = content.affix_attribute_of(row);
+			if (attribute != nullptr && !attribute->internal_name.empty())
+			{
+				attributes.try_emplace(
+					attribute->id,
+					listed_affix{name, attribute_entry, chat_value_candidate{name, attribute->internal_name}});
+			}
+			std::string label = lang::format("item.affix.versioned", {name, std::to_string(row.version)});
+			listed.push_back(listed_affix{std::move(name), static_cast<int>(row.version),
+			                              chat_value_candidate{std::move(label), row.internal_name}});
+		}
+		for (auto& [attribute_id, entry] : attributes)
+		{
+			listed.push_back(std::move(entry));
+		}
+		// by name, then version as a number (v2 before v10)
+		std::sort(listed.begin(), listed.end(), [](const listed_affix& a, const listed_affix& b)
+		          { return std::tie(a.name, a.version) < std::tie(b.name, b.version); });
+		std::vector<chat_value_candidate> out;
+		out.reserve(listed.size());
+		for (listed_affix& entry : listed)
+		{
+			out.push_back(std::move(entry.candidate));
+		}
+		return out;
+	}
+
 	std::vector<chat_value_candidate> in_game_screen::held_item_candidates(std::uint16_t command_id,
 	                                                                       std::span<const std::string> earlier_args)
 	{
@@ -3924,7 +4005,8 @@ namespace hb::client
 			if (const auto row = content.items().find(static_cast<std::uint16_t>(item.item_id));
 			    row != content.items().end())
 			{
-				name = item_text::display_name(content, row->second.item_name);
+				// HB-0840 W.9b: an affixed copy lists apart, under its composed name
+				name = item_text::instance_name(content, row->second.item_name, item.affix_id);
 			}
 			const bool worn = (item.flags & hb::shared::net::chat_value_flag_worn) != 0;
 			out.push_back(chat_value_candidate{

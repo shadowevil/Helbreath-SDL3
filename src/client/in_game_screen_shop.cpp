@@ -218,6 +218,8 @@ namespace hb::client
 		{
 			shop_sold_entry entry;
 			entry.item = make_catalog_item(row.item_id, static_cast<int>(row.quantity));
+			// HB-0840: the sold copy's affix names and tips the row; the buy-back price stays what was paid
+			entry.item.apply_affix_block(row.affix, 0);
 			entry.sale_value = row.sale_value;
 			entry.item.shop_buy_price = hb::shared::game::shop_buyback_price(row.sale_value, m_shop_rates);
 			sold.push_back(std::move(entry));
@@ -237,7 +239,7 @@ namespace hb::client
 				gold += item.quantity;
 			}
 			repair_total +=
-				game::shop_repair_cost(item.current_durability, item.max_durability, item.sell_price, m_shop_rates);
+				game::shop_repair_cost(item.current_durability, item.max_durability, item.repair_value(), m_shop_rates);
 		};
 		for (const panel_item& owned : m_owned_items)
 		{

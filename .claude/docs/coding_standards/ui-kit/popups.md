@@ -41,16 +41,18 @@ _Entry of the UI kit index (`../ui-kit.md`, sect. 14). Read before writing or ch
 
 - `yes_no_dialog.h`: `yes_no_spec{id, title_id, yes_id, no_id, dont_ask_id}`;
   `yes_no_dialog(spec, std::function<void(bool confirmed, bool dont_ask_again)>)`;
-  `set_message(template, arguments)` (a lang.json template, arguments inserted as data); `shows_close_button()`
+  `set_message(template, arguments, argument_inks = {})` (a lang.json template, arguments inserted as data, each
+  optionally in its own ink: HB-0840's tinted item name in the drop prompt); `shows_close_button()`
   is false (Yes / No / Escape are the way out). Escape does what No does.
 - `ui_message_popup.h` (HB-0772): `message_popup_body`, the one message popup layout - `yes_no_dialog`, connection
   lost, entering, revive and the resurrect offer all use it. From the top: `top_pad` (6), the message band (the
   wrapped message centred in it, never under `min_lines` (2) lines; `line_gap` 2), whatever the popup stacks under
   it (a countdown, the don't-ask row), `body_gap` (8), the button row, `bottom_pad` (4). `fit(text, arguments, face,
-  width, floor_lines = min_lines)` lays the message out (once per change) and returns the band height; a popup whose
+  width, floor_lines = min_lines, inks = {})` lays the message out (once per change) and returns the band height; a popup whose
   message changes while open floors the band at its longest (entering: 3 lines) so the panel never resizes.
   `content_height(stacked_h, button_h)` sizes the content; `button_row_y(area, button_h)` places the buttons;
-  `draw(target, text, arguments, face, area, ink = panel_body)` draws the message and returns the y under the band.
+  `draw(target, text, arguments, face, area, ink = panel_body, inks = {})` draws the message (the same argument
+  inks as `fit`) and returns the y under the band.
   `message_width` (260) is a one-button notice's content width; a pair popup takes `kit_button::pair_width`.
 - `dialog.h`: `center_in_window(screen_context&)`, `is_popup()`, `cancel_page_press()`.
 - `screen.h`: `waiting_popup_cancel_delay_seconds`.

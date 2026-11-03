@@ -1,5 +1,7 @@
 #pragma once
 
+#include "shared/util/claude_testing.h"
+
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -80,6 +82,11 @@ namespace hb::shared::game::rich_text
 	// (one with arguments) "{{" / "}}" are literal braces. Typed text passes no arguments.
 	[[nodiscard]] std::vector<span> parse(std::string_view text, std::span<const std::string> arguments,
 	                                      allowed_syntax allowed, const resolver& names);
+	// The same, with an ink per argument (HB-0840): argument_inks[i], when set, colours argument i's literal text over
+	// any markup colour around it. A shorter span, or an empty entry, leaves that argument in the surrounding ink.
+	[[nodiscard]] std::vector<span> parse(std::string_view text, std::span<const std::string> arguments,
+	                                      std::span<const std::optional<markup_colour>> argument_inks,
+	                                      allowed_syntax allowed, const resolver& names);
 
 	// The characters a reader sees: the text with matched markers and escapes removed. Counted with NO resolver, so
 	// client and server agree without the client's tables: a :shortcode: counts as its letters.
@@ -90,5 +97,11 @@ namespace hb::shared::game::rich_text
 
 	// The text spans read as, markup gone.
 	[[nodiscard]] std::string plain_text(const std::vector<span>& spans);
+
+#ifdef DEF_CLAUDE_TESTING
+	// HB-0840: per-argument ink over {} and {N}, a short ink span, escaped braces, inside a colour tag, and the
+	// argument order (next_auto) unchanged from the plain parse.
+	[[nodiscard]] bool self_test_argument_inks();
+#endif
 
 } // namespace hb::shared::game::rich_text

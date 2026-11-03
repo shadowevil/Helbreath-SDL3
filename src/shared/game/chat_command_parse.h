@@ -31,9 +31,12 @@ namespace hb::shared::game
 		// HB-0593: parsed as item_ref; its dropdown lists the items held by the player named in the nearest earlier
 		// player_name argument (chat_value_query / chat_value_options)
 		held_item_ref = 10,
+		// HB-0840: parsed as item_ref; names an affix (its dropdown lists the affixes), whether it exists is the
+		// command's check against the affix catalog
+		affix_ref = 11,
 	};
 	inline constexpr std::uint8_t first_chat_value_kind = 1;
-	inline constexpr std::uint8_t last_chat_value_kind = 10;
+	inline constexpr std::uint8_t last_chat_value_kind = 11;
 
 	// The palette group a command lists under (hb_world chat_commands.category, HB-0529). Never renumber a value.
 	enum class chat_command_category : std::uint8_t
@@ -72,6 +75,8 @@ namespace hb::shared::game
 		std::string name_key;
 		std::string description_key;
 		std::vector<std::string> choices; // HB-0570: raw allowed values, empty = free input; at most max_chat_choices
+		bool value_optional = false; // HB-0840: `--<name>` may stand without its value word
+		bool flag_only = false;      // HB-0840: bound only as `--<name>`, never by a plain word
 	};
 
 	// Most choices one parameter advertises (the blob carries the count in a u8).
@@ -96,6 +101,8 @@ namespace hb::shared::game
 		std::int64_t number = 0;
 		// false for a left-out optional that a later parameter was given past: it holds no value
 		bool present = true;
+		// HB-0840: false for a value_optional flag given alone (`--store`): present, but no value word
+		bool has_value = true;
 	};
 
 	// Whether the argument at `at` was given: within the list and not a skipped optional.
@@ -188,10 +195,12 @@ namespace hb::shared::game
 	                                                              std::uint16_t role_level,
 	                                                              std::vector<parsed_argument>& out);
 
-	// Cache resource chat_commands (19), little-endian: u16 row count, then per row u16 id, u8 category, string invoker, string
-	// description_key, u8 param_count, then per param u8 position, u8 value_kind, u8 is_optional, string name_key,
-	// string description_key, u8 choice_count, then choice_count strings (HB-0570, raw values). A string is u16 length + bytes. Rows are only those at or below the session's role,
-	// each with only its parameters at or below it; the role levels themselves never travel.
+	// Cache resource chat_commands (19), little-endian: u16 row count, then per row u16 id, u8 category, string
+	// invoker, string description_key, u8 param_count, then per param u8 position, u8 value_kind, u8 flags (bit 0
+	// optional, bit 1 value_optional, bit 2 flag_only; HB-0840), string name_key, string description_key, u8
+	// choice_count, then choice_count strings (HB-0570, raw values). A string is u16 length + bytes. Rows are only
+	// those at or below the session's role, each with only its parameters at or below it; the role levels themselves
+	// never travel.
 	[[nodiscard]] std::vector<std::uint8_t> serialize_chat_commands_blob(std::span<const chat_command_def> commands,
 	                                                                     std::uint16_t role_level);
 	// The client's parse of that blob; nullopt on a malformed blob.

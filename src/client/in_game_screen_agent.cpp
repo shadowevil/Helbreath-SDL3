@@ -175,7 +175,8 @@ namespace hb::client
 				.add("damage", static_cast<int>(event.damage))
 				.add("delivery", delivery_name)
 				.add("no_ammo", event.no_ammo)
-				.add("swing_slow_pct", static_cast<int>(event.swing_slow_pct)); // HB-0775
+				.add("swing_slow_pct", static_cast<int>(event.swing_slow_pct)) // HB-0775
+				.add("swing_haste_pct", static_cast<int>(event.swing_haste_pct)); // HB-0840
 		});
 	}
 
@@ -1450,6 +1451,7 @@ namespace hb::client
 				row["kind"] = entity_kind::item;
 				row["name"] = item.item_name; // the internal name, raw
 				row["item_id"] = item.item_id;
+				row["affix_id"] = item.affix_id; // HB-0840: 0 = none
 				row["quantity"] = item.quantity;
 				row["z"] = item.z;
 				row["tile"] = {item.tile_x, item.tile_y};

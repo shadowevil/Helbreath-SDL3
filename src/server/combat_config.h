@@ -146,7 +146,7 @@ namespace hb::server
 		// hit location weights in game::hit_location order (body, legs, arms, head, shield)
 		std::array<int, hb::shared::game::hit_location_count> location_weights{35, 20, 15, 10, 20};
 		int shield_off_location_pct = 50; // the share of the shield's defense when another location is struck
-		int absorb_cap_pct = 80;          // the one cap on item + status absorb
+		int absorb_cap_pct = 80;          // the one cap on item + status absorb, and on that plus a location's (G.7)
 		int block_skill_bonus_pct = 50;   // full Shield skill raises a shield's own block by this % of itself
 		int block_hard_cap_pct = 50;      // the most block chance ever reaches, bonuses included
 		bool block_from_behind = false;   // whether a blow from behind may be blocked
@@ -165,6 +165,10 @@ namespace hb::server
 		int hand_damage_min = 1;          // bare-hand attack roll floor (no items yet)
 		int hand_damage_max = 5;          // bare-hand attack roll ceiling
 		int attack_swing_ms = 600;        // ms per melee swing and the minimum interval between swings
+		// HB-0840: the shortest full swing or bow shot Agile's haste reaches (game::hasted_swing_ms)
+		int attack_swing_floor_ms = 300;
+		// HB-0840 G.5: a weapon poison's tick interval, as 1999 (12 s), whatever the status row's own tick
+		int weapon_poison_tick_ms = 12000;
 		// HB-0775: how much slower a melee swing is at its weapon's equip minimum (half its STR requirement), in
 		// percent of a full swing; linear back to a full swing at the requirement. The extra is all wind-up.
 		int full_swing_slowest_pct = hb::shared::game::full_swing_slowest_pct_default;

@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <initializer_list>
 #include <map>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -62,6 +63,8 @@ namespace hb::client
 		// HB-0796: the ledger check on a scratch folder (created and removed here); logs each check, true when all pass
 		// (once per process; a random folder under `scratch_base`; skipped in memory-only mode)
 		static bool self_test(const std::filesystem::path& scratch_base);
+		// HB-0840: a cache that never touches the disk, for a self-test that feeds it built blobs through apply()
+		[[nodiscard]] static std::unique_ptr<content_cache> in_memory_for_test();
 #endif
 
 		// which loading phase a ledger came from (HB-0796): the sweep waits for the world's, after a login ledger
@@ -103,6 +106,11 @@ namespace hb::client
 		[[nodiscard]] const std::unordered_map<std::uint16_t, hb::shared::net::creature_cache_row>& creatures() const
 		{
 			return m_creatures;
+		}
+		// HB-0840: every cached affix, for the palette's --affix list
+		[[nodiscard]] const std::unordered_map<std::uint16_t, hb::shared::net::affix_cache_row>& affixes() const
+		{
+			return m_affixes;
 		}
 		// THE gold item id found in the items cache (HB-0468); 0 when no row, or more than one, is gold
 		[[nodiscard]] std::uint32_t gold_item_id() const { return m_gold_item_id; }
@@ -182,6 +190,13 @@ namespace hb::client
 		[[nodiscard]] bool object_no_see_through(std::uint32_t gameobject_id) const;
 		// HB-0794: a map's raw internal name (the loc_map key) by its hb_world id, or nullptr: unknown, or not delivered
 		[[nodiscard]] const std::string* map_name_of(std::uint32_t map_id) const;
+		// HB-0840: an affix version by id (its attribute, version and effect rows), or nullptr: 0 (no affix), outside
+		// the wire's u16, unknown, or not delivered
+		[[nodiscard]] const hb::shared::net::affix_cache_row* affix_of(int affix_id) const;
+		// decision #2: the attribute an affix version belongs to (its name key, kind, classes and tint), or nullptr
+		// when not delivered
+		[[nodiscard]] const hb::shared::net::affix_attribute_cache_row* affix_attribute_of(
+			const hb::shared::net::affix_cache_row& affix) const;
 		// HB-0757: the server-owned flagged tiles of one map, by the map's OWN id; empty when none or not cached
 		[[nodiscard]] std::span<const hb::shared::net::map_tile_flag_cache_row> map_tile_flags_of(
 			std::uint32_t map_id) const;
@@ -226,6 +241,7 @@ namespace hb::client
 		void rebuild_object_footprints();
 		void rebuild_map_tile_flags();
 		void rebuild_map_roster();
+		void rebuild_affixes();
 		void rebuild_appearance_colors();
 		void rebuild_animation();
 		void rebuild_npc_dialogue();
@@ -305,6 +321,9 @@ namespace hb::client
 		// tile flags by the map's own hb_world id (HB-0757)
 		std::unordered_map<std::uint32_t, std::vector<hb::shared::net::map_tile_flag_cache_row>> m_map_tile_flags;
 		std::unordered_map<std::uint32_t, std::string> m_map_names; // map_roster: id -> raw internal name (HB-0794)
+		std::unordered_map<std::uint16_t, hb::shared::net::affix_cache_row> m_affixes; // by affixes.id (HB-0840)
+		// by affix_attributes.id (decision #2)
+		std::unordered_map<std::uint16_t, hb::shared::net::affix_attribute_cache_row> m_affix_attributes;
 		std::uint64_t m_generation = 0; // bumped on each rebuild_views, the stamp generation_of reports
 	};
 

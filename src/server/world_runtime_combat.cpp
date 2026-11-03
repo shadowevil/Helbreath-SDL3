@@ -65,12 +65,6 @@ namespace hb::server
 			at(*location) += value;
 		}
 
-		[[nodiscard]] bool counts_on_equip(const effect_definition& effect, game::item_effect kind)
-		{
-			return effect.trigger == static_cast<int>(game::effect_trigger::on_equip) &&
-			       effect.kind == static_cast<int>(kind);
-		}
-
 		// What the worn effects add, summed before the profile takes them.
 		struct worn_combat_effects
 		{
@@ -91,6 +85,7 @@ namespace hb::server
 		defender.has_locations = true;
 		worn_combat_effects worn;
 		const item_definition* shield = nullptr;
+		const std::uint64_t swung_guid = swung_weapon_guid(session);
 		for (const hb::shared::net::inventory_item& item : session.inventory)
 		{
 			// A bag copy or a broken piece gives nothing (user, 2026-09-08: a broken piece protects nobody).
@@ -123,45 +118,82 @@ namespace hb::server
 					defender.piece_defense[index] += spread[index];
 				}
 			}
-			for (const int effect_id : def->effect_ids)
+			// One worn effect, from the type's slots or the copy's affix row (HB-0840 F.9): the same rules for both.
+			const auto apply_worn = [&](int kind, int trigger, int value, bool from_affix)
 			{
-				const effect_definition* effect = m_items.effect_of(effect_id);
-				if (effect == nullptr)
+				if (trigger != static_cast<int>(game::effect_trigger::on_equip))
 				{
-					continue;
+					return;
 				}
-				const int value = effect->value_min;
-				if (counts_on_equip(*effect, game::item_effect::hit_ratio_bonus))
+				switch (static_cast<game::item_effect>(kind))
 				{
+				case game::item_effect::hit_ratio_bonus:
 					worn.hit_ratio += value;
-				}
-				else if (counts_on_equip(*effect, game::item_effect::dodge_bonus) && !on_shield)
-				{
-					worn.dodge += value;
-				}
-				else if (counts_on_equip(*effect, game::item_effect::defense_bonus))
-				{
+					break;
+				case game::item_effect::dodge_bonus:
+					// G.3: 1999 counted an affix's evasion on a shield; a type's dodge slot still never does
+					worn.dodge += on_shield && !from_affix ? 0 : value;
+					break;
+				case game::item_effect::defense_bonus:
 					add_scoped(defender.flat_bonus, location, full_body, value, rules.shield_off_location_pct);
-				}
-				else if (counts_on_equip(*effect, game::item_effect::defense_percent_bonus))
-				{
+					break;
+				case game::item_effect::defense_percent_bonus:
 					add_scoped(defender.defense_percent, location, full_body, value, rules.shield_off_location_pct);
-				}
-				else if (counts_on_equip(*effect, game::item_effect::physical_absorb))
-				{
+					break;
+				case game::item_effect::physical_absorb:
 					worn.absorb_pct += value;
-				}
-				else if (counts_on_equip(*effect, game::item_effect::critical_damage_bonus))
-				{
+					break;
+				case game::item_effect::physical_absorb_location:
+					// G.7: only where the piece itself is struck; a suit at its four, a shield or cape nowhere
+					if (location.has_value() && !on_shield)
+					{
+						location_values spread{};
+						add_scoped(spread, location, full_body, value, rules.shield_off_location_pct);
+						for (std::size_t index = 0; index < spread.size(); ++index)
+						{
+							defender.absorb_location[index] += spread[index];
+						}
+					}
+					break;
+				case game::item_effect::critical_damage_bonus:
 					worn.critical_damage_pct += value;
+					break;
+				case game::item_effect::block_chance_bonus:
+					worn.block_flat += on_shield ? value : 0;
+					break;
+				case game::item_effect::block_chance_percent_bonus:
+					worn.block_percent += on_shield ? value : 0;
+					break;
+				case game::item_effect::weapon_damage_bonus:
+					profile.weapon_damage_bonus += value;
+					break;
+				case game::item_effect::weapon_damage_dice_sides:
+					profile.weapon_dice_sides += value;
+					break;
+				case game::item_effect::attack_speed_percent:
+					profile.haste_pct += value;
+					break;
+				case game::item_effect::critical_strike_capacity:
+					profile.critical_capacity += value;
+					break;
+				default:
+					break;
 				}
-				else if (counts_on_equip(*effect, game::item_effect::block_chance_bonus) && on_shield)
+			};
+			// F.9: the type's slots and the copy's affix row through the one reader; the row's block names the affix
+			// only while it is loaded and admits the item's class
+			const std::vector<const effect_definition*> effects = m_items.copy_effects(*def, item.affix.affix_id);
+			// copy_effects ends with the affix's own rows (item_service::affix_effects)
+			const std::size_t first_affix_effect = effects.size() - m_items.affix_effects(item.affix.affix_id).size();
+			for (std::size_t at = 0; at < effects.size(); ++at)
+			{
+				const effect_definition* effect = effects[at];
+				apply_worn(effect->kind, effect->trigger, effect->value_min, at >= first_affix_effect);
+				// HB-0840: an on_attack poison of the swung weapon's own piece only, never another worn piece's
+				if (effect->kind == static_cast<int>(game::item_effect::poison_on_hit) &&
+				    effect->trigger == static_cast<int>(game::effect_trigger::on_attack) && item.guid == swung_guid)
 				{
-					worn.block_flat += value;
-				}
-				else if (counts_on_equip(*effect, game::item_effect::block_chance_percent_bonus) && on_shield)
-				{
-					worn.block_percent += value;
+					profile.poison = worn_poison_of(*effect);
 				}
 			}
 		}
@@ -178,6 +210,15 @@ namespace hb::server
 		profile.critical_flat = critical_flat_of(rules, session.stats.level);
 		profile.critical_damage_pct = worn.critical_damage_pct;
 		return profile;
+	}
+
+	world_runtime::worn_poison world_runtime::worn_poison_of(const effect_definition& effect)
+	{
+		return {.status_effect_id = effect.status_effect_id,
+		        .chance = effect.proc_chance,
+		        .seconds = effect.lifetime_seconds,
+		        .tick_min = effect.value_min,
+		        .tick_max = std::max(effect.value_min, effect.value_max)};
 	}
 
 	const world_runtime::session_combat_profile& world_runtime::combat_profile_of(client_session& session)
@@ -965,8 +1006,10 @@ namespace hb::server
 		// is never slowed, whatever tool swings it (the client plays it at full speed too).
 		const bool resource_strike = m_maps.is_resource_node(request.target_id);
 		const int slow_pct = resource_strike ? no_swing_slow_pct : swing_slow_pct_of(session);
-		const double swing_seconds = player_swing_seconds(slow_pct);
-		const double swing_floor_seconds = player_swing_floor_seconds(attack_gates.speed_scale, slow_pct);
+		// HB-0840: Agile hastes a melee swing and a bow shot alike, never a resource strike
+		const int haste_pct = resource_strike ? no_swing_haste_pct : swing_haste_pct_of(session);
+		const double swing_seconds = player_swing_seconds(slow_pct, haste_pct);
+		const double swing_floor_seconds = player_swing_floor_seconds(attack_gates.speed_scale, slow_pct, haste_pct);
 		if (now - session.last_attack_seconds < swing_floor_seconds)
 		{
 			return;
@@ -1175,6 +1218,7 @@ namespace hb::server
 		event.set_bonus = static_cast<std::uint8_t>(worn_set_bonus(session).visual);
 		// HB-0775: observers stretch the wind-up by it; 0 for a shot (no melee weapon is worn with a bow)
 		event.swing_slow_pct = static_cast<std::uint8_t>(slow_pct);
+		event.swing_haste_pct = static_cast<std::uint8_t>(haste_pct); // HB-0840: observers shorten the motion by it
 
 		// With an ammo weapon a critical IS the ammunition (user, HB-0461): it spends the held critical and no arrow,
 		// so it fires from an empty bag. A normal shot with no matching ammunition still plays, so every observer
@@ -1244,7 +1288,8 @@ namespace hb::server
 		swing.reach_tiles = attack_type == attack_type_critical ? critical_reach : hand_melee_reach_tiles;
 		swing.weapon_guid = swung_weapon_guid(session);
 		swing.output_scale = attacker_output_scale;
-		double impact_delay = player_impact_delay_seconds(attack_gates.speed_scale, swing_floor_seconds, slow_pct);
+		double impact_delay =
+			player_impact_delay_seconds(attack_gates.speed_scale, swing_floor_seconds, slow_pct, haste_pct);
 		// HB-0630: the bolt flies on every bolt swing; the spell path judges its own evade and permission.
 		if (bolt.has_value())
 		{
@@ -1255,30 +1300,40 @@ namespace hb::server
 				*bolt->spell,
 				game::chebyshev_distance(session.entity.tile_x(), session.entity.tile_y(), target_entity.tile_x(),
 			                             target_entity.tile_y()),
-				swing_floor_seconds, slow_pct);
+				swing_floor_seconds, slow_pct, haste_pct);
 		}
 		swing.resolve_at_seconds = now + impact_delay;
 		m_pending_swings.insert_or_assign(session.entity.id(), swing);
 	}
 
 	double world_runtime::player_impact_delay_seconds(double speed_scale, double swing_floor_seconds,
-	                                                  int slow_pct) const
+	                                                  int slow_pct, int haste_pct) const
 	{
 		// HB-0775: the whole extra of a slow swing is wind-up, so the impact moves by all of it
 		const hb::shared::game::swing_timing timing = hb::shared::game::wind_up_timing(
-			player_swing_seconds(no_swing_slow_pct), hb::shared::game::attack_impact_fraction, slow_pct);
+			player_swing_seconds(no_swing_slow_pct, haste_pct), hb::shared::game::attack_impact_fraction, slow_pct);
 		return std::min(timing.impact * speed_scale, swing_floor_seconds);
 	}
 
-	double world_runtime::player_swing_seconds(int slow_pct) const
+	int world_runtime::hasted_swing_ms(int haste_pct) const
 	{
-		const double full_swing = static_cast<double>(m_combat.attack_swing_ms) / units::milliseconds_per_second;
+		return hb::shared::game::hasted_swing_ms(m_combat.attack_swing_ms, haste_pct, m_combat.attack_swing_floor_ms);
+	}
+
+	double world_runtime::player_swing_seconds(int slow_pct, int haste_pct) const
+	{
+		const double full_swing = static_cast<double>(hasted_swing_ms(haste_pct)) / units::milliseconds_per_second;
 		return hb::shared::game::wind_up_timing(full_swing, hb::shared::game::attack_impact_fraction, slow_pct).total;
 	}
 
-	double world_runtime::player_swing_floor_seconds(double speed_scale, int slow_pct) const
+	double world_runtime::player_swing_floor_seconds(double speed_scale, int slow_pct, int haste_pct) const
 	{
-		return std::max(0.0, player_swing_seconds(slow_pct) - attack_swing_grace_seconds) * speed_scale;
+		return std::max(0.0, player_swing_seconds(slow_pct, haste_pct) - attack_swing_grace_seconds) * speed_scale;
+	}
+
+	int world_runtime::swing_haste_pct_of(client_session& session)
+	{
+		return std::clamp(combat_profile_of(session).haste_pct, no_swing_haste_pct, hb::shared::game::percent_whole);
 	}
 
 	int world_runtime::swing_slow_pct_of(const client_session& session) const
@@ -1504,6 +1559,8 @@ namespace hb::server
 		{
 			apply_armor_wear(*target_player);
 		}
+		// HB-0840: the swing was made with the unbroken weapon, so its poison is read before the wear can break it
+		const std::optional<worn_poison> swung_poison = combat_profile_of(session).poison;
 		apply_weapon_wear(session); // plans/completed/shop-dialog.md phase 2a
 
 		net::attack_event event;
@@ -1524,6 +1581,75 @@ namespace hb::server
 		{
 			static_cast<void>(fire_pending_bolt(session, swing, now));
 		}
+		else if (!refused && !outcome.evaded && !outcome.killed)
+		{
+			apply_weapon_poison(session, swung_poison, target_player, target_npc, now); // a landed, living blow
+		}
+	}
+
+	void world_runtime::apply_weapon_poison(const client_session& session, const std::optional<worn_poison>& poison,
+	                                        client_session* target_player, npc* target_npc, double now)
+	{
+		constexpr int lowest_chance_draw = 1; // the chance draw is r in [1, 10000], a success at r <= proc_chance (F.9)
+		constexpr int lowest_percent_draw = 1; // the resist draw is a d100, [1, 100]
+		if (!poison.has_value() ||
+		    m_roll.range(lowest_chance_draw, hb::shared::game::affix_roll_chance_scale) > poison->chance)
+		{
+			return;
+		}
+		const status_effect_definition* status = m_spells.status_of(poison->status_effect_id);
+		if (status == nullptr)
+		{
+			return;
+		}
+		std::vector<active_status>& list = target_player != nullptr ? target_player->statuses : target_npc->statuses;
+		const status_carrier carrier = target_player != nullptr ? carrier_of(*target_player) : carrier_of(*target_npc);
+		const std::uint32_t victim_id = carrier.id;
+		// G.5 (1999): an already-poisoned target takes no new poison, and resists one on d100 < its resistance
+		const auto same_poison = [status](const active_status& live) { return live.status_effect_id == status->id; };
+		if (std::ranges::any_of(list, same_poison))
+		{
+			return;
+		}
+		const int resistance = poison_resistance_of(target_player);
+		if (m_roll.range(lowest_percent_draw, hb::shared::game::percent_whole) < resistance)
+		{
+			return;
+		}
+		// lifetime NULL (0 s) is no expiry; the level is the tick max, a tick rolls tick_min..level
+		const int duration_ms = hb::shared::game::poison_duration_ms(poison->seconds); // wide, held inside an int
+		const status_source source{.caster_id = session.entity.id()};
+		if (!apply_status(carrier, list, *status, poison->tick_max, duration_ms, m_combat.weapon_poison_tick_ms, source,
+		                  now, poison->tick_min))
+		{
+			return;
+		}
+		const auto landed = std::ranges::find_if(list, same_poison);
+		if (landed != list.end())
+		{
+			landed->shake_pct = poison_shake_pct(resistance);
+		}
+		if (target_npc != nullptr)
+		{
+			wake_creature(*target_npc, now, scripts::wake_cause::status_landed);
+		}
+		broadcast_status_effects(victim_id, list, now);
+	}
+
+	int world_runtime::poison_resistance_of(const client_session* player) const
+	{
+		if (player == nullptr)
+		{
+			return 0; // a creature has no poison resistance today
+		}
+		// the mastery alone: gear reads as 0 because no item effect kind grants poison resistance yet
+		const int mastery_id = mastery_for_gain(mastery_gain_type::poison);
+		return mastery_id == no_mastery ? 0 : mastery_value(*player, mastery_id);
+	}
+
+	int world_runtime::poison_shake_pct(int resistance)
+	{
+		return std::max(poison_shake_floor_pct, resistance - poison_shake_offset_pct);
 	}
 
 	void world_runtime::land_creature_swing(npc& subject, const pending_swing& swing, double now)
@@ -1714,11 +1840,11 @@ namespace hb::server
 	}
 
 	double world_runtime::on_attack_bolt_delay_seconds(const spell_definition& spell, int reach_tiles,
-	                                                    double swing_floor_seconds, int slow_pct) const
+	                                                    double swing_floor_seconds, int slow_pct, int haste_pct) const
 	{
-		const double full_swing_seconds = player_swing_seconds(no_swing_slow_pct);
+		const double full_swing_seconds = player_swing_seconds(no_swing_slow_pct, haste_pct);
 		// HB-0775: a slow swing's extra is all wind-up, so both points move by the whole of it
-		const double wind_up_extra = player_swing_seconds(slow_pct) - full_swing_seconds;
+		const double wind_up_extra = player_swing_seconds(slow_pct, haste_pct) - full_swing_seconds;
 		// Due before the next swing can start, so every swing bolts (user, 2026-10-18).
 		const double end_point =
 			std::min(on_attack_bolt_swing_fraction * full_swing_seconds + wind_up_extra, swing_floor_seconds);
@@ -1796,14 +1922,23 @@ namespace hb::server
 		           target.id());
 	}
 
-	int world_runtime::roll_swing_damage(const client_session& session, std::uint8_t attack_type,
-	                                     double output_scale)
+	int world_runtime::roll_swing_damage(client_session& session, std::uint8_t attack_type, double output_scale)
 	{
 		// The worn melee weapon's range replaces the bare-hand range (not additive); a ranged weapon is never one,
 		// and a broken weapon swings as a bare hand (the rule build_combat_profile states).
 		const item_definition* weapon_def = swung_melee_weapon(session);
-		const int dmg_min = weapon_def != nullptr ? weapon_def->damage_min : m_combat.hand_damage_min;
-		const int dmg_max = weapon_def != nullptr ? weapon_def->damage_max : m_combat.hand_damage_max;
+		// HB-0840: a weapon_damage_bonus widens the weapon's range at both ends, and G.6's dice sides (Sharp, Ancient)
+		// raise its max once per die; never the hand's
+		const session_combat_profile& profile = combat_profile_of(session);
+		const hb::shared::game::affix_damage_range range =
+			weapon_def != nullptr
+				? hb::shared::game::affixed_damage_range(weapon_def->damage_min, weapon_def->damage_max,
+				                                         profile.weapon_damage_bonus, profile.weapon_dice_sides,
+				                                         weapon_def->damage_dice)
+				: hb::shared::game::affix_damage_range{.min = m_combat.hand_damage_min,
+				                                       .max = m_combat.hand_damage_max};
+		const int dmg_min = range.min;
+		const int dmg_max = range.max;
 		// Roll, scale by the full STR (+0% at the base floor to +str_damage_bonus_max at the cap; HB-0775), add the
 		// dash bonus. A critical's bonus, the hit roll and every cut are the resolve's (HB-0770).
 		const double str_frac = stat_ramp(full_stats_of(session).strength) * m_combat.str_damage_bonus_max;
@@ -1830,10 +1965,12 @@ namespace hb::server
 		flight.map_id = session.map_id;
 		flight.mastery_id = bow.mastery_id;
 		flight.attack_type = attack_type;
-		flight.raw_damage = roll_shot_damage(bow, arrow, dx, dy, full_stats_of(session).agility, output_scale);
+		flight.raw_damage = roll_shot_damage(bow, arrow, dx, dy, full_stats_of(session).agility, output_scale,
+		                                     combat_profile_of(session).weapon_damage_bonus,
+		                                     combat_profile_of(session).weapon_dice_sides);
 		flight.shooter_facing = session.entity.facing();
 		flight.impact_at_seconds =
-			now + hb::shared::game::arrow_impact_delay_ms(m_combat.attack_swing_ms, dx, dy) /
+			now + hb::shared::game::arrow_impact_delay_ms(hasted_swing_ms(swing_haste_pct_of(session)), dx, dy) /
 			          units::milliseconds_per_second;
 		m_pending_arrows.push_back(flight);
 		if (ammo != nullptr)
@@ -1844,7 +1981,7 @@ namespace hb::server
 	}
 
 	int world_runtime::roll_shot_damage(const item_definition& bow, const item_definition* arrow, int dx, int dy,
-	                                    int full_agility, double output_scale)
+	                                    int full_agility, double output_scale, int damage_bonus, int dice_sides)
 	{
 		namespace game = hb::shared::game;
 
@@ -1854,7 +1991,10 @@ namespace hb::server
 		const double distance = game::ranged_distance_tiles(dx, dy);
 		const double falloff = game::ranged_falloff(distance, m_combat.ranged.max_range_tiles,
 		                                            m_combat.ranged.min_damage_pct, m_combat.ranged.falloff_exponent);
-		const int bow_roll = m_roll.range(bow.damage_min, bow.damage_max);
+		const hb::shared::game::affix_damage_range bow_range =
+			hb::shared::game::affixed_damage_range(bow.damage_min, bow.damage_max, damage_bonus, dice_sides,
+			                                       bow.damage_dice);
+		const int bow_roll = m_roll.range(bow_range.min, bow_range.max);
 		const int arrow_roll = arrow != nullptr ? m_roll.range(arrow->damage_min, arrow->damage_max) : 0;
 		const int raw = ranged_raw_damage(bow_roll, arrow_roll, falloff);
 		// +0% at the base floor to +agi_damage_bonus_max at the cap, after the falloff and before Berserk

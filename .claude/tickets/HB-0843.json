@@ -1,0 +1,29 @@
+{
+  "id": "HB-0843",
+  "summary": "Item uniqueness groups (owned / equipped, with limits) on item types, effects and affixes",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "project",
+  "target_patch": "backlog",
+  "tags": [
+    7,
+    13,
+    14,
+    4
+  ],
+  "author": "pm",
+  "created": "2026-11-03T16:58:58Z",
+  "updated": "2026-11-03T17:07:45Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [],
+    "blocks": [
+      "HB-0842"
+    ],
+    "relates_to": [
+      "HB-0840"
+    ]
+  },
+  "body": "Item uniqueness becomes a data rule that any item type, item effect or affix can carry (user, 2026-11-03: \"the affix and effect items should also offer override uniqueness equip restrictions. So that way if we want items rolled with affixes or an effect, we can set it to unique or unique-equipped or unique-equipped-by-effect or something of that nature\").\n\nUser decisions, 2026-11-03:\n\n| question | decision |\n|---|---|\n| Model | Unique groups with a limit. A `unique_groups` table holds a name, a scope (`owned` or `equipped`) and a max count. Item types, item effects and affixes point at a group (nullable `unique_group_id`). |\n| Owned scope | Everything you hold: bag, worn, warehouse, and mail you have taken. A pickup, buy, mail take or grant that would exceed the limit is refused. |\n| Placement | Its own ticket. HB-0840 ships without it, and HB-0842 (activate items) depends on it. |\n\nWhat the group model covers:\n- unique: group, owned, limit 1.\n- unique-equipped: group, equipped, limit 1.\n- unique-equipped by effect: every on-activate effect row points at one group, equipped, limit 1. That is HB-0842's restriction.\n- \"up to 2 of these rings\": group, equipped, limit 2.\n\nA copy counts toward every group it reaches: its type's, each of its effects', and its affix's. A copy counts once per group, even if two of its sources name the same group.\n\nWork:\n- Schema: `unique_groups`, plus `unique_group_id` on `items`, `item_effects` and `affixes`, through a new migration and the wiki values.\n- Server: one counter that serves both scopes. The refusals:\n  - equipped scope: the equip path, swaps, the world-entry load (a character who is over the limit at load is reported; the unequip rule is still to be decided), and a /reload that adds a group to a worn item;\n  - owned scope: pickup, buy, buy-back, mail take, craft output and GM grants.\n- Notices: every refusal localized; groups are named through server content (cache).\n- Tooltip: \"Unique\", \"Unique-equipped\" or \"Unique-equipped: <group> (N)\".\n\nOpen questions:\n1. A character is over a limit when they load in, for example after a group was added. Auto-unequip the extras, or only block further equips?\n2. Does the owned scope also count unopened mail sitting in a mailbox? The decision says \"mail you have taken\", so unopened mail does not count until it is taken.\n\n**Done when:** each scope refuses at every path listed above, with self-tests, and an on-activate item with a group set refuses a second one in game.\n\nSource: user conversation 2026-11-03.\n\n**User answers, 2026-11-03:**\n1. Over a limit at load: the extras are unequipped, or mailed, as the standard fallback (user: \"Unequipped or mailed, standard fallback\"). Each extra goes to the bag; if the bag is full, it goes to the character as system mail, through the existing overflow path. For the owned scope, the extras over the limit are mailed.\n2. Unopened mail does not count toward the owned scope until it is taken (user: \"Only when taken\"). Taking a letter that would break the limit is refused.\n\n**User correction, 2026-11-03 (supersedes the owned-scope row above):** \"unique means you can only hold one of that item - if you have another in your warehouse, that is fine\" / \"Hold on your person\". The owned scope counts only what is ON YOUR PERSON: the bag and worn items. The warehouse and mailbox never count. A mail take or a warehouse withdraw that would break the limit is refused, as are pickup, buy, buy-back, craft and grant. Depositing into the warehouse is always allowed. At load, the extras on your person over the limit go to the warehouse if it has room, else they are mailed (the standard fallback).\n\n**User correction, 2026-11-03 (supersedes the load fallback above):** \"Only mail, warehouse is user storage not a system fallback\" / \"Mailbox because we can put a message as to why it was moved\". The extras over a limit at load (either scope) are ALWAYS sent to the character as system mail, never to the warehouse. The letter carries a localized reason naming the item and the unique group (for example \"Moved from your equipment: <item> is unique-equipped (<group>, limit N)\"). The bag is never the fallback for the equipped scope either: an extra unequipped item goes to mail with the reason.\n\n**User correction, 2026-11-03 (equipped scope):** \"Unique-Equipped can go into the bag, fallback to mailbox\". An extra equipped item over an equipped-scope limit at load is unequipped into the BAG. Only if the bag has no room does it go to system mail with the reason. The owned scope (on your person) always goes to mail with the reason, since the bag itself is over the limit.\n"
+}

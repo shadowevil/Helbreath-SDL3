@@ -132,11 +132,14 @@ multiplied by type and value (`ReqSellItemHandler`).
 | D5 | slots | **an item carries ONE affix** (one prefix OR one suffix, never both, never two) | settled |
 | D7 | item classes | "At this time, weapons should have an affix and armor should have one (shield included)": weapons, armor and shields only | settled |
 | D8 | stacking | "It should not be possible to have two critical or two attack speed items equipped because both affixes are weapon based": **weapon-only affixes are limited by the weapon slot** (one weapon worn), so they never stack. Armor and shield affixes may coexist across pieces; caps where needed are a follow-up (sect. 7.3) | settled |
-| D9 | tooltip | **shows the possible range** | settled |
-| D10 | rebalancing | **existing items follow later rebalancing**: store the tier and roll position, never baked numbers | settled |
+| D9 | tooltip | ~~shows the possible range~~ **shows the affix's exact values** (D14) | superseded 2026-11-03 |
+| D10 | rebalancing | **existing items follow later rebalancing**: a copy stores only `affix_id`, so editing the affix moves every copy (D14) | settled; mechanism changed 2026-11-03 |
+| D15 | affix effects | **an affix points at its own dedicated `item_effects` row** (never shared with an item type); `item_effects.proc_chance` (0.0-1.0) carries Poisonous's chance; the tooltip line is the effect's own description, the affix keeps only its name key (user, 2026-11-03; contracts F.9) | settled |
+| D14 | fixed affixes | **values live on the affix; a stronger or weaker variant is a new affix; no tiers, no per-copy rolls** (user, 2026-11-03: "we are wanting fixed affixes - if we want another affix of the same but with higher or lower values, it would be a new affix"; "makes affix storage a simple affix lookup instead of a custom value"; "Also allows for dynamic thresholds instead of a fixed by tier or level": each strength is its own store entry with its own chance, so which strengths a source can give is authored per store, not fixed by a tier or level band). Sect. 6 and every tier/position clause are void; contracts sect. F | settled |
 | D11 | price | **affixes raise sell and repair prices**: each affix has a flat value or a value multiplier | settled |
 | D12 | effectiveness | "Yes, an affix can increase the effectiveness of an item": an affix may scale the base item's own stats (damage, defense, durability), so per-copy max durability (Strong) is valid | settled |
 | D13 | tint | **affixes tint the item, as the original did** | settled; mechanism sect. 9 |
+| D16 | 1999 fidelity | "match 1999 as close as possible except where we have explicitly stated a reauthoring"; "create every possible version as specific affix entries with authored possible values from 1999"; Ancient may carry two effects; Mana Save removed (not a 1999 attribute); Critical N = v - 4; Agile 12%; poison on "Players and creatures"; Absorption per hit location as 1999; chances rounded, "We will author our own chances later"; stores "rarest by value multiplier first. Fallback to nothing" (user, 2026-11-03) | settled; contracts sect. G |
 
 ## 4. The model (hb_world, all integer ids)
 
@@ -368,6 +371,12 @@ The original tinted a rare item by its primary affix (`NpcDeadItemGenerator` set
 - **Authored on the affix row**: `affixes.color_id`, an `appearance_colors` id of usage `item`, 0 = none. It is a
   palette row like every other item tint, so it follows that row's own `blend_mode`: the 1999 signed Add/Subtract
   offsets (blend_mode 0) or the luminance tint (blend_mode 1) (HB-0569). No new blend rule.
+- **The 1999 colours** (user, 2026-11-03: "Ancient is supposed to be purple"): the seeded affixes use the 1999 weapon
+  colours, copied as usage-item ids 38-47 (= 1999 weapon colours 1-10, world 0193), mapped by the 1999 attribute
+  table (HGServer/Game.cpp:41963-41978): Critical and Mana Save 5, Poisonous 4, Agile 1, Sharp 6, Strong 3, Ancient 8
+  (purple). Accuracy, Evasion and Absorption had no colour: 0.
+- **Weapons only** (user, 2026-11-03, "Weapons only", as in 1999): the affix tint applies to a melee or ranged weapon;
+  armour and shields keep their type colour whatever affix they carry (shared `affix_color_of` takes the copy's class).
 - **Precedence, one colour wins** (the client draws one `item_color` per piece, `item_art.cpp color_of_piece`; colours
   never blend): **dye** (`player_items.color_id`, a player's choice) > **affix** (`affixes.color_id`) > **type**
   (`items.color_id`) > untinted art. A dyed affixed sword shows the dye; washing the dye out (color_id 0) shows the
@@ -395,9 +404,17 @@ values, "Poisons the target for {} seconds, dealing {}-{} damage".
   `{value} ({low}-{high})` (a fixed band shows the value alone). Players see the range, never the tier.
 - Substitution reuses `item_text.cpp effect_markup`: escape the server text, inject each value bold in the
   `item.tooltip.value.effect` style, then wrap in `item.tooltip.effect` with the trigger label: one affix line.
-- Placement: in the effects section AFTER the type's own effect lines, in a distinct named colour (`text_colors.json`
-  "affix", a kit colour, not a literal); the item NAME takes an "affixed" colour. The existing sectioned tooltip, no
-  new widget.
+- Placement: in the effects section AFTER the type's own effect lines, in the NORMAL effect-line colour
+  (`ui_colors::tooltip_effect`; user, 2026-11-03: "Normal effect-line colour"; no "affix" kit colour). The item NAME is drawn in a LIGHTER version of the copy's resolved tint (dye, else affix, else
+  type colour; user, 2026-11-03: "The item name should reflect a lighter version of the item coloring that would be
+  applied if any"), by a SATURATION SHIFT TO WHITE (user, 2026-11-03: "Saturation shift to white"): the hue is kept, and
+  the saturation drops toward 0 while the brightness rises toward full, by one named kit factor, so the colour reads as a
+  pale version of the tint and stays readable on the tooltip background; an
+  untinted copy keeps the normal name colour. It applies EVERYWHERE the copy's name shows (user, 2026-11-03: "Everywhere
+  it shows. Also eventually item linking in chat"): the tooltip title, shop and buy-back rows, mail rows, ground labels,
+  the pickup feed and the drop prompt, and later chat item links. One kit helper (name colour of a copy) serves every
+  site, beside the composed-name helper. This replaces the old "affixed" name colour, and applies to every tinted
+  item, affixed or not. The existing sectioned tooltip, no new widget.
 - The client needs the tier bands for the range and to compute values from positions: they ride the `affixes` cache
   slice (sect. 12).
 - No raw keys: every new `lang.json` key lands with the change that uses it; `check_lang_keys.py` gates it.

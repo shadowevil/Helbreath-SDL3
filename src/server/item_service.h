@@ -1,8 +1,10 @@
 #pragma once
 
+#include "item_affix.h"
 #include "service_util.h"
 
 #include "shared/db/database.h"
+#include "shared/game/affix.h"
 #include "shared/game/caster_gear.h" // magic_damage_bonus_factor (the set damage percent rule)
 #include "shared/game/item.h"
 #include "shared/util/claude_testing.h"
@@ -13,6 +15,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace hb::server
@@ -47,6 +50,8 @@ namespace hb::server
 		// range is its shot's roll before falloff; an arrow's is added to the shot whole.
 		int damage_min = 0;
 		int damage_max = 0;
+		// HB-0840 G.6: items.damage_dice, the 1999 dice count; weapon_damage_dice_sides adds value x this to the max
+		int damage_dice = hb::shared::game::single_damage_die;
 		// HB-0770: the flat cut of a piece with a hit location (an armor slot, or a shield: full at its own location,
 		// a share at every other); forced to 0 at load for anything with no location, even if the DB column is set.
 		int defense = 0;
@@ -78,6 +83,11 @@ namespace hb::server
 		int value = 100;
 		bool is_sellable = true;
 		int max_durability = 0;
+		// HB-0840: items.max_durability as authored; max_durability above is a plain copy's, raised by the type's
+		// own durability_percent slots (item_service::copy_max_durability)
+		int base_max_durability = 0;
+		// HB-0840: items.affix_store_id, the store a copy rolls from at drop or creation; 0 (NULL) = never rolls
+		int affix_store_id = 0;
 		std::unordered_map<std::string, std::string> names;        // locale -> display name
 		std::unordered_map<std::string, std::string> descriptions; // locale -> description
 	};
@@ -92,14 +102,16 @@ namespace hb::server
 		int trigger = 0;         // game::effect_trigger (item_effects.trigger_type)
 		int value_min = 0;       // the rolled or fixed value band; a fixed value has min = max
 		int value_max = 0;
+		// HB-0840 F.9: the chance an on_attack effect fires per landed hit, in ten-thousandths (1.0 = always)
+		int proc_chance = hb::shared::game::affix_roll_chance_scale;
 		// Named per-kind values (HB-0665), 0 when the kind does not use them; value_min/max are 0 for these kinds.
 		int spell_id = 0;          // cast_on_self, cast_on_attack, grants_spell_while_equipped
 		int pet_id = 0;            // summon_pet
 		int pet_tier = 0;          // summon_pet
 		int color_id = 0;          // dye_item (0 = normal)
 		int gameobject_id = 0;     // places_gameobject
-		int lifetime_seconds = 0;  // places_gameobject
-		int status_effect_id = 0;  // remove_status (HB-0834)
+		int lifetime_seconds = 0;  // places_gameobject; poison_on_hit's duration (F.9)
+		int status_effect_id = 0;  // remove_status (HB-0834); poison_on_hit's status (F.9)
 		int recipe_id = 0;         // learn_recipe (HB-0834)
 		// Minimum ms between two activations of this KIND by one player (0 = none): every item of the kind shares it.
 		int cooldown_ms = 0;
@@ -202,6 +214,41 @@ namespace hb::server
 		[[nodiscard]] static worn_set_bonuses complete_set_bonuses(
 			const std::vector<item_set_definition>& sets, const std::vector<int>& worn_item_ids);
 
+		// HB-0840 affixes: the catalog (faulted affixes are not loaded) and the stores, by id.
+		[[nodiscard]] const affix_definition* affix_of(int affix_id) const;
+		// #2: an affix attribute (the name, kind, classes and tint its versions share), by id; nullptr when not loaded.
+		[[nodiscard]] const affix_attribute_definition* attribute_of(int attribute_id) const;
+		[[nodiscard]] const affix_store_definition* affix_store_of(int store_id) const;
+		[[nodiscard]] const std::unordered_map<int, affix_definition>& affixes() const { return m_affixes; }
+		// An affix by id, by its own internal name (sharp_v3), or by an attribute's name (sharp: the attribute's
+		// lowest loaded version, #5); nullptr when none.
+		[[nodiscard]] const affix_definition* affix_by_ref(std::string_view ref) const;
+		// The item's affix class (E.2).
+		[[nodiscard]] static hb::shared::game::affix_item_class affix_class_of(const item_definition& item);
+		// Whether the affix may go on the item: its class, and a hit location for one that needs it (G.7).
+		[[nodiscard]] static bool affix_admits_item(const affix_definition& affix, const item_definition& item);
+		// F.9: the effects a copy carries - its type's slots, then its affix's own row - for the one effect reader every
+		// path uses (combat, casting); `affix_id` 0 or not loaded adds nothing.
+		[[nodiscard]] std::vector<const effect_definition*> copy_effects(const item_definition& def, int affix_id) const;
+		// G.8: the affix's own loaded rows in slot order - the tail of copy_effects; empty for 0 or not loaded.
+		[[nodiscard]] std::vector<const effect_definition*> affix_effects(int affix_id) const;
+		// D12: a copy's max durability, the authored maximum raised by every durability_percent effect copy_effects
+		// gives it - the one rule for a plain copy (affix_id 0) and an affixed one (an admitted affix only).
+		[[nodiscard]] int copy_max_durability(const item_definition& def, int affix_id) const;
+		// F.8: whether hb_world still holds the affix's row (loaded or faulted). A copy whose row is gone reverts to
+		// the base item; a faulted one only reads plain.
+		[[nodiscard]] bool affix_row_exists(int affix_id) const { return m_affix_rows.contains(affix_id); }
+		[[nodiscard]] const std::unordered_set<int>& affix_row_ids() const { return m_affix_rows; }
+		// #6: the attribute_id of every affixes row the load read, faulted ones too (a faulted copy keeps its id).
+		[[nodiscard]] const std::unordered_map<int, int>& affix_row_attributes() const { return m_affix_row_attributes; }
+		// F.10: affix_row_ids came from an affixes read that answered (the load's, or a trusted check's); false after
+		// a failed read, when the set is no proof that any id is dead.
+		[[nodiscard]] bool affix_ids_read() const { return m_affix_ids_read; }
+		// F.8, every content sweep: the affix ids hb_world holds now. A gone id leaves the rows, the catalog and the
+		// stores (forget_affix); returns how many went.
+		std::size_t sync_affix_rows(const std::unordered_set<int>& present);
+		void forget_affix(int affix_id);
+
 		// What the last load dropped or repaired, and whether a read failed (HB-0253: a live reload is judged by it).
 		[[nodiscard]] const load_report& report() const { return m_report; }
 
@@ -235,19 +282,42 @@ namespace hb::server
 		void self_test_define(item_definition definition);
 		void self_test_define_effect(effect_definition effect);
 		void self_test_define_set(item_set_definition set);
+		void self_test_define_affix(affix_definition affix);
+		void self_test_define_attribute(affix_attribute_definition attribute);
+		// As a load fault leaves it: the row stays read (its id and attribute kept), the affix is not loaded.
+		void self_test_fault_affix(int affix_id);
+		// F.10: the state a failed affixes read leaves (the set no proof of anything).
+		void self_test_fail_affix_read() { m_affix_ids_read = false; }
+		void self_test_define_affix_store(affix_store_definition store);
+		// HB-0840: the load's pure affix checks over hand-built rows (kind, trigger, classes, values, stores).
+		[[nodiscard]] static bool self_test_affix_faults();
 #endif
 
 	private:
+		// HB-0840: reads affixes, affix_stores and affix_store_entries, then the faults (F.6).
+		void load_affixes(hb::shared::db::database& world);
+		// F.9: drops (as faults) every affix whose effect row is missing, of the wrong kind, trigger, classes or bounds,
+		// named by an item type, or named by another affix.
+		void check_affix_effects();
+		[[nodiscard]] static hb::shared::game::affix_effect_row affix_effect_row_of(const effect_definition& effect);
+		// A store entry naming an affix that is not loaded is a fault: the entry is dropped (logged), never the store.
+		// #2: a second affix of one attribute and version is a fault; the lowest id is kept.
+		void check_affix_versions();
+		// An item's store must exist and some entry admit the item; the roll filters the entries by class.
+		void check_affix_stores();
 		// a set's display name rides the item namespace (item.set.<set_name>.name) for the client cache only
 		static constexpr std::string_view item_set_text_prefix = "set.";
-		// items.effect_id1..4, in slot order
-		static constexpr std::array<std::string_view, hb::shared::game::item_effect_slot_count> effect_slot_columns = {
-			"effect_id1", "effect_id2", "effect_id3", "effect_id4"};
 
 		std::unordered_map<int, item_definition> m_definitions; // by items.id
 		int m_gold_item_id = 0;                                 // the sole currency/gold row; 0 = none
 		std::unordered_map<int, effect_definition> m_effects;   // by item_effects.id
 		std::vector<item_set_definition> m_sets;                // sorted by id
+		std::unordered_map<int, affix_definition> m_affixes;    // by affixes.id (HB-0840)
+		std::unordered_map<int, affix_attribute_definition> m_affix_attributes; // by affix_attributes.id (#2)
+		std::unordered_set<int> m_affix_rows; // every affixes.id read, faulted ones too (F.8: gone vs faulted)
+		std::unordered_map<int, int> m_affix_row_attributes; // affixes.id -> attribute_id, every row read (#6)
+		bool m_affix_ids_read = false;        // F.10: m_affix_rows came from a read that answered
+		std::unordered_map<int, affix_store_definition> m_affix_stores; // by affix_stores.id
 		load_report m_report;
 	};
 

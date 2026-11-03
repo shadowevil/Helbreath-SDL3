@@ -92,6 +92,8 @@ namespace hb::shared::schema::models
 				t.integer("item_id");
 				t.integer("quantity").check("quantity > 0");
 				t.integer("color_id").defaults("0").check("color_id >= 0");
+				// HB-0840: the created copy's affix; NULL = none. World affixes.id with no key: the entry outlives the affix.
+				t.integer("affix_id").null().check("affix_id >= 1");
 				t.references("log_id", "chat_command_log", "id", schemata::ReferentialAction::cascade);
 				t.index("idx_chat_command_log_items_log_id", {"log_id"});
 				model.add_table(t.take());
@@ -376,6 +378,8 @@ namespace hb::shared::schema::models
 				t.integer("item_id");
 				// appearance_colors id for the item's usage; 0 = default art, no tint (HB-0442).
 				t.integer("color_id").defaults("0").check("color_id >= 0");
+				// HB-0840: the copy's affix id (models.h).
+				affix_copy_columns(t, "player_items");
 				t.integer("quantity").defaults("1");
 				t.integer("usage_count").defaults("0");
 				// NULL = never initialised, which reads as full (the definition's max_durability). Was -1

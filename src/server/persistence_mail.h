@@ -5,6 +5,7 @@
 
 #include "shared/db/connection.h"
 #include "shared/db/database.h"
+#include "shared/game/affix.h"
 #include "shared/net/protocol.h"
 
 #include <cstddef>
@@ -28,6 +29,7 @@ namespace hb::server
 	{
 		hb::shared::net::inventory_item item;
 		int usage_count = 0;
+		std::optional<hb::shared::game::item_affix_roll> affix; // HB-0840: the row's affix; item.affix is resolved from it
 	};
 
 	// One letter, as its holder's session keeps it and as a load or the expiry sweep reads it.

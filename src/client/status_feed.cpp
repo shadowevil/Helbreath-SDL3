@@ -20,6 +20,14 @@ namespace hb::client
 		add(kind, rich_text::parse(lang::get(lang_id), arguments));
 	}
 
+	void status_feed::push_inked(status_kind kind, std::string_view lang_id, std::vector<std::string> arguments,
+	                             std::size_t inked_argument, const std::optional<color>& ink)
+	{
+		std::vector<std::optional<color>> inks(inked_argument + 1);
+		inks[inked_argument] = ink;
+		add(kind, rich_text::parse(lang::get(lang_id), arguments, inks));
+	}
+
 	void status_feed::push_plain(status_kind kind, std::string text)
 	{
 		add(kind, rich_text::parse(text, {}, rich_text::no_syntax));

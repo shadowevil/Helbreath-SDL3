@@ -2,6 +2,7 @@
 
 #include "scripts/probe_scripts.h"
 
+#include "shared/game/affix.h"
 #include "shared/game/item.h"
 #include "shared/util/self_test.h"
 
@@ -62,6 +63,7 @@ namespace hb::server
 		constexpr int helm_item_id = 977'002;
 		constexpr int shield_item_id = 977'003;
 		constexpr int sure_shield_item_id = 977'004;
+		constexpr int chest_item_id = 977'005;
 		constexpr int hit_effect_id = 977'101;
 		constexpr int defense_effect_id = 977'102;
 		constexpr int dodge_effect_id = 977'103;
@@ -70,6 +72,7 @@ namespace hb::server
 		constexpr std::uint64_t bag_ring_guid = 977'202;
 		constexpr std::uint64_t helm_guid = 977'203;
 		constexpr std::uint64_t shield_guid = 977'204;
+		constexpr std::uint64_t chest_guid = 977'205;
 		// the authored numbers and what the contract derives from them (sect. 2.1)
 		constexpr int ring_hit_bonus = 7;
 		constexpr int ring_defense_bonus = 4;
@@ -248,6 +251,73 @@ namespace hb::server
 		check(built.defender.dodge == expected_dodge,
 		      std::format("combat stats: dodge AGI x 2 + the ring's {}, the shield's dodge bonus ignored (got {})",
 		                  ring_dodge_bonus, built.defender.dodge));
+		// HB-0840 G.3: an Evasion affix on the shield counts, as 1999's did; the type's own dodge slot still does not
+		constexpr int evasion_affix_id = 60860;
+		constexpr int evasion_effect_id = 908460;
+		constexpr int evasion_value = 5;
+		effect_definition evasion_effect;
+		evasion_effect.id = evasion_effect_id;
+		evasion_effect.kind = static_cast<int>(game::item_effect::dodge_bonus);
+		evasion_effect.trigger = static_cast<int>(game::affix_trigger_of(game::item_effect::dodge_bonus));
+		evasion_effect.value_min = evasion_value;
+		evasion_effect.value_max = evasion_value;
+		rig.items.self_test_define_effect(evasion_effect);
+		affix_definition evasion;
+		evasion.id = evasion_affix_id;
+		evasion.internal_name = "hb0840_combat_evasion";
+		evasion.affix_kind = static_cast<int>(game::affix_kind::suffix);
+		evasion.item_classes = game::affix_kind_classes(game::item_effect::dodge_bonus);
+		evasion.effect_ids[0] = evasion_effect_id;
+		rig.items.self_test_define_affix(evasion);
+		worn_shield(player).affix.affix_id = static_cast<std::uint16_t>(evasion_affix_id);
+		invalidate_combat_profile(player);
+		const int evasive_dodge = sim.combat_profile_of(player).defender.dodge;
+		worn_shield(player).affix.affix_id = 0;
+		invalidate_combat_profile(player);
+		check(evasive_dodge == expected_dodge + evasion_value,
+		      std::format("combat stats (G.3): an Evasion affix on the shield adds its {}, the type's slot still 0 "
+		                  "(got {})",
+		                  evasion_value, evasive_dodge));
+		// HB-0840 G.7: an Absorption affix on a chestplate absorbs at the body only
+		constexpr int absorption_affix_id = 60861;
+		constexpr int absorption_effect_id = 908461;
+		constexpr int absorption_value = 30;
+		constexpr game::item_effect absorb_kind = game::item_effect::physical_absorb_location;
+		effect_definition absorption_effect;
+		absorption_effect.id = absorption_effect_id;
+		absorption_effect.kind = static_cast<int>(absorb_kind);
+		absorption_effect.trigger = static_cast<int>(game::affix_trigger_of(absorb_kind));
+		absorption_effect.value_min = absorption_value;
+		absorption_effect.value_max = absorption_value;
+		rig.items.self_test_define_effect(absorption_effect);
+		affix_definition absorption;
+		absorption.id = absorption_affix_id;
+		absorption.internal_name = "hb0840_combat_absorption";
+		absorption.affix_kind = static_cast<int>(game::affix_kind::suffix);
+		absorption.item_classes = game::affix_kind_classes(absorb_kind);
+		absorption.effect_ids[0] = absorption_effect_id;
+		rig.items.self_test_define_affix(absorption);
+		item_definition chest;
+		chest.id = chest_item_id;
+		chest.item_name = "self_test_combat_chestplate";
+		chest.equip_position = static_cast<int>(game::equip_position::body);
+		chest.item_type = static_cast<int>(game::item_type::armor);
+		chest.is_equippable = true;
+		chest.max_durability = test_durability;
+		rig.items.self_test_define(chest);
+		give(player, chest_guid, chest, location_equipped);
+		std::ranges::find(player.inventory, chest_guid, &net::inventory_item::guid)->affix.affix_id =
+			static_cast<std::uint16_t>(absorption_affix_id);
+		invalidate_combat_profile(player);
+		const location_values chest_absorb = sim.combat_profile_of(player).defender.absorb_location;
+		std::erase_if(player.inventory,
+		              [chest_guid](const net::inventory_item& row) { return row.guid == chest_guid; });
+		invalidate_combat_profile(player);
+		const auto absorb_at = [&chest_absorb](game::hit_location where)
+		{ return chest_absorb[static_cast<std::size_t>(where)]; };
+		check(absorb_at(game::hit_location::body) == absorption_value && absorb_at(game::hit_location::head) == 0 &&
+		          absorb_at(game::hit_location::legs) == 0 && absorb_at(game::hit_location::shield) == 0,
+		      "combat stats (G.7): a chestplate's Absorption counts at the body only");
 		const physical_rules& rules = sim.m_combat.physical;
 		check(flat_cut_at(rules, built.defender, game::hit_location::body) == expected_body_cut &&
 		          flat_cut_at(rules, built.defender, game::hit_location::head) == expected_head_cut &&
