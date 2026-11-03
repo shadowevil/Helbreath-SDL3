@@ -211,8 +211,11 @@ Boot validation (server faults, as `unresolved_effects`):
 `roll_affix(store, rng)`, pure, self-tested, in the server item service:
 
 1. ONE roll pass per item (D4), **rarest first, first success wins**:
-   - Order the entries by `roll_chance` ascending, ties by affix id (a fixed order, so the same store always rolls
-     the same way).
+   - Order the entries by `roll_chance` ascending; equal chances below 1.0 order by the affix's value multiplier,
+     highest first (rare first, user 2026-11-03), then affix id (a fixed order, so the same store always rolls the
+     same way).
+   - Entries at 1.0 form one pool rolled last: it always succeeds and picks ONE member uniformly at random, so each
+     of n entries at 1.0 has 1/n (user, 2026-11-03: only the 1.0 pool is split; mid-value ties stay independent).
    - Walk them: each entry draws its own r in 1..10000 and succeeds when r <= its chance in ten-thousandths
      (0.2500 -> 2500, converted exactly at load). The first success is the item's affix; the entries after it do
      not roll.
@@ -221,7 +224,7 @@ Boot validation (server faults, as `unresolved_effects`):
      product of (1 - chance) over all entries. Example: Ancient 0.01, Sharp 0.10, Poisonous 0.30 gives 1.00%,
      9.90% and 26.73%, none 62.37%. An entry at 1.0 rolls last (ascending order) and always succeeds, so the item can never come out without an
      affix: none is 0%. That is a valid way to author a guaranteed affix (user, 2026-11-03: "if the last affix is 1.0,
-     that means it can never be normal"). Only a second 1.0 entry is unreachable (ties go by id).
+     that means it can never be normal"). Several entries at 1.0 share that guaranteed outcome evenly (the pool above).
 2. The affix: pick a tier by weight, then a roll POSITION per value (sect. 6), never a baked number.
 3. The item is never rolled again: the roll happens once, when the copy is dropped or created.
 
@@ -451,7 +454,7 @@ change, so the client parser moves in the same change). Mutual exclusion stays t
   description at a tier's low/high), a Store page (entries listed in roll order, rarest first; each chance typed as a
   fraction or a percent and shown as both - "0.2500 (25%)" - with its EFFECTIVE chance beside it (authored x the
   product of (1 - chance) of every rarer entry, sect. 5) and the overall "no affix" chance; it refuses a value
-  outside 0-1 or with more than four decimals, and notes a 1.0 entry as "always rolls an affix", and warns only when two entries at 1.0 leave the later one unreachable), and an `affix_store_id` picker on the item page (only for weapons,
+  outside 0-1 or with more than four decimals, and notes 1.0 entries as "always rolls an affix", shown as an even pool when there are several), and an `affix_store_id` picker on the item page (only for weapons,
   armor, shields). Forge state stays in the Forge's files; game truth is the DB.
 - **`forge_schema_check.py`** gains: `affix_kind`, the `item_classes` bits, the affix-capable `item_effect` subset and
   its per-kind value contract, store and affix id lists, the `affixes` named-column map, `affixes.color_id` against
