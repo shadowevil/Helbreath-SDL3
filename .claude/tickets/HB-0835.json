@@ -1,7 +1,7 @@
 {
   "id": "HB-0835",
   "summary": "Hardware cursor toggle in Graphics settings (off by default)",
-  "status": "in_progress",
+  "status": "done",
   "severity": "low",
   "owner_area": "client",
   "target_patch": "next",
@@ -11,9 +11,11 @@
   ],
   "author": "pm",
   "created": "2026-11-03T01:14:33Z",
-  "updated": "2026-11-03T01:14:33Z",
+  "updated": "2026-11-03T01:44:26Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "0d79b3db"
+    ],
     "files": [
       "src/client/helbreath_game.cpp:473",
       "src/client/window.cpp:40"
