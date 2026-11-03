@@ -11,7 +11,7 @@
   ],
   "author": "user",
   "created": "2026-11-01T14:52:28Z",
-  "updated": "2026-11-01T15:24:28Z",
+  "updated": "2026-11-03T06:14:10Z",
   "links": {
     "commits": [
       "ad8f6eb1"
@@ -20,9 +20,6 @@
     "tickets": [],
     "relates_to": [
       "HB-0823"
-    ],
-    "blocks": [
-      "HB-0825"
     ]
   },
   "body": "User, 2026-11-01: \"The grass painter can now point at the local override file in the client - however please put an agent on that to improve the rendering. Right now it's like 10-15fps\".\n\nGoal: raise the grass painter's preview frame rate (measured 10-15 fps by the user) with no change to what it renders.\n"

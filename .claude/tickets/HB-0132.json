@@ -12,7 +12,7 @@
   ],
   "author": "test",
   "created": "2026-09-29T00:00:00Z",
-  "updated": "2026-10-07T03:20:04Z",
+  "updated": "2026-11-03T06:17:27Z",
   "links": {
     "commits": [],
     "files": [
@@ -21,5 +21,12 @@
     ],
     "tickets": []
   },
-  "body": "From `cleanup_backlog.md` 5h (P3 live test, 2026-09-29): monsters drop no gold or items.\n\n### Current code\n`creature_service.cpp:39-40` loads `gold_min` / `gold_max` (`creature_service.h:32-33`) and no server code grants\nthem. Nothing drops items either.\n\n## User 2026-09-30\n\n\"We have not gotten to a drop system yet. That is deferred.\" Stays open until the drop system is designed; not a bug.\n\n## Finding (wiki gather, 2026-10-06)\n\n`creatures.gold_min` / `gold_max` are authored on every template and loaded (`src/server/creature_service.cpp:42-43`), but no code grants them: a kill pays experience only (comment at `src/server/world_runtime_combat.cpp` near the kill path, about line 377). Several values look suspicious (2222, six-figure pairs) and have never been diffed against the 1999 config (`creature-data-and-plan.md:83-103`).\n"
+  "body": "From `cleanup_backlog.md` 5h (P3 live test, 2026-09-29): monsters drop no gold or items.\n\n### Current code\n`creature_service.cpp:39-40` loads `gold_min` / `gold_max` (`creature_service.h:32-33`) and no server code grants\nthem. Nothing drops items either.\n\n## User 2026-09-30\n\n\"We have not gotten to a drop system yet. That is deferred.\" Stays open until the drop system is designed; not a bug.\n\n## Finding (wiki gather, 2026-10-06)\n\n`creatures.gold_min` / `gold_max` are authored on every template and loaded (`src/server/creature_service.cpp:42-43`), but no code grants them: a kill pays experience only (comment at `src/server/world_runtime_combat.cpp` near the kill path, about line 377). Several values look suspicious (2222, six-figure pairs) and have never been diffed against the 1999 config (`creature-data-and-plan.md:83-103`).\n",
+  "comments": [
+    {
+      "author": "pm",
+      "at": "2026-11-03T06:17:27Z",
+      "body": "Ticket audit 2026-11-03: still open. gold_min/gold_max now load at creature_service.cpp:138-139; world_runtime_combat.cpp ~868 still says gold drops are not granted. Drop tables exist (drop_tables.cpp) but only fishing and resources use them, not creature kills."
+    }
+  ]
 }

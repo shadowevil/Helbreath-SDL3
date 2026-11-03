@@ -1,7 +1,7 @@
 {
   "id": "HB-0834",
   "summary": "Alchemy: the cauldron, recipes, discovery, potions and herb tiers",
-  "status": "in_progress",
+  "status": "done",
   "severity": "medium",
   "owner_area": "project",
   "target_patch": "next",
@@ -13,9 +13,11 @@
   ],
   "author": "user",
   "created": "2026-11-02T17:23:59Z",
-  "updated": "2026-11-02T20:19:31Z",
+  "updated": "2026-11-03T06:12:08Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "50bb33db"
+    ],
     "files": [
       ".claude/design/plans/alchemy.md"
     ],

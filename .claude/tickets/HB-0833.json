@@ -1,7 +1,7 @@
 {
   "id": "HB-0833",
   "summary": "Cooked meat art replaces the placeholder on displays 451-456",
-  "status": "in_progress",
+  "status": "done",
   "severity": "low",
   "owner_area": "client",
   "target_patch": "next",
@@ -11,7 +11,7 @@
   ],
   "author": "user",
   "created": "2026-11-02T15:17:25Z",
-  "updated": "2026-11-02T15:20:57Z",
+  "updated": "2026-11-03T06:12:08Z",
   "links": {
     "commits": [
       "9054507b"

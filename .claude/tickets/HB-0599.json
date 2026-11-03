@@ -12,7 +12,7 @@
   ],
   "author": "pm",
   "created": "2026-10-15T15:39:15Z",
-  "updated": "2026-10-21T02:25:26Z",
+  "updated": "2026-11-03T06:17:29Z",
   "links": {
     "commits": [],
     "files": [],
@@ -20,5 +20,12 @@
       "HB-0594"
     ]
   },
-  "body": "Found 2026-10-15 (sql agent, HB-0594): db_snapshot.ps1 restore accepts a verify schema name without a timestamp (e.g. hb_verify_hb0594_world), but Remove-VerifySchemas refuses to drop such names, so the stale-schema sweep would never remove them. Restore should enforce the same naming pattern the drop helper requires.\n"
+  "body": "Found 2026-10-15 (sql agent, HB-0594): db_snapshot.ps1 restore accepts a verify schema name without a timestamp (e.g. hb_verify_hb0594_world), but Remove-VerifySchemas refuses to drop such names, so the stale-schema sweep would never remove them. Restore should enforce the same naming pattern the drop helper requires.\n",
+  "comments": [
+    {
+      "author": "pm",
+      "at": "2026-11-03T06:17:29Z",
+      "body": "Ticket audit 2026-11-03: still open; the script is now src/tools/scripts/db_snapshot.py (was .ps1). The drop helper enforces VERIFY_NAME_PATTERN (db_schemas.py:145) but restore only checks SCHEMA_PATTERN (db_snapshot.py:62)."
+    }
+  ]
 }

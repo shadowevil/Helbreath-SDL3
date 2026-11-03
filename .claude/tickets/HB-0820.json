@@ -1,7 +1,7 @@
 {
   "id": "HB-0820",
   "summary": "Herbalism: walking up to a herb plant to gather can leave the character stuck in the running motion instead of standing",
-  "status": "in_review",
+  "status": "done",
   "severity": "medium",
   "owner_area": "client",
   "target_patch": "next",
@@ -11,9 +11,11 @@
   ],
   "author": "user",
   "created": "2026-11-01T03:43:51Z",
-  "updated": "2026-11-01T04:02:15Z",
+  "updated": "2026-11-03T06:12:08Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "632f8861"
+    ],
     "files": [],
     "tickets": [
       "HB-0815"

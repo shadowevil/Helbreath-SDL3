@@ -13,7 +13,7 @@
   ],
   "author": "pm",
   "created": "2026-10-20T15:46:23Z",
-  "updated": "2026-10-21T02:25:40Z",
+  "updated": "2026-11-03T06:17:31Z",
   "links": {
     "commits": [],
     "files": [],
@@ -21,5 +21,12 @@
       "HB-0623"
     ]
   },
-  "body": "Found 2026-10-20 by the HB-0623 test agent: with a Dye armed, clicking a WORN item's slot in the Character window sends no use_item_on_item_request; the pick stays armed until Esc. Dyeing the same item in the bag works. Suspected (unconfirmed): in_game_screen_items.cpp item_under_cursor passes screen coordinates to character_sheet_dialog::worn_item_at, which takes dialog-local coordinates. First decide whether dyeing a worn item is meant to work (it should if the 1999 game allowed it).\n\n**Done when:** a dye (and any item-on-item use) can target a worn item from the Character window, or the cursor shows it cannot.\n"
+  "body": "Found 2026-10-20 by the HB-0623 test agent: with a Dye armed, clicking a WORN item's slot in the Character window sends no use_item_on_item_request; the pick stays armed until Esc. Dyeing the same item in the bag works. Suspected (unconfirmed): in_game_screen_items.cpp item_under_cursor passes screen coordinates to character_sheet_dialog::worn_item_at, which takes dialog-local coordinates. First decide whether dyeing a worn item is meant to work (it should if the 1999 game allowed it).\n\n**Done when:** a dye (and any item-on-item use) can target a worn item from the Character window, or the cursor shows it cannot.\n",
+  "comments": [
+    {
+      "author": "pm",
+      "at": "2026-11-03T06:17:31Z",
+      "body": "Ticket audit 2026-11-03: cause confirmed in code - in_game_screen_items.cpp:571 passes screen_x/screen_y to worn_item_at, which takes dialog-local coordinates (character_sheet_dialog.h:42)."
+    }
+  ]
 }

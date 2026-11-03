@@ -11,7 +11,7 @@
   ],
   "author": "pm",
   "created": "2026-10-14T15:23:42Z",
-  "updated": "2026-10-21T02:25:18Z",
+  "updated": "2026-11-03T06:17:28Z",
   "links": {
     "commits": [],
     "files": [],
@@ -19,5 +19,12 @@
       "HB-0470"
     ]
   },
-  "body": "HB-0470 group J: N4 shared/net/cache_service.cpp:1734 gating_item_id = 30, a fixture in the cache service (verify it is test-only or move it into DEF_CLAUDE_TESTING); N5 shared/game/chat_command_parse.h:59,61 role levels 0/50 (probably engine policy, confirm); N3 client/skills_placeholder.h:18 placeholder rows (drop when skills land).\n"
+  "body": "HB-0470 group J: N4 shared/net/cache_service.cpp:1734 gating_item_id = 30, a fixture in the cache service (verify it is test-only or move it into DEF_CLAUDE_TESTING); N5 shared/game/chat_command_parse.h:59,61 role levels 0/50 (probably engine policy, confirm); N3 client/skills_placeholder.h:18 placeholder rows (drop when skills land).\n",
+  "comments": [
+    {
+      "author": "pm",
+      "at": "2026-11-03T06:17:28Z",
+      "body": "Ticket audit 2026-11-03: still open; the item-30 fixture is now cache_service.cpp:2352, inside a self-test block (likely test-only, unconfirmed); skills_placeholder.h still exists."
+    }
+  ]
 }
