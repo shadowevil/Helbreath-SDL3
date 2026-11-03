@@ -132,7 +132,7 @@ gotchas.
 | Section headings, row stacks, titled section box, the heading rule | `draw_section_header`, `draw_titled_section`, `section_band_walk`, `draw_section_rule` | `ui_layout.h` | [layout-pieces](ui-kit/layout-pieces.md) |
 | Selectable rows (hover, selection, keys, washes); a card grid (columns) and the visible range a long list draws | `row_list` (`set_columns`, `columns_for`, `visible_items`), `draw_row_wash` | `ui_layout.h` | [layout-pieces](ui-kit/layout-pieces.md#card-grid-and-the-visible-range-hb-0802) |
 | Two bordered panes with scrolling; the pane gutter and viewport inset | `two_pane` (`column_width`), `compact_pane_gutter`, `pane_viewport_inset` | `ui_layout.h` | [layout-pieces](ui-kit/layout-pieces.md) |
-| Item well (empty, filled, hot, locked; accent rim) | `draw_item_slot` | `ui_layout.h` | [layout-pieces](ui-kit/layout-pieces.md) |
+| Item well (empty, filled, hot, locked; accent rim; square or round, a round hot well a soft glow) | `draw_item_slot`, `item_slot_shape` | `ui_layout.h` | [layout-pieces](ui-kit/layout-pieces.md) |
 | Item card in a list (icon, localized name cut with "...", type line; the owner draws the right side), an item icon fitted into any box, optionally filled up to it and faded (a slot floor, an animation) | `item_row` (`draw` with row wash / owner second line / name ink, `text_x`, `text_top`, `second_line_top`, `inner_right`, `subtitle`), `draw_item_row_icon` (`icon_options{fill, opacity}`), `item_icon_longer_side` | `ui_item_row.h` | [layout-pieces](ui-kit/layout-pieces.md) |
 | Flat filled box with a 1px rim (pane, card, art frame) | `draw_pane_box` | `ui_layout.h` | [layout-pieces](ui-kit/layout-pieces.md) |
 | The rule above a window's footer band | `draw_footer_rule`, `footer_rule_thickness` | `ui_layout.h` | [layout-pieces](ui-kit/layout-pieces.md) |
@@ -157,6 +157,7 @@ gotchas.
 | Edit core (value, caret, selection, blink, word stops, caps, input filter, insert / erase) and the field placeholder | `edit_core`, `input_filter`, `field_placeholder` | `ui_edit_core.h` | [text-fields](ui-kit/text-fields.md) |
 | Single-line text field, and a tab-ordered group of them; a digits-only field's number and capacity | `text_box` (`set_placeholder`, `number_value`, `digit_capacity`), `text_box_group` | `text_box.h` | [text-fields](ui-kit/text-fields.md) |
 | A field's label, beside or above it (text box, dropdown, stepper, slider) | `draw_field_label`, `draw_field_label_above`, `field_label_above_y`, `field_label_style`, `field_label_gap` | `text_box.h` | [text-fields](ui-kit/text-fields.md#field-labels-hb-0772) |
+| A window opened beside another (the bag) instead of over it; a window's drawn rect | `dialog::place_clear_of`, `dialog::drawn_bounds` | `dialog.h` | [panels-and-titles](ui-kit/panels-and-titles.md#opening-beside-another-window-hb-0834) |
 | A window's text focus handed back on a press outside it | `dialog::on_press_outside`, `dialog_manager::release_focus_outside` | `dialog.h` | [text-fields](ui-kit/text-fields.md#focus-released-by-a-press-outside-hb-0672) |
 | Multi-line text field | `text_area` | `ui_text_area.h` | [text-fields](ui-kit/text-fields.md) |
 | Text field with a send button and placeholder | `message_input` | `ui_message_input.h` | [text-fields](ui-kit/text-fields.md) |

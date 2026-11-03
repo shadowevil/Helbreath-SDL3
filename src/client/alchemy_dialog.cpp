@@ -30,6 +30,7 @@ namespace hb::client
 		  m_count(field_font)
 	{
 		m_count.set_range(count_min, count_max);
+		m_count.enable_max();
 		m_count.set_value(count_min);
 		m_rows.set_item_height(row_h);
 	}
@@ -37,8 +38,7 @@ namespace hb::client
 	void alchemy_dialog::on_open(screen_context& ctx)
 	{
 		const hb::shared::sprite_sheet::sprite_frame pot = ctx.ui_widgets[ui_widgets::alchemy_cauldron].get_frame(0);
-		const int controls_w = count_stepper::group_width(field_w) + control_gap + m_brew.frame_size().width
-		                       + control_gap + m_clear.frame_size().width;
+		const int controls_w = controls_width();
 		m_left_w = std::max(static_cast<int>(pot.logical_width()), controls_w);
 		const int controls_h = std::max(field_h, m_brew.frame_size().height);
 		m_content_w = m_left_w + column_gap + book_width;
@@ -147,6 +147,11 @@ namespace hb::client
 	bool alchemy_dialog::is_reagent(std::uint32_t item_id) const
 	{
 		return std::ranges::binary_search(m_view.reagent_item_ids, item_id);
+	}
+
+	bool alchemy_dialog::max_available() const
+	{
+		return exact_match() != nullptr && !m_view.brewing;
 	}
 
 	const alchemy_recipe_row* alchemy_dialog::exact_match() const
@@ -308,14 +313,30 @@ namespace hb::client
 		place_rows();
 	}
 
+	int alchemy_dialog::controls_width() const
+	{
+		return count_stepper::group_width_with_max(field_w) + control_gap + m_brew.frame_size().width + control_gap
+		       + m_clear.frame_size().width;
+	}
+
+	int alchemy_dialog::brewable(const alchemy_recipe_row& recipe) const
+	{
+		// the most brews the bag holds the ingredients for, at the counts the slots name
+		int brews = count_max;
+		for (const alchemy_ingredient& input : recipe.inputs)
+		{
+			brews = std::min(brews, held_of(static_cast<std::uint32_t>(input.item.item_id)) / std::max<int>(need_min, input.need));
+		}
+		return std::max(count_min, brews);
+	}
+
 	void alchemy_dialog::place_controls()
 	{
 		const int controls_h = std::max(field_h, m_brew.frame_size().height);
-		const int x = m_area.x + (m_left_w - (count_stepper::group_width(field_w) + control_gap + m_brew.frame_size().width
-		                                      + control_gap + m_clear.frame_size().width)) / 2;
+		const int x = m_area.x + (m_left_w - controls_width()) / 2;
 		m_count.place(rect{x + count_stepper::stud_size + count_stepper::stud_gap,
 		                   m_controls_y + (controls_h - field_h) / 2, field_w, field_h});
-		const int brew_x = x + count_stepper::group_width(field_w) + control_gap;
+		const int brew_x = x + count_stepper::group_width_with_max(field_w) + control_gap;
 		m_brew.place(brew_x, m_controls_y + (controls_h - m_brew.frame_size().height) / 2);
 		m_clear.place(brew_x + m_brew.frame_size().width + control_gap,
 		              m_controls_y + (controls_h - m_clear.frame_size().height) / 2);
@@ -436,16 +457,20 @@ namespace hb::client
 		draw_cauldron(target, ctx);
 		draw_line(target, ctx);
 
-		const bool exact = exact_match() != nullptr;
+		const alchemy_recipe_row* matched = exact_match();
+		const bool exact = matched != nullptr;
 		if (!exact && !m_view.brewing)
 		{
 			m_count.set_value(count_min); // an unknown or uneven mix brews once
 		}
 		m_count.set_locked(m_view.brewing || !exact);
+		m_count.set_max_enabled(max_available());
+		m_count.set_max_target(exact ? brewable(*matched) : count_min); // Max fills what the bag can brew
 		m_brew.set_enabled(!m_view.brewing && !slots_empty());
 		m_clear.set_enabled(!m_view.brewing && !slots_empty());
 		m_count.render(target, ctx.ui_widgets[ui_widgets::steppers]);
 		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
+		m_count.render_max(target, buttons, ctx.dialog_button_faces());
 		m_brew.render(target, buttons, ctx.dialog_button_faces(), lang::get("alchemy.brew"));
 		m_clear.render(target, buttons, ctx.dialog_button_faces(), lang::get("alchemy.clear"));
 
@@ -464,8 +489,31 @@ namespace hb::client
 			shake_x = static_cast<int>(std::lround(amplitude * std::sin(m_clock * shake_rate_x)));
 			shake_y = static_cast<int>(std::lround(amplitude * std::cos(m_clock * shake_rate_y)));
 		}
-		ctx.ui_widgets[ui_widgets::alchemy_cauldron].draw(target, 0, m_pot.x + shake_x, m_pot.y + shake_y);
+		sprite& cauldron = ctx.ui_widgets[ui_widgets::alchemy_cauldron];
+		cauldron.draw(target, 0, m_pot.x + shake_x, m_pot.y + shake_y);
+		// an archive without the glow frame draws the pot alone
+		if (const double glow = star_glow_strength(); glow > 0.0 && cauldron.get_frame_count() > star_glow_frame)
+		{
+			cauldron.draw_tinted_additive(target, star_glow_frame, m_pot.x + shake_x, m_pot.y + shake_y,
+			                              with_alpha(untinted_color, glow));
+		}
 		draw_slots(target, ctx, shake_x, shake_y);
+	}
+
+	double alchemy_dialog::star_glow_strength() const
+	{
+		// a sine eased to 0..1 over each period
+		const auto swell = [this](double period) { return 0.5 - 0.5 * std::cos(full_turn * m_clock / period); };
+		if (m_view.brewing)
+		{
+			return brew_pulse_low + (brew_pulse_high - brew_pulse_low) * swell(brew_pulse_seconds);
+		}
+		const bool hinted = m_view.probe == net::brew_probe_answer::maybe || m_view.probe == net::brew_probe_answer::known;
+		if (hinted && !slots_empty())
+		{
+			return hint_glow + hint_pulse_depth * (2.0 * swell(hint_pulse_seconds) - 1.0);
+		}
+		return 0.0;
 	}
 
 	void alchemy_dialog::draw_slots(renderer& target, screen_context& ctx, int shake_x, int shake_y)
@@ -492,7 +540,7 @@ namespace hb::client
 				rect well = slot_rect(i);
 				well.x += shake_x;
 				well.y += shake_y;
-				draw_item_slot(target, well, item_slot_state::hot);
+				draw_item_slot(target, well, item_slot_state::hot, false, item_slot_shape::round);
 			}
 			if (free_point)
 			{
@@ -849,6 +897,8 @@ namespace hb::client
 		}
 		add_widget_value(out, "count", widget_kind::text_field, {}, m_count.field_bounds(),
 		                 field_value(m_count.field().get_value(), m_count.field().is_masked()), exact_match() != nullptr);
+		add_widget(out, "max", widget_kind::button, lang::get("world.quantity_max"), m_count.max_bounds(),
+		           max_available());
 		add_widget(out, "brew", widget_kind::button, lang::get("alchemy.brew"), m_brew.bounds(), m_brew.enabled());
 		add_widget(out, "clear", widget_kind::button, lang::get("alchemy.clear"), m_clear.bounds(), m_clear.enabled());
 	}

@@ -56,8 +56,11 @@ columns.
   `set_footer_height` / `footer_rect`, `box`, `scroll`, `content_rect`, `set_content_height`, `draw_box`,
   `draw_divider`, `begin` / `end`, `handle_event`, `update`, `cancel_press`; `pane_side::left | right`;
   `compact_pane_gutter` (the chat dialog's panes).
-- `draw_item_slot(target, box, item_slot_state{empty, filled, hot, locked}, accent)`; the owner draws the icon and
-  any count inside.
+- `draw_item_slot(target, box, item_slot_state{empty, filled, hot, locked}, accent, item_slot_shape{square, round})`;
+  the owner draws the icon and any count inside. `square` (the default) is the flat well every grid uses; `round`
+  (HB-0834) is a disc in the box, and a hot round well is a see-through warm glow with a soft gold rim
+  (`ui_colors::item_slot_round_hot_*`), so the art under it shows through: the alchemy star points while a reagent
+  is dragged.
 - `item_row` (`ui_item_row.h`): `draw(target, ctx, card, item, wearer_sex, hovered, name_right, wash, show_subtitle,
   name_ink)` draws the card, the icon, the name cut with "..." at `name_right` and the subtitle. A selectable list
   passes `row_list::state_of(i)` as `wash` (hovered / selected take the hover border and the row wash);
@@ -111,7 +114,7 @@ if (m_panes.handle_event(incoming))
 
 ## Properties and variants
 
-`section_ink` (plain / shadowed), `two_pane_style`, `row_state`, `item_slot_state` plus `accent`: all are
+`section_ink` (plain / shadowed), `two_pane_style`, `row_state`, `item_slot_state` plus `accent` and `item_slot_shape`: all are
 parameters of the one piece. A second kind of list row look is a parameter of `draw_row_wash`, not a new list.
 
 ## Gotchas

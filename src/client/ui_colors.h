@@ -415,6 +415,11 @@ namespace hb::client::ui_colors
 	inline constexpr color item_slot_border_accent{150, 120, 84, 255};
 	inline constexpr color item_slot_border_hot = gold_title;
 	inline constexpr color item_slot_locked_fill = pane_fill;
+	// a ROUND hot well (item_slot_shape::round): a see-through warm disc, its glow and a soft gold rim (the mockup's
+	// glowing star points: the art shows through)
+	inline constexpr color item_slot_round_hot_fill{255, 226, 170, 56};
+	inline constexpr color item_slot_round_hot_glow{255, 220, 150, 150};
+	inline constexpr color item_slot_round_hot_rim{246, 214, 150, 170};
 	// the veil over a drop target while a dragged item is over it (draw_drop_cue: the shop's Sell list, the inbox)
 	inline constexpr color drop_veil{6, 6, 8, 165};
 	// the minimap mail envelope's breathing glow (HB-0793)

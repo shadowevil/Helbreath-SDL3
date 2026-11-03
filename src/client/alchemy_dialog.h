@@ -127,6 +127,15 @@ namespace hb::client
 		static constexpr double shake_peak_px = 2.5;
 		static constexpr double shake_rate_x = 47.0; // radians per second: two unrelated rates read as a rattle
 		static constexpr double shake_rate_y = 39.0;
+		// the star glow (alchemy_cauldron frame 1, drawn additively over the pot): it pulses while a brew runs and
+		// brightens, pulsing slowly, while the hint says "maybe" or "known"; idle, it is not drawn
+		static constexpr std::size_t star_glow_frame = 1;
+		static constexpr double brew_pulse_low = 0.25;
+		static constexpr double brew_pulse_high = 0.85;
+		static constexpr double brew_pulse_seconds = 1.2; // one full swell and fade
+		static constexpr double hint_glow = 0.6;
+		static constexpr double hint_pulse_depth = 0.1; // the hint's slow swell either side of hint_glow
+		static constexpr double hint_pulse_seconds = 2.4;
 		static constexpr double rise_seconds = 1.4; // the brewed potion rises and fades
 		static constexpr int rise_px = 14;
 		static constexpr double rise_fade_from = 0.6;
@@ -146,6 +155,7 @@ namespace hb::client
 		static constexpr int need_icon = 14;
 		static constexpr int need_rows = static_cast<int>(slot_count);
 		static constexpr int count_min = 1;
+		static constexpr int need_min = 1; // a recipe line never needs fewer than one unit (guards the divide)
 		static constexpr int count_max = hb::shared::net::cook_count_max;
 		static constexpr int no_row = -1;
 		static constexpr int no_slot = -1;
@@ -192,6 +202,7 @@ namespace hb::client
 		[[nodiscard]] int held_of(std::uint32_t item_id) const;
 		[[nodiscard]] bool is_reagent(std::uint32_t item_id) const;
 		[[nodiscard]] const alchemy_recipe_row* exact_match() const; // the known recipe the slots equal, types and counts
+		[[nodiscard]] bool max_available() const; // the Max button is live: a recipe matches and no brew runs
 		[[nodiscard]] const alchemy_recipe_row* selected_recipe() const;
 		[[nodiscard]] int slot_icon_side(screen_context& ctx, const slot_content& slot) const;
 
@@ -203,8 +214,11 @@ namespace hb::client
 		void refresh_need_lines(screen_context& ctx);
 		void place_rows();
 		void place_controls();
+		[[nodiscard]] int controls_width() const; // the count group with its Max, Brew and Clear
+		[[nodiscard]] int brewable(const alchemy_recipe_row& recipe) const;
 
 		void draw_cauldron(renderer& target, screen_context& ctx);
+		[[nodiscard]] double star_glow_strength() const; // 0 = not drawn
 		void draw_slots(renderer& target, screen_context& ctx, int shake_x, int shake_y);
 		void draw_line(renderer& target, screen_context& ctx);
 		void draw_book(renderer& target, screen_context& ctx);

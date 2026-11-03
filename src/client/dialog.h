@@ -97,6 +97,11 @@ namespace hb::client
 		// Seats the whole drawn box (header art above the panel, tabs below it) on the exact centre of the WINDOW
 		// (the full UI view, never the 4:3 sub-view), allowing for the UI scale it draws about its panel centre.
 		void center_in_window(screen_context& ctx);
+		// Everything the window draws, in logical screen space (frame_extent at the UI scale).
+		[[nodiscard]] rect drawn_bounds(const screen_context& ctx) const;
+		// Slides the window sideways off `other` (a drawn rect: the open bag) to the side with more room, flush to
+		// it and kept inside the UI width; a window already clear of it stays put. Height is left alone.
+		void place_clear_of(const rect& other, const screen_context& ctx);
 		// Whether this is a popup / alert: the manager keeps it on the window centre, on open and on every change of
 		// window size, UI scale or panel size. Modal notifications are; a window the player moves or docks is not.
 		[[nodiscard]] virtual bool is_popup() const { return m_tier == dialog_tier::modal; }

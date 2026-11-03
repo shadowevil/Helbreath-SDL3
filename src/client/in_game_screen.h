@@ -495,6 +495,7 @@ namespace hb::client
 		static constexpr std::size_t max_pending_purchases = 8;
 		// an on_cooldown refusal this soon after an item use names that item
 		static constexpr double item_use_report_window_seconds = 2.0;
+		static constexpr double use_gulp_wait_seconds = 2.0; // how long a sent use waits for its snapshot before it is dropped
 		// Alt-revealed ground-item name labels: how far above the tile centre the label sits (inks: ui_colors::ground_label_*).
 		static constexpr int ground_label_gap_pixels = 24;
 		// HB-0497, Diablo 2 style: each world label (world_label.h) sits on a dark translucent plate (no border, the
@@ -2891,6 +2892,13 @@ namespace hb::client
 		double m_pending_drop_seconds = 0.0;          // left in its report window
 		std::uint64_t m_last_use_guid = 0;            // the bag item last sent for use (0 = none)
 		double m_last_use_seconds = 0.0;              // left in its cooldown-report window
+		// A sent use that drinks: its gulp waits for a snapshot holding less of that item (or none); it expires unanswered
+		struct pending_use_gulp
+		{
+			std::uint64_t guid = 0;
+			double seconds = 0.0;
+		};
+		std::vector<pending_use_gulp> m_pending_use_gulps;
 		bool m_hunger_low_armed = true;               // re-armed when hunger rises back above the threshold
 		bool m_hunger_starving_armed = true;
 		double m_grab_anim_timer = 0.0;  // grab-hand cursor animation clock (wraps every two frame intervals)
@@ -2992,6 +3000,8 @@ namespace hb::client
 		// Use an owned consumable (double-clicked): the server runs its effect, consumes a unit, and re-sends the
 		// inventory (and streams any HP change). No-op when not networked.
 		void send_use_item(std::uint64_t guid);
+		// The snapshot after uses: one gulp per pending use whose item lost quantity or left the bag (HB-0834)
+		void play_confirmed_use_gulps(const std::vector<panel_item>& bag_before);
 		// HB-0597 dyes: using a dye arms a pick; a left-click on a bag or paper-doll item sends
 		// use_item_on_item_request, Escape or right-click cancels. The server re-checks everything.
 		[[nodiscard]] const hb::shared::net::item_effect_cache_row* effect_of_kind(const panel_item& item,
@@ -3188,6 +3198,7 @@ namespace hb::client
 		void handle_known_recipes(const hb::shared::net::message& incoming);
 		void handle_brew_probe_result(const hb::shared::net::message& incoming);
 		void handle_brew_progress(const hb::shared::net::message& incoming);
+		[[nodiscard]] static bool is_brew_refusal(hb::shared::net::notice_code code, std::uint32_t subject_item_id); // a brew_request refused
 		void rebuild_alchemy_book(); // the window's rows from m_alchemy_book, through the content cache
 		void sync_known_recipe_ids(); // the tooltip's "Known" set: the book while Alchemy is learned
 		void refresh_alchemy_view(double step_seconds);

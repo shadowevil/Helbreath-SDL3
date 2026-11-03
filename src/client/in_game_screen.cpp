@@ -488,6 +488,7 @@ namespace hb::client
 		m_predicted_shots.clear(); // and our draws awaiting their answers
 		// The inventory is character-wide: cleared on entry, never on a warp.
 		m_owned_items.clear();
+		m_pending_use_gulps.clear(); // a use sent before the entry has no bag left to prove it
 		m_ground_items.clear();
 		// No queued intent crosses a map boundary; set explicitly here as on a warp.
 		m_pending_interact_id = 0;
@@ -1996,6 +1997,11 @@ namespace hb::client
 			m_pending_drop_sound_guid = 0; // no snapshot proved it in time: the drop was refused or lost
 		}
 		m_last_use_seconds = std::max(0.0, m_last_use_seconds - step_seconds);
+		for (pending_use_gulp& use : m_pending_use_gulps)
+		{
+			use.seconds -= step_seconds;
+		}
+		std::erase_if(m_pending_use_gulps, [](const pending_use_gulp& use) { return use.seconds <= 0.0; });
 		// A held button's action follows the cursor; right takes priority when both are down.
 		if (m_right_held)
 		{

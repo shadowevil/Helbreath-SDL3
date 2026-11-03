@@ -62,6 +62,15 @@ draw_content_box_title(target, box, m_area, ctx.dialog_font_title, m_title_plate
 A floating title over a headerless panel: `draw_standalone_title_plate(target, box, ctx.font_title, title,
 panel.x + panel.width / 2, panel.y, gap)`.
 
+## Opening beside another window (HB-0834)
+
+`dialog::place_clear_of(other, ctx)` slides a window sideways off `other`, a drawn rect in logical screen space,
+usually `bag->drawn_bounds(ctx)`. It moves to the side with more room, flush to `other` and kept inside
+`renderer::ui_width()`. When neither side holds it whole it keeps to the screen edge, and a window already clear of
+`other` stays where it is. `dialog::drawn_bounds(ctx)` is everything a window draws (`frame_extent` at its UI
+scale). Call it after `dialog_manager::open`, which places the window first (its default, or the user's last
+spot). The alchemy cauldron uses it against the open bag, because its reagents come from the bag.
+
 ## Properties and variants
 
 Look differences are `content_box_style` fields (thick or thin frame, header type, fill opacity, darken). Add a

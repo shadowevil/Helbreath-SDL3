@@ -13,7 +13,7 @@
   ],
   "author": "user",
   "created": "2026-11-02T17:23:59Z",
-  "updated": "2026-11-02T17:23:59Z",
+  "updated": "2026-11-02T20:19:31Z",
   "links": {
     "commits": [],
     "files": [
@@ -23,5 +23,12 @@
       "HB-0815"
     ]
   },
-  "body": "User, 2026-11-02: \"Sounds good, lets begin. Create a phased plan and send agents on it until it's complete\".\n\nAlchemy, herbalism's crafting pair. Plan (all user decisions): `.claude/design/plans/alchemy.md`, phases in sect. 7:\nP1 contracts, P2a data (sql), P2b art (client-assets), P3 server, P4 client, P5 test. Contracts will live in\n`.claude/design/plans/alchemy_contracts.md`.\n"
+  "body": "User, 2026-11-02: \"Sounds good, lets begin. Create a phased plan and send agents on it until it's complete\".\n\nAlchemy, herbalism's crafting pair. Plan (all user decisions): `.claude/design/plans/alchemy.md`, phases in sect. 7:\nP1 contracts, P2a data (sql), P2b art (client-assets), P3 server, P4 client, P5 test. Contracts will live in\n`.claude/design/plans/alchemy_contracts.md`.\n",
+  "comments": [
+    {
+      "author": "pm",
+      "at": "2026-11-02T20:19:31Z",
+      "body": "Committed 8b7e6c9e: phases 0-4 (protocol, schema 0184/0185, art and dedupe, server core + potions + herb tiers/regrowth, client dialog). World self-test 3691/3691. P5 in-game: learn at Marta, starters, batch, unmatched (76), above-skill (77), note + second read (78), ward refusal (19), rejuvenation HP 15%/30%, 640x480 fit PASS; discovery success, MP percent, unfreeze, in-world herb placement and Bloody Isle regrowth unverified in-game (no GM skill/status/MP/warp commands; covered by self-tests). Open: star pulse, round drag glow, nearest-neighbour icons, Max button (user's call); dialog opens over the bag at 853x480; consume sound plays on a refused potion; one spurious cancel after a refused brew."
+    }
+  ]
 }

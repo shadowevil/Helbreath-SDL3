@@ -15,14 +15,31 @@
 namespace hb::client
 {
 
-	void draw_item_slot(renderer& target, const rect& box, item_slot_state state, bool accent)
+	void draw_item_slot(renderer& target, const rect& box, item_slot_state state, bool accent, item_slot_shape shape)
 	{
+		const bool hot = state == item_slot_state::hot;
 		const color fill = state == item_slot_state::locked ? ui_colors::item_slot_locked_fill
 		                                                    : ui_colors::item_slot_fill;
-		const color rim = state == item_slot_state::hot ? ui_colors::item_slot_border_hot
-		                  : accent                     ? ui_colors::item_slot_border_accent
-		                                               : ui_colors::item_slot_border;
-		draw_pane_box(target, box, fill, rim);
+		const color rim = hot      ? ui_colors::item_slot_border_hot
+		                  : accent ? ui_colors::item_slot_border_accent
+		                           : ui_colors::item_slot_border;
+		if (shape == item_slot_shape::square)
+		{
+			draw_pane_box(target, box, fill, rim);
+			return;
+		}
+		// round: a disc; hot, it is a translucent warm glow brightening toward its rim, as light caught on the point
+		constexpr int glow_reach_divisor = 3; // the glow eases in over a third of the disc's width
+		if (hot)
+		{
+			fill_rounded_rect(target, box, ui_corner_radius_round, ui_colors::item_slot_round_hot_fill);
+			draw_inner_glow(target, box, ui_corner_radius_round, std::max(1, box.width / glow_reach_divisor),
+			                ui_colors::item_slot_round_hot_glow);
+			stroke_rounded_rect_crisp(target, box, ui_corner_radius_round, ui_colors::item_slot_round_hot_rim);
+			return;
+		}
+		fill_rounded_rect(target, box, ui_corner_radius_round, fill);
+		stroke_rounded_rect_crisp(target, box, ui_corner_radius_round, rim);
 	}
 
 	void draw_pane_box(renderer& target, const rect& area, const color& fill, const color& border)

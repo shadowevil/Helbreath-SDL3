@@ -1293,6 +1293,10 @@ namespace hb::client
 							m_fishing_cast_pending = 0.0;
 							m_fishing_cancel_quiet = 0.0;
 						}
+						if (is_brew_refusal(code, notice->subject_item_id))
+						{
+							m_alchemy_brew_pending = false; // refused before it started: closing has nothing to cancel
+						}
 						show_notice(code, notice->subject_item_id, notice->required_value);
 #ifdef DEF_CLAUDE_TESTING
 						// an object request answered with a refusal (range, level, faction, item, cooldown)
@@ -1459,6 +1463,7 @@ namespace hb::client
 							}
 						}
 						apply_shop_sell_offers();
+						play_confirmed_use_gulps(bag_before);
 						report_bag_gains(bag_before);
 						report_drop();
 						if (m_dye_tool_guid != 0 && find_owned_item_by_guid(m_dye_tool_guid) == nullptr)

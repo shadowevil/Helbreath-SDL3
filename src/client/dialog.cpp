@@ -131,6 +131,29 @@ namespace hb::client
 		compute_layout(ctx, content_area, tabs_top); // the bands follow the panel to its new place
 	}
 
+	rect dialog::drawn_bounds(const screen_context& ctx) const
+	{
+		return local_to_screen(window_scale(ctx), frame_extent());
+	}
+
+	void dialog::place_clear_of(const rect& other, const screen_context& ctx)
+	{
+		const rect mine = drawn_bounds(ctx);
+		const bool overlaps = mine.x < other.x + other.width && other.x < mine.x + mine.width && mine.y < other.y + other.height
+		                      && other.y < mine.y + mine.height;
+		if (!overlaps)
+		{
+			return;
+		}
+		// the side with more room takes the window; when neither holds it whole, the window keeps to the screen edge
+		const int view_w = ctx.target.ui_width();
+		const int room_left = other.x;
+		const int room_right = view_w - (other.x + other.width);
+		const int left = room_left >= room_right ? std::max(0, other.x - mine.width)
+		                                         : std::min(other.x + other.width, std::max(0, view_w - mine.width));
+		m_panel.x += left - mine.x; // the scale pivots on the panel, so a shift moves the drawn box by the same
+	}
+
 	void dialog::begin_resize(const event& press_raw, screen_context& ctx)
 	{
 		const rect drawn = local_to_screen(window_scale(ctx), m_panel);

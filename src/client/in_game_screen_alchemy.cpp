@@ -45,6 +45,13 @@ namespace hb::client
 		++m_alchemy_probe_seq; // an answer still in flight from the last window is not for this one
 		refresh_alchemy_view(0.0);
 		m_dialogs.open(dialog_id::alchemy); // replaces an open instance in place
+		// the reagents come from the bag, so the cauldron opens beside it, never over its slots
+		dialog* cauldron = m_dialogs.find(dialog_id::alchemy);
+		const dialog* bag = m_dialogs.find(dialog_id::inventory);
+		if (cauldron != nullptr && bag != nullptr)
+		{
+			cauldron->place_clear_of(bag->drawn_bounds(m_context), m_context);
+		}
 #ifdef DEF_CLAUDE_TESTING
 		journal_record(journal_channel::state_player, "alchemy_open",
 		               [&](journal_fields& fields) { fields.add("bowl", open->bowl_guid); });
@@ -246,6 +253,15 @@ namespace hb::client
 		request.slots.assign(slots.begin(), slots.end());
 		m_connection.queue(request.serialize());
 		m_alchemy_brew_pending = true;
+	}
+
+	bool in_game_screen::is_brew_refusal(net::notice_code code, std::uint32_t subject_item_id)
+	{
+		// What handle_brew_request refuses with; a refusal sends the notice alone, no brew_progress. Only alchemy-only
+		// notices count: 52 and 53 are shared with cooking, and clearing on one would hide a real brew still running
+		// (a missed clear costs one harmless extra cancel, which the server ignores). 55 names its profession.
+		return code == net::notice_code::brew_no_reaction || code == net::notice_code::brew_beyond_skill
+		       || (code == net::notice_code::placement_requires_profession && subject_item_id == alchemy_profession);
 	}
 
 	void in_game_screen::handle_brew_progress(const net::message& incoming)

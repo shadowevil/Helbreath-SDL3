@@ -436,14 +436,44 @@ namespace hb::client
 		m_connection.queue(request.serialize());
 		m_last_use_guid = guid; // an on_cooldown reply names this item (HB-0480)
 		m_last_use_seconds = item_use_report_window_seconds;
-		// Consuming plays the character's gulp, for every consumable but a recipe note, which is read (HB-0834)
-		if (const panel_item* item = find_owned_item_by_guid(guid);
-		    item != nullptr && item->item_type == static_cast<int>(game::item_type::consumable)
+		// Consuming plays the character's gulp, for every consumable but a recipe note, which is read (HB-0834). It
+		// waits for the server: a spent use re-sends the bag with less of that item, a refused one (a ward already
+		// held, a cooldown) leaves it whole and the entry expires.
+		const panel_item* item = find_owned_item_by_guid(guid);
+		if (item != nullptr && item->item_type == static_cast<int>(game::item_type::consumable)
 		    && effect_of_kind(*item, game::item_effect::learn_recipe) == nullptr)
 		{
+			m_pending_use_gulps.push_back(pending_use_gulp{guid, use_gulp_wait_seconds});
+		}
+	}
+
+	void in_game_screen::play_confirmed_use_gulps(const std::vector<panel_item>& bag_before)
+	{
+		// Units each item lost since the last snapshot (computed on first sight of its guid). One gulp per unit lost,
+		// at most one per pending use, oldest first; a refused use leaves its entry to expire and takes no unit.
+		std::unordered_map<std::uint64_t, int> units_left;
+		std::erase_if(m_pending_use_gulps, [&](const pending_use_gulp& use)
+		{
+			auto found = units_left.find(use.guid);
+			if (found == units_left.end())
+			{
+				int before = 0;
+				for (const panel_item& held : bag_before)
+				{
+					before += held.guid == use.guid ? held.quantity : 0;
+				}
+				const panel_item* now = find_owned_item_by_guid(use.guid);
+				found = units_left.emplace(use.guid, before - (now != nullptr ? now->quantity : 0)).first;
+			}
+			if (found->second <= 0)
+			{
+				return false;
+			}
+			--found->second;
 			play_sound_at(m_player, sound_bindings::character(sound_bindings::character_sound::consume,
 			                                                  m_player.look().sex));
-		}
+			return true;
+		});
 	}
 
 	const hb::shared::net::item_effect_cache_row* in_game_screen::effect_of_kind(const panel_item& item,

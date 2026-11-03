@@ -231,9 +231,17 @@ namespace hb::client
 		hot,    // a dragged item would land here, or the pointer is on a takeable item
 		locked, // not open to an item (a mail slot the gold already takes)
 	};
+	// The well's outline: square (every bag-like grid) or round (a disc in the box, a hot one a soft glow: the alchemy
+	// star points).
+	enum class item_slot_shape : std::uint8_t
+	{
+		square,
+		round,
+	};
 	// The well's fill and 1px rim for `state`; `accent` gives the rim the slot-that-stands-out shade. The owner draws
 	// the icon and any count inside.
-	void draw_item_slot(renderer& target, const rect& box, item_slot_state state, bool accent = false);
+	void draw_item_slot(renderer& target, const rect& box, item_slot_state state, bool accent = false,
+	                    item_slot_shape shape = item_slot_shape::square);
 
 	// HB-0560: a bordered pane - a flat `fill` and a 1px `border` (two_pane's boxes, the character sheet's boxes, the
 	// shop's cards, the NPC portrait's frame). The owner draws what sits inside.
