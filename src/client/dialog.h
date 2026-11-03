@@ -324,12 +324,18 @@ namespace hb::client
 		[[nodiscard]] bool item_drag_active() const; // the broker has a live drag (any source)
 		// the live drag's item, or nullptr; a drop target lights what the held item could land on (HB-0834)
 		[[nodiscard]] const drag_payload* item_drag_payload() const;
-		// HB-0834: the bag items this window holds (bag_reservations): faded in the bag and refused to every other use.
-		// Replaces this window's set; closing the window releases it.
-		void hold_bag_items(std::span<const std::uint64_t> guids);
+		// HB-0834: the bag units this window holds (bag_reservations, per unit): a stack with every unit held fades and
+		// takes no input; a partly held one acts on its free units. Replaces this window's set; closing releases it.
+		void hold_bag_items(std::span<const bag_hold> holds);
 		void release_bag_items();
-		[[nodiscard]] bool bag_item_reserved(std::uint64_t guid) const; // held by any window
-		[[nodiscard]] bool bag_item_held_elsewhere(std::uint64_t guid) const; // held by a window other than this one
+		[[nodiscard]] bool bag_item_disabled(std::uint64_t guid, int stack) const; // every unit held
+		[[nodiscard]] int bag_item_free_units(std::uint64_t guid, int stack) const; // no window holds them
+		[[nodiscard]] int bag_item_free_units_for_me(std::uint64_t guid, int stack) const; // none of the OTHER windows hold them
+		[[nodiscard]] bool bag_item_held_elsewhere(std::uint64_t guid) const; // a window other than this one holds a unit
+		// The kit's drop-onto-a-holder path: a single free unit calls `on_units(1)` at once; a stack of `free_units` > 1
+		// asks "how many?" first (the quantity picker, default 1, Max = all) and calls `on_units(n)` on confirm only.
+		// `on_units` receives this window found again by id when the picker confirms (never run if it closed).
+		void pick_hold_units(int free_units, std::function<void(dialog&, int)> on_units);
 		// Whether the cursor sits over this window's panel, through the UI scale - a drop target lights its cue
 		// with this, since the broker does not notify a target while an item merely hovers.
 		[[nodiscard]] bool cursor_over_panel(screen_context& ctx) const;

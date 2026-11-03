@@ -20,8 +20,9 @@ namespace hb::client
 	public:
 		explicit quantity_dialog(font& field_font);
 
-		// max = the stack size (the range is [1, max]); confirm_label = the OK text. Resets the field to max.
-		void configure(std::string prompt, int max, std::string confirm_label);
+		// max = the stack size (the range is [1, max]); confirm_label = the OK text. Resets the field to `start`
+		// (clamped to max), or to max when `start` is 0.
+		void configure(std::string prompt, int max, std::string confirm_label, int start = 0);
 		// set per open, so one instance serves every use: (true, amount) on OK / Enter, (false, 0) on Cancel
 		void set_on_result(std::function<void(bool confirmed, int quantity)> on_result);
 

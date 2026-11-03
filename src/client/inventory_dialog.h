@@ -36,8 +36,6 @@ namespace hb::client
 		void set_use_handler(std::function<void(std::uint64_t)> handler) { m_on_use = std::move(handler); }
 		// a double-click is offered to the owner first (as the drag payload); returning true consumes it (a shop sale)
 		void set_double_click_handler(std::function<bool(const drag_payload&)> handler) { m_on_double_click = std::move(handler); }
-		// a double-click on an item a window holds (HB-0834) goes here instead: the owner says why nothing happens
-		void set_held_refusal_handler(std::function<void(std::uint64_t)> handler) { m_on_held_refused = std::move(handler); }
 		// the front-most item under a SCREEN point, or 0 (an armed dye picks its target with it; HB-0597)
 		[[nodiscard]] std::uint64_t item_at_screen(int screen_x, int screen_y, screen_context& ctx)
 		{
@@ -86,6 +84,7 @@ namespace hb::client
 		static bool has_use_effect(const panel_item& item, screen_context& ctx); // an on_item_use effect slot (HB-0666)
 		[[nodiscard]] drag_payload make_payload(const panel_item& item) const; // the drag payload for a bag item
 		bool offer_double_click(std::uint64_t guid); // true when the owner's override consumed the double-click
+		[[nodiscard]] bool item_disabled(std::uint64_t guid) const; // every unit held by a window (HB-0834)
 		void begin_grab(std::uint64_t guid, int local_x, int local_y); // raise the item and hand it to the broker
 		void refresh_hover(const event& incoming, screen_context& ctx);
 		// the item's art rect relative to its position (opaque content bounds, or the placeholder square)
@@ -132,8 +131,6 @@ namespace hb::client
 		std::function<void(std::uint64_t)> m_on_unequip; // fired when a worn item is dropped here from the doll
 		std::function<void(std::uint64_t)> m_on_use;     // fired when a consumable is double-clicked (use it)
 		std::function<bool(const drag_payload&)> m_on_double_click; // owner override, tried before use/equip
-		std::function<void(std::uint64_t)> m_on_held_refused;       // a held item was double-clicked
-
 		item_hitmask m_item_masks;      // pixel-perfect inventory-icon hit masks, lazily loaded
 		std::uint64_t m_hover_guid = 0; // item under the cursor (highlight), refreshed on each move
 		std::uint64_t m_drag_guid = 0;  // item being dragged (0 = none); its tooltip shows while held

@@ -80,7 +80,9 @@ namespace hb::client
 			clear_repair_slot();
 		}
 		// the slotted item stays in the bag, faded, while it waits on the anvil (HB-0834)
-		hold_bag_items(std::span<const std::uint64_t>(&m_repair_item.guid, 1)); // an empty slot's 0 holds nothing
+		// the repair slot takes one worn-down item, never a count (an empty slot's 0 holds nothing)
+		const bag_hold repairing{m_repair_item.guid, bag_hold::whole_stack};
+		hold_bag_items(std::span<const bag_hold>(&repairing, 1));
 	}
 
 	void shop_dialog::ensure_controls(screen_context& ctx)
@@ -953,6 +955,14 @@ namespace hb::client
 	{
 		if (active_page() == page_repair)
 		{
+			if (bag_item_held_elsewhere(payload.guid))
+			{
+				if (m_on_held_refused)
+				{
+					m_on_held_refused(payload.guid);
+				}
+				return true; // another window holds a unit of it: the slot takes nothing
+			}
 			panel_item item;
 			item.guid = payload.guid;
 			item.display_id = payload.display_id;

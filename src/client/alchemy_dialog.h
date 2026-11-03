@@ -58,8 +58,9 @@ namespace hb::client
 		{
 			std::uint64_t guid = 0;
 			std::uint32_t item_id = 0;
+			int units = 0; // the stack's units no OTHER window holds: what the points may take
 		};
-		std::vector<bag_stack> reagent_stacks; // the bag's reagent stacks: the window holds those its slots name
+		std::vector<bag_stack> reagent_stacks; // the bag's reagent stacks: the window holds the units its slots name
 		bool brewing = false;
 		double brew_elapsed_seconds = 0.0;
 		double brew_seconds = 0.0;
@@ -213,7 +214,9 @@ namespace hb::client
 		[[nodiscard]] const alchemy_recipe_row* selected_recipe() const;
 		[[nodiscard]] int slot_icon_side(screen_context& ctx, const slot_content& slot) const;
 
-		void add_unit(std::uint32_t item_id, int target_slot);
+		void add_units(std::uint32_t item_id, int target_slot, int count);
+		// the units a point of `item_id` can still take: what the bag frees to it, under the per-point cap
+		[[nodiscard]] int room_for(std::uint32_t item_id) const;
 		void slots_changed();
 		void clear_slots();
 		void follow_bag(); // a point whose item left the bag empties; the window holds the stacks its points name
@@ -289,7 +292,7 @@ namespace hb::client
 
 		count_stepper m_count;
 		int m_count_high = count_max; // the stepper's top: what the bag can brew of the matched recipe
-		std::vector<std::uint64_t> m_held_guids; // the bag stacks the window holds, rebuilt each update
+		std::vector<bag_hold> m_holds; // the bag units the window holds, rebuilt each update
 		std::uint32_t m_book_fill = 0; // the recipe the book last filled the points with; 0 once the player changes them
 		kit_button m_brew{ui_widgets::button_width::m, kit_button_role::primary};
 		kit_button m_clear{ui_widgets::button_width::m};

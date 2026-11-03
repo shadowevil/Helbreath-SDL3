@@ -189,7 +189,7 @@ namespace hb::client
 			                  frame, item_art::color_of_piece(ctx.content, item.item_id, item.color_id));
 		sprite& inventory_icons = *art.art;
 		// held by a window (HB-0834): half see-through, as the 1999 bag drew a disabled item (PutTransSprite2)
-		const bool reserved = bag_item_reserved(item.guid);
+		const bool reserved = bag_item_disabled(item.guid, item.quantity);
 		const bool broken = item.max_durability > 0 && item.current_durability == 0;
 		if (broken || reserved)
 		{
@@ -222,7 +222,11 @@ namespace hb::client
 		const hb::shared::sprite_sheet::sprite_frame f = inventory_icons.get_frame(static_cast<std::size_t>(frame));
 		const int icon_w = f.design_width != 0 ? f.design_width : f.width;
 		const int icon_h = f.design_height != 0 ? f.design_height : f.height;
-		const std::string count = item_text::grouped_number(item.quantity); // 100000 -> "100,000" (gold, big stacks)
+		// the units no window holds (HB-0834); a fully held, faded stack keeps showing its whole count
+		const int shown = bag_item_disabled(item.guid, item.quantity)
+		                      ? item.quantity
+		                      : bag_item_free_units(item.guid, item.quantity);
+		const std::string count = item_text::grouped_number(shown); // 100000 -> "100,000" (gold, big stacks)
 		// drawn inside the dialog's UI scale AND post-scaled, so the atlas density is their PRODUCT (fonts-and-text.md);
 		// the kit stack count takes the post-scale and draws the kit shadow
 		font& count_font = ctx.fonts.at(font_face::general, ctx.font_label.get_pixel_height(),
@@ -450,15 +454,8 @@ namespace hb::client
 		if (double_click)
 		{
 			m_double_click_timer = 0.0;
-			// a held item is neither used, equipped nor sold until its window lets it go; the owner says so (HB-0834)
-			if (bag_item_reserved(hit))
-			{
-				if (m_on_held_refused)
-				{
-					m_on_held_refused(hit);
-				}
-			}
-			else if (!offer_double_click(hit))
+			// a fully held item takes no input at all, silently, until its window lets it go (HB-0834)
+			if (!item_disabled(hit) && !offer_double_click(hit))
 			{
 				use_or_equip(hit, ctx);
 			}
@@ -469,6 +466,10 @@ namespace hb::client
 		m_double_click_guid = hit;
 		m_double_click_x = incoming.x;
 		m_double_click_y = incoming.y;
+		if (item_disabled(hit))
+		{
+			return true; // a held item takes no drag at all (HB-0834); the press is swallowed, the window does not move
+		}
 		begin_grab(hit, local_x, local_y);
 		return true;
 	}
@@ -516,6 +517,12 @@ namespace hb::client
 			}
 			break;
 		}
+	}
+
+	bool inventory_dialog::item_disabled(std::uint64_t guid) const
+	{
+		const auto found = std::ranges::find(m_items, guid, &panel_item::guid);
+		return found != m_items.end() && bag_item_disabled(guid, found->quantity);
 	}
 
 	void inventory_dialog::begin_grab(std::uint64_t guid, int local_x, int local_y)
@@ -628,10 +635,8 @@ namespace hb::client
 		// the broker resolves the drop; our own can_accept_drop refuses a same-bag move, so "rejected" is a local
 		// reposition, "accepted" means another window (or the world) took it, and "referenced" means a window took
 		// a reference (the cauldron) and the item snaps back to where it was
-		// a held item may still be dragged onto its holder (another reagent unit), but never moves in the bag (HB-0834)
-		const bool held = bag_item_reserved(m_drag_guid);
 		const drag_broker::drop_result result = end_item_drag(ctx);
-		const bool on_panel = m_panel.contains(incoming.x, incoming.y) && !held;
+		const bool on_panel = m_panel.contains(incoming.x, incoming.y);
 		for (panel_item& item : m_items)
 		{
 			if (item.guid != m_drag_guid)
@@ -702,7 +707,7 @@ namespace hb::client
 			widget.slot = static_cast<int>(i);
 			widget.item_id = item.item_id;
 			widget.quantity = item.quantity;
-			if (bag_item_reserved(item.guid))
+			if (bag_item_disabled(item.guid, item.quantity))
 			{
 				widget.value = std::string(reserved_widget_value); // held by a window: faded, refused to every other use
 			}

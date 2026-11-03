@@ -1,6 +1,7 @@
 #include "in_game_screen.h"
 
 #include "dialogs.h"
+#include "lang.h"
 #include "sound_manager.h" // the positional-audio listener rides the camera center
 #include "world_assets.h"
 
@@ -216,6 +217,24 @@ namespace hb::client
 		// result callback via set_on_result, so there is no need for a second registration or dialog_id.
 		m_dialogs.register_dialog(dialog_id::quantity, [this]()
 		                          { return std::make_unique<quantity_dialog>(m_context.dialog_font_regular); });
+		// a stack dropped on a holding window asks how many it takes (HB-0834): the same picker, starting at 1
+		m_dialogs.broker().set_amount_picker(
+			[this](int max, std::function<void(int)> on_amount)
+			{
+				m_dialogs.open(dialog_id::quantity);
+				if (auto* picker = m_dialogs.find_as<quantity_dialog>(dialog_id::quantity))
+				{
+					picker->set_on_result([on_amount = std::move(on_amount)](bool confirmed, int quantity)
+					                      {
+						                      if (confirmed && quantity > 0)
+						                      {
+							                      on_amount(quantity);
+						                      }
+					                      });
+					picker->configure(std::string(lang::get("world.quantity_hold_prompt")), max,
+					                  std::string(lang::get("overlay.ok")), 1);
+				}
+			});
 		// the world is the fallback drop target: a drop on no dialog lands on the player's tile (a future seam).
 		m_dialogs.broker().set_world_drop_handler(
 			[this](const drag_payload& payload) { return drop_item_on_player_tile(payload); });
@@ -260,7 +279,6 @@ namespace hb::client
 			                              }
 			                              return shop->can_accept_drop(payload, 0, 0) && shop->accept_drop(payload, 0, 0, m_context);
 		                              });
-		inv->set_held_refusal_handler([this](std::uint64_t guid) { static_cast<void>(refuse_held_item(guid)); });
 		// the bag is a drop target too: dropping a WORN item (dragged off the Character doll) here unequips it.
 		inv->set_unequip_handler([this](std::uint64_t guid) { send_unequip(guid); });
 		return inv;

@@ -24,14 +24,15 @@ namespace hb::client
 		set_size(placeholder_width, placeholder_height);
 	}
 
-	void quantity_dialog::configure(std::string prompt, int max, std::string confirm_label)
+	void quantity_dialog::configure(std::string prompt, int max, std::string confirm_label, int start)
 	{
 		m_prompt = std::move(prompt);
 		m_confirm_label = std::move(confirm_label);
 		m_max = std::max(1, max);
 		m_count.set_range(1, m_max);
 		m_count.enable_max(); // Max refills the whole stack after a step down
-		m_count.set_value(m_max); // default to the whole stack (a single Drop click drops it all; step down to split)
+		// default to the whole stack (a single Drop click drops it all; step down to split), or to `start` (holds begin at 1)
+		m_count.set_value(start > 0 ? std::min(start, m_max) : m_max);
 	}
 
 	void quantity_dialog::set_on_result(std::function<void(bool, int)> on_result)

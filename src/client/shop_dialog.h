@@ -96,6 +96,8 @@ namespace hb::client
 		void set_sell_handler(std::function<void(std::uint64_t guid)> handler) { m_on_sell = std::move(handler); }
 		// A drop the merchant would never pay for (sale value 0): refused before any confirm or packet (HB-0525)
 		void set_sell_refused_handler(std::function<void()> handler) { m_on_sell_refused = std::move(handler); }
+		// An item another window holds units of cannot take the repair slot (HB-0834); the owner says so
+		void set_held_refusal_handler(std::function<void(std::uint64_t guid)> handler) { m_on_held_refused = std::move(handler); }
 		void set_buyback_handler(std::function<void(int sold_index)> handler) { m_on_buyback = std::move(handler); }
 		void set_buy_handler(std::function<void(int stock_index, int quantity)> handler) { m_on_buy = std::move(handler); }
 		void set_skip_change_handler(std::function<void(bool skip)> handler) { m_on_skip_change = std::move(handler); }
@@ -284,6 +286,7 @@ namespace hb::client
 		std::vector<int> m_stock_qty; // per-ware buy quantity (parallel to m_stock), default 1
 		std::function<void(std::uint64_t)> m_on_sell;
 		std::function<void()> m_on_sell_refused;
+		std::function<void(std::uint64_t)> m_on_held_refused;
 		std::function<void(int)> m_on_buyback;
 		std::function<void(int, int)> m_on_buy;
 		std::function<void(bool)> m_on_skip_change;

@@ -976,11 +976,11 @@ namespace hb::client
 		return item_drag_active() ? &m_broker->payload() : nullptr;
 	}
 
-	void dialog::hold_bag_items(std::span<const std::uint64_t> guids)
+	void dialog::hold_bag_items(std::span<const bag_hold> holds)
 	{
 		if (m_broker != nullptr)
 		{
-			m_broker->reservations().hold(m_id, guids);
+			m_broker->reservations().hold(m_id, holds);
 		}
 	}
 
@@ -992,14 +992,39 @@ namespace hb::client
 		}
 	}
 
-	bool dialog::bag_item_reserved(std::uint64_t guid) const
+	bool dialog::bag_item_disabled(std::uint64_t guid, int stack) const
 	{
-		return m_broker != nullptr && m_broker->reservations().reserved(guid);
+		return m_broker != nullptr && m_broker->reservations().disabled(guid, stack);
+	}
+
+	int dialog::bag_item_free_units(std::uint64_t guid, int stack) const
+	{
+		return m_broker != nullptr ? m_broker->reservations().free_units(guid, stack) : stack;
+	}
+
+	int dialog::bag_item_free_units_for_me(std::uint64_t guid, int stack) const
+	{
+		return m_broker != nullptr ? m_broker->reservations().free_units_for(guid, stack, m_id) : stack;
 	}
 
 	bool dialog::bag_item_held_elsewhere(std::uint64_t guid) const
 	{
-		return bag_item_reserved(guid) && !m_broker->reservations().held_by(guid, m_id);
+		return m_broker != nullptr
+		       && m_broker->reservations().held_units(guid) > m_broker->reservations().held_units_by(guid, m_id);
+	}
+
+	void dialog::pick_hold_units(int free_units, std::function<void(dialog&, int)> on_units)
+	{
+		if (free_units <= 0)
+		{
+			return;
+		}
+		if (free_units == 1 || m_broker == nullptr)
+		{
+			on_units(*this, 1); // a single unit holds at once, inside this call
+			return;
+		}
+		m_broker->ask_amount(m_id, free_units, std::move(on_units));
 	}
 
 	void dialog::cursor_local_point(screen_context& ctx, int& local_x, int& local_y) const
@@ -1425,12 +1450,7 @@ namespace hb::client
 			{
 				continue; // the cursor is not over this window; try the one behind it
 			}
-			// the cursor is over THIS window - it owns the drop; a held bag item goes to its holder only (HB-0834)
-			if (payload.source_kind == drag_source_kind::bag_slot && m_broker.reservations().reserved(payload.guid)
-			    && !m_broker.reservations().held_by(payload.guid, window->id()))
-			{
-				return drop_result::rejected;
-			}
+			// the cursor is over THIS window - it owns the drop (a drag never starts on a fully held stack, HB-0834)
 			item_drop_target* target = window->as_drop_target();
 			if (target != nullptr && target->can_accept_drop(payload, hx, hy))
 			{

@@ -1848,6 +1848,8 @@ namespace hb::client
 		// The quantity a bag/equipped item holds (0 if not found) - drives the "is this a stack?" branch that opens
 		// the amount picker instead of the plain confirm.
 		[[nodiscard]] int item_bag_quantity(std::uint64_t guid) const;
+		// the same minus the units windows hold (HB-0834): drop, sell and the pickers act on these
+		[[nodiscard]] int item_free_quantity(std::uint64_t guid);
 		// Queue the drop and update the bag optimistically; the server's inventory_update corrects a rejection.
 		void perform_drop(std::uint64_t guid, int quantity);
 		// The drop-confirm modal's result: apply "don't ask again" (turns the warn setting off + persists) and, if
@@ -3000,8 +3002,9 @@ namespace hb::client
 		// Use an owned consumable (double-clicked): the server runs its effect, consumes a unit, and re-sends the
 		// inventory (and streams any HP change). No-op when not networked.
 		void send_use_item(std::uint64_t guid);
-		// HB-0834: true (with the feed line) when a window holds this bag item, so no use, equip or dye reaches it
-		[[nodiscard]] bool refuse_held_item(std::uint64_t guid);
+		// HB-0834: true (with the feed line) when windows hold EVERY unit of this bag item, so no use, equip or dye reaches it
+		// any_unit: refuse at the first held unit (equip, dye) instead of only when none is free
+		[[nodiscard]] bool refuse_held_item(std::uint64_t guid, bool any_unit = false);
 		// The snapshot after uses: one gulp per pending use whose item lost quantity or left the bag (HB-0834)
 		void play_confirmed_use_gulps(const std::vector<panel_item>& bag_before);
 		// HB-0597 dyes: using a dye arms a pick; a left-click on a bag or paper-doll item sends

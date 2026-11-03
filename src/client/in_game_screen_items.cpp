@@ -184,7 +184,11 @@ namespace hb::client
 			}
 			return true; // handled: the source clears its drag; the modal decides the item's fate
 		}
-		if (item_bag_quantity(payload.guid) > 1)
+		if (refuse_held_item(payload.guid))
+		{
+			return false; // a fully held stack drops nothing
+		}
+		if (item_free_quantity(payload.guid) > 1)
 		{
 			m_pending_drop_guid = payload.guid;
 			open_drop_quantity(payload.guid);
@@ -200,7 +204,7 @@ namespace hb::client
 		if (auto* picker = m_dialogs.find_as<quantity_dialog>(dialog_id::quantity))
 		{
 			picker->set_on_result([this](bool confirmed, int quantity) { on_drop_quantity(confirmed, quantity); });
-			picker->configure(std::string(lang::get("world.quantity_drop_prompt")), item_bag_quantity(guid),
+			picker->configure(std::string(lang::get("world.quantity_drop_prompt")), item_free_quantity(guid),
 			                  std::string(lang::get("world.drop_confirm_yes")));
 		}
 	}
@@ -214,13 +218,15 @@ namespace hb::client
 
 	void in_game_screen::perform_drop(std::uint64_t guid, int quantity)
 	{
-		if (!m_networked || refuse_held_item(guid))
+		const int free_units = item_free_quantity(guid);
+		if (!m_networked || refuse_held_item(guid) || free_units < 1)
 		{
 			return;
 		}
 		hb::shared::net::drop_item_request request;
 		request.guid = guid;
-		request.quantity = static_cast<std::uint32_t>(std::max(0, quantity));
+		// never held units, and never 0: 0 means the whole stack on the wire
+		request.quantity = static_cast<std::uint32_t>(std::clamp(quantity, 1, free_units));
 		m_connection.queue(request.serialize());
 		// HB-0511: the bag changes and the thud plays only once the server's snapshot proves the drop (a refusal
 		// sends a notice and no snapshot, so it stays silent and the item never vanishes)
@@ -285,7 +291,7 @@ namespace hb::client
 		}
 		// a confirmed STACK now goes to the amount picker (which keeps m_pending_drop_guid for on_drop_quantity);
 		// a single confirmed item drops at once.
-		if (item_bag_quantity(m_pending_drop_guid) > 1)
+		if (item_free_quantity(m_pending_drop_guid) > 1)
 		{
 			open_drop_quantity(m_pending_drop_guid);
 			return; // leave m_pending_drop_guid set - the amount picker resolves it
@@ -328,7 +334,7 @@ namespace hb::client
 
 	void in_game_screen::send_equip(std::uint64_t guid, std::uint8_t target_slot)
 	{
-		if (m_player_dead || !m_networked || refuse_held_item(guid))
+		if (m_player_dead || !m_networked || refuse_held_item(guid, true))
 		{
 			return; // no equipping while dead, nor one a window holds
 		}
@@ -394,9 +400,17 @@ namespace hb::client
 		m_context.audio.play(sound_bindings::event("item_place")); // ours only, as above
 	}
 
-	bool in_game_screen::refuse_held_item(std::uint64_t guid)
+	int in_game_screen::item_free_quantity(std::uint64_t guid)
 	{
-		if (!m_dialogs.broker().reservations().reserved(guid))
+		return m_dialogs.broker().reservations().free_units(guid, item_bag_quantity(guid));
+	}
+
+	bool in_game_screen::refuse_held_item(std::uint64_t guid, bool any_unit)
+	{
+		// a count-taking action refuses only a stack with no free unit (a partly held one acts on its free units,
+		// item_free_quantity); an action on the item itself (equip, dye) refuses at the first held unit
+		const bag_reservations& holds = m_dialogs.broker().reservations();
+		if (any_unit ? !holds.reserved(guid) : !holds.disabled(guid, item_bag_quantity(guid)))
 		{
 			return false;
 		}
@@ -562,7 +576,7 @@ namespace hb::client
 	void in_game_screen::pick_dye_target(std::uint64_t target_guid)
 	{
 		// a local refusal keeps the pick armed for another try; the server checks the same again
-		if (refuse_held_item(target_guid))
+		if (refuse_held_item(target_guid, true))
 		{
 			return;
 		}

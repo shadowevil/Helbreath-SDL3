@@ -95,6 +95,7 @@ namespace hb::client
 		constexpr std::string_view id_drop_cue = "mail.write.drop_cue";
 		constexpr std::string_view id_soulbound = "mail.write.soulbound";
 		constexpr std::string_view id_already = "mail.write.already_attached";
+		constexpr std::string_view id_held = "feed.item_held"; // units of the stack are held by another window
 		constexpr std::string_view id_full = "mail.write.full";
 		constexpr std::string_view id_gold_attached = "mail.write.gold_attached";
 
@@ -1568,6 +1569,12 @@ namespace hb::client
 			return true;
 		}
 		std::vector<std::uint64_t>& guids = m_book.draft().item_guids;
+		if (bag_item_held_elsewhere(payload.guid))
+		{
+			// a letter carries a whole stack and cannot spend units another window holds (HB-0834)
+			show_note(std::string(lang::get(id_held)), true);
+			return true;
+		}
 		if (std::ranges::find(guids, payload.guid) != guids.end())
 		{
 			show_note(std::string(lang::get(id_already)), true);
@@ -1629,7 +1636,13 @@ namespace hb::client
 		{
 			sync_write_slots();
 		}
-		hold_bag_items(m_book.draft().item_guids); // an attachment stays in the bag, faded, until sent (HB-0834)
+		// an attachment is the whole stack (the letter names a guid, no count) and stays in the bag, faded, until sent (HB-0834)
+		std::vector<bag_hold> attached;
+		for (const std::uint64_t guid : m_book.draft().item_guids)
+		{
+			attached.push_back(bag_hold{guid, bag_hold::whole_stack});
+		}
+		hold_bag_items(attached);
 		store_draft();
 
 		// a fresh answer to show (and a send or a take chain to move on)

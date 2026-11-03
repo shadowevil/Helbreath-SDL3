@@ -93,9 +93,19 @@ namespace hb::client
 			bool emptied = false;
 			for (slot_content& slot : m_slots)
 			{
-				if (slot.item_id != 0 && held_of(slot.item_id) <= 0)
+				if (slot.item_id == 0)
+				{
+					continue;
+				}
+				const int available = held_of(slot.item_id);
+				if (available <= 0)
 				{
 					slot = slot_content{};
+					emptied = true;
+				}
+				else if (slot.qty > available)
+				{
+					slot.qty = available; // the bag shrank (a drop, a sale, a letter): a point never names more than is free
 					emptied = true;
 				}
 			}
@@ -106,15 +116,25 @@ namespace hb::client
 				m_book_fill = book_fill;
 			}
 		}
-		m_held_guids.clear();
-		for (const alchemy_view::bag_stack& stack : m_view.reagent_stacks)
+		// each point's units are spread over the bag stacks of its type, in bag order
+		// a matched recipe brews its count, so it holds quantity x count (an uneven mix brews once)
+		m_holds.clear();
+		const int brews = exact_match() != nullptr ? m_count.value() : count_min;
+		for (const slot_content& slot : m_slots)
 		{
-			if (slot_of_item(stack.item_id) != no_slot)
+			int remaining = slot.item_id != 0 ? slot.qty * brews : 0;
+			for (const alchemy_view::bag_stack& stack : m_view.reagent_stacks)
 			{
-				m_held_guids.push_back(stack.guid);
+				if (stack.item_id != slot.item_id || remaining <= 0)
+				{
+					continue;
+				}
+				const int taken = std::min(remaining, stack.units);
+				m_holds.push_back(bag_hold{stack.guid, taken});
+				remaining -= taken;
 			}
 		}
-		hold_bag_items(m_held_guids);
+		hold_bag_items(m_holds);
 	}
 
 	// --- slots ---
@@ -227,7 +247,14 @@ namespace hb::client
 		return std::min(slot_box, std::max(slot_icon_floor, shrunk)); // never smaller than the floor, never past the well
 	}
 
-	void alchemy_dialog::add_unit(std::uint32_t item_id, int target_slot)
+	int alchemy_dialog::room_for(std::uint32_t item_id) const
+	{
+		const int slot = slot_of_item(item_id);
+		const int on_point = slot != no_slot ? m_slots[static_cast<std::size_t>(slot)].qty : 0;
+		return std::max(0, std::min(held_of(item_id), static_cast<int>(net::brew_slot_qty_max)) - on_point);
+	}
+
+	void alchemy_dialog::add_units(std::uint32_t item_id, int target_slot, int count)
 	{
 		int slot = slot_of_item(item_id);
 		if (slot == no_slot)
@@ -246,7 +273,7 @@ namespace hb::client
 			content.qty = 0;
 			content.item = m_actions.make_item ? m_actions.make_item(item_id) : panel_item{};
 		}
-		content.qty = std::min({content.qty + 1, std::max(1, held_of(item_id)), static_cast<int>(net::brew_slot_qty_max)});
+		content.qty = std::min({content.qty + count, std::max(1, held_of(item_id)), static_cast<int>(net::brew_slot_qty_max)});
 		slots_changed();
 	}
 
@@ -349,8 +376,12 @@ namespace hb::client
 
 	bool alchemy_dialog::accept_drop(const drag_payload& payload, int local_x, int local_y, screen_context& /*ctx*/)
 	{
-		add_unit(static_cast<std::uint32_t>(payload.item_id), slot_at(local_x, local_y));
-		return true; // the bag keeps the item: the slots only name what the brew takes
+		// a stack asks how many first (the kit's hold path); the bag keeps the item: the slots only name what the brew takes
+		const auto item_id = static_cast<std::uint32_t>(payload.item_id);
+		const int slot = slot_at(local_x, local_y);
+		pick_hold_units(room_for(item_id), [item_id, slot](dialog& asker, int count)
+		                { static_cast<alchemy_dialog&>(asker).add_units(item_id, slot, count); });
+		return true;
 	}
 
 	// --- layout ---
@@ -869,7 +900,7 @@ namespace hb::client
 			slot_content& content = m_slots[static_cast<std::size_t>(slot)];
 			if (incoming.wheel > 0)
 			{
-				add_unit(content.item_id, slot);
+				add_units(content.item_id, slot, 1);
 			}
 			else if (incoming.wheel < 0)
 			{

@@ -187,8 +187,8 @@ namespace hb::client
 			m_alchemy_cache_generation = book_sources;
 			rebuild_alchemy_book();
 		}
-		// the cauldron sees only the reagent stacks no other window holds (a letter's attachment, the repair slot):
-		// they neither fill a point nor count toward a brew, and the window holds (the bag fades) the rest it names
+		// the cauldron sees only the reagent UNITS no other window holds (a letter's attachment, the repair slot):
+		// they neither fill a point nor count toward a brew, and the window holds the units its points name
 		const bag_reservations& holds = m_dialogs.broker().reservations();
 		for (const std::uint32_t item_id : m_alchemy.reagent_item_ids)
 		{
@@ -198,11 +198,11 @@ namespace hb::client
 		for (const panel_item& item : m_owned_items)
 		{
 			const auto item_id = static_cast<std::uint32_t>(item.item_id);
-			const bool held_elsewhere = holds.reserved(item.guid) && !holds.held_by(item.guid, dialog_id::alchemy);
-			if (!held_elsewhere && std::ranges::binary_search(m_alchemy.reagent_item_ids, item_id))
+			const int free_to_me = holds.free_units_for(item.guid, item.quantity, dialog_id::alchemy);
+			if (free_to_me > 0 && std::ranges::binary_search(m_alchemy.reagent_item_ids, item_id))
 			{
-				m_alchemy.held[item_id] += item.quantity;
-				m_alchemy.reagent_stacks.push_back(alchemy_view::bag_stack{item.guid, item_id});
+				m_alchemy.held[item_id] += free_to_me;
+				m_alchemy.reagent_stacks.push_back(alchemy_view::bag_stack{item.guid, item_id, free_to_me});
 			}
 		}
 		const net::profession_skill_entry* skill = profession_entry(alchemy_profession);

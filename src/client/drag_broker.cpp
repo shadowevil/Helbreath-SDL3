@@ -14,15 +14,14 @@
 
 namespace hb::client
 {
-	void bag_reservations::hold(dialog_id owner, std::span<const std::uint64_t> guids)
+	void bag_reservations::hold(dialog_id owner, std::span<const bag_hold> holds)
 	{
 		release(owner);
-		for (const std::uint64_t guid : guids)
+		for (const bag_hold& wanted : holds)
 		{
-			// a hold is exclusive: the first window to hold an item keeps it until it lets go
-			if (guid != 0 && !reserved(guid))
+			if (wanted.guid != 0 && wanted.units > 0)
 			{
-				m_holds.push_back(hold_entry{owner, guid});
+				m_holds.push_back(hold_entry{owner, wanted.guid, wanted.units});
 			}
 		}
 	}
@@ -32,14 +31,25 @@ namespace hb::client
 		std::erase_if(m_holds, [owner](const hold_entry& entry) { return entry.owner == owner; });
 	}
 
-	bool bag_reservations::reserved(std::uint64_t guid) const
+	int bag_reservations::held_units(std::uint64_t guid) const
 	{
-		return guid != 0 && std::ranges::any_of(m_holds, [guid](const hold_entry& entry) { return entry.guid == guid; });
+		return units_held(guid, [](dialog_id) { return true; });
 	}
 
-	bool bag_reservations::held_by(std::uint64_t guid, dialog_id owner) const
+	int bag_reservations::held_units_by(std::uint64_t guid, dialog_id owner) const
 	{
-		return std::ranges::any_of(m_holds, [&](const hold_entry& entry) { return entry.guid == guid && entry.owner == owner; });
+		return units_held(guid, [owner](dialog_id holder) { return holder == owner; });
+	}
+
+	int bag_reservations::free_units(std::uint64_t guid, int stack) const
+	{
+		return std::max(0, stack - held_units(guid));
+	}
+
+	int bag_reservations::free_units_for(std::uint64_t guid, int stack, dialog_id owner) const
+	{
+		const int others = units_held(guid, [owner](dialog_id holder) { return holder != owner; });
+		return std::max(0, stack - others);
 	}
 
 	void drag_broker::begin_drag(const drag_payload& payload, int grab_offset_x, int grab_offset_y)
@@ -69,12 +79,27 @@ namespace hb::client
 		{
 			return taken;
 		}
-		const bool held = payload.source_kind == drag_source_kind::bag_slot && m_reservations.reserved(payload.guid);
-		if (!held && m_world_drop && m_world_drop(payload))
+		if (m_world_drop && m_world_drop(payload))
 		{
 			return drop_result::accepted;
 		}
 		return drop_result::rejected;
+	}
+
+	void drag_broker::ask_amount(dialog_id owner, int max, std::function<void(dialog&, int)> on_amount) const
+	{
+		if (!m_amount_picker)
+		{
+			return;
+		}
+		m_amount_picker(max,
+		                [this, owner, on_amount = std::move(on_amount)](int amount)
+		                {
+			                if (dialog* asker = m_manager.find(owner); asker != nullptr)
+			                {
+				                on_amount(*asker, amount);
+			                }
+		                });
 	}
 
 	void drag_broker::cancel()
