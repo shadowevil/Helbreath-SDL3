@@ -327,6 +327,11 @@ namespace hb::server
 			                           "How often a weapon's poison deals its damage, and the poisoned target gets a "
 			                           "chance to shake it off.",
 			                           "ms"));
+			keys.push_back(integer_key("combat.damage_to_mana_cap_pct", seeded.damage_to_mana_cap_pct, 0.0, percent_whole,
+			                           reload_class::live,
+			                           "The most of a blow's damage that worn Mana Converting gear can return as mana, "
+			                           "whatever the pieces add up to.",
+			                           "%"));
 			keys.push_back(integer_key("combat.full_swing.slowest_pct", seeded.full_swing_slowest_pct, 0.0,
 			                           percent_whole, reload_class::live,
 			                           "How much slower a melee swing is at half its weapon's STR requirement; the "

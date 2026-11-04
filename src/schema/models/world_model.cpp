@@ -43,6 +43,8 @@ namespace hb::shared::schema::models
 				                                          static_cast<int>(game::affix_kind_last)));
 				t.integer("item_classes").check(std::format("item_classes BETWEEN 1 AND {}",
 				                                            static_cast<int>(game::affix_item_class_all)));
+				// The classes before the boots bit (HB-0846): 1..15.
+				t.retire_check("item_classes BETWEEN 1 AND 15");
 				// Appearance: the copy's tint, an appearance_colors usage-6 id; 0 = none of its own. Not a key, as items.color_id.
 				t.integer("color_id").defaults("0").check("color_id >= 0");
 				model.add_table(t.take());
@@ -64,6 +66,9 @@ namespace hb::shared::schema::models
 				// Attribute and version: one affix per (attribute, 1999 value).
 				t.integer("attribute_id");
 				t.integer("version").check(std::format("version BETWEEN 1 AND {}", affix_version_max));
+				// Placement: NULL = the attribute's item_classes; else a subset of them (a version that fits fewer pieces).
+				t.integer("item_classes").null().check(std::format("item_classes BETWEEN 1 AND {}",
+				                                                  static_cast<int>(game::affix_item_class_all)));
 				// Effects: what the affix does, up to four item_effects rows no other affix shares (G.8), filled from slot 1
 				// as items.effect_id1..4. FIXED (user rule, 2026-11-03): a variant is a new affix with its own rows, and
 				// editing a row changes every copy at once. effect_id1 is required; NULL = an empty slot. Slots 2-4 are
@@ -591,6 +596,9 @@ namespace hb::shared::schema::models
 				// retiring the old range so the database drops it.
 				t.integer("kind").check(std::format("kind BETWEEN {} AND {}", static_cast<int>(game::item_effect::heal),
 				                                    static_cast<int>(game::item_effect_last)));
+				// The range before the mana and recovery kinds 43..46 (HB-0846).
+				t.retire_check(std::format("kind BETWEEN {} AND {}", static_cast<int>(game::item_effect::heal),
+				                           static_cast<int>(game::item_effect::melee_reach_tiles)));
 				// The range before the special-item kinds 34..42 (HB-0856).
 				t.retire_check(std::format("kind BETWEEN {} AND {}", static_cast<int>(game::item_effect::heal),
 				                           static_cast<int>(game::item_effect::physical_absorb_location)));

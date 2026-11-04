@@ -59,6 +59,8 @@
 		"attack_swing_floor_ms": 300,
 		// How often a weapon's poison deals its damage, and the poisoned target gets a chance to shake it off. Unit: ms. Range: 1000 to 3600000. [live]
 		"weapon_poison_tick_ms": 12000,
+		// The most of a blow's damage that worn Mana Converting gear can return as mana, whatever the pieces add up to. Unit: %. Range: 0 to 100. [live]
+		"damage_to_mana_cap_pct": 13,
 		// A melee weapon swung below its STR requirement winds up slower.
 		"full_swing": {
 			// How much slower a melee swing is at half its weapon's STR requirement; the extra is all wind-up, and the swing is full again at the requirement. Unit: %. Range: 0 to 100. [live]

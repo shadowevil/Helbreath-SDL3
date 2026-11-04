@@ -187,6 +187,19 @@ namespace hb::server
 				case game::item_effect::melee_reach_tiles:
 					profile.melee_reach_tiles = std::max(profile.melee_reach_tiles, item.guid == swung_guid ? value : 0);
 					break;
+				// HB-0846: Mana Converting and the three recovery affixes, summed over every worn piece
+				case game::item_effect::damage_to_mana:
+					profile.damage_to_mana_pct += value;
+					break;
+				case game::item_effect::health_recovery_percent:
+					profile.recovery_pct[recovery_hp_index] += value;
+					break;
+				case game::item_effect::mana_recovery_percent:
+					profile.recovery_pct[recovery_mp_index] += value;
+					break;
+				case game::item_effect::stamina_recovery_percent:
+					profile.recovery_pct[recovery_sp_index] += value;
+					break;
 				default:
 					break;
 				}
@@ -739,6 +752,10 @@ namespace hb::server
 		victim.current_hp = std::clamp(victim.current_hp + delta, 0, victim.max_hp);
 		// Only a non-restoring change can kill, so a heal at 0 hp is never a death.
 		const bool killed = !restorative && victim.current_hp <= 0;
+		if (harmful && !killed)
+		{
+			convert_damage_to_mana(victim, hp_before - victim.current_hp, delivery);
+		}
 
 		// Self-damage (your own field or spell) is not PvP: it never enters the aggression record or a murder trial.
 		const bool self_inflicted = harm_is_self_inflicted(source, victim.entity.id());
@@ -967,6 +984,27 @@ namespace hb::server
 			kill_creature(victim, now, source.id);
 		}
 		return outcome;
+	}
+
+	void world_runtime::convert_damage_to_mana(client_session& victim, int damage, damage_delivery delivery)
+	{
+		namespace game = hb::shared::game;
+
+		// HB-0846 (1999): only a struck player's surviving blow converts; fields and status ticks never do
+		const bool struck = delivery == damage_delivery::melee || delivery == damage_delivery::arrow ||
+		                    delivery == damage_delivery::spell;
+		if (!struck || damage <= 0)
+		{
+			return;
+		}
+		const int pct = std::min(combat_profile_of(victim).damage_to_mana_pct, m_combat.damage_to_mana_cap_pct);
+		if (pct <= 0)
+		{
+			return;
+		}
+		// truncated; a surviving spell hit gives at least 1 MP (1999 added 1 after the percent)
+		const int spell_bonus = delivery == damage_delivery::spell ? mana_converting_spell_bonus : 0;
+		apply_pool_delta(victim, game::stat_pool::mp, damage * pct / game::percent_whole + spell_bonus);
 	}
 
 	int world_runtime::apply_pool_delta(client_session& subject, hb::shared::game::stat_pool pool, int delta)

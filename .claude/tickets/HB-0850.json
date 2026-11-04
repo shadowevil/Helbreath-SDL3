@@ -1,7 +1,7 @@
 {
   "id": "HB-0850",
   "summary": "Collapse Agile to one affix (1999 Agile ignores its strength)",
-  "status": "in_progress",
+  "status": "user_review",
   "severity": "low",
   "owner_area": "sql",
   "target_patch": "next",
@@ -12,7 +12,7 @@
   ],
   "author": "pm",
   "created": "2026-11-04T04:50:21Z",
-  "updated": "2026-11-04T07:15:03Z",
+  "updated": "2026-11-04T22:51:56Z",
   "links": {
     "commits": [],
     "files": [],
@@ -21,5 +21,5 @@
       "HB-0840"
     ]
   },
-  "body": "User 2026-11-03: \"it appears agile v1-13 is exactly the same value of 12% speed\"; chose \"One Agile affix\". 1999 Agile ignored its strength: every version is \"Attack Speed -1\" (one speed step; HGServer/Game.cpp:41424-41427 as of 2026-11-03, client tooltip GET_ITEM_NAME16). Our 0197 seeded agile_v1..v13 with identical 12% effects; only price_multiplier_pct differs.\n\nWork: collapse to a single Agile affix (one effect row), drop agile_v2..v13 and their effect rows and store entries, and keep Agile's overall roll odds by giving the remaining store entry the combined chance. Existing DEV copies carrying a removed version are nulled by null_dead_affix_ids (revert to base item, by design).\n\n**Done when:** one Agile affix and one effect row remain; stores roll Agile at the same overall rate; /createitem --affix agile works; self-tests pass.\n\nSource: user, 2026-11-03.\n\n**Decision, 2026-11-04 (user):** Agile price 371; no store chance rebalance (store rows are dev-authored placeholders, hand-authored later).\n"
+  "body": "User 2026-11-03: \"it appears agile v1-13 is exactly the same value of 12% speed\"; chose \"One Agile affix\". 1999 Agile ignored its strength: every version is \"Attack Speed -1\" (one speed step; HGServer/Game.cpp:41424-41427 as of 2026-11-03, client tooltip GET_ITEM_NAME16). Our 0197 seeded agile_v1..v13 with identical 12% effects; only price_multiplier_pct differs.\n\nWork: collapse to a single Agile affix (one effect row), drop agile_v2..v13 and their effect rows and store entries, and keep Agile's overall roll odds by giving the remaining store entry the combined chance. Existing DEV copies carrying a removed version are nulled by null_dead_affix_ids (revert to base item, by design).\n\n**Done when:** one Agile affix and one effect row remain; stores roll Agile at the same overall rate; /createitem --affix agile works; self-tests pass.\n\nSource: user, 2026-11-03.\n\n**Decision, 2026-11-04 (user):** Agile price 371; no store chance rebalance (store rows are dev-authored placeholders, hand-authored later).\n\n**Amended 2026-11-04 (PM):** 'stores roll Agile at the same overall rate' is withdrawn by the no-rebalance decision; Agile's one store-1 entry keeps 0.1286 (store 1 overall rate 0.9701 -> 0.9639, derived). Contract: .claude/design/plans/item_affixes_contracts_h.md (migration 0205).\n\n**Built, booted, 2026-11-04:** 0205 applied; --affix agile resolves to affix 5, agile_v5 unknown (in game); the self-test checks the 371 price.\n"
 }

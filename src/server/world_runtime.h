@@ -891,6 +891,11 @@ namespace hb::server
 			int tick_max = 0;
 		};
 
+		// The regen pools a recovery affix feeds, in session_combat_profile::recovery_pct order.
+		static constexpr std::size_t recovery_hp_index = 0;
+		static constexpr std::size_t recovery_mp_index = 1;
+		static constexpr std::size_t recovery_sp_index = 2;
+		static constexpr std::size_t recovery_pool_count = 3;
 		struct session_combat_profile
 		{
 			int hit_ratio_base = 0;      // base_hit_ratio + the DEX bonus + hit_ratio_bonus effects
@@ -912,6 +917,10 @@ namespace hb::server
 			int category_damage_id = 0;
 			int category_damage_pct = 0;
 			int melee_reach_tiles = 0;
+			// HB-0846, from every worn unbroken piece: Mana Converting's summed percent (uncapped; the config cap is
+			// applied where it is read) and the recovery percent of each regen pool, indexed by recovery_hp_index, recovery_mp_index and recovery_sp_index
+			int damage_to_mana_pct = 0;
+			std::array<int, recovery_pool_count> recovery_pct{};
 		};
 
 		struct client_session
@@ -2976,8 +2985,8 @@ namespace hb::server
 		[[nodiscard]] static double regen_tick_points(int max_pool, double share, double recovery_percent);
 		// Adds points to a carry and returns the whole points now owed, leaving the fraction in the carry.
 		[[nodiscard]] static int regen_take_whole_points(double& carry, double points);
-		// The worn recovery bonus of a pool, in percent. HB-0846 recovery affixes feed it; 0 until they do.
-		[[nodiscard]] double recovery_percent_of(const client_session& session, hb::shared::game::stat_pool pool) const;
+		// The worn recovery bonus of a pool, in percent. the sum of the worn recovery pieces (HB-0846); 0 for a pool with none.
+		[[nodiscard]] double recovery_percent_of(client_session& session, hb::shared::game::stat_pool pool);
 		// HB-0852: puts a player in combat for combat.regen.hp.combat_pause_seconds (HP regen's countdown freezes).
 		void note_in_combat(client_session& session, double now);
 		// The same for the player behind a health source (live session by pointer or by object id), if any.
@@ -3374,6 +3383,10 @@ namespace hb::server
 		// HB-0638: an invulnerable creature (a keeper, a guide) is no target for harm of any kind. Asked where a
 		// target is chosen (spell and field victims, prey) and again in the health and status funnels.
 		[[nodiscard]] static bool refuses_harm(const npc& victim) { return victim.entity.is_invulnerable(); }
+		// HB-0846: Mana Converting - a surviving melee, arrow or spell blow returns the capped worn percent of its HP
+		// loss as MP (a spell hit at least mana_converting_spell_bonus); never a field or a status tick.
+		static constexpr int mana_converting_spell_bonus = 1;
+		void convert_damage_to_mana(client_session& victim, int damage, damage_delivery delivery);
 		// The one entry point for an MP or SP change: clamp, stream the bars, return what was applied. hp is
 		// refused (0, logged): it keeps apply_health_delta's funnel, so restore_pool on hp routes there.
 		int apply_pool_delta(client_session& subject, hb::shared::game::stat_pool pool, int delta);
@@ -5039,6 +5052,9 @@ namespace hb::server
 		// HB-0856..0863: the ability state machine, the one-ability rule, the ability hits, the Blood cut, the day /
 		// night, category and reach bonuses, row 226 and the boot faults (special_items_contracts.md WP-server).
 		[[nodiscard]] static bool self_test_special_items(hb::shared::db::database& world, map_service& maps);
+		// HB-0846 / HB-0850: Mana Converting and the HP / MP / SP recovery kinds - the profile sums, the converting
+		// funnel with its live cap, and the recovery percent the regen tick reads.
+		[[nodiscard]] static bool self_test_mana_recovery(hb::shared::db::database& world, map_service& maps);
 		// HB-0767: where a revive lands (Hall of Rebirth, enemy-city jail, traveler start map) and the 3-minute jail
 		// lock (pad and Recall refused, expiry, the release countdown and home-town warp, the off-map return check, and
 		// place_entry for a jail map with and without a live sentence). save_player's row is not covered.

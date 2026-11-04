@@ -3,15 +3,24 @@
 ### SQL
 
 **Added**
+- hb_world `0206_mana_and_recovery_affixes.sql` (0.4.5-alpha; HB-0846): attributes 10 `mana_converting` (prefix, classes 22 = armor | shield | boots) and 11-13 `health_recovery` / `mana_recovery` / `stamina_recovery` (suffix, classes 22); effects 227-242 (kinds 43-46, on_equip); affixes 105-120 (converting v1-7 = 1-7%, each recovery v1-3 = 7 / 14 / 21%); v2-v3 recovery rows narrowed to armor | shield by the new `affixes.item_classes`, so boots carry v1 only. Names and descriptions in localization; no store entries.
+- World model: `item_effects.kind` widened to 1..46, `affix_attributes.item_classes` to 1..31 (old bounds retired); new nullable `affixes.item_classes` (NULL = the attribute's classes, else a non-empty subset).
 - hb_world `0204_reset_command.sql` (0.4.5-alpha): GM command `/reset <stat|mastery|profession|level> [--player Name]` (chat command 18), its two parameters and eleven enUS strings (HB-0866).
 - hb_gamedata `special_ability_timers` (model only; character_id PK with FK to player.characters ON DELETE CASCADE, `active_until_unix_ms` / `ready_at_unix_ms` BIGINT NOT NULL DEFAULT 0; no row = ready) (HB-0868).
 - `ck_item_effects_value_range_by_kind` now requires value >= 1 for kinds 35 and 41 (HB-0867).
 - hb_world `0203_special_items.sql` (release 0.4.5-alpha; HB-0856 to HB-0863): the 18 approved 1999 special items (ids 287-304), effects 216-226, creature category 1 `demon` (member creature 37), chat command 17 `abilityready`, and 52 localization rows. Schema model: item_effects kinds 34-42, `creature_category_id` and `cooldown_ms` on effects, `creature_categories` / `creature_category_members`, `items.glow` after `color_id` (DEV booted once with `--reorder-columns`).
 
 **Changed**
+- hb_world `0205_agile_one_affix.sql` (0.4.5-alpha; HB-0850): Agile is one affix (5, price multiplier 371); affixes 52-63 and effects 163-174 removed (store entries by cascade; carried copies revert to the base item). Freed ids are not reused.
 - hb_world `0202_battlemage_and_support_presets.sql` (HB-0855): the battlemage preset is now str 2 / vit 2 / int 3 / mag 3 and support vit 2 / int 2 / mag 2 / spi 4; the other presets are unchanged. Numbered after the 0201 baseline, so existing and fresh schemas both get the rows.
 
 ### Server (login/world)
+
+**Added (HB-0846)**
+- Item effect kinds 43-46 (`damage_to_mana`, `health_recovery_percent`, `mana_recovery_percent`, `stamina_recovery_percent`; `item_effect_last` 46) and affix class bit 16 `boots` (sub-type 31; set 31). World and login both read `affixes.item_classes` and refuse a set that is empty or outside the attribute's (`affix_classes_fault`).
+- Mana Converting: `apply_health_delta` returns min(worn sum, `combat.damage_to_mana_cap_pct` 13, live) % of a surviving melee / arrow / spell blow's actual HP loss as MP, +1 for a spell hit (own spells included, as 1999).
+- Recovery affixes fill `recovery_percent_of`: each HP / MP / SP regen tick x (1 + worn recovery %).
+- Self-test `mana recovery` (profile sums, funnel, cap, regen carry, Agile lookup and the seeded prices) plus catalog and class checks; the regen hook test checks the adjusted `base_amount`. World self-test PASSED on fresh verify schemas.
 
 **Fixed**
 - `handle_spell_arm` drops an arm request that arrives while an earlier cast is still winding up (armed, not released, before `cast_resolve_seconds` minus the timing tolerance), before `cancel_cast`; no reply is sent (HB-0851). World self-test step 7 of the arm-time-cost test covers it.
@@ -61,6 +70,9 @@
 - Spamming a spell from a hotkey or the spell book sends one arm request until the first one is wound up: `arm_spell` returns early while `cast_request_in_flight()`, with a 1.5 s answer window (`cast_arm_answer_seconds`) (HB-0851). Measured in game: 15 presses in 0.5 s and 15 book clicks in 0.5 s each sent one `spell_arm_request`.
 
 ### Project
+
+**Changed**
+- Builds limit their workers to `/m:2 /p:CL_MPCount=6` (user rule 2026-11-04: under 50% of RAM; a bare `/m` lagged the machine). `environment/2.1-build.md`, `verify_servers.py` and `build_release.py` updated; a full Debug solution build peaked at 3.6 GB and 14 `cl.exe` (measured).
 
 **Added**
 - Forge "Affix Store" tab (`working/forge/affix_forge/`, `local_forge.py` `--seed-affix-stores`): seeds the affix stores read-only from hb_world, edits roll chances as proposals, shows each entry's exact effective chance under the rarest-first rule, solves roll chances from wanted effective chances, simulates rolls and builds hand-off text. A reseed keeps only user-edited chances.

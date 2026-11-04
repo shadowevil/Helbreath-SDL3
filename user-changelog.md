@@ -14,9 +14,11 @@
 - Activating an ability wraps you in an aura and plays its sound, and everyone nearby sees it. Weapons get an attack aura and Merien armour a protect aura, and the aura lights the area too.
 - The ability slot is smaller and counts down in minutes, then seconds. Hover over it for the item, its state and what it does.
 - Every tooltip, including those over the health bar, status icons and action bar, now grows and shrinks with your UI scale setting.
+- New armour, shield and boot affixes from the original: Mana Converting turns part of the damage you survive into mana, and Health, Mana and Stamina Recovery speed up that pool's regeneration by up to 21% per piece (7% on boots).
 - Health stops regenerating for 3 seconds after you deal or take damage, then picks up where it left off; mana and stamina keep regenerating.
 
 **Changed**
+- Agile is a single affix again, as in the original: every Agile item gives the same one step of attack speed.
 - Health, mana and stamina now regenerate a share of your maximum on a steady beat (health every 15 s, mana every 20 s, stamina every 8 s), so bigger pools refill in about the same time.
 - Spirit shortens how long health and mana take to refill; stamina refills at the same pace for everyone.
 - Maximum health, mana and stamina now weigh your stats differently: Vitality and Strength for health, Magic for mana, Agility and Strength for stamina. A new character starts with 22 stamina, as in the original.

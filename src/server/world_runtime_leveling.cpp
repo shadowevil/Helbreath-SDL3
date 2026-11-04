@@ -531,10 +531,21 @@ namespace hb::server
 		return static_cast<int>(whole);
 	}
 
-	double world_runtime::recovery_percent_of(const client_session& /*session*/, hb::shared::game::stat_pool /*pool*/) const
+	double world_runtime::recovery_percent_of(client_session& session, hb::shared::game::stat_pool pool)
 	{
-		// HB-0846: the worn recovery affixes (HP, MP, SP) sum here; no item carries one yet.
-		return 0.0;
+		// HB-0846: the worn recovery affixes of the pool, summed in the combat profile
+		const session_combat_profile& profile = combat_profile_of(session);
+		switch (pool)
+		{
+		case hb::shared::game::stat_pool::hp:
+			return profile.recovery_pct[recovery_hp_index];
+		case hb::shared::game::stat_pool::mp:
+			return profile.recovery_pct[recovery_mp_index];
+		case hb::shared::game::stat_pool::sp:
+			return profile.recovery_pct[recovery_sp_index];
+		default:
+			return 0.0;
+		}
 	}
 
 	bool world_runtime::in_combat(const client_session& session, double now)

@@ -37,6 +37,8 @@ namespace hb::shared::game
 		// the attribute's kind, classes and tint, copied in by attach_affix_attribute
 		int affix_kind = 0;   // game::affix_kind
 		int item_classes = 0; // game::affix_item_class bits
+		// affixes.item_classes as stored (H.3.3): nullopt = NULL, the attribute's classes; else a subset of them
+		std::optional<int> own_item_classes;
 		// affixes.effect_id1..4: what the affix does (dedicated: no item type and no other affix names one)
 		std::array<int, affix_effect_slot_count> effect_ids{};
 		int color_id = 0; // the attribute's tint, not the effects'
@@ -67,9 +69,13 @@ namespace hb::shared::game
 	// Why the affix may not load because its own internal_name is an attribute's (an affix_ref names one or the
 	// other, never both); empty when it may. `names_an_attribute` is each server's own lookup.
 	[[nodiscard]] std::string affix_name_clash_fault(const affix_definition& affix, bool names_an_attribute);
-	// Copies the attribute's kind, classes and tint onto the affix; both servers call it before the effect rules,
-	// which read the classes.
+	// Copies the attribute's kind, classes and tint onto the affix (the affix's own classes, when it narrows them);
+	// both servers call it before the effect rules, which read the classes.
 	void attach_affix_attribute(affix_definition& affix, const affix_attribute_definition& attribute);
+	// H.3.3: why an affix's own item_classes may not load: not a non-empty subset of its attribute's classes; empty
+	// when it may (and when it has none).
+	[[nodiscard]] std::string affix_classes_fault(const affix_definition& affix,
+	                                              const affix_attribute_definition& attribute);
 	// Why the affix may not load over one of its effect rows: the kind no affix carries, the trigger, the classes the
 	// kind acts on, or the kind's value bounds; empty when it may. The cross-catalog rules are affix_claim_fault.
 	[[nodiscard]] std::string affix_effect_fault(const affix_definition& affix, const affix_effect_row& effect);

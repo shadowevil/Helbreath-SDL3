@@ -558,6 +558,8 @@ namespace hb::server
 			      "special items wire: 0x0248 10 bytes, 26-byte effect row, glow, worn_glow, creature categories");
 			check(world_runtime::self_test_special_items(world, maps),
 			      "special items: ability states, one-ability rule, half-health, chill, break, untouchable, Blood, bonuses, reach");
+			check(world_runtime::self_test_mana_recovery(world, maps),
+			      "mana recovery: profile sums, the converting funnel and its live cap, recovery percent per pool");
 			check(world_runtime::self_test_revive_jail(world, maps),
 			      "revive: citizens to the Hall of Rebirth, enemy-city death to the jail, traveler to the start; jail lock");
 			check(world_runtime::self_test_debug_teleport_table(world, maps),

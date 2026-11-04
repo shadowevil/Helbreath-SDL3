@@ -156,6 +156,8 @@ namespace hb::server
 		int attack_swing_floor_ms = 300;
 		// HB-0840 G.5: a weapon poison's tick interval, as 1999 (12 s), whatever the status row's own tick
 		int weapon_poison_tick_ms = 12000;
+		// HB-0846: the most of a blow's damage worn Mana Converting gear returns as MP, as 1999 capped it (13)
+		int damage_to_mana_cap_pct = 13;
 		// HB-0775: how much slower a melee swing is at its weapon's equip minimum (half its STR requirement), in
 		// percent of a full swing; linear back to a full swing at the requirement. The extra is all wind-up.
 		int full_swing_slowest_pct = hb::shared::game::full_swing_slowest_pct_default;

@@ -227,6 +227,7 @@ namespace hb::server
 		config.attack_swing_ms = combat.value("attack_swing_ms", config.attack_swing_ms);
 		config.attack_swing_floor_ms = combat.value("attack_swing_floor_ms", config.attack_swing_floor_ms); // HB-0840
 		config.weapon_poison_tick_ms = combat.value("weapon_poison_tick_ms", config.weapon_poison_tick_ms); // G.5
+		config.damage_to_mana_cap_pct = combat.value("damage_to_mana_cap_pct", config.damage_to_mana_cap_pct); // HB-0846
 		if (combat.contains("full_swing") && combat["full_swing"].is_object())
 		{
 			// HB-0775: a percent, clamped as the shared rule clamps it

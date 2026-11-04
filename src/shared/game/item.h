@@ -357,9 +357,14 @@ namespace hb::shared::game
 		damage_bonus_at_night = 40,         // on_equip: + value_min flat swing damage outside the day phase
 		damage_percent_vs_category = 41,    // on_equip: + value_min percent damage vs creature_category_id
 		melee_reach_tiles = 42,             // on_equip: basic-swing reach of value_min tiles (2..8)
+		// HB-0846 / HB-0850 (item_affixes_contracts_h.md H.3), all on_equip:
+		damage_to_mana = 43,                // value_min percent of a surviving blow's HP loss returned as MP (capped by world config)
+		health_recovery_percent = 44,       // + value_min percent on each HP regen tick
+		mana_recovery_percent = 45,         // + value_min percent on each MP regen tick
+		stamina_recovery_percent = 46,      // + value_min percent on each SP regen tick
 	};
 	// The last kind: the schema's item_effects.kind CHECK reads its upper bound from here.
-	inline constexpr item_effect item_effect_last = item_effect::melee_reach_tiles;
+	inline constexpr item_effect item_effect_last = item_effect::stamina_recovery_percent;
 
 	// The activated (on_equipped_use) kinds: one worn item at a time may carry one (special_items_contracts.md E.2).
 	inline constexpr std::array special_ability_kinds = {
@@ -460,7 +465,8 @@ namespace hb::shared::game
 		item_effect::physical_absorb_location, item_effect::ability_half_health_strike,
 		item_effect::ability_status_on_hit, item_effect::ability_break_attacker_weapon, item_effect::ability_untouchable,
 		item_effect::max_hp_penalty_percent, item_effect::damage_bonus_by_day, item_effect::damage_bonus_at_night,
-		item_effect::damage_percent_vs_category, item_effect::melee_reach_tiles};
+		item_effect::damage_percent_vs_category, item_effect::melee_reach_tiles, item_effect::damage_to_mana,
+		item_effect::health_recovery_percent, item_effect::mana_recovery_percent, item_effect::stamina_recovery_percent};
 
 	// The kind's localization key segment: 'effect.<key>.description'. Empty for none or an unknown code.
 	[[nodiscard]] constexpr std::string_view item_effect_key(item_effect kind)
@@ -551,6 +557,14 @@ namespace hb::shared::game
 			return "damage_percent_vs_category";
 		case item_effect::melee_reach_tiles:
 			return "melee_reach_tiles";
+		case item_effect::damage_to_mana:
+			return "damage_to_mana";
+		case item_effect::health_recovery_percent:
+			return "health_recovery_percent";
+		case item_effect::mana_recovery_percent:
+			return "mana_recovery_percent";
+		case item_effect::stamina_recovery_percent:
+			return "stamina_recovery_percent";
 		case item_effect::none:
 			break;
 		}

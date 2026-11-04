@@ -19,6 +19,7 @@ namespace hb::shared::game
 		constexpr int least_strikes = 1;
 		constexpr int least_sides = 1;
 		constexpr int least_absorb = 1;
+		constexpr int least_percent = 1;
 
 		// value outside [low, high], named, or empty.
 		[[nodiscard]] std::string value_outside(const affix_definition& affix, const affix_effect_row& effect, int value,
@@ -146,8 +147,24 @@ namespace hb::shared::game
 	void attach_affix_attribute(affix_definition& affix, const affix_attribute_definition& attribute)
 	{
 		affix.affix_kind = attribute.affix_kind;
-		affix.item_classes = attribute.item_classes;
+		affix.item_classes = affix.own_item_classes.value_or(attribute.item_classes);
 		affix.color_id = attribute.color_id;
+	}
+
+	std::string affix_classes_fault(const affix_definition& affix, const affix_attribute_definition& attribute)
+	{
+		if (!affix.own_item_classes.has_value())
+		{
+			return {};
+		}
+		const int own = *affix.own_item_classes;
+		if (own < 1 || (own & ~attribute.item_classes) != 0)
+		{
+			return std::format("affix '{}' (id {}) narrows to classes {}, which are not a non-empty subset of attribute "
+			                   "'{}' classes {}",
+			                   affix.internal_name, affix.id, own, attribute.internal_name, attribute.item_classes);
+		}
+		return {};
 	}
 
 	std::string affix_claim_fault(const affix_definition& affix, int effect_id, const affix_effect_claims& claims)
@@ -200,6 +217,13 @@ namespace hb::shared::game
 			                     "sides per die");
 		case item_effect::physical_absorb_location:
 			return value_outside(affix, effect, effect.value_min, least_absorb, location_absorb_cap, "location absorb");
+		case item_effect::damage_to_mana:
+			return value_outside(affix, effect, effect.value_min, least_percent, percent_whole, "damage to mana %");
+		case item_effect::health_recovery_percent:
+		case item_effect::mana_recovery_percent:
+		case item_effect::stamina_recovery_percent:
+			return value_outside(affix, effect, effect.value_min, least_percent, std::numeric_limits<std::uint8_t>::max(),
+			                     "recovery %");
 		default:
 			return {};
 		}
@@ -265,7 +289,7 @@ namespace hb::shared::game
 
 	std::vector<std::string> affix_row_columns()
 	{
-		std::vector<std::string> columns = {"id", "internal_name", "attribute_id", "version"};
+		std::vector<std::string> columns = {"id", "internal_name", "attribute_id", "version", "item_classes"};
 		columns.insert(columns.end(), affix_effect_slot_columns.begin(), affix_effect_slot_columns.end());
 		columns.insert(columns.end(), {"price_flat", "price_multiplier_pct"});
 		return columns;
@@ -290,6 +314,11 @@ namespace hb::shared::game
 		affix.internal_name = row.text(rows.column("internal_name"));
 		affix.attribute_id = integer_of(rows, row, "attribute_id");
 		affix.version = integer_of(rows, row, "version");
+		const hb::shared::db::column_index classes_column = rows.column("item_classes");
+		if (!row.is_null(classes_column))
+		{
+			affix.own_item_classes = static_cast<int>(row.int64(classes_column));
+		}
 		for (std::size_t slot = 0; slot < affix.effect_ids.size(); ++slot)
 		{
 			affix.effect_ids[slot] = integer_of(rows, row, affix_effect_slot_columns[slot]); // NULL = an empty slot

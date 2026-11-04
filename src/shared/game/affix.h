@@ -35,10 +35,12 @@ namespace hb::shared::game
 		armor = 2,
 		shield = 4,
 		ranged = 8, // a weapon naming an ammo sub-type (is_ranged_weapon; user, 2026-11-03)
+		boots = 16, // an item of sub-type boots, whatever its item type (HB-0846)
 	};
 	inline constexpr int affix_item_class_all =
 		static_cast<int>(affix_item_class::weapon) | static_cast<int>(affix_item_class::armor) |
-		static_cast<int>(affix_item_class::shield) | static_cast<int>(affix_item_class::ranged);
+		static_cast<int>(affix_item_class::shield) | static_cast<int>(affix_item_class::ranged) |
+		static_cast<int>(affix_item_class::boots);
 
 	// roll_chance and item_effects.proc_chance (DECIMAL(5,4)) as the integer a roll compares: 0.2500 -> 2500.
 	inline constexpr int affix_roll_chance_scale = 10000;
@@ -49,13 +51,15 @@ namespace hb::shared::game
 	inline constexpr int affix_version_first = 1;
 	inline constexpr int affix_version_max = std::numeric_limits<std::uint8_t>::max();
 
-	// The kinds an affix may carry (the model's affixes.effect_kind CHECK is built from this list).
+	// The kinds an affix may carry (the catalog load faults any other kind; no model CHECK reads this list).
 	inline constexpr std::array affix_effect_kinds = {
 		item_effect::mana_save, item_effect::hit_ratio_bonus, item_effect::dodge_bonus, item_effect::defense_bonus,
 		item_effect::defense_percent_bonus, item_effect::physical_absorb, item_effect::critical_damage_bonus,
 		item_effect::block_chance_bonus, item_effect::block_chance_percent_bonus, item_effect::weapon_damage_bonus,
 		item_effect::poison_on_hit, item_effect::critical_strike_capacity, item_effect::attack_speed_percent,
-		item_effect::durability_percent, item_effect::weapon_damage_dice_sides, item_effect::physical_absorb_location};
+		item_effect::durability_percent, item_effect::weapon_damage_dice_sides, item_effect::physical_absorb_location,
+		item_effect::damage_to_mana, item_effect::health_recovery_percent, item_effect::mana_recovery_percent,
+		item_effect::stamina_recovery_percent};
 	// G.8: an affix acts through up to this many effect rows (affixes.effect_id1..4), as an item type does.
 	inline constexpr std::size_t affix_effect_slot_count = item_effect_slot_count;
 
@@ -90,8 +94,14 @@ namespace hb::shared::game
 		constexpr int ranged = static_cast<int>(affix_item_class::ranged);
 		constexpr int armor = static_cast<int>(affix_item_class::armor);
 		constexpr int shield = static_cast<int>(affix_item_class::shield);
+		constexpr int boots = static_cast<int>(affix_item_class::boots);
 		switch (kind)
 		{
+		case item_effect::damage_to_mana: // user, 2026-11-04: boots may carry it, as in 1999
+		case item_effect::health_recovery_percent:
+		case item_effect::mana_recovery_percent:
+		case item_effect::stamina_recovery_percent:
+			return armor | shield | boots;
 		case item_effect::poison_on_hit:
 			return melee; // user, 2026-11-03: melee only; a bow's poison is an arrow effect
 		case item_effect::mana_save:
@@ -122,7 +132,7 @@ namespace hb::shared::game
 
 	// The class of an item definition (E.2; user, 2026-11-03): a weapon, ranged when it names an ammo sub-type; a
 	// shield (armor, sub shield); any other armor not worn at the neck (the pendants are jewellery). Anything that
-	// stacks is never affixable.
+	// stacks is never affixable. Boots (sub-type) are their own class.
 	[[nodiscard]] constexpr affix_item_class affix_item_class_of(int type, int sub_type, int position, int max_stack,
 	                                                             int ammo_sub_type)
 	{
@@ -133,6 +143,10 @@ namespace hb::shared::game
 		if (is_ranged_weapon(type, ammo_sub_type))
 		{
 			return affix_item_class::ranged;
+		}
+		if (sub_type == static_cast<int>(item_sub_type::boots))
+		{
+			return affix_item_class::boots; // armor type or clothing alike (H.3.2); shoes stay unaffixable
 		}
 		if (type == static_cast<int>(item_type::weapon))
 		{
