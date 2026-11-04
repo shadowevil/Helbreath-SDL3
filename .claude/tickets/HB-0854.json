@@ -1,7 +1,7 @@
 {
   "id": "HB-0854",
   "summary": "Server config: one items block (inventory_max, items.ground.*) instead of the bag cap in ground_items",
-  "status": "verified",
+  "status": "done",
   "severity": "low",
   "owner_area": "server",
   "target_patch": "next",
@@ -11,11 +11,13 @@
   ],
   "author": "pm",
   "created": "2026-11-04T07:11:42Z",
-  "updated": "2026-11-04T07:36:19Z",
+  "updated": "2026-11-04T07:48:32Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "cb364d24"
+    ],
     "files": [],
     "tickets": []
   },
-  "body": "The bag cap `inventory_item_max` sits in the `ground_items` block of `bin/server/worldserver.json` (line 323 as of 2026-11-04), whose comment reads \"Items lying on the ground, and the bag cap\". The user spotted it on 2026-11-04 and asked for one `items` block.\n\nNew shape (user, 2026-11-04):\n\n```json\n\"items\": {\n\t\"inventory_max\": 50,\n\t\"ground\": {\n\t\t\"per_tile_max\": 12,\n\t\t\"lifetime_ms\": 300000,\n\t\t\"owner_protect_ms\": 15000\n\t}\n}\n```\n\nTouches `src/server/world_config.cpp` (load at about line 880, reload keys at about line 510-520, reload self-test lines at about 1292-1309) and `world_config.h`, `bin/server/worldserver.json`, and the untracked `bin/server/worldserver.local.json` in the same step (a file with an unknown key is refused whole).\n\n**Done when:** the world server boots and reloads with the new keys, the config self-test names `items.inventory_max` and `items.ground.*`, and no `ground_items` key remains.\n\nSource: PM session with the user, 2026-11-04.\n\n**Verified, 2026-11-04:** review PASS (second pass); Debug build clean; worldserver.json regenerated from the new exe (it also restored the HB-0840 keys attack_swing_floor_ms and weapon_poison_tick_ms that the tracked file had missed); world self-test PASS (world_self_test_verify.py). In-game check pending.\n"
+  "body": "The bag cap `inventory_item_max` sits in the `ground_items` block of `bin/server/worldserver.json` (line 323 as of 2026-11-04), whose comment reads \"Items lying on the ground, and the bag cap\". The user spotted it on 2026-11-04 and asked for one `items` block.\n\nNew shape (user, 2026-11-04):\n\n```json\n\"items\": {\n\t\"inventory_max\": 50,\n\t\"ground\": {\n\t\t\"per_tile_max\": 12,\n\t\t\"lifetime_ms\": 300000,\n\t\t\"owner_protect_ms\": 15000\n\t}\n}\n```\n\nTouches `src/server/world_config.cpp` (load at about line 880, reload keys at about line 510-520, reload self-test lines at about 1292-1309) and `world_config.h`, `bin/server/worldserver.json`, and the untracked `bin/server/worldserver.local.json` in the same step (a file with an unknown key is refused whole).\n\n**Done when:** the world server boots and reloads with the new keys, the config self-test names `items.inventory_max` and `items.ground.*`, and no `ground_items` key remains.\n\nSource: PM session with the user, 2026-11-04.\n\n**Verified, 2026-11-04:** review PASS (second pass); Debug build clean; worldserver.json regenerated from the new exe (it also restored the HB-0840 keys attack_swing_floor_ms and weapon_poison_tick_ms that the tracked file had missed); world self-test PASS (world_self_test_verify.py). In-game check pending.\n\n**Done, 2026-11-04:** committed cb364d24. Servers booted and reloaded with items.inventory_max and items.ground.*; no ground_items key left; world self-test PASS.\n"
 }
