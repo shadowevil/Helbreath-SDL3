@@ -512,6 +512,9 @@ above `std::numeric_limits<std::uint16_t>::max()` (E.12).
 
 ### W.2 `inventory_item` (bag, worn, storage and mail rows) - APPENDED, 31 -> 53 bytes
 
+**As built (2026-11-03): 37 bytes** - fixed affixes (sect. F/G) carry only a u16 `affix_id` plus the i32 `unit_value`;
+the 18-byte block below was the pre-F design. The code (`inventory_item_wire_size`) is the truth.
+
 Appended after `color_id`, in this order:
 
 | field | type | meaning |

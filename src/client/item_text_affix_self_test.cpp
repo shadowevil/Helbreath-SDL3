@@ -345,7 +345,12 @@ namespace hb::client::item_text
 			constexpr color plain{11, 22, 33, 255};
 			constexpr color red{255, 0, 0, 255};
 			constexpr color white{255, 255, 255, 255};
-			check(name_ink(appearance::item_color{}, plain) == plain, "item affix: an untinted name keeps its own ink");
+			check(name_ink(appearance::item_color{}, 1, plain) == plain, "item affix: an untinted name keeps its own ink");
+			const appearance::item_color tinted{1, hb::shared::game::appearance_usage::item};
+			check(name_ink(tinted, hb::shared::game::no_affix, plain) == plain &&
+			          !tint_name_ink(tinted, hb::shared::game::no_affix).has_value(),
+			      "item affix: an unaffixed tinted name keeps its own ink (HB-0849)");
+			check(name_ink(tinted, 1, plain) != plain, "item affix: an affixed tinted name takes the pale ink");
 			check(pale_toward_white(red, 0.0f) == red, "item affix: a pale shift of 0 changes nothing");
 			check(pale_toward_white(red, 1.0f) == white, "item affix: a pale shift of 1 is white");
 			const color pale = pale_toward_white(red, ui_colors::item_name_pale_factor);

@@ -6,7 +6,7 @@
 - Sharp and Ancient raise a weapon's maximum damage per damage die, and Ancient also lengthens its durability.
 - Poisonous weapons poison players and creatures, who take damage every 12 seconds until they shake it off.
 - Absorption protects only the part of the body its armour covers.
-- Affixed weapons take the original game's attribute colours, and an affixed item's name is drawn in a lighter version of its colour.
+- Affixed weapons take the original game's attribute colours, and an affixed item's name is drawn in a lighter version of its colour; other items' names keep their usual colour.
 - GMs can create items with a chosen affix, strength or random roll, and the command suggests affix names.
 
 **Changed**

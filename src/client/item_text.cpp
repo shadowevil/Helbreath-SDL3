@@ -455,9 +455,10 @@ namespace hb::client::item_text
 		                                      attribute->internal_name);
 	}
 
-	std::optional<color> tint_name_ink(const appearance::item_color& tint)
+	std::optional<color> tint_name_ink(const appearance::item_color& tint, int affix_id)
 	{
-		if (tint.id == 0)
+		// only an affixed copy's name is tinted; a dye or type colour alone keeps the normal ink
+		if (affix_id == hb::shared::game::no_affix || tint.id == 0)
 		{
 			return std::nullopt;
 		}
@@ -480,15 +481,20 @@ namespace hb::client::item_text
 		return pale;
 	}
 
-	color name_ink(const appearance::item_color& tint, const color& plain)
+	color name_ink(const appearance::item_color& tint, int affix_id, const color& plain)
 	{
-		return tint_name_ink(tint).value_or(plain);
+		return tint_name_ink(tint, affix_id).value_or(plain);
 	}
 
 	color copy_name_ink(const content_cache& content, int item_id, std::uint16_t dye_id, int affix_id,
 	                    const color& plain)
 	{
-		return name_ink(item_art::color_of_copy(content, item_id, dye_id, affix_id), plain);
+		return name_ink(item_art::color_of_copy(content, item_id, dye_id, affix_id), affix_id, plain);
+	}
+
+	std::optional<color> copy_tint_name_ink(const content_cache& content, int item_id, std::uint16_t dye_id, int affix_id)
+	{
+		return tint_name_ink(item_art::color_of_copy(content, item_id, dye_id, affix_id), affix_id);
 	}
 
 	int affix_value_of(const content_cache& content, int affix_id, hb::shared::game::item_effect kind)

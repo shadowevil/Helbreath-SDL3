@@ -229,10 +229,10 @@ namespace hb::client
 			const label_point anchor = world_label_anchor(world_cx, world_cy);
 			const float top_y = anchor.y - static_cast<float>(ground_label_gap_pixels) * world_scale;
 			const world_label_box box = world_label_box_at(anchor.x, top_y - style.pad_y, width->second, text_h, style);
-			// HB-0840: the name in the pale version of the copy's tint (the ground colour is already its override)
+			// HB-0840: an affixed copy's name in the pale version of its tint (the ground colour is already its override)
 			const color ink = item_text::name_ink(
 				item_art::color_of_piece(m_context.content, static_cast<int>(slot.top->item_id), slot.top->color_id),
-				style.ink);
+				slot.top->affix_id, style.ink);
 			labels.push_back(placed_label{std::move(text), slot.top->tile_x, slot.top->tile_y, box.left, box.top,
 			                              box.width, box.height, ink});
 		}

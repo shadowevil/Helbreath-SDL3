@@ -318,8 +318,8 @@ namespace hb::client
 			                                 {item_text::instance_name(m_context.content, item->name, item->affix_id)},
 			                                 {}};
 			message.argument_inks.resize(feed_name_argument + 1);
-			message.argument_inks[feed_name_argument] = item_text::tint_name_ink(
-				item_art::color_of_copy(m_context.content, item->item_id, item->color_id, item->affix_id));
+			message.argument_inks[feed_name_argument] = item_text::copy_tint_name_ink(
+				m_context.content, item->item_id, item->color_id, item->affix_id);
 			return message;
 		}
 		return rich_text::template_text{std::string(lang::get("world.drop_confirm_generic")), {}, {}};

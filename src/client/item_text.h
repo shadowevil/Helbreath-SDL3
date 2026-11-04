@@ -54,14 +54,17 @@ namespace hb::client::item_text
 	// when the attribute is not cached. Plain text.
 	[[nodiscard]] std::string affix_name(const content_cache& content, const hb::shared::net::affix_cache_row& affix);
 
-	// HB-0840: the ink a copy's name draws in, beside instance_name: a pale version of the copy's resolved tint
-	// (appearance::swatch_of, then pale_toward_white (ui_math.h) by ui_colors::item_name_pale_factor), memoised per
-	// palette entry until the palette changes; `plain` when untinted.
-	[[nodiscard]] color name_ink(const appearance::item_color& tint, const color& plain);
-	// the same pale ink, or empty when untinted: for a name set inside a line whose own ink it otherwise keeps (a
-	// feed line, a prompt; rich_text argument inks, status_feed::push_inked)
-	[[nodiscard]] std::optional<color> tint_name_ink(const appearance::item_color& tint);
+	// HB-0840/HB-0849: the ink an AFFIXED copy's name draws in, beside instance_name: a pale version of the copy's
+	// resolved tint (appearance::swatch_of, then pale_toward_white (ui_math.h) by ui_colors::item_name_pale_factor),
+	// memoised per palette entry until the palette changes; `plain` when untinted or affix_id is 0 (dyed or
+	// type-coloured alone keeps the normal ink).
+	[[nodiscard]] color name_ink(const appearance::item_color& tint, int affix_id, const color& plain);
+	// the same pale ink, or empty when unaffixed or untinted: for a name set inside a line whose own ink it otherwise
+	// keeps (a feed line, a prompt; rich_text argument inks, status_feed::push_inked)
+	[[nodiscard]] std::optional<color> tint_name_ink(const appearance::item_color& tint, int affix_id);
 	// the same for a copy known by its parts: the tint item_art::color_of_copy resolves (dye > affix > type)
+	[[nodiscard]] std::optional<color> copy_tint_name_ink(const content_cache& content, int item_id,
+	                                                      std::uint16_t dye_id, int affix_id);
 	[[nodiscard]] color copy_name_ink(const content_cache& content, int item_id, std::uint16_t dye_id, int affix_id,
 	                                  const color& plain);
 

@@ -1029,8 +1029,8 @@ namespace hb::client
 			{
 				const std::string name = item_text::instance_name(m_context.content, used->name, used->affix_id);
 				m_status_feed.push_inked(status_kind::warning, "feed.item_not_ready", {name}, feed_name_argument,
-				                         item_text::tint_name_ink(item_art::color_of_copy(
-					                         m_context.content, used->item_id, used->color_id, used->affix_id)));
+				                         item_text::copy_tint_name_ink(
+						m_context.content, used->item_id, used->color_id, used->affix_id));
 				m_last_use_seconds = 0.0;
 				return;
 			}
@@ -1336,12 +1336,12 @@ namespace hb::client
 			{
 				const std::string name =
 					item_text::instance_name(m_context.content, m_pending_pickup_name, m_pending_pickup_affix_id);
-				// HB-0840: the name in its pale tint; the ground's colour is already the copy's override (affix 0 here)
+				// HB-0840: the name in its pale tint; affixed copies only; the ground's colour is already the copy's override
 				m_status_feed.push_inked(status_kind::loot, "feed.pickup", {name, std::to_string(gained)},
 				                         feed_name_argument,
-				                         item_text::tint_name_ink(item_art::color_of_copy(
+				                         item_text::copy_tint_name_ink(
 					                         m_context.content, static_cast<int>(m_pending_pickup_item_id),
-					                         m_pending_pickup_color_id, hb::shared::game::no_affix)));
+					                         m_pending_pickup_color_id, m_pending_pickup_affix_id));
 				m_pending_pickup_item_id = 0;
 				m_pending_pickup_seconds = 0.0;
 				obtained = true;

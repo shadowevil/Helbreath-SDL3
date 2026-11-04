@@ -21,7 +21,7 @@
 
 **Added**
 - Fixed affixes: an affix is a version of an attribute, acting through up to four dedicated effect rows. `item_service::copy_effects` resolves type plus affix effects for combat, durability, price and the tooltip. Load faults cover slot gaps, repeats, duplicate kinds, more than one on_attack effect, an orphan attribute, a duplicate version and name clashes, through checks both servers share.
-- Drops roll an affix from the type's store, rarest first. `/createitem --store [id] | --affix <id|version|attribute>`, where an attribute name picks its lowest version.
+- `/createitem --store [id]` rolls an affix from a store, rarest first (`roll_affix_from`); `--affix <id|version|attribute>` sets one, where an attribute name picks its lowest version. Creature drops do not exist yet (HB-0132), so nothing else rolls; the drop gate is HB-0847.
 - Effects:
   - 1999 poison on players and creatures: no stacking, resisted at landing, a `combat.weapon_poison_tick_ms` tick (12000), and a shake-off roll each tick.
   - Damage dice: max += sides * `damage_dice`.
@@ -55,6 +55,7 @@
 **Changed**
 - `item_art::color_of_copy` resolves dye > affix > type with the weapons-only rule.
 - In the command palette, Enter sends a value already typed exactly (case included, or a numeric id) instead of replacing it.
+- The pale item-name ink applies only to affixed copies: `tint_name_ink` / `name_ink` take the affix id, `copy_tint_name_ink` serves the feed and drop prompt, and the pickup feed passes its copy's affix; dyed or type-coloured items without an affix keep their normal ink (HB-0849).
 
 ### Project
 
