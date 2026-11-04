@@ -1,7 +1,7 @@
 {
   "id": "HB-0862",
   "summary": "Demon Slayer: +20% damage against demons",
-  "status": "user_review",
+  "status": "done",
   "severity": "low",
   "owner_area": "server",
   "target_patch": "backlog",
@@ -11,7 +11,7 @@
   ],
   "author": "pm",
   "created": "2026-11-04T07:44:10Z",
-  "updated": "2026-11-04T10:00:18Z",
+  "updated": "2026-11-04T21:30:33Z",
   "links": {
     "commits": [
       "2503e58e"
@@ -19,5 +19,5 @@
     "files": [],
     "tickets": []
   },
-  "body": "In 1999 Demon Slayer never reached its demon bonus (the +3d2 vs demons needs a special-ability type it never sets, S:54416). User decision 2026-11-04: give it +20% damage against demons. Needs a way to mark a creature as a demon if none exists. Research: `.claude/design/plans/special_items_1999.md` (2026-11-04).\n\n**Done when:** Demon Slayer deals 20% more against demon creatures and normal damage otherwise, self-tested.\n\nSource: PM session with the user, 2026-11-04.\n\n**Landed, 2026-11-04:** in 2503e58e; world self-test PASSED 3878/3878 covers the mechanism (E.8-E.10 / reach 4 vs 5). Not seen in game: the weapon's STR requirement is above what a level-19 pool character can reach (cap 74), and the server sky clock cannot be moved from the bridge. User: a hand test with a high-stat character would close it.\n"
+  "body": "In 1999 Demon Slayer never reached its demon bonus (the +3d2 vs demons needs a special-ability type it never sets, S:54416). User decision 2026-11-04: give it +20% damage against demons. Needs a way to mark a creature as a demon if none exists. Research: `.claude/design/plans/special_items_1999.md` (2026-11-04).\n\n**Done when:** Demon Slayer deals 20% more against demon creatures and normal damage otherwise, self-tested.\n\nSource: PM session with the user, 2026-11-04.\n\n**Landed, 2026-11-04:** in 2503e58e; world self-test PASSED 3878/3878 covers the mechanism (E.8-E.10 / reach 4 vs 5). Not seen in game: the weapon's STR requirement is above what a level-19 pool character can reach (cap 74), and the server sky clock cannot be moved from the bridge. User: a hand test with a high-stat character would close it.\n\n**Closed 2026-11-04:** user hand-tested in game (Dark Executor / Lighting Blade work; Demon Slayer's effect shows, no balancing now).\n"
 }
