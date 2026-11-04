@@ -33,7 +33,7 @@ and `tooltip_style`, the one look (chrome, inks, scales, faces) every cursor-anc
   clamped to the view's pre-image (the item, spell row and status icon tooltips all take it; no plain clamp, no
   "prefer above"). The sectioned tooltip a spell row and a status icon share: fill a `sections{name, stats, desc,
   footer_width, footer_height}` (`stat_line{text, ink}`, an empty text is skipped; `desc` laid out by the owner with
-  `section_faces::desc` at `desc_wrap`), size it with `measure_sections(faces, content)` (0 wide = nothing to show), then `draw_sections(target, faces, content, box)` draws the chrome, the name, the stat rows, the divided
+  `section_faces::desc` at `desc_wrap`), size it with `measure_sections(faces, content[, layout_scale])` (0 wide = nothing to show; `layout_scale`, default 1.0, scales the paddings, gaps, column gap and width cap, and the owner passes the same value to `draw_sections` and scales its fonts and `desc_wrap` itself - the special-ability slot uses 0.75), then `draw_sections(target, faces, content, box)` draws the chrome, the name, the stat rows, the divided
   description, and the rule over a footer; it returns the footer's top for the owner's own footer (the study price).
   `section_faces{name, name_scale, stat, stat_scale, desc}` carries the faces from `bind_fonts` and the call's scales.
   Table format (HB-0770, the character sheet Defense breakdown): a `stat_line` with a `value` is a table row, `text`

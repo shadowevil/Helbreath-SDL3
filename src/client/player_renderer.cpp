@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <functional>
 #include <map>
 #include <optional>
@@ -30,6 +31,20 @@ namespace hb::client
 {
 
 	namespace game = hb::shared::game;
+
+	// a colour channel's ceiling: a glow light brighter than one tint saturates here (HB-0870)
+	constexpr double max_light_channel = 255.0;
+	// the spill: the silhouette re-laid at growing offsets in eight directions, each ring fainter (HB-0870)
+	constexpr int glow_spill_rings = 3;
+	constexpr double diagonal_unit = 0.70710678; // a diagonal step of the same length as an axis step
+	constexpr std::array<std::array<double, 2>, 8> glow_spill_directions{{{1.0, 0.0},
+	                                                                    {diagonal_unit, diagonal_unit},
+	                                                                    {0.0, 1.0},
+	                                                                    {-diagonal_unit, diagonal_unit},
+	                                                                    {-1.0, 0.0},
+	                                                                    {-diagonal_unit, -diagonal_unit},
+	                                                                    {0.0, -1.0},
+	                                                                    {diagonal_unit, -diagonal_unit}}};
 
 	player_renderer::player_renderer(renderer& target, const asset_archives& archives)
 		: m_target(target), m_archives(archives)
@@ -326,6 +341,63 @@ namespace hb::client
 			if (const item_glows::item_glow* glow = item_glows::find(piece.glow); glow != nullptr)
 			{
 				art->draw_tinted_additive(m_target, art_frame, x, y, item_glows::sprite_tint_now(*glow));
+				// HB-0870: its light is the piece's own footprint, queued for the light layer at this same blit point
+				if (glow->light.present && m_queue_glow_light)
+				{
+					if (shadow_caster* silhouette = equipment_silhouette(piece.model); silhouette != nullptr)
+					{
+						m_glow_lights.push_back({silhouette, glow, item_sprite, frame, x + m_glow_light_x_shift, y,
+						                         is_weapon(piece)});
+					}
+				}
+			}
+		}
+	}
+
+	void player_renderer::worn_glow_light_foot(std::size_t index, int& x, int& y) const
+	{
+		x = m_glow_lights[index].x;
+		y = m_glow_lights[index].y;
+	}
+
+	void player_renderer::draw_worn_glow_light(std::size_t index)
+	{
+		// the whole footprint takes one flat tint, so the silhouette brightens together as the pulse rises and falls
+		const glow_light_piece& lit = m_glow_lights[index];
+		const item_glows::glow_light& light = lit.glow->light;
+		double strength = static_cast<double>(light.intensity);
+		if (light.follows_pulse)
+		{
+			strength *= item_glows::pulse_fraction_now(lit.glow->pulse);
+		}
+		const auto tint_of = [&](double amount)
+		{
+			const auto channel = [amount](std::uint8_t c)
+			{ return static_cast<std::uint8_t>(std::clamp(c * amount, 0.0, max_light_channel)); };
+			return color{channel(light.tint.r), channel(light.tint.g), channel(light.tint.b), entity_opaque_alpha};
+		};
+		// a weapon's core reads stronger; `strength` itself stays the base so the spill (its reach) does not grow
+		const double core_strength = lit.weapon ? strength * static_cast<double>(light.weapon_intensity) : strength;
+		lit.silhouette->draw_silhouette(m_target, lit.sheet, lit.frame, lit.x, lit.y, tint_of(core_strength),
+		                                tint_blend::additive);
+		if (light.spill_spread <= 0 || light.spill_intensity <= 0.0f)
+		{
+			return;
+		}
+		// ring r (1 nearest) carries (rings - r + 1) of the weights' sum, split over the directions that overlap there
+		constexpr double weight_sum = glow_spill_rings * (glow_spill_rings + 1) / 2.0;
+		const double per_copy_base =
+			strength * static_cast<double>(light.spill_intensity) / static_cast<double>(glow_spill_directions.size());
+		for (int ring = 1; ring <= glow_spill_rings; ++ring)
+		{
+			const double reach = static_cast<double>(light.spill_spread) * ring / glow_spill_rings;
+			const color ring_tint = tint_of(per_copy_base * (glow_spill_rings - ring + 1) / weight_sum);
+			for (const std::array<double, 2>& direction : glow_spill_directions)
+			{
+				lit.silhouette->draw_silhouette(m_target, lit.sheet, lit.frame,
+				                                lit.x + static_cast<int>(std::lround(direction[0] * reach)),
+				                                lit.y + static_cast<int>(std::lround(direction[1] * reach)), ring_tint,
+				                                tint_blend::additive);
 			}
 		}
 	}

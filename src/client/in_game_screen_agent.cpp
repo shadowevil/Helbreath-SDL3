@@ -1145,6 +1145,11 @@ namespace hb::client
 		case agent_world_command::light_clock:
 			reply_json = agent_light_clock(request.light_clock_seconds);
 			return true;
+		case agent_world_command::set_staff_tags:
+			m_staff_tags_hidden = !request.staff_tags_visible;
+			m_chat.m_staff_tags_hidden = m_staff_tags_hidden;
+			reply_json = nlohmann::json{{"visible", request.staff_tags_visible}}.dump();
+			return true;
 		default:
 			error = "unknown world command";
 			return false;

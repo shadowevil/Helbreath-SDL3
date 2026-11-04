@@ -439,10 +439,11 @@ offline player answers as the other `--player` commands do. Above the caller's r
   sprite from W.4, others from W.5; 0..25 triangle, one step per 1999 screen update (client names the period). The
   inventory, equip doll and select screen are untouched.
 - **C.6 Tornado.** A client-side `effect` field on display 274's `item_catalog` entry (art belongs to the display id;
-  no wire field). `resolve_melee_event` spawns it for every melee `attack_event` of that weapon: a one-shot at the
-  attacker's tile, anchored as in 1999; it does NOT travel. Art: `storm_blade` exists in `effects.hba`, 27 frames; its
-  `effects.json` entry is blend none, 70 ms a frame (1999 drew it additive at 40 ms, M15; the client keeps or retunes
-  its entry).
+  no wire field). `resolve_melee_event` spawns it for every combat-stance melee `attack_event` of that weapon, at
+  the swing's impact moment (a miss included): a one-shot that starts on the attacker's tile and glides to the
+  target's tile at 250 px/s, then holds until its frames end. Corrected 2026-11-04 (HB-0861): 1999 effect 81 DOES
+  travel (Game.cpp ~15005, 10 px per 40 ms step). Art: `storm_blade` in `effects.hba`, 27 frames, 1999 pivots;
+  `effects.json` entry is additive at 40 ms a frame, as 1999.
 - **C.7 Reach.** `attack_in_reach` raises the basic-swing maximum from the wielded weapon's kind 42 `value_min`.
 
 ## Q - rulings on the questions ([PM], 2026-11-04, user-reviewable)

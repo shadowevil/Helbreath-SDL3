@@ -462,6 +462,7 @@ namespace hb::client
 		push_pet_draws(extra_seconds, items);
 		// Status auras get their own renderable and tie: ground under the feet, overhead in the air.
 		m_status_auras.clear();
+		m_context.entities.clear_worn_glow_lights(); // HB-0870: this frame's lit worn pieces queue as they draw
 		m_status_statics.clear();
 		m_puffs.begin_frame();
 		for (const auto& remote : m_remote_entities)
@@ -843,8 +844,12 @@ namespace hb::client
 				const bool self_composite =
 					tint.a > 0 && item.status_tint_mode == status_tint_model::composite;
 				// Every pass of the body at a given x, so a ripple (spells.md 4.80) can draw the composite per band.
+				// HB-0870: a worn glow queues its light once per body: not for a corpse, not again for a later band
+				bool glow_light_pending = item.draw_band != corpse_draw_band;
 				const auto draw_body_at = [&](const int body_x)
 				{
+					compositor.set_worn_glow_light_queued(glow_light_pending, screen_x - body_x);
+					glow_light_pending = false;
 					// under-body layer (a back-facing cape) draws between the shadow and the body so the body
 					// then occludes it; the rest of the gear draws over the body just below.
 					if (!worn.empty())
@@ -930,6 +935,7 @@ namespace hb::client
 				{
 					draw_body_at(screen_x);
 				}
+				compositor.set_worn_glow_light_queued(false, 0); // the body pass is over: no later draw queues a light
 				if (set_shadowed && !m_effects_after_grass)
 				{
 					draw_set_shimmer(item, extra_seconds);
@@ -1283,6 +1289,12 @@ namespace hb::client
 
 	void in_game_screen::draw_gm_tags(renderer& target, double extra_seconds)
 	{
+#ifdef DEF_CLAUDE_TESTING
+		if (m_staff_tags_hidden)
+		{
+			return;
+		}
+#endif
 		m_gm_tag.load(target, m_context.archives, m_context.resampler);
 		m_bot_tag.load(target, m_context.archives, m_context.resampler);
 		if (!m_gm_tag.loaded() && !m_bot_tag.loaded())

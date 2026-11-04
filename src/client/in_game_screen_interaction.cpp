@@ -972,7 +972,7 @@ namespace hb::client
 		                                                          full_swing_seconds);
 		// HB-0365: a critical swing crackles along its path from the impact, whatever it did
 		start_critical_static(event, impact_seconds);
-		play_weapon_swing_effect(attacker, attacker_remote);
+		play_weapon_swing_effect(attacker, attacker_remote, target, event.stance == stance_combat, impact_seconds);
 		if (event.hit == net::attack_hit_pending)
 		{
 			// HB-0637: the swing only; its harm arrives in a swing_resolutions entry at the impact
@@ -995,9 +995,11 @@ namespace hb::client
 		                 target, impact_seconds);
 	}
 
-	void in_game_screen::play_weapon_swing_effect(const game::entity* attacker, const remote_entity* attacker_remote)
+	void in_game_screen::play_weapon_swing_effect(const game::entity* attacker, const remote_entity* attacker_remote,
+	                                              const game::entity* target, bool combat_swing, double impact_seconds)
 	{
-		if (attacker == nullptr)
+		// 1999 (MapData.cpp 2358) played it only when the attacker's Appr2 & 0xF000 was set, i.e. not in peace mode
+		if (attacker == nullptr || !combat_swing)
 		{
 			return;
 		}
@@ -1018,12 +1020,42 @@ namespace hb::client
 			const item_catalog::item_display* display = item_catalog::get(piece.display_id);
 			if (display != nullptr && !display->effect.empty())
 			{
-				// 1999 anchored it on the swinger and did not travel it: a one-shot at the attacker's tile
-				m_effects.spawn_once(display->effect, attacker->tile_x() * tile_pixels + tile_pixels / 2.0,
-				                     attacker->tile_y() * tile_pixels + tile_pixels / 2.0, m_context.target,
-				                     m_context.archives);
+				// 1999 (StormBlade, effect 81) started it on the swinger at the strike frame and glided it to the
+				// target's tile; update_pending_swing_effects spawns it when the impact arrives
+				pending_swing_effect queued;
+				queued.effect = display->effect;
+				queued.from_x = attacker->tile_x() * tile_pixels + tile_pixels / 2.0;
+				queued.from_y = attacker->tile_y() * tile_pixels + tile_pixels / 2.0;
+				queued.has_target = target != nullptr;
+				if (queued.has_target)
+				{
+					queued.to_x = target->tile_x() * tile_pixels + tile_pixels / 2.0;
+					queued.to_y = target->tile_y() * tile_pixels + tile_pixels / 2.0;
+				}
+				queued.remaining_seconds = impact_seconds;
+				m_pending_swing_effects.push_back(std::move(queued));
 			}
 			return;
+		}
+	}
+
+	void in_game_screen::update_pending_swing_effects(double step_seconds)
+	{
+		for (auto it = m_pending_swing_effects.begin(); it != m_pending_swing_effects.end();)
+		{
+			it->remaining_seconds -= step_seconds;
+			if (it->remaining_seconds > 0.0)
+			{
+				++it;
+				continue;
+			}
+			const effect_handle handle =
+				m_effects.spawn_once(it->effect, it->from_x, it->from_y, m_context.target, m_context.archives);
+			if (it->has_target)
+			{
+				m_effects.travel_to(handle, it->to_x, it->to_y);
+			}
+			it = m_pending_swing_effects.erase(it);
 		}
 	}
 

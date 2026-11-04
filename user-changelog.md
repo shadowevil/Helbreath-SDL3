@@ -9,8 +9,8 @@
 - The recharge belongs to your character: logging out, swapping items or putting one back on never restarts it, and time offline counts. Taking the item off while its ability is active ends the ability.
 - New GM command `/reset stat|mastery|profession|level`, for yourself or `--player Name`.
 - Xelima blows take at least half your foe's health, Medusa paralyzes, Ice Elemental chills, the Merien Shield makes you untouchable by other players, and the Merien Plate breaks the weapon of whoever strikes you.
-- Blood weapons hit hard but cut your maximum health by a fifth; Demon Slayer deals 20% more to demons; Dark Executor is stronger at night and Lighting Blade by day; Storm Bringer reaches four tiles with a whirlwind swing.
-- Special weapons and armour glow red, green or blue on your character, and the glow lights up the ground around you at night.
+- Blood weapons hit hard but cut your maximum health by a fifth; Demon Slayer deals 20% more to demons; Dark Executor is stronger at night and Lighting Blade by day; Storm Bringer reaches four tiles with a whirlwind that leaves your feet as a combat blow lands and races to your target.
+- Special weapons and armour glow red, green or blue on your character. At night the item itself lights up in its own shape and casts a soft halo of that shape onto the ground around it, rising and falling with the pulse. Weapons glow a little brighter than armour.
 - Activating an ability wraps you in an aura and plays its sound, and everyone nearby sees it. Weapons get an attack aura and Merien armour a protect aura, and the aura lights the area too.
 - The ability slot is smaller and counts down in minutes, then seconds. Hover over it for the item, its state and what it does.
 - Health stops regenerating for 3 seconds after you deal or take damage, then picks up where it left off; mana and stamina keep regenerating.

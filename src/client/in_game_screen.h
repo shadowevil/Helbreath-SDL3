@@ -1575,6 +1575,36 @@ namespace hb::client
 			std::vector<instance> m_instances;
 		};
 
+		// HB-0870: this frame's lit worn pieces as a light-layer "layer" for draw_layer_lights, so a worn glow's
+		// silhouette gets the aura's depth test (a wearer behind a tree does not light the tree). Spill tier only.
+		class worn_glow_layer
+		{
+		public:
+			worn_glow_layer(entity_renderer& pieces, const camera& view) : m_pieces(pieces), m_view(view) {}
+			[[nodiscard]] std::size_t world_sprite_count() const { return m_pieces.worn_glow_light_count(); }
+			void world_sprite_anchor(std::size_t index, double& world_x, double& world_y) const
+			{
+				int screen_x = 0;
+				int screen_y = 0;
+				m_pieces.worn_glow_light_foot(index, screen_x, screen_y);
+				world_x = m_view.to_world_x(screen_x);
+				world_y = m_view.to_world_y(screen_y);
+			}
+			[[nodiscard]] bool world_sprite_emits_light(std::size_t) const { return false; } // the art draws itself
+			void draw_world_light(std::size_t index, renderer&, const camera&, effect_player::light_tier tier) const
+			{
+				if (tier == effect_player::light_tier::spill)
+				{
+					m_pieces.draw_worn_glow_light(index);
+				}
+			}
+			void draw_world_sprite(std::size_t, renderer&, const camera&) const {}
+
+		private:
+			entity_renderer& m_pieces;
+			const camera& m_view;
+		};
+
 		// the sheet for a net::special_ability_aura value (attack, protect), or null for none
 		[[nodiscard]] const ability_aura_sheet* ability_aura_sheet_of(std::uint8_t aura);
 		// One body's static electricity this frame; drawn after the light layer, so no draw_item.
@@ -4237,6 +4267,9 @@ namespace hb::client
 		// entity_gm_mode_changed naming our id
 		gm_tag_art m_gm_tag{gm_tag_art::gm_tag_path};
 		gm_tag_art m_bot_tag{gm_tag_art::bot_tag_path}; // HB-0723: the bot's tag, same overlay and chat lead
+#ifdef DEF_CLAUDE_TESTING
+		bool m_staff_tags_hidden = false; // HB-0871: bridge set_staff_tags - the world gm_tag / bot_tag overlay is skipped
+#endif
 		bool m_self_gm_mode = false;                    // GM only: a bot is not a GM
 		std::uint8_t m_self_tag = hb::shared::net::gm_mode_none; // our own tag value (GM or bot)
 		// The same sheet as a plain texture, for the shadow's turned quad (a sprite keeps its sheet private)
@@ -4274,7 +4307,24 @@ namespace hb::client
 		// The release point of a shot the shooter has just started, on its own animation clock.
 		[[nodiscard]] static double own_release_seconds(const hb::shared::game::entity& shooter);
 		// HB-0861: the swing's wielded display may carry an effect (Storm Bringer's tornado), spawned at the swinger
-		void play_weapon_swing_effect(const hb::shared::game::entity* attacker, const remote_entity* attacker_remote);
+		// and glides toward the blow's target tile when there is one (the 1999 StormBlade travelled the same way).
+		// Combat swings only; the effect is queued to start `impact_seconds` from now (the strike frame), hit or miss.
+		void play_weapon_swing_effect(const hb::shared::game::entity* attacker, const remote_entity* attacker_remote,
+		                              const hb::shared::game::entity* target, bool combat_swing,
+		                              double impact_seconds);
+		struct pending_swing_effect
+		{
+			std::string effect;            // the effects.json id
+			double from_x = 0.0;           // the swinger's tile centre, world px
+			double from_y = 0.0;
+			bool has_target = false;       // a target tile to glide to
+			double to_x = 0.0;
+			double to_y = 0.0;
+			double remaining_seconds = 0.0; // until the strike frame
+		};
+		std::vector<pending_swing_effect> m_pending_swing_effects;
+		// Counts the queued swing effects down and starts each at its strike frame.
+		void update_pending_swing_effects(double step_seconds);
 		// A melee blow at its attack_event: the swing sound and critical static; a pending swing (HB-0637) stops there,
 		// an immediate one also applies its harm at the impact.
 		void resolve_melee_event(const hb::shared::net::attack_event& event, hb::shared::game::entity* attacker,

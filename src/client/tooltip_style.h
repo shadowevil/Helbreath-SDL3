@@ -140,10 +140,14 @@ namespace hb::client
 			float stat_scale = 1.0f;
 			rich_text::faces desc;
 		};
-		// the box's size (x, y 0) for `content`; 0 wide when there is nothing to show
-		[[nodiscard]] rect measure_sections(const section_faces& faces, const sections& content);
+		// the box's size (x, y 0) for `content`; 0 wide when there is nothing to show. layout_scale (1.0 = the shared
+		// look) scales the paddings, gaps, column gap and width cap; the owner scales its fonts and desc wrap itself
+		// and passes the same value to draw_sections.
+		[[nodiscard]] rect measure_sections(const section_faces& faces, const sections& content,
+		                                    float layout_scale = 1.0f);
 		// draws the chrome and the sections in `box` (sized by measure_sections); returns the footer's top
-		int draw_sections(renderer& target, const section_faces& faces, const sections& content, const rect& box);
+		int draw_sections(renderer& target, const section_faces& faces, const sections& content, const rect& box,
+		                  float layout_scale = 1.0f);
 
 	} // namespace tooltip_style
 } // namespace hb::client

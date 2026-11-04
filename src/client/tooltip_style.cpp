@@ -143,8 +143,17 @@ namespace hb::client::tooltip_style
 
 	namespace
 	{
+		// a layout metric at the owner's layout_scale (1.0 = the shared look)
+		[[nodiscard]] int layout_px(int base, float layout_scale)
+		{
+			return static_cast<int>(std::lround(static_cast<float>(base) * layout_scale));
+		}
+
 		// the gap, rule and gap that set a section off from the one above it
-		constexpr int divided_gap = 2 * section_gap + divider_thickness;
+		[[nodiscard]] int divided_gap_at(float layout_scale)
+		{
+			return 2 * layout_px(section_gap, layout_scale) + divider_thickness;
+		}
 
 		[[nodiscard]] bool has_stats(const sections& content)
 		{
@@ -153,7 +162,7 @@ namespace hb::client::tooltip_style
 		}
 	}
 
-	rect measure_sections(const section_faces& faces, const sections& content)
+	rect measure_sections(const section_faces& faces, const sections& content, float layout_scale)
 	{
 		const bool named = !content.name.empty();
 		const bool stats = has_stats(content);
@@ -164,20 +173,24 @@ namespace hb::client::tooltip_style
 			return {};
 		}
 		const int stat_h = scaled_height(faces.stat, faces.stat_scale);
+		const int pad_x_px = layout_px(pad_x, layout_scale);
+		const int pad_y_px = layout_px(pad_y, layout_scale);
+		const int gap_px = layout_px(section_gap, layout_scale);
+		const int divided_gap = divided_gap_at(layout_scale);
 		int content_w = named ? scaled_width(faces.name, content.name, faces.name_scale) : 0;
-		int box_h = pad_y;
+		int box_h = pad_y_px;
 		if (named)
 		{
 			box_h += scaled_height(faces.name, faces.name_scale);
 		}
 		if (stats)
 		{
-			box_h += named ? section_gap : 0;
+			box_h += named ? gap_px : 0;
 			for (const stat_line& line : content.stats)
 			{
 				if (!line.text.empty())
 				{
-					const int value_w = line.value.empty() ? 0 : stat_gap + template_width(faces.stat, line.value, faces.stat_scale);
+					const int value_w = line.value.empty() ? 0 : layout_px(stat_gap, layout_scale) + template_width(faces.stat, line.value, faces.stat_scale);
 					content_w = std::max(content_w, template_width(faces.stat, line.text, faces.stat_scale) + value_w);
 					box_h += stat_h;
 				}
@@ -197,24 +210,27 @@ namespace hb::client::tooltip_style
 			box_h += (named || stats || described ? divided_gap : 0) + content.footer_height;
 			content_w = std::max(content_w, content.footer_width);
 		}
-		box_h += pad_y;
-		return rect{0, 0, std::min(content_w, max_content_width) + 2 * pad_x, box_h};
+		box_h += pad_y_px;
+		return rect{0, 0, std::min(content_w, layout_px(max_content_width, layout_scale)) + 2 * pad_x_px, box_h};
 	}
 
-	int draw_sections(renderer& target, const section_faces& faces, const sections& content, const rect& box)
+	int draw_sections(renderer& target, const section_faces& faces, const sections& content, const rect& box,
+	                  float layout_scale)
 	{
 		draw_box(target, box);
-		const int text_x = box.x + pad_x;
-		const int divider_w = box.width - 2 * pad_x;
+		const int pad_x_px = layout_px(pad_x, layout_scale);
+		const int gap_px = layout_px(section_gap, layout_scale);
+		const int text_x = box.x + pad_x_px;
+		const int divider_w = box.width - 2 * pad_x_px;
 		const bool named = !content.name.empty();
 		const bool stats = has_stats(content);
 		const bool described = !content.desc.rows.empty();
-		int y = box.y + pad_y;
+		int y = box.y + layout_px(pad_y, layout_scale);
 		const auto divide = [&]
 		{
-			y += section_gap;
+			y += gap_px;
 			draw_divider(target, text_x, y, divider_w);
-			y += divider_thickness + section_gap;
+			y += divider_thickness + gap_px;
 		};
 		if (named)
 		{
@@ -224,7 +240,7 @@ namespace hb::client::tooltip_style
 		}
 		if (stats)
 		{
-			y += named ? section_gap : 0;
+			y += named ? gap_px : 0;
 			const int stat_h = scaled_height(faces.stat, faces.stat_scale);
 			for (const stat_line& line : content.stats)
 			{

@@ -628,6 +628,26 @@ namespace hb::client
 		return handle;
 	}
 
+	void effect_player::travel_to(effect_handle handle, double to_world_x, double to_world_y)
+	{
+		if (handle == invalid_effect_handle)
+		{
+			return;
+		}
+		for (instance& live : m_instances)
+		{
+			if (live.handle == handle)
+			{
+				live.travels = true;
+				live.start_x = live.world_x;
+				live.start_y = live.world_y;
+				live.end_x = to_world_x;
+				live.end_y = to_world_y;
+				return;
+			}
+		}
+	}
+
 	void effect_player::stop(effect_handle handle)
 	{
 		if (handle == invalid_effect_handle)
@@ -658,6 +678,15 @@ namespace hb::client
 		for (instance& live : m_instances)
 		{
 			live.elapsed += step_seconds;
+			if (live.travels)
+			{
+				const double span_x = live.end_x - live.start_x;
+				const double span_y = live.end_y - live.start_y;
+				const double span = std::hypot(span_x, span_y);
+				const double along = span > 0.0 ? std::min(live.elapsed * glide_pixels_per_second / span, 1.0) : 1.0;
+				live.world_x = live.start_x + span_x * along;
+				live.world_y = live.start_y + span_y * along;
+			}
 		}
 		// a one-shot plays its frames once then retires; a preview loops for the preview window
 		std::erase_if(m_instances, [](const instance& live)

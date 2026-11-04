@@ -29,6 +29,8 @@ namespace hb::client::item_glows
 		constexpr double max_radius = 512.0;    // world px: a light wider than this is a typo, not a design
 		constexpr double max_intensity = 4.0;   // lights are spent as whole additive passes; bounds the cost
 		constexpr double max_height = 256.0;    // world px
+		constexpr double max_weapon_intensity = 4.0; // a weapon boost past this is a typo
+		constexpr int max_spill_spread = 64;   // px the spill bleeds past the piece: wider is a typo
 
 		std::unordered_map<std::uint8_t, item_glow>& store()
 		{
@@ -111,7 +113,7 @@ namespace hb::client::item_glows
 			if (node.contains("light") && node["light"].is_object())
 			{
 				const nlohmann::json& light = node["light"];
-				warn_unknown_keys(light, "'light'", {"tint", "radius", "intensity", "height", "follows_pulse"});
+				warn_unknown_keys(light, "'light'", {"tint", "radius", "intensity", "height", "follows_pulse", "spill", "weapon_intensity"});
 				glow_light parsed;
 				if (read_color(light, "tint", parsed.tint))
 				{
@@ -120,7 +122,16 @@ namespace hb::client::item_glows
 					parsed.height = read_number(light, "height", 0.0, max_height, 0.0);
 					const auto follows = light.find("follows_pulse");
 					parsed.follows_pulse = follows != light.end() && follows->is_boolean() && follows->get<bool>();
-					parsed.present = parsed.radius > 0.0 && parsed.intensity > 0.0f;
+					parsed.weapon_intensity = static_cast<float>(read_number(light, "weapon_intensity", 1.0, max_weapon_intensity, 1.0));
+					// HB-0870: the optional spill, the silhouette bled outward; absent = none
+					if (const auto spill = light.find("spill"); spill != light.end() && spill->is_object())
+					{
+						warn_unknown_keys(*spill, "'spill'", {"spread", "intensity"});
+						parsed.spill_spread = read_int(*spill, "spread", 0, max_spill_spread, 0);
+						parsed.spill_intensity = static_cast<float>(read_number(*spill, "intensity", 0.0, 1.0, 0.0));
+					}
+					// HB-0870: the light is the piece's own shape, so radius and height no longer gate it
+					parsed.present = parsed.intensity > 0.0f;
 				}
 				out.light = parsed;
 			}

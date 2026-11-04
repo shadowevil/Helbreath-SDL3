@@ -27,6 +27,9 @@ namespace hb::client
 		constexpr int bar_gap = 6; // clear air between the slot and the action bar's top edge
 		// the slot at 75% of the kit size (user, 2026-11-04: "25% smaller")
 		constexpr int indicator_size = cooldown_slot_size * 3 / 4; // scale-ok: user asked 2026-11-04, HB-0869
+		// the hover tooltip at 75% overall: text, paddings, gaps, wrap and box (user, 2026-11-04: "the tooltip needs
+		// to be reduced by 25% overall"); item tooltips elsewhere keep the shared look
+		constexpr float tooltip_shrink = 0.75f;
 		constexpr double countdown_minutes_above_seconds = 60.0; // whole minutes above a minute, seconds at 60 and under
 		constexpr double countdown_seconds_per_minute = 60.0;
 
@@ -167,14 +170,16 @@ namespace hb::client
 		}
 
 		const float overlay_scale = target.active_ui_scale();
-		const ts::fonts faces = ts::bind_fonts(ctx, overlay_scale, font_face::general_bold, ts::item_name_scale,
-		                                       ts::item_stat_scale, ts::item_desc_scale);
+		const float name_scale = ts::item_name_scale * tooltip_shrink;
+		const float stat_scale = ts::item_stat_scale * tooltip_shrink;
+		const float desc_scale = ts::item_desc_scale * tooltip_shrink;
+		const ts::fonts faces = ts::bind_fonts(ctx, overlay_scale, font_face::general_bold, name_scale, stat_scale,
+		                                       desc_scale);
 		const ts::section_faces section_faces{.name = faces.name,
-		                                      .name_scale = ts::item_name_scale,
+		                                      .name_scale = name_scale,
 		                                      .stat = faces.stat,
-		                                      .stat_scale = ts::item_stat_scale,
-		                                      .desc = rich_text::faces{faces.desc, nullptr, nullptr, nullptr,
-		                                                               ts::item_desc_scale}};
+		                                      .stat_scale = stat_scale,
+		                                      .desc = rich_text::faces{faces.desc, nullptr, nullptr, nullptr, desc_scale}};
 		ts::sections content;
 		const std::string display_name = item_text::display_name(ctx.content, m_icon.name); // localized, raw as fallback
 		content.name = display_name;
@@ -183,15 +188,16 @@ namespace hb::client
 		{
 			content.desc = rich_text::layout(
 				rich_text::parse(item_text::effect_markup(ctx.content, *effect), {}, rich_text::all_syntax),
-				section_faces.desc, ts::desc_wrap);
+				section_faces.desc, static_cast<int>(std::lround(static_cast<float>(ts::desc_wrap) * tooltip_shrink)));
 		}
-		const rect size = ts::measure_sections(section_faces, content);
+		const rect size = ts::measure_sections(section_faces, content, tooltip_shrink);
 		if (size.width <= 0)
 		{
 			return;
 		}
 		const ts::anchor_point at = ts::cursor_anchor(ctx, overlay_scale, size.width, size.height, native_height);
-		ts::draw_sections(target, section_faces, content, rect{at.x, at.y, size.width, size.height});
+		ts::draw_sections(target, section_faces, content, rect{at.x, at.y, size.width, size.height},
+		                tooltip_shrink);
 	}
 
 } // namespace hb::client

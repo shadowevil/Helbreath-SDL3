@@ -1573,6 +1573,20 @@ TOOLS = [
 		},
 	},
 	{
+		"name": "hb_set_staff_tags",
+		"description": "Show or hide the GM and bot tags (HB-0871): the orange GM / bot tag drawn over a character in "
+		               "the world, and the tag leading a GM or bot chat line. Hide them before a screenshot so they "
+		               "do not cover what is being shot. Client-local, default shown, needs the entered world. "
+		               "Replies visible. Debug only.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"visible": {"type": "boolean", "description": "true = tags shown (default), false = hidden"},
+			},
+			"required": ["visible"],
+		},
+	},
+	{
 		"name": "hb_set_tab_width_cap",
 		"description": "Cap the width every dialog's bottom tab strip may use (HB-0794), so the tab overflow arrows "
 		               "can be exercised with today's dialogs. Omit width to lift the cap. Hidden tabs are reported by "
@@ -2897,7 +2911,7 @@ BATCH_ALLOWED = {
 	# The world tools: look up what is around (entities, a tile's pixel), act on it (click an entity, walk to a
 	# tile, set the sky), so "list, click, wait" is one call.
 	"hb_entities", "hb_click_entity", "hb_tile_to_screen", "hb_walk_to", "hb_set_time_of_day", "hb_set_audio",
-	"hb_light_clock", "hb_reload_lights", "hb_set_god", "hb_cast_at", "hb_path_bench", "hb_inject", "hb_fishing_auto_strike",
+	"hb_light_clock", "hb_reload_lights", "hb_set_god", "hb_set_staff_tags", "hb_cast_at", "hb_path_bench", "hb_inject", "hb_fishing_auto_strike",
 	"hb_set_tab_width_cap",
 	# hb_press_bench is NOT here: a whole-registry bench outruns the batch's 180 s budget
 }
@@ -2921,6 +2935,7 @@ WORLD_TOOL_KEYS = {
 	"hb_light_clock": ("client", "seconds"),
 	"hb_reload_lights": ("client",),
 	"hb_set_god": ("client", "on"),
+	"hb_set_staff_tags": ("client", "visible"),
 	"hb_set_tab_width_cap": ("client", "width"),
 	"hb_fishing_auto_strike": ("client", "on", "delay_ms"),
 	"hb_set_status": ("client", "status", "seconds", "target_id"),
@@ -3044,6 +3059,8 @@ def world_tool_problem(tool, arguments):
 			return str(error)
 	if tool == "hb_set_god" and not isinstance(arguments.get("on"), bool):
 		return "hb_set_god needs 'on': true or false (got {!r})".format(arguments.get("on"))
+	if tool == "hb_set_staff_tags" and not isinstance(arguments.get("visible"), bool):
+		return "hb_set_staff_tags needs 'visible': true or false (got {!r})".format(arguments.get("visible"))
 	if tool == "hb_fishing_auto_strike":
 		if arguments.get("on") not in ("pull", "nibble", "off"):
 			return "hb_fishing_auto_strike needs 'on': pull, nibble or off (got {!r})".format(arguments.get("on"))
@@ -3821,6 +3838,13 @@ def run_world_tool(name, arguments, target):
 		pinned_text = "pinned at {:g} s".format(pinned_seconds) if isinstance(pinned_seconds, (int, float)) else "pinned"
 		text = "light clock {} (ambient_seconds {})".format(pinned_text if result.get("pinned")
 			else "unpinned (the live clock)", result.get("ambient_seconds"))
+		return {"content": text_content(label(target) + text)}
+
+	if name == "hb_set_staff_tags":
+		result, error = require_bridge(target, "set_staff_tags", {"visible": arguments["visible"]})
+		if error:
+			return tool_error(error)
+		text = "staff tags {}".format("shown" if result.get("visible") else "HIDDEN")
 		return {"content": text_content(label(target) + text)}
 
 	if name == "hb_set_god":

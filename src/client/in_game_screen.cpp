@@ -611,6 +611,7 @@ namespace hb::client
 		// Held-button flags mirror physical input and are left alone; overlays anchored to the old map are dropped.
 		m_damage_numbers.clear();
 		m_pending_impacts.clear();
+		m_pending_swing_effects.clear();
 		m_critical_static.clear(); // HB-0365: strikes are anchored to bodies on the map being left
 		m_arrow_shots.clear();     // HB-0375: shots between bodies on the map being left
 		m_predicted_shots.clear(); // and our draws awaiting their answers
@@ -2309,6 +2310,7 @@ namespace hb::client
 		// the recoil sounds already scheduled count down first, so a recoil the loop below starts begins next frame
 		update_recoil_sounds(step_seconds);
 
+		update_pending_swing_effects(step_seconds);
 		// impact-synced damage numbers: count each scheduled number down and spawn it when the swing's strike
 		// lands, anchored to the target's CURRENT head (it may have shifted a tile during the wind-up)
 		for (auto it = m_pending_impacts.begin(); it != m_pending_impacts.end();)
@@ -3204,6 +3206,11 @@ namespace hb::client
 				                  depth_view_tile_y);
 				draw_layer_lights(target, m_ability_auras, effect_player::light_tier::spill, depth_lit_wanted,
 				                  depth_view_tile_y);
+				// HB-0870: a worn glow lights as the piece itself - its footprint, one tint, pulsing as a whole
+				const worn_glow_layer worn_glows{m_context.entities, m_camera};
+				draw_layer_lights(target, worn_glows, effect_player::light_tier::spill, depth_lit_wanted,
+				                  depth_view_tile_y);
+				m_context.entities.clear_worn_glow_lights(); // drawn: a screen that skips the world draw cannot grow it
 				// Every contributor above is an emitter in the one field (lighting-rework.md 1a), drawn additively.
 				// The screen and max blends are dormant, kept for the field's possible merge (spells.md 4.79).
 				target.end_light_layer();

@@ -49,6 +49,9 @@ and take a closed key set (an unknown key is refused, naming the valid ones).
   entered it stores the wish and replies `sent: false`, and the flags go out on entry. The wish is kept by the game, so
   it survives a logout to character select and re-entry, and is cleared when the agent detaches. The reply gives `god`,
   `flags_wanted` and `sent`; `hb_get_state` reports `agent_god` (in the world).
+- **`hb_set_staff_tags {visible}`** hides (`false`) or shows the orange GM / bot tag over characters and in chat
+  (Debug only, client-local, needs the entered world; HB-0871). Hide it before a screenshot and set it back to `true`
+  when done. Chat lines that arrive while hidden keep no tag after it is shown again.
 - **Cast at an entity: `hb_cast_at {object_id, spell?, timeout_ms?}`** (HB-0361; replaces aiming a spell at a tile,
   where 3 of 22 casts landed). It does the two clicks of a cast (Gotchas below) with no pixel: arms `spell` through the
   spell book (opens it, finds the circle page, clicks the row, closes it again so it does not cover the aim), resolves

@@ -770,6 +770,7 @@ namespace hb::client
 		case command::walk_to:
 		case command::set_time_of_day:
 		case command::set_god:
+		case command::set_staff_tags:
 		case command::inject_message:
 		case command::path_bench:
 		case command::feed_push:
@@ -1527,6 +1528,18 @@ namespace hb::client
 		return true;
 	}
 
+	bool agent_bridge::read_staff_tags(const json& args, agent_world_request& out, std::string& error)
+	{
+		const auto found = args.find("visible");
+		if (found == args.end() || !found->is_boolean())
+		{
+			error = "set_staff_tags needs 'visible': true or false";
+			return false;
+		}
+		out.staff_tags_visible = found->get<bool>();
+		return true;
+	}
+
 	bool agent_bridge::read_fishing_auto_strike(const json& args, agent_world_request& out, std::string& error)
 	{
 		if (!read_arg(args, "on", std::string{}, out.fishing_on, error) ||
@@ -1584,6 +1597,9 @@ namespace hb::client
 		case command::set_god:
 			out.command = agent_world_command::set_god;
 			return read_god(args, out, error);
+		case command::set_staff_tags:
+			out.command = agent_world_command::set_staff_tags;
+			return read_staff_tags(args, out, error);
 		case command::inject_message:
 			out.command = agent_world_command::inject_message;
 			return read_injected_messages(args, out, error);

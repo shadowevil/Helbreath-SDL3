@@ -84,7 +84,10 @@ namespace hb::client
 		static constexpr double channel_max = 255.0;                  // an 8-bit colour channel at full
 		static constexpr color untinted = untinted_color; // a colour-mod that changes nothing
 		static constexpr double default_frame_ms = 70.0; // an effect or layer that authors no frame_ms
-		static constexpr double min_frame_ms = 1.0;      // a frame delay is a divisor, so never zero
+		// travel_to speed: 1999 effect 81 moved 10 px per 40 ms frame tick (Game.cpp 14610 gate + GetPoint(..., 10)),
+		// i.e. 250 px/s, then held on the target until its frames ended. effects.json has no key for a glide speed.
+		static constexpr double glide_pixels_per_second = 250.0;
+		static constexpr double min_frame_ms = 1.0;     // a frame delay is a divisor, so never zero
 		static constexpr std::size_t rgb_channel_count = 3; // an authored [r, g, b] colour
 
 		// --- the catalogue -------------------------------------------------------------------------------
@@ -105,6 +108,9 @@ namespace hb::client
 		// ground_level draws it under the entities on its tile. Hold the handle when the cause can stop.
 		effect_handle spawn_once(std::string_view id, double world_x, double world_y, renderer& target,
 		                         asset_archives& archives, double total_seconds = 0.0, bool ground_level = false);
+		// Make a live one-shot glide from where it spawned to a world point at glide_pixels_per_second, then hold
+		// there until it retires (HB-0861: the 1999 StormBlade did). No-op for a stale handle.
+		void travel_to(effect_handle handle, double to_world_x, double to_world_y);
 		// Retire a live one-shot now. A no-op for invalid_effect_handle and for a finished instance.
 		void stop(effect_handle handle);
 		// Advance every live instance; retire the finished ones.
@@ -266,6 +272,12 @@ namespace hb::client
 			// or thrown at a target (air).
 			bool ground_level = false;
 			effect_handle handle = invalid_effect_handle; // 0 = nobody can stop it
+			// travel_to: glide from the spawn point to this one over the one-shot's whole life
+			bool travels = false;
+			double start_x = 0.0;
+			double start_y = 0.0;
+			double end_x = 0.0;
+			double end_y = 0.0;
 		};
 
 		static constexpr std::string_view manifest_path = "data/effects.json";
