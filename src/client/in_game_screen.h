@@ -48,6 +48,7 @@
 #include "sound_bindings.h" // what plays each sound (creature/action, weapon class, named events)
 #include "sound_manager.h" // voice_handle (the wind-up voice, stopped with the wind-up)
 #include "spell_player.h"  // the data-driven magic layer (spells composed from effect blocks)
+#include "special_ability_indicator.h" // the worn special-ability item's timer slot (HB-0857)
 #include "status_icon_bar.h" // the status icon row above the action bar (+ its hover tooltip)
 #include "status_feed.h"     // the top-centre status feed (HB-0480)
 #include "status_overlays.h" // the colour a status casts over the entity carrying it (spells.md 4.47)
@@ -555,7 +556,7 @@ namespace hb::client
 		// the streamed worn list -> the panel_item cache draw_player_equipment consumes (only display_id + slot are
 		// needed to pick + place each on-character model). Used for both first sighting and a live equipment update.
 		[[nodiscard]] static std::vector<panel_item> worn_to_panel_items(
-			const std::vector<hb::shared::net::worn_item>& worn);
+			const std::vector<hb::shared::net::worn_item>& worn, const std::vector<std::uint8_t>& worn_glow);
 
 		// Items-cache row -> the panel_item fields every window reads; durability is set by each caller.
 		static void apply_item_definition(panel_item& entry, const hb::shared::net::item_cache_row& def);
@@ -3271,6 +3272,15 @@ namespace hb::client
 		// Whether an attack of this type reaches `target` from the player's tile: the shared ranged rule with a bow
 		// (the 12x9 box and max range, the server's own check), else Chebyshev reach (1, a critical's from world_rules).
 		[[nodiscard]] bool attack_in_reach(const hb::shared::game::entity& target, std::uint8_t attack_type) const;
+		// HB-0861: the wielded, unbroken weapon's melee_reach_tiles (Storm Bringer's 4); 0 = none
+		[[nodiscard]] int own_weapon_reach_tiles() const;
+
+		// HB-0857: the special-ability key, the server's state (an absolute deadline) and its feed lines
+		void request_special_ability();
+		void handle_special_ability_state(const hb::shared::net::message& incoming);
+		[[nodiscard]] bool show_special_ability_notice(hb::shared::net::notice_code code, std::uint32_t item_id,
+		                                               std::uint16_t required_value);
+		special_ability_indicator m_special_ability;
 		// A queued bow shot whose target is already in reach from this tile: the approach stops here (HB-0377).
 		[[nodiscard]] bool pending_shot_in_reach() const;
 		// Targets an entity: modifiers pick the type; strike, dash, or (allow_move) walk in and queue the swing.
@@ -4204,6 +4214,8 @@ namespace hb::client
 		                                         const hb::shared::game::entity& shooter);
 		// The release point of a shot the shooter has just started, on its own animation clock.
 		[[nodiscard]] static double own_release_seconds(const hb::shared::game::entity& shooter);
+		// HB-0861: the swing's wielded display may carry an effect (Storm Bringer's tornado), spawned at the swinger
+		void play_weapon_swing_effect(const hb::shared::game::entity* attacker, const remote_entity* attacker_remote);
 		// A melee blow at its attack_event: the swing sound and critical static; a pending swing (HB-0637) stops there,
 		// an immediate one also applies its harm at the impact.
 		void resolve_melee_event(const hb::shared::net::attack_event& event, hb::shared::game::entity* attacker,

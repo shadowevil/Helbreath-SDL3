@@ -1000,7 +1000,8 @@ namespace hb::client
 	void in_game_screen::show_notice(hb::shared::net::notice_code code, std::uint32_t subject_item_id,
 	                                 std::uint16_t required_value)
 	{
-		if (show_requirement_notice(code, subject_item_id, required_value))
+		if (show_requirement_notice(code, subject_item_id, required_value) ||
+		    show_special_ability_notice(code, subject_item_id, required_value))
 		{
 			return;
 		}
@@ -3668,6 +3669,9 @@ namespace hb::client
 					hud_local_point(m_context.mouse_x, m_context.mouse_y, sx, sy);
 					m_status_icon_hover = m_status_icons.slot_at(sx, sy);
 				}
+
+				// HB-0857: the worn ability item's timer, centred above the bar
+				m_special_ability.render(target, m_context, hud_scale_rect(t, hud_bar_rect()).y, m_player.look().sex);
 
 				// Stamina / hunger hover tooltips, hit-tested in unscaled HUD space; drawn after the modals, below
 				m_hud_vital_hint = hud_vital_hint();

@@ -148,6 +148,8 @@ namespace hb::server
 		                            {"map_creature_limits", {}},
 		                            {"map_random_spawn_rules", {}},
 		                            {"map_random_spawn_members", {}},
+		                            {"creature_categories", {}}, // HB-0862: the name rides the creatures cache
+		                            {"creature_category_members", {}},
 		                            {"maps", {"id", "internal_name"}}},
 			std::vector<table_read>{{"spells", {}},
 		                            {"spell_outcomes", {}},

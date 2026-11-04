@@ -135,12 +135,12 @@ namespace hb::server
 			      "affix wire: the affixes cache blob round-trips the attribute rows, then each affix's attribute, "
 			      "version and four effect ids, and a short one parses as no rows");
 
-			// F.9 / W.6: the item-effect cache row carries what a poison tooltip quotes, 20 bytes a row
+			// F.9 / W.6: the item-effect cache row carries what a poison tooltip quotes (26 bytes a row since HB-0857)
 			constexpr std::uint16_t chance_ticks = 1300; // proc_chance 0.1300
 			constexpr std::int32_t lifetime = 7;
 			constexpr std::uint16_t status_id = 6;
 			constexpr std::size_t effect_count_bytes = sizeof(std::uint16_t);
-			constexpr std::size_t effect_row_bytes = 20;
+			constexpr std::size_t effect_row_bytes = net::item_effect_cache_row_bytes;
 			constexpr std::size_t empty_list_bytes = sizeof(std::uint16_t);
 			net::item_catalog_cache catalog;
 			catalog.effects.push_back(net::item_effect_cache_row{
@@ -153,7 +153,7 @@ namespace hb::server
 			          items_back.effects.size() == 1 && items_back.effects[0].proc_chance == chance_ticks &&
 			          items_back.effects[0].lifetime_seconds == lifetime &&
 			          items_back.effects[0].status_effect_id == status_id,
-			      "affix wire: an item-effect cache row is 20 bytes and carries proc_chance, lifetime_seconds and "
+			      "affix wire: an item-effect cache row is 26 bytes and carries proc_chance, lifetime_seconds and "
 			      "status_effect_id");
 
 			// G.6: the item cache row carries damage_dice, the last byte of its row

@@ -108,6 +108,9 @@ namespace hb::client::item_text
 	// {location} (the hit location the context's piece guards, every location for a full-body suit, none for a
 	// piece with no location, "on this piece" with no piece), {max_damage_gain} (decision #4: sides x the piece's
 	// damage_dice, per die with no piece) and {tick_interval} ("every N seconds" from the poison tick)
+	// HB-0857: a wait in the player's words - minutes over 90 s, seconds under; the ability tooltip and feed share it
+	[[nodiscard]] std::string ability_time_text(double seconds);
+
 	[[nodiscard]] std::string effect_markup(const content_cache& content,
 	                                        const hb::shared::net::item_effect_cache_row& effect,
 	                                        const effect_context& context = {});

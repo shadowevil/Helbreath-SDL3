@@ -1,0 +1,107 @@
+#include "in_game_screen.h"
+
+#include "agent_journal.h" // gated internally by DEF_CLAUDE_TESTING
+#include "content_cache.h"
+#include "item_text.h" // ability_time_text
+
+#include "shared/net/protocol.h"
+#include "shared/util/units.h"
+
+#include <chrono>
+#include <cmath>
+#include <string>
+
+// HB-0857: the special-ability key, the server's ability state and the status-feed lines around it.
+namespace hb::client
+{
+	namespace net = hb::shared::net;
+
+	void in_game_screen::request_special_ability()
+	{
+		if (!m_networked || m_phase != phase::entered)
+		{
+			return;
+		}
+		m_connection.queue(net::special_ability_request{}.serialize());
+	}
+
+	void in_game_screen::handle_special_ability_state(const net::message& incoming)
+	{
+		const std::optional<net::special_ability_state> state = net::special_ability_state::deserialize(incoming);
+		if (!state.has_value())
+		{
+			return;
+		}
+		// the bar is measured against the effect's own window: its lifetime while on, its cooldown while cooling
+		double span_seconds = 0.0;
+		if (const net::item_effect_cache_row* effect = m_context.content.item_effect_of(state->effect_id);
+		    effect != nullptr)
+		{
+			span_seconds = state->phase == net::special_ability_phase::active
+			                   ? static_cast<double>(effect->lifetime_seconds)
+			                   : static_cast<double>(effect->cooldown_ms) / hb::shared::units::milliseconds_per_second;
+		}
+		const double remaining_seconds = static_cast<double>(state->remaining_ms) / hb::shared::units::milliseconds_per_second;
+		m_special_ability.apply(*state, std::chrono::steady_clock::now(), span_seconds);
+#ifdef DEF_CLAUDE_TESTING
+		journal_record(journal_channel::state_player, "special_ability_state", [&](journal_fields& fields)
+		               {
+			               fields.add("phase", static_cast<int>(state->phase))
+				               .add("cause", static_cast<int>(state->cause))
+				               .add("effect_id", static_cast<int>(state->effect_id))
+				               .add("item_id", static_cast<int>(state->item_id))
+				               .add("remaining_ms", static_cast<int>(state->remaining_ms));
+		               });
+#endif
+		const std::string name = cached_item_name(state->item_id);
+		const std::string time = item_text::ability_time_text(remaining_seconds);
+		switch (state->cause)
+		{
+		case net::special_ability_cause::worn:
+			m_status_feed.push(status_kind::progress, "feed.special_ability_worn", {name, time});
+			break;
+		case net::special_ability_cause::activated:
+			m_status_feed.push(status_kind::progress, "feed.special_ability_activated", {name, time});
+			break;
+		case net::special_ability_cause::expired:
+			m_status_feed.push(status_kind::progress, "feed.special_ability_expired", {name, time});
+			break;
+		case net::special_ability_cause::ready:
+		case net::special_ability_cause::gm_ready:
+			m_status_feed.push(status_kind::progress, "feed.special_ability_ready", {name});
+			break;
+		default:
+			break; // removed: the notice (84) says why, and a plain unequip needs no line
+		}
+	}
+
+	bool in_game_screen::show_special_ability_notice(net::notice_code code, std::uint32_t item_id,
+	                                                 std::uint16_t required_value)
+	{
+		switch (code)
+		{
+		case net::notice_code::special_ability_none:
+			show_local_notice("world.notice.special_ability_none", status_kind::warning);
+			return true;
+		case net::notice_code::special_ability_cooling:
+			m_status_feed.push(status_kind::warning, "world.notice.special_ability_cooling",
+			                   {cached_item_name(item_id), item_text::ability_time_text(required_value)});
+			return true;
+		case net::notice_code::special_ability_already_active:
+			m_status_feed.push(status_kind::warning, "world.notice.special_ability_already_active",
+			                   {cached_item_name(item_id), item_text::ability_time_text(required_value)});
+			return true;
+		case net::notice_code::special_item_equip_limit:
+			m_status_feed.push(status_kind::warning, "world.notice.special_item_equip_limit",
+			                   {cached_item_name(item_id)});
+			return true;
+		case net::notice_code::special_item_unequipped:
+			m_status_feed.push(status_kind::warning, "world.notice.special_item_unequipped",
+			                   {cached_item_name(item_id)});
+			return true;
+		default:
+			return false;
+		}
+	}
+
+} // namespace hb::client

@@ -153,6 +153,15 @@ namespace hb::server
 		void self_test_define_map_limit(std::int64_t map_id, int limit);
 #endif
 
+		// HB-0862: whether the creature template belongs to the category (hb_world creature_category_members); a player
+		// is never in one.
+		[[nodiscard]] bool in_category(int creature_id, int category_id) const;
+		[[nodiscard]] bool category_exists(int category_id) const { return m_category_ids.contains(category_id); }
+#ifdef DEF_CLAUDE_TESTING
+		// Test seam: adds the category and makes the template a member.
+		void self_test_define_category_member(int category_id, int creature_id);
+#endif
+
 		[[nodiscard]] std::size_t template_count() const { return m_templates.size(); }
 		// Every template by id, in no order: the script filter steps walk it (HB-0395).
 		[[nodiscard]] const std::unordered_map<int, creature_template>& templates() const { return m_templates; }
@@ -165,6 +174,10 @@ namespace hb::server
 		void load_random_spawns(hb::shared::db::database& world, const std::unordered_set<std::int64_t>& known_map_ids);
 		// The map_creature_limits rows; a row on an unknown map or below 1 is dropped (a fault).
 		void load_map_limits(hb::shared::db::database& world, const std::unordered_set<std::int64_t>& known_map_ids);
+		// HB-0862: creature_categories and creature_category_members; a member of an unknown template is a fault.
+		void load_categories(hb::shared::db::database& world);
+		// A (category, creature) pair as one key for the membership set.
+		[[nodiscard]] static std::uint64_t category_member_key(int category_id, int creature_id);
 #ifdef DEF_CLAUDE_TESTING
 		// The test spawns file's entries, each named by creature and map internal_name.
 		void load_test_spawns(const std::filesystem::path& file, const std::string& text,
@@ -175,6 +188,8 @@ namespace hb::server
 		std::vector<creature_spawn_def> m_spawns;               // active spawns, map resolved to a name
 		std::vector<random_spawn_rule> m_random_spawns;
 		std::unordered_map<std::int64_t, int> m_map_limits; // maps.id -> creature_limit; absent = the default
+		std::unordered_set<int> m_category_ids;             // creature_categories.id (HB-0862)
+		std::unordered_set<std::uint64_t> m_category_members; // category_member_key(category, creature)
 		load_report m_report;
 	};
 

@@ -62,6 +62,7 @@ namespace hb::client::item_catalog
 	{
 		std::uint16_t display_id = 0;
 		std::string model;
+		std::string effect; // HB-0861: an effects.json id played on the wielder's tile at each melee swing (empty = none)
 		gendered_view male;
 		gendered_view female;
 

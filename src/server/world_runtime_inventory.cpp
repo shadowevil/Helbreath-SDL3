@@ -72,6 +72,7 @@ namespace hb::server
 		session.pet_stale = true; // a pendant coming off takes its pet with it (settle_pets)
 		session.grants_stale = true; // a granting item coming off takes its spell with it (settle_spell_grants)
 		invalidate_combat_profile(session); // HB-0770: its defense, block and effects come off
+		session.special_items_stale = true; // HB-0857 / HB-0860: its ability and Blood cut come off (settle_special_items)
 		session.pet_summoned = true;
 		on_item_unequipped(session, item, cause);
 		// HB-0840 E.6: a Critical affix coming off clamps the pool on the same poll (settle_critical_strikes). A
@@ -160,6 +161,26 @@ namespace hb::server
 		return worn;
 	}
 
+	std::vector<std::uint8_t> world_runtime::build_worn_glow(const client_session& session) const
+	{
+		std::vector<std::uint8_t> glow;
+		for (const hb::shared::net::inventory_item& item : session.inventory)
+		{
+			if (item.location != location_equipped)
+			{
+				continue;
+			}
+			// build_worn's filter exactly, so the n-th glow is the n-th worn piece's
+			const item_definition* def = m_items.definition_of(static_cast<int>(item.item_id));
+			if (def == nullptr)
+			{
+				continue;
+			}
+			glow.push_back(static_cast<std::uint8_t>(def->glow));
+		}
+		return glow;
+	}
+
 	void world_runtime::handle_equip(client_session& session, const hb::shared::net::equip_request& request)
 	{
 		if (session.dead)
@@ -233,6 +254,17 @@ namespace hb::server
 		    def != nullptr && !item_may_wear_another(session, *def))
 		{
 			send_action_notice(session, hb::shared::net::notice_code::item_equip_limit);
+			send_inventory_snapshot(session);
+			return;
+		}
+		// HB-0857 E.2: one special-ability item worn at a time, GM mode included; a piece this equip displaces does not
+		// count. The notice names the ability item already worn.
+		if (const item_definition* def = m_items.definition_of(static_cast<int>(found->item_id));
+		    def != nullptr && !item_may_wear_ability(session, *def, found->guid, target, def->item_sub_type))
+		{
+			const std::optional<worn_ability> worn = worn_ability_of(session);
+			send_action_notice(session, hb::shared::net::notice_code::special_item_equip_limit,
+			                   worn.has_value() ? worn->item->item_id : 0);
 			send_inventory_snapshot(session);
 			return;
 		}
@@ -320,6 +352,7 @@ namespace hb::server
 		session.pet_stale = true; // a pendant going on brings out its pet (settle_pets)
 		session.grants_stale = true; // a granting item going on grants its spell (settle_spell_grants)
 		invalidate_combat_profile(session); // HB-0770: its defense, block and effects go on
+		session.special_items_stale = true; // HB-0857 / HB-0860: an ability restarts its cooldown; a Blood cut applies
 		session.pet_summoned = true;
 		// HB-0840 E.6: equipping grants no strike; a displaced Critical weapon's +N comes off here, after the new
 		// piece is on, and the regen clock is never touched.

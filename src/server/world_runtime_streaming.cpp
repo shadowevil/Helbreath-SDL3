@@ -88,6 +88,7 @@ namespace hb::server
 				{
 					message.dead = owner->dead ? 1 : 0;
 					message.worn = build_worn(*owner);
+					message.worn_glow = build_worn_glow(*owner); // HB-0858 W.5
 					message.worn_set_visual = static_cast<std::uint8_t>(worn_set_bonus(*owner).persistent_visual);
 					message.gm_mode = announced_gm_mode(*owner);
 				}
@@ -734,6 +735,7 @@ namespace hb::server
 		hb::shared::net::entity_equipment_updated message;
 		message.object_id = player.entity.id();
 		message.worn = build_worn(player);
+		message.worn_glow = build_worn_glow(player); // HB-0858 W.5
 		message.worn_set_visual = static_cast<std::uint8_t>(worn_set_bonus(player).persistent_visual);
 		// Observers only: the changer gets the authoritative inventory_update instead.
 		broadcast_to_observers_of(player.entity.id(), message.serialize(), false);

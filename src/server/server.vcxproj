@@ -58,6 +58,8 @@
     <ClCompile Include="world_runtime_self_test_combat_stats.cpp" />
     <ClCompile Include="world_runtime_self_test_invulnerable.cpp" />
     <ClCompile Include="world_runtime_self_test_god_mode.cpp" />
+    <ClCompile Include="world_runtime_self_test_special_items.cpp" />
+    <ClCompile Include="world_runtime_special_ability.cpp" />
     <ClCompile Include="world_runtime_self_test_revive_jail.cpp" />
     <ClCompile Include="world_runtime_debug_teleports.cpp" />
     <ClCompile Include="world_runtime_self_test_holidays.cpp" />
@@ -80,6 +82,7 @@
     <ClCompile Include="chat_commands\cmd_rocks.cpp" />
     <ClCompile Include="chat_commands\cmd_teleport.cpp" />
     <ClCompile Include="chat_commands\cmd_god.cpp" />
+    <ClCompile Include="chat_commands\cmd_ability_ready.cpp" />
     <ClCompile Include="chat_commands\cmd_set_level.cpp" />
     <ClCompile Include="chat_commands\cmd_set_stats.cpp" />
     <ClCompile Include="chat_commands\cmd_learn_spell.cpp" />
@@ -219,6 +222,7 @@
     <ClInclude Include="chat_commands\cmd_rocks.h" />
     <ClInclude Include="chat_commands\cmd_teleport.h" />
     <ClInclude Include="chat_commands\cmd_god.h" />
+    <ClInclude Include="chat_commands\cmd_ability_ready.h" />
     <ClInclude Include="chat_commands\cmd_set_level.h" />
     <ClInclude Include="chat_commands\cmd_set_stats.h" />
     <ClInclude Include="chat_commands\cmd_learn_spell.h" />

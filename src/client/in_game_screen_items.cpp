@@ -27,13 +27,16 @@ namespace hb::client
 {
 	namespace game = hb::shared::game;
 
-	std::vector<panel_item> in_game_screen::worn_to_panel_items(const std::vector<hb::shared::net::worn_item>& worn)
+	std::vector<panel_item> in_game_screen::worn_to_panel_items(const std::vector<hb::shared::net::worn_item>& worn,
+	                                                                const std::vector<std::uint8_t>& worn_glow)
 	{
 		std::vector<panel_item> items;
 		items.reserve(worn.size());
-		for (const hb::shared::net::worn_item& piece : worn)
+		for (std::size_t index = 0; index < worn.size(); ++index)
 		{
+			const hb::shared::net::worn_item& piece = worn[index];
 			panel_item entry;
+			entry.glow = index < worn_glow.size() ? worn_glow[index] : std::uint8_t{0}; // one per piece, worn order
 			entry.display_id = piece.display_id;
 			entry.equip_position = piece.equip_position;
 			entry.worn_slot = piece.equip_position;

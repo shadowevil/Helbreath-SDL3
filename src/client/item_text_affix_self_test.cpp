@@ -105,7 +105,7 @@ namespace hb::client::item_text
 		constexpr std::uint64_t copy_guid = 4242;
 		// the wire sizes the contract fixes (item_affixes_contracts.md F.4, W.6)
 		constexpr std::size_t contract_inventory_row_bytes = 37;
-		constexpr std::size_t contract_effect_row_bytes = 20;
+		constexpr std::size_t contract_effect_row_bytes = net::item_effect_cache_row_bytes; // 26 since HB-0857
 
 		void push(content_cache& cache, net::cache_resource resource, std::vector<std::uint8_t> bytes)
 		{

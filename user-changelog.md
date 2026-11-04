@@ -1,9 +1,14 @@
-## Regen as a share of the pool, an HP pause in combat, one spell request at a time, and new class presets
+## Regen as a share of the pool, an HP pause in combat, one spell request at a time, new class presets, and the 1999 special items
 
 **Fixed**
 - Spamming a spell from a hotkey or the spell book no longer floods the server; the next cast waits until the first one is wound up.
 
 **Added**
+- The legendary weapons and Merien armour return: Xelima, Medusa, Ice Elemental, Blood, Kloness, Storm Bringer, Dark Executor, Lighting Blade, Demon Slayer, Excaliber, and the Merien Shield and Plate Mail.
+- Press Page Up to activate a special item's ability for 60 seconds; it then needs 20 minutes to recharge, shown in a slot above your health bar. Only one ability item can be worn at a time.
+- Xelima blows take at least half your foe's health, Medusa paralyzes, Ice Elemental chills, the Merien Shield makes you untouchable by other players, and the Merien Plate breaks the weapon of whoever strikes you.
+- Blood weapons hit hard but cut your maximum health by a fifth; Demon Slayer deals 20% more to demons; Dark Executor is stronger at night and Lighting Blade by day; Storm Bringer reaches four tiles with a whirlwind swing.
+- Special weapons and armour glow red, green or blue on your character.
 - Health stops regenerating for 3 seconds after you deal or take damage, then picks up where it left off; mana and stamina keep regenerating.
 
 **Changed**
@@ -12,4 +17,4 @@
 - Maximum health, mana and stamina now weigh your stats differently: Vitality and Strength for health, Magic for mana, Agility and Strength for stamina.
 - The Battlemage preset now puts points into Magic, and the Support preset splits its Intelligence with Magic.
 
-Summary: Regeneration is now a share of your pools on a steady beat, health pauses during fights, spell spam is fixed, and two class presets were rebalanced. (2026-11-04)
+Summary: Regeneration is now a share of your pools on a steady beat, health pauses during fights, spell spam is fixed, two class presets were rebalanced, and the 1999 special items return with their abilities. (2026-11-04)

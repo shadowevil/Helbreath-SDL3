@@ -239,6 +239,9 @@ namespace hb::server
 		// the character is not in the world. Turning it on drops every creature's lock on it.
 		[[nodiscard]] std::optional<bool> gm_god_of(std::int64_t character_id) const;
 		std::optional<bool> set_gm_god(std::int64_t character_id, bool on);
+		// HB-0857, for /abilityready: ends an entered character's special ability cooldown (cause gm_ready); false when
+		// it wears no ability item, nullopt when it is not in the world.
+		std::optional<bool> gm_ready_special_ability(std::int64_t character_id);
 
 		// --- world controls (HB-0568: the offline demo's commands) ---
 		// Each runs the game's own path, so its effects and packets match play. World thread only: call them from a
@@ -549,6 +552,12 @@ namespace hb::server
 		// --- melee / attack / stance / facing timing ---
 		static constexpr int hand_melee_reach_tiles = 1;
 		static constexpr int dash_distance_tiles = 2;
+		// HB-0857 (special_items_contracts.md W.8, E.1): a second ability request inside this is dropped; the timers
+		// are swept on this cadence, never per tick.
+		static constexpr double special_ability_request_floor_ms = 250.0;
+		static constexpr double special_ability_sweep_seconds = 1.0;
+		// E.3: a half-health strike deals at least the target's current HP over this
+		static constexpr int half_health_strike_divisor = 2;
 		static constexpr double attack_swing_grace_seconds = 0.15; // absorbs tick quantization + client frame jitter
 		// HB-0354: the post-action hold refuses a step only inside (hold - this). Sized to the measured arrival skew
 		// between two client packets (dev log 2026-10-05, steady walk: earliest 41 ms ahead of pace, p1 30 ms), so an
@@ -876,6 +885,14 @@ namespace hb::server
 			int haste_pct = 0;
 			int critical_capacity = 0;
 			std::optional<worn_poison> poison;
+			// HB-0856, from the worn weapon only: flat swing damage by day (39) and at night (40), a percent against
+			// one creature category (41; category 0 = none), and the basic-swing reach of the swung melee weapon (42; 0 =
+			// none). Combined as the larger of two where two weapons could ever carry one.
+			int day_damage_bonus = 0;
+			int night_damage_bonus = 0;
+			int category_damage_id = 0;
+			int category_damage_pct = 0;
+			int melee_reach_tiles = 0;
 		};
 
 		struct client_session
@@ -1244,6 +1261,26 @@ namespace hb::server
 			bool grants_stale = false;
 			// HB-0840 E.6: a worn piece came off, so settle_critical_strikes clamps the pool to the new cap.
 			bool critical_strikes_stale = false;
+			// --- the special ability (HB-0857, special_items_contracts.md E.1): per session, never persisted ---
+			// The worn ability item's row, guid and type (0 = none worn), the row's timing as last read (a reload that
+			// changes it restarts the cooldown), and the clock: active until, ready at (monotonic seconds), whether
+			// `ready` was told, and the last request (the 250 ms floor). special_items_stale asks settle_special_items to
+			// resolve the worn ability and the Blood penalty again; every worn change sets it.
+			int ability_effect_id = 0;
+			int ability_kind = 0; // the row's game::item_effect (34-37), read by the combat paths
+			std::uint64_t ability_item_guid = 0;
+			int ability_item_id = 0;
+			int ability_lifetime_seconds = 0;
+			int ability_cooldown_ms = 0;
+			double ability_active_until = 0.0;
+			double ability_ready_at = 0.0;
+			bool ability_ready_announced = false;
+			std::optional<double> ability_last_request;
+			bool special_items_stale = false;
+			// E.2: the ability items shed to the bag at entry or a reload, told by notice 84 at the next settle
+			std::vector<std::uint32_t> ability_items_shed;
+			// HB-0860: the Blood penalty max_hp carries now (recompute_max_pools), so a worn change re-cuts it
+			int max_hp_penalty_applied_pct = 0;
 			// A cast in flight, in two steps (spells.md 4.32): arm starts the wind-up, release aims and fires. The
 			// arm never expires (4.35); every way out is cancel_cast, the involuntary ones with cast_interrupted.
 			bool cast_armed = false;    // a spell is selected and winding up / waiting for its aim
@@ -1362,7 +1399,7 @@ namespace hb::server
 			requested,  // the player took it off
 			displaced,  // an equip took its slot
 			broken,     // its durability reached 0
-			load_fixup, // loaded worn but broken, taken off at world entry
+			load_fixup, // loaded worn but broken, or a second ability item (HB-0857 E.2), taken off at entry / a reload
 			removed,    // it left the character while worn: dropped, or used up
 			requirements_unmet, // HB-0775: the full stats no longer meet it (settle_worn_requirements)
 		};
@@ -2294,6 +2331,59 @@ namespace hb::server
 		// HB-0840 E.6: clamps every entered critical_strikes_stale session to its cap (a Critical affix came off). On
 		// the 2 ms poll, so the pool drops as the piece comes off.
 		void settle_critical_strikes();
+
+		// --- special items (HB-0856..0863, special_items_contracts.md E; world_runtime_special_ability.cpp) ---
+		// The one worn, unbroken ability item and its row (the first in equip_position order); nullopt when none.
+		struct worn_ability
+		{
+			const hb::shared::net::inventory_item* item = nullptr;
+			const effect_definition* effect = nullptr;
+		};
+		[[nodiscard]] std::optional<worn_ability> worn_ability_of(const client_session& session) const;
+		// E.2: true when `def` carries no ability, or no OTHER worn item does. A piece the equip displaces (it clashes
+		// with `target` / `sub_type`) does not count, so a same-slot swap is allowed.
+		[[nodiscard]] bool item_may_wear_ability(const client_session& session, const item_definition& def,
+		                                         std::uint64_t equipping_guid, hb::shared::game::equip_position target,
+		                                         int sub_type) const;
+		// E.2 at world entry and after a reload: every worn ability item past the first goes to the bag, its row update
+		// appended to `unit` and its id kept for notice 84 (ability_items_shed). Returns how many moved.
+		int shed_extra_ability_items(client_session& session, write_unit& unit);
+		// Every entered special_items_stale session: resolves the worn ability (worn / removed / a changed row) and the
+		// Blood max-HP cut. On the 2 ms poll, after the worn requirements.
+		void settle_special_items(double now);
+		void settle_special_items(client_session& session, double now);
+		// E.1's timers (expiry, ready) on a ~1 s pass, never per tick.
+		void sweep_special_abilities(double now);
+		void sweep_special_ability(client_session& session, double now);
+		// special_ability_request: switch the worn ability on, or refuse with notice 80 / 81 / 82.
+		void handle_special_ability_request(client_session& session, const hb::shared::net::special_ability_request&,
+		                                    double now);
+		// Sends the owner its special_ability_state (W.1) with `cause`.
+		void send_special_ability_state(client_session& session, hb::shared::net::special_ability_cause cause,
+		                                double now);
+		// E.12: ends the cooldown at once; false when no ability item is worn.
+		bool make_special_ability_ready(client_session& session, double now);
+		// Whether the session's ability of `kind` is switched on at `now`.
+		[[nodiscard]] static bool special_ability_active(const client_session& session, hb::shared::game::item_effect kind,
+		                                                 double now);
+		// The largest kind 38 percent on a worn, unbroken item (E.7); 0 = none.
+		[[nodiscard]] int worn_max_hp_penalty_pct(const client_session& session) const;
+		// E.4: the attacker's chill / paralyze ability lands on `target` (a living player) unless it already holds it.
+		void apply_ability_status(const client_session& attacker, client_session& target, double now);
+		// E.5: a player's landed blow on a wearer whose break ability is on breaks the attacker's weapon.
+		void apply_ability_weapon_break(client_session& attacker, const client_session& target, double now);
+		// E.3: the half-health floor of a landed blow on a player while the attacker's ability is on.
+		[[nodiscard]] static int half_health_strike_damage(const client_session& attacker, const client_session& target,
+		                                                   int damage, double now);
+		// E.9: the raw damage against a creature in the profile's category; unchanged otherwise.
+		[[nodiscard]] int category_scaled_damage(const session_combat_profile& profile, const npc* target_npc,
+		                                         int raw) const;
+		// E.8: the day or night flat bonus the profile grants under the sky's phase now.
+		[[nodiscard]] int day_night_damage_bonus(const session_combat_profile& profile) const;
+		// S.6: the special-item load faults, over the three catalogs; false names the first. The boot refuses on false.
+		[[nodiscard]] static bool special_items_resolve(const item_service& items, const spell_service& spells,
+		                                                const creature_service& creatures, std::string& fault);
+
 		// Spend one activation of an owned item into the caller's unit: bump its usage count (held in the session)
 		// and, once it reaches max_usage, destroy one unit (a stack loses one; the last unit's row + entry go).
 		void append_item_usage(client_session& session, hb::shared::net::inventory_item& item,
@@ -2303,6 +2393,8 @@ namespace hb::server
 		// The player's VISIBLE worn set (display_id + slot for every equipped item) - what observers need to draw
 		// the on-character overlay. Rides on entity_appeared (first sighting) and the broadcast below.
 		[[nodiscard]] std::vector<hb::shared::net::worn_item> build_worn(const client_session& session) const;
+		// HB-0858 W.5: each worn piece's game::item_glow, in build_worn's order (the same pieces, the same filter).
+		[[nodiscard]] std::vector<std::uint8_t> build_worn_glow(const client_session& session) const;
 		// Tell every observer who already sees this player that its worn equipment changed (full replace). The
 		// player itself is skipped - it gets its own inventory_update. Called after an equip/unequip.
 		void broadcast_equipment_change(client_session& player);
@@ -3059,6 +3151,10 @@ namespace hb::server
 		void consider_retaliation(npc& victim, const health_source& source, double now);
 		// A player no blow reaches (god mode, arrival grace, invulnerable): decided before the hit roll.
 		[[nodiscard]] static bool player_shields_blow(const client_session& target, double now);
+		// The same for a blow from `attacker` (a player, or nullptr for a creature): HB-0857's untouchable ability also
+		// refuses another player's blow (special_items_contracts.md E.6).
+		[[nodiscard]] static bool player_shields_blow(const client_session& target, const client_session* attacker,
+		                                              double now);
 		// What hook_creature_before_block leaves (0 without a listener), clamped to the hard cap.
 		[[nodiscard]] int creature_block_chance(const npc& subject, std::uint32_t attacker_id, damage_delivery delivery,
 		                                        double now);
@@ -3112,10 +3208,11 @@ namespace hb::server
 		// A shot's raw damage at the click: bow roll x falloff + arrow roll, scaled by the full AGI (HB-0775), then
 		// Berserk on {arrow, physical}. A critical's bonus is the resolve's, at the impact.
 		// HB-0840: damage_bonus (the worn weapon_damage_bonus) widens the bow's own roll at both ends; dice_sides
-		// (G.6) raises its max by dice_sides x the bow's damage_dice.
+		// (G.6) raises its max by dice_sides x the bow's damage_dice. HB-0863: flat_bonus (a day / night weapon's) is
+		// added before the output scale.
 		[[nodiscard]] int roll_shot_damage(const item_definition& bow, const item_definition* arrow, int dx, int dy,
 		                                   int full_agility, double output_scale, int damage_bonus = 0,
-		                                   int dice_sides = 0);
+		                                   int dice_sides = 0, int flat_bonus = 0);
 		// Fires one arrow: rolls it, spends one unit of `ammo` (invalid afterwards), wears the bow and schedules the
 		// impact arrow_impact_delay_ms from now.
 		void loose_arrow(client_session& session, const item_definition& bow, hb::shared::net::inventory_item* ammo,
@@ -4878,6 +4975,12 @@ namespace hb::server
 		// HB-0724: god mode - every damage path lands 0 and no death; afflictions still land; no prey, retaliation,
 		// summon defence or strike; on drops a chase; off restores; the bot bit needs bit 0.
 		[[nodiscard]] static bool self_test_god_mode(hb::shared::db::database& world, map_service& maps);
+		// HB-0856..0863: the special items' wire (0x0248's 10 bytes, the 26-byte effect row, glow, worn_glow, the
+		// creatures blob's category section).
+		[[nodiscard]] static bool self_test_special_items_wire();
+		// HB-0856..0863: the ability state machine, the one-ability rule, the ability hits, the Blood cut, the day /
+		// night, category and reach bonuses, row 226 and the boot faults (special_items_contracts.md WP-server).
+		[[nodiscard]] static bool self_test_special_items(hb::shared::db::database& world, map_service& maps);
 		// HB-0767: where a revive lands (Hall of Rebirth, enemy-city jail, traveler start map) and the 3-minute jail
 		// lock (pad and Recall refused, expiry, the release countdown and home-town warp, the off-map return check, and
 		// place_entry for a jail map with and without a live sentence). save_player's row is not covered.
@@ -6601,6 +6704,7 @@ namespace hb::server
 		double m_last_cache_sweep_seconds = 0.0; // monotonic time of the last periodic cache sweep
 		double m_last_clock_push_seconds = 0.0;  // monotonic time of the last world_clock broadcast
 		double m_last_holiday_check_seconds = 0.0; // monotonic time of the last holiday re-evaluation (HB-0751)
+		double m_last_ability_sweep_seconds = 0.0; // monotonic time of the last special ability sweep (HB-0857)
 		holiday_schedule m_holidays;                // the authored windows, the GM override and the active holiday
 		bool m_cache_sweep_in_flight = false;    // a sweep job is queued on the cache reader
 		// HB-0840 W.9a: an items reload owes the inventories a resend, made AFTER the sweep's cache push so a new affix

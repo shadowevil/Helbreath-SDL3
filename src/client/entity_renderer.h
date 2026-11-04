@@ -23,6 +23,7 @@ namespace hb::client
 		int equip_position = 0;
 		int display_id = 0;          // the piece's item display (the tint override keys on it)
 		appearance::item_color color; // HB-0475/0569: the worn layer's tint and its palette usage; id 0 = untinted
+		std::uint8_t glow = 0;        // HB-0858: game::item_glow, the pulse of a special item (0 = none); world sprite only
 	};
 
 	// Fully opaque - what every draw that is not fading a corpse passes for `alpha`.

@@ -554,6 +554,10 @@ namespace hb::server
 			      "invulnerable target: forced swing, bolt, single and area spell, status and prey all refused");
 			check(world_runtime::self_test_god_mode(world, maps),
 			      "god mode: every damage path lands 0, no death, no prey/retaliation/summons/strike, chase dropped, off restores");
+			check(world_runtime::self_test_special_items_wire(),
+			      "special items wire: 0x0248 10 bytes, 26-byte effect row, glow, worn_glow, creature categories");
+			check(world_runtime::self_test_special_items(world, maps),
+			      "special items: ability states, one-ability rule, half-health, chill, break, untouchable, Blood, bonuses, reach");
 			check(world_runtime::self_test_revive_jail(world, maps),
 			      "revive: citizens to the Hall of Rebirth, enemy-city death to the jail, traveler to the start; jail lock");
 			check(world_runtime::self_test_debug_teleport_table(world, maps),

@@ -1,0 +1,736 @@
+#include "world_runtime.h"
+
+#include "chat_commands/cmd_ability_ready.h"
+#include "shared/game/chat_command_parse.h"
+#include "shared/util/self_test.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <format>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+// HB-0856..0863: the special items (special_items_contracts.md) - the wire, the ability state machine, the one-ability
+// rule, the ability hits, the Blood cut, the day / night, category and reach bonuses, and the boot faults. Debug builds
+// only. Members declared in world_runtime.h.
+
+#ifdef DEF_CLAUDE_TESTING
+
+namespace hb::server
+{
+
+	bool world_runtime::self_test_special_items_wire()
+	{
+		namespace game = hb::shared::game;
+		namespace net = hb::shared::net;
+		hb::shared::util::self_test_checks check;
+		constexpr std::size_t id_bytes = sizeof(std::uint16_t);
+		constexpr std::size_t count_bytes = sizeof(std::uint16_t);
+		constexpr std::uint16_t effect_id = 216;
+		constexpr std::uint16_t item_id = 287;
+		constexpr std::uint32_t remaining_ms = 60000;
+		constexpr std::uint32_t cooldown_ms = 1200000;
+		constexpr std::uint16_t category_id = 1;
+		constexpr std::uint8_t red = static_cast<std::uint8_t>(game::item_glow::red);
+		constexpr std::uint8_t blue = static_cast<std::uint8_t>(game::item_glow::blue);
+		constexpr std::int32_t category_pct = 20;
+		constexpr std::uint16_t blade_display = 195; // Xelima Blade's art, two-handed
+		constexpr std::uint16_t plate_display = 149;
+		constexpr std::uint8_t two_hand_slot = static_cast<std::uint8_t>(game::equip_position::two_hand);
+		constexpr std::uint8_t body_slot = static_cast<std::uint8_t>(game::equip_position::body);
+		constexpr std::uint16_t demon_id = 37;
+		constexpr std::uint16_t demon_display = 31;
+		constexpr std::uint16_t request_id = 0x0247; // W.1, measured free 2026-11-04
+		constexpr std::uint16_t state_id = 0x0248;
+
+		// W.1: the state is 10 bytes after its id, round-trips, and refuses a trailing byte; the request carries nothing
+		const net::special_ability_state state{.phase = net::special_ability_phase::active,
+		                                       .cause = net::special_ability_cause::activated,
+		                                       .effect_id = effect_id,
+		                                       .item_id = item_id,
+		                                       .remaining_ms = remaining_ms};
+		const net::message packed = state.serialize();
+		net::message padded = packed;
+		padded.payload.push_back(0);
+		check(packed.payload.size() == id_bytes + net::special_ability_state_payload_bytes &&
+		          net::special_ability_state::deserialize(packed) == state &&
+		          !net::special_ability_state::deserialize(padded).has_value(),
+		      "special items wire: special_ability_state is 10 bytes, round-trips and refuses a trailing byte");
+		const net::message request = net::special_ability_request{}.serialize();
+		net::message long_request = request;
+		long_request.payload.push_back(0);
+		check(request.payload.size() == id_bytes && net::special_ability_request::deserialize(request).has_value() &&
+		          !net::special_ability_request::deserialize(long_request).has_value() &&
+		          static_cast<std::uint16_t>(net::message_id::special_ability_request) == request_id &&
+		          static_cast<std::uint16_t>(net::message_id::special_ability_state) == state_id,
+		      "special items wire: special_ability_request has no payload and ids 0x0247 / 0x0248 hold");
+
+		// W.3 / W.4: the effect row is 26 bytes with the cooldown and category; the item row carries the glow last
+		net::item_catalog_cache catalog;
+		catalog.effects.push_back(net::item_effect_cache_row{
+			.id = effect_id, .kind = static_cast<std::uint8_t>(game::item_effect::damage_percent_vs_category),
+			.trigger = static_cast<std::uint8_t>(game::effect_trigger::on_equip), .value_min = category_pct,
+			.value_max = category_pct,
+			.cooldown_ms = cooldown_ms, .creature_category_id = category_id});
+		const std::vector<std::uint8_t> effect_blob = net::serialize_items_blob(catalog);
+		const net::item_catalog_cache effect_back = net::parse_items_blob(effect_blob);
+		check(effect_blob.size() == 3 * count_bytes + net::item_effect_cache_row_bytes && effect_back.effects.size() == 1 &&
+		          effect_back.effects[0].cooldown_ms == cooldown_ms &&
+		          effect_back.effects[0].creature_category_id == category_id,
+		      "special items wire: an item-effect cache row is 26 bytes and carries cooldown_ms and creature_category_id");
+		net::item_catalog_cache with_item;
+		with_item.items.push_back(net::item_cache_row{});
+		with_item.items[0].glow = blue;
+		const net::item_catalog_cache item_back = net::parse_items_blob(net::serialize_items_blob(with_item));
+		check(item_back.items.size() == 1 && item_back.items[0].glow == blue && net::item_cache_row{}.glow == 0,
+		      "special items wire: the item cache row round-trips glow, 0 when none is authored");
+
+		// W.5: worn_glow rides last on both entity messages, one per worn piece
+		net::entity_appeared appeared;
+		appeared.worn = {net::worn_item{.display_id = blade_display, .equip_position = two_hand_slot},
+		                 net::worn_item{.display_id = plate_display, .equip_position = body_slot}};
+		appeared.worn_glow = {red, 0};
+		const std::optional<net::entity_appeared> appeared_back = net::entity_appeared::deserialize(appeared.serialize());
+		net::entity_equipment_updated updated;
+		updated.worn = appeared.worn;
+		updated.worn_glow = appeared.worn_glow;
+		const std::optional<net::entity_equipment_updated> updated_back =
+			net::entity_equipment_updated::deserialize(updated.serialize());
+		check(appeared_back.has_value() && appeared_back->worn_glow == appeared.worn_glow && updated_back.has_value() &&
+		          updated_back->worn_glow == updated.worn_glow && updated_back->worn.size() == updated.worn.size(),
+		      "special items wire: entity_appeared and entity_equipment_updated round-trip worn_glow");
+
+		// W.6: the creatures blob's trailing category section; the template parse still reads the rows
+		const std::vector<net::creature_cache_row> creatures = {
+			net::creature_cache_row{.id = demon_id, .display_id = demon_display, .internal_name = "demon", .walk_ms = 0}};
+		const std::vector<net::creature_category_cache_row> categories = {
+			net::creature_category_cache_row{.id = category_id, .internal_name = "demon"}};
+		const std::vector<std::uint8_t> creature_blob = net::serialize_creatures_blob(creatures, categories);
+		std::vector<std::uint8_t> truncated = creature_blob;
+		truncated.pop_back();
+		check(net::parse_creatures_blob(creature_blob).size() == 1 &&
+		          net::parse_creature_categories_blob(creature_blob) == categories &&
+		          net::parse_creature_categories_blob(net::serialize_creatures_blob(creatures, {})).empty() &&
+		          net::parse_creature_categories_blob(truncated).empty(),
+		      "special items wire: the creatures blob round-trips its category section; none and a short blob read empty");
+		return check.ok();
+	}
+
+	bool world_runtime::self_test_special_items(hb::shared::db::database& world, map_service& maps)
+	{
+		namespace game = hb::shared::game;
+		namespace net = hb::shared::net;
+		hb::shared::util::self_test_checks check;
+
+		constexpr int field_half = 6;
+		constexpr std::uint32_t wearer_id = 0x7F000181;
+		constexpr std::int64_t wearer_character = 9181;
+		constexpr std::uint32_t foe_id = 0x7F000182;
+		constexpr std::int64_t foe_character = 9182;
+		constexpr std::uint32_t creature_guid = creature_guid_base + 181;
+		// effect ids fit the u16 of 0x0248 and the cache (W.3), clear of authored rows
+		constexpr int strike_effect_id = 64181; // kind 34
+		constexpr int chill_effect_id = 64182;  // kind 35
+		constexpr int break_effect_id = 64183;  // kind 36
+		constexpr int untouchable_effect_id = 64184; // kind 37
+		constexpr int blood_effect_id = 64185;  // kind 38
+		constexpr int day_effect_id = 64186;    // kind 39
+		constexpr int night_effect_id = 64187;  // kind 40
+		constexpr int category_effect_id = 64188; // kind 41
+		constexpr int reach_effect_id = 64189;  // kind 42
+		// item ids fit the u16 of 0x0248 (W.2), clear of authored rows
+		constexpr int strike_item_id = 64281;    // a two-handed ability weapon
+		constexpr int second_strike_item_id = 64282;
+		constexpr int plate_item_id = 64283;     // a body plate with the break ability
+		constexpr int blood_item_id = 64285;
+		constexpr int storm_item_id = 64286;
+		constexpr int sword_item_id = 64287;
+		constexpr int durable_item_id = 64288;   // an indestructible weapon
+		constexpr int fault_item_id = 64289;     // the S.6 cases' item
+		constexpr int full_ward_status_id = 9181; // a synthetic status, clear of authored rows
+		constexpr std::uint64_t strike_guid = 918101;
+		constexpr std::uint64_t second_strike_guid = 918102;
+		constexpr std::uint64_t plate_guid = 918103;
+		constexpr std::uint64_t blood_guid = 918105;
+		constexpr std::uint64_t storm_guid = 918106;
+		constexpr std::uint64_t sword_guid = 918107;
+		constexpr std::uint64_t durable_guid = 918108;
+		constexpr int lifetime_seconds = 60;
+		constexpr int lifetime_ms = 60000;
+		constexpr int cooldown_ms = 1200000;
+		constexpr double cooldown_seconds = 1200.0;
+		constexpr int chill_seconds = 30;
+		constexpr int blood_pct = 20;
+		constexpr int flat_bonus = 4;
+		constexpr int category_pct = 20;
+		constexpr int test_category = 9181;
+		constexpr int demon_creature = 37;
+		constexpr int other_creature = 6;
+		constexpr int reach_tiles = 4;
+		constexpr int weapon_durability = 500;
+		constexpr int sturdy_hp = 100000;
+		constexpr int struck_hp = 300;
+		constexpr int small_blow = 10;
+		constexpr int raw_hundred = 100;
+		constexpr double noon = 0.5;
+		constexpr double midnight = 0.0;
+		constexpr double between_swings = 10.0;
+		constexpr double regen_share = 0.05;
+		constexpr double tolerance = 1e-9;
+		constexpr std::uint8_t no_modes = 0;
+		constexpr std::uint8_t combat_stance = 1;
+
+		self_test_rig rig(world, maps);
+		const std::optional<self_test_field> field = self_test_clear_field(maps, field_half);
+		const status_effect_definition* chilled = rig.loaded ? rig.spells.status_of_name("chilled") : nullptr;
+		const bool ready = rig.loaded && field.has_value() && chilled != nullptr && maps.damage_allowed(field->identity.id);
+		check(ready, "special items: the catalogs load, a map has clear ground and hb_world holds 'chilled'");
+		if (!ready)
+		{
+			return check.ok();
+		}
+		world_runtime& sim = *rig.sim;
+		const game::tile_coord centre = field->centre;
+		const std::int64_t map_id = field->identity.id;
+
+		// The test rows: four abilities, then the five on_equip kinds.
+		const auto define_effect = [&rig](int id, game::item_effect kind, game::effect_trigger trigger, int value)
+		{
+			effect_definition row;
+			row.id = id;
+			row.effect_name = std::format("self_test_special_effect_{}", id);
+			row.kind = static_cast<int>(kind);
+			row.trigger = static_cast<int>(trigger);
+			row.value_min = value;
+			row.value_max = value;
+			if (trigger == game::effect_trigger::on_equipped_use)
+			{
+				row.lifetime_seconds = lifetime_seconds;
+				row.cooldown_ms = cooldown_ms;
+			}
+			rig.items.self_test_define_effect(row);
+		};
+		const game::effect_trigger use = game::effect_trigger::on_equipped_use;
+		const game::effect_trigger equip = game::effect_trigger::on_equip;
+		define_effect(strike_effect_id, game::item_effect::ability_half_health_strike, use, 0);
+		define_effect(chill_effect_id, game::item_effect::ability_status_on_hit, use, chill_seconds);
+		define_effect(break_effect_id, game::item_effect::ability_break_attacker_weapon, use, 0);
+		define_effect(untouchable_effect_id, game::item_effect::ability_untouchable, use, 0);
+		define_effect(blood_effect_id, game::item_effect::max_hp_penalty_percent, equip, blood_pct);
+		define_effect(day_effect_id, game::item_effect::damage_bonus_by_day, equip, flat_bonus);
+		define_effect(night_effect_id, game::item_effect::damage_bonus_at_night, equip, flat_bonus);
+		define_effect(category_effect_id, game::item_effect::damage_percent_vs_category, equip, category_pct);
+		define_effect(reach_effect_id, game::item_effect::melee_reach_tiles, equip, reach_tiles);
+		effect_definition chill_row = *rig.items.effect_of(chill_effect_id);
+		chill_row.status_effect_id = chilled->id;
+		rig.items.self_test_define_effect(chill_row);
+		effect_definition category_row = *rig.items.effect_of(category_effect_id);
+		category_row.creature_category_id = test_category;
+		rig.items.self_test_define_effect(category_row);
+		rig.creatures.self_test_define_category_member(test_category, demon_creature);
+
+		const auto define_item = [&rig](int id, game::equip_position slot, game::item_type type, int durability,
+		                                std::array<int, game::item_effect_slot_count> effects, int glow)
+		{
+			item_definition def;
+			def.id = id;
+			def.item_name = std::format("self_test_special_item_{}", id);
+			def.equip_position = static_cast<int>(slot);
+			def.item_type = static_cast<int>(type);
+			def.is_equippable = true;
+			def.max_durability = durability;
+			def.effect_ids = effects;
+			def.glow = glow;
+			rig.items.self_test_define(def);
+			return *rig.items.definition_of(id);
+		};
+		constexpr int none = game::no_item_effect;
+		const int red = static_cast<int>(game::item_glow::red);
+		const int green = static_cast<int>(game::item_glow::green);
+		const game::item_type weapon = game::item_type::weapon;
+		const game::item_type armor = game::item_type::armor;
+		const item_definition strike = define_item(strike_item_id, game::equip_position::two_hand, weapon,
+		                                           weapon_durability, {strike_effect_id, none, none, none}, red);
+		const item_definition second_strike = define_item(second_strike_item_id, game::equip_position::two_hand, weapon,
+		                                                  weapon_durability, {chill_effect_id, none, none, none}, 0);
+		const item_definition plate = define_item(plate_item_id, game::equip_position::body, armor, 0,
+		                                          {break_effect_id, none, none, none}, green);
+		const item_definition blood = define_item(blood_item_id, game::equip_position::two_hand, weapon,
+		                                          weapon_durability, {blood_effect_id, none, none, none}, 0);
+		const item_definition storm =
+			define_item(storm_item_id, game::equip_position::two_hand, weapon, weapon_durability,
+			            {reach_effect_id, day_effect_id, night_effect_id, category_effect_id}, 0);
+		const item_definition sword = define_item(sword_item_id, game::equip_position::two_hand, weapon,
+		                                          weapon_durability, {none, none, none, none}, 0);
+		const item_definition durable =
+			define_item(durable_item_id, game::equip_position::two_hand, weapon, 0, {none, none, none, none}, 0);
+
+		sim.m_clients.reserve(2); // both sessions are held by reference below
+		client_session& wearer =
+			sim.self_test_enter_player(wearer_id, wearer_character, field->identity, centre.x, centre.y);
+		client_session& foe =
+			sim.self_test_enter_player(foe_id, foe_character, field->identity, centre.x + 1, centre.y);
+		wearer.entity.set_faction(game::faction::aresden);
+		foe.entity.set_faction(game::faction::aresden);
+		const auto give = [](client_session& holder, std::uint64_t guid, const item_definition& def, std::uint8_t at)
+		{
+			net::inventory_item row;
+			row.guid = guid;
+			row.item_id = static_cast<std::uint32_t>(def.id);
+			row.quantity = 1;
+			row.location = at;
+			row.worn_slot = at == location_equipped ? static_cast<std::uint8_t>(def.equip_position) : 0;
+			row.max_durability = static_cast<std::uint16_t>(def.max_durability);
+			row.current_durability = row.max_durability;
+			holder.inventory.push_back(row);
+			invalidate_combat_profile(holder);
+		};
+		const auto held = [](client_session& holder, std::uint64_t guid) -> net::inventory_item&
+		{ return *std::ranges::find(holder.inventory, guid, &net::inventory_item::guid); };
+		const auto states_since = [](const client_session& session, std::size_t mark)
+		{
+			std::vector<net::special_ability_state> states;
+			for (const net::message& sent : self_test_queued_messages(session, mark))
+			{
+				if (const std::optional<net::special_ability_state> state = net::special_ability_state::deserialize(sent))
+				{
+					states.push_back(*state);
+				}
+			}
+			return states;
+		};
+		const auto notices_since = [](const client_session& session, std::size_t mark)
+		{
+			std::vector<net::action_notice> notices;
+			for (const net::message& sent : self_test_queued_messages(session, mark))
+			{
+				if (const std::optional<net::action_notice> notice = net::action_notice::deserialize(sent))
+				{
+					notices.push_back(*notice);
+				}
+			}
+			return notices;
+		};
+		const auto mark_of = [](const client_session& session) { return session.conn.queued_bytes().size(); };
+		const auto switch_on = [](client_session& session, int effect_id, game::item_effect kind, double now)
+		{
+			session.ability_effect_id = effect_id;
+			session.ability_kind = static_cast<int>(kind);
+			session.ability_active_until = now + lifetime_seconds;
+		};
+		const auto switch_off = [](client_session& session)
+		{
+			session.ability_effect_id = 0;
+			session.ability_kind = 0;
+			session.ability_active_until = 0.0;
+		};
+
+		// --- E.1: the state machine over a scripted clock ---
+		double at = 1000.0;
+		give(wearer, strike_guid, strike, location_equipped);
+		wearer.special_items_stale = true;
+		std::size_t mark = mark_of(wearer);
+		sim.settle_special_items(wearer, at);
+		const std::vector<net::special_ability_state> worn_states = states_since(wearer, mark);
+		check(worn_states.size() == 1 && worn_states[0].cause == net::special_ability_cause::worn &&
+		          worn_states[0].phase == net::special_ability_phase::cooling &&
+		          worn_states[0].effect_id == strike_effect_id && worn_states[0].item_id == strike_item_id &&
+		          worn_states[0].remaining_ms == static_cast<std::uint32_t>(cooldown_ms),
+		      std::format("special items E.1: an ability item going on starts its cooldown (cause worn, cooling, 1200000 ms; "
+		                  "{} states, item {}, {} ms)",
+		                  worn_states.size(), worn_states.empty() ? 0 : worn_states[0].item_id,
+		                  worn_states.empty() ? 0 : worn_states[0].remaining_ms));
+		at += 1.0;
+		mark = mark_of(wearer);
+		sim.handle_special_ability_request(wearer, net::special_ability_request{}, at);
+		const std::vector<net::action_notice> cooling = notices_since(wearer, mark);
+		mark = mark_of(wearer);
+		sim.handle_special_ability_request(wearer, net::special_ability_request{}, at + 0.1);
+		const bool floor_dropped = self_test_queued_messages(wearer, mark).empty();
+		check(cooling.size() == 1 && cooling[0].code == static_cast<std::uint16_t>(net::notice_code::special_ability_cooling) &&
+		          cooling[0].subject_item_id == strike_item_id && cooling[0].required_value == static_cast<int>(cooldown_seconds) - 1 &&
+		          floor_dropped,
+		      "special items E.1: a request while cooling is notice 81 with 1199 s; one inside 250 ms is dropped");
+		const double ready_at = at - 1.0 + cooldown_seconds;
+		mark = mark_of(wearer);
+		sim.sweep_special_ability(wearer, ready_at);
+		sim.sweep_special_ability(wearer, ready_at + 1.0);
+		const std::vector<net::special_ability_state> ready_states = states_since(wearer, mark);
+		check(ready_states.size() == 1 && ready_states[0].cause == net::special_ability_cause::ready &&
+		          ready_states[0].phase == net::special_ability_phase::ready,
+		      "special items E.1: ready is told once when the cooldown ends");
+		at = ready_at + 2.0;
+		mark = mark_of(wearer);
+		sim.handle_special_ability_request(wearer, net::special_ability_request{}, at);
+		const std::vector<net::special_ability_state> activated = states_since(wearer, mark);
+		mark = mark_of(wearer);
+		sim.handle_special_ability_request(wearer, net::special_ability_request{}, at + 1.0);
+		const std::vector<net::action_notice> already = notices_since(wearer, mark);
+		check(activated.size() == 1 && activated[0].cause == net::special_ability_cause::activated &&
+		          activated[0].phase == net::special_ability_phase::active &&
+		          activated[0].remaining_ms == static_cast<std::uint32_t>(lifetime_ms) &&
+		          already.size() == 1 &&
+		          already[0].code == static_cast<std::uint16_t>(net::notice_code::special_ability_already_active) &&
+		          already[0].required_value == lifetime_seconds - 1,
+		      "special items E.1: a ready request switches it on for 60 s; another while on is notice 82 with 59 s");
+		const double expiry = at + lifetime_seconds;
+		mark = mark_of(wearer);
+		sim.sweep_special_ability(wearer, expiry);
+		const std::vector<net::special_ability_state> expired = states_since(wearer, mark);
+		check(expired.size() == 1 && expired[0].cause == net::special_ability_cause::expired &&
+		          expired[0].phase == net::special_ability_phase::cooling &&
+		          expired[0].remaining_ms == static_cast<std::uint32_t>(cooldown_ms) &&
+		          std::abs(wearer.ability_ready_at - (expiry + cooldown_seconds)) < tolerance,
+		      "special items E.1 / M2: the expiry starts the cooldown from the END of the window (cause expired)");
+
+		// E.12: /abilityready ends the cooldown (cause gm_ready); the sweep tells no second ready
+		at = expiry + 5.0;
+		sim.m_now_seconds = at;
+		chat_commands::cmd_ability_ready command;
+		game::chat_command_def command_def;
+		command_def.id = static_cast<std::uint16_t>(chat_commands::chat_command_id::ability_ready);
+		command_def.invoker = "abilityready";
+		command_def.role_level = game::gm_role_level;
+		command_def.parameters.push_back(game::chat_command_parameter_def{
+			0, game::chat_value_kind::player_name, true, game::gm_role_level, "chatcmd.ability_ready.param.player", ""});
+		const auto run = [&command, &command_def](chat_commands::chat_command_context& context,
+		                                          std::vector<std::string> words)
+		{
+			std::vector<game::parsed_argument> args;
+			const game::chat_command_parse_result parsed =
+				game::validate_chat_command(words, command_def, game::gm_role_level, args);
+			if (parsed.code != net::chat_command_notice::ok)
+			{
+				chat_commands::chat_command_result refused;
+				refused.code = parsed.code;
+				return refused;
+			}
+			return command.execute(context, args);
+		};
+		chat_commands::chat_command_context wearer_context{sim, wearer_character, 0, game::gm_role_level, "wearer"};
+		chat_commands::chat_command_context foe_context{sim, foe_character, 0, game::gm_role_level, "foe"};
+		mark = mark_of(wearer);
+		const chat_commands::chat_command_result readied = run(wearer_context, {});
+		sim.sweep_special_ability(wearer, at + 1.0);
+		const std::vector<net::special_ability_state> gm_states = states_since(wearer, mark);
+		const chat_commands::chat_command_result none_worn = run(foe_context, {});
+		const chat_commands::chat_command_result nobody = run(wearer_context, {"nobodyhere"});
+		check(readied.code == net::chat_command_notice::ok &&
+		          readied.args == std::vector<std::string>{"chatcmd.ability_ready.done"} && gm_states.size() == 1 &&
+		          gm_states[0].cause == net::special_ability_cause::gm_ready &&
+		          gm_states[0].phase == net::special_ability_phase::ready &&
+		          none_worn.args == std::vector<std::string>{"chatcmd.ability_ready.none"} &&
+		          nobody.code == net::chat_command_notice::command_failed && !nobody.args.empty() &&
+		          nobody.args[0] == "chatcmd.ability_ready.fail.player",
+		      "special items E.12: /abilityready readies it (cause 6, no second ready); none worn and an absent "
+		      "player answer apart");
+
+		// Removal clears it (cause removed, phase none); a request then is notice 80; going on again restarts it
+		at += 2.0;
+		mark = mark_of(wearer);
+		sim.unequip_item(wearer, held(wearer, strike_guid), unequip_cause::requested);
+		sim.settle_special_items(wearer, at);
+		const std::vector<net::special_ability_state> removed = states_since(wearer, mark);
+		mark = mark_of(wearer);
+		sim.handle_special_ability_request(wearer, net::special_ability_request{}, at + 1.0);
+		const std::vector<net::action_notice> no_item = notices_since(wearer, mark);
+		check(removed.size() == 1 && removed[0].cause == net::special_ability_cause::removed &&
+		          removed[0].phase == net::special_ability_phase::none && removed[0].effect_id == 0 &&
+		          no_item.size() == 1 && no_item[0].code == static_cast<std::uint16_t>(net::notice_code::special_ability_none),
+		      "special items E.1: the item coming off clears the ability; a request then is notice 80");
+		held(wearer, strike_guid).location = location_equipped;
+		held(wearer, strike_guid).worn_slot = static_cast<std::uint8_t>(strike.equip_position);
+		wearer.special_items_stale = true;
+		mark = mark_of(wearer);
+		sim.settle_special_items(wearer, at + 2.0);
+		const std::vector<net::special_ability_state> again = states_since(wearer, mark);
+		check(again.size() == 1 && again[0].cause == net::special_ability_cause::worn &&
+		          again[0].remaining_ms == static_cast<std::uint32_t>(cooldown_ms),
+		      "special items E.1: the item going on again (an entry) restarts the full cooldown");
+
+		// --- E.2: one ability item worn at a time ---
+		give(wearer, plate_guid, plate, location_inventory);
+		mark = mark_of(wearer);
+		sim.handle_equip(wearer, net::equip_request{.guid = plate_guid});
+		const std::vector<net::action_notice> refused = notices_since(wearer, mark);
+		check(refused.size() == 1 &&
+		          refused[0].code == static_cast<std::uint16_t>(net::notice_code::special_item_equip_limit) &&
+		          refused[0].subject_item_id == strike_item_id && held(wearer, plate_guid).location == location_inventory,
+		      "special items E.2: a second ability item is refused with notice 83 naming the worn one");
+		give(wearer, second_strike_guid, second_strike, location_inventory);
+		check(sim.item_may_wear_ability(wearer, second_strike, second_strike_guid, game::equip_position::two_hand,
+		                                second_strike.item_sub_type) &&
+		          sim.item_may_wear_ability(wearer, sword, sword_guid, game::equip_position::two_hand, 0),
+		      "special items E.2: a same-slot swap of ability weapons is allowed, and so is any plain item");
+		held(wearer, plate_guid).location = location_equipped; // as a row written outside the game would load
+		held(wearer, plate_guid).worn_slot = static_cast<std::uint8_t>(plate.equip_position);
+		const int saved_bag_limit = sim.m_ground.inventory_max;
+		sim.m_ground.inventory_max = 0; // an over-limit bag still takes it: the worn row already counted
+		write_unit shed_unit = atomic_unit(unit_equip);
+		const int shed = sim.shed_extra_ability_items(wearer, shed_unit);
+		sim.m_ground.inventory_max = saved_bag_limit;
+		mark = mark_of(wearer);
+		sim.settle_special_items(wearer, at + 3.0);
+		const std::vector<net::action_notice> shed_notices = notices_since(wearer, mark);
+		check(shed == 1 && held(wearer, strike_guid).location == location_inventory &&
+		          held(wearer, plate_guid).location == location_equipped && shed_unit.ops.size() == 1 &&
+		          shed_notices.size() == 1 &&
+		          shed_notices[0].code == static_cast<std::uint16_t>(net::notice_code::special_item_unequipped) &&
+		          shed_notices[0].subject_item_id == strike_item_id && wearer.ability_effect_id == break_effect_id,
+		      "special items E.2: two worn at load keep the first in slot order (the plate); the other goes to the bag, "
+		      "even over its limit, with notice 84");
+
+		// W.5: the worn glow follows build_worn's pieces
+		const std::vector<std::uint8_t> glow = sim.build_worn_glow(wearer);
+		check(glow.size() == sim.build_worn(wearer).size() && glow.size() == 1 && glow[0] == green,
+		      "special items W.5: build_worn_glow names each worn piece's glow in build_worn's order");
+
+		// --- E.3: the half-health strike ---
+		foe.max_hp = sturdy_hp;
+		foe.current_hp = struck_hp;
+		at += between_swings;
+		switch_on(wearer, strike_effect_id, game::item_effect::ability_half_health_strike, at);
+		const int raised = half_health_strike_damage(wearer, foe, small_blow, at);
+		const int big_kept = half_health_strike_damage(wearer, foe, struck_hp, at);
+		switch_off(wearer);
+		const int plain = half_health_strike_damage(wearer, foe, small_blow, at);
+		check(raised == struck_hp / 2 && big_kept == struck_hp && plain == small_blow,
+		      "special items E.3: while on, a blow on a 300 HP player deals at least 150; off, the blow is unchanged");
+		switch_on(wearer, strike_effect_id, game::item_effect::ability_half_health_strike, at);
+		pending_arrow shot;
+		shot.attacker_id = wearer_id;
+		shot.target_id = foe_id;
+		shot.map_id = map_id;
+		shot.raw_damage = small_blow;
+		const int before_shot = foe.current_hp;
+		sim.land_arrow(shot, at);
+		const int shot_taken = before_shot - foe.current_hp;
+		foe.current_hp = struck_hp;
+		foe.gm_god = true;
+		sim.land_arrow(shot, at);
+		const int god_taken = struck_hp - foe.current_hp;
+		foe.gm_god = false;
+		switch_off(wearer);
+		check(shot_taken >= struck_hp / 2 && god_taken == 0,
+		      std::format("special items E.3: a landed shot takes at least half (took {}); god mode takes nothing ({})",
+		                  shot_taken, god_taken));
+		// A full arrow ward is a refusal: the floor does not raise its 0, and no chill rides it. The seeded Arrow
+		// Protection stops 50%, so the rig installs a copy that stops all of it.
+		const status_effect_definition* seeded_ward = sim.m_spells.status_of_name("arrow_protection");
+		const status_effect_definition* arrow_ward = nullptr;
+		if (seeded_ward != nullptr)
+		{
+			status_effect_definition full = *seeded_ward;
+			full.id = full_ward_status_id;
+			full.internal_name = "self_test_full_arrow_ward";
+			for (status_effect_definition::damage_modifier& modifier : full.damage_modifiers)
+			{
+				modifier.protection_pct = game::magic_protection_pct_immune;
+			}
+			rig.spells.self_test_install_status(std::move(full));
+			arrow_ward = rig.spells.status_of(full_ward_status_id);
+		}
+		active_status ward;
+		ward.status_effect_id = arrow_ward != nullptr ? arrow_ward->id : 0;
+		foe.current_hp = struck_hp;
+		foe.statuses = {ward};
+		const bool full_ward = arrow_ward != nullptr &&
+		                       catalog_protection_scale(sim.m_spells, foe.statuses, game::ranged_pass_aspects()) <= 0.0;
+		switch_on(wearer, strike_effect_id, game::item_effect::ability_half_health_strike, at);
+		sim.land_arrow(shot, at);
+		const int warded_taken = struck_hp - foe.current_hp;
+		switch_on(wearer, chill_effect_id, game::item_effect::ability_status_on_hit, at);
+		sim.land_arrow(shot, at);
+		const bool warded_chill = std::ranges::any_of(foe.statuses, [&](const active_status& live)
+		{ return live.status_effect_id == chilled->id; });
+		switch_off(wearer);
+		foe.statuses.clear();
+		foe.current_hp = struck_hp;
+		check(full_ward && warded_taken == 0 && !warded_chill,
+		      std::format("special items E.3 / E.4: a shot a full arrow ward stops takes nothing ({}) and "
+		                  "carries no chill",
+		                  warded_taken));
+
+		// --- E.4 / E.6: the chill lands once, and through the untouchable refusal at 0 damage ---
+		foe.current_hp = sturdy_hp;
+		foe.statuses.clear();
+		switch_on(wearer, chill_effect_id, game::item_effect::ability_status_on_hit, at);
+		wearer.ability_effect_id = chill_effect_id;
+		sim.apply_ability_status(wearer, foe, at);
+		const auto chill_of = [&](const client_session& session)
+		{ return std::ranges::find(session.statuses, chilled->id, &active_status::status_effect_id); };
+		const bool chilled_once = chill_of(foe) != foe.statuses.end();
+		const double first_expiry = chilled_once ? chill_of(foe)->expires_at : 0.0;
+		sim.apply_ability_status(wearer, foe, at + 1.0);
+		const bool not_refreshed = chilled_once && chill_of(foe)->expires_at == first_expiry;
+		check(chilled_once && not_refreshed &&
+		          std::abs(first_expiry - (at + chill_seconds)) < tolerance,
+		      "special items E.4: the chill lands for 30 s and is not reapplied while held");
+		foe.statuses.clear();
+		switch_on(foe, untouchable_effect_id, game::item_effect::ability_untouchable, at);
+		const int hp_before_untouchable = foe.current_hp;
+		sim.land_arrow(shot, at);
+		check(foe.current_hp == hp_before_untouchable && chill_of(foe) != foe.statuses.end(),
+		      "special items E.4 / M6: a shot refused by the untouchable ability does 0 damage and the chill still lands");
+		switch_off(wearer);
+		foe.statuses.clear();
+
+		// --- E.6: what the untouchable ability refuses ---
+		const health_source from_player{&wearer, wearer_id};
+		const health_source from_creature{nullptr, creature_guid};
+		const auto taken = [&](const health_source& source, damage_delivery delivery)
+		{
+			const int before = foe.current_hp;
+			static_cast<void>(sim.apply_health_delta(foe, -small_blow, source, nullptr, at, delivery));
+			return before - foe.current_hp;
+		};
+		check(player_shields_blow(foe, &wearer, at) && !player_shields_blow(foe, nullptr, at) &&
+		          !player_shields_blow(foe, &foe, at) && taken(from_player, damage_delivery::melee) == 0 &&
+		          taken(from_player, damage_delivery::arrow) == 0 && taken(from_player, damage_delivery::spell) == 0 &&
+		          taken(from_player, damage_delivery::field) == 0 &&
+		          taken(from_player, damage_delivery::status_tick) == small_blow &&
+		          taken(from_creature, damage_delivery::melee) == small_blow,
+		      "special items E.6: a player's melee, shot, spell and field are refused; a status tick and a creature land");
+		switch_off(foe);
+
+		// --- E.5: the break ability breaks the striker's weapon; an indestructible one is untouched ---
+		give(foe, sword_guid, sword, location_equipped);
+		switch_on(wearer, break_effect_id, game::item_effect::ability_break_attacker_weapon, at);
+		sim.apply_ability_weapon_break(foe, wearer, at);
+		const net::inventory_item& broken = held(foe, sword_guid);
+		const bool sword_broke = broken.current_durability == 0 && broken.location == location_inventory;
+		give(foe, durable_guid, durable, location_equipped);
+		sim.apply_ability_weapon_break(foe, wearer, at);
+		const bool durable_kept = held(foe, durable_guid).location == location_equipped;
+		switch_off(wearer);
+		check(sword_broke && durable_kept,
+		      "special items E.5: the struck wearer's ability breaks the weapon and unequips it; max durability 0 is kept");
+
+		// --- E.7: the Blood cut ---
+		client_session& bleeder = foe;
+		held(bleeder, durable_guid).location = location_inventory;
+		sim.recompute_max_pools(bleeder);
+		const int base_max = bleeder.max_hp;
+		bleeder.current_hp = base_max;
+		give(bleeder, blood_guid, blood, location_equipped);
+		bleeder.special_items_stale = true;
+		sim.settle_special_items(bleeder, at);
+		const int cut_max = bleeder.max_hp;
+		const int cut_current = bleeder.current_hp;
+		sim.unequip_item(bleeder, held(bleeder, blood_guid), unequip_cause::requested);
+		sim.settle_special_items(bleeder, at);
+		const double base_tick = regen_tick_points(base_max, regen_share, 0.0);
+		const double cut_tick = regen_tick_points(cut_max, regen_share, 0.0);
+		check(cut_max == base_max - base_max * blood_pct / game::percent_whole && cut_current == cut_max &&
+		          bleeder.max_hp == base_max && bleeder.current_hp == cut_current &&
+		          std::abs(cut_tick * base_max - base_tick * cut_max) < base_max,
+		      std::format("special items E.7: a Blood weapon cuts max HP {} -> {} and clamps HP; off, the max returns and "
+		                  "HP stays; the share-of-max tick follows ({:.2f} -> {:.2f})",
+		                  base_max, cut_max, base_tick, cut_tick));
+
+		// --- E.8 / E.9 / E.10: the weapon's own bonuses ---
+		held(wearer, plate_guid).location = location_inventory;
+		give(wearer, storm_guid, storm, location_equipped);
+		const session_combat_profile storm_profile = sim.combat_profile_of(wearer);
+		rig.sky.set_time01(noon);
+		const int by_day = sim.day_night_damage_bonus(storm_profile);
+		rig.sky.set_time01(midnight);
+		const int at_night = sim.day_night_damage_bonus(storm_profile);
+		session_combat_profile day_only = storm_profile;
+		day_only.night_damage_bonus = 0;
+		check(by_day == flat_bonus && at_night == flat_bonus && sim.day_night_damage_bonus(day_only) == 0,
+		      "special items E.8: a day weapon adds +4 only by day, a night weapon only at night");
+		npc demon = self_test_creature(creature_guid, map_id, centre.x, centre.y + 1);
+		demon.creature_id = demon_creature;
+		npc other = demon;
+		other.creature_id = other_creature;
+		check(sim.category_scaled_damage(storm_profile, &demon, raw_hundred) == raw_hundred + category_pct &&
+		          sim.category_scaled_damage(storm_profile, &other, raw_hundred) == raw_hundred &&
+		          sim.category_scaled_damage(storm_profile, nullptr, raw_hundred) == raw_hundred,
+		      "special items E.9: +20% against a creature in the category; none against another creature or a player");
+
+		npc target_row = self_test_creature(creature_guid, map_id, centre.x + reach_tiles, centre.y);
+		target_row.entity.set_faction(game::faction::enemy);
+		target_row.max_hp = sturdy_hp;
+		target_row.current_hp = sturdy_hp;
+		sim.add_npc(std::move(target_row), at);
+		npc& target = *sim.find_npc(creature_guid);
+		const auto swings_at = [&](int tiles)
+		{
+			sim.self_test_place(target, centre.x + tiles, centre.y);
+			at += between_swings;
+			wearer.last_attack_seconds = 0.0;
+			sim.handle_attack(wearer,
+			                  net::attack_request{.target_id = creature_guid,
+			                                      .attack_type = attack_type_basic,
+			                                      .stance = combat_stance,
+			                                      .attack_modes = no_modes},
+			                  at);
+			const bool accepted = sim.m_pending_swings.contains(wearer_id);
+			sim.m_pending_swings.erase(wearer_id);
+			return accepted;
+		};
+		const bool storm_at_reach = swings_at(reach_tiles);
+		const bool storm_past_reach = swings_at(reach_tiles + 1);
+		held(wearer, storm_guid).location = location_inventory;
+		give(wearer, sword_guid + 1, sword, location_equipped);
+		const bool sword_at_two = swings_at(2);
+		check(storm_profile.melee_reach_tiles == reach_tiles && storm_at_reach && !storm_past_reach && !sword_at_two,
+		      "special items E.10: a 4-tile weapon swings at 4, not 5; a plain sword not at 2");
+
+		// --- row 226: kind 33 on a type's own body slot; the load accepts the seeded special items ---
+		const auto seeded = std::ranges::find_if(rig.items.definitions(), [](const auto& entry)
+		                                         { return entry.second.item_name == "merien_plate_mail"; });
+		bool plate_absorbs = false;
+		if (seeded != rig.items.definitions().end())
+		{
+			client_session& armoured = foe;
+			armoured.inventory.clear();
+			give(armoured, plate_guid + 1, seeded->second, location_equipped);
+			const session_combat_profile armoured_profile = sim.combat_profile_of(armoured);
+			constexpr int merien_body_absorb = 45;
+			plate_absorbs =
+				armoured_profile.defender.absorb_location[static_cast<std::size_t>(game::hit_location::body)] ==
+					merien_body_absorb &&
+				armoured_profile.defender.absorb_location[static_cast<std::size_t>(game::hit_location::legs)] == 0;
+		}
+		std::string seeded_fault;
+		check(plate_absorbs && special_items_resolve(rig.items, rig.spells, rig.creatures, seeded_fault),
+		      std::format("special items S.5b row 226: Merien plate absorbs 45 at the body only, and the seeded rows pass "
+		                  "the boot checks ({})",
+		                  seeded_fault));
+
+		// --- S.6: the boot faults ---
+		const auto faults_with = [&](std::array<int, game::item_effect_slot_count> effects, game::item_type type,
+		                             int ammo_sub_type)
+		{
+			item_definition bad;
+			bad.id = fault_item_id;
+			bad.item_name = "self_test_special_fault";
+			bad.equip_position = static_cast<int>(game::equip_position::two_hand);
+			bad.item_type = static_cast<int>(type);
+			bad.ammo_sub_type = ammo_sub_type;
+			bad.is_equippable = true;
+			bad.effect_ids = effects;
+			rig.items.self_test_define(bad);
+			std::string fault;
+			const bool passed = special_items_resolve(rig.items, rig.spells, rig.creatures, fault);
+			bad.effect_ids = {none, none, none, none};
+			rig.items.self_test_define(bad);
+			return !passed && !fault.empty();
+		};
+		constexpr int arrow_sub_type = 1;
+		check(faults_with({strike_effect_id, chill_effect_id, none, none}, weapon, 0) &&
+		          faults_with({day_effect_id, none, none, none}, armor, 0) &&
+		          faults_with({reach_effect_id, none, none, none}, weapon, arrow_sub_type),
+		      "special items S.6: two abilities on one item, a day bonus off a weapon and a reach on a bow are refused");
+		return check.ok();
+	}
+
+} // namespace hb::server
+
+#endif

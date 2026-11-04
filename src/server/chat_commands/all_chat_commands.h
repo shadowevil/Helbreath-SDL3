@@ -1,6 +1,7 @@
 #pragma once
 
 #include "server/chat_commands/chat_command_manager.h"
+#include "server/chat_commands/cmd_ability_ready.h"
 #include "server/chat_commands/cmd_create_item.h"
 #include "server/chat_commands/cmd_forget_spell.h"
 #include "server/chat_commands/cmd_gm.h"
@@ -40,6 +41,7 @@ namespace hb::server::chat_commands
 		manager.add<cmd_learn_spell>(chat_command_id::learn_spell);
 		manager.add<cmd_forget_spell>(chat_command_id::forget_spell);
 		manager.add<cmd_holiday>(chat_command_id::holiday);
+		manager.add<cmd_ability_ready>(chat_command_id::ability_ready);
 	}
 
 } // namespace hb::server::chat_commands

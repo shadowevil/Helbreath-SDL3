@@ -1,7 +1,7 @@
 {
   "id": "HB-0856",
   "summary": "Author the 17 approved 1999 special items in the Item Forge",
-  "status": "user_review",
+  "status": "in_progress",
   "severity": "low",
   "owner_area": "server",
   "target_patch": "backlog",
@@ -11,11 +11,11 @@
   ],
   "author": "pm",
   "created": "2026-11-04T07:44:08Z",
-  "updated": "2026-11-04T07:48:33Z",
+  "updated": "2026-11-04T08:04:11Z",
   "links": {
     "commits": [],
     "files": [],
     "tickets": []
   },
-  "body": "The user approved 17 special items on 2026-11-04: Xelima Blade / Axe / Rapier, Sword of Medusa, Sword of Ice Elemental, Blood Sword / Axe / Rapier, Kloness Blade / Axe / Esterk, Storm Bringer, Dark Executor, Lighting Blade, Demon Slayer, Excaliber, Merien Shield, Merien Plate Mail (one item for the 1999 M/W pair). Research: `.claude/design/plans/special_items_1999.md` (2026-11-04).\n\nAuthor each as an Item Forge proposal with the 1999 dice, defence, absorption, weight and requirements; the special behaviours are their own tickets and stay placeholders here (a comment, no invented effect).\n\nUser decisions 2026-11-04: Blood weapons match 1999 (max HP and HP regen -1/5, no ability); Demon Slayer gets +20% damage against demons; Dark Executor / Lighting Blade follow the in-game day and night clock.\n\n**Done when:** all 17 are proposals in the Forge with 1999 numbers and the art each one uses (or a note naming missing art), ready for the user's review.\n\nSource: PM session with the user, 2026-11-04.\n\n**Forge, 2026-11-04:** 18 drafts added (the scope list holds 18, not 17): Forge docs 0287-0304, 1999 dice, weight, Str (weapons: 1999 speed x 13 as existing weapons; armour: weight / 100), behaviours as notes naming HB-0857..0863. Placeholder art: Xelima x3, Demon Slayer, Merien Plate Mail. Inferred art to confirm: displays 195-199, 204. Merien carries a physical_absorb on-equip effect (45% plate, 33% shield). Awaiting the user's review.\n"
+  "body": "The user approved 17 special items on 2026-11-04: Xelima Blade / Axe / Rapier, Sword of Medusa, Sword of Ice Elemental, Blood Sword / Axe / Rapier, Kloness Blade / Axe / Esterk, Storm Bringer, Dark Executor, Lighting Blade, Demon Slayer, Excaliber, Merien Shield, Merien Plate Mail (one item for the 1999 M/W pair). Research: `.claude/design/plans/special_items_1999.md` (2026-11-04).\n\nAuthor each as an Item Forge proposal with the 1999 dice, defence, absorption, weight and requirements; the special behaviours are their own tickets and stay placeholders here (a comment, no invented effect).\n\nUser decisions 2026-11-04: Blood weapons match 1999 (max HP and HP regen -1/5, no ability); Demon Slayer gets +20% damage against demons; Dark Executor / Lighting Blade follow the in-game day and night clock.\n\n**Done when:** all 17 are proposals in the Forge with 1999 numbers and the art each one uses (or a note naming missing art), ready for the user's review.\n\nSource: PM session with the user, 2026-11-04.\n\n**Forge, 2026-11-04:** 18 drafts added (the scope list holds 18, not 17): Forge docs 0287-0304, 1999 dice, weight, Str (weapons: 1999 speed x 13 as existing weapons; armour: weight / 100), behaviours as notes naming HB-0857..0863. Placeholder art: Xelima x3, Demon Slayer, Merien Plate Mail. Inferred art to confirm: displays 195-199, 204. Merien carries a physical_absorb on-equip effect (45% plate, 33% shield). Awaiting the user's review.\n\n**Art and tint, 2026-11-04 (user, in the Forge):** Xelima Blade / Axe / Rapier use displays 195 / 196 / 197; Blood Sword / Axe / Rapier use the plain sword 9 / axe 17 / rapier 8 tinted colour 20; Merien Plate Mail uses display 149 tinted colour 11 (the user's guess at the tint); Demon Slayer display 201 tinted colour 20 (PM, matching 1999 colour 9 as the Blood weapons). All not dyable. Notes on the drafts updated to match.\n"
 }

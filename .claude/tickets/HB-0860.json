@@ -1,7 +1,7 @@
 {
   "id": "HB-0860",
   "summary": "Day / night damage bonus on the in-game clock (Dark Executor, Lighting Blade)",
-  "status": "open",
+  "status": "in_progress",
   "severity": "low",
   "owner_area": "server",
   "target_patch": "backlog",
@@ -11,7 +11,7 @@
   ],
   "author": "pm",
   "created": "2026-11-04T07:44:09Z",
-  "updated": "2026-11-04T07:44:09Z",
+  "updated": "2026-11-04T08:04:12Z",
   "links": {
     "commits": [],
     "files": [],

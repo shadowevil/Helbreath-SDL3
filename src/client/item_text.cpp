@@ -18,6 +18,7 @@
 #include "shared/util/units.h" // milliseconds_per_second: the poison tick in seconds
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <format>
 #include <functional>
@@ -52,6 +53,9 @@ namespace hb::client::item_text
 				return {};
 			}
 		}
+
+		constexpr double ability_minutes_above_seconds = 90.0; // 1999 (C:27109): over 90 s reads in minutes
+		constexpr double ability_seconds_per_minute = 60.0;
 
 		// a lang.json value template with one number filled in
 		std::string filled(std::string_view key, std::string_view placeholder, std::string_view value)
@@ -400,6 +404,7 @@ namespace hb::client::item_text
 		switch (static_cast<hb::shared::game::item_effect>(kind))
 		{
 		case hb::shared::game::item_effect::magic_damage_penalty:
+		case hb::shared::game::item_effect::max_hp_penalty_percent: // HB-0857
 			return true;
 		default:
 			return false;
@@ -567,7 +572,23 @@ namespace hb::client::item_text
 		std::string text = lang::localized("item.tooltip.effect");
 		lang::inject(text, "{trigger}", trigger);
 		lang::inject(text, "{name}", body);
+		// HB-0857: an ability the wearer switches on names the wait after it (and after the item goes on)
+		if (effect.trigger == static_cast<int>(hb::shared::game::effect_trigger::on_equipped_use) && effect.cooldown_ms > 0)
+		{
+			text += filled("item.effect.cooldown", "{time}",
+			               ability_time_text(static_cast<double>(effect.cooldown_ms) / hb::shared::units::milliseconds_per_second));
+		}
 		return text;
+	}
+
+	std::string ability_time_text(double seconds)
+	{
+		if (seconds > ability_minutes_above_seconds)
+		{
+			return lang::format("special_ability.time_minutes",
+			                    {std::to_string(static_cast<int>(std::ceil(seconds / ability_seconds_per_minute)))});
+		}
+		return lang::format("special_ability.time_seconds", {std::to_string(static_cast<int>(std::ceil(seconds)))});
 	}
 
 	std::string effect_body(const content_cache& content, const hb::shared::net::item_effect_cache_row& effect,
@@ -617,6 +638,19 @@ namespace hb::client::item_text
 			lang::inject(body, status_placeholder,
 			             rich_text::escape(content.localization().resolve(loc::ns_status_effect, status->internal_name,
 			                                                              loc::field_name, status->internal_name)));
+		}
+		// HB-0857: kind 41 names its creature category by the cached 'creature_category.<name>.name', raw until delivered
+		const std::string category_placeholder = rich_text::escape("{category}");
+		if (body.find(category_placeholder) != std::string::npos)
+		{
+			const hb::shared::net::creature_category_cache_row* category =
+				effect.creature_category_id != 0 ? content.creature_category_of(effect.creature_category_id) : nullptr;
+			if (category != nullptr)
+			{
+				lang::inject(body, category_placeholder,
+				             rich_text::escape(content.localization().resolve(loc::ns_creature_category, category->internal_name,
+				                                                              loc::field_name, category->internal_name)));
+			}
 		}
 		lang::inject(body, rich_text::escape("{value_min}"),
 		             filled(value_key, "{n}", std::to_string(effect.value_min)));

@@ -247,6 +247,12 @@
     <ClCompile Include="world_runtime_self_test_god_mode.cpp">
       <Filter>helbreath\self_test</Filter>
     </ClCompile>
+    <ClCompile Include="world_runtime_self_test_special_items.cpp">
+      <Filter>helbreath\self_test</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_special_ability.cpp">
+      <Filter>helbreath\combat</Filter>
+    </ClCompile>
     <ClCompile Include="world_runtime_self_test_revive_jail.cpp">
       <Filter>helbreath\self_test</Filter>
     </ClCompile>
@@ -311,6 +317,9 @@
       <Filter>helbreath\chat\commands\cmd</Filter>
     </ClCompile>
     <ClCompile Include="chat_commands\cmd_god.cpp">
+      <Filter>helbreath\chat\commands\cmd</Filter>
+    </ClCompile>
+    <ClCompile Include="chat_commands\cmd_ability_ready.cpp">
       <Filter>helbreath\chat\commands\cmd</Filter>
     </ClCompile>
     <ClCompile Include="chat_commands\cmd_set_level.cpp">
@@ -705,6 +714,9 @@
       <Filter>helbreath\chat\commands\cmd</Filter>
     </ClInclude>
     <ClInclude Include="chat_commands\cmd_god.h">
+      <Filter>helbreath\chat\commands\cmd</Filter>
+    </ClInclude>
+    <ClInclude Include="chat_commands\cmd_ability_ready.h">
       <Filter>helbreath\chat\commands\cmd</Filter>
     </ClInclude>
     <ClInclude Include="chat_commands\cmd_set_level.h">

@@ -227,6 +227,12 @@ namespace hb::server
 		{
 			throw std::runtime_error(affix_fault);
 		}
+		// HB-0856 S.6: a special item whose ability or weapon effect could never apply is refused at boot.
+		std::string special_fault;
+		if (!special_items_resolve(m_items, m_spells, m_creatures, special_fault))
+		{
+			throw std::runtime_error(special_fault);
+		}
 
 		// The creature save cycle walks the loaded maps in id order; the tick reaches a map's tiles by its id.
 		std::vector<map_identity> loaded = m_maps.loaded_maps();
@@ -927,6 +933,13 @@ namespace hb::server
 			settle_spell_grants(now);
 			// HB-0840: a Critical affix that came off drops the strike pool on the same poll.
 			settle_critical_strikes();
+			// HB-0857 / HB-0860: the worn ability and the Blood max-HP cut follow every worn change on the same poll.
+			settle_special_items(now);
+			if (now - m_last_ability_sweep_seconds >= special_ability_sweep_seconds)
+			{
+				m_last_ability_sweep_seconds = now;
+				sweep_special_abilities(now); // E.1: expiry and ready, about once a second
+			}
 
 			// Casts resolve on the 2 ms poll, so the spell lands as the wind-up animation ends.
 			resolve_pending_casts(now);

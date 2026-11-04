@@ -449,6 +449,13 @@ namespace hb::server
 			m_spells.insert_or_assign(spell.id, std::move(spell));
 		}
 
+		// Adds a synthetic status to this in-memory catalog (HB-0857: a full arrow ward no seeded status gives); the
+		// rig's catalog is its own, so nothing persists.
+		void self_test_install_status(status_effect_definition status)
+		{
+			m_statuses.insert_or_assign(status.id, std::move(status));
+		}
+
 		// Removes a spell from this in-memory catalog by name (HB-0678: the GM click-teleport must work with no
 		// 'teleport' spell loaded); false when none by that name. The rig's catalog is its own, so nothing persists.
 		bool self_test_erase(std::string_view spell_name)

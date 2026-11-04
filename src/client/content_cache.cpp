@@ -562,10 +562,16 @@ namespace hb::client
 	{
 		// the creature templates, keyed by template id (the client resolves a streamed creature from its id)
 		m_creatures.clear();
+		m_creature_categories.clear();
 		const std::vector<std::uint8_t>* bytes = bytes_of(net::cache_resource::creatures);
 		if (bytes == nullptr)
 		{
 			return;
+		}
+		for (net::creature_category_cache_row& category : net::parse_creature_categories_blob(*bytes))
+		{
+			const std::uint16_t category_id = category.id;
+			m_creature_categories.emplace(category_id, std::move(category));
 		}
 		for (net::creature_cache_row& row : net::parse_creatures_blob(*bytes))
 		{
@@ -933,6 +939,12 @@ namespace hb::client
 	{
 		const auto found = m_items.find(item_id);
 		return found != m_items.end() ? &found->second : nullptr;
+	}
+
+	const hb::shared::net::creature_category_cache_row* content_cache::creature_category_of(std::uint16_t category_id) const
+	{
+		const auto found = m_creature_categories.find(category_id);
+		return found != m_creature_categories.end() ? &found->second : nullptr;
 	}
 
 	const hb::shared::net::item_effect_cache_row* content_cache::item_effect_of(std::uint16_t effect_id) const

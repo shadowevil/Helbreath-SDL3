@@ -383,6 +383,13 @@ namespace hb::server
 			           "outside the game; the bag will not be sent until it is back under",
 			           claimed->character_id, session.inventory.size(), hb::shared::net::max_inventory_items);
 		}
+		// HB-0857 E.2: one ability item stays worn, the rest go to the bag (notice 84 once the entry is out); the settle
+		// then starts the kept one's cooldown (cause worn).
+		static_cast<void>(shed_extra_ability_items(session, fixups));
+		session.special_items_stale = true;
+		// HB-0860 E.7: the worn Blood cut is in the maximum the response carries; the restored HP clamps under it
+		recompute_max_pools(session);
+		session.current_hp = std::min(session.current_hp, session.max_hp);
 		// HB-0840 E.6: the bag (and its worn Critical affix) is known, so the stored count clamps to the full cap now.
 		invalidate_combat_profile(session);
 		const int critical_cap = critical_strike_cap(session);
@@ -827,6 +834,10 @@ namespace hb::server
 			break;
 		case message_id::brew_cancel_request:
 			route_request<brew_cancel_request, &world_runtime::handle_brew_cancel>(session, incoming);
+			break;
+		case message_id::special_ability_request: // HB-0857
+			route_timed_request<special_ability_request, &world_runtime::handle_special_ability_request>(session,
+			                                                                                             incoming, now);
 			break;
 		case message_id::fishing_cast_request:
 			route_timed_request<fishing_cast_request, &world_runtime::handle_fishing_cast>(session, incoming, now);

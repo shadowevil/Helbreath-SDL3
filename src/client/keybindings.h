@@ -49,6 +49,7 @@ namespace hb::client
 		minimap_zoom_in,
 		minimap_zoom_out,
 		fishing_strike, // HB-0715: strike the own bobber
+		special_ability, // HB-0857: switch on the worn item's special ability
 #ifdef DEF_CLAUDE_TESTING
 		debug_camera_zoom,
 		debug_grid,

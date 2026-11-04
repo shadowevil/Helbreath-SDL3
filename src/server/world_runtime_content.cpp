@@ -583,6 +583,17 @@ namespace hb::server
 					}
 				}
 			}
+			if (wears)
+			{
+				// HB-0857 E.2: a reload that makes a second worn item an ability item sheds it to the bag
+				write_unit shed_unit = atomic_unit(unit_equip);
+				if (shed_extra_ability_items(session, shed_unit) > 0)
+				{
+					enqueue_player_unit(session.character_id, std::move(shed_unit));
+					changed = true;
+				}
+				session.special_items_stale = true; // a changed ability row restarts its cooldown (settle_special_items)
+			}
 			if (changed)
 			{
 				send_inventory_snapshot(session);

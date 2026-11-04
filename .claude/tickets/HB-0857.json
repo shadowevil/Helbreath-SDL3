@@ -1,7 +1,7 @@
 {
   "id": "HB-0857",
   "summary": "Special ability: Page Up activation, 60 s active, 1200 s cooldown (1999 SA types)",
-  "status": "open",
+  "status": "in_progress",
   "severity": "medium",
   "owner_area": "server",
   "target_patch": "backlog",
@@ -12,11 +12,11 @@
   ],
   "author": "pm",
   "created": "2026-11-04T07:44:08Z",
-  "updated": "2026-11-04T07:44:08Z",
+  "updated": "2026-11-04T08:04:11Z",
   "links": {
     "commits": [],
     "files": [],
     "tickets": []
   },
-  "body": "1999 items with a special ability (Xelima, Medusa, Ice Elemental weapons; Merien shield and plate) switch it on with Page Up for the item's special value in seconds (60), then a 1200 s cooldown that also starts on equip. Types used by the approved items: 1 hits deal at least half the target's current HP (players only), 2 freeze 30 s, 3 paralyze 10 s, 50 a player hitting the wearer loses all weapon durability, 52 untouchable (no damage from players). Research: `.claude/design/plans/special_items_1999.md` (2026-11-04). Related: HB-0842 (an Activate Special Item hotkey).\n\n**Done when:** a bound key activates the equipped item's ability, the duration and cooldown run as 1999, and each of the five types is self-tested.\n\nSource: PM session with the user, 2026-11-04."
+  "body": "1999 items with a special ability (Xelima, Medusa, Ice Elemental weapons; Merien shield and plate) switch it on with Page Up for the item's special value in seconds (60), then a 1200 s cooldown that also starts on equip. Types used by the approved items: 1 hits deal at least half the target's current HP (players only), 2 freeze 30 s, 3 paralyze 10 s, 50 a player hitting the wearer loses all weapon durability, 52 untouchable (no damage from players). Research: `.claude/design/plans/special_items_1999.md` (2026-11-04). Related: HB-0842 (an Activate Special Item hotkey).\n\n**Done when:** a bound key activates the equipped item's ability, the duration and cooldown run as 1999, and each of the five types is self-tested.\n\nSource: PM session with the user, 2026-11-04.\n\n**Key, 2026-11-04 (user):** the activation key is Home (user: \"the original game was the home key\"). The frozen source reads VK 33 (Page Up, C:25405); the user's memory wins as an explicit ruling. Work started overnight 2026-11-04 with the user's go-ahead (\"mostly the effects and special on attack and activation key\").\n"
 }

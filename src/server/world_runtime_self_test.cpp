@@ -2298,6 +2298,8 @@ namespace hb::server
 		arrow_row.required_int = probe_int;
 		arrow_row.required_mag = probe_mag;
 		arrow_row.damage_dice = probe_dice;
+		constexpr std::uint8_t probe_glow = static_cast<std::uint8_t>(game::item_glow::green); // HB-0858
+		arrow_row.glow = probe_glow;
 		net::item_catalog_cache arrow_catalog;
 		arrow_catalog.items.push_back(arrow_row);
 		const std::vector<std::uint8_t> blob = net::serialize_items_blob(arrow_catalog);
@@ -2309,14 +2311,17 @@ namespace hb::server
 		// five u8 requirements (level, str, dex, spi, agi)
 		// HB-0775 round 2 appended u8 vit, int, mag after agi (fixed row 55 -> 58 bytes): eight requirement bytes in all
 		constexpr std::size_t requirement_bytes = 8 * sizeof(std::uint8_t);
-		// HB-0840 G.6 appended the u8 damage_dice after mag, the row's last byte
+		// HB-0840 G.6 appended the u8 damage_dice after mag; HB-0858 the u8 glow after it, the row's last byte
 		constexpr std::size_t damage_dice_bytes = sizeof(std::uint8_t);
-		constexpr std::size_t item_row_fixed_bytes = 50 + requirement_bytes + damage_dice_bytes;
+		constexpr std::size_t glow_bytes = sizeof(std::uint8_t);
+		constexpr std::size_t item_row_fixed_bytes = 50 + requirement_bytes + damage_dice_bytes + glow_bytes;
 		const std::size_t expected_blob_bytes =
 			3 * sizeof(std::uint16_t) + item_row_fixed_bytes + arrow_row.item_name.size();
-		// from the end: the set count, damage_dice, the eight requirements, block_chance, profession_id, is_dyable,
-		// bind_type, is_unique, unique_equipped_limit, mastery_id, faction_restriction, color_id, then ammo_sub_type
-		constexpr std::size_t damage_dice_from_end = sizeof(std::uint16_t) + sizeof(std::uint8_t);
+		// from the end: the set count, glow, damage_dice, the eight requirements, block_chance, profession_id,
+		// is_dyable, bind_type, is_unique, unique_equipped_limit, mastery_id, faction_restriction, color_id, then
+		// ammo_sub_type
+		constexpr std::size_t glow_from_end = sizeof(std::uint16_t) + sizeof(std::uint8_t);
+		constexpr std::size_t damage_dice_from_end = glow_from_end + glow_bytes;
 		constexpr std::size_t required_mag_from_end = damage_dice_from_end + damage_dice_bytes;
 		constexpr std::size_t required_agi_from_end = required_mag_from_end + 3 * sizeof(std::uint8_t); // vit, int, mag follow
 		constexpr std::size_t required_level_from_end = required_mag_from_end + requirement_bytes - sizeof(std::uint8_t);
@@ -2349,11 +2354,13 @@ namespace hb::server
 		          blob[blob.size() - required_mag_from_end] == probe_mag &&
 		          parsed.front().required_vit == probe_vit && parsed.front().required_int == probe_int &&
 		          parsed.front().required_mag == probe_mag && blob[blob.size() - damage_dice_from_end] == probe_dice &&
-		          parsed.front().damage_dice == probe_dice,
+		          parsed.front().damage_dice == probe_dice && blob[blob.size() - glow_from_end] == probe_glow &&
+		          parsed.front().glow == probe_glow,
 		      std::format("ranged wire: the item row ends in ammo_sub_type, color_id, faction_restriction, mastery_id, the binding fields, "
 		                  "is_dyable, the u16 profession_id (HB-0750), the u8 block_chance (HB-0770) and the eight u8 "
 		                  "requirements level / str / dex / spi / agi / vit / int / mag (HB-0775), then the u8 "
-		                  "damage_dice (HB-0840 G.6), {} bytes for one arrow row and no sets (got {})",
+		                  "damage_dice (HB-0840 G.6) and the u8 glow (HB-0858), {} bytes for one arrow row and no sets "
+		                  "(got {})",
 		                  expected_blob_bytes, blob.size()));
 		// the set section round-trips: a set naming two pieces, one shared with another set
 		constexpr std::uint16_t first_set_id = 1;

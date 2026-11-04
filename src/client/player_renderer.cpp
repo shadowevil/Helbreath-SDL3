@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <functional>
 #include <map>
 #include <optional>
@@ -28,6 +29,44 @@ namespace hb::client
 {
 
 	namespace game = hb::shared::game;
+
+	namespace
+	{
+		// HB-0858: a special item's pulse. 1999 stepped a 0..25 level once per screen update and lit the weapon's
+		// second additive pass with it as a 5-bit channel; here one step is glow_step_ms of wall time, up then down.
+		constexpr std::int64_t glow_step_ms = 40;     // one 1999 screen update (derived: ~25 updates a second)
+		constexpr int glow_peak_level = 25;           // the 1999 draw-flag ceiling
+		constexpr int glow_channel_levels = 31;       // 1999's 5-bit channel: level / 31 of full
+		constexpr int glow_channel_full = 255;        // an 8-bit channel at full
+
+		// The additive tint for a glow code at this moment (a 0..25..0 triangle), or nullopt for no glow.
+		[[nodiscard]] std::optional<color> glow_pulse_color(std::uint8_t glow)
+		{
+			if (glow == static_cast<std::uint8_t>(game::item_glow::none) ||
+			    glow > static_cast<std::uint8_t>(game::item_glow_last))
+			{
+				return std::nullopt;
+			}
+			const std::int64_t now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+			    std::chrono::steady_clock::now().time_since_epoch()).count();
+			const int period_steps = glow_peak_level * 2;
+			const int step = static_cast<int>((now_ms / glow_step_ms) % period_steps);
+			const int level = step <= glow_peak_level ? step : period_steps - step;
+			const auto channel = static_cast<std::uint8_t>(level * glow_channel_full / glow_channel_levels);
+			const std::uint8_t none = 0;
+			switch (static_cast<game::item_glow>(glow))
+			{
+			case game::item_glow::red:
+				return color{channel, none, none, entity_opaque_alpha};
+			case game::item_glow::green:
+				return color{none, channel, none, entity_opaque_alpha};
+			case game::item_glow::blue:
+				return color{none, none, channel, entity_opaque_alpha};
+			default:
+				return std::nullopt;
+			}
+		}
+	} // namespace
 
 	player_renderer::player_renderer(renderer& target, const asset_archives& archives)
 		: m_target(target), m_archives(archives)
@@ -316,6 +355,14 @@ namespace hb::client
 		{
 			// right after this piece, so the next piece's opaque blit covers it; deliberately not scaled by alpha
 			art->draw_tinted_additive(m_target, art_frame, x, y, *modulate);
+		}
+		// HB-0858: the special item's pulse, the piece's own frame again additive; a fading corpse does not glow
+		if (alpha == entity_opaque_alpha)
+		{
+			if (const std::optional<color> pulse = glow_pulse_color(piece.glow); pulse.has_value())
+			{
+				art->draw_tinted_additive(m_target, art_frame, x, y, *pulse);
+			}
 		}
 	}
 

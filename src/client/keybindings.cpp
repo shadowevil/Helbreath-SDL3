@@ -131,6 +131,9 @@ namespace hb::client
 		     section_combat, plain(key_code::ctrl)},
 			{input_action::critical_strike, on_hold, "critical_strike", "hotkeys.action_critical_strike",
 		     section_combat, plain(key_code::alt)},
+			// HB-0857: 1999's source key (VK 33) rather than Home, which is safe mode here
+			{input_action::special_ability, on_release, "special_ability", "hotkeys.action_special_ability",
+		     section_combat, plain(key_code::page_up)},
 			{input_action::health_potion, on_release, "health_potion", "hotkeys.action_health_potion",
 		     section_potions, plain(key_code::q)},
 			{input_action::mana_potion, on_release, "mana_potion", "hotkeys.action_mana_potion", section_potions,

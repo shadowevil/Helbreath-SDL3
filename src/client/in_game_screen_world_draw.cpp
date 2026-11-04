@@ -1341,8 +1341,12 @@ namespace hb::client
 			const item_catalog::item_display* display = item_catalog::get(eq.display_id);
 			if (display != nullptr && !display->model.empty())
 			{
+				// HB-0858: the own gear reads the items cache (W.4); a remote piece carries the wire's worn_glow
+				const hb::shared::net::item_cache_row* definition =
+				    eq.item_id > 0 ? m_context.content.item_of(static_cast<std::uint16_t>(eq.item_id)) : nullptr;
 				worn.push_back(equipped_visual{display->model, eq.worn_slot, eq.display_id,
-				                               item_art::color_of_piece(m_context.content, eq.item_id, eq.color_id)});
+				                               item_art::color_of_piece(m_context.content, eq.item_id, eq.color_id),
+				                               definition != nullptr ? definition->glow : eq.glow});
 			}
 		}
 		return worn;

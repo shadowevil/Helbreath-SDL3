@@ -190,9 +190,9 @@ namespace hb::server
 				}
 				worn = true;
 				// Worn only into a free slot the item may take: nothing already worn is displaced. handle_equip's gates
-				// apply (slot clash, sex, faction, wear limit, soulbound_on_equip) except the item_before_equip script
-				// hook and the broken gate: this runs at entry before the player is in the world, and a new item is
-				// never broken.
+				// apply (slot clash, sex, faction, wear limit, one ability item, soulbound_on_equip) except the
+				// item_before_equip script hook and the broken gate: this runs at entry before the player is in the
+				// world, and a new item is never broken.
 				const auto position = static_cast<game::equip_position>(item.def->equip_position);
 				const game::equip_position target =
 					position == game::equip_position::none ? game::equip_position::none
@@ -211,7 +211,8 @@ namespace hb::server
 					                               static_cast<game::equip_position>(other.worn_slot), other_sub_type);
 				});
 				if (!slot_free || !game::sex_can_wear(item.def->sex_restriction, session.entity.look().sex) ||
-				    !item_serves_faction(session, *item.def) || !item_may_wear_another(session, *item.def))
+				    !item_serves_faction(session, *item.def) || !item_may_wear_another(session, *item.def) ||
+				    !item_may_wear_ability(session, *item.def, owned.guid, target, item.def->item_sub_type))
 				{
 					log::warning("paths: character {} could not wear '{}' from archetype '{}' - left in the bag",
 					             session.character_id, item.def->item_name, set.internal_name);
@@ -220,6 +221,7 @@ namespace hb::server
 				owned.location = location_equipped;
 				owned.worn_slot = static_cast<std::uint8_t>(target);
 				session.grants_stale = true; // a granting starter item grants its spell (HB-0643)
+				session.special_items_stale = true; // HB-0857 / HB-0860: the settle starts its cooldown and re-cuts max HP
 				unit.ops.push_back(item_row_update(owned.guid, {{"location", static_cast<std::int64_t>(location_equipped)},
 				                                                {"worn_slot", static_cast<std::int64_t>(target)},
 				                                                {"last_updated", stamp}}));

@@ -93,6 +93,29 @@ namespace hb::shared::schema::models
 			}
 
 			{
+				// HB-0856: a named group of creatures an item bonus can target (item_effects.creature_category_id).
+				table_builder t("creature_categories");
+				t.integer("id").key().check("id >= 1");
+				t.text("internal_name")
+					.unique()
+					.max_length(authored_name_max_length)
+					.check("internal_name = lower(internal_name)");
+				model.add_table(t.take());
+			}
+
+			{
+				// HB-0856: which creatures are in a category. Removing a category drops its memberships.
+				table_builder t("creature_category_members");
+				t.integer("category_id").key();
+				t.integer("creature_id").key();
+				t.references("category_id", "creature_categories", "id", schemata::ReferentialAction::cascade);
+				t.references("creature_id", "creatures", "id", schemata::ReferentialAction::no_action);
+				// creature_id is second in the primary key, so its foreign key needs an index of its own.
+				t.index("idx_creature_category_members_creature_id", {"creature_id"});
+				model.add_table(t.take());
+			}
+
+			{
 				// HB-0840: a named list of affixes an item rolls from (items.affix_store_id).
 				table_builder t("affix_stores");
 				t.integer("id").key().check("id >= 1");
@@ -568,6 +591,9 @@ namespace hb::shared::schema::models
 				// retiring the old range so the database drops it.
 				t.integer("kind").check(std::format("kind BETWEEN {} AND {}", static_cast<int>(game::item_effect::heal),
 				                                    static_cast<int>(game::item_effect_last)));
+				// The range before the special-item kinds 34..42 (HB-0856).
+				t.retire_check(std::format("kind BETWEEN {} AND {}", static_cast<int>(game::item_effect::heal),
+				                           static_cast<int>(game::item_effect::physical_absorb_location)));
 				// The range before weapon_damage_dice_sides and physical_absorb_location (HB-0840 G.6, G.7).
 				t.retire_check(std::format("kind BETWEEN {} AND {}", static_cast<int>(game::item_effect::heal),
 				                           static_cast<int>(game::item_effect::durability_percent)));
@@ -644,6 +670,10 @@ namespace hb::shared::schema::models
 				t.integer("recipe_id").null().check("recipe_id >= 1");
 				t.references("recipe_id", "recipes", "id", schemata::ReferentialAction::no_action);
 				t.index("idx_item_effects_recipe_id", {"recipe_id"});
+				// damage_percent_vs_category: the creature category the bonus applies to (HB-0856).
+				t.integer("creature_category_id").null().check("creature_category_id >= 1");
+				t.references("creature_category_id", "creature_categories", "id", schemata::ReferentialAction::no_action);
+				t.index("idx_item_effects_creature_category_id", {"creature_category_id"});
 				// A real range for the kinds that have one; the kinds above keep it 0.
 				t.integer("value_min").defaults("0");
 				t.integer("value_max").defaults("0");
@@ -654,7 +684,8 @@ namespace hb::shared::schema::models
 					.check("proc_chance BETWEEN 0 AND 1");
 				t.table_check("ck_item_effects_proc_chance_on_attack",
 				              std::format("proc_chance = 1 OR trigger_type = {}", static_cast<int>(game::effect_trigger::on_attack)));
-				t.integer("cooldown_ms").defaults("0");
+				// Also the wait after a special ability ends (trigger on_equipped_use, HB-0856).
+				t.integer("cooldown_ms").defaults("0").check("cooldown_ms >= 0");
 				// Mana a cast_on_attack proc spends; 0 is free, and no other kind spends any (HB-0630).
 				t.integer("mana_cost").defaults("0").check("mana_cost >= 0");
 				t.table_check("ck_item_effects_mana_cost_cast_on_attack",
@@ -670,12 +701,19 @@ namespace hb::shared::schema::models
 				t.retire_check("ck_item_effects_status_kind");
 				// A row with a named parameter keeps no range (0, 0); every other row has a real one (max >= min); poison_on_hit
 				// names its status and still rolls value_min..value_max per tick, from at least 1.
-				t.table_check("ck_item_effects_value_range_named",
+				// Restated under a new name for the special-item kinds (HB-0856): the category joins the named columns, and
+				// ability_status_on_hit and damage_percent_vs_category carry one fixed value beside theirs.
+				t.retire_check("ck_item_effects_value_range_named");
+				t.table_check("ck_item_effects_value_range_by_kind",
 				              std::format("(spell_id IS NULL AND pet_id IS NULL AND color_id IS NULL AND gameobject_id IS NULL"
-				                          " AND status_effect_id IS NULL AND recipe_id IS NULL AND value_max >= value_min)"
+				                          " AND status_effect_id IS NULL AND recipe_id IS NULL AND creature_category_id IS NULL"
+				                          " AND value_max >= value_min)"
 				                          " OR (value_min = 0 AND value_max = 0)"
-				                          " OR (kind = {} AND value_min >= 1 AND value_max >= value_min)",
-				                          static_cast<int>(game::item_effect::poison_on_hit)));
+				                          " OR (kind = {} AND value_min >= 1 AND value_max >= value_min)"
+				                          " OR (kind IN ({}, {}) AND value_min = value_max AND value_min >= 1)",
+				                          static_cast<int>(game::item_effect::poison_on_hit),
+				                          static_cast<int>(game::item_effect::ability_status_on_hit),
+				                          static_cast<int>(game::item_effect::damage_percent_vs_category)));
 				// cast_on_self, cast_on_attack, grants_spell_while_equipped
 				t.table_check("ck_item_effects_spell_kinds",
 				              std::format("(spell_id IS NOT NULL) = (kind IN ({}, {}, {}))",
@@ -697,15 +735,41 @@ namespace hb::shared::schema::models
 				t.table_check("ck_item_effects_lifetime_required",
 				              std::format("kind <> {} OR lifetime_seconds IS NOT NULL",
 				                          static_cast<int>(game::item_effect::places_gameobject)));
+				// The four special abilities state how long they stay on (HB-0856).
 				t.table_check("ck_item_effects_lifetime_allowed",
-				              std::format("lifetime_seconds IS NULL OR kind IN ({}, {})",
+				              std::format("lifetime_seconds IS NULL OR kind IN ({}, {}) OR kind BETWEEN {} AND {}",
 				                          static_cast<int>(game::item_effect::places_gameobject),
-				                          static_cast<int>(game::item_effect::poison_on_hit)));
-				// remove_status: the status removed. poison_on_hit: the status applied.
+				                          static_cast<int>(game::item_effect::poison_on_hit),
+				                          static_cast<int>(game::item_effect::ability_half_health_strike),
+				                          static_cast<int>(game::item_effect::ability_untouchable)));
+				// remove_status: the status removed. poison_on_hit and ability_status_on_hit: the status applied.
 				t.table_check("ck_item_effects_status_kinds",
-				              std::format("(status_effect_id IS NOT NULL) = (kind IN ({}, {}))",
+				              std::format("(status_effect_id IS NOT NULL) = (kind IN ({}, {}, {}))",
 				                          static_cast<int>(game::item_effect::remove_status),
-				                          static_cast<int>(game::item_effect::poison_on_hit)));
+				                          static_cast<int>(game::item_effect::poison_on_hit),
+				                          static_cast<int>(game::item_effect::ability_status_on_hit)));
+				t.table_check("ck_item_effects_category_kind",
+				              std::format("(creature_category_id IS NOT NULL) = (kind = {})",
+				                          static_cast<int>(game::item_effect::damage_percent_vs_category)));
+				// The abilities (kinds 34..37) are the on_equipped_use rows, and every on_equipped_use row states its timing.
+				t.table_check("ck_item_effects_ability_trigger",
+				              std::format("(kind BETWEEN {} AND {}) = (trigger_type = {})",
+				                          static_cast<int>(game::item_effect::ability_half_health_strike),
+				                          static_cast<int>(game::item_effect::ability_untouchable),
+				                          static_cast<int>(game::effect_trigger::on_equipped_use)));
+				t.table_check("ck_item_effects_ability_timing",
+				              std::format("trigger_type <> {} OR (lifetime_seconds IS NOT NULL AND cooldown_ms >= 1)",
+				                          static_cast<int>(game::effect_trigger::on_equipped_use)));
+				// The always-on special kinds (38..42): on_equip, one fixed value, bounded per kind.
+				t.table_check("ck_item_effects_equip_values",
+				              std::format("kind NOT BETWEEN {0} AND {1} OR (trigger_type = {2} AND value_min = value_max"
+				                          " AND value_min >= 1 AND (kind <> {0} OR value_min <= {3})"
+				                          " AND (kind <> {1} OR value_min BETWEEN {4} AND {5}))",
+				                          static_cast<int>(game::item_effect::max_hp_penalty_percent),
+				                          static_cast<int>(game::item_effect::melee_reach_tiles),
+				                          static_cast<int>(game::effect_trigger::on_equip),
+				                          game::max_hp_penalty_percent_max, game::melee_reach_tiles_min,
+				                          game::melee_reach_tiles_max));
 				t.table_check("ck_item_effects_recipe_kind",
 				              std::format("(recipe_id IS NOT NULL) = (kind = {})",
 				                          static_cast<int>(game::item_effect::learn_recipe)));
@@ -815,6 +879,9 @@ namespace hb::shared::schema::models
 				// The item's own fixed tint: an appearance_colors id of usage `item`; 0 = the art as drawn (HB-0450). Not a
 				// foreign key: 0 is a real state no row can hold, and the usage is implied. The server refuses boot on a bad id.
 				t.integer("color_id").defaults("0").check("color_id >= 0");
+				// The worn piece's world-sprite pulse, game::item_glow: 0 none, 1 red, 2 green, 3 blue (HB-0856).
+				t.small_unsigned("glow").defaults("0").check(
+					std::format("glow BETWEEN 0 AND {}", static_cast<int>(game::item_glow_last)));
 				t.integer("equip_position").defaults("0");
 				t.integer("material_type").defaults("0");
 				t.integer("item_type").defaults("0");

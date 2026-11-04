@@ -351,6 +351,28 @@ namespace hb::shared::net
 			}
 		}
 
+		// HB-0858 W.5: one game::item_glow per worn piece, a u8 count then u8 each; clamped to max_worn_items both ends.
+		void write_worn_glow(payload_writer& writer, const std::vector<std::uint8_t>& glow)
+		{
+			const std::size_t count = std::min(glow.size(), max_worn_items);
+			writer.write_u8(static_cast<std::uint8_t>(count));
+			for (std::size_t i = 0; i < count; ++i)
+			{
+				writer.write_u8(glow[i]);
+			}
+		}
+
+		void read_worn_glow(payload_reader& reader, std::vector<std::uint8_t>& glow)
+		{
+			const std::size_t count = std::min<std::size_t>(reader.read_u8(), max_worn_items);
+			glow.clear();
+			glow.reserve(count);
+			for (std::size_t i = 0; i < count; ++i)
+			{
+				glow.push_back(reader.read_u8());
+			}
+		}
+
 		// One script subtitle line, 6 bytes (HB-0395): shared by entity_appeared and entity_subtitle_changed.
 		void write_subtitle_line(payload_writer& writer, const subtitle_line& line)
 		{
@@ -3250,6 +3272,41 @@ namespace hb::shared::net
 		});
 	}
 
+	message special_ability_request::serialize() const
+	{
+		payload_writer writer(id);
+		return writer.take();
+	}
+
+	std::optional<special_ability_request> special_ability_request::deserialize(const message& received)
+	{
+		return read_exact_message<special_ability_request>(received, [](payload_reader&, auto&) { return true; });
+	}
+
+	message special_ability_state::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_u8(static_cast<std::uint8_t>(phase));
+		writer.write_u8(static_cast<std::uint8_t>(cause));
+		writer.write_u16(effect_id);
+		writer.write_u16(item_id);
+		writer.write_u32(remaining_ms);
+		return writer.take();
+	}
+
+	std::optional<special_ability_state> special_ability_state::deserialize(const message& received)
+	{
+		return read_exact_message<special_ability_state>(received, [](payload_reader& reader, auto& value)
+		{
+			value.phase = static_cast<special_ability_phase>(reader.read_u8());
+			value.cause = static_cast<special_ability_cause>(reader.read_u8());
+			value.effect_id = reader.read_u16();
+			value.item_id = reader.read_u16();
+			value.remaining_ms = reader.read_u32();
+			return true;
+		});
+	}
+
 	message mail_unread::serialize() const
 	{
 		payload_writer writer(id);
@@ -4289,6 +4346,8 @@ namespace hb::shared::net
 			writer.write_u16(row.proc_chance); // appended (HB-0840 F.9)
 			writer.write_i32(row.lifetime_seconds);
 			writer.write_u16(row.status_effect_id);
+			writer.write_u32(row.cooldown_ms); // appended (HB-0857 W.3)
+			writer.write_u16(row.creature_category_id);
 		}
 		const std::size_t count = std::min(catalog.items.size(), max_cache_rows);
 		writer.write_u16(static_cast<std::uint16_t>(count));
@@ -4333,6 +4392,7 @@ namespace hb::shared::net
 			writer.write_u8(row.required_int);
 			writer.write_u8(row.required_mag);
 			writer.write_u8(row.damage_dice); // appended (HB-0840 G.6)
+			writer.write_u8(row.glow);        // appended (HB-0858 W.4)
 		}
 		const std::size_t set_count = std::min(catalog.sets.size(), max_cache_rows);
 		writer.write_u16(static_cast<std::uint16_t>(set_count));
@@ -4372,6 +4432,8 @@ namespace hb::shared::net
 			row.proc_chance = reader.read_u16(); // appended (HB-0840 F.9)
 			row.lifetime_seconds = reader.read_i32();
 			row.status_effect_id = reader.read_u16();
+			row.cooldown_ms = reader.read_u32(); // appended (HB-0857 W.3)
+			row.creature_category_id = reader.read_u16();
 			catalog.effects.push_back(row);
 		}
 		const std::size_t count = std::min<std::size_t>(reader.read_u16(), max_cache_rows);
@@ -4417,6 +4479,7 @@ namespace hb::shared::net
 			row.required_int = reader.read_u8();
 			row.required_mag = reader.read_u8();
 			row.damage_dice = reader.read_u8(); // HB-0840 G.6
+			row.glow = reader.read_u8();        // HB-0858 W.4
 			catalog.items.push_back(std::move(row));
 		}
 		const std::size_t set_count = std::min<std::size_t>(reader.read_u16(), max_cache_rows);
@@ -4445,7 +4508,8 @@ namespace hb::shared::net
 		return catalog;
 	}
 
-	std::vector<std::uint8_t> serialize_creatures_blob(const std::vector<creature_cache_row>& rows)
+	std::vector<std::uint8_t> serialize_creatures_blob(const std::vector<creature_cache_row>& rows,
+	                                                   const std::vector<creature_category_cache_row>& categories)
 	{
 		payload_writer writer; // framing-free
 		const std::size_t count = std::min(rows.size(), max_cache_rows);
@@ -4457,29 +4521,67 @@ namespace hb::shared::net
 			writer.write_string(rows[i].internal_name);
 			writer.write_u16(rows[i].walk_ms);
 		}
+		const std::size_t category_count = std::min(categories.size(), max_cache_rows); // appended (HB-0862 W.6)
+		writer.write_u16(static_cast<std::uint16_t>(category_count));
+		for (std::size_t i = 0; i < category_count; ++i)
+		{
+			writer.write_u16(categories[i].id);
+			writer.write_string(categories[i].internal_name);
+		}
 		return writer.take_bytes();
+	}
+
+	namespace
+	{
+		// The creatures blob's template section, shared by both parses (the category section follows it).
+		std::vector<creature_cache_row> read_creature_rows(payload_reader& reader)
+		{
+			std::vector<creature_cache_row> rows;
+			const std::size_t count = std::min<std::size_t>(reader.read_u16(), max_cache_rows);
+			rows.reserve(count);
+			for (std::size_t i = 0; i < count; ++i)
+			{
+				creature_cache_row row;
+				row.id = reader.read_u16();
+				row.display_id = reader.read_u16();
+				row.internal_name = reader.read_string();
+				row.walk_ms = reader.read_u16();
+				rows.push_back(std::move(row));
+			}
+			return rows;
+		}
 	}
 
 	std::vector<creature_cache_row> parse_creatures_blob(std::span<const std::uint8_t> bytes)
 	{
-		std::vector<creature_cache_row> rows;
 		payload_reader reader(bytes);
-		const std::size_t count = std::min<std::size_t>(reader.read_u16(), max_cache_rows);
-		rows.reserve(count);
-		for (std::size_t i = 0; i < count; ++i)
-		{
-			creature_cache_row row;
-			row.id = reader.read_u16();
-			row.display_id = reader.read_u16();
-			row.internal_name = reader.read_string();
-			row.walk_ms = reader.read_u16();
-			rows.push_back(std::move(row));
-		}
+		std::vector<creature_cache_row> rows = read_creature_rows(reader);
 		if (!reader.is_valid())
 		{
 			return {}; // corrupt blob -> no creature defs (creatures fall back to display_id-only resolution)
 		}
 		return rows;
+	}
+
+	std::vector<creature_category_cache_row> parse_creature_categories_blob(std::span<const std::uint8_t> bytes)
+	{
+		payload_reader reader(bytes);
+		static_cast<void>(read_creature_rows(reader));
+		std::vector<creature_category_cache_row> categories;
+		const std::size_t count = std::min<std::size_t>(reader.read_u16(), max_cache_rows);
+		categories.reserve(count);
+		for (std::size_t i = 0; i < count; ++i)
+		{
+			creature_category_cache_row row;
+			row.id = reader.read_u16();
+			row.internal_name = reader.read_string();
+			categories.push_back(std::move(row));
+		}
+		if (!reader.is_valid())
+		{
+			return {}; // corrupt blob -> no categories (a kind 41 tooltip shows the raw placeholder)
+		}
+		return categories;
 	}
 
 	std::vector<std::uint8_t> serialize_map_roster_blob(const std::vector<map_roster_cache_row>& rows)
@@ -5739,6 +5841,7 @@ namespace hb::shared::net
 		writer.write_u32(summon_remaining_ms);
 		writer.write_u8(worn_set_visual); // appended (HB-0465): the persistent set visual
 		writer.write_u8(gm_mode);         // appended (HB-0479)
+		write_worn_glow(writer, worn_glow); // appended last (HB-0858)
 		return writer.take();
 	}
 
@@ -5775,6 +5878,7 @@ namespace hb::shared::net
 			value.summon_remaining_ms = reader.read_u32();
 			value.worn_set_visual = reader.read_u8();
 			value.gm_mode = reader.read_u8();
+			read_worn_glow(reader, value.worn_glow);
 		});
 	}
 
@@ -5837,6 +5941,7 @@ namespace hb::shared::net
 		writer.write_u32(object_id);
 		write_worn(writer, worn);
 		writer.write_u8(worn_set_visual); // appended (HB-0465)
+		write_worn_glow(writer, worn_glow); // appended last (HB-0858)
 		return writer.take();
 	}
 
@@ -5847,6 +5952,7 @@ namespace hb::shared::net
 			value.object_id = reader.read_u32();
 			read_worn(reader, value.worn);
 			value.worn_set_visual = reader.read_u8();
+			read_worn_glow(reader, value.worn_glow);
 		});
 	}
 

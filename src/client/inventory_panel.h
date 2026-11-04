@@ -57,6 +57,8 @@ namespace hb::client
 		int item_id = 0;
 		// HB-0475 / HB-0597: this copy's tint off the wire (a worn piece, or a dyed bag item); 0 = item_id's row
 		std::uint16_t color_id = 0;
+		// HB-0858: a REMOTE player's worn piece glow off the wire (game::item_glow); the own gear reads the items cache
+		std::uint8_t glow = 0;
 		// HB-0840: this copy's affix (affixes cache id; 0 = none). Its name, tint and tooltip line resolve from the
 		// cache at draw time (item_text::instance_name, item_art::color_of_copy), so a late cache corrects itself.
 		int affix_id = 0;

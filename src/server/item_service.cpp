@@ -47,6 +47,14 @@ namespace hb::server
 			def.item_name = items_columns.text(row, "item_name");
 			def.display_id = static_cast<int>(items_columns.integer(row, "display_id"));
 			def.color_id = static_cast<int>(items_columns.integer(row, "color_id"));
+			// HB-0858 (S.6): the CHECK holds 0..item_glow_last; anything else is logged and read as none
+			def.glow = static_cast<int>(items_columns.integer(row, "glow"));
+			if (def.glow < 0 || def.glow > static_cast<int>(game::item_glow_last))
+			{
+				m_report.fault("item '{}' has glow {}, outside 0..{} - read as none", def.item_name, def.glow,
+				               static_cast<int>(game::item_glow_last));
+				def.glow = static_cast<int>(game::item_glow::none);
+			}
 			def.is_dyable = items_columns.integer(row, "is_dyable") != 0;
 			def.equip_position = static_cast<int>(items_columns.integer(row, "equip_position"));
 			def.material_type = static_cast<int>(items_columns.integer(row, "material_type"));
@@ -141,6 +149,7 @@ namespace hb::server
 			eff.lifetime_seconds = static_cast<int>(item_effects_columns.integer(row, "lifetime_seconds"));
 			eff.status_effect_id = static_cast<int>(item_effects_columns.integer(row, "status_effect_id")); // HB-0834
 			eff.recipe_id = static_cast<int>(item_effects_columns.integer(row, "recipe_id"));               // HB-0834
+			eff.creature_category_id = static_cast<int>(item_effects_columns.integer(row, "creature_category_id"));
 			eff.cooldown_ms = static_cast<int>(item_effects_columns.integer(row, "cooldown_ms"));
 			// A BIGINT checked >= 0; clamped into int so the mana math never overflows.
 			eff.mana_cost = static_cast<int>(std::clamp<std::int64_t>(item_effects_columns.integer(row, "mana_cost"), 0,
@@ -304,6 +313,36 @@ namespace hb::server
 			const effect_definition* effect = effect_of(effect_id);
 			if (effect != nullptr && effect->trigger == static_cast<int>(trigger) &&
 			    effect->kind != static_cast<int>(hb::shared::game::item_effect::none))
+			{
+				return effect;
+			}
+		}
+		return nullptr;
+	}
+
+	const effect_definition* item_service::ability_effect_of(const item_definition& item) const
+	{
+		namespace game = hb::shared::game;
+		for (const int effect_id : item.effect_ids)
+		{
+			const effect_definition* effect = effect_of(effect_id);
+			if (effect != nullptr && effect->trigger == static_cast<int>(game::effect_trigger::on_equipped_use) &&
+			    game::is_special_ability(static_cast<game::item_effect>(effect->kind)))
+			{
+				return effect;
+			}
+		}
+		return nullptr;
+	}
+
+	const effect_definition* item_service::equip_effect_of(const item_definition& item,
+	                                                       hb::shared::game::item_effect kind) const
+	{
+		for (const int effect_id : item.effect_ids)
+		{
+			const effect_definition* effect = effect_of(effect_id);
+			if (effect != nullptr && effect->kind == static_cast<int>(kind) &&
+			    effect->trigger == static_cast<int>(hb::shared::game::effect_trigger::on_equip))
 			{
 				return effect;
 			}

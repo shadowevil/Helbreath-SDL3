@@ -100,6 +100,8 @@ namespace hb::shared::net
 				return "role";
 			case cache_resource::loc_mastery:
 				return "mastery_bonus";
+			case cache_resource::loc_creature:
+				return hb::shared::game::localization::ns_creature_category; // HB-0862 W.6
 			default:
 				return {};
 			}
@@ -322,6 +324,15 @@ namespace hb::shared::net
 					game::affix_roll_chance_ticks(record.real(effect_columns::proc_chance)));
 				row.lifetime_seconds = static_cast<std::int32_t>(named.lifetime_seconds);
 				row.status_effect_id = static_cast<std::uint16_t>(named.status_effect_id);
+				// HB-0857 W.3: an ability's wait (CHECK >= 0) and kind 41's category; out-of-range reads as 0. Other
+				// rows' use cooldowns stay server-only, so only an on_equipped_use row carries one.
+				const bool ability_row = row.trigger == static_cast<std::uint8_t>(game::effect_trigger::on_equipped_use);
+				const std::int64_t cooldown = ability_row ? cell_int(record, effect_columns::cooldown_ms) : 0;
+				row.cooldown_ms = static_cast<std::uint32_t>(
+					std::clamp<std::int64_t>(cooldown, 0, std::numeric_limits<std::uint32_t>::max()));
+				const std::int64_t category = cell_int(record, effect_columns::creature_category_id);
+				const bool category_fits = category > 0 && category <= std::numeric_limits<std::uint16_t>::max();
+				row.creature_category_id = static_cast<std::uint16_t>(category_fits ? category : 0);
 				catalog.effects.push_back(row);
 				return true;
 			});
@@ -443,6 +454,10 @@ namespace hb::shared::net
 				row.damage_dice = static_cast<std::uint8_t>(std::clamp<std::int64_t>(
 					cell_int(record, columns::damage_dice), hb::shared::game::single_damage_die,
 					std::numeric_limits<std::uint8_t>::max()));
+				// HB-0858 W.4: CHECK 0..item_glow_last; anything else travels as none (item_service logs it)
+				const std::int64_t glow = cell_int(record, columns::glow);
+				const bool glow_known = glow >= 0 && glow <= static_cast<std::int64_t>(game::item_glow_last);
+				row.glow = static_cast<std::uint8_t>(glow_known ? glow : 0);
 				catalog.items.push_back(std::move(row));
 				return true;
 			});
@@ -496,6 +511,30 @@ namespace hb::shared::net
 				row.display_id = static_cast<std::uint16_t>(cell_int(record, columns::display_id));
 				row.internal_name = cell_text(record, columns::internal_name);
 				row.walk_ms = static_cast<std::uint16_t>(cell_int(record, columns::walk_ms));
+				rows.push_back(std::move(row));
+				return true;
+			});
+			std::sort(rows.begin(), rows.end(), by_id{});
+			return rows;
+		}
+
+		// HB-0862 W.6: the creature categories (id + internal name; membership stays server-only), sorted by id. An id
+		// past the wire's u16 is left out.
+		[[nodiscard]] std::vector<creature_category_cache_row> load_creature_categories(cache_catalog_reader& world)
+		{
+			std::vector<creature_category_cache_row> rows;
+			using columns = creature_category_columns;
+			world.for_each("creature_categories", column_list(columns::names), {}, [&rows](const live_row& record)
+			{
+				const std::int64_t id = cell_int(record, columns::id);
+				if (id <= 0 || id > std::numeric_limits<std::uint16_t>::max())
+				{
+					log::warning("cache: creature category {} does not fit the wire's u16 - left out", id);
+					return true;
+				}
+				creature_category_cache_row row;
+				row.id = static_cast<std::uint16_t>(id);
+				row.internal_name = std::string(cell_text(record, columns::internal_name));
 				rows.push_back(std::move(row));
 				return true;
 			});
@@ -1489,7 +1528,7 @@ namespace hb::shared::net
 			case cache_resource::items:
 				return serialize_items_blob(load_items(world, options));
 			case cache_resource::creatures:
-				return serialize_creatures_blob(load_creatures(world));
+				return serialize_creatures_blob(load_creatures(world), load_creature_categories(world));
 			case cache_resource::npc_dialogue:
 				return serialize_npc_dialogue_blob(load_npc_dialogue(world));
 			case cache_resource::spells:

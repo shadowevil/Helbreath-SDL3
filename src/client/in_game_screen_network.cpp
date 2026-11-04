@@ -567,7 +567,7 @@ namespace hb::client
 							player->set_attack_swing_seconds(m_attack_swing_seconds); // world-wide (HB-0315)
 							player->start_action(game::entity_action::stand_peace);
 							remote.sim = std::move(player);
-							remote.worn = worn_to_panel_items(appeared->worn); // seed the worn-overlay cache
+							remote.worn = worn_to_panel_items(appeared->worn, appeared->worn_glow); // seed the worn-overlay cache
 							remote.worn_set_visual = appeared->worn_set_visual;
 						}
 						remote.gm_mode = appeared->gm_mode; // HB-0479 / HB-0723: the gm_tag or bot_tag overlay
@@ -690,7 +690,7 @@ namespace hb::client
 						const auto found = m_remote_entities.find(changed->object_id);
 						if (found != m_remote_entities.end())
 						{
-							found->second.worn = worn_to_panel_items(changed->worn);
+							found->second.worn = worn_to_panel_items(changed->worn, changed->worn_glow);
 							found->second.worn_set_visual = changed->worn_set_visual;
 #ifdef DEF_CLAUDE_TESTING
 							journal_entity_equipment(changed->object_id, changed->worn.size());
@@ -1166,6 +1166,10 @@ namespace hb::client
 				else if (id == hb::shared::net::message_id::brew_probe_result)
 				{
 					handle_brew_probe_result(incoming);
+				}
+				else if (id == hb::shared::net::message_id::special_ability_state)
+				{
+					handle_special_ability_state(incoming); // HB-0857: our own worn ability's timer
 				}
 				else if (id == hb::shared::net::message_id::brew_progress)
 				{
