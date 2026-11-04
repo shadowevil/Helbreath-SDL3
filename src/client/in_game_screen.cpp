@@ -7,6 +7,7 @@
 #include "character_select_screen.h"
 #include "item_text.h" // display_name: the feed names items as the tooltip does
 #include "content_box.h" // draw_eight_slice_scaled - the info panel's trim
+#include "tooltip_style.h" // scope - the HUD tooltips draw at the UI scale (HB-0872)
 #include "content_cache.h"
 #include "dialogs.h"
 #include "entity_renderer.h"
@@ -3731,16 +3732,22 @@ namespace hb::client
 			m_dialogs.render_tooltip_overlay(target, m_context);
 			// the status icon row's own tooltip, for the same reason and after the same modals: the row sits
 			// against the bottom of the view, which is precisely where the bar would paint over it.
-			m_status_icons.render_tooltip(target, m_status_icon_hover);
-			m_special_ability.render_tooltip(target, m_context); // HB-0869
-			// the stamina / hunger read-out (HB-0560: it drew beneath the modals), last for the same reason
-			draw_hint_tooltip(target, m_context.font_general, m_hud_vital_hint, m_context.mouse_x, m_context.mouse_y,
-			                  m_context.target.ui_width(), native_height);
-			// the action-bar cell's name (HB-0423), last for the same reason
-			if (m_hud_action_hint.ready())
+			// HB-0872: the HUD's tooltips sit in the same tooltip scope as the windows' (the UI scale about the
+			// cursor), so their hints take the dialog-density face that scale bakes at
 			{
-				draw_hint_tooltip(target, m_context.font_general, lang::get(m_hud_action_hint.candidate()),
-				                  m_context.mouse_x, m_context.mouse_y, m_context.target.ui_width(), native_height);
+				const tooltip_style::scope tip(target, m_context);
+				m_status_icons.render_tooltip(target, tip, m_status_icon_hover);
+				m_special_ability.render_tooltip(target, m_context, tip); // HB-0869
+				// the stamina / hunger read-out (HB-0560: it drew beneath the modals), last for the same reason
+				draw_hint_tooltip(target, tip, m_context.dialog_font_regular, m_hud_vital_hint, m_context.mouse_x,
+				                  m_context.mouse_y, m_context.target.ui_width(), native_height);
+				// the action-bar cell's name (HB-0423), last for the same reason
+				if (m_hud_action_hint.ready())
+				{
+					draw_hint_tooltip(target, tip, m_context.dialog_font_regular,
+					                  lang::get(m_hud_action_hint.candidate()), m_context.mouse_x, m_context.mouse_y,
+					                  m_context.target.ui_width(), native_height);
+				}
 			}
 
 			// teleport fade: a black overlay over EVERYTHING (world, UI, minimap), drawn last. Alpha ramps

@@ -982,7 +982,7 @@ namespace hb::client
 		return page == page_write && m_body && m_body->picker_open();
 	}
 
-	void mailbox_dialog::render_cursor_overlay(renderer& target, screen_context& ctx)
+	void mailbox_dialog::render_cursor_overlay(renderer& target, screen_context& ctx, const tooltip_style::scope& tip)
 	{
 		const std::vector<slot_view>* slots = nullptr;
 		if (m_hover == hover_kind::letter_slot && active_page() == page_inbox)
@@ -995,19 +995,19 @@ namespace hb::client
 		}
 		if (slots != nullptr && m_hover_slot >= 0 && m_hover_slot < static_cast<int>(slots->size()))
 		{
-			inventory_panel::render_item_tooltip(target, ctx, (*slots)[static_cast<std::size_t>(m_hover_slot)].item);
+			inventory_panel::render_item_tooltip(target, ctx, tip, (*slots)[static_cast<std::size_t>(m_hover_slot)].item);
 			return;
 		}
 		if (m_hover == hover_kind::refresh)
 		{
-			draw_hint_tooltip(target, ctx.dialog_font_regular, lang::get(id_refresh_hint), ctx.mouse_x, ctx.mouse_y,
+			draw_hint_tooltip(target, tip, ctx.dialog_font_regular, lang::get(id_refresh_hint), ctx.mouse_x, ctx.mouse_y,
 			                  ctx.target.ui_width(), dialog_view_height);
 		}
 		const bool blocked_reply = m_hover == hover_kind::reply_blocked && active_page() == page_inbox;
 		const bool blocked_send = m_hover == hover_kind::send_blocked && active_page() == page_write;
 		if (blocked_reply || blocked_send)
 		{
-			draw_hint_tooltip(target, ctx.dialog_font_regular, lang::get(id_traveler_hint), ctx.mouse_x, ctx.mouse_y,
+			draw_hint_tooltip(target, tip, ctx.dialog_font_regular, lang::get(id_traveler_hint), ctx.mouse_x, ctx.mouse_y,
 			                  ctx.target.ui_width(), dialog_view_height);
 		}
 	}

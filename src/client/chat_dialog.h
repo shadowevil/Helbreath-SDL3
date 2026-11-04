@@ -45,7 +45,7 @@ namespace hb::client
 		void update(double step_seconds) override;
 		void clear_hover() override;
 		// the Social tab's hover hints (a friend's buttons, a red name)
-		void render_cursor_overlay(renderer& target, screen_context& ctx) override;
+		void render_cursor_overlay(renderer& target, screen_context& ctx, const tooltip_style::scope& tip) override;
 		// Escape, the X or a whitespace right-click: a focused Messages input is put down first, as the chat line is
 		void dismiss() override;
 		// HB-0633: the Social tab's page index, for the Friends hotkey

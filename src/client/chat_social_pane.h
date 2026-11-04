@@ -3,6 +3,7 @@
 #include "rich_text.h"
 #include "settings_controls.h" // sentence_choice_row - the privacy rows
 #include "social_book.h"
+#include "tooltip_style.h" // scope - the hint draws inside the tooltip pass's scope
 #include "ui_controls.h"
 #include "ui_icon_button.h"
 #include "ui_icons.h"
@@ -48,7 +49,8 @@ namespace hb::client
 		void render_overlay(renderer& target, screen_context& ctx);
 		// the hover hint at the cursor, when it has rested on a control that explains itself; `local_x/y` is the cursor
 		// in the dialog's own space, so a hint never outlives the pointer leaving its control
-		void render_tip(renderer& target, screen_context& ctx, int local_x, int local_y);
+		void render_tip(renderer& target, screen_context& ctx,
+		                const tooltip_style::scope& tip, int local_x, int local_y);
 		// a pointer event in the dialog's own space, or a key; true = consumed
 		bool handle_event(const event& incoming, screen_context& ctx);
 		// lets every press-and-release control go of an armed press (a modal took the pointer)

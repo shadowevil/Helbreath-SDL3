@@ -183,6 +183,11 @@ table) and its sections - read the section you are about to write code in.
 - **A derived bake MUST report its cost** (binding user rule, 2026-07-28); runtime bakes report only past a named
   threshold (user ruling, 2026-10-07, "Report only when costly"), and log lines narrating tested, working
   behaviour are deleted, not filtered.
+- **Every tooltip follows the UI scale** (user rule, 2026-11-04: "Tool tips should follow the UI scaling - so all
+  tooltips remain attached to the UI scale"): every in-game tooltip, HUD ones included, sizes from the one UI scale
+  setting, never the Action-bar size (user, 2026-11-04: "HUD is independent to offer smaller hud sizes if the user
+  wants. But the tooltips are grouped UI specifically"), through the kit's `tooltip_style::scope`, never a fixed or
+  per-tooltip factor.
 - **Window-resolution UI** - anchor against `renderer::ui_width()`, never a hardcoded 640; full-window overlays
   draw in output space. 4:3 is the regression baseline.
 - **Client addresses are baked, servers are configurable** (user rule, 2026-10-31: "The IP and ports are baked in.

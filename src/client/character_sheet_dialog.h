@@ -167,7 +167,8 @@ namespace hb::client
 		void layout_page(int page, const rect& area, int top_y, screen_context& ctx) override;
 		void render_contents(renderer& target, int page, const rect& area, screen_context& ctx) override;
 		void render_page_overlay(renderer& target, int page, screen_context& ctx) override;
-		void render_cursor_overlay(renderer& target, screen_context& ctx) override; // equip-slot tooltip
+		void render_cursor_overlay(renderer& target, screen_context& ctx,
+		                           const tooltip_style::scope& tip) override; // equip-slot tooltip
 		[[nodiscard]] bool page_has_open_popup(int page) const override;
 		// keep events mid-drag, and while an attribute stud's middle-button hold repeats
 		[[nodiscard]] bool page_is_capturing() const override { return m_drag_guid != 0 || m_attributes_page.capturing(); }
@@ -350,7 +351,7 @@ namespace hb::client
 		// draws the selected category's stat rows inside one column's pane
 		void draw_stat_column(renderer& target, screen_context& ctx, pane_side side, int category_index);
 		// the hovered Defense row's tooltip: each part's roll range plus the closing line (kit stat table)
-		void render_defense_tooltip(renderer& target, screen_context& ctx);
+		void render_defense_tooltip(renderer& target, screen_context& ctx, const tooltip_style::scope& tip);
 		// what the breakdown's strings were built from: they are rebuilt only when this moves
 		struct defense_key
 		{

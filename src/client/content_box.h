@@ -19,6 +19,10 @@ namespace hb::client
 	class font_cache;
 	class sound_manager;
 	class sprite;
+	namespace tooltip_style
+	{
+		class scope;
+	}
 
 	// content_box_style::header values
 	inline constexpr int content_box_header_none = 0;
@@ -397,10 +401,11 @@ namespace hb::client
 	[[nodiscard]] overlay_bounds cursor_overlay_bounds(float overlay_scale, int cursor, int box_extent,
 	                                                   int view_extent);
 
-	// The shared hover-hint tooltip near the cursor, clamped inside the UI view under any active scale scope.
-	// Mouse coordinates are UI-logical; pass a `text_font` baked at the density it draws at.
-	void draw_hint_tooltip(renderer& target, font& text_font, std::string_view text, int mouse_x, int mouse_y,
-	                       int ui_width, int ui_height);
+	// The shared hover-hint tooltip near the cursor, drawn inside a tooltip_style::scope (HB-0872: at the UI scale)
+	// and clamped inside the UI view. Mouse coordinates are UI-logical; pass a `text_font` baked at the scope's
+	// density (a dialog_font_* face in game, a screen face under scope::front_end_screen).
+	void draw_hint_tooltip(renderer& target, const tooltip_style::scope& tip, font& text_font, std::string_view text,
+	                       int mouse_x, int mouse_y, int ui_width, int ui_height);
 
 	// the width the hint marker takes after a label, gap included, so a row can reserve it before drawing
 	[[nodiscard]] int hint_marker_width(font& icon_font);

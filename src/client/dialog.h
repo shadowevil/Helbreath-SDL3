@@ -54,9 +54,12 @@ namespace hb::client
 		dialog& operator=(const dialog&) = delete;
 
 		void render(renderer& target, screen_context& ctx);
-		// Cursor-anchored overlays (a tooltip), drawn after the HUD at this window's UI scale about the cursor. Lay
-		// out in logical units; renderer::active_ui_scale() gives the density. Default no-op.
-		virtual void render_cursor_overlay(renderer& /*target*/, screen_context& /*ctx*/) {}
+		// Cursor-anchored overlays (a tooltip), drawn after the HUD inside `tip`, the UI scale about the cursor
+		// (HB-0872). Lay out in logical units; hand `tip` to the kit's tooltip calls. Default no-op.
+		virtual void render_cursor_overlay(renderer& /*target*/, screen_context& /*ctx*/,
+		                                   const tooltip_style::scope& /*tip*/)
+		{
+		}
 		// Drop live hover state; the manager calls it on a window a window in front covers at the cursor, so an
 		// occluded window never shows a hover through the one on top. Default no-op.
 		virtual void clear_hover() {}
@@ -739,7 +742,8 @@ namespace hb::client
 		std::function<void()> m_on_modal_opened;
 
 		// One window drawn inside the renderer's scale scope: the window about its panel centre (at every scale,
-		// since the scope also snaps sliced chrome to whole window pixels), its cursor overlay about the cursor.
+		// since the scope also snaps sliced chrome to whole window pixels), its cursor overlay inside a
+		// tooltip_style::scope (the UI scale about the cursor, whatever the window's own scale).
 		static void render_window_scaled(renderer& target, screen_context& ctx, dialog& window);
 		static void render_overlay_scaled(renderer& target, screen_context& ctx, dialog& window);
 

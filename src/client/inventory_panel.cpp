@@ -609,11 +609,12 @@ namespace hb::client
 		}
 	}
 
-	void inventory_panel::render_item_tooltip(renderer& target, screen_context& ctx, const panel_item& item, bool held,
+	void inventory_panel::render_item_tooltip(renderer& target, screen_context& ctx,
+	                                          const tooltip_style::scope& tip, const panel_item& item, bool held,
 	                                          const rect* avoid)
 	{
-		const float overlay_scale = target.active_ui_scale();
-		const tooltip_style::item_fonts faces = tooltip_style::bind_item_fonts(ctx, overlay_scale);
+		const float overlay_scale = tip.scale();
+		const tooltip_style::item_fonts faces = tooltip_style::bind_item_fonts(ctx, tip);
 
 		// rows and layout are rebuilt only when what they show changes (ui-kit.md sect. 14: measure once)
 		static tooltip_layout layout;
@@ -628,7 +629,7 @@ namespace hb::client
 		// the kit tooltip anchor at the cursor tip (tooltip_style::cursor_anchor); a held sprite is centred on the
 		// cursor, so it needs its half-size clearance on every side
 		const tooltip_style::anchor_point at =
-			tooltip_style::cursor_anchor(ctx, overlay_scale, layout.width, layout.height, dialog_view_height,
+			tooltip_style::cursor_anchor(ctx, tip, layout.width, layout.height, dialog_view_height,
 			                             held ? tooltip_style::held_item_clearance : 0);
 		int box_x = at.x;
 		int box_y = at.y;
@@ -669,7 +670,7 @@ namespace hb::client
 		draw_layout(target, layout, faces, box_x, box_y);
 	}
 
-	void inventory_panel::render_held_tooltip(renderer& target, screen_context& ctx,
+	void inventory_panel::render_held_tooltip(renderer& target, screen_context& ctx, const tooltip_style::scope& tip,
 	                                          std::span<const panel_item> items, std::uint64_t held_guid)
 	{
 		if (held_guid == 0)
@@ -680,7 +681,7 @@ namespace hb::client
 		{
 			if (item.guid == held_guid)
 			{
-				render_item_tooltip(target, ctx, item, true);
+				render_item_tooltip(target, ctx, tip, item, true);
 				return;
 			}
 		}

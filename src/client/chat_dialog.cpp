@@ -280,7 +280,7 @@ namespace hb::client
 		m_social.clear_hover();
 	}
 
-	void chat_dialog::render_cursor_overlay(renderer& target, screen_context& ctx)
+	void chat_dialog::render_cursor_overlay(renderer& target, screen_context& ctx, const tooltip_style::scope& tip)
 	{
 		if (active_page() != social_page)
 		{
@@ -289,7 +289,7 @@ namespace hb::client
 		int local_x = 0;
 		int local_y = 0;
 		cursor_local_point(ctx, local_x, local_y);
-		m_social.render_tip(target, ctx, local_x, local_y);
+		m_social.render_tip(target, ctx, tip, local_x, local_y);
 	}
 
 	std::vector<std::string> chat_dialog::tab_labels() const

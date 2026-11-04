@@ -314,7 +314,7 @@ namespace hb::client
 		return values;
 	}
 
-	void status_icon_bar::render_tooltip(renderer& target, int hovered) const
+	void status_icon_bar::render_tooltip(renderer& target, const tooltip_style::scope& tip, int hovered) const
 	{
 		if (hovered < 0 || hovered >= static_cast<int>(m_slots.size()) || m_hover_seconds < tooltip_dwell_seconds)
 		{
@@ -329,8 +329,7 @@ namespace hb::client
 		}
 
 		// the item tooltip's look (body_bold hierarchy): a status is a named thing with a sentence, not a spell title
-		const float overlay_scale = target.active_ui_scale();
-		const ts::fonts faces = ts::bind_fonts(m_context, overlay_scale, font_face::general_bold,
+		const ts::fonts faces = ts::bind_fonts(m_context, tip, font_face::general_bold,
 		                                       ts::item_name_scale, ts::item_stat_scale, ts::item_desc_scale);
 		font& name_font = faces.name;
 		font& stat_font = faces.stat;
@@ -376,7 +375,7 @@ namespace hb::client
 		}
 		// the kit anchor: down-right of the pointer, flipping up where the status row sits near the view's bottom
 		const ts::anchor_point at =
-			ts::cursor_anchor(m_context, overlay_scale, size.width, size.height, native_height);
+			ts::cursor_anchor(m_context, tip, size.width, size.height, native_height);
 		ts::draw_sections(target, section_faces, content, rect{at.x, at.y, size.width, size.height});
 	}
 

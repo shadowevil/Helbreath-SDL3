@@ -118,7 +118,7 @@ namespace hb::client
 		void on_open(screen_context& ctx) override;
 		void update(double step_seconds) override;
 		void clear_hover() override;
-		void render_cursor_overlay(renderer& target, screen_context& ctx) override;
+		void render_cursor_overlay(renderer& target, screen_context& ctx, const tooltip_style::scope& tip) override;
 
 		// Drop the armed row when the SCREEN disarms on its own (a cast consumed it, a world right-click). Fires
 		// no callback: re-entering on_select_spell would start a fresh wind-up.
@@ -245,7 +245,8 @@ namespace hb::client
 		// STUDY MODE: the auto-advance toggle's row, pinned to the footer's top edge (magic-shop.md 5c.1, PM
 		// amendment 2026-09-15) - the footer beside the circle strip it toggles the behaviour of.
 		void layout_study_toggle(const rect& footer);
-		void draw_row_tooltip(renderer& target, screen_context& ctx, const spell_book_entry& entry) const;
+		void draw_row_tooltip(renderer& target, screen_context& ctx,
+		                      const tooltip_style::scope& tip, const spell_book_entry& entry) const;
 
 		// STUDY MODE: the dimmed state word ("Known" / "Not for sale") the row tail and its tooltip share; empty
 		// for the priced states, which draw the gold price instead.

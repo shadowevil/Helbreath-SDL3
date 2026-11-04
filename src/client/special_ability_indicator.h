@@ -2,6 +2,7 @@
 
 #include "inventory_panel.h" // panel_item
 #include "renderer.h"        // rect
+#include "tooltip_style.h"   // scope - the tooltip draws at the UI scale (HB-0872)
 
 #include "shared/net/protocol.h" // special_ability_state
 
@@ -38,7 +39,7 @@ namespace hb::client
 
 		// HB-0869: the hover tooltip - item name, state, time left and the ability's effect line - drawn last, over
 		// the HUD, while the cursor is on the slot drawn by the latest render().
-		void render_tooltip(renderer& target, screen_context& ctx) const;
+		void render_tooltip(renderer& target, screen_context& ctx, const tooltip_style::scope& tip) const;
 
 	private:
 		hb::shared::net::special_ability_phase m_phase = hb::shared::net::special_ability_phase::none;

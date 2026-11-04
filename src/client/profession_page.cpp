@@ -213,11 +213,11 @@ namespace hb::client
 		                  text.skill_line);
 	}
 
-	void profession_page::render_tooltip(renderer& target, screen_context& ctx)
+	void profession_page::render_tooltip(renderer& target, screen_context& ctx, const tooltip_style::scope& tip)
 	{
 		if (m_hover.ready())
 		{
-			draw_hint_tooltip(target, ctx.dialog_font_label, m_hover.candidate(), ctx.mouse_x, ctx.mouse_y,
+			draw_hint_tooltip(target, tip, ctx.dialog_font_label, m_hover.candidate(), ctx.mouse_x, ctx.mouse_y,
 			                  target.ui_width(), dialog_view_height);
 		}
 	}

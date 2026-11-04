@@ -17,28 +17,36 @@ and `tooltip_style`, the one look (chrome, inks, scales, faces) every cursor-anc
 
 ## API
 
-- `content_box.h`: `draw_hint_tooltip(target, text_font, text, mouse_x, mouse_y, ui_width, ui_height)` (clamped
-  inside the view under any scale scope); `cursor_overlay_bounds`; `hint_marker_width(icon_font)`;
+- `tooltip_style.h` (HB-0872, user rule 2026-11-04: "Tool tips should follow the UI scaling"): `scope`, the one
+  scale every tooltip draws at. `scope tip(target, ctx)` pushes `effective_ui_scale(ctx.graphics.ui_scale)` (the
+  dialogs' UI scale) about the cursor and pops it when it ends; `tip.scale()` is its density. Every kit tooltip call
+  takes `const scope&` instead of a float (`bind_fonts`, `bind_item_fonts`, `cursor_anchor`, `draw_hint_tooltip`,
+  `render_item_tooltip`), so no tooltip can size itself off another factor. The dialog manager opens it for every
+  window's `render_cursor_overlay(target, ctx, tip)`; `in_game_screen` opens one around the HUD's tooltips (status
+  icons, ability slot, vital and action-bar hints). It is not nestable: one per tooltip pass.
+  `scope::front_end_screen(target)` is a 1:1 scope for the front-end settings screen only (no UI scale there).
+- `content_box.h`: `draw_hint_tooltip(target, tip, text_font, text, mouse_x, mouse_y, ui_width, ui_height)` (clamped
+  inside the view in the scope's logical space; `text_font` a `dialog_font_*` face in game); `cursor_overlay_bounds`; `hint_marker_width(icon_font)`;
   `draw_hint_marker(target, icon_font, label_end_x, y, ink)`.
 - `settings_controls.h`: `hover_dwell` (`set_candidate(hint)` each pass, `update(step)`, `ready()`),
   `hint_dwell_seconds` = 0.45. Shared so no surface pauses differently.
 - `tooltip_style.h`: `draw_box(target, box, band_height = 0)` (backing, optional header band with a rule, thin
   rounded border at the tooltip radius); `readability_scale`, paddings and caps (`pad_x`, `pad_y`, `section_gap`,
-  `max_content_width`, ...); `bind_fonts(ctx, ui_scale, face, name_scale, stat_scale, desc_scale)` and
+  `max_content_width`, ...); `bind_fonts(ctx, tip, face, name_scale, stat_scale, desc_scale)` and
   `bind_item_fonts`; `scaled_width` / `scaled_height` (shared so measure and draw round alike);
   `template_width` / `draw_template` (a lang.json row read as markup; server content never comes through it);
   `draw_divider(target, x, y, width)`, the rule between two sections (HB-0560: the item, spell and status tooltips).
-- `tooltip_style.h` (HB-0772): `cursor_anchor(ctx, overlay_scale, width, height, view_height, held_room = 0)` is every
+- `tooltip_style.h` (HB-0772): `cursor_anchor(ctx, tip, width, height, view_height, held_room = 0)` is every
   tooltip's place at the cursor - down-right past the cursor art, flipped up / left only at the view's edges, then
   clamped to the view's pre-image (the item, spell row and status icon tooltips all take it; no plain clamp, no
   "prefer above"). The sectioned tooltip a spell row and a status icon share: fill a `sections{name, stats, desc,
   footer_width, footer_height}` (`stat_line{text, ink}`, an empty text is skipped; `desc` laid out by the owner with
-  `section_faces::desc` at `desc_wrap`), size it with `measure_sections(faces, content[, layout_scale])` (0 wide = nothing to show; `layout_scale`, default 1.0, scales the paddings, gaps, column gap and width cap, and the owner passes the same value to `draw_sections` and scales its fonts and `desc_wrap` itself - the special-ability slot uses 0.75), then `draw_sections(target, faces, content, box)` draws the chrome, the name, the stat rows, the divided
+  `section_faces::desc` at `desc_wrap`), size it with `measure_sections(faces, content)` (0 wide = nothing to show), then `draw_sections(target, faces, content, box)` draws the chrome, the name, the stat rows, the divided
   description, and the rule over a footer; it returns the footer's top for the owner's own footer (the study price).
   `section_faces{name, name_scale, stat, stat_scale, desc}` carries the faces from `bind_fonts` and the call's scales.
   Table format (HB-0770, the character sheet Defense breakdown): a `stat_line` with a `value` is a table row, `text`
   the label left and `value` right-aligned in the row's ink; the closing note rides in `desc`, under the divider.
-- `inventory_panel.h`: `render_item_tooltip(target, ctx, item, held = false, avoid = nullptr)`, the item tooltip at
+- `inventory_panel.h`: `render_item_tooltip(target, ctx, tip, item, held = false, avoid = nullptr)`, the item tooltip at
   the cursor. `avoid` is a LOGICAL screen rect the box must not cover (a window's footer buttons): it moves above
   it, else beside it (HB-0629, path_choice_dialog).
 
@@ -51,10 +59,10 @@ A hover hint with dwell (adapted from the settings surfaces):
 m_hover.set_candidate(row_hovered ? lang::get(row.hint_id) : std::string_view{});
 m_hover.update(step_seconds);
 
-// render, last, so nothing covers it
+// render, last, so nothing covers it - in render_cursor_overlay(target, ctx, tip), so `tip` is the UI scale
 if (m_hover.ready())
 {
-	draw_hint_tooltip(target, ctx.dialog_font_label, m_hover.candidate(), mouse_x, mouse_y, ui_width, ui_height);
+	draw_hint_tooltip(target, tip, ctx.dialog_font_label, m_hover.candidate(), mouse_x, mouse_y, ui_width, ui_height);
 }
 ```
 
@@ -76,7 +84,7 @@ content.desc = rich_text::layout(rich_text::parse(markup, {}, rich_text::all_syn
 const rect size = ts::measure_sections(faces, content);
 if (size.width > 0)
 {
-	const ts::anchor_point at = ts::cursor_anchor(ctx, overlay_scale, size.width, size.height, view_height);
+	const ts::anchor_point at = ts::cursor_anchor(ctx, tip, size.width, size.height, view_height);
 	ts::draw_sections(target, faces, content, rect{at.x, at.y, size.width, size.height});
 }
 ```

@@ -47,7 +47,8 @@ namespace hb::client
 		void dismiss() override;
 		// the server refused or failed the choice (bag full, failed): the page's buttons work again
 		void choice_refused() { m_waiting = false; }
-		void render_cursor_overlay(renderer& target, screen_context& ctx) override; // the hovered item's tooltip
+		void render_cursor_overlay(renderer& target, screen_context& ctx,
+		                           const tooltip_style::scope& tip) override; // the hovered item's tooltip
 		void clear_hover() override;
 
 	protected:

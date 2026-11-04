@@ -65,7 +65,8 @@ namespace hb::client
 		[[nodiscard]] bool page_has_open_list_popup(int page) const override;
 		bool handle_page_event(const event& incoming, int page, screen_context& ctx) override;
 		void cancel_page_press() override;
-		void render_cursor_overlay(renderer& target, screen_context& ctx) override; // item tooltip and hints
+		void render_cursor_overlay(renderer& target, screen_context& ctx,
+		                           const tooltip_style::scope& tip) override; // item tooltip and hints
 		[[nodiscard]] item_drop_target* as_drop_target() override { return this; }
 #ifdef DEF_CLAUDE_TESTING
 		void agent_page_widgets(std::vector<agent_widget>& out, screen_context& ctx) override;

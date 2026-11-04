@@ -153,7 +153,8 @@ namespace hb::client
 		void render_page_overlay(renderer& target, int page, screen_context& ctx) override; // filter dropdowns
 		[[nodiscard]] bool page_has_open_popup(int page) const override;
 		bool handle_page_event(const event& incoming, int page, screen_context& ctx) override;
-		void render_cursor_overlay(renderer& target, screen_context& ctx) override; // item tooltip on hover
+		void render_cursor_overlay(renderer& target, screen_context& ctx,
+		                           const tooltip_style::scope& tip) override; // item tooltip on hover
 #ifdef DEF_CLAUDE_TESTING
 		// the ACTIVE tab's own kit controls (header search + filters, steppers, Buy / Buy Back buttons, the
 		// buy-back and repair slots), so a test clicks them by name
