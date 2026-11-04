@@ -6,9 +6,11 @@
 #include "angles.h" // degrees_per_radian (the arrow's turn)
 #include "asset_archives.h" // loaded_sprite (the arrow's sheet)
 #include "content_cache.h"
+#include "item_text.h" // affix_value_of: the worn copies' Agile
 #include "lang.h"
 #include "sprite.h"
 
+#include "shared/game/affix.h" // hasted_swing_ms, affix_haste_max (HB-0840)
 #include "shared/game/creature.h" // creature_action (a creature's dying pose)
 #include "shared/game/dialogue.h"
 #include "shared/game/entity_action.h" // post_action_move_hold_seconds, shared with the server
@@ -384,6 +386,8 @@ namespace hb::client
 		{
 			m_pending_pickup_item_id = found->second.item_id;
 			m_pending_pickup_name = found->second.item_name;
+			m_pending_pickup_affix_id = found->second.affix_id;
+			m_pending_pickup_color_id = found->second.color_id;
 			m_pending_pickup_seconds = pickup_report_window_seconds;
 		}
 		// no sound here: the server may refuse (another side's item); it plays when the bag proves the arrival
@@ -620,6 +624,9 @@ namespace hb::client
 		{
 			attack_type = attack_type_basic; // a peace-stance bow swing is always basic (a stance change mid-chase)
 		}
+		// HB-0840 E.7: Agile shortens the whole swing or shot first (bows too, user 2026-11-03); the STR slow then
+		// stretches the hasted swing's wind-up
+		predict_own_swing_haste();
 		m_player.start_action(pose);
 		if (pose == game::entity_action::bow_attack)
 		{
@@ -629,8 +636,8 @@ namespace hb::client
 		m_own_swing_slow_pct = pose == game::entity_action::bow_attack ? 0 : own_swing_slow_pct();
 		// busy for the swing duration, its slow wind-up included (the server's swing floor); the next swing /
 		// settle-to-stand waits it out (only the dash adds an impact hold, set in engage_target)
-		m_swing_busy_seconds =
-			m_player.action_duration(m_player.action()) + swing_wind_up_extra_seconds(m_own_swing_slow_pct);
+		m_swing_busy_seconds = m_player.action_duration(m_player.action()) +
+		                       swing_wind_up_extra_seconds(m_own_swing_slow_pct, m_own_swing_seconds);
 		if (m_networked)
 		{
 			send_attack_request(target_id, attack_type,
@@ -686,6 +693,7 @@ namespace hb::client
 				m_pending_attack_id = 0;
 				m_attack_target_id = 0; // a dash does not auto-repeat (it would need a fresh 2-tile gap)
 				// The lunge uses the stance's pose; a peace-stance dash deals no damage (server-enforced).
+				predict_own_swing_haste(); // HB-0840: a dash's swing is hasted as any melee swing
 				m_player.start_lunge(game::direction_from_delta(dx, dy),
 				                     static_cast<std::uint8_t>(m_player.is_combat_stance()
 				                                                   ? game::entity_action::attack_combat
@@ -694,8 +702,8 @@ namespace hb::client
 				m_player.hold_action_frame(dash_strike_frame, dash_strike_hold_extra);
 				// includes the impact hold, and a slow wind-up (HB-0775) as any melee swing
 				m_own_swing_slow_pct = own_swing_slow_pct();
-				m_swing_busy_seconds =
-					m_player.action_duration(m_player.action()) + swing_wind_up_extra_seconds(m_own_swing_slow_pct);
+				m_swing_busy_seconds = m_player.action_duration(m_player.action()) +
+				                       swing_wind_up_extra_seconds(m_own_swing_slow_pct, m_own_swing_seconds);
 				if (m_networked)
 				{
 					send_attack_request(target_id, attack_type_dash,
@@ -782,11 +790,62 @@ namespace hb::client
 		return game::swing_slow_pct(own_full_stats().strength, piece->requirements, m_full_swing_slowest_pct);
 	}
 
-	double in_game_screen::swing_wind_up_extra_seconds(int slow_pct) const
+	int in_game_screen::own_swing_haste_pct() const
 	{
-		const game::swing_timing timing =
-			game::wind_up_timing(m_attack_swing_seconds, game::attack_impact_fraction, slow_pct);
-		return timing.total - m_attack_swing_seconds;
+		// E.7: every worn, unbroken copy's Agile, as the server's combat profile sums it (broken gear gives nothing)
+		const int haste =
+			worn_effect_total(m_context.content, m_equipped_items, game::item_effect::attack_speed_percent);
+		return std::clamp(haste, 0, game::affix_haste_max);
+	}
+
+	double in_game_screen::hasted_swing_seconds(int haste_pct) const
+	{
+		if (m_stats.attack_swing_ms <= 0)
+		{
+			return m_attack_swing_seconds; // no world_rules yet: the default timing stays
+		}
+		return static_cast<double>(
+				   game::hasted_swing_ms(m_stats.attack_swing_ms, haste_pct, m_attack_swing_floor_ms)) /
+		       units::milliseconds_per_second;
+	}
+
+	void in_game_screen::predict_own_swing_haste()
+	{
+		m_own_swing_haste_pct = own_swing_haste_pct();
+		m_own_swing_seconds = hasted_swing_seconds(m_own_swing_haste_pct);
+		m_player.set_attack_swing_seconds(m_own_swing_seconds); // the action clocks play the hasted swing
+	}
+
+	void in_game_screen::retime_remote_swing(remote_entity& remote, int haste_pct)
+	{
+		remote.swing_seconds = hasted_swing_seconds(haste_pct);
+		if (!remote.is_creature && remote.sim != nullptr)
+		{
+			static_cast<game::player&>(*remote.sim).set_attack_swing_seconds(remote.swing_seconds);
+		}
+	}
+
+	double in_game_screen::swing_seconds_of(const remote_entity& remote) const
+	{
+		return remote.swing_seconds > 0.0 ? remote.swing_seconds : m_attack_swing_seconds;
+	}
+
+	double in_game_screen::swing_wind_up_extra_seconds(int slow_pct, double swing_seconds)
+	{
+		const game::swing_timing timing = game::wind_up_timing(swing_seconds, game::attack_impact_fraction, slow_pct);
+		return timing.total - swing_seconds;
+	}
+
+	void in_game_screen::adopt_own_swing_haste_pct(int server_haste_pct)
+	{
+		if (server_haste_pct >= m_own_swing_haste_pct || m_swing_busy_seconds <= 0.0 || m_player.action_finished())
+		{
+			return; // never shortened: the predicted gate already waits at least the server's swing
+		}
+		const double server_seconds = hasted_swing_seconds(server_haste_pct);
+		m_swing_busy_seconds += server_seconds - m_own_swing_seconds;
+		m_own_swing_haste_pct = server_haste_pct;
+		m_own_swing_seconds = server_seconds;
 	}
 
 	void in_game_screen::adopt_own_swing_slow_pct(int server_slow_pct)
@@ -800,17 +859,18 @@ namespace hb::client
 		{
 			return; // never shortened: the gate already covers the server's floor
 		}
-		m_swing_busy_seconds +=
-			swing_wind_up_extra_seconds(server_slow_pct) - swing_wind_up_extra_seconds(m_own_swing_slow_pct);
+		m_swing_busy_seconds += swing_wind_up_extra_seconds(server_slow_pct, m_own_swing_seconds) -
+		                        swing_wind_up_extra_seconds(m_own_swing_slow_pct, m_own_swing_seconds);
 		m_own_swing_slow_pct = server_slow_pct; // the rest of the wind-up plays at the server's stretch
 	}
 
-	void in_game_screen::advance_player(game::entity& subject, int slow_pct, double step_seconds) const
+	void in_game_screen::advance_player(game::entity& subject, int slow_pct, double swing_seconds,
+	                                    double step_seconds)
 	{
 		const auto action = static_cast<game::entity_action>(subject.action());
 		const bool melee_swing =
 			action == game::entity_action::attack_peace || action == game::entity_action::attack_combat;
-		if (!melee_swing || slow_pct <= 0 || subject.action_finished() || m_attack_swing_seconds <= 0.0)
+		if (!melee_swing || slow_pct <= 0 || subject.action_finished() || swing_seconds <= 0.0)
 		{
 			subject.advance(step_seconds);
 			return;
@@ -818,12 +878,11 @@ namespace hb::client
 		// The art clock runs at (f x S) / impact until it reaches the impact, then at the normal pace: the frames
 		// before the impact frame take the whole extra, and the impact lands on the same art frame. Only the action
 		// clocks scale; a slide still gliding into its tile keeps real time.
-		const game::swing_timing timing =
-			game::wind_up_timing(m_attack_swing_seconds, game::attack_impact_fraction, slow_pct);
-		const double art_impact_seconds = game::attack_impact_fraction * m_attack_swing_seconds;
+		const game::swing_timing timing = game::wind_up_timing(swing_seconds, game::attack_impact_fraction, slow_pct);
+		const double art_impact_seconds = game::attack_impact_fraction * swing_seconds;
 		const double wind_up_rate = timing.impact > 0.0 ? art_impact_seconds / timing.impact : 1.0;
 		const double frames = static_cast<double>(game::timing_of(action).frames_per_direction);
-		const double frame_seconds = m_attack_swing_seconds / frames; // set_attack_swing_seconds' period
+		const double frame_seconds = swing_seconds / frames; // set_attack_swing_seconds' period
 		const double art_to_impact = art_impact_seconds - subject.animation_phase() * frame_seconds;
 		if (art_to_impact <= 0.0)
 		{
@@ -890,8 +949,12 @@ namespace hb::client
 		const double swing_duration = attacker != nullptr ? attacker->action_duration(attacker->action()) : 0.0;
 		// HB-0775: a slow swing's impact moves by its whole extra wind-up, k x S of the full swing as the animation
 		// adds it (wind_up_timing), never k of a dash's hold-extended duration (the event's percent, the server's own)
+		// HB-0840: the extra is k x S of THIS swing's full length, after its haste
+		const double full_swing_seconds = attacker_remote != nullptr ? swing_seconds_of(*attacker_remote)
+		                                                             : m_own_swing_seconds;
 		const double impact_seconds = game::attack_impact_fraction * swing_duration +
-		                              swing_wind_up_extra_seconds(static_cast<int>(event.swing_slow_pct));
+		                              swing_wind_up_extra_seconds(static_cast<int>(event.swing_slow_pct),
+		                                                          full_swing_seconds);
 		// HB-0365: a critical swing crackles along its path from the impact, whatever it did
 		start_critical_static(event, impact_seconds);
 		if (event.hit == net::attack_hit_pending)

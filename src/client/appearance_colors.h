@@ -39,9 +39,15 @@ namespace hb::client::appearance
 
 	// Replaces the palette whole; the content cache calls it on every appearance_colors rebuild.
 	void set_palette(std::vector<hb::shared::net::appearance_color_cache_row> rows);
+	// HB-0840: bumped by every set_palette, so a memo of resolved colours (item_text's name inks) knows it is stale
+	[[nodiscard]] std::uint64_t palette_generation();
 
 	// The colour `id` of `usage` resolves to (see above).
 	[[nodiscard]] palette_tint color_of(hb::shared::game::appearance_usage usage, std::uint16_t id);
+
+	// The flat colour a palette tint reads as (a dye's swatch, a tinted item's name): a luminance row's own colour,
+	// an add row's offsets laid over mid grey, each channel clamped to 0..255. Opaque.
+	[[nodiscard]] color swatch_of(const palette_tint& tint);
 
 	[[nodiscard]] appearance_tints tints_for(const hb::shared::game::appearance& look);
 

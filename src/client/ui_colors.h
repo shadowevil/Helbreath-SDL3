@@ -387,6 +387,11 @@ namespace hb::client::ui_colors
 	inline constexpr color tooltip_faint{125, 119, 104, 255};
 	inline constexpr color tooltip_hint_text{206, 202, 196, 255};
 
+	// HB-0840: an AFFIXED item's NAME (HB-0849; dyed or type-coloured alone keeps its ink) is a pale version of its tint (user, 2026-11-03: "Saturation shift to white"):
+	// the hue kept, the saturation cut and the brightness raised toward full by this share (ui_math.h
+	// pale_toward_white), so it reads on any plate
+	inline constexpr float item_name_pale_factor = 0.55f;
+
 	// The Debug performance panel (HB-0691, perf_panel), all from the tooltip look: the heading gold, label, value and
 	// unit inks, the green / amber / red a value reads against the frame budget, the faint alternate row band, the
 	// heading rule.

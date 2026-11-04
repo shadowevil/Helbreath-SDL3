@@ -25,6 +25,9 @@ quarter of the window, push older ones up, and fade out after a configurable lif
   (`ui_colors::status_feed_*`).
 - `push(kind, lang_id, arguments = {})`: a lang.json line by id, its `{}` filled with `arguments` (inserted as text,
   never markup). `push_plain(kind, text)`: server-authored text that must never be read as markup.
+- `push_inked(kind, lang_id, arguments, inked_argument, ink)` (HB-0840): `push()` with one argument drawn in its
+  own colour (the rich-text parse's argument inks); an empty `ink` reads as plain `push()`. The pickup and "not ready" lines pass the
+  item name's ink from `item_text::tint_name_ink`.
 - `clear`, `update(step)`, `render(target)` are the screen's. The in-game screen owns one (`m_status_feed`).
 
 ## Example

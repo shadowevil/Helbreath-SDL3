@@ -29,6 +29,8 @@ namespace hb::shared::schema::models
 				t.integer("item_id");
 				// The item's appearance_colors usage-6 (item) id, as player_items.color_id; 0 = the item type's colour (HB-0603).
 				t.integer("color_id").defaults("0").check("color_id >= 0");
+				// HB-0840: the sold copy's affix, so a bought-back item is the item sold (models.h).
+				affix_copy_columns(t, "buyback_history");
 				t.integer("quantity").defaults("1");
 				// NULL = never initialised, which reads as full. Was -1 standing in for that.
 				t.integer("current_durability").null();
@@ -63,6 +65,8 @@ namespace hb::shared::schema::models
 				t.integer("z").defaults("0");
 				// The item's appearance_colors usage-6 (item) id, as player_items.color_id; 0 = the item type's colour (HB-0603).
 				t.integer("color_id").defaults("0").check("color_id >= 0");
+				// HB-0840: the dropped copy's affix; a drop mints a new ground_instance_id, so it is copied here (models.h).
+				affix_copy_columns(t, "ground_items");
 				t.integer("quantity").defaults("1");
 				t.integer("usage_count").defaults("0");
 				// NULL = never initialised, which reads as full. Was -1 standing in for that.

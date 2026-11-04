@@ -92,12 +92,16 @@ namespace hb::server
 			update.items.push_back(row);
 			const net::message update_wire = update.serialize();
 			const std::optional<net::inventory_update> update_back = net::inventory_update::deserialize(update_wire);
-			constexpr std::size_t row_bytes = 31; // HB-0597: 29 + the u16 color_id
+			// HB-0597: 29 + the u16 color_id; HB-0840 then appends the u16 affix_id (F.4) and the i32 unit_value
+			constexpr std::size_t color_at = 29;
+			constexpr std::size_t row_bytes = 37;
+			const std::size_t color_byte = net::inventory_update_header_size + color_at;
 			check(net::inventory_item_wire_size == row_bytes &&
 			          update_wire.payload.size() == net::inventory_update_header_size + net::inventory_item_wire_size &&
+			          update_wire.payload[color_byte] == dyed_colour && update_wire.payload[color_byte + 1] == 0 &&
 			          update_back.has_value() && update_back->items.size() == 1 &&
 			          update_back->items.front().color_id == dyed_colour,
-			      "dye wire: inventory_item carries color_id last, 31 bytes a row");
+			      "dye wire: inventory_item carries color_id at byte 29, before the affix block, 37 bytes a row");
 		}
 
 		// A characters row with every column the load reads, so load_stored_character reaches the items.

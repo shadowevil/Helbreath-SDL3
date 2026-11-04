@@ -1,6 +1,7 @@
 #pragma once
 
 #include "shared/db/database.h"
+#include "shared/game/affix.h"
 
 #include <array>
 #include <cstddef>
@@ -88,7 +89,7 @@ namespace hb::shared::net
 		static constexpr auto names =
 			std::to_array<std::string_view>({"id", "kind", "trigger_type", "value_min", "value_max", "spell_id", "pet_id",
 			                                 "pet_tier", "gameobject_id", "color_id", "lifetime_seconds", "status_effect_id",
-			                                 "recipe_id"});
+			                                 "recipe_id", "proc_chance"});
 		static constexpr hb::shared::db::column_index id = position_of(names, "id");
 		static constexpr hb::shared::db::column_index kind = position_of(names, "kind");
 		static constexpr hb::shared::db::column_index trigger_type = position_of(names, "trigger_type");
@@ -102,6 +103,7 @@ namespace hb::shared::net
 		static constexpr hb::shared::db::column_index lifetime_seconds = position_of(names, "lifetime_seconds");
 		static constexpr hb::shared::db::column_index status_effect_id = position_of(names, "status_effect_id"); // HB-0834
 		static constexpr hb::shared::db::column_index recipe_id = position_of(names, "recipe_id");               // HB-0834
+		static constexpr hb::shared::db::column_index proc_chance = position_of(names, "proc_chance");           // HB-0840
 	};
 
 	struct item_columns
@@ -112,7 +114,7 @@ namespace hb::shared::net
 			 "defense", "sex_restriction", "value", "is_sellable", "max_durability", "ammo_sub_type", "color_id",
 			 "faction_restriction", "mastery_id", "unique_equipped_limit", "is_unique", "bind_type", "is_dyable",
 			 "profession_id", "block_chance", "required_level", "required_str", "required_dex", "required_spi",
-			 "required_agi", "required_vit", "required_int", "required_mag"});
+			 "required_agi", "required_vit", "required_int", "required_mag", "damage_dice"});
 		static constexpr hb::shared::db::column_index id = position_of(names, "id");
 		static constexpr hb::shared::db::column_index item_name = position_of(names, "item_name");
 		static constexpr hb::shared::db::column_index display_id = position_of(names, "display_id");
@@ -146,6 +148,7 @@ namespace hb::shared::net
 		static constexpr hb::shared::db::column_index required_dex = position_of(names, "required_dex");
 		static constexpr hb::shared::db::column_index required_spi = position_of(names, "required_spi");
 		static constexpr hb::shared::db::column_index required_agi = position_of(names, "required_agi");
+		static constexpr hb::shared::db::column_index damage_dice = position_of(names, "damage_dice"); // HB-0840 G.6
 		static constexpr hb::shared::db::column_index required_vit = position_of(names, "required_vit"); // round 2
 		static constexpr hb::shared::db::column_index required_int = position_of(names, "required_int");
 		static constexpr hb::shared::db::column_index required_mag = position_of(names, "required_mag");
@@ -170,6 +173,32 @@ namespace hb::shared::net
 		static constexpr auto names = std::to_array<std::string_view>({"set_id", "item_id"});
 		static constexpr hb::shared::db::column_index set_id = position_of(names, "set_id");
 		static constexpr hb::shared::db::column_index item_id = position_of(names, "item_id");
+	};
+
+	// HB-0840: the affixes resource's read of hb_world affixes; its effect is the item_effects row it names (F.9).
+	struct affix_columns
+	{
+		static constexpr auto names =
+			std::to_array<std::string_view>({"id", "internal_name", "attribute_id", "version", "effect_id1",
+			                                 "effect_id2", "effect_id3", "effect_id4"});
+		static constexpr hb::shared::db::column_index id = position_of(names, "id");
+		static constexpr hb::shared::db::column_index internal_name = position_of(names, "internal_name");
+		static constexpr hb::shared::db::column_index attribute_id = position_of(names, "attribute_id"); // #2
+		static constexpr hb::shared::db::column_index version = position_of(names, "version");           // #2
+		// G.8: the four effect slots, consecutive in select order
+		static constexpr hb::shared::db::column_index first_effect_id = position_of(names, "effect_id1");
+	};
+
+	// HB-0840 #2: the affixes resource's read of hb_world affix_attributes.
+	struct affix_attribute_columns
+	{
+		static constexpr auto names =
+			std::to_array<std::string_view>({"id", "internal_name", "affix_kind", "item_classes", "color_id"});
+		static constexpr hb::shared::db::column_index id = position_of(names, "id");
+		static constexpr hb::shared::db::column_index internal_name = position_of(names, "internal_name");
+		static constexpr hb::shared::db::column_index affix_kind = position_of(names, "affix_kind");
+		static constexpr hb::shared::db::column_index item_classes = position_of(names, "item_classes");
+		static constexpr hb::shared::db::column_index color_id = position_of(names, "color_id");
 	};
 
 	// HB-0794: the map_roster resource's read of hb_world maps.

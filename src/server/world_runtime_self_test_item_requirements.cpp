@@ -1,5 +1,6 @@
 #include "world_runtime.h"
 
+#include "shared/game/affix.h"
 #include "shared/game/entity_action.h"
 #include "shared/game/item_requirements.h"
 #include "shared/util/self_test.h"
@@ -380,6 +381,41 @@ namespace hb::server
 		          at_cap == static_cast<int>(std::lround(at_base * (1.0 + seeded_agi_bonus))) && at_base > 0,
 		      std::format("item requirements: a shot at the AGI cap deals {} where the base deals {} (+50%)", at_cap,
 		                  at_base));
+
+		// 7. HB-0840 G.6: dice sides raise a shot's max by sides x the bow's damage_dice; the min stays
+		constexpr int fixed_damage = 10;
+		constexpr int bow_dice = 3;
+		constexpr int added_sides = 2;
+		constexpr int shots = 200; // a roll past the floor is all but certain: (1/7)^200 misses
+		item_definition dice_bow = bow;
+		dice_bow.damage_min = fixed_damage;
+		dice_bow.damage_max = fixed_damage;
+		dice_bow.damage_dice = bow_dice;
+		item_definition top_bow = dice_bow;
+		top_bow.damage_min = fixed_damage + added_sides * bow_dice;
+		top_bow.damage_max = top_bow.damage_min;
+		constexpr int base_agility = net::character_stat_base;
+		const int floor_shot = sim.roll_shot_damage(dice_bow, nullptr, adjacent, 0, base_agility, unscaled, 0, 0);
+		const int top_shot = sim.roll_shot_damage(top_bow, nullptr, adjacent, 0, base_agility, unscaled);
+		bool within = true;
+		bool rose = false;
+		for (int shot = 0; shot < shots; ++shot)
+		{
+			const int dealt =
+				sim.roll_shot_damage(dice_bow, nullptr, adjacent, 0, base_agility, unscaled, 0, added_sides);
+			within = within && dealt >= floor_shot && dealt <= top_shot;
+			rose = rose || dealt > floor_shot;
+		}
+		check(within && rose && top_shot > floor_shot,
+		      std::format("item requirements (G.6): a 3-die bow with 2 added sides shoots {}..{}", floor_shot,
+		                  top_shot));
+		const game::affix_damage_range one_die = game::affixed_damage_range(fixed_damage, fixed_damage, 0, added_sides);
+		const game::affix_damage_range three_dice =
+			game::affixed_damage_range(fixed_damage, fixed_damage, 0, added_sides, bow_dice);
+		check(one_die.min == fixed_damage && one_die.max == fixed_damage + added_sides &&
+		          three_dice.min == fixed_damage && three_dice.max == fixed_damage + added_sides * bow_dice &&
+		          game::affixed_damage_range(fixed_damage, fixed_damage, 0).max == fixed_damage,
+		      "item requirements (G.6): dice sides add sides x damage_dice to the max only, one die when unset");
 		return check.ok();
 	}
 

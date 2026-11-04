@@ -210,16 +210,25 @@ namespace hb::server
 	                                      const std::string& reason, const migration_outcome& migrations)
 	{
 		m_cache_sweep_in_flight = false;
+		apply_affix_rows(content); // F.8: before anything else, whatever the items verdict
 
 		serving_content serving{m_items, m_creatures,   m_spells, m_dialogue,
 		                        m_shops, m_spell_shops, m_maps,   m_content_fingerprints};
 		sweep_hooks hooks;
 		hooks.swapped = [this](content_group group) { on_content_reloaded(group); };
+		// HB-0840: fresh items or spells pass the boot's affix checks (palette tints, poison statuses) or are refused.
+		hooks.vetted = [this, &serving](content_group group, const content_build& fresh)
+		{ return affix_reload_fault(group, fresh, serving, serving_palette()); };
 		hb::shared::net::cache_service::locale_updates changed;
 		hooks.push = [&changed](const hb::shared::net::cache_service::locale_updates& updates)
 		{ hb::shared::net::cache_service::merge_updates(changed, updates); };
 		const sweep_result result = content_reload::apply(std::move(content), std::move(rebuilt), serving, m_cache, hooks);
 		push_cache_updates(changed);
+		if (m_inventory_refresh_owed)
+		{
+			m_inventory_refresh_owed = false;
+			refresh_inventories(); // HB-0840 W.9a: the affixes / loc_affix rows are on the wire first
+		}
 		load_archetype_roster(); // HB-0629: the grant follows what the client is now shown
 		if (reason == cache_sweep_trigger_manual)
 		{
@@ -306,8 +315,9 @@ namespace hb::server
 		switch (group)
 		{
 		case content_group::items:
+			drop_removed_affixes(); // F.8: before any reader resolves a copy against the new catalog
 			refresh_ground_items();
-			refresh_inventories();
+			m_inventory_refresh_owed = true; // HB-0840 W.9a: after the cache push (apply_cache_sweep)
 			relink_item_scripts(); // the item filter steps again (HB-0395)
 			close_npc_windows({.item_shops = true}); // an open shop shows the old prices
 			break;
@@ -559,7 +569,12 @@ namespace hb::server
 				}
 				wears |= item.location == location_equipped;
 				const std::uint16_t durability_before = item.current_durability;
-				if (refresh_item_durability(item, def->max_durability))
+				// HB-0840 (F.3, F.8): a copy re-reads its affix, price and maximum from the current catalog; a row whose
+				// affix was dropped clears its block here
+				const bool refreshed = session.item_affixes.contains(item.guid) || item.affix.affix_id != 0
+				                           ? resolve_item_affix(session, item)
+				                           : refresh_item_durability(item, def->max_durability);
+				if (refreshed)
 				{
 					changed = true;
 					if (item.current_durability != durability_before)
@@ -576,9 +591,12 @@ namespace hb::server
 			if (wears)
 			{
 				broadcast_equipment_change(session); // a worn piece's look and slot come from its definition
+				// HB-0840 E.6: worn effects and affix values are rebuilt, and a lowered Critical +N clamps the pool
+				invalidate_combat_profile(session);
+				clamp_critical_strikes(session);
 			}
 		}
-		log::info("content: {} inventory(ies) re-sent with a changed maximum durability", resent);
+		log::info("content: {} inventory(ies) re-sent with a changed maximum durability or affix", resent);
 	}
 
 	void world_runtime::prune_known_spells()

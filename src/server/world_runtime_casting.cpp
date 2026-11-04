@@ -113,27 +113,28 @@ namespace hb::server
 			{
 				continue;
 			}
-			for (const int effect_id : def->effect_ids)
+			// One on-cast effect, from the type's slots or the copy's affix row (HB-0840 F.9): the same rules for both.
+			const auto apply_on_cast = [&gear](int kind, int trigger, int value)
 			{
-				const effect_definition* effect = items.effect_of(effect_id);
-				if (effect == nullptr)
+				if (game::is_on_cast_effect(kind, trigger, game::item_effect::mana_save))
 				{
-					continue;
+					gear.mana_save_pct = game::add_mana_save_pct(gear.mana_save_pct, value);
 				}
-				if (game::is_on_cast_effect(effect->kind, effect->trigger, game::item_effect::mana_save))
+				else if (game::is_on_cast_effect(kind, trigger, game::item_effect::magic_damage_bonus))
 				{
-					gear.mana_save_pct = game::add_mana_save_pct(gear.mana_save_pct, effect->value_min);
+					gear.magic_damage_factor =
+						fold_damage_output_factor(gear.magic_damage_factor, game::magic_damage_bonus_factor(value));
 				}
-				else if (game::is_on_cast_effect(effect->kind, effect->trigger, game::item_effect::magic_damage_bonus))
+				else if (game::is_on_cast_effect(kind, trigger, game::item_effect::magic_damage_penalty))
 				{
-					gear.magic_damage_factor = fold_damage_output_factor(
-						gear.magic_damage_factor, game::magic_damage_bonus_factor(effect->value_min));
+					gear.magic_damage_factor =
+						fold_damage_output_factor(gear.magic_damage_factor, game::magic_damage_penalty_factor(value));
 				}
-				else if (game::is_on_cast_effect(effect->kind, effect->trigger, game::item_effect::magic_damage_penalty))
-				{
-					gear.magic_damage_factor = fold_damage_output_factor(
-						gear.magic_damage_factor, game::magic_damage_penalty_factor(effect->value_min));
-				}
+			};
+			// F.9: the type's slots and the copy's affix row through the one reader
+			for (const effect_definition* effect : items.copy_effects(*def, item.affix.affix_id))
+			{
+				apply_on_cast(effect->kind, effect->trigger, effect->value_min);
 			}
 		}
 		return gear;

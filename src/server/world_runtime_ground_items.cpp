@@ -43,6 +43,13 @@ namespace hb::server
 		}
 		message.quantity = static_cast<std::uint32_t>(item.quantity);
 		message.color_id = item.color_id;
+		// HB-0840: the label names the affix; the tint is the dye, else the affix's (0 = the type's own colour)
+		const item_definition* def = m_items.definition_of(item.item_id);
+		if (item.affix.has_value() && def != nullptr && admitted_affix_of(*def, item.affix->affix_id) != nullptr)
+		{
+			message.affix_id = static_cast<std::uint16_t>(item.affix->affix_id);
+			message.color_id = static_cast<std::uint16_t>(copy_tint(*def, item.color_id, item.affix->affix_id, false));
+		}
 		// display_id + internal name are DEFINITIONAL - the client resolves them from the items cache by item_id
 		return message;
 	}
@@ -133,6 +140,12 @@ namespace hb::server
 			}
 			item.owner_character_id = as_nullable_int64(row.cell(owner_character_id_at));
 			item.color_id = static_cast<std::uint16_t>(as_int64(row.cell(color_id_at))); // HB-0603
+			item.affix = read_affix_columns([&ground_rows, &row](std::string_view column) -> std::optional<std::int64_t>
+			{
+				const std::optional<hb::shared::db::column_index> at = ground_rows.find_column(column);
+				return at.has_value() ? as_nullable_int64(row.cell(*at)) : std::nullopt;
+			}); // HB-0840
+			item.affix = live_affix(item.affix); // F.8: a deleted affix's copy is the base item
 			item.dropped_at = unix_time::unix_seconds_from_db(as_int64(row.cell(dropped_at_at)));
 			item.despawn_at = unix_time::unix_seconds_from_db(as_int64(row.cell(despawn_at_at)));
 			if (const std::optional<std::int64_t> protect = as_nullable_int64(row.cell(owner_protect_until_at)))
@@ -265,7 +278,8 @@ namespace hb::server
 	                                               const item_definition& def, int quantity,
 	                                               std::optional<int> durability,
 	                                               std::optional<std::int64_t> owner_character_id, write_unit& unit,
-	                                               std::uint16_t color_id)
+	                                               std::uint16_t color_id,
+	                                               const std::optional<hb::shared::game::item_affix_roll>& affix)
 	{
 		// The one way an item reaches the ground (drops and Create Food). Returns the placed id, or 0 when the
 		// tile's stack is at its cap.
@@ -306,6 +320,7 @@ namespace hb::server
 		item.current_durability = durability;
 		item.owner_character_id = owner_character_id; // the owning CHARACTER; nullopt = free for all
 		item.color_id = color_id;                     // HB-0603: the dye travels with the copy
+		item.affix = affix;                           // HB-0840: and so does the affix
 		item.dropped_at = windows.dropped_at;
 		item.despawn_at = windows.despawn_at;
 		item.owner_protect_until = windows.owner_protect_until; // set exactly when there is an owner
@@ -320,19 +335,21 @@ namespace hb::server
 		{
 			stored_protect = unix_time::to_db(*item.owner_protect_until);
 		}
-		unit.ops.push_back(ground_row_insert(static_cast<std::int64_t>(item.instance_id),
-		                                     {{"item_id", static_cast<std::int64_t>(item.item_id)},
-		                                      {"map_id", map_id},
-		                                      {"x", static_cast<std::int64_t>(item.x)},
-		                                      {"y", static_cast<std::int64_t>(item.y)},
-		                                      {"z", static_cast<std::int64_t>(item.z)},
-		                                      {"quantity", static_cast<std::int64_t>(item.quantity)},
-		                                      {"current_durability", nullable_cell(stored_durability)},
-		                                      {"owner_character_id", nullable_cell(item.owner_character_id)},
-		                                      {"color_id", static_cast<std::int64_t>(item.color_id)},
-		                                      {"dropped_at", unix_time::to_db(item.dropped_at)},
-		                                      {"despawn_at", unix_time::to_db(item.despawn_at)},
-		                                      {"owner_protect_until", nullable_cell(stored_protect)}}));
+		hb::shared::db::fields ground_values = {{"item_id", static_cast<std::int64_t>(item.item_id)},
+		                                        {"map_id", map_id},
+		                                        {"x", static_cast<std::int64_t>(item.x)},
+		                                        {"y", static_cast<std::int64_t>(item.y)},
+		                                        {"z", static_cast<std::int64_t>(item.z)},
+		                                        {"quantity", static_cast<std::int64_t>(item.quantity)},
+		                                        {"current_durability", nullable_cell(stored_durability)},
+		                                        {"owner_character_id", nullable_cell(item.owner_character_id)},
+		                                        {"color_id", static_cast<std::int64_t>(item.color_id)},
+		                                        {"dropped_at", unix_time::to_db(item.dropped_at)},
+		                                        {"despawn_at", unix_time::to_db(item.despawn_at)},
+		                                        {"owner_protect_until", nullable_cell(stored_protect)}};
+		item.affix = live_affix(item.affix);           // F.8: never a deleted affix's id
+		add_affix_fields(ground_values, item.affix); // HB-0840: affix_id, NULL for a plain copy
+		unit.ops.push_back(ground_row_insert(static_cast<std::int64_t>(item.instance_id), std::move(ground_values)));
 		const std::uint32_t placed_id = item.instance_id;
 		m_ground_items.push_back(std::move(item));
 
@@ -402,7 +419,8 @@ namespace hb::server
 		write_unit unit = atomic_unit(unit_drop);
 		const std::uint32_t placed = spawn_ground_item(session.map_id, dx, dy, *def, drop_qty,
 		                                               static_cast<int>(found->current_durability),
-		                                               session.character_id, unit, found->color_id);
+		                                               session.character_id, unit, found->color_id,
+		                                               item_affix_of(session, found->guid));
 		if (placed == 0)
 		{
 			send_action_notice(session, hb::shared::net::notice_code::ground_tile_full);
@@ -503,7 +521,7 @@ namespace hb::server
 		}
 		// The bag limit, in slots: what fits is taken and the rest stays on the ground (user, 2026-10-01).
 		const int ground_quantity = top->quantity;
-		const bag_intake intake = bag_intake_of(session, *def, ground_quantity);
+		const bag_intake intake = bag_intake_of(session, *def, ground_quantity, top->affix.has_value());
 		if (intake.accepted <= 0)
 		{
 			detail = "the taker's bag is full";
@@ -511,10 +529,14 @@ namespace hb::server
 			return false;
 		}
 
-		// NULL durability enters full; anything else is restored as dropped (broken stays broken).
+		// NULL durability enters full; anything else is restored as dropped (broken stays broken). HB-0840: an
+		// affixed copy comes back with its roll, bounded by its own maximum.
+		const std::optional<item_affix_copy> picked_affix =
+			top->affix.has_value() ? std::optional<item_affix_copy>(affix_copy_of(*def, *top->affix)) : std::nullopt;
+		const int copy_max = picked_affix.has_value() ? picked_affix->max_durability : def->max_durability;
 		const int pickup_durability = top->current_durability.has_value()
-		                                  ? std::clamp(*top->current_durability, 0, def->max_durability)
-		                                  : def->max_durability;
+		                                  ? std::clamp(*top->current_durability, 0, copy_max)
+		                                  : copy_max;
 
 		// The bag's rows and the ground row's removal (or its smaller quantity) are one unit: a crash either
 		// moved the units into the bag or left them on the ground.
@@ -525,7 +547,7 @@ namespace hb::server
 				? static_cast<int>(grant_gold(session, intake.accepted, gold_source::pickup, unit))
 				: grant_item(session, *def, intake.accepted, pickup_durability, m_item_guids,
 				             std::chrono::floor<std::chrono::seconds>(now_ms), unit, item_origin::picked_up,
-				             false, top->color_id);
+				             false, top->color_id, picked_affix);
 		if (def->id == m_items.gold_item_id() && taken > 0)
 		{
 			// HB-0794: ground gold is gold gained and its own count.

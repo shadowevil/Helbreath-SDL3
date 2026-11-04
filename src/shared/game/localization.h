@@ -20,6 +20,7 @@ namespace hb::shared::game::localization
 	inline constexpr std::string_view ns_spell = "spell"; // spell names + tooltip descriptions (loc_spell)
 	inline constexpr std::string_view ns_gameobject = "gameobject"; // placeable / world object names, keyed by gameobject id (HB-0666)
 	inline constexpr std::string_view ns_status_effect = "status_effect"; // status names + descriptions (loc_status)
+	inline constexpr std::string_view ns_affix = "affix"; // HB-0840: affix names (loc_affix; F.9)
 
 	// fields (WHICH text within an entry)
 	inline constexpr std::string_view field_name = "name";

@@ -60,11 +60,17 @@ text and never errors.
 - `rich_text.h`: `faces{regular, bold, italic, emoji, scale, line_gap}`; `parse`, `layout(spans, faces, width)` (and a
   hanging-indent overload), `make(template, args, faces, width)`, `draw(target, laid, faces, left, width, top,
   align, ink, shadow, alpha)`, `align::left | centre`; `no_shadow`, `unwrapped_width`.
-- Cached per surface: `rich_text::paragraph::layout(text, args, allowed, faces, width)` re-parses and re-wraps only
-  when the text, arguments, syntax, face, scale or width change; `laid()` returns the block.
+- Cached per surface: `rich_text::paragraph::layout(text, args, allowed, faces, width, inks = {})` re-parses and
+  re-wraps only when the text, arguments, their inks, syntax, face, scale or width change; `laid()` returns the block.
 - Whole-body helpers: `draw_centred(target, cache, text, args, allowed, face, line_gap, left, width, top, ink,
-  shadow)` (every dialog body in one call; returns the height drawn) and `draw_centred_in(target, cache, text,
+  shadow, inks = {})` (every dialog body in one call; returns the height drawn) and `draw_centred_in(target, cache, text,
   allowed, face, box, inset, ink, shadow)` (a hint in the middle of a box, e.g. an empty list's line).
+- Arguments in their own colours (HB-0840): `parse(text, args, inks, allowed)` takes `argument_inks`, a span of
+  `std::optional<color>`, one per argument (empty, or past the end = the surrounding ink); it is the shared parse's
+  `argument_inks`, so the argument stays data and no template is rewritten. `template_text::argument_inks` carries
+  them with a template; `paragraph::layout`, `draw_centred`, `message_popup_body` and
+  `yes_no_dialog::set_message` pass them through, and `status_feed::push_inked` uses them (a tinted item's name in
+  a feed line or the drop prompt).
 - Single spans for edit fields: `measure_span`, `draw_span`. Emoji helpers `is_shortcode_char`, `emoji_ends_at`,
   `revealed_markers`; `visible_units(block | spans)` and `visible_length` count what a reader sees.
 - `lang.h`: `lang::get(id)`, `lang::localized(id)`, `lang::format(id, {args})`, `lang::fill(pattern, args)`,

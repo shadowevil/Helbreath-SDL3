@@ -409,7 +409,7 @@ namespace hb::server
 
 	bool world_runtime::apply_status(status_carrier carrier, std::vector<active_status>& statuses,
 	                                 const status_effect_definition& status, int magnitude, int duration_ms,
-	                                 int tick_ms, const status_source& source, double now)
+	                                 int tick_ms, const status_source& source, double now, int magnitude_min)
 	{
 		namespace game = hb::shared::game;
 #ifdef DEF_CLAUDE_TESTING
@@ -451,11 +451,24 @@ namespace hb::server
 			}
 			statuses.push_back(
 				fresh_active_status(status.id, magnitude, expires_at, status_tick_seconds, source, now));
+			statuses.back().magnitude_min = std::max(hb::shared::game::status_tick_roll_min, magnitude_min);
 			return true;
 		}
 
-		// Already carried: the STATUS's reapply policy decides.
-		return reapply_active_status(*found, status, magnitude, expires_at, status_tick_seconds, source, now);
+		// Already carried: the STATUS's reapply policy decides. The tick min follows the magnitude kept (HB-0840): the
+		// arrival's when it overwrote or out-ranked the live one.
+		const int magnitude_before = found->magnitude;
+		const bool changed =
+			reapply_active_status(*found, status, magnitude, expires_at, status_tick_seconds, source, now);
+		const bool arrival_kept =
+			status.reapply_policy == static_cast<int>(hb::shared::game::reapply_policy::overwrite) ||
+			(status.reapply_policy == static_cast<int>(hb::shared::game::reapply_policy::strongest) &&
+			 found->magnitude != magnitude_before);
+		if (changed && arrival_kept)
+		{
+			found->magnitude_min = std::max(hb::shared::game::status_tick_roll_min, magnitude_min);
+		}
+		return changed;
 	}
 
 	double world_runtime::status_tick_seconds_of(int tick_ms)
@@ -926,13 +939,15 @@ namespace hb::server
 				return;
 			}
 			due.clear();
+			std::vector<int> shaken; // G.5: weapon poisons shaken off on this sweep's ticks, ended with the expired
 			// The victim's wards scale a tick (spells.md 4.68; user, 2026-09-08: "absolute means absolute"): scaled,
 			// not dispelled, judged as magic_pass_aspects (0112). Computed once, lazily.
 			std::optional<double> magic_scale;
 			for (active_status& live : statuses)
 			{
-				// Roll [status_tick_roll_min, magnitude], floored at damage_floor_hp (poison 1: "should not kill",
-				// user 2026-09-10; burn 0). The carrier's movement is never asked.
+				// Roll [magnitude_min, magnitude] (status_tick_roll_min unless a Poisonous weapon set it), floored at
+				// damage_floor_hp (poison 1: "should not kill", user 2026-09-10; burn 0). The carrier's movement is
+				// never asked.
 				if (!status_tick_comes_due(live, now))
 				{
 					continue;
@@ -950,11 +965,18 @@ namespace hb::server
 						magic_scale =
 							catalog_protection_scale(m_spells, statuses, hb::shared::game::magic_pass_aspects());
 					}
-					const int rolled = m_roll.range(hb::shared::game::status_tick_roll_min, live.magnitude);
+					const int rolled = m_roll.range(std::min(live.magnitude_min, live.magnitude), live.magnitude);
 					due.push_back({rolled, protection_scaled_damage(rolled, *magic_scale),
 					               def != nullptr ? def->damage_floor_hp : 0, live.source,
 					               def != nullptr ? std::string_view(def->internal_name)
 					                              : std::string_view("(unknown)")});
+					// G.5 (1999): after its tick, a weapon poison is shaken off at its landing's chance
+					constexpr int lowest_percent_draw = 1; // the shake draw is a d100, [1, 100]
+					if (live.shake_pct > 0 &&
+					    m_roll.range(lowest_percent_draw, hb::shared::game::percent_whole) <= live.shake_pct)
+					{
+						shaken.push_back(live.status_effect_id);
+					}
 				}
 			}
 			for (const due_status_tick& tick : due)
@@ -968,10 +990,13 @@ namespace hb::server
 				}
 			}
 			// Through status_expired, never `expires_at <= now`, which is true for an indefinite status.
-			const auto expire = [now](std::vector<active_status>& list)
+			const auto expire = [now, &shaken](std::vector<active_status>& list)
 			{
-				return std::erase_if(list, [now](const active_status& live)
-				                     { return status_expired(live.expires_at, now); }) > 0;
+				return std::erase_if(list, [now, &shaken](const active_status& live)
+				                     {
+					                     return status_expired(live.expires_at, now) ||
+					                            std::ranges::find(shaken, live.status_effect_id) != shaken.end();
+				                     }) > 0;
 			};
 			if (end_statuses(carrier, statuses, status_end_reason::expired, expire))
 			{

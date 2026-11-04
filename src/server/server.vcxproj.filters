@@ -61,6 +61,9 @@
     <Filter Include="helbreath\items">
       <UniqueIdentifier>{d02a83ee-f4a6-54d9-85ae-b8afc24006cd}</UniqueIdentifier>
     </Filter>
+    <Filter Include="helbreath\items\affixes">
+      <UniqueIdentifier>{6b1f0840-2c7e-4a51-9d3e-0840affe0840}</UniqueIdentifier>
+    </Filter>
     <Filter Include="helbreath\statistics">
       <UniqueIdentifier>{6882e75c-4e07-5d06-b0e3-1d5dd7f20293}</UniqueIdentifier>
     </Filter>
@@ -229,6 +232,9 @@
     <ClCompile Include="world_runtime_self_test_item_commands.cpp">
       <Filter>helbreath\self_test</Filter>
     </ClCompile>
+    <ClCompile Include="world_runtime_self_test_affix_paths.cpp">
+      <Filter>helbreath\self_test</Filter>
+    </ClCompile>
     <ClCompile Include="world_runtime_self_test_cast_on_attack.cpp">
       <Filter>helbreath\self_test</Filter>
     </ClCompile>
@@ -365,6 +371,12 @@
     <ClCompile Include="item_service.cpp">
       <Filter>helbreath\items</Filter>
     </ClCompile>
+    <ClCompile Include="item_affix.cpp">
+      <Filter>helbreath\items\affixes</Filter>
+    </ClCompile>
+    <ClCompile Include="item_service_affixes.cpp">
+      <Filter>helbreath\items\affixes</Filter>
+    </ClCompile>
     <ClCompile Include="leveling.cpp">
       <Filter>helbreath\leveling</Filter>
     </ClCompile>
@@ -458,6 +470,9 @@
     </ClCompile>
     <ClCompile Include="world_runtime_inventory.cpp">
       <Filter>helbreath\items</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_affixes.cpp">
+      <Filter>helbreath\items\affixes</Filter>
     </ClCompile>
     <ClCompile Include="world_runtime_leveling.cpp">
       <Filter>helbreath\leveling</Filter>
@@ -752,6 +767,9 @@
     </ClInclude>
     <ClInclude Include="item_service.h">
       <Filter>helbreath\items</Filter>
+    </ClInclude>
+    <ClInclude Include="item_affix.h">
+      <Filter>helbreath\items\affixes</Filter>
     </ClInclude>
     <ClInclude Include="leveling.h">
       <Filter>helbreath\leveling</Filter>

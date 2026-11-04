@@ -165,6 +165,9 @@ namespace hb::client
 		void build_matches(const chat_command_word& word, const source& from,
 		                   std::vector<std::pair<row, std::string>>& built);
 		[[nodiscard]] bool pickable(std::size_t index) const;
+		// HB-0840: the typed value already resolves exactly (a listed value, case included, or an id the parameter
+		// reads), so Enter sends it rather than replacing it with the highlighted pick
+		[[nodiscard]] bool typed_value_resolves(std::string_view word) const;
 		void reveal(int index);
 		// true when the value begins with the word, ignoring case (HB-0570); callers compare lengths
 		[[nodiscard]] static bool word_prefixes_value(std::string_view word, std::string_view value);
@@ -185,6 +188,8 @@ namespace hb::client
 		bool m_resolved = false;            // rows are the resolved command's header + parameters
 		bool m_values = false;              // HB-0570: the resolved panel lists value candidates
 		bool m_optional_fresh = false;      // HB-0593: the caret starts a fresh word on an optional parameter
+		// HB-0840: the current parameter's kind (whether a typed number is already an id)
+		hb::shared::game::chat_value_kind m_value_kind = hb::shared::game::chat_value_kind::text_word;
 		// the highlighted match or value (never a resolved parameter row), the scroll (px), wheel and press-to-row;
 		// its view height starts as the ceiling the rows were built with and render cuts it to the room
 		list_popup_rows m_list;

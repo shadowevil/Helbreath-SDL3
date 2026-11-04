@@ -1,5 +1,7 @@
 #pragma once
 
+#include "shared/game/spell_magnitude.h"
+
 #include <cstdint>
 
 namespace hb::server
@@ -21,6 +23,12 @@ namespace hb::server
 	{
 		int status_effect_id = 0;      // hb_world status_effects(id)
 		int magnitude = 0;             // the payload this instance carries (a poison's level, for example)
+		// HB-0840: a tick rolls [magnitude_min, magnitude]; a Poisonous weapon sets its tick min, every other source
+		// keeps the shared floor
+		int magnitude_min = hb::shared::game::status_tick_roll_min;
+		// HB-0840 G.5: a weapon poison's chance (percent) the carrier shakes it off after each tick, set when it
+		// landed; 0 = never (every other status)
+		int shake_pct = 0;
 		int stacks = 1;                // >= 1; only a `stack` reapply_policy ever raises it
 		// World-loop seconds; 0.0 is the sentinel for indefinite (never compare directly - use
 		// world_runtime::status_expired / expiry_outlasts, see plans/partial/spells.md).

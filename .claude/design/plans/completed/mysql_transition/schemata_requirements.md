@@ -480,3 +480,54 @@ table and column name (`JoinSpec` with a schema/target per side, inner or left, 
 a 50-row list with names in one statement from a session defaulted to `information_schema`, the statement cache keeps
 its entries, and a left join keeps unmatched left rows. Our side meanwhile: the names are read with one `where::in`
 read (shipped since rc.20), not a workaround.
+
+## Added 2026-11-03, from HB-0840 (item affixes)
+
+**R50 - put a CHECK to the rows at a new DECIMAL column's literal default (low-medium, costs a no-op after_columns file).
+Filed 2026-11-03 as SCH-0058 (`C:\Users\ShadowEvil\source\entityframeworkcpp\.claude\tickets\SCH-0058.json`).**
+
+Report: `schemata_reports/2026-11-03-decimal-default-arriving-check.md`. Our usage: runtime `add_table` models, one
+`migrate_and_ensure()` per schema, MySQL 8.4.8, vendored rc.24 (`ea70255`). The model adds `item_effects.proc_chance
+DECIMAL(5,4) NOT NULL DEFAULT 1.0000` and two CHECKs naming it (`BETWEEN 0 AND 1`; `proc_chance = 1 OR trigger_type = 5`)
+to a table with 98 rows. The DEV boot refused both as destructive ("on column 'proc_chance' this run adds, which the rows
+already there take a value in that cannot be asked about beforehand -- 98 row(s)"), nothing applied. Raw MySQL, same
+work on a copy with the 98 rows: one ALTER and three separate ALTERs both accepted, all 98 rows at 1.0000, and a violating
+UPDATE refused (ER 3819). Cause, read in source: `differ.cpp arriving_value` returns `nullopt` for any column that is not
+integer or boolean (line 972 at rc.24), so a DECIMAL (or REAL) literal default is never put to the rows. Ask: read a
+numeric literal default (optional sign, one decimal point, within precision and scale) on `decimal` and `real` columns
+as `arriving_value` reads an integer one. Acceptance: that model applies in ONE `ensure_schema()` with no
+`allow_destructive` and no `after_columns` file; `DEFAULT 2.0000` is refused as now, naming the rows. Our side meanwhile
+(user, 2026-11-03, option A): world `0192_proc_chance_held_back_checks.sql`, `-- phase: after_columns`, the shipped
+SCH-0044 staged add stating the value every row takes (0 rows differ); kept until R50 ships, then left in place
+(append-only) and no new file of its kind is written.
+**Shipped 2026-11-03 in Schemata v0.1.0-rc.26** (SCH-0058, commit 12e656c; no API or ABI change): a decimal or double
+literal default is now probed against the arriving CHECK. Not yet vendored: we are on rc.24. Taking rc.26 is a separate
+vendoring change, and 0192 stays applied (append-only) until a baseline supersedes it.
+
+**R51 - rename a column that is in a foreign key AND a CHECK on MySQL (medium-high). Filed 2026-11-03 as SCH-0061
+(`C:\Users\ShadowEvil\source\entityframeworkcpp\.claude\tickets\SCH-0061.json`). Meanwhile (user, 2026-11-03, option
+B): the model drops `effect_id` and adds `effect_id1` (no `renamed_from`), applied once on DEV under
+`--allow-destructive-schema` while `affixes` held 0 rows.**
+
+Report: `schemata_reports/2026-11-03-rename-fk-column-with-check.md`. Our usage: runtime `add_table` models, one
+`migrate_and_ensure()` per schema, MySQL 8.4.8, vendored rc.24 (`ea70255`); source read at rc.26 (`9944ac0`), and the
+same code at the rc.24 tag. The model renames `hb_world.affixes.effect_id` -> `effect_id1` (`renamed_from`). The column
+has `CHECK (effect_id >= 1)`, a UNIQUE index and an FK to `item_effects` (NO ACTION). The DEV boot (15:19:29) failed
+on Schemata's single statement `ALTER TABLE affixes DROP CHECK ..., RENAME COLUMN ..., RENAME INDEX ..., ADD CONSTRAINT
+... CHECK (...)`: "ALGORITHM=COPY is not supported. Reason: Columns participating in a foreign key are renamed. Try
+ALGORITHM=INPLACE. (mysql 1846)". The table had 0 rows.
+Raw MySQL 8.4.8 on a throwaway copy:
+- that statement fails 1846;
+- a key column renamed together with an ADD CHECK fails 1846;
+- `DROP CHECK + RENAME COLUMN + RENAME INDEX, ALGORITHM=INPLACE`, then `ADD CHECK` alone, succeeds with every row kept;
+- `ADD CHECK` at INPLACE fails 1845.
+Cause, read in source: `differ.cpp with_renamed_columns()` (line 5675 at rc.26, 5619 at rc.24) folds the CHECK drop,
+the rename and the CHECK re-add into ONE ALTER on the MySQL family. ADD CHECK is COPY-only, and a key column's rename is
+INPLACE-only. Schemata's rename tests never rename a column that is both keyed and CHECKed.
+Ask: on the MySQL family, when a key holds the renamed column (its own table's or an inbound one), emit two statements:
+the CHECK drop with the rename and the index renames, then the CHECK re-adds. The single ALTER stays otherwise.
+Acceptance: such a column, on a table with rows, renamed with its CHECK, UNIQUE index and key kept, applies in one
+`ensure_schema()` with no `allow_destructive`. The rows are kept, the CHECK is under the model's name, and the next
+run proposes nothing.
+Our side meanwhile: the user decides between waiting, a drop-and-add under the DEV destructive opt-in (`affixes` is
+empty on DEV), or keeping the old name (report, options A-D).

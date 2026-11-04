@@ -218,8 +218,28 @@ namespace hb::server
 		item_definition sword;
 		sword.id = sword_id;
 		sword.item_name = "mail_test_sword";
+		sword.item_type = static_cast<int>(game::item_type::weapon); // the class its weapon affix admits
 		sword.max_durability = sword_durability;
 		rig.items.self_test_define(sword);
+		// HB-0840: the sword travels affixed, so the letter carries its affix_id there and back
+		constexpr int mail_affix_id = 60844;
+		constexpr int mail_effect_id = 908444;
+		constexpr int mail_affix_value = 4;
+		effect_definition mail_effect;
+		mail_effect.id = mail_effect_id;
+		mail_effect.kind = static_cast<int>(game::item_effect::weapon_damage_bonus);
+		mail_effect.trigger = static_cast<int>(game::affix_trigger_of(game::item_effect::weapon_damage_bonus));
+		mail_effect.value_min = mail_affix_value;
+		mail_effect.value_max = mail_affix_value;
+		rig.items.self_test_define_effect(mail_effect);
+		affix_definition mail_affix;
+		mail_affix.id = mail_affix_id;
+		mail_affix.internal_name = "mail_test_sharp";
+		mail_affix.affix_kind = static_cast<int>(game::affix_kind::prefix);
+		mail_affix.item_classes = static_cast<int>(game::affix_item_class::weapon);
+		mail_affix.effect_ids[0] = mail_effect_id;
+		rig.items.self_test_define_affix(mail_affix);
+		const game::item_affix_roll mail_roll{.affix_id = mail_affix_id};
 		item_definition arrow;
 		arrow.id = arrow_id;
 		arrow.item_name = "mail_test_arrow";
@@ -450,6 +470,7 @@ namespace hb::server
 		const std::int64_t town_before = treasury != treasuries.end() ? treasury->second.gold : 0;
 		std::size_t bob_mark = mark_of(bob);
 		const std::size_t alice_mark = mark_of(alice);
+		alice.item_affixes[sword_guid] = mail_roll;
 		check(send(alice, letter_to("bob", {sword_guid, arrow_guid}, gold_sent)) == net::mail_reason::ok &&
 		          !holds(alice, sword_guid) && !holds(alice, arrow_guid) &&
 		          gold_of(alice) == alice_gold - gold_sent - net::mail_postage_gold && !alice.item_usage_counts.contains(arrow_guid),
@@ -649,9 +670,20 @@ namespace hb::server
 		sim.m_ground.inventory_item_max = saved_bag_limit;
 		check(full_bag, "mail take: a bag with no free slot is bag_full and the letter keeps the item");
 		const std::size_t takes_before = units_of(unit_mail_take).size();
+		const bool letter_carries_affix =
+			!bob.mail.empty() && std::ranges::any_of(bob.mail.back().attachments, [&](const mail_attachment& attached)
+			{
+				return attached.item.guid == sword_guid && attached.affix == mail_roll;
+			});
 		check(take(bob, first_letter, sword_guid) == net::mail_reason::ok && holds(bob, sword_guid) &&
 		          bob.mail.back().attachments.size() == 1,
 		      "mail take: a non-stacking item moves into the bag as the same row (its guid)");
+		const auto taken_sword =
+			std::ranges::find_if(bob.inventory, [](const net::inventory_item& row) { return row.guid == sword_guid; });
+		check(letter_carries_affix && !alice.item_affixes.contains(sword_guid) && bob.item_affixes.contains(sword_guid) &&
+		          bob.item_affixes.at(sword_guid) == mail_roll && taken_sword != bob.inventory.end() &&
+		          taken_sword->affix.affix_id == mail_affix_id,
+		      "mail affix: a sent copy keeps its affix in the letter and in the taker's bag");
 		const std::vector<write_unit> takes = units_of(unit_mail_take);
 		const bool row_moved = takes.size() == takes_before + 1 &&
 		                       std::ranges::any_of(takes.back().ops, [&](const write_op& op)

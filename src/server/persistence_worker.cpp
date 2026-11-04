@@ -87,6 +87,26 @@ namespace hb::server
 		return named;
 	}
 
+	std::int64_t execute_conditioned(hb::shared::db::database& view, const write_op& op)
+	{
+		if (op.kind != write_kind::update)
+		{
+			return view.remove(op.table, op.condition);
+		}
+		if (!op.excluded.has_value())
+		{
+			return view.update(op.table, op.values, op.condition);
+		}
+		const std::int64_t matched = view.update(op.table, op.values, op.condition, *op.excluded);
+		if (matched > 0)
+		{
+			log::info("persistence: {}.{} - {} row(s) whose {} is outside the {} kept value(s) updated",
+			          hb::shared::db::database_key(op.schema), op.table, matched, op.excluded->column,
+			          op.excluded->values.size());
+		}
+		return matched;
+	}
+
 	std::size_t bulk_run_length(std::span<const write_op> ops)
 	{
 		if (ops.empty())
@@ -795,8 +815,17 @@ namespace hb::server
 		                              : op.kind == write_kind::update    ? "update"
 		                              : op.kind == write_kind::overwrite ? "overwrite"
 		                                                                 : "remove";
-		return std::format("{} {}.{} [{}] where [{}]", verb, hb::shared::db::database_key(op.schema), op.table,
-		                   render_map(op.values), render_map(op.condition));
+		std::string excluded;
+		if (op.excluded.has_value())
+		{
+			for (const hb::shared::db::value& kept : op.excluded->values)
+			{
+				excluded += std::format("{}{}", excluded.empty() ? "" : " ", render(kept));
+			}
+			excluded = std::format(" set and not in [{}] for {}", excluded, op.excluded->column);
+		}
+		return std::format("{} {}.{} [{}] where [{}]{}", verb, hb::shared::db::database_key(op.schema), op.table,
+		                   render_map(op.values), render_map(op.condition), excluded);
 	}
 
 #ifdef DEF_CLAUDE_TESTING

@@ -1,0 +1,27 @@
+{
+  "id": "HB-0849",
+  "summary": "Pale name ink shows on every coloured item, not only affixed ones",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    4,
+    8,
+    2
+  ],
+  "author": "pm",
+  "created": "2026-11-04T03:07:17Z",
+  "updated": "2026-11-04T03:15:54Z",
+  "links": {
+    "commits": [
+      "7f05a3fef9a8afc49f8548c73356988c3c4186af"
+    ],
+    "files": [],
+    "tickets": [],
+    "relates_to": [
+      "HB-0840"
+    ]
+  },
+  "body": "User 2026-11-03: the pale item-name ink added in HB-0840 is drawn for every item with a colour (type colour or dye), not only affixed items. It should apply only to copies with an affix (affix_id != 0); every other name keeps its normal ink. Callers: item_text::copy_name_ink / name_ink / tint_name_ink (src/client/item_text.cpp:458-491 as of 2026-11-03), used by inventory_panel, ui_item_row, shop_dialog, shop_confirm_dialog, in_game_screen (feed lines), in_game_screen_items, in_game_screen_overlays (ground labels).\n\n**Done when:** an unaffixed coloured item (dyed or type-coloured) shows its name in normal ink in the tooltip, shop rows, feed and ground label, and an affixed one still shows the pale tint; client self-test passes.\n\nSource: user report, 2026-11-03.\n\n**Closed, 2026-11-03:** client self-test 114 ok / 0 fail (45 item affix checks, incl. the unaffixed-keeps-ink check); in game, Sharp Broadsword tooltip name pale, plain Broadsword and type-coloured Dark Knights Chestplate (color_id 5) normal ink. Ground-label comparison unverified (labels not distinguishable in the shot); code path reviewed.\n"
+}

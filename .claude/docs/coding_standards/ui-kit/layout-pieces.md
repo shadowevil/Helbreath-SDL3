@@ -67,7 +67,9 @@ columns.
   and width memoised per quantity (HB-0836; the shop). A selectable list
   passes `row_list::state_of(i)` as `wash` (hovered / selected take the hover border and the row wash);
   `show_subtitle = false` leaves the second line to the owner (the cooking card's inputs line, at
-  `second_line_top(card, name_font_height)`); `name_ink` dims a name; `text_x(card)`, `text_top(card)` and
+  `second_line_top(card, name_font_height)`); the name is the copy's composed one (`item_text::instance_name`) and,
+  with `name_ink` left empty, draws in the copy's own name ink (`item_text::copy_name_ink` over `shop_name`, HB-0840);
+  a given `name_ink` overrides it (cooking's dim); the icon takes `item_art::color_of_copy`; `text_x(card)`, `text_top(card)` and
   `inner_right(card)` place what the owner draws beside it (a price, a count, controls); `subtitle(item)`;
   constants `card_pad`, `card_text_top`, `icon_dim`, `icon_text_gap`, `subtitle_gap`. Hold one `item_row` per
   window: it memoises the fitted names per face bake. `draw_item_row_icon(target, ctx, area, item, wearer_sex,

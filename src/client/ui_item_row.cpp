@@ -47,7 +47,7 @@ namespace hb::client
 		}
 		const item_art::frame_ref art =
 			item_art::resolve(target, ctx.item_atlases, item_catalog::inventory_atlas_sprite, item.display_id,
-			                  frame, item_art::color_of_item(ctx.content, item.item_id));
+			                  frame, item_art::color_of_copy(ctx.content, item.item_id, item.color_id, item.affix_id));
 		if (options.fill || options.opacity < 1.0f)
 		{
 			// HB-0834: aspect-kept to the area's shorter side (up or down), centred, faded
@@ -87,7 +87,7 @@ namespace hb::client
 
 	void item_row::draw(renderer& target, screen_context& ctx, const rect& card, const panel_item& item,
 	                    int wearer_sex, bool hovered, int name_right, row_state wash,
-	                    bool show_subtitle, const color& name_ink, bool show_stack_count) const
+	                    bool show_subtitle, const std::optional<color>& name_ink, bool show_stack_count) const
 	{
 		const bool lit = hovered || wash != row_state::normal;
 		draw_pane_box(target, card, ui_colors::card_fill, lit ? ui_colors::card_border_hover : ui_colors::card_border);
@@ -117,9 +117,11 @@ namespace hb::client
 		}
 		const int left = text_x(card);
 		// the name, localized like the tooltip and cut so it never runs under what the owner draws on the right
-		const std::string& name =
-			fitted(name_font, item_text::display_name(ctx.content, item.name), std::max(0, name_right - left));
-		name_font.draw_text_shadowed(target, name, left, text_top(card), name_ink, ui_colors::text_shadow);
+		const std::string& name = fitted(name_font, item_text::instance_name(ctx.content, item.name, item.affix_id),
+		                                 std::max(0, name_right - left));
+		const color ink = name_ink.value_or(
+			item_text::copy_name_ink(ctx.content, item.item_id, item.color_id, item.affix_id, ui_colors::shop_name));
+		name_font.draw_text_shadowed(target, name, left, text_top(card), ink, ui_colors::text_shadow);
 		if (const std::string& sub = show_subtitle ? cached_subtitle(item) : empty_text; !sub.empty())
 		{
 			const std::string& cut = fitted(small_font, sub, std::max(0, inner_right(card) - left));

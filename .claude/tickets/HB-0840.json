@@ -1,0 +1,27 @@
+{
+  "id": "HB-0840",
+  "summary": "Item affixes: data-driven prefixes/suffixes rolled per item from its affix store; /createitem --store [id] / --affix <id>",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [
+    7,
+    13,
+    4,
+    14
+  ],
+  "author": "user",
+  "created": "2026-11-03T06:29:14Z",
+  "updated": "2026-11-03T23:01:03Z",
+  "links": {
+    "commits": [
+      "f8fb106b13242448c8fad6a99b7f21cf500a2686"
+    ],
+    "files": [
+      ".claude/design/plans/item_affixes.md"
+    ],
+    "tickets": []
+  },
+  "body": "User request (2026-11-03): analyze the 1999 prefix/suffix system and modernize it, configurable through data.\n\nUser direction:\n- Items get an `affix_store_id`: a list of affixes with their chance to roll on drop.\n- `/createitem` gains `--store [id]` (bare = the item's own store) and `--affix <id>`, never together.\n- Each affix has a prefix or suffix localization string (in front of or after the item name) and a localization for its description / effect line.\n- Examples: Ancient / Sharp = more damage; Light = attack speed (1999: weight); Poisonous = poison chance for N seconds with an authored, displayed damage range; Critical = +N critical strike capacity, regenerating up to max + N, clamped on unequip (no exploit).\n\nDesign: `.claude/design/plans/item_affixes.md` (1999 analysis: 24 attribute codes; per-instance storage, stores, new effect kinds, `loc_affix` cache slice, chat-parser changes, open questions in sect. 11). No code yet; the open questions wait on the user.\n\n**Closed, 2026-11-03:** committed f8fb106b on dev-54-ticket-cleanup. Verified: DEV boot with 0195-0200 applied (9 attributes, 103 affixes, 115 store entries); db_migrate_verify PASS incl. the 0201 baseline; world self-test 3835/3835; client self-test 112 ok, 0 fail; in-game --affix list, cape refusal and Sharp +2 tooltip checked.\n"
+}

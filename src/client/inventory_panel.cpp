@@ -15,6 +15,7 @@
 #include "ui_colors.h"
 #include "ui_icons.h" // check: the tick on a worn set piece
 
+#include "shared/game/affix.h" // affixed_damage_range, no_affix
 #include "shared/game/item.h" // sex_can_wear / faction_can_use (red requirement lines)
 #include "shared/game/localization.h"
 #include "shared/net/protocol.h" // mastery_not_applicable, the cache rows
@@ -32,6 +33,26 @@ namespace hb::client
 {
 	// the LOOK is tooltip_style.h's, shared with the spell book (plans/partial/spells.md 4.28); only the item's rows live here
 	// (see .claude/design/decisions/dialog-base-and-routing.md). Layout B: the approved mockup of HB-0493.
+
+	void panel_item::apply_affix_block(const hb::shared::net::item_affix_block& affix, std::int32_t copy_unit_value)
+	{
+		affix_id = static_cast<int>(affix.affix_id);
+		unit_value = affix.affix_id != hb::shared::game::no_affix ? static_cast<int>(copy_unit_value) : 0;
+	}
+
+	int worn_effect_total(const content_cache& content, std::span<const panel_item> worn,
+	                      hb::shared::game::item_effect kind)
+	{
+		int total = 0;
+		for (const panel_item& piece : worn)
+		{
+			if (!piece.is_broken())
+			{
+				total += item_text::copy_effect_value(content, piece.effect_ids, piece.affix_id, kind);
+			}
+		}
+		return total;
+	}
 
 	rich_text::faces inventory_panel::faces_of(row_kind kind, const tooltip_style::item_fonts& faces)
 	{
@@ -70,7 +91,18 @@ namespace hb::client
 				                        ui_colors::tooltip_desc, value_ink});
 			}
 		};
-		grid("item.tooltip.label.damage", item_text::damage_value(item.damage_min, item.damage_max),
+		// HB-0840 E.9 / G.6: the copy's flat damage (type slots and affix) raises both ends of the type's range, its
+		// dice sides the max once per die, as the server rolls it (the effect lines say by how much)
+		namespace game = hb::shared::game;
+		const game::affix_damage_range damage = game::affixed_damage_range(
+			item.damage_min, item.damage_max,
+			item_text::copy_effect_value(ctx.content, item.effect_ids, item.affix_id,
+			                             game::item_effect::weapon_damage_bonus),
+			item_text::copy_effect_value(ctx.content, item.effect_ids, item.affix_id,
+			                             game::item_effect::weapon_damage_dice_sides),
+			item.damage_dice);
+		grid("item.tooltip.label.damage",
+		     item.damage_max > 0 ? item_text::damage_value(damage.min, damage.max) : std::string{},
 		     ui_colors::tooltip_name);
 		grid("item.tooltip.label.defense", item_text::defense_value(item.defense), ui_colors::tooltip_name);
 		grid("item.tooltip.label.block_chance", item_text::block_chance_value(item.block_chance),
@@ -187,6 +219,10 @@ namespace hb::client
 	void inventory_panel::add_effect_rows(std::vector<row_spec>& rows, screen_context& ctx, const panel_item& item)
 	{
 		bool first = true;
+		// HB-0840: the item's own definition (a {location}, a {max_damage_gain}) and the world's poison tick
+		const item_text::effect_context context{
+			item.item_id > 0 ? ctx.content.item_of(static_cast<std::uint16_t>(item.item_id)) : nullptr,
+			ctx.weapon_poison_tick_ms};
 		for (const std::uint16_t effect_id : item.effect_ids)
 		{
 			const hb::shared::net::item_effect_cache_row* effect =
@@ -195,7 +231,7 @@ namespace hb::client
 			{
 				continue;
 			}
-			std::string line = item_text::effect_markup(ctx.content, *effect);
+			std::string line = item_text::effect_markup(ctx.content, *effect, context);
 			if (line.empty())
 			{
 				continue;
@@ -225,6 +261,32 @@ namespace hb::client
 			{
 				add_cast_gate_rows(rows, ctx, *effect);
 			}
+		}
+		add_affix_rows(rows, ctx, item, context, first);
+	}
+
+	void inventory_panel::add_affix_rows(std::vector<row_spec>& rows, screen_context& ctx, const panel_item& item,
+	                                     const item_text::effect_context& context, bool opens_section)
+	{
+		// HB-0840 (plan sect. 10, G.8): one line per affix effect after the type's own effects, each in the normal
+		// effect ink (user, 2026-11-03: "Normal effect-line colour")
+		const hb::shared::net::affix_cache_row* affix = ctx.content.affix_of(item.affix_id);
+		if (affix == nullptr)
+		{
+			return; // none, or not cached yet: the generation key rebuilds the tooltip once it lands
+		}
+		std::vector<std::string> lines = item_text::affix_lines(ctx.content, *affix, context);
+		if (lines.empty())
+		{
+			return;
+		}
+		if (opens_section)
+		{
+			rows.push_back(row_spec{row_kind::rule});
+		}
+		for (std::string& line : lines)
+		{
+			rows.push_back(row_spec{row_kind::line, std::move(line), {}, ui_colors::tooltip_effect});
 		}
 	}
 
@@ -309,6 +371,8 @@ namespace hb::client
 		tooltip_key key;
 		key.guid = item.guid;
 		key.item_id = item.item_id;
+		key.affix_id = item.affix_id;
+		key.color_id = item.color_id;
 		key.current_durability = item.current_durability;
 		key.quantity = item.quantity;
 		key.is_soulbound = item.is_soulbound;
@@ -338,6 +402,7 @@ namespace hb::client
 		key.full_spirit = full.spirit;
 		key.full_agility = full.agility;
 		key.wearer_full_swing_slowest_pct = ctx.wearer_full_swing_slowest_pct;
+		key.weapon_poison_tick_ms = ctx.weapon_poison_tick_ms;
 		key.worn_items_hash = worn_items_hash(ctx.worn_item_ids);
 		const std::size_t slot = static_cast<std::size_t>(std::max(0, item.mastery_id));
 		key.mastery_pct = item.mastery_id >= 0 && slot < ctx.wearer_mastery_pct.size() ? ctx.wearer_mastery_pct[slot]
@@ -346,7 +411,10 @@ namespace hb::client
 		key.content_generation = ctx.content.generation_of({resource::items, resource::loc_item, resource::loc_effect,
 		                                                    resource::masteries, resource::loc_mastery,
 		                                                    resource::professions, resource::loc_profession,
-		                                                    resource::spells, resource::loc_spell});
+		                                                    resource::spells, resource::loc_spell,
+		                                                    resource::affixes, resource::loc_affix,
+		                                                    resource::status_effects, resource::loc_status,
+		                                                    resource::appearance_colors});
 		return key;
 	}
 
@@ -354,16 +422,19 @@ namespace hb::client
 	{
 		std::vector<row_spec> rows;
 		// server content (the name, the description) goes in escaped, so it is shown whole and never read as markup
-		const std::string name = rich_text::escape(item_text::display_name(ctx.content, item.name));
+		const std::string name = rich_text::escape(item_text::instance_name(ctx.content, item.name, item.affix_id));
+		// HB-0840: the title takes the pale version of the copy's tint (dye > affix > type); untinted keeps its ink
+		const color name_ink =
+			item_text::copy_name_ink(ctx.content, item.item_id, item.color_id, item.affix_id, ui_colors::tooltip_name);
 		if (item.item_type == static_cast<std::uint16_t>(hb::shared::game::item_type::currency))
 		{
 			// currency is one line: the name, and the amount growing leftward from the right edge
-			rows.push_back(row_spec{row_kind::currency, name, item_text::currency_amount(item.quantity),
-			                        ui_colors::tooltip_name, ui_colors::tooltip_name});
+			rows.push_back(row_spec{row_kind::currency, name, item_text::currency_amount(item.quantity), name_ink,
+			                        ui_colors::tooltip_name});
 			add_binding_rows(rows, item);
 			return rows;
 		}
-		rows.push_back(row_spec{row_kind::name, name, {}, ui_colors::tooltip_name});
+		rows.push_back(row_spec{row_kind::name, name, {}, name_ink});
 		const std::string sub = item_text::sub_line(item.item_sub_type, item.equip_position, item.quantity);
 		if (!sub.empty())
 		{

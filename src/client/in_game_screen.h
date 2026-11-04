@@ -171,7 +171,8 @@ namespace hb::client
 		std::uint32_t owner_id = 0;            // owning object id (0 = nobody / free-for-all)
 		std::uint64_t owner_protect_until = 0; // server epoch ms; before it, non-owners see the icon faded
 		std::uint32_t quantity = 1;            // u32 to match the wire (gold stacks reach millions)
-		std::uint16_t color_id = 0;            // the dropped copy's dye; 0 = the type's own colour
+		std::uint16_t color_id = 0;            // the copy's tint override (dye, else affix); 0 = the type's own colour
+		std::uint16_t affix_id = 0;            // HB-0840: the copy's affix, for its composed label; 0 = none
 		std::string item_name;                // internal name (title-cased for the Alt label)
 	};
 
@@ -267,6 +268,9 @@ namespace hb::client
 		std::vector<hb::shared::net::active_status_entry> statuses;
 		// HB-0775: a player's current swing's slow percent, from its attack_event (0 = a full swing)
 		int swing_slow_pct = 0;
+		// HB-0840: its current swing's full length after Agile's haste (attack_event.swing_haste_pct), seconds; 0 =
+		// the world's plain swing
+		double swing_seconds = 0.0;
 		// HB-0815: a player holding the pick-up frame for a herb pick (herb_gather_motions hold, until its finish)
 		bool herb_holding = false;
 		voice_handle herb_voice = invalid_voice_handle; // its pick's rustle, cut when the pick ends
@@ -1640,14 +1644,32 @@ namespace hb::client
 		// HB-0775: how much slower than a full swing the local player's melee swing winds up, whole percent (the
 		// server's swing_slow_pct_of, from the same shared rule); 0 for bare hands, a bow or a resource strike.
 		[[nodiscard]] int own_swing_slow_pct() const;
-		// HB-0775: the real seconds a swing at `slow_pct` adds to the full swing, all of it wind-up.
-		[[nodiscard]] double swing_wind_up_extra_seconds(int slow_pct) const;
+		// HB-0840 E.7: the local player's Agile haste, whole percent: the worn copies' attack_speed_percent affix
+		// values summed (melee swings and bow shots alike), within game::affix_haste_max; 0 with none.
+		[[nodiscard]] int own_swing_haste_pct() const;
+		// HB-0840: one full swing or shot at `haste_pct`, in seconds: world_rules' swing shortened by it, never below
+		// attack_swing_floor_ms (game::hasted_swing_ms); the plain swing at 0.
+		[[nodiscard]] double hasted_swing_seconds(int haste_pct) const;
+		// HB-0840: before the own swing or shot starts: its haste predicted from the worn copies, the player re-timed
+		void predict_own_swing_haste();
+		// HB-0840: an observed player's swing re-timed by its attack_event's haste, before its pose starts
+		void retime_remote_swing(remote_entity& remote, int haste_pct);
+		// that remote's current full swing (the world's plain swing before any event)
+		[[nodiscard]] double swing_seconds_of(const remote_entity& remote) const;
+		// HB-0775: the real seconds a swing at `slow_pct` adds to its full swing of `swing_seconds` (the hasted one,
+		// HB-0840), all of it wind-up.
+		[[nodiscard]] static double swing_wind_up_extra_seconds(int slow_pct, double swing_seconds);
 		// HB-0775: the own swing's attack_event echo: a higher server percent (a stat change in flight) lengthens
 		// the busy gate and the stretch of the swing still playing; a lower one never shortens them.
 		void adopt_own_swing_slow_pct(int server_slow_pct);
+		// HB-0840: the same for the haste: a LOWER server haste than predicted (the swing is longer) lengthens the
+		// busy gate by the difference; a higher one never shortens it.
+		void adopt_own_swing_haste_pct(int server_haste_pct);
 		// HB-0775: advances a player entity, playing a melee swing's frames before its impact slower by `slow_pct`
-		// and the rest at the normal pace, so the impact lands on the same art frame (wind_up_timing).
-		void advance_player(hb::shared::game::entity& subject, int slow_pct, double step_seconds) const;
+		// and the rest at the normal pace, so the impact lands on the same art frame (wind_up_timing). `swing_seconds`
+		// is this instance's full swing (hasted, HB-0840).
+		static void advance_player(hb::shared::game::entity& subject, int slow_pct, double swing_seconds,
+		                           double step_seconds);
 		// The angel's alpha under its summon flash: hidden at the peak, revealed as the flash fades.
 		[[nodiscard]] double pet_flash_level(const pet& subject) const;
 		// A lit tier's ground light (the lifted pool, HB-0397) and the base tier's shadow pool.
@@ -1897,6 +1919,7 @@ namespace hb::client
 			float top = 0.0f;
 			float width = 0.0f;
 			float height = 0.0f;
+			color ink{}; // HB-0840: the name's ink (the pale tint, else the label style's)
 		};
 		// Pushes colliding plates apart vertically, each staying over its own item (HB-0497).
 		static void separate_ground_labels(std::vector<placed_label>& labels, float spacing);
@@ -2881,6 +2904,10 @@ namespace hb::client
 		bool m_health_danger_armed = true;
 		std::uint32_t m_pending_pickup_item_id = 0;   // the item a sent pickup should add (0 = none pending)
 		std::string m_pending_pickup_name;            // its internal name, for the cache's fallback
+		// HB-0840: the item's name is argument 0 of feed.pickup, feed.item_not_ready and world.drop_confirm (its ink)
+		static constexpr std::size_t feed_name_argument = 0;
+		std::uint16_t m_pending_pickup_affix_id = 0;  // HB-0840: its affix, for the composed name
+		std::uint16_t m_pending_pickup_color_id = 0;  // its tint override off the ground (dye, else affix), for the ink
 		double m_pending_pickup_seconds = 0.0;        // left in its report window
 		// HB-0558: sent buys and buy-backs awaiting the snapshot that proves them, oldest first
 		struct pending_purchase
@@ -3446,6 +3473,8 @@ namespace hb::client
 		                                                                     std::span<const std::string> earlier_args);
 		[[nodiscard]] std::vector<chat_value_candidate> item_ref_candidates() const;
 		[[nodiscard]] std::vector<chat_value_candidate> creature_ref_candidates() const;
+		// HB-0840: --affix lists every affix version, labelled by its shared name and version
+		[[nodiscard]] std::vector<chat_value_candidate> affix_ref_candidates() const;
 		void receive_chat_value_options(const hb::shared::net::chat_value_options& options);
 		// --- friends and ignores (HB-0563, in_game_screen_social.cpp) ---
 		// The lists as the server last sent them; the chat dialog's Social tab reads and asks through it.
@@ -3678,8 +3707,6 @@ namespace hb::client
 		// The worn definitions and whether each is broken, sorted: an inventory snapshot compares them to re-judge the
 		// book (its item gate, hand rule and mana costs) only on a change.
 		[[nodiscard]] std::vector<std::pair<int, bool>> worn_gear() const;
-		// Broken = worn out (0 of a positive max): it still fills its hand but saves no mana.
-		[[nodiscard]] static bool is_broken(const panel_item& item);
 		// The worn, unbroken items' summed mana save, capped as the server caps it (caster_gear.h).
 		[[nodiscard]] int worn_mana_save_pct() const;
 		// What the worn items put in the hands, for a requires_wand spell's hand rule (caster_gear.h).
@@ -4075,6 +4102,12 @@ namespace hb::client
 		int m_full_swing_slowest_pct = hb::shared::game::full_swing_slowest_pct_default;
 		// HB-0775: the local player's current swing's slow percent, set as each swing is predicted
 		int m_own_swing_slow_pct = 0;
+		// HB-0840: the shortest full swing or shot Agile reaches, ms (world_rules; 0 before it: no floor)
+		int m_attack_swing_floor_ms = 0;
+		int m_weapon_poison_tick_ms = 0; // HB-0840: world_rules' poison tick, which the tooltip names; 0 = not sent
+		// HB-0840: the local player's current swing's haste percent and its full hasted swing, set as each is predicted
+		int m_own_swing_haste_pct = 0;
+		double m_own_swing_seconds = 0.0;
 		// A bow shot's farthest straight-line reach in tiles, from world_rules; the 12x9 view box bounds it anyway.
 		int m_ranged_max_range_tiles = hb::shared::game::attack_reach_tiles;
 		// World rule (HB-0568): when set, no spell's INT requirement gates learning or casting.

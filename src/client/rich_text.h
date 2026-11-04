@@ -102,26 +102,32 @@ namespace hb::client::rich_text
 		centre,
 	};
 
-	// A lang.json template and the arguments it takes (server content goes in as data, never parsed).
+	// HB-0840: one ink per template argument (entry i colours argument i's text over any colour around it; an empty
+	// entry, or an argument past the end, keeps the surrounding ink): a tinted item's name inside a line
+	using argument_inks = std::span<const std::optional<color>>;
+
+	// A lang.json template and the arguments it takes (server content goes in as data, never parsed), and their inks.
 	struct template_text
 	{
 		std::string text;
 		std::vector<std::string> arguments;
+		std::vector<std::optional<color>> argument_inks; // HB-0840: empty = every argument in the line's ink
 	};
 
 	// A paragraph a surface draws every frame but lays out ONCE: layout() re-parses and re-wraps only when the text,
-	// arguments, syntax, face, scale or width change, so a per-frame call costs a comparison.
+	// arguments, their inks, syntax, face, scale or width change, so a per-frame call costs a comparison.
 	class paragraph
 	{
 	public:
 		const block& layout(std::string_view text, std::span<const std::string> arguments, allowed_syntax allowed,
-		                    const faces& face_set, int width);
+		                    const faces& face_set, int width, argument_inks inks = {});
 		// the block the last layout() built (empty before the first)
 		[[nodiscard]] const block& laid() const { return m_block; }
 
 	private:
 		std::string m_text;
 		std::vector<std::string> m_arguments;
+		std::vector<std::optional<color>> m_argument_inks;
 		allowed_syntax m_allowed{};
 		const font* m_face = nullptr;
 		int m_line_height = 0; // a pinned face re-baked in place (a UI rescale) keeps its address, not its metrics
@@ -135,7 +141,7 @@ namespace hb::client::rich_text
 	// [left, left + width) from `top`. Returns the height drawn (rows x (line height + line_gap)).
 	int draw_centred(renderer& target, paragraph& cache, std::string_view text, std::span<const std::string> arguments,
 	                 allowed_syntax allowed, font& face, int line_gap, int left, int width, int top, const color& ink,
-	                 const color& shadow = ui_colors::no_shadow);
+	                 const color& shadow = ui_colors::no_shadow, argument_inks inks = {});
 	// HB-0618: a hint in the middle of `box` (an empty list's line): `text` laid out once through `cache` to the box's
 	// width less `inset` either side, each row centred, the block centred top to bottom.
 	void draw_centred_in(renderer& target, paragraph& cache, std::string_view text, allowed_syntax allowed, font& face,
@@ -144,6 +150,9 @@ namespace hb::client::rich_text
 	// The shared parse with the client's tables: text_colors.json names and the emoji set.
 	[[nodiscard]] std::vector<span> parse(std::string_view text, std::span<const std::string> arguments,
 	                                      allowed_syntax allowed = all_syntax);
+	// HB-0840: the same with an ink per argument (the shared parse's argument_inks)
+	[[nodiscard]] std::vector<span> parse(std::string_view text, std::span<const std::string> arguments,
+	                                      argument_inks inks, allowed_syntax allowed = all_syntax);
 	// Greedy word wrap of the spans to `width`, each word measured in its own face.
 	[[nodiscard]] block layout(const std::vector<span>& spans, const faces& face_set, int width);
 	// The same with a narrower continuation: row 0 wraps to `first_width`, every later row to `continuation_width`

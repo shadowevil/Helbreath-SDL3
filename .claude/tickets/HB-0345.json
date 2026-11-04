@@ -11,7 +11,7 @@
   ],
   "author": "pm",
   "created": "2026-10-04T20:44:03Z",
-  "updated": "2026-10-21T02:24:47Z",
+  "updated": "2026-11-03T06:17:26Z",
   "links": {
     "commits": [],
     "files": [
@@ -19,5 +19,12 @@
     ],
     "tickets": []
   },
-  "body": "Found by the HB-0340/0341 client agent (2026-10-04). `footprint_data.py load_world(\"seed\")` raises `ValueError: 'id' is not in list`, because the seed's gameobjects columns changed. MySQL mode works. Fix the column lookup to match the current seed, or retire seed mode if MySQL is the only reader left (retire-unused rule).\n"
+  "body": "Found by the HB-0340/0341 client agent (2026-10-04). `footprint_data.py load_world(\"seed\")` raises `ValueError: 'id' is not in list`, because the seed's gameobjects columns changed. MySQL mode works. Fix the column lookup to match the current seed, or retire seed mode if MySQL is the only reader left (retire-unused rule).\n",
+  "comments": [
+    {
+      "author": "pm",
+      "at": "2026-11-03T06:17:26Z",
+      "body": "Ticket audit 2026-11-03: re-tested, still fails - footprint_data.load_world(\"seed\") raises ValueError \"'id' is not in list\". Still open."
+    }
+  ]
 }

@@ -1,5 +1,7 @@
 #include "accounts.h"
 
+#include "shared/game/affix.h"
+#include "shared/game/affix_catalog.h"
 #include "shared/game/character_creation.h"
 #include "shared/game/item.h"
 #include "shared/util/ascii.h"
@@ -8,7 +10,10 @@
 #include "shared/util/unix_time.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <optional>
+#include <string>
+#include <string_view>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -318,6 +323,7 @@ namespace hb::server::login
 		const hb::shared::db::column_index underwear_color_at = rows.column("underwear_color");
 		const hb::shared::db::column_index level_at = rows.column("level");
 		characters.reserve(rows.size());
+		affix_verdicts verdicts; // HB-0840: each worn affix judged once for the whole list
 		for (const hb::shared::db::row_set::row_view row : rows)
 		{
 			hb::shared::net::character_summary entry;
@@ -346,7 +352,7 @@ namespace hb::server::login
 
 			// Dressed-doll gear: player_items (equipped) gives item ids, world items resolves each to a display_id.
 			const hb::shared::db::row_set equipped = m_player_db.select_rows(
-				"player_items", {"item_id", "worn_slot"},
+				"player_items", {"item_id", "worn_slot", "color_id", "affix_id"},
 				{{"character_id", char_id},
 				 {"location", static_cast<std::int64_t>(hb::shared::game::item_location::equipped)}},
 				static_cast<int>(hb::shared::net::max_worn_items));
@@ -354,13 +360,36 @@ namespace hb::server::login
 			{
 				const std::int64_t item_id = eq.int64(equipped.column("item_id"));
 				const std::int64_t worn_slot = eq.int64(equipped.column("worn_slot")); // a ring's finger; 0 = derive
-				const hb::shared::db::row_set defs =
-					m_world_db.select_rows("items", {"display_id", "color_id", "equip_position"}, {{"id", item_id}}, 1);
+				// HB-0840 plan sect. 9: the doll shows the copy's colour, as the world does - dye, else affix, else type
+				const std::int64_t dye = eq.int64(equipped.column("color_id"));
+				const hb::shared::db::column_index affix_column = equipped.column("affix_id");
+				const hb::shared::db::row_set defs = m_world_db.select_rows(
+					"items",
+					{"display_id", "color_id", "equip_position", "item_type", "item_sub_type", "max_stack",
+					 "ammo_sub_type"},
+					{{"id", item_id}}, 1);
 				for (const hb::shared::db::row_set::row_view def : defs)
 				{
+					// the world reads an affix its item's class no longer admits as plain (no tint)
+					const hb::shared::db::column_index ammo_column = defs.column("ammo_sub_type");
+					const hb::shared::game::affix_item_class item_class = hb::shared::game::affix_item_class_of(
+						static_cast<int>(def.int64(defs.column("item_type"))),
+						static_cast<int>(def.int64(defs.column("item_sub_type"))),
+						static_cast<int>(def.int64(defs.column("equip_position"))),
+						static_cast<int>(def.int64(defs.column("max_stack"))),
+						def.is_null(ammo_column) ? 0 : static_cast<int>(def.int64(ammo_column)));
+					const bool armor_located = hb::shared::game::has_armor_hit_location(
+						static_cast<int>(def.int64(defs.column("equip_position"))),
+						static_cast<int>(def.int64(defs.column("item_sub_type"))));
+					const int affix_color = eq.is_null(affix_column)
+					                            ? 0
+					                            : loaded_affix_color(eq.int64(affix_column), item_class, armor_located,
+					                                                 verdicts);
 					hb::shared::net::worn_item piece;
 					piece.display_id = static_cast<std::uint16_t>(def.int64(defs.column("display_id")));
-					piece.color_id = static_cast<std::uint16_t>(def.int64(defs.column("color_id")));
+					piece.color_id = static_cast<std::uint16_t>(hb::shared::game::affix_color_of(
+						static_cast<int>(dye), affix_color,
+						static_cast<int>(def.int64(defs.column("color_id"))), item_class));
 					piece.equip_position = static_cast<std::uint8_t>(
 						worn_slot != 0 ? worn_slot : def.int64(defs.column("equip_position")));
 					entry.worn.push_back(piece);
@@ -370,6 +399,131 @@ namespace hb::server::login
 			characters.push_back(std::move(entry));
 		}
 		return characters;
+	}
+
+	int account_service::loaded_affix_color(std::int64_t affix_id, hb::shared::game::affix_item_class item_class,
+	                                        bool armor_located, affix_verdicts& verdicts)
+	{
+		auto verdict = verdicts.find(affix_id);
+		if (verdict == verdicts.end())
+		{
+			verdict = verdicts.emplace(affix_id, serving_affix(affix_id)).first;
+		}
+		const std::optional<hb::shared::game::affix_definition>& affix = verdict->second;
+		const bool serves =
+			affix.has_value() && hb::shared::game::affix_admits_piece(*affix, item_class, armor_located);
+		return serves ? affix->color_id : 0;
+	}
+
+	hb::shared::game::affix_effect_view account_service::effect_view_of(const hb::shared::game::affix_definition& affix,
+	                                                                    int effect_id)
+	{
+		namespace game = hb::shared::game;
+		game::affix_effect_view view{.effect_id = effect_id, .claims = {.owner_affix_id = affix.id}};
+		const std::int64_t id = effect_id;
+		const hb::shared::db::row_set effects = m_world_db.select_rows(
+			"item_effects", {"kind", "trigger_type", "value_min", "value_max", "status_effect_id", "lifetime_seconds"},
+			{{"id", id}}, 1);
+		if (effects.size() == 1)
+		{
+			const auto cell = [&effects](std::string_view column)
+			{
+				const hb::shared::db::column_index at = effects.column(column);
+				return effects[0].is_null(at) ? 0 : static_cast<int>(effects[0].int64(at));
+			};
+			view.row = game::affix_effect_row{.id = effect_id,
+			                                  .kind = cell("kind"),
+			                                  .trigger = cell("trigger_type"),
+			                                  .value_min = cell("value_min"),
+			                                  .value_max = cell("value_max"),
+			                                  .status_effect_id = cell("status_effect_id"),
+			                                  .lifetime_seconds = cell("lifetime_seconds")};
+		}
+		// who else names the row, as the world finds it: any item type's slot, and the lowest loadable affix id
+		for (const std::string_view slot : game::item_effect_slot_columns)
+		{
+			if (view.claims.slotted_by_item)
+			{
+				break;
+			}
+			view.claims.slotted_by_item =
+				!m_world_db.select_rows("items", {"id"}, {{std::string(slot), id}}, 1).empty();
+		}
+		for (const std::string_view slot : game::affix_effect_slot_columns)
+		{
+			const hb::shared::db::row_set sharers =
+				m_world_db.select_rows("affixes", game::affix_row_columns(), {{std::string(slot), id}});
+			for (const hb::shared::db::row_set::row_view row : sharers)
+			{
+				game::affix_definition sharer = game::read_affix_row(sharers, row);
+				if (game::affix_fault(sharer).empty() && attach_attribute(sharer))
+				{
+					view.claims.owner_affix_id = std::min(view.claims.owner_affix_id, sharer.id);
+				}
+			}
+		}
+		return view;
+	}
+
+	bool account_service::attach_attribute(hb::shared::game::affix_definition& affix)
+	{
+		namespace game = hb::shared::game;
+		const std::int64_t attribute_id = affix.attribute_id;
+		const hb::shared::db::row_set rows =
+			m_world_db.select_rows("affix_attributes", game::affix_attribute_columns(), {{"id", attribute_id}}, 1);
+		if (rows.size() != 1)
+		{
+			return false;
+		}
+		const game::affix_attribute_definition attribute = game::read_affix_attribute_row(rows, rows[0]);
+		if (!game::affix_attribute_fault(attribute).empty())
+		{
+			return false;
+		}
+		// a clash counts only with an attribute that loads, as the world's loaded-attribute names
+		const hb::shared::db::row_set namesakes = m_world_db.select_rows(
+			"affix_attributes", game::affix_attribute_columns(), {{"internal_name", affix.internal_name}}, 1);
+		const bool names_an_attribute =
+			namesakes.size() == 1 &&
+			game::affix_attribute_fault(game::read_affix_attribute_row(namesakes, namesakes[0])).empty();
+		if (!game::affix_name_clash_fault(affix, names_an_attribute).empty())
+		{
+			return false;
+		}
+		game::attach_affix_attribute(affix, attribute);
+		return true;
+	}
+
+	std::optional<hb::shared::game::affix_definition> account_service::serving_affix(std::int64_t affix_id)
+	{
+		namespace game = hb::shared::game;
+		// the world's own reading and fault rules (game::read_affix_row and the three fault checks)
+		const hb::shared::db::row_set rows =
+			m_world_db.select_rows("affixes", game::affix_row_columns(), {{"id", affix_id}}, 1);
+		if (rows.size() != 1)
+		{
+			return std::nullopt;
+		}
+		game::affix_definition affix = game::read_affix_row(rows, rows[0]);
+		if (!game::affix_fault(affix).empty() || !attach_attribute(affix))
+		{
+			return std::nullopt;
+		}
+		// F.9, G.8: and over each of its own effect rows, by the one shared rule the world applies
+		std::vector<game::affix_effect_view> views;
+		for (const int effect_id : affix.effect_ids)
+		{
+			if (effect_id != game::no_item_effect)
+			{
+				views.push_back(effect_view_of(affix, effect_id));
+			}
+		}
+		if (!game::affix_serving_fault(affix, views).empty())
+		{
+			return std::nullopt;
+		}
+		affix.needs_hit_location = game::affix_needs_hit_location(views); // G.7, as the world derives it
+		return affix;
 	}
 
 	hb::shared::net::login_response account_service::login(const hb::shared::net::login_request& request)

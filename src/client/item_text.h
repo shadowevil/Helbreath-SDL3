@@ -1,9 +1,13 @@
 #pragma once
 
+#include "renderer.h" // color: the name inks
+
 #include "shared/game/item.h" // item_effect_slot_count
+#include "shared/util/claude_testing.h"
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -12,12 +16,18 @@
 namespace hb::client
 {
 	class content_cache;
-	struct color;
+}
+
+namespace hb::client::appearance
+{
+	struct item_color;
 }
 
 namespace hb::shared::net
 {
 	struct item_effect_cache_row;
+	struct affix_cache_row;
+	struct item_cache_row;
 }
 
 namespace hb::client::item_text
@@ -31,6 +41,54 @@ namespace hb::client::item_text
 	// The name is the cached one alone; any mana save is part of the authored name (HB-0615).
 	[[nodiscard]] std::string display_name(const content_cache& content, std::string_view internal_name);
 
+	// HB-0840: the name of one item COPY: display_name joined with its affix's cached 'affix.<name>.name' (raw
+	// internal name until delivered) through lang.json item.name.with_prefix / with_suffix. Affix 0, or one the
+	// affixes cache does not (yet) hold, gives the bare display_name. Plain text, never markup. Every surface that
+	// names a copy (not a type) calls this. Memoised per (affix, item) until loc_item / affixes / loc_affix change, so
+	// a per-frame call costs a lookup; the reference holds until the next call that finds the memo stale.
+	[[nodiscard]] const std::string& instance_name(const content_cache& content, std::string_view internal_name,
+	                                               int affix_id);
+
+	// HB-0840 G.10 / decision #2: an affix's player-facing name, one per attribute (every version reads the cached
+	// 'affix.<attribute internal_name>.name'); the attribute's raw internal name until delivered, the version's
+	// when the attribute is not cached. Plain text.
+	[[nodiscard]] std::string affix_name(const content_cache& content, const hb::shared::net::affix_cache_row& affix);
+
+	// HB-0840/HB-0849: the ink an AFFIXED copy's name draws in, beside instance_name: a pale version of the copy's
+	// resolved tint (appearance::swatch_of, then pale_toward_white (ui_math.h) by ui_colors::item_name_pale_factor),
+	// memoised per palette entry until the palette changes; `plain` when untinted or affix_id is 0 (dyed or
+	// type-coloured alone keeps the normal ink).
+	[[nodiscard]] color name_ink(const appearance::item_color& tint, int affix_id, const color& plain);
+	// the same pale ink, or empty when unaffixed or untinted: for a name set inside a line whose own ink it otherwise
+	// keeps (a feed line, a prompt; rich_text argument inks, status_feed::push_inked)
+	[[nodiscard]] std::optional<color> tint_name_ink(const appearance::item_color& tint, int affix_id);
+	// the same for a copy known by its parts: the tint item_art::color_of_copy resolves (dye > affix > type)
+	[[nodiscard]] std::optional<color> copy_tint_name_ink(const content_cache& content, int item_id,
+	                                                      std::uint16_t dye_id, int affix_id);
+	[[nodiscard]] color copy_name_ink(const content_cache& content, int item_id, std::uint16_t dye_id, int affix_id,
+	                                  const color& plain);
+
+	// HB-0840: what an effect line reads beyond its own row: the item it sits on (a {location}, a
+	// {max_damage_gain}; null = unknown) and the world's poison tick (world_rules; 0 = not sent, the phrase is
+	// left out)
+	struct effect_context
+	{
+		const hb::shared::net::item_cache_row* piece = nullptr;
+		int poison_tick_ms = 0;
+	};
+
+	// HB-0840: the affix's tooltip lines, one per effect slot (G.8: Ancient has two), each its effect row's own
+	// effect_markup (F.9: the same path and trigger lead as a type's effects). Uncached or empty slots give no line.
+	[[nodiscard]] std::vector<std::string> affix_lines(const content_cache& content,
+	                                                   const hb::shared::net::affix_cache_row& affix,
+	                                                   const effect_context& context = {});
+	// the value_min of the affix's effect of `kind` (a game::item_effect), every slot read; 0 when it has none
+	[[nodiscard]] int affix_value_of(const content_cache& content, int affix_id, hb::shared::game::item_effect kind);
+	// HB-0840: `kind` summed over a copy's effects as the server reads them (item_service::copy_effects): its type's
+	// own slots, then its affix's
+	[[nodiscard]] int copy_effect_value(const content_cache& content, const effect_slots& type_effect_ids, int affix_id,
+	                                    hb::shared::game::item_effect kind);
+
 	// The summed on_cast mana save percent of one item's effect slots (HB-0388); 0 when it has none.
 	[[nodiscard]] int mana_save_pct(const content_cache& content, const effect_slots& effect_ids);
 
@@ -42,9 +100,21 @@ namespace hb::client::item_text
 	// inside them is escaped, and every number filled from data is bold (HB-0493). Each returns "" to omit its line.
 
 	// "Use: Restores **15** - **25** health." - the client's trigger label, then the server's
-	// 'effect.<kind>.description' with {value_min}/{value_max} filled bold (the raw kind key until delivered)
+	// 'effect.<kind>.description' with {value_min}/{value_max} filled bold (the raw kind key until delivered);
+	// {spell} / {gameobject} name their row, and HB-0840's {chance} (proc_chance as a percent, up to two
+	// decimals), {seconds} (lifetime_seconds) and {status} (the status's loc_status name; the raw token while that
+	// status is not cached) fill from the effect row. HB-0840 G's client phrases: {inflicts} ("inflicts" at
+	// proc_chance 1, else the chance), {duration} ("for N seconds", "until resisted" with no lifetime) and
+	// {location} (the hit location the context's piece guards, every location for a full-body suit, none for a
+	// piece with no location, "on this piece" with no piece), {max_damage_gain} (decision #4: sides x the piece's
+	// damage_dice, per die with no piece) and {tick_interval} ("every N seconds" from the poison tick)
 	[[nodiscard]] std::string effect_markup(const content_cache& content,
-	                                        const hb::shared::net::item_effect_cache_row& effect);
+	                                        const hb::shared::net::item_effect_cache_row& effect,
+	                                        const effect_context& context = {});
+	// the same description with every placeholder filled, without its trigger lead
+	[[nodiscard]] std::string effect_body(const content_cache& content,
+	                                      const hb::shared::net::item_effect_cache_row& effect,
+	                                      const effect_context& context = {});
 
 	// HB-0597: a dye's colour line, "Colour: <swatch>" with the swatch drawn in the colour it dyes (an
 	// appearance_colors id of usage item); 0 = the line saying it restores an item's own colour
@@ -131,5 +201,13 @@ namespace hb::client::item_text
 
 	[[nodiscard]] std::vector<set_block> set_blocks(const content_cache& content, int item_id,
 	                                                std::span<const int> worn_item_ids);
+
+#ifdef DEF_CLAUDE_TESTING
+	// HB-0840: the affix checks over a cache built in memory: name composition, the name ink and its pale shift,
+	// color_of_copy's precedence (weapons only), the affix lines with Poisonous's {inflicts} / {duration} /
+	// {status}, Ancient's two lines, the dice range, Absorption's {location}, the 37-byte inventory row and the
+	// 20-byte effect row. Each check logs its own ok / FAIL line; false on any failure.
+	bool affix_self_test();
+#endif
 
 } // namespace hb::client::item_text

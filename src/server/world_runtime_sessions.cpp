@@ -243,14 +243,10 @@ namespace hb::server
 		{
 			session.current_mp = session.max_mp;
 		}
-		// Critical strikes (HB-0424): the stored count clamped to the settled level's cap; the minute clock starts now.
-		const int critical_cap = critical_strike_cap(session.stats.level);
-		session.critical_strikes = m_combat.critical_strikes_unlimited
-		                               ? critical_cap
-		                               : std::clamp(static_cast<int>(row.critical_strikes), 0, critical_cap);
+		// Critical strikes (HB-0424): the stored count, clamped once the bag is loaded (HB-0840: the worn Critical
+		// affix raises the cap, so clamping first would lose its strikes on every relog); the minute clock starts now.
+		session.critical_strikes = std::max(0, static_cast<int>(row.critical_strikes));
 		session.next_critical_strike_seconds = m_now_seconds + critical_strike_regen_seconds;
-		session.sent_critical_strikes = session.critical_strikes;
-		session.sent_max_critical_strikes = critical_cap;
 		session.spawn_x = claimed->spawn.x; // respawn point for now (faction-home town comes later)
 		session.spawn_y = claimed->spawn.y;
 
@@ -326,6 +322,37 @@ namespace hb::server
 			item.max_durability = static_cast<std::uint16_t>(def->max_durability);
 			item.is_soulbound = item_row.is_soulbound ? 1 : 0; // HB-0502
 			item.color_id = static_cast<std::uint16_t>(item_row.color_id); // HB-0597
+			if (item_row.affix.has_value() && !m_items.affix_row_exists(item_row.affix->affix_id))
+			{
+				// F.8: the affix's row is gone, so the copy is the base item, and is written back as one
+				hb::shared::db::fields reverted;
+				add_affix_fields(reverted, std::nullopt);
+				fixups.ops.push_back(item_row_update(item.guid, std::move(reverted)));
+			}
+			else if (item_row.affix.has_value())
+			{
+				// HB-0840: the stored affix, read against the CURRENT catalog (an edit moves the copy)
+				session.item_affixes[item.guid] = *item_row.affix;
+				if (item.quantity > static_cast<std::uint32_t>(affix_copy_quantity))
+				{
+					// an affixed copy is one unit; a larger row is a fault, clamped and written back
+					log::warning("inventory: character {} item guid {} holds {} affixed units - clamped to {}",
+					             claimed->character_id, item.guid, item.quantity, affix_copy_quantity);
+					item.quantity = static_cast<std::uint32_t>(affix_copy_quantity);
+					fixups.ops.push_back(
+						item_row_update(item.guid, {{"quantity", static_cast<std::int64_t>(affix_copy_quantity)}}));
+				}
+				const std::optional<int> stored_before = stored_durability.has_value()
+				                                             ? std::optional<int>(static_cast<int>(*stored_durability))
+				                                             : std::nullopt;
+				static_cast<void>(resolve_item_affix(session, item));
+				if (stored_before.has_value())
+				{
+					// resolve clamped to the copy's own maximum; a Strong copy may hold more than the type's
+					item.current_durability =
+						static_cast<std::uint16_t>(std::clamp(*stored_before, 0, static_cast<int>(item.max_durability)));
+				}
+			}
 			const int usage_count = static_cast<int>(item_row.usage_count);
 			if (usage_count != 0)
 			{
@@ -356,7 +383,20 @@ namespace hb::server
 			           "outside the game; the bag will not be sent until it is back under",
 			           claimed->character_id, session.inventory.size(), hb::shared::net::max_inventory_items);
 		}
+		// HB-0840 E.6: the bag (and its worn Critical affix) is known, so the stored count clamps to the full cap now.
+		invalidate_combat_profile(session);
+		const int critical_cap = critical_strike_cap(session);
+		session.critical_strikes = m_combat.critical_strikes_unlimited
+		                               ? critical_cap
+		                               : std::clamp(session.critical_strikes, 0, critical_cap);
+		session.sent_critical_strikes = session.critical_strikes;
+		session.sent_max_critical_strikes = critical_cap;
+		invalidate_combat_profile(session); // built early for the cap; masteries and statuses load after this
 		session.buyback_pool = std::move(preloaded.buyback);
+		for (buyback_pool_row& pooled : session.buyback_pool)
+		{
+			pooled.affix = live_affix(pooled.affix); // F.8: a deleted affix's copy is the base item
+		}
 		session.defer_level_gold = false;
 		if (session.level_gold_owed > 0)
 		{

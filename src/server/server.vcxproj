@@ -53,6 +53,7 @@
   <ItemGroup>
     <ClCompile Include="world_runtime_self_test_chat_commands.cpp" />
     <ClCompile Include="world_runtime_self_test_item_commands.cpp" />
+    <ClCompile Include="world_runtime_self_test_affix_paths.cpp" />
     <ClCompile Include="world_runtime_self_test_cast_on_attack.cpp" />
     <ClCompile Include="world_runtime_self_test_combat_stats.cpp" />
     <ClCompile Include="world_runtime_self_test_invulnerable.cpp" />
@@ -102,6 +103,8 @@
     <ClCompile Include="drop_tables.cpp" />
     <ClCompile Include="gameobject_catalog.cpp" />
     <ClCompile Include="item_service.cpp" />
+    <ClCompile Include="item_affix.cpp" />
+    <ClCompile Include="item_service_affixes.cpp" />
     <ClCompile Include="leveling.cpp" />
     <ClCompile Include="main.cpp" />
     <ClCompile Include="map_service.cpp" />
@@ -131,6 +134,7 @@
     <ClCompile Include="world_runtime_fields.cpp" />
     <ClCompile Include="world_runtime_ground_items.cpp" />
     <ClCompile Include="world_runtime_inventory.cpp" />
+    <ClCompile Include="world_runtime_affixes.cpp" />
     <ClCompile Include="world_runtime_leveling.cpp" />
     <ClCompile Include="world_runtime_login_link.cpp" />
     <ClCompile Include="world_runtime_movement.cpp" />
@@ -239,6 +243,7 @@
     <ClInclude Include="gameobject_catalog.h" />
     <ClInclude Include="recipe_catalog.h" />
     <ClInclude Include="item_service.h" />
+    <ClInclude Include="item_affix.h" />
     <ClInclude Include="leveling.h" />
     <ClInclude Include="map_service.h" />
     <ClInclude Include="rock_spawner.h" />

@@ -120,6 +120,7 @@ plain ASCII, not the rows it copies.
 """
 
 import argparse
+import decimal
 import hashlib
 import io
 import json
@@ -141,6 +142,8 @@ SCHEMATA_TABLE_PREFIX = "__schemata_"
 MYSQL_INTEGER_TYPES = {"tinyint", "smallint", "mediumint", "int", "bigint"}
 # DOUBLE only: a single-precision FLOAT reads back as a different number than the binary64 the hash renders.
 MYSQL_REAL_TYPES = {"double"}
+# Exact fixed-point (HB-0840 roll and proc chances); kept as Decimal so no float rounding enters the seed.
+MYSQL_DECIMAL_TYPES = {"decimal"}
 
 # The DEV server (plan sect. 6) when neither a flag nor --config names one.
 DEFAULT_MYSQL_HOST = "127.0.0.1"
@@ -195,7 +198,11 @@ TABLE_ORDER = [
     "mastery_rank_bonuses",
     # HB-0645: items.profession_id and npc_offerings.profession_id point at it.
     "professions",
+    # HB-0840: items.affix_store_id points at a store; the store's entries come after the affixes below.
+    "affix_stores",
     "items",
+    # Herbs name items; gameobject_herbs follows gameobjects below.
+    "herbs",
     "item_set_definitions",
     "item_sets",
     # HB-0478: chat command roles, then the commands and their parameters that name a role_level.
@@ -204,6 +211,7 @@ TABLE_ORDER = [
     "chat_command_parameters",
     "maps",
     "gameobjects",
+    "gameobject_herbs",
     "gameobject_spawns",
     "gameobject_footprints",
     # After gameobjects and items (required_item_id); gameobject_dialog after the rules it is keyed on.
@@ -250,6 +258,10 @@ TABLE_ORDER = [
     # HB-0665: item_effects.spell_id and .gameobject_id are keys, so it follows spells and gameobjects (nothing keys to it;
     # items.effect_id1..4 are plain ids).
     "item_effects",
+    # HB-0840: an affix names its attribute and its dedicated effect rows; store entries name affix and store.
+    "affix_attributes",
+    "affixes",
+    "affix_store_entries",
     "spell_aspects",
     "spell_outcomes",
     "spell_shops",
@@ -320,6 +332,9 @@ def literal(value):
     if isinstance(value, float):
         # repr round-trips a double exactly; a float column re-extracted must not drift.
         return repr(value)
+    if isinstance(value, decimal.Decimal):
+        # Fixed notation at the column's own scale (0.0113, 1.0000), never an exponent.
+        return format(value, "f")
     if isinstance(value, bytes):
         return "X'" + value.hex() + "'"
     return "'" + str(value).replace("'", "''") + "'"
@@ -726,6 +741,8 @@ def mysql_value(value, data_type, table, column):
         return value
     if data_type in MYSQL_REAL_TYPES:
         return float(value)
+    if data_type in MYSQL_DECIMAL_TYPES and isinstance(value, decimal.Decimal):
+        return value
     if data_type in MYSQL_TEXT_TYPES:
         return value.decode("utf-8") if isinstance(value, (bytes, bytearray)) else value
     if data_type in MYSQL_BLOB_TYPES:

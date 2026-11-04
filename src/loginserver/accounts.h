@@ -3,6 +3,8 @@
 #include "password_worker.h"
 
 #include "shared/db/database.h"
+#include "shared/game/affix.h"
+#include "shared/game/affix_catalog.h"
 #include "shared/net/protocol.h"
 #include "shared/util/password.h" // sha256_digest - the session-proof cache below stores one per account
 
@@ -102,6 +104,23 @@ namespace hb::server::login
 		void end_request();
 
 	private:
+		// HB-0840: each affix the world would serve, by id (nullopt = it would not), read once per character list.
+		using affix_verdicts = std::unordered_map<std::int64_t, std::optional<hb::shared::game::affix_definition>>;
+		// The affix as the world loads it, by the same shared fault rules over its row, its effect row and who else
+		// names that row (game::affix_fault, affix_effect_fault, affix_claim_fault); nullopt when it would not load.
+		[[nodiscard]] std::optional<hb::shared::game::affix_definition> serving_affix(std::int64_t affix_id);
+		// #2: reads the affix's attribute and copies its kind, classes and tint on (game::attach_affix_attribute);
+		// false when the attribute is missing or faulted, or the affix's own name is an attribute's
+		// (game::affix_name_clash_fault), as the world refuses the affix then.
+		[[nodiscard]] bool attach_attribute(hb::shared::game::affix_definition& affix);
+		// One of the affix's effect slots as the world resolves it: its row and who else names it (G.8).
+		[[nodiscard]] hb::shared::game::affix_effect_view effect_view_of(const hb::shared::game::affix_definition& affix,
+		                                                                 int effect_id);
+		// The affix's tint as the world serves it: 0 when it would not load or the world's admission rule
+		// (game::affix_admits_piece) refuses the item, so a doll never shows a tint the world drops.
+		[[nodiscard]] int loaded_affix_color(std::int64_t affix_id, hb::shared::game::affix_item_class item_class,
+		                                     bool armor_located, affix_verdicts& verdicts);
+
 		enum class password_state
 		{
 			verified,   // proven (cache hit or a worker verdict)

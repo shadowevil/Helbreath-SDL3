@@ -139,6 +139,7 @@ namespace hb::client
 		entry.max_durability = static_cast<int>(owned.max_durability);
 		entry.is_soulbound = owned.is_soulbound != 0;
 		entry.color_id = owned.color_id;
+		entry.apply_affix_block(owned.affix, owned.unit_value);
 		if (const net::item_cache_row* def = m_context.content.item_of(static_cast<std::uint16_t>(owned.item_id)))
 		{
 			apply_item_definition(entry, *def);

@@ -12,7 +12,7 @@
   ],
   "author": "pm",
   "created": "2026-10-09T19:25:03Z",
-  "updated": "2026-10-21T02:25:01Z",
+  "updated": "2026-11-03T06:17:28Z",
   "links": {
     "commits": [],
     "files": [],
@@ -20,5 +20,12 @@
       "HB-0434"
     ]
   },
-  "body": "Pets loot: a pet can pick up items off the ground near its owner, or cast the possession spell on nearby items, when the player allows it.\n\nBlocked on the drop system. Behaviour lives in the pet entity's script.\n"
+  "body": "Pets loot: a pet can pick up items off the ground near its owner, or cast the possession spell on nearby items, when the player allows it.\n\nBlocked on the drop system. Behaviour lives in the pet entity's script.\n",
+  "comments": [
+    {
+      "author": "pm",
+      "at": "2026-11-03T06:17:28Z",
+      "body": "Ticket audit 2026-11-03: a drop system now exists (drop_tables.cpp) for fishing and resources, but creatures still drop nothing (HB-0132). Stays blocked until creature drops land."
+    }
+  ]
 }

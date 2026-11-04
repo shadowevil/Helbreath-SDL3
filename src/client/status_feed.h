@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -35,6 +36,10 @@ namespace hb::client
 
 		// The common case: a lang.json line by id, its "{}" filled with `arguments` (inserted as text, never markup).
 		void push(status_kind kind, std::string_view lang_id, std::vector<std::string> arguments = {});
+		// HB-0840: push() with argument `inked_argument` drawn in `ink` (an item name in its tint, through the parse's
+		// argument inks); no ink = push()
+		void push_inked(status_kind kind, std::string_view lang_id, std::vector<std::string> arguments,
+		                std::size_t inked_argument, const std::optional<color>& ink);
 		// A line that must never be read as markup (server-authored text shown whole).
 		void push_plain(status_kind kind, std::string text);
 		void clear();

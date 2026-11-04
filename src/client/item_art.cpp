@@ -4,6 +4,8 @@
 #include "content_cache.h"
 #include "item_catalog.h"
 
+#include "shared/game/affix.h" // affix_color_of: dye > affix > type
+
 #include <unordered_map>
 
 namespace hb::client::item_art
@@ -48,6 +50,27 @@ namespace hb::client::item_art
 			return appearance::item_color{wire_color_id, hb::shared::game::appearance_usage::item};
 		}
 		return color_of_item(content, item_id);
+	}
+
+	appearance::item_color color_of_copy(const content_cache& content, int item_id, std::uint16_t dye_id, int affix_id)
+	{
+		namespace game = hb::shared::game;
+		// decision #2: the tint is the affix's attribute's
+		const hb::shared::net::affix_cache_row* affix = content.affix_of(affix_id);
+		const hb::shared::net::affix_attribute_cache_row* attribute =
+			affix != nullptr ? content.affix_attribute_of(*affix) : nullptr;
+		const int affix_color = attribute != nullptr ? attribute->color_id : 0;
+		const int type_color = color_of_item(content, item_id).id;
+		// an affix tints weapons only (melee or ranged, as in 1999): armour and shields keep their own colour
+		const hb::shared::net::item_cache_row* def =
+			item_id > 0 ? content.item_of(static_cast<std::uint16_t>(item_id)) : nullptr;
+		const game::affix_item_class item_class =
+			def != nullptr ? game::affix_item_class_of(def->item_type, def->item_sub_type, def->equip_position,
+			                                           def->max_stack, def->ammo_sub_type)
+			               : game::affix_item_class::none;
+		return appearance::item_color{
+			static_cast<std::uint16_t>(game::affix_color_of(dye_id, affix_color, type_color, item_class)),
+			game::appearance_usage::item};
 	}
 
 	std::optional<appearance::palette_tint> tint_for(int display_id, const appearance::item_color& piece_color)

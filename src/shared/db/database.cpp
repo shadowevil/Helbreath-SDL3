@@ -240,6 +240,44 @@ namespace hb::shared::db
 			return matching(condition);
 		}
 
+		// The rows a write reaches past the equalities: the column set and outside the list. An empty list is the column
+		// set at all (Schemata writes `IN ()` as 1 = 0, so its negation is every row); a NULL in the list is dropped, since
+		// `NOT IN (..., NULL)` is unknown for every row and would reach none.
+		schemata::RowFilter reaching(const where& condition, const not_one_of& excluded)
+		{
+			schemata::RowFilter outside = schemata::where::is_not_null(excluded.column);
+			std::vector<schemata::Value> bound;
+			bound.reserve(excluded.values.size());
+			for (const value& held : excluded.values)
+			{
+				if (!std::holds_alternative<std::nullptr_t>(held))
+				{
+					bound.push_back(to_schemata_value(held));
+				}
+			}
+			if (!bound.empty())
+			{
+				outside = outside && !schemata::where::in(excluded.column, std::move(bound));
+			}
+			if (condition.empty())
+			{
+				return outside;
+			}
+			return matching(condition) && outside;
+		}
+
+		// A write's SET list, in the facade's field order.
+		schemata::ColumnValues column_values(const fields& values)
+		{
+			schemata::ColumnValues set;
+			set.reserve(values.size());
+			for (const auto& [name, held] : values)
+			{
+				set.emplace_back(name, to_schemata_value(held));
+			}
+			return set;
+		}
+
 		// A call's options aimed at one schema by name: the session's default schema is never switched.
 		template <class options>
 		options aimed_at(const std::string& schema)
@@ -442,13 +480,17 @@ namespace hb::shared::db
 	{
 		return attempt("update", table, true, failed_call, [&](schemata::driver::Connection& live)
 		{
-			schemata::ColumnValues set;
-			set.reserve(values.size());
-			for (const auto& [name, held] : values)
-			{
-				set.emplace_back(name, to_schemata_value(held));
-			}
-			return schemata::update_rows(live, m_model, table, set, reaching(condition),
+			return schemata::update_rows(live, m_model, table, column_values(values), reaching(condition),
+			                             aimed_at<schemata::TableTarget>(schema_name()));
+		});
+	}
+
+	std::int64_t database::update(const std::string& table, const fields& values, const where& condition,
+	                              const not_one_of& excluded)
+	{
+		return attempt("update", table, true, failed_call, [&](schemata::driver::Connection& live)
+		{
+			return schemata::update_rows(live, m_model, table, column_values(values), reaching(condition, excluded),
 			                             aimed_at<schemata::TableTarget>(schema_name()));
 		});
 	}

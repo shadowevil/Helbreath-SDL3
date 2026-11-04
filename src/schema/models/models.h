@@ -1,11 +1,13 @@
 #pragma once
 
+#include "shared/game/affix.h"
 #include "shared/game/map_file.h"
 #include "shared/net/protocol.h"
 
 #include <schemata/model/model.h>
 
 #include <cstdint>
+#include <format>
 #include <limits>
 #include <string>
 #include <string_view>
@@ -105,15 +107,33 @@ namespace hb::shared::schema::models
 
 		// -- column declaration. Each appends a column and makes it the one the modifiers below act on.
 
-		// Every integer column is a signed BIGINT; a column that refuses negatives says so with check("<column> >= 0").
+		// An integer column is a signed BIGINT (small_unsigned is the one exception); a column that refuses negatives says so
+		// with check("<column> >= 0").
 		table_builder& integer(std::string name)
 		{
 			return add(std::move(name), schemata::ColumnType::int64);
 		}
 
+		// TINYINT UNSIGNED, 0..255, for a value the wire carries as a u8 (items.damage_dice, HB-0840 G.6). It reads back
+		// through the facade as an int64 like every integer.
+		table_builder& small_unsigned(std::string name)
+		{
+			return add(std::move(name), schemata::ColumnType::uint8);
+		}
+
 		table_builder& real(std::string name)
 		{
 			return add(std::move(name), schemata::ColumnType::real);
+		}
+
+		// An exact DECIMAL(precision, scale), for an authored fraction that must compare as written (a roll chance,
+		// HB-0840). It reads back as a double, exact up to schemata::max_exact_decimal_digits; validate() refuses wider.
+		table_builder& decimal(std::string name, int precision, int scale)
+		{
+			add(std::move(name), schemata::ColumnType::decimal);
+			last().precision = precision;
+			last().scale = scale;
+			return *this;
 		}
 
 		table_builder& text(std::string name)
@@ -347,6 +367,25 @@ namespace hb::shared::schema::models
 		// Unix seconds.
 		t.integer("created_at");
 		return t.take();
+	}
+
+	// HB-0840: a chance stored as a fraction 0..1 to 1/10000 (0.0001 = 0.01%, the 1999 resolution):
+	// affix_store_entries.roll_chance and item_effects.proc_chance, both DECIMAL(5,4).
+	inline constexpr int chance_precision = 5;
+	inline constexpr int chance_scale = 4;
+	// HB-0840 (design review #2): an affix's 1999 value (affixes.version) travels as a u8.
+	inline constexpr std::int64_t affix_version_max = std::numeric_limits<std::uint8_t>::max();
+
+	// HB-0840: a copy's affix on every item carrier (player_items, ground_items, buyback_history), declared where the call
+	// stands. Affixes are FIXED (user rule, 2026-11-03): the values live on the affix, so a copy holds only its id; NULL =
+	// no affix. NO key and NO CHECK (contract F.10, user 2026-11-03: "Duplications are not acceptable"): a write the
+	// database refused after an affix was deleted would leave the server's memory and the rows apart (a sale keeping the
+	// item and the gold). The server holds the rules: a dead id reads as the base item and is nulled at boot and on every
+	// content sweep, and an affixed copy is one row of quantity 1 (it mints one row per copy, never tops one up).
+	inline void affix_copy_columns(table_builder& t, const std::string& table)
+	{
+		t.integer("affix_id").null();
+		t.index(std::format("idx_{}_affix_id", table), {"affix_id"});
 	}
 
 	// The four models, each built once on first use.

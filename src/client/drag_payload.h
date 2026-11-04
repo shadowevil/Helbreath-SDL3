@@ -23,6 +23,7 @@ namespace hb::client
 		std::uint16_t display_id = 0; // catalog display id (kept for a future re-resolve of the icon)
 		int item_id = 0;              // gameplay definition id: the icon's tint (HB-0450)
 		std::uint16_t color_id = 0;   // HB-0597: this copy's dye (0 = the definition's tint)
+		int affix_id = 0;             // HB-0840: this copy's affix, whose tint shows when there is no dye
 		int inventory_frame = 0;     // pre-resolved inventory-icon atlas frame (source bakes the wearer sex in)
 		int equip_position = 0; // 0 = not equippable; non-zero = an equip slot id (drives equip targets later)
 

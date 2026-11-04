@@ -13,7 +13,7 @@
   ],
   "author": "pm",
   "created": "2026-10-14T15:57:31Z",
-  "updated": "2026-10-21T02:25:19Z",
+  "updated": "2026-11-03T06:17:29Z",
   "links": {
     "commits": [],
     "files": [],
@@ -21,5 +21,12 @@
       "HB-0468"
     ]
   },
-  "body": "db_migrate_verify.ps1 never compares world content to the newest data migration's '-- content sha256:' header; only world_boot_verify step 5 does (verify_servers.ps1 ~413). A migration with no hash header passed db_migrate_verify and failed world_boot_verify (0077, HB-0468). Add the hash check to db_migrate_verify step 1 (presence) or 3 (value).\n"
+  "body": "db_migrate_verify.ps1 never compares world content to the newest data migration's '-- content sha256:' header; only world_boot_verify step 5 does (verify_servers.ps1 ~413). A migration with no hash header passed db_migrate_verify and failed world_boot_verify (0077, HB-0468). Add the hash check to db_migrate_verify step 1 (presence) or 3 (value).\n",
+  "comments": [
+    {
+      "author": "pm",
+      "at": "2026-11-03T06:17:29Z",
+      "body": "Ticket audit 2026-11-03: still open; the script is now src/tools/scripts/db_migrate_verify.py (was .ps1) and still has no content sha256 check."
+    }
+  ]
 }

@@ -4,6 +4,7 @@
 #include "chat_commands/cmd_teleport.h"
 #include "scripts/entity_modifiers.h"
 #include "shared/db/connection.h"
+#include "shared/game/appearance.h"
 #include "shared/game/dialogue.h"
 #include "shared/game/item.h"
 #include "shared/game/ranged_attack.h"
@@ -1992,12 +1993,14 @@ namespace hb::server
 		// swing_slow_pct. id, attacker and target u32, attack_type / hit / killed / stance u8, damage i32, then four u8
 		constexpr std::size_t attack_event_payload_bytes = net::message_id_size + 2 * sizeof(std::uint32_t) +
 		                                                   4 * sizeof(std::uint8_t) + sizeof(std::int32_t) +
-		                                                   4 * sizeof(std::uint8_t);
-		constexpr std::size_t delivery_offset = attack_event_payload_bytes - 4 * sizeof(std::uint8_t);
-		constexpr std::size_t no_ammo_offset = attack_event_payload_bytes - 3 * sizeof(std::uint8_t);
-		constexpr std::size_t set_bonus_offset = attack_event_payload_bytes - 2 * sizeof(std::uint8_t);
-		constexpr std::size_t swing_slow_offset = attack_event_payload_bytes - sizeof(std::uint8_t);
+		                                                   5 * sizeof(std::uint8_t); // + HB-0840 swing_haste_pct
+		constexpr std::size_t delivery_offset = attack_event_payload_bytes - 5 * sizeof(std::uint8_t);
+		constexpr std::size_t no_ammo_offset = attack_event_payload_bytes - 4 * sizeof(std::uint8_t);
+		constexpr std::size_t set_bonus_offset = attack_event_payload_bytes - 3 * sizeof(std::uint8_t);
+		constexpr std::size_t swing_slow_offset = attack_event_payload_bytes - 2 * sizeof(std::uint8_t);
+		constexpr std::size_t swing_haste_offset = attack_event_payload_bytes - sizeof(std::uint8_t);
 		constexpr std::uint8_t wire_slow_pct = 37; // any in-range percent, so the byte is exercised
+		constexpr std::uint8_t wire_haste_pct = 19;
 		constexpr std::uint8_t wire_flameburst = static_cast<std::uint8_t>(game::item_set_bonus::hero_item_flameburst);
 		constexpr std::uint32_t wire_attacker_id = 1;
 		constexpr std::uint32_t wire_target_id = 2;
@@ -2010,15 +2013,17 @@ namespace hb::server
 		shot.no_ammo = true;
 		shot.set_bonus = wire_flameburst;
 		shot.swing_slow_pct = wire_slow_pct;
+		shot.swing_haste_pct = wire_haste_pct;
 		const net::message packed = shot.serialize();
 		const std::optional<net::attack_event> read_back = net::attack_event::deserialize(packed);
 		check(packed.payload.size() == attack_event_payload_bytes && packed.payload[delivery_offset] == wire_arrow &&
 		          packed.payload[no_ammo_offset] == wire_true && packed.payload[set_bonus_offset] == wire_flameburst &&
-		          packed.payload[swing_slow_offset] == wire_slow_pct && read_back.has_value() &&
+		          packed.payload[swing_slow_offset] == wire_slow_pct &&
+		          packed.payload[swing_haste_offset] == wire_haste_pct && read_back.has_value() &&
 		          read_back->delivery == shot.delivery && read_back->no_ammo && read_back->set_bonus == wire_flameburst &&
-		          read_back->swing_slow_pct == wire_slow_pct,
-		      "ranged wire: attack_event is 22 bytes with delivery, no_ammo, set_bonus and swing_slow_pct appended, "
-		      "and round-trips");
+		          read_back->swing_slow_pct == wire_slow_pct && read_back->swing_haste_pct == wire_haste_pct,
+		      "ranged wire: attack_event is 23 bytes with delivery, no_ammo, set_bonus, swing_slow_pct and (HB-0840) "
+		      "swing_haste_pct appended, and round-trips");
 		net::spell_cast_resolved cast;
 		cast.set_bonus = wire_flameburst;
 		const std::optional<net::spell_cast_resolved> cast_back = net::spell_cast_resolved::deserialize(cast.serialize());
@@ -2098,9 +2103,11 @@ namespace hb::server
 		constexpr std::uint8_t probe_vit = 26;
 		constexpr std::uint8_t probe_int = 27;
 		constexpr std::uint8_t probe_mag = 28;
+		constexpr std::uint8_t probe_dice = 3; // HB-0840 G.6
 		arrow_row.required_vit = probe_vit;
 		arrow_row.required_int = probe_int;
 		arrow_row.required_mag = probe_mag;
+		arrow_row.damage_dice = probe_dice;
 		net::item_catalog_cache arrow_catalog;
 		arrow_catalog.items.push_back(arrow_row);
 		const std::vector<std::uint8_t> blob = net::serialize_items_blob(arrow_catalog);
@@ -2112,12 +2119,15 @@ namespace hb::server
 		// five u8 requirements (level, str, dex, spi, agi)
 		// HB-0775 round 2 appended u8 vit, int, mag after agi (fixed row 55 -> 58 bytes): eight requirement bytes in all
 		constexpr std::size_t requirement_bytes = 8 * sizeof(std::uint8_t);
-		constexpr std::size_t item_row_fixed_bytes = 50 + requirement_bytes;
+		// HB-0840 G.6 appended the u8 damage_dice after mag, the row's last byte
+		constexpr std::size_t damage_dice_bytes = sizeof(std::uint8_t);
+		constexpr std::size_t item_row_fixed_bytes = 50 + requirement_bytes + damage_dice_bytes;
 		const std::size_t expected_blob_bytes =
 			3 * sizeof(std::uint16_t) + item_row_fixed_bytes + arrow_row.item_name.size();
-		// from the end: the set count, the five requirements, block_chance, profession_id, is_dyable, bind_type,
-		// is_unique, unique_equipped_limit, mastery_id, faction_restriction, color_id, then ammo_sub_type
-		constexpr std::size_t required_mag_from_end = sizeof(std::uint16_t) + sizeof(std::uint8_t);
+		// from the end: the set count, damage_dice, the eight requirements, block_chance, profession_id, is_dyable,
+		// bind_type, is_unique, unique_equipped_limit, mastery_id, faction_restriction, color_id, then ammo_sub_type
+		constexpr std::size_t damage_dice_from_end = sizeof(std::uint16_t) + sizeof(std::uint8_t);
+		constexpr std::size_t required_mag_from_end = damage_dice_from_end + damage_dice_bytes;
 		constexpr std::size_t required_agi_from_end = required_mag_from_end + 3 * sizeof(std::uint8_t); // vit, int, mag follow
 		constexpr std::size_t required_level_from_end = required_mag_from_end + requirement_bytes - sizeof(std::uint8_t);
 		constexpr std::size_t block_chance_from_end = required_mag_from_end + requirement_bytes;
@@ -2148,11 +2158,12 @@ namespace hb::server
 		          parsed.front().required_spi == probe_spi && parsed.front().required_agi == probe_agi &&
 		          blob[blob.size() - required_mag_from_end] == probe_mag &&
 		          parsed.front().required_vit == probe_vit && parsed.front().required_int == probe_int &&
-		          parsed.front().required_mag == probe_mag,
+		          parsed.front().required_mag == probe_mag && blob[blob.size() - damage_dice_from_end] == probe_dice &&
+		          parsed.front().damage_dice == probe_dice,
 		      std::format("ranged wire: the item row ends in ammo_sub_type, color_id, faction_restriction, mastery_id, the binding fields, "
 		                  "is_dyable, the u16 profession_id (HB-0750), the u8 block_chance (HB-0770) and the eight u8 "
-		                  "requirements level / str / dex / spi / agi / vit / int / mag (HB-0775), {} bytes for one arrow row and no sets "
-		                  "(got {})",
+		                  "requirements level / str / dex / spi / agi / vit / int / mag (HB-0775), then the u8 "
+		                  "damage_dice (HB-0840 G.6), {} bytes for one arrow row and no sets (got {})",
 		                  expected_blob_bytes, blob.size()));
 		// the set section round-trips: a set naming two pieces, one shared with another set
 		constexpr std::uint16_t first_set_id = 1;
@@ -4117,7 +4128,7 @@ namespace hb::server
 		const int full_value = pre_tax(trinket, full_rate);
 		const std::int64_t half_paid = half_value - game::city_tax_of(half_value, rate);
 		check(half_value == item_value * half_rate / game::shop_per_mille_unit && full_value == item_value &&
-		          full_value - game::city_tax_of(full_value, rate) == sim.taxed_sell_price(trinket),
+		          full_value - game::city_tax_of(full_value, rate) == sim.taxed_copy_value(trinket, game::no_affix),
 		      "sale rules: a 500 buy rate values a unit at half; 1000 pays the cached after-tax value");
 
 		const game::tile_coord centre = found_field->centre;
@@ -4169,7 +4180,8 @@ namespace hb::server
 		}
 		const auto keepsake_row = sim.find_inventory_item(player, keepsake_guid);
 		const bool still_held = keepsake_row != player.inventory.end();
-		const int quote = game::shop_repair_cost(0, keepsake_durability, sim.taxed_sell_price(keepsake), sim.m_shop_rates);
+		const int quote = game::shop_repair_cost(0, keepsake_durability, sim.taxed_copy_value(keepsake, game::no_affix),
+		                                         sim.m_shop_rates);
 		net::shop_repair_request repair;
 		repair.npc_guid = keeper_guid;
 		repair.guid = keepsake_guid;
@@ -11860,6 +11872,25 @@ namespace hb::server
 		          events[0] == "swap items" && events[1] == push_items && every_push_saw_the_new_rows,
 		      "content reload: a changed item row reaches the item catalog, and only then is the items blob pushed");
 
+		// 2b. HB-0840: the runtime's own vetting (sweep_hooks::vetted, the boot's affix checks) refuses a fresh
+		// catalog as a load fault does; the row put back, the serving fingerprint matches and nothing reloads.
+		constexpr std::int64_t vetted_damage_step = 2;
+		const bool vetted_edited = set_row("items", weapon_id, {{"damage_max", new_damage_max + vetted_damage_step}});
+		hooks.vetted = [](content_group group, const content_build&) -> std::string
+		{ return group == content_group::items ? std::string("self-test vetting fault") : std::string(); };
+		at_push = {};
+		const sweep_result vetted_sweep = run_check();
+		hooks.vetted = {};
+		const item_definition* vetted_kept = items.definition_of(static_cast<int>(weapon_id));
+		const bool vetted_refused =
+			vetted_edited && vetted_sweep.refused == 1 && vetted_sweep.reloaded == 0 &&
+			vetted_sweep.verdicts[content_group_index(content_group::items)] == reload_verdict::refused &&
+			absent("swap items") && vetted_kept != nullptr && vetted_kept->damage_max == new_damage_max;
+		const bool vetted_restored = set_row("items", weapon_id, {{"damage_max", new_damage_max}});
+		const sweep_result vetted_settled = run_check();
+		check(vetted_refused && vetted_restored && vetted_settled.reloaded == 0 && vetted_settled.refused == 0,
+		      "content reload: a fresh item catalog the runtime's vetting faults is refused and the serving rows stay");
+
 		// 3. A SPELL'S MANA COST: the same order, and the spell shops are re-listed against the new catalog.
 		const std::int64_t new_mana_cost = spell_mana_cost + mana_step;
 		const bool spell_edited = set_row("spells", spell_id, {{"mana_cost", new_mana_cost}});
@@ -12167,6 +12198,70 @@ namespace hb::server
 				              reload_verdict::unchanged,
 				      "content reload: a footprint over a teleport source is refused and the old catalog kept");
 			}
+		}
+
+		// 10. HB-0840: the /reload hook's affix vetting (affix_reload_fault). A spell catalog that drops the status a
+		// poison affix names is refused; fresh items are judged against fresh spells only when those pass their checks.
+		const affix_definition* named_poison = nullptr;
+		const effect_definition* named_poison_effect = nullptr;
+		std::vector<hb::shared::net::appearance_color_cache_row> affix_palette;
+		for (const auto& entry : items.affixes())
+		{
+			const affix_definition& affix = entry.second;
+			if (affix.color_id != 0)
+			{
+				affix_palette.push_back({.usage = static_cast<std::uint8_t>(hb::shared::game::appearance_usage::item),
+				                         .id = static_cast<std::uint16_t>(affix.color_id)});
+			}
+			// F.9 / G.8: the status is on one of the affix's own effect rows
+			for (const int effect_id : affix.effect_ids)
+			{
+				const effect_definition* acts = items.effect_of(effect_id);
+				if (acts != nullptr && acts->status_effect_id != 0 && named_poison == nullptr)
+				{
+					named_poison = &affix;
+					named_poison_effect = acts;
+				}
+			}
+		}
+		const effect_definition* poison_effect = named_poison_effect;
+		check(poison_effect != nullptr && spells.status_of(poison_effect->status_effect_id) != nullptr,
+		      "content reload: the verify world seeds a poison affix whose status serves");
+		if (poison_effect != nullptr)
+		{
+			const int named_status = poison_effect->status_effect_id;
+			const std::size_t spells_at = content_group_index(content_group::spells);
+			const std::size_t items_at = content_group_index(content_group::items);
+			content_build dropped;
+			dropped.trusted = true;
+			dropped.groups[spells_at].changed = true;
+			dropped.spells.emplace(); // no status at all
+			const std::string dropped_fault = affix_reload_fault(content_group::spells, dropped, serving, affix_palette);
+			hooks.vetted = [&serving, &affix_palette](content_group group, const content_build& fresh)
+			{ return affix_reload_fault(group, fresh, serving, affix_palette); };
+			log::info("content reload self-test: the spells refusal logged next is expected");
+			const sweep_result dropped_sweep = content_reload::apply(std::move(dropped),
+			                                                         cache_service::rebuilt_set{.trusted = true},
+			                                                         serving, cache, hooks);
+			hooks.vetted = {};
+			check(dropped_fault.find("status_effect_id") != std::string::npos && dropped_sweep.refused == 1 &&
+			          dropped_sweep.reloaded == 0 && dropped_sweep.verdicts[spells_at] == reload_verdict::refused &&
+			          spells.status_of(named_status) != nullptr,
+			      "content reload: a spell catalog dropping the status a poison affix names is refused, the status kept");
+
+			content_build both;
+			both.trusted = true;
+			both.groups[items_at].changed = true;
+			both.groups[spells_at].changed = true;
+			both.items.emplace();
+			both.items->self_test_define_effect(*poison_effect);
+			both.items->self_test_define_affix(*named_poison);
+			both.spells.emplace();
+			const std::string against_fresh = affix_reload_fault(content_group::items, both, serving, affix_palette);
+			both.groups[spells_at].failure = "self-test: the spell catalog failed to load";
+			const std::string against_serving = affix_reload_fault(content_group::items, both, serving, affix_palette);
+			check(against_fresh.find("status_effect_id") != std::string::npos && against_serving.empty(),
+			      "content reload: fresh items are vetted against the fresh spells when those serve, else the serving ones");
 		}
 
 		// The verify schema is left as it was found.
@@ -12645,11 +12740,16 @@ namespace hb::server
 		constexpr std::size_t rules_field_count = 10;
 		constexpr std::size_t rules_flag_offset = net::message_id_size + rules_field_count * sizeof(std::int32_t);
 		constexpr std::size_t rules_agi_offset = rules_flag_offset + sizeof(std::uint8_t);
-		constexpr std::size_t rules_payload_bytes =
-			rules_agi_offset + sizeof(std::int32_t) + sizeof(std::uint8_t);
+		// HB-0840 appends the u16 attack_swing_floor_ms
+		constexpr std::size_t rules_slowest_offset = rules_agi_offset + sizeof(std::int32_t);
+		constexpr std::size_t rules_floor_offset = rules_slowest_offset + sizeof(std::uint8_t);
+		constexpr std::size_t rules_poison_offset = rules_floor_offset + sizeof(std::uint16_t); // G.5's u32
+		constexpr std::size_t rules_payload_bytes = rules_poison_offset + sizeof(std::uint32_t);
 		constexpr std::uint8_t rules_flag_sample = 1; // the non-default value, so the byte is exercised
 		constexpr std::int32_t rules_agi_sample = 11;
 		constexpr std::uint8_t rules_slowest_sample = 12;
+		constexpr std::uint16_t rules_floor_sample = 13; // low byte only, so the high byte reads 0
+		constexpr std::uint32_t rules_poison_sample = 14; // low byte only, as above
 		constexpr std::uint8_t rules_id_low = 0xF8;
 		net::world_rules sample;
 		sample.stat_cap_per = 1;
@@ -12665,6 +12765,8 @@ namespace hb::server
 		sample.spell_int_requirement_ignored = rules_flag_sample;
 		sample.agi_damage_bonus_per_mille = rules_agi_sample;
 		sample.full_swing_slowest_pct = rules_slowest_sample;
+		sample.attack_swing_floor_ms = rules_floor_sample;
+		sample.weapon_poison_tick_ms = rules_poison_sample;
 		const net::message packed = sample.serialize();
 		const std::optional<net::world_rules> read_back = net::world_rules::deserialize(packed);
 		bool fields_in_order = packed.payload.size() == rules_payload_bytes;
@@ -12674,11 +12776,15 @@ namespace hb::server
 		}
 		fields_in_order = fields_in_order && packed.payload[rules_flag_offset] == rules_flag_sample &&
 		                  packed.payload[rules_agi_offset] == rules_agi_sample &&
-		                  packed.payload.back() == rules_slowest_sample;
+		                  packed.payload[rules_slowest_offset] == rules_slowest_sample &&
+		                  packed.payload[rules_floor_offset] == rules_floor_sample &&
+		                  packed.payload[rules_floor_offset + 1] == 0 &&
+		                  packed.payload[rules_poison_offset] == rules_poison_sample;
 		check(fields_in_order && packed.payload[0] == rules_id_low && packed.payload[1] == 0 &&
 		          read_back.has_value() && *read_back == sample,
 		      "world_rules: id 0x00F8, ten little-endian i32 in the contract's order, the u8 INT-lift flag, then the "
-		      "i32 AGI bow bonus and the u8 full swing slowest percent (HB-0775), 48 bytes, round trip");
+		      "i32 AGI bow bonus and the u8 full swing slowest percent (HB-0775), then the u16 swing floor and the u32 "
+		      "poison tick (HB-0840), 54 bytes, round trip");
 
 		constexpr int field_half = 4;
 		constexpr int player_offset = 2;
@@ -15964,6 +16070,32 @@ namespace hb::server
 		      "cast gear: three saves summing past 80 are capped at 80, 1999's MS max");
 		check(gear({worn(odd_item_id)}).mana_save_pct == game::mana_save_pct_none,
 		      "cast gear: a mana_save row that fires on_item_use is no on_cast save");
+		// HB-0840 F.9: an affixed wand adds its Mana Save affix's own effect row to the type's; in the bag nothing
+		constexpr int mana_save_affix_id = 60843;
+		constexpr int mana_save_effect_id = 908443;
+		constexpr int affix_save = 7;
+		effect_definition mana_save_effect;
+		mana_save_effect.id = mana_save_effect_id;
+		mana_save_effect.kind = static_cast<int>(game::item_effect::mana_save);
+		mana_save_effect.trigger = static_cast<int>(game::affix_trigger_of(game::item_effect::mana_save));
+		mana_save_effect.value_min = affix_save;
+		mana_save_effect.value_max = affix_save;
+		catalog.self_test_define_effect(mana_save_effect);
+		affix_definition mana_save_affix;
+		mana_save_affix.id = mana_save_affix_id;
+		mana_save_affix.internal_name = "hb0840_mana_save";
+		mana_save_affix.affix_kind = static_cast<int>(game::affix_kind::suffix);
+		mana_save_affix.item_classes = static_cast<int>(game::affix_item_class::weapon);
+		mana_save_affix.effect_ids[0] = mana_save_effect_id;
+		catalog.self_test_define_affix(mana_save_affix);
+		const auto affixed = [](net::inventory_item row)
+		{
+			row.affix.affix_id = static_cast<std::uint16_t>(mana_save_affix_id);
+			return row;
+		};
+		check(gear({affixed(worn(wand_30_id))}).mana_save_pct == save_30 + affix_save &&
+		          gear({affixed(bagged(wand_30_id))}).mana_save_pct == game::mana_save_pct_none,
+		      "cast gear: a worn Mana Save affix adds its effect row's value to the wand's save; in the bag nothing");
 
 		// 2. THE 1999 ROUNDING: the kept share rounded down, never below one, a free spell stays free.
 		constexpr int cost_30 = 30;

@@ -858,6 +858,11 @@ namespace hb::client
 								{
 									pose = game::entity_action::bow_attack;
 								}
+								// HB-0840 W.7: the server's haste shortens this swing or shot evenly, before the slow
+								if (attacker_remote != nullptr)
+								{
+									retime_remote_swing(*attacker_remote, static_cast<int>(event->swing_haste_pct));
+								}
 								attacker->start_action(static_cast<std::uint8_t>(pose));
 								// HB-0775: the server's slow percent stretches this swing's wind-up (0 = full)
 								if (attacker_remote != nullptr)
@@ -866,9 +871,14 @@ namespace hb::client
 								}
 							}
 						}
-						else if (event->attacker_id == m_player.id() && !by_arrow && !by_spell)
+						else if (event->attacker_id == m_player.id() && !by_spell)
 						{
-							adopt_own_swing_slow_pct(static_cast<int>(event->swing_slow_pct));
+							// HB-0840: the haste is set on a shot too; the slow never is (a shot's is 0)
+							adopt_own_swing_haste_pct(static_cast<int>(event->swing_haste_pct));
+							if (!by_arrow)
+							{
+								adopt_own_swing_slow_pct(static_cast<int>(event->swing_slow_pct));
+							}
 						}
 
 						if (by_arrow)
@@ -1247,6 +1257,7 @@ namespace hb::client
 						gi.owner_protect_until = appeared->owner_protect_until;
 						gi.quantity = appeared->quantity;
 						gi.color_id = appeared->color_id;
+						gi.affix_id = appeared->affix_id; // HB-0840: the label composes from it
 						gi.item_name = def != nullptr ? def->item_name : std::string{};
 						m_ground_items[appeared->ground_instance_id] = std::move(gi);
 						if (appeared->fresh == hb::shared::net::ground_item_appeared::fresh_landed)
@@ -1437,6 +1448,7 @@ namespace hb::client
 							entry.max_durability = static_cast<int>(owned.max_durability);
 							entry.is_soulbound = owned.is_soulbound != 0; // HB-0502: bound by its first equip
 							entry.color_id = owned.color_id; // HB-0597: this copy's dye; 0 = the definition's tint
+							entry.apply_affix_block(owned.affix, owned.unit_value);
 							if (def != nullptr)
 							{
 								apply_item_definition(entry, *def);

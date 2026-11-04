@@ -43,6 +43,12 @@ namespace hb::client::item_art
 	[[nodiscard]] appearance::item_color color_of_piece(const content_cache& content, int item_id,
 	                                                    std::uint16_t wire_color_id);
 
+	// HB-0840: an owned COPY's colour (plan sect. 9): its dye, else its affix's tint (the affixes cache), else its
+	// item definition's; id 0 = untinted. For rows whose wire colour_id is the dye (bag, storage, mail, buy-back);
+	// worn and ground pieces arrive resolved and take color_of_piece (or this with affix 0, the same thing).
+	[[nodiscard]] appearance::item_color color_of_copy(const content_cache& content, int item_id, std::uint16_t dye_id,
+	                                                   int affix_id);
+
 	// The tint an item draws with: the testing override for its display, else its colour id in the appearance
 	// palette under the colour's own usage; nullopt = untinted (colour id 0).
 	[[nodiscard]] std::optional<appearance::palette_tint> tint_for(int display_id, const appearance::item_color& piece_color);

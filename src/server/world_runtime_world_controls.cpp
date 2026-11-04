@@ -377,6 +377,54 @@ namespace hb::server
 		return granted;
 	}
 
+	int world_runtime::give_affixed_item(std::int64_t character_id, int item_id, int quantity, bool overfill,
+	                                     const affix_grant& grant, std::vector<item_row_change>& rows)
+	{
+		client_session* session = find_session_by_character(character_id);
+		const item_definition* def = m_items.definition_of(item_id);
+		if (session == nullptr || def == nullptr || quantity <= 0 || stack_cap(*def) > 1)
+		{
+			return 0;
+		}
+		const std::unordered_map<std::uint64_t, std::int64_t> before = row_quantities(session->inventory, item_id);
+		const command_intake intake = command_intake_of(*session, *def, quantity, overfill);
+		if (intake.minted <= 0)
+		{
+			return 0;
+		}
+		write_unit unit = atomic_unit(unit_world_control_grant);
+		const hb::shared::util::unix_seconds now = hb::shared::util::now_unix_seconds();
+		constexpr int one_copy = 1;
+		int granted = 0;
+		for (int copy = 0; copy < intake.minted; ++copy)
+		{
+			// each copy rolled on its own (E.14), or the placed affix (F.5; the caller checked that it admits the item)
+			const std::optional<hb::shared::game::item_affix_roll> roll =
+				grant.store != nullptr ? roll_affix_from(*grant.store, *def)
+				: grant.affix != nullptr ? std::optional(hb::shared::game::item_affix_roll{.affix_id = grant.affix->id})
+				                         : std::nullopt;
+			const std::optional<item_affix_copy> affix =
+				roll.has_value() ? std::optional<item_affix_copy>(affix_copy_of(*def, *roll)) : std::nullopt;
+			const int minted = mint_item_rows(*session, *def, one_copy, one_copy, fresh_durability(*def, roll), m_item_guids,
+			                                  now, unit, item_origin::granted, false, 0, affix);
+			if (minted <= 0)
+			{
+				break; // the snapshot's row bound
+			}
+			granted += minted;
+		}
+		enqueue_player_unit(session->character_id, std::move(unit));
+		send_inventory_snapshot(*session);
+		collect_row_changes(before, session->inventory, item_id, rows);
+		for (item_row_change& row : rows)
+		{
+			const std::optional<hb::shared::game::item_affix_roll> held =
+				item_affix_of(*session, static_cast<std::uint64_t>(row.guid));
+			row.affix_id = static_cast<std::uint16_t>(held.has_value() ? held->affix_id : hb::shared::game::no_affix);
+		}
+		return granted;
+	}
+
 	int world_runtime::take_item(std::int64_t character_id, int item_id, int quantity,
 	                             std::vector<item_row_change>& rows)
 	{

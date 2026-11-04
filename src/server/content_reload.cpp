@@ -138,6 +138,10 @@ namespace hb::server
 		                            {"item_effects", {}},
 		                            {"item_set_definitions", {}},
 		                            {"item_sets", {}},
+		                            {"affix_attributes", {}}, // HB-0840 #2: read before affixes
+		                            {"affixes", {}},
+		                            {"affix_stores", {}},
+		                            {"affix_store_entries", {}},
 		                            {"localization", {}}},
 			std::vector<table_read>{{"creatures", {}},
 		                            {"creature_spawns", {}},
@@ -253,6 +257,19 @@ namespace hb::server
 	                                    const test_spawns_file& test_spawns)
 	{
 		content_build built;
+		// F.8: the affix ids first, so a row deleted while the items group is refused or unchanged still reverts
+		std::unordered_set<int> affix_ids;
+		const std::int64_t affix_read =
+			world.for_each_row("affixes", {"id"}, {},
+			                   [&affix_ids](const hb::shared::db::live_row& row)
+			                   {
+				                   affix_ids.insert(static_cast<int>(row.int64(0)));
+				                   return true;
+			                   });
+		if (affix_read < 0 || world.last_failure().kind != hb::shared::db::failure_kind::none)
+		{
+			return built; // untrusted, as a failed fingerprint
+		}
 		bool every_read_answered = true;
 		for (const content_group group : all_content_groups)
 		{
@@ -292,6 +309,7 @@ namespace hb::server
 			}
 			load_group(world, group, built, test_spawns);
 		}
+		built.affix_rows = std::move(affix_ids);
 		built.trusted = true;
 		return built;
 	}
@@ -303,7 +321,7 @@ namespace hb::server
 		switch (group)
 		{
 		case content_group::items:
-			return {cache_resource::items};
+			return {cache_resource::items, cache_resource::affixes};
 		case content_group::creatures:
 			return {cache_resource::creatures};
 		case content_group::spells:
@@ -409,7 +427,11 @@ namespace hb::server
 			{
 				continue;
 			}
-			const std::string refusal = refusal_of(group, build, serving, result);
+			std::string refusal = refusal_of(group, build, serving, result);
+			if (refusal.empty() && hooks.vetted)
+			{
+				refusal = hooks.vetted(group, build);
+			}
 			if (!refusal.empty())
 			{
 				verdict = reload_verdict::refused;

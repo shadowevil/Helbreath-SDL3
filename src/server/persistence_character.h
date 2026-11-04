@@ -5,6 +5,7 @@
 #include "shared/db/connection.h"
 #include "shared/db/database.h"
 #include "shared/db/schemas.h"
+#include "shared/game/affix.h"
 #include "shared/net/protocol.h"
 #include "shared/util/claude_testing.h"
 
@@ -152,6 +153,7 @@ namespace hb::server
 		std::int64_t usage_count = 0;
 		bool is_soulbound = false; // HB-0502: a soulbound_on_equip instance first worn
 		std::int64_t color_id = 0; // HB-0597: this copy's dye, an appearance_colors usage item id; 0 = the type's own
+		std::optional<hb::shared::game::item_affix_roll> affix; // HB-0840: affix_id; nullopt = NULL
 	};
 
 	// One hb_player.character_spells row.
@@ -189,6 +191,7 @@ namespace hb::server
 		std::optional<int> current_durability; // NULL = never initialised, restores full
 		std::int64_t sold_at = 0;
 		std::uint16_t color_id = 0; // HB-0603: the sold copy's dye, kept by the buy-back copy; 0 = the type's own
+		std::optional<hb::shared::game::item_affix_roll> affix; // HB-0840: the sold copy's affix, kept by the buy-back
 	};
 
 	// One hb_player character_friends or character_ignores row, with the listed character's name (HB-0563).
@@ -308,6 +311,9 @@ namespace hb::server
 	// HB-0635: the social lists' join, run against the real player schema inside a never-committed guard; a verify
 	// run's full world boot calls it (the --self-test boot is world-only).
 	[[nodiscard]] bool self_test_social_join(hb::shared::db::connection& shared);
+	// HB-0840 F.10: a dangling affix_id in each carrier (player_items, ground_items, buyback_history) is cleared by
+	// dead_affix_cleanup_ops and a live one kept, inside a never-committed guard; called beside the social join.
+	[[nodiscard]] bool self_test_affix_cleanup(hb::shared::db::connection& shared);
 #endif
 
 } // namespace hb::server

@@ -1,5 +1,6 @@
 #include "schema/models/models.h"
 #include "shared/game/appearance.h"
+#include "shared/game/chat_command_parse.h"
 #include "shared/game/entity.h"
 #include "shared/game/gameobject.h"
 #include "shared/game/herbalism.h"
@@ -26,6 +27,96 @@ namespace hb::shared::schema::models
 			namespace game = hb::shared::game;
 			schemata::Model model;
 			declare_collations(model);
+
+			{
+				// HB-0840 (design review #2): one 1999 attribute (Sharp, Ancient, ...), what every version of it shares. Its
+				// name is localization affix.<internal_name>.name.
+				table_builder t("affix_attributes");
+				// Identity. Authored ids, written explicitly (key() without rowid() keeps the CHECK, ER 3818); a u16 on the wire.
+				t.integer("id").key().check(std::format("id BETWEEN 1 AND {}", static_cast<int>(game::affix_id_max)));
+				t.text("internal_name")
+					.unique()
+					.max_length(authored_name_max_length)
+					.check("internal_name = lower(internal_name)");
+				// Placement: game::affix_kind (1 prefix, 2 suffix) and the game::affix_item_class bits it may sit on.
+				t.integer("affix_kind").check(std::format("affix_kind BETWEEN {} AND {}", static_cast<int>(game::affix_kind_first),
+				                                          static_cast<int>(game::affix_kind_last)));
+				t.integer("item_classes").check(std::format("item_classes BETWEEN 1 AND {}",
+				                                            static_cast<int>(game::affix_item_class_all)));
+				// Appearance: the copy's tint, an appearance_colors usage-6 id; 0 = none of its own. Not a key, as items.color_id.
+				t.integer("color_id").defaults("0").check("color_id >= 0");
+				model.add_table(t.take());
+			}
+
+			{
+				// HB-0840: one affix = one 1999 attribute at one value (version), its own item_effects rows and price rule
+				// (contract G); its name, placement and tint are its attribute's. Each effect's own description is a tooltip
+				// line. A copy carries at most one (item_affixes.md). Which kinds and triggers an affix's effect may have, the
+				// on-hit weapon rule and "no item type shares the effect" cross tables, so they are server load faults.
+				table_builder t("affixes");
+				// Identity. Authored ids, written explicitly (key() without rowid() keeps the CHECK, ER 3818).
+				// The id travels as a u16 (affix_id_max). internal_name (<attribute>_v<version>) is /createitem's name for it.
+				t.integer("id").key().check(std::format("id BETWEEN 1 AND {}", static_cast<int>(game::affix_id_max)));
+				t.text("internal_name")
+					.unique()
+					.max_length(authored_name_max_length)
+					.check("internal_name = lower(internal_name)");
+				// Attribute and version: one affix per (attribute, 1999 value).
+				t.integer("attribute_id");
+				t.integer("version").check(std::format("version BETWEEN 1 AND {}", affix_version_max));
+				// Effects: what the affix does, up to four item_effects rows no other affix shares (G.8), filled from slot 1
+				// as items.effect_id1..4. FIXED (user rule, 2026-11-03): a variant is a new affix with its own rows, and
+				// editing a row changes every copy at once. effect_id1 is required; NULL = an empty slot. Slots 2-4 are
+				// indexed, not UNIQUE: a unique column is never NULL (user rule, 2026-09-16), and an id repeated across slots
+				// or affixes is a server load fault either way.
+				// Was effect_id: dropped and added, not renamed (R51: Schemata's one-ALTER rename of a keyed, CHECKed column
+				// fails 1846 on MySQL; DEV's affixes was empty, user option B, 2026-11-03).
+				t.integer("effect_id1").unique().check("effect_id1 >= 1");
+				t.integer("effect_id2").null().check("effect_id2 >= 1");
+				t.integer("effect_id3").null().check("effect_id3 >= 1");
+				t.integer("effect_id4").null().check("effect_id4 >= 1");
+				// Price (D11): a copy's value = items.value x price_multiplier_pct / 100 + price_flat.
+				t.integer("price_flat").defaults("0").check("price_flat >= 0");
+				t.integer("price_multiplier_pct").defaults("100").check("price_multiplier_pct >= 100");
+				t.references("attribute_id", "affix_attributes", "id", schemata::ReferentialAction::no_action);
+				// Leads with attribute_id, so it also serves that key.
+				t.unique_index("UX_affixes_attribute_id_version", {"attribute_id", "version"});
+				t.references("effect_id1", "item_effects", "id", schemata::ReferentialAction::no_action);
+				for (const std::string_view slot : {"effect_id2", "effect_id3", "effect_id4"})
+				{
+					t.references(std::string(slot), "item_effects", "id", schemata::ReferentialAction::no_action);
+					t.index(std::format("idx_affixes_{}", slot), {std::string(slot)});
+				}
+				t.table_check("ck_affixes_effect_slot3_after_slot2", "effect_id3 IS NULL OR effect_id2 IS NOT NULL");
+				t.table_check("ck_affixes_effect_slot4_after_slot3", "effect_id4 IS NULL OR effect_id3 IS NOT NULL");
+				model.add_table(t.take());
+			}
+
+			{
+				// HB-0840: a named list of affixes an item rolls from (items.affix_store_id).
+				table_builder t("affix_stores");
+				t.integer("id").key().check("id >= 1");
+				t.text("internal_name")
+					.unique()
+					.max_length(authored_name_max_length)
+					.check("internal_name = lower(internal_name)");
+				model.add_table(t.take());
+			}
+
+			{
+				// HB-0840: one affix a store can roll. Rolled rarest first, the first success wins, no sum limit (plan sect. 5).
+				table_builder t("affix_store_entries");
+				// Identity. Both CASCADE: removing an affix also takes it out of every store, never blocked (contract F.8).
+				t.integer("store_id").key();
+				t.integer("affix_id").key();
+				// Roll: a fraction, 1.0 = always, 0 = parked.
+				t.decimal("roll_chance", chance_precision, chance_scale).check("roll_chance BETWEEN 0 AND 1");
+				t.references("store_id", "affix_stores", "id", schemata::ReferentialAction::cascade);
+				t.references("affix_id", "affixes", "id", schemata::ReferentialAction::cascade);
+				// affix_id is second in the primary key, so its foreign key needs an index of its own.
+				t.index("idx_affix_store_entries_affix_id", {"affix_id"});
+				model.add_table(t.take());
+			}
 
 			{
 				table_builder t("archetype_presets");
@@ -109,9 +200,17 @@ namespace hb::shared::schema::models
 				t.integer("command_id").key();
 				t.integer("position").key().check("position >= 0");
 				// Shape. value_kind: 1 int, 2 uint, 3 text_word, 4 text_rest, 5 player_name, 6 item_ref, 7 creature_ref,
-				// 8 map_ref, 9 bool, 10 held_item_ref (hb::shared::game::chat_command_value_kind).
-				t.integer("value_kind").check("value_kind BETWEEN 1 AND 10");
+				// 8 map_ref, 9 bool, 10 held_item_ref, 11 affix_ref (hb::shared::game::chat_value_kind).
+				t.integer("value_kind")
+					.check(std::format("value_kind BETWEEN {} AND {}", static_cast<int>(game::first_chat_value_kind),
+				                       static_cast<int>(game::last_chat_value_kind)));
+				// The range before affix_ref (HB-0840).
+				t.retire_check(std::format("value_kind BETWEEN {} AND {}", static_cast<int>(game::first_chat_value_kind),
+				                           static_cast<int>(game::chat_value_kind::held_item_ref)));
 				t.integer("is_optional").defaults("0").flag();
+				// HB-0840: 1 = `--<name>` may stand without its value word; 1 = bound only as `--<name>`, never by a plain word.
+				t.integer("is_value_optional").defaults("0").flag();
+				t.integer("is_flag_only").defaults("0").flag();
 				// Gate: the lowest role level that may supply this parameter; 0 = anyone who may run the command.
 				t.integer("role_level").defaults("0");
 				// Text: localization keys.
@@ -469,6 +568,12 @@ namespace hb::shared::schema::models
 				// retiring the old range so the database drops it.
 				t.integer("kind").check(std::format("kind BETWEEN {} AND {}", static_cast<int>(game::item_effect::heal),
 				                                    static_cast<int>(game::item_effect_last)));
+				// The range before weapon_damage_dice_sides and physical_absorb_location (HB-0840 G.6, G.7).
+				t.retire_check(std::format("kind BETWEEN {} AND {}", static_cast<int>(game::item_effect::heal),
+				                           static_cast<int>(game::item_effect::durability_percent)));
+				// The range before the affix kinds weapon_damage_bonus .. durability_percent (HB-0840).
+				t.retire_check(std::format("kind BETWEEN {} AND {}", static_cast<int>(game::item_effect::heal),
+				                           static_cast<int>(game::item_effect::opens_alchemy)));
 				// The range before rejuvenate, remove_status, learn_recipe and opens_alchemy (HB-0834).
 				t.retire_check(std::format("kind BETWEEN {} AND {}", static_cast<int>(game::item_effect::heal),
 				                           static_cast<int>(game::item_effect::block_chance_percent_bonus)));
@@ -524,14 +629,15 @@ namespace hb::shared::schema::models
 				t.integer("pet_tier").null().check("pet_tier BETWEEN 0 AND 4");
 				// dye_item: an appearance_colors usage-6 id, 0 = normal. Not a key: that table's key is (usage, id) and 0 has no row.
 				t.integer("color_id").null().check("color_id >= 0");
-				// places_gameobject: the object placed and how long it stays.
+				// places_gameobject: the object placed and how long it stays; poison_on_hit: how long the poison lasts (HB-0840).
 				t.integer("gameobject_id").null().check("gameobject_id >= 1");
 				t.references("gameobject_id", "gameobjects", "id", schemata::ReferentialAction::no_action);
 				t.index("idx_item_effects_gameobject_id", {"gameobject_id"});
 				t.integer("lifetime_seconds")
 					.null()
 					.check(std::format("lifetime_seconds BETWEEN 1 AND {}", game::placed_gameobject_lifetime_max_s));
-				// remove_status: the status removed (HB-0834). learn_recipe: the recipe taught.
+				// remove_status: the status removed (HB-0834); poison_on_hit: the status applied (HB-0840). learn_recipe: the recipe
+				// taught.
 				t.integer("status_effect_id").null().check("status_effect_id >= 1");
 				t.references("status_effect_id", "status_effects", "id", schemata::ReferentialAction::no_action);
 				t.index("idx_item_effects_status_effect_id", {"status_effect_id"});
@@ -541,6 +647,13 @@ namespace hb::shared::schema::models
 				// A real range for the kinds that have one; the kinds above keep it 0.
 				t.integer("value_min").defaults("0");
 				t.integer("value_max").defaults("0");
+				// HB-0840 (contract F.9): the chance an on_attack effect fires per landed hit, a 0..1 fraction (the rarest-first
+				// chance form); 1 = always, the value of every other row.
+				t.decimal("proc_chance", chance_precision, chance_scale)
+					.defaults("1.0000")
+					.check("proc_chance BETWEEN 0 AND 1");
+				t.table_check("ck_item_effects_proc_chance_on_attack",
+				              std::format("proc_chance = 1 OR trigger_type = {}", static_cast<int>(game::effect_trigger::on_attack)));
 				t.integer("cooldown_ms").defaults("0");
 				// Mana a cast_on_attack proc spends; 0 is free, and no other kind spends any (HB-0630).
 				t.integer("mana_cost").defaults("0").check("mana_cost >= 0");
@@ -551,12 +664,18 @@ namespace hb::shared::schema::models
 				t.retire_check("ck_item_effects_value_range_or_pet");
 				t.retire_check("ck_item_effects_value_range_or_paired");
 				t.retire_check("ck_item_effects_places_gameobject");
-				// One range rule that names the new columns, so Schemata holds it back until 0119 has moved the live rows: a row with
-				// a named parameter keeps no range (0, 0); every other row has a real one (max >= min).
-				t.table_check("ck_item_effects_value_range_by_parameter",
-				              "(spell_id IS NULL AND pet_id IS NULL AND color_id IS NULL AND gameobject_id IS NULL"
-				              " AND status_effect_id IS NULL AND recipe_id IS NULL AND value_max >= value_min)"
-				              " OR (value_min = 0 AND value_max = 0)");
+				// Retired by name for poison_on_hit, which names a status AND a lifetime AND has a real range (HB-0840).
+				t.retire_check("ck_item_effects_value_range_by_parameter");
+				t.retire_check("ck_item_effects_place_kind");
+				t.retire_check("ck_item_effects_status_kind");
+				// A row with a named parameter keeps no range (0, 0); every other row has a real one (max >= min); poison_on_hit
+				// names its status and still rolls value_min..value_max per tick, from at least 1.
+				t.table_check("ck_item_effects_value_range_named",
+				              std::format("(spell_id IS NULL AND pet_id IS NULL AND color_id IS NULL AND gameobject_id IS NULL"
+				                          " AND status_effect_id IS NULL AND recipe_id IS NULL AND value_max >= value_min)"
+				                          " OR (value_min = 0 AND value_max = 0)"
+				                          " OR (kind = {} AND value_min >= 1 AND value_max >= value_min)",
+				                          static_cast<int>(game::item_effect::poison_on_hit)));
 				// cast_on_self, cast_on_attack, grants_spell_while_equipped
 				t.table_check("ck_item_effects_spell_kinds",
 				              std::format("(spell_id IS NOT NULL) = (kind IN ({}, {}, {}))",
@@ -568,12 +687,25 @@ namespace hb::shared::schema::models
 				                          static_cast<int>(game::item_effect::summon_pet)));
 				t.table_check("ck_item_effects_dye_kind",
 				              std::format("(color_id IS NOT NULL) = (kind = {})", static_cast<int>(game::item_effect::dye_item)));
-				t.table_check("ck_item_effects_place_kind",
-				              std::format("((gameobject_id IS NOT NULL) = (kind = {0})) AND ((lifetime_seconds IS NOT NULL) = (kind = {0}))",
+				// places_gameobject: the object and how long it stays. poison_on_hit: how long the poison lasts.
+				t.table_check("ck_item_effects_gameobject_kind",
+				              std::format("(gameobject_id IS NOT NULL) = (kind = {})",
 				                          static_cast<int>(game::item_effect::places_gameobject)));
-				t.table_check("ck_item_effects_status_kind",
-				              std::format("(status_effect_id IS NOT NULL) = (kind = {})",
-				                          static_cast<int>(game::item_effect::remove_status)));
+				// places_gameobject always has a lifetime; poison_on_hit may, NULL = until resisted (1999, HB-0840 G.5); no
+				// other kind has one.
+				t.retire_check("ck_item_effects_lifetime_kinds");
+				t.table_check("ck_item_effects_lifetime_required",
+				              std::format("kind <> {} OR lifetime_seconds IS NOT NULL",
+				                          static_cast<int>(game::item_effect::places_gameobject)));
+				t.table_check("ck_item_effects_lifetime_allowed",
+				              std::format("lifetime_seconds IS NULL OR kind IN ({}, {})",
+				                          static_cast<int>(game::item_effect::places_gameobject),
+				                          static_cast<int>(game::item_effect::poison_on_hit)));
+				// remove_status: the status removed. poison_on_hit: the status applied.
+				t.table_check("ck_item_effects_status_kinds",
+				              std::format("(status_effect_id IS NOT NULL) = (kind IN ({}, {}))",
+				                          static_cast<int>(game::item_effect::remove_status),
+				                          static_cast<int>(game::item_effect::poison_on_hit)));
 				t.table_check("ck_item_effects_recipe_kind",
 				              std::format("(recipe_id IS NOT NULL) = (kind = {})",
 				                          static_cast<int>(game::item_effect::learn_recipe)));
@@ -701,8 +833,13 @@ namespace hb::shared::schema::models
 				t.integer("effect_id2").defaults("0").check("effect_id2 >= 0");
 				t.integer("effect_id3").defaults("0").check("effect_id3 >= 0");
 				t.integer("effect_id4").defaults("0").check("effect_id4 >= 0");
+				// HB-0840: the affix store a copy rolls from at drop or creation; NULL = this item never rolls an affix.
+				t.integer("affix_store_id").null();
 				t.integer("max_usage").defaults("0");
 				t.integer("max_durability").defaults("0");
+				// A weapon's 1999 dice count (XdY+Z), so an affix's added die sides raise its maximum by value x dice (HB-0840
+				// G.6); 1 on every other item.
+				t.small_unsigned("damage_dice").defaults("1").check("damage_dice >= 1");
 				t.integer("damage_min").defaults("0");
 				t.integer("damage_max").defaults("0");
 				t.integer("defense").defaults("0");
@@ -741,6 +878,15 @@ namespace hb::shared::schema::models
 				t.index("idx_items_mastery_id", {"mastery_id"});
 				t.references("profession_id", "professions", "id", schemata::ReferentialAction::no_action);
 				t.index("idx_items_profession_id", {"profession_id"});
+				t.references("affix_store_id", "affix_stores", "id", schemata::ReferentialAction::no_action);
+				t.index("idx_items_affix_store_id", {"affix_store_id"});
+				// HB-0840 (D7, user 2026-11-03): a store sits only on a weapon or an armor piece (shields included) that
+				// does not stack; a neck piece of item_type armor (the angelic pendants) is jewellery, not armor.
+				t.table_check("ck_items_affix_store_class",
+				              std::format("affix_store_id IS NULL OR (item_type IN ({}, {}) AND max_stack = 1 AND "
+				                          "equip_position <> {})",
+				                          static_cast<int>(game::item_type::weapon), static_cast<int>(game::item_type::armor),
+				                          static_cast<int>(game::equip_position::neck)));
 				t.table_check("ck_items_ammo_on_weapons_only",
 				              std::format("ammo_sub_type = 0 OR item_type = {}", static_cast<int>(game::item_type::weapon)));
 				t.table_check("ck_items_effect_slot2_after_slot1", "effect_id2 = 0 OR effect_id1 <> 0");

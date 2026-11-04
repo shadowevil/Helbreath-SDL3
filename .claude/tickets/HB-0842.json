@@ -1,0 +1,28 @@
+{
+  "id": "HB-0842",
+  "summary": "On Activate item effects and an Activate Special Item hotkey",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "project",
+  "target_patch": "backlog",
+  "tags": [
+    7,
+    4,
+    13
+  ],
+  "author": "pm",
+  "created": "2026-11-03T16:52:58Z",
+  "updated": "2026-11-03T16:58:58Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [],
+    "relates_to": [
+      "HB-0840"
+    ],
+    "blocked_by": [
+      "HB-0843"
+    ]
+  },
+  "body": "Special items will eventually carry an \"On activate:\" effect, fired by a dedicated hotkey, \"Activate Special Item Skill\" (user, 2026-11-03: \"if we decided to make an item have a 'On Activate:' effect we can have that. Which we will have eventually for special items. So we will need a hotkey specifically for 'Activate Special Item Skill'\").\n\nMeasured facts (2026-11-03):\n\n| fact | where | status |\n|---|---|---|\n| The trigger already exists: `effect_trigger::on_equipped_use = 3`, \"no item carries one and no use path reads it yet\" | `src/shared/game/item.h:297` (as of 2026-11-03) | measured |\n| `item_effects` already has `cooldown_ms` and `mana_cost` columns | live `hb_world.item_effects` | measured |\n| Item types carry effects through `items.effect_id1..4`; after HB-0840, affixes point at their own `item_effects` row (contracts F.9) | `.claude/design/plans/item_affixes_contracts.md` sect. F.9 | measured (HB-0840 not yet merged) |\n\nWork:\n- A bindable client hotkey, with its `lang.json` label and keybind settings entry.\n- A client request naming what to activate. The request carries the equipped item, or the server resolves the one special item.\n- A server use path for `on_equipped_use`: the cooldown, the mana cost, refusals, and the bundled result.\n- The tooltip lead \"On activate:\".\n\nOpen questions (for the user):\n1. Several equipped items may carry an on-activate effect. Which one does the hotkey fire? Options: one hotkey per slot; a priority order; or only one special item may be worn at a time.\n2. Can an affix carry an on-activate effect, or only an item type? An affix needs `affix_trigger_of` to allow it.\n\n**Done when:** a worn item with an `on_equipped_use` effect fires through the hotkey in game, observing its cooldown and mana cost, and its tooltip reads \"On activate:\".\n\nSource: user conversation 2026-11-03 (HB-0840 affix design).\n\n**User answer, 2026-11-03 (question 2):** on-activate is a dedicated item-type effect; affixes most likely won't use it, but the shared effect table keeps it possible later (user: \"affixes most likely won't use it - but it's there if we ever want to add it\"). So `affix_trigger_of` stays unchanged for now. Question 1 is still open.\n\n**User answer, 2026-11-03 (question 1):** only one on-activate item may be equipped at a time, a new equip restriction (user: \"we will only want On Activate items to be forced unique-activation-equipped - so it would be a new equip restriction\"). So the hotkey always fires the one worn on-activate item.\n\nWork added:\n- The equip path refuses a second on-activate item, with a refusal notice. This covers swaps, the world-entry load and a /reload that adds the effect to a worn item.\n- The tooltip says the item is unique when equipped.\n\n**Done when** gains: equipping a second on-activate item is refused.\n\n**User, 2026-11-03:** \"Most likely on activate items will never be affix authored\". On-activate stays an item-type effect only. affix_trigger_of keeps refusing it, so a store roll can never make an ordinary weapon conflict with a special item under the unique-equip rule.\n"
+}

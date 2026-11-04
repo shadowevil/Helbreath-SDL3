@@ -221,6 +221,23 @@ namespace hb::client::rich_text
 		return shared_text::parse(text, arguments, allowed, client_names());
 	}
 
+	std::vector<span> parse(std::string_view text, std::span<const std::string> arguments, argument_inks inks,
+	                        allowed_syntax allowed)
+	{
+		std::vector<std::optional<markup_colour>> marks;
+		marks.reserve(inks.size());
+		for (const std::optional<color>& ink : inks)
+		{
+			std::optional<markup_colour> mark;
+			if (ink)
+			{
+				mark = markup_colour{ink->r, ink->g, ink->b};
+			}
+			marks.push_back(mark);
+		}
+		return shared_text::parse(text, arguments, marks, allowed, client_names());
+	}
+
 	block layout(const std::vector<span>& spans, const faces& face_set, int width)
 	{
 		return layout(spans, face_set, width, width);
@@ -309,7 +326,7 @@ namespace hb::client::rich_text
 	}
 
 	const block& paragraph::layout(std::string_view text, std::span<const std::string> arguments,
-	                               allowed_syntax allowed, const faces& face_set, int width)
+	                               allowed_syntax allowed, const faces& face_set, int width, argument_inks inks)
 	{
 		const bool same_syntax = m_allowed.bold == allowed.bold && m_allowed.italic == allowed.italic &&
 		                         m_allowed.underline == allowed.underline && m_allowed.strike == allowed.strike &&
@@ -317,31 +334,33 @@ namespace hb::client::rich_text
 		                         m_allowed.raw_colour == allowed.raw_colour && m_allowed.emoji == allowed.emoji;
 		const bool same_arguments = std::equal(m_arguments.begin(), m_arguments.end(), arguments.begin(),
 		                                       arguments.end());
+		const bool same_inks = std::equal(m_argument_inks.begin(), m_argument_inks.end(), inks.begin(), inks.end());
 		const int line_height = face_set.regular.get_line_height();
 		if (m_width == width && m_face == &face_set.regular && m_line_height == line_height &&
 		    m_scale == face_set.scale && m_line_gap == face_set.line_gap && same_syntax && same_arguments &&
-		    m_text == text)
+		    same_inks && m_text == text)
 		{
 			return m_block;
 		}
 		m_line_height = line_height;
 		m_text = std::string(text);
 		m_arguments.assign(arguments.begin(), arguments.end());
+		m_argument_inks.assign(inks.begin(), inks.end());
 		m_allowed = allowed;
 		m_face = &face_set.regular;
 		m_scale = face_set.scale;
 		m_line_gap = face_set.line_gap;
 		m_width = width;
-		m_block = rich_text::layout(parse(text, arguments, allowed), face_set, width);
+		m_block = rich_text::layout(parse(text, arguments, inks, allowed), face_set, width);
 		return m_block;
 	}
 
 	int draw_centred(renderer& target, paragraph& cache, std::string_view text, std::span<const std::string> arguments,
 	                 allowed_syntax allowed, font& face, int line_gap, int left, int width, int top, const color& ink,
-	                 const color& shadow)
+	                 const color& shadow, argument_inks inks)
 	{
 		const faces face_set{face, nullptr, nullptr, nullptr, 1.0f, line_gap};
-		const block& laid = cache.layout(text, arguments, allowed, face_set, width);
+		const block& laid = cache.layout(text, arguments, allowed, face_set, width, inks);
 		draw(target, laid, face_set, left, width, static_cast<float>(top), align::centre, ink, shadow, 1.0);
 		return laid.height;
 	}

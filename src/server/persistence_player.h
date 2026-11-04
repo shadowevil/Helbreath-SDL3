@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <string_view>
+#include <vector>
 
 namespace hb::server
 {
@@ -109,6 +110,9 @@ namespace hb::server
 
 	// --- hb_gamedata.buyback_history, keyed by id ---
 	[[nodiscard]] write_op buyback_row_insert(std::int64_t id, hb::shared::db::fields values);
+	// HB-0840 F.10: ONE update per carrier (player_items, ground_items, buyback_history) that clears every affix_id
+	// outside `live_affix_ids`. The carriers hold no key to affixes, so the server passes the ids it knows.
+	[[nodiscard]] std::vector<write_op> dead_affix_cleanup_ops(const std::vector<std::int64_t>& live_affix_ids);
 	[[nodiscard]] write_op buyback_row_update(std::int64_t id, hb::shared::db::fields values);
 	[[nodiscard]] write_op buyback_row_remove(std::int64_t id);
 

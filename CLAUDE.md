@@ -156,6 +156,11 @@ table) and its sections - read the section you are about to write code in.
 - **Chat-command options are `--` flags** (user rule, 2026-10-23: "the universal sign for a parameter command is
   --<action>"): switches are `--force`, `--on` / `--off`, `--true` / `--false`, never a positional on/off or a single
   dash; required values (item, spell, player) go inline in order, and an optional value may be named (`--player Bob`).
+- **Chance rolls go rarest first** (user rule, 2026-11-03: "From now on, that is the way I want all chance rolls to
+  happen"): a roll that picks one outcome from several candidates tries them in ascending chance order (equal
+  chances: higher value first, then id), each independently against its own authored 0.0-1.0 chance; the first success
+  wins, the rest do not roll, all failing gives nothing. Candidates at 1.0 form one pool rolled last that picks one of
+  them evenly. No sum-to-1 constraint; tools show each candidate's effective chance.
 - **A usable item that asks for a target shows the item-target cursor** (user rule, 2026-10-22: "We should be
   using the target cursor, the same cursor that using an item asks for. That should be a standard for usable
   items"), never the spell cursor; fishing included.

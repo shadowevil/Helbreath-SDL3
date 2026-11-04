@@ -1,5 +1,6 @@
 #include "persistence_mail.h"
 
+#include "item_affix.h"
 #include "persistence_player.h"
 #include "persistence_social.h"
 
@@ -53,6 +54,8 @@ namespace hb::server
 			parsed.item.usage_count = stored.integer("usage_count");
 			parsed.item.is_soulbound = stored.integer("is_soulbound") != 0;
 			parsed.item.color_id = stored.integer("color_id");
+			parsed.item.affix =
+				read_affix_columns([&stored](std::string_view column) { return stored.nullable_integer(column); });
 			return parsed;
 		}
 
@@ -187,9 +190,9 @@ namespace hb::server
 
 	const std::vector<std::string>& mail_attachment_columns()
 	{
-		static const std::vector<std::string> columns{
-			"guid",  "item_id",     "quantity", "location", "current_durability", "usage_count", "is_soulbound",
-			"color_id", std::string(mail_letter_id_column)};
+		static const std::vector<std::string> columns = with_affix_columns(
+			{"guid", "item_id", "quantity", "location", "current_durability", "usage_count", "is_soulbound", "color_id",
+			 std::string(mail_letter_id_column)});
 		return columns;
 	}
 

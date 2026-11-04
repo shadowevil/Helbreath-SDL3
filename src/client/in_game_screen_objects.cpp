@@ -635,6 +635,10 @@ namespace hb::client
 		const game::direction face =
 			game::direction_from_delta(object.tile_x - m_player.tile_x(), object.tile_y - m_player.tile_y());
 		m_player.set_direction(static_cast<std::uint8_t>(face));
+		// HB-0840 E.7: and never hastes one: the plain world swing, whatever an earlier swing was re-timed to
+		m_own_swing_haste_pct = 0;
+		m_own_swing_seconds = m_attack_swing_seconds;
+		m_player.set_attack_swing_seconds(m_attack_swing_seconds);
 		m_player.start_action(m_player.is_combat_stance() ? game::entity_action::attack_combat
 		                                                  : game::entity_action::attack_peace);
 		// HB-0775: a resource strike always swings full: the server never slows one (its floor, impact and move hold

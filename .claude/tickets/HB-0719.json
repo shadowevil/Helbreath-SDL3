@@ -1,7 +1,7 @@
 {
   "id": "HB-0719",
   "summary": "Rain drops ripple the water through the water shader",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "client",
   "target_patch": "backlog",
@@ -13,12 +13,17 @@
   ],
   "author": "pm",
   "created": "2026-10-22T14:29:19Z",
-  "updated": "2026-10-22T14:31:35Z",
+  "updated": "2026-11-03T06:14:10Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "d74b513a"
+    ],
     "files": [],
     "tickets": [
       "HB-0714"
+    ],
+    "relates_to": [
+      "HB-0727"
     ]
   },
   "body": "Rain drops on water (user, 2026-10-22: \"when it's raining can we show water drops hitting the water using the shader as well?\").\n\nToday rain drops land only on walkable ground: `weather.h` ground_probe keeps streaks and splashes off non-walkable tiles, and the splash ripples are ring sprites drawn per drop (`weather.cpp` ~241-285, ~674-690, as of 2026-10-22). Water gets no impacts.\n\nProposal: the water pass (HB-0714) takes the weather level (`weather01()`, 0 none .. 1 thunderstorm; anchors drizzle 0.3, rainy 0.55, heavy 0.8) as one uniform. The shader draws procedural rain rings inside the water mask: hashed time cells spawn small expanding rings that bend the ripple sampling (refraction) with a faint highlight, the cell density and ring size scaling with the level. No per-drop CPU work, no new textures. Optionally the rain streaks that would hit water end in these rings instead of stopping at the bank.\n\n**Done when:** in drizzle, rain and heavy rain, water shows rings hitting it at a density matching the weather, nothing on land changes, the animated water setting off also removes them, and the frame cost is measured Debug and Release.\n\nSource: user request 2026-10-22; HB-0714 water pass.\n\n**Design note, 2026-10-22 (user question: should drops be allowed on unwalkable water?):** yes, for the streaks. The shader rings need nothing from the rain sim, but today the streaks never target water (ground_probe = walkable only), so rain would visibly stop at the bank while rings appear on water with no drop falling in. Plan: the probe answers a surface kind, not a bool: walkable ground -> streak + splash sprite as today; water (the water pass's visual water set, which includes the blocked canals, not the walkable flag) -> streak, no ground splash, the shader ring is the impact; rooftops and other blocked tiles -> no drops, as today. Rings stay procedural (dense rain does not need exact sync); passing real impact points to the shader is a later option.\n"

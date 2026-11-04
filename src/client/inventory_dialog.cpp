@@ -186,7 +186,7 @@ namespace hb::client
 		// the icon, or its recolor when the item has a tint (HB-0441)
 		const item_art::frame_ref art =
 			item_art::resolve(target, ctx.item_atlases, item_catalog::inventory_atlas_sprite, item.display_id,
-			                  frame, item_art::color_of_piece(ctx.content, item.item_id, item.color_id));
+			                  frame, item_art::color_of_copy(ctx.content, item.item_id, item.color_id, item.affix_id));
 		sprite& inventory_icons = *art.art;
 		// held by a window (HB-0834): half see-through, as the 1999 bag drew a disabled item (PutTransSprite2)
 		const bool reserved = bag_item_disabled(item.guid, item.quantity);
@@ -570,6 +570,7 @@ namespace hb::client
 		payload.display_id = item.display_id;
 		payload.item_id = item.item_id;
 		payload.color_id = item.color_id;
+		payload.affix_id = item.affix_id;
 		payload.inventory_frame = item_catalog::frame_for(item.display_id, m_wearer_sex, false);
 		payload.equip_position = item.equip_position;
 		payload.source_kind = drag_source_kind::bag_slot;
@@ -702,7 +703,7 @@ namespace hb::client
 				bounds = rect{origin_x + left, origin_y + top, right - left, bottom - top};
 			}
 			add_widget(out, "slot" + std::to_string(i), widget_kind::slot,
-			           item_text::display_name(ctx.content, item.name), bounds);
+			           item_text::instance_name(ctx.content, item.name, item.affix_id), bounds);
 			agent_widget& widget = out.back();
 			widget.slot = static_cast<int>(i);
 			widget.item_id = item.item_id;

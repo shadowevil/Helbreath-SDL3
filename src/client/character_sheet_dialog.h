@@ -89,6 +89,8 @@ namespace hb::client
 			// one full swing (Attack Speed + DPS)
 			int attack_swing_ms = 600;
 			int swing_slow_pct = 0; // HB-0775: how much slower the worn melee weapon swings at this STR
+			int weapon_damage_bonus = 0; // HB-0840: the wielded copy's affix flat damage, on both ends of its range
+			int weapon_dice_sides = 0;   // HB-0840 G.6: the worn affixes' dice sides, on the max once per die
 			// HB-0770: the server's own combat numbers (the combat_stats message); the client derives none of them
 			int hit_ratio = 0;
 			int dodge = 0;

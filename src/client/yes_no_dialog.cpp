@@ -44,7 +44,8 @@ namespace hb::client
 		m_fitted_scale = scale;
 		const int content_w = kit_button::pair_width(m_yes, m_no);
 		// the kit popup layout; render_contents reuses this cached block
-		m_body.fit(m_message, m_arguments, ctx.dialog_font_regular, content_w);
+		m_body.fit(m_message, m_arguments, ctx.dialog_font_regular, content_w, message_popup_body::min_lines,
+		           m_argument_inks);
 		const int checkbox_row = has_dont_ask() ? checkbox_h + checkbox_to_button_gap : 0;
 		m_content_h = m_body.content_height(checkbox_row, kit_button::frame_size(answer_width).height);
 		set_content_size(content_w, m_content_h, ctx); // the manager re-centres a changed popup before the draw
@@ -66,7 +67,8 @@ namespace hb::client
 
 	void yes_no_dialog::render_contents(renderer& target, int /*page*/, const rect& area, screen_context& ctx)
 	{
-		m_body.draw(target, m_message, m_arguments, ctx.dialog_font_regular, area);
+		m_body.draw(target, m_message, m_arguments, ctx.dialog_font_regular, area, ui_colors::panel_body,
+		            m_argument_inks);
 
 		// the "Don't ask again" checkbox: the kit checkbox (shared with the settings toggles), label right
 		if (has_dont_ask())

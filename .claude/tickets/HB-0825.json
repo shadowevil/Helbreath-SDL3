@@ -11,15 +11,11 @@
   ],
   "author": "user",
   "created": "2026-11-01T14:58:26Z",
-  "updated": "2026-11-01T14:58:26Z",
+  "updated": "2026-11-03T06:14:09Z",
   "links": {
     "commits": [],
     "files": [],
     "tickets": [],
-    "blocked_by": [
-      "HB-0822",
-      "HB-0824"
-    ],
     "relates_to": [
       "HB-0816"
     ]

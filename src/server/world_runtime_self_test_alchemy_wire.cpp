@@ -64,7 +64,8 @@ namespace hb::server
 		          static_cast<int>(game::item_effect::remove_status) == 24 &&
 		          static_cast<int>(game::item_effect::learn_recipe) == 25 &&
 		          static_cast<int>(game::item_effect::opens_alchemy) == 26 &&
-		          game::item_effect_last == game::item_effect::opens_alchemy &&
+		          // HB-0840's affix kinds 27-31 follow; alchemy's stay 23-26
+		          static_cast<int>(game::item_effect_last) > static_cast<int>(game::item_effect::opens_alchemy) &&
 		          game::map_difficulty_tier_max == 4 && net::brew_slot_count_max == 6,
 		      "alchemy constants: profession 6, station 2, learn modes 1-4, effect kinds 23-26, note sub-type 40, tiers 0-4");
 		check(game::item_effect_key(game::item_effect::rejuvenate) == "rejuvenate" &&

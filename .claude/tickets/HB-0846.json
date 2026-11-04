@@ -1,0 +1,27 @@
+{
+  "id": "HB-0846",
+  "summary": "Armour and shield mana affixes from 1999: Mana Converting and MP recovery",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    7,
+    13,
+    14,
+    4,
+    8
+  ],
+  "author": "pm",
+  "created": "2026-11-03T20:19:01Z",
+  "updated": "2026-11-03T20:19:01Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [],
+    "relates_to": [
+      "HB-0840"
+    ]
+  },
+  "body": "Port the two 1999 mana attributes for armour and shields as affixes (user, 2026-11-03: \"I know there was a mana recovery option for shields\"; answered \"Yes, file a ticket\"). Both rolled on 1999 DEFENSE items, the pool that holds body armour and shields. HB-0840 removed our invented \"of Mana Save\" affix, because 1999 had no such attribute: there, mana save was a property of the wand/staff item type (`ATTACK_MANASAVE`).\n\n| 1999 attribute | rolled on | tooltip | what it did | source |\n|---|---|---|---|---|\n| primary 11 Mana Converting | armour 5.5% | \"Replace v% damage to mana\" | v% of damage taken comes back as MP; armour v = (v+1)/2; the sum across worn pieces is capped at 13 | HGServer, read in `.claude/design/plans/item_affixes.md` sect. 1.2 (row 11) |\n| secondary 6 MP recovery | armour 10% | \"MP recovery +v*7%\" | `m_iAddMP` in `CalcTotalItemEffect` | `item_affixes.md` sect. 1.3 (row 6) |\n\nThe design already sketches Mana Converting (`item_affixes.md` P11): a new effect kind `damage_to_mana`, either a new `on_struck` trigger or an on_equip value read when damage lands, plus the cap as a world config. Not known yet: whether our MP regeneration has a hook for a percentage bonus, and how 1999's \"v*7%\" maps onto it. Both affixes are fixed (values on the affix, user rule 2026-11-03), and the item classes are armor and shield (2 | 4). Their tint is weapons only, so these affixes take colour 0.\n\n**Done when:** both affixes are seeded with dedicated effect rows. A worn piece converts the share of damage taken into MP, capped across all pieces. MP recovery raises regeneration. Both show their tooltip line, and self-tests cover the cap and the regeneration bonus.\n\nSource: HB-0840 session, 2026-11-03.\n"
+}

@@ -1,0 +1,24 @@
+{
+  "id": "HB-0845",
+  "summary": "Refused persistence units can desync memory and DB on economy paths (dupe risk)",
+  "status": "open",
+  "severity": "high",
+  "owner_area": "server",
+  "target_patch": "backlog",
+  "tags": [
+    2,
+    13
+  ],
+  "author": "pm",
+  "created": "2026-11-03T18:27:28Z",
+  "updated": "2026-11-03T18:27:28Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [],
+    "relates_to": [
+      "HB-0840"
+    ]
+  },
+  "body": "A persistence unit whose database write is refused can leave the server's memory out of step with the database. On an economy path that is a duplication: an item, gold or both. User, 2026-11-03: \"Duplications are not acceptable or gold duplications\".\n\nMeasured instance (HB-0840 review B, 2026-11-03; closed for affixes by contract F.10, which removes the key so the write cannot be refused):\n- A shop sale's unit is refused, so the item stays in the database bag.\n- The in-memory purse keeps the credit, and grant_gold writes the purse as an absolute quantity (world_runtime_inventory.cpp, grant_gold, as of 2026-11-03).\n- At relog the player has the item and the gold.\n\nThe general hazard: any economy unit (sell, buy, buy-back, mail send and take, drop, pickup, craft output, GM grant, trade later) whose write can be refused, by a key, a CHECK, a unique index or a lost connection, while the memory change has already happened. The review found no on_refused on the sale, pickup or ground-spawn units (unverified for the rest).\n\nWork:\n- For every economy unit, list what the database could refuse.\n- Make each one either unrefusable by construction, or have it undo or defer its memory change (credit on commit, or on_refused that restores).\n- Decide the policy for a lost connection mid-unit.\n- This feeds the future item tracking system (user, 2026-11-03: \"Eventually we will have an item tracking system\").\n\n**Done when:** every economy unit is listed with its refusal causes and its handling, each has a self-test that forces a refusal and checks memory and the database agree, and no path can end with both the item and its gold.\n\nSource: HB-0840 review B and the user conversation, 2026-11-03.\n"
+}

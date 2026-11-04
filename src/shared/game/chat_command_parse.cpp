@@ -110,6 +110,19 @@ namespace hb::shared::game
 			                           { return std::isalnum(static_cast<unsigned char>(value)) != 0; });
 		}
 
+		// HB-0840 W.11: the blob's per-parameter flags byte
+		constexpr std::uint8_t chat_parameter_flag_optional = 0x01;
+		constexpr std::uint8_t chat_parameter_flag_value_optional = 0x02;
+		constexpr std::uint8_t chat_parameter_flag_flag_only = 0x04;
+
+		[[nodiscard]] std::uint8_t chat_parameter_flags_of(const chat_command_parameter_def& parameter)
+		{
+			const int optional = parameter.is_optional ? chat_parameter_flag_optional : 0;
+			const int value_optional = parameter.value_optional ? chat_parameter_flag_value_optional : 0;
+			const int flag_only = parameter.flag_only ? chat_parameter_flag_flag_only : 0;
+			return static_cast<std::uint8_t>(optional | value_optional | flag_only);
+		}
+
 		// One argument against its kind; nullopt when it does not fit.
 		[[nodiscard]] std::optional<parsed_argument> check_value(std::string_view raw, chat_value_kind kind)
 		{
@@ -159,6 +172,7 @@ namespace hb::shared::game
 				return parsed;
 			case chat_value_kind::item_ref:
 			case chat_value_kind::held_item_ref:
+			case chat_value_kind::affix_ref:
 			case chat_value_kind::creature_ref:
 			case chat_value_kind::map_ref:
 				if (is_digits(raw))
@@ -343,18 +357,23 @@ namespace hb::shared::game
 			}
 			named.push_back(reading.parameter);
 			const bool takes_value = reading.parameter->value_kind != chat_value_kind::boolean;
-			if (takes_value && at + 1 < words.size() && !is_chat_flag(words[at + 1]))
+			const bool has_next = at + 1 < words.size() && !is_chat_flag(words[at + 1]);
+			// HB-0840: a value_optional flag takes the next word only when it fits; otherwise it stands alone
+			const bool next_fits = has_next && (!reading.parameter->value_optional ||
+			                                    check_value(words[at + 1], reading.parameter->value_kind).has_value());
+			if (takes_value && next_fits)
 			{
 				readings[at + 1].role = chat_word_role::flag_value;
 				readings[at + 1].parameter = reading.parameter;
 				++at;
 			}
 		}
-		// the plain words bind, in order, to the value parameters no flag named
+		// the plain words bind, in order, to the value parameters no flag named (never to a flag_only one)
 		std::vector<const chat_command_parameter_def*> slots;
 		for (const chat_command_parameter_def* parameter : visible)
 		{
-			if (parameter->value_kind != chat_value_kind::boolean && std::ranges::find(named, parameter) == named.end())
+			if (parameter->value_kind != chat_value_kind::boolean && !parameter->flag_only &&
+			    std::ranges::find(named, parameter) == named.end())
 			{
 				slots.push_back(parameter);
 			}
@@ -445,7 +464,14 @@ namespace hb::shared::game
 				                               reading.state, true};
 				continue;
 			}
-			if (at + 1 >= readings.size() || readings[at + 1].role != chat_word_role::flag_value)
+			const bool has_value_word = at + 1 < readings.size() && readings[at + 1].role == chat_word_role::flag_value;
+			if (!has_value_word && reading.parameter->value_optional)
+			{
+				// HB-0840: `--store` alone - present, with no value word
+				bound[index] = parsed_argument{.value_kind = reading.parameter->value_kind, .has_value = false};
+				continue;
+			}
+			if (!has_value_word)
 			{
 				return notice(chat_command_notice::bad_value, {reading.parameter->name_key, word}); // no value word
 			}
@@ -555,7 +581,7 @@ namespace hb::shared::game
 			{
 				writer.write_u8(parameter->position);
 				writer.write_u8(static_cast<std::uint8_t>(parameter->value_kind));
-				writer.write_u8(parameter->is_optional ? 1 : 0);
+				writer.write_u8(chat_parameter_flags_of(*parameter));
 				writer.write_string(parameter->name_key);
 				writer.write_string(parameter->description_key);
 				const std::size_t choice_count = std::min(parameter->choices.size(), max_chat_choices);
@@ -592,7 +618,10 @@ namespace hb::shared::game
 					return std::nullopt;
 				}
 				parameter.value_kind = static_cast<chat_value_kind>(kind);
-				parameter.is_optional = reader.read_u8() != 0;
+				const std::uint8_t flags = reader.read_u8();
+				parameter.is_optional = (flags & chat_parameter_flag_optional) != 0;
+				parameter.value_optional = (flags & chat_parameter_flag_value_optional) != 0;
+				parameter.flag_only = (flags & chat_parameter_flag_flag_only) != 0;
 				parameter.name_key = reader.read_string();
 				parameter.description_key = reader.read_string();
 				const std::size_t choice_count = reader.read_u8();

@@ -209,8 +209,10 @@ namespace hb::client
 			std::vector<std::string> list(words.begin(), words.end());
 			const hb::shared::game::chat_word_reading last =
 				hb::shared::game::read_chat_words(list, entry, hb::shared::game::player_role_level).back();
+			// HB-0840: a value_optional flag (`--store`) is complete alone, so it never waits
 			if (last.role == hb::shared::game::chat_word_role::flag && last.parameter != nullptr &&
-			    last.parameter->value_kind != hb::shared::game::chat_value_kind::boolean)
+			    last.parameter->value_kind != hb::shared::game::chat_value_kind::boolean &&
+			    !last.parameter->value_optional)
 			{
 				cut_before(words.back()); // a value flag still waiting for its value
 			}
@@ -256,7 +258,8 @@ namespace hb::client
 		else if (provider != nullptr && *provider &&
 		         (param.value_kind == hb::shared::game::chat_value_kind::item_ref ||
 		          param.value_kind == hb::shared::game::chat_value_kind::creature_ref ||
-		          param.value_kind == hb::shared::game::chat_value_kind::held_item_ref))
+		          param.value_kind == hb::shared::game::chat_value_kind::held_item_ref ||
+		          param.value_kind == hb::shared::game::chat_value_kind::affix_ref))
 		{
 			source = (*provider)(param.value_kind, command_id, earlier_args);
 		}
@@ -285,6 +288,30 @@ namespace hb::client
 			out.push_back(std::move(source[index]));
 		}
 		return out;
+	}
+
+	bool chat_command_input::reads_numeric_id(hb::shared::game::chat_value_kind kind)
+	{
+		using hb::shared::game::chat_value_kind;
+		return kind == chat_value_kind::item_ref || kind == chat_value_kind::creature_ref ||
+		       kind == chat_value_kind::map_ref || kind == chat_value_kind::held_item_ref ||
+		       kind == chat_value_kind::affix_ref;
+	}
+
+	bool chat_command_input::value_already_typed(std::string_view word, hb::shared::game::chat_value_kind kind,
+	                                             std::span<const std::string> values)
+	{
+		if (word.empty())
+		{
+			return false;
+		}
+		const bool is_number = std::all_of(word.begin(), word.end(), [](char character)
+		                                   { return std::isdigit(static_cast<unsigned char>(character)) != 0; });
+		if (is_number && reads_numeric_id(kind))
+		{
+			return true;
+		}
+		return std::find(values.begin(), values.end(), word) != values.end();
 	}
 
 	std::string chat_command_input::ghost_suffix(const chat_command_defs& commands, std::string_view typed,
@@ -525,6 +552,28 @@ namespace hb::client
 		check(parse_chat_command("/" + checkable_line("learnspell tremor -force --player ", learn_spell, false), learn_spell,
 		                         player_role_level, checked).code == chat_command_notice::bad_value,
 		      "chatcmd a retired single-dash flag still shows beside a pending flag");
+		// HB-0840: --affix lists affixes, never items, and a typed number is already an affix id
+		chat_command_parameter_def affix_param;
+		affix_param.value_kind = chat_value_kind::affix_ref;
+		const chat_value_provider by_kind = [](chat_value_kind kind, std::uint16_t, std::span<const std::string>)
+		{
+			std::vector<chat_value_candidate> listed;
+			listed.push_back(kind == chat_value_kind::affix_ref ? chat_value_candidate{"Agile", "agile"}
+			                                                    : chat_value_candidate{"Agile Wand", "agile_wand"});
+			return listed;
+		};
+		const std::vector<chat_value_candidate> affixes = value_candidates(affix_param, &by_kind, "ag");
+		check(affixes.size() == 1 && affixes[0].value == "agile" && reads_numeric_id(chat_value_kind::affix_ref) &&
+		      !reads_numeric_id(chat_value_kind::text_word),
+		      "chatcmd an affix_ref lists affixes and reads a number as an id");
+		const std::array<std::string, 1> listed_affixes{"agile"};
+		check(value_already_typed("agile", chat_value_kind::affix_ref, listed_affixes) &&
+		      value_already_typed("2", chat_value_kind::affix_ref, listed_affixes) &&
+		      !value_already_typed("Agile", chat_value_kind::affix_ref, listed_affixes) &&
+		      !value_already_typed("agi", chat_value_kind::affix_ref, listed_affixes) &&
+		      !value_already_typed("2", chat_value_kind::text_word, listed_affixes) &&
+		      !value_already_typed("", chat_value_kind::affix_ref, listed_affixes),
+		      "chatcmd Enter keeps only an exact value or an id; a case-differing word is still replaced");
 		std::vector<parsed_argument> out;
 		const auto ok = parse_chat_command("/tell Bob hello  there", list[0], player_role_level, out);
 		check(ok.code == chat_command_notice::ok && out.size() == 2 && out[1].text.find("hello") == 0, "chatcmd shared parse ok");

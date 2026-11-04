@@ -4,7 +4,8 @@
 #include "content_cache.h"
 #include "entity_renderer.h"
 #include "font_cache.h" // the glyph-atlas size cache: post-scaled text takes its atlas from here
-#include "item_text.h"  // display_name: the ground label names the item as the tooltip does
+#include "item_art.h"   // color_of_piece: the ground label's name ink (HB-0840)
+#include "item_text.h"  // instance_name: the ground label names the copy as the tooltip does
 #include "lang.h"
 #include "renderer.h"
 #include "sprite.h"
@@ -197,8 +198,7 @@ namespace hb::client
 			}
 			// the item name the tooltip shows (item_text::display_name): localized through the content cache, raw
 			// until delivered (.claude/design/plans/partial/cache-system.md)
-			std::string text =
-				item_text::display_name(m_context.content, slot.top->item_name);
+			std::string text = item_text::instance_name(m_context.content, slot.top->item_name, slot.top->affix_id);
 			if (text.empty())
 			{
 				continue;
@@ -229,8 +229,12 @@ namespace hb::client
 			const label_point anchor = world_label_anchor(world_cx, world_cy);
 			const float top_y = anchor.y - static_cast<float>(ground_label_gap_pixels) * world_scale;
 			const world_label_box box = world_label_box_at(anchor.x, top_y - style.pad_y, width->second, text_h, style);
+			// HB-0840: an affixed copy's name in the pale version of its tint (the ground colour is already its override)
+			const color ink = item_text::name_ink(
+				item_art::color_of_piece(m_context.content, static_cast<int>(slot.top->item_id), slot.top->color_id),
+				slot.top->affix_id, style.ink);
 			labels.push_back(placed_label{std::move(text), slot.top->tile_x, slot.top->tile_y, box.left, box.top,
-			                              box.width, box.height});
+			                              box.width, box.height, ink});
 		}
 		separate_ground_labels(labels, static_cast<float>(ground_label_spacing) * world_scale);
 		m_ground_label_plates = std::move(labels);
@@ -238,6 +242,7 @@ namespace hb::client
 		for (const placed_label& label : m_ground_label_plates)
 		{
 			world_label_style shown = style;
+			shown.ink = label.ink;
 			if (&label == hovered)
 			{
 				shown.plate = ui_colors::ground_label_plate_hover;

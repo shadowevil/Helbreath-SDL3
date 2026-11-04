@@ -60,6 +60,9 @@
     <ClCompile Include="game\rich_text_parse.cpp">
       <Filter>helbreath\game\rich_text</Filter>
     </ClCompile>
+    <ClCompile Include="game\affix_catalog.cpp">
+      <Filter>helbreath\game\content</Filter>
+    </ClCompile>
     <ClCompile Include="game\chat_command_parse.cpp">
       <Filter>helbreath\game\chat_commands</Filter>
     </ClCompile>
@@ -210,6 +213,12 @@
       <Filter>helbreath\game</Filter>
     </ClInclude>
     <ClInclude Include="game\item.h">
+      <Filter>helbreath\game\content</Filter>
+    </ClInclude>
+    <ClInclude Include="game\affix.h">
+      <Filter>helbreath\game\content</Filter>
+    </ClInclude>
+    <ClInclude Include="game\affix_catalog.h">
       <Filter>helbreath\game\content</Filter>
     </ClInclude>
     <ClInclude Include="game\localization.h">

@@ -174,7 +174,8 @@ namespace hb::server
 			hb::shared::net::cache_resource::loc_archetype,  hb::shared::net::cache_resource::professions,
 			hb::shared::net::cache_resource::loc_profession,
 			hb::shared::net::cache_resource::recipes,        hb::shared::net::cache_resource::loc_other,
-			hb::shared::net::cache_resource::map_roster}; // HB-0794: map id -> the loc_map key
+			hb::shared::net::cache_resource::map_roster, // HB-0794: map id -> the loc_map key
+			hb::shared::net::cache_resource::affixes,    hb::shared::net::cache_resource::loc_affix}; // HB-0840
 		static_assert(cache_owned.size() <= hb::shared::net::max_cache_resources,
 		              "the world's cache cannot own more resources than the enum names");
 		const std::array<std::string, 1> cache_locales = {std::string(hb::shared::net::cache_default_locale)};
@@ -219,6 +220,12 @@ namespace hb::server
 		if (!item_effects_resolve(m_items, m_spells, cast_fault))
 		{
 			throw std::runtime_error(cast_fault);
+		}
+		// HB-0840: an affix tint the palette lacks, or a poison naming no status, is refused at boot as the tints are.
+		std::string affix_fault;
+		if (!affixes_resolve(affix_fault))
+		{
+			throw std::runtime_error(affix_fault);
 		}
 
 		// The creature save cycle walks the loaded maps in id order; the tick reaches a map's tiles by its id.
@@ -541,6 +548,11 @@ namespace hb::server
 		rules.agi_damage_bonus_per_mille =
 			static_cast<std::int32_t>(std::llround(m_combat.agi_damage_bonus_max * per_mille_unit));
 		rules.full_swing_slowest_pct = static_cast<std::uint8_t>(m_combat.full_swing_slowest_pct);
+		// HB-0840: the haste floor, for the owner's prediction and the observers' motion
+		rules.attack_swing_floor_ms = static_cast<std::uint16_t>(
+			std::clamp(m_combat.attack_swing_floor_ms, 0, static_cast<int>(std::numeric_limits<std::uint16_t>::max())));
+		// HB-0840 G.5: the poison tooltip's interval; the config holds it to 1 s..1 h
+		rules.weapon_poison_tick_ms = static_cast<std::uint32_t>(std::max(0, m_combat.weapon_poison_tick_ms));
 		return rules;
 	}
 
@@ -754,6 +766,7 @@ namespace hb::server
 		load_town_treasuries(gamedata);
 		audit_placeable_items();
 		load_placed_objects(player); // HB-0660: the campfires placed before the restart that have not yet expired
+		null_dead_affix_ids(); // HB-0840 F.10: an affix deleted while the server was down leaves no id behind
 
 		// The boot reads end here: from the loop on, every database call is a persistence job (db_off_tick P4).
 
@@ -912,6 +925,8 @@ namespace hb::server
 			settle_pets();
 			// Granted spells follow equip on the same poll, ahead of the casts it may end (HB-0643).
 			settle_spell_grants(now);
+			// HB-0840: a Critical affix that came off drops the strike pool on the same poll.
+			settle_critical_strikes();
 
 			// Casts resolve on the 2 ms poll, so the spell lands as the wind-up animation ends.
 			resolve_pending_casts(now);

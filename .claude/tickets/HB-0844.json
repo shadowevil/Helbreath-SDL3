@@ -1,0 +1,25 @@
+{
+  "id": "HB-0844",
+  "summary": "Chat item links: composed name in the item's pale tint, hover tooltip",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "project",
+  "target_patch": "backlog",
+  "tags": [
+    7,
+    4,
+    13
+  ],
+  "author": "pm",
+  "created": "2026-11-03T17:31:00Z",
+  "updated": "2026-11-03T17:32:10Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [],
+    "relates_to": [
+      "HB-0840"
+    ]
+  },
+  "body": "Players can link an item into chat, and the link shows the copy's composed name (affix prefix or suffix), in its pale tint colour (a saturation shift to white of dye, else affix, else type colour). Hovering the link opens that copy's tooltip. User, 2026-11-03: \"Also eventually item linking in chat\", said while setting the item-name colour rule for HB-0840.\n\nKnown (2026-11-03):\n- No chat item-link feature exists; a ticket search for chat links found none.\n- The name and colour helpers come from HB-0840 (design: .claude/design/plans/item_affixes.md, sect. 10).\n- Unknown: the wire shape. A link could carry the copy's guid (live lookup) or a snapshot (item id, affix id, dye). That is a design question for the user.\n\n**Done when:** a linked item in chat shows the composed name in its colour, and hovering it shows the same tooltip as the bag copy.\n\nSource: user conversation 2026-11-03.\n\n**User decision, 2026-11-03 (the wire shape):** \"An item link would point to the players item entry in the database, with a natural tooltip construction from that lookup\".\n- The link carries the copy's row id (the player_items guid), never a snapshot.\n- Hovering it asks the server, which looks the row up and returns the copy's data: item id, affix id, dye, durability and unit value. The client then builds the normal tooltip from its cache, the same way as for a bag copy.\n- Consequence: the tooltip always shows the copy as it is now. If it was repaired, it shows the repair; if it was sold, destroyed or moved off the player, it needs a gone or unavailable reply. The server also needs a rate limit on lookups, and must decide who may look up whose items. Both are open for the design pass.\n"
+}

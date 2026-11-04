@@ -50,6 +50,7 @@ namespace hb::server
 			unequip_item(session, *found, unequip_cause::removed);
 		}
 		on_item_departing(session, *found, cause);
+		session.item_affixes.erase(guid); // HB-0840: a carrier that keeps the copy read its roll before this
 		session.inventory.erase(found);
 	}
 
@@ -60,6 +61,7 @@ namespace hb::server
 			on_item_departing(session, item, item_departure::unloaded);
 		}
 		session.inventory.clear();
+		session.item_affixes.clear();
 	}
 
 	void world_runtime::unequip_item(client_session& session, hb::shared::net::inventory_item& item,
@@ -72,6 +74,13 @@ namespace hb::server
 		invalidate_combat_profile(session); // HB-0770: its defense, block and effects come off
 		session.pet_summoned = true;
 		on_item_unequipped(session, item, cause);
+		// HB-0840 E.6: a Critical affix coming off clamps the pool on the same poll (settle_critical_strikes). A
+		// displacement clamps at the end of the equip instead, so a swap between two Critical weapons keeps the count;
+		// the world entry clamps once the bag is loaded.
+		if (cause != unequip_cause::displaced && cause != unequip_cause::load_fixup)
+		{
+			session.critical_strikes_stale = true;
+		}
 	}
 
 	void world_runtime::handle_inventory_move(client_session& session,
@@ -142,8 +151,8 @@ namespace hb::server
 			}
 			hb::shared::net::worn_item piece;
 			piece.display_id = static_cast<std::uint16_t>(def->display_id);
-			// HB-0597: a dyed copy's colour wins; 0 falls back to the item type's own
-			piece.color_id = item.color_id != 0 ? item.color_id : static_cast<std::uint16_t>(def->color_id);
+			// HB-0597 / HB-0840: a dyed copy's colour wins, then its affix's tint, then the item type's own
+			piece.color_id = static_cast<std::uint16_t>(copy_tint(*def, item.color_id, item.affix.affix_id, true));
 			piece.equip_position =
 				item.worn_slot != 0 ? item.worn_slot : static_cast<std::uint8_t>(def->equip_position);
 			worn.push_back(piece);
@@ -312,6 +321,9 @@ namespace hb::server
 		session.grants_stale = true; // a granting item going on grants its spell (settle_spell_grants)
 		invalidate_combat_profile(session); // HB-0770: its defense, block and effects go on
 		session.pet_summoned = true;
+		// HB-0840 E.6: equipping grants no strike; a displaced Critical weapon's +N comes off here, after the new
+		// piece is on, and the regen clock is never touched.
+		clamp_critical_strikes(session);
 	}
 
 	void world_runtime::handle_unequip(client_session& session, const hb::shared::net::unequip_request& request)
@@ -425,7 +437,7 @@ namespace hb::server
 			const std::uint32_t placed =
 				spawn_ground_item(session.map_id, session.entity.tile_x(), session.entity.tile_y(), *def,
 				                  static_cast<int>(found->quantity), static_cast<int>(found->current_durability),
-				                  session.character_id, unit, found->color_id);
+				                  session.character_id, unit, found->color_id, item_affix_of(session, found->guid));
 			if (placed != 0)
 			{
 				// the row goes in the same unit as the ground item, as a drop's does
@@ -845,7 +857,7 @@ namespace hb::server
 		vitals.max_sp = session.max_sp;
 		vitals.hunger = session.hunger;
 		vitals.max_hunger = session.max_hunger;
-		const int cap = critical_strike_cap(session.stats.level);
+		const int cap = critical_strike_cap(session);
 		vitals.critical_strikes = static_cast<std::uint8_t>(session.critical_strikes);
 		vitals.max_critical_strikes = static_cast<std::uint8_t>(cap);
 		session.sent_critical_strikes = session.critical_strikes;
@@ -961,7 +973,8 @@ namespace hb::server
 	}
 
 	world_runtime::bag_intake world_runtime::bag_intake_of(const client_session& session,
-	                                                       const item_definition& def, int quantity) const
+	                                                       const item_definition& def, int quantity,
+	                                                       bool affixed) const
 	{
 		using hb::shared::game::item_type;
 		bag_intake intake;
@@ -976,11 +989,13 @@ namespace hb::server
 		// Every new row, a currency stack included, also needs room in the snapshot (HB-0282): the grant stops at the
 		// same bound, so a caller that asked here never charges for what is not granted.
 		const int free_rows = rows_free(session);
-		if (cap <= 1)
+		if (cap <= 1 || affixed)
 		{
-			// Not stacking: one slot per unit, as many as there are free slots.
-			intake.slots_wanted = quantity;
-			intake.slots = std::min({quantity, free_slots, free_rows});
+			// Not stacking: one slot per unit, as many as there are free slots. HB-0840: an affixed copy is one unit
+			// in its own row, never in a stack.
+			const int units = affixed ? std::min(quantity, affix_copy_quantity) : quantity;
+			intake.slots_wanted = units;
+			intake.slots = std::min({units, free_slots, free_rows});
 			intake.accepted = intake.slots;
 			return intake;
 		}
@@ -1012,7 +1027,9 @@ namespace hb::server
 	{
 		for (const hb::shared::net::inventory_item& owned : session.inventory)
 		{
-			if (owned.location == location_inventory && static_cast<int>(owned.item_id) == item_id)
+			// HB-0840: an affixed copy is never "the stack", whatever its type's max_stack becomes
+			if (owned.location == location_inventory && static_cast<int>(owned.item_id) == item_id &&
+			    !session.item_affixes.contains(owned.guid))
 			{
 				return &owned;
 			}
@@ -1130,7 +1147,8 @@ namespace hb::server
 
 	int world_runtime::grant_item(client_session& session, const item_definition& def, int quantity,
 	                              int durability, row_id_sequence& guids, unix_time::unix_seconds stamp,
-	                              write_unit& unit, item_origin origin, bool soulbound, std::uint16_t color_id)
+	                              write_unit& unit, item_origin origin, bool soulbound, std::uint16_t color_id,
+	                              const std::optional<item_affix_copy>& affix)
 	{
 		if (quantity <= 0)
 		{
@@ -1140,14 +1158,16 @@ namespace hb::server
 		const int cap = stack_cap(def);
 
 		// A stacking item is one bag stack per item id (HB-0376): the stack held takes what it has room for and
-		// nothing more is minted; a pickup comes through here too.
-		if (cap > 1)
+		// nothing more is minted; a pickup comes through here too. An affixed copy never stacks (HB-0840).
+		if (cap > 1 && !affix.has_value())
 		{
+			// the row bag_stack_of names; an affixed copy is never the stack (HB-0840)
 			const auto held = std::find_if(session.inventory.begin(), session.inventory.end(),
-			                               [&def](const hb::shared::net::inventory_item& owned)
+			                               [&def, &session](const hb::shared::net::inventory_item& owned)
 			                               {
 				                               return owned.location == location_inventory &&
-				                                      static_cast<int>(owned.item_id) == def.id;
+				                                      static_cast<int>(owned.item_id) == def.id &&
+				                                      !session.item_affixes.contains(owned.guid);
 			                               });
 			if (held != session.inventory.end())
 			{
@@ -1169,17 +1189,24 @@ namespace hb::server
 			}
 		}
 		// Mint: one stack of at most max_stack for a stacking item, one row per unit otherwise.
+		if (affix.has_value())
+		{
+			return mint_item_rows(session, def, 1, 1, durability, guids, stamp, unit, origin, soulbound, color_id, affix);
+		}
 		return mint_item_rows(session, def, quantity, cap > 1 ? 1 : quantity, durability, guids, stamp, unit, origin,
 		                      soulbound, color_id);
 	}
 
 	int world_runtime::mint_item_rows(client_session& session, const item_definition& def, int quantity, int rows,
 	                                  int durability, row_id_sequence& guids, unix_time::unix_seconds stamp,
-	                                  write_unit& unit, item_origin origin, bool soulbound, std::uint16_t color_id)
+	                                  write_unit& unit, item_origin origin, bool soulbound, std::uint16_t color_id,
+	                                  const std::optional<item_affix_copy>& affix)
 	{
 		namespace game = hb::shared::game;
 		const std::int64_t now = unix_time::to_db(stamp); // row stamp, whole Unix seconds
-		const int cap = stack_cap(def);
+		// HB-0840: an affixed copy is one unit in one row, and its own maximum (Strong) bounds its durability
+		const int cap = affix.has_value() ? 1 : stack_cap(def);
+		const int copy_max = affix.has_value() ? affix->max_durability : def.max_durability;
 		// Fanned, never past the rows one snapshot carries (currency included): what does not fit is not granted.
 		int remaining = quantity;
 		for (int row = 0; row < rows && remaining > 0 && session.inventory.size() < hb::shared::net::max_inventory_items;
@@ -1190,21 +1217,26 @@ namespace hb::server
 			const bag_slot slot = next_bag_slot(session);
 			// Numbered here, never by MySQL (user Q5): the guid is on the wire before the row lands.
 			const std::int64_t new_guid = guids.take();
-			unit.ops.push_back(item_row_insert(
-				new_guid,
-				{{"account_id", session.account_id},
-				 {"character_id", session.character_id},
-				 {"item_id", static_cast<std::int64_t>(def.id)},
-				 {"quantity", static_cast<std::int64_t>(mint_quantity)},
-				 {"location", static_cast<std::int64_t>(game::item_location::inventory)},
-				 {"pos_x", static_cast<std::int64_t>(slot.x)},
-				 {"pos_y", static_cast<std::int64_t>(slot.y)},
-				 {"pos_z", static_cast<std::int64_t>(slot.z)},
-				 {"current_durability", static_cast<std::int64_t>(std::clamp(durability, 0, def.max_durability))},
-				 {"is_soulbound", std::int64_t{soulbound ? 1 : 0}},
-				 {"color_id", static_cast<std::int64_t>(color_id)},
-				 {"obtained_when", now},
-				 {"last_updated", now}}));
+			hb::shared::db::fields values = {
+				{"account_id", session.account_id},
+				{"character_id", session.character_id},
+				{"item_id", static_cast<std::int64_t>(def.id)},
+				{"quantity", static_cast<std::int64_t>(mint_quantity)},
+				{"location", static_cast<std::int64_t>(game::item_location::inventory)},
+				{"pos_x", static_cast<std::int64_t>(slot.x)},
+				{"pos_y", static_cast<std::int64_t>(slot.y)},
+				{"pos_z", static_cast<std::int64_t>(slot.z)},
+				{"current_durability", static_cast<std::int64_t>(std::clamp(durability, 0, copy_max))},
+				{"is_soulbound", std::int64_t{soulbound ? 1 : 0}},
+				{"color_id", static_cast<std::int64_t>(color_id)},
+				{"obtained_when", now},
+				{"last_updated", now}};
+			if (affix.has_value())
+			{
+				// HB-0840: affix_id only; each caller's roll came from a live carrier or a fresh roll (F.8)
+				add_affix_fields(values, affix->roll);
+			}
+			unit.ops.push_back(item_row_insert(new_guid, std::move(values)));
 			hb::shared::net::inventory_item bag_item;
 			bag_item.guid = static_cast<std::uint64_t>(new_guid);
 			bag_item.item_id = static_cast<std::uint32_t>(def.id);
@@ -1215,9 +1247,14 @@ namespace hb::server
 			bag_item.pos_z = static_cast<std::uint16_t>(slot.z);
 			bag_item.is_soulbound = soulbound ? 1 : 0;
 			bag_item.color_id = color_id; // HB-0603: a returning dyed copy keeps its dye
-			bag_item.current_durability =
-				static_cast<std::uint16_t>(std::clamp(durability, 0, def.max_durability));
-			bag_item.max_durability = static_cast<std::uint16_t>(def.max_durability);
+			bag_item.current_durability = static_cast<std::uint16_t>(std::clamp(durability, 0, copy_max));
+			bag_item.max_durability = static_cast<std::uint16_t>(copy_max);
+			if (affix.has_value())
+			{
+				bag_item.affix = affix->block;
+				bag_item.unit_value = affix->block.affix_id != 0 ? affix->unit_value : 0;
+				session.item_affixes[bag_item.guid] = affix->roll;
+			}
 			enlist_inventory_item(session, bag_item, origin);
 			remaining -= mint_quantity;
 		}

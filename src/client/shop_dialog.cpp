@@ -392,9 +392,9 @@ namespace hb::client
 		{
 			return 0;
 		}
-		// the shared client/server formula, priced from the item's own sell value (panel_item.sell_price rides
-		// in with the repair resolver) - the read-out is exactly what the server will debit
-		return hb::shared::game::shop_repair_cost(m_repair_cur, m_repair_max, m_repair_item.sell_price, m_rates);
+		// the shared client/server formula, priced from the copy's own value (panel_item::repair_value: an affixed
+		// copy's unit_value, else sell_price) - the read-out is exactly what the server will debit
+		return hb::shared::game::shop_repair_cost(m_repair_cur, m_repair_max, m_repair_item.repair_value(), m_rates);
 	}
 
 	void shop_dialog::refresh_repair_slot()
@@ -549,7 +549,7 @@ namespace hb::client
 		                           ? chips_left + cost_chip_gap - name_price_gap
 		                           : item_row::inner_right(card);
 		m_item_row.draw(target, ctx, card, item, m_wearer_sex, card_hovered, name_right, row_state::normal, true,
-		                ui_colors::shop_name, true);
+		                std::nullopt, true);
 
 		gold_price::draw(target, ctx, price_x, item_row::text_top(card), display_price, affordable);
 		if (costs != nullptr)
@@ -760,8 +760,10 @@ namespace hb::client
 			                    m_repair_item, m_wearer_sex);
 			int y = box.y + box.height + repair_name_gap;
 			ctx.dialog_font_bold.draw_text_centered(
-				target, item_text::display_name(ctx.content, m_repair_item.name), area.x,
-				area.width, y, ui_colors::shop_name);
+				target, item_text::instance_name(ctx.content, m_repair_item.name, m_repair_item.affix_id), area.x,
+				area.width, y,
+				item_text::copy_name_ink(ctx.content, m_repair_item.item_id, m_repair_item.color_id,
+				                         m_repair_item.affix_id, ui_colors::shop_name));
 			y += ctx.dialog_font_bold.get_line_height() + repair_line_gap;
 			// durability, red when broken (0)
 			const std::string& durability = m_repair_durability.get(m_repair_cur, m_repair_max);
@@ -1128,7 +1130,7 @@ namespace hb::client
 			const bool filled = m_repair_item.guid != 0;
 			// the slot acts only when filled (a click returns the item); empty it is a drag target, reported disabled
 			add_widget(out, "repair_slot", widget_kind::slot,
-			           filled ? item_text::display_name(ctx.content, m_repair_item.name)
+			           filled ? item_text::instance_name(ctx.content, m_repair_item.name, m_repair_item.affix_id)
 			                  : std::string{},
 			           m_repair_box, filled);
 			const rect footer = agent_footer_rect(ctx);

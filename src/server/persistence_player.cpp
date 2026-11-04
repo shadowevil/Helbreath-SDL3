@@ -1,7 +1,11 @@
 #include "persistence_player.h"
 
+#include "item_affix.h"
+
+#include <initializer_list>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace hb::server
 {
@@ -196,6 +200,24 @@ namespace hb::server
 		values[key] = id;
 		return write_op{write_kind::insert, hb::shared::db::schema_kind::gamedata,
 		                std::string(buyback_history_table), std::move(values), {{key, id}}};
+	}
+
+	std::vector<write_op> dead_affix_cleanup_ops(const std::vector<std::int64_t>& live_affix_ids)
+	{
+		using hb::shared::db::schema_kind;
+		const std::string column(affix_id_column);
+		const hb::shared::db::not_one_of kept{
+			column, std::vector<hb::shared::db::value>(live_affix_ids.begin(), live_affix_ids.end())};
+		std::vector<write_op> ops;
+		for (const auto& [schema, table] : {std::pair{schema_kind::player, player_items_table},
+		                                    std::pair{schema_kind::gamedata, ground_items_table},
+		                                    std::pair{schema_kind::gamedata, buyback_history_table}})
+		{
+			write_op op{write_kind::update, schema, std::string(table), {{column, nullptr}}, {}};
+			op.excluded = kept;
+			ops.push_back(std::move(op));
+		}
+		return ops;
 	}
 
 	write_op buyback_row_update(std::int64_t id, hb::shared::db::fields values)

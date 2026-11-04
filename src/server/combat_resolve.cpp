@@ -1,5 +1,6 @@
 #include "combat_resolve.h"
 
+#include "shared/game/affix.h"
 #include "shared/util/self_test.h"
 
 #include <algorithm>
@@ -28,6 +29,31 @@ namespace hb::server
 		[[nodiscard]] int percent_of(int value, int percent)
 		{
 			return static_cast<int>(static_cast<std::int64_t>(value) * percent / game::percent_whole);
+		}
+
+		// G.7: the location absorb at a location, capped
+		[[nodiscard]] int location_absorb_at(const defender_profile& defender, game::hit_location location)
+		{
+			return std::min(game::location_absorb_cap, std::max(0, defender.absorb_location[index_of(location)]));
+		}
+
+		// G.7: true when every location the roll covers absorbs alike, so the drawn location cannot matter
+		[[nodiscard]] bool uniform_location_absorb(const defender_profile& defender)
+		{
+			const int body = location_absorb_at(defender, game::hit_location::body);
+			for (std::size_t index = 0; index < game::hit_location_count; ++index)
+			{
+				const auto location = static_cast<game::hit_location>(index);
+				if (location == game::hit_location::shield && !defender.shield_worn)
+				{
+					continue;
+				}
+				if (location_absorb_at(defender, location) != body)
+				{
+					return false;
+				}
+			}
+			return true;
 		}
 	}
 
@@ -209,26 +235,30 @@ namespace hb::server
 		}
 		// 3. The damage, a player critical's bonus in.
 		int damage = critical_damage(attacker, blow);
-		// 4. The location (a player target only). Where every location the roll covers cuts alike (an unarmored
-		// player), the outcome is identical whichever location is drawn: the cut is the same and the location is never
-		// reported. So none is drawn, which also keeps the rng sequence of the blows that follow.
+		// 4. The location (a player target only). Where every location the roll covers cuts and absorbs alike (an
+		// unarmored player), the outcome is identical whichever location is drawn and the location is never reported.
+		// So none is drawn, which also keeps the rng sequence of the blows that follow.
 		int cut = std::max(0, defender.creature_defense);
+		int location_absorb = 0;
 		if (defender.has_locations)
 		{
 			const std::optional<int> alike = uniform_cut(rules, defender);
-			if (alike.has_value())
+			if (alike.has_value() && uniform_location_absorb(defender))
 			{
 				cut = *alike;
+				location_absorb = location_absorb_at(defender, game::hit_location::body);
 			}
 			else
 			{
 				const int total = location_weight_total(rules, defender.shield_worn);
 				outcome.location = location_of_roll(rules, defender.shield_worn, roll.range(1, std::max(1, total)));
 				cut = flat_cut_at(rules, defender, *outcome.location);
+				location_absorb = location_absorb_at(defender, *outcome.location);
 			}
 		}
-		// 5. The percent, 6. the flat, 7. the floor.
-		damage = absorbed_damage(damage, defender.absorb_pct);
+		// 5. The percent (G.7: the landed location's absorb on top, the total under the one 1999 cap), 6. the
+		// flat, 7. the floor.
+		damage = absorbed_damage(damage, std::min(defender.absorb_pct + location_absorb, rules.absorb_cap_pct));
 		damage -= applied_flat_cut(rules, cut, damage, roll);
 		outcome.result = blow_result::landed;
 		outcome.damage = std::max(landed_damage_floor, damage);
@@ -547,6 +577,46 @@ namespace hb::server
 				resolve_physical_blow(rules, sure, unarmored, physical_blow{.raw_damage = raw_twenty}, rolls);
 			check(plain.damage == raw_twenty && rolls.draws() == 1 && !plain.location.has_value(),
 			      "location: a player cut alike everywhere (unarmored) draws no location roll");
+		}
+		{
+			// G.7: a chestplate's Absorption 40 halves nothing at the head and takes 40% of a body hit
+			constexpr int chest_absorb = 40;
+			constexpr int body_after_absorb = 60;
+			constexpr int past_cap = 95;
+			defender_profile chested;
+			chested.has_locations = true;
+			chested.absorb_location[index_of(game::hit_location::body)] = chest_absorb;
+			const int body_roll = 1; // body is the first location in the roll
+			const int head_roll = location_weight_total(rules, false); // head is the last without a shield
+			scripted_rolls body_rolls({1, body_roll});
+			const physical_outcome body_hit =
+				resolve_physical_blow(rules, sure, chested, physical_blow{.raw_damage = raw_hundred}, body_rolls);
+			scripted_rolls head_rolls({1, head_roll});
+			const physical_outcome head_hit =
+				resolve_physical_blow(rules, sure, chested, physical_blow{.raw_damage = raw_hundred}, head_rolls);
+			check(body_hit.location == game::hit_location::body && body_hit.damage == body_after_absorb &&
+			          head_hit.location == game::hit_location::head && head_hit.damage == raw_hundred &&
+			          body_rolls.draws() == 2 && head_rolls.draws() == 2,
+			      "location absorb (G.7): a chestplate's Absorption cuts a body hit, not a head hit, and draws the "
+			      "location");
+			defender_profile capped = chested;
+			capped.absorb_location[index_of(game::hit_location::body)] = past_cap;
+			scripted_rolls capped_rolls({1, body_roll});
+			const physical_outcome capped_hit =
+				resolve_physical_blow(rules, sure, capped, physical_blow{.raw_damage = raw_hundred}, capped_rolls);
+			const int capped_damage = capped_hit.damage;
+			check(capped_damage == raw_hundred - game::location_absorb_cap,
+			      "location absorb (G.7): a location's absorb is read at most at 80");
+			// the total keeps the one cap: item and status absorb at 80, plus Absorption 39, still cuts 80
+			constexpr int location_part = 39;
+			defender_profile stacked = chested;
+			stacked.absorb_pct = rules.absorb_cap_pct;
+			stacked.absorb_location[index_of(game::hit_location::body)] = location_part;
+			scripted_rolls stacked_rolls({1, body_roll});
+			const physical_outcome stacked_hit =
+				resolve_physical_blow(rules, sure, stacked, physical_blow{.raw_damage = raw_hundred}, stacked_rolls);
+			check(stacked_hit.damage == raw_hundred - rules.absorb_cap_pct,
+			      "location absorb (G.7): absorb 80 plus Absorption 39 cuts 80, the one cap on the total");
 		}
 		// 14. The expected cut per landed hit: weights 35/20/15/10/20, plate 37, tower 35, shield share 17.
 		constexpr int average_with_shield = 22; // (35 x 72 + 20 x 23 + 15 x 23 + 10 x 23 + 20 x 47) / 200 = 22.475

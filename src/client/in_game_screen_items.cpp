@@ -3,8 +3,10 @@
 #include "attribute_labels.h" // the attribute indices own_full_stats reads
 #include "content_cache.h"
 #include "dialogs.h"
-#include "item_text.h" // display_name: the drop prompt names the item as the tooltip does
+#include "item_art.h"  // color_of_copy: the drop prompt's name ink
+#include "item_text.h" // instance_name: the drop prompt names the copy as the tooltip does
 #include "lang.h"
+#include "rich_text.h" // template_text
 
 #include "shared/game/item.h"
 #include "shared/net/protocol.h"
@@ -13,6 +15,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -51,6 +54,7 @@ namespace hb::client
 		entry.effect_ids = def.effect_ids;
 		entry.damage_min = static_cast<int>(def.damage_min);
 		entry.damage_max = static_cast<int>(def.damage_max);
+		entry.damage_dice = static_cast<int>(def.damage_dice);
 		entry.defense = static_cast<int>(def.defense);
 		entry.block_chance = static_cast<int>(def.block_chance);
 		entry.sex_restriction = static_cast<int>(def.sex_restriction);
@@ -180,7 +184,8 @@ namespace hb::client
 			if (auto* confirm = m_dialogs.find_as<yes_no_dialog>(dialog_id::drop_confirm))
 			{
 				rich_text::template_text message = drop_confirm_message(payload.guid);
-				confirm->set_message(std::move(message.text), std::move(message.arguments));
+				confirm->set_message(std::move(message.text), std::move(message.arguments),
+				                     std::move(message.argument_inks));
 			}
 			return true; // handled: the source clears its drag; the modal decides the item's fate
 		}
@@ -307,11 +312,17 @@ namespace hb::client
 		const panel_item* item = find_owned_item_by_guid(guid);
 		if (item != nullptr && !item->name.empty())
 		{
-			// the name is an argument: server content, inserted as data and never parsed
-			return rich_text::template_text{std::string(lang::get("world.drop_confirm")),
-			                                {item_text::display_name(m_context.content, item->name)}};
+			// the name is an argument: server content, inserted as data and never parsed; HB-0840: the copy's
+			// composed name, in its pale tint when it has one
+			rich_text::template_text message{std::string(lang::get("world.drop_confirm")),
+			                                 {item_text::instance_name(m_context.content, item->name, item->affix_id)},
+			                                 {}};
+			message.argument_inks.resize(feed_name_argument + 1);
+			message.argument_inks[feed_name_argument] = item_text::copy_tint_name_ink(
+				m_context.content, item->item_id, item->color_id, item->affix_id);
+			return message;
 		}
-		return rich_text::template_text{std::string(lang::get("world.drop_confirm_generic")), {}};
+		return rich_text::template_text{std::string(lang::get("world.drop_confirm_generic")), {}, {}};
 	}
 
 	void in_game_screen::send_inventory_move(std::uint64_t guid, int pos_x, int pos_y, int pos_z)

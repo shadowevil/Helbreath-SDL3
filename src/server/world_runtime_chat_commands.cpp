@@ -218,9 +218,14 @@ namespace hb::server
 			{
 				continue;
 			}
-			const auto found = std::ranges::find(entries, owned.item_id, &hb::shared::net::chat_value_entry::item_id);
+			// HB-0840 W.9b: one entry per (item, affix), so an affixed copy lists apart and names its affix
+			const std::uint16_t affix_id = owned.affix.affix_id;
+			const auto found = std::ranges::find_if(entries, [&owned, affix_id](const hb::shared::net::chat_value_entry& held)
+			                                        { return held.item_id == owned.item_id && held.affix_id == affix_id; });
 			hb::shared::net::chat_value_entry& entry =
-				found != entries.end() ? *found : entries.emplace_back(hb::shared::net::chat_value_entry{owned.item_id});
+				found != entries.end()
+					? *found
+					: entries.emplace_back(hb::shared::net::chat_value_entry{.item_id = owned.item_id, .affix_id = affix_id});
 			const std::uint64_t summed = static_cast<std::uint64_t>(entry.quantity) + owned.quantity;
 			constexpr std::uint64_t quantity_ceiling = std::numeric_limits<std::uint32_t>::max(); // the wire's u32
 			entry.quantity = static_cast<std::uint32_t>(std::min(summed, quantity_ceiling));
@@ -283,6 +288,9 @@ namespace hb::server
 			              {"quantity", item.quantity},
 			              {"color_id", item.color_id},
 			              {"direction", static_cast<std::int64_t>(item.direction)}};
+			// HB-0840: the created copy's affix, NULL for none (no key: the audit outlives a retired affix)
+			row.values["affix_id"] =
+				item.affix_id != 0 ? hb::shared::db::value{item.affix_id} : hb::shared::db::value{nullptr};
 			row.condition = {{"log_id", log_id}, {"player_item_id", item.player_item_id}};
 			unit.ops.push_back(std::move(row));
 		}

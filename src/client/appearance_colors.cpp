@@ -1,5 +1,6 @@
 #include "appearance_colors.h"
 
+#include <algorithm>
 #include <utility>
 
 namespace hb::client::appearance
@@ -11,16 +12,32 @@ namespace hb::client::appearance
 	// namespace is its only encapsulation.
 	namespace
 	{
+		// a swatch channel's range, and the mid grey an Add tint's offsets are laid over (it offsets the art)
+		constexpr int swatch_channel_max = 255;
+		constexpr int swatch_add_base = 128;
+
 		std::vector<net::appearance_color_cache_row>& stored_palette()
 		{
 			static std::vector<net::appearance_color_cache_row> rows;
 			return rows;
+		}
+
+		std::uint64_t& stored_generation()
+		{
+			static std::uint64_t generation = 0;
+			return generation;
 		}
 	} // namespace
 
 	void set_palette(std::vector<net::appearance_color_cache_row> rows)
 	{
 		stored_palette() = std::move(rows);
+		++stored_generation();
+	}
+
+	std::uint64_t palette_generation()
+	{
+		return stored_generation();
 	}
 
 	// the plain colour of a luminance-mode row (skin, underwear and hair rows always are)
@@ -42,6 +59,16 @@ namespace hb::client::appearance
 			}
 		}
 		return palette_tint{game::tint_blend::luminance, untinted_color.r, untinted_color.g, untinted_color.b};
+	}
+
+	color swatch_of(const palette_tint& tint)
+	{
+		const int base = tint.mode == game::tint_blend::add ? swatch_add_base : 0;
+		const auto channel = [base](int value)
+		{
+			return static_cast<std::uint8_t>(std::clamp(base + value, 0, swatch_channel_max));
+		};
+		return color{channel(tint.r), channel(tint.g), channel(tint.b)};
 	}
 
 	appearance_tints tints_for(const game::appearance& look)

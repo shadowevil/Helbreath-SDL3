@@ -333,9 +333,19 @@ namespace hb::shared::game
 		remove_status = 24, // removes the status status_effect_id (a named column)
 		learn_recipe = 25,  // teaches recipe_id (a named column) from a recipe note; the note is consumed
 		opens_alchemy = 26, // opens the alchemy dialog; the bowl is not consumed
+		// HB-0840 affix kinds (shared/game/affix.h; an affix acts through its own item_effects row, contracts F.9):
+		weapon_damage_bonus = 27,      // on_equip: + value_min flat damage on the weapon's min and max
+		// on_attack: proc_chance per landed hit to apply status_effect_id for lifetime_seconds, ticks value_min..value_max
+		poison_on_hit = 28,
+		critical_strike_capacity = 29, // on_equip: + value_min max critical strikes
+		attack_speed_percent = 30,     // on_equip: + value_min % attack speed (melee and bow)
+		durability_percent = 31,       // on_equip: + value_min % max durability of this copy
+		// HB-0840 phase G (1999):
+		weapon_damage_dice_sides = 32, // on_equip: + value_min sides per die, so the max rises by value x damage_dice
+		physical_absorb_location = 33, // on_equip: + value_min absorb on the piece's own hit location (cap 80)
 	};
 	// The last kind: the schema's item_effects.kind CHECK reads its upper bound from here.
-	inline constexpr item_effect item_effect_last = item_effect::opens_alchemy;
+	inline constexpr item_effect item_effect_last = item_effect::physical_absorb_location;
 
 	// The named item_effects columns of one row (HB-0665); NULL reads as 0. The kind decides which are used.
 	struct effect_named_values
@@ -379,6 +389,11 @@ namespace hb::shared::game
 	// An item's effect slots (items.effect_id1..effect_id4), each an item_effects row id; 0 = an empty slot.
 	inline constexpr std::size_t item_effect_slot_count = 4;
 	inline constexpr int no_item_effect = 0;
+	// items.damage_dice (HB-0840 G.6): a weapon's 1999 dice count, 1 when none is authored.
+	inline constexpr int single_damage_die = 1;
+	// The slots' columns, in slot order (both servers read them).
+	inline constexpr std::array<std::string_view, item_effect_slot_count> item_effect_slot_columns = {
+		"effect_id1", "effect_id2", "effect_id3", "effect_id4"};
 
 	// Every kind that does something, for the reverse lookup below; append with the enum.
 	inline constexpr std::array item_effect_kinds = {
@@ -389,7 +404,10 @@ namespace hb::shared::game
 		item_effect::hit_ratio_bonus, item_effect::dodge_bonus, item_effect::defense_bonus,
 		item_effect::defense_percent_bonus, item_effect::physical_absorb, item_effect::critical_damage_bonus,
 		item_effect::block_chance_bonus, item_effect::block_chance_percent_bonus, item_effect::rejuvenate,
-		item_effect::remove_status, item_effect::learn_recipe, item_effect::opens_alchemy};
+		item_effect::remove_status, item_effect::learn_recipe, item_effect::opens_alchemy,
+		item_effect::weapon_damage_bonus, item_effect::poison_on_hit, item_effect::critical_strike_capacity,
+		item_effect::attack_speed_percent, item_effect::durability_percent, item_effect::weapon_damage_dice_sides,
+		item_effect::physical_absorb_location};
 
 	// The kind's localization key segment: 'effect.<key>.description'. Empty for none or an unknown code.
 	[[nodiscard]] constexpr std::string_view item_effect_key(item_effect kind)
@@ -448,6 +466,20 @@ namespace hb::shared::game
 			return "learn_recipe";
 		case item_effect::opens_alchemy:
 			return "opens_alchemy";
+		case item_effect::weapon_damage_bonus:
+			return "weapon_damage_bonus";
+		case item_effect::poison_on_hit:
+			return "poison_on_hit";
+		case item_effect::critical_strike_capacity:
+			return "critical_strike_capacity";
+		case item_effect::attack_speed_percent:
+			return "attack_speed_percent";
+		case item_effect::durability_percent:
+			return "durability_percent";
+		case item_effect::weapon_damage_dice_sides:
+			return "weapon_damage_dice_sides";
+		case item_effect::physical_absorb_location:
+			return "physical_absorb_location";
 		case item_effect::none:
 			break;
 		}

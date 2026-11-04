@@ -8,6 +8,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -55,10 +56,12 @@ namespace hb::client
 		// `wash` is a list's row state (row_list::state_of): hovered / selected also take the hover border and the
 		// row wash. `show_subtitle` = false leaves the second line to the owner (an inputs line), at second_line_top.
 		// `show_stack_count` draws `item.quantity` (when above 1) on the icon's foot as draw_stack_count does; the
-		// text and its width are memoised per (face bake, quantity).
+		// text and its width are memoised per (face bake, quantity). The name is the copy's composed one
+		// (item_text::instance_name); `name_ink` empty draws it in the copy's own name ink (item_text::copy_name_ink
+		// over shop_name: pale tint, HB-0840), a given ink overrides that (a state the row must show, cooking's dim).
 		void draw(renderer& target, screen_context& ctx, const rect& card, const panel_item& item, int wearer_sex,
 		          bool hovered, int name_right, row_state wash = row_state::normal, bool show_subtitle = true,
-		          const color& name_ink = ui_colors::shop_name, bool show_stack_count = false) const;
+		          const std::optional<color>& name_ink = std::nullopt, bool show_stack_count = false) const;
 
 		// where the text column starts, the top line's y, and the card's inner right edge
 		[[nodiscard]] static int text_x(const rect& card) { return card.x + card_pad + icon_dim + icon_text_gap; }

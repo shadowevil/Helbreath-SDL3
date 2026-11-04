@@ -28,10 +28,11 @@ namespace hb::client
 		static constexpr int message_width = 260;  // a one-button notice's content width (a pair popup takes the pair's)
 
 		// Lays the message out to `width` in `face` and returns the band's height, floored at `floor_lines` lines (a
-		// popup whose message changes while open reserves its longest); re-wraps only when the text, its arguments, the
-		// face or the width change, so a per-frame call costs a comparison.
+		// popup whose message changes while open reserves its longest); re-wraps only when the text, its arguments,
+		// their inks, the face or the width change, so a per-frame call costs a comparison. `inks` colours arguments
+		// (HB-0840: an item name in its tint); pass draw() the same.
 		int fit(std::string_view text, std::span<const std::string> arguments, font& face, int width,
-		        int floor_lines = min_lines);
+		        int floor_lines = min_lines, rich_text::argument_inks inks = {});
 		[[nodiscard]] int band_height() const { return m_band_h; }
 
 		// The popup's content height around the fitted band: `stacked_h` sits under it, the `button_h` row at the foot.
@@ -48,7 +49,7 @@ namespace hb::client
 		// Draws the message centred in its band at the top of `area`; returns the y just under the band, where a
 		// stacked line starts. Call fit() first (fit_content / on_open), so this lays nothing out per frame.
 		int draw(renderer& target, std::string_view text, std::span<const std::string> arguments, font& face,
-		         const rect& area, const color& ink = ui_colors::panel_body);
+		         const rect& area, const color& ink = ui_colors::panel_body, rich_text::argument_inks inks = {});
 
 	private:
 		[[nodiscard]] static rich_text::faces faces_of(font& face);

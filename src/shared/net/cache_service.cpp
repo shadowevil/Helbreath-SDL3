@@ -1,6 +1,7 @@
 #include "shared/net/cache_service.h"
 
 #include "shared/db/cell_readers.h"
+#include "shared/game/affix.h"
 #include "shared/game/animation_table.h"
 #include "shared/game/appearance.h"
 #include "shared/game/attack_reach.h"
@@ -8,6 +9,7 @@
 #include "shared/game/dialogue.h"
 #include "shared/game/gameobject.h"
 #include "shared/game/item.h"
+#include "shared/game/localization.h"
 #include "shared/game/object_footprint.h"
 #include "shared/game/profession.h"
 #include "shared/game/shop.h"
@@ -108,7 +110,7 @@ namespace hb::shared::net
 			cache_resource::loc_archetype, cache_resource::loc_item,    cache_resource::loc_effect,
 			cache_resource::loc_map,       cache_resource::loc_creature, cache_resource::loc_dialogue,
 			cache_resource::loc_spell,     cache_resource::loc_status,   cache_resource::loc_chat_command,
-			cache_resource::loc_mastery,   cache_resource::loc_profession};
+			cache_resource::loc_mastery,   cache_resource::loc_profession, cache_resource::loc_affix};
 		// namespaces deliberately kept off the wire (none today)
 		inline constexpr std::array<std::string_view, 0> unshipped_namespaces = {};
 
@@ -150,6 +152,8 @@ namespace hb::shared::net
 				return "mastery";
 			case cache_resource::loc_profession:
 				return "profession";
+			case cache_resource::loc_affix:
+				return hb::shared::game::localization::ns_affix;
 			case cache_resource::archetype_presets:
 			default:
 				return {};
@@ -313,14 +317,26 @@ namespace hb::shared::net
 					row.kind, named, named_int(effect_columns::value_min), named_int(effect_columns::value_max));
 				row.value_min = wire_min;
 				row.value_max = wire_max;
+				// HB-0840 F.9: what a poison_on_hit tooltip quotes; proc_chance in ten-thousandths, as the server rolls it
+				row.proc_chance = static_cast<std::uint16_t>(
+					game::affix_roll_chance_ticks(record.real(effect_columns::proc_chance)));
+				row.lifetime_seconds = static_cast<std::int32_t>(named.lifetime_seconds);
+				row.status_effect_id = static_cast<std::uint16_t>(named.status_effect_id);
 				catalog.effects.push_back(row);
 				return true;
 			});
 
+			// HB-0840 D12: each effect as the durability rule reads it, so a row's max_durability is a plain copy's
+			std::unordered_map<int, game::carried_effect> carried_by_id;
+			for (const item_effect_cache_row& effect : catalog.effects)
+			{
+				carried_by_id.emplace(effect.id, game::carried_effect{.kind = effect.kind, .value = effect.value_min});
+			}
 			bool mastery_range_warned = false; // one warning per load, however many rows are out of range
 			bool binding_range_warned = false; // HB-0502, likewise once per load
 			world.for_each("items", column_list(columns::names), {},
-			               [&catalog, &mastery_range_warned, &binding_range_warned, &options](const live_row& record)
+			               [&catalog, &mastery_range_warned, &binding_range_warned, &options,
+			                &carried_by_id](const live_row& record)
 			{
 				item_cache_row row;
 				row.id = static_cast<std::uint16_t>(cell_int(record, columns::id));
@@ -345,7 +361,18 @@ namespace hb::shared::net
 				row.sell_price = static_cast<std::int32_t>(hb::shared::game::after_city_tax(
 					static_cast<int>(cell_int(record, columns::value)), options.city_tax_percent));
 				row.is_sellable = cell_int(record, columns::is_sellable) != 0 ? 1 : 0;
-				row.max_durability = static_cast<std::uint16_t>(std::max<std::int64_t>(0, cell_int(record, columns::max_durability)));
+				// HB-0840 D12: raised by the type's own durability_percent slots, as the server mints the copy
+				std::vector<game::carried_effect> carried;
+				for (const std::uint16_t effect_id : row.effect_ids)
+				{
+					if (const auto found = carried_by_id.find(effect_id); found != carried_by_id.end())
+					{
+						carried.push_back(found->second);
+					}
+				}
+				const int authored_max =
+					static_cast<int>(std::max<std::int64_t>(0, cell_int(record, columns::max_durability)));
+				row.max_durability = static_cast<std::uint16_t>(game::copy_max_durability(authored_max, carried));
 				row.ammo_sub_type = static_cast<std::uint8_t>(cell_int(record, columns::ammo_sub_type));
 				row.color_id = static_cast<std::uint16_t>(cell_int(record, columns::color_id));
 				row.faction_restriction = static_cast<std::uint8_t>(cell_int(record, columns::faction_restriction));
@@ -412,6 +439,10 @@ namespace hb::shared::net
 				row.required_vit = requirement(columns::required_vit);
 				row.required_int = requirement(columns::required_int);
 				row.required_mag = requirement(columns::required_mag);
+				// HB-0840 G.6: the dice count the server rolls with (CHECK >= 1; a u8 on the wire)
+				row.damage_dice = static_cast<std::uint8_t>(std::clamp<std::int64_t>(
+					cell_int(record, columns::damage_dice), hb::shared::game::single_damage_die,
+					std::numeric_limits<std::uint8_t>::max()));
 				catalog.items.push_back(std::move(row));
 				return true;
 			});
@@ -470,6 +501,64 @@ namespace hb::shared::net
 			});
 			std::sort(rows.begin(), rows.end(), by_id{});
 			return rows;
+		}
+
+		// HB-0840: the affix catalog - the attributes (#2), then the affixes, each naming its attribute and effects
+		// (F.9, G.8) - each sorted by id. A value past its wire width is left out (the world server refuses it too).
+		[[nodiscard]] affix_catalog_cache load_affixes(cache_catalog_reader& world)
+		{
+			namespace game = hb::shared::game;
+			affix_catalog_cache catalog;
+			const auto fits = [](std::int64_t value, std::int64_t low, std::int64_t high)
+			{ return value >= low && value <= high; };
+			using attribute_columns = affix_attribute_columns;
+			world.for_each("affix_attributes", column_list(attribute_columns::names), {},
+			               [&catalog, &fits](const live_row& record)
+			{
+				const std::int64_t id = cell_int(record, attribute_columns::id);
+				const std::int64_t color = cell_int(record, attribute_columns::color_id);
+				if (!fits(id, 1, game::affix_id_max) || !fits(color, 0, game::affix_id_max))
+				{
+					log::warning("cache: affix attribute {} does not fit the attribute row's u16s - left out", id);
+					return true;
+				}
+				affix_attribute_cache_row row;
+				row.id = static_cast<std::uint16_t>(id);
+				row.internal_name = std::string(cell_text(record, attribute_columns::internal_name));
+				row.affix_kind = static_cast<std::uint8_t>(cell_int(record, attribute_columns::affix_kind));
+				row.item_classes = static_cast<std::uint8_t>(cell_int(record, attribute_columns::item_classes));
+				row.color_id = static_cast<std::uint16_t>(color);
+				catalog.attributes.push_back(std::move(row));
+				return true;
+			});
+			using columns = affix_columns;
+			world.for_each("affixes", column_list(columns::names), {}, [&catalog, &fits](const live_row& record)
+			{
+				const std::int64_t id = cell_int(record, columns::id);
+				const std::int64_t attribute_id = cell_int(record, columns::attribute_id);
+				const std::int64_t version = cell_int(record, columns::version);
+				if (!fits(id, 1, game::affix_id_max) || !fits(attribute_id, 1, game::affix_id_max) ||
+				    !fits(version, game::affix_version_first, game::affix_version_max))
+				{
+					log::warning("cache: affix {} does not fit the affixes row's u16 / u8 - left out", id);
+					return true;
+				}
+				affix_cache_row row;
+				row.id = static_cast<std::uint16_t>(id);
+				row.internal_name = std::string(cell_text(record, columns::internal_name));
+				row.attribute_id = static_cast<std::uint16_t>(attribute_id);
+				row.version = static_cast<std::uint8_t>(version);
+				for (std::size_t slot = 0; slot < row.effect_ids.size(); ++slot)
+				{
+					// NULL reads 0: an empty slot (G.8)
+					row.effect_ids[slot] = static_cast<std::uint16_t>(cell_int(record, columns::first_effect_id + slot));
+				}
+				catalog.affixes.push_back(std::move(row));
+				return true;
+			});
+			std::ranges::sort(catalog.attributes, {}, &affix_attribute_cache_row::id);
+			std::ranges::sort(catalog.affixes, {}, &affix_cache_row::id);
+			return catalog;
 		}
 
 		// HB-0794: every map's id and raw internal name (the loc_map key), sorted by id for a stable hash. A row whose
@@ -1421,6 +1510,8 @@ namespace hb::shared::net
 				return serialize_recipes_blob(load_recipes(world));
 			case cache_resource::map_roster:
 				return serialize_map_roster_blob(load_map_roster(world));
+			case cache_resource::affixes:
+				return serialize_affixes_blob(load_affixes(world));
 			case cache_resource::animation:
 			{
 				// an invalid table serializes as nothing: every boot that parses it refuses (HB-0544)
