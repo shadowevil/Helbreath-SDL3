@@ -1463,7 +1463,7 @@ namespace hb::client
 	}
 
 	void fill_pie_sweep(renderer& target, const rect& area, double swept_fraction, int radius,
-	                    const color& fill)
+	                    const color& fill, pie_direction direction)
 	{
 		constexpr double half_turn = 0.5; // a sweep past this is a reflex wedge
 		constexpr double pixel_centre = 0.5; // a pixel is tested at its centre
@@ -1513,7 +1513,8 @@ namespace hb::client
 				bool inside = false;
 				if (col < last)
 				{
-					const double point_x = static_cast<double>(area.x + col) + pixel_centre - centre_x;
+					const double raw_x = static_cast<double>(area.x + col) + pixel_centre - centre_x;
+					const double point_x = direction == pie_direction::counter_clockwise ? -raw_x : raw_x; // mirrored sweep
 					const bool after_start = point_x >= 0.0;                              // cross(up, p)
 					const bool before_hand = point_x * hand_y - point_y * hand_x >= 0.0;  // cross(p, hand)
 					inside = reflex ? (after_start || before_hand) : (after_start && before_hand);

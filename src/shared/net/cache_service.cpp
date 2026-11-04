@@ -454,9 +454,9 @@ namespace hb::shared::net
 				row.damage_dice = static_cast<std::uint8_t>(std::clamp<std::int64_t>(
 					cell_int(record, columns::damage_dice), hb::shared::game::single_damage_die,
 					std::numeric_limits<std::uint8_t>::max()));
-				// HB-0858 W.4: CHECK 0..item_glow_last; anything else travels as none (item_service logs it)
+				// HB-0858 W.4: a glow id 0..item_glow_id_max; anything else travels as none (item_service logs it)
 				const std::int64_t glow = cell_int(record, columns::glow);
-				const bool glow_known = glow >= 0 && glow <= static_cast<std::int64_t>(game::item_glow_last);
+				const bool glow_known = glow >= 0 && glow <= static_cast<std::int64_t>(game::item_glow_id_max);
 				row.glow = static_cast<std::uint8_t>(glow_known ? glow : 0);
 				catalog.items.push_back(std::move(row));
 				return true;

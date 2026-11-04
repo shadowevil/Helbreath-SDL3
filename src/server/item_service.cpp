@@ -47,12 +47,12 @@ namespace hb::server
 			def.item_name = items_columns.text(row, "item_name");
 			def.display_id = static_cast<int>(items_columns.integer(row, "display_id"));
 			def.color_id = static_cast<int>(items_columns.integer(row, "color_id"));
-			// HB-0858 (S.6): the CHECK holds 0..item_glow_last; anything else is logged and read as none
+			// HB-0858 (S.6): a glow id is a u8 (0..item_glow_id_max); anything else is logged and read as none
 			def.glow = static_cast<int>(items_columns.integer(row, "glow"));
-			if (def.glow < 0 || def.glow > static_cast<int>(game::item_glow_last))
+			if (def.glow < 0 || def.glow > game::item_glow_id_max)
 			{
 				m_report.fault("item '{}' has glow {}, outside 0..{} - read as none", def.item_name, def.glow,
-				               static_cast<int>(game::item_glow_last));
+				               game::item_glow_id_max);
 				def.glow = static_cast<int>(game::item_glow::none);
 			}
 			def.is_dyable = items_columns.integer(row, "is_dyable") != 0;

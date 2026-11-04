@@ -1,0 +1,24 @@
+{
+  "id": "HB-0869",
+  "summary": "Special ability aura and sounds, as 1999 (attack/protect aura on the wearer; E35 / E34 / E30)",
+  "status": "in_progress",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    4,
+    2
+  ],
+  "author": "pm",
+  "created": "2026-11-04T16:17:38Z",
+  "updated": "2026-11-04T17:00:45Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [],
+    "relates_to": [
+      "HB-0857"
+    ]
+  },
+  "body": "User 2026-11-04: \"Merian shield is active but did not get the effect it required\" / \"Nor the sound\". Measured in the 1999 source (working/reference/original):\n\n- HGServer/Game.cpp:42604 ActivateSpecialAbilityHandler sets m_sAppr4 bits 0x0010 (types 1-5, weapon abilities) or 0x0020 (types 50-54, armour abilities) and broadcasts to nearby clients; the end of the window clears them.\n- Client/MapData.cpp:1515-1526 / 1656-1666 and Client/Game.cpp:8578-8582: effect type 1 draws m_pEffectSpr[26] (attack aura, 13 frames, loops back to frame 4), type 2 m_pEffectSpr[27] (protect aura, 11 frames, loops back to frame 3), PutTransSprite (additive) at the player's position, every viewer. Sprites 26/27 = effect5.pak entries 3 and 4 (Game.cpp:4066-4069).\n- Client/Game.cpp:27043-27130 sounds: E35 on use (sV1 1), E34 when an ability item is set/worn (sV1 2, type changed), E30 when it becomes ready (DEF_NOTIFY_SPECIALABILITYENABLED).\n\nContract (PM, client <-> server): a u8 `ability_aura` (0 none, 1 attack = kinds 34/35, 2 protect = kinds 36/37) appended after worn_glow on entity_appeared and entity_equipment_updated; on window start and end the server sends entity_equipment_updated to the wearer's viewers and the wearer. Client: draw the aura looping as 1999 on the world sprite (every viewer, own player included), additive, never in UI; sounds E35 on activate, E34 on worn (cause worn, phase cooling or ready), E30 on ready (cause ready / gm_ready), own client only.\n\n**Done when:** in game, activating Merien Shield shows the protect aura on the wearer as seen by itself and another player, Xelima the attack aura, both vanish when the window ends or the item comes off, and the three sounds play.\n\nSource: user report 2026-11-04; source lines above (read 2026-11-04).\n\n**User 2026-11-04 (indicator):** \"The visual for what special activation effect needs to be 25% smaller, and show a timer of minutes then seconds when 60s and under. - Also a tooltip on hover.\" -> the HUD special-ability slot (draw_cooldown_slot, special_ability_indicator): 25% smaller (the user asked, so a render-time scale is allowed; nearest neighbour or high-sharpness only, marked scale-ok); a countdown text on the slot in minutes while above 60 s, seconds at 60 s and under; a hover tooltip (item name, state, time left, what the ability does).\n\n**User 2026-11-04:** \"The timer pi-scrim on the visual special activation effect should go the opposite direction it is now.\" -> reverse the cooldown slot's pie veil sweep.\n\n**User 2026-11-04:** \"the merien and other glowing effects need to be light sources\" -> worn glows (red / green / blue) and the active aura light the world in their colour, brightness following the pulse.\n\n**Round 2, 2026-11-04:** aura pivots set to 1999 effect5 sprites 3/4 (were all zero). In-game test: aura present/absent on both clients, relog and expiry correct, E35/E30 verified; failed: no light from glow or aura at night, first equip after login silent (E34), HUD tooltip shows the raw name. User ruling: \"Effect lighting is done through data\" (effects.json light block, e.g. arcane_burst {threshold 0.5, gain 1.4}).\n\n**User ruling, 2026-11-04 (glow light):** \"We can author a new json which is specific for items like Merien, Xelima and future others.\" -> data/item_lights.json in items.hba, keyed by item id; the code-built glow light is removed. Aura light now from effects.json light blocks (threshold 0.5, gain 1.4) via the effect light route.\n"
+}

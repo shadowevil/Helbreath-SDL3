@@ -541,6 +541,11 @@ namespace hb::client
 						const bool is_creature = appeared->kind == hb::shared::net::entity_kind::creature;
 						remote_entity& remote = m_remote_entities[appeared->object_id];
 						remote.is_creature = is_creature;
+						if (remote.ability_aura != appeared->ability_aura)
+						{
+							remote.ability_aura = appeared->ability_aura;
+							remote.ability_aura_since = std::chrono::steady_clock::now();
+						}
 						if (is_creature)
 						{
 							// the registry builds the shared creature for this art
@@ -687,9 +692,23 @@ namespace hb::client
 					if (const auto changed = hb::shared::net::entity_equipment_updated::deserialize(incoming))
 					{
 						// a visible player equipped/unequipped: override its cached worn overlay (full replace)
+						if (changed->object_id == m_player.id())
+						{
+							// HB-0869: the own aura rides the wearer's own copy (the own gear is the inventory's)
+							if (m_player_ability_aura != changed->ability_aura)
+							{
+								m_player_ability_aura = changed->ability_aura;
+								m_player_ability_aura_since = std::chrono::steady_clock::now();
+							}
+						}
 						const auto found = m_remote_entities.find(changed->object_id);
 						if (found != m_remote_entities.end())
 						{
+							if (found->second.ability_aura != changed->ability_aura)
+							{
+								found->second.ability_aura = changed->ability_aura;
+								found->second.ability_aura_since = std::chrono::steady_clock::now();
+							}
 							found->second.worn = worn_to_panel_items(changed->worn, changed->worn_glow);
 							found->second.worn_set_visual = changed->worn_set_visual;
 #ifdef DEF_CLAUDE_TESTING

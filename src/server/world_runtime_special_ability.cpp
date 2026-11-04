@@ -173,6 +173,8 @@ namespace hb::server
 			return;
 		}
 		session.special_items_stale = false;
+		const bool restored = session.ability_state_restored; // an entry or a reload re-sends; an equip is `worn`
+		session.ability_state_restored = false;
 		for (const std::uint32_t item_id : session.ability_items_shed)
 		{
 			send_action_notice(session, hb::shared::net::notice_code::special_item_unequipped, item_id);
@@ -248,7 +250,10 @@ namespace hb::server
 			session.ability_active_until = 0.0;
 		}
 		session.ability_ready_announced = session.ability_active_until == 0.0 && now >= session.ability_ready_at;
-		send_special_ability_state(session, hb::shared::net::special_ability_cause::worn, now);
+		send_special_ability_state(session,
+		                           restored ? hb::shared::net::special_ability_cause::restored
+		                                    : hb::shared::net::special_ability_cause::worn,
+		                           now);
 	}
 
 	void world_runtime::sweep_special_abilities(double now)
@@ -369,6 +374,23 @@ namespace hb::server
 			}
 		}
 		session.conn.queue_message(state.serialize());
+		refresh_ability_aura(session, now); // HB-0869: the window's start or end shows on the wearer and its viewers
+	}
+
+	std::uint8_t world_runtime::ability_aura_of(const client_session& session, double now)
+	{
+		namespace net = hb::shared::net;
+		if (special_ability_active(session, game::item_effect::ability_half_health_strike, now) ||
+		    special_ability_active(session, game::item_effect::ability_status_on_hit, now))
+		{
+			return static_cast<std::uint8_t>(net::special_ability_aura::attack);
+		}
+		if (special_ability_active(session, game::item_effect::ability_break_attacker_weapon, now) ||
+		    special_ability_active(session, game::item_effect::ability_untouchable, now))
+		{
+			return static_cast<std::uint8_t>(net::special_ability_aura::protect);
+		}
+		return static_cast<std::uint8_t>(net::special_ability_aura::none);
 	}
 
 	bool world_runtime::make_special_ability_ready(client_session& session, double now)
@@ -451,6 +473,7 @@ namespace hb::server
 		session.ability_active_until = 0.0;
 		session.ability_ready_at = 0.0;
 		session.ability_ready_announced = false;
+		session.ability_state_restored = true; // the entry's first settle tells it as restored, not worn (HB-0869)
 		if (!stored.has_value())
 		{
 			return; // never used: ready

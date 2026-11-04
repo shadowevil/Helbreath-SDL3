@@ -10,7 +10,9 @@
 - New GM command `/reset stat|mastery|profession|level`, for yourself or `--player Name`.
 - Xelima blows take at least half your foe's health, Medusa paralyzes, Ice Elemental chills, the Merien Shield makes you untouchable by other players, and the Merien Plate breaks the weapon of whoever strikes you.
 - Blood weapons hit hard but cut your maximum health by a fifth; Demon Slayer deals 20% more to demons; Dark Executor is stronger at night and Lighting Blade by day; Storm Bringer reaches four tiles with a whirlwind swing.
-- Special weapons and armour glow red, green or blue on your character.
+- Special weapons and armour glow red, green or blue on your character, and the glow lights up the ground around you at night.
+- Activating an ability wraps you in an aura and plays its sound, and everyone nearby sees it. Weapons get an attack aura and Merien armour a protect aura, and the aura lights the area too.
+- The ability slot is smaller and counts down in minutes, then seconds. Hover over it for the item, its state and what it does.
 - Health stops regenerating for 3 seconds after you deal or take damage, then picks up where it left off; mana and stamina keep regenerating.
 
 **Changed**

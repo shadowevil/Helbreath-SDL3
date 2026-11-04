@@ -131,6 +131,7 @@
     <ClCompile Include="item_art.cpp" />
     <ClCompile Include="object_tint.cpp" />
     <ClCompile Include="doll_layout.cpp" />
+    <ClCompile Include="item_glows.cpp" />
     <ClCompile Include="item_catalog.cpp" />
     <ClCompile Include="tint_recolor.cpp" />
     <ClCompile Include="item_hitmask.cpp" />
@@ -396,6 +397,7 @@
     <ClInclude Include="item_art.h" />
     <ClInclude Include="object_tint.h" />
     <ClInclude Include="doll_layout.h" />
+    <ClInclude Include="item_glows.h" />
     <ClInclude Include="item_catalog.h" />
     <ClInclude Include="tint_recolor.h" />
     <ClInclude Include="item_hitmask.h" />

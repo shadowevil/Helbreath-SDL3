@@ -5841,7 +5841,8 @@ namespace hb::shared::net
 		writer.write_u32(summon_remaining_ms);
 		writer.write_u8(worn_set_visual); // appended (HB-0465): the persistent set visual
 		writer.write_u8(gm_mode);         // appended (HB-0479)
-		write_worn_glow(writer, worn_glow); // appended last (HB-0858)
+		write_worn_glow(writer, worn_glow); // appended (HB-0858)
+		writer.write_u8(ability_aura);      // appended last (HB-0869)
 		return writer.take();
 	}
 
@@ -5879,6 +5880,7 @@ namespace hb::shared::net
 			value.worn_set_visual = reader.read_u8();
 			value.gm_mode = reader.read_u8();
 			read_worn_glow(reader, value.worn_glow);
+			value.ability_aura = reader.read_u8();
 		});
 	}
 
@@ -5941,7 +5943,8 @@ namespace hb::shared::net
 		writer.write_u32(object_id);
 		write_worn(writer, worn);
 		writer.write_u8(worn_set_visual); // appended (HB-0465)
-		write_worn_glow(writer, worn_glow); // appended last (HB-0858)
+		write_worn_glow(writer, worn_glow); // appended (HB-0858)
+		writer.write_u8(ability_aura);      // appended last (HB-0869)
 		return writer.take();
 	}
 
@@ -5953,6 +5956,7 @@ namespace hb::shared::net
 			read_worn(reader, value.worn);
 			value.worn_set_visual = reader.read_u8();
 			read_worn_glow(reader, value.worn_glow);
+			value.ability_aura = reader.read_u8();
 		});
 	}
 

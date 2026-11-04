@@ -879,9 +879,9 @@ namespace hb::shared::schema::models
 				// The item's own fixed tint: an appearance_colors id of usage `item`; 0 = the art as drawn (HB-0450). Not a
 				// foreign key: 0 is a real state no row can hold, and the usage is implied. The server refuses boot on a bad id.
 				t.integer("color_id").defaults("0").check("color_id >= 0");
-				// The worn piece's world-sprite pulse, game::item_glow: 0 none, 1 red, 2 green, 3 blue (HB-0856).
-				t.small_unsigned("glow").defaults("0").check(
-					std::format("glow BETWEEN 0 AND {}", static_cast<int>(game::item_glow_last)));
+				// The worn piece's world-sprite pulse: a glow id defined by the client's item_glows.json (1 red, 2 green,
+				// 3 blue today); 0 none (HB-0856). The CHECK bounds only the u8 wire width, not the meaning.
+				t.small_unsigned("glow").defaults("0").check(std::format("glow BETWEEN 0 AND {}", static_cast<int>(game::item_glow_id_max)));
 				t.integer("equip_position").defaults("0");
 				t.integer("material_type").defaults("0");
 				t.integer("item_type").defaults("0");

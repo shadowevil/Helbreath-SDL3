@@ -7,6 +7,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <string>
 
 // HB-0857: the worn special-ability item's timer. It keeps the server's last state as an ABSOLUTE deadline (the
 // message carries a remaining time; no periodic refresh follows) and draws the kit cooldown slot above the action bar.
@@ -35,6 +36,10 @@ namespace hb::client
 		// Draws the slot with its top edge `bottom_gap` above `bar_top` and centred in the output width.
 		void render(renderer& target, screen_context& ctx, int bar_top, int wearer_sex);
 
+		// HB-0869: the hover tooltip - item name, state, time left and the ability's effect line - drawn last, over
+		// the HUD, while the cursor is on the slot drawn by the latest render().
+		void render_tooltip(renderer& target, screen_context& ctx) const;
+
 	private:
 		hb::shared::net::special_ability_phase m_phase = hb::shared::net::special_ability_phase::none;
 		std::uint16_t m_item_id = 0;
@@ -42,6 +47,10 @@ namespace hb::client
 		std::chrono::steady_clock::time_point m_deadline{};
 		double m_span_seconds = 0.0;
 		panel_item m_icon{}; // the item's look for the slot, filled once its cache row is known
+		int m_countdown_value = -1;         // the figure m_countdown_text was built for (-1 = none yet)
+		bool m_countdown_minutes = false;   // and its unit
+		std::string m_countdown_text;       // rebuilt only when either changes
+		rect m_box{};      // where the latest render() drew the slot (the hover test); empty before the first
 	};
 
 } // namespace hb::client

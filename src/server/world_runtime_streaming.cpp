@@ -84,11 +84,13 @@ namespace hb::server
 			// Players carry their worn equipment; the dead flag lets an observer arriving after the kill see a corpse.
 			if (kind == hb::shared::net::entity_kind::player)
 			{
-				if (const client_session* owner = find_session(subject_id))
+				if (client_session* owner = find_session(subject_id))
 				{
 					message.dead = owner->dead ? 1 : 0;
 					message.worn = build_worn(*owner);
 					message.worn_glow = build_worn_glow(*owner); // HB-0858 W.5
+					message.ability_aura = ability_aura_of(*owner, m_now_seconds); // HB-0869
+					owner->ability_aura_sent = message.ability_aura; // a viewer now holds it, so its end must be broadcast
 					message.worn_set_visual = static_cast<std::uint8_t>(worn_set_bonus(*owner).persistent_visual);
 					message.gm_mode = announced_gm_mode(*owner);
 				}
@@ -737,8 +739,45 @@ namespace hb::server
 		message.worn = build_worn(player);
 		message.worn_glow = build_worn_glow(player); // HB-0858 W.5
 		message.worn_set_visual = static_cast<std::uint8_t>(worn_set_bonus(player).persistent_visual);
+		message.ability_aura = ability_aura_of(player, m_now_seconds); // HB-0869
+		player.ability_aura_sent = message.ability_aura;
 		// Observers only: the changer gets the authoritative inventory_update instead.
 		broadcast_to_observers_of(player.entity.id(), message.serialize(), false);
+	}
+
+	void world_runtime::refresh_ability_aura(client_session& session, double now)
+	{
+		const std::uint8_t aura = ability_aura_of(session, now);
+		if (!session.entered || aura == session.ability_aura_sent)
+		{
+			return;
+		}
+		session.ability_aura_sent = aura;
+		// The wearer's own client draws the aura too, so it is included (unlike a worn change)
+		broadcast_to_observers_of(session.entity.id(), ability_aura_message(session, aura).serialize(), true);
+	}
+
+	void world_runtime::resend_own_ability_aura(client_session& session, double now)
+	{
+		const std::uint8_t aura = ability_aura_of(session, now);
+		if (aura == 0)
+		{
+			return;
+		}
+		session.ability_aura_sent = aura;
+		session.conn.queue_message(ability_aura_message(session, aura).serialize());
+	}
+
+	hb::shared::net::entity_equipment_updated world_runtime::ability_aura_message(const client_session& session,
+	                                                                              std::uint8_t aura) const
+	{
+		hb::shared::net::entity_equipment_updated message;
+		message.object_id = session.entity.id();
+		message.worn = build_worn(session);
+		message.worn_glow = build_worn_glow(session);
+		message.worn_set_visual = static_cast<std::uint8_t>(worn_set_bonus(session).persistent_visual);
+		message.ability_aura = aura;
+		return message;
 	}
 
 	void world_runtime::broadcast_entity_hp(client_session& subject)

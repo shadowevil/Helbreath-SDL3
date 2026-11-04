@@ -4,6 +4,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <string_view>
 #include <utility>
@@ -391,8 +392,9 @@ namespace hb::shared::game
 		green = 2,
 		blue = 3,
 	};
-	// The last glow: the schema's items.glow CHECK reads its upper bound from here.
-	inline constexpr item_glow item_glow_last = item_glow::blue;
+	// items.glow is a glow id keyed in the client's item_glows.json: the enum names only the first ids, and any u8 is
+	// valid (it rides the wire as one byte). The schema's CHECK upper bound and the server's range check read this.
+	inline constexpr int item_glow_id_max = std::numeric_limits<std::uint8_t>::max();
 
 	// The named item_effects columns of one row (HB-0665); NULL reads as 0. The kind decides which are used.
 	struct effect_named_values

@@ -484,6 +484,8 @@ namespace hb::client
 		m_camera.end_slide();
 		m_spell_cooldowns.clear(); // the server's cooldowns live on the session: a fresh entry starts with none
 		m_remote_entities.clear();
+		m_player_ability_aura = 0; // HB-0869: the server resends the own aura with the new map
+		m_player_ability_aura_since = {};
 		m_pets.clear(); // re-sent with their owners on the new map
 		m_critical_static.clear(); // its strikes were between bodies on the map being left
 		m_arrow_shots.clear();     // ...and so were the arrows still in the air
@@ -590,6 +592,8 @@ namespace hb::client
 		m_teleport_smoke.set_hovered_tile(false, 0, 0);
 		m_teleport_smoke.invalidate();
 		m_remote_entities.clear();
+		m_player_ability_aura = 0; // HB-0869: as the map-entry reset above
+		m_player_ability_aura_since = {};
 		m_pets.clear();
 		m_ground_items.clear();
 		m_tap_marker.clear(); // its rings lay on the map just left (HB-0400)
@@ -2756,6 +2760,7 @@ namespace hb::client
 				// A TREATED BODY'S OWN LIGHT - berserk shining through the night. Declared here with every other
 				// emitter so the light layer below draws it like a lamp (see gather_status_lights).
 				gather_status_lights(extra_seconds);
+				gather_worn_glow_lights(extra_seconds); // HB-0869: worn glows and the ability aura
 				gather_pet_lights(extra_seconds); // a lit pet's pool under it (HB-0437)
 				// HB-0365: a critical strike's crackle lights the ground under its path, at the bodies' live feet
 				m_critical_static.begin_frame_counts();
@@ -2819,6 +2824,15 @@ namespace hb::client
 #ifdef DEF_CLAUDE_TESTING
 						++m_last_lit_effects;
 #endif
+					}
+				}
+				// HB-0869: the wearers' ability auras, lit by their effects.json blocks like any effect
+				for (std::size_t index = 0; index < m_ability_auras.world_sprite_count(); ++index)
+				{
+					light_emitter emitter;
+					if (m_ability_auras.world_sprite_light(index, emitter))
+					{
+						m_lights.push(emitter);
 					}
 				}
 				// the same for a live SPELL layer: spell_player owns its own instances, and its layers are
@@ -3188,6 +3202,8 @@ namespace hb::client
 				                  depth_view_tile_y);
 				draw_layer_lights(target, m_spells, effect_player::light_tier::spill, depth_lit_wanted,
 				                  depth_view_tile_y);
+				draw_layer_lights(target, m_ability_auras, effect_player::light_tier::spill, depth_lit_wanted,
+				                  depth_view_tile_y);
 				// Every contributor above is an emitter in the one field (lighting-rework.md 1a), drawn additively.
 				// The screen and max blends are dormant, kept for the field's possible merge (spells.md 4.79).
 				target.end_light_layer();
@@ -3232,6 +3248,8 @@ namespace hb::client
 					draw_layer_lights(target, m_effects, effect_player::light_tier::core, depth_lit_wanted,
 					                  depth_view_tile_y);
 					draw_layer_lights(target, m_spells, effect_player::light_tier::core, depth_lit_wanted,
+					                  depth_view_tile_y);
+					draw_layer_lights(target, m_ability_auras, effect_player::light_tier::core, depth_lit_wanted,
 					                  depth_view_tile_y);
 					// Every channel's core: only what its intensity puts past 1.0.
 					for (const light_emitter& emitter : m_lights.emitters())
@@ -3707,6 +3725,7 @@ namespace hb::client
 			// the status icon row's own tooltip, for the same reason and after the same modals: the row sits
 			// against the bottom of the view, which is precisely where the bar would paint over it.
 			m_status_icons.render_tooltip(target, m_status_icon_hover);
+			m_special_ability.render_tooltip(target, m_context); // HB-0869
 			// the stamina / hunger read-out (HB-0560: it drew beneath the modals), last for the same reason
 			draw_hint_tooltip(target, m_context.font_general, m_hud_vital_hint, m_context.mouse_x, m_context.mouse_y,
 			                  m_context.target.ui_width(), native_height);

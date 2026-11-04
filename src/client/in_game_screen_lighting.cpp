@@ -2,10 +2,12 @@
 #include "ui_colors.h"
 
 #include "angles.h"
+#include "content_cache.h" // item_of (the worn glow lights)
 #include "entity_renderer.h"
 #include "fireflies.h"
 #include "graphics_settings.h"
 #include "light_emitters.h" // object-mounted lights (lamp posts, wall torches) from light_emitters.json
+#include "item_glows.h"
 #include "renderer.h"
 #include "sprite.h"
 
@@ -14,6 +16,7 @@
 #include "shared/util/log.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
@@ -617,6 +620,95 @@ namespace hb::client
 		// the local body is never a retired corpse - it holds its dying pose until the revive warp
 		push_status_light(m_player, true, m_player_status_fade, entity_opaque_alpha);
 		push_status_light(m_player, true, m_player_status_veil_fade, entity_opaque_alpha);
+	}
+
+	void in_game_screen::gather_worn_glow_lights(double extra_seconds)
+	{
+		// HB-0869: a worn glow (Merien, Xelima, Medusa, Ice) throws the light its items.hba data/item_glows.json entry
+		// authors (colour, radius, strength, height, whether it follows the pulse); a glow with no entry gives none.
+		// The ability aura queues its sprite for the light layer (its light is the effect's own effects.json block).
+		// Soft, unshadowed, compared at the foot row like a treated body's light.
+		constexpr std::size_t max_worn_glows = 8; // distinct glows one wearer's gear can carry
+		m_ability_auras.begin_frame();
+		const auto push_light = [&](const game::entity& subject, const item_glows::glow_light& light)
+		{
+			const world_point foot = entity_render_center(subject, extra_seconds, tile_pixels);
+			light_emitter emitter;
+			emitter.world_x = foot.x;
+			emitter.world_y = foot.y - light.height;
+			emitter.radius = light.radius;
+			emitter.radius_y = light.radius * light_ground_iso_ratio;
+			emitter.depth_row_override = foot.y / tile_pixels;
+			emitter.depth_tile_y = subject.tile_y();
+			emitter.depth_tile_x = subject.tile_x();
+			emitter.shape = light_shape::radial;
+			emitter.tint = light.tint;
+			emitter.intensity = light.intensity;
+			emitter.produces_shadows = false;
+			emitter.occludable = true;
+			emitter.weather_dimmed = false;
+			emitter.hard_edged = false;
+			m_lights.push(emitter);
+		};
+		const auto light_wearer = [&](const game::entity& subject, std::span<const panel_item> worn, std::uint8_t aura,
+		                                  std::chrono::steady_clock::time_point since, std::uint8_t fade_alpha)
+		{
+			if (fade_alpha == 0)
+			{
+				return; // an invisible (veiled) wearer shows no glow light and no aura, as the body does
+			}
+			const float fade = static_cast<float>(fade_alpha) / entity_opaque_alpha;
+			// one light per distinct glow the wearer carries (two Merien pieces are one glow)
+			std::array<std::uint8_t, max_worn_glows> seen{};
+			std::size_t seen_count = 0;
+			for (const panel_item& piece : worn)
+			{
+				const hb::shared::net::item_cache_row* definition =
+					piece.item_id > 0 ? m_context.content.item_of(static_cast<std::uint16_t>(piece.item_id)) : nullptr;
+				const std::uint8_t glow_id = definition != nullptr ? definition->glow : piece.glow;
+				const item_glows::item_glow* glow = item_glows::find(glow_id);
+				if (glow == nullptr || !glow->light.present ||
+				    std::find(seen.begin(), seen.begin() + seen_count, glow_id) != seen.begin() + seen_count ||
+				    seen_count == seen.size())
+				{
+					continue;
+				}
+				seen[seen_count++] = glow_id;
+				item_glows::glow_light light = glow->light;
+				if (light.follows_pulse)
+				{
+					light.intensity *= static_cast<float>(item_glows::pulse_fraction_now(glow->pulse));
+				}
+				light.intensity *= fade;
+				push_light(subject, light);
+			}
+			// the aura: its sprite and its effects.json light go through m_ability_auras (a lit sheet only)
+			const ability_aura_sheet* sheet = ability_aura_sheet_of(aura);
+			if (sheet != nullptr && sheet->art != nullptr && sheet->lit)
+			{
+				const auto since_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+					std::chrono::steady_clock::now() - since).count();
+				const world_point foot = entity_render_center(subject, extra_seconds, tile_pixels);
+				// a lit aura draws in the light layer's spill pass, over bodies rather than depth-sorted with them
+				// (accepted, as for every other lit effect)
+				m_ability_auras.add({sheet->key,
+				                     sheet->art->frame_start + ability_aura_frame(aura, since_ms, sheet->art->frame_count),
+				                     foot.x, foot.y, fade_alpha});
+			}
+		};
+		for (const auto& remote : m_remote_entities)
+		{
+			if (remote.second.sim != nullptr && !remote.second.is_creature && !remote.second.dead)
+			{
+				light_wearer(*remote.second.sim, remote.second.worn, remote.second.ability_aura,
+				            remote.second.ability_aura_since, status_body_alpha_of(remote.second.status_veil_fade));
+			}
+		}
+		if (!m_player_dead)
+		{
+			light_wearer(m_player, m_equipped_items, m_player_ability_aura, m_player_ability_aura_since,
+			            status_body_alpha_of(m_player_status_veil_fade));
+		}
 	}
 
 	void in_game_screen::gather_firefly_lights(double extra_seconds)

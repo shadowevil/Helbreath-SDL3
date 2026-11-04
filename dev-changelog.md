@@ -19,6 +19,7 @@
 **Added**
 - Item effects 34-42 (HB-0857 to HB-0863): half-health strike, status on hit, untouchable, attacker weapon break, Blood max-HP cut, day / night damage bonus, creature-category damage percent, melee reach; a startup check refuses bad rows. Melee and arrow apply them in the E.11 order; a shot a full Arrow Protection ward stops counts as refused (no floor, status or break).
 - Special ability timeline: request 0x0247 and state 0x0248 (worn -> cooling 1200 s -> ready -> active 60 s -> expired), requests closer than 250 ms dropped, a 1 s sweep, notices 80-84. One ability item worn at a time: a second is refused (notice 83), extras move to the bag at entry or a content reload (notice 84); the starter equip follows the same rule.
+- HB-0869: a trailing u8 `ability_aura` (0 none, 1 attack, 2 protect) on `entity_appeared` / `entity_equipment_updated`, sent to viewers and the wearer when a window starts or ends, re-sent to the wearer at login and warp; new state cause 7 `restored` for an entry or reload resend; `items.glow` widened to a glow id 0-255 (`item_glow_id_max`, model CHECK too).
 - `items.glow` on the item cache, `worn_glow` appended to `entity_appeared` / `entity_equipment_updated`, creature categories on the creatures cache, effect cache rows 20 -> 26 bytes (`cooldown_ms`, `creature_category_id`).
 - GM command `/abilityready [--player Name]` (chat command id 17); it clears both the active window and the cooldown, worn or not (HB-0868).
 - The special ability timer belongs to the character and persists in `hb_gamedata.special_ability_timers` (Unix ms): read at entry, written on activation, deleted by `/abilityready`. Equip, swap and entry never start or restart the cooldown, offline time counts, and a stored row is capped to the worn effect's lifetime and cooldown (HB-0868).
@@ -26,7 +27,7 @@
 - A broken worn ability item holds the one-ability slot and its request answers notice 7; boot refuses a kind 35 or 41 effect with value below 1; ticket numbers in comments fixed (Blood HB-0863, day/night HB-0860) (HB-0867).
 - GM `/reset <stat|mastery|profession|level> [--player Name]` (chat command 18, HB-0866): one `world_runtime::gm_reset` undoes one kind of progress in one atomic unit and re-sends the matching packets. stat = every stat 10, every earned point unspent; mastery = all 0; profession = all unlearned (an active brew is interrupted); level = level 1, 0 exp and the stat reset.
 - Max-pool weight maps (`combat.max_hp`, `max_mp`, `max_sp`, and `hit.dodge`, which shares the term list) accept a flat `base` term added before flooring (default 0); the max_sp default gains `base: 9`, so level 1 with every stat 10 has 22 max SP, as 1999 (HB-0865). `worldserver.json` regenerated.
-- World self-tests `self_test_special_items_wire` and `self_test_special_items` (E.1-E.12, S.6); the ranged, GM-mode and affix wire tests take the new row sizes. World self-test PASSED 3896/3896 (with the HB-0865 / 0866 / 0867 / 0868 checks).
+- World self-tests `self_test_special_items_wire` and `self_test_special_items` (E.1-E.12, S.6); the ranged, GM-mode and affix wire tests take the new row sizes. World self-test PASSED 3899/3899 (with the HB-0865 / 0866 / 0867 / 0868 checks).
 - HP regen's countdown freezes for `combat.regen.hp.combat_pause_seconds` (3 s) after dealing or taking damage, damage over time included, then resumes where it stopped (HB-0852). Combat state is set in the two `apply_health_delta` overloads; an id-only source resolves to a player only below `creature_guid_base`, and `other` deliveries (potion, GM heal, debug kill) never count. MP and SP never pause.
 
 **Changed**
@@ -45,6 +46,10 @@
 - Melee reach from effect kind 42 in `attack_in_reach`; a swing effect named by an items.json display's `effect` field (display 274 `storm_blade`).
 - Tooltip lines for kinds 34-42, an "On activate" lead and the ability cooldown; 13 new lang keys.
 - The worn-item feed line follows the state's phase (cooling / ready / active), since the stored timer can enter in any of them (HB-0868).
+- HB-0869, the 1999 special-ability aura: attack (kinds 34/35) or protect (36/37) drawn on every wearer as every viewer sees it, own player included. It reuses the energy_ball_4 / energy_ball_5 sheets (1999 effect5 sprites 3/4, pivots now the 1999 values; they were all zero), steps every 100 ms and loops from frame 4 / 3. The light comes from `light` blocks on the effects.json records `special_ability_attack_aura` / `special_ability_protect_aura` through the effect light layer; an invisible or veiled wearer shows neither.
+- Sounds as 1999: E35 on activate, E34 on a real equip only (cause `worn`, never `restored`), E30 on ready.
+- Worn glows are authored in a new `data/item_glows.json` (items.hba), keyed by glow id: tint, pulse (peak 25, 40 ms step, full level 31) and a `light` block (tint, radius, intensity, height, follows_pulse). The code constants are gone; an unknown glow id draws nothing and warns once.
+- Ability indicator: 25% smaller (27 px), a countdown ("19m", then "45s" at 60 s and under), a hover tooltip (name, state, time left, effect line), and the pie veil reversed. `fill_pie_sweep` gains a `pie_direction`, and `draw_cooldown_slot` a countdown.
 
 **Fixed**
 - Spamming a spell from a hotkey or the spell book sends one arm request until the first one is wound up: `arm_spell` returns early while `cast_request_in_flight()`, with a 1.5 s answer window (`cast_arm_answer_seconds`) (HB-0851). Measured in game: 15 presses in 0.5 s and 15 book clicks in 0.5 s each sent one `spell_arm_request`.

@@ -111,6 +111,24 @@ namespace hb::server
 		          updated_back->worn_glow == updated.worn_glow && updated_back->worn.size() == updated.worn.size(),
 		      "special items wire: entity_appeared and entity_equipment_updated round-trip worn_glow");
 
+		// HB-0869: ability_aura is the last byte of both, after worn_glow
+		appeared.ability_aura = static_cast<std::uint8_t>(net::special_ability_aura::protect);
+		updated.ability_aura = static_cast<std::uint8_t>(net::special_ability_aura::attack);
+		const net::message appeared_wire = appeared.serialize();
+		const net::message updated_wire = updated.serialize();
+		const auto appeared_aura = net::entity_appeared::deserialize(appeared_wire);
+		const auto updated_aura = net::entity_equipment_updated::deserialize(updated_wire);
+		net::message appeared_short = appeared_wire;
+		appeared_short.payload.pop_back();
+		net::message updated_short = updated_wire;
+		updated_short.payload.pop_back();
+		check(appeared_aura.has_value() && appeared_aura->ability_aura == 2 && appeared_wire.payload.back() == 2 &&
+		          updated_aura.has_value() && updated_aura->ability_aura == 1 && updated_wire.payload.back() == 1 &&
+		          !net::entity_appeared::deserialize(appeared_short).has_value() &&
+		          !net::entity_equipment_updated::deserialize(updated_short).has_value(),
+		      "special items wire: ability_aura rides last on entity_appeared and entity_equipment_updated, round-trips, and "
+		      "a missing byte is refused");
+
 		// W.6: the creatures blob's trailing category section; the template parse still reads the rows
 		const std::vector<net::creature_cache_row> creatures = {
 			net::creature_cache_row{.id = demon_id, .display_id = demon_display, .internal_name = "demon", .walk_ms = 0}};
@@ -495,7 +513,7 @@ namespace hb::server
 		mark = mark_of(wearer);
 		sim.settle_special_items(wearer, entry_now);
 		const std::vector<net::special_ability_state> reentered = states_since(wearer, mark);
-		check(cooling_restored && reentered.size() == 1 && reentered[0].cause == net::special_ability_cause::worn &&
+		check(cooling_restored && reentered.size() == 1 && reentered[0].cause == net::special_ability_cause::restored &&
 		          reentered[0].phase == net::special_ability_phase::cooling &&
 		          std::llabs(static_cast<std::int64_t>(reentered[0].remaining_ms) -
 		                     (std::llround(saved_left * units::milliseconds_per_second) - offline_ms)) <= 1,
@@ -878,7 +896,46 @@ namespace hb::server
 		give(foe, durable_guid, durable, location_equipped);
 		sim.apply_ability_weapon_break(foe, wearer, at);
 		const bool durable_kept = held(foe, durable_guid).location == location_equipped;
+		// HB-0869: the aura follows the live window - protect (2) on a protect ability, attack (1) on a strike, 0 off
+		constexpr auto aura_attack = static_cast<std::uint8_t>(net::special_ability_aura::attack);
+		constexpr auto aura_protect = static_cast<std::uint8_t>(net::special_ability_aura::protect);
+		const std::uint8_t protect_aura = world_runtime::ability_aura_of(wearer, at);
 		switch_off(wearer);
+		const std::uint8_t off_aura = world_runtime::ability_aura_of(wearer, at);
+		switch_on(wearer, strike_effect_id, game::item_effect::ability_half_health_strike, at);
+		const std::uint8_t attack_aura = world_runtime::ability_aura_of(wearer, at);
+		switch_off(wearer);
+		check(protect_aura == aura_protect && off_aura == 0 && attack_aura == aura_attack,
+		      std::format("special items HB-0869: the aura is protect (2) while a protect window is active, 0 after it ends, "
+		                  "attack (1) for a strike ({} / {} / {})",
+		                  protect_aura, off_aura, attack_aura));
+		// HB-0869: entering with a live window tells the wearer its aura, and the expiry then tells it 0
+		const auto auras_since = [](const client_session& session, std::size_t since)
+		{
+			std::vector<std::uint8_t> auras;
+			for (const net::message& sent : self_test_queued_messages(session, since))
+			{
+				if (const auto updated_message = net::entity_equipment_updated::deserialize(sent))
+				{
+					auras.push_back(updated_message->ability_aura);
+				}
+			}
+			return auras;
+		};
+		switch_on(wearer, strike_effect_id, game::item_effect::ability_half_health_strike, at);
+		wearer.ability_aura_sent = 0;
+		mark = mark_of(wearer);
+		sim.resend_own_ability_aura(wearer, at);
+		const std::vector<std::uint8_t> entry_auras = auras_since(wearer, mark);
+		mark = mark_of(wearer);
+		sim.sweep_special_ability(wearer, at + lifetime_seconds + 1.0);
+		const std::vector<std::uint8_t> expiry_auras = auras_since(wearer, mark);
+		switch_off(wearer);
+		wearer.ability_aura_sent = 0;
+		check(entry_auras == std::vector<std::uint8_t>{aura_attack} && expiry_auras == std::vector<std::uint8_t>{0},
+		      std::format("special items HB-0869: the wearer's entry copy carries the live aura (1) and the expiry sends "
+		                  "aura 0 ({} / {} messages)",
+		                  entry_auras.size(), expiry_auras.size()));
 		check(sword_broke && durable_kept,
 		      "special items E.5: the struck wearer's ability breaks the weapon and unequips it; max durability 0 is kept");
 

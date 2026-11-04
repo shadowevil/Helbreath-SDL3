@@ -478,7 +478,12 @@ namespace hb::client
 				static_cast<int>(entity_opaque_alpha));
 			push_status_auras(*remote.second.sim, !remote.second.is_creature, remote.second.statuses,
 			                  remote.second.dead ? corpse_draw_band : live_draw_band, fade_alpha, extra_seconds, items);
+			push_ability_aura(*remote.second.sim, remote.second.ability_aura, remote.second.ability_aura_since,
+			                  remote.second.dead ? corpse_draw_band : live_draw_band, fade_alpha, items);
 		}
+		push_ability_aura(m_player, m_player_ability_aura, m_player_ability_aura_since,
+		                  m_player_dead ? corpse_draw_band : live_draw_band,
+		                  status_body_alpha_of(m_player_status_veil_fade), items);
 		push_status_auras(m_player, true, m_player_statuses, m_player_dead ? corpse_draw_band : live_draw_band,
 		                  status_body_alpha_of(m_player_status_veil_fade), extra_seconds, items);
 		m_puffs.end_frame();

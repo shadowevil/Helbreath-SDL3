@@ -339,6 +339,9 @@
     <ClCompile Include="doll_layout.cpp">
       <Filter>helbreath\content\items</Filter>
     </ClCompile>
+    <ClCompile Include="item_glows.cpp">
+      <Filter>helbreath\content\items</Filter>
+    </ClCompile>
     <ClCompile Include="item_catalog.cpp">
       <Filter>helbreath\content\items</Filter>
     </ClCompile>
@@ -1061,6 +1064,9 @@
       <Filter>engine\sprites</Filter>
     </ClInclude>
     <ClInclude Include="doll_layout.h">
+      <Filter>helbreath\content\items</Filter>
+    </ClInclude>
+    <ClInclude Include="item_glows.h">
       <Filter>helbreath\content\items</Filter>
     </ClInclude>
     <ClInclude Include="item_catalog.h">

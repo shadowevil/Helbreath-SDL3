@@ -593,6 +593,7 @@ namespace hb::server
 					changed = true;
 				}
 				session.special_items_stale = true; // a changed ability row is told again; the timer stays (HB-0868)
+				session.ability_state_restored = true; // told as restored, not as an equip (HB-0869)
 			}
 			if (changed)
 			{

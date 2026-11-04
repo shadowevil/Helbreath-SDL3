@@ -253,6 +253,10 @@ namespace hb::client
 		std::vector<panel_item> worn;
 		// the persistent set visual the server computed from the worn gear (game::item_set_bonus; 0 = none)
 		std::uint8_t worn_set_visual = 0;
+		// HB-0869: the wearer's live special-ability window (net::special_ability_aura), and when it was first seen
+		// (the aura's intro frames play once from there)
+		std::uint8_t ability_aura = 0;
+		std::chrono::steady_clock::time_point ability_aura_since{};
 		// HB-0479: in GM mode (entity_appeared, then entity_gm_mode_changed): the gm_tag overlay draws on it
 		// HB-0723: the byte is gm_mode_none / gm_mode_gm / gm_mode_bot (a bot draws the bot_tag)
 		std::uint8_t gm_mode = hb::shared::net::gm_mode_none;
@@ -1528,7 +1532,51 @@ namespace hb::client
 			std::optional<color> tint;
 			// How much of the body is there (spells.md 4.79): veil alpha times a retired corpse's fade.
 			std::uint8_t alpha = opaque_body_alpha;
+			// HB-0869: a special-ability aura steps as 1999's dynamic object did (see ability_aura_frame); -1 = a
+			// status aura on the global clock
+			int ability_aura_kind = -1;
+			std::chrono::steady_clock::time_point ability_aura_since{};
 		};
+		// HB-0869: one ability aura's sheet, resolved once (art null = the effect is not authored; never retried)
+		struct ability_aura_sheet
+		{
+			bool resolved = false;
+			const status_aura_art* art = nullptr;
+			std::string_view key;
+			bool lit = false; // effects.json gives it a light block: it then draws through m_ability_auras
+		};
+		// HB-0869: the frame's ability auras as a light-layer "layer" (the interface draw_layer_lights reads from
+		// effect_player and spell_player), so an aura's authored effects.json light reaches the light layer by the
+		// same route an effect's does. Rebuilt every frame by gather_worn_glow_lights.
+		class ability_aura_layer
+		{
+		public:
+			struct instance
+			{
+				std::string_view effect; // the effect id (a view of a stable map key)
+				int frame = 0;           // absolute sheet frame
+				double world_x = 0.0;    // the wearer's live foot point
+				double world_y = 0.0;
+				std::uint8_t alpha = 255; // the wearer's veil fade: scales the sprite and the emitter's strength
+			};
+			explicit ability_aura_layer(const effect_player& effects) : m_effects(effects) {}
+			void begin_frame() { m_instances.clear(); }
+			void add(const instance& entry) { m_instances.push_back(entry); }
+			[[nodiscard]] std::size_t world_sprite_count() const { return m_instances.size(); }
+			void world_sprite_anchor(std::size_t index, double& world_x, double& world_y) const;
+			[[nodiscard]] bool world_sprite_emits_light(std::size_t index) const;
+			[[nodiscard]] bool world_sprite_light(std::size_t index, light_emitter& out) const;
+			void draw_world_light(std::size_t index, renderer& target, const camera& view,
+			                      effect_player::light_tier tier) const;
+			void draw_world_sprite(std::size_t index, renderer& target, const camera& view) const;
+
+		private:
+			const effect_player& m_effects;
+			std::vector<instance> m_instances;
+		};
+
+		// the sheet for a net::special_ability_aura value (attack, protect), or null for none
+		[[nodiscard]] const ability_aura_sheet* ability_aura_sheet_of(std::uint8_t aura);
 		// One body's static electricity this frame; drawn after the light layer, so no draw_item.
 		struct status_static_draw
 		{
@@ -1572,6 +1620,14 @@ namespace hb::client
 		                                                 std::string_view& out_key);
 		// ONE aura at its depth slot: the sheet's current global frame, at the entity's live foot point.
 		void draw_status_aura(renderer& target, const draw_item& item, double extra_seconds);
+		// HB-0869: draws one queued ability aura (draw_status_aura hands it over)
+		void draw_ability_aura(renderer& target, const status_aura_draw& aura, double extra_seconds);
+		// HB-0869: the wearer's attack / protect aura (net::special_ability_aura), queued like a status ring.
+		void push_ability_aura(const hb::shared::game::entity& subject, std::uint8_t aura,
+		                       std::chrono::steady_clock::time_point since, int band, std::uint8_t fade_alpha,
+		                       std::vector<draw_item>& items);
+		// HB-0869: the aura's frame at `elapsed_ms` since it appeared - 1999's step, an intro then a loop.
+		[[nodiscard]] static int ability_aura_frame(std::uint8_t aura, std::int64_t elapsed_ms, int frame_count);
 		// A puff-trail display (HB-0409) on one host: spawns a puff on the host's current tile when one is due.
 		// `extra_seconds` is the frame's slide interpolation, so a puff leaves where the body is DRAWN.
 		void emit_status_puffs(const hb::shared::game::entity& subject, bool is_player, std::string_view effect_id,
@@ -1845,6 +1901,8 @@ namespace hb::client
 		// Every treated body's authored LIGHT (statuses.json "light", status_light) - berserk's warm pool - so the
 		// light layer lifts the dark where that body stands instead of burying its glow. Rides the body's fade.
 		void gather_status_lights(double extra_seconds);
+		// HB-0869: a worn glow's and an active ability aura's light, on every wearer in view
+		void gather_worn_glow_lights(double extra_seconds);
 		// Overlays a player's worn gear, faded with the body; `self_composite` runs the per-piece sheen variant.
 		void draw_player_equipment(const hb::shared::game::entity& subject,
 		                           std::span<const equipped_visual> worn, int x, int y,
@@ -3776,6 +3834,7 @@ namespace hb::client
 		ambient_director m_ambient;
 		// The effect catalogue and lightmaps, owned by the game and loaded on the loading screen (user ruling).
 		effect_player& m_effects;
+		ability_aura_layer m_ability_auras{m_effects}; // HB-0869: this frame's wearer auras, lit by their effects.json light
 		std::string m_cast_effect_id; // the armed raw effect (empty = not casting one)
 		// the spell-book's blend override for the effect cast (nullopt = use the effect's JSON default_blend);
 		// the Additive/Alpha/None buttons set it, Default clears it.
@@ -4384,6 +4443,10 @@ namespace hb::client
 		// The local player's own status set, the twin of remote_entity::statuses. Same rule: the message is
 		// the complete list, so this is replaced whole and never merged.
 		std::vector<hb::shared::net::active_status_entry> m_player_statuses;
+		// HB-0869: the own player's special-ability aura (net::special_ability_aura) and when it began
+		std::uint8_t m_player_ability_aura = 0;
+		std::array<ability_aura_sheet, 2> m_ability_aura_sheets{}; // attack, protect
+		std::chrono::steady_clock::time_point m_player_ability_aura_since{};
 		// the local body's own overlay fades (the treatment and the veil over it, spells.md 4.76) + status
 		// revision - the fields remote_entity carries, for the one entity that is not in m_remote_entities
 		status_overlay_fade m_player_status_fade;

@@ -373,10 +373,17 @@ namespace hb::client
 	void stroke_rounded_rect_open_bottom(renderer& target, const rect& area, int radius, int mouth_x0,
 	                                     int mouth_x1, const color& line);
 
-	// a countdown veil: the wedge swept clockwise from 12 o'clock by `swept_fraction`, clipped to the rect
-	// rounded by `radius` (0 = square)
+	// the way a pie sweep turns away from 12 o'clock
+	enum class pie_direction : std::uint8_t
+	{
+		clockwise,
+		counter_clockwise,
+	};
+
+	// a countdown veil: the wedge swept from 12 o'clock by `swept_fraction` (clockwise unless told otherwise),
+	// clipped to the rect rounded by `radius` (0 = square)
 	void fill_pie_sweep(renderer& target, const rect& area, double swept_fraction, int radius,
-	                    const color& fill);
+	                    const color& fill, pie_direction direction = pie_direction::clockwise);
 
 	// the inclusive range a cursor-anchored overlay's top-left may take on one axis; `high` is never below `low`
 	struct overlay_bounds

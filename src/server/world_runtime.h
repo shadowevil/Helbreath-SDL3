@@ -1295,12 +1295,17 @@ namespace hb::server
 			double ability_active_until = 0.0;
 			double ability_ready_at = 0.0;
 			bool ability_ready_announced = false;
+			// HB-0869: the special_ability_aura the viewers were last told, so only a change is broadcast
+			std::uint8_t ability_aura_sent = 0;
 			std::optional<double> ability_last_request;
 			// The resolved ability item went to the bag (unequip_item); the settle ends an active window (user, 2026-11-04)
 			bool ability_item_came_off = false;
 			// The timer was restored from its row; the first resolved item caps it to that effect's lifetime / cooldown
 			bool ability_timer_cap_pending = false;
 			bool special_items_stale = false;
+			// The next settle re-sends the state because of a world entry or a content reload, not an equip (HB-0869):
+			// it goes out as cause restored.
+			bool ability_state_restored = false;
 			// E.2: the ability items shed to the bag at entry or a reload, told by notice 84 at the next settle
 			std::vector<std::uint32_t> ability_items_shed;
 			// HB-0863: the Blood penalty max_hp carries now (recompute_max_pools), so a worn change re-cuts it
@@ -2441,6 +2446,16 @@ namespace hb::server
 		// Tell every observer who already sees this player that its worn equipment changed (full replace). The
 		// player itself is skipped - it gets its own inventory_update. Called after an equip/unequip.
 		void broadcast_equipment_change(client_session& player);
+		// HB-0869: the special_ability_aura (as a u8) the player's live window shows at `now`; 0 = none.
+		[[nodiscard]] static std::uint8_t ability_aura_of(const client_session& session, double now);
+		// HB-0869: when the aura changed since the viewers were told, send entity_equipment_updated to the viewers
+		// AND the wearer. Called from every special-ability state change (start, expiry, early end, removal, ready).
+		void refresh_ability_aura(client_session& session, double now);
+		// HB-0869: tell only the wearer its own live aura again (world entry and a map change reset the client's copy).
+		void resend_own_ability_aura(client_session& session, double now);
+		// HB-0869: the entity_equipment_updated carrying `aura` for the session's current worn set.
+		[[nodiscard]] hb::shared::net::entity_equipment_updated ability_aura_message(const client_session& session,
+		                                                                             std::uint8_t aura) const;
 		// Pushes a player's HP to them and every observer; every HP change calls it, since a damage number without
 		// the remaining HP cannot be read.
 		void broadcast_entity_hp(client_session& subject);

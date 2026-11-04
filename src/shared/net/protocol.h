@@ -3000,6 +3000,8 @@ namespace hb::shared::net
 		// APPENDED last (HB-0858 W.5): one game::item_glow per worn piece in `worn` order, as a u8 count (clamped to
 		// max_worn_items) then u8 each; empty for a creature.
 		std::vector<std::uint8_t> worn_glow;
+		// APPENDED after worn_glow (HB-0869): a special_ability_aura, the wearer's live ability window; 0 for a creature.
+		std::uint8_t ability_aura = 0;
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<entity_appeared> deserialize(const message& received);
@@ -3010,6 +3012,14 @@ namespace hb::shared::net
 	inline constexpr std::uint8_t gm_mode_none = 0; // an ordinary player (or a creature)
 	inline constexpr std::uint8_t gm_mode_gm = 1;   // a player in GM mode
 	inline constexpr std::uint8_t gm_mode_bot = 2;  // an MCP-driven testing agent (shown only when not in GM mode)
+
+	// HB-0869: the aura a special ability's active window draws on its wearer (1999 m_sAppr4 0x0010 / 0x0020).
+	enum class special_ability_aura : std::uint8_t
+	{
+		none = 0,
+		attack = 1,  // ability kinds 34 / 35
+		protect = 2, // ability kinds 36 / 37
+	};
 
 	// Server -> every client that knows the player, and the player: GM mode turned on or off (HB-0479), or the
 	// player is a bot (HB-0723). 5 bytes: u32 object_id, u8 gm_mode (gm_mode_none / gm_mode_gm / gm_mode_bot).
@@ -3068,7 +3078,8 @@ namespace hb::shared::net
 		std::uint32_t object_id = 0;
 		std::vector<worn_item> worn;
 		std::uint8_t worn_set_visual = 0; // APPENDED (HB-0465): as entity_appeared::worn_set_visual
-		std::vector<std::uint8_t> worn_glow; // APPENDED last (HB-0858 W.5): as entity_appeared::worn_glow
+		std::vector<std::uint8_t> worn_glow; // APPENDED (HB-0858 W.5): as entity_appeared::worn_glow
+		std::uint8_t ability_aura = 0;       // APPENDED last (HB-0869): as entity_appeared::ability_aura
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<entity_equipment_updated> deserialize(const message& received);
@@ -4863,12 +4874,13 @@ namespace hb::shared::net
 	// special_ability_state.cause: what moved the state. Wire enum: stable values.
 	enum class special_ability_cause : std::uint8_t
 	{
-		worn = 1,      // the item went on (equip, world entry, a reload)
+		worn = 1,      // the item went on (an actual equip)
 		activated = 2, // the wearer switched it on
 		expired = 3,   // the active window ended; the cooldown runs
 		ready = 4,     // the cooldown ended
 		removed = 5,   // the item came off
 		gm_ready = 6,  // a GM /abilityready ended the cooldown
+		restored = 7,  // the state re-sent at world entry or after a content reload (HB-0869): no equip happened
 	};
 
 	// Server -> the OWNER ONLY, event-driven (W.1). Layout: u8 phase, u8 cause, u16 effect_id, u16 item_id, u32

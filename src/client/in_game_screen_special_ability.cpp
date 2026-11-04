@@ -3,6 +3,7 @@
 #include "agent_journal.h" // gated internally by DEF_CLAUDE_TESTING
 #include "content_cache.h"
 #include "item_text.h" // ability_time_text
+#include "sound_bindings.h"
 
 #include "shared/net/protocol.h"
 #include "shared/util/units.h"
@@ -53,11 +54,32 @@ namespace hb::client
 				               .add("remaining_ms", static_cast<int>(state->remaining_ms));
 		               });
 #endif
+		// 1999's three sounds (Client/Game.cpp:27043-27130), own client only: E35 on use, E34 when the item is worn,
+		// E30 when it becomes ready. The ids live in event_sounds.json.
+		switch (state->cause)
+		{
+		case net::special_ability_cause::activated:
+			m_context.audio.play(sound_bindings::event("special_ability_activated"));
+			break;
+		case net::special_ability_cause::worn: // a real equip; entry and reload arrive as `restored`, silent
+			if (state->phase == net::special_ability_phase::cooling || state->phase == net::special_ability_phase::ready)
+			{
+				m_context.audio.play(sound_bindings::event("special_ability_worn"));
+			}
+			break;
+		case net::special_ability_cause::ready:
+		case net::special_ability_cause::gm_ready:
+			m_context.audio.play(sound_bindings::event("special_ability_ready"));
+			break;
+		default:
+			break;
+		}
 		const std::string name = cached_item_name(state->item_id);
 		const std::string time = item_text::ability_time_text(remaining_seconds);
 		switch (state->cause)
 		{
 		case net::special_ability_cause::worn:
+		case net::special_ability_cause::restored: // the same feed lines as a fresh equip
 			switch (state->phase)
 			{
 			case net::special_ability_phase::cooling:
