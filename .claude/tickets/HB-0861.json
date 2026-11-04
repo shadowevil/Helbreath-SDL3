@@ -1,7 +1,7 @@
 {
   "id": "HB-0861",
   "summary": "Storm Bringer: 4-tile melee reach, INT 65 to wield, tornado swing effect",
-  "status": "user_review",
+  "status": "done",
   "severity": "low",
   "owner_area": "server",
   "target_patch": "backlog",
@@ -12,13 +12,14 @@
   ],
   "author": "pm",
   "created": "2026-11-04T07:44:09Z",
-  "updated": "2026-11-04T20:09:50Z",
+  "updated": "2026-11-04T20:24:46Z",
   "links": {
     "commits": [
-      "2503e58e"
+      "2503e58e",
+      "b17d663b"
     ],
     "files": [],
     "tickets": []
   },
-  "body": "1999 Storm Bringer reaches 4 tiles in melee (S:10073-10074), unequips below INT 65 (S:12707-12713), and draws effect 81, a tornado that drifts to the target, on the swing (MapData.cpp:2363, C:7168). Research: `.claude/design/plans/special_items_1999.md` (2026-11-04).\n\n**Done when:** the weapon hits at 4 tiles, needs INT 65, and shows the tornado on each swing.\n\nSource: PM session with the user, 2026-11-04.\n\n**Landed, 2026-11-04:** in 2503e58e; world self-test PASSED 3878/3878 covers the mechanism (E.8-E.10 / reach 4 vs 5). Not seen in game: the weapon's STR requirement is above what a level-19 pool character can reach (cap 74), and the server sky clock cannot be moved from the bridge. User: a hand test with a high-stat character would close it.\n\n**Verified in game, 2026-11-04:** a 3-tile swing starts at the attacker's feet, glides to the target (~0.4 s), holds, and is gone by ~1.2 s; it reads additive. An adjacent swing works too. A 4-tile swing is not re-checked. Review: no blocking findings.\n"
+  "body": "1999 Storm Bringer reaches 4 tiles in melee (S:10073-10074), unequips below INT 65 (S:12707-12713), and draws effect 81, a tornado that drifts to the target, on the swing (MapData.cpp:2363, C:7168). Research: `.claude/design/plans/special_items_1999.md` (2026-11-04).\n\n**Done when:** the weapon hits at 4 tiles, needs INT 65, and shows the tornado on each swing.\n\nSource: PM session with the user, 2026-11-04.\n\n**Landed, 2026-11-04:** in 2503e58e; world self-test PASSED 3878/3878 covers the mechanism (E.8-E.10 / reach 4 vs 5). Not seen in game: the weapon's STR requirement is above what a level-19 pool character can reach (cap 74), and the server sky clock cannot be moved from the bridge. User: a hand test with a high-stat character would close it.\n\n**Verified in game, 2026-11-04:** a 3-tile swing starts at the attacker's feet, glides to the target (~0.4 s), holds, and is gone by ~1.2 s; it reads additive. An adjacent swing works too. A 4-tile swing is not re-checked. Review: no blocking findings.\n\n**Closed 2026-11-04:** user approved in game (\"Ok then it's good\"); committed b17d663b.\n"
 }

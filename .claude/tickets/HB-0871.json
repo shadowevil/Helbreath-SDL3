@@ -1,7 +1,7 @@
 {
   "id": "HB-0871",
   "summary": "Bridge switch to hide the GM/BOT tag for screenshots",
-  "status": "verified",
+  "status": "done",
   "severity": "low",
   "owner_area": "client",
   "target_patch": "next",
@@ -11,11 +11,13 @@
   ],
   "author": "pm",
   "created": "2026-11-04T19:55:26Z",
-  "updated": "2026-11-04T20:00:27Z",
+  "updated": "2026-11-04T20:24:46Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "b17d663b"
+    ],
     "files": [],
     "tickets": []
   },
-  "body": "User 2026-11-04: \"give the bot the ability to hide the GM/BOT effect for screenshots\". Bot screenshots (e.g. HB-0870's build/screenshots/hb-0870/bright_hb-0870b.png) show the overhead GM tag art over the character (gm_tag_art, HB-0479 / bot tag HB-0723), covering what is being shot.\n\nWork: an agent-bridge switch (DEF_CLAUDE_TESTING only, client-local, no wire change) that hides the GM / BOT tag art and any GM-mode visual on screen for screenshots; exposed as an MCP tool in src/tools/agent_mcp/agent_mcp.py with README and playbook mention.\n\n**Done when:** a bridge call turns the GM/BOT tag off and on, verified by screenshot; a Release build carries none of it.\n\nSource: user request 2026-11-04.\n\n**Review, 2026-11-04:** no blocking findings (one low: chat lines that arrive while hidden keep no tag after re-show; accepted for screenshots). Built clean; smoke_test.py all checks passed. In-game toggle not yet verified.\n"
+  "body": "User 2026-11-04: \"give the bot the ability to hide the GM/BOT effect for screenshots\". Bot screenshots (e.g. HB-0870's build/screenshots/hb-0870/bright_hb-0870b.png) show the overhead GM tag art over the character (gm_tag_art, HB-0479 / bot tag HB-0723), covering what is being shot.\n\nWork: an agent-bridge switch (DEF_CLAUDE_TESTING only, client-local, no wire change) that hides the GM / BOT tag art and any GM-mode visual on screen for screenshots; exposed as an MCP tool in src/tools/agent_mcp/agent_mcp.py with README and playbook mention.\n\n**Done when:** a bridge call turns the GM/BOT tag off and on, verified by screenshot; a Release build carries none of it.\n\nSource: user request 2026-11-04.\n\n**Review, 2026-11-04:** no blocking findings (one low: chat lines that arrive while hidden keep no tag after re-show; accepted for screenshots). Built clean; smoke_test.py all checks passed. In-game toggle not yet verified.\n\n**Closed 2026-11-04:** user approved in game (\"Ok then it's good\"); committed b17d663b.\n"
 }
