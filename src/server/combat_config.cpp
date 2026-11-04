@@ -18,11 +18,11 @@ namespace hb::server
 	namespace
 	{
 
-		// A key is known exactly when stat_term_value can resolve it - the vocabulary is defined there and read
+		// A key is known when stat_term_value resolves it or it is the flat base - the vocabulary is defined there and read
 		// here, so the parser can never accept a term the evaluators go on to ignore.
 		[[nodiscard]] bool is_known_term(const std::string& key)
 		{
-			return stat_term_value(key, stat_block{}).has_value();
+			return key == flat_base_term || stat_term_value(key, stat_block{}).has_value();
 		}
 
 		using term_map = std::unordered_map<std::string, double>;
@@ -174,6 +174,11 @@ namespace hb::server
 		double sum = 0.0;
 		for (const auto& [term, multiplier] : terms)
 		{
+			if (term == flat_base_term)
+			{
+				sum += multiplier;
+				continue;
+			}
 			const std::optional<int> value = stat_term_value(term, stats);
 			if (!value.has_value())
 			{
@@ -192,7 +197,10 @@ namespace hb::server
 		// plus a flat per-Level bonus so leveling alone still grows the pools. Fully data-driven from worldserver.json.
 		config.max_hp.terms = {{"vit", 4.0}, {"str", 2.0}, {"level", 3.0}};
 		config.max_mp.terms = {{"mag", 4.0}, {"int", 0.75}, {"spi", 1.0}, {"level", 3.0}};
-		config.max_sp.terms = {{"agi", 0.5}, {"dex", 0.15}, {"str", 0.5}, {"vit", 0.025}, {"level", 1.5}};
+		// The flat base lifts level 1 with every stat at 10 from 13.25 to 22.25, floored 22 - the 1999 level-1 SP.
+		constexpr double max_sp_flat_base = 9.0;
+		config.max_sp.terms = {{"agi", 0.5}, {"dex", 0.15}, {"str", 0.5}, {"vit", 0.025}, {"level", 1.5},
+		                       {std::string(flat_base_term), max_sp_flat_base}};
 		// per-pool regen defaults {interval_ms, empty_to_full_seconds, empty_to_full_seconds_max_spirit,
 		// tick_variety_percent} (HB-0853).
 		config.regen_hp = {15000, 220.0, 180.0, 15.0};

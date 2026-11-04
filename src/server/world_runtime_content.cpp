@@ -592,7 +592,7 @@ namespace hb::server
 					enqueue_player_unit(session.character_id, std::move(shed_unit));
 					changed = true;
 				}
-				session.special_items_stale = true; // a changed ability row restarts its cooldown (settle_special_items)
+				session.special_items_stale = true; // a changed ability row is told again; the timer stays (HB-0868)
 			}
 			if (changed)
 			{

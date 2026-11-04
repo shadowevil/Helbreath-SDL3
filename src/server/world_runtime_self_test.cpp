@@ -132,8 +132,27 @@ namespace hb::server
 		check(seeded.max_hp.terms == weight_map{{"level", 3.0}, {"str", 2.0}, {"vit", 4.0}} &&
 		          seeded.max_mp.terms == weight_map{{"int", 0.75}, {"level", 3.0}, {"mag", 4.0}, {"spi", 1.0}} &&
 		          seeded.max_sp.terms ==
-		              weight_map{{"agi", 0.5}, {"dex", 0.15}, {"level", 1.5}, {"str", 0.5}, {"vit", 0.025}},
-		      "regen: the seeded max HP / MP / SP weights are the authored ones");
+		              weight_map{{"agi", 0.5}, {"base", 9.0}, {"dex", 0.15}, {"level", 1.5}, {"str", 0.5}, {"vit", 0.025}},
+		      "regen: the seeded max HP / MP / SP weights are the authored ones (max SP base 9, HB-0865)");
+
+		// HB-0865: level 1 with every stat at 10 is 22 max SP (13.25 + 9 = 22.25, floored); no base leaves 13.
+		constexpr int fresh_character_stat = hb::shared::net::character_stat_base; // a new character starts every stat here
+		stat_block level_one_stats{};
+		level_one_stats.strength = fresh_character_stat;
+		level_one_stats.vitality = fresh_character_stat;
+		level_one_stats.dexterity = fresh_character_stat;
+		level_one_stats.intelligence = fresh_character_stat;
+		level_one_stats.magic = fresh_character_stat;
+		level_one_stats.spirit = fresh_character_stat;
+		level_one_stats.agility = fresh_character_stat;
+		level_one_stats.level = 1;
+		pool_formula without_base = seeded.max_sp;
+		without_base.terms.erase("base");
+		constexpr int level_one_max_sp = 22;
+		constexpr int level_one_max_sp_no_base = 13;
+		check(seeded.max_sp.evaluate(level_one_stats) == level_one_max_sp &&
+		          without_base.evaluate(level_one_stats) == level_one_max_sp_no_base,
+		      "max pools: level 1, all stats 10 is 22 max SP with base 9, 13 without a base");
 
 		// THE AUTHORED NUMBERS (HB-0853), pinned: a change to any is a design decision.
 		constexpr int hp_interval_ms = 15000;

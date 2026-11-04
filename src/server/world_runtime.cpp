@@ -933,7 +933,7 @@ namespace hb::server
 			settle_spell_grants(now);
 			// HB-0840: a Critical affix that came off drops the strike pool on the same poll.
 			settle_critical_strikes();
-			// HB-0857 / HB-0860: the worn ability and the Blood max-HP cut follow every worn change on the same poll.
+			// HB-0857 / HB-0863: the worn ability and the Blood max-HP cut follow every worn change on the same poll.
 			settle_special_items(now);
 			if (now - m_last_ability_sweep_seconds >= special_ability_sweep_seconds)
 			{

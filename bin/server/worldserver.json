@@ -83,12 +83,12 @@
 		"creature_chase_give_up_seconds": 10.0,
 		// How long a creature will not take back the target it gave up on. Unit: seconds. Range: above 0, up to 3600. [live]
 		"creature_give_up_ignore_seconds": 30.0,
-		// Max HP = sum of (stat or level) x weight, floored, at least 1. Range: 0 to 1000. Terms: str vit dex int mag spi agi level. [live]
+		// Max HP = sum of (stat, level or base) x weight, floored, at least 1. Range: 0 to 1000. Terms: str vit dex int mag spi agi level base. [live]
 		"max_hp": {"level":3.0,"str":2.0,"vit":4.0},
-		// Max MP, the same way. Range: 0 to 1000. Terms: str vit dex int mag spi agi level. [live]
+		// Max MP, the same way. Range: 0 to 1000. Terms: str vit dex int mag spi agi level base. [live]
 		"max_mp": {"int":0.75,"level":3.0,"mag":4.0,"spi":1.0},
-		// Max SP, the same way. Range: 0 to 1000. Terms: str vit dex int mag spi agi level. [live]
-		"max_sp": {"agi":0.5,"dex":0.15,"level":1.5,"str":0.5,"vit":0.025},
+		// Max SP, the same way. Range: 0 to 1000. Terms: str vit dex int mag spi agi level base. [live]
+		"max_sp": {"agi":0.5,"base":9.0,"dex":0.15,"level":1.5,"str":0.5,"vit":0.025},
 		// A full hunger bar. Unit: points. Range: 1 to 1000000. [live]
 		"hunger_max": 100,
 		// Running spends SP, and SP spent and regen ticks drain hunger.
@@ -159,7 +159,7 @@
 			"dex_bonus_above": 50,
 			// Hit ratio per DEX point above the threshold. Range: 0 to 1000. [live]
 			"dex_bonus_per_point": 1.0,
-			// Player dodge = sum of (stat or level) x weight, floored; gear adds to it and the total is at least 1. Range: 0 to 1000. Terms: str vit dex int mag spi agi level. [live]
+			// Player dodge = sum of (stat, level or base) x weight, floored; gear adds to it and the total is at least 1. Range: 0 to 1000. Terms: str vit dex int mag spi agi level base. [live]
 			"dodge": {"agi":2.0},
 			// Hit ratio a dash adds. Range: 0 to 1000000. [live]
 			"dash_hit_ratio_bonus": 20,

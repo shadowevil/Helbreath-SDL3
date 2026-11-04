@@ -331,6 +331,15 @@ Per session, not persisted: `ability_effect_id`, `ability_item_guid`, `ability_a
 - Death does not end the active window or pause the cooldown; logout drops the state.
 - Timers are swept on a periodic session pass at about 1 s (an existing pass, or a named 1 s timer; the server picks at
   build), not per tick.
+- **2026-11-04, user rule (HB-0868), replaces ruling Q1 and the per-session rows above:** the timer is the character's,
+  stored in `hb_gamedata.special_ability_timers` (Unix ms, no row = ready) and read at entry. Equipping or swapping an
+  item never starts or restarts the cooldown; a never-used character is ready. Activation stores
+  `active_until = now + lifetime`, `ready_at = active_until + cooldown`; the wall clock runs on while offline (inside the
+  window on entry the rest is active, then cooling to `ready_at`, then ready), capped at the first worn item to its
+  lifetime and cooldown. **User ruling 2026-11-04 (1999, Game.cpp:32918-32950):** taking off, swapping, changing or
+  breaking the item while the window is active ends the window at once (row rewritten, `ready_at` kept, so the cooldown
+  still runs from the original end); re-wearing never revives it. `/abilityready` clears both and removes the row,
+  worn or not. A broken worn ability item holds the E.2 slot but its request answers notice 7 (HB-0867).
 
 ### E.2 One ability item worn at a time
 

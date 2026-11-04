@@ -3,6 +3,9 @@
 ### SQL
 
 **Added**
+- hb_world `0204_reset_command.sql` (0.4.5-alpha): GM command `/reset <stat|mastery|profession|level> [--player Name]` (chat command 18), its two parameters and eleven enUS strings (HB-0866).
+- hb_gamedata `special_ability_timers` (model only; character_id PK with FK to player.characters ON DELETE CASCADE, `active_until_unix_ms` / `ready_at_unix_ms` BIGINT NOT NULL DEFAULT 0; no row = ready) (HB-0868).
+- `ck_item_effects_value_range_by_kind` now requires value >= 1 for kinds 35 and 41 (HB-0867).
 - hb_world `0203_special_items.sql` (release 0.4.5-alpha; HB-0856 to HB-0863): the 18 approved 1999 special items (ids 287-304), effects 216-226, creature category 1 `demon` (member creature 37), chat command 17 `abilityready`, and 52 localization rows. Schema model: item_effects kinds 34-42, `creature_category_id` and `cooldown_ms` on effects, `creature_categories` / `creature_category_members`, `items.glow` after `color_id` (DEV booted once with `--reorder-columns`).
 
 **Changed**
@@ -17,8 +20,13 @@
 - Item effects 34-42 (HB-0857 to HB-0863): half-health strike, status on hit, untouchable, attacker weapon break, Blood max-HP cut, day / night damage bonus, creature-category damage percent, melee reach; a startup check refuses bad rows. Melee and arrow apply them in the E.11 order; a shot a full Arrow Protection ward stops counts as refused (no floor, status or break).
 - Special ability timeline: request 0x0247 and state 0x0248 (worn -> cooling 1200 s -> ready -> active 60 s -> expired), requests closer than 250 ms dropped, a 1 s sweep, notices 80-84. One ability item worn at a time: a second is refused (notice 83), extras move to the bag at entry or a content reload (notice 84); the starter equip follows the same rule.
 - `items.glow` on the item cache, `worn_glow` appended to `entity_appeared` / `entity_equipment_updated`, creature categories on the creatures cache, effect cache rows 20 -> 26 bytes (`cooldown_ms`, `creature_category_id`).
-- GM command `/abilityready [--player Name]` (chat command id 17).
-- World self-tests `self_test_special_items_wire` and `self_test_special_items` (E.1-E.12, S.6); the ranged, GM-mode and affix wire tests take the new row sizes. World self-test PASSED 3878/3878.
+- GM command `/abilityready [--player Name]` (chat command id 17); it clears both the active window and the cooldown, worn or not (HB-0868).
+- The special ability timer belongs to the character and persists in `hb_gamedata.special_ability_timers` (Unix ms): read at entry, written on activation, deleted by `/abilityready`. Equip, swap and entry never start or restart the cooldown, offline time counts, and a stored row is capped to the worn effect's lifetime and cooldown (HB-0868).
+- Taking off, swapping, changing or breaking the ability item while its window is active ends the window at once; the cooldown still runs from the original end and re-wearing never revives it, entering with nothing worn included (user ruling 2026-11-04, as 1999; HB-0868).
+- A broken worn ability item holds the one-ability slot and its request answers notice 7; boot refuses a kind 35 or 41 effect with value below 1; ticket numbers in comments fixed (Blood HB-0863, day/night HB-0860) (HB-0867).
+- GM `/reset <stat|mastery|profession|level> [--player Name]` (chat command 18, HB-0866): one `world_runtime::gm_reset` undoes one kind of progress in one atomic unit and re-sends the matching packets. stat = every stat 10, every earned point unspent; mastery = all 0; profession = all unlearned (an active brew is interrupted); level = level 1, 0 exp and the stat reset.
+- Max-pool weight maps (`combat.max_hp`, `max_mp`, `max_sp`, and `hit.dodge`, which shares the term list) accept a flat `base` term added before flooring (default 0); the max_sp default gains `base: 9`, so level 1 with every stat 10 has 22 max SP, as 1999 (HB-0865). `worldserver.json` regenerated.
+- World self-tests `self_test_special_items_wire` and `self_test_special_items` (E.1-E.12, S.6); the ranged, GM-mode and affix wire tests take the new row sizes. World self-test PASSED 3896/3896 (with the HB-0865 / 0866 / 0867 / 0868 checks).
 - HP regen's countdown freezes for `combat.regen.hp.combat_pause_seconds` (3 s) after dealing or taking damage, damage over time included, then resumes where it stopped (HB-0852). Combat state is set in the two `apply_health_delta` overloads; an id-only source resolves to a player only below `creature_guid_base`, and `other` deliveries (potion, GM heal, debug kill) never count. MP and SP never pause.
 
 **Changed**
@@ -36,6 +44,7 @@
 - Worn weapon / armour glow on the world sprite (red / green / blue, a 0..25 triangle pulse, never in the inventory), from `items.glow` for own gear and `worn_glow` for others.
 - Melee reach from effect kind 42 in `attack_in_reach`; a swing effect named by an items.json display's `effect` field (display 274 `storm_blade`).
 - Tooltip lines for kinds 34-42, an "On activate" lead and the ability cooldown; 13 new lang keys.
+- The worn-item feed line follows the state's phase (cooling / ready / active), since the stored timer can enter in any of them (HB-0868).
 
 **Fixed**
 - Spamming a spell from a hotkey or the spell book sends one arm request until the first one is wound up: `arm_spell` returns early while `cast_request_in_flight()`, with a 1.5 s answer window (`cast_arm_answer_seconds`) (HB-0851). Measured in game: 15 presses in 0.5 s and 15 book clicks in 0.5 s each sent one `spell_arm_request`.

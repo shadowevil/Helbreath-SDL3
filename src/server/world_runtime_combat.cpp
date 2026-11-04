@@ -2024,7 +2024,7 @@ namespace hb::server
 		{
 			total += m_combat.dash_flat_bonus;
 		}
-		// HB-0863 E.8: a day or night weapon adds its flat damage in its phase of the sky clock, before the scale
+		// HB-0860 E.8: a day or night weapon adds its flat damage in its phase of the sky clock, before the scale
 		total += day_night_damage_bonus(profile);
 		// Berserk scales the raw total, the dash bonus included, before the resolve - a boon, not armour-piercing.
 		return scale_damage_output(total, output_scale);

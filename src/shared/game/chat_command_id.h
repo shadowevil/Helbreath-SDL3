@@ -29,6 +29,7 @@ namespace hb::shared::game
 		forget_spell = 15, // HB-0732: /forgetspell <spell> [player]
 		holiday = 16,      // HB-0751: /holiday [holiday] [--auto] - force a holiday server-wide, or return to the schedule
 		ability_ready = 17, // HB-0857: /abilityready [--player <name>] - a worn special ability's cooldown ends
+		reset = 18,        // HB-0866: /reset <stat|mastery|profession|level> [--player <name>] - undo one kind of progress
 #ifdef DEF_CLAUDE_TESTING
 		// the self-tests' command: no hb_world row ever carries it
 		self_test_probe = 0xFFFF,

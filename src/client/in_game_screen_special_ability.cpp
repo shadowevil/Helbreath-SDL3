@@ -58,7 +58,20 @@ namespace hb::client
 		switch (state->cause)
 		{
 		case net::special_ability_cause::worn:
-			m_status_feed.push(status_kind::progress, "feed.special_ability_worn", {name, time});
+			switch (state->phase)
+			{
+			case net::special_ability_phase::cooling:
+				m_status_feed.push(status_kind::progress, "feed.special_ability_worn", {name, time});
+				break;
+			case net::special_ability_phase::ready:
+				m_status_feed.push(status_kind::progress, "feed.special_ability_ready", {name});
+				break;
+			case net::special_ability_phase::active:
+				m_status_feed.push(status_kind::progress, "feed.special_ability_activated", {name, time});
+				break;
+			default:
+				break;
+			}
 			break;
 		case net::special_ability_cause::activated:
 			m_status_feed.push(status_kind::progress, "feed.special_ability_activated", {name, time});

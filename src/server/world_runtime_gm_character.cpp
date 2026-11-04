@@ -115,6 +115,77 @@ namespace hb::server
 		return outcome;
 	}
 
+	std::optional<world_runtime::gm_reset_outcome> world_runtime::gm_reset(std::int64_t character_id, gm_reset_kind kind)
+	{
+		client_session* session = find_session_by_character(character_id);
+		if (session == nullptr)
+		{
+			return std::nullopt;
+		}
+		gm_reset_outcome outcome;
+		if (kind == gm_reset_kind::mastery)
+		{
+			write_unit unit = atomic_unit(unit_gm_reset_mastery);
+			for (hb::shared::net::character_mastery_entry& held : session->masteries)
+			{
+				held.mastery = 0;
+				held.progress = 0;
+				unit.ops.push_back(mastery_row_overwrite(character_id, held.mastery_id, 0, 0));
+			}
+			session->masteries_unsaved.clear(); // the overwrites carry every row
+			enqueue_player_unit(character_id, std::move(unit));
+			send_character_masteries(*session);
+			invalidate_combat_profile(*session);
+			log::info("gm: character {} ('{}') masteries reset", character_id, session->name);
+			return outcome;
+		}
+		if (kind == gm_reset_kind::profession)
+		{
+			if (learned_profession(*session, hb::shared::game::profession_alchemy_id) != nullptr)
+			{
+				interrupt_brewing(*session); // the brew in hand ends with the profession
+			}
+			write_unit unit = atomic_unit(unit_gm_reset_profession);
+			for (const hb::shared::net::profession_skill_entry& held : session->professions)
+			{
+				unit.ops.push_back(profession_row_remove(character_id, held.profession_id));
+			}
+			session->professions.clear();
+			session->professions_unsaved.clear(); // the rows go: no progress update after them
+			enqueue_player_unit(character_id, std::move(unit));
+			send_profession_skills(*session);
+			log::info("gm: character {} ('{}') professions reset", character_id, session->name);
+			return outcome;
+		}
+		// stat and level: the build goes back to the base and every point the level earns is unspent
+		write_unit unit = atomic_unit(kind == gm_reset_kind::level ? unit_gm_level : unit_gm_stats);
+		if (kind == gm_reset_kind::level)
+		{
+			session->stats.level = gm_min_level;
+			session->experience = 0;
+			unit.ops.push_back(character_row_update(character_id, {{"level", static_cast<std::int64_t>(gm_min_level)},
+			                                                       {"experience", std::int64_t{0}}}));
+		}
+		for (int* stat : primary_stat_fields(session->stats))
+		{
+			*stat = hb::shared::net::character_stat_base;
+		}
+		session->unspent_stat_points = earned_stat_points(session->stats.level, m_leveling.points_per_level);
+		outcome.points = session->unspent_stat_points;
+		refresh_max_pools_no_heal(*session);
+		m_held.raise(session->stats);
+		unit.ops.push_back(stats_statement(*session));
+		enqueue_player_unit(character_id, std::move(unit));
+		if (kind == gm_reset_kind::level)
+		{
+			send_experience(*session);
+		}
+		send_stats_updated(*session);
+		log::info("gm: character {} ('{}') {} reset, {} point(s) unspent", character_id, session->name,
+		          kind == gm_reset_kind::level ? "level" : "stat", outcome.points);
+		return outcome;
+	}
+
 	const spell_definition* world_runtime::spell_by_ref(std::string_view text) const
 	{
 		int id = 0;

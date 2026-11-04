@@ -380,6 +380,22 @@ namespace hb::server
 		// earned points are unspent. Saved at once; pushes stats_updated. nullopt when not in the world.
 		[[nodiscard]] std::optional<gm_stats_outcome> gm_set_stats(
 			std::int64_t character_id, const std::array<std::int64_t, hb::shared::game::primary_stat_count>& stats);
+		// HB-0866 /reset: the kind of progress undone.
+		enum class gm_reset_kind : std::uint8_t
+		{
+			stat,       // every stat to the base, every earned point unspent
+			mastery,    // every mastery to 0
+			profession, // every learned profession unlearned
+			level,      // level 1, no experience, the stat reset with the level-1 points
+		};
+		// What gm_reset did; `points` is the unspent stat points after a stat or level reset.
+		struct gm_reset_outcome
+		{
+			int points = 0;
+		};
+		// Undoes one kind of progress on an entered character. Saved at once; pushes the packets the kind changes
+		// (stats_updated, entity_experience, character_masteries, profession_skills). nullopt when not in the world.
+		[[nodiscard]] std::optional<gm_reset_outcome> gm_reset(std::int64_t character_id, gm_reset_kind kind);
 		// A spell by id (digits) or internal name; nullptr when the catalog has none.
 		[[nodiscard]] const spell_definition* spell_by_ref(std::string_view text) const;
 		// Teaches one spell into the book (row, book, spell_learned): learned, already_known, not_available (not
@@ -444,6 +460,7 @@ namespace hb::server
 		static constexpr std::string_view unit_engagement_switch = "engagement switch";
 		static constexpr std::string_view unit_inventory_move = "inventory move";
 		static constexpr std::string_view unit_equip = "equip";
+		static constexpr std::string_view unit_ability_timer = "special ability timer"; // HB-0868: one timer row
 		static constexpr std::string_view unit_durability = "durability";
 		static constexpr std::string_view unit_item_use = "item use";
 		static constexpr std::string_view unit_item_dye = "item dye"; // HB-0597: colour set + dye spent, one unit
@@ -471,6 +488,8 @@ namespace hb::server
 		// --- GM character commands (HB-0732) ---
 		static constexpr std::string_view unit_gm_level = "gm level";
 		static constexpr std::string_view unit_gm_stats = "gm stats";
+		static constexpr std::string_view unit_gm_reset_mastery = "gm reset mastery";
+		static constexpr std::string_view unit_gm_reset_profession = "gm reset profession";
 		static constexpr std::string_view unit_gm_spell_learn = "gm spell learn";
 		static constexpr std::string_view unit_gm_spell_forget = "gm spell forget";
 		static constexpr std::string_view unit_mastery_set = "mastery set";
@@ -1261,11 +1280,12 @@ namespace hb::server
 			bool grants_stale = false;
 			// HB-0840 E.6: a worn piece came off, so settle_critical_strikes clamps the pool to the new cap.
 			bool critical_strikes_stale = false;
-			// --- the special ability (HB-0857, special_items_contracts.md E.1): per session, never persisted ---
-			// The worn ability item's row, guid and type (0 = none worn), the row's timing as last read (a reload that
-			// changes it restarts the cooldown), and the clock: active until, ready at (monotonic seconds), whether
-			// `ready` was told, and the last request (the 250 ms floor). special_items_stale asks settle_special_items to
-			// resolve the worn ability and the Blood penalty again; every worn change sets it.
+			// --- the special ability (HB-0857, special_items_contracts.md E.1) ---
+			// The worn ability item's row, guid and type (0 = none worn) and the row's timing as last read. The clock
+			// belongs to the CHARACTER (HB-0868): active until, ready at (monotonic seconds, 0 = not running), restored
+			// at entry from hb_gamedata special_ability_timers and kept through every equip, swap and removal. Then
+			// whether `ready` was told, and the last request (the 250 ms floor). special_items_stale asks
+			// settle_special_items to resolve the worn ability and the Blood penalty again; every worn change sets it.
 			int ability_effect_id = 0;
 			int ability_kind = 0; // the row's game::item_effect (34-37), read by the combat paths
 			std::uint64_t ability_item_guid = 0;
@@ -1276,10 +1296,14 @@ namespace hb::server
 			double ability_ready_at = 0.0;
 			bool ability_ready_announced = false;
 			std::optional<double> ability_last_request;
+			// The resolved ability item went to the bag (unequip_item); the settle ends an active window (user, 2026-11-04)
+			bool ability_item_came_off = false;
+			// The timer was restored from its row; the first resolved item caps it to that effect's lifetime / cooldown
+			bool ability_timer_cap_pending = false;
 			bool special_items_stale = false;
 			// E.2: the ability items shed to the bag at entry or a reload, told by notice 84 at the next settle
 			std::vector<std::uint32_t> ability_items_shed;
-			// HB-0860: the Blood penalty max_hp carries now (recompute_max_pools), so a worn change re-cuts it
+			// HB-0863: the Blood penalty max_hp carries now (recompute_max_pools), so a worn change re-cuts it
 			int max_hp_penalty_applied_pct = 0;
 			// A cast in flight, in two steps (spells.md 4.32): arm starts the wind-up, release aims and fires. The
 			// arm never expires (4.35); every way out is cancel_cast, the involuntary ones with cast_interrupted.
@@ -2333,7 +2357,8 @@ namespace hb::server
 		void settle_critical_strikes();
 
 		// --- special items (HB-0856..0863, special_items_contracts.md E; world_runtime_special_ability.cpp) ---
-		// The one worn, unbroken ability item and its row (the first in equip_position order); nullopt when none.
+		// The one worn ability item and its row (the first in equip_position order); nullopt when none. A broken one
+		// still counts (HB-0867: it is worn, so it holds the one-ability slot) but cannot be switched on.
 		struct worn_ability
 		{
 			const hb::shared::net::inventory_item* item = nullptr;
@@ -2355,13 +2380,31 @@ namespace hb::server
 		// E.1's timers (expiry, ready) on a ~1 s pass, never per tick.
 		void sweep_special_abilities(double now);
 		void sweep_special_ability(client_session& session, double now);
-		// special_ability_request: switch the worn ability on, or refuse with notice 80 / 81 / 82.
+		// special_ability_request: switch the worn ability on (and store the timer), or refuse with notice 80 / 81 /
+		// 82, or 7 for a broken item.
 		void handle_special_ability_request(client_session& session, const hb::shared::net::special_ability_request&,
 		                                    double now);
+		// HB-0868: the stored timer onto the session clock at entry, `unix_now_ms` the wall clock at `now`. Inside the
+		// window the rest is active; past it the cooldown runs to ready_at; past that (or no row) it is ready.
+		static void restore_special_ability_timer(client_session& session,
+		                                          const std::optional<stored_ability_timer>& stored, double now,
+		                                          std::int64_t unix_now_ms);
+		// User ruling 2026-11-04 (1999): the active window ends now, the cooldown kept; the row is rewritten. False when
+		// no window was running.
+		bool end_special_ability_window(client_session& session, double now);
+		// HB-0868: the restored timer capped to `effect` (active <= now + lifetime, ready <= active + cooldown), the row
+		// rewritten when it moved.
+		void cap_special_ability_timer(client_session& session, const effect_definition& effect, double now);
+		// The session's timer stored as its row (overwrite), now.
+		void store_special_ability_timer(const client_session& session, double now);
+		// HB-0868: the session's timer as the row to store (wall clock), `unix_now_ms` the wall clock at `now`.
+		[[nodiscard]] static stored_ability_timer special_ability_timer_row(const client_session& session, double now,
+		                                                                    std::int64_t unix_now_ms);
 		// Sends the owner its special_ability_state (W.1) with `cause`.
 		void send_special_ability_state(client_session& session, hb::shared::net::special_ability_cause cause,
 		                                double now);
-		// E.12: ends the cooldown at once; false when no ability item is worn.
+		// E.12: the timer is cleared (window and cooldown, the stored row removed: HB-0868); false when no ability
+		// item is worn.
 		bool make_special_ability_ready(client_session& session, double now);
 		// Whether the session's ability of `kind` is switched on at `now`.
 		[[nodiscard]] static bool special_ability_active(const client_session& session, hb::shared::game::item_effect kind,
@@ -3208,7 +3251,7 @@ namespace hb::server
 		// A shot's raw damage at the click: bow roll x falloff + arrow roll, scaled by the full AGI (HB-0775), then
 		// Berserk on {arrow, physical}. A critical's bonus is the resolve's, at the impact.
 		// HB-0840: damage_bonus (the worn weapon_damage_bonus) widens the bow's own roll at both ends; dice_sides
-		// (G.6) raises its max by dice_sides x the bow's damage_dice. HB-0863: flat_bonus (a day / night weapon's) is
+		// (G.6) raises its max by dice_sides x the bow's damage_dice. HB-0860: flat_bonus (a day / night weapon's) is
 		// added before the output scale.
 		[[nodiscard]] int roll_shot_damage(const item_definition& bow, const item_definition* arrow, int dx, int dy,
 		                                   int full_agility, double output_scale, int damage_bonus = 0,

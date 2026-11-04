@@ -384,10 +384,12 @@ namespace hb::server
 			           claimed->character_id, session.inventory.size(), hb::shared::net::max_inventory_items);
 		}
 		// HB-0857 E.2: one ability item stays worn, the rest go to the bag (notice 84 once the entry is out); the settle
-		// then starts the kept one's cooldown (cause worn).
+		// then tells the kept one's state (cause worn) from the character's stored timer (HB-0868).
 		static_cast<void>(shed_extra_ability_items(session, fixups));
+		restore_special_ability_timer(session, preloaded.ability_timer, m_now_seconds,
+		                              unix_time::now_unix_millis().time_since_epoch().count());
 		session.special_items_stale = true;
-		// HB-0860 E.7: the worn Blood cut is in the maximum the response carries; the restored HP clamps under it
+		// HB-0863 E.7: the worn Blood cut is in the maximum the response carries; the restored HP clamps under it
 		recompute_max_pools(session);
 		session.current_hp = std::min(session.current_hp, session.max_hp);
 		// HB-0840 E.6: the bag (and its worn Critical affix) is known, so the stored count clamps to the full cap now.

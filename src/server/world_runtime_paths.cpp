@@ -221,7 +221,7 @@ namespace hb::server
 				owned.location = location_equipped;
 				owned.worn_slot = static_cast<std::uint8_t>(target);
 				session.grants_stale = true; // a granting starter item grants its spell (HB-0643)
-				session.special_items_stale = true; // HB-0857 / HB-0860: the settle starts its cooldown and re-cuts max HP
+				session.special_items_stale = true; // HB-0857 / HB-0863: the settle tells its state and re-cuts max HP
 				unit.ops.push_back(item_row_update(owned.guid, {{"location", static_cast<std::int64_t>(location_equipped)},
 				                                                {"worn_slot", static_cast<std::int64_t>(target)},
 				                                                {"last_updated", stamp}}));

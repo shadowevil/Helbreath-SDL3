@@ -1,0 +1,24 @@
+{
+  "id": "HB-0865",
+  "summary": "Max-pool weights take a flat base; max SP base 9 (level 1 = 22, as 1999)",
+  "status": "in_progress",
+  "severity": "low",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    13,
+    7
+  ],
+  "author": "pm",
+  "created": "2026-11-04T14:10:36Z",
+  "updated": "2026-11-04T14:10:36Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [],
+    "relates_to": [
+      "HB-0853"
+    ]
+  },
+  "body": "Level-1 max SP is 13 under the HB-0853 weights (max_sp {agi 0.5, dex 0.15, level 1.5, str 0.5, vit 0.025}, all stats 10 = 13.25, derived); 1999 gave 22 (2 x level + 2 x Str). The max-pool weight maps take only stat and level terms, so there is no constant.\n\nUser decision 2026-11-04: add a flat `base` term to the max-pool weight maps (all three pools, default 0) and set max_sp base 9, so level 1 = 22 and growth stays the authored weights.\n\n**Done when:** a level-1 all-10 character shows 22 max SP in game, the world self-test pins the base term, and worldserver.json is regenerated with the new key.\n\nSource: PM report 2026-11-04 and the user's answer.\n"
+}

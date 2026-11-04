@@ -322,6 +322,9 @@
     <ClCompile Include="chat_commands\cmd_ability_ready.cpp">
       <Filter>helbreath\chat\commands\cmd</Filter>
     </ClCompile>
+    <ClCompile Include="chat_commands\cmd_reset.cpp">
+      <Filter>helbreath\chat\commands\cmd</Filter>
+    </ClCompile>
     <ClCompile Include="chat_commands\cmd_set_level.cpp">
       <Filter>helbreath\chat\commands\cmd</Filter>
     </ClCompile>
@@ -717,6 +720,9 @@
       <Filter>helbreath\chat\commands\cmd</Filter>
     </ClInclude>
     <ClInclude Include="chat_commands\cmd_ability_ready.h">
+      <Filter>helbreath\chat\commands\cmd</Filter>
+    </ClInclude>
+    <ClInclude Include="chat_commands\cmd_reset.h">
       <Filter>helbreath\chat\commands\cmd</Filter>
     </ClInclude>
     <ClInclude Include="chat_commands\cmd_set_level.h">

@@ -4,6 +4,7 @@
 #include "shared/game/item.h"
 #include "shared/game/ranged_attack.h"
 #include "shared/util/log.h"
+#include "shared/util/unix_time.h"
 #include "shared/util/units.h"
 
 #include <algorithm>
@@ -54,6 +55,9 @@ namespace hb::server
 		{
 			return item.max_durability > 0 && item.current_durability == 0;
 		}
+
+		// HB-0867: the least value a kind 35 (seconds) or kind 41 (percent) row carries, as the model CHECK holds
+		constexpr int min_special_effect_value = 1;
 	} // namespace
 
 	// --- the worn ability ---
@@ -64,7 +68,8 @@ namespace hb::server
 		int found_slot = 0;
 		for (const hb::shared::net::inventory_item& item : session.inventory)
 		{
-			if (item.location != location_equipped || is_broken(item))
+			// HB-0867: a broken one counts, as in item_may_wear_ability; the request refuses to switch it on
+			if (item.location != location_equipped)
 			{
 				continue;
 			}
@@ -184,41 +189,65 @@ namespace hb::server
 		}
 
 		const std::optional<worn_ability> worn = worn_ability_of(session);
+		// User ruling 2026-11-04 (1999, Game.cpp:32918-32950): the resolved item taking off, swapped, changed or broken
+		// ends an active window at once; the cooldown runs on from the original end. Never at entry (nothing resolved).
+		const bool resolved_lost =
+			session.ability_effect_id != 0 &&
+			(session.ability_item_came_off || !worn.has_value() || worn->item->guid != session.ability_item_guid ||
+			 worn->effect->id != session.ability_effect_id);
+		const bool resolved_broken = session.ability_effect_id != 0 && worn.has_value() && is_broken(*worn->item);
+		session.ability_item_came_off = false;
+		// entered with a live window and no ability item worn: it ends, so an equip inside it cannot revive it
+		const bool entered_unworn = !worn.has_value() && session.ability_effect_id == 0 && session.ability_timer_cap_pending;
+		const bool window_ended =
+			(resolved_lost || resolved_broken || entered_unworn) && end_special_ability_window(session, now);
 		if (!worn.has_value())
 		{
 			if (session.ability_effect_id != 0)
 			{
+				// the item comes off; the character's cooldown stays (HB-0868)
 				session.ability_effect_id = 0;
 				session.ability_kind = 0;
 				session.ability_item_guid = 0;
 				session.ability_item_id = 0;
 				session.ability_lifetime_seconds = 0;
 				session.ability_cooldown_ms = 0;
-				session.ability_active_until = 0.0;
-				session.ability_ready_at = 0.0;
-				session.ability_ready_announced = false;
 				send_special_ability_state(session, hb::shared::net::special_ability_cause::removed, now);
 			}
 			return;
 		}
 		const effect_definition& effect = *worn->effect;
-		const bool unchanged = session.ability_item_guid == worn->item->guid && session.ability_effect_id == effect.id &&
+		const bool unchanged = !resolved_lost && session.ability_item_guid == worn->item->guid &&
+		                       session.ability_effect_id == effect.id &&
 		                       session.ability_lifetime_seconds == effect.lifetime_seconds &&
 		                       session.ability_cooldown_ms == effect.cooldown_ms;
 		if (unchanged)
 		{
+			if (window_ended)
+			{
+				send_special_ability_state(session, hb::shared::net::special_ability_cause::expired, now); // it broke
+			}
 			return;
 		}
-		// The item went on (an equip, the entry, a reload that added or changed it): the cooldown starts now.
+		if (session.ability_timer_cap_pending)
+		{
+			session.ability_timer_cap_pending = false;
+			cap_special_ability_timer(session, effect, now);
+		}
+		// The item went on (an equip, a swap, the entry, a reload that added or changed it): it reads the character's
+		// timer and never starts or restarts the cooldown (HB-0868). A window that ran out while nothing was worn is
+		// closed here, so the sweep tells no late `expired`.
 		session.ability_effect_id = effect.id;
 		session.ability_kind = effect.kind;
 		session.ability_item_guid = worn->item->guid;
 		session.ability_item_id = static_cast<int>(worn->item->item_id);
 		session.ability_lifetime_seconds = effect.lifetime_seconds;
 		session.ability_cooldown_ms = effect.cooldown_ms;
-		session.ability_active_until = 0.0;
-		session.ability_ready_at = now + static_cast<double>(effect.cooldown_ms) / units::milliseconds_per_second;
-		session.ability_ready_announced = false;
+		if (session.ability_active_until > 0.0 && now >= session.ability_active_until)
+		{
+			session.ability_active_until = 0.0;
+		}
+		session.ability_ready_announced = session.ability_active_until == 0.0 && now >= session.ability_ready_at;
 		send_special_ability_state(session, hb::shared::net::special_ability_cause::worn, now);
 	}
 
@@ -239,12 +268,10 @@ namespace hb::server
 		{
 			return;
 		}
-		// M2: the cooldown runs from the END of the active window
+		// M2: the cooldown runs from the END of the active window; the activation already set ready_at there (HB-0868)
 		if (session.ability_active_until > 0.0 && now >= session.ability_active_until)
 		{
 			session.ability_active_until = 0.0;
-			session.ability_ready_at =
-				now + static_cast<double>(session.ability_cooldown_ms) / units::milliseconds_per_second;
 			session.ability_ready_announced = false;
 			send_special_ability_state(session, hb::shared::net::special_ability_cause::expired, now);
 			return;
@@ -280,6 +307,18 @@ namespace hb::server
 			return;
 		}
 		const auto item_id = static_cast<std::uint32_t>(session.ability_item_id);
+		// HB-0867: a broken worn ability item holds the slot but switches nothing on (the broken-item refusal)
+		const auto worn_item = std::ranges::find(session.inventory, session.ability_item_guid,
+		                                         &hb::shared::net::inventory_item::guid);
+		if (worn_item != session.inventory.end() && is_broken(*worn_item))
+		{
+			if (end_special_ability_window(session, now)) // broken while on: ends as a removal does
+			{
+				send_special_ability_state(session, net::special_ability_cause::expired, now);
+			}
+			send_action_notice(session, net::notice_code::item_broken, item_id);
+			return;
+		}
 		if (now < session.ability_active_until)
 		{
 			send_action_notice(session, net::notice_code::special_ability_already_active, item_id,
@@ -292,9 +331,13 @@ namespace hb::server
 			                   notice_seconds_until(session.ability_ready_at, now));
 			return;
 		}
-		// Not an attack: no concealment breaks, and no status, zone or mana gate applies (1999).
+		// Not an attack: no concealment breaks, and no status, zone or mana gate applies (1999). M2: the cooldown
+		// runs from the window's end, so both deadlines are known now and stored as the character's (HB-0868).
 		session.ability_active_until = now + static_cast<double>(session.ability_lifetime_seconds);
+		session.ability_ready_at = session.ability_active_until +
+		                           static_cast<double>(session.ability_cooldown_ms) / units::milliseconds_per_second;
 		session.ability_ready_announced = true;
+		store_special_ability_timer(session, now);
 		send_special_ability_state(session, net::special_ability_cause::activated, now);
 		log::info("special items: character {} switched on ability effect {} for {} s", session.character_id,
 		          session.ability_effect_id, session.ability_lifetime_seconds);
@@ -332,16 +375,112 @@ namespace hb::server
 	{
 		settle_special_items(session, now);
 		sweep_special_ability(session, now); // an expiry due now lands first, so the sweep cannot undo the ready
+		// E.12 (HB-0868): the character's timer is cleared, window and cooldown both, and its row goes (no row =
+		// ready) - worn or not, as the timer is the character's. Announced here, so the sweep sends no second `ready`.
+		session.ability_active_until = 0.0;
+		session.ability_ready_at = 0.0;
+		session.ability_ready_announced = true;
+		session.ability_timer_cap_pending = false;
+		if (session.character_id != 0)
+		{
+			write_unit unit = atomic_unit(unit_ability_timer);
+			unit.ops.push_back(ability_timer_row_remove(session.character_id));
+			enqueue_player_unit(session.character_id, std::move(unit));
+		}
 		if (session.ability_effect_id == 0)
+		{
+			return false; // nothing worn: cleared, and the reply says none is worn
+		}
+		send_special_ability_state(session, hb::shared::net::special_ability_cause::gm_ready, now);
+		return true;
+	}
+
+	bool world_runtime::end_special_ability_window(client_session& session, double now)
+	{
+		if (now >= session.ability_active_until)
 		{
 			return false;
 		}
-		// E.12: the cooldown ends; an active window runs on (its expiry starts a fresh cooldown, M2). Announced here,
-		// so the sweep sends no second `ready`.
-		session.ability_ready_at = now;
-		session.ability_ready_announced = session.ability_active_until == 0.0;
-		send_special_ability_state(session, hb::shared::net::special_ability_cause::gm_ready, now);
+		// The window ends now; ready_at stays where the activation put it (from the original end, M2).
+		session.ability_active_until = 0.0;
+		session.ability_ready_announced = false;
+		store_special_ability_timer(session, now);
+		log::info("special items: character {}'s ability window ended early (the item came off, changed or broke)",
+		          session.character_id);
 		return true;
+	}
+
+	void world_runtime::cap_special_ability_timer(client_session& session, const effect_definition& effect, double now)
+	{
+		const double longest_active = now + static_cast<double>(effect.lifetime_seconds);
+		const double active_until = std::min(session.ability_active_until, longest_active);
+		const double window_end = std::max(active_until, now);
+		const double longest_ready =
+			window_end + static_cast<double>(effect.cooldown_ms) / units::milliseconds_per_second;
+		const double ready_at = std::min(session.ability_ready_at, longest_ready);
+		if (active_until == session.ability_active_until && ready_at == session.ability_ready_at)
+		{
+			return;
+		}
+		log::warning("special items: character {}'s stored ability timer ran past effect {}'s lifetime / cooldown - "
+		             "capped (a clock correction or an edited row)",
+		             session.character_id, effect.id);
+		session.ability_active_until = active_until;
+		session.ability_ready_at = ready_at;
+		store_special_ability_timer(session, now);
+	}
+
+	void world_runtime::store_special_ability_timer(const client_session& session, double now)
+	{
+		if (session.character_id == 0)
+		{
+			return;
+		}
+		const std::int64_t unix_now_ms = hb::shared::util::now_unix_millis().time_since_epoch().count();
+		const stored_ability_timer row = special_ability_timer_row(session, now, unix_now_ms);
+		write_unit unit = atomic_unit(unit_ability_timer);
+		unit.ops.push_back(
+			ability_timer_row_overwrite(session.character_id, row.active_until_unix_ms, row.ready_at_unix_ms));
+		enqueue_player_unit(session.character_id, std::move(unit));
+	}
+
+	void world_runtime::restore_special_ability_timer(client_session& session,
+	                                                  const std::optional<stored_ability_timer>& stored, double now,
+	                                                  std::int64_t unix_now_ms)
+	{
+		session.ability_active_until = 0.0;
+		session.ability_ready_at = 0.0;
+		session.ability_ready_announced = false;
+		if (!stored.has_value())
+		{
+			return; // never used: ready
+		}
+		// a stored deadline still ahead of the wall clock, as seconds on this session's clock; 0 = passed
+		const auto session_deadline = [now, unix_now_ms](std::int64_t stored_ms)
+		{
+			return stored_ms > unix_now_ms
+			           ? now + static_cast<double>(stored_ms - unix_now_ms) / units::milliseconds_per_second
+			           : 0.0;
+		};
+		session.ability_active_until = session_deadline(stored->active_until_unix_ms);
+		session.ability_ready_at = session_deadline(stored->ready_at_unix_ms);
+		// the first resolved item caps it to its own lifetime / cooldown (cap_special_ability_timer)
+		session.ability_timer_cap_pending = session.ability_active_until > 0.0 || session.ability_ready_at > 0.0;
+	}
+
+	stored_ability_timer world_runtime::special_ability_timer_row(const client_session& session, double now,
+	                                                              std::int64_t unix_now_ms)
+	{
+		// a session deadline still ahead, as wall-clock milliseconds; 0 = not running
+		const auto stored_deadline = [now, unix_now_ms](double deadline)
+		{
+			return deadline > now
+			           ? unix_now_ms + static_cast<std::int64_t>(std::llround((deadline - now) *
+			                                                                  units::milliseconds_per_second))
+			           : std::int64_t{0};
+		};
+		return stored_ability_timer{stored_deadline(session.ability_active_until),
+		                            stored_deadline(session.ability_ready_at)};
 	}
 
 	std::optional<bool> world_runtime::gm_ready_special_ability(std::int64_t character_id)
@@ -510,6 +649,16 @@ namespace hb::server
 						                    item.item_name, id, effect->id);
 						return false;
 					}
+				}
+				// HB-0867: a status for 0 s reads as indefinite, a 0 percent is no bonus: both carry at least 1
+				if ((kind == game::item_effect::ability_status_on_hit ||
+				     kind == game::item_effect::damage_percent_vs_category) &&
+				    effect->value_min < min_special_effect_value)
+				{
+					fault = std::format("items: '{}' (id {}) effect {} (kind {}) carries value {}; it needs at least {}",
+					                    item.item_name, id, effect->id, effect->kind, effect->value_min,
+					                    min_special_effect_value);
+					return false;
 				}
 				if (kind == game::item_effect::ability_status_on_hit)
 				{

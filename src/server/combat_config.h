@@ -44,8 +44,11 @@ namespace hb::server
 	// never an error: the parser already warned about an unknown key once at boot. (see decisions/server-tuning.md)
 	[[nodiscard]] std::optional<int> stat_term_value(std::string_view term, const stat_block& stats);
 
-	// A derived-pool formula (max HP/MP/SP): sum of (stat-or-level) * multiplier, floored, clamped to at
-	// least 1. Terms are optional and data-driven from worldserver.json.
+	// The one term that is not a stat: its weight is a flat amount added before flooring (HB-0865).
+	inline constexpr std::string_view flat_base_term = "base";
+
+	// A derived-pool formula (max HP/MP/SP): sum of (stat-or-level) * multiplier plus the flat base, floored,
+	// clamped to at least 1. Terms are optional and data-driven from worldserver.json.
 	struct pool_formula
 	{
 		std::unordered_map<std::string, double> terms;

@@ -194,6 +194,20 @@ namespace hb::server
 		                {}, {{"character_id", character_id}}};
 	}
 
+	write_op ability_timer_row_overwrite(std::int64_t character_id, std::int64_t active_until_unix_ms,
+	                                     std::int64_t ready_at_unix_ms)
+	{
+		static const row_shape shape{hb::shared::db::schema_kind::gamedata, std::string(special_ability_timers_table),
+		                             {"character_id", "active_until_unix_ms", "ready_at_unix_ms"}, {"character_id"}};
+		return shaped_row(write_kind::overwrite, shape, {character_id, active_until_unix_ms, ready_at_unix_ms});
+	}
+
+	write_op ability_timer_row_remove(std::int64_t character_id)
+	{
+		return write_op{write_kind::remove, hb::shared::db::schema_kind::gamedata,
+		                std::string(special_ability_timers_table), {}, {{"character_id", character_id}}};
+	}
+
 	write_op buyback_row_insert(std::int64_t id, hb::shared::db::fields values)
 	{
 		const std::string key(buyback_history_key);

@@ -1,17 +1,24 @@
 #include "world_runtime.h"
 
 #include "chat_commands/cmd_ability_ready.h"
+#include "persistence_character.h"
+#include "persistence_player.h"
 #include "shared/game/chat_command_parse.h"
 #include "shared/util/self_test.h"
+#include "shared/util/unix_time.h"
+#include "shared/util/units.h"
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <format>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <variant>
 #include <vector>
 
 // HB-0856..0863: the special items (special_items_contracts.md) - the wire, the ability state machine, the one-ability
@@ -329,7 +336,37 @@ namespace hb::server
 			session.ability_active_until = 0.0;
 		};
 
-		// --- E.1: the state machine over a scripted clock ---
+		// --- E.1: the state machine over a scripted clock; the timer is the character's (HB-0868) ---
+		namespace units = hb::shared::units;
+		const auto units_since = [&sim](std::size_t before)
+		{
+			std::vector<write_unit> units = sim.m_persistence.self_test_outgoing_units();
+			return std::vector<write_unit>(units.begin() + static_cast<std::ptrdiff_t>(before), units.end());
+		};
+		const auto timer_ops = [](const std::vector<write_unit>& units)
+		{
+			std::vector<write_op> ops;
+			for (const write_unit& unit : units)
+			{
+				for (const write_op& op : unit.ops)
+				{
+					const write_op plain = unshaped(op);
+					if (plain.table == special_ability_timers_table)
+					{
+						ops.push_back(plain);
+					}
+				}
+			}
+			return ops;
+		};
+		const auto stored_ms = [](const write_op& op, const std::string& column) -> std::int64_t
+		{
+			const auto cell = op.values.find(column);
+			return cell != op.values.end() && std::holds_alternative<std::int64_t>(cell->second)
+			           ? std::get<std::int64_t>(cell->second)
+			           : -1;
+		};
+		const auto wall_ms = [] { return hb::shared::util::now_unix_millis().time_since_epoch().count(); };
 		double at = 1000.0;
 		give(wearer, strike_guid, strike, location_equipped);
 		wearer.special_items_stale = true;
@@ -337,46 +374,57 @@ namespace hb::server
 		sim.settle_special_items(wearer, at);
 		const std::vector<net::special_ability_state> worn_states = states_since(wearer, mark);
 		check(worn_states.size() == 1 && worn_states[0].cause == net::special_ability_cause::worn &&
-		          worn_states[0].phase == net::special_ability_phase::cooling &&
+		          worn_states[0].phase == net::special_ability_phase::ready &&
 		          worn_states[0].effect_id == strike_effect_id && worn_states[0].item_id == strike_item_id &&
-		          worn_states[0].remaining_ms == static_cast<std::uint32_t>(cooldown_ms),
-		      std::format("special items E.1: an ability item going on starts its cooldown (cause worn, cooling, 1200000 ms; "
-		                  "{} states, item {}, {} ms)",
+		          worn_states[0].remaining_ms == 0,
+		      std::format("special items E.1: an ability item going on, never used, is ready (cause worn; {} states, "
+		                  "item {}, {} ms)",
 		                  worn_states.size(), worn_states.empty() ? 0 : worn_states[0].item_id,
 		                  worn_states.empty() ? 0 : worn_states[0].remaining_ms));
 		at += 1.0;
 		mark = mark_of(wearer);
+		std::size_t unit_mark = sim.m_persistence.self_test_outgoing_units().size();
+		const std::int64_t wall_before = wall_ms();
 		sim.handle_special_ability_request(wearer, net::special_ability_request{}, at);
-		const std::vector<net::action_notice> cooling = notices_since(wearer, mark);
+		const std::int64_t wall_after = wall_ms();
+		const std::vector<net::special_ability_state> activated = states_since(wearer, mark);
+		const std::vector<write_op> activation_ops = timer_ops(units_since(unit_mark));
 		mark = mark_of(wearer);
 		sim.handle_special_ability_request(wearer, net::special_ability_request{}, at + 0.1);
 		const bool floor_dropped = self_test_queued_messages(wearer, mark).empty();
-		check(cooling.size() == 1 && cooling[0].code == static_cast<std::uint16_t>(net::notice_code::special_ability_cooling) &&
-		          cooling[0].subject_item_id == strike_item_id && cooling[0].required_value == static_cast<int>(cooldown_seconds) - 1 &&
-		          floor_dropped,
-		      "special items E.1: a request while cooling is notice 81 with 1199 s; one inside 250 ms is dropped");
-		const double ready_at = at - 1.0 + cooldown_seconds;
-		mark = mark_of(wearer);
-		sim.sweep_special_ability(wearer, ready_at);
-		sim.sweep_special_ability(wearer, ready_at + 1.0);
-		const std::vector<net::special_ability_state> ready_states = states_since(wearer, mark);
-		check(ready_states.size() == 1 && ready_states[0].cause == net::special_ability_cause::ready &&
-		          ready_states[0].phase == net::special_ability_phase::ready,
-		      "special items E.1: ready is told once when the cooldown ends");
-		at = ready_at + 2.0;
-		mark = mark_of(wearer);
-		sim.handle_special_ability_request(wearer, net::special_ability_request{}, at);
-		const std::vector<net::special_ability_state> activated = states_since(wearer, mark);
 		mark = mark_of(wearer);
 		sim.handle_special_ability_request(wearer, net::special_ability_request{}, at + 1.0);
 		const std::vector<net::action_notice> already = notices_since(wearer, mark);
 		check(activated.size() == 1 && activated[0].cause == net::special_ability_cause::activated &&
 		          activated[0].phase == net::special_ability_phase::active &&
-		          activated[0].remaining_ms == static_cast<std::uint32_t>(lifetime_ms) &&
+		          activated[0].remaining_ms == static_cast<std::uint32_t>(lifetime_ms) && floor_dropped &&
 		          already.size() == 1 &&
 		          already[0].code == static_cast<std::uint16_t>(net::notice_code::special_ability_already_active) &&
 		          already[0].required_value == lifetime_seconds - 1,
-		      "special items E.1: a ready request switches it on for 60 s; another while on is notice 82 with 59 s");
+		      "special items E.1: a ready request switches it on for 60 s; one inside 250 ms is dropped; another while "
+		      "on is notice 82 with 59 s");
+		const std::int64_t stored_active = activation_ops.size() == 1 ? stored_ms(activation_ops[0], "active_until_unix_ms") : -1;
+		const std::int64_t stored_ready = activation_ops.size() == 1 ? stored_ms(activation_ops[0], "ready_at_unix_ms") : -1;
+		check(activation_ops.size() == 1 && activation_ops[0].kind == write_kind::overwrite &&
+		          stored_ms(activation_ops[0], "character_id") == wearer_character &&
+		          stored_active >= wall_before + lifetime_ms && stored_active <= wall_after + lifetime_ms &&
+		          stored_ready == stored_active + cooldown_ms,
+		      std::format("special items E.1 / HB-0868: the activation stores the character's row once (active_until = "
+		                  "now + lifetime, ready_at = active_until + cooldown; {} ops, {} / {})",
+		                  activation_ops.size(), stored_active, stored_ready));
+		// the row the activation wrote is the row an entry reads back (memory_row_store applies it as the database would)
+		memory_row_store timer_store;
+		for (const write_op& op : activation_ops)
+		{
+			timer_store.apply(op);
+		}
+		const auto read_back = timer_store.select(hb::shared::db::schema_kind::gamedata,
+		                                          std::string(special_ability_timers_table),
+		                                          {"active_until_unix_ms", "ready_at_unix_ms"},
+		                                          {{"character_id", wearer_character}});
+		check(read_back.has_value() && read_back->size() == 1,
+		      "special items HB-0868: the stored timer row reads back by character_id");
+
 		const double expiry = at + lifetime_seconds;
 		mark = mark_of(wearer);
 		sim.sweep_special_ability(wearer, expiry);
@@ -385,11 +433,193 @@ namespace hb::server
 		          expired[0].phase == net::special_ability_phase::cooling &&
 		          expired[0].remaining_ms == static_cast<std::uint32_t>(cooldown_ms) &&
 		          std::abs(wearer.ability_ready_at - (expiry + cooldown_seconds)) < tolerance,
-		      "special items E.1 / M2: the expiry starts the cooldown from the END of the window (cause expired)");
+		      "special items E.1 / M2: the expiry hands over to the cooldown from the END of the window (cause expired)");
+		at = expiry + 1.0;
+		mark = mark_of(wearer);
+		sim.handle_special_ability_request(wearer, net::special_ability_request{}, at);
+		const std::vector<net::action_notice> cooling = notices_since(wearer, mark);
+		check(cooling.size() == 1 && cooling[0].code == static_cast<std::uint16_t>(net::notice_code::special_ability_cooling) &&
+		          cooling[0].subject_item_id == strike_item_id && cooling[0].required_value == static_cast<int>(cooldown_seconds) - 1,
+		      "special items E.1: a request while cooling is notice 81 with 1199 s");
 
-		// E.12: /abilityready ends the cooldown (cause gm_ready); the sweep tells no second ready
-		at = expiry + 5.0;
+		// HB-0868: a swap reads the timer and never restarts it
+		at += 1.0;
+		const double cooling_left = wearer.ability_ready_at - at;
+		mark = mark_of(wearer);
+		sim.unequip_item(wearer, held(wearer, strike_guid), unequip_cause::requested);
+		sim.settle_special_items(wearer, at);
+		give(wearer, second_strike_guid, second_strike, location_equipped);
+		wearer.special_items_stale = true;
+		sim.settle_special_items(wearer, at);
+		const std::vector<net::special_ability_state> swapped = states_since(wearer, mark);
+		check(swapped.size() == 2 && swapped[0].cause == net::special_ability_cause::removed &&
+		          swapped[1].cause == net::special_ability_cause::worn &&
+		          swapped[1].phase == net::special_ability_phase::cooling &&
+		          swapped[1].effect_id == chill_effect_id &&
+		          swapped[1].remaining_ms ==
+		              static_cast<std::uint32_t>(std::lround(cooling_left * units::milliseconds_per_second)) &&
+		          swapped[1].remaining_ms < static_cast<std::uint32_t>(cooldown_ms),
+		      std::format("special items E.1 / HB-0868: a swap keeps the running cooldown ({} states)", swapped.size()));
+		sim.unequip_item(wearer, held(wearer, second_strike_guid), unequip_cause::requested);
+		wearer.inventory.erase(std::ranges::find(wearer.inventory, second_strike_guid, &net::inventory_item::guid));
+		held(wearer, strike_guid).location = location_equipped;
+		held(wearer, strike_guid).worn_slot = static_cast<std::uint8_t>(strike.equip_position);
+		wearer.special_items_stale = true;
+		sim.settle_special_items(wearer, at);
+
+		// HB-0868: a re-entry restores the stored row onto the new session clock, the wall clock having run on
+		constexpr double entry_now = 5.0;               // a fresh process's monotonic clock
+		constexpr std::int64_t offline_ms = 100000;      // 100 s logged out
+		constexpr std::int64_t entry_wall_ms = 2'000'000'000'000; // a fixed wall clock, so the sums are exact
+		constexpr double one_ms_seconds = 0.001;                  // the stored row's resolution
+		// as a fresh session after the restore: nothing resolved yet, no request on its clock
+		const auto fresh_entry = [](client_session& session)
+		{
+			session.ability_effect_id = 0;
+			session.ability_kind = 0;
+			session.ability_item_guid = 0;
+			session.ability_item_id = 0;
+			session.ability_item_came_off = false;
+			session.ability_last_request.reset();
+			session.special_items_stale = true;
+		};
+		const stored_ability_timer saved = special_ability_timer_row(wearer, at, entry_wall_ms);
+		const double saved_left = wearer.ability_ready_at - at;
+		restore_special_ability_timer(wearer, saved, entry_now, entry_wall_ms + offline_ms);
+		const bool cooling_restored =
+			saved.active_until_unix_ms == 0 && wearer.ability_active_until == 0.0 &&
+			std::abs(wearer.ability_ready_at -
+			         (entry_now + saved_left - static_cast<double>(offline_ms) / units::milliseconds_per_second)) <
+				one_ms_seconds;
+		fresh_entry(wearer);
+		mark = mark_of(wearer);
+		sim.settle_special_items(wearer, entry_now);
+		const std::vector<net::special_ability_state> reentered = states_since(wearer, mark);
+		check(cooling_restored && reentered.size() == 1 && reentered[0].cause == net::special_ability_cause::worn &&
+		          reentered[0].phase == net::special_ability_phase::cooling &&
+		          std::llabs(static_cast<std::int64_t>(reentered[0].remaining_ms) -
+		                     (std::llround(saved_left * units::milliseconds_per_second) - offline_ms)) <= 1,
+		      "special items HB-0868: a stored cooldown survives a re-entry with the remainder (offline time counted)");
+		restore_special_ability_timer(wearer, saved, entry_now, saved.ready_at_unix_ms + 1);
+		const bool offline_ready = wearer.ability_active_until == 0.0 && wearer.ability_ready_at == 0.0;
+		restore_special_ability_timer(wearer, std::nullopt, entry_now, entry_wall_ms);
+		const bool never_used_ready = wearer.ability_active_until == 0.0 && wearer.ability_ready_at == 0.0;
+		fresh_entry(wearer);
+		mark = mark_of(wearer);
+		sim.settle_special_items(wearer, entry_now);
+		const std::vector<net::special_ability_state> ready_entry = states_since(wearer, mark);
+		check(offline_ready && never_used_ready && ready_entry.size() == 1 &&
+		          ready_entry[0].phase == net::special_ability_phase::ready,
+		      "special items HB-0868: logged out past ready_at (or never used) enters ready");
+		constexpr std::int64_t window_left_ms = 30000;
+		constexpr std::int64_t window_offline_ms = 10000;
+		const stored_ability_timer mid_window{entry_wall_ms + window_left_ms, entry_wall_ms + window_left_ms + cooldown_ms};
+		restore_special_ability_timer(wearer, mid_window, entry_now, entry_wall_ms + window_offline_ms);
+		fresh_entry(wearer);
+		mark = mark_of(wearer);
+		sim.settle_special_items(wearer, entry_now);
+		const std::vector<net::special_ability_state> window_entry = states_since(wearer, mark);
+		const double window_end = entry_now + static_cast<double>(window_left_ms - window_offline_ms) /
+		                                          units::milliseconds_per_second;
+		check(window_entry.size() == 1 && window_entry[0].phase == net::special_ability_phase::active &&
+		          window_entry[0].remaining_ms == static_cast<std::uint32_t>(window_left_ms - window_offline_ms) &&
+		          special_ability_active(wearer, game::item_effect::ability_half_health_strike, entry_now) &&
+		          std::abs(wearer.ability_ready_at - (window_end + cooldown_seconds)) < one_ms_seconds,
+		      "special items HB-0868: an active window spans a re-entry; the rest is active, the cooldown after it");
+
+		// User ruling 2026-11-04 (1999): taking it off mid-window ends the window; ready_at stays; re-wearing inside
+		// the original window does not revive it
+		const auto rewear_strike = [&]
+		{
+			held(wearer, strike_guid).location = location_equipped;
+			held(wearer, strike_guid).worn_slot = static_cast<std::uint8_t>(strike.equip_position);
+			wearer.special_items_stale = true;
+		};
+		const double kept_ready_at = wearer.ability_ready_at;
+		double mid = entry_now + 1.0;
+		unit_mark = sim.m_persistence.self_test_outgoing_units().size();
+		sim.unequip_item(wearer, held(wearer, strike_guid), unequip_cause::requested);
+		sim.settle_special_items(wearer, mid);
+		const std::vector<write_op> ended_ops = timer_ops(units_since(unit_mark));
+		const bool removal_ended = wearer.ability_active_until == 0.0 && wearer.ability_ready_at == kept_ready_at &&
+		                           ended_ops.size() == 1 && ended_ops[0].kind == write_kind::overwrite &&
+		                           stored_ms(ended_ops[0], "active_until_unix_ms") == 0 &&
+		                           stored_ms(ended_ops[0], "ready_at_unix_ms") > 0;
+		mid += 1.0; // still inside the original window
+		rewear_strike();
+		mark = mark_of(wearer);
+		sim.settle_special_items(wearer, mid);
+		const std::vector<net::special_ability_state> rewear_states = states_since(wearer, mark);
+		check(removal_ended && rewear_states.size() == 1 &&
+		          rewear_states[0].phase == net::special_ability_phase::cooling &&
+		          !special_ability_active(wearer, game::item_effect::ability_half_health_strike, mid),
+		      std::format("special items HB-0868: removal mid-window ends it (row active 0, ready_at kept; {} ops) and "
+		                  "re-wearing inside it does not revive it",
+		                  ended_ops.size()));
+		// the same item off and on again before a settle ends it too
+		restore_special_ability_timer(wearer, mid_window, entry_now, entry_wall_ms + window_offline_ms);
+		fresh_entry(wearer);
+		sim.settle_special_items(wearer, entry_now);
+		sim.unequip_item(wearer, held(wearer, strike_guid), unequip_cause::requested);
+		rewear_strike();
+		sim.settle_special_items(wearer, entry_now + 1.0);
+		const bool same_poll_ended = wearer.ability_active_until == 0.0;
+		// a swap mid-window does not carry the window to the new item
+		restore_special_ability_timer(wearer, mid_window, entry_now, entry_wall_ms + window_offline_ms);
+		fresh_entry(wearer);
+		sim.settle_special_items(wearer, entry_now);
+		sim.unequip_item(wearer, held(wearer, strike_guid), unequip_cause::requested);
+		give(wearer, second_strike_guid, second_strike, location_equipped);
+		wearer.special_items_stale = true;
+		mark = mark_of(wearer);
+		sim.settle_special_items(wearer, entry_now + 1.0);
+		const std::vector<net::special_ability_state> swap_states = states_since(wearer, mark);
+		check(same_poll_ended && swap_states.size() == 1 && swap_states[0].effect_id == chill_effect_id &&
+		          swap_states[0].phase == net::special_ability_phase::cooling &&
+		          !special_ability_active(wearer, game::item_effect::ability_status_on_hit, entry_now + 1.0) &&
+		          std::abs(wearer.ability_ready_at - kept_ready_at) < one_ms_seconds,
+		      "special items HB-0868: a swap mid-window ends it (the new item cools, ready_at kept); off and on before a "
+		      "settle ends it too");
+		sim.unequip_item(wearer, held(wearer, second_strike_guid), unequip_cause::requested);
+		wearer.inventory.erase(std::ranges::find(wearer.inventory, second_strike_guid, &net::inventory_item::guid));
+		rewear_strike();
+		sim.settle_special_items(wearer, entry_now + 1.0);
+
+		// entered with a live window and nothing worn: an equip inside the window comes back cooling
+		sim.unequip_item(wearer, held(wearer, strike_guid), unequip_cause::requested);
+		restore_special_ability_timer(wearer, mid_window, entry_now, entry_wall_ms + window_offline_ms);
+		fresh_entry(wearer);
+		sim.settle_special_items(wearer, entry_now);
+		const bool unworn_entry_ended = wearer.ability_active_until == 0.0 &&
+		                                std::abs(wearer.ability_ready_at - kept_ready_at) < one_ms_seconds;
+		rewear_strike();
+		mark = mark_of(wearer);
+		sim.settle_special_items(wearer, entry_now + 1.0);
+		const std::vector<net::special_ability_state> unworn_states = states_since(wearer, mark);
+		check(unworn_entry_ended && unworn_states.size() == 1 &&
+		          unworn_states[0].phase == net::special_ability_phase::cooling &&
+		          !special_ability_active(wearer, game::item_effect::ability_half_health_strike, entry_now + 1.0),
+		      "special items HB-0868: entering with a live window and nothing worn ends it; an equip inside it cools");
+
+		// a far-future row (a clock correction, an edited row) is capped to the worn effect, and rewritten
+		constexpr std::int64_t ten_hours_ms = 36'000'000;
+		const stored_ability_timer far_row{entry_wall_ms + ten_hours_ms, entry_wall_ms + 2 * ten_hours_ms};
+		restore_special_ability_timer(wearer, far_row, entry_now, entry_wall_ms);
+		fresh_entry(wearer);
+		unit_mark = sim.m_persistence.self_test_outgoing_units().size();
+		sim.settle_special_items(wearer, entry_now);
+		const std::vector<write_op> cap_ops = timer_ops(units_since(unit_mark));
+		check(std::abs(wearer.ability_active_until - (entry_now + lifetime_seconds)) < one_ms_seconds &&
+		          std::abs(wearer.ability_ready_at - (entry_now + lifetime_seconds + cooldown_seconds)) < one_ms_seconds &&
+		          cap_ops.size() == 1 && cap_ops[0].kind == write_kind::overwrite,
+		      std::format("special items HB-0868: a far-future row caps to the worn effect's lifetime and cooldown and is "
+		                  "rewritten ({} ops)",
+		                  cap_ops.size()));
+
+		// E.12: /abilityready clears the character's timer (cause gm_ready, the row removed); no second ready
+		at = window_end + 5.0; // the capped window is still on
 		sim.m_now_seconds = at;
+		sim.sweep_special_ability(wearer, at); // the window's expiry is told before the command
 		chat_commands::cmd_ability_ready command;
 		game::chat_command_def command_def;
 		command_def.id = static_cast<std::uint16_t>(chat_commands::chat_command_id::ability_ready);
@@ -414,22 +644,69 @@ namespace hb::server
 		chat_commands::chat_command_context wearer_context{sim, wearer_character, 0, game::gm_role_level, "wearer"};
 		chat_commands::chat_command_context foe_context{sim, foe_character, 0, game::gm_role_level, "foe"};
 		mark = mark_of(wearer);
+		unit_mark = sim.m_persistence.self_test_outgoing_units().size();
 		const chat_commands::chat_command_result readied = run(wearer_context, {});
 		sim.sweep_special_ability(wearer, at + 1.0);
 		const std::vector<net::special_ability_state> gm_states = states_since(wearer, mark);
+		const std::vector<write_op> gm_ops = timer_ops(units_since(unit_mark));
+		unit_mark = sim.m_persistence.self_test_outgoing_units().size();
 		const chat_commands::chat_command_result none_worn = run(foe_context, {});
+		const std::vector<write_op> none_worn_ops = timer_ops(units_since(unit_mark));
+		const auto removes_foe = [&none_worn_ops]
+		{
+			if (none_worn_ops.size() != 1 || none_worn_ops[0].kind != write_kind::remove)
+			{
+				return false;
+			}
+			const auto key = none_worn_ops[0].condition.find("character_id");
+			return key != none_worn_ops[0].condition.end() && std::holds_alternative<std::int64_t>(key->second) &&
+			       std::get<std::int64_t>(key->second) == foe_character;
+		};
+		check(removes_foe(),
+		      "special items HB-0868: /abilityready with nothing worn still removes the character's row");
 		const chat_commands::chat_command_result nobody = run(wearer_context, {"nobodyhere"});
 		check(readied.code == net::chat_command_notice::ok &&
 		          readied.args == std::vector<std::string>{"chatcmd.ability_ready.done"} && gm_states.size() == 1 &&
 		          gm_states[0].cause == net::special_ability_cause::gm_ready &&
-		          gm_states[0].phase == net::special_ability_phase::ready &&
+		          gm_states[0].phase == net::special_ability_phase::ready && wearer.ability_active_until == 0.0 &&
+		          wearer.ability_ready_at == 0.0 && gm_ops.size() == 1 && gm_ops[0].kind == write_kind::remove &&
 		          none_worn.args == std::vector<std::string>{"chatcmd.ability_ready.none"} &&
 		          nobody.code == net::chat_command_notice::command_failed && !nobody.args.empty() &&
 		          nobody.args[0] == "chatcmd.ability_ready.fail.player",
-		      "special items E.12: /abilityready readies it (cause 6, no second ready); none worn and an absent "
-		      "player answer apart");
+		      "special items E.12: /abilityready clears the timer and removes its row (cause 6, no second ready); none "
+		      "worn and an absent player answer apart");
 
-		// Removal clears it (cause removed, phase none); a request then is notice 80; going on again restarts it
+		// HB-0867: a broken worn ability item still holds the one-ability slot but is refused with notice 7
+		at += 2.0;
+		constexpr double broken_window_seconds = 30.0;
+		wearer.ability_active_until = at + broken_window_seconds; // on when it breaks
+		wearer.ability_ready_at = wearer.ability_active_until + cooldown_seconds;
+		const double broken_ready_at = wearer.ability_ready_at;
+		held(wearer, strike_guid).current_durability = 0;
+		wearer.special_items_stale = true;
+		mark = mark_of(wearer);
+		sim.settle_special_items(wearer, at);
+		const std::vector<net::special_ability_state> broke_states = states_since(wearer, mark);
+		check(wearer.ability_active_until == 0.0 && wearer.ability_ready_at == broken_ready_at &&
+		          broke_states.size() == 1 && broke_states[0].cause == net::special_ability_cause::expired &&
+		          broke_states[0].phase == net::special_ability_phase::cooling,
+		      "special items HB-0868: a worn ability item broken mid-window ends it as a removal does (ready_at kept)");
+		wearer.ability_ready_at = 0.0; // ready again, so the request below meets only the broken gate
+		const std::optional<worn_ability> broken_worn = sim.worn_ability_of(wearer);
+		const bool broken_holds_slot =
+			broken_worn.has_value() && broken_worn->item->guid == strike_guid &&
+			!sim.item_may_wear_ability(wearer, plate, plate_guid, game::equip_position::body, plate.item_sub_type);
+		mark = mark_of(wearer);
+		sim.handle_special_ability_request(wearer, net::special_ability_request{}, at);
+		const std::vector<net::action_notice> broken_refused = notices_since(wearer, mark);
+		check(broken_holds_slot && broken_refused.size() == 1 &&
+		          broken_refused[0].code == static_cast<std::uint16_t>(net::notice_code::item_broken) &&
+		          wearer.ability_active_until == 0.0,
+		      "special items HB-0867: a broken worn ability item counts for E.2 in both readers but is refused with "
+		      "notice 7, never switched on");
+		held(wearer, strike_guid).current_durability = held(wearer, strike_guid).max_durability;
+
+		// Removal clears the item (cause removed, phase none); a request then is notice 80
 		at += 2.0;
 		mark = mark_of(wearer);
 		sim.unequip_item(wearer, held(wearer, strike_guid), unequip_cause::requested);
@@ -445,12 +722,7 @@ namespace hb::server
 		held(wearer, strike_guid).location = location_equipped;
 		held(wearer, strike_guid).worn_slot = static_cast<std::uint8_t>(strike.equip_position);
 		wearer.special_items_stale = true;
-		mark = mark_of(wearer);
 		sim.settle_special_items(wearer, at + 2.0);
-		const std::vector<net::special_ability_state> again = states_since(wearer, mark);
-		check(again.size() == 1 && again[0].cause == net::special_ability_cause::worn &&
-		          again[0].remaining_ms == static_cast<std::uint32_t>(cooldown_ms),
-		      "special items E.1: the item going on again (an entry) restarts the full cooldown");
 
 		// --- E.2: one ability item worn at a time ---
 		give(wearer, plate_guid, plate, location_inventory);
@@ -728,6 +1000,20 @@ namespace hb::server
 		          faults_with({day_effect_id, none, none, none}, armor, 0) &&
 		          faults_with({reach_effect_id, none, none, none}, weapon, arrow_sub_type),
 		      "special items S.6: two abilities on one item, a day bonus off a weapon and a reach on a bow are refused");
+		// HB-0867: a 0 s status or a 0 percent category row is refused at resolve
+		const auto faults_at_zero = [&](int effect_id)
+		{
+			const effect_definition kept = *rig.items.effect_of(effect_id);
+			effect_definition zero = kept;
+			zero.value_min = 0;
+			zero.value_max = 0;
+			rig.items.self_test_define_effect(zero);
+			const bool refused = faults_with({effect_id, none, none, none}, weapon, 0);
+			rig.items.self_test_define_effect(kept);
+			return refused;
+		};
+		check(faults_at_zero(chill_effect_id) && faults_at_zero(category_effect_id),
+		      "special items HB-0867: a kind 35 or 41 row with value 0 is refused at resolve");
 		return check.ok();
 	}
 

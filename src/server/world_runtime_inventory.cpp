@@ -72,7 +72,11 @@ namespace hb::server
 		session.pet_stale = true; // a pendant coming off takes its pet with it (settle_pets)
 		session.grants_stale = true; // a granting item coming off takes its spell with it (settle_spell_grants)
 		invalidate_combat_profile(session); // HB-0770: its defense, block and effects come off
-		session.special_items_stale = true; // HB-0857 / HB-0860: its ability and Blood cut come off (settle_special_items)
+		session.special_items_stale = true; // HB-0857 / HB-0863: its ability and Blood cut come off (settle_special_items)
+		if (item.guid == session.ability_item_guid)
+		{
+			session.ability_item_came_off = true; // HB-0868: an active window ends at the settle, even if worn again
+		}
 		session.pet_summoned = true;
 		on_item_unequipped(session, item, cause);
 		// HB-0840 E.6: a Critical affix coming off clamps the pool on the same poll (settle_critical_strikes). A
@@ -352,7 +356,7 @@ namespace hb::server
 		session.pet_stale = true; // a pendant going on brings out its pet (settle_pets)
 		session.grants_stale = true; // a granting item going on grants its spell (settle_spell_grants)
 		invalidate_combat_profile(session); // HB-0770: its defense, block and effects go on
-		session.special_items_stale = true; // HB-0857 / HB-0860: an ability restarts its cooldown; a Blood cut applies
+		session.special_items_stale = true; // HB-0857 / HB-0863: an ability reads its timer; a Blood cut applies
 		session.pet_summoned = true;
 		// HB-0840 E.6: equipping grants no strike; a displaced Critical weapon's +N comes off here, after the new
 		// piece is on, and the regen clock is never touched.

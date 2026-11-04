@@ -6,6 +6,8 @@
 **Added**
 - The legendary weapons and Merien armour return: Xelima, Medusa, Ice Elemental, Blood, Kloness, Storm Bringer, Dark Executor, Lighting Blade, Demon Slayer, Excaliber, and the Merien Shield and Plate Mail.
 - Press Page Up to activate a special item's ability for 60 seconds; it then needs 20 minutes to recharge, shown in a slot above your health bar. Only one ability item can be worn at a time.
+- The recharge belongs to your character: logging out, swapping items or putting one back on never restarts it, and time offline counts. Taking the item off while its ability is active ends the ability.
+- New GM command `/reset stat|mastery|profession|level`, for yourself or `--player Name`.
 - Xelima blows take at least half your foe's health, Medusa paralyzes, Ice Elemental chills, the Merien Shield makes you untouchable by other players, and the Merien Plate breaks the weapon of whoever strikes you.
 - Blood weapons hit hard but cut your maximum health by a fifth; Demon Slayer deals 20% more to demons; Dark Executor is stronger at night and Lighting Blade by day; Storm Bringer reaches four tiles with a whirlwind swing.
 - Special weapons and armour glow red, green or blue on your character.
@@ -14,7 +16,7 @@
 **Changed**
 - Health, mana and stamina now regenerate a share of your maximum on a steady beat (health every 15 s, mana every 20 s, stamina every 8 s), so bigger pools refill in about the same time.
 - Spirit shortens how long health and mana take to refill; stamina refills at the same pace for everyone.
-- Maximum health, mana and stamina now weigh your stats differently: Vitality and Strength for health, Magic for mana, Agility and Strength for stamina.
+- Maximum health, mana and stamina now weigh your stats differently: Vitality and Strength for health, Magic for mana, Agility and Strength for stamina. A new character starts with 22 stamina, as in the original.
 - The Battlemage preset now puts points into Magic, and the Support preset splits its Intelligence with Magic.
 
 Summary: Regeneration is now a share of your pools on a steady beat, health pauses during fights, spell spam is fixed, two class presets were rebalanced, and the 1999 special items return with their abilities. (2026-11-04)

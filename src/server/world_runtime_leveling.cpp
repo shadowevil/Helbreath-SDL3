@@ -61,7 +61,7 @@ namespace hb::server
 	void world_runtime::recompute_max_pools(client_session& session)
 	{
 		session.max_hp = m_combat.max_hp.evaluate(session.stats);
-		// HB-0860 E.7: a worn Blood weapon removes its percent of max HP (integer); the share-of-max regen follows it
+		// HB-0863 E.7: a worn Blood weapon removes its percent of max HP (integer); the share-of-max regen follows it
 		session.max_hp_penalty_applied_pct = worn_max_hp_penalty_pct(session);
 		session.max_hp -= session.max_hp * session.max_hp_penalty_applied_pct / hb::shared::game::percent_whole;
 		session.max_mp = m_combat.max_mp.evaluate(session.stats);

@@ -6,6 +6,7 @@
 #include "chat_commands/cmd_forget_spell.h"
 #include "chat_commands/cmd_god.h"
 #include "chat_commands/cmd_learn_spell.h"
+#include "chat_commands/cmd_reset.h"
 #include "chat_commands/cmd_set_level.h"
 #include "chat_commands/cmd_set_stats.h"
 
@@ -81,12 +82,14 @@ namespace hb::server
 			                                           {kind::boolean, true, "Force"}};
 			const std::vector<test_parameter> forget = {{kind::text_word, false}, {kind::player_name, true}};
 			const std::vector<test_parameter> god = {{kind::boolean, true, "state"}};
+			const std::vector<test_parameter> reset = {{kind::text_word, false, "what"}, {kind::player_name, true, "player"}};
 			return {gm_command_def(chat_command_id::create_item, "createitem", create),
 			        gm_command_def(chat_command_id::god, "god", god),
 			        gm_command_def(chat_command_id::set_level, "setlevel", level),
 			        gm_command_def(chat_command_id::set_stats, "setstats", stats),
 			        gm_command_def(chat_command_id::learn_spell, "learnspell", learn),
-			        gm_command_def(chat_command_id::forget_spell, "forgetspell", forget)};
+			        gm_command_def(chat_command_id::forget_spell, "forgetspell", forget),
+			        gm_command_def(chat_command_id::reset, "reset", reset)};
 		}
 
 		const game::chat_command_def& def_of(const std::vector<game::chat_command_def>& catalog, chat_command_id id)
@@ -391,6 +394,7 @@ namespace hb::server
 		sim.m_chat_commands.add<chat_commands::cmd_set_stats>(chat_command_id::set_stats);
 		sim.m_chat_commands.add<chat_commands::cmd_learn_spell>(chat_command_id::learn_spell);
 		sim.m_chat_commands.add<chat_commands::cmd_forget_spell>(chat_command_id::forget_spell);
+		sim.m_chat_commands.add<chat_commands::cmd_reset>(chat_command_id::reset);
 		static_cast<void>(sim.m_chat_commands.link(catalog));
 		const auto id_of = [](chat_command_id id) { return static_cast<std::uint16_t>(id); };
 		const std::size_t flag_mark = bot.conn.queued_bytes().size();
@@ -672,6 +676,114 @@ namespace hb::server
 		check(first_is(capped_reset, "chatcmd.set_level.capped_reset") && capped_reset.args.size() == 4 &&
 		          other_bot.stats.level == max_level && other_bot.stats.strength == net::character_stat_base,
 		      "setlevel: capped and reset at once tells the GM both");
+
+		// /reset (HB-0866): stat, mastery, profession, level, and the two refusals
+		{
+			chat_commands::cmd_reset reset;
+			constexpr int reset_level = 5;
+			constexpr std::uint8_t first_mastery = 1;
+			constexpr std::uint8_t second_mastery = 2;
+			constexpr std::uint8_t mastery_value = 40;
+			constexpr std::uint32_t mastery_progress = 7;
+			constexpr std::uint16_t reset_profession = 3;
+			constexpr std::uint16_t reset_skill = 25;
+			constexpr std::int64_t experience_held = 123;
+			static_cast<void>(sim.gm_set_level(player_character, reset_level));
+			const int level_points = earned_stat_points(reset_level, points_per_level);
+			const auto dirty_player = [&]()
+			{
+				player.stats.strength = net::character_stat_base + 1;
+				player.stats.vitality = net::character_stat_base + 2;
+				player.unspent_stat_points = level_points - 3;
+				player.experience = experience_held;
+			};
+			dirty_player();
+			player.masteries = {{first_mastery, mastery_value, mastery_progress}, {second_mastery, mastery_value, 0}};
+			player.professions = {{reset_profession, reset_skill}};
+			stat_block fresh_build = player.stats;
+			for (int* stat : primary_stat_fields(fresh_build))
+			{
+				*stat = net::character_stat_base;
+			}
+			const int expected_max_hp = sim.m_combat.max_hp.evaluate(fresh_build); // all-10 stats at the test's level
+
+			// stat: stats to 10, the level's points unspent, masteries and level untouched
+			std::size_t mark = player.conn.queued_bytes().size();
+			const chat_command_result stat_result = run(gm_context, reset, chat_command_id::reset, {"stat", "Human"});
+			const std::vector<net::message> stat_sent = self_test_queued_messages(player, mark);
+			check(stat_result.code == net::chat_command_notice::ok && first_is(stat_result, "chatcmd.reset.done.stat") &&
+			          stat_result.args.size() == 3 && stat_result.args[2] == std::to_string(level_points) &&
+			          player.stats.strength == net::character_stat_base && player.stats.vitality == net::character_stat_base &&
+			          player.unspent_stat_points == level_points && player.stats.level == reset_level &&
+			          player.experience == experience_held && player.masteries.size() == 2 &&
+			          player.masteries[0].mastery == mastery_value && player.max_hp == expected_max_hp &&
+			          player.current_hp <= player.max_hp &&
+			          count_of(stat_sent, net::message_id::stats_updated) == 1 &&
+			          last_unit_holds(unit_gm_stats, write_kind::update, characters_table,
+			                          {{"strength", std::int64_t{net::character_stat_base}},
+			                           {"unspent_stat_points", std::int64_t{level_points}}}),
+			      "reset stat: every stat at the base, the level's points unspent, saved and sent; the rest untouched");
+
+			// mastery: every value and progress 0, nothing else moves
+			dirty_player();
+			mark = player.conn.queued_bytes().size();
+			const chat_command_result mastery_result =
+				run(gm_context, reset, chat_command_id::reset, {"mastery", "--player", "Human"});
+			const std::vector<net::message> mastery_sent = self_test_queued_messages(player, mark);
+			// a shaped overwrite carries its table on the shape, not on the op
+			const std::vector<write_unit> mastery_units = units_of(unit_gm_reset_mastery);
+			const bool mastery_rows_written =
+				mastery_units.size() == 1 && mastery_units[0].ops.size() == 2 &&
+				std::ranges::all_of(mastery_units[0].ops, [](const write_op& op)
+				                    { return op.kind == write_kind::overwrite && op.shape != nullptr &&
+				                             op.shape->table == character_masteries_table; });
+			check(first_is(mastery_result, "chatcmd.reset.done.mastery") && mastery_result.args.size() == 2 &&
+			          std::ranges::all_of(player.masteries, [](const net::character_mastery_entry& held)
+			                              { return held.mastery == 0 && held.progress == 0; }) &&
+			          player.stats.strength == net::character_stat_base + 1 && player.professions.size() == 1 &&
+			          count_of(mastery_sent, net::message_id::character_masteries) == 1 &&
+			          mastery_rows_written,
+			      "reset mastery: every mastery and its progress at 0, saved and sent; stats and professions untouched");
+
+			// profession: every learned profession gone, the rows removed
+			mark = player.conn.queued_bytes().size();
+			const chat_command_result profession_result =
+				run(gm_context, reset, chat_command_id::reset, {"profession", "Human"});
+			const std::vector<net::message> profession_sent = self_test_queued_messages(player, mark);
+			check(first_is(profession_result, "chatcmd.reset.done.profession") && player.professions.empty() &&
+			          player.stats.strength == net::character_stat_base + 1 &&
+			          count_of(profession_sent, net::message_id::profession_skills) == 1 &&
+			          last_unit_holds(unit_gm_reset_profession, write_kind::remove, character_professions_table,
+			                          {{"profession_id", std::int64_t{reset_profession}}}),
+			      "reset profession: every profession unlearned, rows removed and the list sent");
+
+			// level: level 1, no experience, the level-1 points; masteries untouched
+			player.masteries = {{first_mastery, mastery_value, 0}};
+			player.professions = {{reset_profession, reset_skill}};
+			mark = player.conn.queued_bytes().size();
+			const chat_command_result level_result = run(gm_context, reset, chat_command_id::reset, {"level", "Human"});
+			const std::vector<net::message> level_sent = self_test_queued_messages(player, mark);
+			check(first_is(level_result, "chatcmd.reset.done.level") && level_result.args.size() == 3 &&
+			          level_result.args[2] == std::to_string(net::character_creation_points) &&
+			          player.stats.level == gm_min_level && player.experience == 0 &&
+			          player.stats.strength == net::character_stat_base &&
+			          player.unspent_stat_points == net::character_creation_points &&
+			          player.masteries[0].mastery == mastery_value && player.professions.size() == 1 &&
+			          count_of(level_sent, net::message_id::entity_experience) >= 1 &&
+			          count_of(level_sent, net::message_id::stats_updated) == 1 &&
+			          last_unit_holds(unit_gm_level, write_kind::update, characters_table,
+			                          {{"level", std::int64_t{gm_min_level}}, {"experience", std::int64_t{0}}}),
+			      "reset level: level 1, no experience, the level-1 points unspent, saved and sent; masteries and professions kept");
+
+			// the refusals
+			const chat_command_result bad_word = run(gm_context, reset, chat_command_id::reset, {"everything"});
+			const chat_command_result absent = run(gm_context, reset, chat_command_id::reset, {"stat", "Nobodyhere"});
+			const chat_command_result reset_self = run(gm_context, reset, chat_command_id::reset, {"mastery"});
+			check(bad_word.code == net::chat_command_notice::command_failed && first_is(bad_word, "chatcmd.reset.fail.what") &&
+			          absent.code == net::chat_command_notice::command_failed && first_is(absent, "chatcmd.reset.fail.player") &&
+			          reset_self.code == net::chat_command_notice::ok && reset_self.target_character_id == gm_character,
+			      "reset: an unknown word and an absent player are refused; no player names the caller");
+		}
 
 		// /learnspell: the gates, force, all; /forgetspell
 		const spell_definition* gated = nullptr;

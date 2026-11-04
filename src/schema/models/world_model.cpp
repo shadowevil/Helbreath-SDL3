@@ -707,10 +707,10 @@ namespace hb::shared::schema::models
 				t.table_check("ck_item_effects_value_range_by_kind",
 				              std::format("(spell_id IS NULL AND pet_id IS NULL AND color_id IS NULL AND gameobject_id IS NULL"
 				                          " AND status_effect_id IS NULL AND recipe_id IS NULL AND creature_category_id IS NULL"
-				                          " AND value_max >= value_min)"
-				                          " OR (value_min = 0 AND value_max = 0)"
-				                          " OR (kind = {} AND value_min >= 1 AND value_max >= value_min)"
-				                          " OR (kind IN ({}, {}) AND value_min = value_max AND value_min >= 1)",
+				                          " AND value_max >= value_min AND kind NOT IN ({1}, {2}))"
+				                          " OR (value_min = 0 AND value_max = 0 AND kind NOT IN ({1}, {2}))"
+				                          " OR (kind = {0} AND value_min >= 1 AND value_max >= value_min)"
+				                          " OR (kind IN ({1}, {2}) AND value_min = value_max AND value_min >= 1)",
 				                          static_cast<int>(game::item_effect::poison_on_hit),
 				                          static_cast<int>(game::item_effect::ability_status_on_hit),
 				                          static_cast<int>(game::item_effect::damage_percent_vs_category)));

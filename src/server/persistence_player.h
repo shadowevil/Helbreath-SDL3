@@ -29,6 +29,7 @@ namespace hb::server
 	inline constexpr std::string_view buyback_history_table = "buyback_history";
 	inline constexpr std::string_view buyback_history_key = "id";
 	inline constexpr std::string_view ground_items_table = "ground_items";
+	inline constexpr std::string_view special_ability_timers_table = "special_ability_timers"; // HB-0868, gamedata
 	inline constexpr std::string_view town_treasuries_table = "town_treasuries"; // HB-0516, gamedata migration 0001
 	// HB-0478: the role a world enter reads, and the chat command audit the world writes.
 	inline constexpr std::string_view accounts_table = "accounts";
@@ -107,6 +108,12 @@ namespace hb::server
 	[[nodiscard]] write_op jail_row_overwrite(std::int64_t character_id, std::int64_t map_id,
 	                                          std::int64_t remaining_seconds);
 	[[nodiscard]] write_op jail_row_remove(std::int64_t character_id);
+
+	// --- hb_gamedata.special_ability_timers (HB-0868): one row per character that has activated; absent = ready ---
+	// The whole row as an upsert, Unix milliseconds (wall clock, so it runs on while the character is offline).
+	[[nodiscard]] write_op ability_timer_row_overwrite(std::int64_t character_id, std::int64_t active_until_unix_ms,
+	                                                   std::int64_t ready_at_unix_ms);
+	[[nodiscard]] write_op ability_timer_row_remove(std::int64_t character_id);
 
 	// --- hb_gamedata.buyback_history, keyed by id ---
 	[[nodiscard]] write_op buyback_row_insert(std::int64_t id, hb::shared::db::fields values);

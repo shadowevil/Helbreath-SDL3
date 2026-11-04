@@ -133,14 +133,14 @@ namespace hb::server
 			return make_key(path, value_kind::text, std::move(fallback), reload, description);
 		}
 
-		// A {stat or level: number} map in the formula vocabulary.
+		// A {stat, level or base: number} map in the formula vocabulary; base is a flat amount added before flooring.
 		[[nodiscard]] key_spec stat_map_key(std::string_view path, const std::unordered_map<std::string, double>& terms,
 		                                    double high, reload_class reload, std::string_view description)
 		{
 			key_spec spec = make_key(path, value_kind::number_map, terms, reload, description);
 			spec.low = 0.0;
 			spec.high = high;
-			spec.map_terms = {"str", "vit", "dex", "int", "mag", "spi", "agi", "level"};
+			spec.map_terms = {"str", "vit", "dex", "int", "mag", "spi", "agi", "level", "base"};
 			return spec;
 		}
 
@@ -256,7 +256,7 @@ namespace hb::server
 			keys.push_back(number_key("combat.hit.dex_bonus_per_point", seeded.dex_bonus_per_point, 0.0, weight_high,
 			                          reload_class::live, "Hit ratio per DEX point above the threshold."));
 			keys.push_back(stat_map_key("combat.hit.dodge", seeded.dodge.terms, weight_high, reload_class::live,
-			                            "Player dodge = sum of (stat or level) x weight, floored; gear adds to it and the total is at least 1."));
+			                            "Player dodge = sum of (stat, level or base) x weight, floored; gear adds to it and the total is at least 1."));
 			keys.push_back(integer_key("combat.hit.dash_hit_ratio_bonus", seeded.dash_hit_ratio_bonus, 0.0, amount_high,
 			                           reload_class::live, "Hit ratio a dash adds."));
 			keys.push_back(integer_key("combat.hit.critical_hit_ratio_bonus", seeded.critical_hit_ratio_bonus, 0.0,
@@ -365,7 +365,7 @@ namespace hb::server
 			                                reload_class::live,
 			                                "How long a creature will not take back the target it gave up on.", "seconds")));
 			keys.push_back(stat_map_key("combat.max_hp", seeded.max_hp.terms, weight_high, reload_class::live,
-			                            "Max HP = sum of (stat or level) x weight, floored, at least 1."));
+			                            "Max HP = sum of (stat, level or base) x weight, floored, at least 1."));
 			keys.push_back(stat_map_key("combat.max_mp", seeded.max_mp.terms, weight_high, reload_class::live,
 			                            "Max MP, the same way."));
 			keys.push_back(stat_map_key("combat.max_sp", seeded.max_sp.terms, weight_high, reload_class::live,
