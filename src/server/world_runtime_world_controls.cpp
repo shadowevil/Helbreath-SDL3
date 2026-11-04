@@ -326,7 +326,7 @@ namespace hb::server
 			}
 		}
 		constexpr int wire_bound = static_cast<int>(hb::shared::net::max_inventory_items);
-		const int limit = m_ground.inventory_item_max;
+		const int limit = m_ground.inventory_max;
 		const int slot_ceiling =
 			overfill ? std::min(limit * gm_force_bag_ceiling_numerator / gm_force_bag_ceiling_denominator, wire_bound)
 			         : limit;

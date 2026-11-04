@@ -1099,11 +1099,11 @@ namespace hb::server
 		trickle.amount_to = regen_edit;
 		install(trickle, std::nullopt, std::nullopt, 0);
 		player.current_mp = 0;
-		player.last_mp_regen_seconds = 0.0;
+		player.mp_regen = {};
 		static_cast<void>(sim.regen_pool(player, game::stat_pool::mp, now)); // seeds the clock
 		const bool gained = sim.regen_pool(player, game::stat_pool::mp, now + regen_wait);
 		const std::vector<sc::probe_call> regens = calls_of(journal, sc::hook_id::player_on_regen);
-		check(sim.m_combat.regen_mp.interval_max_ms <= 0 ||
+		check(sim.m_combat.regen_mp.interval_ms <= 0 ||
 		          (gained && player.current_mp == regen_edit && regens.size() == 1 &&
 		           regens.front().cause == static_cast<std::int64_t>(sc::pool_kind::mp) && regens.front().base > 0),
 		      std::format("hooks (player): player_on_regen's amount is the gain (mp {})", player.current_mp));

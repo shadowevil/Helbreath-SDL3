@@ -286,7 +286,9 @@ namespace hb::server
 			check(world_runtime::self_test_speed_composition(), "status speed factor composition");
 			// spells.md 4.56.
 			check(world_runtime::self_test_aim_tolerance(), "spell aim one-tile target tolerance");
-			check(world_runtime::self_test_regen_stat_weighting(), "passive regen stat weight maps");
+			check(world_runtime::self_test_regen_share_model(), "passive regen share model: Spirit refill time, variety, carry");
+			check(world_runtime::self_test_regen_combat_pause(world, maps),
+			      "regen: fixed wait, HP countdown frozen by combat and resumed, MP and SP unpaused, small-pool carry");
 			// plans/completed/ground_fields.md; the straddle cap and u16 countdown cases repeat a fault spells.md 4.41
 			// already shipped once.
 			check(world_runtime::self_test_ground_field_rules(), "persistent ground field rules");

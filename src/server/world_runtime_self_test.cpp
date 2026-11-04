@@ -107,133 +107,323 @@ namespace hb::server
 		return check.ok();
 	}
 
-	bool world_runtime::self_test_regen_stat_weighting()
+	bool world_runtime::self_test_regen_share_model()
 	{
 		hb::shared::util::self_test_checks check;
 
-		// THE SEEDED CAPS, taken from a default-constructed config rather than retyped, so this test describes
-		// whatever parse_combat_config actually seeds instead of a copy of it that can drift.
+		// The seeded numbers come from the parser, so this describes what a fresh server runs.
 		const combat_config seeded = parse_combat_config(nlohmann::json::object());
 		constexpr int stat_floor = hb::shared::net::character_stat_base;
 		const int stat_cap = seeded.stat_cap_per;
-		const leveling_config levels;
-		const int max_level = levels.max_level;
-		// a comparison that survives the arithmetic being reassociated - these are shares of a cap, not money
 		constexpr double tolerance = 1e-9;
 		const auto near_equal = [](double a, double b) { return std::abs(a - b) <= tolerance; };
-		const auto build = [&](int mag, int spi, int vit, int level)
-		{
-			stat_block s;
-			s.strength = stat_floor;
-			s.vitality = vit;
-			s.dexterity = stat_floor;
-			s.intelligence = stat_floor;
-			s.magic = mag;
-			s.spirit = spi;
-			s.agility = stat_floor;
-			s.level = level;
-			return s;
-		};
-		const auto amount_frac = [&](const regen_config& cfg, const stat_block& s)
-		{ return regen_weight_fraction(cfg.amount, s, stat_cap, max_level); };
-		const auto interval_frac = [&](const regen_config& cfg, const stat_block& s)
-		{ return regen_weight_fraction(cfg.interval, s, stat_cap, max_level); };
 
-		// The ramp's three points are pinned first, since every share below is a percentage of a ramp.
-		check(near_equal(ramp_fraction(stat_floor, stat_floor, stat_cap), 0.0), "regen ramp: the floor is 0");
-		check(near_equal(ramp_fraction(stat_cap, stat_floor, stat_cap), 1.0), "regen ramp: the cap is 1");
-		check(near_equal(ramp_fraction(stat_floor - 5, stat_floor, stat_cap), 0.0) &&
+		// The ramp's three points: Spirit 10 is 0, the cap is 1, clamped beyond.
+		check(near_equal(ramp_fraction(stat_floor, stat_floor, stat_cap), 0.0) &&
+		          near_equal(ramp_fraction(stat_cap, stat_floor, stat_cap), 1.0) &&
+		          near_equal(ramp_fraction(stat_floor - 5, stat_floor, stat_cap), 0.0) &&
 		          near_equal(ramp_fraction(stat_cap + 5, stat_floor, stat_cap), 1.0),
-		      "regen ramp: clamped at both ends");
-		// Level ramps between its own ends: level 10 is 9/159 on the
-		// level ramp but 0 on the stat ramp, which tells them apart.
-		check(near_equal(ramp_fraction(1, 1, max_level), 0.0), "regen ramp: level 1 is the bottom of the level ramp");
-		check(near_equal(ramp_fraction(max_level, 1, max_level), 1.0), "regen ramp: max level is the top");
-		check(ramp_fraction(stat_floor, 1, max_level) > 0.0,
-		      "regen ramp: level uses its own floor, not the stat floor");
+		      "regen ramp: Spirit 10 is 0, the cap is 1, clamped at both ends");
+		constexpr int authored_spirit_base = 10; // the refill-time table is authored "at Spirit 10"
+		check(stat_floor == authored_spirit_base, "regen: the base stat the Spirit-10 refill time is authored at is 10");
 
-		// THE MP SHARES ARE THE USER'S RULING - MAG 65%, Spirit 25%, the rest INT and level - so they are pinned
-		// as numbers. A change to any of them is a design decision and should have to edit this line to land.
-		check(near_equal(seeded.regen_mp.amount.terms.at("mag"), 0.65) &&
-		          near_equal(seeded.regen_mp.amount.terms.at("spi"), 0.25),
-		      "regen mp: the amount is MAG 0.65 / Spirit 0.25");
-		check(near_equal(seeded.regen_mp.interval.terms.at("spi"), 0.65) &&
-		          near_equal(seeded.regen_mp.interval.terms.at("mag"), 0.25),
-		      "regen mp: the interval mirrors it - Spirit 0.65 / MAG 0.25");
-		const auto sums_to_one = [&](const regen_weights& w)
+		// THE MAX POOL WEIGHTS (HB-0853), pinned as authored.
+		using weight_map = std::unordered_map<std::string, double>;
+		check(seeded.max_hp.terms == weight_map{{"level", 3.0}, {"str", 2.0}, {"vit", 4.0}} &&
+		          seeded.max_mp.terms == weight_map{{"int", 0.75}, {"level", 3.0}, {"mag", 4.0}, {"spi", 1.0}} &&
+		          seeded.max_sp.terms ==
+		              weight_map{{"agi", 0.5}, {"dex", 0.15}, {"level", 1.5}, {"str", 0.5}, {"vit", 0.025}},
+		      "regen: the seeded max HP / MP / SP weights are the authored ones");
+
+		// THE AUTHORED NUMBERS (HB-0853), pinned: a change to any is a design decision.
+		constexpr int hp_interval_ms = 15000;
+		constexpr int mp_interval_ms = 20000;
+		constexpr int sp_interval_ms = 8000;
+		check(seeded.regen_hp.interval_ms == hp_interval_ms && seeded.regen_mp.interval_ms == mp_interval_ms &&
+		          seeded.regen_sp.interval_ms == sp_interval_ms &&
+		          near_equal(seeded.regen_hp.empty_to_full_seconds, 220.0) &&
+		          near_equal(seeded.regen_hp.empty_to_full_seconds_max_spirit, 180.0) &&
+		          near_equal(seeded.regen_mp.empty_to_full_seconds, 200.0) &&
+		          near_equal(seeded.regen_mp.empty_to_full_seconds_max_spirit, 180.0) &&
+		          near_equal(seeded.regen_sp.empty_to_full_seconds, 120.0) &&
+		          near_equal(seeded.regen_sp.empty_to_full_seconds_max_spirit, 120.0) &&
+		          near_equal(seeded.regen_hp.tick_variety_percent, 15.0) &&
+		          near_equal(seeded.regen_mp.tick_variety_percent, 50.0) &&
+		          near_equal(seeded.regen_sp.tick_variety_percent, 50.0) &&
+		          near_equal(seeded.hp_combat_pause_seconds, 3.0),
+		      "regen: the seeded waits, refill times, variety and HP combat pause are the authored ones");
+
+		const std::array<const regen_config*, 3> pools{&seeded.regen_hp, &seeded.regen_mp, &seeded.regen_sp};
+		const double ramp_base = ramp_fraction(stat_floor, stat_floor, stat_cap);
+		const double ramp_mid = ramp_fraction(stat_floor + (stat_cap - stat_floor) / 2, stat_floor, stat_cap);
+		const double ramp_cap = ramp_fraction(stat_cap, stat_floor, stat_cap);
+		bool spirit_ok = true;
+		bool average_ok = true;
+		bool variety_ok = true;
+		for (const regen_config* pool : pools)
 		{
-			double sum = 0.0;
-			for (const auto& [term, share] : w.terms)
-			{
-				sum += share;
-			}
-			return near_equal(sum, 1.0);
-		};
-		check(sums_to_one(seeded.regen_mp.amount) && sums_to_one(seeded.regen_mp.interval) &&
-		          sums_to_one(seeded.regen_hp.amount) && sums_to_one(seeded.regen_hp.interval) &&
-		          sums_to_one(seeded.regen_sp.amount) && sums_to_one(seeded.regen_sp.interval),
-		      "regen weights: every seeded map sums to 1.0 (the shares are percentages of a cap)");
+			const double interval_seconds = pool->interval_ms / hb::shared::units::milliseconds_per_second;
+			const double low_end = pool->empty_to_full_seconds;
+			const double high_end = pool->empty_to_full_seconds_max_spirit;
+			// Spirit 10 is the first time, the cap the second, half way is their mean.
+			spirit_ok = spirit_ok && near_equal(regen_full_seconds(*pool, ramp_base), low_end) &&
+			            near_equal(regen_full_seconds(*pool, ramp_cap), high_end) &&
+			            near_equal(regen_full_seconds(*pool, ramp_mid), (low_end + high_end) / 2.0);
+			// The average share is the wait over the refill, at Spirit 10 and at the cap.
+			average_ok = average_ok && near_equal(regen_average_share(*pool, ramp_base), interval_seconds / low_end) &&
+			             near_equal(regen_average_share(*pool, ramp_cap), interval_seconds / high_end);
+			// The rolled share spans average x (1 -/+ variety), its middle is the average.
+			const double average = regen_average_share(*pool, ramp_mid);
+			const double variety = pool->tick_variety_percent / regen_percent_divisor;
+			variety_ok = variety_ok && near_equal(regen_rolled_share(*pool, ramp_mid, 0.0), average * (1.0 - variety)) &&
+			             near_equal(regen_rolled_share(*pool, ramp_mid, 1.0), average * (1.0 + variety)) &&
+			             near_equal(regen_rolled_share(*pool, ramp_mid, 0.5), average) &&
+			             regen_rolled_share(*pool, ramp_mid, 0.25) < regen_rolled_share(*pool, ramp_mid, 0.75);
+		}
+		check(spirit_ok, "regen: the refill time is the Spirit-10 value at Spirit 10, the cap value at the cap, the mean between");
+		check(average_ok, "regen: a tick's average share is the wait over the refill time, at both Spirit ends");
+		check(variety_ok, "regen: a tick's share spans average x (1 -/+ variety) and its middle is the average");
 
-		// A maxed character gets the whole cap and a floor character none: the sum-to-1.0 rule's purpose.
-		const stat_block maxed = build(stat_cap, stat_cap, stat_cap, max_level);
-		stat_block maxed_all = maxed;
-		maxed_all.intelligence = stat_cap;
-		check(near_equal(amount_frac(seeded.regen_mp, maxed_all), 1.0) &&
-		          near_equal(interval_frac(seeded.regen_mp, maxed_all), 1.0),
-		      "regen mp: a character capped in every named stat reaches the whole cap");
-		const stat_block floored = build(stat_floor, stat_floor, stat_floor, 1);
-		check(near_equal(amount_frac(seeded.regen_mp, floored), 0.0) &&
-		          near_equal(interval_frac(seeded.regen_mp, floored), 0.0),
-		      "regen mp: a character at the floor everywhere gets none of it");
+		// Zero variety is the average every time; a refill shorter than the wait is one whole pool per tick at most.
+		regen_config flat = seeded.regen_hp;
+		flat.tick_variety_percent = 0.0;
+		regen_config instant = seeded.regen_hp;
+		instant.empty_to_full_seconds = 1.0;
+		instant.empty_to_full_seconds_max_spirit = 1.0;
+		check(near_equal(regen_rolled_share(flat, ramp_base, 0.0), regen_rolled_share(flat, ramp_base, 1.0)) &&
+		          near_equal(regen_average_share(instant, ramp_base), 1.0),
+		      "regen: zero variety rolls the average, and a refill shorter than the wait caps at the whole pool");
 
-		// Acceptance test: a MAG-dumping mage must get less amount than the old rule (0.65, not 1.00).
-		const stat_block mag_dumper = build(stat_cap, stat_floor, stat_floor, 1);
-		check(near_equal(amount_frac(seeded.regen_mp, mag_dumper), 0.65),
-		      "regen mp: a capped-MAG / floor-Spirit mage gets 0.65 of the amount cap, not all of it");
-		check(near_equal(interval_frac(seeded.regen_mp, mag_dumper), 0.25),
-		      "regen mp: that same mage gets only 0.25 of the interval cut - Spirit is the frequency stat");
-		// Spirit alone buys more frequency than MAG alone; compared directly so the ordering survives retuning.
-		const stat_block spirit_caster = build(stat_floor, stat_cap, stat_floor, 1);
-		check(interval_frac(seeded.regen_mp, spirit_caster) > interval_frac(seeded.regen_mp, mag_dumper),
-		      "regen mp: Spirit buys more frequency than MAG does");
-		check(amount_frac(seeded.regen_mp, mag_dumper) > amount_frac(seeded.regen_mp, spirit_caster),
-		      "regen mp: MAG still buys more amount than Spirit does");
-		check(amount_frac(seeded.regen_mp, spirit_caster) > 0.0,
-		      "regen mp: Spirit contributes to the amount too, rather than only to the frequency");
+		// The recovery multiplier scales a tick's points; 0 changes nothing.
+		constexpr int pool_max = 1000;
+		constexpr double share = 0.1;
+		constexpr double recovery = 50.0;
+		check(near_equal(regen_tick_points(pool_max, share, 0.0), pool_max * share) &&
+		          near_equal(regen_tick_points(pool_max, share, recovery), pool_max * share * 1.5),
+		      "regen: worn recovery of 50 percent makes a tick restore half as much again");
 
-		// HP and SP are checked against the old arithmetic (amount_bonus_max
-		// * primary, cut_max_old * summed ramps) at a lopsided spread.
-		constexpr double old_hp_interval_cut_max = 0.20; // what regen_hp.interval_cut_max was before the maps
-		const stat_block tank = build(stat_floor, 60, stat_cap, 40); // capped VIT, middling Spirit
-		const double vit_ramp = ramp_fraction(tank.vitality, stat_floor, stat_cap);
-		const double spi_ramp = ramp_fraction(tank.spirit, stat_floor, stat_cap);
-		check(near_equal(seeded.regen_hp.amount_bonus_max * amount_frac(seeded.regen_hp, tank),
-		                 seeded.regen_hp.amount_bonus_max * vit_ramp),
-		      "regen hp: the amount is VIT alone, exactly as before the weight maps");
-		check(near_equal(seeded.regen_hp.interval_cut_max * interval_frac(seeded.regen_hp, tank),
-		                 old_hp_interval_cut_max * (vit_ramp + spi_ramp)),
-		      "regen hp: the interval cut is the old VIT + Spirit sum, exactly as before");
-		// SP is the single-stat pool (Spirit primary, no partner): a
-		// one-entry map against an undoubled cap, so stamina is not halved.
-		const stat_block runner = build(stat_floor, 60, stat_floor, 40);
-		check(near_equal(amount_frac(seeded.regen_sp, runner), spi_ramp) &&
-		          near_equal(interval_frac(seeded.regen_sp, runner), spi_ramp),
-		      "regen sp: Spirit alone carries both axes, undiluted by an absent partner");
-		check(near_equal(seeded.regen_sp.interval_cut_max, old_hp_interval_cut_max),
-		      "regen sp: its interval cap is NOT doubled - it has no second stat to share with");
+		// THE CARRY: a fraction below one waits for the next tick, so a small pool still fills.
+		constexpr double quarter = 0.25; // exact in binary, so the sums are exact
+		constexpr int quarter_ticks = 8;
+		double carry = 0.0;
+		int whole_total = 0;
+		for (int tick = 0; tick < quarter_ticks; ++tick)
+		{
+			whole_total += regen_take_whole_points(carry, quarter);
+		}
+		double mixed_carry = 0.0;
+		const int first_whole = regen_take_whole_points(mixed_carry, 0.75);
+		const int second_whole = regen_take_whole_points(mixed_carry, 0.5);
+		check(whole_total == 2 && near_equal(carry, 0.0) && first_whole == 0 && second_whole == 1 &&
+		          near_equal(mixed_carry, 0.25),
+		      "regen carry: 8 ticks of a quarter point pay 2 whole points, and 0.75 + 0.5 pays 1 and keeps 0.25");
 
-		// Mis-authored shares cannot break a cap: parse warns about a bad sum, evaluation must still hold the line.
-		regen_weights overweight;
-		overweight.terms = {{"mag", 3.0}};
-		check(near_equal(regen_weight_fraction(overweight, maxed, stat_cap, max_level), 1.0),
-		      "regen weights: shares summing past 1.0 are clamped to the cap");
-		regen_weights empty;
-		check(near_equal(regen_weight_fraction(empty, maxed, stat_cap, max_level), 0.0),
-		      "regen weights: an empty map contributes nothing rather than defaulting to everything");
-		regen_weights unknown;
-		unknown.terms = {{"luck", 1.0}};
-		check(near_equal(regen_weight_fraction(unknown, maxed, stat_cap, max_level), 0.0),
-		      "regen weights: an unrecognized term contributes nothing");
+		return check.ok();
+	}
+
+	bool world_runtime::self_test_regen_combat_pause(hb::shared::db::database& world, map_service& maps)
+	{
+		namespace game = hb::shared::game;
+		hb::shared::util::self_test_checks check;
+
+		constexpr int field_half = 3;
+		constexpr std::uint32_t player_id = 78;
+		constexpr std::int64_t player_character = 178;
+		constexpr std::uint32_t target_guid = creature_guid_base + 78;
+		constexpr int creature_hp = 100'000;
+		constexpr int pool_max = 1000;
+		constexpr int pool_low = 100;
+		constexpr int hp_start = 500;
+		constexpr int blow = 5;
+		constexpr double tolerance = 1e-6;
+		const auto near_equal = [](double a, double b) { return std::abs(a - b) <= tolerance; };
+
+		self_test_rig rig(world, maps);
+		const std::optional<self_test_field> found_field = self_test_clear_field(maps, field_half);
+		const game::map_data* field_map = found_field.has_value() ? maps.map_of(found_field->identity.id) : nullptr;
+		const bool ready = rig.loaded && found_field.has_value() && field_map != nullptr &&
+		                   maps.damage_allowed(found_field->identity.id) &&
+		                   !game::is_no_damage_tile(*field_map, found_field->centre.x, found_field->centre.y);
+		check(ready, "regen combat pause: the catalogs load and the test ground allows damage");
+		if (!ready)
+		{
+			return check.ok();
+		}
+
+		world_runtime& sim = *rig.sim;
+		sim.m_clients.reserve(1); // the session is held by reference below
+		const game::tile_coord centre = found_field->centre;
+		client_session& player =
+			sim.self_test_enter_player(player_id, player_character, found_field->identity, centre.x, centre.y);
+		npc placed = self_test_creature(target_guid, found_field->identity.id, centre.x + 1, centre.y);
+		placed.max_hp = creature_hp;
+		placed.current_hp = creature_hp;
+		npc& target = sim.add_npc(std::move(placed), 0.0);
+		player.arrival_grace_until = 0.0;
+		player.dead = false;
+		player.max_hp = pool_max;
+		player.current_hp = hp_start;
+		player.max_mp = pool_max;
+		player.current_mp = pool_low;
+		player.max_sp = pool_max;
+		player.current_sp = pool_low;
+		player.last_run_seconds = 0.0;
+		check(player.entered, "regen combat pause: the test player is entered");
+
+		constexpr double t_seed = 1000.0;
+		constexpr double t_struck = 1006.0;
+		constexpr double t_sp_tick = 1008.0;
+		constexpr double t_combat_over = 1009.0;
+		constexpr double t_still_waiting = 1016.0;
+		constexpr double t_hp_tick = 1018.0;
+		constexpr double t_mp_tick = 1020.0;
+		const double hp_wait = sim.m_combat.regen_hp.interval_ms / hb::shared::units::milliseconds_per_second;
+		const double mp_wait = sim.m_combat.regen_mp.interval_ms / hb::shared::units::milliseconds_per_second;
+		const double sp_wait = sim.m_combat.regen_sp.interval_ms / hb::shared::units::milliseconds_per_second;
+		const double pause = sim.m_combat.hp_combat_pause_seconds;
+
+		// 1. THE SEED: the first visit sets each pool's due time one fixed wait ahead.
+		sim.regen_players(t_seed);
+		check(near_equal(player.hp_regen.due_seconds, t_seed + hp_wait) &&
+		          near_equal(player.mp_regen.due_seconds, t_seed + mp_wait) &&
+		          near_equal(player.sp_regen.due_seconds, t_seed + sp_wait),
+		      "regen: the first visit seeds each pool one fixed wait ahead (HP 15 s, MP 20 s, SP 8 s)");
+
+		// 2. A HEAL IS NOT COMBAT: a restorative change puts nobody in combat.
+		static_cast<void>(sim.apply_health_delta(player, blow, health_source{}, nullptr, t_seed + 1.0,
+		                                         damage_delivery::other));
+		check(!world_runtime::in_combat(player, t_seed + 1.5) && player.combat_until_seconds == 0.0,
+		      "regen pause: a heal does not put the player in combat");
+		player.current_hp = hp_start;
+
+		// 3. TAKING A BLOW opens the pause; HP's countdown (6 s into its 15 s wait) freezes, MP and SP run on.
+		static_cast<void>(sim.apply_health_delta(player, -blow, sim.struck_by(target), nullptr, t_struck,
+		                                         damage_delivery::melee));
+		check(world_runtime::in_combat(player, t_struck + 0.5) && near_equal(player.combat_until_seconds, t_struck + pause),
+		      "regen pause: taking a blow puts the player in combat for the authored seconds");
+		const int hp_after_blow = player.current_hp;
+		sim.regen_players(t_struck);
+		check(near_equal(player.hp_regen.due_seconds, t_seed + hp_wait),
+		      "regen pause: the visit the blow lands on has not eaten any of the countdown");
+		const int sp_before = player.current_sp;
+		const int mp_before = player.current_mp;
+		sim.regen_players(t_sp_tick);
+		check(player.current_sp > sp_before && player.current_mp == mp_before && player.current_hp == hp_after_blow &&
+		          near_equal(player.hp_regen.due_seconds, t_seed + hp_wait + (t_sp_tick - t_struck)),
+		      "regen pause: SP ticks inside combat, and HP's due time slides by the seconds spent in combat");
+		sim.regen_players(t_combat_over);
+		const double resumed_due = t_seed + hp_wait + pause;
+		check(near_equal(player.hp_regen.due_seconds, resumed_due) && player.current_hp == hp_after_blow,
+		      "regen pause: when combat ends HP resumes where it stopped (9 s of 15 s left), not from a fresh wait");
+		sim.regen_players(t_still_waiting);
+		check(player.current_hp == hp_after_blow && player.current_mp == mp_before,
+		      "regen pause: past the unpaused due time HP still waits, MP not yet due");
+
+		// 4. THE HP TICK: a share of max HP, then a fixed wait again.
+		sim.regen_players(t_hp_tick);
+		const regen_config& hp_config = sim.m_combat.regen_hp;
+		const double ramp = sim.stat_ramp(player.stats.spirit);
+		const int least = static_cast<int>(
+			std::floor(regen_tick_points(pool_max, regen_rolled_share(hp_config, ramp, 0.0), 0.0)));
+		const int most = static_cast<int>(
+			std::floor(regen_tick_points(pool_max, regen_rolled_share(hp_config, ramp, 1.0), 0.0)));
+		const int hp_gain = player.current_hp - hp_after_blow;
+		check(hp_gain >= least && hp_gain <= most && near_equal(player.hp_regen.due_seconds, t_hp_tick + hp_wait),
+		      std::format("regen: an HP tick restores {} (between {} and {}) and waits a fixed {} s again", hp_gain, least,
+		                  most, hp_wait));
+		sim.regen_players(t_mp_tick);
+		check(player.current_mp > mp_before && near_equal(player.mp_regen.due_seconds, t_mp_tick + mp_wait),
+		      "regen: MP ticked on its own 20 s wait, unmoved by the HP combat pause");
+
+		// 5. DEALING DAMAGE, a damage-over-time tick on the player, and a debug harm.
+		player.combat_until_seconds = 0.0;
+		static_cast<void>(sim.apply_health_delta(target, -blow, sim.struck_by(player), nullptr, t_mp_tick + 10.0,
+		                                         damage_delivery::melee));
+		check(world_runtime::in_combat(player, t_mp_tick + 10.5), "regen pause: dealing damage puts the player in combat");
+		player.combat_until_seconds = 0.0;
+		static_cast<void>(sim.apply_health_delta(player, -blow, sim.struck_by(target), nullptr, t_mp_tick + 20.0,
+		                                         damage_delivery::status_tick));
+		check(world_runtime::in_combat(player, t_mp_tick + 20.5),
+		      "regen pause: a damage-over-time tick on the player puts them in combat");
+		player.combat_until_seconds = 0.0;
+		static_cast<void>(sim.apply_health_delta(player, -blow, health_source{}, nullptr, t_mp_tick + 30.0,
+		                                         damage_delivery::other));
+		check(!world_runtime::in_combat(player, t_mp_tick + 30.5), "regen pause: a harm that struck nothing is not combat");
+		sim.m_combat.hp_combat_pause_seconds = 0.0;
+		static_cast<void>(sim.apply_health_delta(player, -blow, sim.struck_by(target), nullptr, t_mp_tick + 40.0,
+		                                         damage_delivery::melee));
+		check(!world_runtime::in_combat(player, t_mp_tick + 40.5), "regen pause: a pause of 0 seconds is no pause");
+		sim.m_combat.hp_combat_pause_seconds = pause;
+
+		// 6. THE CARRY AND THE CAP: a 10-point pool still fills, tick by tick, and never passes its max.
+		constexpr int tiny_pool = 10;
+		constexpr int tiny_ticks = 40;
+		constexpr double tiny_start = 5000.0;
+		player.max_mp = tiny_pool;
+		player.current_mp = 0;
+		player.mp_regen = {};
+		player.combat_until_seconds = 0.0;
+		sim.regen_players(tiny_start);
+		bool never_over = true;
+		for (int tick = 1; tick <= tiny_ticks; ++tick)
+		{
+			sim.regen_players(tiny_start + tick * mp_wait);
+			never_over = never_over && player.current_mp <= tiny_pool;
+		}
+		check(never_over && player.current_mp == tiny_pool && near_equal(player.mp_regen.carry, 0.0),
+		      "regen carry: a 10-point pool fills from empty through fractions and stops at its max");
+
+		// 7. A FIGHT AFTER A LONG GAP between visits: the freeze starts at the first blow, never reaching back to the
+		// last visit. HP is seeded at 9000 (due 9015), visited at 9005, struck at 9012, visited at 9013.
+		constexpr double t_long_seed = 9000.0;
+		constexpr double t_long_visit = 9005.0;
+		constexpr double t_first_blow = 9012.0;
+		constexpr double t_after_blow = 9013.0;
+		constexpr double t_second_blow = 9014.0;
+		constexpr double t_fight_over = 9018.0;
+		constexpr double gap_into_combat = 1.0; // 9012 -> 9013: all the freeze the first visit may take
+		player.max_hp = pool_max;
+		player.current_hp = hp_start;
+		player.hp_regen = {};
+		player.combat_until_seconds = 0.0;
+		player.combat_from_seconds = 0.0;
+		sim.regen_players(t_long_seed);
+		sim.regen_players(t_long_visit);
+		static_cast<void>(sim.apply_health_delta(player, -blow, sim.struck_by(target), nullptr, t_first_blow,
+		                                         damage_delivery::melee));
+		sim.regen_players(t_after_blow);
+		check(near_equal(player.hp_regen.due_seconds, t_long_seed + hp_wait + gap_into_combat) &&
+		          near_equal(player.combat_from_seconds, t_first_blow),
+		      "regen pause: a fight starting between two visits freezes only from the first blow, not the 7 s gap before it");
+
+		// 8. REPEATED BLOWS extend the pause: the fight's start stays, its end moves; the whole fight is frozen once.
+		static_cast<void>(sim.apply_health_delta(player, -blow, sim.struck_by(target), nullptr, t_second_blow,
+		                                         damage_delivery::melee));
+		check(near_equal(player.combat_from_seconds, t_first_blow) &&
+		          near_equal(player.combat_until_seconds, t_second_blow + pause),
+		      "regen pause: a second blow inside the pause keeps the fight's start and moves its end");
+		const int hp_before_fight_end = player.current_hp;
+		sim.regen_players(t_fight_over);
+		check(near_equal(player.hp_regen.due_seconds, t_long_seed + hp_wait + (t_second_blow + pause - t_first_blow)) &&
+		          player.current_hp == hp_before_fight_end,
+		      "regen pause: a fight of 5 s (9012 to 9017) freezes the HP countdown for exactly 5 s in total");
+
+		// 9. A DEAD PLAYER: HP neither ticks nor builds a carry (its clock stands still); MP and SP keep regenerating
+		// and carrying while dead, as before (regen_players skips only HP for the dead).
+		constexpr double t_dead_visit = 9100.0;
+		constexpr double carry_marker = 0.3;
+		player.dead = true;
+		player.hp_regen.carry = carry_marker;
+		const double hp_due_dead = player.hp_regen.due_seconds;
+		player.max_mp = pool_max;
+		player.current_mp = 0;
+		player.mp_regen = {};
+		sim.regen_players(t_dead_visit - hp_wait); // seeds MP's clock
+		sim.regen_players(t_dead_visit + mp_wait);
+		check(player.current_hp == hp_before_fight_end && near_equal(player.hp_regen.carry, carry_marker) &&
+		          near_equal(player.hp_regen.due_seconds, hp_due_dead) && player.current_mp > 0,
+		      "regen: a dead player's HP does not tick or carry, while MP still regenerates");
+		player.dead = false;
 
 		return check.ok();
 	}
@@ -13207,7 +13397,7 @@ namespace hb::server
 		const auto set_limit = [&sim, &defaults](int slots)
 		{
 			world_config tuned = defaults;
-			tuned.ground.inventory_item_max = slots;
+			tuned.ground.inventory_max = slots;
 			sim.apply_config(tuned);
 		};
 		std::uint64_t next_hand_guid = hand_guid_base;
@@ -13235,7 +13425,7 @@ namespace hb::server
 		check(row_slots(&gold, gold_pile) == 0 && row_slots(&dagger, 1) == 1 && row_slots(nullptr, 1) == 1 &&
 		          row_slots(&endless, gold_pile) == 1,
 		      "bag slots: gold takes no slot, an unlimited stack is one, and an unknown item counts one");
-		check(defaults.ground.inventory_item_max == 50, "bag slots: the default limit is 50");
+		check(defaults.ground.inventory_max == 50, "bag slots: the default limit is 50");
 
 		// 2. ONE STACK PER ITEM ID (HB-0376): 99 potions into an empty bag take one stack of 50, never a second.
 		constexpr int bought = 99;
@@ -13304,7 +13494,7 @@ namespace hb::server
 		set_limit(lowered);
 		const int held_over = sim.bag_slots_used(player);
 		const int top_up_expected = bag_tops_up_at(held_over, lowered) ? stack_room : 0;
-		check(sim.m_ground.inventory_item_max == lowered && held_over == limit && player.inventory.size() == 4 &&
+		check(sim.m_ground.inventory_max == lowered && held_over == limit && player.inventory.size() == 4 &&
 		          sim.bag_intake_of(player, dagger, 1).accepted == 0 &&
 		          sim.bag_intake_of(player, gold, gold_gain).accepted == gold_gain,
 		      "bag slots: a lowered limit is applied, takes nothing away, and an over-limit bag gains no new slot");
@@ -13372,7 +13562,7 @@ namespace hb::server
 		const bool gold_taken = sim.take_top_ground_item(player, player.map_id, centre.x, centre.y, true, detail);
 		check(gold_ground != 0 && gold_taken && on_ground(gold_ground) == 0 &&
 		          player.inventory.back().quantity == static_cast<std::uint32_t>(gold_gain) &&
-		          sim.bag_slots_used(player) == sim.m_ground.inventory_item_max,
+		          sim.bag_slots_used(player) == sim.m_ground.inventory_max,
 		      "bag slots: gold is picked up whole into a full bag and takes no slot");
 		const write_op shrunk = ground_row_update(static_cast<std::int64_t>(ground_id), {{"quantity", std::int64_t{1}}});
 		check(shrunk.kind == write_kind::update && shrunk.schema == hb::shared::db::schema_kind::gamedata &&
@@ -13486,7 +13676,7 @@ namespace hb::server
 		const std::vector<net::inventory_update> at_bound = snapshots_since(snapshot_mark);
 		check(refused_rows == net::max_inventory_items + rows_over && none_sent && player.snapshot_rows_refused == 0 &&
 		          at_bound.size() == 1 && at_bound[0].items.size() == net::max_inventory_items &&
-		          at_bound[0].slot_limit == sim.m_ground.inventory_item_max,
+		          at_bound[0].slot_limit == sim.m_ground.inventory_max,
 		      "bag slots: a bag past the snapshot's bound is not sent; at the bound it is sent whole with its header");
 
 		// 11. THE WIRE: 8-byte header, 29-byte rows, u16 pos_z, and a count past the bound refused
@@ -13524,30 +13714,30 @@ namespace hb::server
 		// 12. THE CEILING: 1.5x the limit, at least 200, never past the wire's bound (user, 2026-10-14)
 		const auto ceiling_at = [&sim](int limit)
 		{
-			sim.m_ground.inventory_item_max = limit;
+			sim.m_ground.inventory_max = limit;
 			return sim.bag_slot_ceiling();
 		};
-		const int limit_kept = sim.m_ground.inventory_item_max;
+		const int limit_kept = sim.m_ground.inventory_max;
 		constexpr int small_limit = 50;
 		constexpr int large_limit = 500;
 		const int at_50 = ceiling_at(small_limit);
 		const int at_500 = ceiling_at(large_limit);
 		const int at_top = ceiling_at(static_cast<int>(net::max_inventory_items));
-		sim.m_ground.inventory_item_max = limit_kept;
+		sim.m_ground.inventory_max = limit_kept;
 		check(at_50 == bag_ceiling_floor && at_500 == large_limit + large_limit / bag_ceiling_headroom_divisor &&
 		          at_top == static_cast<int>(net::max_inventory_items),
 		      "bag slots: the ceiling is 200 at a limit of 50, 750 at 500, and the wire's bound at the top");
 
 		// 13. THE ROW BOUND (HB-0282 review): currency takes no slot, so rows can fill while slots stay free. The
 		// intake refuses a new row there, as the grant would, so no caller charges for what it cannot get.
-		sim.m_ground.inventory_item_max = static_cast<int>(net::max_inventory_items);
+		sim.m_ground.inventory_max = static_cast<int>(net::max_inventory_items);
 		player.inventory.clear();
 		hold(dagger, 1, location_inventory);
 		while (player.inventory.size() < net::max_inventory_items)
 		{
 			hold(gold, 1, location_inventory); // currency rows: no slot, but a row each
 		}
-		const bool slots_free = sim.bag_slots_used(player) < sim.m_ground.inventory_item_max;
+		const bool slots_free = sim.bag_slots_used(player) < sim.m_ground.inventory_max;
 		const bag_intake new_row = sim.bag_intake_of(player, dagger, 1);
 		const bag_intake new_stack = sim.bag_intake_of(player, potion, 1);
 		const std::size_t rows_before = player.inventory.size();
@@ -13564,7 +13754,7 @@ namespace hb::server
 		// dagger on the ground is refused and stays where it lies.
 		constexpr int live_limit = 50;
 		constexpr int live_daggers = 122;
-		sim.m_ground.inventory_item_max = live_limit;
+		sim.m_ground.inventory_max = live_limit;
 		player.inventory.clear();
 		for (int held_dagger = 0; held_dagger < live_daggers; ++held_dagger)
 		{
@@ -13581,7 +13771,7 @@ namespace hb::server
 		check(over_ground != 0 && !over_taken && player.inventory.size() == over_rows && on_ground(over_ground) == 1,
 		      "bag slots: 122 slots against a limit of 50 - a pickup is refused and the dagger stays on the ground");
 		player.inventory.clear();
-		sim.m_ground.inventory_item_max = limit_kept;
+		sim.m_ground.inventory_max = limit_kept;
 		return check.ok();
 	}
 
@@ -17765,6 +17955,23 @@ namespace hb::server
 		arm();
 		check(mid_step_dropped && player.cast_armed,
 		      "cast timing: an arm mid-step is dropped; one on a settled tile (within tolerance) arms");
+		sim.handle_spell_cancel(player, net::spell_cancel_request{}, at);
+
+		// 7. ONE WIND-UP AT A TIME (HB-0851): a re-arm mid wind-up is dropped and the resolve time and cast id stay;
+		//    once wound up, a new arm is taken and replaces the cast.
+		player.settled_at_seconds = 0.0;
+		arm();
+		player.cast_resolve_seconds = at + long_wind_up;
+		const double held_resolve = player.cast_resolve_seconds;
+		const std::uint32_t held_cast_id = player.cast_id;
+		at += inside_tolerance;
+		arm();
+		const bool rearm_ignored = player.cast_armed && player.cast_resolve_seconds == held_resolve &&
+		                           player.cast_id == held_cast_id;
+		at = held_resolve;
+		arm();
+		check(rearm_ignored && player.cast_armed && player.cast_id != held_cast_id,
+		      "cast timing: a re-arm mid wind-up is ignored (resolve time kept); one once wound up is accepted");
 		sim.handle_spell_cancel(player, net::spell_cancel_request{}, at);
 		return check.ok();
 	}

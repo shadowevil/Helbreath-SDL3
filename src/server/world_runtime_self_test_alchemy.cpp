@@ -600,7 +600,7 @@ namespace hb::server
 		mark = mark_now();
 		brew(starter_slots, 1, at);
 		std::uint64_t filler = filler_guid_floor;
-		for (int slot = sim.bag_slots_used(player); slot < sim.m_ground.inventory_item_max; ++slot)
+		for (int slot = sim.bag_slots_used(player); slot < sim.m_ground.inventory_max; ++slot)
 		{
 			hold(filler++, herb_c_id, 1); // one slot each, so the potion has nowhere to go
 		}

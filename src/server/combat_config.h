@@ -18,9 +18,6 @@
 namespace hb::server
 {
 
-	// How far a regen weight map's shares may sum from 1.0 before the boot warns (evaluation clamps regardless).
-	inline constexpr double regen_weight_sum_epsilon = 0.001;
-
 	// The player's seven primary stats + level, mirroring the characters table columns
 	// (decisions/progression-and-stats.md on why Charisma was dropped for Spirit and Agility).
 	struct stat_block
@@ -59,27 +56,14 @@ namespace hb::server
 		[[nodiscard]] bool operator==(const pool_formula&) const = default;
 	};
 
-	// Who drives one axis of a pool's regen, as a {stat: share} map summing to 1.0; each share is a percentage of the
-	// axis's cap ({"mag": 0.65} = MAG drives 65% of it), unlike pool_formula's raw stat multiply.
-	struct regen_weights
-	{
-		std::unordered_map<std::string, double> terms;
-
-		[[nodiscard]] bool operator==(const regen_weights&) const = default;
-	};
-
-	// Per-pool passive regen: a tick fires on a randomized interval and restores a rolled amount, each axis driven by
-	// its own {stat: share} weight map at the 10-pt stat baseline (see decisions/server-tuning.md).
+	// Per-pool passive regen (HB-0853): a tick fires every interval_ms and restores a rolled share of the pool's max.
+	// The refill time from empty falls with Spirit, from the Spirit-10 value to the Spirit-cap value.
 	struct regen_config
 	{
-		int interval_min_ms = 11000;    // ms, the random-timer wait floor before a tick is rolled
-		int interval_max_ms = 19000;    // ms, the random-timer wait ceiling
-		int amount_min = 1;             // rolled tick amount at the baseline, floor
-		int amount_max = 3;             // rolled tick amount at the baseline, ceiling
-		double amount_bonus_max = 2.0;  // ceiling the amount weights scale a tick up by (2.0 = +200%)
-		double interval_cut_max = 0.40; // ceiling the interval weights shorten the wait by (0.40 = -40%)
-		regen_weights amount;           // who drives how much a tick restores
-		regen_weights interval;         // who drives how often a tick fires
+		int interval_ms = 15000;                           // ms, the fixed wait between ticks
+		double empty_to_full_seconds = 200.0;              // s, refill from empty at Spirit 10 (the base stat)
+		double empty_to_full_seconds_max_spirit = 180.0;   // s, refill from empty at the Spirit cap
+		double tick_variety_percent = 50.0;                // each tick's share is the average +/- this percent
 
 		[[nodiscard]] bool operator==(const regen_config&) const = default;
 	};
@@ -194,6 +178,9 @@ namespace hb::server
 		regen_config regen_hp; // per-pool passive regen (see regen_config)
 		regen_config regen_mp;
 		regen_config regen_sp;
+		// HB-0852: seconds after dealing or taking damage that HP regen's countdown is frozen; 0 = no pause. MP and SP
+		// are never paused by combat.
+		double hp_combat_pause_seconds = 3.0;
 
 		// per-stat hard cap, also the level-up allocation ceiling. There is no total cap: what the seven stats can
 		// sum to follows from the creation points, the level cap and points per level (stat_total_max).

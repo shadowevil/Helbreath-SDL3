@@ -1,0 +1,21 @@
+{
+  "id": "HB-0862",
+  "summary": "Demon Slayer: +20% damage against demons",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "server",
+  "target_patch": "backlog",
+  "tags": [
+    7,
+    13
+  ],
+  "author": "pm",
+  "created": "2026-11-04T07:44:10Z",
+  "updated": "2026-11-04T07:44:10Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "In 1999 Demon Slayer never reached its demon bonus (the +3d2 vs demons needs a special-ability type it never sets, S:54416). User decision 2026-11-04: give it +20% damage against demons. Needs a way to mark a creature as a demon if none exists. Research: `.claude/design/plans/special_items_1999.md` (2026-11-04).\n\n**Done when:** Demon Slayer deals 20% more against demon creatures and normal damage otherwise, self-tested.\n\nSource: PM session with the user, 2026-11-04."
+}

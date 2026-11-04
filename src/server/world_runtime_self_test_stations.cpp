@@ -605,13 +605,13 @@ namespace hb::server
 		          states(progress_since(mark)) == std::vector<net::cook_state>{net::cook_state::cancelled},
 		      "cooking: missing inputs are refused with cook_missing_ingredients and a cancelled progress");
 		hold(1, raw_item_id, 3);
-		const int bag_limit = sim.m_ground.inventory_item_max;
-		sim.m_ground.inventory_item_max = sim.bag_slots_used(player);
+		const int bag_limit = sim.m_ground.inventory_max;
+		sim.m_ground.inventory_max = sim.bag_slots_used(player);
 		mark = player.conn.queued_bytes().size();
 		cook(1, now);
 		check(notice_sent(mark, net::notice_code::cook_bag_full) && !player.cook.has_value() && units(raw_item_id) == 3,
 		      "cooking: an output with no room is refused with cook_bag_full and nothing is consumed");
-		sim.m_ground.inventory_item_max = bag_limit;
+		sim.m_ground.inventory_max = bag_limit;
 		sim.handle_cook_request(player,
 		                        net::cook_request{.object_id = fire_id + 1,
 		                                          .recipe_id = static_cast<std::uint32_t>(recipe_id),

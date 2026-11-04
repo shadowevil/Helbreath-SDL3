@@ -491,7 +491,6 @@ namespace hb::server
 
 		// --- area of interest / npc activation ---
 		static constexpr double hunger_percent_divisor = 100.0; // percent-of-max-hunger -> hunger points
-		static constexpr double regen_interval_cut_limit = 0.90; // hard ceiling on a passive-regen interval cut
 		static constexpr int aoi_radius_tiles = 20;        // entity streaming radius, Chebyshev tiles
 		// Streaming radius of ground items, ground fields and teleport tiles. Placed map objects stream per
 		// category instead (gameobject_stream_radius_tiles, HB-0340), which also covers every use range.
@@ -643,9 +642,7 @@ namespace hb::server
 		static constexpr std::uint32_t jumble_lcg_multiplier = 1664525U;
 		static constexpr std::uint32_t jumble_lcg_increment = 1013904223U;
 		static constexpr int jumble_lcg_high_bits_shift = 16; // an LCG's high bits are the good ones
-		// A regen weight ramps a stat from its base and level from 1, not across the stat range.
-		static constexpr int regen_stat_floor = hb::shared::net::character_stat_base;
-		static constexpr int regen_level_floor = 1;
+		static constexpr double regen_percent_divisor = 100.0; // a percent (variety, recovery) -> a factor
 		static constexpr double regen_interval_floor_seconds = 0.5; // no regen tick ever comes sooner than this
 
 		// --- private helpers only this class's own methods call ---
@@ -960,8 +957,20 @@ namespace hb::server
 			stat_block stats;                 // seven stats + authoritative level (feeds vitals, regen dice, caps)
 			int unspent_stat_points = 0;      // earned, unallocated points; reconciled at world-enter
 			std::uint64_t experience = 0;     // experience INTO the current level (resets on level-up)
-			// Per-pool regen: last tick and randomized next wait (0 = unseeded); SP pauses after last_run_seconds.
-			double last_hp_regen_seconds = 0.0;
+			// Per-pool regen clock (HB-0853, never persisted): the due time of the next tick (0 = unseeded) and the
+			// fraction of a point carried between ticks. SP pauses after last_run_seconds.
+			struct regen_clock
+			{
+				double due_seconds = 0.0;
+				double carry = 0.0;
+			};
+			regen_clock hp_regen;
+			regen_clock mp_regen;
+			regen_clock sp_regen;
+			double last_regen_visit_seconds = 0.0; // the previous regen_players visit (0 = none): the HP freeze's dt
+			// HB-0852: HP regen's countdown is frozen until this time, set by dealing or taking damage.
+			double combat_until_seconds = 0.0;
+			double combat_from_seconds = 0.0; // when the current fight began (the freeze never reaches back past it)
 			// Critical strikes held (HB-0424), at most critical_strike_cap(level); one more each
 			// critical_strike_regen_seconds while entered (the clock is per session, never persisted). The sent pair
 			// is what the client last got in a vitals_update, so a change of either is pushed once.
@@ -980,11 +989,6 @@ namespace hb::server
 			int starter_grants_pending = 0;
 			int sent_critical_strikes = 0;
 			int sent_max_critical_strikes = 0;
-			double next_hp_regen_seconds = 0.0;
-			double last_mp_regen_seconds = 0.0;
-			double next_mp_regen_seconds = 0.0;
-			double last_sp_regen_seconds = 0.0;
-			double next_sp_regen_seconds = 0.0;
 			double last_run_seconds = 0.0;
 			// the character's enter tile (its respawn point for now)
 			int spawn_x = 0;
@@ -2505,7 +2509,7 @@ namespace hb::server
 		// excluded). NOT the limit's metric - see bag_slots_used.
 		[[nodiscard]] static int bag_item_count(const client_session& session);
 
-		// --- the bag limit (HB-0282; user rulings, 2026-10-01): ground_items.inventory_item_max counts SLOTS ---
+		// --- the bag limit (HB-0282; user rulings, 2026-10-01): items.inventory_max counts SLOTS ---
 		// The most one row of this item holds: max_stack, or unlimited_stack_cap for -1.
 		[[nodiscard]] static int stack_cap(const item_definition& def);
 		// Slots one row takes: none for currency, else one per max_stack of quantity (a legacy over-max row
@@ -2803,15 +2807,33 @@ namespace hb::server
 			int* current = nullptr;
 			int maximum = 0;
 			const regen_config* config = nullptr;
-			double* last = nullptr;
-			double* next = nullptr;
+			client_session::regen_clock* clock = nullptr;
 		};
 		// The slots of hp, mp or sp; `none` has none (every pointer null).
 		[[nodiscard]] regen_slot regen_slot_of(client_session& session, hb::shared::game::stat_pool pool);
 		// Ticks one of a player's passive-regen pools (the player and the pool are the regen hook's inputs, HB-0395):
-		// on a randomized interval shortened by its interval weights, restores an amount raised by its amount
-		// weights. Returns whether the pool gained, so the caller streams it.
+		// every interval_ms it restores a rolled share of the pool's max (HB-0853), the fraction carried to the next
+		// tick. Returns whether the pool gained, so the caller streams it.
 		[[nodiscard]] bool regen_pool(client_session& session, hb::shared::game::stat_pool pool, double now);
+		// HB-0853, pure: seconds to refill from empty at a Spirit ramp (0 = Spirit 10, 1 = the cap), straight-line
+		// between the two authored times.
+		[[nodiscard]] static double regen_full_seconds(const regen_config& config, double spirit_ramp);
+		// The average share of max one tick restores: interval over the refill time, at most the whole pool.
+		[[nodiscard]] static double regen_average_share(const regen_config& config, double spirit_ramp);
+		// One tick's share: uniform in average x (1 -/+ variety); unit_roll in [0, 1] picks the spot.
+		[[nodiscard]] static double regen_rolled_share(const regen_config& config, double spirit_ramp, double unit_roll);
+		// Points of a tick: max x share x (1 + recovery / 100).
+		[[nodiscard]] static double regen_tick_points(int max_pool, double share, double recovery_percent);
+		// Adds points to a carry and returns the whole points now owed, leaving the fraction in the carry.
+		[[nodiscard]] static int regen_take_whole_points(double& carry, double points);
+		// The worn recovery bonus of a pool, in percent. HB-0846 recovery affixes feed it; 0 until they do.
+		[[nodiscard]] double recovery_percent_of(const client_session& session, hb::shared::game::stat_pool pool) const;
+		// HB-0852: puts a player in combat for combat.regen.hp.combat_pause_seconds (HP regen's countdown freezes).
+		void note_in_combat(client_session& session, double now);
+		// The same for the player behind a health source (live session by pointer or by object id), if any.
+		void note_in_combat(const health_source& source, double now);
+		// Whether the player is in combat at `now`.
+		[[nodiscard]] static bool in_combat(const client_session& session, double now);
 		// Normalizes a stat onto 0..1 from the base floor (character_stat_base) to the per-stat cap - the shared
 		// ramp behind STR melee / AGI bow damage and pool regen. At/below the floor -> 0, at/above the cap -> 1.
 		[[nodiscard]] double stat_ramp(int stat) const;
@@ -2821,10 +2843,6 @@ namespace hb::server
 		// The ramp with both ends named, so LEVEL uses it too (1 -> max_level) instead of the stat floor and cap.
 		// Pure, for the regen self-test.
 		[[nodiscard]] static double ramp_fraction(int value, int floor_value, int cap_value);
-		// The 0..1 share of a cap one regen weight map yields: the sum of share x stat ramp, so "MAG is 65% of MP
-		// regen" holds exactly. Clamped whatever the shares sum to; pure for self_test_regen_stat_weighting.
-		[[nodiscard]] static double regen_weight_fraction(const regen_weights& weights, const stat_block& stats,
-		                                                  int stat_cap_per, int max_level);
 		// The world's animation clock: advances every player and creature by step_seconds, as the client does per
 		// frame, or a one-shot action never finishes (the 2026-09-09 fault). A whole sweep, since it is cheap.
 		void advance_entities(double step_seconds);
@@ -4635,9 +4653,12 @@ namespace hb::server
 		// The one-tile tolerance (spells.md 4.56), bounded client trust: the four decisions and the range re-check,
 		// since an off-by-one only reads as spells feeling sticky or slippery. Pure.
 		[[nodiscard]] static bool self_test_aim_tolerance();
-		// The regen weight maps' percentages: shares summing to the cap, each stat's ramp not its raw value, level on
-		// its own ramp, a single-stat pool not halved, and HP and SP byte-for-byte what they were. Pure.
-		[[nodiscard]] static bool self_test_regen_stat_weighting();
+		// HB-0853: the seeded regen numbers, the Spirit interpolation at 10 / mid / cap, the average share, the variety
+		// bounds, the recovery multiplier and the fractional carry. Pure.
+		[[nodiscard]] static bool self_test_regen_share_model();
+		// HB-0852/HB-0853 on a world: the fixed wait, the HP countdown freezing in combat and resuming where it stopped
+		// with MP and SP unaffected, which damage paths count (and a heal does not), and a small pool's carry and cap.
+		[[nodiscard]] static bool self_test_regen_combat_pause(hb::shared::db::database& world, map_service& maps);
 		// Ground fields (ground_fields.md): placement gates, the 64-cell clamp, the perpendicular wall, stacking
 		// (6a/6b/6c), the empty beat schedule, and a tick striking its own caster in safe mode (2026-09-07).
 		[[nodiscard]] static bool self_test_ground_field_rules();

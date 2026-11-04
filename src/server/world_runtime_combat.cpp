@@ -654,6 +654,14 @@ namespace hb::server
 		// Zero is neither harmful nor restorative: a peace-stance or no-damage-zone swing still announces itself.
 		const bool harmful = delta < 0;
 		const bool restorative = delta > 0;
+		// HB-0852: taking damage (a DoT tick included) and dealing it put both players in combat; a heal or a blow
+		// refused above (grace, no-damage map, god mode, a script cut to 0) does not. `other` is only a potion, a GM
+		// heal or the debug kill: nothing struck, so no combat.
+		if (harmful && delivery != damage_delivery::other)
+		{
+			note_in_combat(victim, now);
+			note_in_combat(source, now);
+		}
 
 		// HB-0637: a blow flinches unless it is a damage-over-time tick; only a flinch interrupts a cast or a swing.
 		const bool flinches = harmful && delivery_flinches(delivery);
@@ -826,6 +834,10 @@ namespace hb::server
 		{
 			delta = -scripted_damage(victim, source, -delta, delivery, critical, now);
 			harmful = delta < 0;
+		}
+		if (harmful && delivery != damage_delivery::other) // other: a potion, a GM heal or the debug kill
+		{
+			note_in_combat(source, now); // HB-0852: dealing damage to a creature, a DoT tick included
 		}
 
 		// A creature's hold breaks on the same signal a player's does (spells.md 4.50 item 15).

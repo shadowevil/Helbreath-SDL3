@@ -3775,7 +3775,7 @@ namespace hb::shared::net
 	{
 		static constexpr message_id id = message_id::inventory_update;
 
-		std::uint16_t slot_limit = 0; // the running ground_items.inventory_item_max
+		std::uint16_t slot_limit = 0; // the running items.inventory_max
 		std::uint16_t slots_used = 0; // the slots the server counts (bag + worn rows, a stack one, currency none)
 		std::vector<inventory_item> items; // the character's complete current inventory (bag + worn)
 

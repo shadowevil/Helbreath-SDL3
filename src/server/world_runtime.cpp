@@ -387,7 +387,7 @@ namespace hb::server
 		const combat_config old_combat = m_combat;
 		const leveling_config old_leveling = m_leveling;
 		const bool shop_moved = config.shop != m_shop_rates;
-		const bool bag_limit_lowered = config.ground.inventory_item_max < m_ground.inventory_item_max;
+		const bool bag_limit_lowered = config.ground.inventory_max < m_ground.inventory_max;
 		m_combat = config.combat;
 		m_leveling = config.leveling;
 		m_shop_rates = config.shop;

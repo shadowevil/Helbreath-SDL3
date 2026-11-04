@@ -98,7 +98,7 @@ namespace hb::server
 			}
 			new_slots += intake.slots;
 		}
-		return new_slots <= std::max(0, m_ground.inventory_item_max - bag_slots_used(session));
+		return new_slots <= std::max(0, m_ground.inventory_max - bag_slots_used(session));
 	}
 
 	std::optional<hb::shared::net::notice_code> world_runtime::cook_refusal(const client_session& session,

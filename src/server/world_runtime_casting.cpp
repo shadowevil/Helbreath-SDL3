@@ -296,6 +296,17 @@ namespace hb::server
 			return;
 		}
 
+		// 0b. One wind-up at a time (HB-0851): an arm while the standing one is still winding up is dropped silently and
+		//     leaves it untouched, so spamming a spell cannot restart the wind-up. Readied (wound up within tolerance,
+		//     the same test the release uses) or released, a new arm replaces it as below.
+		if (session.cast_armed && !session.cast_released &&
+		    now < session.cast_resolve_seconds - cast_timing_tolerance_seconds)
+		{
+			log::debug("arm dropped: player {} is still winding up cast {} ({:.3f}s left)", session.entity.id(),
+			           session.cast_id, session.cast_resolve_seconds - now);
+			return;
+		}
+
 		// A re-arm replaces the arm (spells.md 4.35d), cancelled before every gate: the client has already moved on.
 		cancel_cast(session, std::nullopt, now);
 		interrupt_station_use(session); // casting ends a station use (HB-0661)
@@ -859,11 +870,11 @@ namespace hb::server
 		{
 			const self_grant_need need = self_grant_need_of(session, spell);
 			const int slots_used = bag_slots_used(session);
-			if (!need.fits_whole || need.slots_wanted > std::max(0, m_ground.inventory_item_max - slots_used))
+			if (!need.fits_whole || need.slots_wanted > std::max(0, m_ground.inventory_max - slots_used))
 			{
 				log::debug("release refused: player {} cannot cast '{}' - bag holds {}/{} slot(s), the cast would "
 				           "take {} more, every grant fits whole: {}",
-				           session.entity.id(), spell.spell_name, slots_used, m_ground.inventory_item_max,
+				           session.entity.id(), spell.spell_name, slots_used, m_ground.inventory_max,
 				           need.slots_wanted, need.fits_whole ? 1 : 0);
 				return hb::shared::net::notice_code::inventory_full;
 			}

@@ -1,4 +1,4 @@
-"""Run the Helbreath Forge (Items | Shops | Recipes tabs) locally, with no claude.ai.
+"""Run the Helbreath Forge (Items | Shops | Recipes | Affix Store tabs) locally, with no claude.ai.
 
 The pages expect window.claude.use("db"). This server serves a page folder, injects a shim that provides that
 database, and backs it with one JSON file per document: <data-dir>/<collection>/<doc_id>.json.
@@ -32,8 +32,11 @@ REPO = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), 
 FORGE_ROOT = os.path.join(REPO, "working", "forge")
 LOOPBACK = "127.0.0.1"
 DEFAULT_PORTS = {"all": 18520, "item": 18520, "shop": 18521}
-COLLECTIONS = {"item": "items", "shop": "shops", "recipe": "recipes"}
-TAB_FOLDERS = {"items": "item_forge", "shops": "shop_forge", "recipes": "recipe_forge"}
+COLLECTIONS = {"item": "items", "shop": "shops", "recipe": "recipes", "affix": "affix_stores", "affix_catalog": "affix_catalog"}
+COLLECTION_GROUPS = {"affix_catalog": "affix"}  # data folder group when it differs from the COLLECTIONS key
+TAB_FOLDERS = {"items": "item_forge", "shops": "shop_forge", "recipes": "recipe_forge", "affixes": "affix_forge"}
+AFFIX_ID_WIDTH = 4
+CATALOG_DOC = "all"
 SHELL_FOLDER = "helbreath_forge"
 ITEMS_HBA = os.path.join(REPO, "stage", "client", "data", "items.hba")
 RECIPE_SEED_SQL = os.path.join(REPO, "stage", "server", "db", "world", "data", "0118_cooking_recipes.sql")
@@ -561,6 +564,72 @@ def seed_recipes(store):
 	return len(recipes)
 
 
+def seed_affix_stores(store, reseed):
+	"""One affix-store doc per hb_world affix_stores row (entries, items using it), plus the affix catalog the Add picker
+	uses (always refreshed). A non-empty store is left alone unless reseed; on reseed the edited roll chances, wanted
+	values, user-added entries, removals, notes and status are kept, and the live columns are refreshed. Reads only."""
+	sys.path.insert(0, os.path.join(REPO, "src", "tools", "item_editor"))
+	import forge_drift
+
+	connection = forge_drift.player_db.db_connection()
+	schema = forge_drift.WORLD_SCHEMA
+	catalog = []
+	by_affix = {}
+	for row in connection.query("SELECT a.id, a.internal_name, a.attribute_id, t.internal_name, t.affix_kind, a.version, "
+			"a.price_multiplier_pct FROM affixes a JOIN affix_attributes t ON t.id = a.attribute_id ORDER BY a.id", schema):
+		entry = {"affix_id": int(row[0]), "internal_name": row[1], "attribute_id": int(row[2]), "attribute": row[3],
+			"affix_kind": int(row[4]), "version": int(row[5]), "price_multiplier_pct": int(row[6])}
+		catalog.append(entry)
+		by_affix[entry["affix_id"]] = entry
+	store.write(COLLECTIONS["affix_catalog"], CATALOG_DOC, {"affixes": catalog})
+
+	collection = COLLECTIONS["affix"]
+	existing = {row["id"]: row["data"] for row in store.list(collection)}
+	if existing and not reseed:
+		print("affix store already holds %d documents; leaving it (use --reseed to rebuild)" % len(existing))
+		return None
+	names = {key: text for key, text in connection.query(
+		"SELECT `key`, `text` FROM localization WHERE locale = '%s' AND `key` LIKE 'item.%%.name'" % NAME_LOCALE, schema)}
+	live_entries = {}
+	for store_id, affix_id, chance in connection.query("SELECT store_id, affix_id, roll_chance FROM affix_store_entries ORDER BY store_id, affix_id", schema):
+		live_entries.setdefault(int(store_id), {})[int(affix_id)] = round(float(chance), 4)
+	users = {}
+	for item_id, item_name, store_id in connection.query("SELECT id, item_name, affix_store_id FROM items WHERE affix_store_id IS NOT NULL AND affix_store_id <> 0 ORDER BY id", schema):
+		users.setdefault(int(store_id), []).append({"id": int(item_id), "item_name": item_name,
+			"name": names.get("item.%s.name" % item_name, item_name)})
+	count = 0
+	for store_id, internal_name in connection.query("SELECT id, internal_name FROM affix_stores ORDER BY id", schema):
+		store_id = int(store_id)
+		doc_id = str(store_id).zfill(AFFIX_ID_WIDTH)
+		previous = existing.get(doc_id, {})
+		old = {entry["affix_id"]: entry for entry in previous.get("entries", [])}
+		removed_ids = {entry["affix_id"] for entry in previous.get("removed", [])}
+		live = live_entries.get(store_id, {})
+		doc = {"id": store_id, "internal_name": internal_name, "entries": [], "removed": [], "items": users.get(store_id, []),
+			"notes": "", "status": SEED_STATUS}
+		for affix_id, chance in sorted(live.items()):
+			entry = dict(by_affix[affix_id], live_roll_chance=chance, roll_chance=chance, wanted=None)
+			if affix_id in removed_ids:
+				doc["removed"].append(entry)
+				continue
+			if affix_id in old:
+				kept = old[affix_id]
+				# only a user edit survives; an untouched entry follows the new live value
+				if kept.get("roll_chance", chance) != kept.get("live_roll_chance", chance):
+					entry["roll_chance"] = kept["roll_chance"]
+				entry["wanted"] = kept.get("wanted")
+			doc["entries"].append(entry)
+		for affix_id, entry in sorted(old.items()):
+			if affix_id not in live and entry.get("live_roll_chance") is None and affix_id in by_affix:  # user-added
+				doc["entries"].append(dict(entry, **{key: by_affix[affix_id][key] for key in ("internal_name", "attribute_id", "attribute", "version", "price_multiplier_pct")}))
+		for field in KEPT_ON_RESEED:
+			if field in previous:
+				doc[field] = previous[field]
+		store.write(collection, doc_id, doc)
+		count += 1
+	return count
+
+
 def warn_on_schema_drift():
 	"""Print any Forge lookup-table drift (forge_schema_check.py) at startup; a warning only, it never blocks."""
 	try:
@@ -584,6 +653,7 @@ def main():
 	parser.add_argument("--seed-from-game", action="store_true", help="item forge: build one document per hb_world item")
 	parser.add_argument("--reseed", action="store_true", help="allow --seed-from-game to rebuild a non-empty store; notes, proposals and status are kept, and documents for items no longer in the game are left in place")
 	parser.add_argument("--seed-recipes", action="store_true", help="build the recipe documents from 0118_cooking_recipes.sql when the recipe store is empty")
+	parser.add_argument("--seed-affix-stores", action="store_true", help="build the Affix Store documents from hb_world (read only); also runs at startup when that store is empty. --reseed keeps edits")
 	parser.add_argument("--seed-only", action="store_true", help="seed and exit without serving")
 	args = parser.parse_args()
 
@@ -592,7 +662,7 @@ def main():
 		base = os.path.abspath(args.data_dir or os.path.join(FORGE_ROOT, "data"))
 		routes = {"": os.path.join(FORGE_ROOT, SHELL_FOLDER)}
 		routes.update({tab: os.path.join(FORGE_ROOT, folder) for tab, folder in TAB_FOLDERS.items()})
-		store = Store(base, {name: os.path.join(base, forge, name) for forge, name in COLLECTIONS.items()})
+		store = Store(base, {name: os.path.join(base, COLLECTION_GROUPS.get(forge, forge), name) for forge, name in COLLECTIONS.items()})
 		data_dir = base
 	else:
 		data_dir = os.path.abspath(args.data_dir or os.path.join(FORGE_ROOT, "data", args.forge))
@@ -609,6 +679,17 @@ def main():
 		count = seed_recipes(store)
 		if count is not None:
 			print("seeded %d recipe documents" % count)
+		if args.seed_only and not args.seed_from_game and not args.seed_affix_stores:
+			return 0
+	if args.seed_affix_stores or (args.forge == "all" and not store.list(COLLECTIONS["affix"])):
+		try:
+			count = seed_affix_stores(store, args.reseed)
+			if count is not None:
+				print("seeded %d affix store documents into %s" % (count, store.folder(COLLECTIONS["affix"])))
+		except Exception as error:  # the game database may be down; the tab then shows an empty list
+			print("affix store seed failed: %s" % error)
+			if args.seed_affix_stores:
+				return 2
 		if args.seed_only and not args.seed_from_game:
 			return 0
 	if args.seed_from_game:

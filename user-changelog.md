@@ -1,15 +1,15 @@
-## Item affixes as 1999, and the ticket board brought up to date
+## Regen as a share of the pool, an HP pause in combat, one spell request at a time, and new class presets
+
+**Fixed**
+- Spamming a spell from a hotkey or the spell book no longer floods the server; the next cast waits until the first one is wound up.
 
 **Added**
-- Weapons and armour can carry an affix from the original game, shown in the item's name: Sharp, Ancient, Poisonous, Critical, Agile, Strong, "of Accuracy", "of Evasion" or "of Absorption".
-- Each affix comes in the strengths the original could roll, and the tooltip lists exactly what it adds.
-- Sharp and Ancient raise a weapon's maximum damage per damage die, and Ancient also lengthens its durability.
-- Poisonous weapons poison players and creatures, who take damage every 12 seconds until they shake it off.
-- Absorption protects only the part of the body its armour covers.
-- Affixed weapons take the original game's attribute colours, and an affixed item's name is drawn in a lighter version of its colour; other items' names keep their usual colour.
-- GMs can create items with a chosen affix, strength or random roll, and the command suggests affix names.
+- Health stops regenerating for 3 seconds after you deal or take damage, then picks up where it left off; mana and stamina keep regenerating.
 
 **Changed**
-- Pressing Enter in a chat command keeps a value you typed in full instead of swapping it for a suggestion.
+- Health, mana and stamina now regenerate a share of your maximum on a steady beat (health every 15 s, mana every 20 s, stamina every 8 s), so bigger pools refill in about the same time.
+- Spirit shortens how long health and mana take to refill; stamina refills at the same pace for everyone.
+- Maximum health, mana and stamina now weigh your stats differently: Vitality and Strength for health, Magic for mana, Agility and Strength for stamina.
+- The Battlemage preset now puts points into Magic, and the Support preset splits its Intelligence with Magic.
 
-Summary: Items can now carry the original game's affixes, in every strength it had, with their own bonuses, names and colours, and the project's task board was brought up to date. (2026-11-03)
+Summary: Regeneration is now a share of your pools on a steady beat, health pauses during fights, spell spam is fixed, and two class presets were rebalanced. (2026-11-04)

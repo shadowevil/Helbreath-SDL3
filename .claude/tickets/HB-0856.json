@@ -1,0 +1,21 @@
+{
+  "id": "HB-0856",
+  "summary": "Author the 17 approved 1999 special items in the Item Forge",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "server",
+  "target_patch": "backlog",
+  "tags": [
+    7,
+    16
+  ],
+  "author": "pm",
+  "created": "2026-11-04T07:44:08Z",
+  "updated": "2026-11-04T07:44:08Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "The user approved 17 special items on 2026-11-04: Xelima Blade / Axe / Rapier, Sword of Medusa, Sword of Ice Elemental, Blood Sword / Axe / Rapier, Kloness Blade / Axe / Esterk, Storm Bringer, Dark Executor, Lighting Blade, Demon Slayer, Excaliber, Merien Shield, Merien Plate Mail (one item for the 1999 M/W pair). Research: `.claude/design/plans/special_items_1999.md` (2026-11-04).\n\nAuthor each as an Item Forge proposal with the 1999 dice, defence, absorption, weight and requirements; the special behaviours are their own tickets and stay placeholders here (a comment, no invented effect).\n\nUser decisions 2026-11-04: Blood weapons match 1999 (max HP and HP regen -1/5, no ability); Demon Slayer gets +20% damage against demons; Dark Executor / Lighting Blade follow the in-game day and night clock.\n\n**Done when:** all 17 are proposals in the Forge with 1999 numbers and the art each one uses (or a note naming missing art), ready for the user's review.\n\nSource: PM session with the user, 2026-11-04."
+}

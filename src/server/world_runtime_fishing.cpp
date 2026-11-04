@@ -80,7 +80,7 @@ namespace hb::server
 			return false;
 		}
 		const bag_intake intake = bag_intake_of(session, *def, 1);
-		return intake.accepted >= 1 && intake.slots <= std::max(0, m_ground.inventory_item_max - bag_slots_used(session));
+		return intake.accepted >= 1 && intake.slots <= std::max(0, m_ground.inventory_max - bag_slots_used(session));
 	}
 
 	bool world_runtime::fishing_busy(const client_session& session)

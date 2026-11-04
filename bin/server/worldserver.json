@@ -55,6 +55,10 @@
 		},
 		// One melee swing, and the least time between two swings. Unit: ms. Range: 100 to 5000. [live]
 		"attack_swing_ms": 600,
+		// The shortest swing or bow shot an attack-speed affix can reach. Unit: ms. Range: 100 to 5000. [live]
+		"attack_swing_floor_ms": 300,
+		// How often a weapon's poison deals its damage, and the poisoned target gets a chance to shake it off. Unit: ms. Range: 1000 to 3600000. [live]
+		"weapon_poison_tick_ms": 12000,
 		// A melee weapon swung below its STR requirement winds up slower.
 		"full_swing": {
 			// How much slower a melee swing is at half its weapon's STR requirement; the extra is all wind-up, and the swing is full again at the requirement. Unit: %. Range: 0 to 100. [live]
@@ -80,11 +84,11 @@
 		// How long a creature will not take back the target it gave up on. Unit: seconds. Range: above 0, up to 3600. [live]
 		"creature_give_up_ignore_seconds": 30.0,
 		// Max HP = sum of (stat or level) x weight, floored, at least 1. Range: 0 to 1000. Terms: str vit dex int mag spi agi level. [live]
-		"max_hp": {"level":2.0,"spi":1.2,"str":1.8,"vit":3.0},
+		"max_hp": {"level":3.0,"str":2.0,"vit":4.0},
 		// Max MP, the same way. Range: 0 to 1000. Terms: str vit dex int mag spi agi level. [live]
-		"max_mp": {"int":1.0,"level":2.0,"mag":3.0,"spi":1.0},
+		"max_mp": {"int":0.75,"level":3.0,"mag":4.0,"spi":1.0},
 		// Max SP, the same way. Range: 0 to 1000. Terms: str vit dex int mag spi agi level. [live]
-		"max_sp": {"level":2.0,"spi":3.0,"str":0.5,"vit":1.0},
+		"max_sp": {"agi":0.5,"dex":0.15,"level":1.5,"str":0.5,"vit":0.025},
 		// A full hunger bar. Unit: points. Range: 1 to 1000000. [live]
 		"hunger_max": 100,
 		// Running spends SP, and SP spent and regen ticks drain hunger.
@@ -98,61 +102,39 @@
 			// How long SP regen pauses after a running step. Unit: seconds. Range: 0 to 3600. [live]
 			"regen_pause_seconds": 1.5
 		},
-		// Passive regen per pool: a rolled wait and a rolled amount, each scaled by a weight map.
+		// Passive regen per pool: a fixed wait, and a tick that restores a share of the pool's max set by how long a refill from empty takes (shorter with Spirit).
 		"regen": {
 			"hp": {
-				// The wait before a regen tick is rolled between min and max, then cut by the interval weights; a wait already rolled finishes first. Unit: ms. Range: 500 to 3600000. [live]
-				"interval_min_ms": 11000,
-				// The longest rolled wait; at least the minimum. Unit: ms. Range: 500 to 3600000. [live]
-				"interval_max_ms": 19000,
-				// Points a tick restores are rolled between min and max, then raised by the amount weights. Range: 1 to 1000000. [live]
-				"amount_min": 2,
-				// The most a tick rolls before the bonus; at least the minimum. Range: 1 to 1000000. [live]
-				"amount_max": 5,
-				// The most the amount weights add to a tick (2.0 = +200%). Range: 0 to 100. [live]
-				"amount_bonus_max": 2.0,
-				// The most the interval weights cut from the wait (0.4 = -40%), across all its stats. Range: 0 to 0.9. [live]
-				"interval_cut_max": 0.4,
-				// Who drives how much a tick restores: shares that sum to 1.0. Range: 0 to 1. Terms: str vit dex int mag spi agi level. [live]
-				"amount": {"vit":1.0},
-				// Who drives how often a tick fires: shares that sum to 1.0. Range: 0 to 1. Terms: str vit dex int mag spi agi level. [live]
-				"interval": {"spi":0.5,"vit":0.5}
+				// The fixed wait between regen ticks; a wait already running finishes first. Unit: ms. Range: 500 to 3600000. [live]
+				"interval_ms": 15000,
+				// How long the pool takes to refill from empty at Spirit 10, the base stat; at least the interval. Unit: seconds. Range: 0.5 to 86400. [live]
+				"empty_to_full_seconds": 220.0,
+				// The same refill time at the Spirit cap (combat.stat_caps.per_stat); Spirit between the two is blended in a straight line. At least the interval. Unit: seconds. Range: 0.5 to 86400. [live]
+				"empty_to_full_seconds_max_spirit": 180.0,
+				// Each tick restores the average share of the pool, plus or minus up to this percent of it (50 = from half to one and a half times); the average is unchanged. Unit: percent. Range: 0 to 100. [live]
+				"tick_variety_percent": 15.0,
+				// After dealing or taking damage (poison and other damage over time included) the HP regen countdown freezes this long, then resumes where it stopped; 0 = no pause. MP and SP never pause. Unit: seconds. Range: 0 to 60. [live]
+				"combat_pause_seconds": 3.0
 			},
 			"mp": {
-				// The wait before a regen tick is rolled between min and max, then cut by the interval weights; a wait already rolled finishes first. Unit: ms. Range: 500 to 3600000. [live]
-				"interval_min_ms": 15000,
-				// The longest rolled wait; at least the minimum. Unit: ms. Range: 500 to 3600000. [live]
-				"interval_max_ms": 25000,
-				// Points a tick restores are rolled between min and max, then raised by the amount weights. Range: 1 to 1000000. [live]
-				"amount_min": 1,
-				// The most a tick rolls before the bonus; at least the minimum. Range: 1 to 1000000. [live]
-				"amount_max": 3,
-				// The most the amount weights add to a tick (2.0 = +200%). Range: 0 to 100. [live]
-				"amount_bonus_max": 2.0,
-				// The most the interval weights cut from the wait (0.4 = -40%), across all its stats. Range: 0 to 0.9. [live]
-				"interval_cut_max": 0.4,
-				// Who drives how much a tick restores: shares that sum to 1.0. Range: 0 to 1. Terms: str vit dex int mag spi agi level. [live]
-				"amount": {"int":0.06,"level":0.04,"mag":0.65,"spi":0.25},
-				// Who drives how often a tick fires: shares that sum to 1.0. Range: 0 to 1. Terms: str vit dex int mag spi agi level. [live]
-				"interval": {"int":0.06,"level":0.04,"mag":0.25,"spi":0.65}
+				// The fixed wait between regen ticks; a wait already running finishes first. Unit: ms. Range: 500 to 3600000. [live]
+				"interval_ms": 20000,
+				// How long the pool takes to refill from empty at Spirit 10, the base stat; at least the interval. Unit: seconds. Range: 0.5 to 86400. [live]
+				"empty_to_full_seconds": 200.0,
+				// The same refill time at the Spirit cap (combat.stat_caps.per_stat); Spirit between the two is blended in a straight line. At least the interval. Unit: seconds. Range: 0.5 to 86400. [live]
+				"empty_to_full_seconds_max_spirit": 180.0,
+				// Each tick restores the average share of the pool, plus or minus up to this percent of it (50 = from half to one and a half times); the average is unchanged. Unit: percent. Range: 0 to 100. [live]
+				"tick_variety_percent": 50.0
 			},
 			"sp": {
-				// The wait before a regen tick is rolled between min and max, then cut by the interval weights; a wait already rolled finishes first. Unit: ms. Range: 500 to 3600000. [live]
-				"interval_min_ms": 6000,
-				// The longest rolled wait; at least the minimum. Unit: ms. Range: 500 to 3600000. [live]
-				"interval_max_ms": 10000,
-				// Points a tick restores are rolled between min and max, then raised by the amount weights. Range: 1 to 1000000. [live]
-				"amount_min": 5,
-				// The most a tick rolls before the bonus; at least the minimum. Range: 1 to 1000000. [live]
-				"amount_max": 9,
-				// The most the amount weights add to a tick (2.0 = +200%). Range: 0 to 100. [live]
-				"amount_bonus_max": 2.0,
-				// The most the interval weights cut from the wait (0.4 = -40%), across all its stats. Range: 0 to 0.9. [live]
-				"interval_cut_max": 0.2,
-				// Who drives how much a tick restores: shares that sum to 1.0. Range: 0 to 1. Terms: str vit dex int mag spi agi level. [live]
-				"amount": {"spi":1.0},
-				// Who drives how often a tick fires: shares that sum to 1.0. Range: 0 to 1. Terms: str vit dex int mag spi agi level. [live]
-				"interval": {"spi":1.0}
+				// The fixed wait between regen ticks; a wait already running finishes first. Unit: ms. Range: 500 to 3600000. [live]
+				"interval_ms": 8000,
+				// How long the pool takes to refill from empty at Spirit 10, the base stat; at least the interval. Unit: seconds. Range: 0.5 to 86400. [live]
+				"empty_to_full_seconds": 120.0,
+				// The same refill time at the Spirit cap (combat.stat_caps.per_stat); Spirit between the two is blended in a straight line. At least the interval. Unit: seconds. Range: 0.5 to 86400. [live]
+				"empty_to_full_seconds_max_spirit": 120.0,
+				// Each tick restores the average share of the pool, plus or minus up to this percent of it (50 = from half to one and a half times); the average is unchanged. Unit: percent. Range: 0 to 100. [live]
+				"tick_variety_percent": 50.0
 			}
 		},
 		// The per-stat ceiling; a character above it has its stats reset at login. What the seven can sum to follows from experience.max_level and points_per_level.
@@ -311,16 +293,19 @@
 		// The least gap between one traveler's "cannot grow past the level cap" notices; 0 = every one. Unit: seconds. Range: 0 to 3600. [live]
 		"traveler_cap_notice_seconds": 60
 	},
-	// Items lying on the ground, and the bag cap.
-	"ground_items": {
-		// Items one tile may hold; a drop onto a full tile is refused. Range: 1 to 1000. [live]
-		"per_tile_max": 12,
-		// How long a dropped item lies before it despawns. Unit: ms. Range: 1000 to 86400000. [applies to new only: items dropped after the change]
-		"lifetime_ms": 300000,
-		// How long only the dropper may pick a drop back up. Unit: ms. Range: 0 to 3600000. [applies to new only: items dropped after the change]
-		"owner_protect_ms": 15000,
-		// The most SLOTS a character holds. A stack is one slot up to the item's max stack; worn pieces count; gold takes none. Lowering it takes nothing away: a character over it is logged and gains no new slot until back under. Range: 1 to 1585. [live]
-		"inventory_item_max": 50
+	// The bag cap, and the items lying on the ground.
+	"items": {
+		// The most SLOTS a character holds. A stack is one slot up to the item's max stack; worn pieces count; gold takes none. Lowering it takes nothing away: a character over it is logged and gains no new slot until back under. Range: 1 to 1328. [live]
+		"inventory_max": 50,
+		// Items lying on the ground.
+		"ground": {
+			// Items one tile may hold; a drop onto a full tile is refused. Range: 1 to 1000. [live]
+			"per_tile_max": 12,
+			// How long a dropped item lies before it despawns. Unit: ms. Range: 1000 to 86400000. [applies to new only: items dropped after the change]
+			"lifetime_ms": 300000,
+			// How long only the dropper may pick a drop back up. Unit: ms. Range: 0 to 3600000. [applies to new only: items dropped after the change]
+			"owner_protect_ms": 15000
+		}
 	},
 	// The day-night clock and the per-map weather.
 	"sky": {

@@ -320,7 +320,7 @@ namespace hb::server
 	bool world_runtime::herb_yield_fits(const client_session& session, const item_definition& def, int qty) const
 	{
 		const bag_intake intake = bag_intake_of(session, def, qty);
-		return intake.accepted >= qty && intake.slots <= std::max(0, m_ground.inventory_item_max - bag_slots_used(session));
+		return intake.accepted >= qty && intake.slots <= std::max(0, m_ground.inventory_max - bag_slots_used(session));
 	}
 
 	void world_runtime::handle_herb_gather_start(client_session& session, const map_object_instance& plant, double now)

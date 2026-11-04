@@ -437,14 +437,14 @@ namespace hb::server
 		          !player.fishing.has_value(),
 		      "fishing: water beyond the attack reach circle is refused with fishing_out_of_range alone");
 		sim.self_test_place(player, water->stand.x, water->stand.y);
-		const int bag_limit = sim.m_ground.inventory_item_max;
-		sim.m_ground.inventory_item_max = sim.bag_slots_used(player);
+		const int bag_limit = sim.m_ground.inventory_max;
+		sim.m_ground.inventory_max = sim.bag_slots_used(player);
 		mark = mark_of(player);
 		cast();
 		check(notice_since(player, mark) == net::notice_code::fishing_bag_full && states_since(player, mark).empty() &&
 		          !player.fishing.has_value(),
 		      "fishing: a bag with no room refuses the cast with fishing_bag_full alone");
-		sim.m_ground.inventory_item_max = bag_limit;
+		sim.m_ground.inventory_max = bag_limit;
 
 		// 5. A CAST: accepted to the owner, a floating bobber to the viewer (bundled, never to the owner).
 		mark = mark_of(player);
@@ -576,9 +576,9 @@ namespace hb::server
 		mark = mark_of(player);
 		cast();
 		dip(true);
-		sim.m_ground.inventory_item_max = sim.bag_slots_used(player);
+		sim.m_ground.inventory_max = sim.bag_slots_used(player);
 		strike(player.fishing_event_seq, clock);
-		sim.m_ground.inventory_item_max = bag_limit;
+		sim.m_ground.inventory_max = bag_limit;
 		check(ended_as(states_since(player, mark), net::fishing_line_state::lost, net::fishing_end_reason::bag_full) &&
 		          bag_units_of(player, crucian_carp_item_id) == 0 &&
 		          find_inventory_item(player, rod_guid)->current_durability == worn_before,
@@ -593,7 +593,7 @@ namespace hb::server
 		golden_stack.location = location_inventory;
 		golden_stack.quantity = 1;
 		player.inventory.push_back(golden_stack);
-		sim.m_ground.inventory_item_max = sim.bag_slots_used(player);
+		sim.m_ground.inventory_max = sim.bag_slots_used(player);
 		bool every_cast_accepted = true;
 		int crucian_rolls = 0;
 		for (int attempt = 0; attempt < exploit_casts; ++attempt)
@@ -621,7 +621,7 @@ namespace hb::server
 		strike(player.fishing_event_seq, clock);
 		check(bag_units_of(player, golden_carp_item_id) == 2 && static_cast<int>(player.inventory.size()) == rows_before,
 		      "fishing: the fish that tops up lands into its stack with no new row");
-		sim.m_ground.inventory_item_max = bag_limit;
+		sim.m_ground.inventory_max = bag_limit;
 		drop_fish(golden_carp_item_id);
 		install_table({entry_of(crucian_carp_item_id)});
 

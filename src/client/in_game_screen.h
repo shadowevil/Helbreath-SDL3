@@ -3527,6 +3527,9 @@ namespace hb::client
 		void cast_armed_spell(int screen_x, int screen_y);
 		// Whether the armed spell takes an aim now: its wind-up has begun and finished (HB-0447).
 		[[nodiscard]] bool cast_aim_open() const;
+		// A server cast is asked for and not yet readied: the arm awaits spell_cast_begin, or the wind-up runs.
+		// arm_spell (every entry: hotkeys, book, recast) sends nothing meanwhile (HB-0851).
+		[[nodiscard]] bool cast_request_in_flight() const;
 		// The wind-up just finished: a press still held aims at the tile under the cursor (HB-0447).
 		void aim_held_press_at_ready();
 		// Send a deferred arm once the current step has landed (HB-0447).
@@ -4060,6 +4063,10 @@ namespace hb::client
 		bool m_cast_cancel_echo_pending = false;
 		// The armed cast's spell_cast_begin has arrived (so a finished wind-up is told from one not yet begun).
 		bool m_cast_begun = false;
+		// When the last spell_arm_request went out; a silent server refusal never answers, so the gate lapses.
+		std::chrono::steady_clock::time_point m_cast_arm_sent_at{};
+		// How long an arm may await spell_cast_begin before the gate reopens (network round trip plus slack).
+		static constexpr double cast_arm_answer_seconds = 1.5;
 		// The arm waits for the current step to land, so a cast starts on an exact tile (HB-0447).
 		bool m_cast_arm_deferred = false;
 		// A world press made while the aim was closed, still held: it aims when the wind-up ends (HB-0447).

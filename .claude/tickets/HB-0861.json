@@ -1,0 +1,22 @@
+{
+  "id": "HB-0861",
+  "summary": "Storm Bringer: 4-tile melee reach, INT 65 to wield, tornado swing effect",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "server",
+  "target_patch": "backlog",
+  "tags": [
+    7,
+    13,
+    4
+  ],
+  "author": "pm",
+  "created": "2026-11-04T07:44:09Z",
+  "updated": "2026-11-04T07:44:09Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "1999 Storm Bringer reaches 4 tiles in melee (S:10073-10074), unequips below INT 65 (S:12707-12713), and draws effect 81, a tornado that drifts to the target, on the swing (MapData.cpp:2363, C:7168). Research: `.claude/design/plans/special_items_1999.md` (2026-11-04).\n\n**Done when:** the weapon hits at 4 tiles, needs INT 65, and shows the tornado on each swing.\n\nSource: PM session with the user, 2026-11-04."
+}

@@ -473,45 +473,97 @@ namespace hb::server
 		return hb::shared::game::full_stats(base, no_gear_bonus, no_status_bonus);
 	}
 
-	double world_runtime::regen_weight_fraction(const regen_weights& weights, const stat_block& stats,
-	                                            int stat_cap_per, int max_level)
-	{
-		// Level ramps 1..max_level, not across the stat range, which would leave level's share nearly unused.
-		double fraction = 0.0;
-		for (const auto& [term, share] : weights.terms)
-		{
-			const std::optional<int> value = stat_term_value(term, stats);
-			if (!value.has_value())
-			{
-				continue; // unrecognized (parse already warned); contributes nothing
-			}
-			// level is the one term that ramps between its own ends (see above)
-			const bool is_level = term == "level";
-			fraction += share * ramp_fraction(*value, is_level ? regen_level_floor : regen_stat_floor,
-			                                  is_level ? max_level : stat_cap_per);
-		}
-		// The shares should sum to 1.0 (parse warns); clamped anyway, since an unguarded cap is not a cap.
-		return std::clamp(fraction, 0.0, 1.0);
-	}
-
 	world_runtime::regen_slot world_runtime::regen_slot_of(client_session& session, hb::shared::game::stat_pool pool)
 	{
 		namespace game = hb::shared::game;
 		switch (pool)
 		{
 		case game::stat_pool::hp:
-			return {&session.current_hp, session.max_hp, &m_combat.regen_hp, &session.last_hp_regen_seconds,
-			        &session.next_hp_regen_seconds};
+			return {&session.current_hp, session.max_hp, &m_combat.regen_hp, &session.hp_regen};
 		case game::stat_pool::mp:
-			return {&session.current_mp, session.max_mp, &m_combat.regen_mp, &session.last_mp_regen_seconds,
-			        &session.next_mp_regen_seconds};
+			return {&session.current_mp, session.max_mp, &m_combat.regen_mp, &session.mp_regen};
 		case game::stat_pool::sp:
-			return {&session.current_sp, session.max_sp, &m_combat.regen_sp, &session.last_sp_regen_seconds,
-			        &session.next_sp_regen_seconds};
+			return {&session.current_sp, session.max_sp, &m_combat.regen_sp, &session.sp_regen};
 		case game::stat_pool::none:
 			break;
 		}
 		return {};
+	}
+
+	double world_runtime::regen_full_seconds(const regen_config& config, double spirit_ramp)
+	{
+		const double ramp = std::clamp(spirit_ramp, 0.0, 1.0);
+		return config.empty_to_full_seconds +
+		       (config.empty_to_full_seconds_max_spirit - config.empty_to_full_seconds) * ramp;
+	}
+
+	double world_runtime::regen_average_share(const regen_config& config, double spirit_ramp)
+	{
+		const double interval_seconds =
+			std::max(regen_interval_floor_seconds, config.interval_ms / units::milliseconds_per_second);
+		// A refill shorter than one wait (a config the cross-check refuses) restores the whole pool per tick at most.
+		const double full_seconds = std::max(interval_seconds, regen_full_seconds(config, spirit_ramp));
+		return interval_seconds / full_seconds;
+	}
+
+	double world_runtime::regen_rolled_share(const regen_config& config, double spirit_ramp, double unit_roll)
+	{
+		const double average = regen_average_share(config, spirit_ramp);
+		const double variety = std::clamp(config.tick_variety_percent / regen_percent_divisor, 0.0, 1.0);
+		const double spot = std::clamp(unit_roll, 0.0, 1.0);
+		constexpr double both_sides = 2.0; // the share spans variety below the average and variety above it
+		return average * ((1.0 - variety) + both_sides * variety * spot);
+	}
+
+	double world_runtime::regen_tick_points(int max_pool, double share, double recovery_percent)
+	{
+		return std::max(0, max_pool) * share * (1.0 + recovery_percent / regen_percent_divisor);
+	}
+
+	int world_runtime::regen_take_whole_points(double& carry, double points)
+	{
+		carry += std::max(0.0, points);
+		const double whole = std::floor(carry);
+		carry -= whole;
+		return static_cast<int>(whole);
+	}
+
+	double world_runtime::recovery_percent_of(const client_session& /*session*/, hb::shared::game::stat_pool /*pool*/) const
+	{
+		// HB-0846: the worn recovery affixes (HP, MP, SP) sum here; no item carries one yet.
+		return 0.0;
+	}
+
+	bool world_runtime::in_combat(const client_session& session, double now)
+	{
+		return now < session.combat_until_seconds;
+	}
+
+	void world_runtime::note_in_combat(client_session& session, double now)
+	{
+		const double pause = m_combat.hp_combat_pause_seconds;
+		if (pause <= 0.0)
+		{
+			return;
+		}
+		if (!in_combat(session, now))
+		{
+			session.combat_from_seconds = now; // a fresh fight: the freeze starts here, not at the last visit
+		}
+		session.combat_until_seconds = std::max(session.combat_until_seconds, now + pause);
+	}
+
+	void world_runtime::note_in_combat(const health_source& source, double now)
+	{
+		// An id-only source (a DoT whose caster is not held by pointer) is looked up only below creature_guid_base:
+		// sessions count up from 1 and creatures start at the base, so a creature id never resolves to a player.
+		const bool id_may_be_player = source.id != 0 && source.id < creature_guid_base;
+		client_session* player =
+			source.player != nullptr ? source.player : (id_may_be_player ? find_session(source.id) : nullptr);
+		if (player != nullptr)
+		{
+			note_in_combat(*player, now);
+		}
 	}
 
 	bool world_runtime::regen_pool(client_session& session, hb::shared::game::stat_pool pool, double now)
@@ -524,45 +576,38 @@ namespace hb::server
 		int& current = *slot.current;
 		const int max = slot.maximum;
 		const regen_config& cfg = *slot.config;
-		double& last = *slot.last;
-		double& next = *slot.next;
-		const stat_block& stats = session.stats;
-		if (cfg.interval_max_ms <= 0)
+		client_session::regen_clock& clock = *slot.clock;
+		if (cfg.interval_ms <= 0)
 		{
 			return false;
 		}
-		// The weighted 0..1 ramps of the stats the pool's config names; which stats is entirely data.
-		const double amount_frac =
-			regen_weight_fraction(cfg.amount, stats, m_combat.stat_cap_per, m_leveling.max_level);
-		const double interval_frac =
-			regen_weight_fraction(cfg.interval, stats, m_combat.stat_cap_per, m_leveling.max_level);
-		// Roll a base wait in [interval_min, interval_max], then shorten it by the interval weights.
-		const auto roll_interval = [&]() -> double
+		// HB-0853: a fixed wait; the first visit seeds it so a fresh enter waits a full interval before its first tick.
+		const double wait_seconds =
+			std::max(regen_interval_floor_seconds, cfg.interval_ms / units::milliseconds_per_second);
+		if (clock.due_seconds == 0.0)
 		{
-			const double cut = std::min(regen_interval_cut_limit, cfg.interval_cut_max * interval_frac);
-			const double base_ms = static_cast<double>(m_roll.range(cfg.interval_min_ms, cfg.interval_max_ms));
-			return std::max(regen_interval_floor_seconds, base_ms * (1.0 - cut) / units::milliseconds_per_second);
-		};
-		if (last == 0.0) // seed on the first visit so a fresh enter waits a full interval before its first tick
-		{
-			last = now;
-			next = roll_interval();
+			clock.due_seconds = now + wait_seconds;
 			return false;
 		}
-		if (now - last < next)
+		if (now < clock.due_seconds)
 		{
 			return false;
 		}
-		last = now;
-		next = roll_interval();
+		clock.due_seconds = now + wait_seconds;
 		if (current >= max)
 		{
-			// Already full. An empty pool (0) still regenerates; HP's only-when-alive rule is at regen_players.
+			// Already full: no fraction kept. An empty pool (0) still regenerates; HP skips the dead in regen_players.
+			clock.carry = 0.0;
 			return false;
 		}
-		const int rolled = m_roll.range(cfg.amount_min, cfg.amount_max);
-		const int base_amount =
-			std::max(1, static_cast<int>(std::lround(rolled * (1.0 + cfg.amount_bonus_max * amount_frac))));
+		const double spirit_ramp = stat_ramp(session.stats.spirit);
+		const double share = regen_rolled_share(cfg, spirit_ramp, m_roll.range_real(0.0, 1.0));
+		const double points = regen_tick_points(max, share, recovery_percent_of(session, pool));
+		const int base_amount = regen_take_whole_points(clock.carry, points);
+		if (base_amount <= 0)
+		{
+			return false; // a small pool: the fraction waits in the carry for the next tick
+		}
 		// player_on_regen (HB-0395), at the gain: nothing left to gain gains nothing this time.
 		int amount = base_amount;
 		static_cast<void>(fire_hook<scripts::hook_player_on_regen>(
@@ -577,9 +622,14 @@ namespace hb::server
 			}));
 		if (amount <= 0)
 		{
+			// A script's refusal or cut is a decision, not a deferral: the points are not handed back to the carry.
 			return false;
 		}
 		current = std::min(max, current + amount);
+		if (current >= max)
+		{
+			clock.carry = 0.0; // capped: a full pool keeps no fraction
+		}
 		return true;
 	}
 
@@ -657,7 +707,19 @@ namespace hb::server
 			// Which stats drive each pool is config (combat.regen.<pool>). HP streams via entity_hp and skips the
 			// dead; restored_any records whether any pool gained this tick, for the hunger cost.
 			bool restored_any = false;
-			if (!session.dead && regen_pool(session, game::stat_pool::hp, now))
+			// HB-0852: while in combat the HP countdown is frozen and resumes where it stopped, so the seconds this
+			// visit spent in combat (since the later of the last visit and the fight's start) push the due time out.
+			if (session.last_regen_visit_seconds > 0.0 && session.hp_regen.due_seconds > 0.0)
+			{
+				const double frozen_from = std::max(session.last_regen_visit_seconds, session.combat_from_seconds);
+				const double frozen_to = std::min(now, session.combat_until_seconds);
+				if (frozen_to > frozen_from)
+				{
+					session.hp_regen.due_seconds += frozen_to - frozen_from;
+				}
+			}
+			session.last_regen_visit_seconds = now;
+			if (!session.dead && !in_combat(session, now) && regen_pool(session, game::stat_pool::hp, now))
 			{
 				broadcast_entity_hp(session);
 				restored_any = true;

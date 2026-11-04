@@ -114,7 +114,7 @@ namespace hb::server
 	{
 		hb::shared::net::inventory_update snapshot;
 		constexpr int u16_max = std::numeric_limits<std::uint16_t>::max();
-		snapshot.slot_limit = static_cast<std::uint16_t>(std::clamp(m_ground.inventory_item_max, 0, u16_max));
+		snapshot.slot_limit = static_cast<std::uint16_t>(std::clamp(m_ground.inventory_max, 0, u16_max));
 		snapshot.slots_used = static_cast<std::uint16_t>(std::clamp(bag_slots_used(session), 0, u16_max));
 		snapshot.items = session.inventory;
 		// Past the wire's bound nothing is sent (HB-0282): the client keeps its last view, logged once per count.
@@ -428,7 +428,7 @@ namespace hb::server
 		unequip_item(session, *found, unequip_cause::requirements_unmet);
 		// Worn rows already count against the bag, so it only lacks room when over its limit (a lowered limit, a
 		// grant allowed past it). A bound item never leaves (HB-0502), so it stays in the bag even then.
-		const bool bag_full = bag_slots_used(session) > m_ground.inventory_item_max;
+		const bool bag_full = bag_slots_used(session) > m_ground.inventory_max;
 		const bool may_drop = bag_full && def != nullptr && item_may_leave(*def, *found) &&
 		                      items_may_leave(session, "requirement drop");
 		if (may_drop)
@@ -949,7 +949,7 @@ namespace hb::server
 	int world_runtime::bag_slot_ceiling() const
 	{
 		constexpr int wire_bound = static_cast<int>(hb::shared::net::max_inventory_items);
-		const int limit = m_ground.inventory_item_max;
+		const int limit = m_ground.inventory_max;
 		return std::clamp(limit + limit / bag_ceiling_headroom_divisor, std::min(bag_ceiling_floor, wire_bound),
 		                  wire_bound);
 	}
@@ -985,7 +985,7 @@ namespace hb::server
 		const int slots_used = bag_slots_used(session);
 		const bool is_currency = static_cast<item_type>(def.item_type) == item_type::currency;
 		const std::int64_t cap = stack_cap(def);
-		const int free_slots = std::max(0, m_ground.inventory_item_max - slots_used);
+		const int free_slots = std::max(0, m_ground.inventory_max - slots_used);
 		// Every new row, a currency stack included, also needs room in the snapshot (HB-0282): the grant stops at the
 		// same bound, so a caller that asked here never charges for what is not granted.
 		const int free_rows = rows_free(session);
@@ -1004,7 +1004,7 @@ namespace hb::server
 		if (const hb::shared::net::inventory_item* held = bag_stack_of(session, def.id))
 		{
 			// A row at or over its max (legacy data) has no room; gold's room runs to the unlimited cap, never a slot.
-			const std::int64_t room = (is_currency || bag_tops_up_at(slots_used, m_ground.inventory_item_max))
+			const std::int64_t room = (is_currency || bag_tops_up_at(slots_used, m_ground.inventory_max))
 			                              ? std::max<std::int64_t>(0, cap - static_cast<std::int64_t>(held->quantity))
 			                              : 0;
 			intake.topped_up = static_cast<int>(std::min<std::int64_t>(quantity, room));
@@ -1112,16 +1112,16 @@ namespace hb::server
 				continue;
 			}
 			const int slots_used = bag_slots_used(session);
-			if (slots_used > m_ground.inventory_item_max)
+			if (slots_used > m_ground.inventory_max)
 			{
 				++over;
 				log::warning("config: '{}' (character {}) holds {} slot(s), over the bag limit {} - it keeps "
 				             "everything and takes no new slot until back under",
-				             session.name, session.character_id, slots_used, m_ground.inventory_item_max);
+				             session.name, session.character_id, slots_used, m_ground.inventory_max);
 			}
 		}
 		log::info("config: bag limit lowered to {} slot(s): {} entered character(s) over it",
-		          m_ground.inventory_item_max, over);
+		          m_ground.inventory_max, over);
 	}
 
 	world_runtime::bag_slot world_runtime::next_bag_slot(const client_session& session)
