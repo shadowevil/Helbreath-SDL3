@@ -1,6 +1,8 @@
 ## Regen as a share of the pool, an HP pause in combat, one spell request at a time, new class presets, and the 1999 special items
 
 **Fixed**
+- Special ability items now say "Unique - Equipped: Special Ability (1)" in their tooltip, since only one can be worn at a time.
+- The ability slot's tooltip shows its effect in green and the item's name in its colour, as the item's own tooltip does.
 - Spamming a spell from a hotkey or the spell book no longer floods the server; the next cast waits until the first one is wound up.
 
 **Added**
@@ -18,6 +20,7 @@
 - Health stops regenerating for 3 seconds after you deal or take damage, then picks up where it left off; mana and stamina keep regenerating.
 
 **Changed**
+- Damage now rolls as in the original: a weapon's dice make middle values common and its extremes rare, Strength adds 1% per 5 points, and bare hands hit for 1 to Strength/12.
 - Agile is a single affix again, as in the original: every Agile item gives the same one step of attack speed.
 - Health, mana and stamina now regenerate a share of your maximum on a steady beat (health every 15 s, mana every 20 s, stamina every 8 s), so bigger pools refill in about the same time.
 - Spirit shortens how long health and mana take to refill; stamina refills at the same pace for everyone.

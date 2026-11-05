@@ -522,9 +522,9 @@ namespace hb::client
 		// the sheet, crit cursor and Level-Up window read these per frame, so a reload shows on the next one
 		m_stats.cap = static_cast<int>(rules.stat_cap_per);
 		m_stats.total_max = static_cast<int>(rules.stat_total_max);
-		m_stats.hand_damage_min = static_cast<int>(rules.hand_damage_min);
-		m_stats.hand_damage_max = static_cast<int>(rules.hand_damage_max);
-		m_stats.str_damage_bonus_per_mille = static_cast<int>(rules.str_damage_bonus_per_mille);
+		m_stats.hand_damage_floor = static_cast<int>(rules.hand_damage_floor);
+		m_stats.hand_str_per_damage_side = static_cast<int>(rules.hand_str_per_damage_side);
+		m_stats.str_damage_ppm_per_point = static_cast<int>(rules.str_damage_ppm_per_point);
 		m_stats.attack_swing_ms = static_cast<int>(rules.attack_swing_ms);
 		// time the player's swing animation + pacing to the server's authoritative swing speed, so the
 		// animation lasts exactly one swing and the client never swings faster than a hit can land
@@ -562,9 +562,9 @@ namespace hb::client
 				.add("stat_total_max", rules.stat_total_max)
 				.add("attack_swing_ms", rules.attack_swing_ms)
 				.add("crit_attack_range", rules.crit_attack_range)
-				.add("hand_damage_min", rules.hand_damage_min)
-				.add("hand_damage_max", rules.hand_damage_max)
-				.add("str_damage_bonus_per_mille", rules.str_damage_bonus_per_mille)
+				.add("hand_damage_floor", rules.hand_damage_floor)
+				.add("hand_str_per_damage_side", rules.hand_str_per_damage_side)
+				.add("str_damage_ppm_per_point", rules.str_damage_ppm_per_point)
 				.add("shop_buyback_markup_per_mille", rules.shop_buyback_markup_per_mille)
 				.add("shop_repair_rate_per_mille", rules.shop_repair_rate_per_mille)
 				.add("ranged_max_range_tiles", rules.ranged_max_range_tiles)
@@ -1846,9 +1846,9 @@ namespace hb::client
 			sheet_stats.stat_base = hb::shared::net::character_stat_base;
 			sheet_stats.stat_cap = m_stats.cap;
 			sheet_stats.stat_total_max = m_stats.total_max;
-			sheet_stats.hand_damage_min = m_stats.hand_damage_min;
-			sheet_stats.hand_damage_max = m_stats.hand_damage_max;
-			sheet_stats.str_damage_bonus_per_mille = m_stats.str_damage_bonus_per_mille;
+			sheet_stats.hand_damage_floor = m_stats.hand_damage_floor;
+			sheet_stats.hand_str_per_damage_side = m_stats.hand_str_per_damage_side;
+			sheet_stats.str_damage_ppm_per_point = m_stats.str_damage_ppm_per_point;
 			// HB-0840: Agile's haste shortens the full swing first, as the own swing is predicted
 			sheet_stats.attack_swing_ms =
 				game::hasted_swing_ms(m_stats.attack_swing_ms, own_swing_haste_pct(), m_attack_swing_floor_ms);
@@ -3737,7 +3737,14 @@ namespace hb::client
 			{
 				const tooltip_style::scope tip(target, m_context);
 				m_status_icons.render_tooltip(target, tip, m_status_icon_hover);
-				m_special_ability.render_tooltip(target, m_context, tip); // HB-0869
+				// HB-0869: the worn copy carrying the ability colours the name like its item tooltip
+				const auto worn_ability = std::find_if(m_equipped_items.begin(), m_equipped_items.end(),
+				                                       [&](const panel_item& worn)
+				                                       {
+					                                       return worn.item_id == m_special_ability.item_id();
+				                                       });
+				m_special_ability.render_tooltip(target, m_context, tip,
+				                                 worn_ability != m_equipped_items.end() ? &*worn_ability : nullptr);
 				// the stamina / hunger read-out (HB-0560: it drew beneath the modals), last for the same reason
 				draw_hint_tooltip(target, tip, m_context.dialog_font_regular, m_hud_vital_hint, m_context.mouse_x,
 				                  m_context.mouse_y, m_context.target.ui_width(), native_height);

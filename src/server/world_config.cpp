@@ -39,6 +39,8 @@ namespace hb::server
 		constexpr double one_day_minutes = 1440.0;
 		constexpr double whole = 1.0;           // a fraction or a chance tops out here
 		constexpr double percent_whole = 100.0; // and a percent here
+		constexpr double hand_str_per_side_high = 100.0; // the bare-hand die key's ceiling (1999 uses 12)
+		constexpr double str_damage_per_point_high = 0.01; // HB-0873: five times 1999's STR / 500, the key's ceiling
 		constexpr double amount_high = 1'000'000.0;  // points, damage, counts
 		constexpr double block_skill_bonus_high = 1000.0; // a shield's block may be raised up to ten-fold by skill
 		constexpr double factor_low = 0.01;          // a factor that divides may not be zero
@@ -307,12 +309,11 @@ namespace hb::server
 		void add_combat_keys(std::vector<key_spec>& keys)
 		{
 			const combat_config seeded = parse_combat_config(nlohmann::json::object());
-			keys.push_back(integer_key("combat.hand.base_damage.min", seeded.hand_damage_min, 0.0, amount_high,
-			                           reload_class::live,
-			                           "Bare-hand damage is rolled between min and max; a worn weapon replaces the roll.",
-			                           "HP"));
-			keys.push_back(integer_key("combat.hand.base_damage.max", seeded.hand_damage_max, 0.0, amount_high,
-			                           reload_class::live, "The highest bare-hand roll; at least the minimum.", "HP"));
+			keys.push_back(integer_key("combat.hand.damage_floor", seeded.hand_damage_floor, 0.0, amount_high,
+			                           reload_class::live, "The least a bare-hand blow deals.", "HP"));
+			keys.push_back(integer_key("combat.hand.str_per_damage_side", seeded.hand_str_per_damage_side, 1.0,
+			                           hand_str_per_side_high, reload_class::live,
+			                           "Bare hands roll one die with one side per this many points of STR.", "STR"));
 			keys.push_back(integer_key("combat.hand.crit_attack_range", seeded.crit_attack_range, 1.0, crit_range_high,
 			                           reload_class::live, "How far a critical strike reaches (a basic attack reaches 1).",
 			                           "tiles"));
@@ -394,8 +395,9 @@ namespace hb::server
 			keys.push_back(integer_key(stat_cap_per_path, seeded.stat_cap_per, stat_cap_per_low, stat_cap_per_high,
 			                           reload_class::live,
 			                           "The most one stat may hold. A reload never lowers it below what a character holds."));
-			keys.push_back(number_key("combat.str_damage_bonus_max", seeded.str_damage_bonus_max, 0.0, percent_whole,
-			                          reload_class::live, "Melee damage bonus at the STR cap (1.0 = +100%)."));
+			keys.push_back(number_key("combat.str_damage_per_point", seeded.str_damage_per_point, 0.0,
+			                          str_damage_per_point_high, reload_class::live,
+			                          "Melee damage multiplier per point of STR (0.002 = 1999's STR/500)."));
 			keys.push_back(number_key("combat.agi_damage_bonus_max", seeded.agi_damage_bonus_max, 0.0, percent_whole,
 			                          reload_class::live, "Bow damage bonus at the AGI cap (1.0 = +100%)."));
 			add_physical_keys(keys, seeded.physical);
@@ -845,7 +847,6 @@ namespace hb::server
 	std::vector<std::string> cross_check_world_config(const nlohmann::json& document)
 	{
 		std::vector<std::string> faults;
-		check_ordered(document, "combat.hand.base_damage.min", "combat.hand.base_damage.max", faults);
 		check_ordered(document, "combat.hit.chance_min_pct", "combat.hit.chance_max_pct", faults);
 		// HB-0770: a player with no shield must still have somewhere to be struck.
 		if (const nlohmann::json* weights = config::key_table::value_at(document, "combat.location.weights");
@@ -1273,10 +1274,10 @@ namespace hb::server
 			hb::shared::config::key_table::set_value(document, path, value);
 			return document;
 		};
-		constexpr int above_hand_max = 50;
+		constexpr int above_hit_max = 100;
 		constexpr int refill_below_interval_seconds = 5; // the seeded MP tick waits 20 s
 		constexpr int regen_interval_over_refill_ms = 400'000; // longer than the seeded 200 s MP refill
-		check(cross_check_world_config(with("combat.hand.base_damage.min", above_hand_max)).size() == 1 &&
+		check(cross_check_world_config(with("combat.hit.chance_min_pct", above_hit_max)).size() == 1 &&
 		          cross_check_world_config(with("combat.regen.mp.empty_to_full_seconds", refill_below_interval_seconds))
 		                  .size() == 1 &&
 		          cross_check_world_config(with("combat.regen.sp.interval_ms", regen_interval_over_refill_ms)).size() == 2 &&

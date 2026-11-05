@@ -79,13 +79,13 @@ namespace hb::client
 			std::array<int, attribute_count> attributes{};
 			int unspent_points = 0;
 			// combat-scaling server config streamed by world_rules (these defaults hold until it lands): the STR
-			// ramp bounds, the bare-hand range and the STR bonus at max STR in basis points (1000 = +100%)
+			// ramp bounds, the bare-hand range and the STR damage multiplier in ppm per point (2000 = STR/500)
 			int stat_base = 10;
 			int stat_cap = 200;
 			int stat_total_max = stat_cap * static_cast<int>(attribute_count); // most the seven may sum to
-			int hand_damage_min = 1;
-			int hand_damage_max = 5;
-			int str_damage_bonus_per_mille = 1000;
+			int hand_damage_floor = 1;
+			int hand_str_per_damage_side = 12;
+			int str_damage_ppm_per_point = 2000;
 			// one full swing (Attack Speed + DPS)
 			int attack_swing_ms = 600;
 			int swing_slow_pct = 0; // HB-0775: how much slower the worn melee weapon swings at this STR
@@ -266,7 +266,7 @@ namespace hb::client
 		static constexpr int sex_female = 1;
 
 		// --- the combat math's unit conversions ---
-		static constexpr double per_mille_per_unit = 1000.0;
+		static constexpr double ppm_per_unit = 1'000'000.0;
 
 		// --- shared layout/color constants (draw_slot, place_slots, layout_page, the stat columns, the footer) ---
 		static constexpr int slot_size = 28; // square equip slot (uniform, no caption)

@@ -68,11 +68,13 @@ namespace hb::client
 		}
 	}
 
-	void inventory_panel::add_binding_rows(std::vector<row_spec>& rows, const panel_item& item)
+	void inventory_panel::add_binding_rows(std::vector<row_spec>& rows, screen_context& ctx, const panel_item& item)
 	{
-		// binding and uniqueness read first, straight under the band
+		// binding and uniqueness read first, straight under the band; HB-0874: an on-activate ability is unique-equipped
+		const std::string ability_line =
+			item_text::has_activated_ability(ctx.content, item.effect_ids) ? item_text::unique_ability_line() : std::string{};
 		for (const std::string& line : {item_text::bind_line(item.bind_type, item.is_soulbound),
-		                                item_text::unique_line(item.is_unique, item.unique_equipped_limit)})
+		                                item_text::unique_line(item.is_unique, item.unique_equipped_limit), ability_line})
 		{
 			if (!line.empty())
 			{
@@ -431,7 +433,7 @@ namespace hb::client
 			// currency is one line: the name, and the amount growing leftward from the right edge
 			rows.push_back(row_spec{row_kind::currency, name, item_text::currency_amount(item.quantity), name_ink,
 			                        ui_colors::tooltip_name});
-			add_binding_rows(rows, item);
+			add_binding_rows(rows, ctx, item);
 			return rows;
 		}
 		rows.push_back(row_spec{row_kind::name, name, {}, name_ink});
@@ -440,7 +442,7 @@ namespace hb::client
 		{
 			rows.push_back(row_spec{row_kind::sub, sub, {}, ui_colors::tooltip_accent});
 		}
-		add_binding_rows(rows, item);
+		add_binding_rows(rows, ctx, item);
 		add_stat_rows(rows, ctx, item);
 		add_requirement_rows(rows, ctx, item);
 		add_effect_rows(rows, ctx, item);

@@ -149,8 +149,8 @@ namespace hb::server
 	// no DB tool). Defaults mirror the verified original formulas, applied when a key is missing.
 	struct combat_config
 	{
-		int hand_damage_min = 1;          // bare-hand attack roll floor (no items yet)
-		int hand_damage_max = 5;          // bare-hand attack roll ceiling
+		int hand_damage_floor = 1;        // the least a bare-hand blow deals (1999: a roll of 0 or less becomes 1)
+		int hand_str_per_damage_side = 12; // bare hands roll one die of full STR / this sides (1999: STR / 12)
 		int attack_swing_ms = 600;        // ms per melee swing and the minimum interval between swings
 		// HB-0840: the shortest full swing or bow shot Agile's haste reaches (game::hasted_swing_ms)
 		int attack_swing_floor_ms = 300;
@@ -164,7 +164,7 @@ namespace hb::server
 		int dash_flat_bonus = 0;          // flat damage on a dash (attack_type 1) (see decisions/server-tuning.md)
 		int crit_attack_range = 3;        // tiles (Chebyshev) a critical's reach overrides the 1-tile melee range with
 
-		double str_damage_bonus_max = 1.0; // melee damage multiplier at max STR (1.0 = +100%), linear from the floor
+		double str_damage_per_point = 0.002; // melee multiplier per point of full STR (1999: STR / 500; HB-0873)
 		// HB-0775 (user, 2026-10-29: "200 AGI should offer 50% more weapon damage"): bow damage at the AGI cap
 		double agi_damage_bonus_max = 0.5;
 		physical_rules physical;           // HB-0770: hit, block, location, absorb and critical rules

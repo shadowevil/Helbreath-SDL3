@@ -542,10 +542,10 @@ namespace hb::server
 		rules.stat_total_max = stat_total_max(m_combat, m_leveling);
 		rules.attack_swing_ms = m_combat.attack_swing_ms;
 		rules.crit_attack_range = m_combat.crit_attack_range;
-		rules.hand_damage_min = m_combat.hand_damage_min;
-		rules.hand_damage_max = m_combat.hand_damage_max;
-		rules.str_damage_bonus_per_mille =
-			static_cast<std::int32_t>(std::llround(m_combat.str_damage_bonus_max * per_mille_unit));
+		rules.hand_damage_floor = m_combat.hand_damage_floor;
+		rules.hand_str_per_damage_side = m_combat.hand_str_per_damage_side;
+		rules.str_damage_ppm_per_point =
+			static_cast<std::int32_t>(std::llround(m_combat.str_damage_per_point * parts_per_million));
 		rules.shop_buyback_markup_per_mille = m_shop_rates.buyback_markup_per_mille;
 		rules.shop_repair_rate_per_mille = m_shop_rates.repair_rate_per_mille;
 		rules.ranged_max_range_tiles = m_combat.ranged.max_range_tiles;

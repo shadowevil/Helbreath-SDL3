@@ -92,8 +92,8 @@ namespace hb::client
 	                                                                              std::span<const panel_item> items)
 	{
 		combat_derived out;
-		int base_min = s.hand_damage_min;
-		int base_max = s.hand_damage_max;
+		int base_min = s.hand_damage_floor;
+		int base_max = s.hand_damage_floor;
 		bool weapon_worn = false;
 		for (const panel_item& item : items)
 		{
@@ -114,11 +114,21 @@ namespace hb::client
 			}
 		}
 		const int strength = s.attributes[attribute_strength];
-		const double span = static_cast<double>(std::max(1, s.stat_cap - s.stat_base));
-		const double str_frac = std::clamp(static_cast<double>(strength - s.stat_base) / span, 0.0, 1.0) *
-		                        (s.str_damage_bonus_per_mille / per_mille_per_unit);
-		out.damage_min = static_cast<int>(std::lround(base_min * (1.0 + str_frac)));
-		out.damage_max = static_cast<int>(std::lround(base_max * (1.0 + str_frac)));
+		double str_mult = 1.0; // bare hands take no STR multiplier
+		if (weapon_worn)
+		{
+			// 1999 STR multiplier: damage grows by str_damage_ppm_per_point millionths per point of STR
+			const double str_frac =
+				static_cast<double>(strength) * static_cast<double>(s.str_damage_ppm_per_point) / ppm_per_unit;
+			str_mult = 1.0 + str_frac;
+		}
+		else if (s.hand_str_per_damage_side > 0)
+		{
+			// 1999 bare hands: 1d(STR / side), at least the floor
+			base_max = std::max(s.hand_damage_floor, strength / s.hand_str_per_damage_side);
+		}
+		out.damage_min = static_cast<int>(std::lround(base_min * str_mult));
+		out.damage_max = static_cast<int>(std::lround(base_max * str_mult));
 		// attack speed (full swings per second) + DPS (average damage across that cadence)
 		// HB-0775: the real interval, the wielded melee weapon's slow wind-up included (the same shared timing the
 		// client predicts its swing with); a bow or bare hands arrive with a slow percent of 0

@@ -1129,9 +1129,9 @@ namespace hb::shared::net
 		std::int32_t stat_total_max = 0;                // the most the seven stats can sum to (derived, see below)
 		std::int32_t attack_swing_ms = 0;               // one melee swing, and the least time between two
 		std::int32_t crit_attack_range = 0;             // a critical's reach in tiles (Chebyshev); a basic hit reaches 1
-		std::int32_t hand_damage_min = 0;               // the bare-hand roll, HP
-		std::int32_t hand_damage_max = 0;
-		std::int32_t str_damage_bonus_per_mille = 0;    // melee bonus at the STR cap, 1000 = +100%
+		std::int32_t hand_damage_floor = 0;             // the least a bare-hand blow deals, HP
+		std::int32_t hand_str_per_damage_side = 0;      // bare hands roll one die of full STR / this sides
+		std::int32_t str_damage_ppm_per_point = 0;      // melee damage per STR point, parts per million (2000 = +0.2%)
 		// (HB-0770: defense_k / defense_cap_per_mille removed; combat_stats carries the defensive totals)
 		std::int32_t shop_buyback_markup_per_mille = 0; // unused, always 1000: a buy-back costs the sale value (HB-0565 retires it)
 		std::int32_t shop_repair_rate_per_mille = 0;    // a full repair costs the sell price times this, 500 = 0.5

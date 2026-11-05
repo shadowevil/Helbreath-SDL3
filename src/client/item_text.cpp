@@ -901,6 +901,26 @@ namespace hb::client::item_text
 		return text;
 	}
 
+	bool has_activated_ability(const content_cache& content, const effect_slots& effect_ids)
+	{
+		// the trigger the "On activate" lead labels (effect_markup's on_equipped_use)
+		for (const std::uint16_t id : effect_ids)
+		{
+			const hb::shared::net::item_effect_cache_row* effect =
+				id != hb::shared::game::no_item_effect ? content.item_effect_of(id) : nullptr;
+			if (effect != nullptr && effect->trigger == static_cast<int>(hb::shared::game::effect_trigger::on_equipped_use))
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
+	std::string unique_ability_line()
+	{
+		return lang::localized("item.tooltip.unique_equipped_ability");
+	}
+
 	std::string currency_label(std::string_view name, int quantity)
 	{
 		std::string text = lang::localized("item.ground_label.currency");

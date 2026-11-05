@@ -248,7 +248,7 @@ namespace hb::client::tooltip_style
 		if (named)
 		{
 			faces.name.draw_text_scaled(target, content.name, static_cast<float>(text_x), static_cast<float>(y),
-			                            faces.name_scale, ui_colors::tooltip_name);
+			                            faces.name_scale, content.name_ink);
 			y += scaled_height(faces.name, faces.name_scale);
 		}
 		if (stats)
@@ -274,7 +274,7 @@ namespace hb::client::tooltip_style
 		{
 			divide();
 			rich_text::draw(target, content.desc, faces.desc, text_x, content.desc.wrap_width, static_cast<float>(y),
-			                rich_text::align::left, ui_colors::tooltip_desc, ui_colors::no_shadow, opaque_alpha);
+			                rich_text::align::left, content.desc_ink, ui_colors::no_shadow, opaque_alpha);
 			y += content.desc.height;
 		}
 		if (content.footer_height > 0 && (named || stats || described))

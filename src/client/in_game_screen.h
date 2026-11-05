@@ -2710,8 +2710,8 @@ namespace hb::client
 		// no total bound beyond the per-stat cap until the server's derived total arrives
 		static constexpr int placeholder_stat_total_max =
 			placeholder_stat_cap * static_cast<int>(hb::shared::net::character_stat_count);
-		static constexpr int placeholder_hand_damage_max = 5;
-		static constexpr int placeholder_str_damage_bonus_per_mille = 1000;
+		static constexpr int placeholder_hand_str_per_damage_side = 12;
+		static constexpr int placeholder_str_damage_ppm_per_point = 2000;
 		static constexpr int placeholder_attack_swing_ms = 600;
 		static constexpr int placeholder_crit_attack_range = 3;
 		struct stat_state
@@ -2720,10 +2720,10 @@ namespace hb::client
 			int unspent_points = 0;
 			int cap = placeholder_stat_cap;             // the most one stat may hold
 			int total_max = placeholder_stat_total_max; // the most the seven stats may sum to
-			// Combat-scaling inputs for the sheet's damage range (server config; STR bonus in per-mille).
-			int hand_damage_min = 1;
-			int hand_damage_max = placeholder_hand_damage_max;
-			int str_damage_bonus_per_mille = placeholder_str_damage_bonus_per_mille;
+			// Combat-scaling inputs for the sheet's damage range (server config; STR damage in ppm per point).
+			int hand_damage_floor = 1;
+			int hand_str_per_damage_side = placeholder_hand_str_per_damage_side;
+			int str_damage_ppm_per_point = placeholder_str_damage_ppm_per_point;
 			// attack pacing (also server-streamed) the sheet's Combat view mirrors for Attack Speed / DPS.
 			int attack_swing_ms = placeholder_attack_swing_ms;
 		};

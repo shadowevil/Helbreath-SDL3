@@ -217,11 +217,8 @@ namespace hb::server
 		if (combat.contains("hand") && combat["hand"].is_object())
 		{
 			const auto& hand = combat["hand"];
-			if (hand.contains("base_damage") && hand["base_damage"].is_object())
-			{
-				config.hand_damage_min = hand["base_damage"].value("min", config.hand_damage_min);
-				config.hand_damage_max = hand["base_damage"].value("max", config.hand_damage_max);
-			}
+			config.hand_damage_floor = hand.value("damage_floor", config.hand_damage_floor);
+			config.hand_str_per_damage_side = hand.value("str_per_damage_side", config.hand_str_per_damage_side);
 			config.crit_attack_range = hand.value("crit_attack_range", config.crit_attack_range);
 		}
 		config.attack_swing_ms = combat.value("attack_swing_ms", config.attack_swing_ms);
@@ -502,7 +499,7 @@ namespace hb::server
 			config.critical_strikes_unlimited = strikes.value("unlimited", config.critical_strikes_unlimited);
 		}
 		// STR melee scaling
-		config.str_damage_bonus_max = combat.value("str_damage_bonus_max", config.str_damage_bonus_max);
+		config.str_damage_per_point = combat.value("str_damage_per_point", config.str_damage_per_point);
 		// AGI bow scaling (HB-0775)
 		config.agi_damage_bonus_max = combat.value("agi_damage_bonus_max", config.agi_damage_bonus_max);
 		read_physical_rules(combat, config.physical);

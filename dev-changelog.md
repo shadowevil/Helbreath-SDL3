@@ -45,6 +45,7 @@
 - Max HP / MP / SP weights re-tuned: max_hp {level 3, str 2, vit 4}, max_mp {int 0.75, level 3, mag 4, spi 1}, max_sp {agi 0.5, dex 0.15, level 1.5, str 0.5, vit 0.025}.
 - The config block is `items { inventory_max, ground { per_tile_max, lifetime_ms, owner_protect_ms } }`, replacing `ground_items.*` (`inventory_item_max` -> `items.inventory_max`, the C++ member too) (HB-0854).
 - `bin/server/worldserver.json` regenerated from the new exe; it also gains the HB-0840 keys `attack_swing_floor_ms` and `weapon_poison_tick_ms`, which the tracked file had missed.
+- HB-0873, damage as 1999: weapons (melee and the bow's own roll) roll `damage_dice` dice plus a flat part derived from the post-affix range (`game::make_damage_dice_shape` / `roll_damage_dice` in `affix.h`: sides = span / dice + 1, flat = min - dice, any remainder to one die, so the range is unchanged but bell-shaped). Melee is multiplied by `1 + STR * combat.str_damage_per_point` (0.002 = 1999's STR/500, live), replacing `combat.str_damage_bonus_max` and HB-0775's ramp to +100% at the cap. Bare hands roll 1d(STR / `combat.hand.str_per_damage_side` 12), at least `combat.hand.damage_floor` 1, with no STR multiplier, replacing `combat.hand.base_damage.min/max`. Arrows, falloff and the AGI bow bonus are unchanged. `world_rules` fields renamed in place: `str_damage_bonus_per_mille` -> `str_damage_ppm_per_point` (2000), `hand_damage_min/max` -> `hand_damage_floor` / `hand_str_per_damage_side`. New self-test `self_test_damage_dice` (shapes, range, bell shape, hand faces, STR 72 = 1.144); world self-test 3904/3904 (measured).
 - World self-tests: `self_test_regen_share_model` (pinned numbers, Spirit blend, variety bounds, recovery multiplier, carry, the authored max-pool weights) and `self_test_regen_combat_pause` (freeze and resume, a fight after a long gap, repeated blows, a dead player, MP/SP unpaused, pause 0) replace the weight-map test.
 
 ### Client
@@ -66,7 +67,11 @@
 
 - Agent bridge `set_staff_tags` / MCP `hb_set_staff_tags {visible}` (HB-0871, `DEF_CLAUDE_TESTING` only): hides the GM / bot tag over characters (`draw_gm_tags`) and the chat-line tag for clean screenshots; default shown, client-local, no wire change. README, smoke test and playbook updated.
 
+- HB-0873: the character sheet's damage range follows the new rules (weapon range x 1 + STR x ppm / 1e6; bare hands floor..max(floor, STR / per_side), no multiplier).
+
 **Fixed**
+- HB-0874: tooltips of items with an on-activate ability show "Unique - Equipped: Special Ability (1)" (`item_text::has_activated_ability`, any type effect with the `on_equipped_use` trigger; new lang key `item.tooltip.unique_equipped_ability`). Display only; the server's one-ability-item rule (HB-0857 E.2) is unchanged.
+- The ability tooltip's effect line draws in the effect green and its name in the worn copy's colour, as the item tooltip does; `tooltip_style::sections` gains `name_ink` and `desc_ink`, defaulting to the old inks.
 - Spamming a spell from a hotkey or the spell book sends one arm request until the first one is wound up: `arm_spell` returns early while `cast_request_in_flight()`, with a 1.5 s answer window (`cast_arm_answer_seconds`) (HB-0851). Measured in game: 15 presses in 0.5 s and 15 book clicks in 0.5 s each sent one `spell_arm_request`.
 
 ### Project

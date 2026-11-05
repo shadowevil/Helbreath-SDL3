@@ -156,8 +156,10 @@ namespace hb::client
 		struct sections
 		{
 			std::string_view name;            // server content, drawn plain; empty = no name
+			color name_ink = ui_colors::tooltip_name; // the name's ink (an item's copy colour, HB-0840)
 			std::vector<stat_line> stats;
-			rich_text::block desc;            // laid out by the owner with desc_faces, wrapped to desc_wrap
+			color desc_ink = ui_colors::tooltip_desc; // the description's base ink (an effect line reads green)
+			rich_text::block desc;          // laid out by the owner with desc_faces, wrapped to desc_wrap
 			int footer_width = 0;             // the owner's footer (a price); 0 tall = none
 			int footer_height = 0;
 		};

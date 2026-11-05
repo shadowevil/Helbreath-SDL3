@@ -8,6 +8,7 @@
 #include "rich_text.h"
 #include "screen.h" // screen_context
 #include "tooltip_style.h"
+#include "ui_colors.h"
 #include "ui_cooldown_slot.h"
 
 #include "shared/util/units.h"
@@ -139,7 +140,7 @@ namespace hb::client
 	}
 
 	void special_ability_indicator::render_tooltip(renderer& target, screen_context& ctx,
-	                                               const tooltip_style::scope& tip) const
+	                                               const tooltip_style::scope& tip, const panel_item* worn) const
 	{
 		if (!shown() || m_box.width <= 0 || !m_box.contains(ctx.mouse_x, ctx.mouse_y))
 		{
@@ -179,6 +180,10 @@ namespace hb::client
 		ts::sections content;
 		const std::string display_name = item_text::display_name(ctx.content, m_icon.name); // localized, raw as fallback
 		content.name = display_name;
+		// the item tooltip's ink: the worn copy's dye > affix > type colour (type only when no copy is found)
+		content.name_ink = item_text::copy_name_ink(ctx.content, m_item_id, worn != nullptr ? worn->color_id : 0,
+		                                            worn != nullptr ? worn->affix_id : 0, ui_colors::tooltip_name);
+		content.desc_ink = ui_colors::tooltip_effect; // the item tooltip's effect-line ink
 		content.stats = {state_line, time_line};
 		if (const net::item_effect_cache_row* effect = ctx.content.item_effect_of(m_effect_id); effect != nullptr)
 		{

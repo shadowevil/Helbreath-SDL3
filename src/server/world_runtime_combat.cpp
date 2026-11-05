@@ -2045,19 +2045,26 @@ namespace hb::server
 		// HB-0840: a weapon_damage_bonus widens the weapon's range at both ends, and G.6's dice sides (Sharp, Ancient)
 		// raise its max once per die; never the hand's
 		const session_combat_profile& profile = combat_profile_of(session);
-		const hb::shared::game::affix_damage_range range =
-			weapon_def != nullptr
-				? hb::shared::game::affixed_damage_range(weapon_def->damage_min, weapon_def->damage_max,
-				                                         profile.weapon_damage_bonus, profile.weapon_dice_sides,
-				                                         weapon_def->damage_dice)
-				: hb::shared::game::affix_damage_range{.min = m_combat.hand_damage_min,
-				                                       .max = m_combat.hand_damage_max};
-		const int dmg_min = range.min;
-		const int dmg_max = range.max;
-		// Roll, scale by the full STR (+0% at the base floor to +str_damage_bonus_max at the cap; HB-0775), add the
-		// dash bonus. A critical's bonus, the hit roll and every cut are the resolve's (HB-0770).
-		const double str_frac = stat_ramp(full_stats_of(session).strength) * m_combat.str_damage_bonus_max;
-		int total = static_cast<int>(std::lround(m_roll.range(dmg_min, dmg_max) * (1.0 + str_frac)));
+		const int full_strength = full_stats_of(session).strength;
+		// A weapon rolls as 1999 dice and scales by 1 + full STR x str_damage_per_point (STR / 500; HB-0873). Bare
+		// hands roll one die of STR / 12 sides with no multiplier (1999, Game.cpp:53441). Then the dash bonus; a
+		// critical's bonus, the hit roll and every cut are the resolve's (HB-0770).
+		int total = 0;
+		if (weapon_def != nullptr)
+		{
+			const hb::shared::game::affix_damage_range range = hb::shared::game::affixed_damage_range(
+				weapon_def->damage_min, weapon_def->damage_max, profile.weapon_damage_bonus,
+				profile.weapon_dice_sides, weapon_def->damage_dice);
+			const int dice_roll = hb::shared::game::roll_damage_dice(
+				m_roll, hb::shared::game::make_damage_dice_shape(range.min, range.max, weapon_def->damage_dice));
+			total = static_cast<int>(std::lround(
+				dice_roll * hb::shared::game::melee_str_multiplier(full_strength, m_combat.str_damage_per_point)));
+		}
+		else
+		{
+			total = hb::shared::game::roll_hand_damage(m_roll, full_strength, m_combat.hand_str_per_damage_side,
+			                                           m_combat.hand_damage_floor);
+		}
 		if (attack_type == attack_type_dash)
 		{
 			total += m_combat.dash_flat_bonus;
@@ -2113,7 +2120,8 @@ namespace hb::server
 		const hb::shared::game::affix_damage_range bow_range =
 			hb::shared::game::affixed_damage_range(bow.damage_min, bow.damage_max, damage_bonus, dice_sides,
 			                                       bow.damage_dice);
-		const int bow_roll = m_roll.range(bow_range.min, bow_range.max);
+		const int bow_roll = hb::shared::game::roll_damage_dice(
+			m_roll, hb::shared::game::make_damage_dice_shape(bow_range.min, bow_range.max, bow.damage_dice));
 		const int arrow_roll = arrow != nullptr ? m_roll.range(arrow->damage_min, arrow->damage_max) : 0;
 		const int raw = ranged_raw_damage(bow_roll, arrow_roll, falloff);
 		// +0% at the base floor to +agi_damage_bonus_max at the cap, after the falloff and before Berserk

@@ -313,4 +313,47 @@ namespace hb::shared::game
 		return {.min = std::max(0, damage_min + bonus), .max = max};
 	}
 
+	// A weapon's roll as 1999 dice (user, 2026-11-04: "Exact 1999"): `dice` dice of `sides` each plus `flat`; one die
+	// carries `extra_sides` more so an indivisible span still ends exactly at max. dice * 1 + flat == min.
+	struct damage_dice_shape
+	{
+		int dice = single_damage_die;
+		int sides = 1;
+		int flat = 0;
+		int extra_sides = 0;
+	};
+	[[nodiscard]] constexpr damage_dice_shape make_damage_dice_shape(int damage_min, int damage_max, int damage_dice)
+	{
+		const int dice = std::max(single_damage_die, damage_dice);
+		const int span = std::max(0, damage_max - damage_min);
+		return {.dice = dice, .sides = span / dice + 1, .flat = damage_min - dice, .extra_sides = span % dice};
+	}
+
+	// Rolls the shape: the sum of its dice (each 1..sides, the first widened by extra_sides) plus flat.
+	template <typename roller>
+	[[nodiscard]] int roll_damage_dice(roller& rolls, const damage_dice_shape& shape)
+	{
+		int total = shape.flat;
+		for (int die = 0; die < shape.dice; ++die)
+		{
+			total += rolls.range(1, shape.sides + (die == 0 ? shape.extra_sides : 0));
+		}
+		return total;
+	}
+
+	// 1999's bare-hand blow: one die of full STR / str_per_side sides (at least the floor), a roll under the floor
+	// becomes the floor; no STR multiplier.
+	template <typename roller>
+	[[nodiscard]] int roll_hand_damage(roller& rolls, int strength, int str_per_side, int floor)
+	{
+		const int sides = std::max(floor, std::max(0, strength) / std::max(1, str_per_side));
+		return sides >= 1 ? std::max(floor, rolls.range(1, sides)) : floor;
+	}
+
+	// 1999's melee STR multiplier: 1 + STR * per_point (STR / 500 = 0.002 per point), over the full STR.
+	[[nodiscard]] constexpr double melee_str_multiplier(int strength, double per_point)
+	{
+		return 1.0 + static_cast<double>(std::max(0, strength)) * per_point;
+	}
+
 } // namespace hb::shared::game

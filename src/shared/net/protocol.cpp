@@ -1127,9 +1127,9 @@ namespace hb::shared::net
 		writer.write_i32(stat_total_max);
 		writer.write_i32(attack_swing_ms);
 		writer.write_i32(crit_attack_range);
-		writer.write_i32(hand_damage_min);
-		writer.write_i32(hand_damage_max);
-		writer.write_i32(str_damage_bonus_per_mille);
+		writer.write_i32(hand_damage_floor);
+		writer.write_i32(hand_str_per_damage_side);
+		writer.write_i32(str_damage_ppm_per_point);
 		writer.write_i32(shop_buyback_markup_per_mille);
 		writer.write_i32(shop_repair_rate_per_mille);
 		writer.write_i32(ranged_max_range_tiles);
@@ -1149,9 +1149,9 @@ namespace hb::shared::net
 			rules.stat_total_max = reader.read_i32();
 			rules.attack_swing_ms = reader.read_i32();
 			rules.crit_attack_range = reader.read_i32();
-			rules.hand_damage_min = reader.read_i32();
-			rules.hand_damage_max = reader.read_i32();
-			rules.str_damage_bonus_per_mille = reader.read_i32();
+			rules.hand_damage_floor = reader.read_i32();
+			rules.hand_str_per_damage_side = reader.read_i32();
+			rules.str_damage_ppm_per_point = reader.read_i32();
 			rules.shop_buyback_markup_per_mille = reader.read_i32();
 			rules.shop_repair_rate_per_mille = reader.read_i32();
 			rules.ranged_max_range_tiles = reader.read_i32();

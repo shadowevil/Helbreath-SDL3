@@ -44,12 +44,10 @@
 	"combat": {
 		// Bare-hand combat; a worn weapon brings its own numbers.
 		"hand": {
-			"base_damage": {
-				// Bare-hand damage is rolled between min and max; a worn weapon replaces the roll. Unit: HP. Range: 0 to 1000000. [live]
-				"min": 1,
-				// The highest bare-hand roll; at least the minimum. Unit: HP. Range: 0 to 1000000. [live]
-				"max": 5
-			},
+			// The least a bare-hand blow deals. Unit: HP. Range: 0 to 1000000. [live]
+			"damage_floor": 1,
+			// Bare hands roll one die with one side per this many points of STR. Unit: STR. Range: 1 to 100. [live]
+			"str_per_damage_side": 12,
 			// How far a critical strike reaches (a basic attack reaches 1). Unit: tiles. Range: 1 to 6. [live]
 			"crit_attack_range": 3
 		},
@@ -144,8 +142,8 @@
 			// The most one stat may hold. A reload never lowers it below what a character holds. Range: 20 to 65535. [live]
 			"per_stat": 200
 		},
-		// Melee damage bonus at the STR cap (1.0 = +100%). Range: 0 to 100. [live]
-		"str_damage_bonus_max": 1.0,
+		// Melee damage multiplier per point of STR (0.002 = 1999's STR/500). Range: 0 to 0.01. [live]
+		"str_damage_per_point": 0.002,
 		// Bow damage bonus at the AGI cap (1.0 = +100%). Range: 0 to 100. [live]
 		"agi_damage_bonus_max": 0.5,
 		"hit": {

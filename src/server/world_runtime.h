@@ -650,6 +650,7 @@ namespace hb::server
 
 		// --- world-enter wire scaling ---
 		static constexpr double per_mille_unit = 1000.0; // world_rules carries a fraction x1000
+		static constexpr double parts_per_million = 1'000'000.0; // and the STR damage per point x1e6 (HB-0873)
 		static constexpr int wire_u16_max = std::numeric_limits<std::uint16_t>::max(); // bound of a u16 wire field
 		// the milestones the boot logs the leveling curve at for review, before the last level below the cap
 		static constexpr std::array leveling_review_levels = {1, 5, 10, 20, 50, 100};
@@ -5055,6 +5056,8 @@ namespace hb::server
 		// HB-0846 / HB-0850: Mana Converting and the HP / MP / SP recovery kinds - the profile sums, the converting
 		// funnel with its live cap, and the recovery percent the regen tick reads.
 		[[nodiscard]] static bool self_test_mana_recovery(hb::shared::db::database& world, map_service& maps);
+		// HB-0873: weapon damage as 1999 dice (the shape, the bell-shaped roll) and the melee STR multiplier.
+		[[nodiscard]] static bool self_test_damage_dice();
 		// HB-0767: where a revive lands (Hall of Rebirth, enemy-city jail, traveler start map) and the 3-minute jail
 		// lock (pad and Recall refused, expiry, the release countdown and home-town warp, the off-map return check, and
 		// place_entry for a jail map with and without a live sentence). save_player's row is not covered.

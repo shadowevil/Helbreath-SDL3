@@ -160,6 +160,10 @@ namespace hb::client::item_text
 	// True when the instance may not leave the character (dropped, traded): mirrors the server's refusal (HB-0511).
 	[[nodiscard]] bool is_bound(int bind_type, bool is_soulbound);
 	[[nodiscard]] std::string unique_line(bool is_unique, int unique_equipped_limit);
+	// HB-0874: true when an effect fires on activation (the "On activate" lead); only one such item may be worn
+	[[nodiscard]] bool has_activated_ability(const content_cache& content, const effect_slots& effect_ids);
+	// "Unique - Equipped: Special Ability (1)"
+	[[nodiscard]] std::string unique_ability_line();
 
 	// a currency stack on the ground, plain text: "1,250 Gold" (HB-0497)
 	[[nodiscard]] std::string currency_label(std::string_view name, int quantity);

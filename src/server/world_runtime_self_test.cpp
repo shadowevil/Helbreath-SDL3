@@ -12972,9 +12972,9 @@ namespace hb::server
 		sample.stat_total_max = 2;
 		sample.attack_swing_ms = 3;
 		sample.crit_attack_range = 4;
-		sample.hand_damage_min = 5;
-		sample.hand_damage_max = 6;
-		sample.str_damage_bonus_per_mille = 7;
+		sample.hand_damage_floor = 5;
+		sample.hand_str_per_damage_side = 6;
+		sample.str_damage_ppm_per_point = 7;
 		sample.shop_buyback_markup_per_mille = 8;
 		sample.shop_repair_rate_per_mille = 9;
 		sample.ranged_max_range_tiles = 10;
@@ -13072,15 +13072,15 @@ namespace hb::server
 		};
 
 		// 2. THE DEFAULTS as world_rules carries them: fractions per-mille, the total derived.
-		constexpr std::int32_t full_bonus_per_mille = 1000;
+		constexpr std::int32_t seeded_str_ppm = 2000; // 1999 STR / 500, in parts per million
 		constexpr std::int32_t derived_total = 557; // 80 + 3 x 159
 		const net::world_rules seeded_rules = sim.current_rules();
 		check(seeded_rules.stat_cap_per == seeded.combat.stat_cap_per && seeded_rules.stat_total_max == derived_total &&
 		          seeded_rules.attack_swing_ms == seeded.combat.attack_swing_ms &&
-		          seeded_rules.str_damage_bonus_per_mille == full_bonus_per_mille &&
+		          seeded_rules.str_damage_ppm_per_point == seeded_str_ppm &&
 		          seeded_rules.shop_buyback_markup_per_mille == game::shop_rates::default_buyback_markup_per_mille &&
 		          seeded_rules.ranged_max_range_tiles == seeded.combat.ranged.max_range_tiles,
-		      "config push: the seeded rules, per-mille fractions, the derived stat total and the bow's reach");
+		      "config push: the seeded rules, per-mille fractions, the STR damage per point in ppm, the derived stat total and the bow's reach");
 
 		// 3. A SWAP THE CLIENT DOES NOT MIRROR sends nothing.
 		world_config tuned = seeded;
@@ -13094,7 +13094,7 @@ namespace hb::server
 		constexpr int wider_crit = 4; // differs from the 3-tile default, so the push has a change to carry
 		tuned.combat.attack_swing_ms = slower_swing_ms;
 		tuned.combat.crit_attack_range = wider_crit;
-		tuned.combat.hand_damage_min = 2; // a batch-1 live key the client mirrors
+		tuned.combat.hand_damage_floor = 2; // a batch-1 live key the client mirrors
 		constexpr int shorter_bow_reach = 10; // differs from the 15-tile default
 		tuned.combat.ranged.max_range_tiles = shorter_bow_reach;
 		mark = since(first);
@@ -13105,7 +13105,7 @@ namespace hb::server
 		const std::optional<net::world_rules> pushed =
 			rules_sent != nullptr ? net::world_rules::deserialize(*rules_sent) : std::nullopt;
 		check(after_swing.size() == 1 && pushed.has_value() && pushed->attack_swing_ms == slower_swing_ms &&
-		          pushed->crit_attack_range == wider_crit && pushed->hand_damage_min == 2 &&
+		          pushed->crit_attack_range == wider_crit && pushed->hand_damage_floor == 2 &&
 		          pushed->ranged_max_range_tiles == shorter_bow_reach &&
 		          count_of(self_test_queued_messages(second, mark_second), net::message_id::world_rules) == 1,
 		      "config push: a swing, crit, hand-damage or bow-reach change sends world_rules once to every entered "
